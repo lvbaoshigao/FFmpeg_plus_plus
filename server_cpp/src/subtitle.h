@@ -1,6 +1,7 @@
 #pragma once
 #include <string>
 #include <vector>
+#include <functional>
 #include "nlohmann/json.hpp"
 
 namespace ffmpegpp {
@@ -17,6 +18,7 @@ std::vector<std::string> buildSubtitleCommand(
     const std::string& output_path,
     const json& subtitle_options,
     const json& video_options = nullptr,
-    std::string input_pix_fmt = "");
+    std::string input_pix_fmt = "",
+    const std::function<bool()>& isCancelled = {});
 
 } // namespace ffmpegpp

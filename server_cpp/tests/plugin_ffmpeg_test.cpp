@@ -33,12 +33,31 @@ struct TempFiles {
     std::string path(const std::string& filename) const { return (root / fs::u8path(filename)).u8string(); }
 };
 static int fakeTool(int argc, char** argv) {
-    if (std::string(argv[1]) == "-v") {
+    const std::string option = argv[1];
+    if (argc == 2 && (option == "-encoders" || option == "-decoders" || option == "-formats" ||
+                      option == "-filters" || option == "-protocols" || option == "-hwaccels")) {
+        const auto executable = fs::u8path(argv[0]);
+        const auto name = executable.stem().u8string();
+        std::ofstream(executable.parent_path() / (name + ".queries"), std::ios::app) << option << '\n';
+        if (fs::exists(executable.parent_path() / (name + ".slow")))
+            std::this_thread::sleep_for(std::chrono::seconds(10));
+        if (option == "-encoders" || option == "-decoders")
+            std::cout << " ------\n V..... " << name << "_video description\n A..... " << name << "_audio description\n";
+        else if (option == "-formats") std::cout << " ---\n DE " << name << "_format description\n";
+        else if (option == "-filters") std::cout << "Filters:\n ... " << name << "_filter V->V description\n";
+        else if (option == "-protocols") std::cout << "Input:\n file\nOutput:\n file\n";
+        else std::cout << "Hardware acceleration methods:\n cuda\n";
+        return 0;
+    }
+    if (option == "-v") {
         std::ofstream(fs::u8path(argv[argc - 1]).parent_path() / "ffprobe-called.marker") << "unexpected probe";
+        if (fs::u8path(argv[argc - 1]).filename() == "slow-probe.mp4")
+            std::this_thread::sleep_for(std::chrono::seconds(10));
         std::cout << R"({"format":{"duration":"5.0","size":"10","format_name":"matroska"},"streams":[{"codec_type":"video","codec_name":"h264","width":32,"height":32,"pix_fmt":"yuv420p"},{"codec_type":"audio","codec_name":"pcm_s16le","sample_rate":"44100","channels":1}]})";
         return 0;
     }
     std::vector<std::string> args(argv + 1, argv + argc);
+    std::ofstream(fs::u8path(args.back()).parent_path() / "ffmpeg-called.marker") << "started";
     require(std::count(args.begin(), args.end(), "-i") == 1, "fake tool observed multiple inputs");
     require(std::find(args.begin(), args.end(), "-nostdin") != args.end(), "stdin control missing");
     std::cerr << "  Duration: 00:00:05.00, start: 0.000000, bitrate: 10 kb/s\n";
@@ -83,7 +102,7 @@ static void active(const std::string& id) {
 }
 int main(int argc, char** argv) {
     try {
-        if (argc > 1 && (std::string(argv[1]) == "-nostdin" || std::string(argv[1]) == "-v")) return fakeTool(argc, argv);
+        if (argc > 1) return fakeTool(argc, argv);
         TempFiles files;
         const auto input = files.path("input ; literal file.mp4");
         const auto output = files.path("output ; literal file.mp4");
@@ -141,6 +160,60 @@ int main(int argc, char** argv) {
         require(ffmpegpp_init() == 0, "ABI init failed");
         struct Shutdown { ~Shutdown() { ffmpegpp_shutdown(); } } shutdown;
         const auto self = fs::canonical(fs::u8path(argv[0])).u8string();
+        const auto toolA = files.path("feature-tool-a" + fs::u8path(self).extension().u8string());
+        const auto toolB = files.path("feature-tool-b" + fs::u8path(self).extension().u8string());
+        send("missing-feature-path", "set_paths", {{"ffmpeg",toolA}}); require(reply("missing-feature-path").value("success",false),"missing feature path setup failed");
+        send("missing-features", "query_ffmpeg_features");
+        const auto missingFeatures=reply("missing-features");
+        require(missingFeatures.value("success",false) && missingFeatures["data"].is_object() && missingFeatures["data"].empty(),"failed feature query did not return an empty object: " + missingFeatures.dump());
+        fs::copy_file(fs::u8path(self),fs::u8path(toolA));
+        send("retried-features", "query_ffmpeg_features");
+        const auto retriedFeatures=reply("retried-features");
+        require(retriedFeatures.value("success",false) && retriedFeatures["data"]["encoders_video"]==json::array({"feature-tool-a_video"}),"failed feature query poisoned retry: " + retriedFeatures.dump());
+        const auto queryLog=files.root / "feature-tool-a.queries";
+        const auto queryBytes=fs::file_size(queryLog);
+        send("cached-features", "query_ffmpeg_features");
+        require(reply("cached-features")["data"]==retriedFeatures["data"] && fs::file_size(queryLog)==queryBytes,"successful feature cache reran subprocesses");
+        fs::copy_file(fs::u8path(self),fs::u8path(toolB));
+        send("changed-feature-path", "set_paths", {{"ffmpeg",toolB}}); require(reply("changed-feature-path").value("success",false),"changed feature path setup failed");
+        send("changed-features", "query_ffmpeg_features");
+        const auto changedFeatures=reply("changed-features");
+        require(changedFeatures.value("success",false) && changedFeatures["data"]["encoders_video"]==json::array({"feature-tool-b_video"}),"feature cache survived executable path change: " + changedFeatures.dump());
+        std::cout << "ABI feature failure retry, successful cache and executable path invalidation passed\n";
+        const auto slowFeature = files.root / "feature-tool-a.slow";
+        std::ofstream(slowFeature) << "delay feature queries";
+        auto waitFeature = [&](const fs::path& log, uintmax_t previousBytes) {
+            const auto deadline = Clock::now() + std::chrono::seconds(2);
+            while (fs::file_size(log) == previousBytes && Clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            require(fs::file_size(log) > previousBytes,"slow feature query never started");
+        };
+        send("cancel-feature-path", "set_paths", {{"ffmpeg",toolA}}); require(reply("cancel-feature-path").value("success",false),"cancel feature path setup failed");
+        send("cancel-feature-query", "query_ffmpeg_features");
+        waitFeature(queryLog,queryBytes);
+        const auto featureCancelStart=Clock::now();
+        send("cancel-feature-control", "cancel", {{"task_ids",{"cancel-feature-query"}}});
+        const auto cancelledFeatures=reply("cancel-feature-query");
+        require(!cancelledFeatures.value("success",true) && cancelledFeatures.value("error","").find("取消")!=std::string::npos,"feature cancellation failed: " + cancelledFeatures.dump());
+        require(Clock::now()-featureCancelStart<std::chrono::seconds(1),"feature cancellation stalled");
+        const auto cancelledQueryBytes=fs::file_size(queryLog);
+        require(cancelledQueryBytes==queryBytes+std::string("-encoders\n").size(),"cancelled feature query launched another subprocess");
+        fs::remove(slowFeature);
+        send("retry-cancelled-features", "query_ffmpeg_features");
+        require(reply("retry-cancelled-features").value("success",false) && fs::file_size(queryLog)>cancelledQueryBytes,"cancelled features poisoned retry cache");
+
+        std::ofstream(files.root / "feature-tool-b.slow") << "delay shutdown query";
+        const auto shutdownLog=files.root / "feature-tool-b.queries";
+        const auto shutdownQueryBytes=fs::file_size(shutdownLog);
+        send("shutdown-feature-path", "set_paths", {{"ffmpeg",toolB}}); require(reply("shutdown-feature-path").value("success",false),"shutdown feature path setup failed");
+        send("shutdown-feature-query", "query_ffmpeg_features");
+        waitFeature(shutdownLog,shutdownQueryBytes);
+        const auto featureShutdownStart=Clock::now();
+        ffmpegpp_shutdown();
+        require(Clock::now()-featureShutdownStart<std::chrono::seconds(1),"shutdown blocked on feature query");
+        require(fs::file_size(shutdownLog)==shutdownQueryBytes+std::string("-encoders\n").size(),"shutdown feature query launched another subprocess");
+        require(ffmpegpp_init()==0,"backend re-init failed after feature shutdown");
+        std::cout << "ABI feature query cancellation, retry and shutdown passed\n";
         send("paths", "set_paths", {{"ffmpeg", self}, {"ffprobe", self}}); require(reply("paths")["success"] == true, "could not set fake executable");
         send("capabilities", "plugin_capabilities"); require(reply("capabilities")["data"]["ffmpeg"] == caps, "ABI FFmpeg capabilities differ");
         auto params = [&](const std::string& target, const json& args = json::array()) {
@@ -184,6 +257,38 @@ int main(int argc, char** argv) {
 #endif
         require(!fs::exists(files.root / "ffprobe-called.marker"), "plugin action launched ffprobe during cancellation");
         std::cout << "ABI queue/progress/pause/cancel/global-cancel/path validation passed without ffprobe\n";
+
+        const auto slowInput = files.path("slow-probe.mp4");
+        std::ofstream(fs::u8path(slowInput)) << "input";
+        auto waitProbe = [&] {
+            const auto deadline = Clock::now() + std::chrono::seconds(2);
+            while (!fs::exists(files.root / "ffprobe-called.marker") && Clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            require(fs::exists(files.root / "ffprobe-called.marker"), "slow preflight probe never started");
+        };
+        fs::remove(files.root / "ffmpeg-called.marker");
+        for (const auto& action : {"transcode", "subtitle", "remove_metadata", "probe"}) {
+            fs::remove(files.root / "ffprobe-called.marker");
+            const auto id = std::string("preflight-") + action;
+            send(id, action, {{"input",slowInput},{"filepath",slowInput},{"output",files.path(id + ".mp4")}});
+            waitProbe();
+            const auto start = Clock::now();
+            send(id + "-cancel", "cancel", {{"task_ids", {id}}});
+            const auto cancelled = reply(id);
+            require(!cancelled.value("success",true) && cancelled.value("error","").find("取消") != std::string::npos,
+                    "preflight cancellation failed: " + cancelled.dump());
+            require(Clock::now() - start < std::chrono::seconds(1), "preflight cancellation stalled");
+            require(!fs::exists(files.root / "ffmpeg-called.marker"), "cancelled preflight launched FFmpeg");
+        }
+        fs::remove(files.root / "ffprobe-called.marker");
+        send("preflight-shutdown", "transcode", {{"input",slowInput},{"output",files.path("shutdown.mp4")}});
+        waitProbe();
+        const auto shutdownStart = Clock::now();
+        ffmpegpp_shutdown();
+        require(Clock::now() - shutdownStart < std::chrono::seconds(1), "shutdown blocked on preflight probe");
+        require(!fs::exists(files.root / "ffmpeg-called.marker"), "shutdown preflight launched FFmpeg");
+        require(ffmpegpp_init() == 0, "backend re-init failed after preflight shutdown");
+        std::cout << "ABI probe/transcode/subtitle/metadata preflight cancellation and shutdown passed\n";
         return 0;
     } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

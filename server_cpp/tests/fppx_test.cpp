@@ -9,13 +9,17 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "fppx2.h"
 #include "fppx2_format.h"
 #include "fppx_crypto.h"
+#include "fppx_atomic_file.h"
+#include <limits>
 #include "fppx_gzip.h"
+#include "fppx_validate.h"
 #include "node_registry.h"
 
 using json = nlohmann::json;
@@ -90,6 +94,57 @@ int main() {
         std::string err;
         CHECK(gzipDecompress(gz.data(), gz.size(), out, err), "gzip 解压成功");
         CHECK(std::string(out.begin(), out.end()) == src, "gzip 往返内容一致");
+
+        auto trailingDeflate = gz;
+        trailingDeflate.insert(trailingDeflate.end() - 8, {0x00, 0x12, 0x34});
+        CHECK(!gzipDecompress(trailingDeflate.data(), trailingDeflate.size(), out, err),
+              "deflate 流与 gzip 尾之间夹带字节被拒绝");
+        auto concatenated = gz;
+        concatenated.insert(concatenated.end(), gz.begin(), gz.end());
+        CHECK(!gzipDecompress(concatenated.data(), concatenated.size(), out, err),
+              "单配置 gzip 拒绝被忽略的额外 member");
+        auto reservedFlags = gz;
+        reservedFlags[3] |= 0x20;
+        CHECK(!gzipDecompress(reservedFlags.data(), reservedFlags.size(), out, err),
+              "gzip 头保留 flags 被拒绝");
+        auto headerCrc = gz;
+        headerCrc[3] |= 0x02;
+        const uint32_t hcrc = fppxCrc32(headerCrc.data(), 10);
+        headerCrc.insert(headerCrc.begin() + 10, {static_cast<uint8_t>(hcrc),
+                                                static_cast<uint8_t>(hcrc >> 8)});
+        CHECK(gzipDecompress(headerCrc.data(), headerCrc.size(), out, err) &&
+                  std::string(out.begin(), out.end()) == src,
+              "合法 FHCRC gzip 头与内容被接受");
+        headerCrc[10] ^= 1;
+        CHECK(!gzipDecompress(headerCrc.data(), headerCrc.size(), out, err),
+              "错误 FHCRC gzip 头被拒绝");
+        for (size_t length : {size_t(0), size_t(1), size_t(7), size_t(1024), size_t(40000)}) {
+            std::vector<uint8_t> plain(length);
+            for (size_t i = 0; i < length; ++i) plain[i] = static_cast<uint8_t>((i * 131) ^ (i >> 3));
+            const auto compressed = gzipCompress(plain.data(), plain.size());
+            CHECK(gzipDecompress(compressed.data(), compressed.size(), out, err) && out == plain,
+                  "严格 gzip 输入消费检查保留空流及不同大小合法流兼容性");
+        }
+
+        // A forged trailer must not make a short inflate appear padded to ISIZE.
+        std::vector<uint8_t> badSize = gzipCompress(
+            reinterpret_cast<const uint8_t*>("abc"), 3);
+        CHECK(badSize.size() >= 18, "gzip 异常 ISIZE 用例生成成功");
+        if (badSize.size() >= 18) {
+            const uint8_t padded[] = {'a', 'b', 'c', 0};
+            const uint32_t forgedCrc = fppxCrc32(padded, sizeof(padded));
+            const size_t trailer = badSize.size() - 8;
+            for (int i = 0; i < 4; ++i)
+                badSize[trailer + i] = static_cast<uint8_t>(forgedCrc >> (i * 8));
+            badSize[trailer + 4] = 4;
+            badSize[trailer + 5] = 0;
+            badSize[trailer + 6] = 0;
+            badSize[trailer + 7] = 0;
+            std::vector<uint8_t> badOut;
+            std::string badErr;
+            CHECK(!gzipDecompress(badSize.data(), badSize.size(), badOut, badErr),
+                  "ISIZE 大于实际解压长度的伪造 gzip 被拒绝");
+        }
     }
 
     // ── 2. v2 导出 → 导入往返 ──
@@ -288,6 +343,53 @@ int main() {
         CHECK(!ex3.success, "媒体类型不兼容被拒绝");
     }
 
+    // ── 深链图的语义环检测必须使用堆栈而非 C++ 调用栈 ──
+    {
+        constexpr int nodeCount = 200000;
+        const NodeTypeSpec* start = findTypeByName("start");
+        const NodeTypeSpec* process = findTypeByName("avProcess");
+        const NodeTypeSpec* output = findTypeByName("output");
+        CHECK(start && process && output, "深图回归所需的内置节点类型存在");
+        if (start && process && output) {
+            std::vector<fppx_detail::VNode> nodes(nodeCount);
+            for (int i = 0; i < nodeCount; ++i) {
+                auto& node = nodes[i];
+                node.uuid = std::to_string(i);
+                node.label = "deep-" + std::to_string(i);
+                if (i == 0) {
+                    node.spec = start;
+                    node.isStart = true;
+                    node.mediaOut = MK_VIDEO;
+                } else if (i == nodeCount - 1) {
+                    node.spec = output;
+                    node.isOutput = true;
+                } else {
+                    node.spec = process;
+                }
+            }
+            std::vector<fppx_detail::VEdge> edges;
+            edges.reserve(nodeCount);
+            for (int i = 0; i + 1 < nodeCount; ++i) edges.push_back({i, i + 1, false});
+
+            std::vector<std::string> errors, warnings;
+            fppx_detail::validateGraphSemantics(nodes, edges, errors, warnings);
+            CHECK(errors.empty(), "20万节点深链完成无环语义校验");
+
+            edges.push_back({nodeCount - 2, nodeCount / 2, false});
+            errors.clear();
+            warnings.clear();
+            fppx_detail::validateGraphSemantics(nodes, edges, errors, warnings);
+            const auto cycle = std::find_if(errors.begin(), errors.end(), [](const std::string& error) {
+                return error.find("图中存在环路") != std::string::npos;
+            });
+            CHECK(cycle != errors.end(), "20万节点深链尾部回边被检测为环");
+            if (cycle != errors.end())
+                CHECK(cycle->find("deep-100000") != std::string::npos &&
+                          cycle->find("deep-199998") != std::string::npos,
+                      "深链环路错误保留完整的路径节点范围");
+        }
+    }
+
     // ── 7. 快速模式 0x02 ──
     {
         fs::path p = tmpFile("quick.fppx");
@@ -403,6 +505,11 @@ int main() {
                   PKC_UNLISTED,
               "未登记键判为新键");
         CHECK(findTypeById(makeTypeId(19243)) == nullptr, "未知 ID 查无此项");
+        NodeTypeId wideId{};
+        wideId[7] = 1;
+        wideId[15] = 1;
+        CHECK(typeIdToDec(wideId) == "18446744073709551617",
+              "128位类型ID十进制转换不丢失高64位");
     }
 
     // ── 新媒体节点：固定 ID、参数白名单与二进制往返 ──
@@ -566,6 +673,430 @@ int main() {
         }
         return false;
     };
+
+    // All checksums below match their stored prefixes, even for the invalid orders.
+    {
+        auto appendU32 = [](std::vector<uint8_t>& bytes, uint32_t value) {
+            for (int shift = 24; shift >= 0; shift -= 8)
+                bytes.push_back(static_cast<uint8_t>(value >> shift));
+        };
+        const std::string orderPassword = "module order password";
+        const std::vector<uint8_t> salt(16, 0x53), iv(16, 0x49);
+        const auto keys = fppx_crypto::pbkdf2HmacSha256(orderPassword, salt.data(), salt.size(),
+                                                      1, 64);
+        const std::string item = json({{"key", "input"}, {"params", {{"path", "ordered.mp4"}}},
+                                       {"enabled", true}}).dump();
+        std::vector<uint8_t> plain;
+        appendU32(plain, 1);
+        appendU32(plain, static_cast<uint32_t>(item.size()));
+        plain.insert(plain.end(), item.begin(), item.end());
+        std::vector<uint8_t> cipher;
+        CHECK(keys.size() == 64 &&
+                  fppx_crypto::aesCbcEncrypt(fppx_crypto::AesKeyBits::Aes256, keys.data(), iv.data(),
+                                            plain.data(), plain.size(), cipher),
+              "模块顺序回归密文生成成功");
+        std::vector<uint8_t> encInfo = {FPPX2_ALGO_AES256_CBC, FPPX2_KDF_PBKDF2_SHA256,
+                                        0, 0, 0, 1, FPPX2_MAC_HMAC_SHA256,
+                                        0, 16, 0, 16, 0, FPPX2_MAC_LEN_SHA256};
+        encInfo.insert(encInfo.end(), salt.begin(), salt.end());
+        encInfo.insert(encInfo.end(), iv.begin(), iv.end());
+
+        auto buildOrdered = [&](const std::vector<uint8_t>& order, bool encrypted, int indexKind) {
+            struct Module { uint8_t id; std::vector<uint8_t> load; };
+            std::vector<Module> modules;
+            for (uint8_t id : order) {
+                std::vector<uint8_t> load;
+                switch (id) {
+                    case FPPX2_MODULE_DESC: load = {'o', 'r', 'd', 'e', 'r'}; break;
+                    case FPPX2_MODULE_ENCRYPTED:
+                        load = encrypted ? encInfo : std::vector<uint8_t>{FPPX2_ENCRYPT_NONE};
+                        break;
+                    case FPPX2_MODULE_PAYLOAD: load = encrypted ? cipher : plain; break;
+                    case FPPX2_MODULE_MAC: load.resize(FPPX2_MAC_LEN_SHA256); break;
+                    case FPPX2_MODULE_CRC32: load.resize(4); break;
+                    case FPPX2_MODULE_END: break;
+                    default: load = {0xab}; break;
+                }
+                modules.push_back({id, load});
+            }
+            if (indexKind != 0) {
+                const uint32_t count = static_cast<uint32_t>(modules.size() + 1);
+                const uint32_t indexSize = FPPX2_MODULE_HEADER_LEN + FPPX2_INDEX_HEADER_LEN +
+                                           FPPX2_INDEX_STRIDE * count;
+                // Kind 2 keeps a complete frame but forces the old linear fallback.
+                std::vector<uint8_t> index = {static_cast<uint8_t>(indexKind == 2 ? 0 :
+                                                                  FPPX2_INDEX_VERSION),
+                                               FPPX2_INDEX_STRIDE, 0, 0};
+                appendU32(index, count);
+                index.push_back(FPPX2_MODULE_INDEX);
+                appendU32(index, 6);
+                appendU32(index, indexSize);
+                uint32_t offset = 6 + indexSize;
+                for (const auto& module : modules) {
+                    const uint32_t size = FPPX2_MODULE_HEADER_LEN +
+                                          static_cast<uint32_t>(module.load.size());
+                    index.push_back(module.id);
+                    appendU32(index, offset);
+                    appendU32(index, size);
+                    offset += size;
+                }
+                modules.insert(modules.begin(), Module{FPPX2_MODULE_INDEX, index});
+            }
+            std::vector<uint8_t> bytes = {'F', 'P', 'P', 'X', FPPX2_MARKER, FPPX2_MODE_QUICK};
+            for (const auto& module : modules) {
+                auto load = module.load;
+                if (module.id == FPPX2_MODULE_MAC) {
+                    fppx_crypto::hmacSha256(keys.data() + 32, 32, bytes.data(), bytes.size(),
+                                           load.data());
+                } else if (module.id == FPPX2_MODULE_CRC32) {
+                    load.clear();
+                    appendU32(load, fppxCrc32(bytes.data(), bytes.size()));
+                }
+                bytes.push_back(module.id);
+                appendU32(bytes, static_cast<uint32_t>(load.size()));
+                bytes.insert(bytes.end(), load.begin(), load.end());
+            }
+            return bytes;
+        };
+        auto hasOrderError = [](const Fppx2Result& result) {
+            return !result.success && !result.needPassword &&
+                   std::any_of(result.errors.begin(), result.errors.end(), [](const std::string& e) {
+                       return e.find("模块顺序异常") != std::string::npos;
+                   });
+        };
+        auto checkOrder = [&](const std::string& name, const std::vector<uint8_t>& order,
+                              bool encrypted, int indexKind, bool valid) {
+            const std::string tag = name + "_" + std::to_string(indexKind);
+            const fs::path path = tmpFile("module_order_" + tag + ".fppx");
+            writeBin(path, buildOrdered(order, encrypted, indexKind));
+            const Fppx2Result result = fppx2Import(path.string(), false, orderPassword);
+            if (valid) {
+                CHECK(result.success && result.quickItems.size() == 1,
+                      ("兼容模块顺序仍可导入: " + tag).c_str());
+            } else {
+                CHECK(hasOrderError(result), ("越过校验边界的模块被拒绝: " + tag).c_str());
+                CHECK(hasOrderError(fppx2Import(path.string(), true, orderPassword)),
+                      ("强制导入不能跳过模块顺序校验: " + tag).c_str());
+                if (encrypted)
+                    CHECK(hasOrderError(fppx2Import(path.string(), false)),
+                          ("模块顺序错误在请求口令前报告: " + tag).c_str());
+            }
+            if (indexKind != 0) {
+                const bool fellBack = std::any_of(result.warnings.begin(), result.warnings.end(),
+                                                  [](const std::string& warning) {
+                    return warning.find("回退线性扫描") != std::string::npos;
+                });
+                CHECK(fellBack == (indexKind == 2), ("模块顺序回归使用预期索引路径: " + tag).c_str());
+            }
+        };
+        for (int indexKind : {0, 1, 2}) {
+            for (bool encrypted : {false, true}) {
+                std::vector<uint8_t> normal = {FPPX2_MODULE_DESC, FPPX2_MODULE_ENCRYPTED,
+                                               FPPX2_MODULE_PAYLOAD};
+                if (encrypted) normal.push_back(FPPX2_MODULE_MAC);
+                normal.insert(normal.end(), {FPPX2_MODULE_CRC32, FPPX2_MODULE_END});
+                const std::string kind = encrypted ? "mac" : "crc";
+                checkOrder(kind + "_normal", normal, encrypted, indexKind, true);
+                // Ignored duplicates may follow the checksums: the protected first values win.
+                auto duplicates = normal;
+                duplicates.insert(duplicates.end() - 1, {FPPX2_MODULE_DESC, FPPX2_MODULE_ENCRYPTED,
+                                                         FPPX2_MODULE_PAYLOAD, FPPX2_MODULE_CRC32});
+                if (encrypted) duplicates.insert(duplicates.end() - 1, FPPX2_MODULE_MAC);
+                checkOrder(kind + "_duplicates", duplicates, encrypted, indexKind, true);
+                for (uint8_t id : {FPPX2_MODULE_DESC, FPPX2_MODULE_ENCRYPTED, FPPX2_MODULE_PAYLOAD}) {
+                    auto misplaced = normal;
+                    misplaced.erase(std::find(misplaced.begin(), misplaced.end(), id));
+                    const uint8_t boundary = encrypted ? FPPX2_MODULE_MAC : FPPX2_MODULE_CRC32;
+                    misplaced.insert(std::find(misplaced.begin(), misplaced.end(), boundary) + 1, id);
+                    checkOrder(kind + "_late_" + std::to_string(id), misplaced, encrypted,
+                               indexKind, false);
+                }
+            }
+            checkOrder("crc_before_mac", {FPPX2_MODULE_DESC, FPPX2_MODULE_ENCRYPTED,
+                                          FPPX2_MODULE_PAYLOAD, FPPX2_MODULE_CRC32,
+                                          FPPX2_MODULE_MAC, FPPX2_MODULE_END}, true, indexKind, false);
+            checkOrder("optional_missing", {FPPX2_MODULE_PAYLOAD, FPPX2_MODULE_END},
+                       false, indexKind, true);
+            checkOrder("unknown_extensions", {FPPX2_MODULE_DESC, FPPX2_MODULE_ENCRYPTED,
+                                              FPPX2_MODULE_PAYLOAD, 0x70, FPPX2_MODULE_MAC,
+                                              0x71, FPPX2_MODULE_CRC32, 0x72, FPPX2_MODULE_END},
+                       true, indexKind, true);
+        }
+    }
+
+    // Import actual wire data whose record order differs from its file IDs.
+    {
+        auto appendU32 = [](std::vector<uint8_t>& bytes, uint32_t value) {
+            for (int shift = 24; shift >= 0; shift -= 8)
+                bytes.push_back(static_cast<uint8_t>(value >> shift));
+        };
+        auto putU32 = [](std::vector<uint8_t>& bytes, size_t offset, uint32_t value) {
+            for (int i = 0; i < 4; ++i)
+                bytes[offset + i] = static_cast<uint8_t>(value >> (24 - 8 * i));
+        };
+        auto importPayload = [&](const std::string& name, const std::vector<uint8_t>& payload,
+                                 uint8_t mode = FPPX2_MODE_NODE_EDITOR, bool force = false) {
+            // The optional indexes are omitted, as in older valid v2 files.
+            std::vector<uint8_t> bytes = {'F', 'P', 'P', 'X', FPPX2_MARKER, mode};
+            auto module = [&](uint8_t id, const std::vector<uint8_t>& data) {
+                bytes.push_back(id);
+                appendU32(bytes, static_cast<uint32_t>(data.size()));
+                bytes.insert(bytes.end(), data.begin(), data.end());
+            };
+            module(FPPX2_MODULE_DESC, {});
+            module(FPPX2_MODULE_ENCRYPTED, {FPPX2_ENCRYPT_NONE});
+            module(FPPX2_MODULE_PAYLOAD, payload);
+            std::vector<uint8_t> crc;
+            appendU32(crc, fppxCrc32(bytes.data(), bytes.size()));
+            module(FPPX2_MODULE_CRC32, crc);
+            module(FPPX2_MODULE_END, {});
+            const fs::path path = tmpFile(name);
+            writeBin(path, bytes);
+            return fppx2Import(path.string(), force);
+        };
+        auto hasError = [](const Fppx2Result& result, const std::string& part) {
+            return std::any_of(result.errors.begin(), result.errors.end(), [&](const std::string& e) {
+                return e.find(part) != std::string::npos;
+            });
+        };
+        json graph = sampleGraph();
+        graph["connections"].push_back({{"from", "uuid-b"}, {"to", "uuid-c"}, {"kind", "control"}});
+        graph["logicBlocks"].push_back({{"id", "lb-map"}, {"childNodeIds", {"uuid-b"}}});
+        const fs::path source = tmpFile("record_mapping_source.fppx");
+        CHECK(exportGraph(graph, source.string()).success, "fileId 回归源文件生成成功");
+        const auto bytes = readBin(source);
+        size_t payloadOffset = 0;
+        uint32_t payloadLength = 0;
+        const bool found = findMod(bytes, FPPX2_MODULE_PAYLOAD, payloadOffset, payloadLength);
+        CHECK(found, "fileId 回归定位真实节点载荷");
+        if (found) {
+            size_t cursor = payloadOffset + 5;
+            cursor += FPPX2_INDEX_HEADER_LEN + FPPX2_INDEX_STRIDE * u32At(bytes, cursor + 4);
+            const uint32_t count = u32At(bytes, cursor);
+            cursor += 4;
+            std::vector<std::vector<uint8_t>> records;
+            for (uint32_t i = 0; i < count; ++i) {
+                const size_t size = 20 + u32At(bytes, cursor + 16);
+                records.emplace_back(bytes.begin() + cursor, bytes.begin() + cursor + size);
+                cursor += size;
+            }
+            const uint32_t logicCount = u32At(bytes, cursor);
+            CHECK(count == 3 && logicCount == 1, "fileId 回归源文件含3节点与1逻辑块");
+            const uint32_t logicSize = u32At(bytes, cursor + 4);
+            const std::string logicRaw(bytes.begin() + cursor + 8, bytes.begin() + cursor + 8 + logicSize);
+            auto makePayload = [&](const std::vector<std::vector<uint8_t>>& recs,
+                                   const std::string& logic) {
+                std::vector<uint8_t> payload;
+                appendU32(payload, static_cast<uint32_t>(recs.size()));
+                for (const auto& rec : recs) payload.insert(payload.end(), rec.begin(), rec.end());
+                appendU32(payload, 1);
+                appendU32(payload, static_cast<uint32_t>(logic.size()));
+                payload.insert(payload.end(), logic.begin(), logic.end());
+                return payload;
+            };
+            auto checkMapped = [&](const Fppx2Result& result) {
+                CHECK(result.success, "重排/非identity fileId 的真实文件导入成功");
+                if (!result.success) return;
+                std::set<std::string> edges;
+                for (const auto& edge : result.graph["connections"])
+                    edges.insert(edge["from"].get<std::string>() + ":" + edge["to"].get<std::string>() +
+                                 ":" + edge["kind"].get<std::string>());
+                CHECK(edges == std::set<std::string>({"uuid-a:uuid-b:data", "uuid-b:uuid-c:data",
+                                                     "uuid-b:uuid-c:control"}),
+                      "重排后数据与控制连线仍连接正确 UUID");
+                CHECK(result.graph["logicBlocks"][0]["childNodeIds"] == json::array({"uuid-b"}),
+                      "重排后逻辑块 child_ids 仍指向正确 UUID");
+            };
+            auto reordered = records;
+            std::reverse(reordered.begin(), reordered.end());
+            checkMapped(importPayload("reordered_records.fppx", makePayload(reordered, logicRaw)));
+            auto remapped = records;
+            const uint32_t fileIds[] = {2, 0, 1};
+            for (auto& record : remapped) {
+                putU32(record, 20, fileIds[u32At(record, 20)]);
+                size_t offset = 24;
+                for (int b = 0; b < FPPX2_CONN_BLOCK_COUNT; ++b) {
+                    const uint32_t size = u32At(record, offset);
+                    const uint32_t peers = u32At(record, offset + 4);
+                    for (uint32_t p = 0; p < peers; ++p)
+                        putU32(record, offset + 8 + 4 * p, fileIds[u32At(record, offset + 8 + 4 * p)]);
+                    offset += 4 + size;
+                }
+            }
+            json remappedLogic = json::parse(logicRaw);
+            remappedLogic["child_ids"] = json::array({fileIds[1]});
+            checkMapped(importPayload("remapped_file_ids.fppx", makePayload(remapped, remappedLogic.dump())));
+
+            for (const json& child : json::array({uint64_t(0x100000001ULL), int64_t(-4294967295LL), 1.5, true, "1"})) {
+                json invalidLogic = json::parse(logicRaw);
+                invalidLogic["child_ids"] = json::array({child});
+                const auto result = importPayload("logic_id_range.fppx", makePayload(records, invalidLogic.dump()));
+                CHECK(!result.success && hasError(result, "非法的节点文件 ID"),
+                      "逻辑块节点 ID 在收窄前拒绝越界数、负数及非整数");
+            }
+            auto hugeAttr = records;
+            size_t hugeAttrOffset = 24;
+            for (int b = 0; b < FPPX2_CONN_BLOCK_COUNT; ++b)
+                hugeAttrOffset += 4 + u32At(hugeAttr[1], hugeAttrOffset);
+            putU32(hugeAttr[1], hugeAttrOffset, std::numeric_limits<uint32_t>::max());
+            CHECK(!importPayload("oversized_attr.fppx", makePayload(hugeAttr, logicRaw)).success,
+                  "极大属性长度安全拒绝（32位 size_t 亦不得加法回绕）");
+
+            auto duplicate = records;
+            const std::string before = "uuid-b", after = "uuid-a";
+            auto uuid = std::search(duplicate[1].begin(), duplicate[1].end(), before.begin(), before.end());
+            CHECK(uuid != duplicate[1].end(), "重复 UUID 回归定位节点属性 id");
+            if (uuid != duplicate[1].end()) std::copy(after.begin(), after.end(), uuid);
+            for (bool force : {false, true}) {
+                const auto result = importPayload("duplicate_uuid.fppx", makePayload(duplicate, logicRaw),
+                                                  FPPX2_MODE_NODE_EDITOR, force);
+                CHECK(!result.success && hasError(result, "id 重复"), "重复 UUID 在普通及强制导入均拒绝");
+            }
+            auto badId = records;
+            putU32(badId[0], 20, count);
+            const auto invalidId = importPayload("out_of_range_file_id.fppx", makePayload(badId, logicRaw));
+            CHECK(!invalidId.success && hasError(invalidId, "文件 ID 超出范围"), "越界 fileId 在数组写入前拒绝");
+
+            const fs::path legacySource = tmpFile("bounded_legacy_source.fppx");
+            CHECK(fppxLegacyExport({{"path", legacySource.string()}, {"graph", sampleGraph()}}).success,
+                  "JSON 限深 legacy 源文件生成成功");
+            const auto legacyHeader = readBin(legacySource);
+            auto importLegacyJson = [&](const std::string& raw) {
+                auto file = legacyHeader;
+                const size_t dataOffset = 11 + (static_cast<size_t>(file[9]) << 8) + file[10];
+                file.resize(dataOffset + 4);
+                const auto gz = gzipCompress(reinterpret_cast<const uint8_t*>(raw.data()), raw.size());
+                putU32(file, dataOffset, static_cast<uint32_t>(gz.size()));
+                file.insert(file.end(), gz.begin(), gz.end());
+                const fs::path path = tmpFile("bounded_legacy_input.fppx");
+                writeBin(path, file);
+                return fppxLegacyImport(path.string());
+            };
+            json duplicateLegacy = sampleGraph();
+            duplicateLegacy["nodes"][1]["id"] = "uuid-a";
+            const auto badLegacy = importLegacyJson(duplicateLegacy.dump());
+            CHECK(!badLegacy.success && hasError(badLegacy, "id 重复"), "legacy 导入拒绝重复 UUID");
+
+            for (const json& malformed : json::array({json::array(), json::object(),
+                     json{{"nodes", json::object()}}, json{{"nodes", json::array({1})}},
+                     json{{"nodes", json::array({{{"type", 1}}})}},
+                     json{{"nodes", json::array({{{"type", "start"}, {"id", false}}})}},
+                     json{{"nodes", json::array({{{"type", "start"}, {"gateType", 2}}})}}})) {
+                bool threw = false;
+                Fppx2Result invalid;
+                try { invalid = importLegacyJson(malformed.dump()); }
+                catch (const std::exception&) { threw = true; }
+                CHECK(!threw && !invalid.success && !invalid.errors.empty(),
+                      "legacy 非法 JSON 字段结构返回错误而非泄漏异常");
+            }
+
+            // Raw JSON exercises each importer, without first using the exporter's parser/checks.
+            for (int depth : {16, 256}) {
+                const bool allowed = depth == 16;
+                const std::string nested = std::string(depth, '[') + "0" + std::string(depth, ']');
+                auto nestedRecords = records;
+                size_t attrOffset = 24;
+                for (int b = 0; b < FPPX2_CONN_BLOCK_COUNT; ++b)
+                    attrOffset += 4 + u32At(nestedRecords[1], attrOffset);
+                const std::string attr = "{\"id\":\"uuid-b\",\"params\":{\"extension\":" + nested + "}}";
+                nestedRecords[1].resize(attrOffset);
+                appendU32(nestedRecords[1], static_cast<uint32_t>(attr.size()));
+                nestedRecords[1].insert(nestedRecords[1].end(), attr.begin(), attr.end());
+                putU32(nestedRecords[1], 16, static_cast<uint32_t>(nestedRecords[1].size() - 20));
+                const auto nodeResult = importPayload("nested_node.fppx", makePayload(nestedRecords, logicRaw));
+                CHECK(nodeResult.success == allowed && (allowed || hasError(nodeResult, "JSON")),
+                      "节点属性 JSON 接受合理深度并拒绝超深嵌套");
+                const std::string logic = "{\"id\":\"lb-map\",\"child_ids\":[1],\"params\":{\"extension\":" + nested + "}}";
+                const auto logicResult = importPayload("nested_logic.fppx", makePayload(records, logic));
+                CHECK(logicResult.success == allowed && (allowed || hasError(logicResult, "JSON")),
+                      "逻辑块 JSON 接受合理深度并拒绝超深嵌套");
+                const std::string item = "{\"key\":\"video\",\"params\":{\"extension\":" + nested + "}}";
+                std::vector<uint8_t> quick;
+                appendU32(quick, 1);
+                appendU32(quick, static_cast<uint32_t>(item.size()));
+                quick.insert(quick.end(), item.begin(), item.end());
+                const auto quickResult = importPayload("nested_quick.fppx", quick, FPPX2_MODE_QUICK);
+                CHECK(quickResult.success == allowed && (allowed || hasError(quickResult, "JSON")),
+                      "快速参数 JSON 接受合理深度并拒绝超深嵌套");
+                std::string legacy = sampleGraph().dump();
+                legacy.pop_back();
+                legacy += ",\"extension\":" + nested + "}";
+                const auto legacyResult = importLegacyJson(legacy);
+                CHECK(legacyResult.success == allowed && (allowed || hasError(legacyResult, "JSON")),
+                      "legacy JSON 接受合理深度并拒绝超深嵌套");
+            }
+        }
+    }
+
+    // Embedded NUL must never make any public path operation target its C-string prefix.
+    {
+        const fs::path v2Source = tmpFile("nul_v2_source.fppx");
+        const bool v2Written = exportGraph(sampleGraph(), v2Source.string()).success;
+        CHECK(v2Written, "NUL 导入路径用 v2 前缀文件准备成功");
+        const std::string v2WithNul = v2Source.string() + '\0' + "ignored";
+        CHECK(!fppx2Import(v2WithNul, false).success, "v2 导入拒绝含 NUL 的路径");
+        CHECK(!fppxAutoImport(v2WithNul, false).success, "自动导入拒绝含 NUL 的路径");
+
+        const fs::path legacySource = tmpFile("nul_legacy_source.fppx");
+        const bool legacyWritten = fppxLegacyExport({{"path", legacySource.string()},
+                                                      {"graph", sampleGraph()}}).success;
+        CHECK(legacyWritten, "NUL 导入路径用 legacy 前缀文件准备成功");
+        const std::string legacyWithNul = legacySource.string() + '\0' + "ignored";
+        CHECK(!fppxLegacyImport(legacyWithNul).success, "legacy 导入拒绝含 NUL 的路径");
+        CHECK(!fppxAutoImport(legacyWithNul, false).success,
+              "自动路由到 legacy 时也拒绝含 NUL 的路径");
+
+        const std::vector<uint8_t> sentinel = {'s', 'a', 'f', 'e'};
+        const fs::path v2Target = tmpFile("nul_v2_target.fppx");
+        writeBin(v2Target, sentinel);
+        const std::string v2OutputWithNul = v2Target.string() + '\0' + "ignored";
+        CHECK(!exportGraph(sampleGraph(), v2OutputWithNul).success,
+              "v2 导出拒绝含 NUL 的路径");
+        CHECK(readBin(v2Target) == sentinel, "v2 NUL 导出没有覆盖前缀目标文件");
+
+        const fs::path legacyTarget = tmpFile("nul_legacy_target.fppx");
+        writeBin(legacyTarget, sentinel);
+        const std::string legacyOutputWithNul = legacyTarget.string() + '\0' + "ignored";
+        CHECK(!fppxLegacyExport({{"path", legacyOutputWithNul},
+                                 {"graph", sampleGraph()}}).success,
+              "legacy 导出拒绝含 NUL 的路径");
+        CHECK(readBin(legacyTarget) == sentinel,
+              "legacy NUL 导出没有覆盖前缀目标文件");
+    }
+
+    // Unknown 128-bit IDs must not alias a known type after uint64 truncation.
+    {
+        const fs::path source = tmpFile("wide_type_id_source.fppx");
+        CHECK(exportGraph(sampleGraph(), source.string()).success, "128位 ID 回归源文件生成成功");
+        std::vector<uint8_t> bytes = readBin(source);
+        size_t payloadOffset = 0;
+        size_t crcOffset = 0;
+        uint32_t payloadLength = 0, crcSize = 0;
+        CHECK(findMod(bytes, FPPX2_MODULE_PAYLOAD, payloadOffset, payloadLength),
+              "128位 ID 回归定位节点载荷");
+        const NodeTypeId lowId = makeTypeId(1);
+        const auto payloadBegin = bytes.begin() + static_cast<std::ptrdiff_t>(payloadOffset + 5);
+        const auto payloadEnd = payloadBegin + static_cast<std::ptrdiff_t>(payloadLength);
+        auto tid = std::search(payloadBegin, payloadEnd, lowId.begin(), lowId.end());
+        CHECK(tid != payloadEnd, "定位 avProcess 的 16B 类型 ID");
+        const bool hasCrc = findMod(bytes, FPPX2_MODULE_CRC32, crcOffset, crcSize);
+        CHECK(hasCrc, "128位 ID 回归定位 CRC 模块");
+        if (tid != payloadEnd && hasCrc) {
+            const size_t tidOffset = static_cast<size_t>(std::distance(bytes.begin(), tid));
+            bytes[tidOffset + 7] = 1; // 0x0000000000000001_0000000000000001
+            const uint32_t crc = fppxCrc32(bytes.data(), crcOffset);
+            for (int i = 0; i < 4; ++i)
+                bytes[crcOffset + 5 + i] = static_cast<uint8_t>(crc >> (24 - i * 8));
+            const fs::path bad = tmpFile("wide_type_id_bad.fppx");
+            writeBin(bad, bytes);
+            const Fppx2Result imported = fppx2Import(bad.string(), true);
+            bool rangeError = false;
+            for (const auto& error : imported.errors)
+                if (error.find("64 位范围") != std::string::npos) rangeError = true;
+            CHECK(!imported.success && rangeError,
+                  "未知 128位 ID 被明确拒绝，而不映射为已知 ID 1");
+        }
+    }
 
     // 直接修改合法文件属性并重算 CRC，确保导入不依赖导出侧的关卡。
     {
@@ -746,6 +1277,35 @@ int main() {
         CHECK(findMod(b, FPPX2_MODULE_DESC, descOff, descLen), "能定位 0x01");
         std::string desc(reinterpret_cast<const char*>(b.data() + descOff + 5), descLen);
         CHECK(desc == "加密配置", "介绍文本保持明文（设计边界）");
+    }
+
+    // A file with an unknown algorithm must fail before requesting a password.
+    {
+        const fs::path source = tmpFile("unknown_enc_algo_source.fppx");
+        const Fppx2Result exported = fppx2Export({{"path", source.string()},
+                                                   {"mode", 1},
+                                                   {"graph", sampleGraph()},
+                                                   {"encrypted", true},
+                                                   {"password", pwd}});
+        CHECK(exported.success, "未知加密算法回归源文件生成成功");
+        std::vector<uint8_t> bytes = readBin(source);
+        size_t encOffset = 0, crcOffset = 0;
+        uint32_t encSize = 0, crcSize = 0;
+        const bool hasEnc = findMod(bytes, FPPX2_MODULE_ENCRYPTED, encOffset, encSize);
+        const bool hasCrc = findMod(bytes, FPPX2_MODULE_CRC32, crcOffset, crcSize);
+        CHECK(hasEnc && hasCrc, "未知加密算法回归定位加密信息与CRC");
+        if (hasEnc && hasCrc) {
+            bytes[encOffset + 5] = 0x03;
+            const uint32_t crc = fppxCrc32(bytes.data(), crcOffset);
+            for (int i = 0; i < 4; ++i)
+                bytes[crcOffset + 5 + i] = static_cast<uint8_t>(crc >> (24 - i * 8));
+            const fs::path malformed = tmpFile("unknown_enc_algo.fppx");
+            writeBin(malformed, bytes);
+            const Fppx2Result imported = fppx2Import(malformed.string(), false);
+            CHECK(!imported.success && !imported.needPassword && !imported.errors.empty() &&
+                      imported.errors.front().find("不支持的加密方式") != std::string::npos,
+                  "未知算法被拒绝且不误报 need_password");
+        }
     }
 
     // ── 14. 空口令一律拒绝 ──
@@ -1188,6 +1748,64 @@ int main() {
         }
         // 读端兜底由导入路径调用 fppx2IsValidUtf8（GBK 转码在 Windows 分支），
         // 校验函数向量已覆盖判定本身；端到端 GBK 用例依赖本地代码页，不在此断言。
+    }
+
+    // Validate integer fields before narrowing to the on-disk representation.
+    {
+        const fs::path target = tmpFile("integer_range_preserved.fppx");
+        const std::vector<uint8_t> sentinel = {'s', 'a', 'f', 'e'};
+        writeBin(target, sentinel);
+        for (const json& value : json::array({uint64_t(0x100000001ULL), int64_t(-4294967295LL),
+                                             1.5, true, "1"})) {
+            const auto mode = fppx2Export({{"path", target.string()}, {"mode", value}, {"graph", sampleGraph()}});
+            CHECK(!mode.success && !mode.errors.empty(), "mode 必须为范围内的整数，不接受收窄别名");
+            const auto algo = fppx2Export({{"path", target.string()}, {"graph", sampleGraph()},
+                {"encrypted", true}, {"password", "test"}, {"encrypt_algo", value}});
+            CHECK(!algo.success && !algo.errors.empty(), "encrypt_algo 在32位收窄之前校验原始整数");
+            CHECK(readBin(target) == sentinel, "非法 mode/算法拒绝后原文件保留");
+        }
+    }
+
+    // A pending export owns one complete write; misuse cannot publish partial bytes or leak it.
+    {
+        const fs::path target = tmpFile("pending_export_state.fppx");
+        const std::vector<uint8_t> first = {'f', 'i', 'r', 's', 't'};
+        const std::vector<uint8_t> second = {'s', 'e', 'c', 'o', 'n', 'd'};
+        writeBin(target, second);
+        std::string error;
+        fs::path temporary;
+        {
+            fppx_detail::PendingExport pending(target);
+            CHECK(!pending.commit(error) && readBin(target) == second, "未写入的临时文件不可发布");
+            CHECK(pending.write(first, error), "临时文件首次完整写入成功");
+            temporary = fs::u8path(pending.path());
+            CHECK(!pending.write(second, error) && fs::u8path(pending.path()) == temporary &&
+                      readBin(temporary) == first, "拒绝重复 write 并保留最初临时文件的所有权与内容");
+        }
+        CHECK(!fs::exists(temporary) && readBin(target) == second, "不 commit 时析构清理唯一临时文件并保留目标");
+        {
+            fppx_detail::PendingExport pending(target);
+            CHECK(pending.write(first, error) && pending.commit(error), "完整临时文件仍可正常发布");
+            CHECK(!pending.commit(error) && readBin(target) == first, "重复 commit 不会改变已发布文件");
+        }
+        {
+            fppx_detail::PendingExport pending(tmpFile("nonexistent_pending_parent") / "file.fppx");
+            CHECK(!pending.write(first, error) && !pending.commit(error), "创建失败的临时文件不可发布");
+        }
+    }
+
+    // Shared semantic validation must guard invalid indices even for direct internal callers.
+    {
+        std::vector<fppx_detail::VNode> nodes;
+        std::vector<std::string> errors, warnings;
+        fppx_detail::buildVNodesFromJson(sampleGraph()["nodes"], nodes, errors, warnings);
+        fppx_detail::validateGraphSemantics(nodes, {{-1, 1, false}, {1, 3, false}}, errors, warnings);
+        CHECK(std::count(errors.begin(), errors.end(), "连线节点索引超出范围") == 2,
+              "语义校验安全拒绝负数与越界节点索引");
+        errors.clear();
+        fppx_detail::validateLogicBlocks(json::array({{{"childNodeIds", {"invalid"}}}}),
+                                        {{"invalid", -1}}, nodes, errors);
+        CHECK(!errors.empty(), "逻辑块校验拒绝映射中的越界节点索引");
     }
 
     std::printf("== %d passed, %d failed ==\n", g_passed, g_failed);

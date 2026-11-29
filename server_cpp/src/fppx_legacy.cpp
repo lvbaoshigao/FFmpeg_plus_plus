@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <set>
 #include <vector>
 
 #ifdef _WIN32
@@ -74,10 +75,14 @@ Fppx2Result fppxLegacyExport(const json& params) {
         r.errors.push_back("缺少保存路径 path");
         return r;
     }
+    if (path.find('\0') != std::string::npos) {
+        r.errors.push_back("路径不能包含 NUL 字节");
+        return r;
+    }
     // 旧版格式已冻结：结构上没有任何位置存放加密字段，明文拒收
     // "旧版 + 加密"这种自相矛盾的状态（规范 §10 兼容矩阵）。
     if (params.value("encrypted", false)) {
-        r.errors.push_back("旧版格式不支持加密，请改用新版 (Beta) 存储格式");
+        r.errors.push_back("旧版格式不支持加密，请改用新版存储格式");
         return r;
     }
     std::string description = params.value("description", std::string(""));
@@ -169,6 +174,10 @@ Fppx2Result fppxLegacyExport(const json& params) {
 
 Fppx2Result fppxLegacyImport(const std::string& path) {
     Fppx2Result r;
+    if (path.find('\0') != std::string::npos) {
+        r.errors.push_back("路径不能包含 NUL 字节");
+        return r;
+    }
 
     std::vector<uint8_t> bytes;
     std::string err;
@@ -208,7 +217,7 @@ Fppx2Result fppxLegacyImport(const std::string& path) {
     uint32_t dataLen = 0;
     for (int i = 0; i < 4; ++i)
         dataLen = (dataLen << 8) | bytes[dataLenOffset + i];
-    if (bytes.size() < dataLenOffset + 4 + static_cast<size_t>(dataLen)) {
+    if (dataLen > bytes.size() - dataLenOffset - 4) {
         r.errors.push_back("文件被截断（数据区声明 " + std::to_string(dataLen) + " 字节）");
         return r;
     }
@@ -242,16 +251,36 @@ Fppx2Result fppxLegacyImport(const std::string& path) {
     }
     json parsed;
     try {
-        parsed = json::parse(plain.begin(), plain.end());
+        parsed = fd::parseJsonBounded(plain.data(), plain.size());
     } catch (const std::exception&) {
         r.errors.push_back("配置 JSON 解析失败");
         return r;
     }
 
     if (mode == LEGACY_MODE_NODE_EDITOR) {
+        if (!parsed.is_object() || !parsed.contains("nodes") || !parsed["nodes"].is_array()) {
+            r.errors.push_back("配置载荷结构非法（需要节点数组 nodes）");
+            return r;
+        }
         // 未知节点类型检查（与 Dart 相同的判定与文案）
         // 注册表覆盖全部 PipelineStepType 名 + 门（门在旧格式 JSON 里 type 也是 start）
-        for (const auto& n : parsed.value("nodes", json::array())) {
+        std::set<std::string> uuids;
+        for (const auto& n : parsed["nodes"]) {
+            if (!n.is_object()) {
+                r.errors.push_back("配置节点必须是 JSON 对象");
+                continue;
+            }
+            bool validFields = true;
+            for (const char* key : {"id", "type", "gate", "gateType"}) {
+                if (n.contains(key) && !n[key].is_string()) {
+                    r.errors.push_back(std::string("配置节点字段必须是字符串: ") + key);
+                    validFields = false;
+                }
+            }
+            if (!validFields) continue;
+            const std::string uuid = n.value("id", std::string(""));
+            if (!uuid.empty() && !uuids.insert(uuid).second)
+                r.errors.push_back("节点 id 重复: " + fd::shortId(uuid));
             std::string typeName = n.value("type", std::string(""));
             std::string gate = n.value("gate", n.value("gateType", std::string("")));
             bool okType = false;

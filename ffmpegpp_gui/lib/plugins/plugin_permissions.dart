@@ -61,9 +61,18 @@ class PluginInvocationBudget {
   }
 
   Future<T> wait<T>(Future<T> future, void Function() checkActive) async {
-    check(checkActive);
+    final Duration timeout;
+    try {
+      check(checkActive);
+      timeout = Duration(milliseconds: remainingMs);
+    } catch (_) {
+      // The caller already started this operation. An early cancellation or
+      // exhausted budget must still handle its eventual asynchronous failure.
+      unawaited(future.then<void>((_) {}, onError: (Object _, StackTrace _) {}));
+      rethrow;
+    }
     final result = await future.timeout(
-      Duration(milliseconds: remainingMs),
+      timeout,
       onTimeout: () {
         throw const PluginException(
           'Plugin invocation timed out.',

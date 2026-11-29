@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <functional>
 #include "nlohmann/json.hpp"
 
 namespace ffmpegpp {
@@ -13,9 +14,9 @@ struct ProbeResult {
 };
 
 // 探测视频文件信息
-ProbeResult probeVideo(const std::string& filepath);
+ProbeResult probeVideo(const std::string& filepath, const std::function<bool()>& isCancelled = {});
 
 // 通用探测（返回原始 ffprobe JSON）
-ProbeResult probeFile(const std::string& filepath);
+ProbeResult probeFile(const std::string& filepath, const std::function<bool()>& isCancelled = {});
 
 } // namespace ffmpegpp

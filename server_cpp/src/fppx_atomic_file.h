@@ -43,6 +43,11 @@ public:
     std::string path() const { return temp_.u8string(); }
 
     bool write(const std::vector<uint8_t>& data, std::string& err) {
+        if (writeAttempted_) {
+            err = "导出临时文件不能重复写入";
+            return false;
+        }
+        writeAttempted_ = true;
         // Random names avoid collisions; exclusive creation establishes ownership.
         for (int attempt = 0; attempt < 32; ++attempt) {
             uint8_t random[16];
@@ -110,10 +115,15 @@ public:
             err = "导出临时文件刷新或关闭失败，原文件未更改";
             return false;
         }
+        ready_ = true;
         return true;
     }
 
     bool commit(std::string& err) {
+        if (!owned_ || !ready_) {
+            err = "导出临时文件尚未完整写入，原文件未更改";
+            return false;
+        }
         // No remove(destination) fallback: failure must leave the old file intact.
         // A single same-directory rename also prevents cross-process partial files.
 #ifdef _WIN32
@@ -148,6 +158,8 @@ private:
     std::filesystem::path target_;
     std::filesystem::path temp_;
     bool owned_ = false;
+    bool writeAttempted_ = false;
+    bool ready_ = false;
 #ifdef _WIN32
     HANDLE handle_ = INVALID_HANDLE_VALUE;
 #else

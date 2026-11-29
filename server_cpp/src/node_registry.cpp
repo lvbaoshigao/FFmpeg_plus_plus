@@ -14,11 +14,20 @@ NodeTypeId makeTypeId(uint64_t v) {
 }
 
 std::string typeIdToDec(const NodeTypeId& id) {
-    unsigned long long v = 0;
-    for (int i = 0; i < 16; ++i) v = (v << 8) | id[i];
-    char buf[32];
-    std::snprintf(buf, sizeof(buf), "%llu", static_cast<unsigned long long>(v));
-    return buf;
+    std::string decimal = "0";
+    for (uint8_t byte : id) {
+        unsigned int carry = byte;
+        for (auto it = decimal.rbegin(); it != decimal.rend(); ++it) {
+            const unsigned int value = static_cast<unsigned int>(*it - '0') * 256 + carry;
+            *it = static_cast<char>('0' + value % 10);
+            carry = value / 10;
+        }
+        while (carry != 0) {
+            decimal.insert(decimal.begin(), static_cast<char>('0' + carry % 10));
+            carry /= 10;
+        }
+    }
+    return decimal;
 }
 
 namespace {
