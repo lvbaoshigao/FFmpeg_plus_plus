@@ -124,7 +124,7 @@ const double kQueueFsSection = 13;
 ///
 /// 改造前是「有的地方 16、有的地方 8、靠 Divider 撑」，六个区块的节奏完全不一致；
 /// 统一成一个常量，靠 _SectionTitle 的字号层级而不是间距差来表达分组关系。
-const double kQueuePanelGap = 14;
+const double kQueuePanelGap = 12;
 
 /// 任务卡片：双进度条 + 可展开的节点微型画布
 class TaskCard extends StatelessWidget {
@@ -560,9 +560,8 @@ class TaskCard extends StatelessWidget {
     final hasLogs =
         task.command != null || task.logLines.isNotEmpty || task.error != null;
 
-    // 移动端（底部详情面板）走另一套排布：顶部是「运行节点视口」，
-    // 下面把原有全部字段拆进「基本信息 / 高级」两栏，一个字段都不少。
-    // 桌面端保持原来的单列内联展开。
+    // 移动端（底部详情面板）按宽度切换为窄屏分区或双栏；字段与桌面一致。
+    // 桌面端保留内联展开，并在宽卡片中并排显示文件信息和技术参数。
     if (mobile) {
       return _expandedMobile(
         s,
@@ -580,7 +579,7 @@ class TaskCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Divider(height: 20),
+          const Divider(height: 16),
 
           // ① 概览
           _SummaryBar(task: task, scheme: scheme, s: s),
@@ -622,36 +621,85 @@ class TaskCard extends StatelessWidget {
             ),
           ],
 
-          // ④ 文件信息
+          // ④ 文件信息与技术参数在宽卡片中并排，保留全部字段并缩短详情高度。
           const SizedBox(height: kQueuePanelGap),
-          _SectionTitle(
-            icon: Icons.folder_outlined,
-            title: s.qFileInfo,
-            scheme: scheme,
-          ),
-          const SizedBox(height: 8),
-          _FileInfoPanel(task: task, s: s, scheme: scheme),
-
-          // ⑤ 技术参数
-          const SizedBox(height: kQueuePanelGap),
-          _SectionTitle(icon: Icons.speed, title: s.qTechStats, scheme: scheme),
-          const SizedBox(height: 8),
-          _StatsGrid(
-            stats: [
-              (s.qFps, _dashIfNa(task.fps, s.isZh), Icons.videocam_outlined),
-              (s.qBitrate, _dashIfNa(task.bitrate, s.isZh), Icons.trending_up),
-              (
-                s.qSize,
-                task.outputSize == null ? s.qNone : task.outputSizeStr,
-                Icons.storage,
-              ),
-              (
-                s.qFrames,
-                task.frame > 0 ? '${task.frame}' : s.qNone,
-                Icons.filter_frames,
-              ),
-            ],
-            scheme: scheme,
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final fileInfo = KeyedSubtree(
+                key: const ValueKey('task-file-info-section'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _SectionTitle(
+                      icon: Icons.folder_outlined,
+                      title: s.qFileInfo,
+                      scheme: scheme,
+                    ),
+                    const SizedBox(height: 6),
+                    _FileInfoPanel(task: task, s: s, scheme: scheme),
+                  ],
+                ),
+              );
+              final techStats = KeyedSubtree(
+                key: const ValueKey('task-tech-stats-section'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _SectionTitle(
+                      icon: Icons.speed,
+                      title: s.qTechStats,
+                      scheme: scheme,
+                    ),
+                    const SizedBox(height: 6),
+                    _StatsGrid(
+                      stats: [
+                        (
+                          s.qFps,
+                          _dashIfNa(task.fps, s.isZh),
+                          Icons.videocam_outlined,
+                        ),
+                        (
+                          s.qBitrate,
+                          _dashIfNa(task.bitrate, s.isZh),
+                          Icons.trending_up,
+                        ),
+                        (
+                          s.qSize,
+                          task.outputSize == null
+                              ? s.qNone
+                              : task.outputSizeStr,
+                          Icons.storage,
+                        ),
+                        (
+                          s.qFrames,
+                          task.frame > 0 ? '${task.frame}' : s.qNone,
+                          Icons.filter_frames,
+                        ),
+                      ],
+                      scheme: scheme,
+                    ),
+                  ],
+                ),
+              );
+              if (constraints.maxWidth >= 680) {
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: fileInfo),
+                    const SizedBox(width: 12),
+                    Expanded(child: techStats),
+                  ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  fileInfo,
+                  const SizedBox(height: kQueuePanelGap),
+                  techStats,
+                ],
+              );
+            },
           ),
 
           // ⑥ 命令与日志
@@ -670,11 +718,10 @@ class TaskCard extends StatelessWidget {
     );
   }
 
-  /// 移动端详情：顶部「运行节点视口」+ 基本信息 / 高级 两栏。
+  /// 移动端详情：活动任务显示运行节点视口；窄屏用分区切换避免长列堆叠。
   ///
-  /// 字段与桌面端完全一致（概览、错误、文件信息、技术参数、流水线、命令/日志），
-  /// 只是重新分组：左栏 = 基本信息（概览 / 文件 / 技术参数），
-  /// 右栏 = 高级（流水线全量节点 / 命令与日志）。
+  /// 字段与桌面端完全一致（概览、错误、文件信息、技术参数、流水线、命令/日志）。
+  /// 中等宽度保留「基本信息 / 高级」两栏；窄屏默认打开文件信息分区。
   Widget _expandedMobile(
     AppStrings s,
     ColorScheme scheme, {
@@ -702,17 +749,18 @@ class TaskCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const SizedBox(height: 4),
-          // ① 运行节点视口：类似地图，放大到正在处理的节点，
-          //    且视野必须包含所有运行中的节点（见 RunningNodeViewport）。
-          RunningNodeViewport(
-            calls: calls,
-            progresses: task.callProgresses,
-            currentIndex: task.currentCallIndex,
-            status: task.status,
-            progress: task.progress,
-            zh: zh,
-          ),
+          if (task.status != TaskStatus.completed) ...[
+            const SizedBox(height: 4),
+            // ① 运行节点视口：仅处理尚未完成的任务，避免与流水线分区重复占高。
+            RunningNodeViewport(
+              calls: calls,
+              progresses: task.callProgresses,
+              currentIndex: task.currentCallIndex,
+              status: task.status,
+              progress: task.progress,
+              zh: zh,
+            ),
+          ],
           // ② 错误（仅失败）
           if (task.status == TaskStatus.failed && task.error != null) ...[
             const SizedBox(height: kQueuePanelGap),
@@ -724,6 +772,64 @@ class TaskCard extends StatelessWidget {
               final stacked =
                   constraints.maxWidth < 560 ||
                   MediaQuery.textScalerOf(context).scale(14) > 21;
+              if (stacked) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _SummaryBar(task: task, scheme: scheme, s: s),
+                    const SizedBox(height: 10),
+                    _MobileDetailsSwitcher(
+                      scheme: scheme,
+                      sections: [
+                        _MobileDetailSection(
+                          title: s.qFileInfo,
+                          child: _FileInfoPanel(
+                            task: task,
+                            s: s,
+                            scheme: scheme,
+                          ),
+                        ),
+                        if (hasPipeline)
+                          _MobileDetailSection(
+                            title: s.qPipeline,
+                            child: _PanelBox(
+                              padding: const EdgeInsets.all(10),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  _NodeTimeline(
+                                    calls: calls,
+                                    progresses: task.callProgresses,
+                                    currentIndex: task.currentCallIndex,
+                                    status: task.status,
+                                    zh: zh,
+                                  ),
+                                  const SizedBox(height: 8),
+                                  _PipelineLegend(scheme: scheme, s: s),
+                                ],
+                              ),
+                            ),
+                          ),
+                        _MobileDetailSection(
+                          title: s.qTechStats,
+                          child: _StatsGrid(stats: stats, scheme: scheme),
+                        ),
+                        if (hasLogs)
+                          _MobileDetailSection(
+                            title: s.qAdvanced,
+                            child: _LogsPanel(
+                              command: task.command,
+                              logLines: task.logLines,
+                              error: task.error,
+                              scheme: scheme,
+                              s: s,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                );
+              }
               final basic = _detailColumn(
                 title: zh ? '基本信息' : 'Basic info',
                 icon: Icons.info_outline,
@@ -967,8 +1073,8 @@ class TaskDetails extends StatelessWidget {
 
   final TaskInfo task;
 
-  /// 强制移动端排布（顶部运行节点视口 + 基本信息/高级两栏）。
-  /// null = 自动判定：移动平台或窄窗口（< 700dp）走两栏，桌面宽窗口保持单列。
+  /// 强制移动端排布（窄屏分区切换 / 较宽窗口双栏）。
+  /// null = 自动判定：移动平台或窄窗口（< 700dp）使用移动端排布，桌面宽窗口保持内联详情。
   /// 显式参数让 widget 测试不必伪造平台。
   final bool? mobile;
 
@@ -984,6 +1090,79 @@ class TaskDetails extends StatelessWidget {
       AppStrings.of(language),
       Theme.of(context).colorScheme,
       mobile: useMobile,
+    );
+  }
+}
+
+/// A compact, horizontally scrollable section selector for narrow task details.
+class _MobileDetailSection {
+  const _MobileDetailSection({required this.title, required this.child});
+
+  final String title;
+  final Widget child;
+}
+
+class _MobileDetailsSwitcher extends StatefulWidget {
+  const _MobileDetailsSwitcher({required this.sections, required this.scheme});
+
+  final List<_MobileDetailSection> sections;
+  final ColorScheme scheme;
+
+  @override
+  State<_MobileDetailsSwitcher> createState() => _MobileDetailsSwitcherState();
+}
+
+class _MobileDetailsSwitcherState extends State<_MobileDetailsSwitcher> {
+  int _selectedIndex = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final selectedIndex = _selectedIndex < widget.sections.length
+        ? _selectedIndex
+        : 0;
+    final selectedSection = widget.sections[selectedIndex];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (var index = 0; index < widget.sections.length; index++) ...[
+                if (index > 0) const SizedBox(width: 8),
+                ChoiceChip(
+                  label: Text(
+                    widget.sections[index].title,
+                    maxLines: 1,
+                    softWrap: false,
+                  ),
+                  selected: index == selectedIndex,
+                  showCheckmark: false,
+                  selectedColor: widget.scheme.secondaryContainer,
+                  labelStyle: TextStyle(
+                    color: index == selectedIndex
+                        ? widget.scheme.onSecondaryContainer
+                        : widget.scheme.onSurfaceVariant,
+                    fontSize: kQueueFsLabel,
+                    fontWeight: index == selectedIndex
+                        ? FontWeight.w600
+                        : FontWeight.w500,
+                  ),
+                  side: BorderSide(
+                    color: widget.scheme.outlineVariant.withAlpha(110),
+                  ),
+                  onSelected: (_) => setState(() => _selectedIndex = index),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        KeyedSubtree(
+          key: ValueKey(selectedIndex),
+          child: selectedSection.child,
+        ),
+      ],
     );
   }
 }
