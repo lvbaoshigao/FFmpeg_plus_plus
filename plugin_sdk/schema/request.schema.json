@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FFmpeg++ plugin request context v1",
+  "description": "Common optional JSON context for all four business exports. Other per-entry request data and existing host capabilities remain valid. Older hosts may omit locale context.",
+  "type": "object",
+  "properties": {
+    "api_version": {
+      "const": 1
+    },
+    "plugin_id": {
+      "type": "string"
+    },
+    "host": {
+      "type": "object",
+      "properties": {
+        "api_version": {
+          "const": 1
+        },
+        "language": {
+          "type": "string",
+          "pattern": "^[a-z]{2,8}$",
+          "description": "Host-owned base UI language, for example zh or en."
+        },
+        "locale": {
+          "type": "string",
+          "maxLength": 63,
+          "pattern": "^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$",
+          "description": "Host-owned normalized locale, for example zh-Hant-TW. Fixed for a whole continuation sequence."
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

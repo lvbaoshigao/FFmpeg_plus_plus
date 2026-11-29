@@ -57,6 +57,7 @@ class PluginManager extends ChangeNotifier {
   final Directory root;
   final PluginRuntime runtime;
   final String appVersion;
+  final PluginLocaleProvider? localeProvider;
   final PluginStorage _storage;
   late final PluginPermissionHost _host;
   final PluginNodeCatalog _catalog;
@@ -74,6 +75,7 @@ class PluginManager extends ChangeNotifier {
     required this.root,
     required this.runtime,
     required this.appVersion,
+    this.localeProvider,
     PluginStorage? storage,
     PluginPermissionHost? permissionHost,
     PluginNodeCatalog? catalog,
@@ -82,6 +84,12 @@ class PluginManager extends ChangeNotifier {
     _host = permissionHost ?? PluginPermissionHost(_storage);
     PluginVersion.parse(appVersion);
   }
+
+  /// Current UI language; each call captures it for all continuation rounds.
+  PluginHostLocale get hostLocale =>
+      PluginHostLocale.fromLocale(localeProvider?.call() ?? 'en');
+  String get locale => hostLocale.locale;
+  String get language => hostLocale.language;
 
   bool get featureEnabled => _featureEnabled;
   List<InstalledPlugin> get plugins => _snapshot;
@@ -516,7 +524,7 @@ class PluginManager extends ChangeNotifier {
       _validateDependencies(pluginId, _records, requireVerified: true);
     }
 
-    final baseRequest = _copyJson(request)
+    final baseRequest = _withHostLocale(_copyJson(request), hostLocale)
       ..remove('continuation')
       ..remove('host_response');
     baseRequest['api_version'] = 1;
@@ -711,10 +719,14 @@ class PluginManager extends ChangeNotifier {
       _storage.modulePath(record.version, manifest.modulePath!),
       checkActive,
     );
+    final metadataRequest = _withHostLocale({
+      'api_version': 1,
+      'plugin_id': manifest.id,
+    }, hostLocale);
     final basic = await _invokeBounded(
       module,
       'Basic_info',
-      {'api_version': 1, 'plugin_id': manifest.id},
+      metadataRequest,
       manifest.limits,
       budget,
       checkActive,
@@ -732,7 +744,7 @@ class PluginManager extends ChangeNotifier {
       final response = await _invokeBounded(
         module,
         'Node_info',
-        {'api_version': 1, 'plugin_id': manifest.id},
+        metadataRequest,
         manifest.limits,
         budget,
         checkActive,
@@ -766,6 +778,20 @@ class PluginManager extends ChangeNotifier {
       }
     }
     checkActive();
+  }
+
+  static Map<String, dynamic> _withHostLocale(
+    Map<String, dynamic> request,
+    PluginHostLocale locale,
+  ) {
+    final host = request['host'];
+    if (host != null && host is! Map<String, dynamic>) {
+      throw const PluginException('Plugin host context must be an object.');
+    }
+    return {
+      ...request,
+      'host': {if (host is Map<String, dynamic>) ...host, ...locale.toJson()},
+    };
   }
 
   Future<Map<String, dynamic>> _invokeBounded(

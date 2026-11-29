@@ -13,12 +13,16 @@ class PluginForm extends StatefulWidget {
     required this.values,
     required this.onChanged,
     this.enabled = true,
+    this.language = 'en',
   });
 
   final List<Map<String, dynamic>> fields;
   final Map<String, dynamic> values;
   final ValueChanged<Map<String, dynamic>> onChanged;
   final bool enabled;
+
+  /// Host UI language used only for display labels.
+  final String language;
 
   @override
   State<PluginForm> createState() => _PluginFormState();
@@ -167,13 +171,14 @@ class _PluginFormState extends State<PluginForm> {
   }
 
   Widget _control(PluginFieldDefinition field) {
+    final label = field.displayLabel(widget.language);
     final value = _values[field.key];
     final error = _errors[field.key];
     if (field.type == 'boolean') {
       return SwitchListTile.adaptive(
         key: ValueKey('plugin_field_${field.key}'),
         contentPadding: EdgeInsets.zero,
-        title: Text(field.label),
+        title: Text(label),
         subtitle: error == null ? null : Text(error),
         value: value == true,
         onChanged: widget.enabled ? (v) => _change(field, v) : null,
@@ -192,7 +197,7 @@ class _PluginFormState extends State<PluginForm> {
                 opacity: widget.enabled ? 1 : 0.5,
                 child: OptionMenuBar<String>(
                   key: ValueKey('plugin_field_${field.key}'),
-                  label: field.label,
+                  label: label,
                   value: field.options.contains(value)
                       ? value as String
                       : field.options.first,
@@ -225,7 +230,7 @@ class _PluginFormState extends State<PluginForm> {
             ),
       maxLength: field.type == 'string' ? 16384 : 32,
       decoration: InputDecoration(
-        labelText: field.label,
+        labelText: label,
         errorText: error,
         counterText: '',
         helperText: field.min != null || field.max != null

@@ -79,6 +79,54 @@ Repeat `--source plugin.cpp --source filters.c` to override the example's config
 }
 ~~~
 
+### Localized display text and host language
+
+Keep the required legacy strings as defaults. Add optional `localizations`
+maps to `Basic_info` (`Name`, `Summary`), node declarations (`name`, `fun`),
+and field declarations (`label`). Example:
+
+~~~json
+{
+  "Basic_info": {
+    "Name": "My plugin", "Version": "1.0.0", "IsPreview": false,
+    "Summary": "Default description.",
+    "localizations": {
+      "zh": {"Name": "我的插件", "Summary": "中文说明。"},
+      "en": {"Summary": "English description."}
+    }
+  }
+}
+~~~
+
+Each map has at most 32 locale keys. Tags use a 2–8 letter base language,
+optional 1–8 letter/digit subtags separated by hyphens or underscores, and at
+most 63 characters. The host normalizes case and separators (e.g.
+`zh_hant_TW` becomes `zh-Hant-TW`). Text fields retain the limits of their
+legacy counterparts; translations cannot add IDs, parameter values, bounds,
+permissions or executable UI. Display fallback is per field: exact locale,
+parent tags, `en`, then the original string. A host may support fewer UI
+languages than a plugin declares.
+
+All four business requests include `host.language` (base language) and
+`host.locale` (full normalized tag). They are captured once per logical
+invocation, including its continuation rounds. The next invocation observes
+the latest UI language. Existing operation/FFmpeg capability fields remain in
+`host`. Use `fpp_json_lookup` with `FPP_HOST_LANGUAGE_PATH` or
+`FPP_HOST_LOCALE_PATH` from `ffmpegpp_plugin.h`, then
+`fpp_json_get_string` to read them. Older hosts may omit both fields; retain
+a default language. The optional common context is described by
+`schema/request.schema.json`; existing per-entry and capability fields are
+permitted by that schema. No new WASM import or export is needed.
+
+`Basic_info`, `Node_info` and `Node_editor_add` must return the same canonical
+metadata and complete translation maps as the manifest, independent of the
+request language. The builder generates these constants from the manifest.
+Existing manifests without translations remain valid. Older application
+versions reject unknown manifest fields, so packages using `localizations`
+must set `app_version` to a release that supports this additive manifest
+extension. ABI `api_version` and `format_version` remain 1; do not change
+node IDs, parameter meanings, or schema versions for display-only changes.
+
 ## Import and run
 
 1. In FFmpeg++, enable Settings → Experimental features → Plugins.

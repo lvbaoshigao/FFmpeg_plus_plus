@@ -1252,21 +1252,40 @@ Widget buildDetachedNodeEditor(PanelWindowStore store, PipelineNode node) {
     case PipelineStepType.plugin:
       final definition = node.pluginDisplayDefinition;
       final values = params['values'];
-      final editable = store.config.pluginsEnabled && store.props['pluginEditable'] == true;
-      editor = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(definition?.fun ?? (isZh ? '插件节点' : 'Plugin node')),
-        if (!editable) Text(isZh ? '插件未启用或不兼容；数据保持不变。' : 'Plugin unavailable; saved data is preserved.'),
-        const SizedBox(height: 8),
-        PluginForm(
-          fields: definition?.fields.map((field) => field.toJson()).toList() ?? [],
-          values: values is Map && values.keys.every((key) => key is String)
-              ? Map<String, dynamic>.from(values) : <String, dynamic>{},
-          enabled: editable,
-          onChanged: (next) {
-            if (editable) { params['values'] = next; onChanged(); }
-          },
-        ),
-      ]);
+      final editable =
+          store.config.pluginsEnabled && store.props['pluginEditable'] == true;
+      editor = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            definition?.displayDescription(isZh ? 'zh' : 'en') ??
+                (isZh ? '插件节点' : 'Plugin node'),
+          ),
+          if (!editable)
+            Text(
+              isZh
+                  ? '插件未启用或不兼容；数据保持不变。'
+                  : 'Plugin unavailable; saved data is preserved.',
+            ),
+          const SizedBox(height: 8),
+          PluginForm(
+            fields:
+                definition?.fields.map((field) => field.toJson()).toList() ??
+                [],
+            values: values is Map && values.keys.every((key) => key is String)
+                ? Map<String, dynamic>.from(values)
+                : <String, dynamic>{},
+            language: isZh ? 'zh' : 'en',
+            enabled: editable,
+            onChanged: (next) {
+              if (editable) {
+                params['values'] = next;
+                onChanged();
+              }
+            },
+          ),
+        ],
+      );
     case PipelineStepType.start:
       final containerName = store.props['containerName'] as String?;
       if (containerName != null) {

@@ -56,6 +56,124 @@ Map<String, dynamic> manifestJson({String id = 'org.example.volume'}) => {
 };
 
 void main() {
+  group('plugin display localizations', () {
+    test('legacy manifests retain their text and serialized shape', () {
+      final manifest = PluginManifest.fromJson(manifestJson());
+      expect(manifest.supportedLanguages, isEmpty);
+      expect(manifest.displayName('zh-CN'), manifest.name);
+      expect(manifest.displaySummary('zh-CN'), manifest.summary);
+      expect(
+        manifest.nodes.single.displayDescription('zh'),
+        'Change audio level',
+      );
+      expect(manifest.nodes.single.fields.first.displayLabel('zh'), 'Gain');
+      expect(manifest.basicInfo.toJson(), isNot(contains('localizations')));
+      expect(manifest.nodes.single.toJson(), isNot(contains('localizations')));
+    });
+
+    test(
+      'locale and field fallback preserve canonical metadata and snapshots',
+      () {
+        final json = manifestJson();
+        (json['Basic_info'] as Map)['localizations'] = {
+          'zh': {'Name': '音量', 'Summary': '中文说明'},
+          'ZH_hant': {'Summary': '繁體說明'},
+          'en': {'Summary': 'English description'},
+        };
+        final node = (json['Node_info'] as List).single as Map;
+        node['localizations'] = {
+          'zh': {'name': '音量节点', 'fun': '调整音量'},
+        };
+        (node['fields'] as List).first['localizations'] = {
+          'zh': {'label': '增益'},
+          'de': {'label': 'Verstärkung'},
+        };
+        final manifest = PluginManifest.fromJson(json);
+        expect(manifest.supportedLanguages, ['zh', 'zh-Hant', 'en', 'de']);
+        expect(manifest.displayName('zh-Hant-TW'), '音量');
+        expect(manifest.displaySummary('zh_hant_TW'), '繁體說明');
+        expect(manifest.displaySummary('zh-CN'), '中文说明');
+        expect(manifest.displaySummary('fr'), 'English description');
+        expect(manifest.displayName('fr'), 'Volume');
+        expect(manifest.displayName('invalid locale'), 'Volume');
+        expect(manifest.nodes.single.displayName('zh'), '音量节点');
+        expect(manifest.nodes.single.displayDescription('zh-CN'), '调整音量');
+        expect(
+          manifest.nodes.single.fields.first.displayLabel('de-DE'),
+          'Verstärkung',
+        );
+        expect(manifest.name, 'Volume');
+        expect(manifest.nodes.single.fields.first.validateValue(2), 2);
+        final restored = PluginManifest.fromJson(manifest.toJson());
+        expect(restored.toJson(), manifest.toJson());
+        expect(restored.displaySummary('zh-Hant'), '繁體說明');
+        final catalog = PluginNodeCatalog()..replaceAll([manifest]);
+        expect(
+          catalog.lookup(manifest.id, 'volume')!.displayDescription('zh'),
+          '调整音量',
+        );
+        (json['Basic_info'] as Map)['localizations']['zh']['Summary'] =
+            'mutated';
+        expect(manifest.displaySummary('zh'), '中文说明');
+        expect(
+          () => manifest.supportedLanguages.add('fr'),
+          throwsUnsupportedError,
+        );
+      },
+    );
+
+    test('display translations cannot extend executable declarations', () {
+      final invalid = [
+        {
+          'zh': {'Version': '2.0.0'},
+        },
+        {
+          'zh': {'Summary': 3},
+        },
+        {
+          'zh': {'Name': ' '},
+        },
+        {
+          'zh': {'Summary': 'x' * 4097},
+        },
+        {
+          'zh': {'Summary': 'bad\u0000text'},
+        },
+        {
+          'invalid locale': {'Summary': 'bad'},
+        },
+        {
+          'en-us': {'Summary': 'one'},
+          'en_US': {'Summary': 'two'},
+        },
+        {'zh': <String, dynamic>{}},
+        {
+          for (var i = 0; i < 33; i++) 'en-$i': {'Summary': 'Too many'},
+        },
+      ];
+      for (final translations in invalid) {
+        final json = manifestJson();
+        (json['Basic_info'] as Map)['localizations'] = translations;
+        expect(() => PluginManifest.fromJson(json), throwsFormatException);
+      }
+      final node = nodeJson()
+        ..['localizations'] = {
+          'zh': {'IsLogic': false},
+        };
+      expect(() => PluginNodeDefinition.fromJson(node), throwsFormatException);
+      final field = Map<String, dynamic>.from(
+        (nodeJson()['fields'] as List).first,
+      );
+      field['localizations'] = {
+        'zh': {'min': -100},
+      };
+      expect(
+        () => PluginFieldDefinition.fromJson(field),
+        throwsFormatException,
+      );
+    });
+  });
+
   group('manifest v1 contract', () {
     test('round trips declarations and defaults to denied capabilities', () {
       final manifest = PluginManifest.fromJson(manifestJson());

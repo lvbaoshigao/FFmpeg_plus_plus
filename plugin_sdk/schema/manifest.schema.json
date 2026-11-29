@@ -53,6 +53,9 @@
           "type": "string",
           "maxLength": 4096
         },
+        "localizations": {
+          "$ref": "#/$defs/basicLocalizations"
+        },
         "Author": {
           "type": "string",
           "minLength": 1,
@@ -188,6 +191,80 @@
     }
   ],
   "$defs": {
+    "basicLocalizations": {
+      "type": "object",
+      "maxProperties": 32,
+      "propertyNames": {
+        "type": "string",
+        "maxLength": 63,
+        "pattern": "^[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": false,
+        "properties": {
+          "Name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "Summary": {
+            "type": "string",
+            "maxLength": 4096
+          }
+        }
+      }
+    },
+    "nodeLocalizations": {
+      "type": "object",
+      "maxProperties": 32,
+      "propertyNames": {
+        "type": "string",
+        "maxLength": 63,
+        "pattern": "^[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "fun": {
+            "type": "string",
+            "maxLength": 4096
+          }
+        }
+      }
+    },
+    "fieldLocalizations": {
+      "type": "object",
+      "maxProperties": 32,
+      "propertyNames": {
+        "type": "string",
+        "maxLength": 63,
+        "pattern": "^[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "pattern": "\\S"
+          }
+        }
+      }
+    },
     "field": {
       "type": "object",
       "additionalProperties": false,
@@ -206,6 +283,9 @@
         "label": {
           "type": "string",
           "minLength": 1
+        },
+        "localizations": {
+          "$ref": "#/$defs/fieldLocalizations"
         },
         "type": {
           "enum": [
@@ -349,6 +429,9 @@
         "fun": {
           "type": "string",
           "maxLength": 4096
+        },
+        "localizations": {
+          "$ref": "#/$defs/nodeLocalizations"
         },
         "IsLogic": {
           "type": "boolean"

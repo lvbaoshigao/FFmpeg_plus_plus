@@ -336,7 +336,11 @@ void main() {
       expect(request['media_type'], 'audio');
       expect(request['input_media_type'], 'audio');
       expect(request['output_media_type'], 'video');
-      expect(request['host'], h.state.capabilities.toRequestHost());
+      expect(request['host'], {
+        ...h.state.capabilities.toRequestHost(),
+        'language': 'en',
+        'locale': 'en',
+      });
       expect(request.containsKey('input'), isFalse);
       expect(request.containsKey('output'), isFalse);
       expect(h.state.client.isTaskRunning('plugin-task'), isFalse);

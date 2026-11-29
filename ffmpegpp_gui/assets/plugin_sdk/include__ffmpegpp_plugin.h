@@ -7,6 +7,15 @@
 #endif
 
 #define FPP_API_VERSION 1
+/* All four business requests may include host.language (base language) and
+ * host.locale (canonical language/script/region tag), e.g. zh / zh-Hant-TW.
+ * Both are host-owned display context, fixed for a continuation sequence.
+ * Old hosts may omit them: use your default language when not present.
+ * Read with ffmpegpp_json.h: fpp_json_lookup(&root, FPP_HOST_LANGUAGE_PATH, &value).
+ * Metadata exports must still return canonical manifest data and optional
+ * localizations maps, never rewrite metadata according to the request locale. */
+#define FPP_HOST_LANGUAGE_PATH "host.language"
+#define FPP_HOST_LOCALE_PATH "host.locale"
 #define FPP_EXPORT(name) __attribute__((export_name(#name), used))
 #define FPP_IMPORT(name) __attribute__((import_module("ffmpegpp"), import_name(name)))
 typedef __INT32_TYPE__ fpp_i32;
