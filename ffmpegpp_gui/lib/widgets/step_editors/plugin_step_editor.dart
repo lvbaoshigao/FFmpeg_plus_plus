@@ -138,12 +138,16 @@ class _PluginStepEditorState extends State<PluginStepEditor> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          definition?.name ?? (widget.isZh ? '插件节点' : 'Plugin node'),
+          definition?.displayName(widget.isZh ? 'zh' : 'en') ??
+              (widget.isZh ? '插件节点' : 'Plugin node'),
           style: Theme.of(context).textTheme.titleSmall,
         ),
-        if (definition != null && definition.fun.isNotEmpty) ...[
+        if (definition != null &&
+            definition
+                .displayDescription(widget.isZh ? 'zh' : 'en')
+                .isNotEmpty) ...[
           const SizedBox(height: 6),
-          Text(definition.fun),
+          Text(definition.displayDescription(widget.isZh ? 'zh' : 'en')),
         ],
         const SizedBox(height: 6),
         SelectableText(
@@ -166,10 +170,16 @@ class _PluginStepEditorState extends State<PluginStepEditor> {
         PluginForm(
           fields: _fields,
           values: values,
+          language: widget.isZh ? 'zh' : 'en',
           enabled: enabled && ready && node.pluginCompatibilityIssue == null,
           onChanged: (next) {
             final live = node.pluginDefinition;
-            if (live == null || !enabled || !ready || node.pluginCompatibilityIssue != null) return;
+            if (live == null ||
+                !enabled ||
+                !ready ||
+                node.pluginCompatibilityIssue != null) {
+              return;
+            }
             try {
               node.params['values'] = live.validateValues(next);
               widget.onChanged();

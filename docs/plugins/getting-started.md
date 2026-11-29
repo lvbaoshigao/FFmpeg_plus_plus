@@ -78,6 +78,12 @@ SDK 允许将插件自己的 C/C++ 业务代码编译为 freestanding WASM；它
 
 `Node_execute` 请求带有当前输入类型的 `media_type`/`input_media_type`、由 live 节点声明确定的 `output_media_type`，以及宿主注入的 `host` capabilities。使用 `ffmpegpp_json.h` 中的 `fpp_json_parse`、typed getters 与 `fpp_host_capabilities_init` 读取请求、参数和当前 advertised capabilities；由 `fpp_host_supports_operation`/`fpp_host_supports_ffmpeg_option`/`fpp_host_supports_ffmpeg_filter` 检查对应能力。用 `ffmpegpp_ffmpeg.h` 的 plan writer 构造输出；`fpp_ffmpeg_plan_add_filter` 只适用于简单视频 `-vf`，`-af` 与 `-filter_complex` 通过 `fpp_ffmpeg_plan_add_option` 传入。不要写死 backend 选项列表；后端仍会执行完整语法及 UTF-8 字节限制校验。`ffmpeg.execute` 结果仅为 {"operation":"ffmpeg.execute","arguments":[...strings]}。参数只放允许的输出选项/滤镜；宿主绑定当前图中的唯一输入和输出，通过普通任务队列执行，保留进度、暂停和取消。
 
+### 可选多语言显示文本和宿主语言
+
+在清单的 `Basic_info.localizations` 中为 `Name`/`Summary` 提供译文；在每个 `Node_info` 节点的 `localizations` 中翻译 `name`/`fun`，在每个 field 的 `localizations` 中翻译 `label`。原始单语言字符串仍是必需字段，作为缺少译文时的最后回退；ID、参数 key、参数值及权限不能本地化。完整的 locale 规则、限制和示例见 [API 参考](./api.md)。
+
+宿主会在四类 entry 的请求 `host` 对象中提供 `language` 和 `locale`，例如 `{"language":"zh","locale":"zh-Hant-TW"}`。两者仅供显示/语言选择，不是能力或权限。WASM guest 可从请求读取 `host.locale`；SDK 头文件提供 `FPP_HOST_LANGUAGE_PATH`、`FPP_HOST_LOCALE_PATH` 路径宏，并可结合已有 JSON lookup/string getter 读取。一个逻辑调用的续调保持首轮 locale，后续独立调用才采用更新后的界面语言。
+
 跨媒体转换的默认输出扩展名为目标类型对应的 WAV（音频）、MKV（视频）或 PNG（图像）；同类型流程沿用现有后缀，临时文件也匹配目标类型。最终图像输出不受视频格式设置覆盖，自定义输出名的扩展会归一为图像格式并避让已有文件。实际是否支持选定的编码器/滤镜仍取决于运行时 FFmpeg 构建。`ffmpeg.execute` 的精确参数和语法边界见 [API 参考](./api.md)。
 
 `media-toolkit` 的 `build.json` 声明多源编译，`selftest.json` 会在构建时自动运行（需要 Node.js）。`--source` 可重复传入、相对 `--example` 目录，并覆盖 `build.json`；`--test-cases` 可改用外部 case 文件，接受用例数组或包含 `cases` 数组的对象。单次用例包含 `name`、`entry`、`request`、`response`；多步用例用 `name` 与 `steps` 数组描述每轮请求和预期响应，步骤可继承用例的 `entry`。每次调用（包括每一步）都使用新的 WASM 实例，续调请求需在用例中明确给出。自定义用例仍会独立校验清单元数据。解压 SDK 后，在 SDK 根目录执行：

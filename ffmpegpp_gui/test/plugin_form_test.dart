@@ -85,6 +85,31 @@ void main() {
     },
   );
 
+  testWidgets('renders localized plugin field labels', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        PluginForm(
+          fields: const [
+            {
+              'key': 'gain',
+              'label': 'Gain',
+              'localizations': {'zh': {'label': '增益'}},
+              'type': 'number',
+              'default': 0,
+            },
+          ],
+          values: const {},
+          language: 'zh-CN',
+          onChanged: (_) {},
+        ),
+      ),
+    );
+
+    expect(find.text('增益'), findsOneWidget);
+    expect(find.text('Gain'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('rejects nonfinite, fractional integer and out-of-range drafts', (
     tester,
   ) async {
