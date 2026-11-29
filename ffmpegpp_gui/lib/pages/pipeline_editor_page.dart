@@ -49,7 +49,6 @@ import '../widgets/adaptive_top_bar.dart';
 import '../widgets/ai_workflow_card.dart';
 import '../widgets/animated_popup.dart';
 import '../widgets/app_alert_dialog.dart';
-import '../widgets/app_card.dart';
 import '../widgets/app_date_time_picker.dart';
 import '../widgets/app_dropdown.dart';
 // 条件门「命中概率」与属性面板共用 AppSlider 的主题轨道及环形滑块。
@@ -2121,22 +2120,42 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     });
   }
 
-  /// 保存按钮统一样式：实心主题色底 + 反色图标。
-  ///
-  /// 改造前同一功能在 PC 上出现两种配色（Windows 顶栏走 IconButton.filled 的默认
-  /// primary/onPrimary，非 Windows 工具栏与移动端却是裸 onSurface 图标），深色
-  /// 主题下软盘图标压在半透明底上边界几乎看不出（用户反馈「配色杂乱、对比不足」）。
-  /// 这里收成一份，三处调用点共用。
+  /// 保存按钮统一使用中性容器，避免与主色操作争夺注意力。
+  /// 悬停/按下态提供逐级增强的覆盖色，键盘焦点另加主题色描边。
   ButtonStyle _saveButtonStyle(
     ColorScheme scheme, {
     double radius = 8,
     EdgeInsetsGeometry? padding,
-  }) => IconButton.styleFrom(
-    backgroundColor: scheme.primary,
-    foregroundColor: scheme.onPrimary,
-    highlightColor: scheme.onPrimary.withAlpha(40),
-    padding: padding ?? const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius)),
+  }) => ButtonStyle(
+    backgroundColor: WidgetStatePropertyAll(scheme.surfaceContainerHigh),
+    foregroundColor: WidgetStateProperty.resolveWith((states) {
+      return states.contains(WidgetState.disabled)
+          ? scheme.onSurface.withAlpha(97)
+          : scheme.onSurface;
+    }),
+    overlayColor: WidgetStateProperty.resolveWith((states) {
+      if (states.contains(WidgetState.pressed)) {
+        return scheme.primary.withValues(alpha: 0.16);
+      }
+      if (states.contains(WidgetState.hovered)) {
+        return scheme.primary.withValues(alpha: 0.08);
+      }
+      if (states.contains(WidgetState.focused)) {
+        return scheme.primary.withValues(alpha: 0.12);
+      }
+      return null;
+    }),
+    side: WidgetStateProperty.resolveWith((states) {
+      return states.contains(WidgetState.focused)
+          ? BorderSide(color: scheme.primary, width: 2)
+          : BorderSide.none;
+    }),
+    padding: WidgetStatePropertyAll(
+      padding ?? const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+    ),
+    shape: WidgetStatePropertyAll(
+      RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius)),
+    ),
   );
 
   void _save() {
@@ -2553,16 +2572,18 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     if (imported.isNewFormat) return true;
     final graph = imported.graph;
     if (graph == null) return false;
-    final convert = await Navigator.of(context).push<bool>(
-      MaterialPageRoute<bool>(
-        builder: (_) => LegacyPipelinePreviewPage(
-          graph: graph.deepCopy(),
-          name: name,
-          description: imported.description,
-        ),
-      ),
-    );
-    return mounted && convert == true;
+    final convert = await Navigator.of(context)
+        .push<LegacyPipelineConversionResult>(
+          MaterialPageRoute<LegacyPipelineConversionResult>(
+            builder: (_) => LegacyPipelinePreviewPage(
+              graph: graph.deepCopy(),
+              name: name,
+              description: imported.description,
+              showKeepOriginal: false,
+            ),
+          ),
+        );
+    return mounted && convert?.convert == true;
   }
 
   /// 强制导入确认后对同一文件重试（免得让用户再选一次文件）
@@ -16366,8 +16387,10 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
         final compactHeight = mobile && constraints.maxHeight < 165;
         return Column(
           children: [
-            if ((!widget.hideHeader || mobile) && !compactHeight)
-              _buildChatHeader(scheme, strings),
+            // Keep the 44dp dismiss target when the keyboard leaves little room.
+            // Only secondary status content is omitted at this height.
+            if (!widget.hideHeader || mobile)
+              _buildChatHeader(scheme, strings, compact: compactHeight),
             if (!compactHeight &&
                 (_loading ||
                     _totalInputTokens > 0 ||
@@ -16405,15 +16428,19 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
       },
     );
     if (mobile) {
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          ExcludeFocus(
-            excluding: _historyOpen,
-            child: ExcludeSemantics(excluding: _historyOpen, child: content),
-          ),
-          _buildMobileSidebar(scheme, strings, cardStyle),
-        ],
+      return ColoredBox(
+        key: const ValueKey('ai-mobile-chat-surface'),
+        color: scheme.surface,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ExcludeFocus(
+              excluding: _historyOpen,
+              child: ExcludeSemantics(excluding: _historyOpen, child: content),
+            ),
+            _buildMobileSidebar(scheme, strings),
+          ],
+        ),
       );
     }
     // 对话面板**不再用玻璃透出壁纸**（用户反馈：聊天框直接拿壁纸当背景，
@@ -16469,7 +16496,11 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     });
   }
 
-  Widget _buildChatHeader(ColorScheme scheme, AppStrings strings) {
+  Widget _buildChatHeader(
+    ColorScheme scheme,
+    AppStrings strings, {
+    bool compact = false,
+  }) {
     final mobile = widget.mobileSheet;
     final zh = strings.isZh;
     final controlSize = mobile ? 44.0 : 36.0;
@@ -16484,7 +16515,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
         : (zh ? '执行前询问' : 'Ask before actions');
     return Padding(
       key: ValueKey(mobile ? 'ai-mobile-sheet-header' : 'ai-desktop-header'),
-      padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+      padding: EdgeInsets.symmetric(horizontal: 8, vertical: compact ? 0 : 4),
       child: Row(
         children: [
           SizedBox.square(
@@ -17389,7 +17420,9 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
             listenable: _composerFocus,
             builder: (context, child) => Material(
               key: const ValueKey('ai-chat-composer'),
-              color: scheme.surfaceContainerLow,
+              color: mobile
+                  ? scheme.surfaceContainerHigh
+                  : scheme.surfaceContainerLow,
               animationDuration: MediaQuery.disableAnimationsOf(context)
                   ? Duration.zero
                   : const Duration(milliseconds: 150),
@@ -17429,6 +17462,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
   }
 
   Widget _buildEmptyState(ColorScheme scheme, AppStrings s) {
+    final mobile = widget.mobileSheet;
     final hints = <String>[
       s.isZh
           ? '把这个视频转成 H.265 减小体积'
@@ -17443,11 +17477,13 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     final modelLabel = model.isEmpty
         ? (s.isZh ? '未选择模型' : 'No model selected')
         : '$provider · $model';
-    return Center(
+    return Align(
+      alignment: mobile ? Alignment.topCenter : Alignment.center,
       child: SingleChildScrollView(
+        key: const ValueKey('ai-chat-empty-state'),
         padding: EdgeInsets.symmetric(
-          horizontal: isMobilePlatform ? 16 : 20,
-          vertical: 16,
+          horizontal: mobile ? 12 : 20,
+          vertical: mobile ? 8 : 16,
         ),
         child: ConstrainedBox(
           // 面板很宽时（桌面 420 / 平板横屏）不让引导文字被拉成一整行
@@ -17456,15 +17492,15 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
             mainAxisSize: MainAxisSize.min,
             children: [
               Container(
-                width: isMobilePlatform ? 60 : 52,
-                height: isMobilePlatform ? 60 : 52,
+                width: mobile ? 40 : 52,
+                height: mobile ? 40 : 52,
                 decoration: BoxDecoration(
                   color: scheme.primaryContainer.withAlpha(90),
                   shape: BoxShape.circle,
                 ),
                 child: Icon(
                   Icons.smart_toy_outlined,
-                  size: isMobilePlatform ? 28 : 24,
+                  size: mobile ? 22 : 24,
                   color: scheme.primary,
                 ),
               ),
@@ -17473,8 +17509,8 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                 s.aiChatHint,
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  color: scheme.outline,
-                  fontSize: isMobilePlatform ? 13 : 12,
+                  color: scheme.onSurfaceVariant,
+                  fontSize: mobile ? 13 : 12,
                   height: 1.5,
                 ),
               ),
@@ -17637,14 +17673,10 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
   /// 被截断。现在：
   ///  * 由 _buildExpanded 的顶层 Stack 承载，top/bottom = 0（全高，盖住 header
   ///    与输入框）；
-  ///  * 宽度 mobileAiSidebarWidth：最多 400 且占面板 94%；
+  ///  * 宽度 mobileAiSidebarWidth：最多 360 且占面板 88%；
   ///  * 自带标题 + 关闭 + 分段标签，内容页全部可滚动（历史/工具把操作项做成
   ///    列表尾项，不再用固定 Column 挤压滚动区）。
-  Widget _buildMobileSidebar(
-    ColorScheme scheme,
-    AppStrings strings,
-    String cardStyle,
-  ) {
+  Widget _buildMobileSidebar(ColorScheme scheme, AppStrings strings) {
     if (!_historyOpen) {
       return const SizedBox.shrink();
     }
@@ -17663,50 +17695,56 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
             top: 0,
             bottom: 0,
             width: mobileAiSidebarWidth(constraints.maxWidth),
-            child: AppCard(
+            child: Material(
               key: const ValueKey('ai-mobile-sidebar'),
-              style: cardStyle,
-              radius: 16,
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-              child: Column(
-                children: [
-                  if (_mobileSidebarPage == _AiMobileSidebarPage.history)
-                    _historyHeader(strings, mobile: true)
-                  else
-                    Row(
-                      children: [
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            strings.aiChatTitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.titleSmall,
+              color: scheme.surfaceContainerHigh,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(color: scheme.outlineVariant),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                child: Column(
+                  children: [
+                    if (_mobileSidebarPage == _AiMobileSidebarPage.history)
+                      _historyHeader(strings, mobile: true)
+                    else
+                      Row(
+                        children: [
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              strings.aiChatTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleSmall,
+                            ),
                           ),
+                          IconButton(
+                            tooltip: strings.isZh ? '关闭侧栏' : 'Close sidebar',
+                            onPressed: _closeHistory,
+                            icon: const Icon(Icons.close, size: 19),
+                          ),
+                        ],
+                      ),
+                    _buildMobileSidebarTabs(scheme, strings),
+                    Expanded(
+                      child: switch (_mobileSidebarPage) {
+                        _AiMobileSidebarPage.conversation =>
+                          _buildCurrentConversationSidebar(scheme, strings),
+                        _AiMobileSidebarPage.history => _buildHistoryList(
+                          strings,
+                          mobile: true,
                         ),
-                        IconButton(
-                          tooltip: strings.isZh ? '关闭侧栏' : 'Close sidebar',
-                          onPressed: _closeHistory,
-                          icon: const Icon(Icons.close, size: 19),
+                        _AiMobileSidebarPage.tools => _buildToolsSidebar(
+                          scheme,
+                          strings,
                         ),
-                      ],
+                      },
                     ),
-                  _buildMobileSidebarTabs(scheme, strings),
-                  Expanded(
-                    child: switch (_mobileSidebarPage) {
-                      _AiMobileSidebarPage.conversation =>
-                        _buildCurrentConversationSidebar(scheme, strings),
-                      _AiMobileSidebarPage.history => _buildHistoryList(
-                        strings,
-                        mobile: true,
-                      ),
-                      _AiMobileSidebarPage.tools => _buildToolsSidebar(
-                        scheme,
-                        strings,
-                      ),
-                    },
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -18024,15 +18062,13 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
       title,
       maxLines: mobile ? 2 : 1,
       overflow: TextOverflow.ellipsis,
-      style: mobile
-          ? theme.textTheme.bodyMedium
-          : theme.textTheme.bodyMedium?.copyWith(
-              fontSize: 13,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-              color: selected
-                  ? theme.colorScheme.onSecondaryContainer
-                  : theme.colorScheme.onSurface,
-            ),
+      style: theme.textTheme.bodyMedium?.copyWith(
+        fontSize: mobile ? null : 13,
+        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+        color: selected
+            ? theme.colorScheme.onSecondaryContainer
+            : theme.colorScheme.onSurface,
+      ),
     );
     return GestureDetector(
       // The primary action menu matches other application dropdowns.
@@ -18049,7 +18085,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
       child: ListTile(
         contentPadding: const EdgeInsetsDirectional.only(start: 10, end: 2),
         minVerticalPadding: mobile ? 6 : 8,
-        minTileHeight: mobile ? null : 56,
+        minTileHeight: mobile ? 64 : 56,
         horizontalTitleGap: mobile ? null : 8,
         dense: mobile ? null : true,
         // Desktop rows stay compact; hovering still reveals the full title.
@@ -18062,7 +18098,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodySmall?.copyWith(
                   fontSize: mobile ? null : 11,
-                  color: !mobile && selected
+                  color: selected
                       ? theme.colorScheme.onSecondaryContainer
                       : theme.colorScheme.onSurfaceVariant,
                 ),

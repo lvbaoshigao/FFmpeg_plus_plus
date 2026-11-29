@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../theme/app_accent_surface.dart';
 import 'app_alert_dialog.dart';
 import 'app_slider.dart';
 
@@ -194,6 +195,7 @@ class _ThemeColorPickerState extends State<ThemeColorPicker> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final accent = AppAccentSurface.of(context);
     final surface =
         theme.dialogTheme.backgroundColor ?? scheme.surfaceContainerHigh;
     return Material(
@@ -212,19 +214,32 @@ class _ThemeColorPickerState extends State<ThemeColorPicker> {
           // or in a very short landscape window.
           child: SingleChildScrollView(
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.all(18),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(
                   children: [
-                    Icon(Icons.palette_outlined, color: scheme.primary),
-                    const SizedBox(width: 10),
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: accent.fill,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: accent.border),
+                      ),
+                      child: Icon(
+                        Icons.palette_outlined,
+                        color: accent.foreground,
+                        size: 21,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: Text(
                         widget.title ?? _t('主题颜色', 'Theme color'),
-                        style: theme.textTheme.titleLarge?.copyWith(
+                        style: theme.textTheme.titleMedium?.copyWith(
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -237,32 +252,38 @@ class _ThemeColorPickerState extends State<ThemeColorPicker> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 4),
                 Text(
                   _t('实时预览，确认后应用。', 'Preview your changes, then apply.'),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: scheme.onSurfaceVariant,
                   ),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 16),
                 LayoutBuilder(
                   builder: (context, constraints) {
                     final wide =
                         constraints.maxWidth >= 520 &&
                         MediaQuery.textScalerOf(context).scale(14) <= 18;
-                    final choices = Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _preview(),
-                        if (widget.allowGradient) ...[
-                          const SizedBox(height: 16),
-                          _modeSelector(),
+                    final choices = _sectionSurface(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _preview(),
+                          if (widget.allowGradient) ...[
+                            const SizedBox(height: 14),
+                            _modeSelector(),
+                          ],
+                          if (_gradient) ...[
+                            const SizedBox(height: 14),
+                            _endpoints(),
+                          ],
+                          if (wide) ...[
+                            const SizedBox(height: 18),
+                            _presets(),
+                          ],
                         ],
-                        if (_gradient) ...[
-                          const SizedBox(height: 16),
-                          _endpoints(),
-                        ],
-                        if (wide) ...[const SizedBox(height: 20), _presets()],
-                      ],
+                      ),
                     );
                     if (wide) {
                       return Row(
@@ -270,7 +291,10 @@ class _ThemeColorPickerState extends State<ThemeColorPicker> {
                         children: [
                           Expanded(flex: 4, child: choices),
                           const SizedBox(width: 24),
-                          Expanded(flex: 5, child: _editor()),
+                          Expanded(
+                            flex: 5,
+                            child: _sectionSurface(child: _editor()),
+                          ),
                         ],
                       );
                     }
@@ -278,15 +302,15 @@ class _ThemeColorPickerState extends State<ThemeColorPicker> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         choices,
-                        const SizedBox(height: 20),
-                        _editor(),
-                        const SizedBox(height: 20),
+                        const SizedBox(height: 16),
+                        _sectionSurface(child: _editor()),
+                        const SizedBox(height: 16),
                         _presets(),
                       ],
                     );
                   },
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 16),
                 _actions(),
               ],
             ),
@@ -309,7 +333,7 @@ class _ThemeColorPickerState extends State<ThemeColorPicker> {
               '${_formatHex(_colors[0])}${_gradient ? ' → ${_formatHex(_colors[1])}' : ''}',
           child: Container(
             key: const ValueKey('theme-color-preview'),
-            height: 112,
+            height: 104,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: _gradient ? null : _colors[0],
@@ -320,15 +344,18 @@ class _ThemeColorPickerState extends State<ThemeColorPicker> {
                       end: Alignment.bottomRight,
                     )
                   : null,
-              borderRadius: BorderRadius.circular(18),
+              borderRadius: BorderRadius.circular(16),
               border: Border.all(color: scheme.outlineVariant),
             ),
             // A neutral label remains readable even over a black-to-white ramp.
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               decoration: BoxDecoration(
                 color: scheme.surface.withAlpha(242),
-                borderRadius: BorderRadius.circular(999),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: scheme.outlineVariant.withAlpha(150),
+                ),
               ),
               child: Text(
                 'Aa',
@@ -362,6 +389,7 @@ class _ThemeColorPickerState extends State<ThemeColorPicker> {
 
   Widget _modeButton(bool gradient, String label) {
     final scheme = Theme.of(context).colorScheme;
+    final accent = AppAccentSurface.of(context);
     final selected = _gradient == gradient;
     return Semantics(
       selected: selected,
@@ -369,11 +397,14 @@ class _ThemeColorPickerState extends State<ThemeColorPicker> {
         key: ValueKey(gradient ? 'theme-color-gradient' : 'theme-color-solid'),
         style: TextButton.styleFrom(
           foregroundColor: selected
-              ? scheme.onSecondaryContainer
+              ? accent.foreground
               : scheme.onSurfaceVariant,
           backgroundColor: selected
-              ? scheme.secondaryContainer
+              ? accent.fill
               : scheme.surfaceContainerHighest,
+          side: BorderSide(
+            color: selected ? accent.border : scheme.outlineVariant,
+          ),
           minimumSize: const Size(0, 44),
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
           shape: RoundedRectangleBorder(
@@ -402,6 +433,7 @@ class _ThemeColorPickerState extends State<ThemeColorPicker> {
 
   Widget _endpoint(int index, String label) {
     final scheme = Theme.of(context).colorScheme;
+    final accent = AppAccentSurface.of(context);
     final selected = _active == index;
     return Semantics(
       selected: selected,
@@ -409,16 +441,16 @@ class _ThemeColorPickerState extends State<ThemeColorPicker> {
         key: ValueKey('theme-color-endpoint-$index'),
         style: OutlinedButton.styleFrom(
           foregroundColor: scheme.onSurface,
-          backgroundColor: selected ? scheme.surfaceContainerHighest : null,
+          backgroundColor: selected ? accent.fill : null,
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
           minimumSize: const Size(0, 64),
           side: BorderSide(
             color: _invalid[index]
                 ? scheme.error
                 : selected
-                ? scheme.primary
+                ? accent.border
                 : scheme.outlineVariant,
-            width: selected ? 2 : 1,
+            width: selected ? 1.5 : 1,
           ),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
@@ -486,7 +518,16 @@ class _ThemeColorPickerState extends State<ThemeColorPicker> {
                 ? _t('请输入 3 位或 6 位十六进制颜色', 'Enter 3 or 6 hex digits')
                 : null,
             errorMaxLines: 3,
-            border: const OutlineInputBorder(),
+            filled: true,
+            fillColor: scheme.surfaceContainerHighest.withAlpha(80),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: BorderSide(color: scheme.outlineVariant),
+            ),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 12,
+            ),
             isDense: true,
           ),
           onChanged: _onHexChanged,
@@ -566,8 +607,8 @@ class _ThemeColorPickerState extends State<ThemeColorPicker> {
       _sectionTitle(_t('常用配色', 'Color presets')),
       const SizedBox(height: 8),
       Wrap(
-        spacing: 4,
-        runSpacing: 4,
+        spacing: 6,
+        runSpacing: 6,
         children: _gradient
             ? [
                 for (final preset in _gradientPresets)
@@ -587,6 +628,7 @@ class _ThemeColorPickerState extends State<ThemeColorPicker> {
 
   Widget _preset({required Color first, Color? second, required String label}) {
     final scheme = Theme.of(context).colorScheme;
+    final accent = AppAccentSurface.of(context);
     final selected = second == null
         ? _color == first
         : _colors[0] == first && _colors[1] == second;
@@ -630,7 +672,7 @@ class _ThemeColorPickerState extends State<ThemeColorPicker> {
                         ),
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
-                    color: selected ? scheme.primary : scheme.outlineVariant,
+                    color: selected ? accent.border : scheme.outlineVariant,
                     width: selected ? 2 : 1,
                   ),
                 ),
@@ -654,6 +696,18 @@ class _ThemeColorPickerState extends State<ThemeColorPicker> {
       border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
     ),
   );
+
+  Widget _sectionSurface({required Widget child}) {
+    final scheme = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: scheme.outlineVariant.withAlpha(88)),
+      ),
+      child: Padding(padding: const EdgeInsets.all(14), child: child),
+    );
+  }
 
   Widget _sectionTitle(String title) => Text(
     title,

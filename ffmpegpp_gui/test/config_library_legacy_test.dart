@@ -46,6 +46,10 @@ class _MemoryConfig extends ConfigService {
   @override
   Future<List<Map<String, dynamic>>> loadLibrary() async =>
       entries.map(_clone).toList();
+
+  @override
+  Future<List<Map<String, dynamic>>> loadLibraryStrict() async =>
+      entries.map(_clone).toList();
   @override
   Future<void> saveLibrary(List<Map<String, dynamic>> value) async {
     saves++;
@@ -182,6 +186,26 @@ Future<void> _menu(WidgetTester tester, String label) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> _confirmLegacyConversion(
+  WidgetTester tester, {
+  bool keepOriginal = true,
+}) async {
+  await tester.tap(find.byKey(const ValueKey('legacy-preview-convert')));
+  await tester.pumpAndSettle();
+  final checkbox = tester.widget<CheckboxListTile>(
+    find.byKey(const ValueKey('legacy-convert-keep-original')),
+  );
+  expect(checkbox.value, isTrue);
+  if (!keepOriginal) {
+    await tester.tap(
+      find.byKey(const ValueKey('legacy-convert-keep-original')),
+    );
+    await tester.pumpAndSettle();
+  }
+  await tester.tap(find.byKey(const ValueKey('legacy-convert-confirm')));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   bool? previousMobile;
@@ -262,8 +286,7 @@ void main() {
       final sourceGraph = preview.graph;
       final gate = Completer<void>();
       state.storage.saveGate = gate;
-      await tester.tap(find.byKey(const ValueKey('legacy-preview-convert')));
-      await tester.pumpAndSettle();
+      await _confirmLegacyConversion(tester);
       expect(find.byType(PipelineEditorPage), findsNothing);
       expect(state.storage.entries, [original]);
       gate.complete();
@@ -294,13 +317,36 @@ void main() {
     },
   );
 
-  testWidgets('failed conversion does not open editor or append a copy', (
+  testWidgets('unchecked conversion removes legacy only after copy persists', (
+    tester,
+  ) async {
+    final original = _entry();
+    final state = await _mount(tester, entries: [original]);
+    final gate = Completer<void>();
+    state.storage.saveGate = gate;
+    await tester.tap(find.text('Archive preset'));
+    await tester.pumpAndSettle();
+    await _confirmLegacyConversion(tester, keepOriginal: false);
+    expect(state.storage.entries, [original]);
+    expect(find.byType(PipelineEditorPage), findsNothing);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(state.storage.saves, 2);
+    expect(state.storage.entries, hasLength(1));
+    expect(state.storage.entries.single['id'], isNot('original'));
+    expect(state.storage.entries.single['format'], 'v2');
+    expect(find.byType(PipelineEditorPage), findsOneWidget);
+  });
+
+  testWidgets('failed conversion does not remove the legacy entry', (
     tester,
   ) async {
     final original = _entry();
     final state = await _mount(tester, entries: [original]);
     state.storage.discardSave = true;
     await _menu(tester, 'Convert to new format copy');
+    expect(find.byType(LegacyPipelinePreviewPage), findsOneWidget);
+    await _confirmLegacyConversion(tester, keepOriginal: false);
     expect(find.byType(PipelineEditorPage), findsNothing);
     expect(state.storage.entries, [original]);
     expect(find.textContaining('Could not save config'), findsOneWidget);

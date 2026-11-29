@@ -8,6 +8,7 @@ import '../providers/app_state.dart';
 import '../theme/app_control_size.dart';
 import '../theme/app_strings.dart';
 import '../widgets/adaptive_top_bar.dart';
+import '../widgets/app_alert_dialog.dart';
 import '../widgets/app_card.dart';
 import '../widgets/app_icon.dart';
 import '../widgets/glass_panel.dart';
@@ -18,18 +19,34 @@ import '../widgets/window_chrome.dart';
 
 /// Read-only compatibility view. The caller owns conversion and persistence.
 ///
-/// Returns true only when conversion is requested; viewing never changes [graph].
+/// Returns an explicit conversion choice; viewing never changes [graph].
+class LegacyPipelineConversionResult {
+  const LegacyPipelineConversionResult({
+    required this.convert,
+    this.keepOriginal = true,
+  });
+
+  static const cancelled = LegacyPipelineConversionResult(convert: false);
+
+  final bool convert;
+  final bool keepOriginal;
+}
+
 class LegacyPipelinePreviewPage extends StatefulWidget {
   const LegacyPipelinePreviewPage({
     super.key,
     required this.graph,
     required this.name,
     this.description = '',
+    this.showKeepOriginal = true,
   });
 
   final PipelineGraph graph;
   final String name;
   final String description;
+
+  /// Whether this flow owns a persisted legacy entry that can be kept/deleted.
+  final bool showKeepOriginal;
 
   @override
   State<LegacyPipelinePreviewPage> createState() =>
@@ -47,6 +64,71 @@ class _LegacyPipelinePreviewPageState extends State<LegacyPipelinePreviewPage> {
     return customName is String && customName.trim().isNotEmpty
         ? '$customName · $label'
         : label;
+  }
+
+  Future<void> _requestConversion(bool zh) async {
+    var keepOriginal = widget.showKeepOriginal;
+    final decision = await showDialog<LegacyPipelineConversionResult>(
+      context: context,
+      animationStyle: MediaQuery.disableAnimationsOf(context)
+          ? AnimationStyle.noAnimation
+          : null,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AppAlertDialog(
+          constraints: BoxConstraints(
+            maxWidth: 560,
+            maxHeight: MediaQuery.sizeOf(dialogContext).height * .88,
+          ),
+          icon: AppIcon(Icons.auto_awesome, size: 22),
+          title: Text(zh ? '转换为新版' : 'Convert to new format'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                zh
+                    ? '将旧版配置载入新版编辑器。原文件默认保留。'
+                    : 'Load this legacy configuration in the new editor. The original is kept by default.',
+              ),
+              if (widget.showKeepOriginal) ...[
+                const SizedBox(height: 8),
+                CheckboxListTile(
+                  key: const ValueKey('legacy-convert-keep-original'),
+                  value: keepOriginal,
+                  dense: true,
+                  visualDensity: VisualDensity.compact,
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: Text(zh ? '保留原文件' : 'Keep original file'),
+                  onChanged: (value) =>
+                      setDialogState(() => keepOriginal = value ?? false),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(zh ? '取消' : 'Cancel'),
+            ),
+            FilledButton.icon(
+              key: const ValueKey('legacy-convert-confirm'),
+              onPressed: () => Navigator.pop(
+                dialogContext,
+                LegacyPipelineConversionResult(
+                  convert: true,
+                  keepOriginal: keepOriginal,
+                ),
+              ),
+              icon: AppIcon(Icons.auto_awesome, size: 18),
+              label: Text(zh ? '转换' : 'Convert'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || decision?.convert != true) return;
+    Navigator.pop(context, decision);
   }
 
   @override
@@ -194,7 +276,8 @@ class _LegacyPipelinePreviewPageState extends State<LegacyPipelinePreviewPage> {
     final topBar = AdaptiveTopBar(
       compactBuilder: (_) => MobileSubPageTopBar(
         title: title,
-        onBack: () => Navigator.pop(context, false),
+        onBack: () =>
+            Navigator.pop(context, LegacyPipelineConversionResult.cancelled),
       ),
       expandedBuilder: (_) => GlassTopBar(
         title: Row(
@@ -202,7 +285,10 @@ class _LegacyPipelinePreviewPageState extends State<LegacyPipelinePreviewPage> {
             IconButton(
               tooltip: MaterialLocalizations.of(context).backButtonTooltip,
               icon: const AppIcon(Icons.arrow_back, size: 20),
-              onPressed: () => Navigator.pop(context, false),
+              onPressed: () => Navigator.pop(
+                context,
+                LegacyPipelineConversionResult.cancelled,
+              ),
             ),
             Expanded(child: title),
           ],
@@ -211,7 +297,10 @@ class _LegacyPipelinePreviewPageState extends State<LegacyPipelinePreviewPage> {
           IconButton(
             tooltip: zh ? '关闭' : 'Close',
             icon: const AppIcon(Icons.close, size: 19),
-            onPressed: () => Navigator.pop(context, false),
+            onPressed: () => Navigator.pop(
+              context,
+              LegacyPipelineConversionResult.cancelled,
+            ),
           ),
         ],
       ),
@@ -239,13 +328,16 @@ class _LegacyPipelinePreviewPageState extends State<LegacyPipelinePreviewPage> {
                 children: [
                   OutlinedButton(
                     style: AppControlSize.comfortable.buttonStyle(),
-                    onPressed: () => Navigator.pop(context, false),
+                    onPressed: () => Navigator.pop(
+                      context,
+                      LegacyPipelineConversionResult.cancelled,
+                    ),
                     child: Text(zh ? '关闭' : 'Close'),
                   ),
                   FilledButton.icon(
                     key: const ValueKey('legacy-preview-convert'),
                     style: AppControlSize.comfortable.buttonStyle(filled: true),
-                    onPressed: () => Navigator.pop(context, true),
+                    onPressed: () => _requestConversion(zh),
                     icon: AppIcon(
                       Icons.auto_awesome,
                       size: AppControlSize.comfortable.iconSize,

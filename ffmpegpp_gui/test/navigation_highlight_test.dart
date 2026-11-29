@@ -5,6 +5,7 @@ import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/theme/mobile_ui.dart';
 import 'package:ffmpegpp_gui/widgets/liquid_glass_mobile_nav.dart';
+import 'package:ffmpegpp_gui/widgets/liquid_glass_lens_navbar.dart';
 import 'package:ffmpegpp_gui/widgets/mobile_bottom_nav.dart';
 import 'package:ffmpegpp_gui/widgets/selection_highlight.dart';
 import 'package:ffmpegpp_gui/widgets/sidebar.dart';
@@ -15,11 +16,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_tab_bar/liquid_glass_tab_bar.dart';
 import 'package:provider/provider.dart';
 
-AppState _state(String indicator, {String shell = 'gray'}) {
+AppState _state(
+  String indicator, {
+  String shell = 'gray',
+  bool liquidOptIn = false,
+}) {
   final state = AppState();
   state.config
     ..language = 'en'
     ..navStyle = shell
+    ..mobileNavLiquidGlassEnabled = liquidOptIn
     ..selectionIndicatorStyle = indicator;
   addTearDown(state.dispose);
   return state;
@@ -108,6 +114,150 @@ const _items = [
 ];
 
 void main() {
+  group('LiquidGlassLensNavBar policy', () {
+    test('selection material requires opt-in and a liquid nav surface', () {
+      expect(
+        LiquidGlassLensNavBar.selectionStyleOf(
+          optIn: false,
+          navStyle: 'liquid',
+          indicatorStyle: 'liquid',
+        ),
+        'theme',
+      );
+      expect(
+        LiquidGlassLensNavBar.selectionStyleOf(
+          optIn: true,
+          navStyle: 'gray',
+          indicatorStyle: 'liquid',
+        ),
+        'theme',
+      );
+      expect(
+        LiquidGlassLensNavBar.selectionStyleOf(
+          optIn: true,
+          navStyle: 'liquid',
+          indicatorStyle: 'liquid',
+        ),
+        'liquid',
+      );
+    });
+
+    testWidgets('interactive lens requires explicit opt-in', (tester) async {
+      final state = _state('liquid', shell: 'liquid');
+      var enabled = true;
+      await _mount(
+        tester,
+        state,
+        Builder(
+          builder: (context) {
+            enabled = LiquidGlassLensNavBar.enabledOf(
+              context,
+              optIn: false,
+              navStyle: 'liquid',
+              indicatorStyle: 'liquid',
+            );
+            return const SizedBox();
+          },
+        ),
+        reducedMotion: false,
+      );
+      expect(enabled, isFalse);
+    });
+
+    testWidgets('interactive lens requires liquid nav and indicator styles', (
+      tester,
+    ) async {
+      final state = _state('liquid', shell: 'liquid', liquidOptIn: true);
+      var enabled = true;
+      await _mount(
+        tester,
+        state,
+        Builder(
+          builder: (context) {
+            enabled = LiquidGlassLensNavBar.enabledOf(
+              context,
+              optIn: true,
+              navStyle: 'gray',
+              indicatorStyle: 'liquid',
+            );
+            return const SizedBox();
+          },
+        ),
+        reducedMotion: false,
+      );
+      expect(enabled, isFalse);
+    });
+
+    testWidgets('interactive lens stays available for regular liquid mode', (
+      tester,
+    ) async {
+      final state = _state('liquid', shell: 'liquid', liquidOptIn: true);
+      var enabled = false;
+      await _mount(
+        tester,
+        state,
+        Builder(
+          builder: (context) {
+            enabled = LiquidGlassLensNavBar.enabledOf(
+              context,
+              optIn: true,
+              navStyle: 'liquid',
+              indicatorStyle: 'liquid',
+            );
+            return const SizedBox();
+          },
+        ),
+        reducedMotion: false,
+      );
+      expect(enabled, isTrue);
+    });
+
+    testWidgets('reduced motion disables the interactive lens', (tester) async {
+      final state = _state('liquid', shell: 'liquid', liquidOptIn: true);
+      var enabled = true;
+      await _mount(
+        tester,
+        state,
+        Builder(
+          builder: (context) {
+            enabled = LiquidGlassLensNavBar.enabledOf(
+              context,
+              optIn: true,
+              navStyle: 'liquid',
+              indicatorStyle: 'liquid',
+            );
+            return const SizedBox();
+          },
+        ),
+        reducedMotion: true,
+      );
+      expect(enabled, isFalse);
+    });
+
+    testWidgets('high contrast disables the interactive lens', (tester) async {
+      final state = _state('liquid', shell: 'liquid', liquidOptIn: true);
+      var enabled = true;
+      await _mount(
+        tester,
+        state,
+        Builder(
+          builder: (context) {
+            enabled = LiquidGlassLensNavBar.enabledOf(
+              context,
+              optIn: true,
+              navStyle: 'liquid',
+              indicatorStyle: 'liquid',
+            );
+            return const SizedBox();
+          },
+        ),
+        reducedMotion: false,
+        highContrast: true,
+      );
+      expect(enabled, isFalse);
+    });
+  });
+
   testWidgets(
     'desktop sidebar suppresses pressed ink but still selects pages',
     (tester) async {
@@ -229,7 +379,7 @@ void main() {
       testWidgets(
         'should use $style while preserving rail selection and dragging',
         (tester) async {
-          final state = _state(style);
+          final state = _state(style, shell: 'liquid', liquidOptIn: true);
           final selections = <int>[];
           var selected = 0;
           await _mount(
@@ -539,7 +689,7 @@ void main() {
     testWidgets('should retain the hosted bar only for regular liquid mode', (
       tester,
     ) async {
-      final state = _state('liquid');
+      final state = _state('liquid', shell: 'liquid', liquidOptIn: true);
       await _mount(
         tester,
         state,
@@ -549,6 +699,30 @@ void main() {
         ),
         reducedMotion: false,
       );
+      expect(find.byType(LiquidGlassTabBar), findsOneWidget);
+      expect(find.byKey(const ValueKey('app-tab-selection')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('hosted lens requires explicit liquid navigation opt-in', (
+      tester,
+    ) async {
+      final state = _state('liquid', shell: 'liquid');
+      await _mount(
+        tester,
+        state,
+        Align(
+          alignment: Alignment.bottomCenter,
+          child: AppLiquidTabBar(currentIndex: 0, onTap: (_) {}, items: _items),
+        ),
+        reducedMotion: false,
+      );
+      expect(find.byType(LiquidGlassTabBar), findsNothing);
+      expect(find.byKey(const ValueKey('app-tab-selection')), findsOneWidget);
+      await state.updateConfig(
+        (config) => config..mobileNavLiquidGlassEnabled = true,
+      );
+      await tester.pumpAndSettle();
       expect(find.byType(LiquidGlassTabBar), findsOneWidget);
       expect(find.byKey(const ValueKey('app-tab-selection')), findsNothing);
       expect(tester.takeException(), isNull);

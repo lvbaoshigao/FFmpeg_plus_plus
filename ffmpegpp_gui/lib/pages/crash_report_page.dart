@@ -25,13 +25,26 @@ class CrashReportPage extends StatefulWidget {
 class _CrashReportPageState extends State<CrashReportPage> {
   bool _busy = false;
   String? _feedback;
+  bool _detailsOpen = false;
+
+  Future<void> _openLog() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final opened = await widget.service.openReport();
+    if (mounted) {
+      setState(() {
+        _busy = false;
+        _feedback = opened ? '已请求打开日志' : '日志尚未保存，可复制或另存为报告';
+      });
+    }
+  }
 
   Future<void> _copy() async {
     try {
       await Clipboard.setData(ClipboardData(text: widget.report.text));
-      if (mounted) setState(() => _feedback = 'Report copied');
+      if (mounted) setState(() => _feedback = '报告已复制');
     } catch (_) {
-      if (mounted) setState(() => _feedback = 'Could not copy report');
+      if (mounted) setState(() => _feedback = '无法复制报告');
     }
   }
 
@@ -40,15 +53,15 @@ class _CrashReportPageState extends State<CrashReportPage> {
     setState(() => _busy = true);
     try {
       final saved = await FilePicker.saveFile(
-        dialogTitle: 'Save crash report',
+        dialogTitle: '保存崩溃报告',
         fileName: 'ffmpegpp-crash-report.txt',
         mimeType: 'text/plain',
         bytes: Uint8List.fromList(utf8.encode(widget.report.text)),
       );
       if (saved == null) return;
-      if (mounted) setState(() => _feedback = 'Report saved');
+      if (mounted) setState(() => _feedback = '报告已保存');
     } catch (_) {
-      if (mounted) setState(() => _feedback = 'Could not save report');
+      if (mounted) setState(() => _feedback = '无法保存报告');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -59,9 +72,42 @@ class _CrashReportPageState extends State<CrashReportPage> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final report = widget.report;
-    final title = report.previousRun
-        ? 'Previous crash report'
-        : 'FFmpeg++ recovered from an error';
+    if (_detailsOpen) {
+      // The host lives above MaterialApp's Navigator; keep this detail surface
+      // local so reporting also works before routing has initialized.
+      return Material(
+        color: scheme.surface,
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('崩溃报告详情', style: theme.textTheme.titleLarge),
+                const SizedBox(height: 16),
+                Expanded(
+                  child: SingleChildScrollView(
+                    child: SelectableText(
+                      report.text,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontFamily: 'monospace',
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                FilledButton(
+                  onPressed: () => setState(() => _detailsOpen = false),
+                  child: const Text('返回崩溃页'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    const title = 'flutter崩溃啦';
     final labelStyle = theme.textTheme.bodySmall?.copyWith(
       color: scheme.onSurfaceVariant,
     );
@@ -91,117 +137,134 @@ class _CrashReportPageState extends State<CrashReportPage> {
                   ],
                 ),
                 clipBehavior: Clip.antiAlias,
-                child: Column(
-                  mainAxisSize: MainAxisSize.max,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(24, 20, 16, 12),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.warning_amber_rounded,
-                            color: scheme.error,
-                            size: 26,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 20, 16, 12),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.warning_amber_rounded,
+                              color: scheme.error,
+                              size: 26,
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    title,
+                                    style: theme.textTheme.titleLarge,
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    report.timestamp.toLocal().toString(),
+                                    style: labelStyle,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: '关闭崩溃报告',
+                              onPressed: widget.onDismiss,
+                              icon: const Icon(Icons.close),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        child: Text(
+                          '我们遇到了一些问题，所以发生不可避免的错误',
+                          style: theme.textTheme.bodyMedium,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        height: (height - 280).clamp(96.0, 440.0),
+                        child: Container(
+                          margin: const EdgeInsets.symmetric(horizontal: 20),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: scheme.surfaceContainerLowest,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: scheme.outlineVariant.withValues(
+                                alpha: 0.55,
+                              ),
+                            ),
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                          child: InkWell(
+                            key: const ValueKey('crash-report-details'),
+                            onTap: () => setState(() => _detailsOpen = true),
+                            child: SingleChildScrollView(
+                              child: Text(
+                                report.text,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  fontFamily: 'monospace',
+                                  height: 1.4,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text('以下是崩溃日志路径，您可以点击查看', style: labelStyle),
+                            TextButton.icon(
+                              key: const ValueKey('crash-report-log-path'),
+                              onPressed: _busy ? null : _openLog,
+                              icon: const Icon(Icons.open_in_new, size: 16),
+                              label: Text(
+                                widget.service.reportPath,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            if (_feedback != null)
+                              Text(_feedback!, style: labelStyle),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              alignment: WrapAlignment.end,
+                              spacing: 8,
+                              runSpacing: 8,
                               children: [
-                                Text(title, style: theme.textTheme.titleLarge),
-                                const SizedBox(height: 4),
-                                Text(
-                                  report.timestamp.toLocal().toString(),
-                                  style: labelStyle,
+                                TextButton.icon(
+                                  onPressed: _busy ? null : _copy,
+                                  icon: const Icon(Icons.copy_outlined),
+                                  label: const Text('复制'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: _busy ? null : _save,
+                                  icon: _busy
+                                      ? const SizedBox.square(
+                                          dimension: 16,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(Icons.save_alt),
+                                  label: const Text('另存为'),
+                                ),
+                                FilledButton(
+                                  onPressed: widget.onDismiss,
+                                  child: const Text('关闭'),
                                 ),
                               ],
                             ),
-                          ),
-                          IconButton(
-                            tooltip: null,
-                            onPressed: widget.onDismiss,
-                            icon: const Icon(Icons.close),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                      child: Text(
-                        'A crash report has been saved locally. Copy or save it to share with support.',
-                        style: theme.textTheme.bodyMedium,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Expanded(
-                      child: Container(
-                        margin: const EdgeInsets.symmetric(horizontal: 20),
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: scheme.surfaceContainerLowest,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: scheme.outlineVariant.withValues(
-                              alpha: 0.55,
-                            ),
-                          ),
-                        ),
-                        child: SingleChildScrollView(
-                          child: SelectableText(
-                            report.text,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              fontFamily: 'monospace',
-                              height: 1.4,
-                            ),
-                          ),
+                          ],
                         ),
                       ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            _feedback ?? widget.service.reportPath,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: labelStyle,
-                          ),
-                          const SizedBox(height: 8),
-                          Wrap(
-                            alignment: WrapAlignment.end,
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              TextButton.icon(
-                                onPressed: _busy ? null : _copy,
-                                icon: const Icon(Icons.copy_outlined),
-                                label: const Text('Copy'),
-                              ),
-                              OutlinedButton.icon(
-                                onPressed: _busy ? null : _save,
-                                icon: _busy
-                                    ? const SizedBox.square(
-                                        dimension: 16,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                        ),
-                                      )
-                                    : const Icon(Icons.save_alt),
-                                label: const Text('Save'),
-                              ),
-                              FilledButton(
-                                onPressed: widget.onDismiss,
-                                child: const Text('Dismiss'),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),

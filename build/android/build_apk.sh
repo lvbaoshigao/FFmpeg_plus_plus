@@ -6,8 +6,9 @@
 #   build/android/build_apk.sh              # 构建 release APK
 #   环境变量：FFMPEGPP_CACHE / FFMPEGPP_ROOT 可覆盖默认缓存/仓库路径
 #
-# 依赖：jniLibs 里的 libffmpegpp.so、libffmpeg.so、libffprobe.so
-# （由 build/android/build_ffmpeg.sh 生成，产物在 $FFMPEGPP_CACHE/dist/）。
+# 依赖：FFMPEGPP_CACHE/dist/ 里的 libffmpegpp.so 必须是带 WAMR 的插件后端；
+# libffmpeg.so / libffprobe.so 仍按现有策略从 dist 同步，缺失时保留后续终检行为。
+# 三者由 build/android/build_ffmpeg.sh 生成；插件后端不再静默回退到 tracked jniLibs。
 # 每次构建前会以 dist/ 为准同步到 jniLibs（缺失或内容不一致均覆盖）。
 set -euo pipefail
 
@@ -31,6 +32,24 @@ if [ -n "$_GRADLE_DISK" ] && [ "$_GRADLE_DISK" -lt 5368709120 ]; then
   echo "      Gradle 首次构建可能需要 4–6 GB；建议提前设置 GRADLE_USER_HOME 指向其它盘：" >&2
   echo "        export GRADLE_USER_HOME=/media/lvbaoshigao/file/gradle-home" >&2
   echo "      当前继续尝试（重复构建时缓存已驻留，通常能完成）；如失败请按上式覆盖。" >&2
+fi
+
+# 插件后端不能静默回退到 git 追踪的旧 jniLibs 二进制。plugin_runtime.cpp
+# 在关闭插件支持的构建中仍会保留协议字符串，因此同时检查协议入口和明确的
+# WAMR unavailable 分支；后者存在即表示该产物不是可执行插件后端。
+PLUGIN_BACKEND="$FFMPEGPP_CACHE/dist/libffmpegpp.so"
+if [ ! -s "$PLUGIN_BACKEND" ]; then
+  echo "ERROR: 缺少 $PLUGIN_BACKEND —— 不会回退到 tracked jniLibs 后端。" >&2
+  echo "       请先运行 build/android/build_ffmpeg.sh 生成带 WAMR 插件运行时的 dist 产物，再重试。" >&2
+  exit 1
+fi
+if ! grep -aFq 'plugin_capabilities' "$PLUGIN_BACKEND" ||
+   ! grep -aFq 'plugin_set_root' "$PLUGIN_BACKEND" ||
+   ! grep -aFq 'plugin_invoke' "$PLUGIN_BACKEND" ||
+   grep -aFq 'WAMR is unavailable in this backend build' "$PLUGIN_BACKEND"; then
+  echo "ERROR: $PLUGIN_BACKEND 缺少已启用的 WAMR 插件运行时（可能过旧或构建时关闭了插件支持）。" >&2
+  echo "       请先运行 build/android/build_ffmpeg.sh 重新生成 dist/libffmpegpp.so，再重试。" >&2
+  exit 1
 fi
 
 # 同步策略：以 dist/ 为准 —— jniLibs 是 git 追踪的（每个 build 都会 commit

@@ -437,7 +437,7 @@ void main() {
   });
 
   testWidgets(
-    'toolbar actions and primary save stay reachable at expanded width limits',
+    'toolbar actions and save stay reachable at expanded width limits',
     (tester) async {
       final harness = await _mount(tester);
       for (final scenario in [
@@ -459,6 +459,36 @@ void main() {
       }
     },
   );
+
+  testWidgets('save action uses a neutral, accessible surface', (tester) async {
+    await _mount(tester);
+    if (Platform.isWindows) return;
+
+    final finder = find.byKey(_saveKey);
+    final button = tester.widget<FilledButton>(finder);
+    final scheme = Theme.of(tester.element(finder)).colorScheme;
+    final style = button.style!;
+    final background = style.backgroundColor!.resolve(const {})!;
+    final foreground = style.foregroundColor!.resolve(const {})!;
+    final foregroundLuminance = foreground.computeLuminance();
+    final backgroundLuminance = background.computeLuminance();
+    final lighter = foregroundLuminance > backgroundLuminance
+        ? foregroundLuminance
+        : backgroundLuminance;
+    final darker = foregroundLuminance > backgroundLuminance
+        ? backgroundLuminance
+        : foregroundLuminance;
+
+    expect(background, scheme.surfaceContainerHigh);
+    expect(background, isNot(scheme.primary));
+    expect(foreground, scheme.onSurface);
+    expect((lighter + 0.05) / (darker + 0.05), greaterThanOrEqualTo(4.5));
+    expect(style.overlayColor?.resolve(const {WidgetState.hovered}), isNotNull);
+    expect(style.overlayColor?.resolve(const {WidgetState.pressed}), isNotNull);
+    final focusBorder = style.side?.resolve(const {WidgetState.focused});
+    expect(focusBorder?.color, scheme.primary);
+    expect(focusBorder?.width, 2);
+  });
 
   testWidgets(
     'compact actions preserve import cancellation and the real save callback',

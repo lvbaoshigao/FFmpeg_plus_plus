@@ -223,8 +223,14 @@ void main() {
       await tester.tap(find.byTooltip('Load Config'));
       await _settle(tester);
       expect(find.byType(LegacyPipelinePreviewPage), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('legacy-convert-keep-original')),
+        findsNothing,
+      );
       final preview = tester.element(find.byType(LegacyPipelinePreviewPage));
-      Navigator.of(preview).pop(true);
+      Navigator.of(
+        preview,
+      ).pop(const LegacyPipelineConversionResult(convert: true));
       await _settle(tester);
       expect(_ids(state), {'imported-in', 'imported-out'});
       expect(state.native.imported.toJson(), originalImport);

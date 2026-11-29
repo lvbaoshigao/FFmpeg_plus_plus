@@ -189,8 +189,14 @@ void main() {
         final preview = tester.widget<LegacyPipelinePreviewPage>(previewFinder);
         expect(preview.name, 'workflow');
         expect(preview.description, 'Imported graph description');
+        expect(
+          find.byKey(const ValueKey('legacy-convert-keep-original')),
+          findsNothing,
+        );
         expect(state.applied, isEmpty);
-        Navigator.of(tester.element(previewFinder)).pop(convert);
+        Navigator.of(tester.element(previewFinder)).pop(
+          LegacyPipelineConversionResult(convert: convert, keepOriginal: true),
+        );
         await tester.pumpAndSettle();
 
         if (!convert) {

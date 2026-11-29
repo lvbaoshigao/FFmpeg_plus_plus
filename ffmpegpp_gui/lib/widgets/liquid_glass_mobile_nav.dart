@@ -8,6 +8,8 @@ import '../theme/app_neutral_surface.dart';
 import '../theme/app_strings.dart';
 import '../theme/mobile_ui.dart';
 import 'liquid_glass_fallback.dart';
+import 'liquid_glass_lens_navbar.dart';
+import 'mobile_nav_scope.dart';
 import 'mobile_bottom_nav.dart'
     show
         NavGlassShell,
@@ -69,16 +71,35 @@ class AppLiquidTabBar extends StatelessWidget {
     LiquidGlassTabBarStyle style = kAppLiquidTabBarStyle,
   ]) {
     final effective = _tabStyleOf(context, style);
-    return effective.barHeight +
-        _tabBarTopPadding +
-        LiquidGlassTabBar.bottomGapOf(context, effective);
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
+    return mobileNavBottomClearanceOf(
+          context,
+          capsuleHeight: effective.capsuleHeight,
+          capsuleInset: effective.capsuleInset,
+          bottomGap: LiquidGlassTabBar.bottomGapOf(context, effective),
+          topPadding: _tabBarTopPadding,
+        ) -
+        safeBottom;
   }
 
   /// Total clearance needed below scrollable content, including the safe area.
+  ///
+  /// This delegates to the public token in [mobile_nav_scope.dart] so cached
+  /// secondary pages and the rendered bar cannot drift apart at large text
+  /// scales or with custom capsule geometry.
   static double clearanceOf(
     BuildContext context, [
     LiquidGlassTabBarStyle style = kAppLiquidTabBarStyle,
-  ]) => MediaQuery.paddingOf(context).bottom + heightOf(context, style);
+  ]) {
+    final effective = _tabStyleOf(context, style);
+    return mobileNavBottomClearanceOf(
+      context,
+      capsuleHeight: effective.capsuleHeight,
+      capsuleInset: effective.capsuleInset,
+      bottomGap: LiquidGlassTabBar.bottomGapOf(context, effective),
+      topPadding: _tabBarTopPadding,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -89,14 +110,26 @@ class AppLiquidTabBar extends StatelessWidget {
     final indicatorStyle = context.select<AppState?, String>(
       (state) => state?.config.selectionIndicatorStyle ?? 'theme',
     );
+    final navStyle = context.select<AppState?, String>(
+      (state) => state?.config.navStyle ?? 'theme',
+    );
+    final liquidOptIn = context.select<AppState?, bool>(
+      (state) => state?.config.mobileNavLiquidGlassEnabled ?? false,
+    );
     final effectiveStyle = _themedStyleOf(context, style);
-    // 「液态」遮罩：桌面 / 移动端都用 hosted LiquidGlassTabBar 的折射水滴
-    // （按住放大、可拖动、松手形变归位）。大字号 / 减少动态 / 高对比度时
-    // 退回下方静态选中片，保证可读与无障碍。
-    if (indicatorStyle == 'liquid' &&
-        MediaQuery.textScalerOf(context).scale(10.5) <= 12 &&
-        !MediaQuery.disableAnimationsOf(context) &&
-        !MediaQuery.highContrastOf(context)) {
+    final effectiveIndicatorStyle = LiquidGlassLensNavBar.selectionStyleOf(
+      optIn: liquidOptIn,
+      navStyle: navStyle,
+      indicatorStyle: indicatorStyle,
+    );
+    // 真实折射镜片必须同时由独立开关、导航栏样式和选中遮罩启用。
+    // 大字号/无障碍或关闭开关时都回退为静态导航和中性选中片。
+    if (LiquidGlassLensNavBar.enabledOf(
+      context,
+      optIn: liquidOptIn,
+      navStyle: navStyle,
+      indicatorStyle: indicatorStyle,
+    )) {
       return _FloatingTabBarFrame(
         horizontalMargin: style.horizontalMargin,
         child: LiquidGlassTabBar(
@@ -118,7 +151,10 @@ class AppLiquidTabBar extends StatelessWidget {
     }
     return _FloatingTabBarFrame(
       horizontalMargin: style.horizontalMargin,
-      child: _StyledAppTabBar(bar: this, indicatorStyle: indicatorStyle),
+      child: _StyledAppTabBar(
+        bar: this,
+        indicatorStyle: effectiveIndicatorStyle,
+      ),
     );
   }
 }

@@ -2,6 +2,25 @@ import 'package:ffmpegpp_gui/services/system_monitor.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('Windows GPU subprocess cadence is bounded independently', () {
+    final first = DateTime.utc(2026, 1, 1);
+    expect(SystemMonitor.isWindowsGpuSampleDue(first, null), isTrue);
+    expect(
+      SystemMonitor.isWindowsGpuSampleDue(
+        first.add(const Duration(seconds: 9)),
+        first,
+      ),
+      isFalse,
+    );
+    expect(
+      SystemMonitor.isWindowsGpuSampleDue(
+        first.add(SystemMonitor.windowsGpuSampleInterval),
+        first,
+      ),
+      isTrue,
+    );
+  });
+
   test('macOS top normalizes mixed G/M units before adding unused memory', () {
     final memory = SystemMonitor.parseMacOsMemory(
       'CPU usage: 10.0% user, 5.0% sys, 85.0% idle\n'

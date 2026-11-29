@@ -27,7 +27,20 @@ class SystemMonitor {
   Timer? _timer;
   int _generation = 0;
   bool _gpuNameCached = false;
+  bool _gpuNameDetectionAttempted = false;
   bool _busy = false;
+  DateTime? _lastWindowsGpuSampleAt;
+
+  /// GPU telemetry is slower-changing than CPU/RAM and launching nvidia-smi is
+  /// a short-lived but relatively large Windows child-process allocation.
+  /// Keep CPU/RAM at the normal 2s cadence while bounding GPU subprocess churn.
+  static const windowsGpuSampleInterval = Duration(seconds: 10);
+
+  @visibleForTesting
+  static bool isWindowsGpuSampleDue(DateTime now, DateTime? lastSampleAt) =>
+      lastSampleAt == null ||
+      now.isBefore(lastSampleAt) ||
+      now.difference(lastSampleAt) >= windowsGpuSampleInterval;
 
   // Linux CPU 上一次采样值
   int _prevCpuTotal = 0;
@@ -204,9 +217,17 @@ class SystemMonitor {
   bool _gpuQueryUnavailable = false;
 
   Future<void> _updateGpuWindows(int generation) async {
+    final now = DateTime.now();
+    if (!isWindowsGpuSampleDue(now, _lastWindowsGpuSampleAt)) return;
+    _lastWindowsGpuSampleAt = now;
+
     // GPU 型号：仅首次查询一次（GpuInfo 内部：nvidia-smi 优先，失败走一次
     // CIM；结果全局缓存，启动时的低配检测与这里共用同一次探测）
-    if (!_gpuNameCached) {
+    if (!_gpuNameCached && !_gpuNameDetectionAttempted) {
+      // Cache the attempt as well as a non-empty result. GpuInfo deliberately
+      // leaves empty results retryable across app launches, but the live monitor
+      // used to spawn nvidia-smi + PowerShell again every sampling cycle.
+      _gpuNameDetectionAttempted = true;
       final name = await GpuInfo.detectName();
       if (!_isCurrent(generation)) return;
       if (name != null && name.isNotEmpty) {

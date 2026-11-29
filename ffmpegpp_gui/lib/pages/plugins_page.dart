@@ -622,9 +622,10 @@ class _PluginsPageState extends State<PluginsPage> {
     final colors = Theme.of(context).colorScheme;
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(14),
+      padding: EdgeInsets.all(isMobilePlatform ? 12 : 14),
+      key: const ValueKey('plugin_summary_panel'),
       decoration: BoxDecoration(
-        color: colors.surfaceContainerLow,
+        color: colors.surfaceContainerHigh,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.5)),
       ),
@@ -1077,8 +1078,8 @@ class _PluginsPageState extends State<PluginsPage> {
     return AppCard(
       key: ValueKey('plugin_${manifest.id}'),
       style: style,
-      margin: const EdgeInsets.only(bottom: 14),
-      padding: const EdgeInsets.all(18),
+      margin: EdgeInsets.only(bottom: isMobilePlatform ? 10 : 14),
+      padding: EdgeInsets.all(isMobilePlatform ? 14 : 18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1091,9 +1092,9 @@ class _PluginsPageState extends State<PluginsPage> {
                 iconPath: manifest.basicInfo.iconPath,
                 version: manifest.version,
                 enabled: plugin.enabled,
-                size: 56,
+                size: isMobilePlatform ? 48 : 56,
               ),
-              const SizedBox(width: 14),
+              SizedBox(width: isMobilePlatform ? 12 : 14),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1411,39 +1412,77 @@ class _PluginsPageState extends State<PluginsPage> {
     );
   }
 
-  Widget _statChip({
+  Widget _titleStat({
+    required String id,
     required IconData icon,
     required String label,
-    required String value,
+    required int count,
   }) {
     final colors = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-      decoration: BoxDecoration(
-        color: colors.secondaryContainer.withValues(alpha: 0.65),
-        borderRadius: BorderRadius.circular(13),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          AppIcon(icon, size: 18, color: colors.onSecondaryContainer),
-          const SizedBox(width: 7),
-          Flexible(
-            child: Text(
-              label,
-              style: TextStyle(color: colors.onSecondaryContainer),
+    final message = '$label: $count';
+    return Tooltip(
+      message: message,
+      child: Semantics(
+        key: ValueKey('plugin_stat_$id'),
+        label: message,
+        child: ExcludeSemantics(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+            decoration: BoxDecoration(
+              color: colors.surfaceContainerHighest.withValues(alpha: 0.6),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AppIcon(icon, size: 13, color: colors.onSurfaceVariant),
+                const SizedBox(width: 3),
+                Text(
+                  '$count',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: colors.onSurface,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _pageTitle(bool zh, PluginManager? manager) {
+    final plugins = manager?.plugins ?? const <InstalledPlugin>[];
+    final enabled = plugins.where((plugin) => plugin.enabled).length;
+    return Row(
+      key: const ValueKey('plugin_page_title'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: Text(
+            zh ? '插件' : 'Plugins',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        if (manager != null) ...[
           const SizedBox(width: 7),
-          Text(
-            value,
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-              color: colors.onSecondaryContainer,
-              fontWeight: FontWeight.w700,
-            ),
+          _titleStat(
+            id: 'installed',
+            icon: Icons.extension_outlined,
+            label: zh ? '已安装' : 'Installed',
+            count: plugins.length,
+          ),
+          const SizedBox(width: 4),
+          _titleStat(
+            id: 'enabled',
+            icon: Icons.check_circle_outline,
+            label: zh ? '已启用' : 'Enabled',
+            count: enabled,
           ),
         ],
-      ),
+      ],
     );
   }
 
@@ -1456,6 +1495,7 @@ class _PluginsPageState extends State<PluginsPage> {
       (state) => state.config.cardStyle,
     );
     final zh = language == 'zh';
+    final navPlacement = MobileNavPlacementScope.of(context);
     final settingsEnabled = context.select<AppState, bool>(
       (state) => state.config.pluginsEnabled,
     );
@@ -1466,12 +1506,10 @@ class _PluginsPageState extends State<PluginsPage> {
       return Column(
         children: [
           AdaptiveTopBar(
-            expandedBuilder: (_) => GlassTopBar(
-              title: Text(zh ? '插件' : 'Plugins'),
-              actions: _actions(),
-            ),
+            expandedBuilder: (_) =>
+                GlassTopBar(title: _pageTitle(zh, null), actions: _actions()),
             compactBuilder: (_) => MobilePillTopBar(
-              title: Text(zh ? '插件' : 'Plugins'),
+              title: _pageTitle(zh, null),
               actions: _actions(),
               collapseActions: false,
             ),
@@ -1492,11 +1530,11 @@ class _PluginsPageState extends State<PluginsPage> {
         children: [
           AdaptiveTopBar(
             expandedBuilder: (_) => GlassTopBar(
-              title: Text(zh ? '插件' : 'Plugins'),
+              title: _pageTitle(zh, manager),
               actions: _actions(),
             ),
             compactBuilder: (_) => MobilePillTopBar(
-              title: Text(zh ? '插件' : 'Plugins'),
+              title: _pageTitle(zh, manager),
               actions: _actions(),
               collapseActions: false,
             ),
@@ -1529,9 +1567,11 @@ class _PluginsPageState extends State<PluginsPage> {
               addRepaintBoundaries: false,
               padding: EdgeInsets.fromLTRB(
                 16,
-                12,
+                isMobilePlatform ? 8 : 12,
                 16,
-                isMobilePlatform ? mobileNavClearanceOf(context) + 16 : 16,
+                isMobilePlatform && navPlacement == MobileNavPlacement.bottom
+                    ? mobileNavClearanceOf(context) + 16
+                    : 16,
               ),
               children: [
                 Center(
@@ -1550,61 +1590,30 @@ class _PluginsPageState extends State<PluginsPage> {
                             settingsEnabled: true,
                             runtimeReady: false,
                           ),
-                        AppCard(
-                          style: style,
-                          margin: const EdgeInsets.only(bottom: 16),
-                          padding: const EdgeInsets.all(18),
-                          child: Wrap(
-                            alignment: WrapAlignment.spaceBetween,
-                            runSpacing: 14,
-                            spacing: 24,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              ConstrainedBox(
-                                constraints: const BoxConstraints(
-                                  maxWidth: 520,
+                        Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            isMobilePlatform ? 4 : 8,
+                            0,
+                            isMobilePlatform ? 4 : 8,
+                            isMobilePlatform ? 10 : 14,
+                          ),
+                          child: Text(
+                            zh
+                                ? '仅启用你信任的插件，并按需管理每个声明节点。'
+                                : 'Enable only plugins you trust, and manage each declared node individually.',
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onSurfaceVariant,
                                 ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      zh ? '已安装插件' : 'Installed plugins',
-                                      style: Theme.of(
-                                        context,
-                                      ).textTheme.titleMedium,
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      zh
-                                          ? '仅启用你信任的插件，并按需管理每个声明节点。'
-                                          : 'Enable only plugins you trust, and manage each declared node individually.',
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Wrap(
-                                spacing: 12,
-                                runSpacing: 8,
-                                children: [
-                                  _statChip(
-                                    icon: Icons.extension_outlined,
-                                    label: zh ? '插件' : 'Plugins',
-                                    value: '${manager.plugins.length}',
-                                  ),
-                                  _statChip(
-                                    icon: Icons.check_circle_outline,
-                                    label: zh ? '已启用' : 'Enabled',
-                                    value:
-                                        '${manager.plugins.where((plugin) => plugin.enabled).length}',
-                                  ),
-                                ],
-                              ),
-                            ],
                           ),
                         ),
                         if (manager.plugins.isEmpty)
                           Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 48),
+                            padding: EdgeInsets.symmetric(
+                              vertical: isMobilePlatform ? 32 : 48,
+                            ),
                             child: Column(
                               children: [
                                 AppIcon(

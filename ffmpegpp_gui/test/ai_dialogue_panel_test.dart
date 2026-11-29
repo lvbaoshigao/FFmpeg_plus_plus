@@ -1115,6 +1115,65 @@ void main() {
       },
     );
 
+    testWidgets('mobile empty conversation starts near its compact header', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await _pumpPanel(tester, _testPanel(mobileSheet: true));
+      await tester.pumpAndSettle();
+      final header = tester.getRect(
+        find.byKey(const ValueKey('ai-mobile-sheet-header')),
+      );
+      final introduction = tester.getRect(
+        find.byIcon(Icons.smart_toy_outlined),
+      );
+      expect(introduction.top - header.bottom, inInclusiveRange(0, 12));
+      expect(
+        tester.getRect(find.text('Extract the audio as MP3')).bottom,
+        lessThan(400),
+      );
+      expect(find.byTooltip('Close').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await _teardownPanel(tester);
+    });
+
+    testWidgets('short mobile chat keeps a working 44px close target', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 160);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      var closes = 0;
+      await _pumpPanel(
+        tester,
+        _testPanel(mobileSheet: true, onCloseRequested: () => closes++),
+        textScaler: const TextScaler.linear(2),
+      );
+      final input = find.byKey(const ValueKey('ai-chat-input'));
+      await tester.enterText(input, 'Keep this draft');
+      for (final height in [160.0, 108.0]) {
+        tester.view.physicalSize = Size(320, height);
+        await tester.pumpAndSettle();
+        final close = find.byTooltip('Close');
+        final target = tester.getRect(close);
+        expect(target.size, const Size(44, 44));
+        expect(target.top, greaterThanOrEqualTo(0));
+        expect(target.bottom, lessThanOrEqualTo(height));
+        expect(close.hitTestable(), findsOneWidget);
+        await tester.tap(close);
+        await tester.pump();
+        expect(
+          tester.widget<TextField>(input).controller!.text,
+          'Keep this draft',
+        );
+        expect(tester.takeException(), isNull);
+      }
+      expect(closes, 2);
+      await _teardownPanel(tester);
+    });
+
     testWidgets('mobile chat follows global colors and typography live', (
       tester,
     ) async {
@@ -1133,22 +1192,30 @@ void main() {
         fontFamily: 'Workspace Light',
       );
       final mobileTheme = const MobileVisualTheme(enabled: true).applyTo(base);
-      await _pumpPanel(
-        tester,
-        panel,
-        appState: state,
-        theme: mobileTheme,
-      );
+      await _pumpPanel(tester, panel, appState: state, theme: mobileTheme);
       await tester.pumpAndSettle();
       final before = api!.exportMessages();
       final field = find.byType(TextField).first;
       final scheme = Theme.of(tester.element(field)).colorScheme;
       expect(scheme, mobileTheme.colorScheme);
+      final surface = find.byKey(const ValueKey('ai-mobile-chat-surface'));
+      final composer = find.byKey(const ValueKey('ai-chat-composer'));
+      expect(tester.widget<ColoredBox>(surface).color, scheme.surface);
+      expect(
+        tester.widget<Material>(composer).color,
+        scheme.surfaceContainerHigh,
+      );
+      expect(tester.widget<Material>(composer).color, isNot(scheme.surface));
       final markdown = find.byType(MarkdownBody).first;
-      expect(tester.widget<MarkdownBody>(markdown).styleSheet?.p?.fontFamily,
-          'Workspace Light');
+      expect(
+        tester.widget<MarkdownBody>(markdown).styleSheet?.p?.fontFamily,
+        'Workspace Light',
+      );
       final updated = ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal, brightness: Brightness.dark),
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: Colors.teal,
+          brightness: Brightness.dark,
+        ),
         fontFamily: 'Workspace Dark',
       );
       await _pumpPanel(
@@ -1160,12 +1227,19 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(api!.exportMessages(), before);
+      expect(Theme.of(tester.element(field)).colorScheme, updated.colorScheme);
       expect(
-        Theme.of(tester.element(field)).colorScheme,
-        updated.colorScheme,
+        tester.widget<MarkdownBody>(markdown).styleSheet?.p?.fontFamily,
+        'Workspace Dark',
       );
-      expect(tester.widget<MarkdownBody>(markdown).styleSheet?.p?.fontFamily,
-          'Workspace Dark');
+      expect(
+        tester.widget<ColoredBox>(surface).color,
+        updated.colorScheme.surface,
+      );
+      expect(
+        tester.widget<Material>(composer).color,
+        updated.colorScheme.surfaceContainerHigh,
+      );
       api!.importMessages([]);
       await _teardownPanel(tester);
     });
@@ -1192,10 +1266,7 @@ void main() {
           find.byKey(const ValueKey('ai-mobile-model-chip')),
           findsOneWidget,
         );
-        expect(
-          find.byKey(const ValueKey('ai-chat-actions')),
-          findsOneWidget,
-        );
+        expect(find.byKey(const ValueKey('ai-chat-actions')), findsOneWidget);
         final header = tester.getRect(
           find.byKey(const ValueKey('ai-mobile-sheet-header')),
         );

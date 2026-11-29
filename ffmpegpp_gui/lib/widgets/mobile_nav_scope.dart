@@ -9,11 +9,32 @@ import '../platform/app_platform.dart';
 /// `mobile_ui.dart`. A missing mobile override keeps the legacy desktop-safe
 /// value; mobile text scaling and safe-area padding are included when context
 /// is available.
+/// Dynamic bottom clearance for a floating liquid tab bar.
+///
+/// This is the layout token shared by cached page content and
+/// [AppLiquidTabBar]. Pass the resolved capsule height when the active text
+/// scaler or a custom tab style changes it; the safe area is included once.
+double mobileNavBottomClearanceOf(
+  BuildContext context, {
+  required double capsuleHeight,
+  double capsuleInset = 4,
+  double bottomGap = 8,
+  double topPadding = 6,
+}) {
+  return MediaQuery.paddingOf(context).bottom +
+      bottomGap +
+      capsuleHeight +
+      capsuleInset * 2 +
+      topPadding;
+}
+
+/// Computes the actual bottom-nav clearance for the shared default tab bar.
 double mobileNavClearanceOf(BuildContext context) {
   if (!isMobilePlatform) return kMobileNavClearance;
   final labelHeight = MediaQuery.textScalerOf(context).scale(10.5) * 1.2;
-  final capsuleHeight = (22 + 6 + labelHeight + 8).clamp(52.0, double.infinity);
-  return MediaQuery.paddingOf(context).bottom + 8 + capsuleHeight + 2 * 4 + 6;
+  final capsuleHeight =
+      (22 + 6 + labelHeight + 8).clamp(52.0, double.infinity).toDouble();
+  return mobileNavBottomClearanceOf(context, capsuleHeight: capsuleHeight);
 }
 
 /// 当前生效的移动端主导航位置（bottom / left / right），由 AppShell 下发。

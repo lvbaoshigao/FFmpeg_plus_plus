@@ -27,6 +27,7 @@ import '../widgets/masonry_grid.dart';
 import '../widgets/mobile_glass_pill.dart';
 import '../widgets/mobile_top_bar.dart';
 import '../widgets/mobile_ui.dart';
+import '../widgets/mobile_nav_scope.dart' show mobileNavClearanceOf;
 import '../widgets/model_editor_sheet.dart';
 import '../widgets/option_menu_bar.dart';
 import '../widgets/toast.dart';
@@ -3938,9 +3939,8 @@ class _MobileAiProviderDetailPageState
               top:
                   (isMobilePlatform ? ImmersiveTopBar.insetOf(context) : 0) +
                   12,
-              // 沉浸底栏：内容可从菜单栏下方穿插，底部留足底栏高度
-              // （动作簇 66 + tab 栏 74 + 安全区），最后一项仍可滚出。
-              bottom: 140 + MediaQuery.paddingOf(context).bottom,
+              // 底栏高度跟随系统字号与安全区；末尾留白按当前分栏实际高度计算。
+              bottom: mobileNavClearanceOf(context) + 12,
             ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -4350,8 +4350,8 @@ class _MobileAiProviderDetailPageState
               12,
               (isMobilePlatform ? ImmersiveTopBar.insetOf(context) : 0) + 12,
               12,
-              // 沉浸底栏：与 _buildBasicTab 同款底部让位
-              140 + MediaQuery.paddingOf(context).bottom,
+              // 分栏净空按字号 / 安全区动态变化，另为模型动作簇留出空间。
+              mobileNavClearanceOf(context) + 56 + 12,
             ),
       itemCount: itemCount,
       addAutomaticKeepAlives: false,

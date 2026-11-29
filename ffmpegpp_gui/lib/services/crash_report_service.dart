@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'shell_open.dart';
+
 /// A shareable crash report that excludes application configuration.
 @immutable
 class CrashReport {
@@ -60,10 +62,26 @@ class CrashReport {
 
 /// Captures uncaught Dart/Flutter errors into bounded writable local storage.
 class CrashReportService {
-  CrashReportService._();
+  CrashReportService._({Future<void> Function(String)? openPath})
+    : _openPath = openPath ?? ShellOpen.path;
 
   @visibleForTesting
-  static CrashReportService createForTesting() => CrashReportService._();
+  static CrashReportService createForTesting({
+    Future<void> Function(String)? openPath,
+  }) => CrashReportService._(openPath: openPath);
+
+  final Future<void> Function(String) _openPath;
+
+  /// Open only the locally persisted report, never text supplied by an error.
+  Future<bool> openReport() async {
+    try {
+      if (!await File(reportPath).exists()) return false;
+      await _openPath(reportPath);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
 
   static final CrashReportService instance = CrashReportService._();
   static const int maxReportChars = 96 * 1024;
@@ -213,6 +231,7 @@ class CrashReportService {
         stackTrace: '',
         panelContext: panelContext,
         previousRun: previousRun,
+        includeDiagnostic: false,
       );
     }
     _insideHandler = true;
@@ -247,10 +266,11 @@ class CrashReportService {
     required String stackTrace,
     required String panelContext,
     bool previousRun = false,
+    bool includeDiagnostic = true,
   }) {
     String? trace;
     try {
-      trace = diagnosticAttachmentProvider?.call();
+      if (includeDiagnostic) trace = diagnosticAttachmentProvider?.call();
     } catch (_) {}
     return CrashReport(
       id: '${DateTime.now().microsecondsSinceEpoch}-${_nextId++}',

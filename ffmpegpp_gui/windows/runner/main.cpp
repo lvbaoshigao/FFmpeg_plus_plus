@@ -9,9 +9,9 @@
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
   InstallNativeCrashHandler();
-  int dump_helper_exit_code = 0;
-  if (RunNativeCrashDumpHelperIfRequested(&dump_helper_exit_code)) {
-    return dump_helper_exit_code;
+  int crash_helper_exit_code = 0;
+  if (RunNativeCrashHelperIfRequested(&crash_helper_exit_code)) {
+    return crash_helper_exit_code;
   }
 
   // Attach to console when present (e.g., 'flutter run') or create a

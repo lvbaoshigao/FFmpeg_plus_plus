@@ -47,13 +47,27 @@ void main() {
     test('labels remain visible for defaults and older configurations', () {
       expect(AppConfig().mobileNavHideLabels, isFalse);
       expect(AppConfig.fromJson({}).mobileNavHideLabels, isFalse);
+      expect(AppConfig().mobileNavLiquidGlassEnabled, isFalse);
+      expect(AppConfig.fromJson({}).mobileNavLiquidGlassEnabled, isFalse);
       for (final invalid in <dynamic>[null, 1, 'true', [], {}]) {
         final restored = AppConfig.fromJson({
           'language': 'en',
           'mobile_nav_hide_labels': invalid,
+          'mobile_nav_liquid_glass_enabled': invalid,
         });
         expect(restored.mobileNavHideLabels, isFalse);
+        expect(restored.mobileNavLiquidGlassEnabled, isFalse);
         expect(restored.language, 'en');
+      }
+    });
+
+    test('liquid navigation opt-in survives JSON persistence', () {
+      for (final enabled in [true, false]) {
+        final config = AppConfig(mobileNavLiquidGlassEnabled: enabled);
+        final json =
+            jsonDecode(jsonEncode(config.toJson())) as Map<String, dynamic>;
+        expect(json['mobile_nav_liquid_glass_enabled'], enabled);
+        expect(AppConfig.fromJson(json).mobileNavLiquidGlassEnabled, enabled);
       }
     });
 
@@ -116,7 +130,9 @@ void main() {
             addTearDown(tester.view.reset);
             state.config
               ..navStyle = navStyle
-              ..selectionIndicatorStyle = indicatorStyle;
+              ..selectionIndicatorStyle = indicatorStyle
+              ..mobileNavLiquidGlassEnabled =
+                  navStyle == 'liquid' && indicatorStyle == 'liquid';
             final selections = <int>[];
             var selected = 0;
             await tester.pumpWidget(
@@ -150,7 +166,7 @@ void main() {
               expect(find.byTooltip(label), findsWidgets);
               expect(find.bySemanticsLabel(label), findsWidgets);
             }
-            if (indicatorStyle == 'liquid') {
+            if (navStyle == 'liquid' && indicatorStyle == 'liquid') {
               expect(find.byType(LiquidGlassTabBar), findsOneWidget);
             } else {
               expect(find.byType(LiquidGlassTabBar), findsNothing);

@@ -799,6 +799,23 @@ class AppState extends ChangeNotifier {
       return;
     }
     try {
+      // Probe capability before configuring the root. Older Android APKs may
+      // still contain a backend predating the plugin ABI; do not report that as
+      // a filesystem/directory failure or send unsupported actions to it.
+      final capabilities = await backend.pluginCapabilities();
+      _pluginExecutionCapabilities =
+          PluginExecutionCapabilities.fromBackendResponse(capabilities);
+      final supported = capabilities['success'] == true &&
+          capabilities['data']?['available'] == true;
+      if (!supported) {
+        addLog(
+          '当前原生后端不支持 WebAssembly 插件执行；请更新包含插件运行时的应用版本。',
+          category: 'warning',
+        );
+        await _plugins?.setFeatureEnabled(false);
+        return;
+      }
+
       final response = await backend.configurePluginRoot(root.path);
       if (response['success'] != true) {
         addLog(
@@ -808,17 +825,9 @@ class AppState extends ChangeNotifier {
         await _plugins?.setFeatureEnabled(false);
         return;
       }
-      final capabilities = await backend.pluginCapabilities();
-      _pluginExecutionCapabilities =
-          PluginExecutionCapabilities.fromBackendResponse(capabilities);
-      final supported = capabilities['success'] == true &&
-          capabilities['data']?['available'] == true;
-      if (!supported) {
-        addLog('当前原生后端不支持 WebAssembly 插件执行。', category: 'warning');
-      }
-      await _plugins?.setFeatureEnabled(config.pluginsEnabled && supported);
+      await _plugins?.setFeatureEnabled(config.pluginsEnabled);
     } catch (error) {
-      addLog('无法配置插件运行时目录: $error', category: 'warning');
+      addLog('无法初始化插件运行时: $error', category: 'warning');
       await _plugins?.setFeatureEnabled(false);
     }
   }

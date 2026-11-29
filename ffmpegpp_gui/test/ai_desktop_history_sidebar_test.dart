@@ -5,6 +5,8 @@ import 'package:ffmpegpp_gui/pages/pipeline_editor_page.dart';
 import 'package:ffmpegpp_gui/platform/app_platform.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/theme/app_strings.dart';
+import 'package:ffmpegpp_gui/theme/app_theme.dart';
+import 'package:ffmpegpp_gui/theme/mobile_visual_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -128,6 +130,7 @@ Future<void> _mount(
   double textScale = 1,
   bool mobile = false,
   Brightness brightness = Brightness.light,
+  ThemeData? theme,
 }) async {
   tester.view.physicalSize = const Size(1000, 800);
   tester.view.devicePixelRatio = 1;
@@ -138,12 +141,14 @@ Future<void> _mount(
     ChangeNotifierProvider<AppState>.value(
       value: state,
       child: MaterialApp(
-        theme: ThemeData(
-          colorScheme: ColorScheme.fromSeed(
-            seedColor: Colors.teal,
-            brightness: brightness,
-          ),
-        ),
+        theme:
+            theme ??
+            ThemeData(
+              colorScheme: ColorScheme.fromSeed(
+                seedColor: Colors.teal,
+                brightness: brightness,
+              ),
+            ),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(
             textScaler: TextScaler.linear(textScale),
@@ -343,6 +348,88 @@ void main() {
       }, _HistoryOverrides([_session(0)]));
     },
   );
+
+  for (final brightness in Brightness.values) {
+    for (final appearance in ['material', 'neutral', 'miuix']) {
+      testWidgets(
+        'mobile history is opaque and readable in $brightness $appearance',
+        (tester) async {
+          await IOOverrides.runWithIOOverrides(() async {
+            final base = brightness == Brightness.dark
+                ? AppTheme.dark(useThemeColor: appearance != 'neutral')
+                : AppTheme.light(useThemeColor: appearance != 'neutral');
+            final theme = appearance == 'miuix'
+                ? const MobileVisualTheme(enabled: true).applyTo(base)
+                : base;
+            await _mount(
+              tester,
+              width: 320,
+              height: 400,
+              textScale: 1.8,
+              mobile: true,
+              theme: theme,
+            );
+            final drawer = find.byKey(const ValueKey('ai-mobile-sidebar'));
+            final surface = tester.widget<Material>(drawer);
+            expect(surface.color, theme.colorScheme.surfaceContainerHigh);
+            expect(surface.color!.a, 1);
+            expect(
+              find.descendant(
+                of: drawer,
+                matching: find.byType(BackdropFilter),
+              ),
+              findsNothing,
+            );
+            final close = find.byTooltip('Close history');
+            final before = tester.getRect(close);
+            expect(before.size, const Size(44, 44));
+            await tester.drag(
+              find.byKey(const ValueKey('ai-mobile-history-list')),
+              const Offset(0, -1600),
+            );
+            await tester.pumpAndSettle();
+            expect(tester.getRect(close), before);
+            expect(close.hitTestable(), findsOneWidget);
+            await tester.tap(close);
+            await tester.pumpAndSettle();
+            expect(drawer, findsNothing);
+            expect(tester.takeException(), isNull);
+            await _unmount(tester);
+          }, _HistoryOverrides(List.generate(15, _session)));
+        },
+      );
+    }
+  }
+
+  testWidgets('selected mobile history uses matching foreground colors', (
+    tester,
+  ) async {
+    await IOOverrides.runWithIOOverrides(() async {
+      await _mount(tester, width: 320, mobile: true);
+      await tester.tap(find.text('Session 0'));
+      await tester.pumpAndSettle();
+      await _openHistory(tester);
+      final tileFinder = find.ancestor(
+        of: find.text('Session 0'),
+        matching: find.byType(ListTile),
+      );
+      final tile = tester.widget<ListTile>(tileFinder);
+      final scheme = Theme.of(tester.element(tileFinder)).colorScheme;
+      expect(tester.getSize(tileFinder).height, 64);
+      expect(tile.selected, isTrue);
+      expect(tile.selectedTileColor, scheme.secondaryContainer);
+      expect(
+        tester.widget<Text>(find.text('Session 0')).style!.color,
+        scheme.onSecondaryContainer,
+      );
+      expect(
+        tester.widget<Text>(find.text(_longModel)).style!.color,
+        scheme.onSecondaryContainer,
+      );
+      expect(tester.takeException(), isNull);
+      await _unmount(tester);
+    }, _HistoryOverrides([_session(0)]));
+  });
 
   testWidgets(
     'mobile history retains two-line titles and touch-sized actions',
