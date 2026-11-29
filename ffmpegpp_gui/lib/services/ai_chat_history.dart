@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:uuid/uuid.dart';
 
 /// AI 聊天历史记录持久化服务。
 ///
@@ -11,13 +12,27 @@ class AiChatHistory {
   AiChatHistory._();
 
   static final String _sep = Platform.pathSeparator;
+  static const _uuid = Uuid();
+  static Future<void> _pending = Future<void>.value();
+
+  // Saves, deletion and clearing share invocation order. A failed operation must
+  // not poison the queue; only the unfinished tail is retained.
+  static Future<T> _serialize<T>(
+    Future<T> Function(Directory? directory) operation,
+  ) {
+    final directory = directoryOverride;
+    final result = _pending.then((_) => operation(directory));
+    _pending = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return result;
+  }
 
   /// Tests inject an isolated history directory, including widget autosaves.
   @visibleForTesting
   static Directory? directoryOverride;
 
-  static Future<String> _historyDir() async {
-    final override = directoryOverride;
+  static Future<String> _historyDir() => _historyDirFor(directoryOverride);
+
+  static Future<String> _historyDirFor(Directory? override) async {
     if (override != null) return override.path;
     final base = await _baseDir();
     return '$base${_sep}ai_history';
@@ -54,7 +69,7 @@ class AiChatHistory {
   /// 保存一次会话。返回保存的文件路径，失败返回 null。
   ///
   /// 原子写（不再直接覆盖目标文件）：先序列化到内存，再写同目录的
-  /// `<目标>.tmp`，写完 flush 后用 rename 替换目标。
+  /// `<目标>.<随机标识>.tmp`，写完 flush 后用 rename 替换目标。
   /// - 进程在写入中途被杀：旧会话文件保持完整，最多留下一个 .tmp；
   ///   listSessions 只认 .json（.tmp / .bak 不匹配），不会去解析半截内容。
   /// - 序列化失败（循环引用等）：连 .tmp 都不会创建，旧文件不受影响。
@@ -71,42 +86,47 @@ class AiChatHistory {
     int? totalInputTokens,
     int? totalOutputTokens,
   }) async {
-    final ts = DateTime.now().millisecondsSinceEpoch;
-    File? tmp;
+    final now = DateTime.now();
+    final String text;
     try {
-      // Capture the directory once so an in-flight save keeps its destination.
-      final dir = Directory(await _historyDir());
-      if (!await dir.exists()) await dir.create(recursive: true);
-      final file = filePath != null && filePath.isNotEmpty
-          ? File(filePath)
-          : File('${dir.path}${_sep}session_$ts.json');
-      final data = {
+      // Freeze nested messages before either directory I/O or a preceding save.
+      text = const JsonEncoder.withIndent('  ').convert({
         'title': title,
         'provider': provider,
         'model': model,
-        'saved_at': DateTime.now().toIso8601String(),
+        'saved_at': now.toIso8601String(),
         'total_in': ?totalInputTokens,
         'total_out': ?totalOutputTokens,
         'messages': messages,
-      };
-      final text = const JsonEncoder.withIndent('  ').convert(data);
-      tmp = File('${file.path}.tmp');
-      // flush: true 让内容真正落到磁盘再 rename，避免「rename 成功但数据还在页面缓存」
-      await tmp.writeAsString(text, flush: true);
-      await _replaceAtomically(tmp: tmp, target: file);
-      // rename 已消费 tmp（路径不存在了），置空避免 finally 再去删
-      tmp = null;
-      return file.path;
+      });
     } catch (_) {
       return null;
-    } finally {
-      // 任何失败路径都不留 .tmp 垃圾
-      if (tmp != null) {
-        try {
-          if (await tmp.exists()) await tmp.delete();
-        } catch (_) {}
-      }
     }
+    final sessionName = 'session_${now.millisecondsSinceEpoch}_${_uuid.v4()}.json';
+    return _serialize((directory) async {
+      File? tmp;
+      try {
+        final dir = Directory(await _historyDirFor(directory));
+        if (!await dir.exists()) await dir.create(recursive: true);
+        final file = filePath != null && filePath.isNotEmpty
+            ? File(filePath)
+            : File('${dir.path}$_sep$sessionName');
+        // Separate engines may write the same session too; each owns its temp.
+        tmp = File('${file.path}.${_uuid.v4()}.tmp');
+        await tmp.writeAsString(text, flush: true);
+        await _replaceAtomically(tmp: tmp, target: file);
+        tmp = null;
+        return file.path;
+      } catch (_) {
+        return null;
+      } finally {
+        if (tmp != null) {
+          try {
+            if (await tmp.exists()) await tmp.delete();
+          } catch (_) {}
+        }
+      }
+    });
   }
 
   /// 用 [tmp] 原子替换 [target]。
@@ -131,7 +151,7 @@ class AiChatHistory {
       await tmp.rename(target.path);
       return;
     }
-    final bak = File('${target.path}.bak');
+    final bak = File('${tmp.path}.bak');
     var movedOldAside = false;
     try {
       if (await target.exists()) {
@@ -264,20 +284,26 @@ class AiChatHistory {
   }
 
   /// 删除一条历史会话。
-  static Future<void> deleteSession(String filePath) async {
+  static Future<void> deleteSession(String filePath) => _serialize((directory) async {
     try {
-      // 路径遍历防护：仅允许删除历史目录内的文件
-      final base = Directory(await _historyDir());
-      final f = File(filePath);
-      if (!f.path.startsWith(base.path)) return;
-      if (await f.exists()) await f.delete();
+      final base = Directory(await _historyDirFor(directory));
+      final file = File(filePath);
+      // Listings contain direct children only. Resolve parent aliases rather
+      // than accepting prefix siblings, nested symlinks or dot-dot escapes.
+      String comparable(String path) =>
+          Platform.isWindows ? path.toLowerCase() : path;
+      if (comparable(await file.parent.resolveSymbolicLinks()) !=
+          comparable(await base.resolveSymbolicLinks())) {
+        return;
+      }
+      if (await file.exists()) await file.delete();
     } catch (_) {}
-  }
+  });
 
   /// 清空全部历史会话。
-  static Future<void> clearAll() async {
+  static Future<void> clearAll() => _serialize((directory) async {
     try {
-      final dir = Directory(await _historyDir());
+      final dir = Directory(await _historyDirFor(directory));
       if (!await dir.exists()) return;
       await for (final e in dir.list()) {
         if (e is File) {
@@ -287,7 +313,7 @@ class AiChatHistory {
         }
       }
     } catch (_) {}
-  }
+  });
 }
 
 /// Projects top-level scalar metadata without buffering nested message values.

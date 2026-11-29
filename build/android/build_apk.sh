@@ -27,7 +27,7 @@ mkdir -p "$JNI_DIR"
 # 把 GRADLE_USER_HOME 指向其它大点的盘（env.sh 的默认在 sdb2，可被环境变量覆盖）。
 _GRADLE_DISK="$(df --output=avail -B1 "$GRADLE_USER_HOME" 2>/dev/null | tail -1 | tr -d ' \n' || true)"
 if [ -n "$_GRADLE_DISK" ] && [ "$_GRADLE_DISK" -lt 5368709120 ]; then
-  echo "WARN: GRADLE_USER_HOME=$GRADLE_USER_HOME 所在盘剩余 $(awk -v b="$_GRADLE_DISK" 'BEGIN{printf \"%.1f GB\", b/1024/1024/1024}')" >&2
+  echo "WARN: GRADLE_USER_HOME=$GRADLE_USER_HOME 所在盘剩余 $(awk -v b="$_GRADLE_DISK" 'BEGIN{printf "%.1f GB", b/1024/1024/1024}')" >&2
   echo "      Gradle 首次构建可能需要 4–6 GB；建议提前设置 GRADLE_USER_HOME 指向其它盘：" >&2
   echo "        export GRADLE_USER_HOME=/media/lvbaoshigao/file/gradle-home" >&2
   echo "      当前继续尝试（重复构建时缓存已驻留，通常能完成）；如失败请按上式覆盖。" >&2

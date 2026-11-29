@@ -302,59 +302,88 @@ class _DesktopProviderManagementPanel extends StatelessWidget {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(4, 0, 0, 10),
-              child: Row(
-                children: [
-                  AppIcon(Icons.hub_outlined, size: 16, color: scheme.primary),
-                  const SizedBox(width: 7),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          s.aiProviders,
-                          style: TextStyle(
-                            fontSize: 15,
-                            height: 1.2,
-                            fontWeight: FontWeight.w700,
-                            color: scheme.onSurface,
+              child: LayoutBuilder(
+                builder: (context, headerConstraints) => OverflowBar(
+                  alignment: MainAxisAlignment.spaceBetween,
+                  overflowAlignment: OverflowBarAlignment.start,
+                  spacing: 12,
+                  overflowSpacing: 10,
+                  children: [
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: headerConstraints.maxWidth,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          AppIcon(
+                            Icons.hub_outlined,
+                            size: 16,
+                            color: scheme.primary,
                           ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          s.aiProvidersSubtitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: scheme.onSurfaceVariant,
+                          const SizedBox(width: 7),
+                          Flexible(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  s.aiProviders,
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    height: 1.2,
+                                    fontWeight: FontWeight.w700,
+                                    color: scheme.onSurface,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  s.aiProvidersSubtitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  OutlinedButton.icon(
-                    style: AppControlSize.comfortable.buttonStyle(),
-                    onPressed: () =>
-                        _push(context, MobileAiProvidersPage(state: state)),
-                    icon: const AppIcon(Icons.list_alt_outlined, size: 16),
-                    label: Text(
-                      s.isZh ? '管理' : 'Manage',
-                      style: const TextStyle(fontSize: 12),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: headerConstraints.maxWidth,
+                      ),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          _AiGlassActionButton(
+                            key: const ValueKey('desktop_manage_providers'),
+                            size: AppControlSize.regular,
+                            icon: Icons.list_alt_outlined,
+                            label: s.isZh ? '管理' : 'Manage',
+                            onTap: () => _push(
+                              context,
+                              MobileAiProvidersPage(state: state),
+                            ),
+                          ),
+                          _AiGlassActionButton(
+                            key: const ValueKey('desktop_add_provider'),
+                            size: AppControlSize.regular,
+                            icon: Icons.add,
+                            label: s.aiNewProvider,
+                            onTap: () => _push(
+                              context,
+                              const MobileAiProviderDetailPage(),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton.tonalIcon(
-                    style: AppControlSize.comfortable.buttonStyle(filled: true),
-                    onPressed: () =>
-                        _push(context, const MobileAiProviderDetailPage()),
-                    icon: const AppIcon(Icons.add, size: 16),
-                    label: Text(
-                      s.aiNewProvider,
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
             if (profiles.isEmpty)
@@ -2457,42 +2486,60 @@ class _AiEmptyState extends StatelessWidget {
   }
 }
 
-/// 空态里的玻璃胶囊动作按钮（清空搜索 / 查看全部）。
+/// 玻璃动作按钮：默认用于空态，桌面工具栏可指定紧凑控件档位。
 class _AiGlassActionButton extends StatelessWidget {
   final IconData icon;
   final String label;
   final VoidCallback onTap;
+  final AppControlSize? size;
 
   const _AiGlassActionButton({
+    super.key,
     required this.icon,
     required this.label,
     required this.onTap,
+    this.size,
   });
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final text = Text(
+      label,
+      style: TextStyle(
+        fontSize: 12.5,
+        fontWeight: FontWeight.w600,
+        color: scheme.onSurface,
+      ),
+    );
+    final content = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        AppIcon(
+          icon,
+          size: size?.iconSize ?? 16,
+          color: scheme.onSurfaceVariant,
+        ),
+        const SizedBox(width: 8),
+        if (size == null) text else Flexible(child: text),
+      ],
+    );
     return MobileGlassPill(
-      radius: 22,
-      height: 44,
-      padding: const EdgeInsets.symmetric(horizontal: 18),
+      radius: size?.radius ?? 22,
+      // Compact actions grow with text instead of clipping scaled labels.
+      height: size == null ? 44 : null,
+      padding: EdgeInsets.symmetric(horizontal: size?.padH ?? 18),
       pressable: true,
       onTap: onTap,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          AppIcon(icon, size: 16, color: scheme.onSurfaceVariant),
-          const SizedBox(width: 8),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
-              color: scheme.onSurface,
+      child: size == null
+          ? content
+          : ConstrainedBox(
+              constraints: BoxConstraints(minHeight: size!.height),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: content,
+              ),
             ),
-          ),
-        ],
-      ),
     );
   }
 }

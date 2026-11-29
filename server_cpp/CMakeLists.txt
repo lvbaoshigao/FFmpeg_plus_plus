@@ -158,6 +158,13 @@ if(FFMPEGPP_BUILD_TESTS)
             "${CMAKE_CURRENT_SOURCE_DIR}/../docs/public/examples/plugin-demo.wasm"
             "${CMAKE_CURRENT_SOURCE_DIR}/../docs/public/examples/plugin-fixtures/selftest.json")
         set_tests_properties(plugin_runtime_test PROPERTIES TIMEOUT 30)
+        if(FFMPEGPP_ENABLE_SANITIZERS)
+            # WAMR compares a local address with the real pthread stack boundary.
+            # ASan's fake stack cannot satisfy that guard; retain normal ASan and
+            # UBSan alignment checks while keeping this test on the real stack.
+            set_tests_properties(plugin_runtime_test PROPERTIES
+                ENVIRONMENT "ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0")
+        endif()
     endif()
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
     add_test(

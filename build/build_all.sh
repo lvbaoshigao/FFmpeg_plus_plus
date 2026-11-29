@@ -12,17 +12,17 @@ MODE="${1:-all}"
 
 case "$MODE" in
   desktop)
-    "$SCRIPT_DIR/build_desktop.sh"
+    bash "$SCRIPT_DIR/build_desktop.sh"
     ;;
   android)
-    "$SCRIPT_DIR/android/build_apk.sh"
+    bash "$SCRIPT_DIR/android/build_apk.sh"
     ;;
   all)
-    "$SCRIPT_DIR/build_desktop.sh"
+    bash "$SCRIPT_DIR/build_desktop.sh"
     echo ""
     echo "══════════ 桌面端完成，开始构建 Android APK ══════════"
     echo ""
-    "$SCRIPT_DIR/android/build_apk.sh"
+    bash "$SCRIPT_DIR/android/build_apk.sh"
     ;;
   *)
     echo "用法: $0 [all|desktop|android]"

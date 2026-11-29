@@ -99,6 +99,22 @@ class BuildExtensionTests(unittest.TestCase):
                 self.assertEqual(archive.read("assets/icon.png"), b"\x89PNG\r\n\x1a\ntest")
 
     @unittest.skipUnless(shutil.which("clang") and shutil.which("wasm-ld") and shutil.which("node"),
+                         "request-read ABI test requires clang, wasm-ld and node")
+    def test_self_test_retries_undersized_request_buffer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            example, _, _ = self.make_example(Path(directory) / "example")
+            source = example / "src" / "plugin main.cpp"
+            text = source.read_text(encoding="utf-8")
+            source.write_text(text.replace(
+                "(void)fpp_read_json(request, (fpp_i32)sizeof(request));",
+                'if (fpp_request_read(request, 1) != -2 || '
+                'fpp_read_json(request, (fpp_i32)sizeof(request)) < 0) { '
+                r'FPP_RESPOND_LITERAL("{\"error\":\"request-read-contract\"}"); return; }'), encoding="utf-8")
+            package = Path(directory) / "request-read.fppplugin"
+            build_plugin.build(example, package)
+            self.assertTrue(package.is_file())
+
+    @unittest.skipUnless(shutil.which("clang") and shutil.which("wasm-ld") and shutil.which("node"),
                          "real C/C++ WASM build requires clang, wasm-ld and node")
     def test_cli_sources_override_config_and_accept_spaces(self):
         with tempfile.TemporaryDirectory() as directory:

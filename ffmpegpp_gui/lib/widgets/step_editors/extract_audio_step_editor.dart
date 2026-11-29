@@ -12,12 +12,16 @@ class ExtractAudioStepEditor extends ParamsStepEditor {
   final String videoPath;
   final double videoDuration;
 
+  /// Null creates the platform audio player.
+  final AudioPlayer Function()? createPlayer;
+
   const ExtractAudioStepEditor({
     super.key,
     required super.params,
     required super.onChanged,
     required this.videoPath,
     required this.videoDuration,
+    this.createPlayer,
     super.isZh = true,
   });
 
@@ -36,7 +40,8 @@ class _ExtractAudioStepEditorState extends State<ExtractAudioStepEditor> with St
   AudioPlayer? _player;
   bool _isPlaying = false;
   bool _isExtracting = false;
-  StreamSubscription? _playerSub;
+  StreamSubscription<PlayerState>? _playerSub;
+  int _previewRequest = 0;
 
   @override
   void initState() {
@@ -66,6 +71,7 @@ class _ExtractAudioStepEditorState extends State<ExtractAudioStepEditor> with St
 
   @override
   void dispose() {
+    _previewRequest++;
     _startCtrl.dispose();
     _endCtrl.dispose();
     _playerSub?.cancel();
@@ -102,6 +108,8 @@ class _ExtractAudioStepEditorState extends State<ExtractAudioStepEditor> with St
 
   Future<void> _playPreview() async {
     if (_isExtracting) return;
+    final request = ++_previewRequest;
+    bool isCurrent() => mounted && request == _previewRequest;
     setState(() => _isExtracting = true);
 
     final start = _startVal;
@@ -118,31 +126,43 @@ class _ExtractAudioStepEditorState extends State<ExtractAudioStepEditor> with St
           tmpPath,
         ]);
         if (result.exitCode != 0 || !File(tmpPath).existsSync()) {
-          if (mounted) setState(() => _isExtracting = false);
+          if (isCurrent()) setState(() => _isExtracting = false);
           return;
         }
       }
 
-      _player?.dispose();
-      final player = AudioPlayer();
+      // Extraction may finish after the editor closes or changes mode.
+      if (!isCurrent()) return;
+      await _playerSub?.cancel();
+      if (!isCurrent()) return;
+      _playerSub = null;
+      final previousPlayer = _player;
+      _player = null;
+      await previousPlayer?.dispose();
+      if (!isCurrent()) return;
+      final player = widget.createPlayer?.call() ?? AudioPlayer();
       _player = player;
       await player.setFilePath(tmpPath);
-      _playerSub?.cancel();
+      if (!isCurrent()) return;
       _playerSub = player.playerStateStream.listen((state) {
-        if (state.processingState == ProcessingState.completed) {
-          if (mounted) setState(() => _isPlaying = false);
+        if (isCurrent()) {
+          setState(() => _isPlaying =
+              state.playing && state.processingState != ProcessingState.completed);
         }
       });
+      setState(() { _isPlaying = true; _isExtracting = false; });
+      // play() completes only when playback ends or stops. Keep Stop available
+      // while it is pending, and let the player stream report completion.
       await player.play();
-      if (mounted) setState(() { _isPlaying = true; _isExtracting = false; });
     } catch (_) {
-      if (mounted) setState(() => _isExtracting = false);
+      if (isCurrent()) setState(() { _isPlaying = false; _isExtracting = false; });
     }
   }
 
   Future<void> _stopPreview() async {
+    _previewRequest++;
+    setState(() { _isPlaying = false; _isExtracting = false; });
     await _player?.stop();
-    if (mounted) setState(() => _isPlaying = false);
   }
 
 

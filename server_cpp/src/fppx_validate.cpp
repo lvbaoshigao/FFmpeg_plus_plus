@@ -243,8 +243,8 @@ void validateGraphSemantics(const std::vector<VNode>& nodes, const std::vector<V
             }
         } else {
             // 数据连线：端口方向 + 媒体类型兼容
-            if (known(e.from) && nodes[e.from].spec && !nodes[e.from].spec->isGate &&
-                nodes[e.from].mediaOut == MK_NONE && nodes[e.from].spec->mediaOut == MK_NONE) {
+            if (known(e.from) && nodes[e.from].mediaOut == MK_NONE &&
+                nodes[e.from].spec->mediaOut == MK_NONE) {
                 errors.push_back("节点「" + labelOf(e.from) + "」没有数据输出端口");
             }
             if (known(e.to) && nodes[e.to].spec && nodes[e.to].spec->mediaIn == MK_NONE) {

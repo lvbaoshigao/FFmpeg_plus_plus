@@ -104,6 +104,105 @@ class BuildHelpers(unittest.TestCase):
         result = subprocess.run(command, env=self.env, capture_output=True, text=True, check=True)
         self.assertEqual(result.stdout, self.env['FFMPEGPP_PUB_CACHE'])
 
+    def test_all_entrypoint_runs_checked_in_scripts_without_executable_bits(self):
+        script = self.root / 'build/build_all.sh'
+        script.parent.mkdir()
+        script.write_bytes((ROOT / 'build/build_all.sh').read_bytes())
+        trace = self.root / 'build-order'
+        self.env['BUILD_ALL_TRACE'] = str(trace)
+        for relative, target in [('build_desktop.sh', 'desktop'), ('android/build_apk.sh', 'android')]:
+            child = script.parent / relative
+            child.parent.mkdir(exist_ok=True)
+            child.write_text(f'#!/usr/bin/env bash\necho {target} >> "$BUILD_ALL_TRACE"\n')
+            child.chmod(0o644)
+        for mode, expected in [('desktop', ['desktop']), ('android', ['android']), ('all', ['desktop', 'android'])]:
+            with self.subTest(mode=mode):
+                trace.write_text('')
+                result = subprocess.run(['bash', str(script), mode], env=self.env,
+                                        capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(trace.read_text().splitlines(), expected)
+
+    def test_linux_launcher_preserves_system_data_dirs_and_arguments(self):
+        launcher = self.root / 'ffmpegpp'
+        template = ROOT / 'ffmpegpp_gui/linux/runner/ffmpegpp_launcher.sh.in'
+        launcher.write_text(template.read_text().replace('@BINARY_NAME@', 'capture-launch'))
+        launcher.chmod(0o755)
+        capture = self.root / 'capture-launch'
+        capture.write_text('\n'.join([
+            '#!' + sys.executable,
+            'import json, os, sys',
+            'print(json.dumps([os.environ["XDG_DATA_DIRS"], sys.argv[1:]]))',
+            '',
+        ]))
+        capture.chmod(0o755)
+        for configured in [None, '', '/custom/share:/other share']:
+            with self.subTest(configured=configured):
+                environment = self.env.copy()
+                if configured is None:
+                    environment.pop('XDG_DATA_DIRS', None)
+                else:
+                    environment['XDG_DATA_DIRS'] = configured
+                args = ['file with spaces.mp4', '视频.mov']
+                result = subprocess.run([str(launcher), *args], env=environment,
+                                        capture_output=True, text=True, check=True)
+                data_dirs, actual_args = json.loads(result.stdout)
+                inherited = configured or '/usr/local/share:/usr/share'
+                self.assertEqual(data_dirs, f'{self.root}/share:{inherited}')
+                self.assertEqual(actual_args, args)
+
+    def test_macos_build_uses_native_cpu_count_and_stages_backend(self):
+        script = self.root / 'build/build_desktop.sh'
+        script.parent.mkdir()
+        script.write_bytes((ROOT / 'build/build_desktop.sh').read_bytes())
+        tools = self.root / 'tools'
+        tools.mkdir()
+        commands = self.root / 'desktop-commands.jsonl'
+        self.env.update({'PATH': str(tools) + os.pathsep + self.env['PATH'],
+                         'DESKTOP_COMMANDS': str(commands)})
+        common = [
+            '#!' + sys.executable,
+            'import json, os, sys',
+            'from pathlib import Path',
+            'root = Path(os.environ["FFMPEGPP_ROOT"])',
+            'with open(os.environ["DESKTOP_COMMANDS"], "a") as log:',
+            '    log.write(json.dumps([Path(sys.argv[0]).name, sys.argv[1:]]) + "\\n")',
+        ]
+        behaviors = {
+            'cmake': [
+                'if sys.argv[1] == "--build":',
+                '    build = Path(sys.argv[2]); build.mkdir(parents=True, exist_ok=True)',
+                '    (build / "libffmpegpp.dylib").write_text("backend fixture")',
+            ],
+            'sysctl': ['print(6)'],
+            'nproc': ['raise SystemExit(99)'],
+            'strip': [],
+            'flutter': [
+                'if sys.argv[1] == "build":',
+                '    app = root / "ffmpegpp_gui/build/macos/Build/Products/Release/ffmpegpp_gui.app"',
+                '    (app / "Contents/MacOS").mkdir(parents=True)',
+                '    framework = app / "Contents/Frameworks/App.framework/App"',
+                '    framework.parent.mkdir(parents=True); framework.write_text("AOT fixture")',
+                '    config = root / "ffmpegpp_gui/macos/Flutter/ephemeral/Flutter-Generated.xcconfig"',
+                '    config.parent.mkdir(parents=True); config.write_text("TRACK_WIDGET_CREATION=false\\n")',
+            ],
+        }
+        for name, behavior in behaviors.items():
+            executable = tools / name
+            executable.write_text('\n'.join(common + behavior) + '\n')
+            executable.chmod(0o755)
+        (self.root / 'ffmpegpp_gui').mkdir()
+        result = subprocess.run(['bash', str(script), 'macos'], env=self.env,
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = [json.loads(line) for line in commands.read_text().splitlines()]
+        self.assertIn(['sysctl', ['-n', 'hw.ncpu']], calls)
+        self.assertFalse(any(name == 'nproc' for name, _ in calls))
+        build_calls = [args for name, args in calls if name == 'cmake' and args[0] == '--build']
+        self.assertEqual(build_calls, [['--build', str(self.root / 'server_cpp/build_macos'), '-j6']])
+        backend = self.root / 'ffmpegpp_gui/build/macos/Build/Products/Release/ffmpegpp_gui.app/Contents/MacOS/libffmpegpp.dylib'
+        self.assertEqual(backend.read_text(), 'backend fixture')
+
     def package_config(self, packages):
         path = self.root / 'ffmpegpp_gui/.dart_tool/package_config.json'
         path.parent.mkdir(parents=True, exist_ok=True)

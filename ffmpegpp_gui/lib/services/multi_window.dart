@@ -214,6 +214,13 @@ class MultiWindowService {
 
   /// 已打开的面板窗口：panel → windowId。
   static final Map<DetachedPanel, String> _openWindows = {};
+  static final _desktopOpenGenerations = <DetachedPanel, int>{};
+  static final _pendingDesktopOpens = <DetachedPanel, Future<String?>>{};
+
+  static void _invalidateDesktopOpen(DetachedPanel panel) {
+    _desktopOpenGenerations[panel] = (_desktopOpenGenerations[panel] ?? 0) + 1;
+    _pendingDesktopOpens.remove(panel);
+  }
   // Failed close requests retain the ID so editor shutdown can retry them.
   static final Set<String> _pendingDesktopCloses = {};
   static final Map<DetachedPanel, _LinuxPanelProcess> _linuxPanels = {};
@@ -252,6 +259,9 @@ class MultiWindowService {
   @visibleForTesting
   static void resetForTesting() {
     _openWindows.clear();
+    for (final panel in DetachedPanel.values) {
+      _invalidateDesktopOpen(panel);
+    }
     _pendingDesktopCloses.clear();
     _hostInstalled = false;
     delegate = null;
@@ -503,6 +513,30 @@ class MultiWindowService {
     if (_isLinuxForPanelLifecycle) {
       return _openLinuxPanel(panel, lang: lang, width: width, height: height);
     }
+    final pending = _pendingDesktopOpens[panel];
+    if (pending != null) return pending;
+    final generation = _desktopOpenGenerations[panel] ?? 0;
+    final opening = _openDesktopPanel(
+      panel, lang: lang, width: width, height: height, generation: generation,
+    );
+    _pendingDesktopOpens[panel] = opening;
+    try {
+      return await opening;
+    } finally {
+      if (identical(_pendingDesktopOpens[panel], opening)) {
+        _pendingDesktopOpens.remove(panel);
+      }
+    }
+  }
+
+  static Future<String?> _openDesktopPanel(
+    DetachedPanel panel, {
+    required String lang,
+    required double width,
+    required double height,
+    required int generation,
+  }) async {
+    bool current() => (_desktopOpenGenerations[panel] ?? 0) == generation;
     final existing = _openWindows[panel];
     if (existing != null) {
       final controller = WindowController.fromWindowId(existing);
@@ -513,9 +547,11 @@ class MultiWindowService {
               delegate?.panelSnapshot(panel) ?? const {},
             )
             .timeout(const Duration(seconds: 5));
+        if (!current()) return null;
         await controller.show();
-        return existing;
+        return current() ? existing : null;
       } catch (error, stackTrace) {
+        if (!current()) return null;
         debugPrint(
           'Could not reactivate detached panel ${panel.id} '
           '($existing): $error\n$stackTrace',
@@ -525,6 +561,7 @@ class MultiWindowService {
         // Recreate below instead of returning a dead or still-suspended window.
       }
     }
+    if (!current()) return null;
     String? createdWindowId;
     try {
       final controller = await WindowController.create(
@@ -542,9 +579,13 @@ class MultiWindowService {
         throw StateError('Desktop panel creation returned an empty window ID');
       }
       createdWindowId = controller.windowId;
+      if (!current()) {
+        await _closeDesktopWindow(createdWindowId);
+        return null;
+      }
       _openWindows[panel] = controller.windowId;
       await controller.show();
-      return controller.windowId;
+      return current() ? controller.windowId : null;
     } catch (error, stackTrace) {
       if (createdWindowId != null) {
         if (_openWindows[panel] == createdWindowId) _openWindows.remove(panel);
@@ -563,6 +604,7 @@ class MultiWindowService {
       await closePanel(panel);
       return;
     }
+    _invalidateDesktopOpen(panel);
     final id = _openWindows[panel];
     if (id == null) return;
     final controller = WindowController.fromWindowId(id);
@@ -612,6 +654,7 @@ class MultiWindowService {
       await connection?.close();
       return;
     }
+    _invalidateDesktopOpen(panel);
     final id = _openWindows.remove(panel);
     if (id == null) return;
     // Release the slot now; defer closing this specific window until its RPC
@@ -642,6 +685,13 @@ class MultiWindowService {
   static Future<void> closeAll() async {
     if (!supported) return;
     final pendingCloses = List<String>.of(_pendingDesktopCloses);
+    if (!_isLinuxForPanelLifecycle) {
+      // Invalidate every panel before awaiting any close, including native
+      // creations that have not returned an ID or entered _openWindows yet.
+      for (final panel in DetachedPanel.values) {
+        _invalidateDesktopOpen(panel);
+      }
+    }
     if (_isLinuxForPanelLifecycle) {
       try {
         for (final panel in List<DetachedPanel>.from(_linuxPanels.keys)) {

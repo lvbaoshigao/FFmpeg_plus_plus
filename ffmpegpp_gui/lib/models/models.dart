@@ -855,7 +855,8 @@ class PipelineNode {
   }
 
   String get labelEn {
-    if (type == PipelineStepType.plugin) return pluginDisplayDefinition?.name ?? 'Plugin node';
+    if (type == PipelineStepType.plugin)
+      return pluginDisplayDefinition?.name ?? 'Plugin node';
     switch (type) {
       case PipelineStepType.start:
         return 'Source';
@@ -972,26 +973,30 @@ class PipelineNode {
   Map<String, dynamic> get pluginEnvelope {
     final raw = params['_plugin'];
     return raw is Map && raw.keys.every((key) => key is String)
-        ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
+        ? Map<String, dynamic>.from(raw)
+        : <String, dynamic>{};
   }
 
-  String get pluginId => pluginEnvelope['id'] is String
-      ? pluginEnvelope['id'] as String : '';
-  String get pluginNodeId => pluginEnvelope['node'] is String
-      ? pluginEnvelope['node'] as String : '';
+  String get pluginId =>
+      pluginEnvelope['id'] is String ? pluginEnvelope['id'] as String : '';
+  String get pluginNodeId =>
+      pluginEnvelope['node'] is String ? pluginEnvelope['node'] as String : '';
 
   PluginNodeDefinition? get pluginDefinition => type == PipelineStepType.plugin
-      ? PluginNodeCatalog.instance.lookup(pluginId, pluginNodeId) : null;
+      ? PluginNodeCatalog.instance.lookup(pluginId, pluginNodeId)
+      : null;
 
   PluginNodeDefinition? get pluginDisplayDefinition {
     final installed = pluginDefinition;
     final manifest = PluginNodeCatalog.instance.plugin(pluginId);
-    if (installed != null && manifest?.version == pluginEnvelope['version'] &&
+    if (installed != null &&
+        manifest?.version == pluginEnvelope['version'] &&
         installed.schemaVersion == pluginEnvelope['schema_version']) {
       return installed;
     }
     final snapshot = pluginEnvelope['snapshot'];
-    if (snapshot is! Map || !snapshot.keys.every((key) => key is String)) return null;
+    if (snapshot is! Map || !snapshot.keys.every((key) => key is String))
+      return null;
     try {
       return PluginNodeDefinition.fromJson(Map<String, dynamic>.from(snapshot));
     } on FormatException {
@@ -1056,20 +1061,33 @@ class PipelineNode {
     'values': definition.validateValues(<String, dynamic>{}),
   };
 
-  bool get hasControlInput => !isGate && type != PipelineStepType.start &&
-      (type != PipelineStepType.plugin || pluginDisplayDefinition?.isLogic == true);
-  bool get hasControlOutput => !isGate && type != PipelineStepType.start &&
-      (type != PipelineStepType.plugin || pluginDisplayDefinition?.isLogic == true);
+  bool get hasControlInput =>
+      !isGate &&
+      type != PipelineStepType.start &&
+      (type != PipelineStepType.plugin ||
+          pluginDisplayDefinition?.isLogic == true);
+  bool get hasControlOutput =>
+      !isGate &&
+      type != PipelineStepType.start &&
+      (type != PipelineStepType.plugin ||
+          pluginDisplayDefinition?.isLogic == true);
 
-  bool get hasInput => !isGate && type != PipelineStepType.start &&
-      (type != PipelineStepType.plugin || pluginDisplayDefinition?.inputCount == 1);
-  bool get hasOutput => !isGate && type != PipelineStepType.output &&
-      (type != PipelineStepType.plugin || pluginDisplayDefinition?.outputCount == 1);
+  bool get hasInput =>
+      !isGate &&
+      type != PipelineStepType.start &&
+      (type != PipelineStepType.plugin ||
+          pluginDisplayDefinition?.inputCount == 1);
+  bool get hasOutput =>
+      !isGate &&
+      type != PipelineStepType.output &&
+      (type != PipelineStepType.plugin ||
+          pluginDisplayDefinition?.outputCount == 1);
 
   Set<MediaType> get inputTypes {
     if (type == PipelineStepType.plugin) {
       return {
-        for (final name in pluginDisplayDefinition?.inputTypes ?? const <String>[])
+        for (final name
+            in pluginDisplayDefinition?.inputTypes ?? const <String>[])
           ?MediaType.values.asNameMap()[name],
       };
     }
@@ -2743,6 +2761,7 @@ class AppConfig {
 
   /// 「最近使用」保留条数（与整份配置一起落盘，不宜过大）。
   static const int recentNodeLimit = 6;
+
   /// Experimental plugin loading and navigation are opt-in.
   bool pluginsEnabled;
   bool debugMode;
@@ -2783,6 +2802,9 @@ class AppConfig {
   bool autosaveEnabled; // 节点编辑器自动保存草稿开关（默认开）
   int autosaveIntervalSec; // 自动保存间隔（秒，默认 30）
   bool autoCheckUpdate;
+
+  /// Update feed preference: automatic, github, or lanzou.
+  String updateSource;
   bool mcpEnabled;
   int mcpPort;
   String mcpHost; // MCP 绑定地址（默认 127.0.0.1）
@@ -2948,6 +2970,7 @@ class AppConfig {
     Map<String, int>? nodeUsageCount,
     Map<String, List<String>>? keyBindings,
     this.autoCheckUpdate = true,
+    this.updateSource = 'automatic',
     this.mcpEnabled = false,
     this.mcpPort = 3000,
     this.mcpHost = '127.0.0.1',
@@ -3190,6 +3213,10 @@ class AppConfig {
         _safeStringListMap(json['key_bindings']) ??
         Map.from(defaultKeyBindings),
     autoCheckUpdate: json['auto_check_update'] as bool? ?? true,
+    updateSource:
+        ['automatic', 'github', 'lanzou'].contains(json['update_source'])
+        ? json['update_source'] as String
+        : 'automatic',
     mcpEnabled: json['mcp_enabled'] as bool? ?? false,
     mcpPort: _asInt(json['mcp_port'], 3000), // [FIX M-7]
     mcpHost: json['mcp_host'] as String? ?? '127.0.0.1',
@@ -3325,6 +3352,7 @@ class AppConfig {
     'node_usage_count': nodeUsageCount,
     'key_bindings': keyBindings,
     'auto_check_update': autoCheckUpdate,
+    'update_source': updateSource,
     'mcp_enabled': mcpEnabled,
     'mcp_port': mcpPort,
     'mcp_host': mcpHost,

@@ -7,6 +7,7 @@ import 'package:ffmpegpp_gui/pages/pipeline_editor_page.dart';
 import 'package:ffmpegpp_gui/platform/app_platform.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -154,12 +155,28 @@ Future<void> _mount(WidgetTester tester, AppState state) async {
   await tester.pump(const Duration(milliseconds: 250));
 }
 
+Future<TestGesture> _hoverDrawer(WidgetTester tester) async {
+  final handle = find.byKey(const ValueKey('ai-drawer-toggle'));
+  final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+  await mouse.addPointer(location: tester.getCenter(handle));
+  await mouse.moveTo(tester.getCenter(handle));
+  await tester.pump();
+  return mouse;
+}
+
+Future<void> _tapDrawerHandle(WidgetTester tester) async {
+  final mouse = await _hoverDrawer(tester);
+  await tester.tap(find.byKey(const ValueKey('ai-drawer-toggle')));
+  await mouse.removePointer();
+  await tester.pump();
+}
+
 Future<void> _open(WidgetTester tester, {bool mobile = false}) async {
-  await tester.tap(
-    mobile
-        ? find.byTooltip('AI Assistant')
-        : find.byKey(const ValueKey('ai-drawer-toggle')),
-  );
+  if (mobile) {
+    await tester.tap(find.byTooltip('AI Assistant'));
+  } else {
+    await _tapDrawerHandle(tester);
+  }
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 250));
 }
@@ -248,6 +265,44 @@ void main() {
         .setMockMethodCallHandler(windowChannel, null);
   });
 
+  testWidgets('desktop chat is lazy until the left hover handle is used', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1600, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await _mount(tester, state);
+    expect(find.byType(AiPanelView), findsNothing);
+
+    final mouse = await _hoverDrawer(tester);
+    expect(find.byType(AiPanelView), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('ai-drawer-toggle')));
+    await mouse.removePointer();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byType(AiPanelView), findsOneWidget);
+    await _unmount(tester);
+  });
+
+  testWidgets('execution mode stays available in Agent chat actions', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1600, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await _mount(tester, state);
+    await _open(tester);
+    final actions = find.byKey(const ValueKey('ai-chat-actions'));
+    await tester.tap(actions);
+    await tester.pumpAndSettle();
+    expect(find.text('Execution mode · Auto execute'), findsOneWidget);
+    await tester.tap(find.text('Execution mode · Auto execute'));
+    await tester.pumpAndSettle();
+    await tester.tap(actions);
+    await tester.pumpAndSettle();
+    expect(find.text('Execution mode · Ask before actions'), findsOneWidget);
+    await _unmount(tester);
+  });
+
   testWidgets('collapsed desktop drawer preserves its request and draft', (
     tester,
   ) async {
@@ -262,7 +317,7 @@ void main() {
       find.byKey(const ValueKey('ai-chat-input')),
       'next draft',
     );
-    await tester.tap(find.byKey(const ValueKey('ai-drawer-toggle')));
+    await _tapDrawerHandle(tester);
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.byType(AiPanelView), findsNothing);
     expect(
@@ -406,7 +461,7 @@ void main() {
       await _open(tester);
       await _send(tester, server);
       // Background tool execution must still update the editor after collapse.
-      await tester.tap(find.byKey(const ValueKey('ai-drawer-toggle')));
+      await _tapDrawerHandle(tester);
       await tester.pump(const Duration(milliseconds: 250));
       await _finish(tester, server);
       final nodes = state.mcpOnListNodes!();

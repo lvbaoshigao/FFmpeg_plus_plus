@@ -49,7 +49,6 @@ import '../widgets/adaptive_top_bar.dart';
 import '../widgets/ai_workflow_card.dart';
 import '../widgets/animated_popup.dart';
 import '../widgets/app_alert_dialog.dart';
-import '../widgets/app_animated_size.dart';
 import '../widgets/app_card.dart';
 import '../widgets/app_date_time_picker.dart';
 import '../widgets/app_dropdown.dart';
@@ -459,6 +458,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   bool _isLandscape = false;
   // AI 侧边面板是否展开（左侧 ">" 按钮）
   bool _aiDrawerOpen = false;
+  bool _aiPanelCreated = false;
+  bool _aiDrawerHovered = false;
   // 当前 AI 会话标题（对话后自动总结生成）
   String _aiSessionTitle = '';
 
@@ -4493,8 +4494,6 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
           ],
         ),
         actions: [
-          if (context.read<AppState>().config.aiEnabled)
-            withoutAppTextScale(context, _buildTopAiBar(scheme, s)),
           IconButton(
             icon: const Icon(Icons.file_upload_outlined, size: 20),
             tooltip: s.isZh ? '导出配置' : 'Export Config',
@@ -4508,383 +4507,30 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
           ),
         ],
       ),
-      compactBuilder: (_) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          MobileSubPageTopBar(
-            title: title,
-            onBack: back,
-            inlineActionLimit: 2,
-            actions: [
-              MobileGlassPillAction(
-                color: scheme.onSurface,
-                icon: Icons.file_upload_outlined,
-                tooltip: s.isZh ? '导出配置' : 'Export Config',
-                onTap: _nodes.isEmpty ? null : () => _exportConfig(s),
-              ),
-              MobileGlassPillAction(
-                color: scheme.onSurface,
-                icon: Icons.save_outlined,
-                tooltip: s.save,
-                onTap: _save,
-              ),
-            ],
-          ),
-          if (context.read<AppState>().config.aiEnabled)
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              child: withoutAppTextScale(context, _buildTopAiBar(scheme, s)),
-            ),
-        ],
-      ),
-    );
-  }
-
-  /// 画布顶层的 AI 工具条：配置一键选择 + 自动/询问模式 + AI 抽屉开关。
-  /// 操作全局配置（AI 面板自动跟随），避免挤在 AI 面板头部。
-  /// 顶栏「配置 · 模型」药丸的候选模型：全部来自**供应商配置**
-  /// （[AiProfile.models]）。规则见顶层 aiModelOptionsFor —— 与移动端 AI 弹层
-  /// 内的模型 chip 共用同一份清单，避免两处漂移。
-  List<String> _modelOptionsFor(AppConfig cfg, AiProfile? active) =>
-      aiModelOptionsFor(cfg, active);
-
-  /// 顶栏当前显示的模型：配置里选中的 → 全局选中（设置页选过的）→ 空。
-  String _currentModelLabel(AppConfig cfg, AiProfile? active) {
-    if (active != null) {
-      final ids = active.models
-          .where((m) => m.enabled)
-          .map((m) => m.id.trim())
-          .where((id) => id.isNotEmpty)
-          .toList();
-      if (active.model.isNotEmpty && ids.contains(active.model)) {
-        return active.model;
-      }
-      return ids.firstOrNull ?? '';
-    }
-    if (cfg.aiProfiles.isNotEmpty) return '';
-    if (cfg.aiApiKey.trim().isEmpty || cfg.aiApiUrl.trim().isEmpty) return '';
-    return cfg.aiModel;
-  }
-
-  /// 选择模型后写回哪里：有「当前生效的配置」就写配置，否则写全局字段。
-  ///
-  /// 实现见顶层 applyAiModelChoice：宿主顶栏与移动端 AI 弹层内的模型 chip
-  /// 共用同一条写回路径（面板内部没有宿主 State，不能各写一份）。
-  Future<void> _applyModelChoice(String model) =>
-      applyAiModelChoice(context, model);
-
-  Widget _buildTopAiBar(ColorScheme scheme, AppStrings s) {
-    final cfg = context.read<AppState>().config;
-    final profiles = cfg.aiProfiles.where((p) => p.enabled).toList();
-    final activeProfile = profiles
-        .where((p) => p.id == cfg.activeAiProfileId)
-        .firstOrNull;
-    // 模型候选与当前模型都来自供应商配置（见 _modelOptionsFor）
-    final modelOptions = _modelOptionsFor(cfg, activeProfile);
-    final showModel = _currentModelLabel(cfg, activeProfile);
-    // 三颗药丸共用一档度量：高度 32 / 圆角 8 / 水平内边距 12 / 图标 16，全部取自
-    // AppControlSize.regular（与设置页的按钮同档）。
-    // 改造前高度和圆角本来就一致，但水平内边距是 8 / 8 / 10、前置图标是 16 / 13 / 13
-    // —— 并排看左侧那颗明显「胖一圈」、图标明显「大一号」，这就是失衡的来源。
-    const pill = AppControlSize.regular;
-    BoxDecoration pillDeco(Color background) => BoxDecoration(
-      color: background,
-      borderRadius: BorderRadius.circular(pill.radius),
-      border: Border.all(color: scheme.outlineVariant.withAlpha(60)),
-    );
-    // 三颗药丸的前置图标统一走同一个定宽槽：并排时图标纵向对齐、间距一致
-    //（用户反馈「顶栏这排图标大小/间距不齐」）。
-    Widget pillIcon(IconData icon, {Color? color}) => SizedBox(
-      width: pill.iconSize + 2,
-      height: pill.iconSize + 2,
-      child: Icon(
-        icon,
-        size: pill.iconSize,
-        color: color ?? scheme.onSurfaceVariant,
-      ),
-    );
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        // AI 抽屉开关 + 会话标题（可点击，带展开/折叠动画）
-        Tooltip(
-          message: _aiDetached
-              ? (s.isZh ? '吸附回主界面' : 'Dock back')
-              : (s.isZh
-                    ? (_aiDrawerOpen ? '收起 AI 面板' : '展开 AI 面板')
-                    : (_aiDrawerOpen
-                          ? 'Collapse AI panel'
-                          : 'Expand AI panel')),
-          child: InkWell(
-            // 已拖出为浮动小窗时，这颗药丸负责把面板吸附回左侧抽屉
-            //（否则在浮动状态下点它没有任何可见反馈，用户找不回面板）
-            onTap: () => setState(() {
-              if (_aiDetached) {
-                _aiDetached = false;
-                _aiMinimized = false;
-                _aiFloatPos = null;
-                _aiDrawerOpen = true;
-              } else {
-                _aiDrawerOpen = !_aiDrawerOpen;
-              }
-            }),
-            borderRadius: BorderRadius.circular(pill.radius),
-            child: AnimatedContainer(
-              duration: MediaQuery.disableAnimationsOf(context)
-                  ? Duration.zero
-                  : const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-              height: pill.height,
-              padding: EdgeInsets.symmetric(horizontal: pill.padH),
-              decoration: pillDeco(
-                _aiDrawerOpen
-                    ? scheme.primaryContainer.withAlpha(140)
-                    : scheme.surfaceContainerHighest.withAlpha(90),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  AnimatedSwitcher(
-                    duration: MediaQuery.disableAnimationsOf(context)
-                        ? Duration.zero
-                        : const Duration(milliseconds: 200),
-                    child: SizedBox(
-                      key: ValueKey(_aiDrawerOpen ? 'open' : 'closed'),
-                      width: pill.iconSize + 2,
-                      height: pill.iconSize + 2,
-                      child: Icon(
-                        _aiDrawerOpen ? Icons.chevron_right : Icons.smart_toy,
-                        size: pill.iconSize,
-                        color: _aiDrawerOpen
-                            ? scheme.primary
-                            : scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                  // 会话标题（有则显示，AnimatedSize 展开/折叠）
-                  AppAnimatedSize(
-                    duration: const Duration(milliseconds: 220),
-                    curve: Curves.easeOutCubic,
-                    alignment: Alignment.centerLeft,
-                    child: _aiSessionTitle.isEmpty
-                        ? const SizedBox(width: 0)
-                        : Padding(
-                            padding: const EdgeInsets.only(left: 6),
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 160),
-                              child: Text(
-                                _aiSessionTitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: scheme.primary,
-                                ),
-                              ),
-                            ),
-                          ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(width: 6),
-        // 配置 / 模型一键选择（写入全局 activeAiProfileId，AI 面板跟随）。
-        //
-        // 旧实现是系统 PopupMenuButton：直角 + 瞬时弹出，与 OptionMenuBar 的
-        // 圆角浮层不是一套视觉语言（task-9 F）。换成同一个控件后顺带获得
-        // 搜索框与「选中项药丸」；条目语义保持原样（profile: / model: / 自定义）。
-        Tooltip(
-          message: showModel.isNotEmpty
-              ? showModel
-              : (activeProfile?.name ?? ''),
-          child: SizedBox(
-            height: pill.height,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 240),
-              child: OptionMenuBar<String>(
-                expandable: true,
-                searchable: true,
-                searchHint: s.isZh ? '搜索配置 / 模型' : 'Search profiles / models',
-                itemLabelMaxLines: null,
-                menuWidth: _aiModelMenuWidth(context, [
-                  ...modelOptions,
-                  for (final profile in profiles) profile.name,
-                ]),
-                triggerHeight: pill.height,
-                leadingWidget: pillIcon(Icons.tune, color: scheme.primary),
-                // Provider names already appear in menu groups; reserve the
-                // trigger's remaining width for the model identifier.
-                value: modelOptions.contains(showModel)
-                    ? 'model:$showModel'
-                    : 'profile:${cfg.activeAiProfileId}',
-                items: [
-                  for (final p in profiles)
-                    OptionItem(
-                      'profile:${p.id}',
-                      p.name,
-                      icon: Icons.folder_outlined,
-                    ),
-                  OptionItem(
-                    'profile:',
-                    s.isZh ? '默认配置' : 'Default',
-                    icon: Icons.folder_off_outlined,
-                  ),
-                  for (final m in modelOptions)
-                    OptionItem(
-                      'model:$m',
-                      m,
-                      groupLabel:
-                          aiModelProviderLabel(cfg, m, activeProfile).isEmpty
-                          ? (s.isZh ? '未指定提供商' : 'Unknown provider')
-                          : aiModelProviderLabel(cfg, m, activeProfile),
-                      leading: brandForModelId(m) == null
-                          ? Icon(
-                              Icons.memory,
-                              size: 15,
-                              color: scheme.onSurfaceVariant,
-                            )
-                          : BrandLogo(
-                              brand: brandForModelId(m)!,
-                              size: 15,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                      keywords: m,
-                    ),
-                  if (modelOptions.isEmpty)
-                    OptionItem(
-                      '',
-                      s.isZh
-                          ? '未配置模型（设置 → AI 中添加）'
-                          : 'No models configured (Settings → AI)',
-                    ),
-                  OptionItem(
-                    '__custom_model__',
-                    s.isZh ? '自定义模型...' : 'Custom model...',
-                    icon: Icons.add,
-                  ),
-                ],
-                onChanged: (v) {
-                  if (v == '__custom_model__') {
-                    _promptTopCustomModel(scheme, s);
-                  } else if (v.startsWith('model:')) {
-                    _applyModelChoice(v.substring(6));
-                  } else if (v.startsWith('profile:')) {
-                    final id = v.substring(8);
-                    context.read<AppState>().updateConfig(
-                      (c) => c..activeAiProfileId = id,
-                    );
-                  }
-                },
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(width: 6),
-        // 自动 / 询问 模式切换（写入全局 aiApproveMode）
-        GestureDetector(
-          onTap: () => context.read<AppState>().updateConfig((c) {
-            c.aiApproveMode = (c.aiApproveMode == 'auto') ? 'ask' : 'auto';
-            return c;
-          }),
-          child: Container(
-            height: pill.height,
-            padding: EdgeInsets.symmetric(horizontal: pill.padH),
-            decoration: pillDeco(
-              cfg.aiApproveMode == 'auto'
-                  ? scheme.primaryContainer.withAlpha(140)
-                  : scheme.secondaryContainer.withAlpha(140),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                pillIcon(
-                  cfg.aiApproveMode == 'auto' ? Icons.bolt : Icons.help_outline,
-                  color: scheme.primary,
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  cfg.aiApproveMode == 'auto'
-                      ? (s.isZh ? '自动' : 'Auto')
-                      : (s.isZh ? '询问' : 'Ask'),
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: scheme.onSurface,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// 顶层自定义模型弹窗（写「当前生效的配置」，没有配置时写全局字段）。
-  Future<void> _promptTopCustomModel(ColorScheme scheme, AppStrings s) async {
-    final appState = context.read<AppState>();
-    final cfg = appState.config;
-    final pid = cfg.activeAiProfileId;
-    final profIdx = pid.isEmpty
-        ? -1
-        : cfg.aiProfiles.indexWhere((p) => p.id == pid && p.enabled);
-    final ctrl = TextEditingController(
-      text: profIdx >= 0
-          ? cfg.aiProfiles[profIdx].model
-          : (cfg.aiApiKey.trim().isNotEmpty && cfg.aiApiUrl.trim().isNotEmpty
-                ? cfg.aiModel
-                : ''),
-    );
-    final result = await showDialog<String>(
-      context: context,
-      animationStyle: MediaQuery.disableAnimationsOf(context)
-          ? AnimationStyle.noAnimation
-          : null,
-      builder: (dCtx) => AppAlertDialog(
-        title: Text(
-          s.isZh ? '自定义模型' : 'Custom Model',
-          style: const TextStyle(fontSize: 14),
-        ),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          style: const TextStyle(fontSize: 13),
-          decoration: InputDecoration(
-            isDense: true,
-            border: const OutlineInputBorder(),
-            hintText: s.isZh
-                ? '输入模型名，如 deepseek-reasoner'
-                : 'e.g. deepseek-reasoner',
-          ),
-          onSubmitted: (v) => Navigator.pop(dCtx, v.trim()),
-        ),
+      compactBuilder: (_) => MobileSubPageTopBar(
+        title: title,
+        onBack: back,
+        inlineActionLimit: 2,
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dCtx),
-            child: Text(s.isZh ? '取消' : 'Cancel'),
+          MobileGlassPillAction(
+            color: scheme.onSurface,
+            icon: Icons.file_upload_outlined,
+            tooltip: s.isZh ? '导出配置' : 'Export Config',
+            onTap: _nodes.isEmpty ? null : () => _exportConfig(s),
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dCtx, ctrl.text.trim()),
-            child: Text(s.isZh ? '确定' : 'OK'),
+          MobileGlassPillAction(
+            color: scheme.onSurface,
+            icon: Icons.save_outlined,
+            tooltip: s.save,
+            onTap: _save,
           ),
         ],
       ),
     );
-    if (result != null && result.isNotEmpty && mounted) {
-      if (profIdx >= 0) {
-        await appState.updateConfig(
-          (c) => c..aiProfiles[profIdx].model = result,
-        );
-      } else {
-        await appState.updateConfig((c) => c..aiModel = result);
-      }
-    }
-    ctrl.dispose();
   }
+
+  // AI model and execution controls live inside the Agent chat header.
+  // The desktop canvas exposes only a hover-revealed drawer handle.
 
   // ── Body ──
   //
@@ -6289,126 +5935,144 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                       left: 0,
                       top: 0,
                       bottom: 0,
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          // AI 侧边抽屉（收起时宽度 0）。
-                          //
-                          // 高度裁切审计（task-2）：抽屉的 top/bottom 由画布
-                          // 视口决定，而画布已在 WindowChrome 之内（顶部整体
-                          // 下移 36px），所以抽屉头部不会再被 Linux CSD 压住；
-                          // 视口高度扣除了底部工具条，输入框也不会被底栏裁掉。
-                          // 桌面端无软键盘 viewInsets，无需额外避让。
-                          AnimatedContainer(
-                            duration: MediaQuery.disableAnimationsOf(context)
-                                ? Duration.zero
-                                : const Duration(milliseconds: 200),
-                            curve: Curves.easeOutCubic,
-                            // 拖出为浮动小窗 / 外置到系统窗口时抽屉让位
-                            // （同一面板不能同时出现两份）
-                            width:
-                                (_aiDrawerOpen && !_aiDetached && !_aiExternal)
-                                ? 420
-                                : 0,
-                            // Hiding the drawer must not dispose the request,
-                            // tool state, draft, attachments or pending graph.
-                            child: !_aiDetached && !_aiExternal
-                                ? ClipRect(
-                                    child: OverflowBox(
-                                      alignment: Alignment.centerLeft,
-                                      minWidth: 420,
-                                      maxWidth: 420,
-                                      child: Visibility(
-                                        visible: _aiDrawerOpen,
-                                        maintainState: true,
-                                        child: ExcludeFocus(
-                                          excluding: !_aiDrawerOpen,
-                                          child: _buildAiPanel(
-                                            s,
-                                            key: _aiPanelKey,
-                                            startExpanded: true,
-                                            onCollapseRequested: () => setState(
-                                              () => _aiDrawerOpen = false,
+                      child: MouseRegion(
+                        hitTestBehavior: HitTestBehavior.translucent,
+                        onEnter: (_) {
+                          if (!_aiDrawerHovered && mounted) {
+                            setState(() => _aiDrawerHovered = true);
+                          }
+                        },
+                        onExit: (_) {
+                          if (_aiDrawerHovered && mounted) {
+                            setState(() => _aiDrawerHovered = false);
+                          }
+                        },
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            AnimatedContainer(
+                              duration: MediaQuery.disableAnimationsOf(context)
+                                  ? Duration.zero
+                                  : const Duration(milliseconds: 200),
+                              curve: Curves.easeOutCubic,
+                              width:
+                                  (_aiDrawerOpen &&
+                                      !_aiDetached &&
+                                      !_aiExternal)
+                                  ? 420
+                                  : 0,
+                              child:
+                                  _aiPanelCreated &&
+                                      !_aiDetached &&
+                                      !_aiExternal
+                                  ? ClipRect(
+                                      child: OverflowBox(
+                                        alignment: Alignment.centerLeft,
+                                        minWidth: 420,
+                                        maxWidth: 420,
+                                        child: Visibility(
+                                          visible: _aiDrawerOpen,
+                                          maintainState: true,
+                                          child: ExcludeFocus(
+                                            excluding: !_aiDrawerOpen,
+                                            child: _buildAiPanel(
+                                              s,
+                                              key: _aiPanelKey,
+                                              startExpanded: true,
+                                              onCollapseRequested: () =>
+                                                  setState(
+                                                    () => _aiDrawerOpen = false,
+                                                  ),
+                                              onInlineFloat: () => setState(() {
+                                                _aiDrawerOpen = false;
+                                                _aiDetached = true;
+                                                _aiMinimized = false;
+                                                _aiExternal = false;
+                                              }),
+                                              onFloatOut: () =>
+                                                  _openExternalPanel(
+                                                    DetachedPanel.ai,
+                                                  ),
+                                              initialMessages: _aiSessionCache,
+                                              onApiReady: (api) =>
+                                                  _aiPanelApi = api,
+                                              onTitleGenerated: (title) =>
+                                                  setState(
+                                                    () =>
+                                                        _aiSessionTitle = title,
+                                                  ),
                                             ),
-                                            onInlineFloat: () => setState(() {
-                                              _aiDrawerOpen = false;
-                                              _aiDetached = true;
-                                              _aiMinimized = false;
-                                              _aiExternal = false;
+                                          ),
+                                        ),
+                                      ),
+                                    )
+                                  : const SizedBox.shrink(),
+                            ),
+                            if (!_aiDetached && !_aiExternal)
+                              SizedBox(
+                                width: 44,
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Transform.translate(
+                                    // Keep the collapse handle outside the drawer hit area when open.
+                                    offset: Offset.zero,
+                                    child: AnimatedOpacity(
+                                      duration:
+                                          MediaQuery.disableAnimationsOf(
+                                            context,
+                                          )
+                                          ? Duration.zero
+                                          : const Duration(milliseconds: 150),
+                                      opacity: _aiDrawerHovered ? 1 : 0,
+                                      child: IgnorePointer(
+                                        ignoring: !_aiDrawerHovered,
+                                        child: Tooltip(
+                                          message: _aiDrawerOpen
+                                              ? (s.isZh
+                                                    ? '收起 AI 助手'
+                                                    : 'Hide AI assistant')
+                                              : (s.isZh
+                                                    ? '展开 AI 助手'
+                                                    : 'Show AI assistant'),
+                                          child: IconButton.filledTonal(
+                                            key: const ValueKey(
+                                              'ai-drawer-toggle',
+                                            ),
+                                            onPressed: () => setState(() {
+                                              _aiPanelCreated = true;
+                                              _aiDrawerOpen = !_aiDrawerOpen;
                                             }),
-                                            onFloatOut: () =>
-                                                _openExternalPanel(
-                                                  DetachedPanel.ai,
-                                                ),
-                                            initialMessages: _aiSessionCache,
-                                            onApiReady: (api) =>
-                                                _aiPanelApi = api,
-                                            onTitleGenerated: (title) =>
-                                                setState(
-                                                  () => _aiSessionTitle = title,
-                                                ),
+                                            icon: Icon(
+                                              _aiDrawerOpen
+                                                  ? Icons.chevron_left
+                                                  : Icons.chevron_right,
+                                              size: AppControlSize
+                                                  .regular
+                                                  .iconSize,
+                                            ),
+                                            style: IconButton.styleFrom(
+                                              fixedSize: const Size(42, 42),
+                                              padding: EdgeInsets.zero,
+                                              shape: const CircleBorder(),
+                                              backgroundColor:
+                                                  scheme.surfaceContainerHigh,
+                                              foregroundColor: scheme.primary,
+                                              elevation: 3,
+                                              shadowColor: Colors.black
+                                                  .withAlpha(70),
+                                              tapTargetSize:
+                                                  MaterialTapTargetSize
+                                                      .shrinkWrap,
+                                            ),
                                           ),
                                         ),
                                       ),
                                     ),
-                                  )
-                                : const SizedBox.shrink(),
-                          ),
-                          // 展开/收起切换按钮（左侧中间）
-                          //
-                          // [UI 统一] 原先 width 18 / height 52 / radius 0，是一个直角窄条：
-                          // 与全局 8~12 圆角语言不一致，且贴边的直角在手柄这种"凸出"形态上
-                          // 观感生硬。这里统一为 20×56 + 右侧 10 圆角（左侧保持直角，因为它
-                          // 始终贴着抽屉右边缘/画布左边缘），图标尺寸走 AppControlSize 令牌，
-                          // 与编辑器内其他控件同源，不再出现 16/17/18 混用。
-                          // 拖出为浮动小窗 / 外置后，抽屉把手一并隐藏（面板已不在左边缘）
-                          if (!_aiDetached && !_aiExternal)
-                            Align(
-                              alignment: Alignment.center,
-                              child: MouseRegion(
-                                cursor: SystemMouseCursors.click,
-                                child: GestureDetector(
-                                  key: const ValueKey('ai-drawer-toggle'),
-                                  onTap: () {
-                                    setState(
-                                      () => _aiDrawerOpen = !_aiDrawerOpen,
-                                    );
-                                  },
-                                  behavior: HitTestBehavior.opaque,
-                                  child: AnimatedContainer(
-                                    duration:
-                                        MediaQuery.disableAnimationsOf(context)
-                                        ? Duration.zero
-                                        : const Duration(milliseconds: 160),
-                                    curve: Curves.easeOutCubic,
-                                    width: 20,
-                                    height: 56,
-                                    decoration: BoxDecoration(
-                                      color: scheme.surface.withAlpha(200),
-                                      borderRadius:
-                                          const BorderRadius.horizontal(
-                                            right: Radius.circular(10),
-                                          ),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: Colors.black.withAlpha(40),
-                                          blurRadius: 6,
-                                          offset: const Offset(1, 0),
-                                        ),
-                                      ],
-                                    ),
-                                    child: Icon(
-                                      _aiDrawerOpen
-                                          ? Icons.chevron_left
-                                          : Icons.chevron_right,
-                                      size: AppControlSize.regular.iconSize,
-                                      color: scheme.primary,
-                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                 ],
@@ -8610,6 +8274,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       if (_aiDetached) _stashAiSession();
       _aiDetached = !_aiDetached;
       if (!_aiDetached) {
+        _aiPanelCreated = true;
         _aiDrawerOpen = true;
         _aiFloatPos = null;
         _aiMinimized = false;
@@ -9271,8 +8936,9 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     final entries = PluginNodeCatalog.instance.entries.where((entry) {
       final definition = entry.definition;
       final localizedName = definition.displayName(state.config.language);
-      final localizedDescription =
-          definition.displayDescription(state.config.language);
+      final localizedDescription = definition.displayDescription(
+        state.config.language,
+      );
       if (query.isNotEmpty &&
           !'$localizedName $localizedDescription ${definition.name} ${definition.fun} ${entry.pluginId} ${definition.id}'
               .toLowerCase()
@@ -10301,6 +9967,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       setState(() {
         if (isAi) {
           _aiExternal = false;
+          _aiPanelCreated = true;
           _aiDrawerOpen = true; // 收回后直接展开，用户能立刻看到内容
         } else if (isElements) {
           _elementsExternal = false;
@@ -10797,6 +10464,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     setState(() {
       if (isAi) {
         _aiExternal = false;
+        _aiPanelCreated = true;
         _aiDrawerOpen = true;
       } else if (isElements) {
         _elementsExternal = false;
@@ -11509,44 +11177,6 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         ),
   ];
 
-  Widget _desktopToolbarFormatButton(ColorScheme scheme, AppStrings s) =>
-      Tooltip(
-        message: s.isZh ? '写入格式：新版 FPPX' : 'Write format: New FPPX',
-        child: Semantics(
-          label: s.isZh ? '写入格式：新版' : 'Write format: New',
-          readOnly: true,
-          child: Container(
-            key: const ValueKey('editor-desktop-write-format'),
-            height: 36,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerLow,
-              border: Border.all(color: scheme.outlineVariant),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.description_outlined,
-                  size: 16,
-                  color: scheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  s.isZh ? '新版' : 'New',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-
   List<Widget> _desktopToolbarFileActions(ColorScheme scheme, AppStrings s) => [
     _desktopToolbarButton(
       scheme,
@@ -11649,8 +11279,6 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
             ),
           ),
           const SizedBox(width: 8),
-          _desktopToolbarFormatButton(scheme, s),
-          const SizedBox(width: 12),
           if (!Platform.isWindows) ...[
             Container(width: 1, height: 24, color: scheme.outlineVariant),
             const SizedBox(width: 8),
@@ -11670,8 +11298,6 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       ..._desktopToolbarEditActions(scheme, s),
       const MobileActionGroupBreak(),
       ..._desktopToolbarViewActions(scheme, s),
-      const MobileActionGroupBreak(),
-      _desktopToolbarFormatButton(scheme, s),
       if (!Platform.isWindows) ...[
         const MobileActionGroupBreak(),
         ..._desktopToolbarFileActions(scheme, s),
@@ -15531,6 +15157,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     required String systemPrompt,
     double? topP,
     Map<String, String>? customHeaders,
+    String? proxyUrl,
     bool exposePipelineTools = true,
   }) {
     final anthropic = provider.toLowerCase() == 'anthropic';
@@ -15568,7 +15195,11 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
       // 稳健传输 + 流解码此前从未接入，流式请求仍走 SDK 1.9 原生链路——中文
       // 多字节被网络分片切开时 FormatException 断流、finish_reason 分片丢正文、
       // 中途 error 事件被吞、异常断流被伪造成 stop。这里注入稳健 provider。
-      customProvider: createRobustAiProvider(sdkProvider, config),
+      customProvider: createRobustAiProvider(
+        sdkProvider,
+        config,
+        client: RobustAiHttpClient(config, proxyUrl: proxyUrl),
+      ),
       // SDK ContextManager 会按低估的 token 自行滑窗，长工具链里删掉本轮
       // user 或 assistant(tool_calls)，留下孤立 tool 消息 → 400，对话「断掉」。
       // 请求侧预算已由 requestHistoryIndices 按完整回合裁剪，这里不再二次裁剪。
@@ -15906,6 +15537,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
           topP: effTopP,
           systemPrompt: fullPrompt,
           customHeaders: profile?.customHeaders,
+          proxyUrl: profile?.proxyUrl,
         );
         if (toolCalls.isNotEmpty) {
           // 还原 assistant tool_calls 结构（旧实现完全丢失，导致模型把工具
@@ -15973,6 +15605,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
         topP: effTopP,
         systemPrompt: fullPrompt,
         customHeaders: profile?.customHeaders,
+        proxyUrl: profile?.proxyUrl,
       );
       sdkClient.context.addMessage(
         ai.Message(role: ai.MessageRole.user, content: currentContent),
@@ -16308,6 +15941,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
               topP: effTopP,
               systemPrompt: fullPrompt,
               customHeaders: profile?.customHeaders,
+              proxyUrl: profile?.proxyUrl,
             );
             continuationClient.context.addMessage(
               ai.Message(role: ai.MessageRole.user, content: currentContent),
@@ -16575,6 +16209,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
         temperature: 0,
         systemPrompt: cfg.aiTitlePrompt,
         customHeaders: profile?.customHeaders,
+        proxyUrl: profile?.proxyUrl,
         exposePipelineTools: false,
       );
       final response = await Future.any<ai.AIResponse?>([
@@ -16822,11 +16457,31 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     );
   }
 
+  Future<void> _selectChatProfile(String id) async {
+    await context.read<AppState>().updateConfig(
+      (config) => config..activeAiProfileId = id,
+    );
+    if (!mounted) return;
+    setState(() {
+      _sessionProfileId = null;
+      _sessionProvider = null;
+      _sessionModel = null;
+    });
+  }
+
   Widget _buildChatHeader(ColorScheme scheme, AppStrings strings) {
     final mobile = widget.mobileSheet;
     final zh = strings.isZh;
     final controlSize = mobile ? 44.0 : 36.0;
     final tools = _toolsOpen;
+    final cfg = context.read<AppState>().config;
+    final profiles = cfg.aiProfiles
+        .where((profile) => profile.enabled)
+        .toList();
+    final mode = _sessionApproveMode ?? cfg.aiApproveMode;
+    final modeName = mode == 'auto'
+        ? (zh ? '自动执行' : 'Auto execute')
+        : (zh ? '执行前询问' : 'Ask before actions');
     return Padding(
       key: ValueKey(mobile ? 'ai-mobile-sheet-header' : 'ai-desktop-header'),
       padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
@@ -16862,9 +16517,29 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
             icon: Icons.more_horiz,
             iconSize: 20,
             size: controlSize,
-            menuWidth: 224,
+            menuWidth: 272,
             tooltip: zh ? '聊天操作' : 'Chat actions',
             items: [
+              OptionItem(
+                () => setState(() {
+                  _sessionApproveMode = mode == 'auto' ? 'ask' : 'auto';
+                }),
+                '${zh ? "执行模式" : "Execution mode"} · $modeName',
+                icon: mode == 'auto' ? Icons.bolt_outlined : Icons.help_outline,
+              ),
+              if (profiles.isNotEmpty)
+                OptionItem(
+                  () => unawaited(_selectChatProfile('')),
+                  zh ? '使用默认配置' : 'Use default profile',
+                  icon: Icons.folder_off_outlined,
+                ),
+              for (final profile in profiles)
+                OptionItem(
+                  () => unawaited(_selectChatProfile(profile.id)),
+                  (zh ? '配置 · ' : 'Profile · ') + profile.name,
+                  icon: Icons.folder_outlined,
+                  keywords: profile.provider,
+                ),
               OptionItem(
                 _startNewChat,
                 zh ? '新建会话' : 'New chat',

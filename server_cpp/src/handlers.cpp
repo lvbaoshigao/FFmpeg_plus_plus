@@ -51,6 +51,21 @@ json getParams(const json& req) {
     return (req.contains("params") && req["params"].is_object()) ? req["params"] : json::object();
 }
 
+// ffconcat resolves relative filenames against the list directory, which is our
+// temporary directory rather than the caller's working directory. Keep local
+// inputs absolute and quote the whole path, including any apostrophe in cwd.
+std::string concatFileEntry(const std::string& file) {
+    const std::string path = file.find("://") == std::string::npos
+        ? std::filesystem::absolute(u8path(file)).generic_u8string() : file;
+    if (!isPathSafe(path)) throw std::runtime_error("文件绝对路径包含不安全字符");
+    std::string entry = "file '";
+    for (char c : path) {
+        if (c == '\'') entry += "'\\''";
+        else entry += c;
+    }
+    return entry + "'\n";
+}
+
 // 源文件是 10-bit 时，检查构建出的命令是否实际输出 10-bit（-pix_fmt 值为 10le/p010）。
 // 若被降级为 8-bit，则向 warnings 追加相应提示。transcode 与 subtitle 共用，避免重复实现。
 void collect10BitWarnings(std::vector<std::string>& warnings,
@@ -354,11 +369,11 @@ void handleQueryFeatures(const json& req, const CancelCheck& isCancelled) {
     }
 }
 
-void runFFmpegProcess(const std::string& task_id,
+static void runFFmpegProcessWithProbe(const std::string& task_id,
                       const std::vector<std::string>& cmd,
                       const CancelCheck& isCancelled,
                       const std::string& output_path,
-                      bool probeInput) {
+                      bool probeInput, const ProbeResult* input_probe) {
     if (isCancelled && isCancelled()) {
         JsonWriter::reply(task_id, false, nullptr, "任务已取消");
         return;
@@ -368,13 +383,14 @@ void runFFmpegProcess(const std::string& task_id,
     for (auto& a : cmd) { if (!cmd_str.empty()) cmd_str += " "; cmd_str += a; }
     slog("runFFmpeg: cmd=%s", cmd_str.c_str());
 
-    double total_duration = 0;
+    double total_duration = input_probe && input_probe->success
+        ? input_probe->info.value("duration", 0.0) : 0.0;
     // Skip probe when using concat demuxer — input is a list file, not media
     bool is_concat = false;
     for (size_t i = 0; i < cmd.size(); ++i) {
         if (cmd[i] == "-f" && i + 1 < cmd.size() && cmd[i + 1] == "concat") { is_concat = true; break; }
     }
-    if (probeInput && !is_concat) {
+    if (probeInput && !input_probe && !is_concat) {
         for (size_t i = 0; i < cmd.size(); ++i) {
             if (cmd[i] == "-i" && i + 1 < cmd.size()) {
                 try {
@@ -418,10 +434,9 @@ void runFFmpegProcess(const std::string& task_id,
                 stderr_bytes -= stderr_lines.front().size();
                 stderr_lines.pop_front();
             }
-            // Plugin FFmpeg plans skip the separate, uncancellable ffprobe.
-            // Obtain duration from the same controlled child, without changing
-            // ProgressParser semantics for existing actions.
-            if (!probeInput && parser.total_duration <= 0) {
+            // If no usable preflight duration exists, obtain it from the same
+            // controlled child. This also covers failed or duration-less probes.
+            if (parser.total_duration <= 0) {
                 const auto position = line.find("Duration:");
                 if (position != std::string::npos) {
                     try {
@@ -498,18 +513,25 @@ void runFFmpegProcess(const std::string& task_id,
     }
 }
 
+void runFFmpegProcess(const std::string& task_id,
+                      const std::vector<std::string>& cmd,
+                      const CancelCheck& isCancelled,
+                      const std::string& output_path,
+                      bool probeInput) {
+    runFFmpegProcessWithProbe(task_id, cmd, isCancelled, output_path, probeInput, nullptr);
+}
+
 void handleTranscode(const json& req, const CancelCheck& isCancelled) {
     json params = getParams(req);
     std::string input = params.value("input", "");
     std::string output = params.value("output", "");
     json options = params.value("options", json::object());
 
+    ProbeResult input_probe;
     std::string input_pix_fmt;
     try {
-        auto probe = probeVideo(input, isCancelled);
-        if (probe.success) {
-            input_pix_fmt = probe.info.value("pix_fmt", "");
-        }
+        input_probe = probeVideo(input, isCancelled);
+        if (input_probe.success) input_pix_fmt = input_probe.info.value("pix_fmt", "");
     } catch (...) {}
 
     if (isCancelled && isCancelled()) {
@@ -519,7 +541,7 @@ void handleTranscode(const json& req, const CancelCheck& isCancelled) {
     std::vector<std::string> cmd;
     try {
         // 传入已探测的 input_pix_fmt，避免 buildTranscodeCommand 内部重复启动 ffprobe
-        cmd = buildTranscodeCommand(input, output, options, input_pix_fmt, isCancelled);
+        cmd = buildTranscodeCommand(input, output, options, input_pix_fmt, isCancelled, &input_probe);
     } catch (const std::exception& e) {
         JsonWriter::reply(req["id"], false, nullptr, std::string("命令构建失败: ") + e.what());
         return;
@@ -539,7 +561,7 @@ void handleTranscode(const json& req, const CancelCheck& isCancelled) {
         JsonWriter::audit(req["id"], warnings);
     }
 
-    runFFmpegProcess(req["id"], cmd, isCancelled, output);
+    runFFmpegProcessWithProbe(req["id"], cmd, isCancelled, output, true, &input_probe);
 }
 
 void handleSubtitle(const json& req, const CancelCheck& isCancelled) {
@@ -549,12 +571,11 @@ void handleSubtitle(const json& req, const CancelCheck& isCancelled) {
     json sub_opts = params.value("subtitle_options", json::object());
     json vid_opts = params.contains("video_options") ? params["video_options"] : nullptr;
 
+    ProbeResult input_probe;
     std::string input_pix_fmt;
     try {
-        auto probe = probeVideo(input, isCancelled);
-        if (probe.success) {
-            input_pix_fmt = probe.info.value("pix_fmt", "");
-        }
+        input_probe = probeVideo(input, isCancelled);
+        if (input_probe.success) input_pix_fmt = input_probe.info.value("pix_fmt", "");
     } catch (...) {}
 
     if (isCancelled && isCancelled()) {
@@ -564,7 +585,7 @@ void handleSubtitle(const json& req, const CancelCheck& isCancelled) {
     std::vector<std::string> cmd;
     try {
         // 传入已探测的 input_pix_fmt，避免 buildSubtitleCommand 内部重复启动 ffprobe
-        cmd = buildSubtitleCommand(input, output, sub_opts, vid_opts, input_pix_fmt, isCancelled);
+        cmd = buildSubtitleCommand(input, output, sub_opts, vid_opts, input_pix_fmt, isCancelled, &input_probe);
     } catch (const std::exception& e) {
         JsonWriter::reply(req["id"], false, nullptr, std::string("命令构建失败: ") + e.what());
         return;
@@ -584,7 +605,7 @@ void handleSubtitle(const json& req, const CancelCheck& isCancelled) {
         JsonWriter::audit(req["id"], warnings);
     }
 
-    runFFmpegProcess(req["id"], cmd, isCancelled, output);
+    runFFmpegProcessWithProbe(req["id"], cmd, isCancelled, output, true, &input_probe);
 }
 
 void handleExtractFrame(const json& req, const CancelCheck& isCancelled) {
@@ -694,7 +715,7 @@ void handleConcat(const json& req, const CancelCheck& isCancelled) {
     const auto tmpDir = std::filesystem::u8path(ffmpegpp::getTempDir());
     TempListFile listCleanup(tmpDir / "concat.txt");
     std::string list;
-    for (const auto& file : files) list += "file '" + file + "'\n";
+    for (const auto& file : files) list += concatFileEntry(file);
     std::string writeError;
     if (!listCleanup.write(std::vector<uint8_t>(list.begin(), list.end()), writeError)) {
         JsonWriter::reply(req["id"], false, nullptr, "无法写入媒体列表临时文件: " + writeError);
@@ -805,11 +826,15 @@ void handleImageSequence(const json& req, const CancelCheck& isCancelled) {
     std::ostringstream duration;
     duration.imbue(std::locale::classic());
     duration << std::fixed << std::setprecision(6) << frameDuration;
+    std::ostringstream rate;
+    rate.imbue(std::locale::classic());
+    rate << std::setprecision(std::numeric_limits<double>::max_digits10) << framerate;
+    // Each image demuxer otherwise defaults to a 1/25 time base, quantizing the
+    // requested durations. Its packet duration also covers the final image, so
+    // repeating that image would add an unwanted extra output frame.
+    const std::string timing = "option framerate " + rate.str() + "\nduration " + duration.str() + "\n";
     std::string list;
-    for (const auto& file : files)
-        list += "file '" + file + "'\nduration " + duration.str() + "\n";
-    // Repeat the last frame so that its duration takes effect.
-    list += "file '" + files.back() + "'\n";
+    for (const auto& file : files) list += concatFileEntry(file) + timing;
     std::string writeError;
     if (!listCleanup.write(std::vector<uint8_t>(list.begin(), list.end()), writeError)) {
         JsonWriter::reply(req["id"], false, nullptr, "无法写入图片列表临时文件: " + writeError);

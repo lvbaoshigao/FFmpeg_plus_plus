@@ -29,7 +29,7 @@ case "$TARGET" in
     ;;
   macos)
     cmake -S "$ROOT/server_cpp" -B "$ROOT/server_cpp/build_macos" -DCMAKE_BUILD_TYPE=Release
-    cmake --build "$ROOT/server_cpp/build_macos" -j"$(nproc)"
+    cmake --build "$ROOT/server_cpp/build_macos" -j"$(sysctl -n hw.ncpu)"
     LIB="$ROOT/server_cpp/build_macos/libffmpegpp.dylib"
     ;;
   windows)

@@ -25,6 +25,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:dio/dio.dart' as dio;
+import 'package:dio/io.dart';
 import 'package:flutter_ai_sdk/flutter_ai_sdk.dart' as ai;
 
 // ════════════════════════════════════════════════════════════════════════
@@ -441,12 +443,58 @@ void sanitizeAiRequestBody(Map<String, dynamic> body) {
 class RobustAiHttpClient extends ai.AIHttpClient {
   RobustAiHttpClient(
     super.config, {
+    this.proxyUrl,
     this.connectTimeout = const Duration(seconds: 30),
     Duration? firstByteTimeout,
     Duration? idleTimeout,
   }) : firstByteTimeout =
            firstByteTimeout ?? config.timeout ?? const Duration(minutes: 5),
-       idleTimeout = idleTimeout ?? _defaultIdleTimeout(config.timeout);
+       idleTimeout = idleTimeout ?? _defaultIdleTimeout(config.timeout),
+       super(dio: _proxyDio(config, proxyUrl));
+
+  /// Uses the selected provider's proxy for both streaming and SDK requests.
+  final String? proxyUrl;
+
+  static dio.Dio? _proxyDio(ai.AIConfig config, String? proxyUrl) {
+    if (proxyUrl == null || proxyUrl.trim().isEmpty) return null;
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      ...?config.headers,
+    };
+    if (!headers.keys.any((name) =>
+        name.toLowerCase() == 'authorization' ||
+        name.toLowerCase() == 'x-api-key')) {
+      headers['Authorization'] = 'Bearer ${config.apiKey}';
+    }
+    final client = dio.Dio(dio.BaseOptions(
+      connectTimeout: config.timeout ?? const Duration(seconds: 30),
+      receiveTimeout: config.timeout ?? const Duration(minutes: 5),
+      sendTimeout: config.timeout ?? const Duration(minutes: 2),
+      headers: headers,
+    ));
+    client.httpClientAdapter = IOHttpClientAdapter(
+      createHttpClient: () => _newIoClient(
+        config.timeout ?? const Duration(seconds: 30), proxyUrl,
+      ),
+    );
+    return client;
+  }
+
+  static HttpClient _newIoClient(Duration timeout, String? proxyUrl) {
+    final text = proxyUrl?.trim() ?? '';
+    final proxy = text.isEmpty ? null : Uri.parse(text);
+    if (proxy != null &&
+        ((proxy.scheme != 'http' && proxy.scheme != 'https') ||
+            proxy.host.isEmpty || proxy.port <= 0 || proxy.port > 65535)) {
+      throw const FormatException('Invalid AI HTTP proxy URL');
+    }
+    final client = HttpClient()..connectionTimeout = timeout;
+    if (proxy != null) {
+      final host = proxy.host.contains(':') ? '[${proxy.host}]' : proxy.host;
+      client.findProxy = (_) => 'PROXY $host:${proxy.port}';
+    }
+    return client;
+  }
 
   /// TCP / TLS 建连上限。
   final Duration connectTimeout;
@@ -472,7 +520,7 @@ class RobustAiHttpClient extends ai.AIHttpClient {
   }
 
   HttpClient get _io =>
-      _http ??= (HttpClient()..connectionTimeout = connectTimeout);
+      _http ??= _newIoClient(connectTimeout, proxyUrl);
 
   /// 与 SDK 的 Dio 配置等价的请求头：基础头 → `config.headers` → 默认
   /// Bearer 鉴权（除非自定义头里给了 Authorization / x-api-key）→ 单次请求头。

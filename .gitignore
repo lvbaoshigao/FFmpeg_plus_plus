@@ -35,6 +35,9 @@
 !/build/windows/
 /build/windows/*
 !/build/windows/*.ps1
+!/build/linux/
+/build/linux/*
+!/build/linux/*.py
 
 # 安装包输出目录（Inno Setup 的 OutputDir）
 /dist/

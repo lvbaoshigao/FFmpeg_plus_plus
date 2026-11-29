@@ -33,6 +33,12 @@ class FlutterWindow : public Win32Window {
 
   // Method channel for forwarding WM_DROPFILES to the desktop_drop Dart plugin.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> drop_channel_;
+
+  // OLE targets retain a raw channel pointer and must be revoked before engine
+  // teardown. Keep their handles because GetHandle() is null during WM_DESTROY.
+  HWND child_drop_window_ = nullptr;
+  HWND top_drop_window_ = nullptr;
+  bool ole_initialized_ = false;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

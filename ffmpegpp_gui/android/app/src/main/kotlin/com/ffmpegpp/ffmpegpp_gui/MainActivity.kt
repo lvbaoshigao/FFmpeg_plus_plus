@@ -338,7 +338,10 @@ class MainActivity : FlutterActivity() {
                             }
                         }
                     }
-                    if (bestId >= 0) attrs.preferredDisplayModeId = bestId
+                    attrs.preferredDisplayModeId = if (bestId >= 0) bestId else 0
+                } else {
+                    // 清除 API 23~29 上一次选中的模式，0 才会交还系统默认。
+                    attrs.preferredDisplayModeId = 0
                 }
                 window.attributes = attrs
                 ok = true
@@ -744,7 +747,8 @@ class MainActivity : FlutterActivity() {
         } catch (e: Exception) {
             null
         } ?: ""
-        if (name.isNotEmpty()) cachedGpuName = name
+        // 不支持 EGL 的设备同样缓存空结果，避免每次采样都创建离屏上下文。
+        cachedGpuName = name
         return name
     }
 

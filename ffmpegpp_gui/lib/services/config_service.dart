@@ -213,7 +213,8 @@ class ConfigService {
       }
       final dir = await _configDir();
       final file = File('$dir$_s$_filename');
-      await file.writeAsString(
+      await _replaceFile(
+        file,
         const JsonEncoder.withIndent('  ').convert(snapshot.toJson()),
       );
       _persistenceError = null;
@@ -229,6 +230,7 @@ class ConfigService {
     } catch (error) {
       thrownError = error;
       reason = 'write_failed';
+      _persistenceError = 'Settings could not be saved; previous file preserved.';
       rethrow;
     } finally {
       span?.finish(
@@ -265,7 +267,13 @@ class ConfigService {
     _editGeneration++;
     _saveTimer?.cancel();
     _saveTimer = Timer(_saveDebounce, () {
-      if (_dirty) save();
+      if (_dirty) {
+        // Timer callbacks have no awaiting caller. Preserve dirty/error state
+        // for flush/retry without promoting an ordinary I/O failure to a crash.
+        unawaited(save().catchError((Object error) {
+          debugPrint('[ConfigService] Settings save failed (${error.runtimeType}).');
+        }));
+      }
     });
   }
 
@@ -297,6 +305,21 @@ class ConfigService {
       unawaited(inFlight.catchError((_) {}));
     }
     _saveInFlight = null;
+  }
+
+  // Write beside the target, then replace it only after a complete flushed write.
+  // An interrupted write must leave the last readable settings/library/history.
+  static Future<void> _replaceFile(File target, String contents) async {
+    final staging = await target.parent.createTemp('.config-write-');
+    final temporary = File('${staging.path}${_s}payload.tmp');
+    try {
+      await temporary.writeAsString(contents, flush: true);
+      await temporary.rename(target.path);
+    } finally {
+      try {
+        await staging.delete(recursive: true);
+      } catch (_) {}
+    }
   }
 
   // --- Config Library persistence ---
@@ -354,7 +377,7 @@ class ConfigService {
       final contents = const JsonEncoder.withIndent('  ').convert(entries);
       final save = _librarySave.then((_) async {
         final dir = await _configDir();
-        await File('$dir$_s$_libraryFilename').writeAsString(contents);
+        await _replaceFile(File('$dir$_s$_libraryFilename'), contents);
       });
       _librarySave = save.then<void>(
         (_) {},
@@ -427,7 +450,7 @@ class ConfigService {
       final contents = jsonEncode(entries);
       final save = _taskHistorySave.then((_) async {
         final dir = await _configDir();
-        await File('$dir$_s$_taskHistoryFilename').writeAsString(contents);
+        await _replaceFile(File('$dir$_s$_taskHistoryFilename'), contents);
       });
       _taskHistorySave = save.then<void>(
         (_) {},

@@ -104,6 +104,18 @@ class DownloadResult {
 
 enum UpdateSource { lanzou, github }
 
+/// User-facing source preference. Automatic preserves the language-aware fallback.
+enum UpdateSourceChoice {
+  automatic,
+  github,
+  lanzou;
+
+  static UpdateSourceChoice parse(String? value) => values.firstWhere(
+    (choice) => choice.name == value,
+    orElse: () => UpdateSourceChoice.automatic,
+  );
+}
+
 int compareVersions(String a, String b) {
   // [FIX M-3] 前缀剥离改为大小写不敏感：'V6.0.0-beta2' 的大写 V 也要剥掉，
   // 否则 'V5' 被 int.tryParse 抹平成 0，大版本号被错误拉低。
@@ -146,28 +158,35 @@ int compareVersions(String a, String b) {
   // [FIX M-3] 空串 / 只有 "v" 等：返回 [0] 表示「未知/无版本」，不崩溃
   //（比较时视为低于任何真实版本，不会误报更新）。
   if (core.isEmpty) return (<int>[0], pre);
-  // [FIX M-3] 分段解析：纯数字转 int；非数字段记为 -1（语义上「低于任何数字段」，
-  // 即预发布/无效字段 < 对应数字字段，例如 5.3.x < 5.3.0，避免误判为「无更新」）。
-  final nums = core.split('.').map((e) {
-    final n = int.tryParse(e);
-    return n ?? -1;
-  }).toList();
+  final nums = core.split('.').map((part) => int.tryParse(part) ?? -1).toList();
   return (nums, pre);
 }
 
 String get currentVersion => _currentVersion;
 
 Future<UpdateResult> checkForUpdate({
-  required bool preferLanzou, DiagnosticTrace? trace,
+  required bool preferLanzou,
+  UpdateSourceChoice source = UpdateSourceChoice.automatic,
+  DiagnosticTrace? trace,
 }) async {
-  final span = trace?.begin('update.check', details: {'preferLanzou': preferLanzou});
+  final span = trace?.begin(
+    'update.check',
+    details: {'preference': source.name, 'preferLanzou': preferLanzou},
+  );
   try {
-    final result = await _checkForUpdate(preferLanzou: preferLanzou);
-    span?.finish(success: result.error == null, details: {
-      'source': result.source.name, 'hasUpdate': result.hasUpdate,
-      'releaseNotesError': result.releaseNotesError,
-      'hasChecksum': result.downloadSha256 != null,
-    });
+    final result = await _checkForUpdate(
+      preferLanzou: preferLanzou,
+      source: source,
+    );
+    span?.finish(
+      success: result.error == null,
+      details: {
+        'source': result.source.name,
+        'hasUpdate': result.hasUpdate,
+        'releaseNotesError': result.releaseNotesError,
+        'hasChecksum': result.downloadSha256 != null,
+      },
+    );
     return result;
   } catch (error) {
     span?.finish(success: false, error: error);
@@ -175,9 +194,26 @@ Future<UpdateResult> checkForUpdate({
   }
 }
 
-Future<UpdateResult> _checkForUpdate({required bool preferLanzou}) async {
-  // Always try to get GitHub release notes
+Future<UpdateResult> _checkForUpdate({
+  required bool preferLanzou,
+  required UpdateSourceChoice source,
+}) async {
   final ghFuture = _checkGithub();
+  if (source == UpdateSourceChoice.github) return ghFuture;
+
+  if (source == UpdateSourceChoice.lanzou) {
+    final lz = await _checkLanzou();
+    final gh = await ghFuture;
+    if (lz.error != null) return lz;
+    return UpdateResult(
+      remoteVersion: lz.remoteVersion,
+      releaseNotes: gh.releaseNotes,
+      downloadUrl: lz.downloadUrl,
+      password: lz.password,
+      source: UpdateSource.lanzou,
+      releaseNotesError: gh.error != null,
+    );
+  }
 
   if (preferLanzou) {
     final lz = await _checkLanzou();
@@ -193,21 +229,21 @@ Future<UpdateResult> _checkForUpdate({required bool preferLanzou}) async {
       );
     }
     return gh;
-  } else {
-    final gh = await ghFuture;
-    if (gh.error == null) return gh;
-    final lz = await _checkLanzou();
-    if (lz.error == null) {
-      return UpdateResult(
-        remoteVersion: lz.remoteVersion,
-        downloadUrl: lz.downloadUrl,
-        password: lz.password,
-        source: UpdateSource.lanzou,
-        releaseNotesError: true,
-      );
-    }
-    return gh;
   }
+
+  final gh = await ghFuture;
+  if (gh.error == null) return gh;
+  final lz = await _checkLanzou();
+  if (lz.error == null) {
+    return UpdateResult(
+      remoteVersion: lz.remoteVersion,
+      downloadUrl: lz.downloadUrl,
+      password: lz.password,
+      source: UpdateSource.lanzou,
+      releaseNotesError: true,
+    );
+  }
+  return gh;
 }
 
 Future<UpdateResult> _checkLanzou() async {
@@ -419,17 +455,25 @@ Future<DownloadResult> downloadUpdateWithResult(
   String? expectedSha256,
   DiagnosticTrace? trace,
 }) async {
-  final span = trace?.begin('update.download', details: {
-    'checksumProvided': expectedSha256?.trim().isNotEmpty == true,
-  });
+  final span = trace?.begin(
+    'update.download',
+    details: {'checksumProvided': expectedSha256?.trim().isNotEmpty == true},
+  );
   try {
     final result = await _downloadUpdateWithResult(
-      url, onProgress: onProgress, expectedSha256: expectedSha256, span: span,
+      url,
+      onProgress: onProgress,
+      expectedSha256: expectedSha256,
+      span: span,
     );
-    span?.finish(success: true, details: {
-      'byteCount': result.bytes, 'verified': result.verified,
-      'warningCount': result.warnings.length,
-    });
+    span?.finish(
+      success: true,
+      details: {
+        'byteCount': result.bytes,
+        'verified': result.verified,
+        'warningCount': result.warnings.length,
+      },
+    );
     return result;
   } catch (error) {
     span?.finish(success: false, error: error, details: {'phase': 'prepare'});
@@ -451,7 +495,11 @@ Future<DownloadResult> _downloadUpdateWithResult(
       throw Exception('拒绝下载：更新包必须使用 https（当前 ${uri.scheme}）');
     }
   } catch (error) {
-    span?.finish(success: false, error: error, details: {'phase': 'validate_url'});
+    span?.finish(
+      success: false,
+      error: error,
+      details: {'phase': 'validate_url'},
+    );
     rethrow;
   }
   final dir = Directory('${_dataDir()}${_s}update');
@@ -474,10 +522,14 @@ Future<DownloadResult> _downloadUpdateWithResult(
     request.followRedirects = true;
     request.maxRedirects = 10;
     final response = await request.close();
-    span?.record('update.download.response', details: {
-      'httpStatus': response.statusCode, 'contentLength': response.contentLength,
-      'redirects': response.redirects.length,
-    });
+    span?.record(
+      'update.download.response',
+      details: {
+        'httpStatus': response.statusCode,
+        'contentLength': response.contentLength,
+        'redirects': response.redirects.length,
+      },
+    );
 
     // 原先不看状态码：404/403 返回的 HTML 错误页会被当成安装包存下来，
     // 然后 installAndRestart 直接执行它。
@@ -501,9 +553,10 @@ Future<DownloadResult> _downloadUpdateWithResult(
         final bucket = (received * 10 ~/ total).clamp(0, 10);
         if (bucket != progressBucket) {
           progressBucket = bucket;
-          span?.record('update.download.progress', details: {
-            'receivedBytes': received, 'totalBytes': total,
-          });
+          span?.record(
+            'update.download.progress',
+            details: {'receivedBytes': received, 'totalBytes': total},
+          );
         }
       }
       onProgress?.call(received, total);
@@ -531,7 +584,11 @@ Future<DownloadResult> _downloadUpdateWithResult(
       _warn(warnings, '发布方未提供 SHA-256，仅完成基础校验（非空 + 扩展名/平台匹配），未做完整性强校验');
     }
   } catch (error) {
-    span?.finish(success: false, error: error, details: {'phase': 'download_or_verify', 'receivedBytes': received});
+    span?.finish(
+      success: false,
+      error: error,
+      details: {'phase': 'download_or_verify', 'receivedBytes': received},
+    );
     // 失败时清掉半截文件，避免下次被误当成有效安装包执行
     if (sink != null) {
       try {
