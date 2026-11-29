@@ -554,7 +554,6 @@ class _ThemeColorPickerState extends State<ThemeColorPicker> {
           label: display,
           color: color,
           compact: true,
-          particles: false,
           onChanged: onChanged,
         ),
       ],

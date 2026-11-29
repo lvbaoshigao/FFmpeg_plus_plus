@@ -297,7 +297,7 @@ void main() {
   }
 
   for (final pageCase in _subpages) {
-    testWidgets(pageCase.name + ' route adapts without losing its page state', (
+    testWidgets('${pageCase.name} route adapts without losing its page state', (
       tester,
     ) async {
       final geometry = geometryFor(tester);
@@ -335,7 +335,7 @@ void main() {
           compact: scenario.compact,
           content: pageCase.content(),
           expandedClose: pageCase.expandedClose,
-          reason: pageCase.name + ' at ' + scenario.width.toString() + 'dp',
+          reason: '${pageCase.name} at ${scenario.width}dp',
         );
         if (pageState != null) {
           expect(tester.state(find.byType(page.runtimeType)), same(pageState));
@@ -354,7 +354,7 @@ void main() {
     });
 
     testWidgets(
-      pageCase.name + ' keeps a reachable pill return on wide Android',
+      '${pageCase.name} keeps a reachable pill return on wide Android',
       (tester) async {
         debugIsMobilePlatformOverride = true;
         debugDefaultTargetPlatformOverride = TargetPlatform.android;
@@ -475,12 +475,23 @@ void main() {
         // Sidebar minimums and maximums make the canvas fraction depend on the
         // local pane width. Re-measure after resizing instead of assuming 60%.
         final targetWidth = scenario.width + (scenario.compact ? 0 : 0.001);
+        double? previousWindowWidth;
+        double? previousCanvasWidth;
         for (var attempt = 0; attempt < 8; attempt++) {
           final currentWidth = tester.getSize(canvasBar()).width;
-          final fraction = currentWidth / geometry.value.width;
+          final windowWidth = geometry.value.width;
+          final slope =
+              previousWindowWidth == null ||
+                  (windowWidth - previousWindowWidth).abs() < 0.01
+              ? 1.0
+              : (currentWidth - previousCanvasWidth!) /
+                    (windowWidth - previousWindowWidth);
+          previousWindowWidth = windowWidth;
+          previousCanvasWidth = currentWidth;
           geometry.value = (
             width:
-                geometry.value.width + (targetWidth - currentWidth) / fraction,
+                windowWidth +
+                (targetWidth - currentWidth) / (slope > 0.1 ? slope : 1),
             textScale: scenario.scale,
           );
           await _layout(tester);

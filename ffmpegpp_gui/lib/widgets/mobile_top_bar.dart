@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 // Esc 收起溢出操作（桌面端键盘可达）；只取需要的两个名字，避免整包 services 泄漏到本文件。
 import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
 import '../theme/mobile_ui.dart';
+import 'app_icon.dart';
 import 'mobile_glass_pill.dart';
 
 /// 移动端顶栏组件集：药丸布局层 [MobilePillBarLayout] + 二级页顶栏
@@ -508,7 +509,7 @@ class _MobilePillBarLayoutState extends State<MobilePillBarLayout>
                   scale: anim,
                   child: FadeTransition(opacity: anim, child: child),
                 ),
-                child: Icon(
+                child: AppIcon(
                   _expanded ? Icons.arrow_forward : Icons.more_horiz,
                   key: ValueKey<bool>(_expanded),
                   size: MobileUi.actionIconSize,

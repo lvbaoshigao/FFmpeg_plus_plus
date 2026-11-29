@@ -6,6 +6,7 @@ import 'package:ffmpegpp_gui/pages/project_page.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/widgets/glass_panel.dart';
+import 'package:ffmpegpp_gui/widgets/liquid_glass_fallback.dart';
 import 'package:ffmpegpp_gui/widgets/mobile_glass_pill.dart';
 import 'package:ffmpegpp_gui/widgets/mobile_top_bar.dart';
 import 'package:ffmpegpp_gui/widgets/mobile_ui.dart';
@@ -103,7 +104,12 @@ void main() {
           }
           expect(tester.getSize(actions).height, greaterThan(48));
           expect(
-            find.descendant(of: actions, matching: find.byType(FittedBox)),
+            // SVG artwork uses FittedBox internally; action labels must keep
+            // their text scale and remain outside a shrink-to-fit wrapper.
+            find.ancestor(
+              of: find.descendant(of: actions, matching: find.byType(Text)),
+              matching: find.byType(FittedBox),
+            ),
             findsNothing,
           );
           final surface = find
@@ -185,6 +191,7 @@ void main() {
         await tester.pump();
         final surface = find.byKey(const ValueKey('mobile_search_surface'));
         final surfaceElement = tester.element(surface);
+        final titleElement = tester.element(find.text('Settings'));
         final collapsed = tester.getRect(surface);
         expect(collapsed.size, const Size(44, 44));
         expect(tester.widget<MobileGlassPill>(surface).radius, 22);
@@ -208,26 +215,18 @@ void main() {
           const ValueKey('mobile_top_bar_normal_fade'),
         );
         expect(
-          tester.widget<Opacity>(titleFade).opacity,
+          tester.widget<MobileGlassFade>(titleFade).opacity,
           allOf(greaterThan(0), lessThan(1)),
         );
-        // The fading title/actions contain no live backdrop-filter surface.
+        // Keep the original pills mounted while their foreground fades.
         expect(
           find.descendant(
             of: titleFade,
             matching: find.byType(MobileGlassPill),
           ),
-          findsNothing,
+          findsOneWidget,
         );
-        expect(
-          tester
-              .widget<TweenAnimationBuilder<double>>(
-                find.byKey(const ValueKey('mobile_top_bar_normal')),
-              )
-              .tween
-              .end,
-          0,
-        );
+        expect(tester.element(find.text('Settings')), same(titleElement));
         await tester.pumpAndSettle();
 
         final expanded = tester.getRect(surface);
@@ -237,7 +236,9 @@ void main() {
         expect(expanded.center.dy, collapsed.center.dy);
         expect(tester.element(surface), same(surfaceElement));
         expect(searchFocus.hasPrimaryFocus, isTrue);
-        expect(find.bySemanticsLabel('Settings'), findsNothing);
+        // Inspect the exposed semantics tree; excluded render objects can retain
+        // a cached debugSemantics node while their widgets remain mounted.
+        expect(find.semantics.byLabel('Settings'), findsNothing);
         await tester.enterText(find.byType(TextField), 'video');
         expect(controller.text, 'video');
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -309,7 +310,7 @@ void main() {
       );
       expect(
         tester
-            .widget<TweenAnimationBuilder<double>>(
+            .widget<ImplicitlyAnimatedWidget>(
               find.byKey(const ValueKey('mobile_top_bar_normal')),
             )
             .duration,
@@ -341,27 +342,29 @@ void main() {
     addTearDown(tester.view.reset);
 
     final state = _state();
-    await tester.pumpWidget(_harness(
-      state,
-      MobilePillTopBar(
-        title: const Text('项目'),
-        actions: [
-          MobileGlassPillAction(
-            icon: Icons.search,
-            tooltip: 'search',
-            color: Colors.white,
-            onTap: () {},
-          ),
-          MobileGlassPillAction(
-            icon: Icons.add,
-            tooltip: 'add',
-            color: Colors.white,
-            bg: Colors.blue,
-            onTap: () {},
-          ),
-        ],
+    await tester.pumpWidget(
+      _harness(
+        state,
+        MobilePillTopBar(
+          title: const Text('项目'),
+          actions: [
+            MobileGlassPillAction(
+              icon: Icons.search,
+              tooltip: 'search',
+              color: Colors.white,
+              onTap: () {},
+            ),
+            MobileGlassPillAction(
+              icon: Icons.add,
+              tooltip: 'add',
+              color: Colors.white,
+              bg: Colors.blue,
+              onTap: () {},
+            ),
+          ],
+        ),
       ),
-    ));
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('项目'), findsOneWidget);
@@ -388,25 +391,25 @@ void main() {
     final state = _state();
     var closed = 0;
     Widget build(bool searching) => _harness(
-          state,
-          MobilePillTopBar(
-            title: const Text('项目'),
-            actions: [
-              MobileGlassPillAction(
-                icon: Icons.search,
-                tooltip: 'search',
-                color: Colors.white,
-                onTap: () {},
-              ),
-            ],
-            searching: searching,
-            searchChild: MobileSearchPill(
-              hint: '搜索',
-              onChanged: (_) {},
-              onClose: () => closed++,
-            ),
+      state,
+      MobilePillTopBar(
+        title: const Text('项目'),
+        actions: [
+          MobileGlassPillAction(
+            icon: Icons.search,
+            tooltip: 'search',
+            color: Colors.white,
+            onTap: () {},
           ),
-        );
+        ],
+        searching: searching,
+        searchChild: MobileSearchPill(
+          hint: '搜索',
+          onChanged: (_) {},
+          onClose: () => closed++,
+        ),
+      ),
+    );
 
     await tester.pumpWidget(build(false));
     await tester.pumpAndSettle();
@@ -432,30 +435,34 @@ void main() {
 
     final state = _state();
     var backed = 0;
-    await tester.pumpWidget(_harness(
-      state,
-      MobileSubPageTopBar(
-        title: const Text('日志'),
-        onBack: () => backed++,
-        actions: [
-          MobileGlassPillAction(
-            icon: Icons.copy,
-            tooltip: 'copy',
-            color: Colors.white,
-            onTap: () {},
-          ),
-        ],
+    await tester.pumpWidget(
+      _harness(
+        state,
+        MobileSubPageTopBar(
+          title: const Text('日志'),
+          onBack: () => backed++,
+          actions: [
+            MobileGlassPillAction(
+              icon: Icons.copy,
+              tooltip: 'copy',
+              color: Colors.white,
+              onTap: () {},
+            ),
+          ],
+        ),
       ),
-    ));
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('日志'), findsOneWidget);
     expect(find.byIcon(Icons.arrow_back), findsOneWidget);
     expect(find.byIcon(Icons.copy), findsOneWidget);
-    final actionPill = find.ancestor(
-      of: find.byIcon(Icons.copy),
-      matching: find.byType(MobileGlassPill),
-    ).first;
+    final actionPill = find
+        .ancestor(
+          of: find.byIcon(Icons.copy),
+          matching: find.byType(MobileGlassPill),
+        )
+        .first;
     expect(tester.getSize(actionPill), const Size(44, 44));
 
     // 标题药丸在返回按钮右侧（标题在左，与主界面一致）
@@ -476,18 +483,20 @@ void main() {
 
     final state = _state();
     var selected = 0;
-    await tester.pumpWidget(_harness(
-      state,
-      MobileSegmentedPills(
-        tabs: const [
-          MobilePillTab('全部'),
-          MobilePillTab('信息', icon: Icons.info_outline, badge: '3'),
-          MobilePillTab('错误'),
-        ],
-        selectedIndex: selected,
-        onSelected: (i) => selected = i,
+    await tester.pumpWidget(
+      _harness(
+        state,
+        MobileSegmentedPills(
+          tabs: const [
+            MobilePillTab('全部'),
+            MobilePillTab('信息', icon: Icons.info_outline, badge: '3'),
+            MobilePillTab('错误'),
+          ],
+          selectedIndex: selected,
+          onSelected: (i) => selected = i,
+        ),
       ),
-    ));
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('全部'), findsOneWidget);

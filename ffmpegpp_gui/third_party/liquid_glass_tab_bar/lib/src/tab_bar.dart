@@ -200,33 +200,39 @@ class _LiquidGlassTabBarState extends State<LiquidGlassTabBar> {
       selected: index == widget.currentIndex,
       label: item.semanticLabel ?? item.label,
       excludeSemantics: true,
-      child: item.label == null
-          // Icon-only: centered in the capsule.
-          ? Center(child: icon)
-          : Padding(
-              padding: const EdgeInsets.symmetric(vertical: 1),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  SizedBox(
-                    height: _style.iconSize + 6,
-                    child: Center(child: icon),
-                  ),
-                  Text(
-                    item.label!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    // Same weight in both layers — only the color may differ, or the
-                    // two layers would not line up at the droplet's edge.
-                    style: const TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w500,
-                    ).merge(_style.labelStyle).copyWith(color: color),
-                  ),
-                ],
+      child: Tooltip(
+        message: item.semanticLabel ?? item.label ?? '',
+        // The track owns press-and-drag; a tooltip must not claim long presses.
+        triggerMode: TooltipTriggerMode.manual,
+        excludeFromSemantics: true,
+        child: item.label == null
+            // Icon-only: centered in the capsule.
+            ? Center(child: icon)
+            : Padding(
+                padding: const EdgeInsets.symmetric(vertical: 1),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    SizedBox(
+                      height: _style.iconSize + 6,
+                      child: Center(child: icon),
+                    ),
+                    Text(
+                      item.label!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      // Same weight in both layers — only the color may differ, or the
+                      // two layers would not line up at the droplet's edge.
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w500,
+                      ).merge(_style.labelStyle).copyWith(color: color),
+                    ),
+                  ],
+                ),
               ),
-            ),
+      ),
     );
   }
 
@@ -245,8 +251,8 @@ class _LiquidGlassTabBarState extends State<LiquidGlassTabBar> {
         color: capsuleBase != null
             ? capsuleBase.withValues(alpha: capsuleBase.a * fade)
             : (dark
-                  ? const Color(0xFF909090).withValues(alpha: 0.25 * fade)
-                  : Colors.black.withValues(alpha: 0.05 * fade)),
+                ? const Color(0xFF909090).withValues(alpha: 0.25 * fade)
+                : Colors.black.withValues(alpha: 0.05 * fade)),
         borderRadius: BorderRadius.circular(_style.capsuleHeight / 2),
         // No border: in light mode the shadow draws the edge, in dark mode the
         // fill alone is enough (like iOS).

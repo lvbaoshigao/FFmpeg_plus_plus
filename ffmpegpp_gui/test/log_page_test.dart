@@ -3,10 +3,11 @@ import 'package:ffmpegpp_gui/models/models.dart';
 import 'package:ffmpegpp_gui/pages/log_page.dart';
 import 'package:ffmpegpp_gui/platform/app_platform.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
-import 'package:ffmpegpp_gui/widgets/mobile_ui.dart';
+import 'package:ffmpegpp_gui/widgets/mobile_glass_pill.dart';
 import 'package:ffmpegpp_gui/widgets/wallpaper_background.dart';
 import 'package:ffmpegpp_gui/widgets/window_chrome.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
@@ -39,25 +40,113 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('mobile logs stay below filters on narrow large-text screens', (tester) async {
+    Future<void> showMobilePage(
+      WidgetTester tester, {
+      Size size = const Size(320, 700),
+      double textScale = 1,
+      String language = 'en',
+    }) async {
       debugIsMobilePlatformOverride = true;
       addTearDown(() => debugIsMobilePlatformOverride = null);
-      tester.view.physicalSize = const Size(320, 700);
+      tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      state.logEntries.add(LogEntry(timestamp: DateTime(2026), message: 'First log message', category: 'error'));
-      await tester.pumpWidget(ChangeNotifierProvider<AppState>.value(
-        value: state,
-        child: MaterialApp(builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(1.5)),
-          child: child!,
-        ), home: const LogPage(embedded: true)),
-      ));
+      state.config
+        ..language = language
+        ..pillStyle = 'gray';
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AppState>.value(
+          value: state,
+          child: MaterialApp(
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                textScaler: TextScaler.linear(textScale),
+                disableAnimations: true,
+              ),
+              child: child!,
+            ),
+            home: const LogPage(embedded: true),
+          ),
+        ),
+      );
       await tester.pumpAndSettle();
+    }
+
+    testWidgets('mobile filters use a compact surface and natural label widths', (
+      tester,
+    ) async {
+      await showMobilePage(tester);
+      final surface = find.byKey(const ValueKey('log-mobile-filter-surface'));
+      expect(tester.widget<MobileGlassPill>(surface).height, 32);
+      expect(tester.getSize(surface).height, 32);
+      final all = find.byKey(const ValueKey('log-mobile-filter-all'));
+      final progress = find.byKey(const ValueKey('log-mobile-filter-progress'));
+      expect(tester.getSize(all).width, lessThan(tester.getSize(progress).width));
+      expect(
+        tester.getSize(find.byKey(const ValueKey('log-mobile-filters'))).height,
+        52,
+      );
       expect(tester.takeException(), isNull);
-      expect(tester.getTopLeft(find.text('First log message')).dy,
-        greaterThanOrEqualTo(tester.getBottomLeft(find.byType(MobileSegmentedPills)).dy));
     });
+
+    for (final scenario in [
+      (size: const Size(320, 700), scale: 2.0, language: 'en'),
+      (size: const Size(700, 320), scale: 2.0, language: 'en'),
+      (size: const Size(320, 700), scale: 2.0, language: 'zh'),
+    ]) {
+      testWidgets(
+        'mobile ${scenario.size} ${scenario.language} large labels stay readable and tappable',
+        (tester) async {
+          state.logEntries.addAll([
+            LogEntry(
+              timestamp: DateTime(2026),
+              message: 'Progress message',
+              category: 'progress',
+            ),
+            LogEntry(
+              timestamp: DateTime(2026),
+              message: 'Trace message',
+              category: 'trace',
+            ),
+          ]);
+          await showMobilePage(
+            tester,
+            size: scenario.size,
+            textScale: scenario.scale,
+            language: scenario.language,
+          );
+          final filters = find.byKey(const ValueKey('log-mobile-filters'));
+          expect(
+            tester.getTopLeft(find.text('Progress message')).dy,
+            greaterThanOrEqualTo(tester.getBottomLeft(filters).dy),
+          );
+          for (final category in ['all', 'info', 'ffmpeg', 'progress', 'error', 'trace']) {
+            final target = find.byKey(ValueKey('log-mobile-filter-$category'));
+            final label = find.descendant(of: target, matching: find.byType(Text));
+            final paragraph = tester.renderObject<RenderParagraph>(label);
+            expect(paragraph.didExceedMaxLines, isFalse, reason: category);
+            expect(tester.getSize(target).width, greaterThanOrEqualTo(44));
+            expect(tester.getSize(target).height, greaterThanOrEqualTo(44));
+            expect(
+              tester.getSize(target).width,
+              greaterThanOrEqualTo(paragraph.size.width + 16),
+              reason: category,
+            );
+          }
+          final trace = find.byKey(const ValueKey('log-mobile-filter-trace'));
+          await tester.ensureVisible(trace);
+          await tester.pumpAndSettle();
+          final bounds = tester.getRect(trace);
+          expect(bounds.left, greaterThanOrEqualTo(0));
+          expect(bounds.right, lessThanOrEqualTo(scenario.size.width));
+          await tester.tap(trace);
+          await tester.pumpAndSettle();
+          expect(find.text('Trace message'), findsOneWidget);
+          expect(find.text('Progress message'), findsNothing);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
 
     testWidgets('should use only the desktop shell window chrome', (
       tester,

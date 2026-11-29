@@ -72,6 +72,8 @@ Future<List<SavedConfigChoice>> loadSavedConfigChoices(AppState state) async {
   final choices = <SavedConfigChoice>[];
   for (final entry in library) {
     try {
+      // Historical entries without a format marker are legacy, read-only presets.
+      if (entry['format'] != 'v2') continue;
       final graph = entry['graph'];
       if (graph is! Map<String, dynamic>) continue;
       choices.add(
@@ -110,8 +112,8 @@ Future<void> showApplySavedConfig(
     if (choices.isEmpty) {
       message(
         zh
-            ? '配置库中没有适用于此文件的配置，请先在配置库中保存配置。'
-            : 'No compatible saved configuration; save one in the library first.',
+            ? '配置库中没有适用于此文件的配置。请先保存新版配置，或在配置库中将旧版配置转换为新版副本。'
+            : 'No compatible saved configuration. Save a new-format preset, or convert a legacy preset to a new-format copy in the config library.',
       );
       return;
     }
@@ -142,7 +144,7 @@ Future<void> showApplySavedConfig(
                 ),
                 subtitle: Text(
                   choice.quick == null
-                      ? (zh ? '节点配置' : 'Node configuration')
+                      ? (zh ? '新版节点配置' : 'New-format node configuration')
                       : (zh ? '快捷配置' : 'Quick configuration'),
                 ),
                 onTap: () => Navigator.of(ctx).pop(choice),

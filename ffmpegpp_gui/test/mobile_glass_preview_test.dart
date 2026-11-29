@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:ffmpegpp_gui/app.dart';
@@ -45,9 +44,9 @@ Future<Uint8List> _makeBackdrop() async {
     bounds,
     Paint()
       ..shader = ui.Gradient.linear(
-        Offset(0, 0),
-        Offset(786, 1704),
-        [Color(0xFF11172A), Color(0xFF203B4D), Color(0xFF221B32)],
+        const Offset(0, 0),
+        const Offset(786, 1704),
+        const [Color(0xFF11172A), Color(0xFF203B4D), Color(0xFF221B32)],
         [0, 0.5, 1],
       ),
   );
@@ -84,9 +83,9 @@ Future<Uint8List> _makeBackdrop() async {
     const Radius.circular(34),
   );
   artPaint.shader = ui.Gradient.linear(
-    Offset(54, 320),
-    Offset(369, 525),
-    [Color(0xFFF1A167), Color(0xFFC45F8D), Color(0xFF684B99)],
+    const Offset(54, 320),
+    const Offset(369, 525),
+    const [Color(0xFFF1A167), Color(0xFFC45F8D), Color(0xFF684B99)],
     [0, 0.56, 1],
   );
   canvas.drawRRect(art, artPaint);

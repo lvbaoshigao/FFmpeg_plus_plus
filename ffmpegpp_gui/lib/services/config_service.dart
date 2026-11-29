@@ -41,6 +41,8 @@ class ConfigService {
 
   Timer? _saveTimer;
   Future<void>? _saveInFlight;
+  Future<void> _librarySave = Future<void>.value();
+  Future<void> _taskHistorySave = Future<void>.value();
   bool _dirty = false;
 
   /// 每次 [update] 自增，用于判断“本次写盘完成时是否又有新改动”，
@@ -348,11 +350,17 @@ class ConfigService {
       details: {'itemCount': entries.length},
     );
     try {
-      final dir = await _configDir();
-      final file = File('$dir$_s$_libraryFilename');
-      await file.writeAsString(
-        const JsonEncoder.withIndent('  ').convert(entries),
+      // Capture the payload before waiting; callers can keep editing their list.
+      final contents = const JsonEncoder.withIndent('  ').convert(entries);
+      final save = _librarySave.then((_) async {
+        final dir = await _configDir();
+        await File('$dir$_s$_libraryFilename').writeAsString(contents);
+      });
+      _librarySave = save.then<void>(
+        (_) {},
+        onError: (Object _, StackTrace _) {},
       );
+      await save;
       span?.finish(success: true, details: {'itemCount': entries.length});
     } catch (error) {
       span?.finish(
@@ -414,10 +422,18 @@ class ConfigService {
       details: {'itemCount': entries.length},
     );
     try {
-      final dir = await _configDir();
-      final file = File('$dir$_s$_taskHistoryFilename');
+      // Serialize invocation snapshots in order, including directory lookup.
       // 紧凑 JSON（无缩进）：任务历史可能包含日志行，体积小一点是一点
-      await file.writeAsString(jsonEncode(entries));
+      final contents = jsonEncode(entries);
+      final save = _taskHistorySave.then((_) async {
+        final dir = await _configDir();
+        await File('$dir$_s$_taskHistoryFilename').writeAsString(contents);
+      });
+      _taskHistorySave = save.then<void>(
+        (_) {},
+        onError: (Object _, StackTrace _) {},
+      );
+      await save;
       span?.finish(success: true, details: {'itemCount': entries.length});
     } catch (error) {
       span?.finish(

@@ -289,6 +289,56 @@ void main() {
         hasLength(1),
       ); // The root link only.
     });
+    test('existing empty files can be replaced at the file quota', () async {
+      final hashed = sha256.convert(utf8.encode('org.example.data')).toString();
+      final dataRoot = Directory('${root.path}/data/$hashed');
+      await dataRoot.create();
+      await Future.wait([
+        for (var i = 0; i < 256; i++)
+          File('${dataRoot.path}/file$i').writeAsBytes([]),
+      ]);
+
+      await storage.writeData(
+        'org.example.data',
+        'file0',
+        Uint8List.fromList([1]),
+        checkActive: () {},
+      );
+
+      expect(await storage.readData('org.example.data', 'file0'), [1]);
+      expect(await dataRoot.list().toList(), hasLength(256));
+    });
+
+    test('concurrent writes cannot exceed the private file quota', () async {
+      final hashed = sha256.convert(utf8.encode('org.example.data')).toString();
+      final dataRoot = Directory('${root.path}/data/$hashed');
+      await dataRoot.create();
+      await Future.wait([
+        for (var i = 0; i < 255; i++)
+          File('${dataRoot.path}/file$i').writeAsBytes([]),
+      ]);
+
+      Future<String> write(String name) async {
+        try {
+          await storage.writeData(
+            'org.example.data',
+            name,
+            Uint8List.fromList([1]),
+            checkActive: () {},
+          );
+          return 'ok';
+        } on PluginException catch (error) {
+          return error.code;
+        }
+      }
+
+      expect(
+        await Future.wait([write('first'), write('second')]),
+        unorderedEquals(['ok', 'storage_quota']),
+      );
+      expect(await dataRoot.list().toList(), hasLength(256));
+    });
+
     test('failed atomic replacement restores prior content', () async {
       await storage.writeData(
         'org.example.data',

@@ -21,7 +21,10 @@ import '../models/models.dart';
 import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
 // ColorOS 流体云进度开关的能力判定（Android 专用，见 ColorOsFluidCloud.kt）
+import '../services/ai_model_discovery.dart';
+import '../services/ai_settings_validation.dart';
 import '../services/android_platform.dart';
+import '../services/cache_cleanup.dart';
 import '../services/diagnostic_trace.dart';
 import '../services/directory_picker.dart';
 import '../services/ffmpeg_installer.dart';
@@ -29,6 +32,7 @@ import '../services/progress_feature_availability.dart';
 // 高刷新率开关的即时生效（Android 专用，见 services/refresh_rate.dart）
 import '../services/refresh_rate.dart';
 import '../services/shell_open.dart';
+import '../services/thumbnail_service.dart';
 import '../services/update_service.dart' as updater;
 import '../services/wallpaper_image_optimizer.dart';
 // 控件高度档位令牌：MCP 卡的输入框/按钮、AI 配置详情页的按钮统一按档位取高度，
@@ -37,11 +41,12 @@ import '../theme/app_semantic_colors.dart';
 import '../theme/app_strings.dart';
 import '../theme/app_text_scale.dart';
 import '../theme/settings_typography.dart';
+import '../widgets/adaptive_top_bar.dart';
 import '../widgets/app_alert_dialog.dart';
 import '../widgets/app_card.dart';
 import '../widgets/app_slider.dart';
+import '../widgets/cache_cleanup_dialog.dart';
 import '../widgets/font_picker.dart';
-import '../widgets/adaptive_top_bar.dart';
 import '../widgets/glass_panel.dart';
 import '../widgets/install_dialog.dart';
 import '../widgets/masonry_grid.dart';
@@ -796,8 +801,6 @@ class _SettingsPageState extends State<SettingsPage> {
             'outline',
             '跟随主题色',
             'theme tint',
-            '彗星拖尾',
-            '粒子',
             '动效',
             '动画',
             '关闭所有动画效果',
@@ -807,8 +810,6 @@ class _SettingsPageState extends State<SettingsPage> {
             'motion',
             'reduce motion',
             '特效',
-            'particle',
-            'comet',
             'effects',
           ],
           build: _buildSurfaceStyleCard,
@@ -834,6 +835,12 @@ class _SettingsPageState extends State<SettingsPage> {
             'placement',
             '自动收起',
             'auto-hide',
+            '隐藏菜单栏文字描述',
+            '隐藏文字',
+            '仅图标',
+            'hide navigation labels',
+            'hide labels',
+            'icons only',
             '选中高亮',
             '选中指示器',
             '选中遮罩',
@@ -1316,7 +1323,6 @@ class _SettingsPageState extends State<SettingsPage> {
         // 设置卡片玻璃：原 settingsFrostedGlass / noCardGlass 两个互斥开关已
         // 合并为单一 settingsGlassMode（派生 getter 仍可读，见 AppConfig）。
         state.config.settingsGlassMode,
-        state.config.sliderParticles,
         state.config.glassGpuOnDesktop,
         // 玻璃细节：任何一项变化都要重建设置页，否则控件显示旧值
         state.config.glassBlur,
@@ -1335,6 +1341,7 @@ class _SettingsPageState extends State<SettingsPage> {
         state.config.predictiveBack,
         state.config.useDynamicColor,
         state.config.mobileNavPlacement,
+        state.config.mobileNavHideLabels,
         state.config.mobileTheme,
         // 底部动作按钮所在侧（仅移动端）：受控 _optionRow 直读 config，
         // 漏在签名外会「选了左侧但页面不重建、下拉仍显示旧值」
@@ -1782,6 +1789,15 @@ class _SettingsPageState extends State<SettingsPage> {
         child: InkWell(
           key: ValueKey('settings_section_${sec.id}'),
           borderRadius: BorderRadius.circular(12),
+          splashFactory: NoSplash.splashFactory,
+          splashColor: Colors.transparent,
+          highlightColor: Colors.transparent,
+          overlayColor: WidgetStateProperty.resolveWith<Color?>((states) {
+            if (states.contains(WidgetState.pressed)) {
+              return Colors.transparent;
+            }
+            return null;
+          }),
           onTap: () => _selectSection(sec.id),
           child: Padding(
             padding: EdgeInsets.symmetric(
@@ -2210,6 +2226,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
     // 日志直接进入对应页面，其余选项按需打开确认框或二级页。
     return ListTile(
+      key: c.id == 'cache' ? const ValueKey('settings-cache-cleanup') : null,
       leading: _miIcon(scheme, c.icon),
       title: highlightedTitle,
       trailing: Icon(Icons.chevron_right, size: 20, color: scheme.outline),
@@ -2225,7 +2242,7 @@ class _SettingsPageState extends State<SettingsPage> {
           );
         } else if (c.id == 'cache') {
           // 缓存：直接弹出确认框，不进入二级页
-          _clearCache(context, state, scheme, s);
+          _clearCache(context, state, s);
         } else {
           _pushMobileSubPage(context, title, c.build);
         }
@@ -3415,22 +3432,9 @@ List<Widget> _buildBorderItems(BuildContext ctx, AppState state) {
   ];
 }
 
-/// 「特效」卡：全局彗星拖尾（自 [_buildSurfaceStyleCard] 的 ④ 使用）。
-///
-/// 单独成卡（而不是并进「玻璃与材质」）：它是动画项，跟玻璃材质不是一个主题。
-/// 关闭后彗星层连 Ticker / 绘制层都不建，是低配设备换帧率的开关
-/// （见 widgets/app_slider.dart 的性能约定）。
-///
-/// 现在是**全局**开关：滑块、确定 / 不确定进度条、开屏加载条共用
-/// widgets/app_slider.dart 里唯一的 [_drawComet]；旧版「粒子喷射」实现已删除。
-///
-/// 注意：这一项从 2026-09 起由「离散粒子」改为「连续彗星拖尾」，但**配置字段名与
-/// JSON 键刻意保持不变**（`sliderParticles` / `slider_particles` / 旧键
-/// `slider_stars`），老配置文件零迁移。
+/// Global motion preference, independent of the surface material.
 List<Widget> _buildEffectItems(BuildContext ctx, AppState state) {
   final cfg = state.config;
-  final scheme = Theme.of(ctx).colorScheme;
-  final clr = scheme.onSurface;
   final zh = cfg.language == 'zh';
   return [
     SwitchListTile(
@@ -3446,25 +3450,6 @@ List<Widget> _buildEffectItems(BuildContext ctx, AppState state) {
       ),
       value: cfg.disableAnimations,
       onChanged: (v) => state.updateConfig((c) => c..disableAnimations = v),
-    ),
-    SwitchListTile(
-      dense: true,
-      contentPadding: EdgeInsets.zero,
-      title: Text(
-        zh ? '彗星拖尾' : 'Comet trail',
-        style: TextStyle(color: clr, fontSize: 13),
-      ),
-      subtitle: Text(
-        zh
-            ? '全局特效：滑块、进度条、开屏加载条统一使用同一套彗星光带（开屏效果为准，PC 与移动端一致）；关闭后不再绘制，零帧开销'
-            : 'One comet for sliders, progress bars and the splash loader '
-                  '(PC and mobile alike); off = nothing is painted',
-        style: SettingsTypography.description.copyWith(
-          color: scheme.onSurfaceVariant,
-        ),
-      ),
-      value: cfg.sliderParticles,
-      onChanged: (v) => state.updateConfig((c) => c..sliderParticles = v),
     ),
   ];
 }
@@ -4268,6 +4253,17 @@ Widget _buildNavigationAppearance(BuildContext ctx, AppState state) {
           ),
         ],
         onSelected: (v) => state.updateConfig((c) => c..mobileNavPlacement = v),
+      ),
+      SwitchListTile(
+        key: const ValueKey('settings-mobile-nav-hide-labels'),
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        title: Text(zh ? '隐藏菜单栏文字描述' : 'Hide navigation labels'),
+        subtitle: Text(
+          zh ? '底部菜单栏仅显示图标' : 'Show icons only in the bottom navigation bar',
+        ),
+        value: cfg.mobileNavHideLabels,
+        onChanged: (v) => state.updateConfig((c) => c..mobileNavHideLabels = v),
       ),
       _styleRow(
         ctx,
@@ -6077,44 +6073,27 @@ Future<void> _resetNodeUsage(
 
 Widget _buildCache(BuildContext ctx, AppState state) {
   final s = AppStrings.of(state.config.language);
-  final scheme = Theme.of(ctx).colorScheme;
   return _glass(ctx, state, s.cardCache, [
     SizedBox(
       width: double.infinity,
-      child: Material(
-        color: scheme.errorContainer.withAlpha(100),
-        borderRadius: BorderRadius.circular(14),
-        child: InkWell(
-          onTap: () => _clearCache(ctx, state, scheme, s),
-          borderRadius: BorderRadius.circular(14),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.delete_sweep_rounded, size: 20, color: scheme.error),
-                const SizedBox(width: 8),
-                Text(
-                  s.isZh ? '清除缓存' : 'Clear Cache',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: scheme.error,
-                  ),
-                ),
-              ],
-            ),
-          ),
+      child: OutlinedButton.icon(
+        key: const ValueKey('settings-cache-cleanup'),
+        onPressed: () => _clearCache(ctx, state, s),
+        icon: const Icon(Icons.cleaning_services_outlined, size: 20),
+        label: Text(
+          s.isZh ? '清理存储空间' : 'Clean up storage',
+          textAlign: TextAlign.center,
         ),
       ),
     ),
-    const SizedBox(height: 6),
-    // 说明两个子选项各自的代价：图片/字体删掉要重新导入，导入缓存删掉只是回收空间
+    const SizedBox(height: 8),
     Text(
       s.isZh
-          ? '点击后选择：清除「图片 / 字体」，或清除缓存（导入副本、缩略图、帧预览）'
-          : 'Choose: clear images/fonts, or clear cache (copies, thumbnails, frame previews)',
-      style: TextStyle(fontSize: 10, height: 1.35, color: scheme.outline),
+          ? '清理可再生成缓存，或单独管理导入的背景图片与字体。'
+          : 'Clear rebuildable cache, or separately remove imported backgrounds and fonts.',
+      style: SettingsTypography.description.copyWith(
+        color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+      ),
     ),
   ]);
 }
@@ -6526,7 +6505,7 @@ class _AboutActionButton extends StatelessWidget {
               borderRadius: BorderRadius.circular(12),
             ),
             child: busy
-                ? CircularProgressIndicator(
+                ? AppCircularProgressIndicator(
                     strokeWidth: 2,
                     color: scheme.primary,
                     semanticsLabel: title,
@@ -6608,14 +6587,6 @@ void applyProfilePreset(AiProfile c, String preset) {
   }
 }
 
-/// 右侧配置详情：编辑选中配置的全部字段（含供应商预设）。
-/// Anthropic 的 /v1/models 拿不到时的兜底列表。
-const _kKnownAnthropicModels = [
-  'claude-opus-5',
-  'claude-sonnet-5',
-  'claude-haiku-4-5',
-];
-
 String _httpReason(int code) => switch (code) {
   400 => 'Bad Request',
   401 => 'Unauthorized (check API Key)',
@@ -6628,167 +6599,145 @@ String _httpReason(int code) => switch (code) {
   _ => 'Error',
 };
 
-/// 测试当前 AI 配置连通性（读取 config 默认字段 aiApiKey/aiApiUrl/aiProvider）。
-/// 公开供移动端提供商详情页复用（调用前先同步所选提供商字段到默认字段）。
-Future<void> pingAi(BuildContext ctx, AppState state, AppStrings s) async {
-  final cfg = state.config;
-  if (cfg.aiApiKey.isEmpty) {
-    if (ctx.mounted) showToast(ctx, s.aiNotConfigured, type: ToastType.warning);
-    return;
-  }
-  final baseUrl = cfg.aiApiUrl.replaceAll(
-    RegExp(r'/chat/completions$|/messages$'),
-    '',
-  );
-  final modelsUrl = baseUrl.endsWith('/v1')
-      ? '$baseUrl/models'
-      : '$baseUrl/v1/models';
+/// Resolve legacy defaults only when a caller does not supply a draft profile.
+AiProfile _aiDiscoveryProfile(AppConfig config, AiProfile? draft) =>
+    draft?.copyWith() ??
+    AiProfile(
+      provider: config.aiProvider,
+      apiUrl: config.aiApiUrl,
+      apiKey: config.aiApiKey,
+    );
+
+bool _validateAiDiscovery(
+  BuildContext context,
+  AiProfile profile,
+  AppStrings s,
+) {
+  final error =
+      aiHttpUrlError(profile.apiUrl, isZh: s.isZh) ??
+      aiApiPathError(profile.apiPath, isZh: s.isZh) ??
+      aiHttpUrlError(profile.proxyUrl, isZh: s.isZh, allowEmpty: true);
+  if (error == null) return true;
+  if (context.mounted) showToast(context, error, type: ToastType.warning);
+  return false;
+}
+
+/// Tests GET /models availability, not whether a model supports chat/tools.
+/// A draft is read directly and is never copied into the saved defaults.
+Future<void> pingAi(
+  BuildContext ctx,
+  AppState state,
+  AppStrings s, {
+  AiProfile? profile,
+}) async {
+  final snapshot = _aiDiscoveryProfile(state.config, profile);
+  if (!_validateAiDiscovery(ctx, snapshot, s)) return;
   final span = state.diagnosticTrace.begin(
     'ai.ping',
     details: {
-      'protocol': cfg.aiProvider == 'anthropic' ? 'anthropic' : 'openai',
+      'protocol': snapshot.provider == 'anthropic' ? 'anthropic' : 'openai',
     },
   );
-  state.addLog('[AI] Ping $modelsUrl ...', category: 'info');
   try {
-    final uri = Uri.parse(modelsUrl);
-    final headers = <String, String>{};
-    if (cfg.aiProvider == 'anthropic') {
-      headers['x-api-key'] = cfg.aiApiKey;
-      headers['anthropic-version'] = '2023-06-01';
-    } else {
-      headers['Authorization'] = 'Bearer ${cfg.aiApiKey}';
-    }
-    final sw = Stopwatch()..start();
-    final resp = await http
-        .get(uri, headers: headers)
-        .timeout(const Duration(seconds: 10));
-    sw.stop();
-    final ms = sw.elapsedMilliseconds;
-    final ok = resp.statusCode >= 200 && resp.statusCode < 400;
-    span?.finish(success: ok, details: {'httpStatus': resp.statusCode});
+    final watch = Stopwatch()..start();
+    final response = await requestAiModelList(snapshot);
+    watch.stop();
+    final ok = response.statusCode >= 200 && response.statusCode < 300;
+    span?.finish(success: ok, details: {'httpStatus': response.statusCode});
     state.addLog(
-      '[AI] Ping ${ok ? "OK" : "FAIL"}: ${resp.statusCode}, ${ms}ms',
+      '[AI] Models connection: HTTP ${response.statusCode}, ${watch.elapsedMilliseconds}ms',
       category: ok ? 'info' : 'error',
     );
+    if (!ctx.mounted) return;
+    showToast(
+      ctx,
+      ok
+          ? (s.isZh
+                ? '模型接口可达 · ${watch.elapsedMilliseconds}ms（不代表模型能力验证）'
+                : 'Models endpoint reachable · ${watch.elapsedMilliseconds}ms (model capabilities not verified)')
+          : 'HTTP ${response.statusCode} ${_httpReason(response.statusCode)}',
+      type: ok ? ToastType.success : ToastType.error,
+    );
+  } catch (error) {
+    span?.finish(success: false, error: error);
+    state.addLog('[AI] Connection test failed: $error', category: 'error');
     if (ctx.mounted) {
       showToast(
         ctx,
-        ok
-            ? '${resp.statusCode} OK — ${ms}ms'
-            : 'HTTP ${resp.statusCode} ${_httpReason(resp.statusCode)}',
-        type: ok ? ToastType.success : ToastType.error,
+        '${s.isZh ? '连接测试失败' : 'Connection test failed'}: $error',
+        type: ToastType.error,
       );
     }
-  } catch (e) {
-    span?.finish(success: false, error: e);
-    state.addLog('[AI] Ping failed: $e', category: 'error');
-    if (ctx.mounted) showToast(ctx, 'Error: $e', type: ToastType.error);
   }
 }
 
-/// 拉取模型列表并弹出选择器；[onPicked] 收到用户选中的模型名
-/// （写入哪个 model 字段由调用方决定）。公开供移动端提供商详情页复用。
-/// 拉取供应商模型列表。
-///
-/// [onPicked] 用户在选择器里点选某个模型时回调。
-/// [onListed] 拉取成功后回调完整列表 —— 供「提供商设置 → 模型」页把结果
-/// 落进 AiProfile.models（带能力标记），而不只是选一个当前模型。
+/// Fetches only provider-returned IDs. An unavailable endpoint leaves the user's
+/// model list unchanged; a custom model can still be entered manually.
 Future<void> listAiModels(
   BuildContext ctx,
   AppState state,
   AppStrings s, {
+  AiProfile? profile,
   required ValueChanged<String> onPicked,
   ValueChanged<List<String>>? onListed,
 }) async {
-  final cfg = state.config;
-  if (cfg.aiApiKey.isEmpty) {
-    if (ctx.mounted) showToast(ctx, s.aiNotConfigured, type: ToastType.warning);
-    return;
-  }
+  final snapshot = _aiDiscoveryProfile(state.config, profile);
+  if (!_validateAiDiscovery(ctx, snapshot, s)) return;
   final span = state.diagnosticTrace.begin(
     'ai.models',
     details: {
-      'protocol': cfg.aiProvider == 'anthropic' ? 'anthropic' : 'openai',
+      'protocol': snapshot.provider == 'anthropic' ? 'anthropic' : 'openai',
     },
   );
-  state.addLog('[AI] 获取模型列表...', category: 'info');
   try {
-    final headers = <String, String>{};
-    if (cfg.aiProvider == 'anthropic') {
-      final baseUrl = cfg.aiApiUrl.replaceAll(RegExp(r'/messages$'), '');
-      final modelsUrl = baseUrl.endsWith('/v1')
-          ? '$baseUrl/models'
-          : '$baseUrl/v1/models';
-      headers['x-api-key'] = cfg.aiApiKey;
-      headers['anthropic-version'] = '2023-06-01';
-      final resp = await http
-          .get(Uri.parse(modelsUrl), headers: headers)
-          .timeout(const Duration(seconds: 10));
-      if (resp.statusCode == 200) {
-        final data = jsonDecode(resp.body);
-        final models =
-            (data['data'] as List?)?.map((m) => m['id'] as String).toList() ??
-            [];
-        models.sort();
-        span?.finish(
-          success: true,
-          details: {'httpStatus': resp.statusCode, 'itemCount': models.length},
+    final response = await requestAiModelList(snapshot);
+    if (response.statusCode != 200) {
+      span?.finish(
+        success: false,
+        details: {'httpStatus': response.statusCode},
+      );
+      state.addLog(
+        '[AI] Model discovery failed: HTTP ${response.statusCode}',
+        category: 'error',
+      );
+      if (ctx.mounted) {
+        showToast(
+          ctx,
+          'HTTP ${response.statusCode} ${_httpReason(response.statusCode)} · '
+          '${s.isZh ? '可手动添加模型 ID' : 'You can add a model ID manually'}',
+          type: ToastType.error,
         );
-        state.addLog(
-          '[AI] Anthropic 获取到 ${models.length} 个模型',
-          category: 'info',
-        );
-        onListed?.call(models);
-        if (ctx.mounted) _showModelPicker(ctx, state, models, s, onPicked);
-      } else {
-        state.addLog(
-          '[AI] Anthropic models endpoint unavailable (${resp.statusCode}), using known models',
-          category: 'info',
-        );
-        final known = List.of(_kKnownAnthropicModels);
-        span?.finish(
-          success: false,
-          details: {
-            'httpStatus': resp.statusCode,
-            'fallback': true,
-            'itemCount': known.length,
-          },
-        );
-        onListed?.call(known);
-        if (ctx.mounted) _showModelPicker(ctx, state, known, s, onPicked);
       }
       return;
     }
-    // OpenAI-compatible: GET /v1/models
-    final baseUrl = cfg.aiApiUrl.replaceAll(RegExp(r'/chat/completions$'), '');
-    headers['Authorization'] = 'Bearer ${cfg.aiApiKey}';
-    final resp = await http
-        .get(Uri.parse('$baseUrl/models'), headers: headers)
-        .timeout(const Duration(seconds: 10));
-    if (resp.statusCode == 200) {
-      final data = jsonDecode(resp.body);
-      final models =
-          (data['data'] as List?)?.map((m) => m['id'] as String).toList() ?? [];
-      models.sort();
-      span?.finish(
-        success: true,
-        details: {'httpStatus': resp.statusCode, 'itemCount': models.length},
+    final models = decodeAiModelIds(response.body);
+    span?.finish(
+      success: true,
+      details: {'httpStatus': response.statusCode, 'itemCount': models.length},
+    );
+    if (!ctx.mounted) return;
+    if (models.isEmpty) {
+      showToast(
+        ctx,
+        s.isZh
+            ? '未返回模型，可手动添加模型 ID'
+            : 'No models returned; add a model ID manually',
+        type: ToastType.info,
       );
-      state.addLog('[AI] 获取到 ${models.length} 个模型', category: 'info');
-      onListed?.call(models);
-      if (ctx.mounted) _showModelPicker(ctx, state, models, s, onPicked);
-    } else {
-      span?.finish(success: false, details: {'httpStatus': resp.statusCode});
-      state.addLog('[AI] 获取模型失败: ${resp.statusCode}', category: 'error');
-      if (ctx.mounted) {
-        showToast(ctx, 'HTTP ${resp.statusCode}', type: ToastType.error);
-      }
+      return;
     }
-  } catch (e) {
-    span?.finish(success: false, error: e);
-    state.addLog('[AI] 获取模型失败: $e', category: 'error');
-    if (ctx.mounted) showToast(ctx, 'Error: $e', type: ToastType.error);
+    onListed?.call(models);
+    _showModelPicker(ctx, state, models, s, onPicked);
+  } catch (error) {
+    span?.finish(success: false, error: error);
+    state.addLog('[AI] Model discovery failed: $error', category: 'error');
+    if (ctx.mounted) {
+      showToast(
+        ctx,
+        '${s.isZh ? '获取模型失败，可手动添加模型 ID' : 'Model discovery failed; add a model ID manually'}: $error',
+        type: ToastType.error,
+      );
+    }
   }
 }
 
@@ -7052,219 +7001,182 @@ Future<void> _pickFont(BuildContext ctx, AppState state) async {
   }
 }
 
-/// 「清除缓存」的两个子选项（用户要求点按钮后先让用户选清哪一类）。
-///
-/// 两件事的代价完全不同，混在一起做并不合适：
-/// * [assets] —— 删掉已导入的字体文件与背景图片，**之后要重新导入**；
-/// * [caches] —— 删掉导入副本（file_picker 副本 / ffmpegpp_import_* / 缩略图 /
-///   帧预览与整帧临时图），只是回收空间，项目内容不受影响，大文件可能释放几百 MB。
-enum _CacheScope {
-  /// 只清除已导入的字体文件与背景图片
-  assets,
+bool _cacheCleanupOpen = false;
 
-  /// 只清除导入缓存（不含字体与背景图片）
-  caches,
-}
-
-/// 「清除缓存」入口：先弹出两个子选项，再执行对应清理。
-Future<void> _clearCache(
-  BuildContext ctx,
-  AppState state,
-  ColorScheme scheme,
-  AppStrings s,
-) async {
-  final scope = await showDialog<_CacheScope>(
-    context: ctx,
-    animationStyle: MediaQuery.disableAnimationsOf(ctx)
-        ? AnimationStyle.noAnimation
-        : null,
-    builder: (dCtx) => AppAlertDialog(
-      scrollable: true,
-      icon: Icon(Icons.cleaning_services_outlined, color: scheme.primary),
-      title: Text(
-        s.isZh ? '清除缓存' : 'Clear Cache',
-        style: TextStyle(color: scheme.onSurface),
-      ),
-      contentPadding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _cacheOption(
-            dCtx,
-            scheme,
-            scope: _CacheScope.assets,
-            icon: Icons.image_outlined,
-            title: s.isZh ? '清除图片 / 字体' : 'Clear images / fonts',
-            desc: s.isZh
-                ? '删除已导入的字体文件和背景图片，之后需要重新选择'
-                : 'Delete imported fonts and background image; re-select afterwards',
-          ),
-          const SizedBox(height: 6),
-          _cacheOption(
-            dCtx,
-            scheme,
-            scope: _CacheScope.caches,
-            icon: Icons.cleaning_services_outlined,
-            title: s.isZh ? '清除缓存' : 'Clear cache',
-            desc: s.isZh
-                ? '删除导入副本（大文件可能占几百 MB）、缩略图与帧预览临时图；\n'
-                      '仍被项目 / 队列引用的副本会保留'
-                : 'Delete import copies (hundreds of MB possible), thumbnails and frame previews;\n'
-                      'copies still referenced by projects/queue are kept',
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(dCtx),
-          child: Text(s.isZh ? '取消' : 'Cancel'),
-        ),
-      ],
-    ),
-  );
-  if (scope == null || !ctx.mounted) return;
-
+/// The modal owns the whole operation, preventing repeat taps and premature
+/// dismissal while files are being checked. Results stay visible until closed.
+Future<void> _clearCache(BuildContext ctx, AppState state, AppStrings s) async {
+  if (_cacheCleanupOpen) return;
+  _cacheCleanupOpen = true;
   try {
-    // ── 分支一：只清字体 / 背景图 ──
-    if (scope == _CacheScope.assets) {
-      final freed = await _clearImportedAssets(state);
-      if (ctx.mounted) {
-        final freedText = freed > 0 ? '（释放 ${_humanSize(freed)}）' : '';
-        showToast(
-          ctx,
-          s.isZh
-              ? '已清除导入的图片和字体$freedText'
-              : 'Images and fonts cleared$freedText',
-          type: ToastType.success,
-        );
-      }
-      return;
-    }
-
-    // ── 分支二：只清导入缓存 ──
-    final freed = await state.purgeImportCachesNow();
-    if (ctx.mounted) {
-      final freedText = freed > 0 ? '（释放 ${_humanSize(freed)}）' : '';
-      showToast(
-        ctx,
-        s.isZh ? '缓存已清除$freedText' : 'Cache cleared$freedText',
-        type: ToastType.success,
-      );
-    }
-  } catch (e) {
-    if (ctx.mounted) {
-      showToast(
-        ctx,
-        s.isZh ? '清除失败: $e' : 'Clear failed: $e',
-        type: ToastType.error,
-      );
-    }
-  }
-}
-
-/// 弹窗里的一个子选项行（图标 + 标题 + 说明），点选后以 [_CacheScope] 结束对话框。
-Widget _cacheOption(
-  BuildContext dCtx,
-  ColorScheme scheme, {
-  required _CacheScope scope,
-  required IconData icon,
-  required String title,
-  required String desc,
-}) {
-  return Material(
-    color: scheme.surfaceContainerHighest.withAlpha(90),
-    borderRadius: BorderRadius.circular(12),
-    child: InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: () => Navigator.pop(dCtx, scope),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(icon, size: 20, color: scheme.primary),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: scheme.onSurface,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    desc,
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      height: 1.35,
-                      color: scheme.outline,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
+    await showDialog<void>(
+      context: ctx,
+      barrierDismissible: false,
+      animationStyle: MediaQuery.disableAnimationsOf(ctx)
+          ? AnimationStyle.noAnimation
+          : null,
+      builder: (_) => CacheCleanupDialog(
+        isZh: s.isZh,
+        onCleanup: (scope) => _performCacheCleanup(state, scope),
       ),
-    ),
-  );
+    );
+  } finally {
+    _cacheCleanupOpen = false;
+  }
 }
 
-/// 只清除「已导入的字体文件 + 背景图片」，返回释放的字节数。
-///
-/// 与 `AppState.purgeImportCachesNow()`（导入副本）分开：字体/图片删掉要重新导入，
-/// 导入副本删掉只是少占空间 —— 代价不同，所以由用户在弹窗里自己选（见 [_CacheScope]）。
-Future<int> _clearImportedAssets(AppState state) async {
-  final dataDir = _userDataDir();
-  // 记下被删掉的字体名：如果当前正在用其中之一，就回退到系统默认字体，
-  // 否则 fontFamily 会一直指向一个已经不存在的字体。
-  final removedFonts = <String>{};
-  var freed = 0;
-  for (final sub in ['fonts', 'background']) {
-    final dir = Directory('$dataDir$_s$sub');
-    if (!dir.existsSync()) continue;
-    for (final f in dir.listSync().whereType<File>()) {
-      if (sub == 'fonts') {
-        removedFonts.add(
-          f.path
-              .split(RegExp(r'[\\/]'))
-              .last
-              .replaceAll(RegExp(r'\.[^.]+$'), ''),
-        );
+/// Protect paths referenced by project settings and node parameters too, not
+/// just the primary input/output. A picker copy may be a subtitle or overlay.
+Iterable<String> _cacheReferencedPaths(AppState state) sync* {
+  Iterable<String> paths(Object? value) sync* {
+    if (value is String) {
+      if (value.isNotEmpty && File(value).isAbsolute) yield value;
+    } else if (value is Map) {
+      for (final child in value.values) {
+        yield* paths(child);
       }
-      try {
-        freed += f.lengthSync();
-        f.deleteSync();
-      } catch (_) {}
+    } else if (value is Iterable) {
+      for (final child in value) {
+        yield* paths(child);
+      }
     }
   }
-  state.updateConfig((c) {
-    c.backgroundImage = '';
-    if (removedFonts.contains(c.fontFamily)) {
-      c.fontFamily = AppConfig.defaultFontFamily;
-    }
-    return c;
-  });
-  return freed;
+
+  yield* paths(state.config.toJson());
+  for (final video in state.videos) {
+    yield video.filepath;
+    yield* paths(video.config.toJson());
+    yield* paths(video.pipelineGraph.toJson());
+  }
+  for (final task in {...state.tasks, ...state.cacheProtectedTaskSnapshots}) {
+    yield task.inputPath;
+    yield task.outputPath;
+    yield* paths(task.toJson());
+  }
+  for (final container in state.containers) {
+    yield* paths(container.pipelineGraph.toJson());
+  }
 }
 
-/// 字节数 → 人类可读文本（B / KB / MB / GB，保留 1 位小数）。
-/// 用于「清除缓存」后告知用户实际释放了多少空间。
-String _humanSize(int bytes) {
-  if (bytes <= 0) return '0 B';
-  const units = ['B', 'KB', 'MB', 'GB'];
-  var v = bytes.toDouble();
-  var i = 0;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i++;
+Future<CacheCleanupResult> _performCacheCleanup(
+  AppState state,
+  CacheCleanupScope scope,
+) async {
+  final span = state.diagnosticTrace.begin('storage.manual_cleanup');
+  var referencesDirty = true;
+  var references = <String>{};
+  void invalidateReferences() => referencesDirty = true;
+  Set<String> currentReferences() {
+    if (referencesDirty) {
+      references = _cacheReferencedPaths(state)
+          .where((path) => path.isNotEmpty)
+          .map(CacheCleanupService.normalizePath)
+          .toSet();
+      referencesDirty = false;
+    }
+    return references;
   }
-  return '${v.toStringAsFixed(i == 0 ? 0 : 1)} ${units[i]}';
+
+  final service = CacheCleanupService(
+    cacheDirectories: [
+      () async => Directory.systemTemp,
+      getTemporaryDirectory,
+      getApplicationCacheDirectory,
+    ],
+    documentsDirectory: getApplicationDocumentsDirectory,
+    importedAssetsDirectory: () async {
+      // Resolve directly rather than trusting the asynchronously initialized
+      // settings fallback. Android imports are persistent documents, not temp.
+      if (Platform.isAndroid) {
+        final documents = await getApplicationDocumentsDirectory();
+        return Directory('${documents.path}${_s}FFmpeg++');
+      }
+      return Directory(_userDataDir());
+    },
+    referencedPaths: currentReferences,
+    importsInProgress: () => state.importingMedia,
+  );
+  CacheCleanupResult result;
+  state.addListener(invalidateReferences);
+  try {
+    result = await service.clear(scope);
+  } finally {
+    state.removeListener(invalidateReferences);
+  }
+  if (scope == CacheCleanupScope.importedAssets && result.deletedFiles > 0) {
+    final removedFonts = <String>{
+      for (final path in result.removedPaths)
+        if (File(
+              path,
+            ).parent.uri.pathSegments.where((s) => s.isNotEmpty).last ==
+            'fonts')
+          File(path).uri.pathSegments.last.replaceAll(RegExp(r'\.[^.]+$'), ''),
+    };
+    final resetBackground =
+        state.config.backgroundImage.isNotEmpty &&
+        result.removed(state.config.backgroundImage);
+    final resetFont = removedFonts.contains(state.config.fontFamily);
+    if (resetBackground || resetFont) {
+      try {
+        await state.updateConfig((config) {
+          if (resetBackground) config.backgroundImage = '';
+          if (resetFont) config.fontFamily = AppConfig.defaultFontFamily;
+          return config;
+        });
+      } catch (_) {
+        // Keep the successful disk counts if persisting the fallback fails.
+        result = result.withFailure();
+      }
+    }
+  }
+  if (scope == CacheCleanupScope.importedAssets) {
+    try {
+      // Retrying must also retry a failed fallback save after the files have
+      // already gone; a second scan alone would otherwise report empty success.
+      await state.configService.flush();
+      if (state.configService.persistenceError != null) {
+        result = result.withFailure();
+      }
+    } catch (_) {
+      result = result.withFailure();
+    }
+  }
+  // This is separate from disk space: mounted images may remain live and
+  // previews will be regenerated on demand. FontLoader cannot unload fonts.
+  final imageCache = PaintingBinding.instance.imageCache;
+  final memoryBytes = imageCache.currentSizeBytes;
+  try {
+    imageCache.clear();
+    imageCache.clearLiveImages();
+  } catch (_) {
+    result = result.withFailure();
+  }
+  result = result.withMemoryBytes(
+    math.max(0, memoryBytes - imageCache.currentSizeBytes),
+  );
+  try {
+    WallpaperBlurCache.release();
+  } catch (_) {
+    result = result.withFailure();
+  }
+  if (scope == CacheCleanupScope.caches && result.deletedFiles > 0) {
+    try {
+      ThumbnailService.notifyCacheCleared();
+    } catch (_) {
+      result = result.withFailure();
+    }
+  }
+  span?.finish(
+    success: !result.hasFailures,
+    details: {
+      'deletedCount': result.deletedFiles,
+      'retainedCount': result.retainedFiles,
+      'failureCount': result.failedOperations,
+      'byteCount': result.freedBytes,
+      'memoryBytes': result.memoryBytes,
+    },
+  );
+  return result;
 }
 
 Future<void> _checkForUpdate(BuildContext ctx, AppStrings s) async {

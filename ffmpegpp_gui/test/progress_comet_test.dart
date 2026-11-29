@@ -14,8 +14,8 @@ const _fill = Color(0xFF00009C);
 
 typedef _Pixels = ({int width, int height, ByteData data});
 
-AppState _state({bool comet = true}) {
-  final state = AppState()..config.sliderParticles = comet;
+AppState _state() {
+  final state = AppState();
   addTearDown(state.dispose);
   return state;
 }
@@ -26,10 +26,19 @@ Future<void> _mount(
   double? value,
   bool reduceMotion = false,
   TextDirection direction = TextDirection.ltr,
+  ColorScheme? scheme,
 }) => tester.pumpWidget(
   ChangeNotifierProvider.value(
     value: state,
     child: MaterialApp(
+      theme: ThemeData(
+        colorScheme:
+            scheme ??
+            const ColorScheme.dark(
+              onSurface: Colors.white,
+              surface: Colors.black,
+            ),
+      ),
       home: MediaQuery(
         data: MediaQueryData(disableAnimations: reduceMotion),
         child: Directionality(
@@ -71,91 +80,171 @@ Future<_Pixels> _raster(WidgetTester tester) async {
   }))!;
 }
 
-int _red(_Pixels pixels, int x) =>
-    pixels.data.getUint8((pixels.height ~/ 2 * pixels.width + x) * 4);
+Color _pixel(_Pixels pixels, int x, int y) {
+  final int index = (y * pixels.width + x) * 4;
+  return Color.fromARGB(
+    pixels.data.getUint8(index + 3),
+    pixels.data.getUint8(index),
+    pixels.data.getUint8(index + 1),
+    pixels.data.getUint8(index + 2),
+  );
+}
 
-int _blue(_Pixels pixels, int x) =>
-    pixels.data.getUint8((pixels.height ~/ 2 * pixels.width + x) * 4 + 2);
-
-void _expectUnadorned(_Pixels pixels) {
+void _expectNoHighlight(_Pixels pixels) {
   expect(
     Iterable<int>.generate(
       pixels.width * pixels.height,
     ).every((pixel) => pixels.data.getUint8(pixel * 4) == 0),
     isTrue,
-    reason: 'Only the white highlight contributes any red',
+    reason: 'The progress segment is plain theme color, without a highlight.',
   );
 }
 
-void main() {
-  group('AppProgressBar comet', () {
-    for (final direction in TextDirection.values) {
-      final rtl = direction == TextDirection.rtl;
+bool _hasFill(_Pixels pixels) => Iterable<int>.generate(
+  pixels.width * pixels.height,
+).any((pixel) => pixels.data.getUint8(pixel * 4 + 2) > 0);
 
-      testWidgets('should draw a short determinate comet in $direction', (
+bool _differs(_Pixels a, _Pixels b) {
+  final aBytes = a.data.buffer.asUint8List();
+  final bBytes = b.data.buffer.asUint8List();
+  if (aBytes.length != bBytes.length) return true;
+  for (var i = 0; i < aBytes.length; i++) {
+    if (aBytes[i] != bBytes[i]) return true;
+  }
+  return false;
+}
+
+void _expectDonut(
+  _Pixels pixels,
+  double value, {
+  required bool rtl,
+  Color ringColor = Colors.white,
+  Color holeColor = Colors.black,
+}) {
+  final int x = (_width * (rtl ? 1 - value : value)).round();
+  final int y = pixels.height ~/ 2;
+  expect(_pixel(pixels, x, y), holeColor);
+  expect(_pixel(pixels, x, y + 6), ringColor);
+}
+
+void main() {
+  group('AppProgressBar donut progress', () {
+    for (final direction in TextDirection.values) {
+      final bool rtl = direction == TextDirection.rtl;
+
+      testWidgets('determinate progress has a neutral donut in $direction', (
         tester,
       ) async {
-        await _mount(tester, _state(), value: 0.62, direction: direction);
+        await _mount(
+          tester,
+          _state(),
+          value: 0.62,
+          direction: direction,
+          reduceMotion: true,
+        );
         await tester.pumpAndSettle();
         final pixels = await _raster(tester);
-        final head = _width * (rtl ? 0.38 : 0.62);
-        int xAt(int distance) => (head + (rtl ? distance : -distance)).floor();
-
-        final headLight = _red(pixels, xAt(4));
-        expect(headLight, greaterThan(40));
-        expect(_red(pixels, xAt(22)), inExclusiveRange(0, headLight));
-        expect(_red(pixels, xAt(-5)), 0);
-        expect(_red(pixels, xAt(50)), 0);
-        expect(_blue(pixels, xAt(50)), greaterThan(0));
+        _expectDonut(pixels, 0.62, rtl: rtl);
+        final fillX = rtl ? _width - 16 : 16;
+        expect(_pixel(pixels, fillX, pixels.height ~/ 2), _fill);
+        expect(
+          _hasFill(pixels),
+          isTrue,
+          reason: 'Custom progress fill color remains intact.',
+        );
 
         final data = tester
             .getSemantics(find.bySemanticsLabel('Transfer'))
             .getSemanticsData();
         expect(data.label, 'Transfer');
         expect(data.value, '62%');
+        expect(tester.binding.transientCallbackCount, 0);
         await tester.pumpWidget(const SizedBox.shrink());
       });
 
       testWidgets(
-        'should move and wrap the indeterminate comet in $direction',
+        'indeterminate progress remains simple and moves in $direction',
         (tester) async {
           await _mount(tester, _state(), direction: direction);
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 900));
           final first = await _raster(tester);
-          final beforeHead = rtl ? 125 : 114;
-          final pastHead = rtl ? 114 : 125;
-          expect(_red(first, beforeHead), greaterThan(40));
-          expect(_red(first, pastHead), 0);
+          _expectNoHighlight(first);
+          expect(_hasFill(first), isTrue);
 
           await tester.pump(const Duration(milliseconds: 350));
-          final moving = await _raster(tester);
-          expect(_red(moving, rtl ? 54 : 185), greaterThan(40));
-          expect(_red(moving, beforeHead), 0);
-
-          await tester.pump(const Duration(milliseconds: 600));
+          final moved = await _raster(tester);
+          _expectNoHighlight(moved);
+          expect(_differs(first, moved), isTrue);
+          expect(tester.binding.transientCallbackCount, greaterThan(0));
           expect(tester.takeException(), isNull);
-          await tester.pump(const Duration(milliseconds: 850));
-          final wrapped = await _raster(tester);
-          expect(_red(wrapped, beforeHead), greaterThan(40));
           await tester.pumpWidget(const SizedBox.shrink());
         },
       );
     }
 
-    testWidgets('should keep reduced-motion RTL loading visible and static', (
+    testWidgets('determinate donut repaints when neutral theme color changes', (
       tester,
     ) async {
+      final state = _state();
+      const lightRing = ColorScheme.dark(
+        onSurface: Colors.white,
+        surface: Colors.black,
+      );
+      const dimRing = ColorScheme.dark(
+        onSurface: Color(0xFF888888),
+        surface: Colors.black,
+      );
+
       await _mount(
         tester,
-        _state(),
+        state,
+        value: 0.62,
         reduceMotion: true,
-        direction: TextDirection.rtl,
+        scheme: lightRing,
       );
+      await tester.pumpAndSettle();
+      var pixels = await _raster(tester);
+      _expectDonut(pixels, 0.62, rtl: false);
+      final customPaintFinder = find.descendant(
+        of: find.byKey(_capture),
+        matching: find.byType(CustomPaint),
+      );
+      final oldRender = tester.renderObject<RenderCustomPaint>(
+        customPaintFinder,
+      );
+      final oldPainter = oldRender.painter!;
+
+      await _mount(
+        tester,
+        state,
+        value: 0.62,
+        reduceMotion: true,
+        scheme: dimRing,
+      );
+      await tester.pumpAndSettle();
+      pixels = await _raster(tester);
+      _expectDonut(
+        pixels,
+        0.62,
+        rtl: false,
+        ringColor: const Color(0xFF888888),
+      );
+      final newRender = tester.renderObject<RenderCustomPaint>(
+        customPaintFinder,
+      );
+      expect(identical(oldRender, newRender), isTrue);
+      expect(newRender.painter!.shouldRepaint(oldPainter), isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('reduced-motion indeterminate feedback is static and visible', (
+      tester,
+    ) async {
+      await _mount(tester, _state(), reduceMotion: true);
       final initial = await _raster(tester);
-      _expectUnadorned(initial);
-      expect(_blue(initial, 150), greaterThan(0));
-      expect(_blue(initial, 90), 0);
+      _expectNoHighlight(initial);
+      expect(_hasFill(initial), isTrue);
       await tester.pump(const Duration(seconds: 3));
       final later = await _raster(tester);
       expect(
@@ -166,28 +255,20 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
-    testWidgets('should stop and resume loading without optional decoration', (
+    testWidgets('indeterminate animation stops and resumes cleanly', (
       tester,
     ) async {
-      final state = _state(comet: false);
+      final state = _state();
       for (final reduceMotion in [false, true, false, true, false]) {
         await _mount(tester, state, reduceMotion: reduceMotion);
         await tester.pump();
-        // A resumed ticker can start anywhere in the cycle, including outside
-        // the track. Sample until the undecorated loading segment is visible.
-        var visible = false;
-        for (var frame = 0; frame < 4; frame++) {
-          final pixels = await _raster(tester);
-          _expectUnadorned(pixels);
-          visible = Iterable<int>.generate(
-            pixels.width,
-          ).any((x) => _blue(pixels, x) > 0);
-          if (visible || reduceMotion) {
-            break;
-          }
-          await tester.pump(const Duration(milliseconds: 450));
+        if (!reduceMotion) {
+          // The indeterminate segment starts just outside the leading edge.
+          await tester.pump(const Duration(milliseconds: 300));
         }
-        expect(visible, isTrue);
+        final pixels = await _raster(tester);
+        _expectNoHighlight(pixels);
+        expect(_hasFill(pixels), isTrue);
         expect(
           tester.binding.transientCallbackCount,
           reduceMotion ? 0 : greaterThan(0),

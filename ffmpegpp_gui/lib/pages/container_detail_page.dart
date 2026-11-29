@@ -372,6 +372,11 @@ class _ContainerDetailPageState extends State<ContainerDetailPage> {
           ClipRRect(
             borderRadius: BorderRadius.circular(4),
             child: _Thumb(
+              key: ValueKey((
+                video.filepath,
+                video.fileMediaType,
+                state.config.ffmpegPath,
+              )),
               filepath: video.filepath,
               isAudio: video.fileMediaType == MediaType.audio,
               ffmpeg: state.config.ffmpegPath,
@@ -623,27 +628,81 @@ class _Thumb extends StatefulWidget {
   final String filepath;
   final bool isAudio;
   final String? ffmpeg;
-  const _Thumb({required this.filepath, this.isAudio = false, this.ffmpeg});
+  const _Thumb({
+    super.key,
+    required this.filepath,
+    this.isAudio = false,
+    this.ffmpeg,
+  });
   @override
   State<_Thumb> createState() => _ThumbState();
 }
 
 class _ThumbState extends State<_Thumb> {
   String? _path;
+  int _loadGeneration = 0;
+  bool _thumbnailDirty = true;
+  bool _thumbnailActive = false;
+
   @override
   void initState() {
     super.initState();
+    ThumbnailService.cacheRevision.addListener(_onThumbnailCacheCleared);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _thumbnailActive = TickerMode.valuesOf(context).enabled;
+    _loadIfVisible();
+  }
+
+  void _loadIfVisible() {
+    if (!_thumbnailDirty || !_thumbnailActive) return;
+    _thumbnailDirty = false;
     _load();
   }
 
+  void _onThumbnailCacheCleared() {
+    _loadGeneration++;
+    setState(() {
+      _path = null;
+      _thumbnailDirty = true;
+    });
+    _loadIfVisible();
+  }
+
+  @override
+  void didUpdateWidget(covariant _Thumb oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.filepath != widget.filepath ||
+        oldWidget.ffmpeg != widget.ffmpeg ||
+        oldWidget.isAudio != widget.isAudio) {
+      _loadGeneration++;
+      _path = null;
+      _thumbnailDirty = true;
+      _loadIfVisible();
+    }
+  }
+
+  @override
+  void dispose() {
+    ThumbnailService.cacheRevision.removeListener(_onThumbnailCacheCleared);
+    _loadGeneration++;
+    super.dispose();
+  }
+
   Future<void> _load() async {
+    final generation = ++_loadGeneration;
     final p = await ThumbnailService.ensureThumbnail(
       widget.filepath,
       ffmpeg: widget.ffmpeg,
       trace: context.read<AppState>().diagnosticTrace,
       isAudio: widget.isAudio,
     );
-    if (mounted && p != null) setState(() => _path = p);
+    if (mounted && generation == _loadGeneration && p != null) {
+      setState(() => _path = p);
+    }
   }
 
   @override
@@ -652,6 +711,7 @@ class _ThumbState extends State<_Thumb> {
     if (_path != null) {
       return Image.file(
         File(_path!),
+        key: ValueKey((_path, ThumbnailService.cacheRevision.value)),
         width: 40,
         height: 25,
         cacheWidth: 120,

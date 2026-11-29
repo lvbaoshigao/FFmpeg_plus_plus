@@ -132,6 +132,40 @@ class PluginSdkTests(unittest.TestCase):
                 with self.subTest(module=unsafe), self.assertRaises(ValueError):
                     build_plugin.read_manifest(path)
 
+    def test_reject_package_path_collisions_before_packaging(self):
+        original = build_plugin.read_manifest(ROOT / "examples" / "audio-gain" / "manifest.json")
+        cases = [
+            ("manifest.json", None),
+            ("Manifest.JSON", None),
+            ("manifest.json/plugin.wasm", None),
+            ("assets/icon.png", "assets/icon.png"),
+            ("ASSETS/icon.png/plugin.wasm", "assets/icon.png"),
+            ("assets", "assets/icon.png"),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "manifest.json"
+            for module, icon in cases:
+                manifest = json.loads(json.dumps(original))
+                manifest["module"] = module
+                if icon is not None:
+                    manifest["Basic_info"]["Icon"] = icon
+                path.write_text(json.dumps(manifest), encoding="utf-8")
+                with self.subTest(module=module, icon=icon):
+                    with self.assertRaises(ValueError):
+                        build_plugin.read_manifest(path)
+                    with self.assertRaises(ValueError):
+                        build_plugin.package_bytes(manifest, b"\0asm\x01\0\0\0", b"\x89PNG\r\n\x1a\n" if icon else None)
+
+    def test_package_paths_match_portable_host_rules(self):
+        manifest = build_plugin.read_manifest(ROOT / "examples" / "audio-gain" / "manifest.json")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "manifest.json"
+            for unsafe in ("CON.wasm", "assets/aux/module.wasm", "plugin.wasm.", "a b.wasm", "unicodé.wasm", "percent%2f.wasm", "a" * 241, "plugin.txt", "plugin.WASM"):
+                manifest["module"] = unsafe
+                path.write_text(json.dumps(manifest), encoding="utf-8")
+                with self.subTest(module=unsafe), self.assertRaises(ValueError):
+                    build_plugin.read_manifest(path)
+
     def test_reject_non_finite_and_missing_module(self):
         manifest = build_plugin.read_manifest(ROOT / "examples" / "audio-gain" / "manifest.json")
         with self.assertRaises(ValueError):

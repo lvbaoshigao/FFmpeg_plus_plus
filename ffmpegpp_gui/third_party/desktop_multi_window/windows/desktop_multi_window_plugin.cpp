@@ -76,6 +76,10 @@ void DesktopMultiWindowPlugin::HandleMethodCall(
   if (method == "createWindow") {
     auto args = std::get_if<flutter::EncodableMap>(method_call.arguments());
     auto window_id = MultiWindowManager::Instance()->Create(args);
+    if (window_id.empty()) {
+      result->Error("window_create_failed", "Failed to create detached window");
+      return;
+    }
     result->Success(flutter::EncodableValue(window_id));
     return;
   } else if (method == "getWindowDefinition") {

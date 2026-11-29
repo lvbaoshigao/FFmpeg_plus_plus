@@ -74,7 +74,10 @@ ImageProvider<Object> wallpaperImageProvider(
 }
 
 class FfmpegppApp extends StatefulWidget {
-  const FfmpegppApp({super.key});
+  const FfmpegppApp({super.key, this.startupElapsed});
+
+  /// Time since startup began; includes native preflight and pre-frame work.
+  final Duration Function()? startupElapsed;
   @override
   State<FfmpegppApp> createState() => _FfmpegppAppState();
 }
@@ -366,7 +369,9 @@ class _FfmpegppAppState extends State<FfmpegppApp> with WidgetsBindingObserver {
               ),
             );
           },
-          home: k.initialized ? const AppShell() : const _SplashScreen(),
+          home: k.initialized
+              ? const AppShell()
+              : _SplashScreen(elapsed: widget.startupElapsed),
         );
       },
     );
@@ -443,40 +448,73 @@ class _ThemeKey {
   );
 }
 
-/// 启动加载画面：空心多边形加载动画与软件名称。
-/// 期间后台并行执行：后端启动、配置加载、字体/壁纸预加载（见 main.dart）。
+/// 启动超过两秒才展示实心加载动画；快速启动直接进入主界面。
+/// 初始化立即开始，完成（含失败）后仍由 AppState 切换到主界面。
 class _SplashScreen extends StatefulWidget {
-  const _SplashScreen();
+  const _SplashScreen({this.elapsed});
+
+  final Duration Function()? elapsed;
+
   @override
   State<_SplashScreen> createState() => _SplashScreenState();
 }
 
 class _SplashScreenState extends State<_SplashScreen> {
+  bool _showLoading = false;
+  Timer? _loadingDelay;
+
+  @override
+  void initState() {
+    super.initState();
+    final elapsed = widget.elapsed?.call() ?? Duration.zero;
+    final remaining = const Duration(seconds: 2) - elapsed;
+    if (remaining <= Duration.zero) {
+      _showLoading = true;
+    } else {
+      _loadingDelay = Timer(remaining, () {
+        if (!mounted) return;
+        setState(() => _showLoading = true);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _loadingDelay?.cancel();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final isZh = Localizations.localeOf(context).languageCode == 'zh';
     return Scaffold(
       backgroundColor: AppNeutralSurface.background(
         Theme.of(context).brightness,
       ),
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const PolygonMorphLoader.hollow(size: 160),
-            const SizedBox(height: 20),
-            Text(
-              'FFmpeg++',
-              style: TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.w700,
-                color: scheme.primary,
-                letterSpacing: 0.5,
+      body: !_showLoading
+          ? null
+          : Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  PolygonMorphLoader(
+                    size: 160,
+                    semanticsLabel: isZh ? '正在启动' : 'Starting up',
+                  ),
+                  const SizedBox(height: 20),
+                  Text(
+                    'FFmpeg++',
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
+                      color: scheme.primary,
+                      letterSpacing: 0.5,
+                    ),
+                  ),
+                ],
               ),
             ),
-          ],
-        ),
-      ),
     );
   }
 }

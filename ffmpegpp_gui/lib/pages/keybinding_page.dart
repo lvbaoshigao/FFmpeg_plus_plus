@@ -553,16 +553,20 @@ class _KeyCaptureDialogState extends State<_KeyCaptureDialog> {
 
   String _keyLabel(LogicalKeyboardKey key) {
     if (key == LogicalKeyboardKey.controlLeft ||
-        key == LogicalKeyboardKey.controlRight)
+        key == LogicalKeyboardKey.controlRight) {
       return 'Control';
+    }
     if (key == LogicalKeyboardKey.shiftLeft ||
-        key == LogicalKeyboardKey.shiftRight)
+        key == LogicalKeyboardKey.shiftRight) {
       return 'Shift';
-    if (key == LogicalKeyboardKey.altLeft || key == LogicalKeyboardKey.altRight)
+    }
+    if (key == LogicalKeyboardKey.altLeft || key == LogicalKeyboardKey.altRight) {
       return 'Alt';
+    }
     if (key == LogicalKeyboardKey.metaLeft ||
-        key == LogicalKeyboardKey.metaRight)
+        key == LogicalKeyboardKey.metaRight) {
       return 'Meta';
+    }
     return key.keyLabel.isNotEmpty ? key.keyLabel : key.debugName ?? '?';
   }
 

@@ -1,10 +1,10 @@
 import 'package:ffmpegpp_gui/models/models.dart';
 import 'package:ffmpegpp_gui/pages/pipeline_editor_page.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
+import 'package:ffmpegpp_gui/theme/app_neutral_surface.dart';
 import 'package:ffmpegpp_gui/theme/app_strings.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/theme/mobile_visual_theme.dart';
-import 'package:ffmpegpp_gui/theme/app_neutral_surface.dart';
 import 'package:ffmpegpp_gui/widgets/ai_workflow_card.dart';
 import 'package:ffmpegpp_gui/widgets/glass_panel.dart';
 import 'package:flutter/material.dart';

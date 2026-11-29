@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 import '../models/models.dart';
+import '../services/ai_settings_validation.dart';
 import '../theme/app_control_size.dart';
 import 'app_alert_dialog.dart';
 import 'app_card.dart';
@@ -68,6 +69,22 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
   late final Set<String> _outputSelected;
   bool _enabled = true;
   String? _idError;
+  bool _showParameterErrors = false;
+
+  String? get _contextError =>
+      aiOptionalTokenLimitError(_context.text, isZh: widget.isZh);
+
+  String? get _maxTokensError {
+    final error = aiOptionalTokenLimitError(_maxTokens.text, isZh: widget.isZh);
+    if (error != null) return error;
+    if (_contextError != null) return null;
+    final window = _positiveInt(_context.text) ?? widget.defaultContextWindow;
+    final output = _positiveInt(_maxTokens.text) ?? widget.defaultMaxTokens;
+    if (output < window) return null;
+    return widget.isZh
+        ? '最大输出须小于上下文窗口，还需为提示词与历史留出空间'
+        : 'Max output must be smaller than context, leaving room for the prompt and history';
+  }
 
   /// 保留已保存的模态顺序（拖动排序后重开面板仍然生效），未出现的补齐到末尾。
   static List<String> _orderFor(List<String> values) {
@@ -172,6 +189,10 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
       _idFocus.requestFocus();
       return;
     }
+    if (_contextError != null || _maxTokensError != null) {
+      setState(() => _showParameterErrors = true);
+      return;
+    }
     _entry
       ..id = _id.text.trim()
       ..displayName = _displayName.text.trim()
@@ -192,6 +213,7 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
         ..topP = null;
       _context.clear();
       _maxTokens.clear();
+      _showParameterErrors = false;
     });
   }
 
@@ -209,7 +231,7 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
     final title = widget.isNew
         ? (widget.isZh ? '添加自定义模型' : 'Add custom model')
         : (widget.isZh ? '编辑模型' : 'Edit model');
-    final actionMinimum = const WidgetStatePropertyAll(Size(48, 48));
+    const actionMinimum = WidgetStatePropertyAll(Size(48, 48));
     final cancelActionStyle = AppDialogAction.styleOf(
       context,
       AppDialogActionRole.cancel,
@@ -460,22 +482,24 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
           label: widget.isZh ? '上下文' : 'Context',
           controller: _context,
           keyboardType: TextInputType.number,
+          error: _showParameterErrors ? _contextError : null,
           hint: widget.defaultContextWindow.toString(),
           helper: widget.isZh
               ? '继承默认：${widget.defaultContextWindow} tokens'
               : 'Provider default: ${widget.defaultContextWindow} tokens',
-          onChanged: (_) => setState(() {}),
+          onChanged: (_) => setState(() => _showParameterErrors = true),
         ),
         _SheetTextField(
           key: const ValueKey('model_sheet_max_tokens'),
           label: widget.isZh ? '最大输出' : 'Max output',
           controller: _maxTokens,
           keyboardType: TextInputType.number,
+          error: _showParameterErrors ? _maxTokensError : null,
           hint: widget.defaultMaxTokens.toString(),
           helper: widget.isZh
               ? '继承默认：${widget.defaultMaxTokens} tokens'
               : 'Provider default: ${widget.defaultMaxTokens} tokens',
-          onChanged: (_) => setState(() {}),
+          onChanged: (_) => setState(() => _showParameterErrors = true),
         ),
         _ParamSliderRow(
           label: widget.isZh ? '温度' : 'Temperature',
@@ -505,6 +529,15 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
           onCommit: (value) => setState(() => _entry.topP = value),
           scheme: scheme,
         ),
+        Text(
+          widget.isZh
+              ? '上下文还需容纳系统提示词、画布、附件和历史。能力与模态标记仅描述模型支持情况，不会赋予模型新的能力。'
+              : 'Context also holds system instructions, canvas, attachments and history. Capability and modality labels describe model support; they cannot add capabilities.',
+          style: Theme.of(
+            context,
+          ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+        ),
+        const SizedBox(height: 8),
         Align(
           alignment: AlignmentDirectional.centerStart,
           child: TextButton.icon(

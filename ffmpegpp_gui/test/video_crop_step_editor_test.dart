@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:ffmpegpp_gui/widgets/polygon_morph_loader.dart';
 import 'package:ffmpegpp_gui/widgets/step_editors/video_crop_step_editor.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -207,7 +208,7 @@ void main() {
         previews.first.complete(fullPath);
         await tester.pump();
         expect(find.byType(Image), findsNothing);
-        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+        expect(find.byType(PolygonMorphLoader), findsOneWidget);
         previews.last.complete(thumbnailPath);
         await tester.pumpAndSettle();
         expect(find.byType(Image), findsOneWidget);

@@ -78,10 +78,9 @@ void main() {
     () {
       expect(AppConfig().disableAnimations, isFalse);
       expect(AppConfig.fromJson({}).disableAnimations, isFalse);
-      final config = AppConfig(disableAnimations: true, sliderParticles: true);
+      final config = AppConfig(disableAnimations: true);
       final restored = AppConfig.fromJson(config.toJson());
       expect(restored.disableAnimations, isTrue);
-      expect(restored.sliderParticles, isTrue);
       restored.disableAnimations = false;
       expect(AppConfig.fromJson(restored.toJson()).disableAnimations, isFalse);
     },
@@ -99,6 +98,8 @@ void main() {
           child: const FfmpegppApp(),
         ),
       );
+      expect(find.byType(PolygonMorphLoader), findsNothing);
+      await tester.pump(const Duration(seconds: 2));
       final loader = tester.element(find.byType(PolygonMorphLoader));
       expect(state.configLoaded, isFalse);
       expect(MediaQuery.disableAnimationsOf(loader), isTrue);
@@ -161,7 +162,8 @@ void main() {
           child: const FfmpegppApp(),
         ),
       );
-      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(PolygonMorphLoader), findsNothing);
+      await tester.pump(const Duration(seconds: 2));
       final context = tester.element(find.byType(PolygonMorphLoader));
       expect(MediaQuery.disableAnimationsOf(context), isFalse);
       expect(tester.binding.transientCallbackCount, greaterThan(0));
@@ -170,7 +172,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(MediaQuery.disableAnimationsOf(context), isTrue);
       expect(tester.binding.transientCallbackCount, 0);
-      expect(state.config.sliderParticles, isTrue);
 
       await state.updateConfig((c) => c..disableAnimations = false);
       await tester.pump();
@@ -245,7 +246,7 @@ void main() {
     });
   }
 
-  testWidgets('settings toggle saves and preserves the comet preference', (
+  testWidgets('settings toggle saves and omits the removed trail preference', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
@@ -280,18 +281,14 @@ void main() {
     expect(state.config.disableAnimations, isTrue);
     expect(state.memoryConfig.saves, 1);
     expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
-    final comet = find.widgetWithText(SwitchListTile, 'Comet trail');
-    expect(tester.widget<SwitchListTile>(comet).onChanged, isNotNull);
-    await tester.tap(comet);
-    await tester.pumpAndSettle();
-    expect(state.config.sliderParticles, isFalse);
-    expect(state.memoryConfig.saves, 2);
+    expect(find.widgetWithText(SwitchListTile, 'Comet trail'), findsNothing);
+    expect(state.config.toJson(), isNot(contains('slider_particles')));
+    expect(state.config.toJson(), isNot(contains('slider_stars')));
     await tester.tap(toggle);
     await tester.pumpAndSettle();
     expect(state.config.disableAnimations, isFalse);
-    expect(state.memoryConfig.saves, 3);
-    expect(tester.widget<SwitchListTile>(comet).onChanged, isNotNull);
-    expect(state.config.sliderParticles, isFalse);
+    expect(state.memoryConfig.saves, 2);
+    expect(find.widgetWithText(SwitchListTile, 'Comet trail'), findsNothing);
     for (final query in ['Disable all animations', '关闭所有动画效果']) {
       await tester.enterText(find.byType(TextField).first, query);
       await tester.pumpAndSettle();

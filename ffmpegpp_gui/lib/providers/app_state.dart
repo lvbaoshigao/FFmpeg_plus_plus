@@ -119,6 +119,23 @@ class AppState extends ChangeNotifier {
 
   int _probeCount = 0;
   bool get probingVideos => _probeCount > 0;
+
+  int _mediaImportCount = 0;
+
+  /// Includes picker and streaming copies before their paths enter the library.
+  bool get importingMedia => _mediaImportCount > 0 || probingVideos;
+
+  /// Nested imports keep cleanup protection until the outermost operation ends.
+  Future<T> withMediaImport<T>(Future<T> Function() operation) async {
+    _mediaImportCount++;
+    _safeNotify();
+    try {
+      return await operation();
+    } finally {
+      _mediaImportCount--;
+      _safeNotify();
+    }
+  }
   // 媒体库指纹：项目页用 Selector 订阅它，替代「订阅整个 AppState」。
   // 只聚合媒体库相关的可变状态（视频/容器数量、探测状态、语言），
   // 因此进度心跳、日志、任务等无关 notifyListeners 不会触发项目页重建。
@@ -166,7 +183,6 @@ class AppState extends ChangeNotifier {
 
   final Set<String> _runningTaskIds = {};
   bool get processing => _runningTaskIds.isNotEmpty;
-  String? _currentTaskId;
   // 取消标记：cancelProcessing 置位后，正在途中的任务完成/失败回调不得覆盖
   // cancelled 状态，processNextTask 也不得继续拉取 pending 任务。
   bool _cancelRequested = false;
@@ -180,6 +196,11 @@ class AppState extends ChangeNotifier {
     trace: diagnosticTrace,
   );
   final Map<TaskProcessRun, TaskInfo> _runInputs = {};
+
+  /// Removed queue entries still own their files until their processes settle.
+  Iterable<TaskInfo> get cacheProtectedTaskSnapshots =>
+      List<TaskInfo>.unmodifiable(_runInputs.values);
+
   final Map<TaskProcessRun, DiagnosticSpan> _taskTraces = {};
   final Map<String, int> _traceProgressBuckets = {};
   final Set<String> _deferredImportCleanup = {};
@@ -2083,7 +2104,6 @@ class AppState extends ChangeNotifier {
   @visibleForTesting
   void markTaskRunningForTest(String id) {
     _runningTaskIds.add(id);
-    _currentTaskId = id;
   }
 
   /// generation is retained for source compatibility and intentionally ignored.
@@ -2110,7 +2130,6 @@ class AppState extends ChangeNotifier {
       _runInputs[run] = task;
       _cancelledTaskIds.remove(task.id);
       _runningTaskIds.add(task.id);
-      _currentTaskId = task.id;
       _tasks[pi] = task.copyWith(status: TaskStatus.processing);
       _tasksNotify();
       _scheduleTaskPersist();
@@ -2174,7 +2193,6 @@ class AppState extends ChangeNotifier {
         _taskRuns.remove(task.id);
         _runningTaskIds.remove(task.id);
         _pendingProgress.remove(task.id);
-        if (_currentTaskId == task.id) _currentTaskId = null;
         if (!_disposed) {
           _tasksNotify();
           if (!_cancelRequested) unawaited(processNextTask());
@@ -2460,8 +2478,9 @@ class AppState extends ChangeNotifier {
     //   · 链式累积（accumulate：本轮输入 = 上一轮输出）
     //   · 失败策略与重试（透传给执行层）
     final expandedCalls = <BackendCall>[];
-    // 循环中间迭代的产物（_loop_N）需要清理；最后迭代输出保持原路径，
-    // 使后续步骤 input / 任务的最终 outputPath 都指向真实存在的文件
+    // Only intermediates are cleaned up. Every iteration of the final step
+    // produces a public output; the last one retains the original path.
+    // Earlier loop groups still feed their final iteration into the next step.
     final loopCleanupPaths = <String>[];
     var ci2 = 0;
     while (ci2 < realCalls.length) {
@@ -2494,6 +2513,8 @@ class AppState extends ChangeNotifier {
           for (var gi = 0; gi < group.length; gi++) {
             final gc = group[gi];
             final p = gc.params;
+            final isTaskOutput =
+                j == realCalls.length && gi == group.length - 1;
             var loopParams = Map<String, dynamic>.from(p);
             if (call.useVars) {
               // 变量替换放在最前面：output / output_dir / input 的统一按替换后的
@@ -2516,7 +2537,9 @@ class AppState extends ChangeNotifier {
               pathMap[output] = newOutput;
               loopParams['output'] = newOutput;
               iterTailOutput = newOutput;
-              if (!isLastIter) loopCleanupPaths.add(newOutput);
+              if (!isLastIter && !isTaskOutput) {
+                loopCleanupPaths.add(newOutput);
+              }
             }
             // 帧提取输出目录（range/all）也要随循环迭代改写，避免各迭代写进同一目录
             final outputDir = loopParams['output_dir'] as String? ?? '';
@@ -2525,7 +2548,9 @@ class AppState extends ChangeNotifier {
                   ? outputDir
                   : _loopPath(outputDir, li + 1);
               loopParams['output_dir'] = newOutputDir;
-              if (!isLastIter) loopCleanupPaths.add(newOutputDir);
+              if (!isLastIter && !isTaskOutput) {
+                loopCleanupPaths.add(newOutputDir);
+              }
             }
             // Rewrite input path if it was a previous step's output in this group
             final input = loopParams['input'] as String? ?? '';
@@ -2551,7 +2576,14 @@ class AppState extends ChangeNotifier {
         expandedCalls.add(
           BackendCall(
             action: call.action,
-            params: Map<String, dynamic>.from(call.params),
+            params: call.useVars && call.blockId != null
+                ? _substituteIterationVars(
+                    call.params,
+                    call.loopIndexBase,
+                    0,
+                    1,
+                  ) as Map<String, dynamic>
+                : Map<String, dynamic>.from(call.params),
             loopCount: call.loopCount,
             loopMode: call.loopMode,
             errorPolicy: call.errorPolicy,
@@ -4796,7 +4828,6 @@ class AppState extends ChangeNotifier {
       }
     }
     _runningTaskIds.removeWhere((id) => !_taskRuns.containsKey(id));
-    _currentTaskId = null;
     _tasksNotify();
     _scheduleTaskPersist();
   }
@@ -4859,17 +4890,13 @@ class AppState extends ChangeNotifier {
   }
 
   void removeTask(String id) {
-    _taskRuns[id]?.cancel();
     final ri = _tasks.indexWhere((t) => t.id == id);
-    if (ri >= 0 && _tasks[ri].status == TaskStatus.paused) {
-      // 直接删记录会让被冻结的 ffmpeg 永远停在 SIGSTOP（占着进程却无人回收）：
-      // 先解冻、按取消杀掉，再移出列表。
-      _resumeLocalProcesses(id);
-      _cancelledTaskIds.add(id);
-      _unpauseTaskProcessesNow(id);
-      backend.cancel([id]);
+    if (ri >= 0 && _isLiveStatus(_tasks[ri].status)) {
+      // Native requests and local processes both belong to the removed run.
+      // Keep its slot occupied until cancellation has actually settled.
+      cancelTask(id);
+    } else {
       _taskRuns[id]?.cancel();
-      if (!_taskRuns.containsKey(id)) _runningTaskIds.remove(id);
     }
     String? removedInput;
     _tasks.removeWhere((t) {

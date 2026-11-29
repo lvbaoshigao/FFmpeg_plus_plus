@@ -10,6 +10,7 @@ import '../providers/app_state.dart';
 import '../theme/app_semantic_colors.dart';
 import '../theme/app_theme.dart';
 import '../widgets/adaptive_top_bar.dart';
+import '../widgets/app_icon.dart';
 import '../widgets/glass_panel.dart';
 import '../widgets/mobile_glass_pill.dart';
 import '../widgets/mobile_top_bar.dart';
@@ -37,11 +38,35 @@ class _LogPageState extends State<LogPage> {
     'error',
     'trace',
   ];
-  // 与 MobileSegmentedPills 的几何保持一致：分段控件高度（移动端取
-  // max(44, textScaler.scale(32))）+ 药丸外壳上下各 4 的内边距
-  // + _filterBar 传入的上下各 8 的外边距。写死数字会让大字号时首条钻到筛选条下面。
+  static const _filterTextStyle = TextStyle(
+    fontSize: 12,
+    fontWeight: FontWeight.w600,
+    height: 1.2,
+  );
+
+  static TextStyle _filterStyleOf(BuildContext context) =>
+      (Theme.of(context).textTheme.labelLarge ?? const TextStyle()).merge(
+        _filterTextStyle,
+      );
+
+  // Measure the same text used by the filters. Large system fonts can grow the
+  // surface without adding oversized padding at the default text scale.
+  static ({double surface, double target}) _filterHeights(
+    BuildContext context,
+  ) {
+    final painter = TextPainter(
+      text: TextSpan(text: 'Ag 日志', style: _filterStyleOf(context)),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final surface = math.max(32.0, painter.height + 12);
+    painter.dispose();
+    return (surface: surface, target: math.max(44.0, surface));
+  }
+
   static double _filterBarExtent(BuildContext context) =>
-      math.max(44.0, MediaQuery.textScalerOf(context).scale(32)) + 8 + 16;
+      _filterHeights(context).target + 8;
 
   final Set<LogEntry> _selected = {};
   String _filter = 'all';
@@ -147,14 +172,16 @@ class _LogPageState extends State<LogPage> {
       mainAxisSize: MainAxisSize.min,
       spacing: 8,
       children: [
-        Text(
-          zh ? '日志' : 'Logs',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-            color: scheme.onSurface,
+        Flexible(
+          child: Text(
+            zh ? '日志' : 'Logs',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: scheme.onSurface,
+            ),
           ),
         ),
         Flexible(
@@ -233,7 +260,7 @@ class _LogPageState extends State<LogPage> {
         actions: [
           for (final action in actions)
             IconButton(
-              icon: Icon(action.icon, size: 18),
+              icon: AppIcon(action.icon, size: 18),
               tooltip: action.label,
               onPressed: action.run,
             ),
@@ -259,48 +286,93 @@ class _LogPageState extends State<LogPage> {
 
   Widget _filterBar(ColorScheme scheme, bool zh) {
     if (isMobilePlatform) {
-      return LayoutBuilder(
-        builder: (context, constraints) {
-          final painter = TextPainter(
-            textDirection: Directionality.of(context),
-            textScaler: MediaQuery.textScalerOf(context),
-            maxLines: 1,
-          );
-          double widest = 0;
-          for (final filter in _filters) {
-            painter.text = TextSpan(
-              text: _filterLabel(filter, zh),
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-            );
-            painter.layout();
-            widest = math.max(widest, painter.width);
-          }
-          painter.dispose();
-          final tabWidth = widest + 16;
-          return SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: SizedBox(
-              width: math.max(
-                constraints.maxWidth,
-                tabWidth * _filters.length + 8 + 2 * MobileUi.subPagePaddingH,
-              ),
-              child: MobileSegmentedPills(
-                tabs: [
-                  for (final filter in _filters)
-                    MobilePillTab(_filterLabel(filter, zh)),
-                ],
-                selectedIndex: _filters.indexOf(_filter),
-                onSelected: (i) => _selectFilter(_filters[i]),
-                margin: const EdgeInsets.fromLTRB(
-                  MobileUi.subPagePaddingH,
-                  8,
-                  MobileUi.subPagePaddingH,
-                  8,
+      final heights = _filterHeights(context);
+      return SingleChildScrollView(
+        key: const ValueKey('log-mobile-filters'),
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(
+          horizontal: MobileUi.subPagePaddingH,
+          vertical: 4,
+        ),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Positioned(
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                child: MobileGlassPill(
+                  key: const ValueKey('log-mobile-filter-surface'),
+                  height: heights.surface,
+                  radius: heights.surface / 2,
+                  padding: EdgeInsets.zero,
+                  child: const SizedBox.shrink(),
                 ),
               ),
             ),
-          );
-        },
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final filter in _filters)
+                  Semantics(
+                    button: true,
+                    selected: _filter == filter,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: InkWell(
+                        key: ValueKey('log-mobile-filter-$filter'),
+                        borderRadius: BorderRadius.circular(heights.target / 2),
+                        onTap: () => _selectFilter(filter),
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minWidth: 44,
+                            minHeight: heights.target,
+                          ),
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              Positioned(
+                                left: 2,
+                                right: 2,
+                                child: AnimatedContainer(
+                                  duration:
+                                      MediaQuery.disableAnimationsOf(context)
+                                      ? Duration.zero
+                                      : const Duration(milliseconds: 180),
+                                  height: heights.surface - 4,
+                                  decoration: BoxDecoration(
+                                    color: _filter == filter
+                                        ? scheme.primary.withAlpha(60)
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(
+                                      heights.surface / 2,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                ),
+                                child: Text(
+                                  _filterLabel(filter, zh),
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  style: _filterStyleOf(
+                                    context,
+                                  ).copyWith(color: scheme.onSurface),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
       );
     }
     return Padding(
@@ -433,7 +505,7 @@ class _LogPageState extends State<LogPage> {
                           ),
                         ),
                         if (selected)
-                          Icon(
+                          AppIcon(
                             Icons.check_circle,
                             size: 16,
                             color: scheme.onSurface,

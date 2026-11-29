@@ -16,9 +16,7 @@ const _initialRange = RangeValues(0.2, 0.7);
 typedef _Pixels = ({int width, int height, ByteData data});
 
 AppState _state() {
-  final state = AppState()
-    ..config.settingsGlassMode = 'solid'
-    ..config.sliderParticles = true;
+  final state = AppState()..config.settingsGlassMode = 'solid';
   addTearDown(state.dispose);
   return state;
 }
@@ -29,15 +27,20 @@ Future<void> _mount(
   Widget child, {
   bool reduceMotion = false,
   TextDirection direction = TextDirection.ltr,
+  ColorScheme? scheme,
 }) => tester.pumpWidget(
   ChangeNotifierProvider.value(
     value: state,
     child: MaterialApp(
       theme: ThemeData(
-        colorScheme: const ColorScheme.dark(
-          surfaceContainerHighest: Colors.black,
-          outlineVariant: Colors.black,
-        ),
+        colorScheme:
+            scheme ??
+            const ColorScheme.dark(
+              primary: _fill,
+              surface: Colors.black,
+              surfaceContainerHighest: Colors.black,
+              outlineVariant: Colors.black,
+            ),
       ),
       home: MediaQuery(
         data: MediaQueryData(disableAnimations: reduceMotion),
@@ -75,246 +78,208 @@ Future<_Pixels> _raster(WidgetTester tester) async {
   }))!;
 }
 
-// The track is black and the fill is blue, so red measures only the comet.
-int _red(_Pixels pixels, int x, int y) =>
-    pixels.data.getUint8((y * pixels.width + x) * 4);
-
-int _centerRed(_Pixels pixels, int x) => _red(pixels, x, pixels.height ~/ 2);
-
-int _peakRed(_Pixels pixels) {
-  var peak = 0;
-  for (var x = 0; x < pixels.width; x++) {
-    final light = _centerRed(pixels, x);
-    if (light > peak) {
-      peak = light;
-    }
-  }
-  return peak;
+Color _pixel(_Pixels pixels, int x, int y) {
+  final int index = (y * pixels.width + x) * 4;
+  return Color.fromARGB(
+    pixels.data.getUint8(index + 3),
+    pixels.data.getUint8(index),
+    pixels.data.getUint8(index + 1),
+    pixels.data.getUint8(index + 2),
+  );
 }
 
 double _headX(double value, {bool rtl = false}) =>
     2 + (_width - 4) * (rtl ? 1 - value : value);
 
-void _expectTaper(_Pixels pixels, double head, int towardFill) {
-  int xAt(int distance) => (head + distance * towardFill).floor();
-  int litHeightAt(int distance) => [
-    for (var y = 0; y < pixels.height; y++) _red(pixels, xAt(distance), y),
-  ].where((light) => light > 4).length;
-
-  final headLight = _centerRed(pixels, xAt(3));
-  expect(headLight, greaterThan(40), reason: 'The head follows the thumb');
-  expect(_centerRed(pixels, xAt(24)), inExclusiveRange(0, headLight));
-  expect(litHeightAt(9), greaterThan(litHeightAt(24)));
-  expect(_centerRed(pixels, xAt(-6)), 0, reason: 'Clip at the fill edge');
-  expect(_centerRed(pixels, xAt(60)), 0, reason: 'Keep the tail short');
+void _expectDonut(
+  _Pixels pixels,
+  double value, {
+  required Color ringColor,
+  required Color holeColor,
+  bool rtl = false,
+}) {
+  final int x = _headX(value, rtl: rtl).round();
+  final int centerY = pixels.height ~/ 2;
+  expect(_pixel(pixels, x, centerY), holeColor);
+  expect(_pixel(pixels, x, centerY + 6), ringColor);
 }
 
-Future<TestGesture> _dragEndHandle(
-  WidgetTester tester, {
-  required bool range,
-}) async {
-  final rect = tester.getRect(find.byType(range ? RangeSlider : Slider));
-  final x = _headX(range ? _initialRange.end : 0.4);
-  final gesture = await tester.startGesture(
-    Offset(rect.left + x, rect.center.dy),
-  );
-  await gesture.moveBy(const Offset(40, 0));
-  await tester.pump();
-  return gesture;
+void _expectNeutralRing(_Pixels pixels, double value) {
+  final pixel = _pixel(pixels, _headX(value).round(), pixels.height ~/ 2 + 6);
+  expect(pixel.r, pixel.g);
+  expect(pixel.g, pixel.b);
 }
 
 void main() {
-  group('AppSlider and AppRangeSlider motion', () {
-    for (final range in [false, true]) {
-      final kind = range ? 'range' : 'single';
-      Widget slider() => range
-          ? AppRangeSlider(
-              values: _initialRange,
-              color: _fill,
-              onChanged: (_) {},
-            )
-          : AppSlider(value: 0.4, color: _fill, onChanged: (_) {});
-
-      testWidgets(
-        'should settle and fade the $kind comet without idle frames',
-        (tester) async {
-          await _mount(tester, _state(), slider());
-          final gesture = await _dragEndHandle(tester, range: range);
-          final value = range
-              ? tester.widget<RangeSlider>(find.byType(RangeSlider)).values.end
-              : tester.widget<Slider>(find.byType(Slider)).value;
-          final farTail = (_headX(value) - 44).floor();
-          final moving = await _raster(tester);
-          expect(_centerRed(moving, farTail), greaterThan(0));
-
-          await tester.pump(const Duration(seconds: 1));
-          final resting = await _raster(tester);
-          expect(_centerRed(resting, farTail), 0);
-          expect(_peakRed(resting), greaterThan(40));
-          expect(tester.binding.transientCallbackCount, 0);
-
-          await gesture.up();
-          await tester.pump();
-          final released = _peakRed(await _raster(tester));
-          expect(released, greaterThan(40));
-          await tester.pump(const Duration(milliseconds: 80));
-          final fading = _peakRed(await _raster(tester));
-          expect(fading, inExclusiveRange(0, released));
-          await tester.pumpAndSettle();
-          expect(_peakRed(await _raster(tester)), 0);
-          expect(tester.binding.transientCallbackCount, 0);
-          await tester.pumpWidget(const SizedBox.shrink());
-        },
-      );
-
-      testWidgets(
-        'should stop and resume the $kind comet with reduced motion',
-        (tester) async {
-          final state = _state();
-          final child = slider();
-          await _mount(tester, state, child);
-          final gesture = await _dragEndHandle(tester, range: range);
-          expect(_peakRed(await _raster(tester)), greaterThan(40));
-
-          await _mount(tester, state, child, reduceMotion: true);
-          await tester.pump(const Duration(milliseconds: 300));
-          expect(_peakRed(await _raster(tester)), 0);
-          expect(tester.binding.transientCallbackCount, 0);
-
-          await _mount(tester, state, child);
-          await gesture.moveBy(const Offset(-30, 0));
-          await tester.pump();
-          expect(_peakRed(await _raster(tester)), greaterThan(40));
-          expect(tester.binding.transientCallbackCount, greaterThan(0));
-          await gesture.up();
-          await tester.pumpWidget(const SizedBox.shrink());
-        },
-      );
-    }
-  });
-
-  group('AppSlider comet geometry', () {
-    for (final direction in TextDirection.values) {
-      testWidgets('should stay inside the fill when reversing in $direction', (
+  group('AppSlider donut thumb', () {
+    testWidgets('single slider ring follows the dragged value', (tester) async {
+      await _mount(
         tester,
-      ) async {
-        await _mount(
-          tester,
-          _state(),
-          AppSlider(value: 0.4, color: _fill, onChanged: (_) {}),
-          direction: direction,
-        );
-        final slider = find.byType(Slider);
-        final rtl = direction == TextDirection.rtl;
-        var lastValue = 0.0;
-        final gesture = await tester.startGesture(tester.getCenter(slider));
-        for (final dx in [60.0, -40.0]) {
-          await gesture.moveBy(Offset(dx, 0));
-          await tester.pump(const Duration(milliseconds: 20));
-          final value = tester.widget<Slider>(slider).value;
-          _expectTaper(
-            await _raster(tester),
-            _headX(value, rtl: rtl),
-            rtl ? 1 : -1,
-          );
-          if (dx < 0) {
-            expect(value, rtl ? greaterThan(lastValue) : lessThan(lastValue));
-          }
-          lastValue = value;
-        }
-        await gesture.up();
-        await tester.pumpWidget(const SizedBox.shrink());
-      });
-    }
+        _state(),
+        AppSlider(value: 0.4, color: _fill, onChanged: (_) {}),
+      );
+      await tester.pumpAndSettle();
+      final slider = find.byType(Slider);
+      final rect = tester.getRect(slider);
+      final gesture = await tester.startGesture(
+        Offset(rect.left + _headX(0.4), rect.center.dy),
+      );
+      await gesture.moveBy(const Offset(40, 0));
+      await tester.pump();
 
-    testWidgets('should follow the painted thumb during discrete snapping', (
+      final value = tester.widget<Slider>(slider).value;
+      expect(value, greaterThan(0.4));
+      _expectDonut(
+        await _raster(tester),
+        value,
+        ringColor: Colors.white,
+        holeColor: Colors.black,
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(tester.binding.transientCallbackCount, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('range slider displays and moves both donut handles', (
       tester,
     ) async {
       await _mount(
         tester,
         _state(),
-        AppSlider(value: 0.25, divisions: 4, color: _fill, onChanged: (_) {}),
+        AppRangeSlider(values: _initialRange, color: _fill, onChanged: (_) {}),
       );
-      final slider = find.byType(Slider);
-      final rect = tester.getRect(slider);
-      final gesture = await tester.startGesture(
-        Offset(rect.left + _headX(0.25), rect.center.dy),
+      await tester.pumpAndSettle();
+      final range = find.byType(RangeSlider);
+      var values = tester.widget<RangeSlider>(range).values;
+      var pixels = await _raster(tester);
+      _expectDonut(
+        pixels,
+        values.start,
+        ringColor: Colors.white,
+        holeColor: Colors.black,
       );
-      await gesture.moveBy(const Offset(75, 0));
+      _expectDonut(
+        pixels,
+        values.end,
+        ringColor: Colors.white,
+        holeColor: Colors.black,
+      );
+
+      final rect = tester.getRect(range);
+      final startGesture = await tester.startGesture(
+        Offset(rect.left + _headX(values.start), rect.center.dy),
+      );
+      await startGesture.moveBy(const Offset(-32, 0));
       await tester.pump();
-      expect(tester.widget<Slider>(slider).value, 0.5);
+      values = tester.widget<RangeSlider>(range).values;
+      expect(values.start, lessThan(_initialRange.start));
+      pixels = await _raster(tester);
+      _expectDonut(
+        pixels,
+        values.start,
+        ringColor: Colors.white,
+        holeColor: Colors.black,
+      );
+      await startGesture.up();
+      await tester.pumpAndSettle();
 
-      final pixels = await _raster(tester);
-      final row = pixels.height ~/ 2;
-      // Locate the blue fill edge independently of the white highlight.
-      final paintedEdge = Iterable<int>.generate(pixels.width).lastWhere((x) {
-        final blue = pixels.data.getUint8((row * pixels.width + x) * 4 + 2);
-        return blue - _red(pixels, x, row) > 20;
-      });
-      expect(paintedEdge, lessThan(_headX(0.5) - 10));
-      expect(_red(pixels, paintedEdge - 3, row), greaterThan(40));
-      expect(_red(pixels, paintedEdge + 6, row), 0);
-      await gesture.up();
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
-
-    testWidgets('should snap external slider values with reduced motion', (
-      tester,
-    ) async {
-      final state = _state();
-      for (final value in [0.2, 0.8]) {
-        await _mount(
-          tester,
-          state,
-          AppSlider(value: value, onChanged: (_) {}),
-          reduceMotion: true,
-        );
-      }
-      expect(tester.widget<Slider>(find.byType(Slider)).value, 0.8);
+      values = tester.widget<RangeSlider>(range).values;
+      final endGesture = await tester.startGesture(
+        Offset(rect.left + _headX(values.end), rect.center.dy),
+      );
+      await endGesture.moveBy(const Offset(32, 0));
+      await tester.pump();
+      values = tester.widget<RangeSlider>(range).values;
+      expect(values.end, greaterThan(_initialRange.end));
+      pixels = await _raster(tester);
+      _expectDonut(
+        pixels,
+        values.end,
+        ringColor: Colors.white,
+        holeColor: Colors.black,
+      );
+      await endGesture.up();
+      await tester.pumpAndSettle();
       expect(tester.binding.transientCallbackCount, 0);
       await tester.pumpWidget(const SizedBox.shrink());
     });
-  });
 
-  group('AppRangeSlider comet geometry', () {
-    for (final direction in TextDirection.values) {
-      for (final handle in Thumb.values) {
-        testWidgets('should follow the $handle handle in $direction', (
+    testWidgets(
+      'disabled single and range donuts stay neutral on a saturated theme',
+      (tester) async {
+        final state = _state();
+        const scheme = ColorScheme.dark(
+          primary: _fill,
+          onSurface: Color(0xFFFF1870),
+          surface: Colors.black,
+          surfaceContainerHighest: Colors.black,
+          outlineVariant: Colors.black,
+        );
+        await _mount(
           tester,
-        ) async {
+          state,
+          const AppSlider(value: 0.4, color: _fill),
+          reduceMotion: true,
+          scheme: scheme,
+        );
+        await tester.pumpAndSettle();
+        var pixels = await _raster(tester);
+        _expectNeutralRing(pixels, 0.4);
+
+        await _mount(
+          tester,
+          state,
+          const AppRangeSlider(values: _initialRange, color: _fill),
+          reduceMotion: true,
+          scheme: scheme,
+        );
+        await tester.pumpAndSettle();
+        pixels = await _raster(tester);
+        _expectNeutralRing(pixels, _initialRange.start);
+        _expectNeutralRing(pixels, _initialRange.end);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    testWidgets(
+      'donut colors follow light and dark themes with reduce motion',
+      (tester) async {
+        const schemes = [
+          ColorScheme.light(
+            primary: Color(0xFF555555),
+            onSurface: Colors.black,
+            surface: Colors.white,
+            surfaceContainerHighest: Color(0xFFF2F2F2),
+            outlineVariant: Color(0xFF777777),
+          ),
+          ColorScheme.dark(
+            primary: Color(0xFFBDBDBD),
+            onSurface: Colors.white,
+            surface: Colors.black,
+            surfaceContainerHighest: Colors.black,
+            outlineVariant: Color(0xFF777777),
+          ),
+        ];
+        for (final scheme in schemes) {
           await _mount(
             tester,
             _state(),
-            AppRangeSlider(
-              values: _initialRange,
-              color: _fill,
-              onChanged: (_) {},
-            ),
-            direction: direction,
+            AppSlider(value: 0.4, onChanged: (_) {}),
+            reduceMotion: true,
+            scheme: scheme,
           );
-          final range = find.byType(RangeSlider);
-          final rect = tester.getRect(range);
-          final rtl = direction == TextDirection.rtl;
-          final start = handle == Thumb.start;
-          final towardFill = start != rtl ? 1 : -1;
-          final initial = start ? _initialRange.start : _initialRange.end;
-          final gesture = await tester.startGesture(
-            Offset(rect.left + _headX(initial, rtl: rtl), rect.center.dy),
-          );
-          await gesture.moveBy(Offset(-36.0 * towardFill, 0));
-          await tester.pump(const Duration(milliseconds: 20));
-          final values = tester.widget<RangeSlider>(range).values;
-          final value = start ? values.start : values.end;
-          expect(value, start ? lessThan(initial) : greaterThan(initial));
-          _expectTaper(
+          await tester.pumpAndSettle();
+          _expectDonut(
             await _raster(tester),
-            _headX(value, rtl: rtl),
-            towardFill,
+            0.4,
+            ringColor: scheme.onSurface,
+            holeColor: scheme.surface,
           );
-          await gesture.up();
+          expect(tester.binding.transientCallbackCount, 0);
           await tester.pumpWidget(const SizedBox.shrink());
-        });
-      }
-    }
+        }
+      },
+    );
   });
 }

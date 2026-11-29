@@ -1,0 +1,223 @@
+import 'dart:convert';
+
+import 'package:ffmpegpp_gui/models/models.dart';
+import 'package:ffmpegpp_gui/pages/legacy_pipeline_preview_page.dart';
+import 'package:ffmpegpp_gui/providers/app_state.dart';
+import 'package:ffmpegpp_gui/services/config_service.dart';
+import 'package:ffmpegpp_gui/theme/app_theme.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+
+class _PreviewConfig extends ConfigService {
+  final settings = AppConfig()
+    ..language = 'en'
+    ..aiEnabled = true
+    ..autosaveEnabled = true
+    ..cardStyle = 'gray';
+  @override
+  AppConfig get config => settings;
+  @override
+  void dispose() {}
+}
+
+class _PreviewState extends AppState {
+  final settings = _PreviewConfig();
+  @override
+  ConfigService get configService => settings;
+}
+
+PipelineGraph _fixture() => PipelineGraph(
+  nodes: [
+    PipelineNode(
+      id: 'raw',
+      type: PipelineStepType.unknown,
+      unknownTypeId: 219,
+      params: {
+        'vendor': {
+          'nested': [1, true, null, 'opaque value'],
+        },
+      },
+    ),
+    PipelineNode(
+      id: 'gate',
+      type: PipelineStepType.start,
+      gateType: 'and',
+      params: {'threshold': 3},
+    ),
+  ],
+  connections: [
+    PipelineConnection(
+      id: 'control-wire',
+      fromNodeId: 'raw',
+      toNodeId: 'gate',
+      kind: 'control',
+    ),
+  ],
+  logicBlocks: [
+    LogicBlock(
+      id: 'loop',
+      type: LogicBlockType.loop,
+      name: 'Repeat selection',
+      childNodeIds: ['raw', 'gate'],
+      params: {
+        'count': 3,
+        'extra': [false, 'kept'],
+      },
+    ),
+  ],
+);
+
+Future<void> _mount(
+  WidgetTester tester, {
+  required PipelineGraph graph,
+  required ValueChanged<bool?> onResult,
+  double width = 1000,
+  double height = 950,
+  double textScale = 1,
+  bool dark = true,
+}) async {
+  tester.view.physicalSize = Size(width, height);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final state = _PreviewState();
+  addTearDown(() async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    state.dispose();
+  });
+  await tester.pumpWidget(
+    ChangeNotifierProvider<AppState>.value(
+      value: state,
+      child: MaterialApp(
+        theme: dark
+            ? AppTheme.dark(glassEffect: 'none')
+            : AppTheme.light(glassEffect: 'none'),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            disableAnimations: true,
+            textScaler: TextScaler.linear(textScale),
+          ),
+          child: child!,
+        ),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () async => onResult(
+                await Navigator.push<bool>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => LegacyPipelinePreviewPage(
+                      graph: graph,
+                      name: 'Legacy example',
+                      description: 'Original description',
+                    ),
+                  ),
+                ),
+              ),
+              child: const Text('Open preview'),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.tap(find.text('Open preview'));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets(
+    'short landscape at 2x text keeps browsing and conversion usable',
+    (tester) async {
+      bool? result;
+      await _mount(
+        tester,
+        graph: _fixture(),
+        onResult: (value) => result = value,
+        width: 650,
+        height: 390,
+        textScale: 2,
+      );
+      await tester.tap(find.text('Connections (1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('1. Logic control flow'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('legacy-preview-convert')));
+      await tester.pumpAndSettle();
+      expect(result, isTrue);
+    },
+  );
+
+  testWidgets(
+    'preview exposes raw nodes, control connections and logic without editing',
+    (tester) async {
+      final graph = _fixture();
+      final before = jsonEncode(graph.toJson());
+      bool? result;
+      await _mount(tester, graph: graph, onResult: (value) => result = value);
+      expect(find.text('Legacy config · Read-only preview'), findsOneWidget);
+      expect(find.text('Original description'), findsOneWidget);
+      expect(find.text('Original type ID: 219'), findsOneWidget);
+      expect(find.textContaining('opaque value'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+      expect(find.byType(Slider), findsNothing);
+      expect(find.byType(Switch), findsNothing);
+      final state = Provider.of<AppState>(
+        tester.element(find.byType(LegacyPipelinePreviewPage)),
+        listen: false,
+      );
+      expect(state.mcpOnSave, isNull);
+      expect(state.mcpOnModifyNode, isNull);
+      await tester.tap(find.text('Connections (1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('1. Logic control flow'), findsOneWidget);
+      expect(find.text('ID: control-wire'), findsOneWidget);
+      expect(find.textContaining('From: Unknown (raw)'), findsOneWidget);
+      expect(find.textContaining('To: AND (gate)'), findsOneWidget);
+      await tester.tap(find.text('Logic blocks (1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('1. Loop · Repeat selection'), findsOneWidget);
+      expect(find.textContaining('"count": 3'), findsOneWidget);
+      expect(
+        find.textContaining('Child nodes: Unknown (raw), AND (gate)'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      expect(result, isFalse);
+      expect(jsonEncode(graph.toJson()), before);
+    },
+  );
+
+  testWidgets('only explicit convert returns true and graph stays intact', (
+    tester,
+  ) async {
+    final graph = _fixture();
+    final before = jsonEncode(graph.toJson());
+    bool? result;
+    await _mount(tester, graph: graph, onResult: (value) => result = value);
+    await tester.tap(find.byKey(const ValueKey('legacy-preview-convert')));
+    await tester.pumpAndSettle();
+    expect(result, isTrue);
+    expect(jsonEncode(graph.toJson()), before);
+  });
+
+  testWidgets('back returns false in compact light theme with larger text', (
+    tester,
+  ) async {
+    bool? result;
+    await _mount(
+      tester,
+      graph: _fixture(),
+      onResult: (value) => result = value,
+      width: 390,
+      textScale: 1.3,
+      dark: false,
+    );
+    await tester.tap(find.text('Connections (1)'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(result, isFalse);
+  });
+}

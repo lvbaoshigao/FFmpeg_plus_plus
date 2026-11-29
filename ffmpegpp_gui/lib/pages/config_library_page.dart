@@ -21,6 +21,7 @@ import '../theme/app_strings.dart';
 import '../widgets/adaptive_top_bar.dart';
 import '../widgets/app_alert_dialog.dart';
 import '../widgets/app_card.dart';
+import '../widgets/app_icon.dart';
 import '../widgets/app_slider.dart';
 import '../widgets/fppx_password.dart';
 import '../widgets/glass_panel.dart';
@@ -32,6 +33,7 @@ import '../widgets/mobile_ui.dart';
 // 统一下拉/弹出菜单样式（圆角 14 + 200ms 缩放展开，替代 PopupMenuButton）
 import '../widgets/option_menu_bar.dart';
 import '../widgets/toast.dart';
+import 'legacy_pipeline_preview_page.dart';
 import 'pipeline_editor_page.dart';
 import 'quick_config_page.dart';
 
@@ -56,8 +58,11 @@ class _ConfigEntry {
   DateTime updatedAt;
 
   /// 导出用的文件格式：'legacy' = 旧版 FPPX（gzip+JSON），'v2' = 新版模块化二进制。
-  /// 库内部始终存 JSON 图，此字段只决定导出 .fppx 时走哪种格式。
+  /// 旧版仅可兼容查看；转换为 v2 副本后才能编辑。
   String format;
+
+  // Keep loaded legacy records intact, including fields this version cannot read.
+  Map<String, dynamic>? _storedJson;
 
   _ConfigEntry({
     required this.id,
@@ -65,30 +70,37 @@ class _ConfigEntry {
     required this.graph,
     this.description = '',
     DateTime? updatedAt,
-    this.format = 'legacy',
+    this.format = 'v2',
   }) : updatedAt = updatedAt ?? DateTime.now();
 
-  Map<String, dynamic> toJson() => {
-    'id': id,
-    'name': name,
-    'graph': graph.toJson(),
-    'description': description,
-    'updated_at': updatedAt.toIso8601String(),
-    'format': format,
-  };
+  Map<String, dynamic> toJson() => format != 'v2' && _storedJson != null
+      ? PipelineNode.deepCopyMap(_storedJson!)
+      : {
+          ...?_storedJson,
+          'id': id,
+          'name': name,
+          'graph': _storedJson?['graph'] ?? graph.toJson(),
+          'description': description,
+          'updated_at': updatedAt.toIso8601String(),
+          'format': format,
+        };
 
-  factory _ConfigEntry.fromJson(Map<String, dynamic> json) => _ConfigEntry(
-    id: json['id'] as String? ?? _uuid.v4(),
-    name: json['name'] as String? ?? '',
-    graph: json['graph'] != null
-        ? PipelineGraph.fromJson(json['graph'] as Map<String, dynamic>)
-        : PipelineGraph(),
-    description: json['description'] as String? ?? '',
-    updatedAt: json['updated_at'] != null
-        ? DateTime.tryParse(json['updated_at'] as String) ?? DateTime.now()
-        : DateTime.now(),
-    format: json['format'] as String? ?? 'legacy',
-  );
+  factory _ConfigEntry.fromJson(Map<String, dynamic> json) {
+    final entry = _ConfigEntry(
+      id: json['id'] as String? ?? _uuid.v4(),
+      name: json['name'] as String? ?? '',
+      graph: json['graph'] != null
+          ? PipelineGraph.fromJson(json['graph'] as Map<String, dynamic>)
+          : PipelineGraph(),
+      description: json['description'] as String? ?? '',
+      updatedAt: json['updated_at'] != null
+          ? DateTime.tryParse(json['updated_at'] as String) ?? DateTime.now()
+          : DateTime.now(),
+      format: json['format'] as String? ?? 'legacy',
+    );
+    entry._storedJson = PipelineNode.deepCopyMap(json);
+    return entry;
+  }
 }
 
 class ConfigLibraryPage extends StatefulWidget {
@@ -101,6 +113,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
   final List<_ConfigEntry> _configs = [];
   final List<QuickConfig> _quickConfigs = [];
   bool _loaded = false;
+  bool _savingNewEntry = false;
   int _tabIndex = 0; // 0=节点编辑器配置, 1=快捷配置
 
   @override
@@ -143,96 +156,51 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
     final scheme = Theme.of(context).colorScheme;
     final zh = AppStrings.of(context.read<AppState>().config.language).isZh;
     final nameCtrl = TextEditingController(text: zh ? '新配置' : 'New Config');
-
     showDialog(
       context: context,
       animationStyle: MediaQuery.disableAnimationsOf(context)
           ? AnimationStyle.noAnimation
           : null,
-      builder: (ctx) {
-        // 新建时选择文件版本：新版为 v2 模块化二进制（Beta），旧版完全兼容历史行为
-        var newFormat = false;
-        return StatefulBuilder(
-          builder: (ctx, setDialogState) => AppAlertDialog(
-            scrollable: true,
-            icon: Icon(Icons.add_circle_outline, color: scheme.primary),
-            title: Text(zh ? '新建配置' : 'New Config'),
-            content: SizedBox(
-              width: 360,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: nameCtrl,
-                    autofocus: true,
-                    decoration: InputDecoration(
-                      labelText: zh ? '配置名称' : 'Config Name',
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                    ),
-                    style: TextStyle(fontSize: 14, color: scheme.onSurface),
-                    onSubmitted: (_) {
-                      Navigator.pop(ctx);
-                      _createEntry(nameCtrl.text, zh, newFormat: newFormat);
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  OptionMenuBar<bool>(
-                    label: zh ? '文件格式' : 'File format',
-                    value: newFormat,
-                    triggerHeight: 44,
-                    items: [
-                      OptionItem(
-                        false,
-                        zh ? '旧版' : 'Legacy',
-                        icon: Icons.history,
-                      ),
-                      OptionItem(
-                        true,
-                        zh ? '新版 Beta' : 'New Beta',
-                        icon: Icons.auto_awesome,
-                      ),
-                    ],
-                    onChanged: (value) =>
-                        setDialogState(() => newFormat = value),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    newFormat
-                        ? (zh
-                              ? '模块化二进制格式，导出前深度校验；旧版软件无法读取'
-                              : 'Modular binary with deep validation; not readable by older builds')
-                        : (zh
-                              ? '与历史版本完全兼容的经典格式'
-                              : 'Classic format, fully compatible'),
-                    style: TextStyle(fontSize: 11, color: scheme.outline),
-                  ),
-                ],
+      builder: (ctx) => AppAlertDialog(
+        scrollable: true,
+        icon: AppIcon(Icons.add_circle_outline, color: scheme.primary),
+        title: Text(zh ? '新建配置' : 'New Config'),
+        content: SizedBox(
+          width: 360,
+          child: TextField(
+            controller: nameCtrl,
+            autofocus: true,
+            decoration: InputDecoration(
+              labelText: zh ? '配置名称' : 'Config Name',
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
               ),
             ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: Text(zh ? '取消' : 'Cancel'),
-              ),
-              FilledButton(
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  _createEntry(nameCtrl.text, zh, newFormat: newFormat);
-                },
-                child: Text(zh ? '创建' : 'Create'),
-              ),
-            ],
+            style: TextStyle(fontSize: 14, color: scheme.onSurface),
+            onSubmitted: (_) {
+              Navigator.pop(ctx);
+              _createEntry(nameCtrl.text, zh);
+            },
           ),
-        );
-      },
-      // 统一在对话框关闭后释放：点遮罩/按 Esc 关闭时不会走任何按钮回调，
-      // 原先那几处 dispose() 都不会执行，controller 就泄漏了。
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(zh ? '取消' : 'Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _createEntry(nameCtrl.text, zh);
+            },
+            child: Text(zh ? '创建' : 'Create'),
+          ),
+        ],
+      ),
     ).whenComplete(nameCtrl.dispose);
   }
 
-  void _createEntry(String rawName, bool zh, {bool newFormat = false}) {
+  Future<void> _createEntry(String rawName, bool zh) async {
     final name = rawName.trim().isEmpty
         ? (zh ? '新配置' : 'New Config')
         : rawName.trim();
@@ -240,11 +208,40 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
       id: _uuid.v4(),
       name: name,
       graph: PipelineGraph(),
-      format: newFormat ? 'v2' : 'legacy',
+      format: 'v2',
     );
-    setState(() => _configs.add(entry));
-    _saveLibrary();
-    _openEditor(entry);
+    if (await _persistNewEntry(entry, zh) && mounted) _openEditor(entry);
+  }
+
+  Future<bool> _persistNewEntry(_ConfigEntry entry, bool zh) async {
+    if (_savingNewEntry) return false;
+    _savingNewEntry = true;
+    final storage = context.read<AppState>().configService;
+    final payload = entry.toJson();
+    try {
+      await storage.saveLibrary([..._configs.map((e) => e.toJson()), payload]);
+      // ConfigService currently absorbs write errors; verify before editing.
+      final saved = await storage.loadLibrary();
+      if (!saved.any(
+        (e) => e['id'] == entry.id && jsonEncode(e) == jsonEncode(payload),
+      )) {
+        throw const FileSystemException('Library save was not persisted');
+      }
+      if (!mounted) return false;
+      setState(() => _configs.add(entry));
+      return true;
+    } catch (_) {
+      if (mounted) {
+        showToast(
+          context,
+          zh ? '配置保存失败，请重试' : 'Could not save config. Please retry.',
+          type: ToastType.error,
+        );
+      }
+      return false;
+    } finally {
+      _savingNewEntry = false;
+    }
   }
 
   Future<void> _importQuickConfigJson(
@@ -429,7 +426,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
           // 同 project_page：不再覆盖 shape（否则会连主题的细描边一起丢掉）
           title: Row(
             children: [
-              Icon(Icons.help_outline, size: 20, color: scheme.sem.warning),
+              AppIcon(Icons.help_outline, size: 20, color: scheme.sem.warning),
               const SizedBox(width: 8),
               Text(
                 zh ? '发现未知节点' : 'Unknown Node Type',
@@ -472,7 +469,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
         builder: (ctx) => AppAlertDialog(
           title: Row(
             children: [
-              Icon(Icons.warning_amber, size: 20, color: scheme.sem.warning),
+              AppIcon(Icons.warning_amber, size: 20, color: scheme.sem.warning),
               const SizedBox(width: 8),
               Text(
                 zh ? '版本警告' : 'Version Warning',
@@ -657,7 +654,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
         return AppAlertDialog(
           title: Row(
             children: [
-              Icon(Icons.error_outline, size: 20, color: scheme.error),
+              AppIcon(Icons.error_outline, size: 20, color: scheme.error),
               const SizedBox(width: 8),
               Text(title, style: TextStyle(color: scheme.onSurface)),
             ],
@@ -690,7 +687,37 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
     );
   }
 
-  void _openEditor(_ConfigEntry entry) {
+  Future<void> _openEditor(_ConfigEntry entry) async {
+    if (entry.format != 'v2') {
+      final convert = await Navigator.of(context).push<bool>(
+        smoothRoute<bool>(
+          LegacyPipelinePreviewPage(
+            graph: entry.graph,
+            name: entry.name,
+            description: entry.description,
+          ),
+        ),
+      );
+      if (convert == true && mounted) await _convertEntry(entry);
+      return;
+    }
+    _openV2Editor(entry);
+  }
+
+  Future<void> _convertEntry(_ConfigEntry source) async {
+    final zh = AppStrings.of(context.read<AppState>().config.language).isZh;
+    final copy = _ConfigEntry(
+      id: _uuid.v4(),
+      name: '${source.name} ${zh ? '(新版副本)' : '(new format copy)'}',
+      graph: source.graph.deepCopy(),
+      description: source.description,
+      format: 'v2',
+    );
+    copy._storedJson = source.toJson();
+    if (await _persistNewEntry(copy, zh) && mounted) _openV2Editor(copy);
+  }
+
+  void _openV2Editor(_ConfigEntry entry) {
     final dummyVideo = VideoFile(
       id: 'config_${entry.id}',
       filename: entry.name,
@@ -698,10 +725,12 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
     Navigator.of(context).push(
       smoothRoute(
         PipelineEditorPage(
-          video: dummyVideo.copyWith(pipelineGraph: entry.graph),
+          video: dummyVideo.copyWith(pipelineGraph: entry.graph.deepCopy()),
           onSave: (graph) {
             setState(() {
-              entry.graph = graph;
+              entry.graph = graph.deepCopy();
+              entry._storedJson?['graph'] = entry.graph.toJson();
+              entry.format = 'v2';
               entry.updatedAt = DateTime.now();
             });
             _saveLibrary();
@@ -760,6 +789,8 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
     setState(() {
       entry.name = name;
       entry.updatedAt = DateTime.now();
+      entry._storedJson?['name'] = entry.name;
+      entry._storedJson?['updated_at'] = entry.updatedAt.toIso8601String();
     });
     _saveLibrary();
   }
@@ -769,9 +800,14 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
     final copy = _ConfigEntry(
       id: _uuid.v4(),
       name: '${entry.name} ${zh ? '(副本)' : '(copy)'}',
-      graph: entry.graph.copy(),
+      graph: entry.graph.deepCopy(),
       description: entry.description,
+      format: entry.format,
     );
+    copy._storedJson = entry.toJson()
+      ..['id'] = copy.id
+      ..['name'] = copy.name
+      ..['updated_at'] = copy.updatedAt.toIso8601String();
     setState(() => _configs.add(copy));
     _saveLibrary();
     showToast(context, zh ? '已复制' : 'Duplicated', type: ToastType.success);
@@ -785,11 +821,14 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
       title: zh ? '导出配置' : 'Export Config',
       initialDescription: entry.description,
       allowEncryption: newFormat,
+      readOnlyDescription: !newFormat,
     );
     if (opts == null || !mounted) return;
 
-    entry.description = opts.description;
-    _saveLibrary();
+    if (newFormat) {
+      entry.description = opts.description;
+      _saveLibrary();
+    }
     if (!mounted) return;
 
     // 写盘由 C++ 端完成（写前完整校验，失败不落盘）。
@@ -861,6 +900,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
     required String initialDescription,
     required bool allowEncryption,
     bool quickFormats = false,
+    bool readOnlyDescription = false,
   }) async {
     final scheme = Theme.of(context).colorScheme;
     final descCtrl = TextEditingController(text: initialDescription);
@@ -882,7 +922,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
           return AppAlertDialog(
             title: Row(
               children: [
-                Icon(
+                AppIcon(
                   Icons.file_upload_outlined,
                   size: 20,
                   color: scheme.primary,
@@ -913,6 +953,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
                     ],
                     TextField(
                       controller: descCtrl,
+                      readOnly: readOnlyDescription,
                       maxLines: 3,
                       decoration: InputDecoration(
                         labelText: zh ? '介绍（可选）' : 'Description',
@@ -925,8 +966,8 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
                     if (!allowEncryption)
                       Text(
                         zh
-                            ? '旧版格式不支持加密；切换到新版后可启用。'
-                            : 'Legacy format cannot be encrypted. Switch to v2 to enable it.',
+                            ? '旧版按原格式导出。转换为新版副本后可编辑或加密。'
+                            : 'Export keeps the legacy format. Convert a new-format copy to edit or encrypt.',
                         style: TextStyle(
                           fontSize: 11,
                           color: scheme.onSurfaceVariant,
@@ -1149,7 +1190,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
         final colors = Theme.of(ctx).colorScheme;
         return AppAlertDialog(
           scrollable: true,
-          icon: Icon(Icons.delete_outline, color: colors.error),
+          icon: AppIcon(Icons.delete_outline, color: colors.error),
           title: Text(zh ? '确认删除' : 'Confirm Delete'),
           content: Text(
             zh ? '确定要删除「${entry.name}」吗？' : 'Delete "${entry.name}"?',
@@ -1216,7 +1257,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
         final colors = Theme.of(ctx).colorScheme;
         return AppAlertDialog(
           scrollable: true,
-          icon: Icon(Icons.delete_outline, color: colors.error),
+          icon: AppIcon(Icons.delete_outline, color: colors.error),
           title: Text(zh ? '确认删除' : 'Confirm Delete'),
           content: Text(zh ? '确定要删除「${cfg.name}」吗？' : 'Delete "${cfg.name}"?'),
           actions: [
@@ -1265,7 +1306,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
+            AppIcon(
               Icons.folder_open_outlined,
               size: 48,
               color: scheme.outline.withAlpha(80),
@@ -1302,7 +1343,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
             const SizedBox(height: 16),
             FilledButton.icon(
               onPressed: _newConfig,
-              icon: const Icon(Icons.add, size: 18),
+              icon: const AppIcon(Icons.add, size: 18),
               label: Text(zh ? '新建配置' : 'New Config'),
             ),
           ],
@@ -1318,7 +1359,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
+            AppIcon(
               Icons.bolt_outlined,
               size: 48,
               color: scheme.outline.withAlpha(80),
@@ -1359,7 +1400,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
               color: scheme.primaryContainer,
               borderRadius: BorderRadius.circular(10),
             ),
-            child: Icon(
+            child: AppIcon(
               _quickTypeIcon(cfg.fileType),
               size: 20,
               color: scheme.onPrimaryContainer,
@@ -1389,7 +1430,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
                   alignment: Alignment.centerLeft,
                   child: Row(
                     children: [
-                      Icon(
+                      AppIcon(
                         _quickTypeIcon(cfg.fileType),
                         size: 11,
                         color: scheme.outline.withAlpha(100),
@@ -1411,12 +1452,12 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
             ),
           ),
           IconButton(
-            icon: Icon(Icons.edit_outlined, size: 18, color: scheme.outline),
+            icon: AppIcon(Icons.edit_outlined, size: 18, color: scheme.outline),
             tooltip: zh ? '编辑' : 'Edit',
             onPressed: () => _openQuickEditor(cfg),
           ),
           IconButton(
-            icon: Icon(
+            icon: AppIcon(
               Icons.file_upload_outlined,
               size: 18,
               color: scheme.outline,
@@ -1427,7 +1468,11 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
             onPressed: () => _exportQuickConfig(cfg),
           ),
           IconButton(
-            icon: Icon(Icons.delete_outline, size: 18, color: scheme.outline),
+            icon: AppIcon(
+              Icons.delete_outline,
+              size: 18,
+              color: scheme.outline,
+            ),
             tooltip: zh ? '删除' : 'Delete',
             onPressed: () => _deleteQuickConfig(cfg),
           ),
@@ -1657,7 +1702,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
         key: const ValueKey('configs_import_fppx'),
         onPressed: _importFppx,
         style: secondaryStyle,
-        icon: const Icon(Icons.file_download_outlined, size: 20),
+        icon: const AppIcon(Icons.file_download_outlined, size: 20),
         label: Text(zh ? '导入配置' : 'Import Config'),
       ),
     ];
@@ -1694,7 +1739,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
               minimumSize: const Size(0, 44),
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             ),
-            icon: Icon(icon, size: 20),
+            icon: AppIcon(icon, size: 20),
             label: Text(label, textAlign: TextAlign.center),
           ),
         );
@@ -1744,11 +1789,11 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
       style: _kCompactMobileTabStyle,
       items: [
         LiquidGlassTabItem(
-          icon: const Icon(Icons.account_tree_outlined),
+          icon: const AppIcon(Icons.account_tree_outlined),
           label: zh ? '节点' : 'Nodes',
         ),
         LiquidGlassTabItem(
-          icon: const Icon(Icons.bolt_outlined),
+          icon: const AppIcon(Icons.bolt_outlined),
           label: zh ? '快捷' : 'Quick',
         ),
       ],
@@ -1864,7 +1909,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
               color: scheme.primaryContainer,
               borderRadius: BorderRadius.circular(10),
             ),
-            child: Icon(
+            child: AppIcon(
               Icons.account_tree,
               size: 20,
               color: scheme.onPrimaryContainer,
@@ -1893,7 +1938,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
                   alignment: Alignment.centerLeft,
                   child: Row(
                     children: [
-                      Icon(
+                      AppIcon(
                         Icons.circle,
                         size: 6,
                         color: scheme.outline.withAlpha(100),
@@ -1904,7 +1949,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
                         style: TextStyle(fontSize: 11, color: scheme.outline),
                       ),
                       const SizedBox(width: 8),
-                      Icon(
+                      AppIcon(
                         Icons.circle,
                         size: 6,
                         color: scheme.outline.withAlpha(100),
@@ -1915,7 +1960,14 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
                         style: TextStyle(fontSize: 11, color: scheme.outline),
                       ),
                       const SizedBox(width: 8),
-                      Icon(
+                      Text(
+                        entry.format == 'v2'
+                            ? (zh ? '新版' : 'New format')
+                            : (zh ? '旧版 · 只读' : 'Legacy · Read-only'),
+                        style: TextStyle(fontSize: 11, color: scheme.outline),
+                      ),
+                      const SizedBox(width: 8),
+                      AppIcon(
                         Icons.access_time,
                         size: 11,
                         color: scheme.outline.withAlpha(100),
@@ -1950,7 +2002,21 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
             iconSize: 18,
             tooltip: zh ? '更多操作' : 'More',
             items: [
-              OptionItem('edit', zh ? '编辑' : 'Edit', icon: Icons.edit_outlined),
+              OptionItem(
+                'edit',
+                entry.format == 'v2'
+                    ? (zh ? '编辑' : 'Edit')
+                    : (zh ? '查看旧版' : 'View legacy'),
+                icon: entry.format == 'v2'
+                    ? Icons.edit_outlined
+                    : Icons.visibility_outlined,
+              ),
+              if (entry.format != 'v2')
+                OptionItem(
+                  'convert',
+                  zh ? '转换为新版副本' : 'Convert to new format copy',
+                  icon: Icons.auto_awesome,
+                ),
               OptionItem(
                 'rename',
                 zh ? '重命名' : 'Rename',
@@ -1977,6 +2043,8 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
               switch (action) {
                 case 'edit':
                   _openEditor(entry);
+                case 'convert':
+                  _convertEntry(entry);
                 case 'rename':
                   _renameEntry(entry);
                 case 'duplicate':

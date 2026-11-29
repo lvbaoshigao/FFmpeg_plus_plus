@@ -214,11 +214,15 @@ class MultiWindowService {
 
   /// 已打开的面板窗口：panel → windowId。
   static final Map<DetachedPanel, String> _openWindows = {};
+  // Failed close requests retain the ID so editor shutdown can retry them.
+  static final Set<String> _pendingDesktopCloses = {};
   static final Map<DetachedPanel, _LinuxPanelProcess> _linuxPanels = {};
   static ServerSocket? _linuxServer;
   static Directory? _linuxIpcDirectory;
   static Future<void>? _startingLinuxServer;
-  static int _linuxConnections = 0;
+  static int _linuxHostGeneration = 0;
+  static final Set<PanelProcessIpc> _linuxConnections = {};
+  static int _linuxGuestGeneration = 0;
   static String? _linuxSocketPath;
   static PanelProcessIpc? _linuxGuestConnection;
   static String? _linuxGuestSocketPath;
@@ -227,6 +231,35 @@ class MultiWindowService {
   static const String _linuxHandshakeMethod = 'ipc.handshake';
 
   static bool get supported => !isMobilePlatform;
+
+  @visibleForTesting
+  static bool? debugIsLinux;
+
+  static bool get _isLinuxForPanelLifecycle => debugIsLinux ?? Platform.isLinux;
+
+  @visibleForTesting
+  static Duration? debugLinuxHandshakeTimeout;
+
+  @visibleForTesting
+  static String? get debugLinuxSocketPath => _linuxSocketPath;
+
+  @visibleForTesting
+  static VoidCallback? debugLinuxOnConnectionAccepted;
+
+  static Duration get _linuxHandshakeTimeout =>
+      debugLinuxHandshakeTimeout ?? const Duration(seconds: 10);
+
+  @visibleForTesting
+  static void resetForTesting() {
+    _openWindows.clear();
+    _pendingDesktopCloses.clear();
+    _hostInstalled = false;
+    delegate = null;
+    debugIsLinux = null;
+    debugLinuxHandshakeTimeout = null;
+    debugLinuxOnConnectionAccepted = null;
+    debugOpenPanelOverride = null;
+  }
 
   @visibleForTesting
   static Future<String?> Function(
@@ -248,11 +281,13 @@ class MultiWindowService {
         !RegExp(r'^[A-Za-z0-9_-]{40,50}$').hasMatch(token)) {
       throw const FormatException('Invalid Linux panel process arguments');
     }
+    ++_linuxGuestGeneration;
     _linuxGuestSocketPath = socketPath;
     _linuxGuestToken = token;
   }
 
   static Future<void> disconnectLinuxGuest() async {
+    ++_linuxGuestGeneration;
     final connection = _linuxGuestConnection;
     _linuxGuestConnection = null;
     _linuxGuestSocketPath = null;
@@ -272,16 +307,38 @@ class MultiWindowService {
     return token;
   }
 
-  /// 当前进程是不是「独立面板子窗口」；是则返回它的启动参数。
-  ///
-  /// 必须在 `main()` 的最前面调用：拿不到定义（插件没注册 / 移动端 / Web）
-  /// 就按主窗口处理，绝不让它抛出去。
+  /// The `desktop_multi_window` entrypoint receives its arguments as
+  /// `[multi_window, windowId, windowArgument]` before Dart plugins are queried.
+  /// Prefer this stable launch envelope so an early method-channel race cannot
+  /// make a panel engine fall through and initialize as a second host app.
+  static const String desktopWindowEntrypoint = 'multi_window';
+
+  static bool isDesktopWindowEntrypoint(List<String> entrypointArguments) =>
+      entrypointArguments.isNotEmpty &&
+      entrypointArguments.first == desktopWindowEntrypoint;
+
+  static DetachedWindowArgs? panelArgsFromEntrypoint(
+    List<String> entrypointArguments,
+  ) {
+    if (!isDesktopWindowEntrypoint(entrypointArguments) ||
+        entrypointArguments.length < 3) {
+      return null;
+    }
+    return DetachedWindowArgs.tryParse(entrypointArguments[2]);
+  }
+
+  /// Current engine is a detached panel only if its launch envelope or native
+  /// window definition identifies one. The entrypoint-argument fast path is
+  /// used by `main` before making any platform-channel calls.
   static Future<DetachedWindowArgs?> currentWindowArgs() async {
-    if (isMobilePlatform) return null;
+    if (!supported) return null;
     try {
       final controller = await WindowController.fromCurrentEngine();
       return DetachedWindowArgs.tryParse(controller.arguments);
-    } catch (_) {
+    } catch (error, stackTrace) {
+      debugPrint(
+        'Could not read current desktop window definition: $error\n$stackTrace',
+      );
       return null;
     }
   }
@@ -289,10 +346,13 @@ class MultiWindowService {
   /// 主窗口调用一次：注册子窗口请求的唯一 handler。
   static Future<void> installHost() async {
     if (!supported || _hostInstalled) return;
-    if (Platform.isLinux) {
+    if (_isLinuxForPanelLifecycle) {
+      final generation = _linuxHostGeneration;
       try {
         await _ensureLinuxHost();
-        _hostInstalled = true;
+        if (generation == _linuxHostGeneration && _linuxServer != null) {
+          _hostInstalled = true;
+        }
       } catch (error, stack) {
         debugPrint('Could not start Linux panel IPC server: $error\n$stack');
       }
@@ -309,7 +369,12 @@ class MultiWindowService {
         if (host == null) return null;
         if (call.method == PanelMethod.closed) {
           final panel = DetachedPanel.fromId(args['panel'] as String?);
-          if (panel != null) {
+          // A replaced window can finish closing after its successor opens.
+          // Only its own registration may be removed by this notification.
+          final windowId = args['windowId'];
+          if (panel != null &&
+              windowId is String &&
+              _openWindows[panel] == windowId) {
             _openWindows.remove(panel);
             host.onPanelWindowGone(panel);
           }
@@ -333,6 +398,7 @@ class MultiWindowService {
     if (Platform.isLinux) {
       final path = _linuxGuestSocketPath;
       final token = _linuxGuestToken;
+      final generation = _linuxGuestGeneration;
       if (path == null || token == null) return null;
       final socket = await Socket.connect(
         InternetAddress(path, type: InternetAddressType.unix),
@@ -340,18 +406,38 @@ class MultiWindowService {
         timeout: const Duration(seconds: 10),
       );
       final connection = PanelProcessIpc(socket);
-      connection.onRequest = (method, args) => onPush(method, args);
-      final authenticated = await connection.invoke(
-        _linuxHandshakeMethod,
-        <String, dynamic>{'token': token},
-        const Duration(seconds: 10),
-      );
-      if (authenticated != true) {
+      try {
+        if (generation != _linuxGuestGeneration) {
+          throw StateError('Linux panel IPC connection was cancelled');
+        }
+        final previous = _linuxGuestConnection;
+        _linuxGuestConnection = connection;
+        connection.onClosed = () {
+          if (identical(_linuxGuestConnection, connection)) {
+            _linuxGuestConnection = null;
+          }
+        };
+        // Publish while handshaking so disconnect can cancel the pending RPC.
+        await previous?.close();
+        connection.onRequest = (method, args) => onPush(method, args);
+        final authenticated = await connection.invoke(
+          _linuxHandshakeMethod,
+          <String, dynamic>{'token': token},
+          _linuxHandshakeTimeout,
+        );
+        if (authenticated != true ||
+            generation != _linuxGuestGeneration ||
+            !identical(_linuxGuestConnection, connection)) {
+          throw StateError('Linux panel IPC authentication failed');
+        }
+        return null;
+      } catch (_) {
+        if (identical(_linuxGuestConnection, connection)) {
+          _linuxGuestConnection = null;
+        }
         await connection.close();
-        throw StateError('Linux panel IPC authentication failed');
+        rethrow;
       }
-      _linuxGuestConnection = connection;
-      return null;
     }
     try {
       final controller = await WindowController.fromCurrentEngine();
@@ -374,7 +460,7 @@ class MultiWindowService {
     Map<String, dynamic>? args,
   ]) async {
     if (!supported) return null;
-    if (Platform.isLinux) {
+    if (_isLinuxForPanelLifecycle) {
       final connection = _linuxGuestConnection;
       if (connection == null) return null;
       try {
@@ -385,8 +471,13 @@ class MultiWindowService {
       }
     }
     try {
+      final payload = <String, dynamic>{...?args};
+      if (method == PanelMethod.closed) {
+        final controller = await WindowController.fromCurrentEngine();
+        payload['windowId'] = controller.windowId;
+      }
       return await _hostChannel
-          .invokeMethod(method, args ?? const {})
+          .invokeMethod(method, payload)
           .timeout(const Duration(seconds: 15));
     } catch (_) {
       // 主窗口不在（例如主窗口已退出）时静默失败：子窗口不该因此崩溃。
@@ -409,27 +500,32 @@ class MultiWindowService {
     if (openPanelOverride != null) {
       return openPanelOverride(panel, lang, width, height);
     }
-    if (Platform.isLinux) {
+    if (_isLinuxForPanelLifecycle) {
       return _openLinuxPanel(panel, lang: lang, width: width, height: height);
     }
     final existing = _openWindows[panel];
     if (existing != null) {
       final controller = WindowController.fromWindowId(existing);
       try {
-        if (Platform.isLinux) {
-          await controller
-              .invokeMethod(
-                PanelPush.reactivate,
-                delegate?.panelSnapshot(panel) ?? const {},
-              )
-              .timeout(const Duration(seconds: 5));
-        }
+        await controller
+            .invokeMethod(
+              PanelPush.reactivate,
+              delegate?.panelSnapshot(panel) ?? const {},
+            )
+            .timeout(const Duration(seconds: 5));
         await controller.show();
-      } catch (_) {
-        _openWindows.remove(panel);
+        return existing;
+      } catch (error, stackTrace) {
+        debugPrint(
+          'Could not reactivate detached panel ${panel.id} '
+          '($existing): $error\n$stackTrace',
+        );
+        if (_openWindows[panel] == existing) _openWindows.remove(panel);
+        await _closeDesktopWindow(existing);
+        // Recreate below instead of returning a dead or still-suspended window.
       }
-      return _openWindows[panel];
     }
+    String? createdWindowId;
     try {
       final controller = await WindowController.create(
         WindowConfiguration(
@@ -442,17 +538,28 @@ class MultiWindowService {
           hiddenAtLaunch: true,
         ),
       );
+      if (controller.windowId.isEmpty) {
+        throw StateError('Desktop panel creation returned an empty window ID');
+      }
+      createdWindowId = controller.windowId;
       _openWindows[panel] = controller.windowId;
       await controller.show();
       return controller.windowId;
-    } catch (_) {
+    } catch (error, stackTrace) {
+      if (createdWindowId != null) {
+        if (_openWindows[panel] == createdWindowId) _openWindows.remove(panel);
+        await _closeDesktopWindow(createdWindowId);
+      }
+      debugPrint(
+        'Could not create detached panel ${panel.id}: $error\n$stackTrace',
+      );
       return null;
     }
   }
 
   /// Linux 子进程在收回面板时关闭，避免保留无界面 Flutter 进程。
   static Future<void> parkPanel(DetachedPanel panel) async {
-    if (Platform.isLinux) {
+    if (_isLinuxForPanelLifecycle) {
       await closePanel(panel);
       return;
     }
@@ -472,9 +579,12 @@ class MultiWindowService {
   /// 关闭某个面板的系统窗口。
   ///
   /// Linux 向独立面板进程发关闭指令；Windows/macOS 由子引擎关闭自己的窗口。
-  static Future<void> closePanel(DetachedPanel panel) async {
+  static Future<void> closePanel(
+    DetachedPanel panel, {
+    Duration delay = Duration.zero,
+  }) async {
     if (!supported) return;
-    if (Platform.isLinux) {
+    if (_isLinuxForPanelLifecycle) {
       final entry = _linuxPanels.remove(panel);
       if (entry == null) return;
       entry.expectedExit = true;
@@ -504,10 +614,23 @@ class MultiWindowService {
     }
     final id = _openWindows.remove(panel);
     if (id == null) return;
+    // Release the slot now; defer closing this specific window until its RPC
+    // response is delivered. A quick reopen must create a new window.
+    _pendingDesktopCloses.add(id);
+    if (delay > Duration.zero) await Future<void>.delayed(delay);
+    await _closeDesktopWindow(id);
+  }
+
+  // Close by ID even after a failed open/reactivation removed it from the map.
+  // Let the guest close its own window; destroying its shared engine from the
+  // host can terminate the entire Windows/macOS application.
+  static Future<void> _closeDesktopWindow(String id) async {
+    _pendingDesktopCloses.add(id);
     try {
       await WindowController.fromWindowId(
         id,
       ).invokeMethod(PanelPush.closeWindow).timeout(const Duration(seconds: 5));
+      _pendingDesktopCloses.remove(id);
     } catch (_) {}
   }
 
@@ -518,14 +641,21 @@ class MultiWindowService {
   /// 死掉的 State 发请求。
   static Future<void> closeAll() async {
     if (!supported) return;
-    if (Platform.isLinux) {
-      for (final panel in List<DetachedPanel>.from(_linuxPanels.keys)) {
-        await closePanel(panel);
+    final pendingCloses = List<String>.of(_pendingDesktopCloses);
+    if (_isLinuxForPanelLifecycle) {
+      try {
+        for (final panel in List<DetachedPanel>.from(_linuxPanels.keys)) {
+          await closePanel(panel);
+        }
+      } finally {
+        await _closeLinuxHost();
       }
-      await _closeLinuxHost();
     }
     for (final panel in List<DetachedPanel>.from(_openWindows.keys)) {
       await closePanel(panel);
+    }
+    for (final id in pendingCloses) {
+      await _closeDesktopWindow(id);
     }
   }
 
@@ -568,16 +698,16 @@ class MultiWindowService {
       await pending;
       return;
     }
-    final start = _startLinuxHost();
+    final start = _startLinuxHost(_linuxHostGeneration);
     _startingLinuxServer = start;
     try {
       await start;
     } finally {
-      _startingLinuxServer = null;
+      if (identical(_startingLinuxServer, start)) _startingLinuxServer = null;
     }
   }
 
-  static Future<void> _startLinuxHost() async {
+  static Future<void> _startLinuxHost(int generation) async {
     final directory = await Directory.systemTemp.createTemp('ffmpegpp-panel-');
     final path = '${directory.path}/p.sock';
     if (utf8.encode(path).length >= 100) {
@@ -589,11 +719,22 @@ class MultiWindowService {
         InternetAddress(path, type: InternetAddressType.unix),
         0,
       );
+      if (generation != _linuxHostGeneration) {
+        await server.close();
+        await directory.delete(recursive: true);
+        return;
+      }
       _linuxIpcDirectory = directory;
       _linuxSocketPath = path;
       _linuxServer = server;
       server.listen(
-        _acceptLinuxPanel,
+        (socket) {
+          if (!identical(_linuxServer, server)) {
+            socket.destroy();
+            return;
+          }
+          _acceptLinuxPanel(socket);
+        },
         onError: (Object error) {
           debugPrint('Linux panel IPC server failed: $error');
         },
@@ -605,12 +746,16 @@ class MultiWindowService {
   }
 
   static void _acceptLinuxPanel(Socket socket) {
-    if (_linuxConnections >= DetachedPanel.values.length) {
+    if (_linuxConnections.length >= DetachedPanel.values.length) {
       socket.destroy();
       return;
     }
-    _linuxConnections++;
     final connection = PanelProcessIpc(socket);
+    _linuxConnections.add(connection);
+    // A connected peer that never sends its handshake must release its slot.
+    final handshakeTimer = Timer(_linuxHandshakeTimeout, () {
+      unawaited(connection.close());
+    });
     _LinuxPanelProcess? entry;
     var authenticated = false;
     connection.onRequest = (method, args) async {
@@ -626,11 +771,14 @@ class MultiWindowService {
             .where((candidate) => _constantTimeEquals(candidate.token, token))
             .firstOrNull;
         final matched = entry;
-        if (matched == null || matched.expectedExit) {
+        if (matched == null ||
+            matched.expectedExit ||
+            matched.connection != null) {
           unawaited(Future<void>.delayed(Duration.zero, connection.close));
           return false;
         }
         authenticated = true;
+        handshakeTimer.cancel();
         matched.connection = connection;
         if (!matched.connectionReady.isCompleted) {
           matched.connectionReady.complete(connection);
@@ -662,13 +810,15 @@ class MultiWindowService {
       return result;
     };
     connection.onClosed = () {
-      _linuxConnections = math.max(0, _linuxConnections - 1);
+      handshakeTimer.cancel();
+      _linuxConnections.remove(connection);
       final current = entry;
       if (current != null && identical(current.connection, connection)) {
         current.connection = null;
         if (!current.expectedExit) current.process?.kill();
       }
     };
+    debugLinuxOnConnectionAccepted?.call();
   }
 
   static const Set<String> _linuxHostMethods = {
@@ -829,14 +979,31 @@ class MultiWindowService {
   }
 
   static Future<void> _closeLinuxHost() async {
+    ++_linuxHostGeneration;
+    _hostInstalled = false;
+    final starting = _startingLinuxServer;
+    _startingLinuxServer = null;
     final server = _linuxServer;
+    final directory = _linuxIpcDirectory;
+    final connections = List<PanelProcessIpc>.of(_linuxConnections);
     _linuxServer = null;
     _linuxSocketPath = null;
-    if (server != null) await server.close();
-    final directory = _linuxIpcDirectory;
     _linuxIpcDirectory = null;
-    if (directory != null && await directory.exists()) {
-      await directory.delete(recursive: true);
+    try {
+      if (server != null) await server.close();
+    } finally {
+      // ServerSocket.close only stops accepting; accepted sockets are separate.
+      await Future.wait(connections.map((connection) => connection.close()));
+      if (starting != null) {
+        try {
+          await starting;
+        } catch (_) {
+          // Its caller reports startup errors; stale startup owns its cleanup.
+        }
+      }
+      if (directory != null && await directory.exists()) {
+        await directory.delete(recursive: true);
+      }
     }
   }
 }

@@ -16,6 +16,7 @@ import '../theme/app_semantic_colors.dart';
 import '../theme/app_strings.dart';
 import '../widgets/adaptive_top_bar.dart';
 import '../widgets/app_alert_dialog.dart';
+import '../widgets/app_icon.dart';
 import '../widgets/container_card.dart';
 import '../widgets/fppx_password.dart';
 import '../widgets/glass_panel.dart';
@@ -23,8 +24,10 @@ import '../widgets/mobile_glass_pill.dart';
 // 生效的菜单栏位置（底部 ↔ 左右竖排导轨）：列表底部留白随之在 96 / 20 间切换
 import '../widgets/mobile_nav_scope.dart';
 import '../widgets/mobile_ui.dart';
+import '../widgets/polygon_morph_loader.dart';
 import '../widgets/toast.dart';
 import '../widgets/video_card.dart';
+import 'legacy_pipeline_preview_page.dart';
 import 'pipeline_editor_page.dart';
 import 'quick_config_page.dart';
 
@@ -257,7 +260,7 @@ class ProjectPageState extends State<ProjectPage> {
                                   fontSize: 14,
                                 ),
                                 border: InputBorder.none,
-                                prefixIcon: Icon(
+                                prefixIcon: AppIcon(
                                   Icons.search,
                                   size: 18,
                                   color: scheme.outline,
@@ -273,7 +276,7 @@ class ProjectPageState extends State<ProjectPage> {
                           : Text(s.navProjects),
                       actions: [
                         IconButton(
-                          icon: Icon(
+                          icon: AppIcon(
                             _searchVisible ? Icons.close : Icons.search,
                             size: 20,
                           ),
@@ -289,7 +292,7 @@ class ProjectPageState extends State<ProjectPage> {
                         if (state.videos.isNotEmpty ||
                             state.containers.isNotEmpty)
                           IconButton(
-                            icon: Icon(
+                            icon: AppIcon(
                               _selectedIds.length == state.videos.length &&
                                       _selectedContainerIds.length ==
                                           state.containers.length
@@ -321,7 +324,7 @@ class ProjectPageState extends State<ProjectPage> {
                         if (_selectedIds.isNotEmpty ||
                             _selectedContainerIds.isNotEmpty)
                           IconButton(
-                            icon: Icon(
+                            icon: AppIcon(
                               Icons.delete_outline,
                               size: 20,
                               color: scheme.error,
@@ -330,7 +333,7 @@ class ProjectPageState extends State<ProjectPage> {
                             onPressed: () => _deleteSelected(state),
                           ),
                         IconButton(
-                          icon: const Icon(
+                          icon: const AppIcon(
                             Icons.file_download_outlined,
                             size: 20,
                           ),
@@ -346,7 +349,7 @@ class ProjectPageState extends State<ProjectPage> {
                             tooltip: s.container,
                             onPressed: () =>
                                 _showContainerMenu(context, state, s),
-                            icon: const Icon(
+                            icon: const AppIcon(
                               Icons.create_new_folder_outlined,
                               size: 20,
                             ),
@@ -393,7 +396,7 @@ class ProjectPageState extends State<ProjectPage> {
           minimumSize: const Size(0, 48),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         ),
-        icon: const Icon(Icons.add, size: 20),
+        icon: const AppIcon(Icons.add, size: 20),
         label: Text(s.addVideo, textAlign: TextAlign.center),
       ),
     );
@@ -618,7 +621,7 @@ class ProjectPageState extends State<ProjectPage> {
           key: const ValueKey('project_exit_selection'),
           onPressed: _exitSelectionMode,
           style: secondaryStyle,
-          icon: const Icon(Icons.close, size: 20),
+          icon: const AppIcon(Icons.close, size: 20),
           label: Text(s.isZh ? '退出多选' : 'Exit selection'),
         ),
         TextButton.icon(
@@ -628,14 +631,14 @@ class ProjectPageState extends State<ProjectPage> {
             _selectedContainerIds.addAll(state.containers.map((c) => c.id));
           }),
           style: secondaryStyle,
-          icon: const Icon(Icons.select_all, size: 20),
+          icon: const AppIcon(Icons.select_all, size: 20),
           label: Text(s.selectAll),
         ),
         TextButton.icon(
           key: const ValueKey('project_invert_selection'),
           onPressed: () => _invertSelection(state),
           style: secondaryStyle,
-          icon: const Icon(Icons.flip, size: 20),
+          icon: const AppIcon(Icons.flip, size: 20),
           label: Text(s.isZh ? '反选' : 'Invert'),
         ),
         TextButton.icon(
@@ -644,7 +647,7 @@ class ProjectPageState extends State<ProjectPage> {
           style: secondaryStyle.copyWith(
             foregroundColor: WidgetStatePropertyAll(scheme.error),
           ),
-          icon: const Icon(Icons.delete_outline, size: 20),
+          icon: const AppIcon(Icons.delete_outline, size: 20),
           label: Text(s.deleteSelected),
         ),
       ];
@@ -655,7 +658,7 @@ class ProjectPageState extends State<ProjectPage> {
         key: const ValueKey('project_import_config'),
         onPressed: () => _importOrExplain(state, s),
         style: secondaryStyle,
-        icon: const Icon(Icons.file_download_outlined, size: 20),
+        icon: const AppIcon(Icons.file_download_outlined, size: 20),
         label: Text(s.isZh ? '导入配置' : 'Import Config'),
       ),
       if (state.config.editMode != 1)
@@ -663,7 +666,7 @@ class ProjectPageState extends State<ProjectPage> {
           key: const ValueKey('project_container'),
           onPressed: () => _showContainerMenu(context, state, s),
           style: secondaryStyle,
-          icon: const Icon(Icons.create_new_folder_outlined, size: 20),
+          icon: const AppIcon(Icons.create_new_folder_outlined, size: 20),
           label: Text(s.container),
         ),
     ];
@@ -694,7 +697,7 @@ class ProjectPageState extends State<ProjectPage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
+              AppIcon(
                 Icons.cloud_upload_outlined,
                 size: 64,
                 color: scheme.primary,
@@ -715,24 +718,7 @@ class ProjectPageState extends State<ProjectPage> {
     }
 
     if (state.videos.isEmpty && state.containers.isEmpty) {
-      // 移动端：提示文字垫一块中性半透明底（无实时模糊，零额外开销），
-      // 亮壁纸 / 暗壁纸上都能看清（用户反馈「空状态提示在浅色壁纸上看不清」）。
-      final dark = scheme.brightness == Brightness.dark;
-      Widget plate(Widget child) => !isMobilePlatform
-          ? child
-          : DecoratedBox(
-              decoration: BoxDecoration(
-                color:
-                    (dark ? const Color(0xFF1A1A1A) : const Color(0xFFFAFAFA))
-                        .withValues(alpha: dark ? 0.72 : 0.80),
-                borderRadius: BorderRadius.circular(24),
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: dark ? 0.14 : 0.40),
-                  width: 0.7,
-                ),
-              ),
-              child: child,
-            );
+      // 空状态直接使用页面背景，移动端不再叠加深色底板或描边。
       return Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
@@ -740,63 +726,59 @@ class ProjectPageState extends State<ProjectPage> {
             padding: isMobilePlatform
                 ? const EdgeInsets.symmetric(horizontal: 24)
                 : EdgeInsets.zero,
-            child: plate(
-              Padding(
-                padding: const EdgeInsets.all(28),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // 用户要求：空状态只保留媒体图标，不要主题色矩形底/描边。
-                    // 移动端图标用中性前景色，不混入莫奈动态色。
-                    Icon(
-                      Icons.movie_creation_outlined,
-                      size: 56,
-                      color: isMobilePlatform
-                          ? scheme.onSurface
-                          : scheme.primary,
+            child: Padding(
+              padding: const EdgeInsets.all(28),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // 用户要求：空状态只保留媒体图标，不要主题色矩形底/描边。
+                  // 移动端图标用中性前景色，不混入莫奈动态色。
+                  AppIcon(
+                    Icons.movie_creation_outlined,
+                    size: 56,
+                    color: isMobilePlatform ? scheme.onSurface : scheme.primary,
+                  ),
+                  const SizedBox(height: 24),
+                  Text(
+                    s.noVideos,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
                     ),
-                    const SizedBox(height: 24),
-                    Text(
-                      s.noVideos,
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    isMobilePlatform
+                        ? (s.isZh
+                              ? '轻点右上角 ＋ 添加视频、音频或图片'
+                              : 'Tap + at the top right to add media')
+                        : s.clickAdd,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: isMobilePlatform ? scheme.onSurface : clr,
                     ),
+                  ),
+                  if (!isMobilePlatform) ...[
                     const SizedBox(height: 8),
                     Text(
-                      isMobilePlatform
-                          ? (s.isZh
-                                ? '轻点右上角 ＋ 添加视频、音频或图片'
-                                : 'Tap + at the top right to add media')
-                          : s.clickAdd,
+                      s.dragDropHint,
                       textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: isMobilePlatform ? scheme.onSurface : clr,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: clr.withAlpha(170),
                       ),
                     ),
-                    if (!isMobilePlatform) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        s.dragDropHint,
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: clr.withAlpha(170),
-                        ),
-                      ),
-                    ],
-                    if (!isMobilePlatform) ...[
-                      const SizedBox(height: 22),
-                      _addFilesButton(
-                        state,
-                        s,
-                        scheme,
-                        key: const ValueKey('project_empty_add_files'),
-                        compact: compact,
-                      ),
-                    ],
                   ],
-                ),
+                  if (!isMobilePlatform) ...[
+                    const SizedBox(height: 22),
+                    _addFilesButton(
+                      state,
+                      s,
+                      scheme,
+                      key: const ValueKey('project_empty_add_files'),
+                      compact: compact,
+                    ),
+                  ],
+                ],
               ),
             ),
           ),
@@ -1037,7 +1019,7 @@ class ProjectPageState extends State<ProjectPage> {
           // 导致这个对话框比全局其他对话框「方一块、还没边框」。
           title: Row(
             children: [
-              Icon(Icons.help_outline, size: 20, color: scheme.sem.warning),
+              AppIcon(Icons.help_outline, size: 20, color: scheme.sem.warning),
               const SizedBox(width: 8),
               Text(
                 zh ? '发现未知节点' : 'Unknown Node Type',
@@ -1107,7 +1089,7 @@ class ProjectPageState extends State<ProjectPage> {
           return AppAlertDialog(
             title: Row(
               children: [
-                Icon(
+                AppIcon(
                   Icons.file_download_outlined,
                   size: 20,
                   color: scheme.primary,
@@ -1141,7 +1123,7 @@ class ProjectPageState extends State<ProjectPage> {
                           children: [
                             Row(
                               children: [
-                                Icon(
+                                AppIcon(
                                   Icons.error_outline,
                                   size: 16,
                                   color: scheme.error,
@@ -1206,7 +1188,7 @@ class ProjectPageState extends State<ProjectPage> {
                           children: [
                             Row(
                               children: [
-                                Icon(
+                                AppIcon(
                                   Icons.warning_amber,
                                   size: 16,
                                   color: scheme.sem.onWarningContainer,
@@ -1401,13 +1383,27 @@ class ProjectPageState extends State<ProjectPage> {
                         !fppx.isCompatible ||
                         (fppx.graph == null && !fppx.isQuick))
                     ? null
-                    : () {
-                        for (final vid in selectedVideos) {
-                          final video = state.videos.firstWhere(
-                            (v) => v.id == vid,
+                    : () async {
+                        if (!fppx.isNewFormat && fppx.graph != null) {
+                          final converted = await Navigator.of(ctx).push<bool>(
+                            smoothRoute(
+                              LegacyPipelinePreviewPage(
+                                graph: fppx.graph!.deepCopy(),
+                                name: name.replaceAll(RegExp(r'\.[^.]+$'), ''),
+                                description: fppx.description,
+                              ),
+                            ),
                           );
+                          if (converted != true || !ctx.mounted || !mounted) {
+                            return;
+                          }
+                        }
+                        var appliedCount = 0;
+                        for (final vid in selectedVideos) {
+                          final video = state.videoById(vid);
+                          if (video == null) continue;
                           if (fppx.graph != null) {
-                            final graphCopy = fppx.graph!.copy();
+                            final graphCopy = fppx.graph!.deepCopy();
                             for (final n in graphCopy.nodes) {
                               if (n.type == PipelineStepType.start) {
                                 n.params['file_media_type'] =
@@ -1441,17 +1437,22 @@ class ProjectPageState extends State<ProjectPage> {
                             );
                             state.updateVideoPipeline(vid, result.graph);
                           }
+                          appliedCount++;
                         }
                         Navigator.pop(ctx);
                         showToast(
                           context,
                           zh
-                              ? '已应用到 ${selectedVideos.length} 个视频'
-                              : 'Applied to ${selectedVideos.length} videos',
+                              ? '已应用到 $appliedCount 个视频'
+                              : 'Applied to $appliedCount videos',
                           type: ToastType.success,
                         );
                       },
-                child: Text(zh ? '应用' : 'Apply'),
+                child: Text(
+                  !fppx.isNewFormat && fppx.graph != null
+                      ? (zh ? '转换并应用新版' : 'Convert and apply new format')
+                      : (zh ? '应用' : 'Apply'),
+                ),
               ),
             ],
           );
@@ -1494,7 +1495,7 @@ class ProjectPageState extends State<ProjectPage> {
     );
   }
 
-  Future<void> _pick(AppState state) async {
+  Future<void> _pick(AppState state) => state.withMediaImport(() async {
     // v13 起 withReadStream / withData 已被移除，改为拿到 PlatformFile 后
     // 按需调用 readAsByteStream() / readAsBytes()。
     //
@@ -1506,14 +1507,14 @@ class ProjectPageState extends State<ProjectPage> {
       allowedExtensions: _exts,
     );
     await importPickedFiles(state, r);
-  }
+  });
 
   /// Processes picker results without substituting previously cached content.
   @visibleForTesting
   Future<void> importPickedFiles(
     AppState state,
     List<PlatformFile> files,
-  ) async {
+  ) => state.withMediaImport(() async {
     if (files.isEmpty) return;
     final paths = <String>[];
     for (final f in files) {
@@ -1550,7 +1551,7 @@ class ProjectPageState extends State<ProjectPage> {
       }
     }
     if (paths.isNotEmpty) await state.addVideos(paths);
-  }
+  });
 
   /// 为当前文件直接打开串行向导，并从已保存的节点链恢复配置。
   Future<void> _showQuickConfigDialog(
@@ -1787,7 +1788,7 @@ class ProjectPageState extends State<ProjectPage> {
                       padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
                       child: Row(
                         children: [
-                          Icon(
+                          AppIcon(
                             Icons.create_new_folder_outlined,
                             size: 18,
                             color: scheme.primary,
@@ -1807,7 +1808,7 @@ class ProjectPageState extends State<ProjectPage> {
                       ),
                     ),
                     ListTile(
-                      leading: Icon(
+                      leading: AppIcon(
                         Icons.create_new_folder_outlined,
                         color: scheme.primary,
                       ),
@@ -1824,7 +1825,10 @@ class ProjectPageState extends State<ProjectPage> {
                       },
                     ),
                     ListTile(
-                      leading: Icon(Icons.folder_open, color: scheme.primary),
+                      leading: AppIcon(
+                        Icons.folder_open,
+                        color: scheme.primary,
+                      ),
                       title: Text(s.containerFromFolder),
                       subtitle: Text(
                         zh
@@ -1839,7 +1843,7 @@ class ProjectPageState extends State<ProjectPage> {
                       },
                     ),
                     ListTile(
-                      leading: Icon(
+                      leading: AppIcon(
                         Icons.file_copy_outlined,
                         color: scheme.primary,
                       ),
@@ -1869,9 +1873,9 @@ class ProjectPageState extends State<ProjectPage> {
 
 /// 导入探测中的顶部提示横幅。
 /// 大文件（>100MB）的 ffprobe 首调可达数十秒，UI 一直没反馈时用户可能以为
-/// 卡死而关 app 触发 ANR；这里给一个持续旋转的图标 + 文字，让用户知道还在跑。
+/// 卡死而关 app 触发 ANR；统一实心多边形动画和文字持续反馈探测状态。
 /// 设计上不阻断用户交互（仍可滚动列表、取消多选），仅作状态可见性。
-class _ProbingBanner extends StatefulWidget {
+class _ProbingBanner extends StatelessWidget {
   final String text;
   final String hint;
   final ColorScheme scheme;
@@ -1882,53 +1886,18 @@ class _ProbingBanner extends StatefulWidget {
   });
 
   @override
-  State<_ProbingBanner> createState() => _ProbingBannerState();
-}
-
-class _ProbingBannerState extends State<_ProbingBanner>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1200),
-  );
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _ctrl
-        ..stop()
-        ..value = 0;
-    } else if (!_ctrl.isAnimating) {
-      _ctrl.repeat();
-    }
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 12, 12, 8),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: widget.scheme.primaryContainer.withAlpha(160),
+        color: scheme.primaryContainer.withAlpha(160),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: widget.scheme.primary.withAlpha(80),
-          width: 1,
-        ),
+        border: Border.all(color: scheme.primary.withAlpha(80), width: 1),
       ),
       child: Row(
         children: [
-          RotationTransition(
-            turns: _ctrl,
-            child: Icon(Icons.sync, size: 18, color: widget.scheme.primary),
-          ),
+          PolygonMorphLoader(size: 18, color: scheme.primary),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -1936,18 +1905,18 @@ class _ProbingBannerState extends State<_ProbingBanner>
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  widget.text,
+                  text,
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
-                    color: widget.scheme.onPrimaryContainer,
+                    color: scheme.onPrimaryContainer,
                   ),
                 ),
                 Text(
-                  widget.hint,
+                  hint,
                   style: TextStyle(
                     fontSize: 11,
-                    color: widget.scheme.onPrimaryContainer.withAlpha(160),
+                    color: scheme.onPrimaryContainer.withAlpha(160),
                   ),
                 ),
               ],
@@ -1966,6 +1935,7 @@ class _FppxView {
   final String configVersionStr;
   final String softwareRangeStr;
   final String description;
+  final bool isNewFormat;
   final bool isNodeEditor;
   final bool isQuick;
   final bool isCompatible;
@@ -1979,6 +1949,7 @@ class _FppxView {
     required this.configVersionStr,
     required this.softwareRangeStr,
     required this.description,
+    required this.isNewFormat,
     required this.isNodeEditor,
     required this.isQuick,
     required this.isCompatible,
@@ -2006,6 +1977,7 @@ class _FppxView {
       configVersionStr: isV2 ? 'v2 (新版)' : 'v1.2 (旧版)',
       softwareRangeStr: isV2 ? '不依赖版本号（模块化自描述）' : 'v3.x ~ v5.x',
       description: r.description,
+      isNewFormat: r.isNewFormat,
       isNodeEditor: r.mode == FppxService.modeNodeEditor && graph != null,
       isQuick: r.mode == FppxService.modeQuick,
       // C++ 端校验通过（errors 为空）即可应用；旧版软件版本区间检查也在其中

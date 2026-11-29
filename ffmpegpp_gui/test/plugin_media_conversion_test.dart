@@ -58,7 +58,7 @@ PipelineGraph _graph(
     params: {'format': format},
   );
   return PipelineGraph(
-    nodes: [start, plugin, if (after != null) after, output],
+    nodes: [start, plugin, ?after, output],
     connections: [
       PipelineConnection(id: 'a', fromNodeId: start.id, toNodeId: plugin.id),
       PipelineConnection(

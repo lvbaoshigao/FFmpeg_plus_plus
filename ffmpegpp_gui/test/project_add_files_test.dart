@@ -45,6 +45,9 @@ Future<AppState> _pumpProject(
   required bool mobile,
   required Size size,
   double textScale = 1,
+  Brightness brightness = Brightness.dark,
+  String surfaceStyle = 'gray',
+  bool borderEnabled = false,
 }) async {
   final previousMobile = debugIsMobilePlatformOverride;
   debugIsMobilePlatformOverride = mobile;
@@ -57,10 +60,12 @@ Future<AppState> _pumpProject(
   state.config
     ..language = 'en'
     ..editMode = 0
-    ..cardStyle = 'gray'
-    ..glassEffect = 'gray'
-    ..menuStyle = 'gray'
-    ..pillStyle = 'theme';
+    ..cardStyle = surfaceStyle
+    ..glassEffect = surfaceStyle
+    ..menuStyle = surfaceStyle
+    ..pillStyle = 'theme'
+    ..borderEnabled = borderEnabled
+    ..borderColor = Colors.black.toARGB32();
   addTearDown(() async {
     await tester.pumpWidget(const SizedBox.shrink());
     state.dispose();
@@ -69,7 +74,9 @@ Future<AppState> _pumpProject(
     ChangeNotifierProvider<AppState>.value(
       value: state,
       child: MaterialApp(
-        theme: AppTheme.dark(),
+        theme: brightness == Brightness.dark
+            ? AppTheme.dark()
+            : AppTheme.light(),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(
             disableAnimations: true,
@@ -77,7 +84,10 @@ Future<AppState> _pumpProject(
           ),
           child: child!,
         ),
-        home: const ProjectPage(),
+        home: const RepaintBoundary(
+          key: ValueKey('project_background'),
+          child: ColoredBox(color: Color(0xFF627985), child: ProjectPage()),
+        ),
       ),
     ),
   );
@@ -108,6 +118,53 @@ Future<int> _pixelAt(
 }
 
 void main() {
+  for (final brightness in Brightness.values) {
+    for (final style in ['theme', 'blur', 'liquid']) {
+      testWidgets(
+        'mobile empty state has no plate or border in $brightness / $style',
+        (tester) async {
+          await _pumpProject(
+            tester,
+            mobile: true,
+            size: const Size(320, 720),
+            textScale: 2,
+            brightness: brightness,
+            surfaceStyle: style,
+            borderEnabled: true,
+          );
+
+          final icon = find.byIcon(Icons.movie_creation_outlined);
+          expect(icon, findsOneWidget);
+          // Sample the empty space inside the former mobile plate. A themed
+          // fill or configurable border must not paint over the page backdrop.
+          final sample = tester.getTopLeft(icon) + const Offset(-16, 12);
+          expect(
+            await _pixelAt(
+              tester,
+              find.byKey(const ValueKey('project_background')),
+              sample,
+            ),
+            0x627985FF, // rawRgba is read in RGBA byte order.
+          );
+          expect(
+            find.ancestor(of: icon, matching: find.byType(DecoratedBox)),
+            findsNothing,
+          );
+          expect(
+            tester.widget<Icon>(icon).color,
+            Theme.of(tester.element(icon)).colorScheme.onSurface,
+          );
+          expect(find.byKey(_addKey).hitTestable(), findsOneWidget);
+          expect(
+            find.byKey(const ValueKey('project_empty_add_files')),
+            findsNothing,
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+
   testWidgets('Add File is tappable without scrolling on a narrow phone', (
     tester,
   ) async {

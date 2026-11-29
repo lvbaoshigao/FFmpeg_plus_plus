@@ -1,12 +1,13 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
-/// A native rendering of the polygon loaders in docs/polygon-morph-loader*.svg.
+/// A native rendering of the polygon loaders in make/polygon-morph-loader*.svg.
 ///
 /// Each side grows over 900 ms, from a triangle to an octagon and back, without
 /// pausing at the ends. The default constructor is solid for indeterminate work;
-/// [PolygonMorphLoader.hollow] includes the stationary app icon for startup.
+/// [PolygonMorphLoader.hollow] optionally includes a stationary app icon.
 /// Nothing paints the background. [color] defaults to the current primary color.
 ///
 /// By default the system's reduced motion preference produces a static triangle.
@@ -66,7 +67,8 @@ class _PolygonMorphLoaderState extends State<PolygonMorphLoader>
 
   void _syncAnimation() {
     final reduce =
-        MediaQuery.disableAnimationsOf(context) || (widget.reduceMotion ?? false);
+        MediaQuery.disableAnimationsOf(context) ||
+        (widget.reduceMotion ?? false);
     if (reduce) {
       _controller.stop();
       _controller.value = 0;
@@ -87,6 +89,7 @@ class _PolygonMorphLoaderState extends State<PolygonMorphLoader>
   Widget build(BuildContext context) {
     final color = widget.color ?? Theme.of(context).colorScheme.primary;
     return Semantics(
+      role: ui.SemanticsRole.loadingSpinner,
       label: widget.semanticsLabel,
       child: ExcludeSemantics(
         child: RepaintBoundary(

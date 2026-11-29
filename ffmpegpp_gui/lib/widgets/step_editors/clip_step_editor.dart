@@ -88,7 +88,7 @@ class _ClipStepEditorState extends State<ClipStepEditor> with StepEditorState<Cl
     if (!mounted) return;
     final path = await FramePreview.generatePreview(
       widget.videoPath,
-      p['start_time'] as double? ?? 0.0,
+      (p['start_time'] as num?)?.toDouble() ?? 0.0,
       width: 480,
       trace: context.read<AppState>().diagnosticTrace,
     );

@@ -58,6 +58,8 @@ void _startupLog(String msg) {
 }
 
 void main(List<String> arguments) async {
+  // Include native window/shader preflight in the two-second startup deadline.
+  final startupClock = Stopwatch()..start();
   AppWidgetsFlutterBinding();
   // Every Windows/macOS panel owns a separate engine and image cache. Apply
   // the same budget before the detached-window early return as well.
@@ -89,6 +91,15 @@ void main(List<String> arguments) async {
         socketPath: panelArgs.ipcSocketPath!,
         token: token,
       );
+      await runDetachedPanelWindow(panelArgs);
+      return;
+    }
+    if (MultiWindowService.isDesktopWindowEntrypoint(arguments)) {
+      final panelArgs = MultiWindowService.panelArgsFromEntrypoint(arguments);
+      if (panelArgs == null) {
+        stderr.writeln('Invalid desktop detached panel launch arguments');
+        return;
+      }
       await runDetachedPanelWindow(panelArgs);
       return;
     }
@@ -132,7 +143,8 @@ void main(List<String> arguments) async {
   AppState? diagnosticState;
   FlutterError.onError = (details) {
     diagnosticState?.diagnosticTrace.record(
-      'app.flutter_error', error: details.exception,
+      'app.flutter_error',
+      error: details.exception,
       details: {'hasStack': details.stack != null},
     );
     _startupLog('FLUTTER ERROR: ${details.exceptionAsString()}');
@@ -141,7 +153,8 @@ void main(List<String> arguments) async {
   };
   PlatformDispatcher.instance.onError = (error, stack) {
     diagnosticState?.diagnosticTrace.record(
-      'app.platform_error', error: error,
+      'app.platform_error',
+      error: error,
       details: {'hasStack': stack.toString().isNotEmpty},
     );
     _startupLog('PLATFORM ERROR: $error');
@@ -181,13 +194,15 @@ void main(List<String> arguments) async {
   // 短路的是渲染路径，不是这次预加载本身。）
   //
   // 为什么这一处**不**受「关闭预加载」门控：它必须在 `runApp` 之前发起，而此刻
-  // 配置还没读出来（`AppState.init` 要等首帧之后才 await）；而它编译的是首帧过去
+  // 配置还没读出来（`AppState.init` 在下面立即开始）；而它编译的是首帧过去
   // 之后马上就会用到的 shader，推迟到 init 之后再加载会真的闪一下（先走无 shader 的
   // 回退路径再切换）。代价侧：一次编译、一个程序对象，且在**不支持 shader 玻璃的
   // 平台整块跳过** —— 而「关闭预加载」主要使用的 Windows 桌面端正是这一类。
   if (shaderGlassSupported) {
     unawaited(OCLiquidGlassGroup.precacheShader().catchError((_) {}));
   }
+  // 立即初始化，不等加载动画；门限沿用 main 入口时钟，包含首帧前的预检。
+  final initialization = appState.init(serverPath);
   runApp(
     // 必须用 create: 而不是 .value：`.value` 的语义是「借用，不负责释放」，
     // Provider 不会 dispose 它 —— 而全仓没有任何地方调用 appState.dispose()，
@@ -196,18 +211,14 @@ void main(List<String> arguments) async {
     // 全是死代码。create: 会让 Provider 在根元素卸载时释放这个实例。
     ChangeNotifierProvider<AppState>(
       create: (_) => appState,
-      child: const FfmpegppApp(),
+      child: FfmpegppApp(startupElapsed: () => startupClock.elapsed),
     ),
   );
   _startupLog('8-runApp done');
-
-
-
-  // 后台初始化后端，UI 先显示加载画面。等待首帧完成后才启动：
-  // 首帧期间只保留 Flutter 引擎 + Splash，避免配置读取、后端 dlopen、
-  // 自定义字体读取同时发生，降低启动峰值内存并让窗口及时显示。
+  // 初始化与首帧并行；启动页不会阻塞初始化或强制停留两秒。
+  await initialization;
+  // 后续字体/壁纸及高刷新率设置仍等首帧，确保窗口 Surface 已 attach。
   await WidgetsBinding.instance.endOfFrame;
-  await appState.init(serverPath);
   _startupLog('6-AppState.init OK');
   _watchConfiguredFont(appState);
 
@@ -306,7 +317,6 @@ Future<void> _autoTuneGlass(AppState state) async {
   }
 }
 
-
 /// 预热壁纸到 ImageCache（共用固定像素预算和解码 key），
 /// 避免进入主界面瞬间解码大图卡顿。
 Future<void> _precacheWallpaper(AppState state) async {
@@ -322,8 +332,12 @@ Future<void> _precacheWallpaper(AppState state) async {
       size.width,
       size.height,
       view.devicePixelRatio,
-      disableAnimations: state.config.disableAnimations ||
-          WidgetsBinding.instance.platformDispatcher.accessibilityFeatures
+      disableAnimations:
+          state.config.disableAnimations ||
+          WidgetsBinding
+              .instance
+              .platformDispatcher
+              .accessibilityFeatures
               .disableAnimations,
     );
     // 触发解码并等待完成，使图片进入 ImageCache（后续同参数请求直接命中）
@@ -461,6 +475,7 @@ void _watchConfiguredFont(AppState state) {
     previous = family;
     unawaited(_loadConfiguredFont(family));
   }
+
   state.addListener(refresh);
   refresh();
   // AppState.dispose clears listeners with the root Provider.
@@ -471,7 +486,9 @@ Future<void> _loadConfiguredFont(String family) async {
     final directories = <Directory>[];
     if (isMobilePlatform) {
       final documents = await getApplicationDocumentsDirectory();
-      directories.add(Directory('${documents.path}${_sep}FFmpeg++${_sep}fonts'));
+      directories.add(
+        Directory('${documents.path}${_sep}FFmpeg++${_sep}fonts'),
+      );
     } else {
       directories.add(Directory('$_logDir${_sep}fonts'));
       final executable = Directory(Platform.resolvedExecutable).parent;

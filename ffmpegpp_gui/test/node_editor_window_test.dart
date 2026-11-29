@@ -4,7 +4,6 @@ import 'package:ffmpegpp_gui/platform/app_platform.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/widgets/glass_panel.dart';
-import 'package:ffmpegpp_gui/widgets/mobile_glass_pill.dart';
 import 'package:ffmpegpp_gui/widgets/node_editor_chrome.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -17,6 +16,7 @@ Future<void> _mount(
   bool mobile = false,
   EdgeInsets safeArea = EdgeInsets.zero,
   double zoomScale = 1,
+  double textScale = 1,
 }) async {
   debugIsMobilePlatformOverride = mobile;
   tester.view.physicalSize = size;
@@ -36,9 +36,11 @@ Future<void> _mount(
       child: MaterialApp(
         theme: AppTheme.dark(),
         builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(
-            context,
-          ).copyWith(padding: safeArea, viewPadding: safeArea),
+          data: MediaQuery.of(context).copyWith(
+            padding: safeArea,
+            viewPadding: safeArea,
+            textScaler: TextScaler.linear(textScale),
+          ),
           child: child!,
         ),
         home: PipelineEditorPage(
@@ -97,77 +99,314 @@ void main() {
     },
   );
 
-  testWidgets('collapse, float, resize and hide preserve the live editor', (
+  for (final size in [const Size(1440, 900), const Size(650, 420)]) {
+    testWidgets(
+      'desktop title actions stay compact at ${size.width} with large text',
+      (tester) async {
+        await _mount(tester, size, textScale: 2);
+        for (final panel in ['elements', 'properties']) {
+          final section = find.byKey(ValueKey('editor-$panel-section'));
+          final frame = tester.widget<NodeEditorPanelFrame>(
+            find.descendant(
+              of: section,
+              matching: find.byType(NodeEditorPanelFrame),
+            ),
+          );
+          expect(tester.getSize(find.byWidget(frame.header)).height, 32);
+          for (final tooltip in [
+            'Minimize',
+            'Float out',
+            'Open $panel window',
+            'Hide',
+          ]) {
+            final action = find.descendant(
+              of: section,
+              matching: find.byTooltip(tooltip),
+            );
+            expect(tester.getSize(action), const Size.square(28));
+            expect(action.hitTestable(), findsOneWidget);
+          }
+          final title = find.descendant(
+            of: section,
+            matching: find.text(
+              panel == 'elements' ? 'Elements' : 'Properties',
+            ),
+          );
+          expect(tester.widget<Text>(title).overflow, TextOverflow.ellipsis);
+          if (size.width == 1440) {
+            expect(tester.getSize(section).width, closeTo(620, 0.01));
+          }
+        }
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      },
+    );
+  }
+
+  testWidgets('desktop sidebar defaults to 380 and remains resizable', (
     tester,
   ) async {
-    await _mount(tester, const Size(1400, 900));
-    final frame = find.byType(NodeEditorPanelFrame);
-    final frameElement = frame.evaluate().single;
-    final query = find.byKey(const ValueKey('node-picker-query'));
-    final queryElement = query.evaluate().single;
-    await tester.enterText(query, 'crop');
-    await tester.pump();
+    await _mount(tester, const Size(1440, 900));
+    final elements = find.byKey(const ValueKey('editor-elements-section'));
     final properties = find.byKey(const ValueKey('editor-properties-section'));
-    final beforeProperties = tester.getSize(properties).height;
-    final elementsHeader = find.descendant(
-      of: find.byKey(const ValueKey('editor-elements-section')),
-      matching: find.text('Elements'),
-    );
-    await tester.tap(elementsHeader);
+    final handle = find.byKey(const ValueKey('editor-sidebar-resize'));
+    expect(tester.getSize(elements).width, closeTo(380, 0.01));
+    expect(tester.getSize(properties).width, closeTo(380, 0.01));
+
+    final resize = await tester.startGesture(tester.getCenter(handle));
+    await resize.moveBy(const Offset(-20, 0));
     await tester.pump();
-    expect(tester.getSize(properties).height, greaterThan(beforeProperties));
-    expect(queryElement.mounted, isTrue);
-    await tester.tap(elementsHeader);
+    final before = tester.getSize(elements).width;
+    await resize.moveBy(const Offset(-80, 0));
     await tester.pump();
-    await tester.tap(find.byTooltip('Float out'));
+    expect(tester.getSize(elements).width, closeTo(before + 80, 0.01));
+    expect(tester.getSize(properties).width, tester.getSize(elements).width);
+    await resize.moveBy(const Offset(-1000, 0));
     await tester.pump();
-    expect(frame.evaluate().single, same(frameElement));
-    final beforeWidth = tester.getSize(frame).width;
-    await tester.drag(
-      find.byKey(const ValueKey('editor-floating-panel-resize')),
-      const Offset(80, 0),
-    );
+    expect(tester.getSize(elements).width, closeTo(620, 0.01));
+    await resize.moveBy(const Offset(1000, 0));
     await tester.pump();
-    expect(tester.getSize(frame).width, greaterThan(beforeWidth));
-    expect(queryElement.mounted, isTrue);
-    await tester.tap(find.byTooltip('Hide'));
+    expect(tester.getSize(elements).width, closeTo(320, 0.01));
+    await resize.up();
     await tester.pump();
-    expect(frameElement.mounted, isTrue);
-    await tester.tap(find.byTooltip('Expand elements / properties').last);
-    await tester.pump();
-    expect(frame.evaluate().single, same(frameElement));
-    expect(tester.widget<TextField>(query).controller!.text, 'crop');
-    await tester.tap(find.byTooltip('Dock back'));
-    await tester.pump();
-    expect(frame.evaluate().single, same(frameElement));
+
+    await tester.tap(handle);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(handle);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.getSize(elements).width, closeTo(380, 0.01));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });
 
   testWidgets(
-    'short narrow desktop windows keep forms and rail actions accessible',
+    'independent panes collapse, float, resize and restore live contents',
     (tester) async {
-      await _mount(tester, const Size(650, 420));
-      final frame = find.byType(NodeEditorPanelFrame);
-      expect(tester.getSize(frame).width, greaterThanOrEqualTo(320));
-      final toolbar = find.byKey(const ValueKey('editor-desktop-toolbar'));
-      expect(
-        tester.getRect(toolbar).bottom,
-        lessThanOrEqualTo(tester.getRect(frame).top),
+      await _mount(tester, const Size(1400, 900));
+      final elements = find.byKey(const ValueKey('editor-elements-section'));
+      final properties = find.byKey(
+        const ValueKey('editor-properties-section'),
       );
-      final rail = find.byType(NodeEditorToolRail);
-      expect(
-        tester.getRect(rail).right,
-        lessThanOrEqualTo(tester.getRect(frame).left),
+      final frame = find.descendant(
+        of: elements,
+        matching: find.byType(NodeEditorPanelFrame),
       );
+      final propertyFrame = find.descendant(
+        of: properties,
+        matching: find.byType(NodeEditorPanelFrame),
+      );
+      final frameElement = frame.evaluate().single;
+      final propertyElement = propertyFrame.evaluate().single;
+      final query = find.byKey(const ValueKey('node-picker-query'));
+      final queryElement = query.evaluate().single;
+      expect(find.text('Elements / Properties'), findsNothing);
+      expect(find.byType(NodeEditorPanelFrame), findsNWidgets(2));
+      await tester.enterText(query, 'crop');
+      await tester.pump();
+      final beforeProperties = tester.getSize(properties).height;
+      await tester.tap(
+        find.descendant(of: elements, matching: find.byTooltip('Minimize')),
+      );
+      await tester.pump();
+      expect(tester.getSize(properties).height, greaterThan(beforeProperties));
+      expect(tester.getSize(elements).height, 32);
+      expect(queryElement.mounted, isTrue);
+      await tester.tap(
+        find.descendant(of: elements, matching: find.byTooltip('Expand')),
+      );
+      await tester.pump();
+      await tester.tap(
+        find.descendant(of: elements, matching: find.byTooltip('Float out')),
+      );
+      await tester.pump();
+      expect(frame.evaluate().single, same(frameElement));
+      expect(propertyFrame.evaluate().single, same(propertyElement));
+      final beforeDrag = tester.getRect(frame);
+      final propertiesBeforeDrag = tester.getRect(propertyFrame);
+      final drag = await tester.startGesture(
+        tester.getTopLeft(frame) + const Offset(50, 24),
+      );
+      await drag.moveBy(const Offset(-30, 0));
+      await tester.pump();
+      final dragOrigin = tester.getTopLeft(frame);
+      expect((dragOrigin.dx - beforeDrag.left).abs(), lessThanOrEqualTo(30));
+      await drag.moveBy(const Offset(-40, 40));
+      await tester.pump();
+      expect(tester.getTopLeft(frame), dragOrigin + const Offset(-40, 40));
+      await drag.up();
+      await tester.pump();
+      expect(tester.getRect(propertyFrame), propertiesBeforeDrag);
       final beforeWidth = tester.getSize(frame).width;
       await tester.drag(
-        find.byKey(const ValueKey('editor-overlay-panel-resize')),
-        const Offset(-24, 0),
+        find.byKey(const ValueKey('editor-elements-resize')),
+        const Offset(80, 0),
       );
       await tester.pump();
       expect(tester.getSize(frame).width, greaterThan(beforeWidth));
+      await tester.tap(
+        find.descendant(of: elements, matching: find.byTooltip('Minimize')),
+      );
+      await tester.pump();
+      expect(tester.getSize(frame).height, 32);
+      await tester.tap(
+        find.descendant(of: elements, matching: find.byTooltip('Expand')),
+      );
+      await tester.pump();
+      expect(queryElement.mounted, isTrue);
+      await tester.tap(
+        find.descendant(of: elements, matching: find.byTooltip('Hide')),
+      );
+      await tester.pump();
+      expect(frameElement.mounted, isTrue);
+      expect(propertyFrame.evaluate().single, same(propertyElement));
+      expect(
+        find.descendant(of: properties, matching: find.byTooltip('Float out')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byTooltip('Show elements').last);
+      await tester.pump();
+      expect(frame.evaluate().single, same(frameElement));
+      expect(tester.widget<TextField>(query).controller!.text, 'crop');
+      await tester.tap(
+        find.descendant(of: elements, matching: find.byTooltip('Dock back')),
+      );
+      await tester.pump();
+      expect(frame.evaluate().single, same(frameElement));
+      await tester.tap(
+        find.descendant(of: properties, matching: find.byTooltip('Float out')),
+      );
+      await tester.pump();
+      final floatingProperties = tester.getRect(propertyFrame);
+      await tester.tap(
+        find.descendant(of: elements, matching: find.byTooltip('Hide')),
+      );
+      await tester.pump();
+      expect(tester.getRect(propertyFrame), floatingProperties);
+      await tester.tap(find.byTooltip('Show elements').last);
+      await tester.pump();
+      expect(tester.getRect(propertyFrame), floatingProperties);
+      expect(propertyFrame.evaluate().single, same(propertyElement));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
+
+  for (final panel in ['elements', 'properties']) {
+    testWidgets(
+      '$panel floating position stays fixed when the docked sibling resizes',
+      (tester) async {
+        await _mount(tester, const Size(1400, 900));
+        final floating = find.byKey(ValueKey('editor-$panel-section'));
+        final sibling = find.byKey(
+          ValueKey(
+            'editor-${panel == 'elements' ? 'properties' : 'elements'}-section',
+          ),
+        );
+        await tester.tap(
+          find.descendant(of: floating, matching: find.byTooltip('Float out')),
+        );
+        await tester.pump();
+        final before = tester.getRect(floating);
+        final siblingWidth = tester.getSize(sibling).width;
+        // Use the divider portion above or below the floating pane.
+        final sidebarHandle = find.byKey(
+          const ValueKey('editor-sidebar-resize'),
+        );
+        final handleBounds = tester.getRect(sidebarHandle);
+        final dragStart = Offset(
+          handleBounds.center.dx,
+          before.top > handleBounds.top + 24
+              ? handleBounds.top + 12
+              : handleBounds.bottom - 12,
+        );
+        expect(before.contains(dragStart), isFalse);
+        await tester.dragFrom(dragStart, const Offset(60, 0));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(tester.getSize(sibling).width, lessThan(siblingWidth));
+        expect(tester.getRect(floating), before);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      },
+    );
+
+    testWidgets(
+      '$panel floating right edge follows resizing without moving its left edge',
+      (tester) async {
+        await _mount(tester, const Size(1400, 900));
+        final floating = find.byKey(ValueKey('editor-$panel-section'));
+        await tester.tap(
+          find.descendant(of: floating, matching: find.byTooltip('Float out')),
+        );
+        await tester.pump();
+        // Leave room for growth without hitting the viewport's right clamp.
+        await tester.dragFrom(
+          tester.getTopLeft(floating) + const Offset(50, 24),
+          const Offset(-200, 0),
+        );
+        await tester.pump();
+        final resize = await tester.startGesture(
+          tester.getCenter(find.byKey(ValueKey('editor-$panel-resize'))),
+        );
+        await resize.moveBy(const Offset(20, 0));
+        await tester.pump();
+        final before = tester.getRect(floating);
+        await resize.moveBy(const Offset(40, 0));
+        await tester.pump();
+        final after = tester.getRect(floating);
+        expect(after.left, closeTo(before.left, 0.01));
+        expect(after.right, closeTo(before.right + 40, 0.01));
+        await resize.up();
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      },
+    );
+  }
+
+  testWidgets(
+    'short narrow desktop panes keep forms and rail actions accessible',
+    (tester) async {
+      await _mount(tester, const Size(650, 420));
+      final elements = find.byKey(const ValueKey('editor-elements-section'));
+      final properties = find.byKey(
+        const ValueKey('editor-properties-section'),
+      );
+      final toolbar = find.byKey(const ValueKey('editor-desktop-toolbar'));
+      final rail = find.byType(NodeEditorToolRail);
+      for (final panel in [elements, properties]) {
+        expect(tester.getSize(panel).width, greaterThanOrEqualTo(320));
+        expect(
+          tester.getRect(toolbar).bottom,
+          lessThanOrEqualTo(tester.getRect(panel).top),
+        );
+        expect(
+          tester.getRect(rail).right,
+          lessThanOrEqualTo(tester.getRect(panel).left),
+        );
+      }
+      expect(
+        tester.getRect(elements).bottom,
+        lessThanOrEqualTo(tester.getRect(properties).top),
+      );
+      final beforeWidth = tester.getSize(elements).width;
+      await tester.drag(
+        find.byKey(const ValueKey('editor-elements-resize')),
+        const Offset(-24, 0),
+      );
+      await tester.pump();
+      expect(tester.getSize(elements).width, greaterThan(beforeWidth));
+      expect(tester.getSize(properties).width, tester.getSize(elements).width);
+      await tester.tap(
+        find.descendant(of: elements, matching: find.byTooltip('Hide')),
+      );
+      await tester.pump();
+      await tester.tap(find.byTooltip('Show elements').last);
+      await tester.pump();
       final hideLogic = find.byTooltip('Hide logic');
       await tester.ensureVisible(hideLogic);
       await tester.tap(hideLogic);
@@ -238,10 +477,7 @@ void main() {
               .width,
           bodyBounds.width,
         );
-        final zoom = find.ancestor(
-          of: find.byTooltip('Zoom out'),
-          matching: find.byType(MobileGlassPill),
-        );
+        final zoom = find.byKey(const ValueKey('editor-mobile-zoom-controls'));
         expect(tester.getRect(zoom).left, closeTo(safeBounds.left + 8, 0.01));
         expect(
           tester.getRect(zoom).bottom,
@@ -300,9 +536,9 @@ void main() {
   }
 
   testWidgets(
-    'mobile properties resize, float and restore the selected editor',
+    'mobile properties keep touch targets and restore with large text',
     (tester) async {
-      await _mount(tester, const Size(390, 844), mobile: true);
+      await _mount(tester, const Size(390, 844), mobile: true, textScale: 2);
       final node = find.byWidgetPredicate((widget) {
         final key = widget.key;
         return key is ValueKey<String> && key.value.startsWith('node-');
@@ -312,6 +548,18 @@ void main() {
       final frame = find.byType(NodeEditorPanelFrame);
       final element = frame.evaluate().single;
       final width = tester.getSize(frame).width;
+      for (final tooltip in [
+        'Minimize',
+        'Float out',
+        'Collapse (restore from the top bar)',
+      ]) {
+        final action = find.descendant(
+          of: frame,
+          matching: find.byTooltip(tooltip),
+        );
+        expect(tester.getSize(action), const Size.square(44));
+        expect(action.hitTestable(), findsOneWidget);
+      }
       await tester.drag(
         find.byKey(const ValueKey('editor-mobile-panel-resize')),
         const Offset(40, 0),

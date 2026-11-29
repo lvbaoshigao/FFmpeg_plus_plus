@@ -560,6 +560,9 @@ class _MobileNavRailState extends State<MobileNavRail> {
     final pluginsEnabled = context.select<AppState, bool>(
       (state) => state.config.pluginsEnabled,
     );
+    final hideLabels = context.select<AppState, bool>(
+      (state) => state.config.mobileNavHideLabels,
+    );
     final order = mobileNavOrder(pluginsEnabled: pluginsEnabled);
     final items = [
       for (final destination in order) mobileNavItem(destination, s),
@@ -712,6 +715,7 @@ class _MobileNavRailState extends State<MobileNavRail> {
                                 ),
                                 glyph: items[i].$1,
                                 label: items[i].$2,
+                                hideLabel: hideLabels,
                                 selected: i == itemIdx,
                                 selectedColor: selectedColor,
                                 unselectedColor: unselectedColor,
@@ -862,6 +866,7 @@ class _MobileNavRailState extends State<MobileNavRail> {
                             child: _NavItem(
                               glyph: items[i].$1,
                               label: items[i].$2,
+                              hideLabel: hideLabels,
                               selected: i == itemIdx,
                               selectedColor: selectedColor,
                               unselectedColor: unselectedColor,
@@ -1153,6 +1158,7 @@ class _MobileNavRailState extends State<MobileNavRail> {
 class _NavItem extends StatefulWidget {
   final TablerGlyph glyph;
   final String label;
+  final bool hideLabel;
   final bool selected;
   final Color selectedColor;
   final Color unselectedColor;
@@ -1163,6 +1169,7 @@ class _NavItem extends StatefulWidget {
     super.key,
     required this.glyph,
     required this.label,
+    required this.hideLabel,
     required this.selected,
     required this.selectedColor,
     required this.unselectedColor,
@@ -1203,20 +1210,22 @@ class _NavItemState extends State<_NavItem> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 TablerIcon(widget.glyph, size: 27, color: color),
-                const SizedBox(height: 1),
-                Text(
-                  widget.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 9,
-                    fontWeight: widget.selected
-                        ? FontWeight.w600
-                        : FontWeight.w500,
-                    color: color,
-                    height: 1.1,
+                if (!widget.hideLabel) ...[
+                  const SizedBox(height: 1),
+                  Text(
+                    widget.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 9,
+                      fontWeight: widget.selected
+                          ? FontWeight.w600
+                          : FontWeight.w500,
+                      color: color,
+                      height: 1.1,
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ),

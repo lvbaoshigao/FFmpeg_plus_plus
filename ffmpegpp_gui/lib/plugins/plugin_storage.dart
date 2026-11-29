@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -441,6 +442,7 @@ class PluginStoredRecord {
 class PluginStorage {
   final Directory root;
   Directory? _canonicalRoot;
+  final Map<String, Future<void>> _dataOperations = {};
   PluginStorage(this.root);
 
   Future<void> initialize() async {
@@ -610,7 +612,7 @@ class PluginStorage {
   Future<void> removeVersion(PluginStoredVersion version) async =>
       _deleteTree(_versionDirectory(version));
   Future<void> removeData(String pluginId) =>
-      _deleteTree(_dataDirectory(pluginId));
+      _withDataLock(pluginId, () => _deleteTree(_dataDirectory(pluginId)));
 
   Future<void> discardStaging(String relative) async {
     if (!RegExp(r'^staging/s_[a-f0-9-]{36}$').hasMatch(relative)) {
@@ -622,18 +624,19 @@ class PluginStorage {
     await _deleteTree(relative);
   }
 
-  Future<Uint8List> readData(String pluginId, String path) async {
-    final relative = validatePluginRelativePath(path);
-    final file = await _file('${_dataDirectory(pluginId)}/$relative');
-    return _readBounded(file, pluginMaxHostBytes);
-  }
+  Future<Uint8List> readData(String pluginId, String path) =>
+      _withDataLock(pluginId, () async {
+        final relative = validatePluginRelativePath(path);
+        final file = await _file('${_dataDirectory(pluginId)}/$relative');
+        return _readBounded(file, pluginMaxHostBytes);
+      });
 
   Future<void> writeData(
     String pluginId,
     String path,
     Uint8List bytes, {
     required void Function() checkActive,
-  }) async {
+  }) => _withDataLock(pluginId, () async {
     final relative = validatePluginRelativePath(path);
     if (bytes.length > pluginMaxHostBytes) {
       throw const PluginException('Host write exceeds the content budget.');
@@ -642,9 +645,10 @@ class PluginStorage {
     await _directory(base, create: true);
     final usage = await _dataUsage(base);
     final target = await _file('$base/$relative');
-    final oldLength = await target.exists() ? await target.length() : 0;
+    final exists = await target.exists();
+    final oldLength = exists ? await target.length() : 0;
     if (usage.$1 - oldLength + bytes.length > pluginMaxDataBytes ||
-        (oldLength == 0 && usage.$2 >= _maxEntries)) {
+        (!exists && usage.$2 >= _maxEntries)) {
       throw const PluginException(
         'Plugin private storage quota exceeded.',
         code: 'storage_quota',
@@ -656,6 +660,27 @@ class PluginStorage {
     }
     checkActive();
     await _atomicWrite('$base/$relative', bytes, beforeCommit: checkActive);
+  });
+
+  // Keep quota checks and their commits together, and prevent reads or uninstall
+  // cleanup from observing an atomic replacement between its two renames.
+  Future<T> _withDataLock<T>(
+    String pluginId,
+    Future<T> Function() action,
+  ) async {
+    final previous = _dataOperations[pluginId] ?? Future<void>.value();
+    final completion = Completer<void>();
+    final pending = completion.future;
+    _dataOperations[pluginId] = pending;
+    try {
+      await previous;
+      return await action();
+    } finally {
+      completion.complete();
+      if (identical(_dataOperations[pluginId], pending)) {
+        _dataOperations.remove(pluginId);
+      }
+    }
   }
 
   Future<(int, int)> _dataUsage(String relative) async {

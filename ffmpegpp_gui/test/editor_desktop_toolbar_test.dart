@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:ffmpegpp_gui/models/models.dart';
@@ -185,18 +186,32 @@ Future<void> _canvasWidth(
   double width, {
   double textScale = 1,
 }) async {
-  // Re-measure after each resize: window chrome and panel minimums can
-  // otherwise round an expanded breakpoint just below the requested width.
-  for (var attempt = 0; attempt < 4; attempt++) {
+  // Measure the actual response: the sidebar can now have a fixed default
+  // width, so canvas width is no longer proportional to the whole window.
+  harness.geometry.value = (
+    width: harness.geometry.value.width,
+    textScale: textScale,
+  );
+  await _layout(tester);
+  double? previousWindow;
+  double? previousCanvas;
+  for (var attempt = 0; attempt < 8; attempt++) {
     final current = tester.getSize(_canvasBar()).width;
-    final fraction = current / harness.geometry.value.width;
+    if ((current - width - 0.05).abs() < 0.01) return;
+    final outer = harness.geometry.value.width;
+    final slope =
+        previousWindow == null || (outer - previousWindow).abs() < 0.01
+        ? 1.0
+        : (current - previousCanvas!) / (outer - previousWindow);
+    previousWindow = outer;
+    previousCanvas = current;
     harness.geometry.value = (
-      width: harness.geometry.value.width + (width + 0.05 - current) / fraction,
+      width: outer + (width + 0.05 - current) / (slope > 0.1 ? slope : 1),
       textScale: textScale,
     );
     await _layout(tester);
-    if ((tester.getSize(_canvasBar()).width - width - 0.05).abs() < 0.01) break;
   }
+  expect(tester.getSize(_canvasBar()).width, closeTo(width + 0.05, 0.01));
 }
 
 IconButton _icon(WidgetTester tester, String tooltip) =>
@@ -225,7 +240,8 @@ void main() {
     'expanded toolbar groups consistent targets and localizes format',
     (tester) async {
       await _mount(tester, language: 'zh');
-      expect(find.text('旧版'), findsOneWidget);
+      expect(find.text('新版'), findsOneWidget);
+      expect(find.text('旧版'), findsNothing);
       expect(find.text('legacy'), findsNothing);
       expect(
         find.byKey(const ValueKey('editor-desktop-edit-actions')),
@@ -259,27 +275,34 @@ void main() {
     },
   );
 
-  testWidgets('format chip updates the actual export dialog selection', (
-    tester,
-  ) async {
-    await _mount(tester);
-    await tester.tap(_format);
-    await _layout(tester);
-    expect(find.text('New Beta'), findsOneWidget);
-    await tester.tap(find.byTooltip('Export Config'));
-    await _layout(tester);
-    final selector = find.byType(SegmentedButton<String>);
-    expect(tester.widget<SegmentedButton<String>>(selector).selected, {'v2'});
-    await tester.tap(find.text('Legacy (JSON)'));
-    await _layout(tester);
-    await tester.tap(find.text('Cancel'));
-    await _layout(tester);
-    expect(
-      find.descendant(of: _format, matching: find.text('Legacy')),
-      findsOneWidget,
-    );
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'editor exports only the current format without beta or legacy selection',
+    (tester) async {
+      await _mount(tester);
+      expect(
+        find.descendant(of: _format, matching: find.text('New')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Beta'), findsNothing);
+      await tester.tap(find.byTooltip('Export Config'));
+      await _layout(tester);
+      expect(
+        find.byKey(const ValueKey('editor-export-current-format')),
+        findsOneWidget,
+      );
+      expect(find.byType(SegmentedButton<String>), findsNothing);
+      expect(find.text('Legacy (JSON)'), findsNothing);
+      final encryption = tester.widget<Switch>(find.byType(Switch));
+      expect(encryption.onChanged, isNotNull);
+      await tester.tap(find.text('Cancel'));
+      await _layout(tester);
+      expect(
+        find.descendant(of: _format, matching: find.text('New')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'probe and logic toggles retain state through compact transitions',
@@ -362,22 +385,35 @@ void main() {
 
       Future<int?> persistedCrf(int expected) async {
         int? actual;
-        for (var attempt = 0; attempt < 100; attempt++) {
-          // Real IO completions enqueue continuations in the fake widget zone.
-          // Alternate the real event loop and pump so pending saves can finish.
+        var reading = false;
+        final key = PipelineAutosave.keyForVideo(
+          editor.video.filepath,
+          fallbackId: editor.video.id,
+        );
+        // Atomic saves need several real IO turns on busy workers. Keep
+        // pumping fake microtasks until the queued read observes the value.
+        final timeout = Stopwatch()..start();
+        while (timeout.elapsed < const Duration(seconds: 10)) {
+          if (!reading) {
+            reading = true;
+            unawaited(
+              PipelineAutosave.load(key).then((json) {
+                final node = json == null
+                    ? null
+                    : PipelineGraph.fromJson(
+                        json,
+                      ).nodes.where((node) => node.id == nodeId).firstOrNull;
+                actual = node?.params['crf'] as int?;
+                reading = false;
+              }),
+            );
+          }
+          // The queued save and read both need fake microtasks and real IO.
           await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 10)),
           );
           await tester.pump();
-          actual = await tester.runAsync<int?>(() async {
-            final json = await PipelineAutosave.load('video:desktop-toolbar');
-            if (json == null) return null;
-            final node = PipelineGraph.fromJson(
-              json,
-            ).nodes.where((node) => node.id == nodeId).firstOrNull;
-            return node?.params['crf'] as int?;
-          });
-          if (actual == expected) return actual;
+          if (!reading && actual == expected) return actual;
         }
         return actual;
       }
@@ -447,10 +483,8 @@ void main() {
       await tester.tap(find.byTooltip('More actions'));
       await _layout(tester);
       await tester.ensureVisible(_format);
-      await tester.tap(_format);
-      await _layout(tester);
       expect(
-        find.descendant(of: _format, matching: find.text('New Beta')),
+        find.descendant(of: _format, matching: find.text('New')),
         findsOneWidget,
       );
       final importAction = find.byTooltip('Load Config');

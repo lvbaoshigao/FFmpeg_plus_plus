@@ -128,8 +128,8 @@ class _NodeEditorPanelSectionState extends State<NodeEditorPanelSection> {
   );
 }
 
-/// Narrow mobile windows can scroll wide parameter forms instead of clipping
-/// their fields. Vertical scrolling remains the responsibility of each section.
+/// Narrow windows and large text can scroll wide parameter forms instead of
+/// clipping their fields. Vertical scrolling remains each section's responsibility.
 class NodeEditorPanelViewport extends StatelessWidget {
   const NodeEditorPanelViewport({super.key, required this.child});
 
@@ -140,7 +140,10 @@ class NodeEditorPanelViewport extends StatelessWidget {
     builder: (context, constraints) => SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: SizedBox(
-        width: math.max(320, constraints.maxWidth),
+        width: math.max(
+          320 * math.max(1.0, MediaQuery.textScalerOf(context).scale(14) / 14),
+          constraints.maxWidth,
+        ),
         height: constraints.maxHeight,
         child: child,
       ),

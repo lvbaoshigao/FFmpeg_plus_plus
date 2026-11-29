@@ -136,15 +136,6 @@ double mobileGlassSigma(double value, {double max = 8.0}) {
   return value.clamp(0.0, max);
 }
 
-/// 清透液态玻璃上文字 / 图标的淡反色光晕（只在清透档使用）。
-///
-/// 深色主题文字偏亮 → 淡黑色光晕；浅色主题文字偏暗 → 淡白色光晕。
-/// 不偏移、只做柔和扩散，看起来是「字更清楚」而不是「字有投影」。
-List<Shadow> clearGlassForegroundShadows(Brightness brightness) =>
-    brightness == Brightness.dark
-        ? const [Shadow(color: Color(0x73000000), blurRadius: 6)]
-        : const [Shadow(color: Color(0x99FFFFFF), blurRadius: 6)];
-
 /// 悬浮药丸 / 底栏的磨砂上限：需要 σ≈12 才有柔和雾面（卡片等仍用默认 8）。
 const double kMobileFloatingGlassMaxSigma = 14.0;
 
@@ -490,7 +481,12 @@ Widget withConfigurableBorder(
     position: DecorationPosition.foreground,
     decoration: BoxDecoration(
       borderRadius: radius,
-      border: Border.all(color: Color(cfg.color), width: cfg.width),
+      border: Border.all(
+        color: Color(cfg.color).withValues(
+          alpha: Color(cfg.color).a * MobileGlassFade.opacityOf(context),
+        ),
+        width: cfg.width,
+      ),
     ),
     child: child,
   );
@@ -617,6 +613,29 @@ class LiquidGlassPainter extends CustomPainter {
       old.edge != edge;
 }
 
+/// Fades a group of pills without putting their backdrop filters in an
+/// opacity saveLayer or replacing their stateful contents with flat replicas.
+/// Surfaces fade their foreground and blur independently in the parent scene.
+class MobileGlassFade extends InheritedWidget {
+  const MobileGlassFade({
+    super.key,
+    required this.opacity,
+    required super.child,
+  }) : assert(opacity >= 0 && opacity <= 1);
+
+  final double opacity;
+
+  static MobileGlassFade? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<MobileGlassFade>();
+
+  static double opacityOf(BuildContext context) =>
+      maybeOf(context)?.opacity ?? 1;
+
+  @override
+  bool updateShouldNotify(MobileGlassFade oldWidget) =>
+      opacity != oldWidget.opacity;
+}
+
 /// Neutral glass shared by floating mobile pills and navigation tracks.
 /// The structural rim stays visible with decorative lighting turned off.
 class MobileGlassSurface extends StatefulWidget {
@@ -646,20 +665,20 @@ class _MobileGlassSurfaceState extends State<MobileGlassSurface> {
   Object? _signature;
 
   Object _sigFor(BuildContext context) => Object.hash(
-        widget.borderRadius,
-        widget.tuning.blur,
-        widget.tuning.highlight,
-        widget.tuning.lightPos,
-        widget.tuning.edge,
-        widget.tuning.tintScale,
-        widget.opacity,
-        widget.liquid,
-        widget.accent?.toARGB32(),
-        widget.child,
-        Theme.of(context).brightness,
-        mobileGlassEffectsReducedOf(context),
-        MediaQuery.highContrastOf(context),
-      );
+    widget.borderRadius,
+    widget.tuning.blur,
+    widget.tuning.highlight,
+    widget.tuning.lightPos,
+    widget.tuning.edge,
+    widget.tuning.tintScale,
+    widget.opacity,
+    widget.liquid,
+    widget.accent?.toARGB32(),
+    widget.child,
+    Theme.of(context).brightness,
+    mobileGlassEffectsReducedOf(context),
+    MediaQuery.highContrastOf(context),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -682,13 +701,20 @@ class _MobileGlassSurfaceState extends State<MobileGlassSurface> {
     final op = widget.opacity.clamp(0.0, 1.0);
     final t = widget.tuning.tintScale.clamp(0.0, 1.8);
 
-    if (!widget.liquid) {
+    // Accessibility contrast must not depend on the user's transparency. The
+    // liquid gradient can otherwise become fully clear with opacity/clarity at
+    // their extremes, even though high contrast already disables its blur.
+    if (!widget.liquid || highContrast) {
       final density = (dark ? 0.80 : 0.74) * op * (0.85 + t * 0.12);
-      final alpha = density.clamp(dark ? 0.72 : 0.68, dark ? 0.92 : 0.90);
+      final alpha = highContrast
+          ? 1.0
+          : density.clamp(dark ? 0.72 : 0.68, dark ? 0.92 : 0.90);
       _cached = LiquidGlassBackdrop(
         borderRadius: widget.borderRadius,
-        sigma: mobileGlassSigma(widget.tuning.blur,
-            max: kMobileFloatingGlassMaxSigma),
+        sigma: mobileGlassSigma(
+          widget.tuning.blur,
+          max: kMobileFloatingGlassMaxSigma,
+        ),
         mobileMaxSigma: kMobileFloatingGlassMaxSigma,
         tuning: widget.tuning,
         opacity: op,
@@ -698,21 +724,25 @@ class _MobileGlassSurfaceState extends State<MobileGlassSurface> {
             color: baseTint.withValues(alpha: alpha),
             borderRadius: widget.borderRadius,
           ),
-          child: widget.child,
+          // Match the liquid branch so high-contrast changes retain contents.
+          child: CustomPaint(child: widget.child),
         ),
       );
       return _cached!;
     }
 
-    final topA = ((dark ? 86 : 118) * op * (0.75 + t * 0.18))
-        .round()
-        .clamp(0, 255);
-    final midA = ((dark ? 52 : 74) * op * (0.75 + t * 0.18))
-        .round()
-        .clamp(0, 255);
-    final botA = ((dark ? 34 : 52) * op * (0.75 + t * 0.18))
-        .round()
-        .clamp(0, 255);
+    final topA = ((dark ? 86 : 118) * op * (0.75 + t * 0.18)).round().clamp(
+      0,
+      255,
+    );
+    final midA = ((dark ? 52 : 74) * op * (0.75 + t * 0.18)).round().clamp(
+      0,
+      255,
+    );
+    final botA = ((dark ? 34 : 52) * op * (0.75 + t * 0.18)).round().clamp(
+      0,
+      255,
+    );
     final body = DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: widget.borderRadius,
@@ -728,9 +758,8 @@ class _MobileGlassSurfaceState extends State<MobileGlassSurface> {
         ),
         border: Border.all(
           color: Colors.white.withValues(
-            alpha: (dark ? 0.18 : 0.22) *
-                widget.tuning.edge.clamp(0.0, 2.0) *
-                op,
+            alpha:
+                (dark ? 0.18 : 0.22) * widget.tuning.edge.clamp(0.0, 2.0) * op,
           ),
           width: 0.7,
         ),
@@ -739,8 +768,9 @@ class _MobileGlassSurfaceState extends State<MobileGlassSurface> {
         foregroundPainter: LiquidGlassPainter(
           borderRadius: widget.borderRadius,
           opacity: op,
-          highlight:
-              reduced ? widget.tuning.highlight * 0.45 : widget.tuning.highlight,
+          highlight: reduced
+              ? widget.tuning.highlight * 0.45
+              : widget.tuning.highlight,
           lightPos: widget.tuning.lightPos,
           edge: reduced ? widget.tuning.edge * 0.6 : widget.tuning.edge,
         ),
@@ -749,8 +779,10 @@ class _MobileGlassSurfaceState extends State<MobileGlassSurface> {
     );
     _cached = LiquidGlassBackdrop(
       borderRadius: widget.borderRadius,
-      sigma: mobileGlassSigma(widget.tuning.blur,
-          max: kMobileFloatingGlassMaxSigma),
+      sigma: mobileGlassSigma(
+        widget.tuning.blur,
+        max: kMobileFloatingGlassMaxSigma,
+      ),
       mobileMaxSigma: kMobileFloatingGlassMaxSigma,
       tuning: widget.tuning,
       opacity: op,
@@ -876,6 +908,30 @@ class MobileGlassSelection extends StatelessWidget {
   }
 }
 
+// The live filter and optional shadow are removed for accessibility modes.
+// Keep the real contents in one keyed subtree so their State/focus survives
+// reparenting through these render-only layers.
+class _MobileGlassBackdrop extends StatefulWidget {
+  const _MobileGlassBackdrop({required this.surface, required this.tuning});
+
+  final LiquidGlassBackdrop surface;
+  final GlassTuning tuning;
+
+  @override
+  State<_MobileGlassBackdrop> createState() => _MobileGlassBackdropState();
+}
+
+class _MobileGlassBackdropState extends State<_MobileGlassBackdrop> {
+  final _contentKey = GlobalKey();
+
+  @override
+  Widget build(BuildContext context) => widget.surface._buildMobile(
+    context,
+    widget.tuning,
+    KeyedSubtree(key: _contentKey, child: widget.surface.child),
+  );
+}
+
 /// Desktop uses its prewarmed lightweight shader where available. Mobile uses
 /// a subdued rim and a single live, clipped blur when effects are enabled.
 class LiquidGlassBackdrop extends StatelessWidget {
@@ -909,11 +965,15 @@ class LiquidGlassBackdrop extends StatelessWidget {
   Widget build(BuildContext context) {
     // 高光 / 位置 / 边缘光统一从配置读，调用方无需逐个透传。
     final tuning = this.tuning ?? glassTuningOf(context);
-    if (isMobilePlatform) return _buildMobile(context, tuning);
+    if (isMobilePlatform) {
+      return _MobileGlassBackdrop(surface: this, tuning: tuning);
+    }
     final resizing = DesktopResizeScope.isResizingOf(context);
+    final fadeScope = MobileGlassFade.maybeOf(context);
+    final fade = fadeScope?.opacity ?? 1;
     final resolvedSigma = resizing
         ? 0.0
-        : effectiveGlassSigma(sigma ?? tuning.blur);
+        : effectiveGlassSigma(sigma ?? tuning.blur) * fade;
     // 图层算法注意（Skia/Windows 实测相关）：
     // 1. 这里绝不能再包 RepaintBoundary。BackdropFilter 的输入（背后场景）
     //    在 Skia 下会被光栅缓存——若外层有 RepaintBoundary，玻璃自身内容
@@ -947,23 +1007,30 @@ class LiquidGlassBackdrop extends StatelessWidget {
                 // black frost floor and default all-over interactive glow.
                 bodyMode: lgw.GlassBodyMode.clear,
                 glowIntensity: 0,
-                thickness: 10,
-                fresnelStrength: 0.35 * tuning.edge * opacity.clamp(0.0, 1.0),
+                thickness: 10 * fade,
+                fresnelStrength:
+                    0.35 * tuning.edge * opacity.clamp(0.0, 1.0) * fade,
                 blur: resolvedSigma,
                 lightAngle:
                     math.pi / 2 + tuning.lightPos.clamp(0.0, 1.0) * math.pi,
                 lightIntensity:
                     0.5 *
                     tuning.highlight.clamp(0.0, 1.6) *
-                    opacity.clamp(0.0, 1.0),
-                rimLight: tuning.edge.clamp(0.0, 2.0) * opacity.clamp(0.0, 1.0),
+                    opacity.clamp(0.0, 1.0) *
+                    fade,
+                rimLight:
+                    tuning.edge.clamp(0.0, 2.0) *
+                    opacity.clamp(0.0, 1.0) *
+                    fade,
                 saturation: 1,
                 // Keep native shader absorption/shading from drawing dark rims.
                 edgeAbsorption: 0,
                 rimShade: 0,
                 rimShadeEnds: 0,
               ),
-              child: child,
+              child: fadeScope == null
+                  ? child
+                  : Opacity(opacity: fade, child: child),
             ),
           )
         : ClipRRect(
@@ -971,15 +1038,18 @@ class LiquidGlassBackdrop extends StatelessWidget {
             child: BackdropFilter(
               enabled: resolvedSigma > 0,
               filter: cachedGlassBlur(resolvedSigma),
-              child: CustomPaint(
-                painter: LiquidGlassPainter(
-                  borderRadius: borderRadius,
-                  opacity: opacity,
-                  highlight: tuning.highlight,
-                  lightPos: tuning.lightPos,
-                  edge: tuning.edge,
+              child: Opacity(
+                opacity: fade,
+                child: CustomPaint(
+                  painter: LiquidGlassPainter(
+                    borderRadius: borderRadius,
+                    opacity: opacity,
+                    highlight: tuning.highlight,
+                    lightPos: tuning.lightPos,
+                    edge: tuning.edge,
+                  ),
+                  child: child,
                 ),
-                child: child,
               ),
             ),
           );
@@ -988,16 +1058,35 @@ class LiquidGlassBackdrop extends StatelessWidget {
       glass = DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: borderRadius,
-          boxShadow: [shadow],
+          boxShadow: [
+            shadow.copyWith(
+              color: shadow.color.withValues(alpha: shadow.color.a * fade),
+            ),
+          ],
         ),
         child: glass,
       );
     }
-    return glass;
+    if (fadeScope == null) return glass;
+    // The standard shader has a fixed rim alpha floor. Hide painting completely
+    // at zero, while preserving layout, State and the live filter identities.
+    // Visibility with maintainSize uses a paint gate, not an opacity saveLayer.
+    return Visibility(
+      visible: fade > 0,
+      maintainState: true,
+      maintainAnimation: true,
+      maintainSize: true,
+      child: glass,
+    );
   }
 
-  Widget _buildMobile(BuildContext context, GlassTuning tuning) {
+  Widget _buildMobile(
+    BuildContext context,
+    GlassTuning tuning,
+    Widget content,
+  ) {
     final reduced = mobileGlassEffectsReducedOf(context);
+    final fade = MobileGlassFade.opacityOf(context);
     final resolvedSigma = reduced
         ? 0.0
         : mobileGlassSigma(sigma ?? tuning.blur, max: mobileMaxSigma);
@@ -1010,15 +1099,18 @@ class LiquidGlassBackdrop extends StatelessWidget {
         tuning: tuning,
         opacity: opacity,
       ),
-      child: child,
+      child: content,
     );
-    // Keep the live backdrop in its parent scene and clip filter sampling.
+    // Only the painted foreground enters an opacity layer. The live filter
+    // keeps sampling the parent scene, including while the pill fades away.
+    surface = Opacity(opacity: fade, child: surface);
     surface = ClipRRect(
       borderRadius: borderRadius,
       child: resolvedSigma == 0
           ? surface
           : BackdropFilter(
-              filter: cachedGlassBlur(resolvedSigma),
+              enabled: fade > 0,
+              filter: cachedGlassBlur(resolvedSigma * fade),
               child: surface,
             ),
     );
@@ -1030,7 +1122,7 @@ class LiquidGlassBackdrop extends StatelessWidget {
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(
-              alpha: shadow.color.a.clamp(0.0, 0.24),
+              alpha: shadow.color.a.clamp(0.0, 0.24) * fade,
             ),
             blurRadius: shadow.blurRadius.clamp(0.0, 24.0),
             offset: const Offset(0, 8),

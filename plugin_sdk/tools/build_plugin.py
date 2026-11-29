@@ -7,8 +7,8 @@ The runtime/manager remain authoritative for ABI, permission and schema checks.
 import argparse
 import json
 import os
-from pathlib import Path, PurePosixPath
 import re
+from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
 import sys
@@ -16,7 +16,6 @@ import tempfile
 import zipfile
 
 SDK_ROOT = Path(__file__).resolve().parents[1]
-EXPORTS = ("Basic_info", "Node_info", "Node_editor_add", "Node_execute")
 
 
 def compact(value):
@@ -44,6 +43,33 @@ def validate_localizations(value, field_limits, where):
             if (not isinstance(text, str) or len(text) > field_limits[key] or
                     "\0" in text or (key not in ("Summary", "fun") and not text.strip())):
                 raise ValueError(where + "." + key + " contains invalid display text")
+
+
+def _package_path(value, label):
+    if not isinstance(value, str) or not value or len(value) > 240 or not re.fullmatch(r"[A-Za-z0-9_./-]+", value):
+        raise ValueError(label + " must be a portable relative package path")
+    for part in value.split("/"):
+        if part in ("", ".", "..") or part.endswith(".") or re.match(r"^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)", part, re.I):
+            raise ValueError("unsafe " + label + " path")
+    return value
+
+
+def _validate_package_paths(manifest):
+    paths = [("manifest", "manifest.json")]
+    if manifest.get("module") is not None:
+        module = _package_path(manifest["module"], "module")
+        if not module.endswith(".wasm"):
+            raise ValueError("module must name a .wasm file")
+        paths.append(("module", module))
+    icon = manifest["Basic_info"].get("Icon")
+    if icon is not None:
+        paths.append(("Icon", _package_path(icon, "Icon")))
+    for index, (label, path) in enumerate(paths):
+        key = path.casefold()
+        for other_label, other_path in paths[:index]:
+            other_key = other_path.casefold()
+            if key == other_key or key.startswith(other_key + "/") or other_key.startswith(key + "/"):
+                raise ValueError(label + " and " + other_label + " package paths conflict")
 
 
 def read_manifest(path):
@@ -81,28 +107,15 @@ def read_manifest(path):
         raise ValueError("Author must be a non-empty string of at most 120 characters")
     icon = basic.get("Icon")
     if icon is not None:
-        if not isinstance(icon, str) or not icon or "\\" in icon or ":" in icon:
-            raise ValueError("Icon must be a relative package path")
-        path = PurePosixPath(icon)
-        if path.is_absolute() or any(part in ("", ".", "..") for part in icon.split("/")):
-            raise ValueError("unsafe icon path")
-        if path.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
+        _package_path(icon, "Icon")
+        if PurePosixPath(icon).suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
             raise ValueError("Icon must use PNG, JPEG, WebP or GIF")
-        if len(icon) > 240:
-            raise ValueError("icon path is too long")
     if not isinstance(manifest.get("id"), str) or not isinstance(manifest.get("app_version"), str):
         raise ValueError("id and app_version must be strings")
     module = manifest.get("module")
-    if module is not None:
-        if not isinstance(module, str) or not module or "\\" in module or ":" in module:
-            raise ValueError("module must be a relative POSIX path")
-        path = PurePosixPath(module)
-        if path.is_absolute() or any(part in ("", ".", "..") for part in module.split("/")):
-            raise ValueError("unsafe module path")
+    _validate_package_paths(manifest)
     if manifest.get("Node_info") and not module:
         raise ValueError("nodes require a WASM module")
-    if icon is not None and module is not None and icon.casefold() == module.casefold():
-        raise ValueError("Icon and module paths must be different")
     compact(manifest)  # Reject NaN/Infinity even though Python's JSON parser accepts them.
     return manifest
 
@@ -190,6 +203,7 @@ def read_icon(example, manifest):
 
 def package_bytes(manifest, wasm=None, icon_bytes=None):
     import io
+    _validate_package_paths(manifest)
     output = io.BytesIO()
     entries = {"manifest.json": (compact(manifest) + "\n").encode("utf-8")}
     if manifest.get("module"):

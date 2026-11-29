@@ -325,6 +325,15 @@ class _SidebarState extends State<Sidebar> {
           child: InkWell(
             borderRadius: BorderRadius.circular(10),
             hoverColor: Colors.transparent,
+            splashFactory: NoSplash.splashFactory,
+            splashColor: Colors.transparent,
+            highlightColor: Colors.transparent,
+            overlayColor: WidgetStateProperty.resolveWith<Color?>((states) {
+              if (states.contains(WidgetState.pressed)) {
+                return Colors.transparent;
+              }
+              return null;
+            }),
             onTap: () => widget.onSelected(destination),
             child: LayoutBuilder(
               builder: (ctx, cons) {
