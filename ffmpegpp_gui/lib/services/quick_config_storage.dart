@@ -83,18 +83,6 @@ class QuickConfigStorage {
     return result;
   }
 
-  /// 读取单个配置；不存在或解析失败返回 null。
-  static Future<QuickConfig?> load(String id) async {
-    try {
-      final f = await _fileFor(id);
-      if (!await f.exists()) return null;
-      final json = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
-      return QuickConfig.fromJson(json);
-    } catch (_) {
-      return null;
-    }
-  }
-
   /// 保存调用时的快照。写入或替换失败会向调用方抛出，旧文件不预先删除。
   static Future<void> save(QuickConfig cfg) async {
     final id = cfg.id;

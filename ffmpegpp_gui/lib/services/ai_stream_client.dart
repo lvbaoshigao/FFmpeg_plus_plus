@@ -486,7 +486,8 @@ class RobustAiHttpClient extends ai.AIHttpClient {
     for (final entry in custom.entries) {
       put(entry.key, entry.value);
     }
-    if (custom['Authorization'] == null && custom['x-api-key'] == null) {
+    if (!merged.containsKey('authorization') &&
+        !merged.containsKey('x-api-key')) {
       put('Authorization', 'Bearer ${config.apiKey}');
     }
     for (final entry
@@ -563,7 +564,8 @@ class _AiStreamJob {
   final Map<String, String> headers;
 
   HttpClientRequest? _request;
-  StreamSubscription<String>? _subscription;
+  StreamSubscription<Object?>? _subscription;
+  Completer<void>? _errorBodyDone;
   Timer? _idleTimer;
   bool _finished = false;
   bool _receivedData = false;
@@ -685,13 +687,35 @@ class _AiStreamJob {
 
   Future<String> _readErrorBody(HttpClientResponse response) async {
     final builder = BytesBuilder(copy: false);
+    final done = Completer<void>();
+    _errorBodyDone = done;
+    void finish() {
+      if (!done.isCompleted) done.complete();
+    }
+
+    // Keep the error response under the same cancellation ownership as SSE.
+    // Cancelling a subscription does not call onDone, so _release also wakes
+    // this waiter; otherwise run() and its buffered body would remain alive.
+    final subscription = response
+        .timeout(const Duration(seconds: 15))
+        .listen(
+          (chunk) {
+            if (done.isCompleted) return;
+            builder.add(chunk);
+            if (builder.length > 64 * 1024) finish();
+          },
+          // Preserve partial error messages on a truncated response or timeout.
+          onError: (Object _, StackTrace _) => finish(),
+          onDone: finish,
+          cancelOnError: true,
+        );
+    _subscription = subscription;
     try {
-      await for (final chunk in response.timeout(const Duration(seconds: 15))) {
-        builder.add(chunk);
-        if (builder.length > 64 * 1024) break;
-      }
-    } on Object catch (_) {
-      // 报错体读到一半断了：用已经读到的部分，总比 "Unknown error" 强。
+      await done.future;
+    } finally {
+      if (identical(_errorBodyDone, done)) _errorBodyDone = null;
+      if (identical(_subscription, subscription)) _subscription = null;
+      await subscription.cancel();
     }
     return utf8.decode(builder.takeBytes(), allowMalformed: true);
   }
@@ -754,7 +778,7 @@ class _AiStreamJob {
 
   void resume() {
     _subscription?.resume();
-    if (_subscription != null) _armIdleTimer();
+    if (_subscription != null && _errorBodyDone == null) _armIdleTimer();
   }
 
   /// 下游取消订阅。
@@ -788,6 +812,11 @@ class _AiStreamJob {
     owner._jobs.remove(this);
     _request?.abort();
     _request = null;
+    final errorBodyDone = _errorBodyDone;
+    _errorBodyDone = null;
+    if (errorBodyDone != null && !errorBodyDone.isCompleted) {
+      errorBodyDone.complete();
+    }
     final subscription = _subscription;
     _subscription = null;
     return subscription?.cancel();

@@ -223,6 +223,19 @@ void main() {
       expect(_settingsSelection, findsOneWidget);
       expect(tester.getRect(_settingsSelection), generalBounds);
 
+      final ink = tester.widget<InkWell>(advanced);
+      expect(ink.splashFactory, NoSplash.splashFactory);
+      expect(ink.splashColor, Colors.transparent);
+      expect(ink.highlightColor, Colors.transparent);
+      expect(
+        ink.overlayColor!.resolve({WidgetState.pressed}),
+        Colors.transparent,
+      );
+      expect(ink.overlayColor!.resolve({WidgetState.hovered}), isNull);
+      expect(ink.overlayColor!.resolve({WidgetState.focused}), isNull);
+      expect(ink.hoverColor, isNull, reason: 'retain inherited hover feedback');
+      expect(ink.focusColor, isNull, reason: 'retain inherited focus feedback');
+
       await tester.tap(advanced);
       await tester.pump();
       expect(find.byKey(const ValueKey('pane_advanced')), findsOneWidget);

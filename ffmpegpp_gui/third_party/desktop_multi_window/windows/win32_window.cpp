@@ -161,7 +161,12 @@ bool Win32Window::Create(const std::wstring& title,
 
   UpdateTheme(window);
 
-  return OnCreate();
+  if (!OnCreate()) {
+    // Release the HWND while the derived window still handles its messages.
+    Destroy();
+    return false;
+  }
+  return true;
 }
 
 bool Win32Window::Show() {

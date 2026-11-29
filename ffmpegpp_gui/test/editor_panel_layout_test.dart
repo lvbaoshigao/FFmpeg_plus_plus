@@ -14,12 +14,20 @@ EditorPanelLayout _layout({
   bool combinedExternal = false,
   bool elementsExternal = false,
   bool propertiesExternal = false,
+  bool elementsHidden = false,
+  bool propertiesHidden = false,
+  bool elementsFloating = false,
+  bool propertiesFloating = false,
 }) => EditorPanelLayout.fromState(
   hidden: hidden,
   floating: floating,
   combinedExternal: combinedExternal,
   elementsExternal: elementsExternal,
   propertiesExternal: propertiesExternal,
+  elementsHidden: elementsHidden,
+  propertiesHidden: propertiesHidden,
+  elementsFloating: elementsFloating,
+  propertiesFloating: propertiesFloating,
 );
 
 void main() {
@@ -78,6 +86,45 @@ void main() {
         1200,
       );
     });
+
+    test(
+      'independent hidden and floating panes release only their own sidebar space',
+      () {
+        for (final layout in [
+          _layout(elementsHidden: true),
+          _layout(elementsFloating: true),
+        ]) {
+          final heights = layout.sectionHeights(
+            maxHeight: 640,
+            elementsFraction: 0.4,
+            dividerHeight: 12,
+          );
+          expect(layout.sidebarVisible, isTrue);
+          expect(heights.elements, 0);
+          expect(heights.properties, 640);
+          expect(heights.divider, 0);
+        }
+        for (final layout in [
+          _layout(propertiesHidden: true),
+          _layout(propertiesFloating: true),
+        ]) {
+          final heights = layout.sectionHeights(
+            maxHeight: 640,
+            elementsFraction: 0.4,
+            dividerHeight: 12,
+          );
+          expect(heights.elements, 640);
+          expect(heights.properties, 0);
+        }
+        expect(
+          _layout(
+            elementsHidden: true,
+            propertiesFloating: true,
+          ).sidebarVisible,
+          isFalse,
+        );
+      },
+    );
 
     test('hidden sidebar gives canvas the entire width', () {
       final layout = _layout(hidden: true);
@@ -153,7 +200,7 @@ void main() {
         const ValueKey('editor-properties-section'),
       );
       final originalPropertiesHeight = tester.getSize(properties).height;
-      final frame = find.byKey(const ValueKey('editor-panel-window'));
+      final frame = find.byKey(const ValueKey('editor-elements-window'));
       final fullCanvasWidth =
           originalWidth +
           tester.getSize(frame).width +
@@ -163,7 +210,7 @@ void main() {
       final query = find.byKey(const ValueKey('node-picker-query'));
       await tester.enterText(query, 'crop');
       await tester.pump();
-      // The combined Elements / Properties titlebar must not offer a merged system window.
+      // Each embedded pane offers only its own system window.
       expect(find.byTooltip('拖出为独立系统窗口'), findsNothing);
 
       await tester.tap(find.byTooltip('元素独立窗口'));
@@ -187,6 +234,10 @@ void main() {
       expect(find.byTooltip('元素独立窗口'), findsNothing);
       expect(find.byTooltip('属性独立窗口'), findsNothing);
       expect(frame, findsNothing);
+      expect(
+        find.byKey(const ValueKey('editor-properties-window')),
+        findsNothing,
+      );
       expect(tester.getSize(viewer).width, closeTo(fullCanvasWidth, 0.01));
       expect(tester.state(viewer), same(canvasState));
 

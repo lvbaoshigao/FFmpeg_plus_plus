@@ -140,8 +140,9 @@ class _SubtitleStepEditorState extends State<SubtitleStepEditor>
               items: List.generate(subs.length, (i) => '$i'),
               itemLabels: List.generate(subs.length, (i) {
                 final s = subs[i];
-                if (s is Map)
+                if (s is Map) {
                   return '#${s['index'] ?? i} [${s['codec'] ?? ''}] ${s['language'] ?? ''}';
+                }
                 return '#$i';
               }),
               cs: cs,

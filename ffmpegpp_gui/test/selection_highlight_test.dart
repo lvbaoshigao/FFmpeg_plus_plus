@@ -214,8 +214,22 @@ void main() {
           matching: find.byType(RepaintBoundary),
         );
         expect(localBoundaries, findsNothing);
+        // Identity opacity inside the foreground does not create a saveLayer.
+        // The backdrop itself must never sample through an opacity ancestor.
         expect(
-          find.descendant(of: _highlight, matching: find.byType(Opacity)),
+          tester
+              .widgetList<Opacity>(
+                find.descendant(of: _highlight, matching: find.byType(Opacity)),
+              )
+              .map((widget) => widget.opacity),
+          everyElement(1.0),
+        );
+        final filters = find.descendant(
+          of: _highlight,
+          matching: find.byType(BackdropFilter),
+        );
+        expect(
+          find.ancestor(of: filters, matching: find.byType(Opacity)),
           findsNothing,
         );
         await tester.pumpWidget(
@@ -246,39 +260,37 @@ void main() {
         },
       );
 
-      testWidgets(
-        'should suspend $style filtering during desktop resizing',
-        (tester) async {
-          tester.view.physicalSize = const Size(800, 600);
-          tester.view.devicePixelRatio = 1;
-          addTearDown(tester.view.reset);
-          await tester.pumpWidget(
-            _host(DesktopResizeScope(child: _sample(style: style))),
-          );
-          final element = tester.element(_highlight);
-          expect(
-            tester.widget<BackdropFilter>(find.byType(BackdropFilter)).enabled,
-            isTrue,
-          );
-          tester.view.physicalSize = const Size(900, 650);
-          await tester.pump(const Duration(milliseconds: 100));
-          expect(
-            tester
-                .widgetList<BackdropFilter>(find.byType(BackdropFilter))
-                .every((filter) => !filter.enabled),
-            isTrue,
-          );
-          expect(tester.element(_highlight), same(element));
-          await tester.pump(const Duration(milliseconds: 60));
-          expect(
-            tester.widget<BackdropFilter>(find.byType(BackdropFilter)).enabled,
-            isTrue,
-          );
-          expect(tester.takeException(), isNull);
-          await tester.pumpWidget(const SizedBox());
-        },
-        skip: !isDesktopPlatform,
-      );
+      testWidgets('should suspend $style filtering during desktop resizing', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(800, 600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          _host(DesktopResizeScope(child: _sample(style: style))),
+        );
+        final element = tester.element(_highlight);
+        expect(
+          tester.widget<BackdropFilter>(find.byType(BackdropFilter)).enabled,
+          isTrue,
+        );
+        tester.view.physicalSize = const Size(900, 650);
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(
+          tester
+              .widgetList<BackdropFilter>(find.byType(BackdropFilter))
+              .every((filter) => !filter.enabled),
+          isTrue,
+        );
+        expect(tester.element(_highlight), same(element));
+        await tester.pump(const Duration(milliseconds: 60));
+        expect(
+          tester.widget<BackdropFilter>(find.byType(BackdropFilter)).enabled,
+          isTrue,
+        );
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      }, skip: !isDesktopPlatform);
     }
 
     testWidgets('should retain a solid selection boundary in high contrast', (

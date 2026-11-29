@@ -75,14 +75,14 @@ void main() {
     tester,
   ) async {
     await openEditor(tester);
-    // 顶部工具栏保持 44；左下缩放条是次要的紧凑药丸，40 可点。
+    // 缩放药丸视觉更紧凑，所有动作仍保留至少 44dp 的命中区。
     const minTargets = {
       'Back': 44.0,
       'Undo': 44.0,
       'Toolbox': 44.0,
-      'Zoom out': 40.0,
-      'Zoom in': 40.0,
-      'Fit to canvas': 40.0,
+      'Zoom out': 44.0,
+      'Zoom in': 44.0,
+      'Fit to canvas': 44.0,
     };
     for (final MapEntry(key: label, value: minTarget) in minTargets.entries) {
       final action = find.byWidgetPredicate(
@@ -95,7 +95,12 @@ void main() {
         expect(size.width, greaterThanOrEqualTo(minTarget), reason: label);
         expect(size.height, greaterThanOrEqualTo(minTarget), reason: label);
         expect(
-          find.ancestor(of: target, matching: find.byType(MobileGlassPill)),
+          find.ancestor(
+            of: target,
+            matching: label.startsWith('Zoom') || label == 'Fit to canvas'
+                ? find.byKey(const ValueKey('editor-mobile-zoom-controls'))
+                : find.byType(MobileGlassPill),
+          ),
           findsOneWidget,
         );
       }

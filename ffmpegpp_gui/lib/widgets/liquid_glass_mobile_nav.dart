@@ -691,6 +691,9 @@ class LiquidGlassMobileNav extends StatelessWidget {
     final pluginsEnabled = context.select<AppState, bool>(
       (state) => state.config.pluginsEnabled,
     );
+    final hideLabels = context.select<AppState, bool>(
+      (state) => state.config.mobileNavHideLabels,
+    );
     final pageOrder = mobileNavOrder(pluginsEnabled: pluginsEnabled);
     final index = pageOrder.indexOf(selectedIndex);
     final items = [
@@ -710,7 +713,11 @@ class LiquidGlassMobileNav extends StatelessWidget {
         onTap: (tabIndex) => onSelected(pageOrder[tabIndex]),
         items: [
           for (final (glyph, label) in items)
-            LiquidGlassTabItem(icon: TablerIcon(glyph), label: label),
+            LiquidGlassTabItem(
+              icon: TablerIcon(glyph),
+              label: hideLabels ? null : label,
+              semanticLabel: label,
+            ),
         ],
       );
     } else {
@@ -743,6 +750,7 @@ class LiquidGlassMobileNav extends StatelessWidget {
               selectedIndex: index < 0 ? 0 : index,
               onTap: (tabIndex) => onSelected(pageOrder[tabIndex]),
               items: items,
+              hideLabels: hideLabels,
             ),
           ),
         ),
@@ -776,11 +784,13 @@ class _FlatNavBar extends StatelessWidget {
     required this.selectedIndex,
     required this.onTap,
     required this.items,
+    required this.hideLabels,
   });
 
   final int selectedIndex;
   final ValueChanged<int> onTap;
   final List<(TablerGlyph, String)> items;
+  final bool hideLabels;
 
   @override
   Widget build(BuildContext context) {
@@ -817,41 +827,47 @@ class _FlatNavBar extends StatelessWidget {
                           ),
                         ),
                       ExcludeSemantics(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            TablerIcon(
-                              items[i].$1,
-                              size: 22,
-                              color: i == selectedIndex
-                                  ? selectedColor
-                                  : scheme.onSurfaceVariant,
-                            ),
-                            const SizedBox(height: 2),
-                            Flexible(
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 2,
-                                ),
-                                child: Text(
-                                  items[i].$2,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    height: 1,
-                                    color: i == selectedIndex
-                                        ? selectedColor
-                                        : scheme.onSurfaceVariant,
-                                    fontWeight: i == selectedIndex
-                                        ? FontWeight.w600
-                                        : FontWeight.w400,
+                        child: Tooltip(
+                          message: items[i].$2,
+                          triggerMode: TooltipTriggerMode.manual,
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              TablerIcon(
+                                items[i].$1,
+                                size: 22,
+                                color: i == selectedIndex
+                                    ? selectedColor
+                                    : scheme.onSurfaceVariant,
+                              ),
+                              if (!hideLabels) ...[
+                                const SizedBox(height: 2),
+                                Flexible(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 2,
+                                    ),
+                                    child: Text(
+                                      items[i].$2,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        height: 1,
+                                        color: i == selectedIndex
+                                            ? selectedColor
+                                            : scheme.onSurfaceVariant,
+                                        fontWeight: i == selectedIndex
+                                            ? FontWeight.w600
+                                            : FontWeight.w400,
+                                      ),
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ),
-                          ],
+                              ],
+                            ],
+                          ),
                         ),
                       ),
                     ],

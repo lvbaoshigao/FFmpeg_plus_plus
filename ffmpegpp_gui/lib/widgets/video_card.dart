@@ -12,6 +12,7 @@ import '../services/thumbnail_service.dart';
 import '../theme/app_strings.dart';
 import 'animated_popup.dart';
 import 'app_card.dart';
+import 'app_icon.dart';
 
 class VideoCard extends StatelessWidget {
   final VideoFile video;
@@ -61,7 +62,7 @@ class VideoCard extends StatelessWidget {
                         isAudio: video.fileMediaType == MediaType.audio,
                         ffmpeg: ffmpeg,
                       )
-                    : Icon(
+                    : AppIcon(
                         Icons.movie_outlined,
                         color: scheme.outline,
                         size: 28,
@@ -111,7 +112,7 @@ class VideoCard extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               IconButton(
-                icon: Icon(Icons.edit_outlined, size: 20, color: clr),
+                icon: AppIcon(Icons.edit_outlined, size: 20, color: clr),
                 tooltip: s.edit,
                 onPressed: video.parsed
                     ? () {
@@ -126,7 +127,7 @@ class VideoCard extends StatelessWidget {
                     : null,
               ),
               IconButton(
-                icon: Icon(
+                icon: AppIcon(
                   Icons.play_arrow,
                   size: 20,
                   color: video.parsed ? scheme.primary : scheme.outline,
@@ -139,7 +140,7 @@ class VideoCard extends StatelessWidget {
               Builder(
                 builder: (buttonContext) => IconButton(
                   tooltip: s.isZh ? '更多' : 'More',
-                  icon: Icon(Icons.more_vert, size: 20, color: clr),
+                  icon: AppIcon(Icons.more_vert, size: 20, color: clr),
                   onPressed: () {
                     final box = buttonContext.findRenderObject() as RenderBox;
                     final origin = box.localToGlobal(Offset.zero);
@@ -152,7 +153,7 @@ class VideoCard extends StatelessWidget {
                           value: 'apply_library',
                           child: Row(
                             children: [
-                              const Icon(Icons.tune, size: 16),
+                              const AppIcon(Icons.tune, size: 16),
                               const SizedBox(width: 8),
                               Text(
                                 s.isZh ? '应用配置库' : 'Apply saved configuration',
@@ -175,7 +176,7 @@ class VideoCard extends StatelessWidget {
                 ),
               ),
               IconButton(
-                icon: Icon(Icons.close, size: 18, color: clr),
+                icon: AppIcon(Icons.close, size: 18, color: clr),
                 tooltip: s.remove,
                 onPressed: () => context.read<AppState>().removeVideo(video.id),
               ),
@@ -238,6 +239,9 @@ class _ThumbWidget extends StatefulWidget {
 
 class _ThumbWidgetState extends State<_ThumbWidget> {
   String? _thumbPath;
+  int _loadGeneration = 0;
+  bool _thumbnailDirty = true;
+  bool _thumbnailActive = false;
 
   /// 图片（截图等）不走 ffmpeg 抽帧：直接 Image.file 解码源文件，
   /// 移动端子进程抽帧失败时不再只剩占位图标。
@@ -245,10 +249,53 @@ class _ThumbWidgetState extends State<_ThumbWidget> {
   @override
   void initState() {
     super.initState();
+    ThumbnailService.cacheRevision.addListener(_onThumbnailCacheCleared);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _thumbnailActive = TickerMode.valuesOf(context).enabled;
+    _loadIfVisible();
+  }
+
+  void _loadIfVisible() {
+    if (!_thumbnailDirty || !_thumbnailActive) return;
+    _thumbnailDirty = false;
     _load();
   }
 
+  void _onThumbnailCacheCleared() {
+    _loadGeneration++;
+    setState(() {
+      _thumbPath = null;
+      _thumbnailDirty = true;
+    });
+    _loadIfVisible();
+  }
+
+  @override
+  void dispose() {
+    ThumbnailService.cacheRevision.removeListener(_onThumbnailCacheCleared);
+    _loadGeneration++;
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ThumbWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.filepath != widget.filepath ||
+        oldWidget.ffmpeg != widget.ffmpeg ||
+        oldWidget.isAudio != widget.isAudio) {
+      _thumbPath = null;
+      _loadGeneration++;
+      _thumbnailDirty = true;
+      _loadIfVisible();
+    }
+  }
+
   Future<void> _load() async {
+    final generation = ++_loadGeneration;
     if (_isImage) return;
     final p = await ThumbnailService.ensureThumbnail(
       widget.filepath,
@@ -256,7 +303,9 @@ class _ThumbWidgetState extends State<_ThumbWidget> {
       trace: context.read<AppState>().diagnosticTrace,
       isAudio: widget.isAudio,
     );
-    if (mounted && p != null) setState(() => _thumbPath = p);
+    if (mounted && generation == _loadGeneration && p != null) {
+      setState(() => _thumbPath = p);
+    }
   }
 
   @override
@@ -271,7 +320,7 @@ class _ThumbWidgetState extends State<_ThumbWidget> {
           height: 54,
           // 缩略图按显示尺寸 3x 封顶解码
           cacheWidth: 264,
-          errorBuilder: (_, _, _) => Icon(
+          errorBuilder: (_, _, _) => AppIcon(
             Icons.image_outlined,
             color: Theme.of(context).colorScheme.outline,
             size: 24,
@@ -284,6 +333,7 @@ class _ThumbWidgetState extends State<_ThumbWidget> {
         borderRadius: BorderRadius.circular(6),
         child: Image.file(
           File(_thumbPath!),
+          key: ValueKey((_thumbPath, ThumbnailService.cacheRevision.value)),
           fit: widget.isAudio ? BoxFit.contain : BoxFit.cover,
           width: 88,
           height: 54,
@@ -292,7 +342,7 @@ class _ThumbWidgetState extends State<_ThumbWidget> {
         ),
       );
     }
-    return Icon(
+    return AppIcon(
       Icons.music_note,
       color: Theme.of(context).colorScheme.outline,
       size: 24,

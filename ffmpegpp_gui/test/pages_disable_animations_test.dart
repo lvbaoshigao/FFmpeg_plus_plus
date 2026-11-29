@@ -7,6 +7,7 @@ import 'package:ffmpegpp_gui/pages/project_page.dart';
 import 'package:ffmpegpp_gui/platform/app_platform.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
+import 'package:ffmpegpp_gui/widgets/polygon_morph_loader.dart';
 import 'package:ffmpegpp_gui/widgets/step_editors/image_crop_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -85,46 +86,40 @@ void main() {
         .setMockMethodCallHandler(windowChannel, null);
   });
 
-  testWidgets('project probing stops and resumes its existing controller', (
-    tester,
-  ) async {
-    final disabled = ValueNotifier(true);
-    await _host(
-      tester,
-      state: _ProbingAppState(),
-      disabled: disabled,
-      page: const ProjectPage(),
-    );
-    final rotation = find.byWidgetPredicate(
-      (widget) =>
-          widget is RotationTransition && widget.turns is AnimationController,
-    );
-    expect(rotation, findsOneWidget);
-    final controller =
-        tester.widget<RotationTransition>(rotation).turns
-            as AnimationController;
-    expect(controller.isAnimating, isFalse);
-    expect(controller.value, 0);
+  testWidgets(
+    'project probing respects motion settings without replacing the loader',
+    (tester) async {
+      final disabled = ValueNotifier(true);
+      await _host(
+        tester,
+        state: _ProbingAppState(),
+        disabled: disabled,
+        page: const ProjectPage(),
+      );
+      final loader = find.byType(PolygonMorphLoader);
+      expect(loader, findsOneWidget);
+      expect(tester.widget<PolygonMorphLoader>(loader).hollow, isFalse);
+      final loaderState = tester.state(loader);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(tester.binding.transientCallbackCount, 0);
 
-    disabled.value = false;
-    await tester.pump();
-    expect(controller.isAnimating, isTrue);
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(controller.value, greaterThan(0));
+      disabled.value = false;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.binding.transientCallbackCount, greaterThan(0));
 
-    disabled.value = true;
-    await tester.pump();
-    expect(tester.widget<RotationTransition>(rotation).turns, same(controller));
-    expect(controller.isAnimating, isFalse);
-    expect(controller.value, 0);
-    await tester.pump(const Duration(seconds: 2));
-    expect(controller.value, 0);
+      disabled.value = true;
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      expect(tester.state(loader), same(loaderState));
+      expect(tester.binding.transientCallbackCount, 0);
 
-    disabled.value = false;
-    await tester.pump();
-    expect(controller.isAnimating, isTrue);
-    expect(tester.takeException(), isNull);
-  });
+      disabled.value = false;
+      await tester.pump();
+      expect(tester.binding.transientCallbackCount, greaterThan(0));
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('AI search uses a static indeterminate indicator when disabled', (
     tester,
@@ -144,14 +139,11 @@ void main() {
     );
     final spinner = find.descendant(
       of: loading,
-      matching: find.byType(CircularProgressIndicator),
+      matching: find.byType(PolygonMorphLoader),
     );
     expect(loading, findsOneWidget);
-    expect(tester.widget<CircularProgressIndicator>(spinner).value, 0.75);
-    expect(
-      tester.widget<CircularProgressIndicator>(spinner).semanticsValue,
-      isNull,
-    );
+    expect(spinner, findsOneWidget);
+    expect(tester.widget<PolygonMorphLoader>(spinner).hollow, isFalse);
     final pulse = find.descendant(
       of: loading,
       matching: find.byWidgetPredicate(
@@ -167,13 +159,13 @@ void main() {
     disabled.value = false;
     await tester.pump();
     expect(controller.isAnimating, isTrue);
-    expect(tester.widget<CircularProgressIndicator>(spinner).value, isNull);
+    expect(spinner, findsOneWidget);
 
     disabled.value = true;
     await tester.pump();
     expect(controller.isAnimating, isFalse);
     expect(controller.value, 0.5);
-    expect(tester.widget<CircularProgressIndicator>(spinner).value, 0.75);
+    expect(spinner, findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

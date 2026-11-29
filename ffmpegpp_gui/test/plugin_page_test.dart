@@ -9,6 +9,7 @@ import 'package:ffmpegpp_gui/platform/app_platform.dart';
 import 'package:ffmpegpp_gui/plugins/plugin_manager.dart';
 import 'package:ffmpegpp_gui/plugins/plugin_manifest.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
+import 'package:ffmpegpp_gui/widgets/app_card.dart';
 import 'package:ffmpegpp_gui/widgets/mobile_glass_pill.dart';
 import 'package:ffmpegpp_gui/widgets/mobile_ui.dart';
 import 'package:file_picker/file_picker.dart';
@@ -361,6 +362,29 @@ void main() {
       manager.dispose();
     },
   );
+
+  testWidgets('declared-node cards follow the configured AppCard style', (
+    tester,
+  ) async {
+    final manager = _Manager(
+      InstalledPlugin(manifest: _manifest(withNode: true)),
+    );
+    final state = _PageState(manager)..fixture.cardStyle = 'theme';
+    await tester.pumpWidget(_host(state));
+    await tester.tap(find.text('Configure nodes'));
+    await tester.pumpAndSettle();
+
+    final nodeCard = tester.widget<AppCard>(
+      find.byKey(const ValueKey('plugin_node_card_org.example.test_volume')),
+    );
+    expect(nodeCard.style, 'theme');
+    expect(nodeCard.radius, 14);
+    expect(nodeCard.margin, const EdgeInsets.only(top: 8));
+
+    await tester.pumpWidget(const SizedBox());
+    state.dispose();
+    manager.dispose();
+  });
 
   for (final action in ['Configure nodes', 'View details']) {
     testWidgets(

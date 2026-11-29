@@ -140,7 +140,6 @@ QuickPipelineResult buildGraphFromQuickConfig(
         'preset': 'medium',
         'audio_codec': 'aac',
       };
-      final vf = <String>[];
       var hasAv = false;
 
       final compress = _find(cfg.items, 'compress');
@@ -195,15 +194,12 @@ QuickPipelineResult buildGraphFromQuickConfig(
         final h = (crop.params['h'] as num?)?.toInt() ?? 0;
         if (w > 0 && h > 0) {
           avParams['vf_filters'] = [
-            ...vf,
             'crop=$w:$h:${(crop.params['x'] as num?)?.toInt() ?? 0}:${(crop.params['y'] as num?)?.toInt() ?? 0}',
           ];
           applied.add(crop.key);
         } else {
           skipped.add(isZh ? '裁剪尺寸无效（宽高需大于 0）' : 'Invalid crop size');
         }
-      } else if (vf.isNotEmpty) {
-        avParams['vf_filters'] = vf;
       }
 
       final rotate = _find(cfg.items, 'rotate');
@@ -333,7 +329,8 @@ QuickPipelineResult buildGraphFromQuickConfig(
             }, idx++),
           );
           applied.add(filters.key);
-        } else if (((filters.params['contrast'] as num?) ?? 1.0) != 1.0 ||
+        }
+        if (((filters.params['contrast'] as num?) ?? 1.0) != 1.0 ||
             ((filters.params['saturation'] as num?) ?? 1.0) != 1.0) {
           skipped.add(
             isZh

@@ -17,6 +17,7 @@ import '../theme/app_strings.dart';
 import '../theme/app_theme.dart';
 import 'app_alert_dialog.dart';
 import 'app_card.dart';
+import 'app_icon.dart';
 import 'app_slider.dart';
 import 'polygon_morph_loader.dart';
 import 'toast.dart';
@@ -210,7 +211,7 @@ class TaskCard extends StatelessWidget {
                               runSpacing: 4,
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
-                                Icon(
+                                AppIcon(
                                   _statusIcon,
                                   size: 13,
                                   color: _statusColor(scheme),
@@ -248,7 +249,7 @@ class TaskCard extends StatelessWidget {
                       ),
                       if (task.status == TaskStatus.pending)
                         IconButton(
-                          icon: Icon(
+                          icon: AppIcon(
                             Icons.play_circle_filled,
                             color: scheme.primary,
                             size: 22,
@@ -264,7 +265,7 @@ class TaskCard extends StatelessWidget {
                       // 没有可冻结的进程，按钮会给出失败提示而不是假装暂停。
                       if (task.status == TaskStatus.processing)
                         TextButton.icon(
-                          icon: const Icon(Icons.pause, size: 14),
+                          icon: const AppIcon(Icons.pause, size: 14),
                           label: Text(
                             s.isZh ? '暂停' : 'Pause',
                             style: const TextStyle(fontSize: 11),
@@ -277,7 +278,7 @@ class TaskCard extends StatelessWidget {
                         ),
                       if (task.status == TaskStatus.paused)
                         TextButton.icon(
-                          icon: const Icon(Icons.play_arrow, size: 14),
+                          icon: const AppIcon(Icons.play_arrow, size: 14),
                           label: Text(
                             s.isZh ? '继续' : 'Resume',
                             style: const TextStyle(fontSize: 11),
@@ -291,7 +292,7 @@ class TaskCard extends StatelessWidget {
                       if (task.status == TaskStatus.processing ||
                           task.status == TaskStatus.paused)
                         TextButton.icon(
-                          icon: const Icon(Icons.stop, size: 14),
+                          icon: const AppIcon(Icons.stop, size: 14),
                           label: Text(
                             s.isZh ? '停止' : 'Stop',
                             style: const TextStyle(fontSize: 11),
@@ -305,7 +306,7 @@ class TaskCard extends StatelessWidget {
                         ),
                       if (task.status == TaskStatus.completed) ...[
                         IconButton(
-                          icon: const Icon(Icons.folder_open, size: 18),
+                          icon: const AppIcon(Icons.folder_open, size: 18),
                           tooltip: s.qOpenFolder,
                           onPressed: () => ShellOpen.reveal(task.outputPath),
                           padding: EdgeInsets.zero,
@@ -315,7 +316,10 @@ class TaskCard extends StatelessWidget {
                           ),
                         ),
                         IconButton(
-                          icon: const Icon(Icons.play_circle_outline, size: 18),
+                          icon: const AppIcon(
+                            Icons.play_circle_outline,
+                            size: 18,
+                          ),
                           tooltip: s.qOpenFile,
                           onPressed: () => ShellOpen.path(task.outputPath),
                           padding: EdgeInsets.zero,
@@ -328,7 +332,7 @@ class TaskCard extends StatelessWidget {
                       if (task.status == TaskStatus.cancelled ||
                           task.status == TaskStatus.failed)
                         IconButton(
-                          icon: Icon(
+                          icon: AppIcon(
                             Icons.delete_outline,
                             size: 18,
                             color: scheme.error,
@@ -342,7 +346,7 @@ class TaskCard extends StatelessWidget {
                             minHeight: 48,
                           ),
                         ),
-                      Icon(
+                      AppIcon(
                         sheet
                             ? Icons.open_in_new
                             : task.expanded
@@ -421,7 +425,7 @@ class TaskCard extends StatelessWidget {
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Icon(
+                          AppIcon(
                             Icons.error_outline,
                             size: 14,
                             color: scheme.error,
@@ -834,7 +838,7 @@ class TaskCard extends StatelessWidget {
       children: [
         Row(
           children: [
-            Icon(icon, size: 14, color: scheme.primary),
+            AppIcon(icon, size: 14, color: scheme.primary),
             const SizedBox(width: 5),
             Expanded(
               child: Text(
@@ -859,7 +863,7 @@ class TaskCard extends StatelessWidget {
   Widget _chip(IconData icon, String text, ColorScheme scheme) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      Icon(icon, size: 12, color: scheme.outline),
+      AppIcon(icon, size: 12, color: scheme.outline),
       const SizedBox(width: 3),
       Text(
         text,
@@ -936,7 +940,7 @@ Future<void> showTaskDetailsSheet(BuildContext context, String taskId) {
                       IconButton(
                         tooltip: zh ? '关闭详情' : 'Close details',
                         onPressed: () => Navigator.pop(context),
-                        icon: const Icon(Icons.close),
+                        icon: const AppIcon(Icons.close),
                       ),
                     ],
                   ),
@@ -1038,7 +1042,7 @@ class _SectionTitle extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Icon(icon, size: 16, color: scheme.primary),
+        AppIcon(icon, size: 16, color: scheme.primary),
         const SizedBox(width: 6),
         Expanded(
           child: Text(
@@ -1183,7 +1187,7 @@ class _SummaryBar extends StatelessWidget {
                   semanticsLabel: label,
                 )
               else
-                Icon(icon, size: 18, color: color),
+                AppIcon(icon, size: 18, color: color),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -1228,7 +1232,7 @@ class _SummaryBar extends StatelessWidget {
   Widget _metric(IconData icon, String label, String value) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      Icon(icon, size: 12, color: scheme.outline),
+      AppIcon(icon, size: 12, color: scheme.outline),
       const SizedBox(width: 4),
       Text(
         '$label ',
@@ -1268,7 +1272,7 @@ class _ErrorPanel extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(Icons.error_outline, size: 16, color: scheme.error),
+              AppIcon(Icons.error_outline, size: 16, color: scheme.error),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
@@ -1325,7 +1329,7 @@ class _FileInfoPanel extends StatelessWidget {
     children: [
       Row(
         children: [
-          Icon(icon, size: 13, color: scheme.outline),
+          AppIcon(icon, size: 13, color: scheme.outline),
           const SizedBox(width: 5),
           Text(
             label,
@@ -1362,7 +1366,7 @@ class _FileInfoPanel extends StatelessWidget {
     VoidCallback onTap, {
     bool enabled = true,
   }) => IconButton(
-    icon: Icon(icon, size: 16),
+    icon: AppIcon(icon, size: 16),
     tooltip: tooltip,
     color: scheme.primary,
     visualDensity: VisualDensity.compact,
@@ -1465,7 +1469,7 @@ class _StatsGrid extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
-                      Icon(icon, size: 15, color: scheme.primary),
+                      AppIcon(icon, size: 15, color: scheme.primary),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Column(
@@ -1604,7 +1608,7 @@ class _LogsPanelState extends State<_LogsPanel> {
               padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
               child: Row(
                 children: [
-                  Icon(Icons.terminal, size: 16, color: scheme.outline),
+                  AppIcon(Icons.terminal, size: 16, color: scheme.outline),
                   const SizedBox(width: 6),
                   // 移动端两栏里这一行只有 ~139dp：标题必须可收缩（省略号），
                   // 否则 图标+标题+行数徽标+箭头 会横向溢出（实测 360dp 溢出 4.8px）。
@@ -1627,7 +1631,7 @@ class _LogsPanelState extends State<_LogsPanel> {
                       scheme: scheme,
                     ),
                   const Spacer(),
-                  Icon(
+                  AppIcon(
                     _expanded ? Icons.expand_less : Icons.expand_more,
                     size: 18,
                     color: scheme.outline,
@@ -1721,7 +1725,7 @@ class _CodeBlock extends StatelessWidget {
       children: [
         Row(
           children: [
-            Icon(icon, size: 13, color: accent),
+            AppIcon(icon, size: 13, color: accent),
             const SizedBox(width: 5),
             Text(
               title,
@@ -1805,7 +1809,7 @@ class _CopyButton extends StatelessWidget {
         Clipboard.setData(ClipboardData(text: text));
         showToast(context, s.qCopied, type: ToastType.success);
       },
-      icon: const Icon(Icons.copy_all, size: 13),
+      icon: const AppIcon(Icons.copy_all, size: 13),
       label: Text(label, style: const TextStyle(fontSize: 11)),
     );
   }
@@ -2037,7 +2041,7 @@ class RunningNodeViewport extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(Icons.radar, size: 14, color: scheme.sem.info),
+              AppIcon(Icons.radar, size: 14, color: scheme.sem.info),
               const SizedBox(width: 5),
               Expanded(
                 child: Text(
@@ -2052,7 +2056,7 @@ class RunningNodeViewport extends StatelessWidget {
                 ),
               ),
               if (status == TaskStatus.paused) ...[
-                Icon(
+                AppIcon(
                   Icons.pause_circle_outline,
                   size: 13,
                   color: scheme.sem.info,
@@ -2508,6 +2512,9 @@ class _ThumbWidget extends StatefulWidget {
 
 class _ThumbWidgetState extends State<_ThumbWidget> {
   String? _path;
+  int _loadGeneration = 0;
+  bool _thumbnailDirty = true;
+  bool _thumbnailActive = false;
 
   /// 图片（截图等）不走 ffmpeg 抽帧：移动端 fork+exec 起子进程生成缩略图
   /// 并不稳定（失败时只有占位图标），而 Image.file 可直接解码源文件，
@@ -2516,17 +2523,61 @@ class _ThumbWidgetState extends State<_ThumbWidget> {
   @override
   void initState() {
     super.initState();
+    ThumbnailService.cacheRevision.addListener(_onThumbnailCacheCleared);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _thumbnailActive = TickerMode.valuesOf(context).enabled;
+    _loadIfVisible();
+  }
+
+  void _loadIfVisible() {
+    if (!_thumbnailDirty || !_thumbnailActive) return;
+    _thumbnailDirty = false;
     _load();
   }
 
+  void _onThumbnailCacheCleared() {
+    _loadGeneration++;
+    setState(() {
+      _path = null;
+      _thumbnailDirty = true;
+    });
+    _loadIfVisible();
+  }
+
+  @override
+  void dispose() {
+    ThumbnailService.cacheRevision.removeListener(_onThumbnailCacheCleared);
+    _loadGeneration++;
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ThumbWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.filepath != widget.filepath ||
+        oldWidget.ffmpeg != widget.ffmpeg) {
+      _path = null;
+      _loadGeneration++;
+      _thumbnailDirty = true;
+      _loadIfVisible();
+    }
+  }
+
   Future<void> _load() async {
+    final generation = ++_loadGeneration;
     if (_isImage) return;
     final p = await ThumbnailService.ensureThumbnail(
       widget.filepath,
       ffmpeg: widget.ffmpeg,
       trace: context.read<AppState>().diagnosticTrace,
     );
-    if (mounted && p != null) setState(() => _path = p);
+    if (mounted && generation == _loadGeneration && p != null) {
+      setState(() => _path = p);
+    }
   }
 
   @override
@@ -2539,7 +2590,7 @@ class _ThumbWidgetState extends State<_ThumbWidget> {
         // 缩略图按显示尺寸 3x 封顶解码（1080p 源 ~8MB/张）
         cacheWidth: 120,
         fit: BoxFit.cover,
-        errorBuilder: (_, _, _) => Icon(
+        errorBuilder: (_, _, _) => AppIcon(
           Icons.image_outlined,
           color: Theme.of(context).colorScheme.outline,
           size: 16,
@@ -2549,6 +2600,7 @@ class _ThumbWidgetState extends State<_ThumbWidget> {
     if (_path != null) {
       return Image.file(
         File(_path!),
+        key: ValueKey((_path, ThumbnailService.cacheRevision.value)),
         width: 40,
         height: 25,
         // 缩略图按显示尺寸 3x 封顶解码（1080p 源 ~8MB/张）
@@ -2558,7 +2610,7 @@ class _ThumbWidgetState extends State<_ThumbWidget> {
             : BoxFit.cover,
       );
     }
-    return Icon(
+    return AppIcon(
       Icons.music_note,
       color: Theme.of(context).colorScheme.outline,
       size: 16,

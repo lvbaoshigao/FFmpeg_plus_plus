@@ -22,6 +22,343 @@ List<OptionItem<String>> _items() => const [
 ];
 
 void main() {
+  group('menu animation lifecycle', () {
+    for (final actionMenu in [false, true]) {
+      final kind = actionMenu ? 'action menu' : 'dropdown';
+
+      Finder trigger() =>
+          actionMenu ? find.byIcon(Icons.more_vert) : find.text('Alpha').first;
+
+      void activate(WidgetTester tester) {
+        tester
+            .widget<InkWell>(
+              find
+                  .ancestor(of: trigger(), matching: find.byType(InkWell))
+                  .first,
+            )
+            .onTap!();
+      }
+
+      testWidgets('$kind commits selection after the closing frame', (
+        tester,
+      ) async {
+        var value = 'alpha';
+        var items = _items();
+        final picked = <String>[];
+        await tester.pumpWidget(
+          _host(
+            StatefulBuilder(
+              builder: (context, setState) {
+                void select(String next) => setState(() {
+                  picked.add(next);
+                  value = next;
+                  items = [OptionItem(next, 'Updated selection')];
+                });
+                return actionMenu
+                    ? ScaleMenuButton<String>(
+                        key: ValueKey(value),
+                        icon: Icons.more_vert,
+                        items: items,
+                        onSelected: select,
+                      )
+                    : SizedBox(
+                        width: 220,
+                        child: OptionMenuBar<String>(
+                          key: ValueKey(value),
+                          value: value,
+                          items: items,
+                          onChanged: select,
+                        ),
+                      );
+              },
+            ),
+          ),
+        );
+        activate(tester);
+        await tester.pumpAndSettle();
+        final menu = actionMenu
+            ? find.byType(ScaleMenuButton<String>)
+            : find.byType(OptionMenuBar<String>);
+        final originalState = tester.state(menu);
+        await tester.tap(find.text('Beta'));
+        await tester.pump();
+        expect(picked, isEmpty);
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(find.text('Gamma'), findsOneWidget);
+        expect(originalState.mounted, isTrue);
+        final scale = tester
+            .widget<ScaleTransition>(
+              find
+                  .ancestor(
+                    of: find.text('Gamma'),
+                    matching: find.byType(ScaleTransition),
+                  )
+                  .first,
+            )
+            .scale
+            .value;
+        expect(scale, allOf(greaterThan(0.97), lessThan(1)));
+        await tester.pump(const Duration(milliseconds: 79));
+        expect(picked, isEmpty);
+        expect(find.text('Gamma'), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 1));
+        expect(picked, ['beta']);
+        expect(find.text('Gamma'), findsNothing);
+        expect(originalState.mounted, isFalse);
+        expect(tester.state(menu), isNot(same(originalState)));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('$kind rapid reopen cannot truncate the next close', (
+        tester,
+      ) async {
+        await tester.pumpWidget(
+          _host(
+            actionMenu
+                ? ScaleMenuButton<String>(
+                    icon: Icons.more_vert,
+                    items: _items(),
+                    onSelected: (_) {},
+                  )
+                : SizedBox(
+                    width: 220,
+                    child: OptionMenuBar<String>(
+                      value: 'alpha',
+                      items: _items(),
+                      onChanged: (_) {},
+                    ),
+                  ),
+          ),
+        );
+        activate(tester);
+        await tester.pumpAndSettle();
+        activate(tester);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 40));
+        double scale() => tester
+            .widget<ScaleTransition>(
+              find
+                  .ancestor(
+                    of: find.text('Gamma'),
+                    matching: find.byType(ScaleTransition),
+                  )
+                  .first,
+            )
+            .scale
+            .value;
+        final closingScale = scale();
+        activate(tester);
+        await tester.pump();
+        expect(scale(), closeTo(closingScale, 0.00001));
+        await tester.pump(const Duration(milliseconds: 100));
+        activate(tester);
+        await tester.pump();
+        // The old implementation's first 200ms timer fires during this close.
+        await tester.pump(const Duration(milliseconds: 70));
+        expect(find.text('Gamma'), findsOneWidget);
+        expect(scale(), allOf(greaterThan(0.97), lessThan(1)));
+        await tester.pump(const Duration(milliseconds: 90));
+        expect(find.text('Gamma'), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('$kind can disable animations while a selection is closing', (
+        tester,
+      ) async {
+        var reduced = false;
+        var value = 'alpha';
+        late StateSetter refresh;
+        final picked = <String>[];
+        await tester.pumpWidget(
+          _host(
+            StatefulBuilder(
+              builder: (context, setState) {
+                refresh = setState;
+                void select(String next) => setState(() {
+                  value = next;
+                  picked.add(next);
+                });
+                return MediaQuery(
+                  data: MediaQuery.of(
+                    context,
+                  ).copyWith(disableAnimations: reduced),
+                  child: actionMenu
+                      ? ScaleMenuButton<String>(
+                          key: ValueKey(value),
+                          icon: Icons.more_vert,
+                          items: _items(),
+                          onSelected: select,
+                        )
+                      : SizedBox(
+                          width: 220,
+                          child: OptionMenuBar<String>(
+                            key: ValueKey(value),
+                            value: value,
+                            items: _items(),
+                            onChanged: select,
+                          ),
+                        ),
+                );
+              },
+            ),
+          ),
+        );
+        activate(tester);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Beta'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(picked, isEmpty);
+        refresh(() => reduced = true);
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        expect(picked, ['beta']);
+        await tester.pumpAndSettle();
+        expect(picked, ['beta']);
+        expect(find.text('Gamma'), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('$kind ignores a queued close after reduced-motion reopen', (
+        tester,
+      ) async {
+        var reduced = false;
+        late StateSetter refresh;
+        await tester.pumpWidget(
+          _host(
+            StatefulBuilder(
+              builder: (context, setState) {
+                refresh = setState;
+                return MediaQuery(
+                  data: MediaQuery.of(
+                    context,
+                  ).copyWith(disableAnimations: reduced),
+                  child: actionMenu
+                      ? ScaleMenuButton<String>(
+                          icon: Icons.more_vert,
+                          items: _items(),
+                          onSelected: (_) {},
+                        )
+                      : SizedBox(
+                          width: 220,
+                          child: OptionMenuBar<String>(
+                            value: 'alpha',
+                            items: _items(),
+                            onChanged: (_) {},
+                          ),
+                        ),
+                );
+              },
+            ),
+          ),
+        );
+        activate(tester);
+        await tester.pumpAndSettle();
+        activate(tester);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+
+        // Run before the close completion queued by didChangeDependencies.
+        WidgetsBinding.instance.addPostFrameCallback((_) => activate(tester));
+        refresh(() => reduced = true);
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('Gamma'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        activate(tester);
+        await tester.pump();
+        expect(find.text('Gamma'), findsNothing);
+      });
+
+      testWidgets('$kind reduced motion commits without waiting for a timer', (
+        tester,
+      ) async {
+        final picked = <String>[];
+        await tester.pumpWidget(
+          MaterialApp(
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: Center(
+                child: actionMenu
+                    ? ScaleMenuButton<String>(
+                        icon: Icons.more_vert,
+                        items: _items(),
+                        onSelected: picked.add,
+                      )
+                    : SizedBox(
+                        width: 220,
+                        child: OptionMenuBar<String>(
+                          value: 'alpha',
+                          items: _items(),
+                          onChanged: picked.add,
+                        ),
+                      ),
+              ),
+            ),
+          ),
+        );
+        activate(tester);
+        await tester.pump();
+        await tester.tap(find.text('Beta'));
+        expect(picked, ['beta']);
+        await tester.pump();
+        expect(find.text('Gamma'), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('updated options clear an obsolete keyboard highlight', (
+      tester,
+    ) async {
+      var items = _items();
+      late StateSetter refresh;
+      final picked = <String>[];
+      await tester.pumpWidget(
+        _host(
+          StatefulBuilder(
+            builder: (context, setState) {
+              refresh = setState;
+              return SizedBox(
+                width: 220,
+                child: OptionMenuBar<String>(
+                  value: 'alpha',
+                  items: items,
+                  onChanged: picked.add,
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.tap(find.text('Alpha'));
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      refresh(
+        () => items = const [
+          OptionItem('alpha', 'Alpha'),
+          OptionItem('gamma', 'Gamma'),
+        ],
+      );
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(
+        picked,
+        isEmpty,
+        reason:
+            'Enter should keep Alpha, not select the replacement at the old index',
+      );
+      expect(find.text('Gamma'), findsNothing);
+    });
+  });
+
   group('OptionMenuBar long lists', () {
     testWidgets(
       'should keep the active search field when keyboard reduces height',

@@ -72,11 +72,12 @@ class _FfmpegInstallDialogState extends State<FfmpegInstallDialog> {
       if (mounted) setState(() => _step = 'done');
     } catch (e) {
       _log('错误: $e');
-      if (mounted)
+      if (mounted) {
         setState(() {
           _step = 'error';
           _error = '$e';
         });
+      }
     }
   }
 
@@ -105,11 +106,12 @@ class _FfmpegInstallDialogState extends State<FfmpegInstallDialog> {
       if (mounted) setState(() => _step = 'done');
     } catch (e) {
       _log('错误: $e');
-      if (mounted)
+      if (mounted) {
         setState(() {
           _step = 'error';
           _error = '$e';
         });
+      }
     }
   }
 
@@ -176,11 +178,12 @@ class _FfmpegInstallDialogState extends State<FfmpegInstallDialog> {
       if (mounted) setState(() => _step = 'done');
     } catch (e) {
       _log('错误: $e');
-      if (mounted)
+      if (mounted) {
         setState(() {
           _step = 'error';
           _error = '$e';
         });
+      }
     }
   }
 

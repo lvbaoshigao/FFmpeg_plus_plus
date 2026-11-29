@@ -7,6 +7,7 @@ import '../theme/app_neutral_surface.dart';
 import '../theme/app_press_feedback.dart';
 import '../theme/mobile_ui.dart';
 import 'app_card.dart' show SurfaceStyle;
+import 'app_icon.dart';
 import 'liquid_glass_fallback.dart';
 
 /// 移动端「药丸」容器 —— 顶部菜单栏样式（AppConfig.pillStyle）由它接管。
@@ -74,7 +75,7 @@ class MobileGlassPillAction extends StatelessWidget {
   final EdgeInsetsGeometry? padding;
 
   /// 移动端最小可点尺寸（默认 [MobileUi.pillHeight] = 44）。
-  /// 只有次要的紧凑药丸（如节点编辑器缩放条）才传更小的值，且不低于 40。
+  /// 紧凑工具栏可缩小视觉表面，实际交互命中区仍应至少保持 44。
   final double minTarget;
 
   /// 是否在图标下绘制 [bg] 指定的圆形底盘（默认 true，桌面端生效）。
@@ -116,7 +117,7 @@ class MobileGlassPillAction extends StatelessWidget {
     final decoration = BoxDecoration(color: disk, shape: BoxShape.circle);
     final glyph = SizedBox.square(
       dimension: size,
-      child: Icon(icon, size: iconSize, color: glyphColor),
+      child: AppIcon(icon, size: iconSize, color: glyphColor),
     );
     Widget face = Padding(
       padding: pad,
@@ -368,15 +369,19 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
             foregroundPainter: _PillPressPainter(
               amount: amount.clamp(0.0, 1.0),
               radius: widget.radius,
-              color: color,
+              color: color.withValues(
+                alpha: color.a * MobileGlassFade.opacityOf(context),
+              ),
             ),
             child: child,
           );
-          if (!mobile || reduced) return painted;
+          if (!mobile) return painted;
+          // Keep this ancestor when motion preferences change so the pill and
+          // its stateful contents remain mounted. Reduced motion uses identity.
           // easeOutBack 会略微越过 0：缩放随之轻微回弹到 >1 再落定。
           return Transform.scale(
             key: const ValueKey('pill_press_scale'),
-            scale: 1.0 - 0.04 * amount,
+            scale: reduced ? 1 : 1.0 - 0.04 * amount,
             child: painted,
           );
         },
@@ -422,6 +427,7 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final key = context.select<AppState, _PillGlassKey>(_keyOf);
+    final fade = MobileGlassFade.opacityOf(context);
     // 模糊 σ 来自「设置 → 样式 → 玻璃细节 → 模糊度」（默认 16，与改动前一致），
     // 桌面端由 effectiveGlassSigma 钳到 ≤8；是否走 shader 由
     // gpuGlassEnabledOf 统一判定（PC 端默认关闭）。
@@ -522,23 +528,27 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
 
     Widget pill;
     if (solid) {
-      pill = inner;
+      pill = Opacity(opacity: fade, child: inner);
     } else if (style == SurfaceStyle.blur) {
       // BackdropFilter 外层不包 RepaintBoundary（Skia 缓存导致玻璃与背景脱节）
       pill = ClipRRect(
         borderRadius: BorderRadius.circular(widget.radius),
         child: BackdropFilter(
-          filter: cachedGlassBlur(pillSigma),
-          child: CustomPaint(
-            // 高光 / 边缘光与液态玻璃回退共用同一支画笔
-            painter: LiquidGlassPainter(
-              borderRadius: BorderRadius.circular(widget.radius),
-              opacity: op,
-              highlight: tuning.highlight,
-              lightPos: tuning.lightPos,
-              edge: tuning.edge,
+          enabled: pillSigma > 0 && fade > 0,
+          filter: cachedGlassBlur(pillSigma * fade),
+          child: Opacity(
+            opacity: fade,
+            child: CustomPaint(
+              // 高光 / 边缘光与液态玻璃回退共用同一支画笔
+              painter: LiquidGlassPainter(
+                borderRadius: BorderRadius.circular(widget.radius),
+                opacity: op,
+                highlight: tuning.highlight,
+                lightPos: tuning.lightPos,
+                edge: tuning.edge,
+              ),
+              child: inner,
             ),
-            child: inner,
           ),
         ),
       );
@@ -625,9 +635,12 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
       final tint = style == SurfaceStyle.theme && key.useThemeColor
           ? harmonizedAccent(scheme, key.tone)
           : AppNeutralSurface.card(scheme.brightness);
-      surface = DecoratedBox(
-        decoration: BoxDecoration(color: tint, borderRadius: corners),
-        child: surface,
+      surface = Opacity(
+        opacity: MobileGlassFade.opacityOf(context),
+        child: DecoratedBox(
+          decoration: BoxDecoration(color: tint, borderRadius: corners),
+          child: surface,
+        ),
       );
     } else {
       surface = MobileGlassSurface(

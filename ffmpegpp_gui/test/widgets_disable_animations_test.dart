@@ -1,13 +1,14 @@
 import 'package:ffmpegpp_gui/providers/app_state.dart';
-import 'package:provider/provider.dart';
 import 'package:ffmpegpp_gui/widgets/animated_popup.dart';
 import 'package:ffmpegpp_gui/widgets/app_slider.dart';
 import 'package:ffmpegpp_gui/widgets/mobile_top_bar.dart';
 import 'package:ffmpegpp_gui/widgets/option_menu_bar.dart';
+import 'package:ffmpegpp_gui/widgets/polygon_morph_loader.dart';
 import 'package:ffmpegpp_gui/widgets/toast.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
 
 class _Harness extends StatefulWidget {
   const _Harness({required this.child});
@@ -64,7 +65,7 @@ class _HarnessState extends State<_Harness> {
 
 void main() {
   testWidgets(
-    'circular loader stops, resumes and keeps indeterminate semantics',
+    'polygon loader stops, resumes and keeps indeterminate semantics',
     (tester) async {
       final semantics = tester.ensureSemantics();
       await tester.pumpWidget(
@@ -74,16 +75,15 @@ void main() {
       );
       await tester.pumpAndSettle();
       final loader = find.byType(AppCircularProgressIndicator);
+      final polygon = find.byType(PolygonMorphLoader);
+      expect(tester.widget<PolygonMorphLoader>(polygon).hollow, isFalse);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(tester.getSemantics(polygon).label, 'Loading');
+      expect(tester.getSemantics(polygon).value, isEmpty);
       expect(
-        tester
-            .widget<CircularProgressIndicator>(
-              find.byType(CircularProgressIndicator),
-            )
-            .value,
-        0.75,
+        tester.getSemantics(polygon).getSemanticsData().role,
+        SemanticsRole.loadingSpinner,
       );
-      expect(tester.getSemantics(loader).label, 'Loading');
-      expect(tester.getSemantics(loader).value, isEmpty);
       expect(
         tester.getSemantics(loader).getSemanticsData().role,
         SemanticsRole.loadingSpinner,
@@ -93,14 +93,8 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('toggle-motion')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 20));
-      expect(
-        tester
-            .widget<CircularProgressIndicator>(
-              find.byType(CircularProgressIndicator),
-            )
-            .value,
-        isNull,
-      );
+      expect(polygon, findsOneWidget);
+      expect(tester.widget<PolygonMorphLoader>(polygon).hollow, isFalse);
       expect(tester.binding.transientCallbackCount, greaterThan(0));
 
       await tester.tap(find.byKey(const ValueKey('toggle-motion')));
@@ -212,7 +206,7 @@ void main() {
       final node = tester.getSemantics(find.byType(AppProgressBar));
       expect(node.label, 'Loading');
       expect(node.value, isEmpty);
-      expect(node.hasFlag(SemanticsFlag.hasImplicitScrolling), isFalse);
+      expect(node.flagsCollection.hasImplicitScrolling, isFalse);
       expect(tester.takeException(), isNull);
       semantics.dispose();
     },

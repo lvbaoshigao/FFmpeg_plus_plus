@@ -64,6 +64,7 @@ class PluginManager extends ChangeNotifier {
   final Map<String, PluginStoredRecord> _records = {};
   final Map<String, int> _epochs = {};
   final Set<String> _verified = {};
+  final Map<String, String> _suspendedVerifiedVersions = {};
   List<InstalledPlugin> _snapshot = const [];
   Future<void> _mutationTail = Future.value();
   bool _initialized = false;
@@ -173,6 +174,7 @@ class PluginManager extends ChangeNotifier {
     if (!enabled) {
       _featureEnabled = false;
       _suspend(_records.keys);
+      _suspendedVerifiedVersions.clear();
       _publish();
     }
     return _mutate(() async {
@@ -180,6 +182,7 @@ class PluginManager extends ChangeNotifier {
       if (request != _featureRequest || !enabled) return;
       _featureEnabled = true;
       _verified.clear();
+      _suspendedVerifiedVersions.clear();
       final next = Map<String, PluginStoredRecord>.of(_records);
       final pending = next.values
           .where((record) => record.enabled)
@@ -939,11 +942,16 @@ class PluginManager extends ChangeNotifier {
     final previous = <String, (int, bool, String?)>{};
     for (final id in ids.toList()) {
       final epoch = (_epochs[id] ?? 0) + 1;
-      previous[id] = (
-        epoch,
-        _verified.remove(id),
-        _records[id]?.version.directoryName,
-      );
+      final version = _records[id]?.version.directoryName;
+      // A later queued mutation must inherit the verification suspended by an
+      // earlier one, while the epoch still cancels every older invocation.
+      final wasVerified =
+          _verified.remove(id) ||
+          (version != null && _suspendedVerifiedVersions[id] == version);
+      if (wasVerified && version != null) {
+        _suspendedVerifiedVersions[id] = version;
+      }
+      previous[id] = (epoch, wasVerified, version);
       _epochs[id] = epoch;
     }
     return previous;
@@ -951,8 +959,9 @@ class PluginManager extends ChangeNotifier {
 
   void _resume(Map<String, (int, bool, String?)> previous) {
     for (final entry in previous.entries) {
+      if (_epochs[entry.key] != entry.value.$1) continue;
+      _suspendedVerifiedVersions.remove(entry.key);
       if (entry.value.$2 &&
-          _epochs[entry.key] == entry.value.$1 &&
           _records[entry.key]?.version.directoryName == entry.value.$3 &&
           _records[entry.key]?.enabled == true) {
         _verified.add(entry.key);
@@ -967,6 +976,11 @@ class PluginManager extends ChangeNotifier {
       ..clear()
       ..addAll(next);
     _verified.removeWhere((id) => next[id]?.enabled != true);
+    _suspendedVerifiedVersions.removeWhere(
+      (id, version) =>
+          next[id]?.enabled != true ||
+          next[id]?.version.directoryName != version,
+    );
     _publish();
   }
 
@@ -1111,6 +1125,7 @@ class PluginManager extends ChangeNotifier {
     _disposed = true;
     _featureEnabled = false;
     _suspend(_records.keys);
+    _suspendedVerifiedVersions.clear();
     _catalog.clear();
     super.dispose();
   }

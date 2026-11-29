@@ -1,8 +1,12 @@
+import 'dart:ui' as ui;
+
+import 'package:ffmpegpp_gui/platform/app_platform.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/widgets/liquid_glass_fallback.dart';
 import 'package:ffmpegpp_gui/widgets/liquid_modality_pills.dart';
 import 'package:ffmpegpp_gui/widgets/option_menu_bar.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
@@ -187,7 +191,9 @@ void main() {
       testWidgets('should update $appearance tint and blur with tuning', (
         tester,
       ) async {
-        await showPanel(tester, appearance, const GlassTuning());
+        // Start above the readability floor so clarity still has a measurable
+        // effect; default/high clarity may already share the safe minimum.
+        await showPanel(tester, appearance, const GlassTuning(clarity: 0));
         final initialTint = tester.widget<Material>(material).color!;
         expect(
           tester.widget<BackdropFilter>(backdrop).filter,
@@ -201,6 +207,10 @@ void main() {
         );
         final tunedTint = tester.widget<Material>(material).color!;
         expect(tunedTint.a, inExclusiveRange(0, initialTint.a));
+        expect(
+          tunedTint.a,
+          greaterThanOrEqualTo(appearance == 'frosted' ? 0.98 : 0.94),
+        );
         expect(tunedTint.withValues(alpha: initialTint.a), initialTint);
         expect(
           tester.widget<BackdropFilter>(backdrop).filter,
@@ -210,6 +220,108 @@ void main() {
       });
     }
   });
+
+  for (final brightness in Brightness.values) {
+    for (final appearance in ['liquid', 'frosted', 'highlight']) {
+      testWidgets(
+        '$brightness $appearance maximum clarity preserves rendered label contrast',
+        (tester) async {
+          final previousMobile = debugIsMobilePlatformOverride;
+          debugIsMobilePlatformOverride = false;
+          addTearDown(() => debugIsMobilePlatformOverride = previousMobile);
+          resetDesktopGlassForTesting();
+          addTearDown(resetDesktopGlassForTesting);
+          final capture = GlobalKey();
+          final scheme = ColorScheme.fromSeed(
+            seedColor: Colors.blue,
+            brightness: brightness,
+          );
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: ThemeData(colorScheme: scheme),
+              home: Scaffold(
+                body: Center(
+                  child: RepaintBoundary(
+                    key: capture,
+                    child: ColoredBox(
+                      color: brightness == Brightness.dark
+                          ? Colors.white
+                          : Colors.black,
+                      child: Builder(
+                        builder: (context) => optionMenuPanel(
+                          context: context,
+                          scheme: scheme,
+                          appearance: appearance,
+                          tuning: const GlassTuning(
+                            blur: 0,
+                            clarity: 1,
+                            highlight: 1.6,
+                            lightPos: 1,
+                            edge: 2,
+                          ),
+                          child: const SizedBox(width: 120, height: 44),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          final boundary =
+              capture.currentContext!.findRenderObject()!
+                  as RenderRepaintBoundary;
+          final samples = await tester.runAsync(() async {
+            final image = await boundary.toImage(pixelRatio: 1);
+            try {
+              final bytes = (await image.toByteData(
+                format: ui.ImageByteFormat.rawRgba,
+              ))!;
+              return [
+                for (final y in [12, 22, 32])
+                  for (final x in [18, 60, 102])
+                    Color.fromARGB(
+                      255,
+                      bytes.getUint8((y * image.width + x) * 4),
+                      bytes.getUint8((y * image.width + x) * 4 + 1),
+                      bytes.getUint8((y * image.width + x) * 4 + 2),
+                    ),
+              ];
+            } finally {
+              image.dispose();
+            }
+          });
+          double contrast(Color foreground, Color background) {
+            final a = foreground.computeLuminance();
+            final b = background.computeLuminance();
+            return a > b ? (a + 0.05) / (b + 0.05) : (b + 0.05) / (a + 0.05);
+          }
+
+          for (final pixel in samples!) {
+            for (final row in [
+              pixel,
+              Color.alphaBlend(scheme.onSurface.withAlpha(14), pixel),
+            ]) {
+              for (final ink in [
+                scheme.onSurface,
+                scheme.onSurfaceVariant,
+                scheme.error,
+              ]) {
+                expect(
+                  contrast(ink, row),
+                  greaterThanOrEqualTo(4.5),
+                  reason:
+                      'Extreme clarity must preserve normal and selected labels',
+                );
+              }
+              expect(contrast(scheme.primary, row), greaterThanOrEqualTo(3));
+            }
+          }
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
 
   for (final scale in [false, true]) {
     testWidgets(
@@ -266,7 +378,11 @@ void main() {
             matching: find.byType(Material),
           ),
         );
-        expect(materials.first.color!.a, 0);
+        expect(
+          materials.first.color!.a,
+          allOf(greaterThanOrEqualTo(0.94), lessThan(1)),
+          reason: 'Maximum clarity keeps the menu readable and translucent',
+        );
       },
     );
   }

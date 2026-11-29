@@ -94,10 +94,10 @@ void main() {
       highContrast: true,
     );
 
-    expect(light.alpha, dark.alpha);
-    expect(light.alpha, greaterThanOrEqualTo(219));
-    expect(light.alpha, lessThan(255));
-    expect(highContrast.alpha, 255);
+    expect(light.a, dark.a);
+    expect(light.a, greaterThanOrEqualTo(219 / 255));
+    expect(light.a, lessThan(1));
+    expect(highContrast.a, 1);
     for (final shift in [16, 8, 0]) {
       final neutralChannel = (light.toARGB32() >> shift) & 0xff;
       final accentedChannel = (accented.toARGB32() >> shift) & 0xff;
@@ -183,13 +183,13 @@ void main() {
     final panel = _surfaceFor(tester, 'Dark panel');
     expect(appCard.gradient, isNotNull);
     expect(
-      appCard.gradient!.colors.any((color) => color.a < 255),
+      appCard.gradient!.colors.any((color) => color.a < 1),
       isTrue,
     );
     expect(find.byType(MobileSmokeGlassSurface), findsOneWidget);
     expect(panel.color, isNotNull);
-    expect(panel.color!.alpha, greaterThanOrEqualTo(219));
-    expect(panel.color!.alpha, lessThan(255));
+    expect(panel.color!.a, greaterThanOrEqualTo(219 / 255));
+    expect(panel.color!.a, lessThan(1));
     expect(panel.gradient, isNull);
     expect(panel.boxShadow ?? const <BoxShadow>[], isEmpty);
   });
@@ -250,7 +250,7 @@ void main() {
     expect(find.byType(BackdropFilter), findsNothing);
     final appCard = _surfaceFor(tester, 'App card');
     final panel = _surfaceFor(tester, 'Glass panel');
-    expect(appCard.color!.alpha, 255);
+    expect(appCard.color!.a, 1);
     expect(panel.color, appCard.color);
     expect(appCard.gradient, isNull);
   });
@@ -285,7 +285,7 @@ void main() {
     expect(_surfaceFor(tester, 'No glass panel').color, isNull);
     expect(_surfaceFor(tester, 'No glass panel').gradient, isNotNull);
     expect(_surfaceFor(tester, 'Theme style').gradient, isNotNull);
-    expect(_surfaceFor(tester, 'Gray style').color!.alpha, 255);
+    expect(_surfaceFor(tester, 'Gray style').color!.a, 1);
     expect(_surfaceFor(tester, 'Gray style').gradient, isNull);
     expect(find.text('Legacy none card'), findsOneWidget);
     expect(find.byType(MobileSmokeGlassSurface), findsNothing);

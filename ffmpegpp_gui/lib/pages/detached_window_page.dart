@@ -18,7 +18,7 @@ import '../theme/app_press_feedback.dart';
 import '../theme/app_strings.dart';
 import '../theme/app_text_scale.dart';
 import '../theme/app_theme.dart';
-// 独立窗口里的条件门滑块同样走统一实现（玻璃轨道 + 彗星拖尾）
+// 独立窗口里的条件门滑块同样走统一实现（玻璃轨道 + 中性甜甜圈把手）
 import '../widgets/app_date_time_picker.dart';
 import '../widgets/app_dropdown.dart';
 import '../widgets/app_slider.dart';
@@ -144,15 +144,18 @@ class PanelWindowStore extends ChangeNotifier {
   Future<void> Function()? closeRequested;
 
   bool _ready = false;
+  bool _disposed = false;
   bool get ready => _ready;
   bool suspended = false;
   String? appDataDir;
 
   /// 向主窗口报到并取首份快照。
   Future<void> bootstrap() async {
+    if (_disposed) return;
     final snap = await send(PanelMethod.ready, <String, dynamic>{
       'panel': args.panel.id,
     });
+    if (_disposed) return;
     if (snap is Map) hydrate(Map<String, dynamic>.from(snap));
     _ready = true;
     notifyListeners();
@@ -160,6 +163,7 @@ class PanelWindowStore extends ChangeNotifier {
 
   /// 主窗口推消息进来。
   Future<dynamic> onPush(String method, Map<String, dynamic> a) async {
+    if (_disposed) return null;
     switch (method) {
       case PanelPush.snapshot:
         hydrate(a);
@@ -216,6 +220,7 @@ class PanelWindowStore extends ChangeNotifier {
   }
 
   void hydrate(Map<String, dynamic> snapshot) {
+    if (_disposed) return;
     appDataDir = snapshot['appDataDir'] as String? ?? appDataDir;
     app.hydrate(snapshot);
 
@@ -280,6 +285,9 @@ class PanelWindowStore extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    closeRequested = null;
+    aiApi = null;
     app.dispose();
     super.dispose();
   }
@@ -431,9 +439,11 @@ class _DetachedPanelAppState extends State<DetachedPanelApp>
   Future<void> _bootstrap() async {
     _store.closeRequested = _closeSelf;
     await _installChrome();
+    if (!mounted) return;
     // 先注册「主窗口 → 本窗口」的接收口，再报到要快照 —— 否则主窗口推来的
     // 第一条消息会因为 handler 还没注册而丢失。
     await MultiWindowService.installGuest(_store.onPush);
+    if (!mounted) return;
     await _store.bootstrap();
   }
 
@@ -451,7 +461,9 @@ class _DetachedPanelAppState extends State<DetachedPanelApp>
     };
     try {
       await windowManager.ensureInitialized();
+      if (!mounted) return;
       await windowManager.setPreventClose(true);
+      if (!mounted) return;
       windowManager.addListener(this);
       if (Platform.isLinux) {
         await windowManager.setBackgroundColor(Colors.transparent);

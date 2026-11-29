@@ -5,6 +5,8 @@ import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
 
 import '../platform/app_platform.dart';
 import '../theme/mobile_ui.dart';
+import 'app_icon.dart';
+import 'liquid_glass_fallback.dart' show MobileGlassFade;
 import 'mobile_glass_pill.dart';
 // 「左半 / 右半 + 操作溢出收纳」布局与 MobileSubPageTopBar 同源，共用唯一实现
 import 'mobile_top_bar.dart';
@@ -19,6 +21,54 @@ export 'mobile_top_bar.dart' show MobileActionGroupBreak;
 /// 各页面各写一份导致的规格漂移。尺寸令牌见 theme/mobile_ui.dart。
 /// ═══════════════════════════════════════════════════════════════════════════
 
+/// Settles an active fade immediately when reduced motion is enabled, including
+/// when its target opacity stays unchanged. Keep the child mounted throughout.
+class _MobileBarFade extends ImplicitlyAnimatedWidget {
+  const _MobileBarFade({
+    super.key,
+    required this.opacity,
+    required super.duration,
+    required this.child,
+  }) : super(curve: Curves.easeOutCubic);
+
+  final double opacity;
+  final Widget child;
+
+  @override
+  AnimatedWidgetBaseState<_MobileBarFade> createState() =>
+      _MobileBarFadeState();
+}
+
+class _MobileBarFadeState extends AnimatedWidgetBaseState<_MobileBarFade> {
+  Tween<double>? _opacity;
+
+  @override
+  void forEachTween(TweenVisitor<dynamic> visitor) {
+    _opacity =
+        visitor(
+              _opacity,
+              widget.opacity,
+              (value) => Tween<double>(begin: value as double),
+            )
+            as Tween<double>?;
+  }
+
+  @override
+  void didUpdateWidget(_MobileBarFade oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.duration == Duration.zero && controller.isAnimating) {
+      controller.value = 1;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => MobileGlassFade(
+    key: const ValueKey('mobile_top_bar_normal_fade'),
+    opacity: _opacity!.evaluate(animation),
+    child: widget.child,
+  );
+}
+
 /// ═══════════════════════════════════════════════════════════════════════════
 /// 主 Tab 页统一顶栏 —— 主界面（项目页）顶栏的唯一实现。
 ///
@@ -27,20 +77,6 @@ export 'mobile_top_bar.dart' show MobileActionGroupBreak;
 ///
 /// [searchChild] 为 null 时不启用搜索层（如配置库、队列页）。
 /// ═══════════════════════════════════════════════════════════════════════════
-/// 单图标操作（可能包了一层 Semantics / KeyedSubtree）→ 静止时是 44 正圆药丸。
-bool _isRoundAction(Widget action) {
-  var current = action;
-  while (true) {
-    if (current is Semantics && current.child != null) {
-      current = current.child!;
-    } else if (current is KeyedSubtree) {
-      current = current.child;
-    } else {
-      return current is MobileGlassPillAction || current is PopupMenuButton;
-    }
-  }
-}
-
 class MobilePillTopBar extends StatefulWidget {
   /// 左标题药丸内容（文字 / 多选计数行等）
   final Widget title;
@@ -170,84 +206,6 @@ class _MobilePillTopBarState extends State<MobilePillTopBar> {
       ),
     );
 
-    // A fading BackdropFilter samples its own saveLayer and can flash black.
-    // Fade a lightweight painted plate instead; restore live glass at rest.
-    // 渐隐替身的底色必须贴近静止时的清透玻璃（低浓度中性色），
-    // 否则切换瞬间会从玻璃「跳」成一块不透明的深灰（用户看到的「黑一下」）。
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final plateColor = dark
-        ? const Color(0xFF1A1A1A).withValues(alpha: 0.42)
-        : const Color(0xFFFAFAFA).withValues(alpha: 0.55);
-    Widget flatPill(Widget child, double padding, {double? width}) => SizedBox(
-      height: height,
-      width: width,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: plateColor,
-          borderRadius: BorderRadius.circular(height / 2),
-          border: Border.all(
-            color: Colors.white.withValues(alpha: dark ? 0.18 : 0.22),
-            width: 0.7,
-          ),
-        ),
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: padding),
-          child: Center(widthFactor: 1, child: child),
-        ),
-      ),
-    );
-
-    Widget fadingNormal(double availableWidth) => Padding(
-      padding: barPadding,
-      child: Row(
-        children: [
-          Expanded(
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: flatPill(titleContent, MobileUi.titlePillPadH),
-            ),
-          ),
-          if (!standaloneSearch && widget.actions.isNotEmpty) ...[
-            const SizedBox(width: MobileUi.pillGap),
-            ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: math.max(
-                  MobileUi.pillHeight,
-                  availableWidth - MobileUi.pillHeight * 2 - MobileUi.pillGap,
-                ),
-              ),
-              // 与静止态同样按功能分组成多颗药丸，渐隐时形状不跳变。
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                primary: false,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (final (i, group)
-                        in mobileActionGroups(widget.actions).indexed) ...[
-                      if (i > 0) const SizedBox(width: MobileUi.pillGap),
-                      group.length == 1 && _isRoundAction(group.single)
-                          ? flatPill(
-                              group.single,
-                              0,
-                              width: MobileUi.pillHeight,
-                            )
-                          : flatPill(
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: group,
-                              ),
-                              MobileUi.actionsPillPadH,
-                            ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
     return Padding(
       padding: EdgeInsets.fromLTRB(
         safe.left + MobileUi.barInsetH,
@@ -297,20 +255,11 @@ class _MobilePillTopBarState extends State<MobilePillTopBar> {
                             excluding: searchOpen,
                             child: IgnorePointer(
                               ignoring: searchOpen,
-                              child: TweenAnimationBuilder<double>(
+                              child: _MobileBarFade(
                                 key: const ValueKey('mobile_top_bar_normal'),
-                                tween: Tween<double>(end: searchOpen ? 0 : 1),
+                                opacity: searchOpen ? 0 : 1,
                                 duration: duration,
-                                curve: Curves.easeOutCubic,
-                                builder: (context, opacity, _) => opacity == 1
-                                    ? normal
-                                    : Opacity(
-                                        key: const ValueKey(
-                                          'mobile_top_bar_normal_fade',
-                                        ),
-                                        opacity: opacity,
-                                        child: fadingNormal(availableWidth),
-                                      ),
+                                child: normal,
                               ),
                             ),
                           ),
@@ -363,7 +312,7 @@ class _MobilePillTopBarState extends State<MobilePillTopBar> {
                                                     button: true,
                                                     child: singleAction,
                                                   )
-                                                : Icon(
+                                                : AppIcon(
                                                     Icons.search,
                                                     size:
                                                         MobileUi.actionIconSize,
@@ -498,7 +447,7 @@ class _MobileSearchPillState extends State<MobileSearchPill> {
         height: MobileUi.pillHeightOf(context),
         child: Row(
           children: [
-            Icon(Icons.search, size: 18, color: scheme.onSurfaceVariant),
+            AppIcon(Icons.search, size: 18, color: scheme.onSurfaceVariant),
             const SizedBox(width: 8),
             Expanded(
               child: TextField(
@@ -663,58 +612,62 @@ class MobileSegmentedPills extends StatelessWidget {
                                 child: SizedBox(
                                   height: controlHeight,
                                   child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                      ),
-                                      child: Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        children: [
-                                          if (tabs[i].icon != null) ...[
-                                            Icon(
-                                              tabs[i].icon,
-                                              size: 15,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                    ),
+                                    child: Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        if (tabs[i].icon != null) ...[
+                                          AppIcon(
+                                            tabs[i].icon,
+                                            size: 15,
+                                            color: i == index
+                                                ? scheme.primary
+                                                : scheme.outline,
+                                          ),
+                                          const SizedBox(width: 6),
+                                        ],
+                                        Flexible(
+                                          child: Text(
+                                            tabs[i].label,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w600,
                                               color: i == index
                                                   ? scheme.primary
                                                   : scheme.outline,
                                             ),
-                                            const SizedBox(width: 6),
-                                          ],
-                                          Flexible(
-                                            child: Text(
-                                              tabs[i].label,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontSize: 13,
-                                                fontWeight: FontWeight.w600,
-                                                color: i == index
-                                                    ? scheme.primary
-                                                    : scheme.outline,
-                                              ),
+                                          ),
+                                        ),
+                                        if (tabs[i].badge != null) ...[
+                                          const SizedBox(width: 5),
+                                          Text(
+                                            tabs[i].badge!,
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w600,
+                                              color: i == index
+                                                  ? scheme.primary.withAlpha(
+                                                      200,
+                                                    )
+                                                  : scheme.outline.withAlpha(
+                                                      140,
+                                                    ),
                                             ),
                                           ),
-                                          if (tabs[i].badge != null) ...[
-                                            const SizedBox(width: 5),
-                                            Text(
-                                              tabs[i].badge!,
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w600,
-                                                color: i == index
-                                                    ? scheme.primary.withAlpha(200)
-                                                    : scheme.outline.withAlpha(140),
-                                              ),
-                                            ),
-                                          ],
                                         ],
-                                      ),
+                                      ],
                                     ),
                                   ),
                                 ),
                               ),
                             ),
                           ),
+                        ),
                     ],
                   ),
                 ],

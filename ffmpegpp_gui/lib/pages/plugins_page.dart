@@ -13,6 +13,8 @@ import '../providers/app_state.dart';
 import '../widgets/adaptive_top_bar.dart';
 import '../widgets/app_alert_dialog.dart';
 import '../widgets/app_card.dart';
+import '../widgets/app_icon.dart';
+import '../widgets/app_slider.dart' show AppCircularProgressIndicator;
 import '../widgets/glass_panel.dart';
 import '../widgets/mobile_glass_pill.dart';
 import '../widgets/mobile_nav_scope.dart';
@@ -79,7 +81,7 @@ class _PluginIconState extends State<_PluginIcon> {
 
   Widget _fallback(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return Icon(
+    return AppIcon(
       Icons.extension_outlined,
       size: widget.size * 0.52,
       color: widget.enabled ? colors.primary : colors.onSurfaceVariant,
@@ -275,7 +277,7 @@ class _PluginsPageState extends State<PluginsPage> {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(
+                      AppIcon(
                         Icons.warning_amber_rounded,
                         color: Theme.of(context).colorScheme.onErrorContainer,
                       ),
@@ -356,7 +358,7 @@ class _PluginsPageState extends State<PluginsPage> {
               onPressed: trustAcknowledged && previewAcknowledged
                   ? () => Navigator.pop(ctx, true)
                   : null,
-              icon: const Icon(Icons.verified_user_outlined),
+              icon: const AppIcon(Icons.verified_user_outlined),
               label: Text(_zh ? '确认并启用' : 'Confirm and enable'),
             ),
           ],
@@ -602,7 +604,7 @@ class _PluginsPageState extends State<PluginsPage> {
     final colors = Theme.of(context).colorScheme;
     return Row(
       children: [
-        Icon(icon, size: 18, color: colors.primary),
+        AppIcon(icon, size: 18, color: colors.primary),
         const SizedBox(width: 8),
         Expanded(
           child: Text(
@@ -677,24 +679,33 @@ class _PluginsPageState extends State<PluginsPage> {
     return name.isEmpty ? node.id : name;
   }
 
-  Widget _nodeCard(InstalledPlugin plugin, PluginNodeDefinition node) {
+  Widget _nodeCard(InstalledPlugin plugin, PluginNodeDefinition node) =>
+      Selector<AppState, String>(
+        selector: (_, state) => state.config.cardStyle,
+        builder: (_, cardStyle, _) =>
+            _nodeCardWithStyle(plugin, node, cardStyle),
+      );
+
+  Widget _nodeCardWithStyle(
+    InstalledPlugin plugin,
+    PluginNodeDefinition node,
+    String cardStyle,
+  ) {
     final enabled = plugin.isNodeEnabled(node.id);
     final colors = Theme.of(context).colorScheme;
     final description = node.displayDescription(_language);
-    return Container(
+    return AppCard(
+      key: ValueKey('plugin_node_card_${plugin.manifest.id}_${node.id}'),
+      style: cardStyle,
+      radius: 14,
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.5)),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(
+              AppIcon(
                 node.isLogic ? Icons.account_tree_outlined : Icons.hub_outlined,
                 color: colors.primary,
                 size: 20,
@@ -797,7 +808,7 @@ class _PluginsPageState extends State<PluginsPage> {
               padding: const EdgeInsets.only(top: 6),
               child: Row(
                 children: [
-                  Icon(
+                  AppIcon(
                     Icons.person_outline,
                     size: 16,
                     color: colors.onSurfaceVariant,
@@ -847,7 +858,7 @@ class _PluginsPageState extends State<PluginsPage> {
                     ),
                     if (manifest.isPreview)
                       Chip(
-                        avatar: const Icon(Icons.science_outlined, size: 16),
+                        avatar: const AppIcon(Icons.science_outlined, size: 16),
                         label: Text(_zh ? '预览版' : 'Preview'),
                       ),
                   ],
@@ -1191,7 +1202,7 @@ class _PluginsPageState extends State<PluginsPage> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.error_outline, color: colors.onErrorContainer),
+                  AppIcon(Icons.error_outline, color: colors.onErrorContainer),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -1219,7 +1230,7 @@ class _PluginsPageState extends State<PluginsPage> {
                     : canEnable
                     ? () => _enable(plugin)
                     : null,
-                icon: Icon(
+                icon: AppIcon(
                   plugin.enabled
                       ? Icons.pause_circle_outline
                       : Icons.play_arrow,
@@ -1233,7 +1244,7 @@ class _PluginsPageState extends State<PluginsPage> {
               OutlinedButton.icon(
                 style: secondaryActionStyle,
                 onPressed: _busy ? null : () => _details(plugin),
-                icon: const Icon(Icons.info_outline),
+                icon: const AppIcon(Icons.info_outline),
                 label: _actionLabel(_zh ? '查看详情' : 'View details'),
               ),
               if (manifest.nodes.isNotEmpty)
@@ -1242,7 +1253,7 @@ class _PluginsPageState extends State<PluginsPage> {
                   onPressed: _busy
                       ? null
                       : () => _details(plugin, configureNodes: true),
-                  icon: const Icon(Icons.tune_rounded),
+                  icon: const AppIcon(Icons.tune_rounded),
                   label: _actionLabel(_zh ? '节点配置' : 'Configure nodes'),
                 ),
               for (final theme in manifest.themes)
@@ -1252,7 +1263,7 @@ class _PluginsPageState extends State<PluginsPage> {
                       _busy || !plugin.enabled || !_readyManager.featureEnabled
                       ? null
                       : () => _importTheme(plugin, theme),
-                  icon: const Icon(Icons.palette_outlined),
+                  icon: const AppIcon(Icons.palette_outlined),
                   label: _actionLabel(
                     _contributionName(theme, _zh ? '主题预览' : 'Preview theme'),
                   ),
@@ -1264,7 +1275,7 @@ class _PluginsPageState extends State<PluginsPage> {
                       _busy || !plugin.enabled || !_readyManager.featureEnabled
                       ? null
                       : () => _importAi(plugin, catalog),
-                  icon: const Icon(Icons.smart_toy_outlined),
+                  icon: const AppIcon(Icons.smart_toy_outlined),
                   label: _actionLabel(
                     _contributionName(
                       catalog,
@@ -1278,7 +1289,10 @@ class _PluginsPageState extends State<PluginsPage> {
             ExpansionTile(
               tilePadding: EdgeInsets.zero,
               childrenPadding: const EdgeInsets.only(bottom: 6),
-              leading: Icon(Icons.account_tree_outlined, color: colors.primary),
+              leading: AppIcon(
+                Icons.account_tree_outlined,
+                color: colors.primary,
+              ),
               title: Text(_zh ? '声明的节点' : 'Declared nodes'),
               subtitle: Text(
                 _zh
@@ -1317,7 +1331,7 @@ class _PluginsPageState extends State<PluginsPage> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 14, color: tint),
+          AppIcon(icon, size: 14, color: tint),
           const SizedBox(width: 4),
           Text(
             label,
@@ -1353,7 +1367,7 @@ class _PluginsPageState extends State<PluginsPage> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
+          AppIcon(
             settingsEnabled
                 ? Icons.hourglass_top_rounded
                 : Icons.toggle_off_outlined,
@@ -1412,9 +1426,14 @@ class _PluginsPageState extends State<PluginsPage> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 18, color: colors.onSecondaryContainer),
+          AppIcon(icon, size: 18, color: colors.onSecondaryContainer),
           const SizedBox(width: 7),
-          Text(label, style: TextStyle(color: colors.onSecondaryContainer)),
+          Flexible(
+            child: Text(
+              label,
+              style: TextStyle(color: colors.onSecondaryContainer),
+            ),
+          ),
           const SizedBox(width: 7),
           Text(
             value,
@@ -1483,9 +1502,27 @@ class _PluginsPageState extends State<PluginsPage> {
             ),
           ),
           if (_busy)
-            LinearProgressIndicator(
-              minHeight: 2,
-              value: MediaQuery.disableAnimationsOf(context) ? 0.5 : null,
+            Semantics(
+              key: const ValueKey('plugin_operation_status'),
+              liveRegion: true,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: Row(
+                  children: [
+                    const SizedBox.square(
+                      dimension: 18,
+                      child: AppCircularProgressIndicator(),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        zh ? '正在处理，请稍候…' : 'Processing, please wait…',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           Expanded(
             child: ListView(
@@ -1570,7 +1607,7 @@ class _PluginsPageState extends State<PluginsPage> {
                             padding: const EdgeInsets.symmetric(vertical: 48),
                             child: Column(
                               children: [
-                                Icon(
+                                AppIcon(
                                   Icons.extension_outlined,
                                   size: 52,
                                   color: Theme.of(context).colorScheme.primary,

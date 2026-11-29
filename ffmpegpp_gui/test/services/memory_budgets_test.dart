@@ -47,6 +47,15 @@ final class _FakePreviewProcess implements Process {
   }
 }
 
+Future<void> _waitForQueuedPreviews(int count) async {
+  final watch = Stopwatch()..start();
+  while (FramePreview.queuedForTest != count &&
+      watch.elapsed < const Duration(seconds: 3)) {
+    await Future<void>.delayed(const Duration(milliseconds: 1));
+  }
+  expect(FramePreview.queuedForTest, count);
+}
+
 void main() {
   test(
     'automatic task concurrency is capped and manual values are clamped',
@@ -177,21 +186,24 @@ void main() {
           0.050,
           width: 160,
         );
+        // Requests validate their source asynchronously before entering the
+        // queue. Observe insertion so this test controls which job is stale.
+        await _waitForQueuedPreviews(1);
         final third = FramePreview.generatePreview(
           source.path,
           0.067,
           width: 160,
         );
+        await _waitForQueuedPreviews(2);
         final fourth = FramePreview.generatePreview(
           source.path,
           0.083,
           width: 160,
         );
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(await stale, isNull);
 
         expect(FramePreview.activeForTest, 2);
         expect(FramePreview.queuedForTest, 2);
-        expect(await stale, isNull);
 
         await started[0].succeed();
         await thirdStarted.future.timeout(const Duration(seconds: 3));

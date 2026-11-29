@@ -15,6 +15,7 @@ import '../theme/app_semantic_colors.dart';
 import '../theme/app_strings.dart';
 import '../theme/app_theme.dart';
 import '../widgets/adaptive_top_bar.dart';
+import '../widgets/app_icon.dart';
 import '../widgets/glass_panel.dart';
 import '../widgets/mobile_glass_pill.dart';
 // 生效的菜单栏位置（底部 ↔ 左右竖排导轨）：列表底部留白随之在 96 / 20 间切换
@@ -146,7 +147,7 @@ class _QueuePageState extends State<QueuePage> with WidgetsBindingObserver {
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(
+                                  AppIcon(
                                     Icons.inbox_outlined,
                                     size: 64,
                                     color: scheme.outline,
@@ -202,7 +203,7 @@ class _QueuePageState extends State<QueuePage> with WidgetsBindingObserver {
                                   child: Column(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Icon(
+                                      AppIcon(
                                         Icons.inbox_outlined,
                                         size: 64,
                                         color: scheme.outline,
@@ -313,7 +314,7 @@ class _QueuePageState extends State<QueuePage> with WidgetsBindingObserver {
       if (pausedCount > 0)
         FilledButton.icon(
           style: size.buttonStyle(filled: true),
-          icon: Icon(Icons.play_arrow, size: size.iconSize),
+          icon: AppIcon(Icons.play_arrow, size: size.iconSize),
           label: Text(
             s.isZh ? '继续全部 ($pausedCount)' : 'Resume all ($pausedCount)',
             maxLines: 1,
@@ -324,7 +325,7 @@ class _QueuePageState extends State<QueuePage> with WidgetsBindingObserver {
       if (state.processing)
         OutlinedButton.icon(
           style: size.buttonStyle(),
-          icon: Icon(Icons.stop, size: size.iconSize),
+          icon: AppIcon(Icons.stop, size: size.iconSize),
           label: Text(
             s.cancelAll,
             maxLines: 1,
@@ -336,7 +337,7 @@ class _QueuePageState extends State<QueuePage> with WidgetsBindingObserver {
         if (state.tasks.any((t) => t.status == TaskStatus.pending))
           FilledButton.icon(
             style: size.buttonStyle(filled: true),
-            icon: Icon(Icons.play_arrow, size: size.iconSize),
+            icon: AppIcon(Icons.play_arrow, size: size.iconSize),
             label: Text(
               s.startProcessing,
               maxLines: 1,
@@ -352,7 +353,10 @@ class _QueuePageState extends State<QueuePage> with WidgetsBindingObserver {
         ))
           TextButton.icon(
             style: size.buttonStyle(),
-            icon: Icon(Icons.cleaning_services_outlined, size: size.iconSize),
+            icon: AppIcon(
+              Icons.cleaning_services_outlined,
+              size: size.iconSize,
+            ),
             label: Text(
               s.clearCompleted,
               maxLines: 1,
@@ -363,7 +367,7 @@ class _QueuePageState extends State<QueuePage> with WidgetsBindingObserver {
         if (state.tasks.isNotEmpty)
           TextButton.icon(
             style: size.buttonStyle(),
-            icon: Icon(Icons.delete_sweep, size: size.iconSize),
+            icon: AppIcon(Icons.delete_sweep, size: size.iconSize),
             label: Text(
               s.clearAll,
               maxLines: 1,
@@ -596,7 +600,7 @@ class _MonitorWidgetState extends State<_MonitorWidget> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 12, color: color),
+          AppIcon(icon, size: 12, color: color),
           const SizedBox(width: 3),
           Text(
             value,

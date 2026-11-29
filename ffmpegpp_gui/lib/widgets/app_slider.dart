@@ -2,7 +2,6 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:provider/provider.dart';
 
 import '../platform/app_platform.dart';
@@ -16,7 +15,9 @@ import 'liquid_glass_fallback.dart'
         cachedGlassBlur,
         effectiveGlassSigma,
         mobileGlassEffectsReducedOf,
-        mobileGlassSigma;
+        mobileGlassSigma,
+        neutralGray;
+import 'polygon_morph_loader.dart';
 
 // ═══════════════════════════════════════════
 // 统一滑块 / 进度条（全应用唯一来源）
@@ -36,8 +37,8 @@ import 'liquid_glass_fallback.dart'
 //   `additionalActiveTrackHeight = 2`，否则两段对不齐）；
 // - 已填充段（= 参考图里的黑色部分）= **主题色实心胶囊**，宽度 = 当前值比例 ×
 //   轨道宽。`AppSlider.color` 仍可覆盖它（字幕编辑器的色相/饱和度/亮度条）；
-// - **没有 thumb**：填充段的边缘就是把手（用户历史上要求「不要有 o」），
-//   因此按下时不会再出现圆点或圆形光晕；
+// - 清晰的甜甜圈环是 thumb，颜色取全局黑白灰主题，不随自定义轨道色变化；
+//   交互命中区域保持至少 44 dp，不再绘制额外按下光晕；
 // - 未填充段（= 参考图里的白色部分）= **高斯模糊玻璃**
 //   （[AppTrackGlass]：BackdropFilter + 极淡底色 + 细描边，形状同为胶囊）。
 //   玻璃必须由 widget 层绘制 —— CustomPainter 的 canvas 无法创建 backdrop
@@ -50,8 +51,8 @@ import 'liquid_glass_fallback.dart'
 // 重新实现这些且极易引入行为回归。这里只替换「轨道形状 / thumb 形状 / 配色」
 // 这几处纯外观插槽，其余行为完全沿用 framework。
 //
-// 唯一自绘的是 [AppProgressBar]：CustomPainter 统一掌控圆角轨道、确定进度的彗星
-// 高光和不确定态的运动，避免 SDK 版本或主题差异改变进度条的形状与节奏。
+// 唯一自绘的是 [AppProgressBar]：CustomPainter 统一掌控圆角轨道、环形进度尾部
+// 和不确定态的简洁运动，避免 SDK 版本或主题差异改变进度条的形状与节奏。
 
 /// 统一轨道高度 —— **胶囊**（两端全圆角）。
 ///
@@ -62,18 +63,14 @@ const double kAppTrackHeight = 16;
 /// [AppSlider.compact] 模式的轨道高度（密集表单）。
 const double kAppCompactTrackHeight = 11;
 
-/// 胶囊左右各留出的空隙。现在没有 thumb 要占位，胶囊几乎铺满整行。
+/// 胶囊左右各留出的空隙；两侧额外空间容纳 thumb 和对称视觉边距。
 const double _kTrackInsetX = 2;
 
 /// 留空段玻璃的高斯模糊 σ。轨道只有十几 px 高，小 σ 足够且便宜。
 const double _kTrackGlassSigma = 9;
 
-/// 「隐藏 thumb」的占位尺寸。
-///
-/// framework 用 overlay/thumb 的 preferred size 推导 Slider 的固有高度
-/// （`max(轨道高, thumb 高, overlay 高)`）与固有宽度。真正的 handle 现在已经变成
-/// 「填充段的边缘」，但**占位高度必须留在 44** —— 否则行高会从 44 掉到轨道高、
-/// 纵向可拖动区域一起缩水（历史上移除 overlay 时就踩过这个坑）。
+/// overlay 保持 44 dp 高，以保留标准滑块命中高度和纵向拖动区域。
+/// thumb 本身则由 [_DonutThumbShape] / [_DonutRangeThumbShape] 绘制。
 const Size _kSliderPlaceholder = Size(18, 44);
 
 /// 数值变化动画时长。取 180ms：比 framework 自己的 75ms 离散吸附动画略长，
@@ -85,128 +82,14 @@ const Duration _kValueAnimationDuration = Duration(milliseconds: 180);
 /// 主题字段完整、避免其它调用点拿到 null。
 const int _kOverlayAlpha = 31;
 
-/// 进度条不确定态彗星穿过轨道的周期。
+const double _kDonutThumbRadius = 8.5;
+const double _kDonutThumbStrokeWidth = 3;
+
+/// 进度条不确定态简洁进度段穿过轨道的周期。
 const int _kIndeterminateDurationMs = 1800;
 
-// The same tapered highlight is drawn against the real fill in every track.
-// Slider motion only ticks while the tail is settling or fading out.
-final class _SliderCometMotion {
-  _SliderCometMotion(TickerProvider vsync)
-    : _animation = AnimationController(vsync: vsync) {
-    _animation.addListener(_repaint);
-  }
-
-  static const _settleDuration = Duration(milliseconds: 150);
-  static const _fadeDuration = Duration(milliseconds: 160);
-
-  final AnimationController _animation;
-  RenderBox? track;
-  Thumb? _thumb;
-  bool _enabled = false;
-  bool _releasing = false;
-  double _peakSpeed = 0;
-  double _lastDirection = 0;
-  Duration? _lastMoveAt;
-
-  double get _speed =>
-      _peakSpeed * (1 - Curves.easeOutQuad.transform(_animation.value));
-
-  void setEnabled(bool enabled) {
-    if (_enabled == enabled) {
-      return;
-    }
-    _enabled = enabled;
-    if (!enabled) {
-      reset();
-      track = null;
-    }
-  }
-
-  void reset() {
-    final wasVisible = _thumb != null;
-    _animation.stop();
-    _thumb = null;
-    _releasing = false;
-    _lastDirection = 0;
-    _lastMoveAt = null;
-    if (wasVisible) {
-      _repaint();
-    }
-  }
-
-  void move(double deltaFraction, {Thumb thumb = Thumb.end}) {
-    if (!_enabled || deltaFraction == 0) {
-      return;
-    }
-    final now = SchedulerBinding.instance.currentSystemFrameTimeStamp;
-    final elapsed = now - (_lastMoveAt ?? now);
-    // Several pointer updates may arrive in one frame. Use a frame-sized
-    // minimum, and limit how much a stationary pause dampens the next move.
-    final seconds = (elapsed.inMicroseconds / Duration.microsecondsPerSecond)
-        .clamp(1 / 60, 0.05);
-    final speed = (deltaFraction.abs() / seconds / 2.4).clamp(0.0, 1.0);
-    final direction = deltaFraction.sign;
-    final priorSpeed = _thumb == thumb && _lastDirection == direction
-        ? _speed
-        : 0.0;
-    _peakSpeed = math.max(speed, priorSpeed);
-    _lastDirection = direction;
-    _lastMoveAt = now;
-    _thumb = thumb;
-    _releasing = false;
-    _animation.duration = _settleDuration;
-    _animation.forward(from: 0);
-  }
-
-  void release() {
-    if (_thumb == null) {
-      return;
-    }
-    _peakSpeed = _speed;
-    _releasing = true;
-    _animation.duration = _fadeDuration;
-    _animation.forward(from: 0);
-  }
-
-  void paint(
-    Canvas canvas, {
-    required RRect fill,
-    required bool startOnLeft,
-    required Color color,
-  }) {
-    if (_thumb case final thumb?) {
-      _drawComet(
-        canvas,
-        fill: fill,
-        headAtLeft: (thumb == Thumb.start) == startOnLeft,
-        fillColor: color,
-        speed: _speed,
-        opacity: _releasing ? 1 - _animation.value : 1,
-      );
-    }
-  }
-
-  void _repaint() {
-    if (_releasing && _animation.isCompleted) {
-      _thumb = null;
-      _releasing = false;
-    }
-    // The actual framework track owns the rendered thumb position. Repaint it
-    // without rebuilding the slider or recomputing the thumb from its value.
-    final renderBox = track;
-    if (renderBox != null && renderBox.attached) {
-      renderBox.markNeedsPaint();
-    }
-  }
-
-  void dispose() {
-    track = null;
-    _animation.dispose();
-  }
-}
-
 // ═══════════════════════════════════════════
-// 表面配置指纹（玻璃 / 彗星拖尾开关）
+// 表面配置指纹（玻璃样式）
 // ═══════════════════════════════════════════
 
 /// 轨道渲染所需的配置指纹：只订阅影响渲染的字段，
@@ -219,24 +102,14 @@ class _TrackCfg {
   /// 「样式 → 玻璃底色遵循主题色」：玻璃底色改用主题色而不是白/灰。
   final bool follow;
 
-  /// 「样式 → 滑块彗星拖尾」：拖动时是否出现彗星拖尾。
-  final bool particles;
-
-  const _TrackCfg({
-    required this.noGlass,
-    required this.follow,
-    required this.particles,
-  });
+  const _TrackCfg({required this.noGlass, required this.follow});
 
   @override
   bool operator ==(Object other) =>
-      other is _TrackCfg &&
-      other.noGlass == noGlass &&
-      other.follow == follow &&
-      other.particles == particles;
+      other is _TrackCfg && other.noGlass == noGlass && other.follow == follow;
 
   @override
-  int get hashCode => Object.hash(noGlass, follow, particles);
+  int get hashCode => Object.hash(noGlass, follow);
 }
 
 _TrackCfg _trackCfgOf(BuildContext context) =>
@@ -244,7 +117,6 @@ _TrackCfg _trackCfgOf(BuildContext context) =>
       (s) => _TrackCfg(
         noGlass: s.config.noCardGlass,
         follow: s.config.glassFollowTheme,
-        particles: s.config.sliderParticles,
       ),
     );
 
@@ -329,7 +201,7 @@ class AppTrackGlass extends StatelessWidget {
 }
 
 // ═══════════════════════════════════════════
-// 自绘形状：胶囊轨道 + 隐藏 thumb
+// 自绘形状：胶囊轨道 + 甜甜圈 thumb
 // ═══════════════════════════════════════════
 
 /// 「只占位、不绘制」的 overlay 形状。
@@ -362,15 +234,52 @@ class _InvisibleOverlayShape extends SliderComponentShape {
   }) {}
 }
 
-/// 「不绘制」的单值 thumb。
-///
-/// 参考图里没有圆点：把手就是填充段的边缘，所以 thumb 只在布局上占位
-/// （preferred size 为 0；真正撑住行高的是 overlay，见 [_kSliderPlaceholder]）。
-class _HiddenThumbShape extends SliderComponentShape {
-  const _HiddenThumbShape();
+/// Draw a clear, theme-colored ring with a surface-colored centre.
+void _paintDonutThumb(
+  Canvas canvas,
+  Offset center, {
+  required Color color,
+  required Color holeColor,
+  double radius = _kDonutThumbRadius,
+}) {
+  final double strokeWidth = math.min(_kDonutThumbStrokeWidth, radius * 0.36);
+  final double ringRadius = radius - strokeWidth * 0.75;
+  canvas.drawCircle(center, radius, Paint()..color = holeColor);
+  canvas.drawCircle(
+    center,
+    ringRadius,
+    Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth,
+  );
+  canvas.drawCircle(
+    center,
+    ringRadius - strokeWidth / 2 - 0.5,
+    Paint()..color = holeColor,
+  );
+}
+
+Color _enabledThumbColor(
+  SliderThemeData sliderTheme,
+  Animation<double> enableAnimation,
+) => neutralGray(
+  ColorTween(
+        begin: sliderTheme.disabledActiveTrackColor ?? sliderTheme.thumbColor,
+        end: sliderTheme.thumbColor ?? sliderTheme.activeTrackColor,
+      ).evaluate(enableAnimation) ??
+      Colors.black,
+);
+
+/// Visible single-value thumb; the ring follows the active theme/accent color.
+class _DonutThumbShape extends SliderComponentShape {
+  const _DonutThumbShape({required this.holeColor});
+
+  final Color holeColor;
 
   @override
-  Size getPreferredSize(bool isEnabled, bool isDiscrete) => Size.zero;
+  Size getPreferredSize(bool isEnabled, bool isDiscrete) =>
+      const Size(_kDonutThumbRadius * 2, _kDonutThumbRadius * 2);
 
   @override
   void paint(
@@ -386,16 +295,23 @@ class _HiddenThumbShape extends SliderComponentShape {
     required double value,
     required double textScaleFactor,
     required Size sizeWithOverflow,
-  }) {}
+  }) => _paintDonutThumb(
+    context.canvas,
+    center,
+    color: _enabledThumbColor(sliderTheme, enableAnimation),
+    holeColor: holeColor,
+  );
 }
 
-/// 「不绘制」的区间 thumb（RangeSlider 用的是 [RangeSliderThumbShape] 接口，
-/// 与 [SliderComponentShape] 不通用，因此必须单独一个类）。
-class _HiddenRangeThumbShape extends RangeSliderThumbShape {
-  const _HiddenRangeThumbShape();
+/// RangeSlider uses a separate shape interface, so both handles share the ring.
+class _DonutRangeThumbShape extends RangeSliderThumbShape {
+  const _DonutRangeThumbShape({required this.holeColor});
+
+  final Color holeColor;
 
   @override
-  Size getPreferredSize(bool isEnabled, bool isDiscrete) => Size.zero;
+  Size getPreferredSize(bool isEnabled, bool isDiscrete) =>
+      const Size(_kDonutThumbRadius * 2, _kDonutThumbRadius * 2);
 
   @override
   void paint(
@@ -410,7 +326,12 @@ class _HiddenRangeThumbShape extends RangeSliderThumbShape {
     required SliderThemeData sliderTheme,
     Thumb thumb = Thumb.start,
     bool isPressed = false,
-  }) {}
+  }) => _paintDonutThumb(
+    context.canvas,
+    center,
+    color: _enabledThumbColor(sliderTheme, enableAnimation),
+    holeColor: holeColor,
+  );
 }
 
 /// 胶囊轨道几何：轨道不再给 thumb 让位，左右各留 [_kTrackInsetX]，
@@ -439,7 +360,6 @@ void _paintCapsuleTrack(
   required Color borderColor,
   required Offset? activeFrom,
   required Offset? activeTo,
-  _SliderCometMotion? comet,
 }) {
   final Radius radius = Radius.circular(trackRect.height / 2);
 
@@ -475,23 +395,11 @@ void _paintCapsuleTrack(
     radius,
   );
   canvas.drawRRect(fill, Paint()..color = activeColor);
-  comet?.paint(
-    canvas,
-    fill: fill,
-    startOnLeft: from.dx < to.dx,
-    color: activeColor,
-  );
 }
 
 /// 单值滑块轨道：胶囊形，只画已填充段。
 class _CapsuleTrackShape extends SliderTrackShape with BaseSliderTrackShape {
-  const _CapsuleTrackShape({
-    required this.glass,
-    required this.borderColor,
-    this.comet,
-  });
-
-  final _SliderCometMotion? comet;
+  const _CapsuleTrackShape({required this.glass, required this.borderColor});
 
   /// true = 留空段交给 [AppTrackGlass]（未填充色传的是透明）。
   final bool glass;
@@ -556,7 +464,6 @@ class _CapsuleTrackShape extends SliderTrackShape with BaseSliderTrackShape {
         Colors.transparent;
 
     // LTR：填充段从轨道左端长到 thumb 中心；RTL：从右端长过去。
-    comet?.track = parentBox;
     _paintCapsuleTrack(
       context.canvas,
       trackRect: trackRect,
@@ -568,7 +475,6 @@ class _CapsuleTrackShape extends SliderTrackShape with BaseSliderTrackShape {
           ? trackRect.centerLeft
           : trackRect.centerRight,
       activeTo: Offset(thumbCenter.dx, trackRect.center.dy),
-      comet: comet,
     );
   }
 }
@@ -582,12 +488,10 @@ class _CapsuleRangeTrackShape extends RangeSliderTrackShape
   const _CapsuleRangeTrackShape({
     required this.glass,
     required this.borderColor,
-    this.comet,
   });
 
   final bool glass;
   final Color borderColor;
-  final _SliderCometMotion? comet;
 
   @override
   Rect getPreferredRect({
@@ -642,7 +546,6 @@ class _CapsuleRangeTrackShape extends RangeSliderTrackShape
         ).evaluate(enableAnimation) ??
         Colors.transparent;
 
-    comet?.track = parentBox;
     _paintCapsuleTrack(
       context.canvas,
       trackRect: trackRect,
@@ -652,7 +555,6 @@ class _CapsuleRangeTrackShape extends RangeSliderTrackShape
       borderColor: borderColor,
       activeFrom: startThumbCenter,
       activeTo: endThumbCenter,
-      comet: comet,
     );
   }
 }
@@ -675,6 +577,7 @@ SliderThemeData appSliderThemeFor(
   accent: accent ?? scheme.primary,
   trackHeight: compact ? kAppCompactTrackHeight : kAppTrackHeight,
   glassTrack: glassTrack,
+  thumbHoleColor: neutralGray(scheme.surface),
 );
 
 /// 构造整套滑块主题（单值 / 区间共用）。
@@ -687,7 +590,7 @@ SliderThemeData _appSliderTheme({
   required Color accent,
   required double trackHeight,
   required bool glassTrack,
-  _SliderCometMotion? comet,
+  required Color thumbHoleColor,
 }) {
   final bool isDark = scheme.brightness == Brightness.dark;
   // 细描边用白色系：玻璃底与填充都是浅/主题色，一道浅色描边能把边界勾出来。
@@ -700,20 +603,15 @@ SliderThemeData _appSliderTheme({
     inactiveTrackColor: glassTrack
         ? Colors.transparent
         : Colors.white.withAlpha(isDark ? 28 : 104),
-    thumbColor: accent,
+    thumbColor: neutralGray(scheme.onSurface),
     overlayColor: accent.withAlpha(_kOverlayAlpha),
-    // 没有圆点把手：填充段的边缘就是把手（参考图如此）。
-    thumbShape: const _HiddenThumbShape(),
-    trackShape: _CapsuleTrackShape(
-      glass: glassTrack,
-      borderColor: borderColor,
-      comet: comet,
-    ),
-    rangeThumbShape: const _HiddenRangeThumbShape(),
+    // A compact donut thumb makes the active edge explicit without a glow.
+    thumbShape: _DonutThumbShape(holeColor: thumbHoleColor),
+    trackShape: _CapsuleTrackShape(glass: glassTrack, borderColor: borderColor),
+    rangeThumbShape: _DonutRangeThumbShape(holeColor: thumbHoleColor),
     rangeTrackShape: _CapsuleRangeTrackShape(
       glass: glassTrack,
       borderColor: borderColor,
-      comet: comet,
     ),
     // 不要按下时的圆形光晕，但也不能用 SliderComponentShape.noOverlay：
     // overlay 的尺寸参与 framework 的固有高度计算（见 _kSliderPlaceholder）。
@@ -750,7 +648,6 @@ class AppSlider extends StatefulWidget {
     this.onChangeEnd,
     this.color,
     this.compact = false,
-    this.particles = true,
   });
 
   /// 当前值（受控，由调用方持有，与 [Slider.value] 语义一致）。
@@ -781,20 +678,16 @@ class AppSlider extends StatefulWidget {
   /// 默认 false：统一规格就是 [kAppTrackHeight]，除确有必要不要打开。
   final bool compact;
 
-  /// 拖动时是否允许彗星拖尾（调用方想单独关掉时用；全局开关在设置 → 样式）。
-  final bool particles;
-
   @override
   State<AppSlider> createState() => _AppSliderState();
 }
 
-class _AppSliderState extends State<AppSlider> with TickerProviderStateMixin {
+class _AppSliderState extends State<AppSlider>
+    with SingleTickerProviderStateMixin {
   /// 拖动中的本地值。非 null 表示用户正在拖动 —— 此时直接跟手、不做数值动画，
   /// 既避免填充边缘落后手指，也避免和上层回传的 value 互相打架
   /// （上层可能只在 onChangeEnd 才写全局配置，拖动期间 value 根本不变）。
   double? _dragValue;
-  double? _lastDragValue;
-  late final _SliderCometMotion _comet;
 
   /// 实际绘制出来的值：拖动时 = 手指值，其余时候 = 数值动画的当前帧。
   late double _shown = _clamp(widget.value);
@@ -816,7 +709,6 @@ class _AppSliderState extends State<AppSlider> with TickerProviderStateMixin {
       duration: _kValueAnimationDuration,
     );
     _valueController.addListener(_handleValueTick);
-    _comet = _SliderCometMotion(this);
   }
 
   void _handleValueTick() {
@@ -857,7 +749,6 @@ class _AppSliderState extends State<AppSlider> with TickerProviderStateMixin {
 
   @override
   void dispose() {
-    _comet.dispose();
     _valueController.dispose();
     super.dispose();
   }
@@ -870,12 +761,6 @@ class _AppSliderState extends State<AppSlider> with TickerProviderStateMixin {
         ? kAppCompactTrackHeight
         : kAppTrackHeight;
     final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
-    final bool cometOn =
-        _trackCfgOf(context).particles &&
-        widget.particles &&
-        widget.onChanged != null &&
-        !reduceMotion;
-    _comet.setEnabled(cometOn);
     if (reduceMotion && _valueController.isAnimating) {
       _valueController.stop();
       _valueTween = null;
@@ -888,7 +773,7 @@ class _AppSliderState extends State<AppSlider> with TickerProviderStateMixin {
         accent: accent,
         trackHeight: trackHeight,
         glassTrack: true,
-        comet: cometOn ? _comet : null,
+        thumbHoleColor: neutralGray(scheme.surface),
       ),
       child: Stack(
         children: [
@@ -912,19 +797,12 @@ class _AppSliderState extends State<AppSlider> with TickerProviderStateMixin {
             max: widget.max,
             divisions: widget.divisions,
             label: widget.label,
-            onChangeStart: (double value) {
-              _lastDragValue = value;
-              _comet.reset();
+            onChangeStart: (_) {
               _valueController.stop();
             },
             onChanged: widget.onChanged == null
                 ? null
                 : (double value) {
-                    final span = widget.max - widget.min;
-                    if (_lastDragValue case final previous? when span > 0) {
-                      _comet.move((value - previous) / span);
-                      _lastDragValue = value;
-                    }
                     setState(() {
                       _dragValue = value;
                       _shown = _clamp(value);
@@ -934,8 +812,6 @@ class _AppSliderState extends State<AppSlider> with TickerProviderStateMixin {
                     widget.onChanged!(value);
                   },
             onChangeEnd: (double value) {
-              _lastDragValue = null;
-              _comet.release();
               setState(() {
                 _dragValue = null;
                 _shown = _clamp(value);
@@ -971,7 +847,6 @@ class AppRangeSlider extends StatefulWidget {
     this.onChangeEnd,
     this.color,
     this.compact = false,
-    this.particles = true,
   });
 
   /// 当前区间。
@@ -998,27 +873,15 @@ class AppRangeSlider extends StatefulWidget {
   /// 紧凑尺寸（与 [AppSlider.compact] 同义）。
   final bool compact;
 
-  /// 拖动时是否允许彗星拖尾。
-  final bool particles;
-
   @override
   State<AppRangeSlider> createState() => _AppRangeSliderState();
 }
 
-class _AppRangeSliderState extends State<AppRangeSlider>
-    with SingleTickerProviderStateMixin {
+class _AppRangeSliderState extends State<AppRangeSlider> {
   bool _dragging = false;
 
   /// 保留本地区间，保证上层仅在 onChangeEnd 写回时也能跟手。
   RangeValues? _dragValues;
-  RangeValues? _lastDragValues;
-  late final _SliderCometMotion _comet;
-
-  @override
-  void initState() {
-    super.initState();
-    _comet = _SliderCometMotion(this);
-  }
 
   @override
   void didUpdateWidget(covariant AppRangeSlider oldWidget) {
@@ -1033,40 +896,12 @@ class _AppRangeSliderState extends State<AppRangeSlider>
   }
 
   @override
-  void dispose() {
-    _comet.dispose();
-    super.dispose();
-  }
-
-  void _updateComet(RangeValues values) {
-    final span = widget.max - widget.min;
-    if (_lastDragValues case final previous? when span > 0) {
-      final startDelta = values.start - previous.start;
-      final endDelta = values.end - previous.end;
-      // RangeSlider reports both values. Once one changes, use that handle as
-      // the head. A stationary press leaves the handle undetermined.
-      if (startDelta.abs() > endDelta.abs()) {
-        _comet.move(startDelta / span, thumb: Thumb.start);
-      } else {
-        _comet.move(endDelta / span);
-      }
-      _lastDragValues = values;
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final Color accent = widget.color ?? scheme.primary;
     final double trackHeight = widget.compact
         ? kAppCompactTrackHeight
         : kAppTrackHeight;
-    final bool cometOn =
-        _trackCfgOf(context).particles &&
-        widget.particles &&
-        widget.onChanged != null &&
-        !MediaQuery.disableAnimationsOf(context);
-    _comet.setEnabled(cometOn);
     final RangeValues shown = _dragValues ?? widget.values;
 
     return SliderTheme(
@@ -1075,7 +910,7 @@ class _AppRangeSliderState extends State<AppRangeSlider>
         accent: accent,
         trackHeight: trackHeight,
         glassTrack: true,
-        comet: cometOn ? _comet : null,
+        thumbHoleColor: neutralGray(scheme.surface),
       ),
       child: Stack(
         children: [
@@ -1098,21 +933,16 @@ class _AppRangeSliderState extends State<AppRangeSlider>
             max: widget.max,
             divisions: widget.divisions,
             labels: widget.labels,
-            onChangeStart: (values) {
-              _lastDragValues = values;
-              _comet.reset();
+            onChangeStart: (_) {
               _dragging = true;
             },
             onChanged: widget.onChanged == null
                 ? null
                 : (RangeValues values) {
-                    _updateComet(values);
                     setState(() => _dragValues = values);
                     widget.onChanged!(values);
                   },
             onChangeEnd: (RangeValues values) {
-              _lastDragValues = null;
-              _comet.release();
               setState(() {
                 _dragging = false;
                 // 保留最后值，等上层写回后再由 didUpdateWidget 交还控制权。
@@ -1131,8 +961,8 @@ class _AppRangeSliderState extends State<AppRangeSlider>
 // 进度条
 // ═══════════════════════════════════════════
 
-/// Circular loading indicator that remains still when motion is disabled.
-/// The static arc keeps indeterminate semantics rather than reporting 75%.
+/// Solid polygon feedback for indeterminate work.
+/// Keeps the existing API and parent size constraints for all waiting states.
 class AppCircularProgressIndicator extends StatelessWidget {
   const AppCircularProgressIndicator({
     super.key,
@@ -1141,31 +971,20 @@ class AppCircularProgressIndicator extends StatelessWidget {
     this.semanticsLabel,
   });
 
+  /// Retained for source compatibility; the solid loader has no stroke.
   final double strokeWidth;
   final Color? color;
   final String? semanticsLabel;
 
   @override
-  Widget build(BuildContext context) {
-    final disabled = MediaQuery.disableAnimationsOf(context);
-    final indicator = CircularProgressIndicator(
-      value: disabled ? 0.75 : null,
-      strokeWidth: strokeWidth,
-      color: color,
-      semanticsLabel: semanticsLabel,
-    );
-    return disabled
-        ? Semantics(
-            role: ui.SemanticsRole.loadingSpinner,
-            label: semanticsLabel,
-            excludeSemantics: true,
-            child: indicator,
-          )
-        : indicator;
-  }
+  Widget build(BuildContext context) => PolygonMorphLoader(
+    size: 36,
+    color: color,
+    semanticsLabel: semanticsLabel,
+  );
 }
 
-/// 统一进度条，与滑块共用胶囊轨道和 [_drawComet] 高光。
+/// 统一进度条，与滑块共用胶囊轨道和甜甜圈尾部。
 class AppProgressBar extends StatelessWidget {
   const AppProgressBar({
     super.key,
@@ -1199,14 +1018,12 @@ class AppProgressBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final Color barColor = color ?? scheme.primary;
+    final Color thumbColor = neutralGray(scheme.onSurface);
     final double? v = value;
     final Color? trackColor = backgroundColor;
+    final Color thumbHoleColor = neutralGray(scheme.surface);
     final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
     final TextDirection textDirection = Directionality.of(context);
-    // 「设置 → 样式 → 彗星拖尾」现在是**全局**开关：滑块、确定进度、
-    // 不确定进度、开屏加载条都走同一条 [_drawComet]。关掉后连绘制都不做
-    // （不是画完再透明），低配设备能真正省掉这部分开销。
-    final bool cometOn = _trackCfgOf(context).particles && !reduceMotion;
 
     // 显式指定了轨道色 → 用实色（旧行为，兼容调用方）；否则用统一玻璃底。
     final Widget track = trackColor != null
@@ -1241,7 +1058,6 @@ class AppProgressBar extends StatelessWidget {
                 color: barColor,
                 animate: !reduceMotion,
                 textDirection: textDirection,
-                showComet: cometOn,
               )
             else if (reduceMotion)
               CustomPaint(
@@ -1249,7 +1065,8 @@ class AppProgressBar extends StatelessWidget {
                   valueColor: barColor,
                   value: v.clamp(0.0, 1.0),
                   textDirection: textDirection,
-                  showComet: false,
+                  thumbColor: thumbColor,
+                  thumbHoleColor: thumbHoleColor,
                 ),
               )
             else
@@ -1264,7 +1081,8 @@ class AppProgressBar extends StatelessWidget {
                             valueColor: barColor,
                             value: animated,
                             textDirection: textDirection,
-                            showComet: cometOn,
+                            thumbColor: thumbColor,
+                            thumbHoleColor: thumbHoleColor,
                           ),
                         ),
               ),
@@ -1275,21 +1093,21 @@ class AppProgressBar extends StatelessWidget {
   }
 }
 
-/// Paints a capsule fill and its restrained leading-edge comet highlight.
+/// Paints the determinate fill and its matching donut-shaped progress tail.
 class _AppProgressBarPainter extends CustomPainter {
   const _AppProgressBarPainter({
     required this.valueColor,
     required this.value,
     required this.textDirection,
-    this.showComet = true,
+    required this.thumbColor,
+    required this.thumbHoleColor,
   });
 
   final Color valueColor;
   final double value;
   final TextDirection textDirection;
-
-  /// 「设置 → 样式 → 彗星拖尾」：关闭时只画纯胶囊填充，不画光带与光晕。
-  final bool showComet;
+  final Color thumbColor;
+  final Color thumbHoleColor;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1306,9 +1124,19 @@ class _AppProgressBarPainter extends CustomPainter {
     );
     canvas.drawRRect(fill, Paint()..color = valueColor);
 
-    if (showComet) {
-      _drawComet(canvas, fill: fill, headAtLeft: !isLtr, fillColor: valueColor);
-    }
+    final double radius = math.min(
+      _kDonutThumbRadius,
+      math.min(size.height / 2, size.width / 2),
+    );
+    final double endpoint = isLtr ? fillRight : fillLeft;
+    final double thumbX = endpoint.clamp(radius, size.width - radius);
+    _paintDonutThumb(
+      canvas,
+      Offset(thumbX, size.height / 2),
+      color: thumbColor,
+      holeColor: thumbHoleColor,
+      radius: radius,
+    );
   }
 
   @override
@@ -1316,88 +1144,22 @@ class _AppProgressBarPainter extends CustomPainter {
       oldDelegate.value != value ||
       oldDelegate.valueColor != valueColor ||
       oldDelegate.textDirection != textDirection ||
-      oldDelegate.showComet != showComet;
-}
-
-/// Paints a single highlight with a round head and a short, tapered tail.
-///
-/// The head touches its fill edge on the centreline. The tail always extends
-/// into the fill, including when the value moves towards its origin.
-void _drawComet(
-  Canvas canvas, {
-  required RRect fill,
-  required bool headAtLeft,
-  required Color fillColor,
-  double speed = 0,
-  double opacity = 1,
-}) {
-  if (fill.width <= 0.5 || fill.height <= 0 || opacity <= 0) {
-    return;
-  }
-  final height = fill.height;
-  final maxLength = math.min(56.0, height * (2.2 + 1.15 * speed));
-  final length = math.min(fill.width, maxLength);
-  final headX = headAtLeft ? fill.left : fill.right;
-  final tailDirection = headAtLeft ? 1.0 : -1.0;
-  final centerY = fill.center.dy;
-  double xAt(double distance) => headX + distance * tailDirection;
-
-  final tailX = xAt(length);
-  final shoulder = math.min(length * 0.28, height * 0.56);
-  final shoulderX = xAt(shoulder);
-  final taperX = xAt(shoulder + (length - shoulder) * 0.24);
-  final tipControlX = xAt(length * 0.68);
-  final halfHeight = height * (0.29 + 0.04 * speed);
-  final top = centerY - halfHeight;
-  final bottom = centerY + halfHeight;
-  final profile = Path()
-    ..moveTo(tailX, centerY)
-    ..cubicTo(tipControlX, centerY, taperX, top, shoulderX, top)
-    ..quadraticBezierTo(headX, top, headX, centerY)
-    ..quadraticBezierTo(headX, bottom, shoulderX, bottom)
-    ..cubicTo(taperX, bottom, tipControlX, centerY, tailX, centerY)
-    ..close();
-
-  // A white highlight reads as light on every theme. Reduce its contrast on
-  // already light fills so the edge retains the original accent colour.
-  final contrast = fillColor.computeLuminance() > 0.62 ? 0.72 : 1.0;
-  final peak = contrast * (0.58 + 0.09 * speed) * opacity;
-  final light = Paint()
-    ..shader = ui.Gradient.linear(
-      Offset(tailX, centerY),
-      Offset(headX, centerY),
-      [
-        Colors.white.withValues(alpha: 0),
-        Colors.white.withValues(alpha: peak * 0.16),
-        Colors.white.withValues(alpha: peak * 0.58),
-        Colors.white.withValues(alpha: peak),
-      ],
-      const [0, 0.40, 0.76, 1],
-    );
-  canvas.save();
-  canvas.clipRRect(fill);
-  canvas.drawPath(profile, light);
-  canvas.restore();
+      oldDelegate.thumbColor != thumbColor ||
+      oldDelegate.thumbHoleColor != thumbHoleColor;
 }
 
 /// Static or animated indeterminate progress; static mode creates no ticker.
-///
-/// The comet is clipped to the capsule so it never paints square ends outside
-/// the track. The track itself is supplied by [AppTrackGlass].
+/// The track itself is supplied by [AppTrackGlass].
 class _IndeterminateBar extends StatefulWidget {
   const _IndeterminateBar({
     required this.color,
     required this.animate,
     required this.textDirection,
-    this.showComet = true,
   });
 
   final Color color;
   final bool animate;
   final TextDirection textDirection;
-
-  /// 「设置 → 样式 → 彗星拖尾」的全局开关。
-  final bool showComet;
 
   @override
   State<_IndeterminateBar> createState() => _IndeterminateBarState();
@@ -1427,8 +1189,7 @@ class _IndeterminateBarState extends State<_IndeterminateBar>
       );
       _controller!.repeat();
     } else {
-      // A SingleTickerProvider can create only one ticker over its lifetime.
-      // Keep the controller for subsequent accessibility preference changes.
+      // Keep the controller for later accessibility preference changes.
       _controller?.stop();
     }
   }
@@ -1447,63 +1208,49 @@ class _IndeterminateBarState extends State<_IndeterminateBar>
       animation: widget.animate ? _controller : null,
       textDirection: widget.textDirection,
       staticPhase: 0.5,
-      showComet: widget.showComet,
     ),
   );
 }
 
-/// Moves a single comet across the track, reversing in RTL layouts.
+/// A simple rounded loading segment, reversed for RTL layouts.
 class _IndeterminateBarPainter extends CustomPainter {
   _IndeterminateBarPainter({
     required this.valueColor,
     required this.animation,
     required this.textDirection,
     required this.staticPhase,
-    this.showComet = true,
   }) : super(repaint: animation);
 
   final Color valueColor;
   final Animation<double>? animation;
   final TextDirection textDirection;
   final double staticPhase;
-  final bool showComet;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
+    final double segmentWidth = math.min(
+      size.width,
+      math.max(size.height * 2.2, size.width * 0.26),
+    );
+    if (segmentWidth <= 0) return;
+    final double phase = (animation?.value ?? staticPhase).clamp(0.0, 1.0);
+    final bool isLtr = textDirection == TextDirection.ltr;
+    final double travel = size.width + segmentWidth;
+    final double left = isLtr
+        ? -segmentWidth + travel * phase
+        : size.width - travel * phase;
+    final RRect segment = RRect.fromRectAndRadius(
+      Rect.fromLTWH(left, 0, segmentWidth, size.height),
+      Radius.circular(math.min(segmentWidth, size.height) / 2),
+    );
     final RRect track = RRect.fromRectAndRadius(
       Offset.zero & size,
       Radius.circular(size.height / 2),
     );
-    final bool isLtr = textDirection == TextDirection.ltr;
-    final double cometLength = math.min(
-      size.width,
-      math.max(size.height * 2.2, size.width * 0.26),
-    );
-    final double phase = (animation?.value ?? staticPhase).clamp(0.0, 1.0);
-    final double headX = isLtr
-        ? -cometLength + (size.width + cometLength * 2) * phase
-        : size.width + cometLength - (size.width + cometLength * 2) * phase;
-    final double tailX = headX + (isLtr ? -cometLength : cometLength);
-    final fill = RRect.fromRectAndRadius(
-      Rect.fromLTRB(
-        math.min(tailX, headX),
-        0,
-        math.max(tailX, headX),
-        size.height,
-      ),
-      Radius.circular(size.height / 2),
-    );
-    if (fill.right <= 0 || fill.left >= size.width) {
-      return;
-    }
     canvas.save();
     canvas.clipRRect(track);
-    // Loading remains visible when the optional decoration is disabled.
-    canvas.drawRRect(fill, Paint()..color = valueColor);
-    if (showComet) {
-      _drawComet(canvas, fill: fill, headAtLeft: !isLtr, fillColor: valueColor);
-    }
+    canvas.drawRRect(segment, Paint()..color = valueColor);
     canvas.restore();
   }
 
@@ -1512,6 +1259,5 @@ class _IndeterminateBarPainter extends CustomPainter {
       oldDelegate.valueColor != valueColor ||
       oldDelegate.textDirection != textDirection ||
       oldDelegate.staticPhase != staticPhase ||
-      oldDelegate.animation != animation ||
-      oldDelegate.showComet != showComet;
+      oldDelegate.animation != animation;
 }

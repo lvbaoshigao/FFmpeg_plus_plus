@@ -12,6 +12,8 @@ import 'package:ffmpegpp_gui/services/native_process.dart';
 import 'package:ffmpegpp_gui/services/quick_config_json_codec.dart';
 import 'package:ffmpegpp_gui/services/quick_config_storage.dart';
 import 'package:ffmpegpp_gui/services/saved_config_application.dart';
+import 'package:ffmpegpp_gui/widgets/app_slider.dart'
+    show AppCircularProgressIndicator;
 import 'package:ffmpegpp_gui/widgets/mobile_glass_pill.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -307,7 +309,7 @@ void main() {
       );
       // A separate loadAll call cannot await the page's Future.wait. Yield to
       // real I/O until its loading indicator disappears before settling frames.
-      final loading = find.byType(CircularProgressIndicator);
+      final loading = find.byType(AppCircularProgressIndicator);
       final wait = Stopwatch()..start();
       while (loading.evaluate().isNotEmpty &&
           wait.elapsed < const Duration(seconds: 5)) {
@@ -316,7 +318,7 @@ void main() {
       }
     });
     expect(
-      find.byType(CircularProgressIndicator),
+      find.byType(AppCircularProgressIndicator),
       findsNothing,
       reason: 'The library must finish its own initialization I/O',
     );

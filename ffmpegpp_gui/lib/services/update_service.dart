@@ -217,16 +217,18 @@ Future<UpdateResult> _checkLanzou() async {
     final key = _platformKey();
     final url = _lanzouUrls[key];
     // 该平台（如 Intel Mac）尚未提供更新包时给出明确提示，而不是回退到 windows 包
-    if (url == null)
+    if (url == null) {
       return UpdateResult(error: '该平台暂未提供更新包', source: UpdateSource.lanzou);
+    }
     final resp = await http
         .get(Uri.parse(url))
         .timeout(const Duration(seconds: 10));
     final match = RegExp(
       r'<span id="filename">([^<]+)</span>',
     ).firstMatch(resp.body);
-    if (match == null)
+    if (match == null) {
       return UpdateResult(error: 'parse_failed', source: UpdateSource.lanzou);
+    }
     final raw = match.group(1)!.trim();
     // [FIX M-4] 正则失败时不要用文件名原文当版本号（否则几乎必然误报有新版本），
     // 置为 null：hasUpdate 在 remoteVersion 为 null 时显式视为「无更新」。
@@ -255,11 +257,12 @@ Future<UpdateResult> _checkGithub() async {
           headers: {'Accept': 'application/vnd.github.v3+json'},
         )
         .timeout(const Duration(seconds: 15));
-    if (resp.statusCode != 200)
+    if (resp.statusCode != 200) {
       return UpdateResult(
         error: 'http_${resp.statusCode}',
         source: UpdateSource.github,
       );
+    }
     final json = jsonDecode(resp.body) as Map<String, dynamic>;
     final tagName = (json['tag_name'] as String?) ?? '';
     final body = (json['body'] as String?) ?? '';

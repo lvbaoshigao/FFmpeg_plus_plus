@@ -345,8 +345,9 @@ class _SessionSummaryParser {
         }
         if (c == 58 && _readingKey) {
           final key = jsonDecode(_field.toString());
-          if (key is! String)
+          if (key is! String) {
             throw const FormatException('Invalid history key');
+          }
           _readingKey = false;
           _keepValue = _keys.contains(key);
           if (_keepValue) {

@@ -1,18 +1,33 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:flutter/scheduler.dart' show SchedulerPhase;
 import 'package:flutter/services.dart'
     show KeyDownEvent, KeyRepeatEvent, LogicalKeyboardKey;
 import 'package:oc_liquid_glass/oc_liquid_glass.dart';
 import 'package:provider/provider.dart';
 
+import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
 import '../theme/app_text_scale.dart';
 import '../theme/mobile_visual_theme.dart';
+import 'app_icon.dart';
 import 'liquid_glass_fallback.dart';
-import '../platform/app_platform.dart';
 import 'selection_highlight.dart';
+
+// Reduced motion can settle a reverse from didChangeDependencies. Portal
+// teardown and callbacks must wait until the current build has finished.
+void _invokeMenuCallback(BuildContext context, VoidCallback? callback) {
+  if (callback == null) return;
+  if (WidgetsBinding.instance.schedulerPhase ==
+      SchedulerPhase.persistentCallbacks) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (context.mounted) callback();
+    });
+  } else {
+    callback();
+  }
+}
 
 /// 统一的「菜单栏选项」控件 —— 融合两处参考样式：
 /// * 触发按钮：设置→任务卡片下拉菜单的外观（圆角描边、紧凑高度、展开/收起动画）；
@@ -21,7 +36,7 @@ import 'selection_highlight.dart';
 /// 两种形态（同一组件，按 [expandable] 切换）：
 /// * expandable: false —— 行内分段药丸（替代 SegmentedButton），适合 2~4 个短选项；
 /// * expandable: true  —— 一个按钮，点开在 Overlay 上展开选项列表
-///   （替代 DropdownMenu / RadioListTile 单选组），选中即回调并收起。
+///   （替代 DropdownMenu / RadioListTile 单选组），选中后播完收起动画再回调。
 ///
 /// 浮层动效（用户要求「缩放展开」而不是老式下拉）：
 /// 面板从锚点角 0.97 → 1.0 缩放，200ms easeOutCubic，收起 160ms 反向
@@ -126,7 +141,7 @@ Widget optionMenuPanel({
   final neutral = neutralGray(scheme.surface);
   // Tinted Glass Menu：浅色用盐雾白 #EFF5F2（暖白 / 灰绿），深色用中性烟灰；
   // 主题色只留给选中标记，菜单文字始终是墨色 / onSurface。
-  // 以下「着色玻璃菜单」调整仅作用于移动端；桌面端保持原有外观。
+  // 移动端浅色使用微暖的中性白；桌面端保留去饱和的主题表面色。
   final menuTint = mobile && !dark ? const Color(0xFFEFF5F2) : neutral;
   // 菜单与浮层圆角 22–28；纯色 / 高对比保持调用方给的圆角。
   // 与列表行高亮圆角同一来源，见 [_effectiveMenuRadius]。
@@ -140,8 +155,8 @@ Widget optionMenuPanel({
       ? mobileGlassSigma(baseSigma)
       : baseSigma;
   final useGpuGlass = liveGlass && gpuGlass && !highContrast && !effectsReduced;
-  // 菜单比悬浮药丸更不透明（规范 Tinted glass ≈ 0.86），短标签在任意背景上
-  // 都清楚；旧 liquid 0.42 / 0.50 会让背后的文字透进菜单。
+  // Each appearance can still request denser glass. The shared text scrim below
+  // prevents clarity tuning from exposing legible background text through menus.
   final baseFill = mobile
       ? (liquid
             ? menuTint.withAlpha(tunedGlassAlpha(dark ? 196 : 219, tuning))
@@ -165,30 +180,39 @@ Widget optionMenuPanel({
       : appearance == 'gray'
       ? neutral
       : scheme.surface;
-  final restingFill = mobile && glass
+  // Menus carry small labels, secondary text and destructive actions. Keep a
+  // readable neutral scrim even at maximum clarity and while blur is suspended
+  // for the opening/closing animation. Light menus need more density to retain
+  // contrast for semantic colors against a dark backdrop.
+  // Frosted glass remains denser than liquid glass after applying the shared
+  // readability floor, retaining a visible material distinction.
+  final minimumDensity = frosted ? (dark ? 0.90 : 0.98) : (dark ? 0.86 : 0.94);
+  final fill = glass
       ? baseFill.withValues(
-          alpha: effectsReduced ? 1 : math.max(baseFill.a, 0.86),
+          alpha: highContrast || effectsReduced
+              ? 1
+              : math.max(baseFill.a, minimumDensity),
         )
-      : glass && highContrast
-      ? neutral
       : baseFill;
-  // 动画帧没有背景模糊：桌面低浓度玻璃临时加浓，避免背后文字清晰透出。
-  final fill = !liveGlass && glass && !mobile
-      ? restingFill.withValues(alpha: math.max(restingFill.a, 0.62))
-      : restingFill;
   final r = BorderRadius.circular(menuRadius);
   final light = tuning.highlight.clamp(0.0, 1.6);
   final position = tuning.lightPos.clamp(0.0, 1.0);
   final lightAngle = -3 * math.pi / 4 + position * math.pi;
   final begin = Alignment(math.cos(lightAngle), math.sin(lightAngle));
   final end = Alignment(-begin.x, -begin.y);
-  // 斜向光泽本来就只画在桌面端，桌面外观不变。
-  final sheen = !mobile && (liquid || highlight)
+  // Keep reflected light below the small-label contrast budget. In high
+  // contrast mode only the structural rim remains.
+  final sheen = !highContrast && !mobile && (liquid || highlight)
       ? LinearGradient(
           begin: begin,
           end: end,
           colors: [
-            Colors.white.withValues(alpha: (highlight ? 0.22 : 0.14) * light),
+            Colors.white.withValues(
+              alpha: ((highlight ? 0.22 : 0.14) * light).clamp(
+                0.0,
+                dark ? 0.10 : 0.36,
+              ),
+            ),
             Colors.white.withValues(alpha: 0.015 * light),
             Colors.transparent,
             Colors.white.withValues(alpha: 0.04 * light),
@@ -394,7 +418,7 @@ Widget _optionRow<T>({
               SizedBox(
                 width: 20,
                 height: 20,
-                child: Icon(
+                child: AppIcon(
                   item.icon,
                   size: 16,
                   color: item.danger ? scheme.error : scheme.onSurfaceVariant,
@@ -442,7 +466,7 @@ Widget _optionRow<T>({
               transitionBuilder: (child, anim) =>
                   FadeTransition(opacity: anim, child: child),
               child: selected
-                  ? Icon(
+                  ? AppIcon(
                       Icons.check_rounded,
                       key: const ValueKey('check'),
                       size: 16,
@@ -875,9 +899,10 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
   late final CurvedAnimation _ovCurve;
   late final Animation<double> _ovScale;
 
-  /// 浮层收起动画结束后再真正卸载的宽限时长（略大于 reverseDuration，
-  /// 否则尾帧会被 `_portal.hide()` 截断）。
-  static const Duration _overlayHideDelay = Duration(milliseconds: 200);
+  // Selection can rebuild or replace the trigger. Commit it only after the
+  // overlay has finished reversing and no longer depends on that trigger.
+  VoidCallback? _afterClose;
+  int _selectionSerial = 0;
 
   static const Duration _overlayOpenDuration = Duration(milliseconds: 200);
   static const Duration _overlayCloseDuration = Duration(milliseconds: 160);
@@ -896,7 +921,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
       reverseCurve: Curves.easeInCubic,
     );
     _ovScale = Tween<double>(begin: 0.97, end: 1.0).animate(_ovCurve);
-    _ovCtrl.addStatusListener(_onOverlayStatus);
+    _ovCtrl.addListener(_onOverlayTick);
   }
 
   @override
@@ -905,10 +930,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
     _reduceMotion = MediaQuery.disableAnimationsOf(context);
     if (_reduceMotion) {
       _ovCtrl.value = _expanded ? 1 : 0;
-      if (!_expanded && _portal.isShowing) {
-        _portal.hide();
-        _resetSearch();
-      }
+      if (!_expanded && _portal.isShowing) _finishClose();
     }
   }
 
@@ -919,8 +941,22 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
   /// 搬过去，列表滚动位置与搜索框焦点不丢。
   final GlobalKey _ovContentKey = GlobalKey();
 
-  void _onOverlayStatus(AnimationStatus status) {
-    _ovSettled.value = status == AnimationStatus.completed;
+  void _onOverlayTick() {
+    _ovSettled.value = _ovCtrl.value == 1;
+    // Flutter can report reverse for one extra tick after the value reaches 0.
+    // Commit on the final visual frame instead of leaving an invisible overlay.
+    if (_ovCtrl.value == 0 && !_expanded) _finishClose();
+  }
+
+  void _finishClose() {
+    _invokeMenuCallback(context, () {
+      if (!mounted || _expanded || _ovCtrl.value != 0) return;
+      if (_portal.isShowing) _portal.hide();
+      _resetSearch();
+      final afterClose = _afterClose;
+      _afterClose = null;
+      afterClose?.call();
+    });
   }
 
   @override
@@ -929,7 +965,10 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
     // 外部改掉选中值 -> 重置键盘高亮，否则 ↑/↓ 会从旧下标继续走。
     // 旧方案是让调用点把 value 塞进 ValueKey 强制重建 State
     // （ai_settings_mobile 的 _AiDropdown），代价是收起动画中途被卸载。
-    if (widget.value != oldWidget.value) _highlightIndex = null;
+    if (widget.value != oldWidget.value ||
+        !_sameOptionItems(oldWidget.items, widget.items)) {
+      _highlightIndex = null;
+    }
   }
 
   @override
@@ -966,9 +1005,13 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
 
   /// 展开浮层（箭头旋转动画由 _expanded 驱动，浮层本身由 _ovCtrl 驱动）。
   void _open() {
+    if (_afterClose != null) return;
+    final wasShowing = _portal.isShowing;
     _portal.show();
-    _query = '';
-    _searchCtrl.clear();
+    if (!wasShowing) {
+      _query = '';
+      _searchCtrl.clear();
+    }
     final items = _visibleItems;
     // 打开时不做键盘高亮（用户反馈「点击性质的选择框默认框住第一个」）：
     // 选中态已由对勾 + 微底色表达，预置高亮会「框住」一行造成误选错觉。
@@ -980,7 +1023,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
     if (_reduceMotion) {
       _ovCtrl.value = 1;
     } else {
-      _ovCtrl.forward(from: 0);
+      _ovCtrl.forward();
     }
     // 选中项可能在滚动区之外：等浮层首帧布局完成后把它滚进可视区，
     // 否则长列表里看不到「现在选的是什么」。
@@ -1026,23 +1069,14 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
       _resetSearch();
       return;
     }
-    if (_reduceMotion) {
+    if (_reduceMotion || _ovCtrl.isDismissed) {
       _ovCtrl.value = 0;
-      _portal.hide();
-      _resetSearch();
+      _finishClose();
       return;
     }
+    // The final reversed value owns removal. A fixed timer from an earlier
+    // close can otherwise cut off a later close after a rapid reopen.
     _ovCtrl.reverse();
-    // 不用 TickerFuture.whenComplete：动画被打断（用户马上又点开）时
-    // TickerFuture 会以 TickerCanceled 结束，未处理的错误会冒泡到 Zone。
-    // 用一个延迟回调 + 状态复查，既能等到动画播完，又天然支持「打断」。
-    Future.delayed(_overlayHideDelay, () {
-      if (!mounted || _expanded) return; // 已被重新展开
-      if (_portal.isShowing) _portal.hide();
-      // 搜索词必须等收起动画播完再清：清得太早，浮层还在淡出，
-      // 列表会从过滤结果闪回全量。
-      _resetSearch();
-    });
   }
 
   /// 清空搜索态。收起动画结束后调用；_open() 里也会重置一次。
@@ -1130,12 +1164,21 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
   bool _selected(OptionItem<T> it) => it.value == widget.value;
 
   void _pick(OptionItem<T> it) {
+    if (_afterClose != null) return;
     if (_selected(it)) {
       if (widget.expandable) _close();
       return;
     }
-    widget.onChanged(it.value);
-    if (widget.expandable) _close();
+    if (!widget.expandable) {
+      widget.onChanged(it.value);
+      return;
+    }
+    final onChanged = widget.onChanged;
+    final serial = ++_selectionSerial;
+    _afterClose = () {
+      if (mounted && serial == _selectionSerial) onChanged(it.value);
+    };
+    _close();
   }
 
   @override
@@ -1213,7 +1256,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
                         widget.leadingWidget!,
                         const SizedBox(width: 7),
                       ] else if (widget.leadingIcon != null) ...[
-                        Icon(
+                        AppIcon(
                           widget.leadingIcon,
                           size: 15,
                           color: scheme.primary,
@@ -1260,7 +1303,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
                         duration: MediaQuery.disableAnimationsOf(context)
                             ? Duration.zero
                             : const Duration(milliseconds: 180),
-                        child: Icon(
+                        child: AppIcon(
                           Icons.expand_more,
                           size: 16,
                           color: scheme.outline,
@@ -1473,7 +1516,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
           fillColor: scheme.surfaceContainerHighest.withAlpha(120),
           hintText: widget.searchHint ?? '搜索',
           hintStyle: TextStyle(fontSize: 12.5, color: scheme.outline),
-          prefixIcon: Icon(
+          prefixIcon: AppIcon(
             Icons.search_rounded,
             size: 16,
             color: scheme.outline,
@@ -1499,7 +1542,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
                       _highlightIndex = 0;
                     });
                   },
-                  icon: Icon(Icons.close_rounded, color: scheme.outline),
+                  icon: AppIcon(Icons.close_rounded, color: scheme.outline),
                 ),
           suffixIconConstraints: const BoxConstraints(
             minWidth: 30,
@@ -1583,7 +1626,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
                             FadeTransition(opacity: anim, child: child),
                         child: it.icon == null
                             ? const SizedBox.shrink()
-                            : Icon(
+                            : AppIcon(
                                 it.icon,
                                 key: ValueKey(
                                   it.value.toString() + sel.toString(),
@@ -1685,7 +1728,8 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
   late final CurvedAnimation _mountCurve;
   late final Animation<double> _mountScale;
 
-  static const Duration _hideDelay = Duration(milliseconds: 200);
+  VoidCallback? _afterClose;
+  int _selectionSerial = 0;
 
   @override
   void initState() {
@@ -1701,7 +1745,7 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
       reverseCurve: Curves.easeInCubic,
     );
     _mountScale = Tween<double>(begin: 0.97, end: 1.0).animate(_mountCurve);
-    _ctrl.addStatusListener(_onMountStatus);
+    _ctrl.addListener(_onMountTick);
   }
 
   @override
@@ -1710,7 +1754,7 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
     _reduceMotion = MediaQuery.disableAnimationsOf(context);
     if (_reduceMotion) {
       _ctrl.value = _expanded ? 1 : 0;
-      if (!_expanded && _portal.isShowing) _portal.hide();
+      if (!_expanded && _portal.isShowing) _finishClose();
     }
   }
 
@@ -1718,8 +1762,37 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
   final ValueNotifier<bool> _settled = ValueNotifier<bool>(false);
   final GlobalKey _contentKey = GlobalKey();
 
-  void _onMountStatus(AnimationStatus status) {
-    _settled.value = status == AnimationStatus.completed;
+  void _onMountTick() {
+    _settled.value = _ctrl.value == 1;
+    if (_ctrl.value == 0 && !_expanded) _finishClose();
+  }
+
+  void _finishClose() {
+    _invokeMenuCallback(context, () {
+      if (!mounted || _expanded || _ctrl.value != 0) return;
+      if (_portal.isShowing) _portal.hide();
+      final afterClose = _afterClose;
+      _afterClose = null;
+      afterClose?.call();
+    });
+  }
+
+  void _select(OptionItem<T> item) {
+    if (_afterClose != null) return;
+    final onSelected = widget.onSelected;
+    final serial = ++_selectionSerial;
+    _afterClose = () {
+      if (mounted && serial == _selectionSerial) onSelected(item.value);
+    };
+    _close();
+  }
+
+  @override
+  void didUpdateWidget(covariant ScaleMenuButton<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_sameOptionItems(oldWidget.items, widget.items)) {
+      _highlightIndex = null;
+    }
   }
 
   @override
@@ -1731,7 +1804,7 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
   }
 
   void _open() {
-    if (widget.items.isEmpty) return;
+    if (_afterClose != null || widget.items.isEmpty) return;
     _portal.show();
     setState(() {
       _expanded = true;
@@ -1742,7 +1815,7 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
     if (_reduceMotion) {
       _ctrl.value = 1;
     } else {
-      _ctrl.forward(from: 0);
+      _ctrl.forward();
     }
   }
 
@@ -1774,9 +1847,7 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
       if (index == null || index < 0 || index >= widget.items.length) {
         return KeyEventResult.handled;
       }
-      final item = widget.items[index];
-      _close();
-      widget.onSelected(item.value);
+      _select(widget.items[index]);
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -1791,16 +1862,12 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
       });
     }
     if (!_portal.isShowing) return;
-    if (_reduceMotion) {
+    if (_reduceMotion || _ctrl.isDismissed) {
       _ctrl.value = 0;
-      _portal.hide();
+      _finishClose();
       return;
     }
     _ctrl.reverse();
-    Future.delayed(_hideDelay, () {
-      if (!mounted || _expanded) return;
-      if (_portal.isShowing) _portal.hide();
-    });
   }
 
   @override
@@ -1825,7 +1892,7 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
                   width: widget.size,
                   height: widget.size,
                   child: Center(
-                    child: Icon(
+                    child: AppIcon(
                       widget.icon,
                       size: widget.iconSize,
                       color: _expanded
@@ -1914,10 +1981,7 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
                 visual.menuRadius,
               ),
               highlightedIndex: _highlightIndex,
-              onPick: (item) {
-                _close();
-                widget.onSelected(item.value);
-              },
+              onPick: _select,
             ),
           ),
         ),

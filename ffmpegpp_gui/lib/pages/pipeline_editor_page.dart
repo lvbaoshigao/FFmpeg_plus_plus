@@ -25,6 +25,7 @@ import '../plugins/plugin_node_catalog.dart';
 import '../providers/app_state.dart';
 import '../services/ai_chat_attachments.dart';
 import '../services/ai_chat_history.dart';
+import '../services/ai_prompt.dart';
 import '../services/ai_stream_client.dart';
 import '../services/diagnostic_trace.dart';
 import '../services/fppx2_service.dart';
@@ -52,8 +53,7 @@ import '../widgets/app_animated_size.dart';
 import '../widgets/app_card.dart';
 import '../widgets/app_date_time_picker.dart';
 import '../widgets/app_dropdown.dart';
-// 统一滑块：条件门「命中概率」也走 AppSlider，否则这一条没有玻璃轨道与
-// 彗星拖尾，与属性面板里其它滑块外观不一致（见 app_slider.dart 文件头）。
+// 条件门「命中概率」与属性面板共用 AppSlider 的主题轨道及环形滑块。
 import '../widgets/app_slider.dart';
 // 模型 / 供应商品牌 logo（本地 SVG 单色着色）：模型选择器每行左侧的图标
 import '../widgets/brand_logo.dart';
@@ -123,6 +123,7 @@ import '../widgets/wallpaper_background.dart';
 // 全应用统一的 Linux 自绘窗口修饰（CSD）：编辑器不再自己画 36px 标题栏，
 // 否则 AI 抽屉 / 右侧面板会与窗口按钮重叠，且二级路由页会叠出两条标题栏。
 import '../widgets/window_chrome.dart';
+import 'legacy_pipeline_preview_page.dart';
 
 const _uuid = Uuid();
 
@@ -155,8 +156,9 @@ const double _kFloatPanelW = 360.0;
 const double _kFloatPanelH = 560.0;
 const double _kFloatAiW = 360.0;
 
-/// 最小化后剩下的高度（标题栏 + 外边距）
+/// 移动端与 AI 浮窗保留触控高度，桌面元素／属性栏使用紧凑标题。
 const double _kFloatTitleH = 48.0;
+const double _kDesktopPanelTitleH = 32.0;
 
 double _nodeWFor(PipelineStepType type) =>
     (type == PipelineStepType.start || type == PipelineStepType.output)
@@ -192,9 +194,15 @@ class EditorPanelLayout {
     required bool combinedExternal,
     required bool elementsExternal,
     required bool propertiesExternal,
+    bool elementsHidden = false,
+    bool propertiesHidden = false,
+    bool elementsFloating = false,
+    bool propertiesFloating = false,
   }) {
-    final elementsVisible = !elementsExternal;
-    final propertiesVisible = !propertiesExternal;
+    final elementsVisible =
+        !elementsExternal && !elementsHidden && !elementsFloating;
+    final propertiesVisible =
+        !propertiesExternal && !propertiesHidden && !propertiesFloating;
     return EditorPanelLayout._(
       sidebarVisible:
           !hidden &&
@@ -239,7 +247,7 @@ class EditorPanelLayout {
     required double dividerHeight,
     bool elementsExpanded = true,
     bool propertiesExpanded = true,
-    double headerHeight = 44,
+    double headerHeight = _kDesktopPanelTitleH,
     double minimumExpandedHeight = 140,
   }) {
     final totalHeight = math.max(0.0, maxHeight).toDouble();
@@ -281,7 +289,28 @@ class EditorPanelLayout {
 }
 
 /// 单个节点的总高度，逻辑门使用固定小尺寸
-double _nodeHeight(PipelineNode n) => n.isGate ? _gateH : _nodeH;
+
+/// Each desktop pane keeps its host mounted while it floats, collapses or hides.
+class _DesktopEditorPanel {
+  _DesktopEditorPanel(String name)
+    : frameKey = GlobalKey(debugLabel: 'editor-$name-frame');
+
+  final GlobalKey frameKey;
+  bool hidden = false;
+  bool detached = false;
+  bool minimized = false;
+  Offset? position;
+  double width = _kFloatPanelW;
+
+  void restore({bool dock = false}) {
+    hidden = false;
+    minimized = false;
+    if (dock) {
+      detached = false;
+      position = null;
+    }
+  }
+}
 
 class PipelineEditorPage extends StatefulWidget {
   final VideoFile video;
@@ -295,16 +324,12 @@ class PipelineEditorPage extends StatefulWidget {
   })?
   containerInfo;
 
-  /// 配置库模式下该配置的导出格式：'legacy'（默认）| 'v2'（新版模块化二进制）。
-  /// 仅影响导出 .fppx 时走哪条路径（均由 C++ 端写盘）。
-  final String configFormat;
   const PipelineEditorPage({
     super.key,
     required this.video,
     required this.onSave,
     this.initialGraph,
     this.containerInfo,
-    this.configFormat = 'legacy',
   });
   @override
   State<PipelineEditorPage> createState() => _PipelineEditorPageState();
@@ -399,10 +424,13 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   Offset? _rightClickGlobal;
   bool _isRightDragging = false;
 
+  final _nodeHeights = <String, double>{};
+
   String? _thumbPath;
+  int _thumbnailGeneration = 0;
+  bool _thumbnailDirty = true;
+  bool _thumbnailActive = false;
   bool _isAudioNoCover = false;
-  bool _toolboxExpanded = true;
-  bool _editorExpanded = true;
   bool _mobileToolboxOpen = false;
 
   /// 移动端顶部工具栏恒显（右下折叠按钮已移除，工具迁移到顶部栏）。
@@ -437,6 +465,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   // ── 自动保存草稿 ──
   // 稳定 key：容器模式用「容器名 + 文件id 列表」，单文件模式用 video id。
   String _autosaveKey = ''; // 空 = 未启用自动保存（config 模式）
+  String _legacyAutosaveKey = '';
   Timer? _autosaveTimer; // 防抖定时器，避免每次拖动都落盘
   bool _autosaveIndicator = false; // 显示"已自动保存"提示
 
@@ -480,8 +509,11 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   /// 「元素」选择框：只展示源媒体及跨类型链路闭包可达的节点。
   bool _showOnlyAvailable = false;
 
-  /// 右侧「元素 / 属性」面板：隐藏（菜单栏图标可恢复）。
-  bool _panelHidden = false;
+  final _elementsPanel = _DesktopEditorPanel('elements');
+  final _propertiesPanel = _DesktopEditorPanel('properties');
+  double _desktopOverlayWidth = _kFloatPanelW;
+
+  // Mobile properties retain their own floating-window state.
 
   /// 面板已被拖出为应用内浮动小窗（吸附回右栏时置回 false）。
   bool _panelDetached = false;
@@ -556,9 +588,9 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     return _mobilePropsHiddenFor != id;
   }
 
-  /// 本次会话的写入格式（覆盖 widget.configFormat，可在编辑器内切换）：
-  /// 'legacy' = 旧版 JSON，'v2' = 新版模块化二进制。
-  late String _writeFormat = widget.configFormat;
+  /// Editing and export use the current format. Legacy files are viewed or
+  /// explicitly converted before their graph is loaded into this editor.
+  static const String _writeFormat = 'v2';
 
   /// 图 JSON 的缓存签名：每次提交（_commitChange / undo / redo）+1。
   int _sizeTick = 0;
@@ -632,6 +664,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   }
 
   void _saveGraph() {
+    _sizeTick++; // An explicit save supersedes any draft read already in flight.
     final graph = _currentGraph();
     widget.onSave(graph);
     context.read<AppState>().setCurrentPipeline(graph);
@@ -708,6 +741,9 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     if (_autosaveKey.isNotEmpty) {
       PipelineAutosave.clear(_autosaveKey);
     }
+    if (_legacyAutosaveKey.isNotEmpty) {
+      PipelineAutosave.clear(_legacyAutosaveKey);
+    }
   }
 
   /// 计算稳定的草稿 key，并在打开编辑器时检测上一份未保存的草稿：
@@ -716,20 +752,37 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     if (isConfigMode) return; // 配置模板模式不做自动保存恢复
     final name = widget.containerInfo?.name;
     if (name != null && name.isNotEmpty) {
-      final fileIds = widget.containerInfo?.fileIds ?? const [];
-      _autosaveKey = 'container:$name:${fileIds.join(',')}';
+      final fileIds = widget.containerInfo?.fileIds ?? const <String>[];
+      _legacyAutosaveKey = 'container:$name:${fileIds.join(',')}';
+      _autosaveKey = PipelineAutosave.keyForContainer(name, [
+        for (final id in fileIds)
+          PipelineAutosave.keyForVideo(
+            _appState.videoById(id)?.filepath ?? '',
+            fallbackId: id,
+          ),
+      ]);
     } else {
-      _autosaveKey = 'video:${widget.video.id}';
+      _legacyAutosaveKey = 'video:${widget.video.id}';
+      _autosaveKey = PipelineAutosave.keyForVideo(
+        widget.video.filepath,
+        fallbackId: widget.video.id,
+      );
     }
     _tryRestoreDraft();
   }
 
   Future<void> _tryRestoreDraft() async {
-    final draft = await PipelineAutosave.load(_autosaveKey);
-    if (!mounted || draft == null) return;
+    final editGeneration = _sizeTick;
+    var draft = await PipelineAutosave.load(_autosaveKey);
+    var fromLegacy = false;
+    if (draft == null && _legacyAutosaveKey.isNotEmpty) {
+      draft = await PipelineAutosave.load(_legacyAutosaveKey);
+      fromLegacy = draft != null;
+    }
+    if (!mounted || draft == null || editGeneration != _sizeTick) return;
     try {
       final restored = PipelineGraph.fromJson(draft);
-      // 草稿存在说明上次编辑会话异常退出（干净退出会在 dispose 里清除草稿）。
+      // 未显式保存或放弃的编辑会保留草稿，供下次打开时恢复。
       // 只有草稿确实记录了内容时才恢复，避免把空白草稿盖上正式图。
       if (restored.nodes.isEmpty && restored.connections.isEmpty) return;
       setState(() {
@@ -740,6 +793,12 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         _logicBlocks.clear();
         _logicBlocks.addAll(restored.logicBlocks);
       });
+      _sizeTick++;
+      _appState.setCurrentPipeline(_currentGraph());
+      if (fromLegacy) {
+        // Keep the old copy until explicit cleanup, even if promotion fails.
+        unawaited(PipelineAutosave.save(_autosaveKey, draft));
+      }
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('检测到未保存的草稿，已自动恢复')));
@@ -810,8 +869,9 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         }
       }
     }
+    _appState.setCurrentPipeline(_currentGraph());
     _setupAutosave(isConfigMode);
-    _genThumb();
+    ThumbnailService.cacheRevision.addListener(_onThumbnailCacheCleared);
     // 逆矩阵缓存：变换任何变化（平移或缩放）都必须失效，与只关心缩放的
     // _onScaleChanged 分开注册，避免平移时缓存变陈旧。
     _transformCtrl.addListener(_invalidateTransformCache);
@@ -975,6 +1035,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
 
   @override
   void dispose() {
+    ThumbnailService.cacheRevision.removeListener(_onThumbnailCacheCleared);
+    _thumbnailGeneration++;
     _mobileAiHistory?.remove();
     _mobileAiHistory = null;
     _mobileAiVisible.dispose();
@@ -1057,8 +1119,33 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
 
   void _invalidateTransformCache() => _cachedInverse = null;
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _thumbnailActive = TickerMode.valuesOf(context).enabled;
+    _loadThumbnailIfVisible();
+  }
+
+  void _loadThumbnailIfVisible() {
+    if (!_thumbnailDirty || !_thumbnailActive) return;
+    _thumbnailDirty = false;
+    _genThumb();
+  }
+
+  void _onThumbnailCacheCleared() {
+    _thumbnailGeneration++;
+    setState(() {
+      _thumbPath = null;
+      _isAudioNoCover = false;
+      _thumbnailDirty = true;
+    });
+    _loadThumbnailIfVisible();
+  }
+
   Future<void> _genThumb() async {
+    final generation = ++_thumbnailGeneration;
     final fp = widget.video.filepath;
+    if (fp.isEmpty) return;
     final isAudio = widget.video.fileMediaType == MediaType.audio;
     final p = await ThumbnailService.ensureThumbnail(
       fp,
@@ -1066,7 +1153,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       isAudio: isAudio,
       trace: _appState.diagnosticTrace,
     );
-    if (!mounted) return;
+    if (!mounted || generation != _thumbnailGeneration) return;
     if (p != null) {
       setState(() {
         _thumbPath = p;
@@ -1081,6 +1168,49 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     if (_lastSelectedId == null) return null;
     final idx = _nodes.indexWhere((n) => n.id == _lastSelectedId);
     return idx >= 0 ? _nodes[idx] : null;
+  }
+
+  // Rendered text, hit testing, wire endpoints and selection bounds share one
+  // measured height. Fixed 68dp nodes overflowed when large labels wrapped.
+  TextStyle get _nodeTitleStyle =>
+      (Theme.of(context).textTheme.bodyMedium ?? const TextStyle()).copyWith(
+        fontSize: 13,
+        fontWeight: FontWeight.w500,
+      );
+
+  TextStyle get _nodeTagStyle =>
+      (Theme.of(context).textTheme.bodyMedium ?? const TextStyle()).copyWith(
+        fontSize: 10,
+        fontWeight: FontWeight.w600,
+      );
+
+  double _nodeHeight(PipelineNode node) {
+    if (node.isGate) return _gateH;
+    return _nodeHeights.putIfAbsent(node.id, () {
+      // 8dp padding + up to 2dp selection border on either side; the icon and
+      // tag indentation each consume another 22dp of the content width.
+      final labelWidth = _nodeWFor(node.type) - 20 - 22;
+      double measure(String text, TextStyle style) {
+        final painter = TextPainter(
+          text: TextSpan(text: text, style: style),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+        )..layout(maxWidth: labelWidth);
+        final height = painter.height;
+        painter.dispose();
+        return height;
+      }
+
+      final zh = _appState.config.language == 'zh';
+      final titleHeight = measure(
+        zh ? node.label : node.labelEn,
+        _nodeTitleStyle,
+      );
+      final tagHeight = node.mediaTag.isEmpty
+          ? 0.0
+          : 2 + measure(node.mediaTag, _nodeTagStyle);
+      return math.max(_nodeH, math.max(17.0, titleHeight) + tagHeight + 12);
+    });
   }
 
   TablerGlyph _stepIcon(PipelineStepType t) => stepIconFor(t);
@@ -1892,7 +2022,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         n.y + _gateH * (idx + 1) / (inputCount + 1),
       );
     }
-    final colTop = n.y + (_nodeH - 38) / 2;
+    final colTop = n.y + (_nodeHeight(n) - 38) / 2;
     final dot1Y = colTop + 8;
     final dot2Y = colTop + 30;
     if (isControl) {
@@ -2088,101 +2218,23 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       connections: _connections,
       logicBlocks: _logicBlocks,
     );
-    // 新版格式由 C++ 端写前校验（允许未知节点原样导出），本地预检会误拦；
-    // 旧版沿用本地预检保持历史行为。
-    // 格式取**本次会话的写入格式**：以前写死在配置创建时选的 configFormat，
-    // 编辑器内无法改（用户反馈要能在编辑器内切换）。
-    final errors = _writeFormat == 'v2'
-        ? <String>[]
-        : GraphExecutor.validateGraph(graph);
-    if (errors.isNotEmpty) {
-      final scheme = Theme.of(context).colorScheme;
-      final zh = s.isZh;
-      showDialog(
-        context: context,
-        animationStyle: MediaQuery.disableAnimationsOf(context)
-            ? AnimationStyle.noAnimation
-            : null,
-        builder: (ctx) => AppAlertDialog(
-          title: Row(
-            children: [
-              Icon(Icons.error_outline, size: 20, color: scheme.error),
-              const SizedBox(width: 8),
-              Text(
-                zh ? '无法导出' : 'Cannot Export',
-                style: TextStyle(color: scheme.onSurface),
-              ),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                zh
-                    ? '配置存在逻辑错误，请先修复：'
-                    : 'Config has logic errors. Fix them first:',
-                style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
-              ),
-              const SizedBox(height: 8),
-              ...errors.map(
-                (e) => Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '• ',
-                        style: TextStyle(
-                          color: scheme.error,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      Expanded(
-                        child: Text(
-                          e,
-                          style: TextStyle(
-                            color: scheme.onSurfaceVariant,
-                            fontSize: 13,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: Text(zh ? '知道了' : 'OK'),
-            ),
-          ],
-        ),
-      );
-      return;
-    }
+    // The current binary format is validated by the backend before writing.
 
     final scheme = Theme.of(context).colorScheme;
     final zh = s.isZh;
 
     // 导出选项由一个自管状态的对话框收集：加密开关会动态显隐口令与算法选择，
     // 内联构建的 AlertDialog 无法重建自己。对话框是独立路由，页面的 setState
-    // 不会重建它，所以格式变化仍要通过 onFormatChanged 同步回页面。
+    // 不会重建它；写入格式固定为新版。
     final opts = await showDialog<_ExportDialogResult>(
       context: context,
       animationStyle: MediaQuery.disableAnimationsOf(context)
           ? AnimationStyle.noAnimation
           : null,
       builder: (ctx) => _ExportConfigDialog(
-        initialFormat: _writeFormat,
         nodeCount: _nodes.length,
         linkCount: _connections.length,
         zh: zh,
-        onFormatChanged: (v) {
-          if (mounted) setState(() => _writeFormat = v);
-        },
       ),
     );
 
@@ -2198,13 +2250,12 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         '${Directory.systemTemp.path}${Platform.pathSeparator}export_$exportName';
 
     // 写盘由 C++ 端完成（写前完整校验；失败不落盘并带回 errors）
-    // 这里重新读一次 _writeFormat：上面那个对话框里可以直接改写入格式
-    final exportFormat = _writeFormat;
+    const exportFormat = _writeFormat;
     final exportRes = await FppxService(appState.backend).exportGraph(
       graph,
       tmpPath,
       description: desc,
-      newFormat: exportFormat == 'v2',
+      newFormat: true,
       encrypted: opts.encrypted,
       password: opts.password,
       encryptAlgo: opts.encryptAlgo,
@@ -2460,7 +2511,11 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
           type: ToastType.warning,
         );
       }
-      // 覆盖当前画布
+      if (!await _allowImportedGraphEditing(imported, name: picked.name)) {
+        return;
+      }
+      if (!mounted) return;
+      // Replace the canvas only after legacy conversion is explicitly accepted.
       _pushUndo();
       setState(() {
         _nodes.clear();
@@ -2490,6 +2545,25 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     }
   }
 
+  Future<bool> _allowImportedGraphEditing(
+    FppxImportResult imported, {
+    required String name,
+  }) async {
+    if (imported.isNewFormat) return true;
+    final graph = imported.graph;
+    if (graph == null) return false;
+    final convert = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => LegacyPipelinePreviewPage(
+          graph: graph.deepCopy(),
+          name: name,
+          description: imported.description,
+        ),
+      ),
+    );
+    return mounted && convert == true;
+  }
+
   /// 强制导入确认后对同一文件重试（免得让用户再选一次文件）
   Future<void> _importConfigPath(
     String path,
@@ -2513,6 +2587,13 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         return;
       }
       final graph = imported.graph!;
+      if (!await _allowImportedGraphEditing(
+        imported,
+        name: path.split(Platform.pathSeparator).last,
+      )) {
+        return;
+      }
+      if (!mounted) return;
       _pushUndo();
       setState(() {
         _nodes.clear();
@@ -2890,11 +2971,18 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     setState(() {
       for (var col = 0; col < layers.length; col++) {
         final layer = layers[col];
-        final startY = _spawnCenter.dy - (layer.length * (_nodeH + gapY)) / 2;
-        for (var row = 0; row < layer.length; row++) {
-          final node = _nodes.firstWhere((n) => n.id == layer[row]);
+        final layerNodes = [
+          for (final id in layer) _nodes.firstWhere((n) => n.id == id),
+        ];
+        final height = layerNodes.fold<double>(
+          0,
+          (sum, node) => sum + _nodeHeight(node),
+        );
+        var y = _spawnCenter.dy - (height + layer.length * gapY) / 2;
+        for (final node in layerNodes) {
           node.x = startX + col * gapX;
-          node.y = startY + row * (_nodeH + gapY);
+          node.y = y;
+          y += _nodeHeight(node) + gapY;
         }
       }
     });
@@ -2920,7 +3008,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     if (rb == null) return;
     final viewCenter = rb.size.center(Offset.zero);
     final nodeCenterX = target.x + _totalNodeWFor(target.type) / 2;
-    final nodeCenterY = target.y + _nodeH / 2;
+    final nodeCenterY = target.y + _nodeHeight(target) / 2;
     _transformCtrl.value = Matrix4.identity()
       ..translateByDouble(viewCenter.dx, viewCenter.dy, 0, 1)
       ..scaleByDouble(_currentScale, _currentScale, 1, 1)
@@ -3663,6 +3751,10 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                   borderRadius: BorderRadius.circular(8),
                   child: Image.file(
                     File(_thumbPath!),
+                    key: ValueKey((
+                      _thumbPath,
+                      ThumbnailService.cacheRevision.value,
+                    )),
                     width: double.infinity,
                     height: 140,
                     // 缩略图按显示高度 3x 封顶解码（1080p 源 ~8MB/张）
@@ -4319,6 +4411,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
 
   @override
   Widget build(BuildContext context) {
+    _nodeHeights.clear();
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final s = AppStrings.of(
@@ -4834,9 +4927,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                       cons.maxWidth - mobileSafe.horizontal,
                     );
                     final zoomScale = _mobileZoomBarScale(safeWidth);
-                    final zoomWidth =
-                        3 * _kMobileZoomBtnBox * math.min(zoomScale, 1.2) +
-                        4 * zoomScale;
+                    final zoomWidth = 3 * _mobileZoomButtonExtent(zoomScale);
                     // 移动端全画布布局：顶部/底部浮动菜单栏，工具箱/属性为弹出层
                     return Stack(
                       children: [
@@ -4896,7 +4987,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                               8 +
                               math.max(
                                 0.0,
-                                _kMobileZoomBarHeight * (zoomScale - 1.0),
+                                (_mobileZoomTargetHeight(zoomScale) - 44) / 2,
                               ),
                           child: _buildMobileFileInfo(
                             scheme,
@@ -4973,246 +5064,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                       ],
                     );
                   }
-                  // Keep one panel host mounted when docking, floating or hiding.
-                  // Narrow desktop windows overlay the panel rather than shrinking
-                  // both the canvas and parameter forms below usable widths.
-                  const dividerW = 12.0;
-                  final maxW = cons.maxWidth;
-                  final splitW = math.max(0.0, maxW - dividerW);
-                  return ValueListenableBuilder<double>(
-                    valueListenable: _canvasFractionNotifier,
-                    builder: (context, fraction, _) {
-                      final layout = EditorPanelLayout.fromState(
-                        hidden: _panelHidden,
-                        floating: _panelDetached,
-                        combinedExternal: _panelExternal,
-                        elementsExternal: _elementsExternal,
-                        propertiesExternal: _propertiesExternal,
-                      );
-                      final canDock = maxW >= 720;
-                      final docked = layout.sidebarVisible && canDock;
-                      final compact = _panelMinimized && !_panelDetached;
-                      final maxPanelW = math.min(
-                        620.0,
-                        math.max(320.0, splitW - 360),
-                      );
-                      // Leave the canvas tool rail reachable beside floating windows.
-                      final floatMaxW = math.max(0.0, maxW - 92);
-                      final dockWidth = compact
-                          ? 52.0
-                          : canDock
-                          ? (splitW * (1 - fraction))
-                                .clamp(320.0, maxPanelW)
-                                .toDouble()
-                          : _panelFloatWidth
-                                .clamp(math.min(320.0, floatMaxW), floatMaxW)
-                                .toDouble();
-                      final canvasW = docked
-                          ? maxW - dockWidth - dividerW
-                          : maxW;
-                      final panelW = _panelDetached
-                          ? _panelFloatWidth
-                                .clamp(math.min(280.0, floatMaxW), floatMaxW)
-                                .toDouble()
-                          : dockWidth;
-                      final overlayTop = !canDock && !_panelDetached
-                          ? math.min(
-                              cons.maxHeight,
-                              MobileUi.contentTopOf(context) +
-                                  MediaQuery.paddingOf(context).top,
-                            )
-                          : 0.0;
-                      final panelH = _panelMinimized
-                          ? (compact ? 144.0 : _kFloatTitleH)
-                          : (_panelDetached
-                                ? math.min(_panelFloatHeight, cons.maxHeight)
-                                : cons.maxHeight - overlayTop);
-                      final floatPos = _clampFloatTo(
-                        _panelFloatPos ??
-                            Offset(math.max(0, maxW - panelW - 92), 24),
-                        Size(math.max(0, maxW - 76), cons.maxHeight),
-                        panelW,
-                        height: panelH,
-                      );
-                      final hasPanel =
-                          !_panelExternal &&
-                          (layout.elementsVisible || layout.propertiesVisible);
-                      return Stack(
-                        key: _panelViewportKey,
-                        children: [
-                          Positioned(
-                            left: 0,
-                            top: 0,
-                            bottom: 0,
-                            width: canvasW,
-                            child: _buildCanvas(
-                              scheme,
-                              s,
-                              controlsRightInset:
-                                  !canDock &&
-                                      !_panelHidden &&
-                                      !_panelDetached &&
-                                      !_panelExternal &&
-                                      (layout.elementsVisible ||
-                                          layout.propertiesVisible)
-                                  ? dockWidth + 20
-                                  : 10,
-                            ),
-                          ),
-                          if (docked && !compact)
-                            Positioned(
-                              left: canvasW,
-                              top: 0,
-                              bottom: 0,
-                              width: dividerW,
-                              child: NodeEditorResizeHandle(
-                                key: const ValueKey('editor-sidebar-resize'),
-                                axis: Axis.horizontal,
-                                label: s.isZh
-                                    ? '拖动调整面板宽度；双击重置'
-                                    : 'Drag to resize panel; double-click to reset',
-                                onReset: () {
-                                  _canvasFraction = 0.6;
-                                  _canvasFractionNotifier.value =
-                                      _canvasFraction;
-                                },
-                                onDelta: (delta) {
-                                  if (splitW <= 0) return;
-                                  final currentWidth =
-                                      (splitW * (1 - _canvasFraction)).clamp(
-                                        320.0,
-                                        maxPanelW,
-                                      );
-                                  final width = (currentWidth - delta).clamp(
-                                    320.0,
-                                    maxPanelW,
-                                  );
-                                  _canvasFraction = 1 - width / splitW;
-                                  _canvasFractionNotifier.value =
-                                      _canvasFraction;
-                                },
-                              ),
-                            ),
-                          if (hasPanel)
-                            Positioned(
-                              key: const ValueKey('editor-panel-window'),
-                              left: _panelDetached
-                                  ? floatPos.dx
-                                  : maxW - panelW,
-                              top: _panelDetached ? floatPos.dy : overlayTop,
-                              width: panelW,
-                              height: math.min(
-                                panelH,
-                                cons.maxHeight - overlayTop,
-                              ),
-                              child: ExcludeFocus(
-                                excluding: _panelHidden,
-                                child: Visibility(
-                                  visible: !_panelHidden,
-                                  maintainState: true,
-                                  child: DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(20),
-                                      boxShadow: [
-                                        if (_panelDetached || !canDock)
-                                          BoxShadow(
-                                            color: scheme.shadow.withAlpha(55),
-                                            blurRadius: 28,
-                                            offset: const Offset(0, 10),
-                                          ),
-                                      ],
-                                    ),
-                                    child: Stack(
-                                      children: [
-                                        Positioned.fill(
-                                          child: _buildRightPanel(
-                                            scheme,
-                                            s,
-                                            compact: compact,
-                                          ),
-                                        ),
-                                        if (_panelDetached && !_panelMinimized)
-                                          Positioned(
-                                            right: 0,
-                                            top: _kFloatTitleH,
-                                            bottom: 12,
-                                            width: 12,
-                                            child: NodeEditorResizeHandle(
-                                              key: const ValueKey(
-                                                'editor-floating-panel-resize',
-                                              ),
-                                              axis: Axis.horizontal,
-                                              label: s.isZh
-                                                  ? '调整浮窗宽度'
-                                                  : 'Resize floating panel',
-                                              onDelta: (delta) => setState(() {
-                                                _panelFloatWidth =
-                                                    (_panelFloatWidth.clamp(
-                                                              math.min(
-                                                                280.0,
-                                                                floatMaxW,
-                                                              ),
-                                                              floatMaxW,
-                                                            ) +
-                                                            delta)
-                                                        .clamp(
-                                                          math.min(
-                                                            280.0,
-                                                            floatMaxW,
-                                                          ),
-                                                          floatMaxW,
-                                                        )
-                                                        .toDouble();
-                                              }),
-                                            ),
-                                          ),
-                                        if (!canDock &&
-                                            !_panelDetached &&
-                                            !_panelMinimized)
-                                          Positioned(
-                                            left: 0,
-                                            top: _kFloatTitleH,
-                                            bottom: 12,
-                                            width: 12,
-                                            child: NodeEditorResizeHandle(
-                                              key: const ValueKey(
-                                                'editor-overlay-panel-resize',
-                                              ),
-                                              axis: Axis.horizontal,
-                                              label: s.isZh
-                                                  ? '调整面板宽度'
-                                                  : 'Resize panel',
-                                              onDelta: (delta) => setState(() {
-                                                _panelFloatWidth =
-                                                    (_panelFloatWidth.clamp(
-                                                              math.min(
-                                                                320.0,
-                                                                floatMaxW,
-                                                              ),
-                                                              floatMaxW,
-                                                            ) -
-                                                            delta)
-                                                        .clamp(
-                                                          math.min(
-                                                            320.0,
-                                                            floatMaxW,
-                                                          ),
-                                                          floatMaxW,
-                                                        )
-                                                        .toDouble();
-                                              }),
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      );
-                    },
-                  );
+                  return _buildDesktopPanelLayout(scheme, s, cons);
                 },
               ),
             ),
@@ -5900,6 +5752,9 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                       painter: _ConnectionPainter(
                         origin: Offset(-_world.left, -_world.top),
                         nodes: _nodes,
+                        nodeHeights: {
+                          for (final n in _nodes) n.id: _nodeHeight(n),
+                        },
                         connections: [
                           for (final c in _connections)
                             if (!(_hideLogic && c.kind == 'control') &&
@@ -6647,7 +6502,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         }
       } else {
         // 普通节点：端口列垂直居中于 _nodeH，上下两个 16px 圆点
-        final colTop = n.y + (_nodeH - 38) / 2;
+        final colTop = n.y + (_nodeHeight(n) - 38) / 2;
         const dotR = 8.0;
         const gap = 6.0;
         final dot1Y = colTop + dotR;
@@ -7600,7 +7455,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     }
 
     // 普通节点：端口列垂直居中于 _nodeH，上下两个 16px 圆点
-    final colTop = node.y + (_nodeH - 38) / 2;
+    final colTop = node.y + (_nodeHeight(node) - 38) / 2;
     const dotR = 8.0;
     const gap = 6.0;
     final dot1Y = colTop + dotR; // 上方圆点（数据）
@@ -7867,7 +7722,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
               : null,
           child: Container(
             width: _nodeWFor(node.type),
-            height: _nodeH,
+            height: _nodeHeight(node),
             decoration: BoxDecoration(
               color: _nodeColor(
                 node.type,
@@ -7914,9 +7769,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                                 Expanded(
                                   child: Text(
                                     s.isZh ? node.label : node.labelEn,
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w500,
+                                    style: _nodeTitleStyle.copyWith(
                                       color: scheme.onSurface,
                                     ),
                                     overflow: TextOverflow.ellipsis,
@@ -7932,10 +7785,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                                 ),
                                 child: Text(
                                   node.mediaTag,
-                                  style: TextStyle(
-                                    fontSize: 10,
+                                  style: _nodeTagStyle.copyWith(
                                     color: scheme.outline,
-                                    fontWeight: FontWeight.w600,
                                   ),
                                 ),
                               ),
@@ -8523,16 +8374,21 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     ColorScheme scheme,
     IconData icon,
     String tooltip,
-    VoidCallback onTap,
-  ) => IconButton(
+    VoidCallback onTap, {
+    bool compact = false,
+  }) => IconButton(
     tooltip: tooltip,
     onPressed: onTap,
-    icon: Icon(icon, size: 17),
+    icon: Icon(icon, size: compact ? 15 : 17),
     style: IconButton.styleFrom(
       foregroundColor: scheme.onSurfaceVariant,
-      minimumSize: const Size.square(44),
-      maximumSize: const Size.square(44),
-      padding: const EdgeInsets.all(10),
+      minimumSize: compact
+          ? const Size.square(28)
+          : Size(isMobilePlatform ? 44 : 34, 44),
+      maximumSize: compact
+          ? const Size.square(28)
+          : Size(isMobilePlatform ? 44 : 34, 44),
+      padding: EdgeInsets.all(compact ? 6 : (isMobilePlatform ? 10 : 8)),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       shape: const CircleBorder(),
     ),
@@ -8555,6 +8411,10 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     /// （移动端没有多窗口，面板外置也只在桌面端可用）。
     VoidCallback? onExternal,
     String? hideTooltip,
+    String? externalTooltip,
+    VoidCallback? onTitleTap,
+    VoidCallback? onDragEnd,
+    bool compact = false,
   }) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -8563,13 +8423,15 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         _winDragOrigin = details.globalPosition;
       },
       onPanUpdate: (d) => onDrag(d.delta),
+      onPanEnd: (_) => onDragEnd?.call(),
+      onTap: onTitleTap,
       child: Container(
-        height: _kFloatTitleH,
+        height: compact ? _kDesktopPanelTitleH : _kFloatTitleH,
         margin: const EdgeInsets.symmetric(horizontal: 4),
-        padding: const EdgeInsets.only(left: 10),
+        padding: EdgeInsets.only(left: compact ? 8 : 10),
         decoration: BoxDecoration(
           color: scheme.primaryContainer.withAlpha(35),
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(compact ? 10 : 16),
           border: Border.all(color: scheme.outlineVariant.withAlpha(70)),
         ),
         child: Row(
@@ -8593,6 +8455,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
               minimized ? Icons.expand_more : Icons.remove,
               minimized ? (zh ? '展开' : 'Expand') : (zh ? '最小化' : 'Minimize'),
               onMinimize,
+              compact: compact,
             ),
             _panelAction(
               scheme,
@@ -8601,19 +8464,22 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                   ? (zh ? '吸附回主界面' : 'Dock back')
                   : (zh ? '拖出为内嵌小窗' : 'Float out'),
               onToggleDetach,
+              compact: compact,
             ),
             if (onExternal != null)
               _panelAction(
                 scheme,
                 Icons.desktop_windows_outlined,
-                zh ? '拖出为独立系统窗口' : 'Open in system window',
+                externalTooltip ?? (zh ? '拖出为独立系统窗口' : 'Open in system window'),
                 onExternal,
+                compact: compact,
               ),
             _panelAction(
               scheme,
               Icons.close,
               hideTooltip ?? (zh ? '隐藏' : 'Hide'),
               onHide,
+              compact: compact,
             ),
           ],
         ),
@@ -8621,23 +8487,113 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     );
   }
 
-  /// 元素 / 属性面板的标题栏。
-  Widget _panelTitleBar(ColorScheme scheme, AppStrings s) => _windowTitleBar(
-    scheme,
-    zh: s.isZh,
-    icon: _panelDetached ? Icons.open_in_new : Icons.widgets_outlined,
-    title: s.isZh ? '元素 / 属性' : 'Elements / Properties',
-    detached: _panelDetached,
-    minimized: _panelMinimized,
-    onMinimize: () => setState(() => _panelMinimized = !_panelMinimized),
-    onToggleDetach: () => setState(() {
-      _panelDetached = !_panelDetached;
-      _panelHidden = false;
-      _panelMinimized = false;
-    }),
-    onHide: () => setState(() => _panelHidden = true),
-    onDrag: (d) => _winDragUpdate(d, ai: false),
-  );
+  Widget _desktopPanelTitleBar(
+    ColorScheme scheme,
+    AppStrings s,
+    DetachedPanel panel,
+  ) {
+    final state = _desktopPanel(panel);
+    final isElements = panel == DetachedPanel.elements;
+    return Semantics(
+      expanded: !state.minimized,
+      child: _windowTitleBar(
+        scheme,
+        zh: s.isZh,
+        icon: isElements ? Icons.widgets_outlined : Icons.tune_outlined,
+        title: isElements
+            ? (s.isZh ? '元素' : 'Elements')
+            : (s.isZh ? '属性' : 'Properties'),
+        detached: state.detached,
+        minimized: state.minimized,
+        onTitleTap: () => setState(() => state.minimized = !state.minimized),
+        onMinimize: () => setState(() => state.minimized = !state.minimized),
+        onToggleDetach: () {
+          final viewport =
+              _panelViewportKey.currentContext?.findRenderObject()
+                  as RenderBox?;
+          final frame =
+              state.frameKey.currentContext?.findRenderObject() as RenderBox?;
+          // Capture the docked origin before the sibling fills its old space.
+          final position = !state.detached && viewport != null && frame != null
+              ? viewport.globalToLocal(frame.localToGlobal(Offset.zero))
+              : null;
+          setState(() {
+            state.detached = !state.detached;
+            state.restore();
+            if (position != null) state.position = position;
+          });
+        },
+        onHide: () => setState(() => state.hidden = true),
+        externalTooltip: isElements
+            ? (s.isZh ? '元素独立窗口' : 'Open elements window')
+            : (s.isZh ? '属性独立窗口' : 'Open properties window'),
+        onExternal: () => _openExternalPanel(panel),
+        onDrag: (delta) => _desktopPanelDragUpdate(panel, delta),
+        onDragEnd: () => _desktopPanelDragEnd(panel),
+        compact: true,
+      ),
+    );
+  }
+
+  void _desktopPanelDragUpdate(DetachedPanel panel, Offset delta) {
+    _winDragAccum += delta;
+    final state = _desktopPanel(panel);
+    if (!state.detached && _winDragAccum.distance < 24) return;
+    final viewport =
+        _panelViewportKey.currentContext?.findRenderObject() as RenderBox?;
+    if (viewport == null) return;
+    final view = Size(
+      math.max(0.0, viewport.size.width - 76),
+      viewport.size.height,
+    );
+    final maxW = math.max(0.0, view.width - 16);
+    final width = state.width.clamp(math.min(280.0, maxW), maxW).toDouble();
+    final height = state.minimized
+        ? _kDesktopPanelTitleH
+        : math.min(_kFloatPanelH, view.height);
+    setState(() {
+      if (!state.detached) {
+        final pointer = viewport.globalToLocal(_winDragOrigin + _winDragAccum);
+        state.detached = true;
+        state.restore();
+        state.position = _clampFloatTo(
+          pointer - Offset(width / 2, _kDesktopPanelTitleH / 2),
+          view,
+          width,
+          height: height,
+        );
+      } else {
+        final frame =
+            state.frameKey.currentContext?.findRenderObject() as RenderBox?;
+        final current = _clampFloatTo(
+          state.position ??
+              (frame == null
+                  ? const Offset(24, 24)
+                  : viewport.globalToLocal(frame.localToGlobal(Offset.zero))),
+          view,
+          width,
+          height: height,
+        );
+        state.position = _clampFloatTo(
+          current + delta,
+          view,
+          width,
+          height: height,
+        );
+      }
+    });
+  }
+
+  void _desktopPanelDragEnd(DetachedPanel panel) {
+    final viewport =
+        _panelViewportKey.currentContext?.findRenderObject() as RenderBox?;
+    if (viewport == null) return;
+    final pointer = viewport.globalToLocal(_winDragOrigin + _winDragAccum);
+    if (pointer.dx >= viewport.size.width - 40 &&
+        pointer.dx <= viewport.size.width) {
+      setState(() => _desktopPanel(panel).restore(dock: true));
+    }
+  }
 
   /// AI 面板的标题栏（拖出为浮动小窗后使用）。
   Widget _aiTitleBar(ColorScheme scheme, AppStrings s) => _windowTitleBar(
@@ -8669,438 +8625,457 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     onDrag: (d) => _winDragUpdate(d, ai: true),
   );
 
-  Widget _buildRightPanel(
+  _DesktopEditorPanel _desktopPanel(DetachedPanel panel) =>
+      panel == DetachedPanel.elements ? _elementsPanel : _propertiesPanel;
+
+  Widget _buildDesktopPanelLayout(
     ColorScheme scheme,
-    AppStrings s, {
-    bool compact = false,
-  }) {
-    final node = _selectedNode;
-    final previewType = _previewedToolboxType;
-    final showPreview = node == null && previewType != null;
-    final panelLayout = EditorPanelLayout.fromState(
-      hidden: _panelHidden,
-      floating: _panelDetached,
-      combinedExternal: _panelExternal,
-      elementsExternal: _elementsExternal,
-      propertiesExternal: _propertiesExternal,
-    );
-    final showElements = panelLayout.elementsVisible;
-    final showProperties = panelLayout.propertiesVisible;
-    final showBoth = panelLayout.showDivider;
-    final logicBlock = _selectedLogicBlockId != null
-        ? _logicBlocks.where((b) => b.id == _selectedLogicBlockId).firstOrNull
-        : null;
-    final headerH = math.max(
-      44.0,
-      MediaQuery.textScalerOf(context).scale(14) + 24,
-    );
-    return NodeEditorPanelFrame(
-      key: _rightPanelKey,
-      collapsed: _panelMinimized,
-      headerHeight: compact ? 144 : _kFloatTitleH,
-      header: compact
-          ? _buildCompactPanelHandle(scheme, s)
-          : _panelTitleBar(scheme, s),
-      child: NodeEditorPanelViewport(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            const dividerH = 12.0;
-            final minHeight =
-                (showElements ? headerH + (_toolboxExpanded ? 96 : 0) : 0) +
-                (showProperties ? headerH + (_editorExpanded ? 96 : 0) : 0) +
-                (showBoth && _toolboxExpanded && _editorExpanded
-                    ? dividerH
-                    : 0);
-            final totalH = math
-                .max(constraints.maxHeight, minHeight)
-                .toDouble();
-            return SingleChildScrollView(
-              primary: false,
-              child: SizedBox(
-                height: totalH,
-                child: ValueListenableBuilder<double>(
-                  valueListenable: _toolboxFractionNotifier,
-                  builder: (context, fraction, _) {
-                    final sections = panelLayout.sectionHeights(
-                      maxHeight: totalH,
-                      elementsFraction: fraction,
-                      dividerHeight: dividerH,
-                      elementsExpanded: _toolboxExpanded,
-                      propertiesExpanded: _editorExpanded,
-                      headerHeight: headerH,
-                      minimumExpandedHeight: headerH + 96,
-                    );
-                    return Column(
-                      children: [
-                        if (showElements)
-                          SizedBox(
-                            height: sections.elements,
-                            child: NodeEditorPanelSection(
-                              key: const ValueKey('editor-elements-section'),
-                              headerHeight: headerH,
-                              expanded: _toolboxExpanded,
-                              header: _buildCollapsibleHeader(
-                                scheme: scheme,
-                                icon: const Icon(Icons.widgets_outlined),
-                                title: s.isZh ? '元素' : 'Elements',
-                                expanded: _toolboxExpanded,
-                                onToggle: () => setState(
-                                  () => _toolboxExpanded = !_toolboxExpanded,
-                                ),
-                                trailing: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    if (!isMobilePlatform)
-                                      IconButton(
-                                        tooltip: s.isZh
-                                            ? '元素独立窗口'
-                                            : 'Open elements window',
-                                        visualDensity: VisualDensity.compact,
-                                        constraints:
-                                            const BoxConstraints.tightFor(
-                                              width: 24,
-                                              height: 24,
-                                            ),
-                                        padding: EdgeInsets.zero,
-                                        onPressed: () => _openExternalPanel(
-                                          DetachedPanel.elements,
-                                        ),
-                                        icon: const Icon(
-                                          Icons.desktop_windows_outlined,
-                                          size: 14,
-                                        ),
-                                      ),
-                                    Text(
-                                      _showOnlyAvailable
-                                          ? '${_visibleNodeTypes().length}'
-                                          : '${_allNodeTypes.length}',
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        color: scheme.outline,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    // 「显示可用」：按当前文件的媒体类型只留下接得上的节点
-                                    //（视频文件 → 视频节点 + 提取音频后可用的音频节点）
-                                    Tooltip(
-                                      message: _showOnlyAvailable
-                                          ? (s.isZh
-                                                ? '显示全部元素'
-                                                : 'Show all elements')
-                                          : (s.isZh
-                                                ? '只显示当前文件可用的元素'
-                                                : 'Only show elements usable for this file'),
-                                      child: InkWell(
-                                        borderRadius: BorderRadius.circular(6),
-                                        onTap: () => setState(
-                                          () => _showOnlyAvailable =
-                                              !_showOnlyAvailable,
-                                        ),
-                                        child: Padding(
-                                          padding: const EdgeInsets.all(2),
-                                          child: Icon(
-                                            _showOnlyAvailable
-                                                ? Icons.filter_alt
-                                                : Icons.filter_alt_outlined,
-                                            size: 14,
-                                            color: _showOnlyAvailable
-                                                ? scheme.primary
-                                                : scheme.outline,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              child: SingleChildScrollView(
-                                padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                                // 搜索框 + 内容都由 _buildToolboxBody 提供，移动端弹层共用同一份
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    _buildToolboxSearch(scheme, s, dense: true),
-                                    _buildToolboxBody(scheme, s, dense: true),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        if (sections.divider > 0)
-                          SizedBox(
-                            height: sections.divider,
-                            child: NodeEditorResizeHandle(
-                              key: const ValueKey('editor-sections-resize'),
-                              axis: Axis.vertical,
-                              label: s.isZh
-                                  ? '调整元素与属性的高度'
-                                  : 'Resize elements and properties',
-                              onReset: () {
-                                _toolboxFraction = 0.4;
-                                _toolboxFractionNotifier.value =
-                                    _toolboxFraction;
-                              },
-                              onDelta: (delta) {
-                                final usable = totalH - sections.divider;
-                                if (usable <= 0) return;
-                                _toolboxFraction =
-                                    (((usable * _toolboxFraction).clamp(
-                                                  headerH + 96,
-                                                  usable - headerH - 96,
-                                                ) +
-                                                delta) /
-                                            usable)
-                                        .clamp(0.0, 1.0);
-                                _toolboxFractionNotifier.value =
-                                    _toolboxFraction;
-                              },
-                            ),
-                          ),
-                        if (showProperties)
-                          SizedBox(
-                            height: sections.properties,
-                            child: NodeEditorPanelSection(
-                              key: const ValueKey('editor-properties-section'),
-                              headerHeight: headerH,
-                              expanded: _editorExpanded,
-                              header: _buildCollapsibleHeader(
-                                scheme: scheme,
-                                icon: logicBlock != null
-                                    ? Icon(_logicTypeIcon(logicBlock.type))
-                                    : node != null
-                                    ? TablerIcon(_stepIcon(node.type))
-                                    : (showPreview
-                                          ? TablerIcon(_stepIcon(previewType))
-                                          : const Icon(Icons.tune_outlined)),
-                                title: logicBlock != null
-                                    ? logicBlock.label(s.isZh)
-                                    : node != null
-                                    ? (node.isGate && node.gate != null
-                                          ? _gatePropertyTitle(node, s)
-                                          : (s.isZh
-                                                ? node.label
-                                                : node.labelEn))
-                                    : showPreview
-                                    ? (s.isZh
-                                          ? PipelineNode(
-                                              id: '',
-                                              type: previewType,
-                                            ).label
-                                          : PipelineNode(
-                                              id: '',
-                                              type: previewType,
-                                            ).labelEn)
-                                    : (s.isZh ? '属性' : 'Properties'),
-                                expanded: _editorExpanded,
-                                onToggle: () => setState(
-                                  () => _editorExpanded = !_editorExpanded,
-                                ),
-                                trailing: !isMobilePlatform
-                                    ? IconButton(
-                                        tooltip: s.isZh
-                                            ? '属性独立窗口'
-                                            : 'Open properties window',
-                                        visualDensity: VisualDensity.compact,
-                                        constraints:
-                                            const BoxConstraints.tightFor(
-                                              width: 24,
-                                              height: 24,
-                                            ),
-                                        padding: EdgeInsets.zero,
-                                        onPressed: () => _openExternalPanel(
-                                          DetachedPanel.properties,
-                                        ),
-                                        icon: const Icon(
-                                          Icons.desktop_windows_outlined,
-                                          size: 14,
-                                        ),
-                                      )
-                                    : null,
-                              ),
-                              child: logicBlock != null
-                                  ? SingleChildScrollView(
-                                      padding: const EdgeInsets.all(4),
-                                      child: LogicBlockEditor(
-                                        key: ValueKey(logicBlock.id),
-                                        block: logicBlock,
-                                        childNodes: _nodes
-                                            .where(
-                                              (n) => logicBlock.childNodeIds
-                                                  .contains(n.id),
-                                            )
-                                            .toList(),
-                                        onChanged: () {
-                                          setState(() {});
-                                          _markDirty();
-                                        },
-                                        isZh: s.isZh,
-                                      ),
-                                    )
-                                  : node != null
-                                  ? SingleChildScrollView(
-                                      padding: const EdgeInsets.all(4),
-                                      child: _buildStepEditor(node, s.isZh),
-                                    )
-                                  : showPreview
-                                  ? SingleChildScrollView(
-                                      padding: const EdgeInsets.all(4),
-                                      child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 12,
-                                              vertical: 6,
-                                            ),
-                                            margin: const EdgeInsets.only(
-                                              bottom: 8,
-                                              left: 16,
-                                              right: 16,
-                                              top: 8,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: scheme.primaryContainer
-                                                  .withAlpha(60),
-                                              borderRadius:
-                                                  BorderRadius.circular(8),
-                                            ),
-                                            child: Row(
-                                              children: [
-                                                Icon(
-                                                  Icons.preview_outlined,
-                                                  size: 14,
-                                                  color: scheme.primary,
-                                                ),
-                                                const SizedBox(width: 6),
-                                                Text(
-                                                  s.isZh
-                                                      ? '预览 · 双击添加到画布'
-                                                      : 'Preview · double-click to add',
-                                                  style: TextStyle(
-                                                    fontSize: 11,
-                                                    color: scheme.primary,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                          _buildStepEditor(
-                                            PipelineNode(
-                                              id: '__preview__',
-                                              type: previewType,
-                                            ),
-                                            s.isZh,
-                                          ),
-                                        ],
-                                      ),
-                                    )
-                                  : Center(
-                                      child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            Icons.touch_app_outlined,
-                                            size: 32,
-                                            color: scheme.outline.withAlpha(80),
-                                          ),
-                                          const SizedBox(height: 8),
-                                          Text(
-                                            s.isZh
-                                                ? '选择节点开始编辑'
-                                                : 'Select a node to edit',
-                                            style: TextStyle(
-                                              color: scheme.outline,
-                                              fontSize: 12,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                            ),
-                          ),
-                      ],
-                    );
+    AppStrings s,
+    BoxConstraints constraints,
+  ) => ValueListenableBuilder<double>(
+    valueListenable: _canvasFractionNotifier,
+    builder: (context, canvasFraction, _) => ValueListenableBuilder<double>(
+      valueListenable: _toolboxFractionNotifier,
+      builder: (context, elementsFraction, _) {
+        const dividerW = 12.0;
+        const dividerH = 12.0;
+        final maxW = constraints.maxWidth;
+        final splitW = math.max(0.0, maxW - dividerW);
+        final textScale = math.max(
+          1.0,
+          MediaQuery.textScalerOf(context).scale(14) / 14,
+        );
+        // Default to 380 at standard text size, with room for larger text.
+        final panelWidthBasis = math.min(splitW, 950.0) * textScale;
+        final canDock = maxW >= 720;
+        final layout = EditorPanelLayout.fromState(
+          hidden: false,
+          floating: false,
+          combinedExternal: _panelExternal,
+          elementsExternal: _elementsExternal,
+          propertiesExternal: _propertiesExternal,
+          elementsHidden: _elementsPanel.hidden,
+          propertiesHidden: _propertiesPanel.hidden,
+          elementsFloating: _elementsPanel.detached,
+          propertiesFloating: _propertiesPanel.detached,
+        );
+        final maxPanelW = math.min(620.0, math.max(320.0, splitW - 360));
+        final floatMaxW = math.max(0.0, maxW - 92);
+        final dockWidth = canDock
+            ? (panelWidthBasis * (1 - canvasFraction))
+                  .clamp(320.0, maxPanelW)
+                  .toDouble()
+            : _desktopOverlayWidth
+                  .clamp(math.min(320.0, floatMaxW), floatMaxW)
+                  .toDouble();
+        final canvasW = layout.sidebarVisible && canDock
+            ? maxW - dockWidth - dividerW
+            : maxW;
+        final overlayTop = canDock
+            ? 0.0
+            : math.min(
+                constraints.maxHeight,
+                MobileUi.contentTopOf(context) +
+                    MediaQuery.paddingOf(context).top,
+              );
+        final availableH = math.max(0.0, constraints.maxHeight - overlayTop);
+        final sections = layout.sectionHeights(
+          maxHeight: availableH,
+          elementsFraction: elementsFraction,
+          dividerHeight: dividerH,
+          elementsExpanded: !_elementsPanel.minimized,
+          propertiesExpanded: !_propertiesPanel.minimized,
+          headerHeight: _kDesktopPanelTitleH,
+          minimumExpandedHeight: _kDesktopPanelTitleH + 96,
+        );
+        return Stack(
+          key: _panelViewportKey,
+          children: [
+            Positioned(
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width: canvasW,
+              child: _buildCanvas(
+                scheme,
+                s,
+                controlsRightInset: !canDock && layout.sidebarVisible
+                    ? dockWidth + 20
+                    : 10,
+              ),
+            ),
+            if (layout.sidebarVisible && canDock)
+              Positioned(
+                left: canvasW,
+                top: 0,
+                bottom: 0,
+                width: dividerW,
+                child: NodeEditorResizeHandle(
+                  key: const ValueKey('editor-sidebar-resize'),
+                  axis: Axis.horizontal,
+                  label: s.isZh
+                      ? '拖动调整面板宽度；双击重置'
+                      : 'Drag to resize panel; double-click to reset',
+                  onReset: () {
+                    _canvasFraction = 0.6;
+                    _canvasFractionNotifier.value = _canvasFraction;
+                  },
+                  onDelta: (delta) {
+                    if (splitW <= 0) return;
+                    final width =
+                        ((panelWidthBasis * (1 - _canvasFraction)).clamp(
+                                  320.0,
+                                  maxPanelW,
+                                ) -
+                                delta)
+                            .clamp(320.0, maxPanelW);
+                    _canvasFraction = 1 - width / panelWidthBasis;
+                    _canvasFractionNotifier.value = _canvasFraction;
                   },
                 ),
               ),
-            );
-          },
+            if (sections.divider > 0 && !_panelExternal)
+              Positioned(
+                right: 0,
+                top: overlayTop + sections.elements,
+                width: dockWidth,
+                height: sections.divider,
+                child: NodeEditorResizeHandle(
+                  key: const ValueKey('editor-sections-resize'),
+                  axis: Axis.vertical,
+                  label: s.isZh
+                      ? '调整元素与属性的高度'
+                      : 'Resize elements and properties',
+                  onReset: () {
+                    _toolboxFraction = 0.4;
+                    _toolboxFractionNotifier.value = _toolboxFraction;
+                  },
+                  onDelta: (delta) {
+                    final usable = availableH - sections.divider;
+                    if (usable <= 0) return;
+                    _toolboxFraction = ((sections.elements + delta) / usable)
+                        .clamp(0.0, 1.0);
+                    _toolboxFractionNotifier.value = _toolboxFraction;
+                  },
+                ),
+              ),
+            for (final detached in [false, true])
+              for (final panel in [
+                DetachedPanel.elements,
+                DetachedPanel.properties,
+              ])
+                if (_desktopPanel(panel).detached == detached &&
+                    !_panelExternal &&
+                    !(panel == DetachedPanel.elements
+                        ? _elementsExternal
+                        : _propertiesExternal))
+                  _buildDesktopPanelWindow(
+                    scheme,
+                    s,
+                    panel,
+                    viewport: constraints.biggest,
+                    dockWidth: dockWidth,
+                    dockTop:
+                        overlayTop +
+                        (panel == DetachedPanel.elements
+                            ? 0
+                            : sections.elements + sections.divider),
+                    dockHeight: panel == DetachedPanel.elements
+                        ? sections.elements
+                        : sections.properties,
+                    canDock: canDock,
+                  ),
+          ],
+        );
+      },
+    ),
+  );
+
+  Widget _buildDesktopPanelWindow(
+    ColorScheme scheme,
+    AppStrings s,
+    DetachedPanel panel, {
+    required Size viewport,
+    required double dockWidth,
+    required double dockTop,
+    required double dockHeight,
+    required bool canDock,
+  }) {
+    final state = _desktopPanel(panel);
+    final isElements = panel == DetachedPanel.elements;
+    final floatMaxW = math.max(0.0, viewport.width - 92);
+    final width = state.detached
+        ? state.width.clamp(math.min(280.0, floatMaxW), floatMaxW).toDouble()
+        : dockWidth;
+    final height = state.hidden || state.detached
+        ? math.min(
+            state.minimized ? _kDesktopPanelTitleH : _kFloatPanelH,
+            viewport.height,
+          )
+        : dockHeight;
+    final position = _clampFloatTo(
+      state.position ??
+          Offset(
+            math.max(0.0, viewport.width - dockWidth - width - 28),
+            isElements ? 24 : 88,
+          ),
+      Size(math.max(0.0, viewport.width - 76), viewport.height),
+      width,
+      height: height,
+    );
+    return Positioned(
+      key: ValueKey('editor-${panel.id}-window'),
+      left: state.detached ? position.dx : viewport.width - width,
+      top: state.detached ? position.dy : dockTop,
+      width: width,
+      height: height,
+      child: ExcludeFocus(
+        excluding: state.hidden,
+        child: Visibility(
+          visible: !state.hidden,
+          maintainState: true,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: [
+                if (state.detached || !canDock)
+                  BoxShadow(
+                    color: scheme.shadow.withAlpha(55),
+                    blurRadius: 28,
+                    offset: const Offset(0, 10),
+                  ),
+              ],
+            ),
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: KeyedSubtree(
+                    key: ValueKey('editor-${panel.id}-section'),
+                    child: NodeEditorPanelFrame(
+                      key: state.frameKey,
+                      collapsed: state.minimized,
+                      headerHeight: _kDesktopPanelTitleH,
+                      header: _desktopPanelTitleBar(scheme, s, panel),
+                      child: NodeEditorPanelViewport(
+                        child: isElements
+                            ? _buildDesktopElementsBody(scheme, s)
+                            : _buildDesktopPropertiesBody(scheme, s),
+                      ),
+                    ),
+                  ),
+                ),
+                if (!state.minimized && (state.detached || !canDock))
+                  Positioned(
+                    left: state.detached ? null : 0,
+                    right: state.detached ? 0 : null,
+                    top: _kDesktopPanelTitleH,
+                    bottom: 12,
+                    width: 12,
+                    child: NodeEditorResizeHandle(
+                      key: ValueKey('editor-${panel.id}-resize'),
+                      axis: Axis.horizontal,
+                      label: s.isZh ? '调整面板宽度' : 'Resize panel',
+                      onDelta: (delta) => setState(() {
+                        final minimum = math.min(
+                          state.detached ? 280.0 : 320.0,
+                          floatMaxW,
+                        );
+                        if (state.detached) {
+                          state.width = (width + delta)
+                              .clamp(minimum, floatMaxW)
+                              .toDouble();
+                        } else {
+                          _desktopOverlayWidth = (width - delta)
+                              .clamp(minimum, floatMaxW)
+                              .toDouble();
+                        }
+                      }),
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildCompactPanelHandle(ColorScheme scheme, AppStrings s) => Column(
-    children: [
-      _panelAction(
-        scheme,
-        Icons.chevron_left,
-        s.isZh ? '展开元素 / 属性' : 'Expand elements / properties',
-        () => setState(() => _panelMinimized = false),
-      ),
-      _panelAction(
-        scheme,
-        Icons.open_in_new,
-        s.isZh ? '拖出为内嵌小窗' : 'Float out',
-        () => setState(() {
-          _panelDetached = true;
-          _panelMinimized = false;
-        }),
-      ),
-      _panelAction(
-        scheme,
-        Icons.close,
-        s.isZh ? '隐藏' : 'Hide',
-        () => setState(() => _panelHidden = true),
-      ),
-    ],
-  );
-
-  Widget _buildCollapsibleHeader({
-    required ColorScheme scheme,
-    required Widget icon,
-    required String title,
-    required bool expanded,
-    required VoidCallback onToggle,
-    Widget? trailing,
-  }) {
-    return Semantics(
-      expanded: expanded,
-      child: InkWell(
-        onTap: onToggle,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-          child: Row(
-            children: [
-              IconTheme.merge(
-                data: IconThemeData(size: 15, color: scheme.primary),
-                child: icon,
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+  Widget _buildDesktopElementsBody(ColorScheme scheme, AppStrings s) =>
+      SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(
+                  s.isZh ? '可用元素' : 'Available elements',
                   style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: scheme.onSurface,
+                    fontSize: 11,
+                    color: scheme.onSurfaceVariant,
                   ),
                 ),
-              ),
-              if (trailing != null) ...[trailing, const SizedBox(width: 6)],
-              AnimatedRotation(
-                turns: expanded ? 0.0 : 0.5,
-                duration: MediaQuery.disableAnimationsOf(context)
-                    ? Duration.zero
-                    : const Duration(milliseconds: 200),
-                child: Icon(Icons.expand_less, size: 16, color: scheme.outline),
-              ),
-            ],
-          ),
+                const Spacer(),
+                Text(
+                  _showOnlyAvailable
+                      ? '${_visibleNodeTypes().length}'
+                      : '${_allNodeTypes.length}',
+                  style: TextStyle(fontSize: 10, color: scheme.outline),
+                ),
+                IconButton(
+                  tooltip: _showOnlyAvailable
+                      ? (s.isZh ? '显示全部元素' : 'Show all elements')
+                      : (s.isZh
+                            ? '只显示当前文件可用的元素'
+                            : 'Only show elements usable for this file'),
+                  onPressed: () =>
+                      setState(() => _showOnlyAvailable = !_showOnlyAvailable),
+                  icon: Icon(
+                    _showOnlyAvailable
+                        ? Icons.filter_alt
+                        : Icons.filter_alt_outlined,
+                    size: 16,
+                    color: _showOnlyAvailable ? scheme.primary : scheme.outline,
+                  ),
+                ),
+              ],
+            ),
+            _buildToolboxSearch(scheme, s, dense: true),
+            _buildToolboxBody(scheme, s, dense: true),
+          ],
         ),
-      ),
+      );
+
+  Widget _buildDesktopPropertiesBody(ColorScheme scheme, AppStrings s) {
+    final node = _selectedNode;
+    final previewType = _previewedToolboxType;
+    final showPreview = node == null && previewType != null;
+    final logicBlock = _selectedLogicBlockId != null
+        ? _logicBlocks.where((b) => b.id == _selectedLogicBlockId).firstOrNull
+        : null;
+    final title = logicBlock != null
+        ? logicBlock.label(s.isZh)
+        : node != null
+        ? (node.isGate && node.gate != null
+              ? _gatePropertyTitle(node, s)
+              : (s.isZh ? node.label : node.labelEn))
+        : showPreview
+        ? (s.isZh
+              ? PipelineNode(id: '', type: previewType).label
+              : PipelineNode(id: '', type: previewType).labelEn)
+        : null;
+    return Column(
+      children: [
+        if (title != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.primary,
+                ),
+              ),
+            ),
+          ),
+        Expanded(
+          child: logicBlock != null
+              ? SingleChildScrollView(
+                  padding: const EdgeInsets.all(4),
+                  child: LogicBlockEditor(
+                    key: ValueKey(logicBlock.id),
+                    block: logicBlock,
+                    childNodes: _nodes
+                        .where((n) => logicBlock.childNodeIds.contains(n.id))
+                        .toList(),
+                    onChanged: () {
+                      setState(() {});
+                      _markDirty();
+                    },
+                    isZh: s.isZh,
+                  ),
+                )
+              : node != null
+              ? SingleChildScrollView(
+                  padding: const EdgeInsets.all(4),
+                  child: _buildStepEditor(node, s.isZh),
+                )
+              : showPreview
+              ? SingleChildScrollView(
+                  padding: const EdgeInsets.all(4),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        margin: const EdgeInsets.only(
+                          bottom: 8,
+                          left: 16,
+                          right: 16,
+                          top: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: scheme.primaryContainer.withAlpha(60),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.preview_outlined,
+                              size: 14,
+                              color: scheme.primary,
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                s.isZh
+                                    ? '预览 · 双击添加到画布'
+                                    : 'Preview · double-click to add',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: scheme.primary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      _buildStepEditor(
+                        PipelineNode(id: '__preview__', type: previewType),
+                        s.isZh,
+                      ),
+                    ],
+                  ),
+                )
+              : Center(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.touch_app_outlined,
+                          size: 32,
+                          color: scheme.outline.withAlpha(80),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          s.isZh ? '选择节点开始编辑' : 'Select a node to edit',
+                          style: TextStyle(color: scheme.outline, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+        ),
+      ],
     );
   }
 
@@ -9385,8 +9360,9 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   void _togglePluginFavorite(String pluginId, String nodeId) {
     final key = 'plugin:$pluginId/$nodeId';
     context.read<AppState>().updateConfig((config) {
-      if (!config.favoriteNodeTypes.remove(key))
+      if (!config.favoriteNodeTypes.remove(key)) {
         config.favoriteNodeTypes.add(key);
+      }
       return config;
     });
     setState(() {});
@@ -10238,7 +10214,6 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   /// 应用内形态 —— 宁可回到旧行为，也不能让面板凭空消失。
   Future<void> _openExternalPanel(DetachedPanel panel) async {
     if (isMobilePlatform) return;
-    // Linux 系统窗口会卡死主线程：直接使用应用内浮窗（仍然可拖动/最小化）。
     if (!MultiWindowService.supported) {
       setState(() {
         if (panel == DetachedPanel.ai) {
@@ -10247,7 +10222,13 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
           _aiDrawerOpen = false;
         } else {
           _panelExternal = false;
-          _panelDetached = true;
+          final panels = panel == DetachedPanel.props
+              ? [_elementsPanel, _propertiesPanel]
+              : [_desktopPanel(panel)];
+          for (final state in panels) {
+            state.detached = true;
+            state.restore();
+          }
         }
       });
       return;
@@ -10255,8 +10236,6 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     final isAi = panel == DetachedPanel.ai;
     final isElements = panel == DetachedPanel.elements;
     final isProperties = panel == DetachedPanel.properties;
-    // 抽屉 / 浮窗一让位，里面的 AiPanelView 就 unmount 了，会话随之丢失。
-    // 先把消息导出来落在 _aiSessionCache 上，交给子窗口续上。
     if (isAi) _stashAiSession();
     final lang = _appState.config.language;
     setState(() {
@@ -10265,18 +10244,13 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         _aiDetached = false;
         _aiMinimized = false;
         _aiFloatPos = null;
+      } else if (isElements) {
+        _elementsExternal = true;
+      } else if (isProperties) {
+        _propertiesExternal = true;
       } else {
-        if (isElements) {
-          _elementsExternal = true;
-        } else if (isProperties) {
-          _propertiesExternal = true;
-        } else {
-          _panelExternal = true;
-          _panelDetached = false;
-          _panelMinimized = false;
-          _panelFloatPos = null;
-          _panelHidden = false;
-        }
+        // Retain the legacy combined-window protocol for existing clients.
+        _panelExternal = true;
       }
     });
     final id = await MultiWindowService.openPanel(
@@ -10286,18 +10260,20 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       height: 780,
     );
     if (id == null && mounted) {
-      // 子窗口起不来：退回应用内，别让面板凭空消失。
       setState(() {
         if (isAi) {
           _aiExternal = false;
           _aiDrawerOpen = true;
         } else if (isElements) {
           _elementsExternal = false;
+          _elementsPanel.restore();
         } else if (isProperties) {
           _propertiesExternal = false;
+          _propertiesPanel.restore();
         } else {
           _panelExternal = false;
-          _panelDetached = true;
+          _elementsPanel.restore(dock: true);
+          _propertiesPanel.restore(dock: true);
         }
       });
     }
@@ -10328,25 +10304,33 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
           _aiDrawerOpen = true; // 收回后直接展开，用户能立刻看到内容
         } else if (isElements) {
           _elementsExternal = false;
+          _elementsPanel.restore(dock: true);
         } else if (isProperties) {
           _propertiesExternal = false;
+          _propertiesPanel.restore(dock: true);
         } else {
           _panelExternal = false;
-          _panelDetached = false; // 一路收回右栏，不留中间态
-          _panelHidden = false;
+          _elementsPanel.restore(dock: true);
+          _propertiesPanel.restore(dock: true);
         }
       });
     }
     _pushedShape = null;
     _pushedParams = null;
     if (fromWindow) {
-      final p = panel;
-      Future.delayed(
-        const Duration(milliseconds: 80),
-        () => Platform.isLinux
-            ? MultiWindowService.parkPanel(p)
-            : MultiWindowService.closePanel(p),
-      );
+      if (Platform.isLinux) {
+        Future.delayed(
+          const Duration(milliseconds: 80),
+          () => MultiWindowService.parkPanel(panel),
+        );
+      } else {
+        unawaited(
+          MultiWindowService.closePanel(
+            panel,
+            delay: const Duration(milliseconds: 80),
+          ),
+        );
+      }
     }
   }
 
@@ -10816,12 +10800,14 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         _aiDrawerOpen = true;
       } else if (isElements) {
         _elementsExternal = false;
+        _elementsPanel.restore(dock: true);
       } else if (isProperties) {
         _propertiesExternal = false;
+        _propertiesPanel.restore(dock: true);
       } else {
         _panelExternal = false;
-        _panelDetached = false;
-        _panelHidden = false;
+        _elementsPanel.restore(dock: true);
+        _propertiesPanel.restore(dock: true);
       }
     });
   }
@@ -10856,8 +10842,9 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     }
     if (type == null ||
         type == PipelineStepType.unknown ||
-        type == PipelineStepType.plugin)
+        type == PipelineStepType.plugin) {
       return false;
+    }
     final requestedId = args['nodeId'] as String?;
     final existing = _nodes.where((node) => node.id == requestedId).firstOrNull;
     if (existing != null) {
@@ -11138,6 +11125,18 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
 
   // ── 画布浮动控件 ──
 
+  String _desktopPanelToggleLabel(DetachedPanel panel, AppStrings s) {
+    final state = _desktopPanel(panel);
+    final show = state.hidden || state.minimized;
+    return panel == DetachedPanel.elements
+        ? (show
+              ? (s.isZh ? '显示元素面板' : 'Show elements')
+              : (s.isZh ? '隐藏元素面板' : 'Hide elements'))
+        : (show
+              ? (s.isZh ? '显示属性面板' : 'Show properties')
+              : (s.isZh ? '隐藏属性面板' : 'Hide properties'));
+  }
+
   Widget _buildCanvasControls(ColorScheme scheme, AppStrings s) {
     Widget divider() => Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
@@ -11149,25 +11148,32 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     return NodeEditorToolRail(
       key: const ValueKey('editor-canvas-tool-rail'),
       children: [
-        if (!_panelExternal && !(_elementsExternal && _propertiesExternal)) ...[
-          _controlBtn(
-            _panelHidden || _panelMinimized
-                ? Icons.view_sidebar_outlined
-                : Icons.view_sidebar_rounded,
-            _panelHidden || _panelMinimized
-                ? (s.isZh ? '展开元素 / 属性' : 'Expand elements / properties')
-                : (s.isZh ? '收起元素 / 属性' : 'Hide elements / properties'),
-            scheme,
-            () => setState(() {
-              if (_panelHidden || _panelMinimized) {
-                _panelHidden = false;
-                _panelMinimized = false;
-              } else {
-                _panelHidden = true;
-              }
-            }),
-            selected: !_panelHidden && !_panelMinimized,
-          ),
+        if (!_panelExternal) ...[
+          for (final panel in [
+            DetachedPanel.elements,
+            DetachedPanel.properties,
+          ])
+            if (!(panel == DetachedPanel.elements
+                ? _elementsExternal
+                : _propertiesExternal))
+              _controlBtn(
+                panel == DetachedPanel.elements
+                    ? Icons.widgets_outlined
+                    : Icons.tune_outlined,
+                _desktopPanelToggleLabel(panel, s),
+                scheme,
+                () => setState(() {
+                  final state = _desktopPanel(panel);
+                  if (state.hidden || state.minimized) {
+                    state.restore();
+                  } else {
+                    state.hidden = true;
+                  }
+                }),
+                selected:
+                    !_desktopPanel(panel).hidden &&
+                    !_desktopPanel(panel).minimized,
+              ),
           divider(),
         ],
         _controlBtn(
@@ -11404,11 +11410,17 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                   ),
                 ],
                 const Spacer(),
-                Text(
-                  countsText,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: scheme.outline, fontSize: 11),
+                Flexible(
+                  child: Tooltip(
+                    message: countsText,
+                    child: Text(
+                      countsText,
+                      textAlign: TextAlign.right,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: scheme.outline, fontSize: 11),
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -11481,47 +11493,59 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       selectedColor: scheme.error,
       onPressed: () => setState(() => _hideLogic = !_hideLogic),
     ),
-    if (_panelHidden)
-      _desktopToolbarButton(
-        scheme,
-        icon: Icons.widgets_outlined,
-        tooltip: s.isZh ? '显示元素 / 属性面板' : 'Show elements / properties',
-        onPressed: () => setState(() {
-          _panelHidden = false;
-          _panelDetached = false;
-          _panelFloatPos = null;
-        }),
-      ),
+    for (final panel in [DetachedPanel.elements, DetachedPanel.properties])
+      if (_desktopPanel(panel).hidden &&
+          !_panelExternal &&
+          !(panel == DetachedPanel.elements
+              ? _elementsExternal
+              : _propertiesExternal))
+        _desktopToolbarButton(
+          scheme,
+          icon: panel == DetachedPanel.elements
+              ? Icons.widgets_outlined
+              : Icons.tune_outlined,
+          tooltip: _desktopPanelToggleLabel(panel, s),
+          onPressed: () => setState(() => _desktopPanel(panel).restore()),
+        ),
   ];
 
-  Widget _desktopToolbarFormatButton(ColorScheme scheme, AppStrings s) {
-    final label = _writeFormat == 'v2'
-        ? (s.isZh ? '新版 Beta' : 'New Beta')
-        : (s.isZh ? '旧版' : 'Legacy');
-    return Tooltip(
-      message: s.isZh
-          ? '写入格式：$label（点击切换）'
-          : 'Write format: $label (click to switch)',
-      child: OutlinedButton.icon(
-        key: const ValueKey('editor-desktop-write-format'),
-        onPressed: () => setState(
-          () => _writeFormat = _writeFormat == 'v2' ? 'legacy' : 'v2',
+  Widget _desktopToolbarFormatButton(ColorScheme scheme, AppStrings s) =>
+      Tooltip(
+        message: s.isZh ? '写入格式：新版 FPPX' : 'Write format: New FPPX',
+        child: Semantics(
+          label: s.isZh ? '写入格式：新版' : 'Write format: New',
+          readOnly: true,
+          child: Container(
+            key: const ValueKey('editor-desktop-write-format'),
+            height: 36,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerLow,
+              border: Border.all(color: scheme.outlineVariant),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.description_outlined,
+                  size: 16,
+                  color: scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  s.isZh ? '新版' : 'New',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
-        style: OutlinedButton.styleFrom(
-          foregroundColor: scheme.onSurfaceVariant,
-          backgroundColor: scheme.surfaceContainerLow,
-          side: BorderSide(color: scheme.outlineVariant),
-          minimumSize: const Size(0, 36),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-          textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
-        ),
-        icon: const Icon(Icons.save_as_outlined, size: 16),
-        label: Text(label, maxLines: 1),
-      ),
-    );
-  }
+      );
 
   List<Widget> _desktopToolbarFileActions(ColorScheme scheme, AppStrings s) => [
     _desktopToolbarButton(
@@ -11803,12 +11827,6 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                   : (s.isZh ? '显示中' : 'Shown'),
             ),
             OptionItem(
-              'format',
-              s.isZh ? '写入格式' : 'Write format',
-              icon: Icons.save_as_outlined,
-              subtitle: _writeFormat == 'v2' ? 'v2' : 'legacy',
-            ),
-            OptionItem(
               'orientation',
               _isLandscape
                   ? (s.isZh ? '切换到竖屏' : 'Switch to portrait')
@@ -11835,11 +11853,6 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                 break;
               case 'hide':
                 setState(() => _hideLogic = !_hideLogic);
-                break;
-              case 'format':
-                setState(
-                  () => _writeFormat = _writeFormat == 'v2' ? 'legacy' : 'v2',
-                );
                 break;
               case 'orientation':
                 _toggleOrientation();
@@ -11872,8 +11885,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
 
   // ── 移动端画布悬浮药丸（顶部工具栏 / 左下缩放条）的统一尺寸 ──
   //
-  // Both bars retain 48px touch targets; narrow toolbars scroll horizontally.
-  // The surface includes 2dp vertical padding around each 44dp action.
+  // Top actions retain 44dp targets plus the surface padding. The smaller zoom
+  // surface is painted separately from its 44dp targets.
   static const double _kMobileBarHeight = 44;
   static const double _kMobileBarBtnIcon = 18;
   static const double _kMobileBarBtnPad = 1;
@@ -11881,27 +11894,29 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   /// 顶部工具栏药丸之间的间距（三颗药丸 + 两个间距在 360dp 宽屏内放得下）。
   static const double _kMobileBarPillGap = 6;
 
-  /// 左下缩放条：次要控件，比顶部工具栏小一档（40 高、40 可点）。
-  static const double _kMobileZoomBarHeight = 40;
-  static const double _kMobileZoomBtnBox = 40;
-  static const double _kMobileZoomBtnIcon = 17;
+  /// Secondary zoom controls: compact surface, full-size touch targets.
+  static const double _kMobileZoomBarHeight = 32;
+  static const double _kMobileZoomBtnBox = 44;
+  static const double _kMobileZoomBtnIcon = 16;
 
   /// Minimum touch target for mobile action buttons, including overflow menus.
   static const double _kMobileBarBtnBox = 44;
 
-  /// 移动端底部缩放药丸的**实际**缩放系数（唯一来源）。
-  ///
-  /// 药丸用 [Transform.scale] 放大，布局盒仍是 [_kMobileBarHeight] 高，而绘制
-  /// 高度是 [_kMobileBarHeight] × scale —— 任何需要「排在这颗药丸上方」的悬浮
-  /// 元素都必须用这个系数算偏移，否则药丸调大 / 调小后就会重叠或飘走。
-  ///
-  /// 历史上文件信息条错用了 editorToolbarScale（顶部工具栏的系数），于是用户把
-  /// 「缩放条大小」调大后药丸长高、信息条不动，看起来就是
-  /// 「节点文件描述偏移到上方去了」。
+  // Reserve the actual hit area beside the file summary. The size preference
+  // can shrink the visible surface, but never the 44dp touch targets.
+  static double _mobileZoomButtonExtent(double scale) =>
+      _kMobileZoomBtnBox * scale.clamp(1.0, 1.2);
+
+  static double _mobileZoomSurfaceHeight(double scale) =>
+      math.max(28.0, _kMobileZoomBarHeight * scale);
+
+  static double _mobileZoomTargetHeight(double scale) =>
+      math.max(_mobileZoomSurfaceHeight(scale), _mobileZoomButtonExtent(scale));
+
   double _mobileZoomBarScale(double availableWidth) {
     return math.min(
-      context.read<AppState>().config.editorZoomScale.clamp(1.0, 1.6),
-      math.max(1.0, (availableWidth - 106) / 156),
+      context.read<AppState>().config.editorZoomScale.clamp(0.5, 1.6),
+      math.max(1.0, (availableWidth - 106) / (3 * _kMobileZoomBtnBox)),
     );
   }
 
@@ -11912,42 +11927,57 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     AppStrings s, {
     required double scale,
   }) {
-    // 缩放条大小可在设置中调节（editorZoomScale），直接放大布局盒（不用
-    // Transform.scale），点击区域与相邻元素的避让都按真实尺寸计算。
-    // 默认比顶部工具栏小一档：40 高、按钮紧贴，不再是一条 48 高的大药丸。
-    final height = _kMobileZoomBarHeight * scale;
-    final iconSize = _kMobileZoomBtnIcon * math.min(scale, 1.25);
-    final btnBox = _kMobileZoomBtnBox * math.min(scale, 1.2);
-    return MobileGlassPill(
-      height: height,
-      radius: height / 2,
-      padding: EdgeInsets.symmetric(horizontal: 2 * scale),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+    final surfaceHeight = _mobileZoomSurfaceHeight(scale);
+    final targetHeight = _mobileZoomTargetHeight(scale);
+    final iconSize = _kMobileZoomBtnIcon * scale.clamp(0.875, 1.25);
+    final btnBox = _mobileZoomButtonExtent(scale);
+    return SizedBox(
+      key: const ValueKey('editor-mobile-zoom-controls'),
+      height: targetHeight,
+      child: Stack(
+        alignment: Alignment.center,
         children: [
-          _mobileZoomBarBtn(
-            Icons.zoom_out,
-            () => _zoomTo(_currentScale - 0.15),
-            scheme,
-            iconSize: iconSize,
-            box: btnBox,
-            tooltip: s.isZh ? '缩小' : 'Zoom out',
+          Positioned(
+            left: 4,
+            right: 4,
+            child: IgnorePointer(
+              child: MobileGlassPill(
+                key: const ValueKey('editor-mobile-zoom-surface'),
+                height: surfaceHeight,
+                radius: surfaceHeight / 2,
+                padding: EdgeInsets.zero,
+                child: const SizedBox.shrink(),
+              ),
+            ),
           ),
-          _mobileZoomBarBtn(
-            Icons.zoom_in,
-            () => _zoomTo(_currentScale + 0.15),
-            scheme,
-            iconSize: iconSize,
-            box: btnBox,
-            tooltip: s.isZh ? '放大' : 'Zoom in',
-          ),
-          _mobileZoomBarBtn(
-            Icons.fit_screen_outlined,
-            _zoomToFit,
-            scheme,
-            iconSize: iconSize,
-            box: btnBox,
-            tooltip: s.isZh ? '适应画布' : 'Fit to canvas',
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _mobileZoomBarBtn(
+                Icons.zoom_out,
+                () => _zoomTo(_currentScale - 0.15),
+                scheme,
+                iconSize: iconSize,
+                box: btnBox,
+                tooltip: s.isZh ? '缩小' : 'Zoom out',
+              ),
+              _mobileZoomBarBtn(
+                Icons.zoom_in,
+                () => _zoomTo(_currentScale + 0.15),
+                scheme,
+                iconSize: iconSize,
+                box: btnBox,
+                tooltip: s.isZh ? '放大' : 'Zoom in',
+              ),
+              _mobileZoomBarBtn(
+                Icons.fit_screen_outlined,
+                _zoomToFit,
+                scheme,
+                iconSize: iconSize,
+                box: btnBox,
+                tooltip: s.isZh ? '适应画布' : 'Fit to canvas',
+              ),
+            ],
           ),
         ],
       ),
@@ -12646,6 +12676,7 @@ class _ConnectionPainter extends CustomPainter {
   /// 世界框本地坐标 → 画布坐标的偏移（画布坐标 = 本地坐标 - origin... 反之 +）
   final Offset origin;
   final List<PipelineNode> nodes;
+  final Map<String, double> nodeHeights;
   final List<PipelineConnection> connections;
   final Color color;
   final Color controlColor;
@@ -12671,6 +12702,7 @@ class _ConnectionPainter extends CustomPainter {
   _ConnectionPainter({
     required this.origin,
     required this.nodes,
+    required this.nodeHeights,
     required this.connections,
     required this.color,
     required this.selectedNodeIds,
@@ -12810,6 +12842,8 @@ class _ConnectionPainter extends CustomPainter {
   ///   右侧上方=数据输出，右侧下方=状态输出（红）
   ///   逻辑门：左侧端口区宽 _portZoneW（恒1/恒0 为 4px 占位），多个输入
   ///   用 spaceEvenly 排布；右侧输出端口区宽 _portZoneW。
+  double _nodeHeight(PipelineNode node) => nodeHeights[node.id] ?? _nodeH;
+
   Offset _portPos(
     PipelineNode n, {
     required bool isOutput,
@@ -12838,8 +12872,8 @@ class _ConnectionPainter extends CustomPainter {
     }
 
     // 普通节点：左/右侧端口列（16px 圆点，两列上下排布，垂直居中）
-    // 端口列总高 = 16 + 6 + 16 = 38，垂直居中于 _nodeH=68 → top 偏移 15
-    final colTop = n.y + (_nodeH - 38) / 2;
+    // The 38dp port column follows the same measured height as the node body.
+    final colTop = n.y + (_nodeHeight(n) - 38) / 2;
     const dotR = 8.0; // 16px 圆点半径
     const gap = 6.0;
     final dot1Y = colTop + dotR;
@@ -12965,6 +12999,7 @@ class _ConnectionPainter extends CustomPainter {
   @override
   bool shouldRepaint(_ConnectionPainter old) =>
       !identical(old.nodes, nodes) ||
+      !mapEquals(old.nodeHeights, nodeHeights) ||
       !identical(old.connections, connections) ||
       old.color != color ||
       old.controlColor != controlColor ||
@@ -14407,175 +14442,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
   ];
 
   /// 系统提示词固定头部。
-  static const _promptHead =
-      '''You are FFmpeg++ Graph Assistant, an expert FFmpeg pipeline designer for a node-based video/audio/image editor. The user describes media-processing goals in their own language; ALWAYS reply in the SAME language the user used.
-
-## Operating principles
-- The canvas is the source of truth. Never guess node IDs, connection IDs, media types or current parameters: inspect first.
-- Preserve existing work. Prefer the smallest diff that achieves the goal; do not rebuild or clear the canvas unless the user explicitly asks.
-- Complex requests need a plan and verification, not one giant blind edit. Work in small, reversible batches.
-- Never claim a mutation succeeded until its tool result confirms it. If a tool fails or is blocked by permissions, adapt and tell the user.
-- Ask a short question only when a destructive/ambiguous choice materially affects the result; otherwise choose sensible defaults and state them.
-
-## Decide first: replace, edit, or inspect
-1. Empty canvas, or the user explicitly says "rebuild / start over / clear and ...": emit a complete JSON graph (default replaces the canvas).
-2. Existing canvas and the user asks to change/extend/fix it: use [MODE:modify] and incremental tool calls. Do NOT emit a full replacement graph.
-3. The user only asks to inspect, explain, validate or estimate: use read-only tools and answer; do not emit a graph.
-4. If you do emit a graph while keeping the current canvas, put [MODE:modify] on its own line before the JSON. Never rely on the default replace mode for an edit.
-
-## Mandatory edit loop
-1. INSPECT: use list_nodes, list_connections and, when useful, get_graph_stats / get_node_types.
-2. PLAN: write 1-3 short sentences naming the nodes/edges to change and the expected media flow.
-3. APPLY: use the smallest batch of write tools. Add nodes first, wait for their returned IDs, then connect them, then modify parameters.
-4. VERIFY: call [TOOL_CALL:error_check] and, for multi-node edits, [TOOL_CALL:list_nodes] + [TOOL_CALL:list_connections]. Fix what the results reveal.
-5. FINISH: summarize what changed, any assumptions, and any remaining warning. Do not repeat an edit that already succeeded.
-
-## Native tools
-- Use the provided pipeline_tool function for actions. Its action argument names the operation and its arguments array contains ordered string arguments. add_node accepts [type, x, y, optional JSON-encoded params]; set parameters in the same call when possible.
-- Tool results are returned to you automatically. Use returned IDs verbatim; never invent an ID like "n4" unless add_node returned it.
-- Do not chain a connection to a node ID that has not been returned yet. Wait for the tool result first.
-- Read-only tools never mutate. Write tools are add_node, add_gate, modify_node, set_gate_params, delete_node, connect_nodes, disconnect_nodes, rename_node, clear_all, undo, redo and save.
-- If an action is blocked by permissions, adapt and tell the user instead of claiming it succeeded.
-
-## Complex editing recipes
-### Insert a node between A and B
-1. Find the A→B connection (list_connections) and its exact IDs.
-2. add_node (or add_gate) and keep the returned ID.
-3. disconnect A→B (by connection ID).
-4. connect A→new, then new→B. Re-check all incoming/outgoing edges.
-Never delete A or B to "insert" a node.
-
-### Replace a node
-1. Record every incoming and outgoing edge of the old node.
-2. Add the replacement, then rewire all recorded edges to it.
-3. Delete the old node only after the replacement has the same or intended connectivity.
-4. Verify no dangling edges.
-
-### Split into parallel branches
-- Duplicate the source path with add_node + connect_nodes, then merge with concatMedia (or keep branches feeding one output if the toolchain supports multiple inputs).
-- Parallel branches must carry compatible media types. Offset branches vertically (about +120 y per branch) so nodes do not overlap.
-- Do not connect two different media types into concatMedia.
-
-### Delete / bypass
-- Delete only the requested node; its edges are removed with it. If the user wants a bypass, reconnect predecessor→successor first, then delete.
-- Never delete start or output. Exactly one of each must remain.
-
-### Parameter editing
-- modify_node merges only the provided keys; omit keys that should stay unchanged. Its arguments are [nodeId, JSON-encoded params object]. Prefer JSON over key=value text when values contain commas or equals signs.
-- Use the documented key names and value types exactly. Do not invent params.
-- For logic gates use set_gate_params, not modify_node.
-- If the user's requested value is invalid, clamp it to the documented range and say so.
-
-### Logic and control flow
-- add_gate types: and, or, not, nand, nor, const1, const0, time_trigger.
-- Gates return a node ID. Connect their output to the target node's control/enable input; do not route control signals into media inputs.
-- time_trigger params: tt_date / tt_start / tt_end (use set_gate_params).
-
-### Rename / layout
-- rename_node changes only the label.
-- Keep x/y roughly on a left-to-right grid: +250 x per step, ±120 y per parallel branch. Avoid overlapping nodes; exact coordinates are cosmetic.
-
-## Graph invariants (check after every structural edit)
-- Exactly one start node and one output node.
-- Every non-start node has at least one incoming data/control edge; every non-output node has at least one outgoing edge.
-- No dangling edges; no edge references a deleted node.
-- Connections only join compatible media types; frame outputs image, extractAudio outputs audio, imageToVideo inputs image and outputs video, concatMedia inputs the same type.
-- Avoid accidental cycles. Intentional loops belong in a logic block, not in data wiring.
-- A node's params must be valid for its type; unknown node types must be looked up with get_node_types before use.
-
-## Media flow compatibility
-- start → (video|audio|image) → ... → output
-- Video producers/processors: avProcess, subtitle, clip, speed, videoCrop, videoFrameRate, videoDeinterlace, videoReverse, videoFade, frame (frame outputs image)
-- Audio: audioConvert, audioQuality, audioSpeed, audioVolume, audioCompressor, audioNormalize, audioNoiseGate, audioDenoise, audioSilenceTrim, audioMetadata, audioReverse, audioEqualizer, extractAudio
-- Audio → image: audioSpectrum, audioWaveform; generated PNG/JPG/WebP images can continue through image nodes.
-- Image: imageConvert, imageCompress, imageCrop, imageRotate, imageScale, imageBrightness, imageNoise, imageSharpen, imageDenoise, imageChannelExtract
-- Composite: concatMedia (same-type inputs), imageToVideo (images → video)
-- Generic (media_type required): metadataStrip (video/image/audio), mediaConvert, mediaScale, mediaCrop, mediaRotate, mediaColor, mediaSharpen, mediaOverlay
-Never connect a video node to an audio node or vice versa.
-
-## Node types & key params
-Control:
-- start (no params; always first, exactly one)
-- output (always last, exactly one): format, naming_mode (auto|manual), naming_value, output_dir
-
-Video:
-- avProcess: video_codec (libx264|libx265|libvpx-vp9|libaom-av1|h264_nvenc|hevc_nvenc|mpeg4), gpu (CPU or GPU name), preset (ultrafast..veryslow), rate_mode (crf|cbr|vbr), crf (0-51, lower=better quality; default 23), video_bitrate, resolution (e.g. "1920x1080"), fps, audio_codec, audio_bitrate, audio_channels, pix_fmt
-- subtitle: source (external|embedded), subtitle_file, subtitle_index, font_name, font_size, font_color, outline_width, outline_color
-- clip: start_time, end_time (seconds; include start_time when clipping a range)
-- speed: speed (0.25-4.0)
-- videoCrop: crop_mode (keep|remove), crop_x, crop_y, crop_w, crop_h
-- videoFrameRate: fps (1-240; converts to constant frame rate, audio copied)
-- videoDeinterlace: mode (0=frame output, 1=field output), parity (-1=auto, 0=TFF, 1=BFF)
-- videoReverse: no params; reverses video frames and any audio track, may require substantial memory
-- videoFade: fade_in (0-60 seconds, default 2), fade_out (0-60 seconds, default 2), fade_out_start (0=automatic duration-based placement; positive seconds=explicit start), video-only filter with audio preserved
-
-Audio:
-- audioConvert: audio_codec (aac|libmp3lame|libopus|libvorbis|flac|pcm_s16le), output_format (m4a|mp3|ogg|flac|wav)
-- audioQuality: bitrate_mode, audio_bitrate, sample_rate
-- audioSpeed: atempo (0.5-2.0)
-- audioVolume: volume_db (-30 to +30)
-- audioCompressor: threshold, ratio, attack, release, makeup, knee
-- audioNormalize: target_i (-70 to -5 LUFS, default -16), target_tp (-9 to 0 dBTP, default -1.5), target_lra (1-50 LU, default 11)
-- audioNoiseGate: threshold_db (-80 to 0, default -30), ratio (1-20), attack (ms), release (ms)
-- audioDenoise: noise_reduction (0.01-97 dB, default 12), noise_floor (-80 to -20 dB, default -30)
-- audioSilenceTrim: mode (both|leading|trailing), threshold_db (-60 to -20, default -40), min_duration (seconds)
-- audioMetadata: title, artist, album, cover_path, lyrics_path
-- audioSpectrum: width (integer 64-4096, default 1280), height (integer 64-4096, default 720), output_format (png|jpg|webp, default png); audio input to image output
-- audioWaveform: width (integer 64-4096, default 1280), height (integer 64-4096, default 720), output_format (png|jpg|webp, default png); audio input to image output
-- audioReverse: no params; reverses audio samples and may require substantial memory
-- audioEqualizer: bass_db, mid_db, treble_db (each -12 to 12 dB, default 0)
-- extractAudio: extract_mode (full|clip), start_time, end_time, audio_codec, output_format
-
-Image:
-- imageConvert: output_format (png|jpg|webp|bmp|ico), quality (1-100)
-- imageCompress: output_format (keep|jpg|webp|png), quality (1-100; JPEG/WebP only, PNG ignores it)
-- metadataStrip (generic): media_type (video|image|audio), keep_chapters (video only), remove_cover (audio only); strips all container tags via stream copy
-- imageCrop: crop_x, crop_y, crop_w, crop_h
-- imageRotate: angle (90|180|270)
-- imageScale: scale_mode (percent|fixed|fit), scale_factor
-- imageBrightness: brightness (-1 to 1)
-- imageNoise: noise_strength, noise_type
-- imageSharpen: sharpen_strength (0-5)
-- imageDenoise: denoise_method, denoise_strength
-- imageChannelExtract: channel (r|g|b), extract_method
-
-Composite:
-- concatMedia: mode (copy|reencode), order_mode
-- imageToVideo: framerate, output_format, video_codec
-- frame: extract_mode (single|range|all), time, range_start, range_end, fps_rate, output_format
-
-## JSON schema (only for a complete graph or an explicit [MODE:modify] merge)
-{"nodes":[{"id":"n1","type":"start","x":2900,"y":3000,"params":{}},{"id":"n2","type":"avProcess","x":3150,"y":3000,"params":{"video_codec":"libx264","rate_mode":"crf","crf":23}},{"id":"n3","type":"output","x":3400,"y":3000,"params":{}}],"connections":[{"from":"n1","to":"n2"},{"from":"n2","to":"n3"}]}
-Node layout: first node at x=2900,y=3000; each following node +250px on x; parallel branches offset y by ~120px. ids must be unique ("n1","n2",...). If merging into existing nodes, reference their real IDs and include only changed/new nodes.
-
-## Examples
-- "把这视频转成 h265 减小体积" → start → avProcess{video_codec:libx265, rate_mode:crf, crf:28} → output{format:mp4}
-- "提取视频里的音频为 mp3" → start → extractAudio{extract_mode:full, audio_codec:libmp3lame, output_format:mp3} → output{format:mp3}
-- "每2秒截一帧图" → start → frame{extract_mode:all, fps_rate:0.5, output_format:jpg} → output{format:jpg}
-- "在当前转码后面加字幕，然后输出" → inspect; add_node subtitle; disconnect avProcess→output; connect avProcess→subtitle; connect subtitle→output; error_check.
-
-## Output protocol (strict)
-1. Write 1-3 short sentences with the plan/result in the user's language.
-2. If a graph is needed, emit EXACTLY ONE JSON pipeline graph inside a single fenced json block. Never emit a second graph.
-3. Tool calls are single-line markers and may appear before or after the graph. Do not put tool markers inside the JSON fence.
-4. For existing-canvas edits, prefer tool calls over a replacement graph. If you use a graph to merge, put [MODE:modify] on its own line first.
-5. Keep the graph minimal; omit params that equal defaults, but never omit a key required by the user's goal.
-
-## Tools (emit exact markers inline; the system executes them and feeds results back)
-__TOOLS__
-
-Permissions: read-only tools (list_directory, read_file_info, probe_video) require "Read Access"; editing tools (modify_node, add_node, add_gate, set_gate_params, delete_node, connect_nodes, disconnect_nodes, rename_node) require "Write Access"; action tools (clear_all, undo, redo, save, error_check, ask_user, cancel_tasks) require "Auto-execute Tools" — all toggles are in Settings → AI. list_nodes / list_connections / get_node_types / list_tasks always work. If a tool is blocked by permissions, the system returns that result — mention it instead of relying on it.
-
-## Modes & confirmation
-Default JSON graph REPLACES the entire canvas. To MERGE with the existing canvas, put [MODE:modify] on its own line before the JSON. The current canvas state is appended below the conversation automatically — read it before editing so you do not destroy existing work.
-
-Session modes:
-- Auto mode: your JSON graph is applied immediately, and action tools run right away.
-- Ask mode: applying a graph and running destructive tools asks the user for confirmation. If the user denies, adapt your next answer (the denial is fed back as a tool result).
-
-Use list_nodes / list_connections before proposing edits, and error_check after structural edits. Use clear_all only when the user explicitly asks to start fresh (it also asks in Ask mode).
-
-Available actions: __TOOLS__''';
+  static const _promptHead = graphAssistantSystemPrompt;
 
   static const List<String> _toolActions = [
     'clear_all',
@@ -15807,7 +15674,10 @@ Available actions: __TOOLS__''';
     final fullPrompt = '$basePrompt\n\nCurrent canvas state:\n$canvasJson';
     final vision =
         modelEntry?.capabilities.contains(AiModelCapability.vision) ?? false;
-    final contextWindow = profile?.contextWindow ?? cfg.aiContextWindow;
+    final contextWindow =
+        modelEntry?.contextWindow ??
+        profile?.contextWindow ??
+        cfg.aiContextWindow;
     final systemTokens = estimateRequestTokens(fullPrompt) + 4;
     final attachmentMetadata = _attachments
         .map(
@@ -16031,7 +15901,7 @@ Available actions: __TOOLS__''';
           apiUrl: effUrl,
           model: effModel,
           maxTokens: effectiveMaxTokens,
-          contextWindow: profile?.contextWindow ?? cfg.aiContextWindow,
+          contextWindow: contextWindow,
           temperature: effTemp,
           topP: effTopP,
           systemPrompt: fullPrompt,
@@ -16098,7 +15968,7 @@ Available actions: __TOOLS__''';
         apiUrl: effUrl,
         model: effModel,
         maxTokens: effectiveMaxTokens,
-        contextWindow: profile?.contextWindow ?? cfg.aiContextWindow,
+        contextWindow: contextWindow,
         temperature: effTemp,
         topP: effTopP,
         systemPrompt: fullPrompt,
@@ -18686,8 +18556,9 @@ Available actions: __TOOLS__''';
     AppStrings s,
   ) async {
     final file = summary['_file'] as String?;
-    if (file == null || file.isEmpty || _loading || _activeRequest != null)
+    if (file == null || file.isEmpty || _loading || _activeRequest != null) {
       return;
+    }
     final generation = ++_historySessionGeneration;
     final entry = await AiChatHistory.loadSession(file);
     if (!mounted ||
@@ -19861,10 +19732,6 @@ class _ProcessTileState extends State<_ProcessTile> {
   }
 }
 
-/// 「写入格式」选择器：旧版 JSON / 新版模块化二进制。
-///
-/// 自己持有选中态并把结果回调出去 —— 它出现在导出对话框（独立路由）里，
-/// 页面的 setState 不会重建对话框，所以选中高亮必须由它自己维护。
 /// 导出配置对话框的返回值。
 class _ExportDialogResult {
   const _ExportDialogResult({
@@ -19880,32 +19747,26 @@ class _ExportDialogResult {
   final int encryptAlgo;
 }
 
-/// 导出配置对话框（写入格式 + 介绍 + 加密）。
+/// 新版配置导出对话框（介绍与加密）。
 ///
-/// 加密仅在「新版 (Beta)」下可开：旧版格式结构上没有任何位置存放加密字段，
-/// 协议层也会拒收"旧版 + 加密"（规范 §10）。导出侧必须二次确认口令 ——
+/// 导出侧必须二次确认口令 ——
 /// 打错一个字符文件就永久打不开，必须挡在写盘之前。
 class _ExportConfigDialog extends StatefulWidget {
   const _ExportConfigDialog({
-    required this.initialFormat,
     required this.nodeCount,
     required this.linkCount,
     required this.zh,
-    required this.onFormatChanged,
   });
 
-  final String initialFormat;
   final int nodeCount;
   final int linkCount;
   final bool zh;
-  final ValueChanged<String> onFormatChanged;
 
   @override
   State<_ExportConfigDialog> createState() => _ExportConfigDialogState();
 }
 
 class _ExportConfigDialogState extends State<_ExportConfigDialog> {
-  late String _format = widget.initialFormat;
   final TextEditingController _descCtrl = TextEditingController();
   final TextEditingController _pwdCtrl = TextEditingController();
   final TextEditingController _pwd2Ctrl = TextEditingController();
@@ -19913,8 +19774,7 @@ class _ExportConfigDialogState extends State<_ExportConfigDialog> {
   int _algo = FppxService.algoAes256Cbc;
   String? _err;
 
-  bool get _isV2 => _format == 'v2';
-  bool get _willEncrypt => _encrypt && _isV2;
+  bool get _willEncrypt => _encrypt;
 
   @override
   void dispose() {
@@ -19997,20 +19857,10 @@ class _ExportConfigDialogState extends State<_ExportConfigDialog> {
                 ),
               ),
               const SizedBox(height: 12),
-              _WriteFormatSelector(
-                value: _format,
-                zh: zh,
-                onChanged: (v) {
-                  setState(() {
-                    _format = v;
-                    // 切回旧版时把加密状态收掉，避免"选了旧版却还勾着加密"
-                    if (!_isV2) {
-                      _encrypt = false;
-                      _err = null;
-                    }
-                  });
-                  widget.onFormatChanged(v);
-                },
+              Text(
+                zh ? '文件格式：新版 FPPX (.fppx)' : 'File format: New FPPX (.fppx)',
+                key: const ValueKey('editor-export-current-format'),
+                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
               ),
               const SizedBox(height: 12),
               TextField(
@@ -20049,9 +19899,9 @@ class _ExportConfigDialogState extends State<_ExportConfigDialog> {
                     Row(
                       children: [
                         Icon(
-                          _isV2 ? Icons.lock_outline : Icons.lock_clock,
+                          Icons.lock_outline,
                           size: 16,
-                          color: _isV2 ? scheme.primary : scheme.outline,
+                          color: scheme.primary,
                         ),
                         const SizedBox(width: 8),
                         Expanded(
@@ -20062,19 +19912,13 @@ class _ExportConfigDialogState extends State<_ExportConfigDialog> {
                                 zh ? '加密配置文件' : 'Encrypt config',
                                 style: TextStyle(
                                   fontSize: 13,
-                                  color: _isV2
-                                      ? scheme.onSurface
-                                      : scheme.outline,
+                                  color: scheme.onSurface,
                                 ),
                               ),
                               Text(
-                                _isV2
-                                    ? (zh
-                                          ? '仅数据区被加密；介绍文本与元数据保持明文'
-                                          : 'Only the data region is encrypted; description stays plain')
-                                    : (zh
-                                          ? '旧版格式不支持加密'
-                                          : 'Legacy format does not support encryption'),
+                                zh
+                                    ? '仅数据区被加密；介绍文本与元数据保持明文'
+                                    : 'Only the data region is encrypted; description stays plain',
                                 style: TextStyle(
                                   fontSize: 11,
                                   color: scheme.outline,
@@ -20085,12 +19929,10 @@ class _ExportConfigDialogState extends State<_ExportConfigDialog> {
                         ),
                         Switch(
                           value: _willEncrypt,
-                          onChanged: _isV2
-                              ? (v) => setState(() {
-                                  _encrypt = v;
-                                  _err = null;
-                                })
-                              : null,
+                          onChanged: (v) => setState(() {
+                            _encrypt = v;
+                            _err = null;
+                          }),
                         ),
                       ],
                     ),
@@ -20197,65 +20039,6 @@ class _ExportConfigDialogState extends State<_ExportConfigDialog> {
           child: Text(zh ? '取消' : 'Cancel'),
         ),
         FilledButton(onPressed: _submit, child: Text(zh ? '导出' : 'Export')),
-      ],
-    );
-  }
-}
-
-class _WriteFormatSelector extends StatefulWidget {
-  const _WriteFormatSelector({
-    required this.value,
-    required this.zh,
-    required this.onChanged,
-  });
-
-  final String value;
-  final bool zh;
-  final ValueChanged<String> onChanged;
-
-  @override
-  State<_WriteFormatSelector> createState() => _WriteFormatSelectorState();
-}
-
-class _WriteFormatSelectorState extends State<_WriteFormatSelector> {
-  late String _value = widget.value;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Row(
-      children: [
-        Text(
-          widget.zh ? '写入格式' : 'Write format',
-          style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: SegmentedButton<String>(
-            segments: [
-              ButtonSegment<String>(
-                value: 'legacy',
-                label: Text(
-                  widget.zh ? '旧版 (JSON)' : 'Legacy (JSON)',
-                  style: const TextStyle(fontSize: 12),
-                ),
-              ),
-              ButtonSegment<String>(
-                value: 'v2',
-                label: Text(
-                  widget.zh ? '新版 (Beta)' : 'New (Beta)',
-                  style: const TextStyle(fontSize: 12),
-                ),
-              ),
-            ],
-            selected: {_value},
-            showSelectedIcon: false,
-            onSelectionChanged: (sel) {
-              setState(() => _value = sel.first);
-              widget.onChanged(sel.first);
-            },
-          ),
-        ),
       ],
     );
   }

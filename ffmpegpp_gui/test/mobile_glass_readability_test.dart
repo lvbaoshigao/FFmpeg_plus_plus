@@ -8,6 +8,8 @@ import 'package:ffmpegpp_gui/services/config_service.dart';
 import 'package:ffmpegpp_gui/services/quick_config_storage.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/widgets/app_card.dart';
+import 'package:ffmpegpp_gui/widgets/app_slider.dart'
+    show AppCircularProgressIndicator;
 import 'package:ffmpegpp_gui/widgets/liquid_glass_fallback.dart';
 import 'package:ffmpegpp_gui/widgets/liquid_glass_mobile_nav.dart';
 import 'package:flutter/material.dart';
@@ -267,8 +269,21 @@ void main() {
             reducedMotion: true,
           ),
         );
-        await QuickConfigStorage.loadAll(null);
+        // Wait for the page's own Future.wait, rather than racing a separate
+        // storage read against its initialization under concurrent test I/O.
+        final loading = find.byType(AppCircularProgressIndicator);
+        final wait = Stopwatch()..start();
+        while (loading.evaluate().isNotEmpty &&
+            wait.elapsed < const Duration(seconds: 5)) {
+          await Future<void>.delayed(Duration.zero);
+          await tester.pump();
+        }
       });
+      expect(
+        find.byType(AppCircularProgressIndicator),
+        findsNothing,
+        reason: 'The library must finish its own initialization I/O',
+      );
       await tester.pumpAndSettle();
       final selector = find.byType(AppLiquidTabBar);
       expect(selector, findsOneWidget);

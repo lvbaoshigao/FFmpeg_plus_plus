@@ -7,6 +7,7 @@ import 'package:ffmpegpp_gui/theme/mobile_ui.dart';
 import 'package:ffmpegpp_gui/widgets/liquid_glass_mobile_nav.dart';
 import 'package:ffmpegpp_gui/widgets/mobile_bottom_nav.dart';
 import 'package:ffmpegpp_gui/widgets/selection_highlight.dart';
+import 'package:ffmpegpp_gui/widgets/sidebar.dart';
 import 'package:ffmpegpp_gui/widgets/tabler_icon.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -107,6 +108,62 @@ const _items = [
 ];
 
 void main() {
+  testWidgets(
+    'desktop sidebar suppresses pressed ink but still selects pages',
+    (tester) async {
+      final state = _state('theme');
+      var selected = 0;
+      final selections = <int>[];
+      await _mount(
+        tester,
+        state,
+        StatefulBuilder(
+          builder: (context, setState) => Align(
+            alignment: Alignment.centerLeft,
+            child: SizedBox(
+              width: 190,
+              height: 700,
+              child: Sidebar(
+                selectedIndex: selected,
+                onSelected: (index) {
+                  selections.add(index);
+                  setState(() => selected = index);
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final item = find.byKey(const ValueKey('sidebar_nav_1'));
+      final ink = tester.widget<InkWell>(
+        find.descendant(of: item, matching: find.byType(InkWell)).first,
+      );
+      expect(ink.splashFactory, NoSplash.splashFactory);
+      expect(ink.splashColor, Colors.transparent);
+      expect(ink.highlightColor, Colors.transparent);
+      expect(ink.hoverColor, Colors.transparent);
+      expect(
+        ink.overlayColor!.resolve({WidgetState.pressed}),
+        Colors.transparent,
+      );
+      expect(
+        ink.focusColor,
+        isNull,
+        reason: 'keep inherited keyboard focus feedback',
+      );
+
+      await tester.tap(item);
+      await tester.pumpAndSettle();
+      expect(selections, [1]);
+      expect(
+        tester.getSemantics(item).flagsCollection.isSelected,
+        Tristate.isTrue,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('scaled mobile list keeps its last row above the nav', (
     tester,
   ) async {

@@ -345,6 +345,44 @@ void main() {
     expect(catalog.lookup(_id, 'volume'), isNotNull);
   });
 
+  test('overlapping node toggles preserve executable verification', () async {
+    await manager.installPackage(_package(_manifest()));
+    await manager.setFeatureEnabled(true);
+    await manager.setEnabled(_id, true);
+
+    final disabled = manager.setNodeEnabled(_id, 'volume', false);
+    final enabled = manager.setNodeEnabled(_id, 'volume', true);
+    await Future.wait([disabled, enabled]);
+
+    expect(manager.plugin(_id)!.isNodeEnabled('volume'), isTrue);
+    expect(manager.isActive(_id), isTrue);
+    expect(catalog.lookup(_id, 'volume'), isNotNull);
+    expect(await manager.invoke(_id, 'Node_execute', _request()), {
+      'operation': 'audio.volume',
+      'decibels': 2,
+    });
+  });
+
+  test('overlapping rejected node toggles restore the active plugin', () async {
+    await manager.installPackage(_package(_manifest()));
+    await manager.setFeatureEnabled(true);
+    await manager.setEnabled(_id, true);
+
+    await Future.wait([
+      expectLater(
+        manager.setNodeEnabled(_id, 'missing', false),
+        throwsA(_code('undeclared_node')),
+      ),
+      expectLater(
+        manager.setNodeEnabled(_id, 'missing', true),
+        throwsA(_code('undeclared_node')),
+      ),
+    ]);
+
+    expect(manager.isActive(_id), isTrue);
+    expect(catalog.lookup(_id, 'volume'), isNotNull);
+  });
+
   test(
     'mismatching Basic_info and undeclared Node_info are rejected',
     () async {

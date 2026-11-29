@@ -8,6 +8,8 @@ import '../providers/app_state.dart';
 import '../services/quick_config_pipeline.dart';
 import '../theme/app_strings.dart';
 import '../widgets/app_alert_dialog.dart';
+import '../widgets/app_icon.dart';
+import '../widgets/app_slider.dart' show AppCircularProgressIndicator;
 import '../widgets/liquid_glass_fallback.dart' show cachedGlassBlur;
 import '../widgets/step_editors/audio_compressor_step_editor.dart';
 import '../widgets/step_editors/audio_convert_step_editor.dart';
@@ -284,7 +286,7 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: scheme.primary.withAlpha(36)),
             ),
-            child: Icon(Icons.auto_awesome, size: 22, color: scheme.primary),
+            child: AppIcon(Icons.auto_awesome, size: 22, color: scheme.primary),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -318,7 +320,7 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
             key: const ValueKey('quick_close'),
             onPressed: _saving ? null : _requestClose,
             tooltip: _text('关闭', 'Close'),
-            icon: const Icon(Icons.close),
+            icon: const AppIcon(Icons.close),
           ),
         ],
       ),
@@ -365,7 +367,7 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
               onPressed: _saving
                   ? null
                   : () => setState(() => _editing = false),
-              icon: const Icon(Icons.playlist_add),
+              icon: const AppIcon(Icons.playlist_add),
               label: Text(_text('选择节点', 'Select nodes')),
             )
           else
@@ -380,7 +382,7 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
                       _selectedId ??= _nodes.first.id;
                       _editing = true;
                     }),
-              icon: const Icon(Icons.tune),
+              icon: const AppIcon(Icons.tune),
               label: Text(_text('下一步', 'Next')),
             ),
           OutlinedButton.icon(
@@ -389,9 +391,9 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
             icon: _saving
                 ? const SizedBox.square(
                     dimension: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                    child: AppCircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Icon(Icons.save_outlined),
+                : const AppIcon(Icons.save_outlined),
             label: Text(
               _saving ? _text('保存中…', 'Saving…') : _text('保存', 'Save'),
             ),
@@ -400,7 +402,7 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
             FilledButton.icon(
               key: const ValueKey('quick_execute'),
               onPressed: canSave ? () => _save(execute: true) : null,
-              icon: const Icon(Icons.play_arrow),
+              icon: const AppIcon(Icons.play_arrow),
               label: Text(_text('保存并入队', 'Save & queue')),
             ),
         ],
@@ -647,7 +649,7 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.add_circle_outline, size: 18),
+                    const AppIcon(Icons.add_circle_outline, size: 18),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(_label(PipelineNode(id: '', type: type))),
@@ -683,7 +685,7 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
             padding: const EdgeInsets.symmetric(vertical: 24),
             child: Column(
               children: [
-                Icon(
+                AppIcon(
                   Icons.playlist_add_rounded,
                   size: 32,
                   color: Theme.of(context).colorScheme.primary.withAlpha(150),
@@ -733,7 +735,7 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
                     overflow: TextOverflow.ellipsis,
                   ),
                   subtitle: Text(node.mediaTag, maxLines: 1),
-                  trailing: const Icon(Icons.chevron_right),
+                  trailing: const AppIcon(Icons.chevron_right),
                   onTap: () => _openNode(node),
                 ),
                 Row(
@@ -743,7 +745,7 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
                       key: ValueKey('quick_up_${node.id}'),
                       tooltip: _text('上移', 'Move up'),
                       onPressed: index == 0 ? null : () => _move(index, -1),
-                      icon: const Icon(Icons.arrow_upward, size: 18),
+                      icon: const AppIcon(Icons.arrow_upward, size: 18),
                     ),
                     IconButton(
                       key: ValueKey('quick_down_${node.id}'),
@@ -751,13 +753,16 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
                       onPressed: index == _nodes.length - 1
                           ? null
                           : () => _move(index, 1),
-                      icon: const Icon(Icons.arrow_downward, size: 18),
+                      icon: const AppIcon(Icons.arrow_downward, size: 18),
                     ),
                     IconButton(
                       key: ValueKey('quick_remove_${node.id}'),
                       tooltip: _text('移除', 'Remove'),
                       onPressed: () => _remove(index),
-                      icon: const Icon(Icons.remove_circle_outline, size: 18),
+                      icon: const AppIcon(
+                        Icons.remove_circle_outline,
+                        size: 18,
+                      ),
                     ),
                   ],
                 ),
@@ -788,7 +793,7 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
                 onPressed: index == 0
                     ? null
                     : () => _openNode(_nodes[index - 1]),
-                icon: const Icon(Icons.chevron_left),
+                icon: const AppIcon(Icons.chevron_left),
               ),
               Expanded(
                 child: Text(
@@ -801,7 +806,7 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
                 onPressed: index == _nodes.length - 1
                     ? null
                     : () => _openNode(_nodes[index + 1]),
-                icon: const Icon(Icons.chevron_right),
+                icon: const AppIcon(Icons.chevron_right),
               ),
             ],
           ),

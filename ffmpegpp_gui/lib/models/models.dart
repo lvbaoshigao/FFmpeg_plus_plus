@@ -2676,16 +2676,6 @@ class AppConfig {
   /// 同样是 [settingsGlassMode] 的派生视图（见上）。
   bool get noCardGlass => settingsGlassMode == 'solid';
 
-  /// 拖动滑块时的粒子特效（默认开）。
-  ///
-  /// 2026-09-14 由「星点」改为「粒子」（用户要求）：粒子从填充段最右端（把手）
-  /// 发射后向左散开，亮度由暗逐渐变亮，整条粒子带不超过轨道总长的 15%，
-  /// 每颗粒子的消亡距离在 8%~15% 之间随机。
-  ///
-  /// 关闭后粒子层完全不建 Ticker / 绘制层，低配设备用来换帧率
-  /// （见 widgets/app_slider.dart 的性能约定）。
-  bool sliderParticles;
-
   /// Disable interface motion without changing individual effect preferences.
   bool disableAnimations;
 
@@ -2845,6 +2835,9 @@ class AppConfig {
   /// 仅移动端生效（桌面端是左侧边栏 + 顶栏，与本项无关）。
   String mobileNavPlacement;
 
+  /// 移动端主导航仅显示图标；提示与读屏仍保留完整目的地名称。
+  bool mobileNavHideLabels;
+
   /// 移动端子页面底部「悬浮动作按钮」所在侧：'right'（默认）/ 'left'。
   ///
   /// 典型场景是 AI 提供商详情页：底部胶囊切换栏（liquid_glass_tab_bar）
@@ -2922,7 +2915,6 @@ class AppConfig {
     this.mobileTheme = 'follow',
     this.glassAutoTuned = false,
     this.glassFollowTheme = false,
-    this.sliderParticles = true,
     this.disableAnimations = false,
     this.glassBlur = 16.0,
     this.glassClarity = 0.45,
@@ -2988,6 +2980,7 @@ class AppConfig {
     this.noPreload = false,
     this.glassGpuOnDesktop = false,
     this.mobileNavPlacement = 'auto',
+    this.mobileNavHideLabels = false,
     this.mobileBottomActionSide = 'right',
     this.highRefreshRate = true,
     this.borderEnabled = false,
@@ -3142,12 +3135,6 @@ class AppConfig {
     glassLightPos: _clampDouble(json['glass_light_pos'], 0.0, 1.0, 0.0),
     glassEdge: _clampDouble(json['glass_edge'], 0.0, 2.0, 1.0),
     themeTone: _clampDouble(json['theme_tone'], 0.0, 0.8, 0.45),
-    // 拖动粒子特效：新键 slider_particles，旧键 slider_stars 继续读
-    //（老配置文件里写的是 slider_stars，语义完全相同）。
-    sliderParticles:
-        json['slider_particles'] as bool? ??
-        json['slider_stars'] as bool? ??
-        true,
     gateStd: json['gate_std'] as String? ?? 'ansi',
     nodeMiniMap: json['node_mini_map'] as bool? ?? true,
     nodeEditorElementLayout: () {
@@ -3258,6 +3245,7 @@ class AppConfig {
           ? v!
           : 'auto';
     }(),
+    mobileNavHideLabels: _softBool(json['mobile_nav_hide_labels']) ?? false,
     // 底部动作按钮所在侧：非法/缺失值回退右侧（老配置升级无需迁移步骤）。
     mobileBottomActionSide: () {
       // 不用 as String?：用户手改配置文件时写成数字/布尔会抛 TypeError，
@@ -3310,8 +3298,6 @@ class AppConfig {
     'node_editor_element_layout': nodeEditorElementLayout,
     'favorite_node_types': favoriteNodeTypes,
     'recent_node_types': recentNodeTypes,
-    // 粒子特效：新键 + 旧键一起写出，回滚到旧版本也读得到同一个开关
-    'slider_particles': sliderParticles, 'slider_stars': sliderParticles,
     'glass_blur': glassBlur,
     'glass_clarity': glassClarity,
     'glass_highlight': glassHighlight,
@@ -3369,6 +3355,7 @@ class AppConfig {
     'no_preload': noPreload,
     'glass_gpu_on_desktop': glassGpuOnDesktop,
     'mobile_nav_placement': mobileNavPlacement,
+    'mobile_nav_hide_labels': mobileNavHideLabels,
     'mobile_bottom_action_side': mobileBottomActionSide,
     'high_refresh_rate': highRefreshRate,
     'border_enabled': borderEnabled,
