@@ -104,7 +104,7 @@ public:
         return d_[p_++];
     }
     uint32_t u32() {
-        if (p_ + 4 > n_) {
+        if (remaining() < 4) {
             ok_ = false;
             return 0;
         }
@@ -114,7 +114,7 @@ public:
         return v;
     }
     void bytes16(uint8_t out[16]) {
-        if (p_ + 16 > n_) {
+        if (remaining() < 16) {
             ok_ = false;
             return;
         }
@@ -122,7 +122,7 @@ public:
         p_ += 16;
     }
     const uint8_t* peek(size_t len) {
-        if (p_ + len > n_) {
+        if (len > remaining()) {
             ok_ = false;
             return nullptr;
         }
@@ -131,7 +131,7 @@ public:
         return r;
     }
     void skip(size_t k) {
-        if (p_ + k > n_) {
+        if (k > remaining()) {
             ok_ = false;
             p_ = n_;
         } else
@@ -247,7 +247,7 @@ bool parseIndexPayload(const uint8_t* p, size_t n, size_t fileSize,
     // 规则 6：末条恰好收在文件末尾，且必须是 0xFF 结尾模块
     const FppxIndexEntry& last = out.back();
     if (last.id != FPPX2_MODULE_END) return false;
-    if (static_cast<size_t>(last.offset) + last.size != fileSize) return false;
+    if (static_cast<uint64_t>(last.offset) + last.size != fileSize) return false;
     return true;
 }
 
@@ -301,8 +301,7 @@ bool parseEncInfo(const uint8_t* p, size_t n, FppxEncInfo& out, std::string& err
     uint16_t saltLen = static_cast<uint16_t>((p[7] << 8) | p[8]);
     uint16_t ivLen = static_cast<uint16_t>((p[9] << 8) | p[10]);
     out.macLen = static_cast<uint16_t>((p[11] << 8) | p[12]);
-    if (!algoIsEncrypted(out.algo) || out.algo == FPPX2_ALGO_AES128_GCM ||
-        out.algo == FPPX2_ALGO_AES256_GCM) {
+    if (out.algo != FPPX2_ALGO_AES128_CBC && out.algo != FPPX2_ALGO_AES256_CBC) {
         err = "暂不支持的加密方式: 0x" + hexByte(out.algo) + "（可能由更高版本软件创建）";
         return false;
     }
@@ -512,6 +511,7 @@ bool parseNodeGraph(const std::vector<uint8_t>& payload, bool force, Fppx2Result
     std::vector<json> nodeJsons(n);
     std::vector<std::array<std::vector<int>, FPPX2_CONN_BLOCK_COUNT>> blocks(n);
     std::set<uint32_t> fids;
+    std::set<std::string> uuids;
     std::set<std::string> unknownSeen;
 
     for (uint32_t i = 0; i < n; ++i) {
@@ -524,6 +524,10 @@ bool parseNodeGraph(const std::vector<uint8_t>& payload, bool force, Fppx2Result
             return false;
         }
         uint32_t fid = rd.u32();
+        if (!rd.ok() || fid >= n) {
+            r.errors.push_back("节点文件 ID 超出范围: " + std::to_string(fid));
+            return false;
+        }
         if (fids.count(fid)) {
             r.errors.push_back("节点文件 ID 重复: " + std::to_string(fid));
             return false;
@@ -554,7 +558,7 @@ bool parseNodeGraph(const std::vector<uint8_t>& payload, bool force, Fppx2Result
                                        std::to_string(peer));
                     return false;
                 }
-                blocks[i][b].push_back(static_cast<int>(peer));
+                blocks[fid][b].push_back(static_cast<int>(peer));
             }
             rd.skip(bs - static_cast<uint32_t>(need));
         }
@@ -568,7 +572,7 @@ bool parseNodeGraph(const std::vector<uint8_t>& payload, bool force, Fppx2Result
         }
         json attr;
         try {
-            attr = json::parse(attrRaw, attrRaw + asz);
+            attr = fd::parseJsonBounded(attrRaw, asz);
         } catch (const std::exception&) {
             r.errors.push_back("节点属性 JSON 解析失败（节点 " + std::to_string(fid) + "）");
             return false;
@@ -585,6 +589,10 @@ bool parseNodeGraph(const std::vector<uint8_t>& payload, bool force, Fppx2Result
         fd::VNode v;
         v.uuid = attr.value("id", std::string(""));
         if (v.uuid.empty()) v.uuid = fd::genUuid();
+        if (!uuids.insert(v.uuid).second) {
+            r.errors.push_back("节点 id 重复: " + fd::shortId(v.uuid));
+            return false;
+        }
         v.fileId = static_cast<int>(fid);
         const NodeTypeSpec* t = findTypeById(tid);
         const NodeTypeSpec* g = findGateById(tid);
@@ -600,16 +608,21 @@ bool parseNodeGraph(const std::vector<uint8_t>& payload, bool force, Fppx2Result
             v.spec = g;
             v.label = g->zhLabel;
         } else {
+            if (std::any_of(tid.begin(), tid.begin() + 8, [](uint8_t byte) { return byte != 0; })) {
+                r.errors.push_back("未知节点类型 ID 超出当前支持的 64 位范围: " + typeIdToDec(tid));
+                return false;
+            }
             v.isUnknown = true;
             v.typeIdInt = 0;
-            for (int by = 0; by < 16; ++by) v.typeIdInt = (v.typeIdInt << 8) | tid[by];
+            for (int by = 8; by < 16; ++by) v.typeIdInt = (v.typeIdInt << 8) | tid[by];
             v.label = "未知节点(" + typeIdToDec(tid) + ")";
             if (unknownSeen.insert(typeIdToDec(tid)).second)
                 r.unknownTypeIds.push_back(typeIdToDec(tid));
         }
-        vnodes[i] = v;
+        // fileId is independent of record order; peers and logic blocks use it as their key.
+        vnodes[fid] = v;
 
-        json& nj = nodeJsons[i];
+        json& nj = nodeJsons[fid];
         nj["id"] = v.uuid;
         nj["params"] = attr.value("params", json::object());
         nj["x"] = attr.value("x", 0.0);
@@ -639,9 +652,16 @@ bool parseNodeGraph(const std::vector<uint8_t>& payload, bool force, Fppx2Result
         return true;
     }
 
+    // Normalize once so dense or duplicate peer lists cannot make mirror checks quadratic.
+    for (auto& nodeBlocks : blocks) {
+        for (auto& peers : nodeBlocks) {
+            std::sort(peers.begin(), peers.end());
+            peers.erase(std::unique(peers.begin(), peers.end()), peers.end());
+        }
+    }
     // 连线镜像交叉验证（A 的②含 B ⇔ B 的③含 A；①④同理）
     auto contains = [](const std::vector<int>& v, int x) {
-        return std::find(v.begin(), v.end(), x) != v.end();
+        return std::binary_search(v.begin(), v.end(), x);
     };
     for (uint32_t i = 0; i < n; ++i) {
         for (int j : blocks[i][FPPX2_BLOCK_DATA_OUT]) {
@@ -722,7 +742,7 @@ bool parseNodeGraph(const std::vector<uint8_t>& payload, bool force, Fppx2Result
         }
         json lb;
         try {
-            lb = json::parse(raw, raw + bs);
+            lb = fd::parseJsonBounded(raw, bs);
         } catch (const std::exception&) {
             r.errors.push_back("逻辑块 JSON 解析失败");
             return false;
@@ -732,12 +752,13 @@ bool parseNodeGraph(const std::vector<uint8_t>& payload, bool force, Fppx2Result
         json childUuids = json::array();
         if (lb.contains("child_ids") && lb["child_ids"].is_array()) {
             for (const auto& cfi : lb["child_ids"]) {
-                uint32_t cfileId = cfi.get<uint32_t>();
-                if (cfileId >= n) {
-                    r.errors.push_back("逻辑块引用了不存在的节点文件 ID: " +
-                                       std::to_string(cfileId));
+                if (!cfi.is_number_integer() ||
+                    (!cfi.is_number_unsigned() && cfi.get<int64_t>() < 0) ||
+                    cfi.get<uint64_t>() >= n) {
+                    r.errors.push_back("逻辑块引用了非法的节点文件 ID: " + cfi.dump());
                     continue;
                 }
+                const uint32_t cfileId = cfi.get<uint32_t>();
                 childUuids.push_back(nodeJsons[cfileId]["id"].get<std::string>());
             }
         }
@@ -781,7 +802,7 @@ bool parseQuickItems(const std::vector<uint8_t>& payload, Fppx2Result& r) {
         }
         json item;
         try {
-            item = json::parse(raw, raw + sz);
+            item = fd::parseJsonBounded(raw, sz);
         } catch (const std::exception&) {
             r.errors.push_back("第 " + std::to_string(i + 1) + " 个参数项 JSON 解析失败");
             return false;
@@ -832,13 +853,17 @@ Fppx2Result fppx2Export(const json& params) {
         r.errors.push_back("缺少保存路径 path");
         return r;
     }
-    int mode = params.value("mode", static_cast<int>(FPPX2_MODE_NODE_EDITOR));
-    if (mode != FPPX2_MODE_NODE_EDITOR && mode != FPPX2_MODE_QUICK) {
-        char mb[8];
-        std::snprintf(mb, sizeof(mb), "%02x", mode);
-        r.errors.push_back(std::string("不支持的配置模式: 0x") + mb);
+    if (path.find('\0') != std::string::npos) {
+        r.errors.push_back("路径不能包含 NUL 字节");
         return r;
     }
+    const json rawMode = params.value("mode", json(FPPX2_MODE_NODE_EDITOR));
+    if (!rawMode.is_number_integer() ||
+        (rawMode != FPPX2_MODE_NODE_EDITOR && rawMode != FPPX2_MODE_QUICK)) {
+        r.errors.push_back("不支持的配置模式: " + rawMode.dump());
+        return r;
+    }
+    const int mode = rawMode.get<int>();
     r.mode = mode;
     r.description = params.value("description", std::string(""));
     r.encrypted = params.value("encrypted", false);
@@ -860,12 +885,13 @@ Fppx2Result fppx2Export(const json& params) {
             return r;
         }
         // 先按 int 校验再收窄：否则 0x102 这类值会被 static_cast 截断成"合法"的 0x02
-        const int algoRaw = params.value("encrypt_algo", static_cast<int>(FPPX2_ALGO_AES256_CBC));
-        if (algoRaw != FPPX2_ALGO_AES128_CBC && algoRaw != FPPX2_ALGO_AES256_CBC) {
-            r.errors.push_back("不支持的加密算法: " + std::to_string(algoRaw));
+        const json algoRaw = params.value("encrypt_algo", json(FPPX2_ALGO_AES256_CBC));
+        if (!algoRaw.is_number_integer() ||
+            (algoRaw != FPPX2_ALGO_AES128_CBC && algoRaw != FPPX2_ALGO_AES256_CBC)) {
+            r.errors.push_back("不支持的加密算法: " + algoRaw.dump());
             return r;
         }
-        const uint8_t algo = static_cast<uint8_t>(algoRaw);
+        const uint8_t algo = algoRaw.get<uint8_t>();
         encInfo.algo = algo;
         encInfo.kdf = FPPX2_KDF_PBKDF2_SHA256;
         encInfo.iters = FPPX2_PBKDF2_ITERS_DESKTOP;
@@ -1116,6 +1142,10 @@ Fppx2Result fppx2Export(const json& params) {
 Fppx2Result fppx2Import(const std::string& path, bool force, const std::string& password) {
     Fppx2Result r;
     r.forced = force;
+    if (path.find('\0') != std::string::npos) {
+        r.errors.push_back("路径不能包含 NUL 字节");
+        return r;
+    }
 
     std::vector<uint8_t> bytes;
     std::string err;
@@ -1161,7 +1191,7 @@ Fppx2Result fppx2Import(const std::string& path, bool force, const std::string& 
             hasIndex = true;
             // 规范 §4.3 规则 7：每个条目的 offset 处确实是对应 id
             for (const FppxIndexEntry& e : mods) {
-                if (static_cast<size_t>(e.offset) + e.size > bytes.size()) {
+                if (static_cast<uint64_t>(e.offset) + e.size > bytes.size()) {
                     r.errors.push_back("索引条目越界（偏移 " + std::to_string(e.offset) + "）");
                     return r;
                 }
@@ -1174,7 +1204,7 @@ Fppx2Result fppx2Import(const std::string& path, bool force, const std::string& 
                                       (static_cast<uint32_t>(bytes[e.offset + 2]) << 16) |
                                       (static_cast<uint32_t>(bytes[e.offset + 3]) << 8) |
                                       static_cast<uint32_t>(bytes[e.offset + 4]);
-                if (decl + FPPX2_MODULE_HEADER_LEN != e.size) {
+                if (static_cast<uint64_t>(decl) + FPPX2_MODULE_HEADER_LEN != e.size) {
                     r.errors.push_back("索引条目大小与模块帧不一致（偏移 " +
                                        std::to_string(e.offset) + "），文件已损坏");
                     return r;
@@ -1243,12 +1273,24 @@ Fppx2Result fppx2Import(const std::string& path, bool force, const std::string& 
                                      ? m.size - FPPX2_MODULE_HEADER_LEN
                                      : 0;
         if (m.size < FPPX2_MODULE_HEADER_LEN ||
-            moduleStart + m.size > bytes.size()) {
+            static_cast<uint64_t>(moduleStart) + m.size > bytes.size()) {
             r.errors.push_back("模块位置越界，文件被截断");
             return r;
         }
         const uint8_t* load = bytes.data() + moduleStart + FPPX2_MODULE_HEADER_LEN;
         const size_t sz = loadLen;
+
+        // Only the first occurrence is used below. It must be inside both checksum
+        // prefixes; ignored duplicates and unknown extensions keep their old behavior.
+        const bool protectedModule = (m.id == FPPX2_MODULE_DESC && !sawDesc) ||
+                                     (m.id == FPPX2_MODULE_ENCRYPTED && !sawEnc) ||
+                                     (m.id == FPPX2_MODULE_PAYLOAD && !sawPayload);
+        if ((protectedModule && (sawMac || sawCrc)) ||
+            (m.id == FPPX2_MODULE_MAC && !sawMac && sawCrc)) {
+            r.errors.push_back("模块顺序异常：模块 0x" + hexByte(m.id) +
+                               " 位于校验模块之后，未被完整保护");
+            return r;
+        }
 
         switch (m.id) {
             case FPPX2_MODULE_DESC: {
@@ -1445,21 +1487,29 @@ Fppx2Result fppx2Import(const std::string& path, bool force, const std::string& 
 Fppx2Result fppxAutoImport(const std::string& path, bool force,
                            const std::string& password) {
     // 只看文件头 6 字节判别格式，完整解析交给对应导入器
-    std::vector<uint8_t> bytes;
-    std::string err;
-    if (!readFileBytes(path, bytes, err)) {
+    if (path.find('\0') != std::string::npos) {
         Fppx2Result r;
-        r.errors.push_back(err);
+        r.errors.push_back("路径不能包含 NUL 字节");
         return r;
     }
-    if (bytes.size() < 6 || std::memcmp(bytes.data(), FPPX_MAGIC, 4) != 0) {
-        Fppx2Result r;
-        r.errors.push_back("不是 FPPX 配置文件（魔数不匹配）");
-        return r;
+    uint8_t header[6]{};
+    {
+        std::ifstream file(utf8ToPath(path), std::ios::binary);
+        if (!file) {
+            Fppx2Result r;
+            r.errors.push_back("无法打开文件: " + path);
+            return r;
+        }
+        file.read(reinterpret_cast<char*>(header), sizeof(header));
+        if (file.gcount() != sizeof(header) || std::memcmp(header, FPPX_MAGIC, 4) != 0) {
+            Fppx2Result r;
+            r.errors.push_back("不是 FPPX 配置文件（魔数不匹配）");
+            return r;
+        }
     }
-    Fppx2Result r = (bytes[4] == FPPX2_MARKER) ? fppx2Import(path, force, password)
+    Fppx2Result r = (header[4] == FPPX2_MARKER) ? fppx2Import(path, force, password)
                                                : fppxLegacyImport(path);
-    r.isNewFormat = (bytes[4] == FPPX2_MARKER);
+    r.isNewFormat = (header[4] == FPPX2_MARKER);
     return r;
 }
 

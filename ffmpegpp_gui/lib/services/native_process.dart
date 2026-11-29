@@ -147,9 +147,19 @@ class NativeProcessManager {
         'pendingCount': _pendingCompleters.length,
         'itemCount': count,
       });
-      rethrow;
+      // Timer callbacks have no caller to catch a read failure. Stop the
+      // transport and resolve unbounded requests before dropping the bridge.
+      const error = '后端响应读取失败';
+      _cachedReady = {'type': 'error', 'error': error};
+      _stopPolling(error);
+      _failAllPending(error);
+      _shutdownBridge();
+      if (!_errorController.isClosed) _errorController.add(error);
     } finally {
-      if (!_disposed && count > 0 && _trace?.enabled == true) {
+      if (!_disposed &&
+          identical(_bridge, bridge) &&
+          count > 0 &&
+          _trace?.enabled == true) {
         if (_receiveSpan?.enabled == false) {
           _receiveSpan?.finish(success: false);
           _receiveSpan = null;
@@ -393,7 +403,12 @@ class NativeProcessManager {
       span?.finish(success: false, details: {'failureKind': 'unavailable'});
       return {'success': false, 'error': '后端未启动'};
     }
-    final id = 'req_${++_reqCounter}';
+    // Explicit long-running IDs share this namespace with bounded requests.
+    // Never replace their completer (or diagnostic span) when generating an ID.
+    String id;
+    do {
+      id = 'req_${++_reqCounter}';
+    } while (_pendingCompleters.containsKey(id));
     final completer = Completer<Map<String, dynamic>>();
     _pendingCompleters[id] = completer;
     if (span != null) _pendingSpans[id] = span;

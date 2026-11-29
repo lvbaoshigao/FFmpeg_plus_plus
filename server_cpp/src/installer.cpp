@@ -11,6 +11,7 @@
 #endif
 #include <filesystem>
 #include <sstream>
+#include <stdexcept>
 
 namespace ffmpegpp {
 
@@ -37,7 +38,8 @@ std::string findExecutable(const std::string& name) {
         candidates.push_back(std::string(userProfile) + "/AppData/Local/ffmpeg/bin/" + name + ".exe");
     }
     for (auto& c : candidates) {
-        if (fs::exists(c)) return c;
+        std::error_code ec;
+        if (fs::is_regular_file(fs::u8path(c), ec) && !ec) return c;
     }
     return "";
 #else
@@ -51,7 +53,8 @@ std::string findExecutable(const std::string& name) {
             // PATH 空段表示当前目录；跳过，避免拼出 "/ffmpeg" 误查根目录
             if (dir.empty()) continue;
             std::string candidate = dir + "/" + name;
-            if (access(candidate.c_str(), X_OK) == 0) return candidate;
+            std::error_code ec;
+            if (fs::is_regular_file(candidate, ec) && !ec && access(candidate.c_str(), X_OK) == 0) return candidate;
         }
     }
 
@@ -66,7 +69,8 @@ std::string findExecutable(const std::string& name) {
         candidates.push_back(std::string(home) + "/.local/bin/" + name);
     }
     for (auto& c : candidates) {
-        if (access(c.c_str(), X_OK) == 0) return c;
+        std::error_code ec;
+        if (fs::is_regular_file(c, ec) && !ec && access(c.c_str(), X_OK) == 0) return c;
     }
     return "";
 #endif
@@ -83,7 +87,8 @@ static bool g_ffprobeResolved = false;
 
 std::string getFFmpegPath() {
     std::lock_guard<std::mutex> lock(g_pathMutex);
-    if (!g_ffmpegResolved) {
+    // A failed lookup is retryable after installation or PATH changes.
+    if (!g_ffmpegResolved || g_ffmpegPath == "ffmpeg") {
         g_ffmpegPath = findExecutable("ffmpeg");
         if (g_ffmpegPath.empty()) g_ffmpegPath = "ffmpeg";
         g_ffmpegResolved = true;
@@ -93,7 +98,7 @@ std::string getFFmpegPath() {
 
 std::string getFFprobePath() {
     std::lock_guard<std::mutex> lock(g_pathMutex);
-    if (!g_ffprobeResolved) {
+    if (!g_ffprobeResolved || g_ffprobePath == "ffprobe") {
         g_ffprobePath = findExecutable("ffprobe");
         if (g_ffprobePath.empty()) g_ffprobePath = "ffprobe";
         g_ffprobeResolved = true;
@@ -129,12 +134,23 @@ std::string getTempDir() {
     // Android 兜底：系统可写临时目录
     g_tempDir = "/data/local/tmp";
 #else
-    g_tempDir = std::filesystem::temp_directory_path().string();
+    g_tempDir = std::filesystem::temp_directory_path().u8string();
 #endif
     return g_tempDir;
 }
 
-json ensureFFmpeg() {
+json ensureFFmpeg(const std::function<bool()>& isCancelled) {
+    bool cancelled = false;
+    const auto cancel = [&] {
+        if (!cancelled && isCancelled) {
+            try { cancelled = isCancelled(); } catch (...) { cancelled = true; }
+        }
+        return cancelled;
+    };
+    const auto checkCancelled = [&] {
+        if (cancel()) throw std::runtime_error("任务已取消");
+    };
+    checkCancelled();
     // ffmpeg / ffprobe 的探测逻辑完全一致，用数组跑两遍消除逐行重复
     struct ToolState {
         std::string path;
@@ -149,12 +165,14 @@ json ensureFFmpeg() {
     };
     for (int i = 0; i < 2; ++i) {
         auto& t = tools[i];
+        checkCancelled();
         t.found = !t.path.empty() && t.path != names[i];
         if (!t.found) {
             t.error = std::string(names[i]) + " 未在 PATH 或常见安装目录中找到";
             continue;
         }
-        auto pr = Subprocess::run({t.path, "-version"}, 10);
+        auto pr = Subprocess::run({t.path, "-version"}, 10, cancel);
+        checkCancelled();
         if (pr.exit_code == 0 && !pr.stdout_output.empty()) {
             auto nl = pr.stdout_output.find('\n');
             t.version = (nl != std::string::npos) ? pr.stdout_output.substr(0, nl) : pr.stdout_output;

@@ -70,7 +70,7 @@ bool isStillPictureCodec(const std::string& codec) {
 
 } // namespace
 
-ProbeResult probeFile(const std::string& filepath) {
+ProbeResult probeFile(const std::string& filepath, const std::function<bool()>& isCancelled) {
     ProbeResult result;
     // 导入探测只需基本流信息，不需完整 deep analysis。
     // 限制：
@@ -92,10 +92,24 @@ ProbeResult probeFile(const std::string& filepath) {
         "channels,channel_layout,sample_rate",
         // attached_pic 必须显式列出：ffprobe 只会输出这里点名的 disposition 字段，
         // 缺了它内嵌封面流就永远读成 0，无法与真正的视频轨区分。
-        "-show_entries", "stream_disposition=forced,default,attached_pic",
+        "-show_entries", "stream_disposition=forced,default,attached_pic:stream_tags=language,title",
         "-show_format", filepath
     };
-    auto pr = Subprocess::run(cmd, 240);
+    // Keep cancellation latched across the process boundary. In particular, a
+    // throwing or one-shot callback must not turn back into a probe/signal error
+    // when checked again after Subprocess has already stopped the child.
+    bool cancelled = false;
+    auto checkCancelled = [&] {
+        if (!cancelled) {
+            try { cancelled = isCancelled && isCancelled(); } catch (...) { cancelled = true; }
+        }
+        return cancelled;
+    };
+    auto pr = Subprocess::run(cmd, 240, checkCancelled);
+    if (checkCancelled()) {
+        result.error = "任务已取消";
+        return result;
+    }
     if (pr.output_truncated) {
         // 子进程输出超过 kMaxOutputBytes（16MB）被 Subprocess 强制 kill；
         // 典型情况：用户用过大 probesize/analyzeduration 或让 ffprobe 完整
@@ -158,8 +172,8 @@ ProbeResult probeFile(const std::string& filepath) {
     return result;
 }
 
-ProbeResult probeVideo(const std::string& filepath) {
-    auto raw = probeFile(filepath);
+ProbeResult probeVideo(const std::string& filepath, const std::function<bool()>& isCancelled) {
+    auto raw = probeFile(filepath, isCancelled);
     if (!raw.success) return raw;
 
     ProbeResult result;

@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <string>
 #include "nlohmann/json.hpp"
 
@@ -6,8 +7,8 @@ namespace ffmpegpp {
 
 using json = nlohmann::json;
 
-// 检测环境
-json ensureFFmpeg();
+// 检测环境；取消时终止正在执行的版本探测并抛出异常。
+json ensureFFmpeg(const std::function<bool()>& isCancelled = {});
 
 // 安装引导
 json getInstallGuide();

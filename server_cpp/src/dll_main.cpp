@@ -7,7 +7,9 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <cstdint>
 #include <map>
+#include <stdexcept>
 
 #include "ffmpegpp_exports.h"
 #include "nlohmann/json.hpp"
@@ -33,6 +35,8 @@ static const char* SERVER_VERSION = "6.0.0-beta2";
 static std::thread g_workerThread;
 static std::atomic<bool> g_running{false};
 static std::atomic<bool> g_cancelFlag{false};
+// Auxiliary requests must remember stop-all even after the worker resets its flag.
+static std::atomic<uint64_t> g_cancelAllGeneration{0};
 static std::atomic<bool> g_shutdownFlag{false};
 
 // 已被前端取消、尚未被 worker 消费的任务 id 集合（批量取消用）
@@ -44,6 +48,35 @@ static std::mutex g_cancelMutex;
 // 必须登记下来，否则全局标志被下一个任务启动清零后它们会照常执行。
 static std::set<std::string> g_pendingRequestIds;
 static std::mutex g_pendingMutex;
+static std::string g_activeWorkerId;
+
+static constexpr size_t kMaxRequestLen = 1u << 22;
+static constexpr size_t kMaxRequestIdBytes = 1024;
+static constexpr size_t kMaxJsonDepth = 64;
+static constexpr size_t kMaxAuxThreads = 16;
+static constexpr size_t kMaxCancelledIds = 8192;
+
+// Reject deeply nested containers before building a DOM or recursively copying
+// it into a worker closure. Brackets inside JSON strings do not count.
+static json parseRequest(const std::string& line) {
+    if (line.size() >= kMaxRequestLen) throw std::invalid_argument("请求超过大小上限");
+    size_t depth = 0;
+    bool inString = false, escaped = false;
+    for (char c : line) {
+        if (inString) {
+            if (escaped) escaped = false;
+            else if (c == '\\') escaped = true;
+            else if (c == '"') inString = false;
+        } else if (c == '"') {
+            inString = true;
+        } else if (c == '{' || c == '[') {
+            if (++depth > kMaxJsonDepth) throw std::invalid_argument("JSON 嵌套超过深度上限");
+        } else if ((c == '}' || c == ']') && depth > 0) {
+            --depth;
+        }
+    }
+    return json::parse(line);
+}
 
 // Expiry index keeps cleanup work proportional to expired records.
 using CancelExpiryMap = std::multimap<std::chrono::steady_clock::time_point, std::string>;
@@ -67,7 +100,55 @@ static void cleanupCancelledTaskIdsLocked(std::chrono::steady_clock::time_point 
     }
 }
 
-static void cancelledTaskCleanupLoop() {
+static void eraseCancelledTaskIdLocked(const std::string& id) {
+    g_cancelledTaskIds.erase(id);
+    auto expiry = g_cancelledTaskExpiryById.find(id);
+    if (expiry != g_cancelledTaskExpiryById.end()) {
+        g_cancelledTaskExpirations.erase(expiry->second);
+        g_cancelledTaskExpiryById.erase(expiry);
+    }
+}
+
+static void rememberCancelledTaskIdLocked(const std::string& id, bool expires) {
+    const auto inserted = g_cancelledTaskIds.insert(id);
+    auto oldExpiry = g_cancelledTaskExpiryById.find(id);
+    if (!expires) {
+        // Queued work may wait longer than the TTL. Only unknown ids expire;
+        // accepted work keeps its cancellation until completion/consumption.
+        if (oldExpiry != g_cancelledTaskExpiryById.end()) {
+            g_cancelledTaskExpirations.erase(oldExpiry->second);
+            g_cancelledTaskExpiryById.erase(oldExpiry);
+        }
+        return;
+    }
+    auto expiry = g_cancelledTaskExpirations.end();
+    try {
+        expiry = g_cancelledTaskExpirations.emplace(
+            std::chrono::steady_clock::now() + std::chrono::seconds(kCancelledIdTtlSeconds + 1), id);
+        if (oldExpiry != g_cancelledTaskExpiryById.end()) {
+            g_cancelledTaskExpirations.erase(oldExpiry->second);
+            oldExpiry->second = expiry;
+        } else {
+            g_cancelledTaskExpiryById.emplace(id, expiry);
+        }
+    } catch (...) {
+        if (expiry != g_cancelledTaskExpirations.end()) g_cancelledTaskExpirations.erase(expiry);
+        if (inserted.second) g_cancelledTaskIds.erase(inserted.first);
+        throw;
+    }
+}
+
+struct CancellationScope {
+    const std::string& id;
+    ~CancellationScope() {
+        try {
+            std::lock_guard<std::mutex> lock(g_cancelMutex);
+            eraseCancelledTaskIdLocked(id);
+        } catch (...) {}
+    }
+};
+
+static void cancelledTaskCleanupLoop() try {
     std::unique_lock<std::mutex> lock(g_cancelMutex);
     while (!g_cancelCleanupStop) {
         g_cancelCleanupCv.wait_for(lock, std::chrono::seconds(30),
@@ -75,6 +156,9 @@ static void cancelledTaskCleanupLoop() {
         if (g_cancelCleanupStop) break;
         cleanupCancelledTaskIdsLocked(std::chrono::steady_clock::now());
     }
+} catch (...) {
+    g_shutdownFlag.store(true);
+    try { wakeInput(); } catch (...) {}
 }
 
 static void startCancelledTaskCleanup() {
@@ -122,12 +206,16 @@ static void spawnAuxThread(std::function<void()> fn) {
     }
 
     std::lock_guard<std::mutex> lock(g_auxThreadsMutex);
+    if (g_auxThreads.size() >= kMaxAuxThreads)
+        throw std::runtime_error("服务器繁忙：辅助线程已达上限");
     auto done = std::make_shared<std::atomic<bool>>(false);
     // Allocate vector storage before starting a joinable thread: allocation
     // failure during push_back would otherwise terminate the process.
     g_auxThreads.reserve(g_auxThreads.size() + 1);
     g_auxThreads.push_back(AuxThread{std::thread([fn = std::move(fn), done]() {
-        try { fn(); } catch (...) { slog("aux thread: unhandled exception"); }
+        try { fn(); } catch (...) {
+            try { slog("aux thread: unhandled exception"); } catch (...) {}
+        }
         done->store(true);
     }), done});
 }
@@ -150,10 +238,11 @@ static bool hasRequestId(const json& req) {
     if (!req.is_object()) return false;
     const auto id = req.find("id");
     return id != req.end() && id->is_string() &&
-           !id->get_ref<const std::string&>().empty();
+           !id->get_ref<const std::string&>().empty() &&
+           id->get_ref<const std::string&>().size() <= kMaxRequestIdBytes;
 }
 
-static void workerLoop() {
+static void workerLoop() try {
     slog("dll worker: thread started");
 
     while (!g_shutdownFlag.load()) {
@@ -166,7 +255,7 @@ static void workerLoop() {
         std::string action;
         std::string reqId;
         try {
-            req = json::parse(line);
+            req = parseRequest(line);
             // Defend the queue boundary too: internal producers can bypass FFI.
             if (!hasRequestId(req)) {
                 JsonWriter::reply("unknown", false, nullptr,
@@ -182,6 +271,7 @@ static void workerLoop() {
             continue;
         }
 
+        CancellationScope cancellationScope{reqId};
         slog("dll worker: processing request");
 
         // 每个任务启动时清掉全局「停止所有」标志。
@@ -196,7 +286,19 @@ static void workerLoop() {
         {
             std::lock_guard<std::mutex> pendLock(g_pendingMutex);
             g_pendingRequestIds.erase(reqId);
+            g_activeWorkerId = reqId;
         }
+        // Serialize pause cleanup with inline pause/resume admission. Unknown
+        // ids cannot leave persistent paused entries after a request finishes.
+        struct WorkerIdScope {
+            ~WorkerIdScope() {
+                try {
+                    std::lock_guard<std::mutex> lock(g_pendingMutex);
+                    Subprocess::setTaskPaused(g_activeWorkerId, false);
+                    g_activeWorkerId.clear();
+                } catch (...) {}
+            }
+        } workerIdScope;
 
         try {
             // 队列中已被取消的任务直接跳过（cancel 携带 task_ids 时），
@@ -205,12 +307,7 @@ static void workerLoop() {
                 std::lock_guard<std::mutex> lock(g_cancelMutex);
                 auto it = g_cancelledTaskIds.find(reqId);
                 if (it != g_cancelledTaskIds.end()) {
-                    g_cancelledTaskIds.erase(it);
-                    auto expiry = g_cancelledTaskExpiryById.find(reqId);
-                    if (expiry != g_cancelledTaskExpiryById.end()) {
-                        g_cancelledTaskExpirations.erase(expiry->second);
-                        g_cancelledTaskExpiryById.erase(expiry);
-                    }
+                    eraseCancelledTaskIdLocked(reqId);
                     JsonWriter::reply(reqId, false, nullptr, "任务已取消");
                     continue;
                 }
@@ -221,7 +318,7 @@ static void workerLoop() {
             // 旧实现用全局 g_cancelFlag 并在任务启动时清零，导致「取消」被下一任务的
             // 启动清掉（取消失效）或误作用于其它任务（M-5）。这里改为按 id 判定。
             auto isCancelled = [reqId]() {
-                if (g_cancelFlag.load()) return true;  // 全局「停止所有」仍生效
+                if (g_shutdownFlag.load() || g_cancelFlag.load()) return true;
                 std::lock_guard<std::mutex> lock(g_cancelMutex);
                 return g_cancelledTaskIds.count(reqId) > 0;
             };
@@ -237,8 +334,10 @@ static void workerLoop() {
                     Subprocess::setCurrentTaskId(id);
                 }
                 ~TaskIdScope() {
-                    Subprocess::setCurrentTaskId("");
-                    Subprocess::setTaskPaused(id, false);
+                    try {
+                        Subprocess::setCurrentTaskId("");
+                        Subprocess::setTaskPaused(id, false);
+                    } catch (...) {}
                 }
                 TaskIdScope(const TaskIdScope&) = delete;
                 TaskIdScope& operator=(const TaskIdScope&) = delete;
@@ -271,6 +370,10 @@ static void workerLoop() {
     }
 
     slog("dll worker: thread exiting");
+} catch (...) {
+    // A queue/allocation/synchronization failure must not escape std::thread.
+    g_shutdownFlag.store(true);
+    g_cancelFlag.store(true);
 }
 
 extern "C" {
@@ -298,6 +401,7 @@ FFMPEGPP_API int ffmpegpp_init() {
             {
                 std::lock_guard<std::mutex> pendingLock(g_pendingMutex);
                 g_pendingRequestIds.clear();
+                g_activeWorkerId.clear();
             }
             Subprocess::clearAllPaused();
             g_shutdownFlag.store(false);
@@ -334,13 +438,12 @@ FFMPEGPP_API int ffmpegpp_init() {
     }
 }
 
-FFMPEGPP_API int ffmpegpp_request(const char* json_utf8) {
+FFMPEGPP_API int ffmpegpp_request(const char* json_utf8) try {
     std::lock_guard<std::mutex> lifecycleLock(g_initMutex);
     if (!g_running.load() || g_shutdownFlag.load() || json_utf8 == nullptr) return -1;
 
     // [FIX S-5] 长度上限 4MB，防止超大输入导致 json::parse 申请巨量内存；
     // 手写扫描避免依赖 strnlen 的平台可用性差异（部分老 libc 可能缺失）。
-    constexpr size_t kMaxRequestLen = 1u << 22;
     size_t len = 0;
     while (len < kMaxRequestLen && json_utf8[len] != '\0') ++len;
     if (len >= kMaxRequestLen) return -1;
@@ -350,41 +453,60 @@ FFMPEGPP_API int ffmpegpp_request(const char* json_utf8) {
     // 进入队列的请求 id（登记后供「停止所有」取消尚未开始的任务）
     std::string pendingId;
     try {
-        json req = json::parse(line);
+        json req = parseRequest(line);
+        if (hasRequestId(req)) pendingId = req.at("id").get<std::string>();
         if (!req.is_object() || (req.contains("action") && !req["action"].is_string()) ||
-            (req.contains("id") && !req["id"].is_string())) {
-            JsonWriter::reply("unknown", false, nullptr, "请求 action/id 必须是字符串");
+            (req.contains("id") && !hasRequestId(req))) {
+            JsonWriter::reply(pendingId.empty() ? "unknown" : pendingId, false, nullptr,
+                              "请求 action/id 无效（id 必须是非空且不超过 1024 字节的字符串）");
             return -1;
         }
-        pendingId = req.value("id", "");
+        if (req.contains("params") && !req["params"].is_object()) {
+            JsonWriter::reply(pendingId.empty() ? "unknown" : pendingId, false, nullptr,
+                              "params 必须是对象");
+            return -1;
+        }
         std::string action = req.value("action", "");
+        const auto cancelGeneration = g_cancelAllGeneration.load();
+
+        std::vector<std::string> controlIds;
+        if (action == "pause" || action == "resume" || action == "cancel") {
+            const auto params = req.value("params", json::object());
+            auto appendId = [&](const json& id) {
+                if (!id.is_string() || id.get_ref<const std::string&>().empty() ||
+                    id.get_ref<const std::string&>().size() > kMaxRequestIdBytes)
+                    throw std::invalid_argument("task_id 必须是非空且不超过 1024 字节的字符串");
+                controlIds.push_back(id.get<std::string>());
+            };
+            if (params.contains("task_ids")) {
+                const auto& ids = params.at("task_ids");
+                if (!ids.is_array() || ids.size() > kMaxInputQueueSize)
+                    throw std::invalid_argument("task_ids 必须是不超过 1024 项的数组");
+                for (const auto& id : ids) appendId(id);
+            }
+            if (params.contains("task_id")) appendId(params.at("task_id"));
+        }
 
         if (action == "pause" || action == "resume") {
             // 暂停 / 恢复是**真实进程控制**（POSIX SIGSTOP/SIGCONT、
             // Windows NtSuspendProcess/NtResumeProcess），因此必须内联处理：
             // worker 线程此刻正阻塞在 runWithProgress 里等待这个信号，
             // 若把 pause 也塞进输入队列，它要等任务结束才会被处理 → 永远停不下来。
-            auto params = req.value("params", json::object());
             const bool pause = action == "pause";
-            std::vector<std::string> ids;
-            if (params.contains("task_ids") && params["task_ids"].is_array()) {
-                for (auto& tid : params["task_ids"]) {
-                    if (tid.is_string()) {
-                        const std::string id = tid.get<std::string>();
-                        if (!id.empty()) ids.push_back(id);
-                    }
-                }
-            }
-            if (params.contains("task_id") && params["task_id"].is_string()) {
-                const std::string id = params["task_id"].get<std::string>();
-                if (!id.empty()) ids.push_back(id);
-            }
+            const auto& ids = controlIds;
             if (ids.empty()) {
                 // 空 id 不做任何事，也绝不回 success —— 前端据此显示真实失败，
                 // 而不是一个没有实际效果却显示「已暂停」的假状态。
                 JsonWriter::reply(req.value("id", ""), false, nullptr,
                                   pause ? "pause 缺少 task_ids" : "resume 缺少 task_ids");
                 return -1;
+            }
+            std::lock_guard<std::mutex> pendingLock(g_pendingMutex);
+            for (const auto& id : ids) {
+                if (id != g_activeWorkerId && g_pendingRequestIds.count(id) == 0) {
+                    JsonWriter::reply(pendingId, false, nullptr, "任务不在运行或排队中: " + id);
+                    return -1;
+                }
             }
             for (const auto& id : ids) Subprocess::setTaskPaused(id, pause);
             JsonWriter::reply(req.value("id", ""), true,
@@ -395,46 +517,33 @@ FFMPEGPP_API int ffmpegpp_request(const char* json_utf8) {
         if (action == "cancel") {
             // 注意：不再无条件设置全局 g_cancelFlag。全局标志只在「停止所有」
             // （未携带 task_ids）时置位；精确取消由 g_cancelledTaskIds 按 id 判定。
-            auto params = req.value("params", json::object());
-            const bool hasTaskIds = params.contains("task_ids") && params["task_ids"].is_array()
-                                    && !params["task_ids"].empty();
+            const bool hasTaskIds = !controlIds.empty();
             if (!hasTaskIds) {
+                g_cancelAllGeneration.fetch_add(1);
                 g_cancelFlag.store(true);
                 // 「停止所有」同时取消尚未开始执行的排队请求：把它们的 id 写进
                 // g_cancelledTaskIds，worker 取到时会走"任务已取消"分支。
                 // 不这么做的话，全局标志会在下一个任务启动时被清零，排队任务照跑。
                 std::lock_guard<std::mutex> pendLock(g_pendingMutex);
                 std::lock_guard<std::mutex> cancelLock(g_cancelMutex);
-                const auto cancelNow = std::chrono::steady_clock::now();
                 for (const auto& pid : g_pendingRequestIds) {
-                    if (pid.empty()) continue;
-                    g_cancelledTaskIds.insert(pid);
-                    auto existing = g_cancelledTaskExpiryById.find(pid);
-                    if (existing != g_cancelledTaskExpiryById.end()) {
-                        g_cancelledTaskExpirations.erase(existing->second);
-                        g_cancelledTaskExpiryById.erase(existing);
-                    }
-                    auto expiry = g_cancelledTaskExpirations.emplace(
-                        cancelNow + std::chrono::seconds(kCancelledIdTtlSeconds + 1), pid);
-                    g_cancelledTaskExpiryById[pid] = expiry;
+                    rememberCancelledTaskIdLocked(pid, false);
                 }
-                g_pendingRequestIds.clear();
             } else {
-                std::lock_guard<std::mutex> lock(g_cancelMutex);
-                auto now = std::chrono::steady_clock::now();
-                for (auto& tid : params["task_ids"]) {
-                    if (tid.is_string()) {
-                        std::string id = tid.get<std::string>();
-                        g_cancelledTaskIds.insert(id);
-                        auto existing = g_cancelledTaskExpiryById.find(id);
-                        if (existing != g_cancelledTaskExpiryById.end()) {
-                            g_cancelledTaskExpirations.erase(existing->second);
-                        }
-                        auto expiry = g_cancelledTaskExpirations.emplace(
-                            now + std::chrono::seconds(kCancelledIdTtlSeconds + 1), id);
-                        g_cancelledTaskExpiryById[id] = expiry;
-                    }
-                }
+                std::lock_guard<std::mutex> pendingLock(g_pendingMutex);
+                std::lock_guard<std::mutex> cancelLock(g_cancelMutex);
+                cleanupCancelledTaskIdsLocked(std::chrono::steady_clock::now());
+                const std::set<std::string> uniqueIds(controlIds.begin(), controlIds.end());
+                auto knownTask = [](const std::string& id) {
+                    return id == g_activeWorkerId || g_pendingRequestIds.count(id) != 0;
+                };
+                size_t newUnknownIds = 0;
+                for (const auto& id : uniqueIds)
+                    newUnknownIds += !knownTask(id) && g_cancelledTaskIds.count(id) == 0;
+                if (g_cancelledTaskExpiryById.size() + newUnknownIds > kMaxCancelledIds)
+                    throw std::runtime_error("服务器繁忙：取消记录已达上限");
+                for (const auto& id : uniqueIds)
+                    rememberCancelledTaskIdLocked(id, !knownTask(id));
             }
             JsonWriter::reply(req.value("id", ""), true, {{"message", "取消信号已发送"}});
             return 0;
@@ -474,15 +583,16 @@ FFMPEGPP_API int ffmpegpp_request(const char* json_utf8) {
                 return 0;
             }
             try {
-                spawnAuxThread([req, invoke, action]() {
+                spawnAuxThread([req, invoke, action, cancelGeneration]() {
                     struct Admission {
                         bool active;
                         ~Admission() { if (active) g_pluginRequests.fetch_sub(1); }
                     } admission{invoke};
                     const auto id = req.at("id").get<std::string>();
+                    CancellationScope cancellationScope{id};
                     try {
-                        auto cancelled = [id]() {
-                            if (g_shutdownFlag.load()) return true;
+                        auto cancelled = [id, cancelGeneration]() {
+                            if (g_shutdownFlag.load() || g_cancelAllGeneration.load() != cancelGeneration) return true;
                             std::lock_guard<std::mutex> lock(g_cancelMutex);
                             return g_cancelledTaskIds.count(id) != 0;
                         };
@@ -511,12 +621,19 @@ FFMPEGPP_API int ffmpegpp_request(const char* json_utf8) {
             action == "fppx_legacy_import" || action == "fppx_legacy_export") {
             // 捕获 lambda 内的异常，避免线程内未捕获导致程序终止
             try {
-                spawnAuxThread([req]() {
+                spawnAuxThread([req, cancelGeneration]() {
                     try {
                         const std::string act = req.value("action", "");
-                        if (act == "probe") handleProbe(req);
-                        else if (act == "check_env") handleCheckEnv(req);
-                        else if (act == "query_ffmpeg_features") handleQueryFeatures(req);
+                        const auto id = req.at("id").get<std::string>();
+                        CancellationScope cancellationScope{id};
+                        auto cancelled = [id, cancelGeneration]() {
+                            if (g_shutdownFlag.load() || g_cancelAllGeneration.load() != cancelGeneration) return true;
+                            std::lock_guard<std::mutex> lock(g_cancelMutex);
+                            return g_cancelledTaskIds.count(id) != 0;
+                        };
+                        if (act == "probe") handleProbe(req, cancelled);
+                        else if (act == "check_env") handleCheckEnv(req, cancelled);
+                        else if (act == "query_ffmpeg_features") handleQueryFeatures(req, cancelled);
                         else if (act == "fppx_import") handleFppxImport(req);
                         else if (act == "fppx2_import") handleFppx2Import(req);
                         else if (act == "fppx2_export") handleFppx2Export(req);
@@ -543,23 +660,48 @@ FFMPEGPP_API int ffmpegpp_request(const char* json_utf8) {
         return -1;
     } catch (const std::exception& e) {
         slog("dll request: exception");
-        JsonWriter::reply("unknown", false, nullptr, std::string("请求处理异常: ") + e.what());
+        JsonWriter::reply(pendingId.empty() ? "unknown" : pendingId, false, nullptr,
+                          std::string("请求处理异常: ") + e.what());
         return -1;
     } catch (...) {
         slog("dll request: unknown exception");
-        JsonWriter::reply("unknown", false, nullptr, "未知异常");
+        JsonWriter::reply(pendingId.empty() ? "unknown" : pendingId, false, nullptr, "未知异常");
         return -1;
     }
 
     {
         std::lock_guard<std::mutex> pendLock(g_pendingMutex);
-        if (!pendingId.empty()) g_pendingRequestIds.insert(pendingId);
+        if (pendingId == g_activeWorkerId || !g_pendingRequestIds.insert(pendingId).second) {
+            JsonWriter::reply(pendingId, false, nullptr, "请求 id 已在运行或排队中");
+            return -1;
+        }
+        try {
+            if (pushInput(line)) {
+                // The worker cannot consume this id until pendingLock releases.
+                // Removing an existing expiry needs no allocation and occurs only
+                // after admission, so rejected work cannot create immortal ids.
+                std::lock_guard<std::mutex> cancelLock(g_cancelMutex);
+                const auto expiry = g_cancelledTaskExpiryById.find(pendingId);
+                if (expiry != g_cancelledTaskExpiryById.end()) {
+                    g_cancelledTaskExpirations.erase(expiry->second);
+                    g_cancelledTaskExpiryById.erase(expiry);
+                }
+                return 0;
+            }
+        } catch (...) {
+            g_pendingRequestIds.erase(pendingId);
+            throw;
+        }
+        g_pendingRequestIds.erase(pendingId);
     }
-    pushInput(line);
-    return 0;
+    JsonWriter::reply(pendingId, false, nullptr, "服务器繁忙：输入队列已满");
+    return -1;
+} catch (...) {
+    // Includes locking, the bounded input copy, admission, and error replies.
+    return -1;
 }
 
-FFMPEGPP_API char* ffmpegpp_poll() {
+FFMPEGPP_API char* ffmpegpp_poll() try {
     std::string line = popOutput();
     if (line.empty()) return nullptr;
     // strdup 分配的新内存由调用方负责释放（通过 ffmpegpp_free）
@@ -569,13 +711,15 @@ FFMPEGPP_API char* ffmpegpp_poll() {
         slog("ffmpegpp_poll: strdup failed, line length=%zu", line.size());
     }
     return result;
+} catch (...) {
+    return nullptr;
 }
 
 FFMPEGPP_API void ffmpegpp_free(char* ptr) {
     if (ptr) free(ptr);
 }
 
-FFMPEGPP_API void ffmpegpp_shutdown() {
+FFMPEGPP_API void ffmpegpp_shutdown() try {
     std::lock_guard<std::mutex> lifecycleLock(g_initMutex);
     if (!g_running.load()) return;
 
@@ -596,9 +740,25 @@ FFMPEGPP_API void ffmpegpp_shutdown() {
     }
 
     stopCancelledTaskCleanup();
+    {
+        std::lock_guard<std::mutex> pendingLock(g_pendingMutex);
+        for (const auto& id : g_pendingRequestIds)
+            JsonWriter::reply(id, false, nullptr, "服务器已关闭，任务已取消");
+        g_pendingRequestIds.clear();
+        g_activeWorkerId.clear();
+    }
+    clearInputQueue();
+    {
+        std::lock_guard<std::mutex> cancelLock(g_cancelMutex);
+        g_cancelledTaskIds.clear();
+        g_cancelledTaskExpirations.clear();
+        g_cancelledTaskExpiryById.clear();
+    }
     g_running.store(false);
     slog("dll shutdown: done");
     slog_cleanup();
+} catch (...) {
+    // OS synchronization/allocation errors must not cross the C ABI.
 }
 
 } // extern "C"

@@ -1,8 +1,6 @@
 #include "audit.h"
 #include "constants.h"
-#ifdef __cpp_lib_filesystem
 #include <filesystem>
-#endif
 
 namespace ffmpegpp {
 
@@ -40,10 +38,10 @@ std::vector<std::string> auditCommand(const std::vector<std::string>& cmd) {
     // 输出文件 = 命令中最后一个非 '-' 开头的 token（ffmpeg 以输出路径结尾）。
     // 注意：不能用 "find(\"ffmpeg\")" 排除可执行名——那会把路径里含 "ffmpeg" 字样的
     // 输出文件误跳过；可执行名只会出现在命令最前面，从后往前找不受影响。
-    for (int i = (int)cmd.size() - 1; i >= 0; --i) {
-        if (cmd[i].empty()) continue;
-        if (cmd[i][0] != '-') {
-            output_file = cmd[i];
+    for (auto it = cmd.rbegin(); it != cmd.rend(); ++it) {
+        if (it->empty()) continue;
+        if ((*it)[0] != '-') {
+            output_file = *it;
             break;
         }
     }
@@ -62,12 +60,13 @@ std::vector<std::string> auditCommand(const std::vector<std::string>& cmd) {
         // 注意：规范化可能失败（如路径不存在），此时跳过深度检查
 #ifdef __cpp_lib_filesystem
         try {
-            std::filesystem::path outPath = std::filesystem::canonical(output_file);
+            std::filesystem::path outPath = std::filesystem::canonical(std::filesystem::u8path(output_file));
             for (auto& f : input_files) {
                 try {
-                    std::filesystem::path inPath = std::filesystem::canonical(f);
-                    if (outPath == inPath) {
-                        warnings.push_back("ERROR: Output file resolves to the same path as input file (after symlink resolution). This would overwrite the source.");
+                    std::filesystem::path inPath = std::filesystem::canonical(std::filesystem::u8path(f));
+                    std::error_code equivalenceError;
+                    if (outPath == inPath || std::filesystem::equivalent(outPath, inPath, equivalenceError)) {
+                        warnings.push_back("ERROR: Output file refers to the same file as input (after path and file identity checks). This would overwrite the source.");
                         break;
                     }
                 } catch (...) {
