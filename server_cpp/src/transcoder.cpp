@@ -3,8 +3,30 @@
 #include "constants.h"
 #include "installer.h"
 #include <stdexcept>
+#include <cstdint>
+#include <limits>
+#include <cmath>
 
 namespace ffmpegpp {
+
+// Validate before narrowing so large values cannot wrap or trigger float-to-int UB.
+// Integral doubles remain valid for options passed through imported graph JSON.
+static int checkedInt(const json& value) {
+    if (value.is_number_unsigned()) {
+        if (value.get<uint64_t>() <= static_cast<uint64_t>(std::numeric_limits<int>::max()))
+            return value.get<int>();
+    } else if (value.is_number_integer()) {
+        const auto number = value.get<int64_t>();
+        if (number >= std::numeric_limits<int>::min() && number <= std::numeric_limits<int>::max())
+            return static_cast<int>(number);
+    } else if (value.is_number_float()) {
+        const double number = value.get<double>();
+        if (std::isfinite(number) && std::trunc(number) == number &&
+            number >= std::numeric_limits<int>::min() && number <= std::numeric_limits<int>::max())
+            return static_cast<int>(number);
+    }
+    throw std::runtime_error("数值必须是 int 范围内的整数");
+}
 
 // 根据编码器、编码格式和源像素格式，选择正确的输出像素格式
 // H.264 编码器（libx264/h264_nvenc/h264_amf/h264_qsv）：不支持 10-bit
@@ -139,8 +161,8 @@ std::vector<std::string> buildEncodingParams(const json& options, const std::str
                 throw std::runtime_error("resolution 必须是 [width, height] 数组");
             }
             try {
-                int w = res[0].get<int>();
-                int h = res[1].get<int>();
+                int w = checkedInt(res[0]);
+                int h = checkedInt(res[1]);
                 if (w <= 0 || h <= 0) {
                     throw std::runtime_error("分辨率必须为正数");
                 }
@@ -156,7 +178,7 @@ std::vector<std::string> buildEncodingParams(const json& options, const std::str
             if (options.contains("crf") && !options["crf"].is_null()) {
                 int crf_val;
                 try {
-                    crf_val = options["crf"].get<int>();
+                    crf_val = checkedInt(options["crf"]);
                 } catch (...) {
                     throw std::runtime_error("crf 必须是整数");
                 }
@@ -198,7 +220,7 @@ std::vector<std::string> buildEncodingParams(const json& options, const std::str
             } else if (options.contains("video_bitrate") && !options["video_bitrate"].is_null()) {
                 int bitrate_val;
                 try {
-                    bitrate_val = options["video_bitrate"].get<int>();
+                    bitrate_val = checkedInt(options["video_bitrate"]);
                 } catch (...) {
                     throw std::runtime_error("video_bitrate 必须是整数");
                 }
@@ -271,7 +293,7 @@ std::vector<std::string> buildEncodingParams(const json& options, const std::str
             if (options.contains("audio_bitrate") && !options["audio_bitrate"].is_null()) {
                 int bitrate_val;
                 try {
-                    bitrate_val = options["audio_bitrate"].get<int>();
+                    bitrate_val = checkedInt(options["audio_bitrate"]);
                 } catch (...) {
                     throw std::runtime_error("audio_bitrate 必须是整数");
                 }
@@ -284,7 +306,7 @@ std::vector<std::string> buildEncodingParams(const json& options, const std::str
             if (options.contains("sample_rate") && !options["sample_rate"].is_null()) {
                 int sample_rate_val;
                 try {
-                    sample_rate_val = options["sample_rate"].get<int>();
+                    sample_rate_val = checkedInt(options["sample_rate"]);
                 } catch (...) {
                     throw std::runtime_error("sample_rate 必须是整数");
                 }
@@ -298,7 +320,7 @@ std::vector<std::string> buildEncodingParams(const json& options, const std::str
         if (options.contains("audio_channels") && !options["audio_channels"].is_null()) {
             int channels_val;
             try {
-                channels_val = options["audio_channels"].get<int>();
+                channels_val = checkedInt(options["audio_channels"]);
             } catch (...) {
                 throw std::runtime_error("audio_channels 必须是整数");
             }
@@ -320,7 +342,8 @@ std::vector<std::string> buildTranscodeCommand(
     const std::string& input_path,
     const std::string& output_path,
     const json& options,
-    std::string input_pix_fmt /* = "" */) {
+    std::string input_pix_fmt /* = "" */,
+    const std::function<bool()>& isCancelled) {
 
     // 类型安全的参数提取
     std::string gpu;
@@ -351,7 +374,7 @@ std::vector<std::string> buildTranscodeCommand(
     // 探测源文件像素格式（纯音频模式跳过）；调用方已探测时直接复用，避免重复启动 ffprobe
     if (input_pix_fmt.empty() && !audio_only) {
         try {
-            auto probe = probeVideo(input_path);
+            auto probe = probeVideo(input_path, isCancelled);
             if (probe.success) {
                 input_pix_fmt = probe.info.value("pix_fmt", "");
             }
@@ -466,7 +489,7 @@ std::vector<std::string> buildTranscodeCommand(
         // 视频输入若 -map 0 会把视频流复制进 mp3/m4a，导致 muxer 报错或产生多余视频流）
         std::string input_media_type = "video";
         try {
-            auto pr = probeVideo(input_path);
+            auto pr = probeVideo(input_path, isCancelled);
             if (pr.success) input_media_type = pr.info.value("media_type", "video");
         } catch (...) {}
 

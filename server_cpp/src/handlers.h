@@ -40,9 +40,9 @@ private:
 };
 
 // 请求处理
-void handleCheckEnv(const json& req);
-void handleProbe(const json& req);
-void handleQueryFeatures(const json& req);
+void handleCheckEnv(const json& req, const CancelCheck& isCancelled = {});
+void handleProbe(const json& req, const CancelCheck& isCancelled = {});
+void handleQueryFeatures(const json& req, const CancelCheck& isCancelled = {});
 void handleTranscode(const json& req, const CancelCheck& isCancelled);
 void handleSubtitle(const json& req, const CancelCheck& isCancelled);
 void handleExtractFrame(const json& req, const CancelCheck& isCancelled);

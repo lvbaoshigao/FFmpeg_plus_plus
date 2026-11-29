@@ -5,6 +5,15 @@ project(ffmpegpp_server LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+option(FFMPEGPP_ENABLE_SANITIZERS "Enable address, undefined behavior, and leak checks" OFF)
+if(FFMPEGPP_ENABLE_SANITIZERS)
+    if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        message(FATAL_ERROR "FFMPEGPP_ENABLE_SANITIZERS requires Clang or GCC")
+    endif()
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
 # 避免 Windows.h 的 min/max 宏冲突
 if(WIN32)
     add_definitions(-DNOMINMAX)

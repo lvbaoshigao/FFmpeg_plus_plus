@@ -5010,6 +5010,12 @@ class AppState extends ChangeNotifier {
 
   // ── MCP Server ──
   HttpServer? _mcpServer;
+  Future<bool>? _startingMcpServer;
+  int _mcpServerGeneration = 0;
+
+  @visibleForTesting
+  Future<HttpServer> Function(InternetAddress address, int port)? mcpBindForTest;
+
   static const int _maxConcurrentMcpRequests = 8;
   int _activeMcpRequests = 0;
   bool get mcpRunning => _mcpServer != null;
@@ -5037,8 +5043,21 @@ class AppState extends ChangeNotifier {
   List<Map<String, dynamic>> Function()? mcpOnListNodes;
   List<Map<String, dynamic>> Function()? mcpOnListConnections;
 
-  Future<bool> startMcpServer() async {
-    if (_mcpServer != null) return true;
+  Future<bool> startMcpServer() {
+    if (_disposed) return Future<bool>.value(false);
+    if (_mcpServer != null) return Future<bool>.value(true);
+    final pending = _startingMcpServer;
+    if (pending != null) return pending;
+    late final Future<bool> start;
+    start = _startMcpServer(++_mcpServerGeneration).whenComplete(() {
+      if (identical(_startingMcpServer, start)) _startingMcpServer = null;
+    });
+    _startingMcpServer = start;
+    return start;
+  }
+
+  Future<bool> _startMcpServer(int generation) async {
+    HttpServer? ownedServer;
     final span = diagnosticTrace.begin(
       'mcp.server.start',
       details: {'port': config.mcpPort},
@@ -5053,8 +5072,21 @@ class AppState extends ChangeNotifier {
           ? InternetAddress.anyIPv4
           : InternetAddress(host);
       // 暴露到局域网时必须校验 Bearer token，否则任何人都可枚举本机文件系统
-      _mcpToken = isLoopback ? null : _generateMcpToken();
-      _mcpServer = await HttpServer.bind(addr, port);
+      final token = isLoopback ? null : _generateMcpToken();
+      final bind = mcpBindForTest;
+      final server = await (bind == null
+          ? HttpServer.bind(addr, port)
+          : bind(addr, port));
+      ownedServer = server;
+      // A stop or dispose can run while bind is pending. That start still owns
+      // its socket, but must never publish it over a newer server.
+      if (_disposed || generation != _mcpServerGeneration) {
+        await server.close(force: true);
+        span?.finish(success: false, cancelled: true);
+        return false;
+      }
+      _mcpServer = server;
+      _mcpToken = token;
       span?.finish(
         success: true,
         details: {'loopback': isLoopback, 'requiresAuth': _mcpToken != null},
@@ -5068,7 +5100,6 @@ class AppState extends ChangeNotifier {
           category: 'warn',
         ); // [FIX M-12] 统一拼写
       }
-      final server = _mcpServer!;
       server.listen(
         (req) {
           if (_activeMcpRequests >= _maxConcurrentMcpRequests) {
@@ -5080,18 +5111,26 @@ class AppState extends ChangeNotifier {
                 'httpStatus': HttpStatus.serviceUnavailable,
               },
             );
-            req.response
-              ..statusCode = HttpStatus.serviceUnavailable
-              ..headers.contentType = ContentType.json
-              ..write(
-                '{"jsonrpc":"2.0","id":null,"error":{"code":-32000,"message":"Server busy"}}',
-              );
-            unawaited(req.response.close());
+            unawaited(() async {
+              try {
+                req.response
+                  ..statusCode = HttpStatus.serviceUnavailable
+                  ..headers.contentType = ContentType.json
+                  ..write(
+                    '{"jsonrpc":"2.0","id":null,"error":{"code":-32000,"message":"Server busy"}}',
+                  );
+                await req.response.close();
+              } catch (error) {
+                await _closeFailedMcpResponse(req, error);
+              }
+            }());
             return;
           }
           _activeMcpRequests++;
           unawaited(
-            _handleMcpRequest(req).whenComplete(() => _activeMcpRequests--),
+            _handleMcpRequest(req)
+                .whenComplete(() => _activeMcpRequests--)
+                .catchError((Object error) => _closeFailedMcpResponse(req, error)),
           );
         },
         onError: (e) {
@@ -5109,19 +5148,38 @@ class AppState extends ChangeNotifier {
       _safeNotify();
       return true;
     } catch (e) {
+      if (ownedServer != null) {
+        if (identical(_mcpServer, ownedServer)) {
+          _mcpServer = null;
+          _mcpToken = null;
+        }
+        try {
+          await ownedServer.close(force: true);
+        } catch (_) {}
+      }
+      if (_disposed || generation != _mcpServerGeneration) {
+        span?.finish(success: false, cancelled: true);
+        return false;
+      }
       span?.finish(success: false, error: e);
       final msg = e is SocketException ? '端口 ${config.mcpPort} 被占用' : '$e';
       mcpError = msg;
       addLog('[MCP] 启动失败: $msg', category: 'error');
-      _mcpServer = null;
       _safeNotify();
       return false;
     }
   }
 
   Future<void> stopMcpServer() async {
+    ++_mcpServerGeneration;
+    final starting = _startingMcpServer;
+    _startingMcpServer = null;
     final server = _mcpServer;
-    if (server == null) return;
+    _mcpToken = null;
+    if (server == null) {
+      await starting;
+      return;
+    }
     // 先清引用：close() 会触发 onDone（内部也会置空并 notify），
     // 这里提前置空避免「停止中又被 startMcpServer 认为仍在运行」。
     _mcpServer = null;
@@ -5134,6 +5192,8 @@ class AppState extends ChangeNotifier {
     } catch (error) {
       span?.finish(success: false, error: error);
       rethrow;
+    } finally {
+      await starting;
     }
     addLog('[MCP] 服务已停止', category: 'info');
     _safeNotify();
@@ -5148,6 +5208,17 @@ class AppState extends ChangeNotifier {
       buf.write(alphabet[rand.nextInt(alphabet.length)]);
     }
     return buf.toString();
+  }
+
+  Future<void> _closeFailedMcpResponse(HttpRequest req, Object error) async {
+    // The peer may disconnect during preflight, JSON encoding, or close. There
+    // is no listener for errors from these fire-and-forget HTTP request tasks.
+    addLog('[MCP] 响应发送失败: $error', category: 'error');
+    try {
+      await req.response.close();
+    } catch (_) {
+      // Closing an already broken response is best-effort cleanup.
+    }
   }
 
   Future<void> _handleMcpRequest(HttpRequest req) async {

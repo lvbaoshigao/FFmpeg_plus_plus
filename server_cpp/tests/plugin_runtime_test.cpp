@@ -60,7 +60,14 @@ static Bytes module(const Fixture& f = {}) {
     i32(metadata, 32); i32(metadata, int32_t(response.size())); metadata.insert(metadata.end(),{0x10,1,0x1a,0x0b});
     Bytes execute{0};
     if (f.mode == "loop") execute.insert(execute.end(),{0x03,0x40,0x0c,0,0x0b});
+    else if (f.mode == "slow-loop") {
+        // A bounded 8 MiB memory.copy keeps the runtime occupied until cancelled.
+        execute.insert(execute.end(),{0x03,0x40});
+        i32(execute,8 * 1024 * 1024); i32(execute,0); i32(execute,8 * 1024 * 1024);
+        execute.insert(execute.end(),{0xfc,0x0a,0,0,0x0c,0,0x0b});
+    }
     else if (f.mode == "trap") execute.push_back(0);
+    else if (f.mode == "invalid-code") execute.push_back(0xff);
     else if (f.mode == "bad-pointer" || f.mode == "too-large") {
         i32(execute, f.mode == "bad-pointer" ? -1 : 32); i32(execute, f.mode == "too-large" ? 262145 : 10);
         execute.insert(execute.end(),{0x10,1,0x1a});
@@ -148,6 +155,12 @@ int main(int argc, char** argv) {
         auto truncated=module(); truncated.pop_back(); reject(params(temp.write(truncated)),"truncated");
         auto p = params(good); p["limits"]={{"memory_mb",65}}; reject(p,"limit");
         p=params(good); p["request"]={{"huge",std::string(262145,'x')}}; reject(p,"256 KiB");
+        p=params(good); p["request"]={{std::string(262145,'k'),0}}; reject(p,"256 KiB");
+        p=params(good); p["request"]={{"parts",{std::string(140000,'x'),std::string(140000,'y')}}}; reject(p,"256 KiB");
+        p=params(good); p["request"]={{"escaped",std::string(140000,'\n')}}; reject(p,"256 KiB");
+        const json boundaryRequest={{"value",std::string(262132,'x')}};
+        require(boundaryRequest.dump().size()==262144,"request boundary fixture changed");
+        require(request("plugin_invoke",params(good,"Basic_info",boundaryRequest)).value("success",false),"exact request byte limit rejected");
         Fixture f; f.start=true; reject(params(temp.write(module(f))),"start");
         f={}; f.extraExport="__post_instantiate"; reject(params(temp.write(module(f))),"initialization");
         f.extraExport="__wasm_call_ctors"; reject(params(temp.write(module(f))),"initialization");
@@ -176,10 +189,45 @@ int main(int argc, char** argv) {
         require(ffmpegpp_request(cancel.c_str())==0,"cancel request failed");
         const auto cancelled=waitReply(id);
         require(!cancelled.value("success",true) && cancelled.value("error","").find("cancel")!=std::string::npos,"running plugin cancellation failed: " + cancelled.dump());
+        const auto allId="cancel-all-test";
+        const auto allInvoke=json{{"id",allId},{"action","plugin_invoke"},{"params",cancelParams}}.dump();
+        require(ffmpegpp_request(allInvoke.c_str())==0,"async cancel-all invoke failed");
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        require(ffmpegpp_request(R"({"id":"cancel-all-control","action":"cancel"})")==0,"cancel-all request failed");
+        // A queued worker request resets its legacy flag; plugin cancellation
+        // must retain the cancellation event independently of that worker.
+        require(ffmpegpp_request(R"({"id":"after-cancel","action":"unknown"})")==0,"post-cancel worker request failed");
+        const auto allCancelled=waitReply(allId);
+        require(!allCancelled.value("success",true) && allCancelled.value("error","").find("cancel")!=std::string::npos,
+                "running plugin cancel-all failed: " + allCancelled.dump());
+        f={}; f.mode="slow-loop"; f.initial=256;
+        auto busyParams=params(temp.write(module(f))); busyParams["limits"]={{"fuel",10000000},{"time_ms",5000}};
+        const auto busy=json{{"id","lock-holder"},{"action","plugin_invoke"},{"params",busyParams}}.dump();
+        require(ffmpegpp_request(busy.c_str())==0,"lock-holder invoke failed");
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        const auto waiting=json{{"id","lock-waiter"},{"action","plugin_invoke"},{"params",params(good)}}.dump();
+        require(ffmpegpp_request(waiting.c_str())==0,"lock-waiter invoke failed");
+        const auto waitStart=Clock::now();
+        require(ffmpegpp_request(R"({"id":"cancel-waiter","action":"cancel","params":{"task_ids":["lock-waiter"]}})")==0,"waiting cancel failed");
+        const auto waitCancelled=waitReply("lock-waiter");
+        require(!waitCancelled.value("success",true) && waitCancelled.value("error","").find("cancel")!=std::string::npos,
+                "waiting plugin did not report cancellation: " + waitCancelled.dump());
+        require(Clock::now()-waitStart<std::chrono::milliseconds(300),"plugin lock wait delayed cancellation");
+        require(ffmpegpp_request(R"({"id":"cancel-holder","action":"cancel","params":{"task_ids":["lock-holder"]}})")==0,"holder cancel failed");
+        require(!waitReply("lock-holder").value("success",true),"lock holder cancellation failed");
         f={}; f.mode="grow";
         auto growth=request("plugin_invoke",params(temp.write(module(f))));
         require(growth.value("success",false),"memory growth cap failed: " + growth.dump());
         require(request("plugin_invoke",params(good)).value("success",false),"healthy plugin failed after traps");
+        f={}; f.mode="invalid-code"; const auto badCode=temp.write(module(f));
+        f={}; f.initial=0; const auto badInstance=temp.write(module(f));
+        // Exercise scope cleanup with a loaded module and with a partially built
+        // instance, then prove the next fresh invocation still works.
+        for (unsigned i=0;i<8;++i) {
+            reject(params(badCode),"module validation failed");
+            reject(params(badInstance),"instantiation failed");
+            require(request("plugin_invoke",params(good)).value("success",false),"failed setup poisoned a fresh instance");
+        }
         require(request("ping")["data"]["pong"]==true,"main backend failed after plugin errors");
         unsigned sdkCount=0;
         if(argc==3) {

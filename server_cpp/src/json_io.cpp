@@ -5,7 +5,14 @@ namespace ffmpegpp {
 
 void JsonWriter::send(const json& obj) {
     std::string line = obj.dump(-1, ' ', false, json::error_handler_t::replace) + "\n";
-    pushOutput(line);
+    if (pushOutput(line)) return;
+    // Keep a correlation id when a result is too large for the output queue.
+    const auto id = obj.is_object() ? obj.find("id") : obj.end();
+    const std::string replyId = id != obj.end() && id->is_string()
+        ? id->get<std::string>() : "unknown";
+    pushOutput(json({{"id", replyId}, {"success", false},
+                     {"error", "响应超过消息大小上限"}}).dump(
+                         -1, ' ', false, json::error_handler_t::replace) + "\n");
 }
 
 void JsonWriter::reply(const std::string& id, bool success,

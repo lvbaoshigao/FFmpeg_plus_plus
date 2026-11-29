@@ -173,12 +173,25 @@ int limit(const json& value, const char* key, int fallback, int maximum) {
     if (n <= 0 || n > maximum) fail(std::string("limit out of range: ") + key);
     return static_cast<int>(n);
 }
-void checkJson(const json& value, int depth = 0, size_t* count = nullptr) {
-    size_t local = 0;
-    if (!count) count = &local;
+void checkJson(const json& value, int depth = 0, size_t* count = nullptr, size_t* textBytes = nullptr) {
+    size_t localCount = 0, localBytes = 0;
+    if (!count) count = &localCount;
+    if (!textBytes) textBytes = &localBytes;
     if (depth > 64 || ++*count > 32768) fail("JSON structure limit exceeded");
-    if (value.is_structured()) {
-        for (const auto& child : value) checkJson(child, depth + 1, count);
+    // Reject oversized string data before dump() allocates its serialized copy.
+    // The serialized-size check still accounts for escaping and JSON syntax.
+    const auto addText = [&](const std::string& text) {
+        if (text.size() > kJsonBytes - *textBytes) fail("JSON string data exceeds 256 KiB");
+        *textBytes += text.size();
+    };
+    if (value.is_string()) addText(value.get_ref<const std::string&>());
+    else if (value.is_object()) {
+        for (auto it = value.begin(); it != value.end(); ++it) {
+            addText(it.key());
+            checkJson(it.value(), depth + 1, count, textBytes);
+        }
+    } else if (value.is_array()) {
+        for (const auto& child : value) checkJson(child, depth + 1, count, textBytes);
     }
 }
 #if FFMPEGPP_ENABLE_PLUGINS
@@ -491,13 +504,14 @@ nlohmann::json invokePlugin(const nlohmann::json& params, const std::function<bo
     if (!params.contains("module_path") || !params["module_path"].is_string()) fail("module_path is required");
     const auto path = params["module_path"].get<std::string>();
     if (path.empty() || path.size() > 32768 || path.find(char(0)) != std::string::npos) fail("invalid module_path");
-    const auto rawLimits = params.value("limits", json::object());
+    static const json emptyObject = json::object();
+    const auto& rawLimits = params.contains("limits") ? params.at("limits") : emptyObject;
     if (!rawLimits.is_object()) fail("limits must be an object");
     Limits limits;
     limits.memoryMb = limit(rawLimits, "memory_mb", 16, 64);
     limits.timeMs = limit(rawLimits, "time_ms", 1000, 5000);
     limits.fuel = limit(rawLimits, "fuel", 1000000, 10000000);
-    const auto request = params.value("request", json::object());
+    const auto& request = params.contains("request") ? params.at("request") : emptyObject;
     if (!request.is_object()) fail("request must be a JSON object");
     checkJson(request);
     const auto requestText = request.dump();
@@ -508,10 +522,16 @@ nlohmann::json invokePlugin(const nlohmann::json& params, const std::function<bo
 #else
     const auto deadline = Clock::now() + std::chrono::milliseconds(limits.timeMs);
     std::unique_lock<std::timed_mutex> runtimeLock(runtimeMutex, std::defer_lock);
-    if (!runtimeLock.try_lock_until(deadline)) fail("runtime busy/time limit exceeded");
+    while (true) {
+        if (isCancelled && isCancelled()) fail("invocation cancelled");
+        const auto now = Clock::now();
+        if (now >= deadline) fail("runtime busy/time limit exceeded");
+        if (runtimeLock.try_lock_until(std::min(deadline, now + std::chrono::milliseconds(10)))) break;
+    }
     if (isCancelled && isCancelled()) fail("invocation cancelled");
     auto bytes = readModule(path);
     const auto moduleMemoryMax = validateModule(bytes, uint32_t(limits.memoryMb) * 16);
+    if (isCancelled && isCancelled()) fail("invocation cancelled");
     if (Clock::now() >= deadline) fail("setup time limit exceeded");
     RuntimeScope scope;
     if (!(scope.initialized = wasm_runtime_init())) fail("cannot initialize WAMR");
@@ -539,6 +559,7 @@ nlohmann::json invokePlugin(const nlohmann::json& params, const std::function<bo
     const auto entryName = params["entry"].get<std::string>();
     auto entry = wasm_runtime_lookup_function(scope.instance, entryName.c_str());
     if (!entry) fail("requested export is missing");
+    if (isCancelled && isCancelled()) fail("invocation cancelled");
     if (Clock::now() >= deadline) fail("setup time limit exceeded");
     CallContext context; context.request = requestText;
     callContext = &context;
@@ -547,7 +568,7 @@ nlohmann::json invokePlugin(const nlohmann::json& params, const std::function<bo
     const bool ok = wasm_runtime_call_wasm_a(scope.env, entry, 0, nullptr, 0, nullptr);
     watchdog.finish();
     callContext = nullptr;
-    if (watchdog.cancelled.load()) fail("invocation cancelled");
+    if (watchdog.cancelled.load() || (isCancelled && isCancelled())) fail("invocation cancelled");
     if (watchdog.timedOut.load() || Clock::now() >= deadline) fail("execution time limit exceeded");
     if (!ok) {
         const char* exception = wasm_runtime_get_exception(scope.instance);

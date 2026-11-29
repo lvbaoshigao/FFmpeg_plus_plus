@@ -3,19 +3,30 @@
 #include <queue>
 #include <mutex>
 #include <condition_variable>
+#include <cstddef>
 
 namespace ffmpegpp {
 
-// C++ → Dart 输出队列
-void pushOutput(const std::string& line);
+// Bound retained bytes as well as entries. Input admission never discards work
+// that the caller has already been told was accepted.
+inline constexpr size_t kMaxInputQueueSize = 1024;
+inline constexpr size_t kMaxInputQueueBytes = 16u * 1024 * 1024;
+inline constexpr size_t kMaxOutputQueueSize = 4096;
+inline constexpr size_t kMaxOutputQueueBytes = 32u * 1024 * 1024;
+inline constexpr size_t kMaxOutputMessageBytes = 16u * 1024 * 1024;
+
+// C++ → Dart 输出队列；超大单条消息返回 false，积压时丢弃最旧输出。
+bool pushOutput(const std::string& line);
 std::string popOutput(); // 非阻塞，空时返回 ""
 
 // Dart → C++ 输入队列
-void pushInput(const std::string& line);
+bool pushInput(const std::string& line); // 满队列返回 false，不丢弃旧请求
 std::string popInput(bool& shutdown); // 阻塞等待，shutdown 信号时返回 ""
 void wakeInput(); // 唤醒阻塞中的 popInput
 
 // Called only after workers have stopped, before a new FFI session starts.
 void resetMessageQueues();
+// Release queued requests on shutdown while leaving final responses pollable.
+void clearInputQueue();
 
 } // namespace ffmpegpp

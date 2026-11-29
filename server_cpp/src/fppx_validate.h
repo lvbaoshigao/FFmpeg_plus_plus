@@ -2,6 +2,8 @@
 // 图语义校验的内部共享层 —— fppx2（新版）与 fppx_legacy（旧版）导出/导入
 // 共用的中间表示与校验函数。不对外暴露，仅 fppx_* 模块使用。
 
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -12,6 +14,10 @@ namespace ffmpegpp {
 namespace fppx_detail {
 
 using json = nlohmann::json;
+
+// Bound untrusted JSON before recursive downstream copies and serialization.
+constexpr int kMaxJsonDepth = 128;
+json parseJsonBounded(const uint8_t* data, size_t size);
 
 struct VNode {
     std::string uuid;

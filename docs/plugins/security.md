@@ -14,6 +14,7 @@ WASM 模块只通过宿主的两个 JSON 导入交互，不能直接调用 Flutt
 | ZIP 压缩包 | — | 16 MiB |
 | ZIP 展开总量 | — | 32 MiB |
 | 单文件及 WASM 模块 | — | 8 MiB |
+| 插件图标（PNG/JPEG/WebP/GIF） | — | 512 KiB |
 | manifest JSON | — | 256 KiB |
 | ZIP 条目数 | — | 256 |
 | 单次宿主 I/O 内容（Base64 编码前） | — | 128 KiB |

@@ -1,3 +1,6 @@
+#if defined(_WIN32) && !defined(_WIN32_WINNT)
+#define _WIN32_WINNT 0x0600 // STARTUPINFOEX handle inheritance list (Windows Vista+)
+#endif
 #include "subprocess.h"
 #include <sstream>
 #include <chrono>
@@ -51,6 +54,15 @@ static bool currentTaskPaused() {
     return g_paused_tasks.count(tls_task_id) > 0;
 }
 
+ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_sec) {
+    return run(cmd, timeout_sec, {});
+}
+
+// A throwing cancellation callback must still release the child and its pipes.
+static bool cancellationRequested(const std::function<bool()>& check) {
+    try { return check && check(); } catch (...) { return true; }
+}
+
 #ifdef _WIN32
 
 // ═══════════════════════════════════════════════
@@ -61,6 +73,74 @@ static void closePipeHandle(HANDLE& handle) {
     if (handle != nullptr && handle != INVALID_HANDLE_VALUE) CloseHandle(handle);
     handle = nullptr;
 }
+
+// These references keep every handle covered if an output allocation throws.
+// Caller callbacks are never invoked from cleanup.
+class WindowsChildResources {
+public:
+    WindowsChildResources(PROCESS_INFORMATION& process, HANDLE& stdoutRead, HANDLE& stdoutWrite,
+                          HANDLE& stderrRead, HANDLE& stderrWrite, HANDLE& input) noexcept
+        : process_(process), stdoutRead_(stdoutRead), stdoutWrite_(stdoutWrite),
+          stderrRead_(stderrRead), stderrWrite_(stderrWrite), input_(input) {}
+    WindowsChildResources(const WindowsChildResources&) = delete;
+    WindowsChildResources& operator=(const WindowsChildResources&) = delete;
+    ~WindowsChildResources() noexcept {
+        if (process_.hProcess && WaitForSingleObject(process_.hProcess, 0) == WAIT_TIMEOUT) {
+            TerminateProcess(process_.hProcess, 1);
+            WaitForSingleObject(process_.hProcess, 3000);
+        }
+        closePipeHandle(process_.hProcess);
+        closePipeHandle(process_.hThread);
+        closePipeHandle(stdoutRead_);
+        closePipeHandle(stdoutWrite_);
+        closePipeHandle(stderrRead_);
+        closePipeHandle(stderrWrite_);
+        closePipeHandle(input_);
+    }
+private:
+    PROCESS_INFORMATION& process_;
+    HANDLE &stdoutRead_, &stdoutWrite_, &stderrRead_, &stderrWrite_, &input_;
+};
+
+// bInheritHandles alone also inherits unrelated workers' pipe writers (and
+// arbitrary inheritable host handles). Restrict inheritance to this child's
+// three standard handles, even when other threads launch processes concurrently.
+static bool createChildProcess(wchar_t* command, HANDLE output, HANDLE error,
+                               HANDLE input, PROCESS_INFORMATION& process) noexcept {
+    SIZE_T bytes = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
+    if (!bytes) return false;
+    auto* attributes = static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(HeapAlloc(GetProcessHeap(), 0, bytes));
+    if (!attributes) return false;
+    if (!InitializeProcThreadAttributeList(attributes, 1, 0, &bytes)) {
+        HeapFree(GetProcessHeap(), 0, attributes);
+        return false;
+    }
+    HANDLE inherited[] = {output, error, input};
+    const bool updated = UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+        inherited, sizeof(inherited), nullptr, nullptr) != FALSE;
+    BOOL created = FALSE;
+    if (updated) {
+        STARTUPINFOEXW si = {};
+        si.StartupInfo.cb = sizeof(si);
+        si.StartupInfo.hStdOutput = output;
+        si.StartupInfo.hStdError = error;
+        si.StartupInfo.hStdInput = input;
+        si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        si.lpAttributeList = attributes;
+        created = CreateProcessW(nullptr, command, nullptr, nullptr, TRUE,
+            CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr,
+            &si.StartupInfo, &process);
+    }
+    DeleteProcThreadAttributeList(attributes);
+    HeapFree(GetProcessHeap(), 0, attributes);
+    return created != FALSE;
+}
+
+struct ReaderCompletion {
+    std::atomic<unsigned>& completed;
+    ~ReaderCompletion() noexcept { completed.fetch_add(1); }
+};
 
 // Returns false if bytes had to be discarded. Subtraction avoids size overflow.
 // Applies per stdout capture / stderr capture or pending progress line (16 MiB).
@@ -192,16 +272,23 @@ bool setProcessSuspended(HANDLE process, bool suspend) {
 }
 } // namespace
 
-ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_sec) {
+ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_sec,
+                              const std::function<bool()>& isCancelled) {
     ProcessResult result;
-    if (cmd.empty()) { result.exit_code = -1; return result; }
+    if (cmd.empty() || cancellationRequested(isCancelled)) { result.exit_code = -1; return result; }
 
     std::string cmdline = vectorToCommandLine(cmd);
     std::wstring wcmdline = utf8ToWide(cmdline);
+    // Finish command-buffer allocations before opening inheritable handles.
+    std::vector<wchar_t> cmdBuf(wcmdline.begin(), wcmdline.end());
+    cmdBuf.push_back(L'\0');
 
     SECURITY_ATTRIBUTES sa = {sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
     HANDLE hStdoutRead = nullptr, hStdoutWrite = nullptr;
     HANDLE hStderrRead = nullptr, hStderrWrite = nullptr;
+    HANDLE hNul = nullptr;
+    PROCESS_INFORMATION pi = {};
+    WindowsChildResources resources(pi, hStdoutRead, hStdoutWrite, hStderrRead, hStderrWrite, hNul);
     if (!CreatePipe(&hStdoutRead, &hStdoutWrite, &sa, 0) ||
         !CreatePipe(&hStderrRead, &hStderrWrite, &sa, 0)) {
         closePipeHandle(hStdoutRead);
@@ -211,29 +298,20 @@ ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_s
         result.exit_code = -1;
         return result;
     }
-    SetHandleInformation(hStdoutRead, HANDLE_FLAG_INHERIT, 0);
-    SetHandleInformation(hStderrRead, HANDLE_FLAG_INHERIT, 0);
+    if (!SetHandleInformation(hStdoutRead, HANDLE_FLAG_INHERIT, 0) ||
+        !SetHandleInformation(hStderrRead, HANDLE_FLAG_INHERIT, 0)) return result;
 
-    STARTUPINFOW si = {};
-    si.cb = sizeof(si);
-    si.hStdOutput = hStdoutWrite;
-    si.hStdError = hStderrWrite;
-    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-    si.dwFlags = STARTF_USESTDHANDLES;
-
-    PROCESS_INFORMATION pi = {};
-    // CreateProcessW 要求可修改的命令行缓冲区
-    std::vector<wchar_t> cmdBuf(wcmdline.begin(), wcmdline.end());
-    cmdBuf.push_back(L'\0');
-    BOOL ok = CreateProcessW(nullptr, cmdBuf.data(),
-                             nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
-                             nullptr, nullptr, &si, &pi);
-    CloseHandle(hStdoutWrite);
-    CloseHandle(hStderrWrite);
+    hNul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                       &sa, OPEN_EXISTING, 0, nullptr);
+    if (hNul == INVALID_HANDLE_VALUE) return result;
+    const bool ok = createChildProcess(cmdBuf.data(), hStdoutWrite, hStderrWrite, hNul, pi);
+    closePipeHandle(hNul);
+    closePipeHandle(hStdoutWrite);
+    closePipeHandle(hStderrWrite);
 
     if (!ok) {
-        CloseHandle(hStdoutRead);
-        CloseHandle(hStderrRead);
+        closePipeHandle(hStdoutRead);
+        closePipeHandle(hStderrRead);
         result.exit_code = -1;
         return result;
     }
@@ -245,6 +323,11 @@ ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_s
     auto start = std::chrono::steady_clock::now();
     bool truncated = false;
     while (true) {
+        if (cancellationRequested(isCancelled)) {
+            TerminateProcess(pi.hProcess, 1);
+            result.exit_code = -1;
+            break;
+        }
         DWORD avail = 0;
         PeekNamedPipe(hStdoutRead, nullptr, 0, nullptr, &avail, nullptr);
         if (avail > 0) {
@@ -272,17 +355,13 @@ ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_s
             }
         }
 
-        DWORD exit_code = 0;
-        if (!GetExitCodeProcess(pi.hProcess, &exit_code)) {
-            // 查询退出码失败（句柄异常等）：保守按失败退出，避免用
-            // 未初始化的 exit_code 误判进程已退出/仍在运行
-            result.exit_code = -1;
+        const DWORD processState = WaitForSingleObject(pi.hProcess, 0);
+        if (processState == WAIT_OBJECT_0) {
+            DWORD exit_code = 0;
+            if (GetExitCodeProcess(pi.hProcess, &exit_code)) result.exit_code = (int)exit_code;
             break;
         }
-        if (exit_code != STILL_ACTIVE) {
-            result.exit_code = (int)exit_code;
-            break;
-        }
+        if (processState != WAIT_TIMEOUT) break; // Invalid handle / wait failure.
 
         if (timeout_sec > 0) {
             auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
@@ -298,9 +377,9 @@ ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_s
 
     // 兜底排空：与主循环保持同一上限，避免子进程在被 kill 前疯狂输出导致无界累积（L-6）
     // [FIX H-9] 先 PeekNamedPipe 探测可读数据量，避免写端被孙进程持有导致 ReadFile
-    // 永久阻塞（worker 线程挂死，后续请求不再响应）；并设总体超时上限与 POSIX 对齐（15s）。
+    // 永久阻塞；与 POSIX 一样，退出后的排空最多等待 250ms。
     if (!truncated) {
-        auto drainDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        auto drainDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
         while (!truncated && std::chrono::steady_clock::now() < drainDeadline) {
             DWORD avail = 0;
             if (!PeekNamedPipe(hStdoutRead, nullptr, 0, nullptr, &avail, nullptr) || avail == 0) break;
@@ -334,14 +413,19 @@ ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_s
             WaitForSingleObject(pi.hProcess, 3000);
         }
     }
+    // Failure paths must not leave a live process behind after closing handles.
+    if (result.exit_code == -1 && WaitForSingleObject(pi.hProcess, 0) != WAIT_OBJECT_0) {
+        TerminateProcess(pi.hProcess, 1);
+        WaitForSingleObject(pi.hProcess, 3000);
+    }
     result.stdout_output.swap(stdout_data);
     result.stderr_output.swap(stderr_data);
     result.output_truncated = truncated;
 
-    CloseHandle(pi.hProcess);
-    CloseHandle(pi.hThread);
-    CloseHandle(hStdoutRead);
-    CloseHandle(hStderrRead);
+    closePipeHandle(pi.hProcess);
+    closePipeHandle(pi.hThread);
+    closePipeHandle(hStdoutRead);
+    closePipeHandle(hStderrRead);
 
     return result;
 }
@@ -353,7 +437,7 @@ ProcessResult Subprocess::runWithProgress(
     int timeout_sec) {
 
     ProcessResult result;
-    if (cmd.empty()) { result.exit_code = -1; return result; }
+    if (cmd.empty() || cancellationRequested(isCancelled)) { result.exit_code = -1; return result; }
 
     std::string cmdline = vectorToCommandLine(cmd);
     std::wstring wcmdline = utf8ToWide(cmdline);
@@ -366,12 +450,16 @@ ProcessResult Subprocess::runWithProgress(
     std::atomic<bool> readStop{false};
     std::atomic<bool> readerFailed{false};
     std::atomic<bool> outputTruncated{false};
+    std::atomic<unsigned> readersDone{0};
     std::thread stderr_thread, stdout_thread;
     bool suspended = false;
 
     SECURITY_ATTRIBUTES sa = {sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
     HANDLE hStdoutRead = nullptr, hStdoutWrite = nullptr;
     HANDLE hStderrRead = nullptr, hStderrWrite = nullptr;
+    HANDLE hNul = nullptr;
+    PROCESS_INFORMATION pi = {};
+    WindowsChildResources resources(pi, hStdoutRead, hStdoutWrite, hStderrRead, hStderrWrite, hNul);
     if (!CreatePipe(&hStdoutRead, &hStdoutWrite, &sa, 0) ||
         !CreatePipe(&hStderrRead, &hStderrWrite, &sa, 0)) {
         closePipeHandle(hStdoutRead);
@@ -381,29 +469,20 @@ ProcessResult Subprocess::runWithProgress(
         result.exit_code = -1;
         return result;
     }
-    SetHandleInformation(hStdoutRead, HANDLE_FLAG_INHERIT, 0);
-    SetHandleInformation(hStderrRead, HANDLE_FLAG_INHERIT, 0);
+    if (!SetHandleInformation(hStdoutRead, HANDLE_FLAG_INHERIT, 0) ||
+        !SetHandleInformation(hStderrRead, HANDLE_FLAG_INHERIT, 0)) return result;
 
-    STARTUPINFOW si = {};
-    si.cb = sizeof(si);
-    si.hStdOutput = hStdoutWrite;
-    si.hStdError = hStderrWrite;
-    // stdin 设为 NUL，不继承父进程的 stdin（它会干扰管道读取，导致 stderr 数据被缓冲）
-    HANDLE hNul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ, &sa, OPEN_EXISTING, 0, nullptr);
-    si.hStdInput = (hNul != INVALID_HANDLE_VALUE) ? hNul : GetStdHandle(STD_INPUT_HANDLE);
-    si.dwFlags = STARTF_USESTDHANDLES;
-
-    PROCESS_INFORMATION pi = {};
-    BOOL ok = CreateProcessW(nullptr, cmdBuf.data(),
-                             nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
-                             nullptr, nullptr, &si, &pi);
-    CloseHandle(hStdoutWrite);
-    CloseHandle(hStderrWrite);
-    if (hNul != INVALID_HANDLE_VALUE) CloseHandle(hNul);
+    hNul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                       &sa, OPEN_EXISTING, 0, nullptr);
+    if (hNul == INVALID_HANDLE_VALUE) return result;
+    const bool ok = createChildProcess(cmdBuf.data(), hStdoutWrite, hStderrWrite, hNul, pi);
+    closePipeHandle(hStdoutWrite);
+    closePipeHandle(hStderrWrite);
+    closePipeHandle(hNul);
 
     if (!ok) {
-        CloseHandle(hStdoutRead);
-        CloseHandle(hStderrRead);
+        closePipeHandle(hStdoutRead);
+        closePipeHandle(hStderrRead);
         result.exit_code = -1;
         return result;
     }
@@ -412,7 +491,8 @@ ProcessResult Subprocess::runWithProgress(
     // pipes and read only available bytes; readStop is checked between reads.
     // Keep thread objects outside the try so all failure paths can join them.
     try {
-        stderr_thread = std::thread([hStderrRead, &on_stderr_line, &stderr_mutex, &stderr_line_buf, &readStop, &readerFailed, &outputTruncated]() {
+        stderr_thread = std::thread([hStderrRead, &on_stderr_line, &stderr_mutex, &stderr_line_buf, &readStop, &readerFailed, &outputTruncated, &readersDone]() {
+            ReaderCompletion completion{readersDone};
             try {
                 char buf[4096];
                 while (!readStop.load()) {
@@ -443,7 +523,7 @@ ProcessResult Subprocess::runWithProgress(
                                 line.swap(stderr_line_buf);  // 移动而非拷贝
                             }
                             if (!line.empty() && line.back() == '\r') line.pop_back();
-                            if (!line.empty()) {
+                            if (!line.empty() && on_stderr_line) {
                                 try {
                                     on_stderr_line(line);
                                 } catch (...) {
@@ -468,7 +548,8 @@ ProcessResult Subprocess::runWithProgress(
         });
 
         // stdout 读取线程
-        stdout_thread = std::thread([hStdoutRead, &stdout_data, &readStop, &readerFailed, &outputTruncated]() {
+        stdout_thread = std::thread([hStdoutRead, &stdout_data, &readStop, &readerFailed, &outputTruncated, &readersDone]() {
+            ReaderCompletion completion{readersDone};
             try {
                 char buf[4096];
                 while (!readStop.load()) {
@@ -507,15 +588,15 @@ ProcessResult Subprocess::runWithProgress(
                 break;
             }
 
-            DWORD exit_code = STILL_ACTIVE;
-            if (!GetExitCodeProcess(pi.hProcess, &exit_code)) {
-                result.exit_code = -1;
+            // STILL_ACTIVE (259) is also a valid real exit code. Only a
+            // signaled process handle establishes that the process exited.
+            const DWORD processState = WaitForSingleObject(pi.hProcess, 0);
+            if (processState == WAIT_OBJECT_0) {
+                DWORD exit_code = 0;
+                if (GetExitCodeProcess(pi.hProcess, &exit_code)) result.exit_code = (int)exit_code;
                 break;
             }
-            if (exit_code != STILL_ACTIVE) {
-                result.exit_code = (int)exit_code;
-                break;
-            }
+            if (processState != WAIT_TIMEOUT) { result.exit_code = -1; break; }
 
             // 真实暂停：挂起整个 ffmpeg 进程（CPU 归零、不再产出），恢复时解挂。
             const bool wantPaused = currentTaskPaused();
@@ -567,14 +648,21 @@ ProcessResult Subprocess::runWithProgress(
         WaitForSingleObject(pi.hProcess, 3000);
         result.exit_code = -1;
     }
+    // Let both readers consume buffered tail bytes after a normal exit. A
+    // descendant retaining a writer must still not keep joins alive forever.
+    if (result.exit_code != -1) {
+        const auto drainDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+        while (readersDone.load() < 2 && !readerFailed.load() && !outputTruncated.load() &&
+               std::chrono::steady_clock::now() < drainDeadline) Sleep(1);
+    }
     readStop.store(true);
     if (stderr_thread.joinable()) stderr_thread.join();
     if (stdout_thread.joinable()) stdout_thread.join();
-    CloseHandle(hStderrRead);
-    CloseHandle(hStdoutRead);
+    closePipeHandle(hStderrRead);
+    closePipeHandle(hStdoutRead);
 
-    CloseHandle(pi.hProcess);
-    CloseHandle(pi.hThread);
+    closePipeHandle(pi.hProcess);
+    closePipeHandle(pi.hThread);
     result.output_truncated = outputTruncated.load();
     if (readerFailed.load() || result.output_truncated) result.exit_code = -1;
 
@@ -614,51 +702,84 @@ static void closeFd(int fd) {
 // O_CLOEXEC 使这些 fd 在 exec 时自动关闭：自己的 stdout 经 dup2 复制到
 // 1/2 不受影响（dup2 出的新 fd 无该标志），而无关兄弟进程再也无法继承。
 static int createCloexecPipe(int fds[2]) {
+    bool created = false;
 #ifdef __linux__
-    if (pipe2(fds, O_CLOEXEC) == 0) return 0;
+    created = pipe2(fds, O_CLOEXEC) == 0;
 #endif
-    // pipe2 不可用（老内核/libc）时的等价回退
-    if (pipe(fds) != 0) return -1;
-    fcntl(fds[0], F_SETFD, FD_CLOEXEC);
-    fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+    if (!created) {
+        if (pipe(fds) != 0) return -1;
+        if (fcntl(fds[0], F_SETFD, FD_CLOEXEC) < 0 ||
+            fcntl(fds[1], F_SETFD, FD_CLOEXEC) < 0) {
+            closeFd(fds[0]); closeFd(fds[1]);
+            return -1;
+        }
+    }
+    // A GUI/service host may have closed 0/1/2. Keep pipe descriptors away
+    // from dup2 targets, or closing a source/read end can close child stdio.
+    for (int i = 0; i < 2; ++i) {
+        if (fds[i] > STDERR_FILENO) continue;
+#ifdef F_DUPFD_CLOEXEC
+        const int moved = fcntl(fds[i], F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+#else
+        const int moved = fcntl(fds[i], F_DUPFD, STDERR_FILENO + 1);
+#endif
+        if (moved < 0) {
+            closeFd(fds[0]); closeFd(fds[1]);
+            return -1;
+        }
+        closeFd(fds[i]);
+        fds[i] = moved;
+#ifndef F_DUPFD_CLOEXEC
+        if (fcntl(moved, F_SETFD, FD_CLOEXEC) < 0) {
+            closeFd(fds[0]); closeFd(fds[1]);
+            return -1;
+        }
+#endif
+    }
     return 0;
 }
 
-// 进程退出后的剩余输出排空：带总时长上限。
-// 正常情况下（配合 O_CLOEXEC）读端立即 EOF，一次循环即返回；
-// 上限只是防御性兜底，避免任何遗留写端把调用线程永久卡死。
-static constexpr int kPostExitDrainMs = 15000;
-
-static void drainFdBounded(int fd, std::string& out, bool& truncated,
-                           std::chrono::steady_clock::time_point deadline) {
-    char buf[4096];
-    while (true) {
-        ssize_t n = read(fd, buf, sizeof(buf) - 1);
-        if (n > 0) {
-            if (out.size() + (size_t)n > kMaxOutputBytes) {
-                out.append(buf, std::min<size_t>((size_t)n, kMaxOutputBytes - out.size()));
-                truncated = true;
-                continue;
+// Covers throwing output allocations as well as early parent-side failures.
+// Destruction performs no allocation and never invokes caller callbacks.
+class PosixChildResources {
+public:
+    PosixChildResources(pid_t pid, int stdoutFd, int stderrFd) noexcept
+        : pid_(pid), stdoutFd_(stdoutFd), stderrFd_(stderrFd) {}
+    PosixChildResources(const PosixChildResources&) = delete;
+    PosixChildResources& operator=(const PosixChildResources&) = delete;
+    ~PosixChildResources() noexcept {
+        if (pid_ > 0) {
+            pid_t waited;
+            do { waited = waitpid(pid_, nullptr, WNOHANG); } while (waited < 0 && errno == EINTR);
+            if (waited == 0) {
+                kill(pid_, SIGKILL);
+                while (waitpid(pid_, nullptr, 0) < 0 && errno == EINTR) {}
             }
-            out.append(buf, n);
-            continue;
         }
-        if (n == 0) return;                    // 真 EOF：全部读完
-        if (errno == EINTR) continue;
-        if (errno == EAGAIN || errno == EWOULDBLOCK) {
-            // 非阻塞 fd 暂无数据：短暂等待后重试，超过上限即放弃
-            if (std::chrono::steady_clock::now() >= deadline) return;
-            struct pollfd pfd = {fd, POLLIN | POLLHUP | POLLERR, 0};
-            poll(&pfd, 1, 50);
-            continue;
-        }
-        return;                                 // EINTR 以外/真实错误：放弃
+        closePipes();
     }
+    void reaped() noexcept { pid_ = -1; }
+    void closePipes() noexcept {
+        closeFd(stdoutFd_); stdoutFd_ = -1;
+        closeFd(stderrFd_); stderrFd_ = -1;
+    }
+private:
+    pid_t pid_;
+    int stdoutFd_, stderrFd_;
+};
+
+static bool setNonblocking(int fd) {
+    const int flags = fcntl(fd, F_GETFL);
+    return flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
 }
 
-ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_sec) {
+// A descendant may retain a pipe writer after the direct child exits.
+static constexpr int kPostExitDrainMs = 250;
+
+ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_sec,
+                              const std::function<bool()>& isCancelled) {
     ProcessResult result;
-    if (cmd.empty()) { result.exit_code = -1; return result; }
+    if (cmd.empty() || cancellationRequested(isCancelled)) { result.exit_code = -1; return result; }
 
     // No allocation after fork in a multithreaded host, or after opening fds.
     std::vector<char*> argv;
@@ -690,16 +811,14 @@ ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_s
         // 子进程
         close(stdout_pipe[0]);
         close(stderr_pipe[0]);
-        dup2(stdout_pipe[1], STDOUT_FILENO);
-        dup2(stderr_pipe[1], STDERR_FILENO);
+        if (dup2(stdout_pipe[1], STDOUT_FILENO) < 0 ||
+            dup2(stderr_pipe[1], STDERR_FILENO) < 0) _exit(127);
         close(stdout_pipe[1]);
         close(stderr_pipe[1]);
 
         int devnull = open("/dev/null", O_RDONLY);
-        if (devnull >= 0) {
-            dup2(devnull, STDIN_FILENO);
-            close(devnull);
-        }
+        if (devnull < 0 || dup2(devnull, STDIN_FILENO) < 0) _exit(127);
+        if (devnull != STDIN_FILENO) close(devnull);
 
         execvp(argv[0], argv.data());
         _exit(127);
@@ -709,96 +828,60 @@ ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_s
     close(stdout_pipe[1]);
     close(stderr_pipe[1]);
 
-    // 设置非阻塞
-    fcntl(stdout_pipe[0], F_SETFL, fcntl(stdout_pipe[0], F_GETFL) | O_NONBLOCK);
-    fcntl(stderr_pipe[0], F_SETFL, fcntl(stderr_pipe[0], F_GETFL) | O_NONBLOCK);
+    PosixChildResources resources(pid, stdout_pipe[0], stderr_pipe[0]);
+    if (!setNonblocking(stdout_pipe[0]) || !setNonblocking(stderr_pipe[0])) return result;
 
-    std::string stdout_data, stderr_data;
-    char buf[4096];
-
-    auto start = std::chrono::steady_clock::now();
+    bool open[2] = {true, true};
     bool child_exited = false;
-    bool truncated = false;
-
-    while (!child_exited) {
-        struct pollfd fds[2];
-        fds[0] = {stdout_pipe[0], POLLIN, 0};
-        fds[1] = {stderr_pipe[0], POLLIN, 0};
-        poll(fds, 2, 10);
-
-        if (fds[0].revents & POLLIN) {
-            ssize_t n;
-            while ((n = read(stdout_pipe[0], buf, sizeof(buf) - 1)) > 0) {
-                if (stdout_data.size() + (size_t)n > kMaxOutputBytes) {
-                    stdout_data.append(buf, std::min<size_t>((size_t)n, kMaxOutputBytes - stdout_data.size()));
-                } else {
-                    stdout_data.append(buf, n);
-                }
-                if (stdout_data.size() >= kMaxOutputBytes) {
-                    truncated = true;
-                    kill(pid, SIGKILL);
-                    waitpid(pid, nullptr, 0);
-                    child_exited = true;
-                    break;
-                }
-            }
-        }
-        if (fds[1].revents & POLLIN) {
-            ssize_t n;
-            while ((n = read(stderr_pipe[0], buf, sizeof(buf) - 1)) > 0) {
-                if (stderr_data.size() + (size_t)n > kMaxOutputBytes) {
-                    stderr_data.append(buf, std::min<size_t>((size_t)n, kMaxOutputBytes - stderr_data.size()));
-                } else {
-                    stderr_data.append(buf, n);
-                }
-                if (stderr_data.size() >= kMaxOutputBytes) {
-                    truncated = true;
-                    kill(pid, SIGKILL);
-                    waitpid(pid, nullptr, 0);
-                    child_exited = true;
-                    break;
-                }
-            }
-        }
-        if (child_exited) break;
-
-        int status;
-        pid_t w = waitpid(pid, &status, WNOHANG);
-        if (w > 0) {
-            if (WIFEXITED(status)) result.exit_code = WEXITSTATUS(status);
-            // 子进程被信号终止：用负的信号编号传递，调用方可分辨
-            //   exit_code == -11 -> SIGSEGV、-6 -> SIGABRT、-9 -> SIGKILL 等
-            // 之前统一写成 -1，会把 SIGSEGV 等关键信息隐藏掉，前端就只能笼统报"执行失败-1"。
-            else if (WIFSIGNALED(status)) result.exit_code = -WTERMSIG(status);
-            child_exited = true;
-            break;
-        }
-
-        if (timeout_sec > 0) {
-            auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
-                std::chrono::steady_clock::now() - start).count();
-            if (elapsed >= timeout_sec) {
+    const auto start = std::chrono::steady_clock::now();
+    auto drainDeadline = start;
+    while (true) {
+        if (!child_exited) {
+            if (result.output_truncated || cancellationRequested(isCancelled) ||
+                (timeout_sec > 0 && std::chrono::steady_clock::now() - start >= std::chrono::seconds(timeout_sec))) {
                 kill(pid, SIGKILL);
-                waitpid(pid, nullptr, 0);
+                while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
+                resources.reaped();
                 result.exit_code = -1;
                 child_exited = true;
-                break;
+            } else {
+                int status = 0;
+                const pid_t w = waitpid(pid, &status, WNOHANG);
+                if (w == pid || (w < 0 && errno != EINTR)) {
+                    if (w == pid && WIFEXITED(status)) result.exit_code = WEXITSTATUS(status);
+                    else if (w == pid && WIFSIGNALED(status)) result.exit_code = -WTERMSIG(status);
+                    resources.reaped();
+                    child_exited = true;
+                }
             }
+            if (child_exited) drainDeadline = std::chrono::steady_clock::now() +
+                std::chrono::milliseconds(kPostExitDrainMs);
+        }
+        // Check the deadline even when a descendant produces continuous output.
+        if (child_exited && ((!open[0] && !open[1]) ||
+            std::chrono::steady_clock::now() >= drainDeadline)) break;
+        struct pollfd fds[2] = {
+            {open[0] ? stdout_pipe[0] : -1, POLLIN, 0},
+            {open[1] ? stderr_pipe[0] : -1, POLLIN, 0}
+        };
+        poll(fds, 2, 10);
+        // One read per stream keeps cancellation and stderr from starving.
+        for (int i = 0; i < 2; ++i) {
+            if (!open[i] || !fds[i].revents) continue;
+            char buf[4096];
+            const ssize_t n = read(fds[i].fd, buf, sizeof(buf));
+            if (n == 0 || (n < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK)) {
+                open[i] = false;
+                continue;
+            }
+            if (n <= 0) continue;
+            auto& output = i == 0 ? result.stdout_output : result.stderr_output;
+            const size_t room = kMaxOutputBytes - output.size();
+            output.append(buf, std::min<size_t>(room, n));
+            if (static_cast<size_t>(n) > room) result.output_truncated = true;
         }
     }
-
-    // 读取剩余数据（带上限：见 drainFdBounded 注释，防止遗留写端导致永久阻塞）
-    const auto drainDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kPostExitDrainMs);
-    drainFdBounded(stdout_pipe[0], stdout_data, truncated, drainDeadline);
-    drainFdBounded(stderr_pipe[0], stderr_data, truncated, drainDeadline);
-
-    result.stdout_output = stdout_data;
-    result.stderr_output = stderr_data;
-    result.output_truncated = truncated;
-
-    closeFd(stdout_pipe[0]);
-    closeFd(stderr_pipe[0]);
-
+    if (result.output_truncated) result.exit_code = -1;
     return result;
 }
 
@@ -809,7 +892,7 @@ ProcessResult Subprocess::runWithProgress(
     int timeout_sec) {
 
     ProcessResult result;
-    if (cmd.empty()) { result.exit_code = -1; return result; }
+    if (cmd.empty() || cancellationRequested(isCancelled)) { result.exit_code = -1; return result; }
 
     // No allocation after fork in a multithreaded host, or after opening fds.
     std::vector<char*> argv;
@@ -844,16 +927,14 @@ ProcessResult Subprocess::runWithProgress(
         // 子进程
         close(stdout_pipe[0]);
         close(stderr_pipe[0]);
-        dup2(stdout_pipe[1], STDOUT_FILENO);
-        dup2(stderr_pipe[1], STDERR_FILENO);
+        if (dup2(stdout_pipe[1], STDOUT_FILENO) < 0 ||
+            dup2(stderr_pipe[1], STDERR_FILENO) < 0) _exit(127);
         close(stdout_pipe[1]);
         close(stderr_pipe[1]);
 
         int devnull = open("/dev/null", O_RDONLY);
-        if (devnull >= 0) {
-            dup2(devnull, STDIN_FILENO);
-            close(devnull);
-        }
+        if (devnull < 0 || dup2(devnull, STDIN_FILENO) < 0) _exit(127);
+        if (devnull != STDIN_FILENO) close(devnull);
 
         execvp(argv[0], argv.data());
         _exit(127);
@@ -865,8 +946,8 @@ ProcessResult Subprocess::runWithProgress(
 
     // One nonblocking reader loop avoids two extra threads per task and lets
     // cancellation/exit bound the drain even when descendants retain pipe writers.
-    fcntl(stdout_pipe[0], F_SETFL, fcntl(stdout_pipe[0], F_GETFL) | O_NONBLOCK);
-    fcntl(stderr_pipe[0], F_SETFL, fcntl(stderr_pipe[0], F_GETFL) | O_NONBLOCK);
+    PosixChildResources resources(pid, stdout_pipe[0], stderr_pipe[0]);
+    if (!setNonblocking(stdout_pipe[0]) || !setNonblocking(stderr_pipe[0])) return result;
     std::string stderr_line;
     bool open[2] = {true, true};
     bool exited = false;
@@ -880,7 +961,7 @@ ProcessResult Subprocess::runWithProgress(
     auto drainDeadline = start;
     auto emit = [&]() {
         if (!stderr_line.empty()) {
-            try { if (on_stderr_line) on_stderr_line(stderr_line); } catch (...) {}
+            try { if (!truncated && on_stderr_line) on_stderr_line(stderr_line); } catch (...) {}
             stderr_line.clear();
         }
     };
@@ -893,6 +974,7 @@ ProcessResult Subprocess::runWithProgress(
         }
         kill(pid, SIGKILL);
         while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
+        resources.reaped();
         result.exit_code = -1;
         exited = true;
         drainDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
@@ -922,6 +1004,7 @@ ProcessResult Subprocess::runWithProgress(
                 if (w == pid || (w < 0 && errno != EINTR)) {
                     if (w == pid && WIFEXITED(status)) result.exit_code = WEXITSTATUS(status);
                     else if (w == pid && WIFSIGNALED(status)) result.exit_code = -WTERMSIG(status);
+                    resources.reaped();
                     exited = true;
                     drainDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
                 }
@@ -940,6 +1023,7 @@ ProcessResult Subprocess::runWithProgress(
                 if (w == pid || (w < 0 && errno != EINTR)) {
                     if (w == pid && WIFEXITED(status)) result.exit_code = WEXITSTATUS(status);
                     else if (w == pid && WIFSIGNALED(status)) result.exit_code = -WTERMSIG(status);
+                    resources.reaped();
                     exited = true;
                     drainDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
                 }
@@ -976,8 +1060,7 @@ ProcessResult Subprocess::runWithProgress(
             }
         }
     }
-    closeFd(stdout_pipe[0]);
-    closeFd(stderr_pipe[0]);
+    resources.closePipes();
     emit();
     result.output_truncated = truncated;
     if (truncated) result.exit_code = -1;

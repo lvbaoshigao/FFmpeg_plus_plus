@@ -3,6 +3,7 @@
 #include "installer.h"
 #include <sstream>
 #include <mutex>
+#include <stdexcept>
 
 namespace ffmpegpp {
 
@@ -164,61 +165,94 @@ std::vector<std::string> parseHwAccels(const std::string& output) {
 
 } // namespace
 
-json queryFFmpegFeatures() {
-    // 结果缓存：6 个子进程查询开销大，且同一 ffmpeg 版本下结果不变。
-    // setFFmpegPaths 更换了二进制后，调用方重启进程即可（或后续按版本号失效）。
+json queryFFmpegFeatures(const std::function<bool()>& isCancelled) {
+    bool cancelled = false;
+    const auto cancel = [&] {
+        if (!cancelled && isCancelled) {
+            try { cancelled = isCancelled(); } catch (...) { cancelled = true; }
+        }
+        return cancelled;
+    };
+    const auto checkCancelled = [&] {
+        if (cancel()) throw std::runtime_error("任务已取消");
+    };
+    checkCancelled();
+    // Keep all six queries bound to one executable, including during set_paths.
+    const auto ffmpeg = getFFmpegPath();
     static std::mutex cacheMutex;
     static json cached;
+    static std::string cachedPath;
     static bool cachedReady = false;
+    json result = json::object();
+    bool cacheHit = false;
+    // Cancellation callbacks are external code and may reenter this function.
+    checkCancelled();
     {
         std::lock_guard<std::mutex> lock(cacheMutex);
-        if (cachedReady) return cached;
+        if (cachedReady && cachedPath == ffmpeg) {
+            result = cached;
+            cacheHit = true;
+        }
     }
+    checkCancelled();
+    if (cacheHit) return result;
 
-    json result;
+    bool complete = true;
+    const auto succeeded = [&](const ProcessResult& pr) {
+        const bool ok = pr.exit_code == 0 && !pr.output_truncated;
+        complete = complete && ok;
+        return ok;
+    };
 
-    // 使用 -encoders / -decoders（比 -codecs 更清晰）
-    auto enc_pr = Subprocess::run({getFFmpegPath(), "-encoders"}, 10);
-    if (enc_pr.exit_code == 0) {
-        result["encoders_video"] = parseCodecsByType(enc_pr.stdout_output, 'V');
-        result["encoders_audio"] = parseCodecsByType(enc_pr.stdout_output, 'A');
-    }
+    const auto query = [&](const char* option) {
+        checkCancelled();
+        auto pr = Subprocess::run({ffmpeg, option}, 10, cancel);
+        checkCancelled();
+        return pr;
+    };
 
-    auto dec_pr = Subprocess::run({getFFmpegPath(), "-decoders"}, 10);
-    if (dec_pr.exit_code == 0) {
-        result["decoders_video"] = parseCodecsByType(dec_pr.stdout_output, 'V');
-        result["decoders_audio"] = parseCodecsByType(dec_pr.stdout_output, 'A');
-    }
-
-    // 格式（容器）
-    auto fmt_pr = Subprocess::run({getFFmpegPath(), "-formats"}, 10);
-    if (fmt_pr.exit_code == 0) {
-        result["formats"] = parseFormats(fmt_pr.stdout_output);
-    }
-
-    // 滤镜
-    auto flt_pr = Subprocess::run({getFFmpegPath(), "-filters"}, 10);
-    if (flt_pr.exit_code == 0) {
-        result["filters"] = parseFilters(flt_pr.stdout_output);
-    }
-
-    // 协议
-    auto pro_pr = Subprocess::run({getFFmpegPath(), "-protocols"}, 10);
-    if (pro_pr.exit_code == 0) {
-        result["protocols"] = parseProtocols(pro_pr.stdout_output);
-    }
-
-    // 硬件加速
-    auto hw_pr = Subprocess::run({getFFmpegPath(), "-hwaccels"}, 10);
-    if (hw_pr.exit_code == 0) {
-        result["hwaccels"] = parseHwAccels(hw_pr.stdout_output);
-    }
-
+    // Each process output is released before starting the next query.
     {
+        const auto pr = query("-encoders");
+        if (succeeded(pr)) {
+            result["encoders_video"] = parseCodecsByType(pr.stdout_output, 'V');
+            result["encoders_audio"] = parseCodecsByType(pr.stdout_output, 'A');
+        }
+    }
+    {
+        const auto pr = query("-decoders");
+        if (succeeded(pr)) {
+            result["decoders_video"] = parseCodecsByType(pr.stdout_output, 'V');
+            result["decoders_audio"] = parseCodecsByType(pr.stdout_output, 'A');
+        }
+    }
+    {
+        const auto pr = query("-formats");
+        if (succeeded(pr)) result["formats"] = parseFormats(pr.stdout_output);
+    }
+    {
+        const auto pr = query("-filters");
+        if (succeeded(pr)) result["filters"] = parseFilters(pr.stdout_output);
+    }
+    {
+        const auto pr = query("-protocols");
+        if (succeeded(pr)) result["protocols"] = parseProtocols(pr.stdout_output);
+    }
+    {
+        const auto pr = query("-hwaccels");
+        if (succeeded(pr)) result["hwaccels"] = parseHwAccels(pr.stdout_output);
+    }
+
+    // A missing tool, timeout or truncated output must be retryable.
+    checkCancelled();
+    if (complete) {
+        checkCancelled();
         std::lock_guard<std::mutex> lock(cacheMutex);
         cached = result;
+        cachedPath = ffmpeg;
         cachedReady = true;
     }
+    checkCancelled();
     return result;
 }
 
