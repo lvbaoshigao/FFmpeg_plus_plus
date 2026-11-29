@@ -1,6 +1,8 @@
-"""Exercise subtitle metadata through the real ffprobe/FFI request path."""
+"""Exercise media metadata and list inputs through real FFmpeg/FFI requests."""
 import ctypes
+from fractions import Fraction
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -54,6 +56,48 @@ def main():
             assert subtitle["language"] == "zho", subtitle
             assert subtitle["title"] == "Chinese captions", subtitle
             print("real ffprobe subtitle language/title preserved through FFI")
+
+            request("list-temp-dir", "set_paths", {"temp_dir": str(root)})
+            # Relative names belong to the caller directory, even though FFmpeg
+            # resolves ffconcat entries relative to its private list file.
+            caller_directory = root / "caller's media"
+            caller_directory.mkdir()
+            original_directory = Path.cwd()
+            try:
+                os.chdir(caller_directory)
+                relative_media = Path("relative-input.mkv")
+                relative_media.write_bytes(media.read_bytes())
+                combined = request("relative-concat", "concat", {
+                    "files": [str(relative_media), str(relative_media)],
+                    "output": str(root / "combined.mkv"),
+                })
+                assert Path(combined["output_path"]).is_file(), combined
+
+                frames = []
+                for index in range(3):
+                    frame = Path(f"frame-{index}.ppm")
+                    frame.write_bytes(b"P6\n16 16\n255\n" + bytes([index * 100, 0, 0]) * 256)
+                    frames.append(str(frame))
+                for frame_rate in (2, 30, 60, 30000 / 1001):
+                    output = root / f"sequence-{frame_rate}.mp4"
+                    request(f"image-sequence-{frame_rate}", "image_sequence", {
+                        "files": frames, "framerate": frame_rate, "output": str(output),
+                    })
+                    details = json.loads(subprocess.run([
+                        ffprobe, "-v", "error", "-select_streams", "v:0",
+                        "-show_entries", "stream=nb_frames,avg_frame_rate,duration:frame=best_effort_timestamp_time",
+                        "-of", "json", str(output),
+                    ], check=True, capture_output=True, text=True, timeout=10).stdout)
+                    stream = details["streams"][0]
+                    assert int(stream["nb_frames"]) == len(frames), details
+                    assert abs(float(Fraction(stream["avg_frame_rate"])) - frame_rate) < 1e-5, details
+                    assert abs(float(stream["duration"]) - len(frames) / frame_rate) < 1e-5, details
+                    times = [float(frame["best_effort_timestamp_time"]) for frame in details["frames"]]
+                    assert all(abs(time - index / frame_rate) < 1e-5
+                               for index, time in enumerate(times)), details
+            finally:
+                os.chdir(original_directory)
+            print("relative list inputs and exact image sequence frame count/timing preserved through FFI")
         finally:
             backend.ffmpegpp_shutdown()
 

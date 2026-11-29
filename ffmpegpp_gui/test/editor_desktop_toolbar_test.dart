@@ -18,7 +18,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
 const _toolbarKey = ValueKey('editor-desktop-toolbar');
-const _formatKey = ValueKey('editor-desktop-write-format');
 const _saveKey = ValueKey('editor-desktop-save');
 const _probeTooltip = 'Probe: hover ports to inspect signals';
 const _logicTooltip = 'Hide logic (control wires, gates, logic ports)';
@@ -171,7 +170,6 @@ Future<void> _layout(WidgetTester tester) async {
 }
 
 Finder get _toolbar => find.byKey(_toolbarKey);
-Finder get _format => find.byKey(_formatKey);
 Finder get _save => find.byKey(_saveKey);
 Finder _canvasBar() => find
     .ancestor(
@@ -237,12 +235,13 @@ void main() {
   });
 
   testWidgets(
-    'expanded toolbar groups consistent targets and localizes format',
+    'expanded toolbar groups consistent targets without format badge',
     (tester) async {
       await _mount(tester, language: 'zh');
-      expect(find.text('新版'), findsOneWidget);
-      expect(find.text('旧版'), findsNothing);
-      expect(find.text('legacy'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('editor-desktop-write-format')),
+        findsNothing,
+      );
       expect(
         find.byKey(const ValueKey('editor-desktop-edit-actions')),
         findsOneWidget,
@@ -260,15 +259,10 @@ void main() {
         expect(size.width, inInclusiveRange(32, 36));
         expect(size.height, inInclusiveRange(32, 36));
       }
-      expect(tester.getSize(_format).height, inInclusiveRange(32, 36));
       if (!Platform.isWindows) {
         expect(
           find.descendant(of: _save, matching: find.text('保存')),
           findsOneWidget,
-        );
-        expect(
-          tester.getRect(_format).right,
-          lessThan(tester.getRect(_save).left),
         );
       }
       expect(tester.takeException(), isNull);
@@ -276,12 +270,12 @@ void main() {
   );
 
   testWidgets(
-    'editor exports only the current format without beta or legacy selection',
+    'export remains fixed to current format without a toolbar badge',
     (tester) async {
       await _mount(tester);
       expect(
-        find.descendant(of: _format, matching: find.text('New')),
-        findsOneWidget,
+        find.byKey(const ValueKey('editor-desktop-write-format')),
+        findsNothing,
       );
       expect(find.textContaining('Beta'), findsNothing);
       await tester.tap(find.byTooltip('Export Config'));
@@ -297,8 +291,8 @@ void main() {
       await tester.tap(find.text('Cancel'));
       await _layout(tester);
       expect(
-        find.descendant(of: _format, matching: find.text('New')),
-        findsOneWidget,
+        find.byKey(const ValueKey('editor-desktop-write-format')),
+        findsNothing,
       );
       expect(tester.takeException(), isNull);
     },
@@ -443,7 +437,7 @@ void main() {
   });
 
   testWidgets(
-    'format and primary save stay reachable at expanded width limits',
+    'toolbar actions and primary save stay reachable at expanded width limits',
     (tester) async {
       final harness = await _mount(tester);
       for (final scenario in [
@@ -457,14 +451,9 @@ void main() {
           textScale: scenario.scale,
         );
         final bounds = tester.getRect(_toolbar);
-        expect(_format.hitTestable(), findsOneWidget);
         if (!Platform.isWindows) {
           expect(_save.hitTestable(), findsOneWidget);
           expect(tester.getRect(_save).right, lessThanOrEqualTo(bounds.right));
-          expect(
-            tester.getRect(_format).right,
-            lessThan(tester.getRect(_save).left),
-          );
         }
         expect(tester.takeException(), isNull);
       }
@@ -482,10 +471,9 @@ void main() {
       await _canvasWidth(tester, harness, 599);
       await tester.tap(find.byTooltip('More actions'));
       await _layout(tester);
-      await tester.ensureVisible(_format);
       expect(
-        find.descendant(of: _format, matching: find.text('New')),
-        findsOneWidget,
+        find.byKey(const ValueKey('editor-desktop-write-format')),
+        findsNothing,
       );
       final importAction = find.byTooltip('Load Config');
       await tester.ensureVisible(importAction);

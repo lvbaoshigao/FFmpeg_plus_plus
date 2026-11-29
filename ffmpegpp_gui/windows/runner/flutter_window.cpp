@@ -12,6 +12,7 @@
 #include <flutter/standard_method_codec.h>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "native_crash_handler.h"
 // 独立面板窗口（desktop_multi_window）：每个子窗口是**独立的 Flutter 引擎**，
 // 插件不会自动注册进去。必须在这个回调里给新引擎再跑一遍 RegisterPlugins，
 // 否则子窗口里 window_manager / desktop_drop 等全部调不动。
@@ -117,20 +118,16 @@ class AppDropTarget : public IDropTarget {
     STGMEDIUM stg;
     if (pDataObj->QueryGetData(&fmt) == S_OK &&
         pDataObj->GetData(&fmt, &stg) == S_OK) {
-      PVOID data = GlobalLock(stg.hGlobal);
-      if (data) {
-        UINT count = DragQueryFileW(reinterpret_cast<HDROP>(data),
-                                    0xFFFFFFFF, nullptr, 0);
-        DropLog("OLE Drop %u files", count);
-        for (UINT i = 0; i < count; i++) {
-          UINT len = DragQueryFileW(reinterpret_cast<HDROP>(data),
-                                    i, nullptr, 0);
-          std::wstring path(len + 1, L'\0');
-          DragQueryFileW(reinterpret_cast<HDROP>(data), i, &path[0], len + 1);
-          path.resize(len);
-          list.push_back(flutter::EncodableValue(WideToUtf8(path)));
-        }
-        GlobalUnlock(stg.hGlobal);
+      // DragQueryFileW takes the CF_HDROP handle, not a GlobalLock pointer.
+      HDROP drop = reinterpret_cast<HDROP>(stg.hGlobal);
+      UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+      DropLog("OLE Drop %u files", count);
+      for (UINT i = 0; i < count; i++) {
+        UINT len = DragQueryFileW(drop, i, nullptr, 0);
+        std::wstring path(len + 1, L'\0');
+        DragQueryFileW(drop, i, &path[0], len + 1);
+        path.resize(len);
+        list.push_back(flutter::EncodableValue(WideToUtf8(path)));
       }
       ReleaseStgMedium(&stg);
     }
@@ -151,7 +148,10 @@ class AppDropTarget : public IDropTarget {
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
 
-FlutterWindow::~FlutterWindow() {}
+FlutterWindow::~FlutterWindow() {
+  // The base destructor cannot dispatch to this OnDestroy after members die.
+  Destroy();
+}
 
 bool FlutterWindow::OnCreate() {
   if (!Win32Window::OnCreate()) {
@@ -162,18 +162,24 @@ bool FlutterWindow::OnCreate() {
 
   RECT frame = GetClientArea();
 
+  NativeCrashBreadcrumb(L"Main Flutter engine/view creation starting");
   flutter_controller_ = std::make_unique<flutter::FlutterViewController>(
       frame.right - frame.left, frame.bottom - frame.top, project_);
   if (!flutter_controller_->engine() || !flutter_controller_->view()) {
+    NativeCrashBreadcrumb(L"Main Flutter engine/view creation failed");
     DropLog("FlutterViewController FAILED");
     return false;
   }
+  NativeCrashBreadcrumb(L"Main Flutter engine/view created; registering plugins");
   RegisterPlugins(flutter_controller_->engine());
+  NativeCrashBreadcrumb(L"Main Flutter plugins registered");
   DesktopMultiWindowSetWindowCreatedCallback([](void* controller) {
+    NativeCrashBreadcrumb(L"Secondary Flutter engine created; registering plugins");
     auto* flutter_view_controller =
         reinterpret_cast<flutter::FlutterViewController*>(controller);
     auto* registry = flutter_view_controller->engine();
     RegisterPlugins(registry);
+    NativeCrashBreadcrumb(L"Secondary Flutter plugins registered");
   });
 
   HWND child = flutter_controller_->view()->GetNativeWindow();
@@ -187,10 +193,11 @@ bool FlutterWindow::OnCreate() {
       &flutter::StandardMethodCodec::GetInstance());
 
   // --- Primary: OLE IDropTarget on child window ---
-  OleInitialize(nullptr);
+  ole_initialized_ = SUCCEEDED(OleInitialize(nullptr));
   RevokeDragDrop(child);
   auto* target = new AppDropTarget(drop_channel_.get(), child);
   HRESULT hr = RegisterDragDrop(child, target);
+  if (SUCCEEDED(hr)) child_drop_window_ = child;
   DropLog("RegisterDragDrop(child) = 0x%08lx", hr);
   target->Release();
 
@@ -198,6 +205,7 @@ bool FlutterWindow::OnCreate() {
   RevokeDragDrop(top);
   auto* target2 = new AppDropTarget(drop_channel_.get(), top);
   hr = RegisterDragDrop(top, target2);
+  if (SUCCEEDED(hr)) top_drop_window_ = top;
   DropLog("RegisterDragDrop(top) = 0x%08lx", hr);
   target2->Release();
 
@@ -219,16 +227,36 @@ bool FlutterWindow::OnCreate() {
   });
   flutter_controller_->ForceRedraw();
 
+  NativeCrashBreadcrumb(L"Main Flutter window initialization finished");
   DropLog("===== OnCreate END =====");
   return true;
 }
 
 void FlutterWindow::OnDestroy() {
+  if (!flutter_controller_ && !drop_channel_ && !ole_initialized_) {
+    Win32Window::OnDestroy();
+    return;
+  }
+  NativeCrashBreadcrumb(L"Main Flutter window teardown starting");
   DropLog("OnDestroy");
-  if (flutter_controller_) {
-    flutter_controller_ = nullptr;
+  // OLE callbacks and WM_DROPFILES must lose access to the channel before its
+  // messenger/engine is destroyed. Revoke while both HWNDs are still known.
+  const HWND child_drop_window = child_drop_window_;
+  const HWND top_drop_window = top_drop_window_;
+  child_drop_window_ = nullptr;
+  top_drop_window_ = nullptr;
+  if (child_drop_window) RevokeDragDrop(child_drop_window);
+  if (top_drop_window) RevokeDragDrop(top_drop_window);
+  drop_channel_.reset();
+  NativeCrashBreadcrumb(L"Main Flutter engine teardown starting");
+  flutter_controller_.reset();
+  NativeCrashBreadcrumb(L"Main Flutter engine teardown finished");
+  if (ole_initialized_) {
+    ole_initialized_ = false;
+    OleUninitialize();
   }
   Win32Window::OnDestroy();
+  NativeCrashBreadcrumb(L"Main Flutter window teardown finished");
 }
 
 LRESULT

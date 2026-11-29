@@ -84,7 +84,7 @@ final class _HistoryOverrides extends IOOverrides {
   @override
   File createFile(String path) {
     if (path == file.path) return file;
-    if (path == '${file.path}.tmp') {
+    if (path.startsWith('${file.path}.') && path.endsWith('.tmp')) {
       return _SavedFile(path, (text) {
         savedData = jsonDecode(text) as Map<String, dynamic>;
       });

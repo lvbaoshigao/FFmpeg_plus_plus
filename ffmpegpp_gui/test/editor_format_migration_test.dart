@@ -229,11 +229,8 @@ void main() {
       expect(_ids(state), {'imported-in', 'imported-out'});
       expect(state.native.imported.toJson(), originalImport);
       expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('editor-desktop-write-format')),
-          matching: find.text('New'),
-        ),
-        findsOneWidget,
+        find.byKey(const ValueKey('editor-desktop-write-format')),
+        findsNothing,
       );
       expect(find.textContaining('Beta'), findsNothing);
       await tester.tap(find.byTooltip('Export Config'));

@@ -773,12 +773,12 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
     case DLL_THREAD_DETACH:
         break;
     case DLL_PROCESS_DETACH:
-        // [FIX S-4] lpReserved == nullptr 表示 FreeLibrary 显式卸载，进程仍存活，
-        // 可安全做 C++ 收尾：置位退出标志并正确 join worker 与辅助线程，避免被
-        // detach 的 worker 在静态对象（g_inputQueue/g_inputCv/JsonWriter 队列等）
-        // 析构后继续访问已销毁的互斥量/条件变量/队列导致 UAF（退出时偶发崩溃/死锁）。
-        // lpReserved != nullptr 表示进程正在终止，CRT 与 C++ 静态对象可能已被销毁，
-        // 任何静态对象/分配器访问都是 UB，必须直接返回，不做任何收尾。
+        // lpReserved == nullptr 表示 FreeLibrary 显式卸载。宿主必须先在 DllMain
+        // 之外调用 ffmpegpp_shutdown，再调用 FreeLibrary，确保工作线程已经结束。
+        // 此处持有 loader lock，不能保证 join 活线程安全：线程退出也可能等待该锁，
+        // 从而与卸载线程死锁。以下兜底不能替代宿主的显式 shutdown；detach 活线程
+        // 同样会在库代码/静态对象被释放后造成 UAF。
+        // lpReserved != nullptr 表示进程正在终止，避免再访问 C++ 静态对象或等待线程。
         if (lpReserved == nullptr && g_running.load()) {
             g_shutdownFlag.store(true);
             g_cancelFlag.store(true);

@@ -15,7 +15,6 @@ TOOLCHAIN=$NDK/toolchains/llvm/prebuilt/linux-x86_64
 SYSROOT=$TOOLCHAIN/sysroot
 PREFIX=$SYSROOT/usr/local          # 装在 sysroot 内，pkg-config/链接路径天然正确
 API=26
-ARCH=aarch64
 JOBS="${JOBS:-2}"
 
 mkdir -p $BUILD/src $BUILD/binwrap $BUILD/dist

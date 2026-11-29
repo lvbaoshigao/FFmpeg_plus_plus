@@ -3,6 +3,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'android_platform.dart';
 import 'gpu_info.dart';
@@ -149,10 +150,10 @@ class SystemMonitor {
           Int32 Function(Pointer<Int32>, Pointer<Int32>, Pointer<Int32>),
           int Function(Pointer<Int32>, Pointer<Int32>, Pointer<Int32>)>(
           'GetSystemTimes');
-  late final int Function(Pointer<_MemoryStatusEx>) _globalMemoryStatusEx =
+  late final int Function(Pointer<WindowsMemoryStatusEx>) _globalMemoryStatusEx =
       _kernel32.lookupFunction<
-          Int32 Function(Pointer<_MemoryStatusEx>),
-          int Function(Pointer<_MemoryStatusEx>)>(
+          Int32 Function(Pointer<WindowsMemoryStatusEx>),
+          int Function(Pointer<WindowsMemoryStatusEx>)>(
           'GlobalMemoryStatusEx');
 
   /// FILETIME（2×DWORD）→ 100ns 刻度 64 位整数
@@ -186,9 +187,9 @@ class SystemMonitor {
         calloc.free(user);
       }
 
-      final ms = calloc<_MemoryStatusEx>();
+      final ms = calloc<WindowsMemoryStatusEx>();
       try {
-        ms.ref.dwLength = sizeOf<_MemoryStatusEx>();
+        ms.ref.dwLength = sizeOf<WindowsMemoryStatusEx>();
         if (_globalMemoryStatusEx(ms) != 0) {
           ramTotalGb = ms.ref.ullTotalPhys / 1073741824;
           ramUsedGb = (ms.ref.ullTotalPhys - ms.ref.ullAvailPhys) / 1073741824;
@@ -345,6 +346,40 @@ class SystemMonitor {
 
   // ── macOS ──
 
+  static final _macOsMemoryPattern = RegExp(
+    r'^\s*PhysMem:\s+(\d+(?:\.\d+)?)\s*([KMGT]?)B?\s+used\b[^\r\n]*?,\s*(\d+(?:\.\d+)?)\s*([KMGT]?)B?\s+unused\b',
+    caseSensitive: false,
+    multiLine: true,
+  );
+
+  /// Converts top's independently scaled used/unused quantities to GiB.
+  @visibleForTesting
+  static ({double usedGb, double totalGb})? parseMacOsMemory(String output) {
+    final match = _macOsMemoryPattern.firstMatch(output);
+    if (match == null) return null;
+
+    double? inGb(String amount, String unit) {
+      final value = double.tryParse(amount);
+      if (value == null || !value.isFinite) return null;
+      final scale = switch (unit.toUpperCase()) {
+        'T' => 1024.0,
+        'G' => 1.0,
+        'M' => 1 / 1024,
+        'K' => 1 / (1024 * 1024),
+        _ => 1 / (1024 * 1024 * 1024),
+      };
+      final result = value * scale;
+      return result.isFinite ? result : null;
+    }
+
+    final used = inGb(match.group(1)!, match.group(2)!);
+    final unused = inGb(match.group(3)!, match.group(4)!);
+    if (used == null || unused == null || !(used + unused).isFinite) {
+      return null;
+    }
+    return (usedGb: used, totalGb: used + unused);
+  }
+
   Future<void> _updateCpuRamMacOS(int generation) async {
     try {
       final result = await Process.run('top', ['-l', '1', '-n', '0', '-s', '0']);
@@ -356,12 +391,10 @@ class SystemMonitor {
         if (cpuMatch != null) {
           cpuPercent = (100.0 - (double.tryParse(cpuMatch.group(1)!) ?? 0)).clamp(0.0, 100.0).toDouble();
         }
-        // Memory: parse "PhysMem: XXG used (YYM wired, ZZM compressor), AAG unused."
-        final memMatch = RegExp(r'PhysMem:\s+(\d+\.?\d*)\w?\s+used.*?(\d+\.?\d*)\w?\s+unused').firstMatch(output);
-        if (memMatch != null) {
-          ramUsedGb = double.tryParse(memMatch.group(1)!) ?? 0;
-          final unused = double.tryParse(memMatch.group(2)!) ?? 0;
-          ramTotalGb = ramUsedGb + unused;
+        final memory = parseMacOsMemory(output);
+        if (memory != null) {
+          ramUsedGb = memory.usedGb;
+          ramTotalGb = memory.totalGb;
           if (ramTotalGb > 0) ramPercent = ramUsedGb / ramTotalGb * 100;
         }
       }
@@ -384,11 +417,14 @@ class SystemMonitor {
   }
 }
 
-/// Win32 MEMORYSTATUSEX 结构（kernel32!GlobalMemoryStatusEx）
-final class _MemoryStatusEx extends Struct {
-  @Int32()
+/// Win32 MEMORYSTATUSEX 结构（kernel32!GlobalMemoryStatusEx）。
+///
+/// All fields are required: dwLength must report the full 64-byte native layout.
+@visibleForTesting
+final class WindowsMemoryStatusEx extends Struct {
+  @Uint32()
   external int dwLength;
-  @Uint16()
+  @Uint32()
   external int dwMemoryLoad;
   @Uint64()
   external int ullTotalPhys;
@@ -402,4 +438,6 @@ final class _MemoryStatusEx extends Struct {
   external int ullTotalVirtual;
   @Uint64()
   external int ullAvailVirtual;
+  @Uint64()
+  external int ullAvailExtendedVirtual;
 }

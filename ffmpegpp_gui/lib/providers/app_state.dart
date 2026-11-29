@@ -115,6 +115,10 @@ class AppState extends ChangeNotifier {
   void _removeVideosWhere(bool Function(VideoFile) matches) {
     _videos.removeWhere(matches);
     _videoIndexCache = null;
+    if (_probeErrors.isNotEmpty) {
+      final paths = _videos.map((video) => video.filepath).toSet();
+      _probeErrors.removeWhere((path, _) => !paths.contains(path));
+    }
   }
 
   int _probeCount = 0;
@@ -1164,8 +1168,7 @@ class AppState extends ChangeNotifier {
     final entries = <VideoFile>[];
     try {
       for (final fp in filepaths) {
-        final path = await _ensureReadableForProbe(fp);
-        final vf = VideoFile.fromFilepath(path);
+        final vf = VideoFile.fromFilepath(fp);
         _addVideo(vf);
         entries.add(vf);
       }
@@ -1195,27 +1198,6 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// 把 [fp] 转换为 ffprobe/后续转码可稳定读取的路径。
-  ///
-  /// 设计：直接原样返回 fp，**不做任何复制**。理由：
-  /// - 桌面 / Linux / Windows：fp 已经是绝对路径（file_picker 拷到系统 tmpdir），
-  ///   fork+exec 子进程天然能读。
-  /// - Android：file_picker 8.x 用 withReadStream 后 fp 是 app 私有 cacheDir
-  ///   （`/data/data/<pkg>/cache/file_picker/...`）下的**绝对路径**，对该路径
-  ///   app 有完整读权限，fork+exec 出的 ffprobe 子进程通过普通 open()
-  ///   即可读取，不需要 SAF ContentResolver。
-  ///
-  /// 与旧实现的对比：旧版会立刻把 fp 复制到 app docsDir。后果：
-  ///   1) 大文件（>100MB）复制耗时数秒，UI 卡住；
-  ///   2) docsDir 体积无谓翻倍；
-  ///   3) 用户每次导入都永久占一份磁盘，且删除项目时还得记得清 docsDir。
-  ///
-  /// 如果个别 ROM / Android 版本上 file_picker 缓存路径确实不可读，
-  /// _probeOne 会在日志里给出原始错误码和路径；不再做静默兜底复制。
-  Future<String> _ensureReadableForProbe(String fp) async {
-    return fp;
-  }
-
   Future<void> _probeAll(List<VideoFile> entries) async {
     if (entries.isEmpty) return;
     final concurrency = config.probeThreads.clamp(1, 16);
@@ -1225,6 +1207,7 @@ class AppState extends ChangeNotifier {
         while (true) {
           final int ci = idx++;
           if (ci >= entries.length) break;
+          if (_disposed || videoById(entries[ci].id) == null) continue;
           await _probeOne(entries[ci]);
         }
       }),
@@ -1253,6 +1236,10 @@ class AppState extends ChangeNotifier {
     addLog('探测: ${vf.filename}', category: 'info');
     try {
       final resp = await backend.probe(vf.filepath);
+      if (_disposed || videoById(vf.id) == null) {
+        span?.finish(success: false, cancelled: true);
+        return;
+      }
       span?.record(
         'media.probe.response',
         details: {'responseFields': resp.length},
@@ -1307,8 +1294,10 @@ class AppState extends ChangeNotifier {
       }
     } catch (e) {
       span?.finish(success: false, error: e);
-      _probeErrors[vf.filepath] = 'Error: $e';
-      _scheduleProbeNotify();
+      if (!_disposed && videoById(vf.id) != null) {
+        _probeErrors[vf.filepath] = 'Error: $e';
+        _scheduleProbeNotify();
+      }
       addLog('探测异常: $e', category: 'error');
     }
   }
@@ -1330,6 +1319,7 @@ class AppState extends ChangeNotifier {
     final paths = _videos.map((v) => v.filepath).toList();
     _videos.clear();
     _videoIndexCache = null;
+    _probeErrors.clear();
     for (final p in paths) {
       _cleanupTempImportFile(p);
     }
@@ -1430,9 +1420,8 @@ class AppState extends ChangeNotifier {
     final entries = <VideoFile>[]; // [FIX H-4] 声明在 try 外，finally 后仍可记日志
     try {
       for (final fp in filepaths) {
-        // 容器路径同样需要保证 ffprobe 可读取（Android 上 SAF 缓存路径在子进程不可见）。
-        final path = await _ensureReadableForProbe(fp);
-        final vf = VideoFile.fromFilepath(path);
+        // Picker paths are already readable by ffprobe; register without yielding.
+        final vf = VideoFile.fromFilepath(fp);
         _addVideo(vf);
         entries.add(vf);
       }
@@ -1559,33 +1548,29 @@ class AppState extends ChangeNotifier {
     final idx = _containers.indexWhere((c) => c.id == containerId);
     if (idx < 0 || filepaths.isEmpty) return;
     _probeCount++;
-    notifyListeners();
-    final container = _containers[idx];
-    final baseIndex = container.items.isEmpty
-        ? 1
-        : container.items.map((i) => i.index).reduce(max) + 1;
-    final entries = <VideoFile>[];
-    // [FIX H-12] 复制一份 items，不再直接 container.items.add(...)，写操作经 copyWith 替换元素
-    final newItems = List<ContainerItem>.from(container.items);
-    for (var i = 0; i < filepaths.length; i++) {
-      // 容器追加文件同样需要把 SAF 缓存路径复制到应用私有目录，
-      // 否则后续 ffprobe 会以"无法读取文件"失败。
-      final path = await _ensureReadableForProbe(filepaths[i]);
-      final vf = VideoFile.fromFilepath(path);
-      _addVideo(vf);
-      entries.add(vf);
-      newItems.add(ContainerItem(fileId: vf.id, index: baseIndex + i));
-    }
-    // [FIX H-12] 生成新 FileContainer 实例（旧引用失效），items 用不可变视图
-    _containers[idx] = FileContainer(
-      id: container.id,
-      name: container.name,
-      items: List.unmodifiable(newItems),
-      pipelineGraph: container.pipelineGraph,
-      expanded: container.expanded,
-    );
-    notifyListeners();
     try {
+      final container = _containers[idx];
+      final baseIndex = container.items.isEmpty
+          ? 1
+          : container.items.map((i) => i.index).reduce(max) + 1;
+      final entries = <VideoFile>[];
+      final newItems = List<ContainerItem>.from(container.items);
+      // Commit the whole batch before notifying or awaiting probes: another
+      // append or removal must never see a partially registered container.
+      for (var i = 0; i < filepaths.length; i++) {
+        final vf = VideoFile.fromFilepath(filepaths[i]);
+        _addVideo(vf);
+        entries.add(vf);
+        newItems.add(ContainerItem(fileId: vf.id, index: baseIndex + i));
+      }
+      _containers[idx] = FileContainer(
+        id: container.id,
+        name: container.name,
+        items: List.unmodifiable(newItems),
+        pipelineGraph: container.pipelineGraph,
+        expanded: container.expanded,
+      );
+      notifyListeners();
       await _probeAll(entries);
     } finally {
       _probeCount--;

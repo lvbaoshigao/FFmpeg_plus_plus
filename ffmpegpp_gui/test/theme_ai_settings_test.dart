@@ -10,6 +10,7 @@ import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/widgets/app_card.dart';
 import 'package:ffmpegpp_gui/widgets/glass_panel.dart';
+import 'package:ffmpegpp_gui/widgets/mobile_glass_pill.dart';
 import 'package:ffmpegpp_gui/widgets/mobile_top_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -253,6 +254,107 @@ void main() {
     expect(find.byType(MobileAiProviderDetailPage), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 600));
   });
+
+  testWidgets(
+    'desktop provider header actions stay compact and wrap with text',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final state = AppState();
+      state.updateConfig(
+        (c) => c
+          ..cardStyle = 'gray'
+          ..pillStyle = 'gray',
+      );
+      const manageKey = ValueKey('desktop_manage_providers');
+      const addKey = ValueKey('desktop_add_provider');
+
+      Future<void> pumpAt(
+        double width,
+        double textScale,
+        String language,
+      ) async {
+        tester.view.physicalSize = Size(width, 1000);
+        state.updateConfig((c) => c..language = language);
+        await tester.pumpWidget(
+          _harness(
+            state,
+            Builder(
+              builder: (context) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: TextScaler.linear(textScale)),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(12),
+                  child: Builder(
+                    builder: (ctx) => aiSettingsContent(ctx, state),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await pumpAt(1280, 1, 'en');
+      for (final key in [manageKey, addKey]) {
+        final action = find.byKey(key);
+        final pill = tester.widget<MobileGlassPill>(
+          find.descendant(of: action, matching: find.byType(MobileGlassPill)),
+        );
+        expect(pill.radius, 8);
+        expect(pill.height, isNull);
+        expect(tester.getSize(action).height, inInclusiveRange(32, 36));
+        expect(pill.onTap, isNotNull);
+      }
+      expect(
+        tester.getTopLeft(find.byKey(manageKey)).dy,
+        tester.getTopLeft(find.byKey(addKey)).dy,
+      );
+      expect(tester.takeException(), isNull);
+
+      for (final language in ['en', 'zh']) {
+        for (final width in [700.0, 940.0, 1280.0]) {
+          await pumpAt(width, 2, language);
+          final header = tester.getRect(
+            find.ancestor(
+              of: find.byKey(manageKey),
+              matching: find.byType(OverflowBar),
+            ),
+          );
+          for (final key in [manageKey, addKey]) {
+            final rect = tester.getRect(find.byKey(key));
+            expect(rect.left, greaterThanOrEqualTo(header.left));
+            expect(rect.right, lessThanOrEqualTo(header.right));
+            expect(rect.bottom, lessThanOrEqualTo(header.bottom));
+            expect(rect.height, greaterThan(32));
+          }
+          if (language == 'en' && width == 940) {
+            expect(
+              tester.getTopLeft(find.byKey(manageKey)).dy,
+              greaterThan(
+                tester.getBottomLeft(find.text('Manage your AI providers')).dy,
+              ),
+            );
+          }
+          expect(tester.takeException(), isNull);
+        }
+      }
+
+      await pumpAt(1280, 1, 'en');
+      await tester.tap(find.byKey(manageKey));
+      await tester.pumpAndSettle();
+      expect(find.byType(MobileAiProvidersPage), findsOneWidget);
+      tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(addKey));
+      await tester.pumpAndSettle();
+      expect(find.byType(MobileAiProviderDetailPage), findsOneWidget);
+      expect(find.text('Provider Preset (auto-fill)'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 600));
+    },
+  );
 
   testWidgets('提供商详情页（新建 + 编辑）可构建', (tester) async {
     // 详情页是长 ListView（惰性构建）：必须用竖屏手机视口，

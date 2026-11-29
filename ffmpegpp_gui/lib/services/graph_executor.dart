@@ -86,6 +86,36 @@ class ExecutionPlan {
       : warnings = warnings ?? [];
 }
 
+// Rebuilt for each public operation: the editor mutates graphs in place.
+class _GraphIndex {
+  final nodesById = <String, PipelineNode>{};
+  final outgoing = <String, List<PipelineConnection>>{};
+  final dataOutgoing = <String, List<PipelineConnection>>{};
+  final dataIncoming = <String, List<PipelineConnection>>{};
+  final controlIncoming = <String, List<PipelineConnection>>{};
+  final blockByNodeId = <String, LogicBlock>{};
+
+  _GraphIndex(PipelineGraph graph) {
+    for (final node in graph.nodes) {
+      nodesById.putIfAbsent(node.id, () => node);
+    }
+    for (final connection in graph.connections) {
+      (outgoing[connection.fromNodeId] ??= []).add(connection);
+      if (connection.kind == 'data') {
+        (dataOutgoing[connection.fromNodeId] ??= []).add(connection);
+        (dataIncoming[connection.toNodeId] ??= []).add(connection);
+      } else if (connection.kind == 'control') {
+        (controlIncoming[connection.toNodeId] ??= []).add(connection);
+      }
+    }
+    for (final block in graph.logicBlocks) {
+      for (final nodeId in block.childNodeIds) {
+        blockByNodeId.putIfAbsent(nodeId, () => block);
+      }
+    }
+  }
+}
+
 class GraphExecutor {
   static const _newMediaNodes = {
     PipelineStepType.audioSpectrum,
@@ -109,8 +139,7 @@ class GraphExecutor {
     final startNodes = graph.nodes.where((n) => n.type == PipelineStepType.start && !n.isGate).toList();
     final outputNodes = graph.nodes.where((n) => n.type == PipelineStepType.output && !n.isGate).toList();
     final gateNodes = graph.nodes.where((n) => n.isGate).toList();
-    final dataConns = graph.connections.where((c) => c.kind == 'data').toList();
-    final controlConns = graph.connections.where((c) => c.kind == 'control').toList();
+    final index = _GraphIndex(graph);
 
     // 未知节点（新版 .fppx 强制导入的占位类型）无法翻译成 ffmpeg 步骤，
     // 阻止执行但允许编辑/保存/原样导出
@@ -133,7 +162,7 @@ class GraphExecutor {
     for (final node in graph.nodes) {
       if (node.isGate) continue; // 逻辑门不参与数据流验证
       if (node.type == PipelineStepType.start) continue;
-      if (!dataConns.any((c) => c.toNodeId == node.id)) {
+      if (!index.dataIncoming.containsKey(node.id)) {
         errors.add('"${node.label}" 没有输入连线');
       }
     }
@@ -141,13 +170,9 @@ class GraphExecutor {
     // 执行引擎用单一 currentInput 串行传递：一个节点收到两条及以上数据输入
     // 时，第二条分支的产物会被静默丢弃（M-1）。明确拒绝这种「菱形合流」，
     // 避免用户误以为做了两路合并而实际只处理一路。
-    final inDegree = <String, int>{};
-    for (final c in dataConns) {
-      inDegree[c.toNodeId] = (inDegree[c.toNodeId] ?? 0) + 1;
-    }
     for (final node in graph.nodes) {
       if (node.isGate) continue;
-      final cnt = inDegree[node.id] ?? 0;
+      final cnt = index.dataIncoming[node.id]?.length ?? 0;
       if (cnt > 1) {
         errors.add('"${node.label}" 有 $cnt 条数据输入连线（仅支持单输入串联，'
             '多路合并请用「合并」节点）');
@@ -157,7 +182,7 @@ class GraphExecutor {
     for (final node in graph.nodes) {
       if (node.isGate) continue; // 逻辑门不参与数据流验证
       if (node.type == PipelineStepType.output) continue;
-      if (!dataConns.any((c) => c.fromNodeId == node.id)) {
+      if (!index.dataOutgoing.containsKey(node.id)) {
         errors.add('"${node.label}" 没有输出连线');
       }
     }
@@ -166,7 +191,7 @@ class GraphExecutor {
     for (final gate in gateNodes) {
       final g = gate.gate;
       if (g == null) continue;
-      final inputCount = controlConns.where((c) => c.toNodeId == gate.id).length;
+      final inputCount = index.controlIncoming[gate.id]?.length ?? 0;
       final expected = g.inputCount;
       if (expected > 0 && inputCount > expected) {
         errors.add('逻辑门 "${gate.label}" 最多支持 $expected 个输入，当前有 $inputCount 个');
@@ -177,18 +202,18 @@ class GraphExecutor {
       if (conn.fromNodeId == conn.toNodeId) {
         errors.add('存在自环连线');
       }
-      final fi = graph.nodes.indexWhere((n) => n.id == conn.fromNodeId);
-      final ti = graph.nodes.indexWhere((n) => n.id == conn.toNodeId);
-      if (fi < 0) { errors.add('连线引用了不存在的源节点'); continue; }
-      if (ti < 0) { errors.add('连线引用了不存在的目标节点'); continue; }
+      final from = index.nodesById[conn.fromNodeId];
+      final to = index.nodesById[conn.toNodeId];
+      if (from == null) { errors.add('连线引用了不存在的源节点'); continue; }
+      if (to == null) { errors.add('连线引用了不存在的目标节点'); continue; }
       // 数据连线：检查数据端口能力
       if (conn.kind == 'data') {
-        if (!graph.nodes[fi].hasOutput) errors.add('"${graph.nodes[fi].label}" 不能作为数据连线起点');
-        if (!graph.nodes[ti].hasInput) errors.add('"${graph.nodes[ti].label}" 不能作为数据连线终点');
+        if (!from.hasOutput) errors.add('"${from.label}" 不能作为数据连线起点');
+        if (!to.hasInput) errors.add('"${to.label}" 不能作为数据连线终点');
       } else {
         // 控制连线：状态输出 / 逻辑门输出 → 使能输入 / 逻辑门输入
-        final src = graph.nodes[fi];
-        final dst = graph.nodes[ti];
+        final src = from;
+        final dst = to;
         final fromOk = src.isGate ? src.hasGateOutput : src.hasControlOutput;
         if (!fromOk) errors.add('"${src.label}" 不能作为控制连线起点');
         if (dst.isGate) {
@@ -203,24 +228,27 @@ class GraphExecutor {
       }
     }
 
-    final visited = <String>{};
-    bool hasCycle(String nodeId, Set<String> path) {
-      if (path.contains(nodeId)) return true;
-      if (visited.contains(nodeId)) return false;
-      path.add(nodeId);
-      for (final c in graph.connections.where((c) => c.fromNodeId == nodeId)) {
-        if (hasCycle(c.toNodeId, path)) return true;
-      }
-      path.remove(nodeId);
-      visited.add(nodeId);
-      return false;
-    }
-    for (final n in graph.nodes) {
-      if (hasCycle(n.id, <String>{})) {
-        errors.add('存在循环连线');
-        break;
+    // Kahn's traversal avoids both per-node edge scans and call-stack limits.
+    final cycleInDegree = {for (final id in index.nodesById.keys) id: 0};
+    for (final connection in graph.connections) {
+      if (index.nodesById.containsKey(connection.fromNodeId) &&
+          index.nodesById.containsKey(connection.toNodeId)) {
+        cycleInDegree[connection.toNodeId] = cycleInDegree[connection.toNodeId]! + 1;
       }
     }
+    final pending = cycleInDegree.entries
+        .where((entry) => entry.value == 0)
+        .map((entry) => entry.key)
+        .toList();
+    for (var next = 0; next < pending.length; next++) {
+      for (final connection in index.outgoing[pending[next]] ?? const <PipelineConnection>[]) {
+        final degree = cycleInDegree[connection.toNodeId];
+        if (degree == null) continue;
+        cycleInDegree[connection.toNodeId] = degree - 1;
+        if (degree == 1) pending.add(connection.toNodeId);
+      }
+    }
+    if (pending.length != index.nodesById.length) errors.add('存在循环连线');
 
     if (errors.isNotEmpty) return errors;
 
@@ -236,11 +264,9 @@ class GraphExecutor {
     // 「输出 video，无法连接到 …（需要 image）」，导致任务被永久拒绝入队。
     for (final conn in graph.connections) {
       if (conn.kind != 'data') continue;
-      final fi = graph.nodes.indexWhere((n) => n.id == conn.fromNodeId);
-      final ti = graph.nodes.indexWhere((n) => n.id == conn.toNodeId);
-      if (fi < 0 || ti < 0) continue;
-      final from = graph.nodes[fi];
-      final to = graph.nodes[ti];
+      final from = index.nodesById[conn.fromNodeId];
+      final to = index.nodesById[conn.toNodeId];
+      if (from == null || to == null) continue;
       if (from.isGate || to.isGate) continue;
       final outType = from.outputType;
       final inTypes = to.inputTypes;
@@ -251,27 +277,17 @@ class GraphExecutor {
 
     if (errors.isNotEmpty) return errors;
 
-    // Logic block validation
+    // Validate block membership once instead of comparing every pair of blocks.
     for (final block in graph.logicBlocks) {
       for (final childId in block.childNodeIds) {
-        if (!graph.nodes.any((n) => n.id == childId)) {
+        final node = index.nodesById[childId];
+        if (node == null) {
           errors.add('逻辑块引用了不存在的节点');
-        }
-      }
-      // Check node not in multiple blocks
-      for (final otherBlock in graph.logicBlocks) {
-        if (otherBlock.id == block.id) continue;
-        for (final childId in block.childNodeIds) {
-          if (otherBlock.childNodeIds.contains(childId)) {
-            errors.add('节点不能同时属于多个逻辑块');
-          }
-        }
-      }
-      // Check no start/output nodes inside blocks
-      for (final childId in block.childNodeIds) {
-        final node = graph.nodes.firstWhere((n) => n.id == childId, orElse: () => PipelineNode(id: '', type: PipelineStepType.start));
-        if (node.type == PipelineStepType.start || node.type == PipelineStepType.output) {
+        } else if (node.type == PipelineStepType.start || node.type == PipelineStepType.output) {
           errors.add('逻辑块内不能包含源文件或输出节点');
+        }
+        if (index.blockByNodeId[childId]?.id != block.id) {
+          errors.add('节点不能同时属于多个逻辑块');
         }
       }
     }
@@ -281,7 +297,7 @@ class GraphExecutor {
     for (final start in startNodes) {
       final plans = <ExecutionPlan>[];
       for (final out in outputNodes) {
-        final p = _buildPlanForOutput(graph, start, out);
+        final p = _buildPlanForOutput(graph, start, out, index);
         if (p != null) plans.add(p);
       }
       if (plans.isEmpty) {
@@ -443,58 +459,45 @@ class GraphExecutor {
 
   // ── 构建执行计划 ──
 
-  static ExecutionPlan? _buildPlanForOutput(PipelineGraph graph, PipelineNode start, PipelineNode output) {
-    // 只沿数据连线（kind=='data'）遍历；逻辑门（isGate）不进入数据流路径
-    final dataConns = graph.connections.where((c) => c.kind == 'data').toList();
-    // Forward reachable from start
-    final forward = <String>{};
-    void walkForward(String id) {
-      if (forward.contains(id)) return;
-      forward.add(id);
-      for (final c in dataConns.where((c) => c.fromNodeId == id)) {
-        final target = graph.nodes.where((n) => n.id == c.toNodeId).firstOrNull;
-        if (target == null || target.isGate) continue;
-        walkForward(c.toNodeId);
+  static ExecutionPlan? _buildPlanForOutput(PipelineGraph graph, PipelineNode start, PipelineNode output, _GraphIndex index) {
+    // Traverse indexed data edges iteratively; control gates stay outside media paths.
+    Set<String> reachable(String root, {required bool backwards}) {
+      final reached = <String>{root};
+      final pending = <String>[root];
+      while (pending.isNotEmpty) {
+        final id = pending.removeLast();
+        final edges = backwards ? index.dataIncoming[id] : index.dataOutgoing[id];
+        for (final edge in edges ?? const <PipelineConnection>[]) {
+          final nextId = backwards ? edge.fromNodeId : edge.toNodeId;
+          final next = index.nodesById[nextId];
+          if (next != null && !next.isGate && reached.add(nextId)) pending.add(nextId);
+        }
       }
+      return reached;
     }
-    walkForward(start.id);
+
+    final forward = reachable(start.id, backwards: false);
     if (!forward.contains(output.id)) return null;
-
-    // Backward reachable from output
-    final backward = <String>{};
-    void walkBackward(String id) {
-      if (backward.contains(id)) return;
-      backward.add(id);
-      for (final c in dataConns.where((c) => c.toNodeId == id)) {
-        final source = graph.nodes.where((n) => n.id == c.fromNodeId).firstOrNull;
-        if (source == null || source.isGate) continue;
-        walkBackward(c.fromNodeId);
+    final pathIds = forward.intersection(reachable(output.id, backwards: true));
+    final subNodes = graph.nodes.where((n) => pathIds.contains(n.id) && !n.isGate).toList();
+    final inDegree = {for (final node in subNodes) node.id: 0};
+    for (final node in subNodes) {
+      for (final edge in index.dataIncoming[node.id] ?? const <PipelineConnection>[]) {
+        if (pathIds.contains(edge.fromNodeId)) inDegree[node.id] = inDegree[node.id]! + 1;
       }
     }
-    walkBackward(output.id);
-
-    // Only nodes on paths between start and this output
-    final pathIds = forward.intersection(backward);
-    final subNodes = graph.nodes.where((n) => pathIds.contains(n.id) && !n.isGate).toList();
-    final subConns = dataConns.where((c) => pathIds.contains(c.fromNodeId) && pathIds.contains(c.toNodeId)).toList();
-
-    final inDegree = <String, int>{};
-    for (final n in subNodes) { inDegree[n.id] = 0; }
-    for (final c in subConns) { inDegree[c.toNodeId] = (inDegree[c.toNodeId] ?? 0) + 1; }
 
     final levels = <List<PipelineNode>>[];
     var queue = subNodes.where((n) => inDegree[n.id] == 0).toList();
-
     while (queue.isNotEmpty) {
-      levels.add(List.of(queue));
+      levels.add(queue);
       final nextQueue = <PipelineNode>[];
-      for (final n in queue) {
-        for (final c in subConns.where((c) => c.fromNodeId == n.id)) {
-          inDegree[c.toNodeId] = (inDegree[c.toNodeId] ?? 1) - 1;
-          if (inDegree[c.toNodeId] == 0) {
-            final target = subNodes.firstWhere((sn) => sn.id == c.toNodeId);
-            if (!nextQueue.any((q) => q.id == target.id)) nextQueue.add(target);
-          }
+      for (final node in queue) {
+        for (final edge in index.dataOutgoing[node.id] ?? const <PipelineConnection>[]) {
+          final degree = inDegree[edge.toNodeId];
+          if (degree == null) continue;
+          inDegree[edge.toNodeId] = degree - 1;
+          if (degree == 1) nextQueue.add(index.nodesById[edge.toNodeId]!);
         }
       }
       queue = nextQueue;
@@ -580,7 +583,7 @@ class GraphExecutor {
     // （展平逻辑内联在 _processPipelineTask 里），会误导后续维护者。
     for (final step in steps) {
       final firstNode = step.nodes.first;
-      final block = graph.logicBlocks.where((b) => b.childNodeIds.contains(firstNode.id)).firstOrNull;
+      final block = index.blockByNodeId[firstNode.id];
       // [FIX B6] 一个 ExecutionStep 只能套用**一个**逻辑块的参数。而 merged 步骤会把
       // 同一层级的多个 avProcess/subtitle/speed 节点合并成一步（见上方 levels→steps），
       // 若这些节点分属两个不同的逻辑块，validateGraph 是**不会报错**的（它只禁止
@@ -588,9 +591,7 @@ class GraphExecutor {
       // 被静默丢弃。这里把冲突记下来，由 buildBackendCalls 写进 plan.warnings。
       final otherBlock = step.nodes
           .skip(1)
-          .map((n) => graph.logicBlocks
-              .where((b) => b.childNodeIds.contains(n.id))
-              .firstOrNull)
+          .map((n) => index.blockByNodeId[n.id])
           .whereType<LogicBlock>()
           .where((b) => b.id != block?.id)
           .firstOrNull;
@@ -641,12 +642,13 @@ class GraphExecutor {
 
   static List<ExecutionPlan> resolvePlans(PipelineGraph graph) {
     final plans = <ExecutionPlan>[];
+    final index = _GraphIndex(graph);
     // 逻辑门是控制流节点，不参与媒体数据流，不计入独立任务
     final dataNodes = graph.nodes.where((n) => !n.isGate).toList();
     final outputNodes = dataNodes.where((n) => n.type == PipelineStepType.output).toList();
     for (final start in dataNodes.where((n) => n.type == PipelineStepType.start)) {
       for (final output in outputNodes) {
-        final plan = _buildPlanForOutput(graph, start, output);
+        final plan = _buildPlanForOutput(graph, start, output, index);
         if (plan != null) plans.add(plan);
       }
     }
@@ -663,7 +665,7 @@ class GraphExecutor {
   // 与编辑器 _gateOutputValue 的显示口径保持一致，避免"画布显示 0、执行却照跑"。
 
   /// 求一个逻辑门的输出值。null = 未知。
-  static bool? _gateValue(PipelineGraph graph, PipelineNode gate, Set<String> stack, String inputPath) {
+  static bool? _gateValue(_GraphIndex index, PipelineNode gate, Set<String> stack) {
     if (stack.contains(gate.id)) return null; // 环路 → 未知
     stack.add(gate.id);
     try {
@@ -697,17 +699,15 @@ class GraphExecutor {
           break; // 组合门：走下方按输入求值
       }
 
-      final inputs = graph.connections
-          .where((c) => c.kind == 'control' && c.toNodeId == gate.id)
-          .toList();
+      final inputs = index.controlIncoming[gate.id] ?? const <PipelineConnection>[];
       if (inputs.isEmpty) return null; // 悬空输入 → 未知
 
       final values = <bool?>[];
       for (final c in inputs) {
-        final src = graph.nodes.where((n) => n.id == c.fromNodeId).firstOrNull;
+        final src = index.nodesById[c.fromNodeId];
         values.add(src == null
             ? null
-            : (src.isGate ? _gateValue(graph, src, stack, inputPath) : true));
+            : (src.isGate ? _gateValue(index, src, stack) : true));
       }
       final hasUnknown = values.contains(null);
 
@@ -788,22 +788,20 @@ class GraphExecutor {
   ///
   /// 为什么是「整步」而不是「单个节点」：执行链是单输入单输出的串行链，一个
   /// ExecutionStep 内的多个节点（merged）共享同一次 ffmpeg 调用，无法只跑一部分。
-  static bool? _stepEnable(PipelineGraph graph, ExecutionStep step, String inputPath) {
+  static bool? _stepEnable(_GraphIndex index, ExecutionStep step) {
     var sawDisabled = false;
     for (final node in step.nodes) {
-      final edges = graph.connections
-          .where((c) => c.kind == 'control' && c.toNodeId == node.id)
-          .toList();
+      final edges = index.controlIncoming[node.id] ?? const <PipelineConnection>[];
       if (edges.isEmpty) continue; // 悬空使能端 = 默认启用（与画布提示一致）
       // 多条控制线接同一个使能端：按「或」合并 —— 任一门给 1 即启用，
       // 全部为 0 才算禁用，出现未知值不会把已确定的 1 抹掉。
       var anyTrue = false;
       var allFalse = true;
       for (final e in edges) {
-        final src = graph.nodes.where((x) => x.id == e.fromNodeId).firstOrNull;
+        final src = index.nodesById[e.fromNodeId];
         final v = src == null
             ? null
-            : (src.isGate ? _gateValue(graph, src, <String>{}, inputPath) : true);
+            : (src.isGate ? _gateValue(index, src, <String>{}) : true);
         if (v == true) anyTrue = true;
         if (v != false) allFalse = false;
       }
@@ -898,6 +896,7 @@ class GraphExecutor {
   /// 该任务；返回空列表表示图中无实际处理步骤（仅 源文件→输出），由调用方兜底。
   static List<BackendCall>? buildBackendCalls(
       ExecutionPlan plan, String inputPath, String outputPath) {
+    final index = _GraphIndex(plan.graph);
     final calls = <BackendCall>[];
     final tempFiles = <String>[];
     final stepCallRanges = <(int, int, ExecutionStep)>[];
@@ -935,7 +934,7 @@ class GraphExecutor {
       // [FIX A1] 使能端：逻辑门判为 0 的步骤整步跳过（见 _stepEnable）。
       // 末步是写最终产物的那一步，跳过它等于任务没有产物 —— 与其静默产出
       // 一个"没跑任何处理"的结果，不如直接让构建失败并把原因告诉用户。
-      step.gateEnabled = _stepEnable(plan.graph, step, inputPath);
+      step.gateEnabled = _stepEnable(index, step);
       if (step.enabled == false || step.gateEnabled == false) {
         if (isLast) {
           return fail('最后一个处理步骤「${step.action}」被逻辑门禁用（使能端 = 0），'
@@ -1002,18 +1001,15 @@ class GraphExecutor {
           final reason = node.pluginUnavailableReason;
           if (reason != null) return fail(reason);
           final definition = node.pluginDefinition!;
-          if (!definition.isLogic && plan.graph.connections.any((connection) =>
-              connection.kind == 'control' && (connection.fromNodeId == node.id || connection.toNodeId == node.id))) {
+          if (!definition.isLogic && ((index.controlIncoming[node.id]?.isNotEmpty ?? false) ||
+              (index.outgoing[node.id]?.any((connection) => connection.kind == 'control') ?? false))) {
             return fail('插件节点未声明 IsLogic 控制能力');
           }
           if (definition.inputCount != 1 || definition.outputCount != 1) {
             return fail('插件节点 v1 只支持一个数据输入和一个数据输出');
           }
-          final upstreamId = plan.graph.connections
-              .where((connection) => connection.kind == 'data' && connection.toNodeId == node.id)
-              .firstOrNull?.fromNodeId;
-          final inputMedia = plan.graph.nodes.where((n) => n.id == upstreamId)
-              .firstOrNull?.outputType ?? plan.startNode.outputType;
+          final upstreamId = index.dataIncoming[node.id]?.firstOrNull?.fromNodeId;
+          final inputMedia = index.nodesById[upstreamId]?.outputType ?? plan.startNode.outputType;
           if (inputMedia == null || !definition.inputTypes.contains(inputMedia.name)) {
             return fail('插件节点输入媒体类型不兼容');
           }

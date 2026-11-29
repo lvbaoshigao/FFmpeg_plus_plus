@@ -12,6 +12,7 @@ import 'package:window_manager/window_manager.dart';
 import '../models/models.dart';
 import '../models/node_picker_options.dart';
 import '../providers/app_state.dart';
+import '../services/crash_report_service.dart';
 import '../services/multi_window.dart';
 import '../theme/app_motion.dart';
 import '../theme/app_press_feedback.dart';
@@ -22,6 +23,7 @@ import '../theme/app_theme.dart';
 import '../widgets/app_date_time_picker.dart';
 import '../widgets/app_dropdown.dart';
 import '../widgets/app_slider.dart';
+import '../widgets/crash_report_host.dart';
 import '../widgets/desktop_resize_scope.dart';
 import '../widgets/gate_symbol_painter.dart';
 import '../widgets/node_category_filter.dart';
@@ -330,6 +332,9 @@ class PanelWindowStore extends ChangeNotifier {
 
 /// 由 main.dart 在检测到「本进程是面板窗口」时调用。
 Future<void> runDetachedPanelWindow(DetachedWindowArgs args) async {
+  CrashReportService.instance.setPanelContext(
+    'detached panel · ${args.panel.id}',
+  );
   runApp(DetachedPanelApp(args: args));
 }
 
@@ -438,13 +443,20 @@ class _DetachedPanelAppState extends State<DetachedPanelApp>
 
   Future<void> _bootstrap() async {
     _store.closeRequested = _closeSelf;
-    await _installChrome();
-    if (!mounted) return;
-    // 先注册「主窗口 → 本窗口」的接收口，再报到要快照 —— 否则主窗口推来的
-    // 第一条消息会因为 handler 还没注册而丢失。
-    await MultiWindowService.installGuest(_store.onPush);
-    if (!mounted) return;
-    await _store.bootstrap();
+    try {
+      await _installChrome();
+      if (!mounted) return;
+      // Install the guest receiver before requesting its initial snapshot.
+      await MultiWindowService.installGuest(_store.onPush);
+      if (!mounted) return;
+      await _store.bootstrap();
+    } catch (error, stack) {
+      CrashReportService.instance.captureException(
+        error,
+        stack,
+        context: 'detached panel channel/window initialization',
+      );
+    }
   }
 
   Future<void> _installChrome() async {
@@ -550,18 +562,20 @@ class _DetachedPanelAppState extends State<DetachedPanelApp>
           AppTextScale.minScale,
           AppTextScale.maxScale,
         );
-        return DesktopResizeScope(
-          child: LinuxWindowFrame(
-            child: AppTextScale(
-              systemScale: systemScale,
-              appScale: appScale,
-              child: MediaQuery(
-                data: mq.copyWith(textScaler: TextScaler.linear(scale)),
-                child: ChangeNotifierProvider<AppState>.value(
-                  value: _store.app,
-                  child: AppMotion(
-                    disabled: cfg.disableAnimations,
-                    child: AppPressTheme(child: child!),
+        return CrashReportHost(
+          child: DesktopResizeScope(
+            child: LinuxWindowFrame(
+              child: AppTextScale(
+                systemScale: systemScale,
+                appScale: appScale,
+                child: MediaQuery(
+                  data: mq.copyWith(textScaler: TextScaler.linear(scale)),
+                  child: ChangeNotifierProvider<AppState>.value(
+                    value: _store.app,
+                    child: AppMotion(
+                      disabled: cfg.disableAnimations,
+                      child: AppPressTheme(child: child!),
+                    ),
                   ),
                 ),
               ),

@@ -119,7 +119,8 @@ async function createInstance() {
   let wroteResponse = false;
   instance = await WebAssembly.instantiate(module, { ffmpegpp: {
     request_read(pointer, capacity) {
-      if (data.length > (capacity >>> 0)) return -data.length;
+      // Match the native ABI: an undersized buffer may be retried with more space.
+      if (data.length > (capacity >>> 0)) return -2;
       new Uint8Array(instance.exports.memory.buffer, pointer >>> 0, data.length).set(data);
       return data.length;
     },

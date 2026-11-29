@@ -79,6 +79,10 @@ static Bytes module(const Fixture& f = {}) {
         i32(execute,-1); execute.insert(execute.end(),{0x47,0x04,0x40,0,0x0b}); // trap unless -1
         i32(execute,32); i32(execute,int32_t(response.size())); execute.insert(execute.end(),{0x10,1,0x1a});
     } else {
+        if (f.mode == "small-read") {
+            i32(execute,1024); i32(execute,1); execute.insert(execute.end(),{0x10,0});
+            i32(execute,-2); execute.insert(execute.end(),{0x47,0x04,0x40,0,0x0b}); // trap unless undersized returns -2
+        }
         i32(execute,1024); i32(execute,1024); i32(execute,4096);
         execute.insert(execute.end(),{0x10,0,0x10,1,0x1a});
     }
@@ -131,6 +135,10 @@ int main(int argc, char** argv) {
         require(request("plugin_set_root",{{"root",temp.root.u8string()}}).value("success",false),"root setup failed");
         auto echo = request("plugin_invoke", params(good));
         require(echo.value("success",false) && echo["data"] == json{{"value",42}},"JSON host round-trip failed: " + echo.dump());
+        Fixture smallRead; smallRead.mode = "small-read";
+        const auto retriedRead = request("plugin_invoke", params(temp.write(module(smallRead))));
+        require(retriedRead.value("success",false) && retriedRead["data"] == json{{"value",42}},
+                "undersized request_read did not return -2 and allow retry: " + retriedRead.dump());
         const json yielded={{"host_request",{{"id","host-1"},{"method","http.get"},{"url","https://example.invalid"}}},{"continuation",{{"stage",1}}}};
         require(request("plugin_invoke",params(good,"Node_execute",yielded))["data"]==yielded,"host_request JSON did not survive round-trip");
         const json resumed={{"continuation",{{"stage",1}}},{"host_response",{{"id","host-1"},{"ok",true},{"result",{{"value",17}}}}}};

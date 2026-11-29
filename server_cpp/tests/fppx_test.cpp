@@ -11,6 +11,7 @@
 #include <functional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "fppx2.h"
@@ -341,6 +342,30 @@ int main() {
                           {"params", {{"audio_codec", "aac"}}}, {"x", 1.0}, {"y", 1.0}};
         Fppx2Result ex3 = exportGraph(g3, tmpFile("media.fppx").string());
         CHECK(!ex3.success, "媒体类型不兼容被拒绝");
+
+        json controlled = sampleGraph();
+        controlled["nodes"].push_back({{"id", "gate"}, {"type", "start"},
+            {"gate", "const1"}, {"params", json::object()}});
+        controlled["connections"].push_back(
+            {{"from", "gate"}, {"to", "uuid-b"}, {"kind", "control"}});
+        CHECK(exportGraph(controlled, tmpFile("gate_control.fppx").string()).success,
+              "逻辑门的合法控制输出可正常导出");
+        CHECK(fppxLegacyExport({{"path", tmpFile("gate_control_legacy.fppx").string()},
+                               {"graph", controlled}}).success,
+              "旧版导出保留逻辑门合法控制输出");
+        for (const char* destination : {"uuid-b", "uuid-c"}) {
+            json badGate = controlled;
+            badGate["connections"].back() =
+                {{"from", "gate"}, {"to", destination}, {"kind", "data"}};
+            const auto rejected = exportGraph(badGate, tmpFile("gate_data_out.fppx").string());
+            CHECK(!rejected.success, "逻辑门没有数据输出端口，不能连向媒体节点或输出节点");
+            CHECK(std::any_of(rejected.errors.begin(), rejected.errors.end(), [](const std::string& error) {
+                      return error.find("没有数据输出端口") != std::string::npos;
+                  }), "逻辑门非法数据输出给出明确端口错误");
+            CHECK(!fppxLegacyExport({{"path", tmpFile("gate_data_out_legacy.fppx").string()},
+                                    {"graph", badGate}}).success,
+                  "旧版导出同样拒绝逻辑门非法数据输出");
+        }
     }
 
     // ── 深链图的语义环检测必须使用堆栈而非 C++ 调用栈 ──
@@ -1601,6 +1626,31 @@ int main() {
             CHECK(toHex(dk.data(), dk.size()) ==
                       "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a",
                   "PBKDF2-HMAC-SHA256 符合 RFC 6070 SHA-256 向量");
+        }
+        {
+            // Cross-checked with Python hashlib.pbkdf2_hmac("sha256", password, b"salt", 2, 64).
+            const uint8_t salt[] = {'s', 'a', 'l', 't'};
+            const std::pair<size_t, const char*> vectors[] = {
+                {64, "da45f9b3e39e006a52e97a707dfbc480b65073637b7289176bf8f8f00628b83c"
+                     "65bf99cc52bd3f845dc89a46fd761043cc0e6a01dc3365550d605e94b01623ca"},
+                {65, "6f3553a14dcf0e73271c6e26ca06693c24a7d8c0092da9dd4252f8013d559608"
+                     "caf730ce72e780737f0824a3e5cff82e809879bce96f68037db676bf140782d1"},
+                {128, "032afd6f985b90bb3aa161088baa57c6cee4f0e50b139f2ba40cfbc4346a957be"
+                      "1ee0e84ddb81e5d9e28eb371a35454e9322cc8cb7c505fcaa303b4993f51e24"},
+            };
+            for (const auto& vector : vectors) {
+                std::string password(vector.first, 'p');
+                if (password.size() == 128) password[64] = '\0';
+                const auto key = fppx_crypto::pbkdf2HmacSha256(password, salt, sizeof(salt), 2, 64);
+                CHECK(toHex(key.data(), key.size()) == vector.second,
+                      "PBKDF2 长密码预哈希保留 64B 边界、双输出块和内嵌 NUL 语义");
+            }
+            const std::string utf8Password = std::string(62, 'p') + u8"中🔒";
+            const auto utf8Key = fppx_crypto::pbkdf2HmacSha256(utf8Password, salt, sizeof(salt), 2, 64);
+            CHECK(toHex(utf8Key.data(), utf8Key.size()) ==
+                      "235eb1788866abaab3445aca1fb3bc7d7744982bc1bf784f4ca679b2851419dc1"
+                      "f29df7aa2b37c60afee3024b987199f35b27eece7b6bafad01153db37875133",
+                  "PBKDF2 长密码按 UTF-8 原始字节预哈希，保留跨块字符语义");
         }
         {
             std::vector<uint8_t> key = fromHex("000102030405060708090a0b0c0d0e0f");

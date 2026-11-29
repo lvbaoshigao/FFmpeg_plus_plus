@@ -194,7 +194,8 @@ std::vector<std::string> buildSubtitleCommand(
     const json& subtitle_options,
     const json& video_options,
     std::string input_pix_fmt /* = "" */,
-    const std::function<bool()>& isCancelled) {
+    const std::function<bool()>& isCancelled,
+    const ProbeResult* input_probe) {
 
     // ── 输入/输出路径安全检查 ──
     if (!isPathSafe(input_path))
@@ -274,12 +275,14 @@ std::vector<std::string> buildSubtitleCommand(
 
     // 探测源像素格式，自动选择输出格式（保留 10-bit）；调用方已探测时复用
     if (input_pix_fmt.empty()) {
-        try {
-            auto probe = probeVideo(input_path, isCancelled);
-            if (probe.success) {
-                input_pix_fmt = probe.info.value("pix_fmt", "");
-            }
-        } catch (...) {}
+        if (input_probe) {
+            if (input_probe->success) input_pix_fmt = input_probe->info.value("pix_fmt", "");
+        } else {
+            try {
+                auto probe = probeVideo(input_path, isCancelled);
+                if (probe.success) input_pix_fmt = probe.info.value("pix_fmt", "");
+            } catch (...) {}
+        }
     }
 
     auto enc_params = buildEncodingParams(vopts, input_pix_fmt);

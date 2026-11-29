@@ -343,7 +343,8 @@ std::vector<std::string> buildTranscodeCommand(
     const std::string& output_path,
     const json& options,
     std::string input_pix_fmt /* = "" */,
-    const std::function<bool()>& isCancelled) {
+    const std::function<bool()>& isCancelled,
+    const ProbeResult* input_probe) {
 
     // 类型安全的参数提取
     std::string gpu;
@@ -371,15 +372,15 @@ std::vector<std::string> buildTranscodeCommand(
     }
     bool audio_only = (video_codec == "none");
 
-    // 探测源文件像素格式（纯音频模式跳过）；调用方已探测时直接复用，避免重复启动 ffprobe
-    if (input_pix_fmt.empty() && !audio_only) {
-        try {
-            auto probe = probeVideo(input_path, isCancelled);
-            if (probe.success) {
-                input_pix_fmt = probe.info.value("pix_fmt", "");
-            }
-        } catch (...) {}
+    // Audio-only mapping also needs the media type. Reuse an existing result,
+    // including a failed probe, instead of launching another identical process.
+    ProbeResult local_probe;
+    if (!input_probe && (input_pix_fmt.empty() || audio_only)) {
+        try { local_probe = probeVideo(input_path, isCancelled); } catch (...) {}
+        input_probe = &local_probe;
     }
+    if (input_pix_fmt.empty() && !audio_only && input_probe && input_probe->success)
+        input_pix_fmt = input_probe->info.value("pix_fmt", "");
 
     std::vector<std::string> cmd = {getFFmpegPath()};
 
@@ -488,10 +489,8 @@ std::vector<std::string> buildTranscodeCommand(
         // 输入媒体类型：决定无封面时能否直接 -map 0（音频输入可安全保留 attached_pic；
         // 视频输入若 -map 0 会把视频流复制进 mp3/m4a，导致 muxer 报错或产生多余视频流）
         std::string input_media_type = "video";
-        try {
-            auto pr = probeVideo(input_path, isCancelled);
-            if (pr.success) input_media_type = pr.info.value("media_type", "video");
-        } catch (...) {}
+        if (input_probe && input_probe->success)
+            input_media_type = input_probe->info.value("media_type", "video");
 
         if (hasCoverInput) {
             // 嵌入新封面：映射音频流 + 新封面

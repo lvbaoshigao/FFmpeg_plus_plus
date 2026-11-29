@@ -14,12 +14,16 @@ class FrameStepEditor extends ParamsStepEditor {
   final String videoPath;
   final double videoDuration;
 
+  /// Null uses FramePreview with diagnostics from AppState.
+  final Future<String?> Function(String, double, {int width})? generatePreview;
+
   const FrameStepEditor({
     super.key,
     required super.params,
     required super.onChanged,
     required this.videoPath,
     required this.videoDuration,
+    this.generatePreview,
     super.isZh = true,
   });
 
@@ -31,6 +35,7 @@ class _FrameStepEditorState extends State<FrameStepEditor> with StepEditorState<
   late TextEditingController _timeCtrl, _startCtrl, _endCtrl, _fpsCtrl;
   String? _previewPath;
   Timer? _debounceTimer;
+  int _previewRequest = 0;
   bool _loading = false;
 
   static const _formats = ['png', 'jpg', 'bmp'];
@@ -80,19 +85,31 @@ class _FrameStepEditorState extends State<FrameStepEditor> with StepEditorState<
   }
 
   void _debounced() {
+    _previewRequest++;
     _debounceTimer?.cancel();
     _debounceTimer = Timer(const Duration(milliseconds: 300), _generatePreview);
   }
 
   Future<void> _generatePreview() async {
     if (!mounted) return;
+    _debounceTimer?.cancel();
+    final request = ++_previewRequest;
     setState(() => _loading = true);
     final t = p['extract_mode'] == 'single' ? (p['time'] as num?)?.toDouble() ?? 0.0 : (p['range_start'] as num?)?.toDouble() ?? 0.0;
-    final path = await FramePreview.generatePreview(
-      widget.videoPath, t, width: 640,
-      trace: context.read<AppState>().diagnosticTrace,
-    );
-    if (mounted) setState(() { _previewPath = path; _loading = false; });
+    String? path;
+    try {
+      final generate = widget.generatePreview;
+      path = generate != null
+          ? await generate(widget.videoPath, t, width: 640)
+          : await FramePreview.generatePreview(
+              widget.videoPath, t, width: 640,
+              trace: context.read<AppState>().diagnosticTrace,
+            );
+    } catch (_) {
+      // Failed previews must clear loading and remain retryable.
+    }
+    if (!mounted || request != _previewRequest) return;
+    setState(() { _previewPath = path; _loading = false; });
   }
 
   void _updateTime(double t) {
@@ -138,8 +155,16 @@ class _FrameStepEditorState extends State<FrameStepEditor> with StepEditorState<
             constraints: const BoxConstraints(maxWidth: 480, maxHeight: 270),
             color: Colors.black,
             child: Stack(alignment: Alignment.center, children: [
-              if (_previewPath != null && File(_previewPath!).existsSync())
-                Image.file(File(_previewPath!), fit: BoxFit.contain, width: 480, height: 270, cacheWidth: 1440, gaplessPlayback: true),
+              if (_previewPath != null)
+                Image.file(
+                  File(_previewPath!),
+                  fit: BoxFit.contain, width: 480, height: 270,
+                  cacheWidth: 1440, gaplessPlayback: true,
+                  errorBuilder: (_, _, _) => Icon(
+                    Icons.photo_camera_outlined, size: 48,
+                    color: cs.outline.withAlpha(100),
+                  ),
+                ),
               if (_previewPath == null && !_loading)
                 Icon(Icons.photo_camera_outlined, size: 48, color: cs.outline.withAlpha(100)),
               if (_loading)

@@ -14,12 +14,16 @@ class ClipStepEditor extends ParamsStepEditor {
   final String videoPath;
   final double videoDuration;
 
+  /// Null uses FramePreview with diagnostics from AppState.
+  final Future<String?> Function(String, double, {int width})? generatePreview;
+
   const ClipStepEditor({
     super.key,
     required super.params,
     required super.onChanged,
     required this.videoPath,
     required this.videoDuration,
+    this.generatePreview,
     super.isZh = true,
   });
 
@@ -32,6 +36,7 @@ class _ClipStepEditorState extends State<ClipStepEditor> with StepEditorState<Cl
   late TextEditingController _endCtrl;
   String? _previewPath;
   Timer? _debounceTimer;
+  int _previewRequest = 0;
 
   @override
   void initState() {
@@ -80,21 +85,30 @@ class _ClipStepEditorState extends State<ClipStepEditor> with StepEditorState<Cl
   }
 
   void _debouncedPreview() {
+    _previewRequest++;
     _debounceTimer?.cancel();
     _debounceTimer = Timer(const Duration(milliseconds: 300), _generatePreview);
   }
 
   Future<void> _generatePreview() async {
     if (!mounted) return;
-    final path = await FramePreview.generatePreview(
-      widget.videoPath,
-      (p['start_time'] as num?)?.toDouble() ?? 0.0,
-      width: 480,
-      trace: context.read<AppState>().diagnosticTrace,
-    );
-    if (mounted) {
-      setState(() => _previewPath = path);
+    _debounceTimer?.cancel();
+    final request = ++_previewRequest;
+    final time = (p['start_time'] as num?)?.toDouble() ?? 0.0;
+    String? path;
+    try {
+      final generate = widget.generatePreview;
+      path = generate != null
+          ? await generate(widget.videoPath, time, width: 480)
+          : await FramePreview.generatePreview(
+              widget.videoPath, time, width: 480,
+              trace: context.read<AppState>().diagnosticTrace,
+            );
+    } catch (_) {
+      // Failed previews remain retryable when the time changes.
     }
+    if (!mounted || request != _previewRequest) return;
+    setState(() => _previewPath = path);
   }
 
   @override
@@ -113,8 +127,14 @@ class _ClipStepEditorState extends State<ClipStepEditor> with StepEditorState<Cl
             borderRadius: BorderRadius.circular(8),
             child: Container(
               width: 320, height: 180, color: Colors.black,
-              child: _previewPath != null && File(_previewPath!).existsSync()
-                  ? Image.file(File(_previewPath!), fit: BoxFit.contain, width: 320, height: 180, cacheWidth: 960)
+              child: _previewPath != null
+                  ? Image.file(
+                      File(_previewPath!),
+                      fit: BoxFit.contain, width: 320, height: 180, cacheWidth: 960,
+                      errorBuilder: (_, _, _) => Center(
+                        child: Icon(Icons.image, size: 48, color: cs.outline),
+                      ),
+                    )
                   : Center(child: Icon(Icons.image, size: 48, color: cs.outline)),
             ),
           ),

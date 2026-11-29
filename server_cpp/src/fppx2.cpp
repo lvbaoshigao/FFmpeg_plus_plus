@@ -6,6 +6,7 @@
 #include <fstream>
 #include <map>
 #include <set>
+#include <utility>
 
 #include <filesystem>
 
@@ -1018,19 +1019,19 @@ Fppx2Result fppx2Export(const json& params) {
 
     // ── 加密 0x03 载荷（仅载荷；元数据与索引保持明文）──
     std::vector<uint8_t> encKey, macKey;
-    std::vector<uint8_t> payloadBytes = payloadPlain.buf;
+    std::vector<uint8_t> payloadBytes;
     if (r.encrypted) {
         if (!deriveKeys(password, encInfo, encKey, macKey)) {
             r.errors.push_back("密钥派生失败（PBKDF2 输出长度异常）");
             return r;
         }
-        std::vector<uint8_t> cipher;
         if (!fppx_crypto::aesCbcEncrypt(aesBitsOf(encInfo.algo), encKey.data(), encInfo.iv.data(),
-                                        payloadPlain.buf.data(), payloadPlain.buf.size(), cipher)) {
+                                        payloadPlain.buf.data(), payloadPlain.buf.size(), payloadBytes)) {
             r.errors.push_back("载荷加密失败");
             return r;
         }
-        payloadBytes.swap(cipher);
+    } else {
+        payloadBytes = std::move(payloadPlain.buf);
     }
 
     // ── 落定全部模块偏移与大小（索引条目）──

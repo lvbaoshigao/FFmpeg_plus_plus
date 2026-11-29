@@ -74,6 +74,13 @@ mixin StepEditorState<W extends ParamsStepEditor> on State<W> {
     _schedulePageCommit();
   }
 
+  @override
+  void dispose() {
+    _pageCommitTimer?.cancel();
+    _pageCommitTimer = null;
+    super.dispose();
+  }
+
   void _schedulePageCommit() {
     if (_pageCommitTimer != null) {
       _pageCommitDirty = true;

@@ -1084,6 +1084,23 @@ class _SettingsPageState extends State<SettingsPage> {
       title: (s) => s.secAdvanced,
       icon: Icons.tune_outlined,
       cards: [
+        _CardDef(
+          id: 'updateSource',
+          title: (s) => s.isZh ? '更新源' : 'Update source',
+          icon: Icons.system_update_alt_outlined,
+          keywords: [
+            '更新源',
+            '更新',
+            '下载',
+            'GitHub',
+            '蓝奏云',
+            'update',
+            'source',
+            'download',
+            'lanzou',
+          ],
+          build: _buildUpdateSource,
+        ),
         // 预测式返回手势（仅 Android 端）
         if (isAndroidPlatform)
           _CardDef(
@@ -1386,6 +1403,7 @@ class _SettingsPageState extends State<SettingsPage> {
         state.config.saveLogs,
         state.config.logSavePath,
         state.config.autoCheckUpdate,
+        state.config.updateSource,
         // mcpEnabled 之前漏在签名外 —— MCP 总开关是 SwitchListTile（受控控件，
         // value 直读 config），点击后配置写盘成功但整页不重建，开关视觉上纹丝不动，
         // 与 noPreload / 字重 是同一条根因。
@@ -5802,6 +5820,52 @@ String _fmtHz(double v) {
   return (v - r).abs() < 0.5 ? '${r.toInt()}Hz' : '${v.toStringAsFixed(1)}Hz';
 }
 
+Widget _buildUpdateSource(BuildContext ctx, AppState state) {
+  final cfg = state.config;
+  final s = AppStrings.of(cfg.language);
+  final scheme = Theme.of(ctx).colorScheme;
+  return _glass(ctx, state, s.isZh ? '更新源' : 'Update source', [
+    Text(
+      s.isZh
+          ? '手动检查和启动时自动检查均使用此来源。自动模式会在连接失败时尝试另一来源。'
+          : 'Used by manual and startup checks. Automatic mode tries the other source if the preferred one is unavailable.',
+      style: SettingsTypography.description.copyWith(
+        color: scheme.onSurfaceVariant,
+      ),
+    ),
+    const SizedBox(height: 12),
+    OptionMenuBar<String>(
+      key: const ValueKey('settings-update-source'),
+      value: cfg.updateSource,
+      expandable: true,
+      items: [
+        OptionItem(
+          'automatic',
+          s.isZh ? '自动选择' : 'Automatic',
+          icon: Icons.auto_awesome_outlined,
+        ),
+        const OptionItem('github', 'GitHub', icon: Icons.code_outlined),
+        OptionItem(
+          'lanzou',
+          s.isZh ? '蓝奏云' : 'Lanzou',
+          icon: Icons.cloud_download_outlined,
+        ),
+      ],
+      onChanged: (source) =>
+          state.updateConfig((config) => config..updateSource = source),
+    ),
+    const SizedBox(height: 8),
+    Text(
+      s.isZh
+          ? '指定来源后不会自动切换下载源。蓝奏云的版本说明仍从 GitHub 获取。'
+          : 'A specific source stays selected. Lanzou release notes are still retrieved from GitHub.',
+      style: SettingsTypography.description.copyWith(
+        color: scheme.onSurfaceVariant,
+      ),
+    ),
+  ]);
+}
+
 Widget _buildPreload(BuildContext ctx, AppState state) {
   final cfg = state.config;
   final s = AppStrings.of(cfg.language);
@@ -7183,6 +7247,9 @@ Future<void> _checkForUpdate(BuildContext ctx, AppStrings s) async {
   showToast(ctx, s.checking, type: ToastType.info);
   final result = await updater.checkForUpdate(
     preferLanzou: s.isZh,
+    source: updater.UpdateSourceChoice.parse(
+      ctx.read<AppState>().config.updateSource,
+    ),
     trace: ctx.read<AppState>().diagnosticTrace,
   );
   if (!ctx.mounted) return;

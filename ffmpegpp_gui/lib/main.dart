@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:oc_liquid_glass/oc_liquid_glass.dart';
@@ -14,6 +13,7 @@ import 'app.dart';
 import 'pages/detached_window_page.dart';
 import 'platform/app_platform.dart';
 import 'providers/app_state.dart';
+import 'services/crash_report_service.dart';
 import 'services/gpu_info.dart';
 import 'services/imported_font_loader.dart';
 import 'services/integrity.dart';
@@ -23,6 +23,7 @@ import 'services/refresh_rate.dart';
 import 'theme/app_motion_binding.dart';
 // shaderGlassSupported：玻璃 shader 是否被当前后端支持（Skia/Windows 为 false）。
 // 用于门控下面的 shader 预加载，避免在永远走不到 shader 分支的平台上白编译。
+import 'widgets/crash_report_host.dart';
 import 'widgets/liquid_glass_fallback.dart';
 
 final String _sep = Platform.pathSeparator;
@@ -58,9 +59,36 @@ void _startupLog(String msg) {
 }
 
 void main(List<String> arguments) async {
+  AppWidgetsFlutterBinding();
+  final crashService = CrashReportService.instance;
+  crashService.installHandlers();
+  await crashService.runGuardedStartup(
+    () async {
+      await crashService.prepareStorage();
+      await _runMain(arguments);
+    },
+    onError: (error, stack) {
+      runApp(
+        MaterialApp(
+          title: 'FFmpeg++',
+          builder: (context, child) =>
+              CrashReportHost(child: child ?? const SizedBox.shrink()),
+          home: const Scaffold(
+            body: Center(
+              child: Text(
+                'FFmpeg++ could not complete startup. See the recovery report.',
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+Future<void> _runMain(List<String> arguments) async {
   // Include native window/shader preflight in the two-second startup deadline.
   final startupClock = Stopwatch()..start();
-  AppWidgetsFlutterBinding();
   // Every Windows/macOS panel owns a separate engine and image cache. Apply
   // the same budget before the detached-window early return as well.
   PaintingBinding.instance.imageCache
@@ -110,6 +138,9 @@ void main(List<String> arguments) async {
     }
   }
 
+  // Only the main engine consumes the previous native crash marker.
+  CrashReportService.instance.loadPendingNativeCrash();
+
   // 清空旧日志
   try {
     File('$_logDir${_sep}startup.log').writeAsStringSync('');
@@ -140,28 +171,6 @@ void main(List<String> arguments) async {
     );
   });
 
-  AppState? diagnosticState;
-  FlutterError.onError = (details) {
-    diagnosticState?.diagnosticTrace.record(
-      'app.flutter_error',
-      error: details.exception,
-      details: {'hasStack': details.stack != null},
-    );
-    _startupLog('FLUTTER ERROR: ${details.exceptionAsString()}');
-    FlutterError.presentError(details);
-    _logCrash(details.exceptionAsString(), details.stack?.toString() ?? '');
-  };
-  PlatformDispatcher.instance.onError = (error, stack) {
-    diagnosticState?.diagnosticTrace.record(
-      'app.platform_error',
-      error: error,
-      details: {'hasStack': stack.toString().isNotEmpty},
-    );
-    _startupLog('PLATFORM ERROR: $error');
-    _logCrash(error.toString(), stack.toString());
-    return true;
-  };
-
   _startupLog('2-ErrorHandlers OK');
 
   // 并行执行：窗口初始化（仅桌面）+ 字体加载（互相无依赖）。
@@ -179,7 +188,17 @@ void main(List<String> arguments) async {
   _startupLog('4-window OK');
 
   final appState = AppState();
-  diagnosticState = appState;
+  CrashReportService.instance.diagnosticAttachmentProvider = () {
+    final trace = appState.logEntries
+        .where((entry) => entry.category == 'trace')
+        .toList(growable: false);
+    final recent = trace.length <= 120
+        ? trace
+        : trace.sublist(trace.length - 120);
+    return recent
+        .map((entry) => '${entry.timestamp.toIso8601String()} ${entry.message}')
+        .join('\n');
+  };
   _startupLog('5-AppState created');
 
   _startupLog('7-calling runApp');
@@ -498,12 +517,4 @@ Future<void> _loadConfiguredFont(String family) async {
   } catch (error) {
     _startupLog('Selected custom font unavailable: $error');
   }
-}
-
-void _logCrash(String error, String stack) {
-  try {
-    File(
-      '$_logDir${_sep}crash.log',
-    ).writeAsStringSync('Error: $error\n\nStack:\n$stack');
-  } catch (_) {}
 }

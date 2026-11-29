@@ -1,5 +1,3 @@
-import org.gradle.api.artifacts.repositories.MavenArtifactRepository
-
 // Maven Central's Google-hosted mirror serves the same coordinates. Register
 // it before dependency resolution, including in Flutter's SDK included build;
 // changing only the application's settings repositories does not cover it.

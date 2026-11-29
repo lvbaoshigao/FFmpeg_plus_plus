@@ -18,7 +18,8 @@ static void require(bool ok, const char* message) {
     if (!ok) { std::cerr << message << '\n'; std::exit(1); }
 }
 
-static json request(const std::string& id, const std::string& action, const json& params) {
+static json request(const std::string& id, const std::string& action, const json& params,
+                    json* firstProgress = nullptr) {
     const auto text = json({{"id", id}, {"action", action}, {"params", params}}).dump();
     require(ffmpegpp_request(text.c_str()) == 0, "request was rejected");
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -27,6 +28,8 @@ static json request(const std::string& id, const std::string& action, const json
             std::string text(raw);
             ffmpegpp_free(raw);
             auto result = json::parse(text);
+            if (firstProgress && firstProgress->is_null() && result.value("task_id", "") == id &&
+                result.contains("total_time")) *firstProgress = result;
             if (result.value("id", "") == id) return result;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -61,6 +64,35 @@ int main() {
     require(request("paths", "set_paths", {{"ffmpeg", tool.string()},
         {"ffprobe", tool.string()}, {"temp_dir", root.string()}}).value("success", false),
         "cannot configure fixture paths");
+
+    const auto countingProbe = root / "counting-probe";
+    const auto probeCount = fs::path(countingProbe.string() + ".calls");
+    {
+        std::ofstream output(countingProbe);
+        output << "#!/bin/sh\nprintf 'probe\\n' >> \"$0.calls\"\n"
+               << "printf '%s\\n' '"
+               << json({{"format", {{"duration", "6.0"}, {"format_name", "matroska"}}},
+                        {"streams", {{{"codec_type", "video"}, {"codec_name", "ffv1"},
+                                      {"pix_fmt", "yuv420p"}, {"width", 16}, {"height", 16}},
+                                     {{"codec_type", "audio"}, {"codec_name", "aac"}}}}}).dump()
+               << "'\n";
+    }
+    require(chmod(countingProbe.c_str(), 0700) == 0, "cannot chmod counting probe");
+    require(request("counting-path", "set_paths", {{"ffprobe", countingProbe.string()}}).value("success", false),
+        "cannot configure counting probe");
+    for (const std::string mode : {"transcode", "audio-only", "subtitle"}) {
+        fs::remove(probeCount);
+        json firstProgress;
+        const auto result = request("single-probe-" + mode, mode == "subtitle" ? "subtitle" : "transcode",
+            {{"input", "input.mkv"}, {"output", (root / (mode + ".mkv")).string()},
+             {"options", {{"video_codec", mode == "audio-only" ? "none" : "h264"}}},
+             {"subtitle_options", {{"subtitle_file", "captions.srt"}}}}, &firstProgress);
+        require(result.value("success", false), "valid media task failed with counting probe");
+        require(readText(probeCount) == "probe\n", "media task launched ffprobe more than once");
+        require(firstProgress.value("total_time", "") == "00:00:06", "reused probe lost initial progress duration");
+    }
+    require(request("restore-probe-path", "set_paths", {{"ffprobe", tool.string()}}).value("success", false),
+        "cannot restore fixture probe");
 
     for (const std::string action : {"concat", "image_sequence"}) {
         const std::string id = "temp-" + action;

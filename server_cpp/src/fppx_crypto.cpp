@@ -191,6 +191,14 @@ std::vector<uint8_t> pbkdf2HmacSha256(const std::string& password, const uint8_t
 
     const uint8_t* pw = reinterpret_cast<const uint8_t*>(password.data());
     size_t pwLen = password.size();
+    // HMAC hashes keys longer than one block. Normalize once rather than
+    // rehashing the whole password in every PBKDF2 round and output block.
+    uint8_t passwordHash[32];
+    if (pwLen > kSha256Block) {
+        sha256(pw, pwLen, passwordHash);
+        pw = passwordHash;
+        pwLen = sizeof(passwordHash);
+    }
 
     constexpr size_t hLen = 32;
     uint32_t blocks = static_cast<uint32_t>((outLen + hLen - 1) / hLen);
@@ -221,6 +229,7 @@ std::vector<uint8_t> pbkdf2HmacSha256(const std::string& password, const uint8_t
 
     // 清零中间状态
     if (!saltBlock.empty()) std::memset(saltBlock.data(), 0, saltBlock.size());
+    std::memset(passwordHash, 0, sizeof(passwordHash));
     return out;
 }
 

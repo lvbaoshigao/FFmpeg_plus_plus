@@ -30,6 +30,7 @@ import 'theme/app_text_scale.dart';
 import 'theme/app_theme.dart';
 import 'theme/mobile_visual_theme.dart';
 import 'widgets/app_alert_dialog.dart';
+import 'widgets/crash_report_host.dart';
 import 'widgets/desktop_resize_scope.dart';
 import 'widgets/liquid_glass_mobile_nav.dart';
 import 'widgets/mobile_bottom_nav.dart';
@@ -361,7 +362,10 @@ class _FfmpegppAppState extends State<FfmpegppApp> with WidgetsBindingObserver {
                     child: AppMotion(
                       disabled: k.disableAnimations,
                       child: AppPressTheme(
-                        child: ColoredBox(color: baseSurface, child: child!),
+                        child: ColoredBox(
+                          color: baseSurface,
+                          child: CrashReportHost(child: child!),
+                        ),
                       ),
                     ),
                   ),
@@ -755,7 +759,10 @@ class _AppShellState extends State<AppShell>
     if (!mounted) return;
     final isZh = state.config.language == 'zh';
     try {
-      final result = await updater.checkForUpdate(preferLanzou: isZh);
+      final result = await updater.checkForUpdate(
+        preferLanzou: isZh,
+        source: updater.UpdateSourceChoice.parse(state.config.updateSource),
+      );
       if (!mounted || !result.hasUpdate) return;
       final s = AppStrings.of(state.config.language);
       SettingsPage.showUpdateDialogStatic(context, s, result);
