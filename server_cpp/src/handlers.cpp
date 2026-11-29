@@ -11,6 +11,10 @@
 #include "ffmpeg_features.h"
 #include "constants.h"
 #include "fppx2.h"
+#include "fppx_atomic_file.h"
+#include <iomanip>
+#include <locale>
+#include <sstream>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -21,6 +25,7 @@
 #endif
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <regex>
 #include <algorithm>
 #include <cstdarg>
@@ -74,41 +79,34 @@ void collect10BitWarnings(std::vector<std::string>& warnings,
     }
 }
 
-// 把请求 id 消毒为可安全用于文件名的字符串。
-// 请求 id 来自前端（理论上可被篡改），若含 / \ .. 等字符会逃出临时目录
-// （路径穿越 / 任意文件写入，见 M-4）。非 [A-Za-z0-9_-] 一律替换为 '_'。
-std::string sanitizeIdForFilename(const std::string& id) {
-    std::string out;
-    out.reserve(id.size());
-    for (unsigned char c : id) {
-        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
-            (c >= '0' && c <= '9') || c == '_' || c == '-') {
-            out.push_back(static_cast<char>(c));
-        } else {
-            out.push_back('_');
+// Reuse exclusive creation, complete-write checks, and scoped ownership from
+// configuration exports. No commit: FFmpeg reads the private temporary file,
+// then its owner removes it on success, cancellation, or any error.
+using TempListFile = fppx_detail::PendingExport;
+
+bool rejectSourceOverwrite(const std::string& taskId, const std::vector<std::string>& command) {
+    for (const auto& warning : auditCommand(command)) {
+        if (warning.rfind("ERROR:", 0) == 0) {
+            JsonWriter::reply(taskId, false, nullptr, warning);
+            return true;
         }
     }
-    if (out.empty()) out = "task";
-    if (out.size() > 128) out.resize(128);
-    return out;
+    return false;
 }
 
-// RAII 临时文件守卫：作用域结束时（含异常/提前 return 路径）自动删除文件，
-// 避免 concat / 图片序列生成的列表文件在异常退出时残留。
-class TempFileGuard {
-public:
-    explicit TempFileGuard(std::string path) : path_(std::move(path)) {}
-    ~TempFileGuard() {
-        if (!path_.empty()) {
-            std::error_code ec;
-            std::filesystem::remove(path_, ec); // 忽略删除失败
-        }
+bool rejectListSourceOverwrite(const std::string& taskId,
+                               const std::vector<std::string>& inputs,
+                               const std::string& output) {
+    // A concat command exposes the list as -i, so check the media in that list
+    // separately before FFmpeg can truncate an aliased source.
+    std::vector<std::string> command{"ffmpeg"};
+    for (const auto& input : inputs) {
+        command.push_back("-i");
+        command.push_back(input);
     }
-    TempFileGuard(const TempFileGuard&) = delete;
-    TempFileGuard& operator=(const TempFileGuard&) = delete;
-private:
-    std::string path_;
-};
+    command.push_back(output);
+    return rejectSourceOverwrite(taskId, command);
+}
 }
 
 // ═══════════════════════════════════════════════
@@ -184,6 +182,9 @@ void slog_cleanup() {
 // ═══════════════════════════════════════════════
 
 void ProgressParser::feed(const std::string& line) {
+    // FFmpeg progress lines are short. Ignore giant diagnostics before regex
+    // matching: std::regex can exhaust the stack on long repeated fields.
+    if (line.size() > 4096) return;
     // 兼容 ffmpeg 4.x 的 2 位小数与新版（6 位微秒）进度输出，
     // 小数位数不固定，按实际位数换算（不能用固定 /100）
     // [FIX H-15] 先把每个字段解析到局部变量，全部成功后再一次性提交；
@@ -232,13 +233,15 @@ void ProgressParser::feed(const std::string& line) {
 }
 
 double ProgressParser::progress() const {
-    if (total_duration <= 0) return 0;
-    return std::min(current_time / total_duration * 100.0, 100.0);
+    if (!std::isfinite(total_duration) || total_duration <= 0 ||
+        !std::isfinite(current_time)) return 0;
+    return std::clamp(current_time / total_duration * 100.0, 0.0, 100.0);
 }
 
 double ProgressParser::remainingSeconds() const {
-    if (speed <= 0 || total_duration <= 0) return -1;
-    return (total_duration - current_time) / speed;
+    if (!std::isfinite(speed) || speed <= 0 || !std::isfinite(total_duration) ||
+        total_duration <= 0 || !std::isfinite(current_time)) return -1;
+    return std::max((total_duration - current_time) / speed, 0.0);
 }
 
 json ProgressParser::stats() const {
@@ -253,13 +256,19 @@ json ProgressParser::stats() const {
     } else {
         speed_str = "N/A";
     }
+    auto displayInteger = [](double value) {
+        if (!std::isfinite(value) || value < 0) return std::string("0");
+        // A valid decimal may exceed int range without making stod fail.
+        return std::to_string(static_cast<int>(std::min(value,
+            static_cast<double>(std::numeric_limits<int>::max()))));
+    };
     return {
         {"progress", std::round(progress() * 10.0) / 10.0},
         {"current_time", fmtTime(current_time)},
         {"total_time", fmtTime(total_duration)},
         {"speed", speed_str},
-        {"fps", std::to_string((int)fps)},
-        {"bitrate", std::to_string((int)bitrate) + " kb/s"},
+        {"fps", displayInteger(fps)},
+        {"bitrate", displayInteger(bitrate) + " kb/s"},
         {"frame", frame},
         {"remaining", rem >= 0 ? fmtTime(rem) : std::string("N/A")},
     };
@@ -303,9 +312,9 @@ std::vector<std::string> ProgressParser::findRegex(const std::string& str, const
 // 请求处理
 // ═══════════════════════════════════════════════
 
-void handleCheckEnv(const json& req) {
+void handleCheckEnv(const json& req, const CancelCheck& isCancelled) {
     try {
-        auto env = ensureFFmpeg();
+        auto env = ensureFFmpeg(isCancelled);
         json guide;
         if (!env["all_ok"].get<bool>()) {
             guide = getInstallGuide();
@@ -317,7 +326,7 @@ void handleCheckEnv(const json& req) {
     }
 }
 
-void handleProbe(const json& req) {
+void handleProbe(const json& req, const CancelCheck& isCancelled) {
     json params = getParams(req);
     std::string filepath = params.value("filepath", "");
     if (!isPathSafe(filepath)) {
@@ -325,7 +334,7 @@ void handleProbe(const json& req) {
         return;
     }
     try {
-        auto result = probeVideo(filepath);
+        auto result = probeVideo(filepath, isCancelled);
         if (result.success) {
             JsonWriter::reply(req["id"], true, result.info);
         } else {
@@ -336,9 +345,9 @@ void handleProbe(const json& req) {
     }
 }
 
-void handleQueryFeatures(const json& req) {
+void handleQueryFeatures(const json& req, const CancelCheck& isCancelled) {
     try {
-        auto features = queryFFmpegFeatures();
+        auto features = queryFFmpegFeatures(isCancelled);
         JsonWriter::reply(req["id"], true, features);
     } catch (const std::exception& e) {
         JsonWriter::reply(req["id"], false, nullptr, e.what());
@@ -350,6 +359,11 @@ void runFFmpegProcess(const std::string& task_id,
                       const CancelCheck& isCancelled,
                       const std::string& output_path,
                       bool probeInput) {
+    if (isCancelled && isCancelled()) {
+        JsonWriter::reply(task_id, false, nullptr, "任务已取消");
+        return;
+    }
+    if (rejectSourceOverwrite(task_id, cmd)) return;
     std::string cmd_str;
     for (auto& a : cmd) { if (!cmd_str.empty()) cmd_str += " "; cmd_str += a; }
     slog("runFFmpeg: cmd=%s", cmd_str.c_str());
@@ -364,7 +378,7 @@ void runFFmpegProcess(const std::string& task_id,
         for (size_t i = 0; i < cmd.size(); ++i) {
             if (cmd[i] == "-i" && i + 1 < cmd.size()) {
                 try {
-                    auto probe = probeVideo(cmd[i + 1]);
+                    auto probe = probeVideo(cmd[i + 1], isCancelled);
                     if (probe.success) {
                         total_duration = probe.info.value("duration", 0.0);
                         slog("runFFmpeg: duration=%.1fs", total_duration);
@@ -492,16 +506,20 @@ void handleTranscode(const json& req, const CancelCheck& isCancelled) {
 
     std::string input_pix_fmt;
     try {
-        auto probe = probeVideo(input);
+        auto probe = probeVideo(input, isCancelled);
         if (probe.success) {
             input_pix_fmt = probe.info.value("pix_fmt", "");
         }
     } catch (...) {}
 
+    if (isCancelled && isCancelled()) {
+        JsonWriter::reply(req["id"], false, nullptr, "任务已取消");
+        return;
+    }
     std::vector<std::string> cmd;
     try {
         // 传入已探测的 input_pix_fmt，避免 buildTranscodeCommand 内部重复启动 ffprobe
-        cmd = buildTranscodeCommand(input, output, options, input_pix_fmt);
+        cmd = buildTranscodeCommand(input, output, options, input_pix_fmt, isCancelled);
     } catch (const std::exception& e) {
         JsonWriter::reply(req["id"], false, nullptr, std::string("命令构建失败: ") + e.what());
         return;
@@ -533,16 +551,20 @@ void handleSubtitle(const json& req, const CancelCheck& isCancelled) {
 
     std::string input_pix_fmt;
     try {
-        auto probe = probeVideo(input);
+        auto probe = probeVideo(input, isCancelled);
         if (probe.success) {
             input_pix_fmt = probe.info.value("pix_fmt", "");
         }
     } catch (...) {}
 
+    if (isCancelled && isCancelled()) {
+        JsonWriter::reply(req["id"], false, nullptr, "任务已取消");
+        return;
+    }
     std::vector<std::string> cmd;
     try {
         // 传入已探测的 input_pix_fmt，避免 buildSubtitleCommand 内部重复启动 ffprobe
-        cmd = buildSubtitleCommand(input, output, sub_opts, vid_opts, input_pix_fmt);
+        cmd = buildSubtitleCommand(input, output, sub_opts, vid_opts, input_pix_fmt, isCancelled);
     } catch (const std::exception& e) {
         JsonWriter::reply(req["id"], false, nullptr, std::string("命令构建失败: ") + e.what());
         return;
@@ -583,6 +605,7 @@ void handleExtractFrame(const json& req, const CancelCheck& isCancelled) {
 
     slog("extractFrame: time=%.3f input=%s output=%s", time, input.c_str(), output.c_str());
 
+    if (rejectSourceOverwrite(req["id"], cmd)) return;
     // 走 runWithProgress 以支持取消（原实现用 Subprocess::run，帧提取无法中断）
     auto result = Subprocess::runWithProgress(cmd, [](const std::string&) {}, isCancelled, 30);
 
@@ -667,20 +690,17 @@ void handleConcat(const json& req, const CancelCheck& isCancelled) {
         }
     }
 
-    // Write temp concat list
-    auto tmpDir = std::filesystem::path(ffmpegpp::getTempDir());
-    std::string listPath = (tmpDir / ("ffmpegpp_concat_" + sanitizeIdForFilename(req["id"].get<std::string>()) + ".txt")).string();
-    TempFileGuard listCleanup(listPath); // 作用域结束自动清理，异常/提前 return 也不残留
-    {
-        std::ofstream ofs(listPath, std::ios::binary);
-        if (!ofs.is_open()) {
-            JsonWriter::reply(req["id"], false, nullptr, "无法创建临时文件: " + listPath);
-            return;
-        }
-        for (auto& f : files) {
-            ofs << "file '" << f << "'\n";  // f 已保证无 '、无换行
-        }
+    if (rejectListSourceOverwrite(req["id"], files, output)) return;
+    const auto tmpDir = std::filesystem::u8path(ffmpegpp::getTempDir());
+    TempListFile listCleanup(tmpDir / "concat.txt");
+    std::string list;
+    for (const auto& file : files) list += "file '" + file + "'\n";
+    std::string writeError;
+    if (!listCleanup.write(std::vector<uint8_t>(list.begin(), list.end()), writeError)) {
+        JsonWriter::reply(req["id"], false, nullptr, "无法写入媒体列表临时文件: " + writeError);
+        return;
     }
+    const std::string listPath = listCleanup.path();
 
     std::vector<std::string> cmd = {getFFmpegPath(), "-f", "concat", "-safe", "0", "-i", listPath};
 
@@ -749,9 +769,14 @@ void handleImageSequence(const json& req, const CancelCheck& isCancelled) {
         JsonWriter::reply(req["id"], false, nullptr, "文件列表为空");
         return;
     }
-    // framerate 必须为正有限数，否则 1.0/0 → inf/nan 写入 duration，命令失效
-    if (!std::isfinite(framerate) || framerate <= 0) {
-        JsonWriter::reply(req["id"], false, nullptr, "framerate 必须为正数");
+    // ffconcat durations have microsecond precision in signed 64-bit units.
+    // Validate the reciprocal too: a positive finite rate may overflow it, or
+    // round the frame duration down to zero in the generated list.
+    const double frameDuration = 1.0 / framerate;
+    if (!std::isfinite(framerate) || framerate <= 0 ||
+        !std::isfinite(frameDuration) || frameDuration < 0.000001 ||
+        frameDuration >= static_cast<double>(std::numeric_limits<int64_t>::max()) / 1000000.0) {
+        JsonWriter::reply(req["id"], false, nullptr, "framerate 超出可表示的帧时长范围");
         return;
     }
     if (!isPathSafe(output)) {
@@ -774,28 +799,23 @@ void handleImageSequence(const json& req, const CancelCheck& isCancelled) {
         }
     }
 
-    // Write temp concat list with duration per frame
-    auto tmpDir = std::filesystem::path(ffmpegpp::getTempDir());
-    std::string listPath = (tmpDir / ("ffmpegpp_imgseq_" + sanitizeIdForFilename(req["id"].get<std::string>()) + ".txt")).string();
-    TempFileGuard listCleanup(listPath); // 作用域结束自动清理，异常/提前 return 也不残留
-    {
-        std::ofstream ofs(listPath, std::ios::binary);
-        if (!ofs.is_open()) {
-            JsonWriter::reply(req["id"], false, nullptr, "无法创建临时文件: " + listPath);
-            return;
-        }
-        double dur = 1.0 / framerate;
-        char durStr[32];
-        snprintf(durStr, sizeof(durStr), "%.6f", dur);
-        for (size_t i = 0; i < files.size(); i++) {
-            ofs << "file '" << files[i] << "'\n";
-            ofs << "duration " << durStr << "\n";
-        }
-        // Last frame needs to be repeated for duration to take effect
-        if (!files.empty()) {
-            ofs << "file '" << files.back() << "'\n";
-        }
+    if (rejectListSourceOverwrite(req["id"], files, output)) return;
+    const auto tmpDir = std::filesystem::u8path(ffmpegpp::getTempDir());
+    TempListFile listCleanup(tmpDir / "image-sequence.txt");
+    std::ostringstream duration;
+    duration.imbue(std::locale::classic());
+    duration << std::fixed << std::setprecision(6) << frameDuration;
+    std::string list;
+    for (const auto& file : files)
+        list += "file '" + file + "'\nduration " + duration.str() + "\n";
+    // Repeat the last frame so that its duration takes effect.
+    list += "file '" + files.back() + "'\n";
+    std::string writeError;
+    if (!listCleanup.write(std::vector<uint8_t>(list.begin(), list.end()), writeError)) {
+        JsonWriter::reply(req["id"], false, nullptr, "无法写入图片列表临时文件: " + writeError);
+        return;
     }
+    const std::string listPath = listCleanup.path();
 
     std::vector<std::string> cmd = {getFFmpegPath(), "-f", "concat", "-safe", "0", "-i", listPath};
     // -fps_mode vfr 取代已弃用的 -vsync vfr（新版 ffmpeg 会警告/移除该选项，L-4）

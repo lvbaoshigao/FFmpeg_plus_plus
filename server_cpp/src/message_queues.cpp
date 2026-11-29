@@ -2,21 +2,28 @@
 
 namespace ffmpegpp {
 
-// 队列上限：消费端异常时防止内存无限膨胀（丢弃最旧消息）
-static constexpr size_t kMaxQueueSize = 100000;
-
 static std::queue<std::string> g_outputQueue;
 static std::mutex g_outputMutex;
+static size_t g_outputBytes = 0;
 
 static std::queue<std::string> g_inputQueue;
 static std::mutex g_inputMutex;
 static std::condition_variable g_inputCv;
 static bool g_inputWake = false;
+static size_t g_inputBytes = 0;
 
-void pushOutput(const std::string& line) {
+bool pushOutput(const std::string& line) {
+    if (line.size() > kMaxOutputMessageBytes) return false;
     std::lock_guard<std::mutex> lock(g_outputMutex);
-    if (g_outputQueue.size() >= kMaxQueueSize) g_outputQueue.pop();
+    while (!g_outputQueue.empty() &&
+           (g_outputQueue.size() >= kMaxOutputQueueSize ||
+            line.size() > kMaxOutputQueueBytes - g_outputBytes)) {
+        g_outputBytes -= g_outputQueue.front().size();
+        g_outputQueue.pop();
+    }
     g_outputQueue.push(line);
+    g_outputBytes += line.size();
+    return true;
 }
 
 std::string popOutput() {
@@ -24,16 +31,20 @@ std::string popOutput() {
     if (g_outputQueue.empty()) return "";
     std::string front = std::move(g_outputQueue.front());
     g_outputQueue.pop();
+    g_outputBytes -= front.size();
     return front;
 }
 
-void pushInput(const std::string& line) {
+bool pushInput(const std::string& line) {
     {
         std::lock_guard<std::mutex> lock(g_inputMutex);
-        if (g_inputQueue.size() >= kMaxQueueSize) g_inputQueue.pop();
+        if (g_inputQueue.size() >= kMaxInputQueueSize ||
+            line.size() > kMaxInputQueueBytes - g_inputBytes) return false;
         g_inputQueue.push(line);
+        g_inputBytes += line.size();
     }
     g_inputCv.notify_one();
+    return true;
 }
 
 std::string popInput(bool& shutdown) {
@@ -41,13 +52,15 @@ std::string popInput(bool& shutdown) {
     g_inputCv.wait(lock, [] {
         return !g_inputQueue.empty() || g_inputWake;
     });
-    if (g_inputWake && g_inputQueue.empty()) {
-        g_inputWake = false;  // 重置，防止 DLL 重新初始化后忙等
+    shutdown = false;
+    if (g_inputWake) {
+        g_inputWake = false;
         shutdown = true;
         return "";
     }
     std::string front = std::move(g_inputQueue.front());
     g_inputQueue.pop();
+    g_inputBytes -= front.size();
     return front;
 }
 
@@ -59,10 +72,19 @@ void wakeInput() {
     g_inputCv.notify_all();
 }
 
+void clearInputQueue() {
+    std::lock_guard<std::mutex> lock(g_inputMutex);
+    std::queue<std::string>().swap(g_inputQueue);
+    g_inputBytes = 0;
+    g_inputWake = false;
+}
+
 void resetMessageQueues() {
     std::scoped_lock lock(g_inputMutex, g_outputMutex);
     std::queue<std::string>().swap(g_inputQueue);
     std::queue<std::string>().swap(g_outputQueue);
+    g_inputBytes = 0;
+    g_outputBytes = 0;
     g_inputWake = false;
 }
 

@@ -2,6 +2,8 @@
 
 #include <cstdio>
 #include <array>
+#include <cstdlib>
+#include <memory>
 
 #include "miniz/miniz_tdef.h"
 #include "miniz/miniz_tinfl.h"
@@ -41,11 +43,11 @@ std::vector<uint8_t> gzipCompress(const uint8_t* data, size_t len) {
     // 原始 deflate 流（未设 TDEFL_WRITE_ZLIB_HEADER → raw）
     size_t defLen = 0;
     int flags = tdefl_create_comp_flags_from_zip_params(6 /*level*/, -15 /*raw*/, 0);
-    void* def = tdefl_compress_mem_to_heap(data, len, &defLen, flags);
+    std::unique_ptr<void, decltype(&free)> def(
+        tdefl_compress_mem_to_heap(data, len, &defLen, flags), &free);
     if (!def) return {};
-    const uint8_t* d = static_cast<const uint8_t*>(def);
+    const uint8_t* d = static_cast<const uint8_t*>(def.get());
     out.insert(out.end(), d, d + defLen);
-    free(def);
 
     // gzip 尾：CRC32 + ISIZE（均小端）
     uint32_t crc = crc32Bytes(data, len);
@@ -66,6 +68,7 @@ bool gzipDecompress(const uint8_t* data, size_t len, std::vector<uint8_t>& out,
         return false;
     }
     uint8_t flg = data[3];
+    if (flg & 0xE0) { error = "gzip 头包含保留标志位"; return false; }
     size_t pos = 10; // 固定头 10 字节
     // FEXTRA(2B 长度+数据) / FNAME(0 结尾) / FCOMMENT(0 结尾) / FHCRC(2B)
     if (flg & 0x04) {
@@ -89,7 +92,12 @@ bool gzipDecompress(const uint8_t* data, size_t len, std::vector<uint8_t>& out,
             ++pos;
         }
         if (flg & 0x02) {
-            if (pos + 2 > len) { error = "gzip FHCRC 越界"; return false; }  // [FIX M-16]
+            if (pos + 2 > len - 8) { error = "gzip FHCRC 越界"; return false; }
+            const uint16_t headerCrc = static_cast<uint16_t>(data[pos] | (data[pos + 1] << 8));
+            if (static_cast<uint16_t>(crc32Bytes(data, pos)) != headerCrc) {
+                error = "gzip 头 CRC 校验失败";
+                return false;
+            }
             pos += 2;
         }
     }
@@ -107,14 +115,28 @@ bool gzipDecompress(const uint8_t* data, size_t len, std::vector<uint8_t>& out,
     }
     out.resize(isize);
 
-    size_t consumed = tinfl_decompress_mem_to_mem(
-        out.data(), out.size(), data + pos, len - pos - 8, 0 /* raw deflate */);
-    if (consumed == TINFL_DECOMPRESS_MEM_TO_MEM_FAILED) {
+    tinfl_decompressor inflater;
+    tinfl_init(&inflater);
+    const size_t deflateSize = len - pos - 8;
+    size_t consumed = deflateSize, written = out.size();
+    uint8_t emptyOutput = 0;
+    uint8_t* output = out.empty() ? &emptyOutput : out.data();
+    const tinfl_status status = tinfl_decompress(
+        &inflater, data + pos, &consumed, output, output, &written,
+        TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
+    if (status != TINFL_STATUS_DONE) {
         error = "gzip 数据损坏，解压失败";
         return false;
     }
-    // 原始 deflate 流长度自校验：inflate 应恰好消费到 gzip 尾部
-    // （tinfl 在流结束后可能不精确报告消费量，这里只做 CRC 终检）
+    // Require exactly one complete deflate stream, with no bytes hidden before the trailer.
+    if (consumed != deflateSize) {
+        error = "gzip 压缩数据后存在多余字节";
+        return false;
+    }
+    if (written != isize) {
+        error = "gzip 大小校验失败，数据损坏";
+        return false;
+    }
     uint32_t crc = 0;
     for (int i = 0; i < 4; ++i)
         crc |= static_cast<uint32_t>(data[len - 8 + i]) << (8 * i);

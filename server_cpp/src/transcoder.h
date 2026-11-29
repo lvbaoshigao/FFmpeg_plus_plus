@@ -1,6 +1,7 @@
 #pragma once
 #include <string>
 #include <vector>
+#include <functional>
 #include "nlohmann/json.hpp"
 
 namespace ffmpegpp {
@@ -19,6 +20,7 @@ std::vector<std::string> buildTranscodeCommand(
     const std::string& input_path,
     const std::string& output_path,
     const json& options,
-    std::string input_pix_fmt = "");
+    std::string input_pix_fmt = "",
+    const std::function<bool()>& isCancelled = {});
 
 } // namespace ffmpegpp

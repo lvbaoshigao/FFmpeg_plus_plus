@@ -28,6 +28,9 @@ public:
     // 同步执行命令，返回结果
     static ProcessResult run(const std::vector<std::string>& cmd,
                              int timeout_sec = 0);
+    static ProcessResult run(const std::vector<std::string>& cmd,
+                             int timeout_sec,
+                             const std::function<bool()>& isCancelled);
 
     // 异步执行，通过回调实时输出 stderr 每一行
     // isCancelled 返回 true 时立即终止进程

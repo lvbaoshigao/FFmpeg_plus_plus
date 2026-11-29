@@ -7,6 +7,7 @@
 #include <mutex>
 #include <random>
 #include <set>
+#include <stdexcept>
 
 #include "fppx2_format.h"
 
@@ -25,6 +26,15 @@ uint8_t mediaKindFromParam(const json& params) {
     return MK_NONE;
 }
 } // namespace
+
+json parseJsonBounded(const uint8_t* data, size_t size) {
+    return json::parse(data, data + size, [](int depth, json::parse_event_t event, json&) {
+        if (depth >= kMaxJsonDepth &&
+            (event == json::parse_event_t::object_start || event == json::parse_event_t::array_start))
+            throw std::length_error("JSON nesting depth exceeds limit");
+        return true;
+    });
+}
 
 void resolveGenericMediaPorts(VNode& node, const json& params,
                               std::vector<std::string>& errors) {
@@ -206,6 +216,10 @@ void validateGraphSemantics(const std::vector<VNode>& nodes, const std::vector<V
 
     std::map<int, int> gateCtrlIn; // 门节点 → 控制输入数
     for (const auto& e : edges) {
+        if (e.from < 0 || e.from >= n || e.to < 0 || e.to >= n) {
+            errors.push_back("连线节点索引超出范围");
+            continue;
+        }
         if (e.from == e.to) {
             errors.push_back("节点「" + labelOf(e.from) + "」不能连接自身");
             continue;
@@ -305,33 +319,50 @@ void validateGraphSemantics(const std::vector<VNode>& nodes, const std::vector<V
         }
     }
 
-    // 环检测（数据 + 控制连线，DFS 三色标记）
+    // 环检测（数据 + 控制连线，迭代式 DFS 三色标记，避免深图耗尽调用栈）。
     {
         auto& adj = allAdj;
         std::vector<int> color(n, 0); // 0 未访问 1 栈内 2 完成
         std::vector<int> path;
         std::vector<std::string> cycleNodes;
-        std::function<bool(int)> dfs = [&](int u) -> bool {
-            color[u] = 1;
-            path.push_back(u);
-            for (int v : adj[u]) {
-                if (color[v] == 1) {
-                    cycleNodes.clear();
-                    bool in = false;
-                    for (int x : path) {
-                        if (x == v) in = true;
-                        if (in) cycleNodes.push_back(nodes[x].label);
-                    }
-                    return true;
-                }
-                if (color[v] == 0 && dfs(v)) return true;
-            }
-            path.pop_back();
-            color[u] = 2;
-            return false;
+        struct DfsFrame {
+            int node;
+            size_t nextNeighbor;
         };
-        for (int i = 0; i < n; ++i) {
-            if (color[i] == 0 && dfs(i)) {
+        std::vector<DfsFrame> stack;
+        for (int root = 0; root < n; ++root) {
+            if (color[root] != 0) continue;
+            color[root] = 1;
+            path.push_back(root);
+            stack.push_back({root, 0});
+            bool foundCycle = false;
+            while (!stack.empty()) {
+                DfsFrame& frame = stack.back();
+                const auto& neighbors = adj[frame.node];
+                if (frame.nextNeighbor == neighbors.size()) {
+                    color[frame.node] = 2;
+                    path.pop_back();
+                    stack.pop_back();
+                    continue;
+                }
+                const int next = neighbors[frame.nextNeighbor++];
+                if (color[next] == 1) {
+                    cycleNodes.clear();
+                    bool inCycle = false;
+                    for (int node : path) {
+                        if (node == next) inCycle = true;
+                        if (inCycle) cycleNodes.push_back(nodes[node].label);
+                    }
+                    foundCycle = true;
+                    break;
+                }
+                if (color[next] == 0) {
+                    color[next] = 1;
+                    path.push_back(next);
+                    stack.push_back({next, 0});
+                }
+            }
+            if (foundCycle) {
                 std::string cyc;
                 for (size_t k = 0; k < cycleNodes.size(); ++k) {
                     if (k) cyc += " → ";
@@ -377,6 +408,10 @@ json validateLogicBlocks(const json& logicBlocks, const std::map<std::string, in
                     continue;
                 }
                 owner[it->second] = bi;
+                if (it->second < 0 || static_cast<size_t>(it->second) >= nodes.size()) {
+                    errors.push_back("逻辑块节点索引超出范围: " + shortId(cuuid));
+                    continue;
+                }
                 const VNode& v = nodes[it->second];
                 if (v.isStart || v.isOutput) {
                     errors.push_back("逻辑块不能包含源文件/输出节点: " + v.label);

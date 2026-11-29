@@ -6,10 +6,32 @@
 #include <stdexcept>
 #include <sstream>
 #include <algorithm>
+#include <cstdint>
+#include <limits>
+#include <cmath>
 
 namespace ffmpegpp {
 
 namespace {
+// Validate before narrowing so large values cannot wrap or trigger float-to-int UB.
+// Integral doubles remain valid for options passed through imported graph JSON.
+static int checkedInt(const json& value) {
+    if (value.is_number_unsigned()) {
+        if (value.get<uint64_t>() <= static_cast<uint64_t>(std::numeric_limits<int>::max()))
+            return value.get<int>();
+    } else if (value.is_number_integer()) {
+        const auto number = value.get<int64_t>();
+        if (number >= std::numeric_limits<int>::min() && number <= std::numeric_limits<int>::max())
+            return static_cast<int>(number);
+    } else if (value.is_number_float()) {
+        const double number = value.get<double>();
+        if (std::isfinite(number) && std::trunc(number) == number &&
+            number >= std::numeric_limits<int>::min() && number <= std::numeric_limits<int>::max())
+            return static_cast<int>(number);
+    }
+    throw std::runtime_error("数值必须是 int 范围内的整数");
+}
+
 // [FIX M-18] 非法颜色（长度非 6/8 位）时的安全默认 ASS 颜色（白色）
 static const std::string kDefaultAssColor = "&HFFFFFF&";
 
@@ -18,16 +40,19 @@ std::string escapeFilterPath(const std::string& filepath) {
 #ifdef _WIN32
     std::replace(p.begin(), p.end(), '\\', '/');
 #endif
+    // The filter graph parser runs before the subtitles option parser. Escape
+    // each layer separately; a quoted graph string cannot contain an escaped '.
+    std::string option;
+    for (char c : p) {
+        if (c == ':' || c == '=' || c == '\'' || c == '\\' || c == ' ' || c == '\t')
+            option += '\\';
+        option += c;
+    }
     std::string result;
-    for (size_t i = 0; i < p.size(); ++i) {
-        char c = p[i];
-        if (c == ':' || c == '\'' || c == '\\' || c == '[' || c == ']'
-                   || c == ';' || c == ',' || c == '=' || c == '%') {
+    for (char c : option) {
+        if (c == '\'' || c == '\\' || c == '[' || c == ']' || c == ';' || c == ',' || c == ' ' || c == '\t')
             result += '\\';
-            result += c;
-        } else {
-            result += c;
-        }
+        result += c;
     }
     return result;
 }
@@ -60,7 +85,7 @@ std::string buildSubtitleFilter(const std::string& input_path, const json& opts)
         std::string sub_file = opts.value("subtitle_file", "");
         if (sub_file.empty()) throw std::runtime_error("外挂字幕模式需要提供 subtitle_file");
         if (!isPathSafe(sub_file)) throw std::runtime_error("字幕路径包含不安全字符");
-        filter << "subtitles='" << escapeFilterPath(sub_file) << "'";
+        filter << "subtitles=" << escapeFilterPath(sub_file);
     } else if (source == "embedded") {
         // 类型安全检查
         if (!opts.contains("subtitle_index")) {
@@ -68,14 +93,14 @@ std::string buildSubtitleFilter(const std::string& input_path, const json& opts)
         }
         int sub_index;
         try {
-            sub_index = opts["subtitle_index"].get<int>();
+            sub_index = checkedInt(opts["subtitle_index"]);
         } catch (...) {
             throw std::runtime_error("subtitle_index 必须是整数");
         }
         if (sub_index < 0) {
             throw std::runtime_error("subtitle_index 必须为非负整数");
         }
-        filter << "subtitles='" << escapeFilterPath(input_path) << "':si=" << sub_index;
+        filter << "subtitles=" << escapeFilterPath(input_path) << ":si=" << sub_index;
     } else {
         throw std::runtime_error("未知字幕来源: " + source);
     }
@@ -110,7 +135,7 @@ std::string buildSubtitleFilter(const std::string& input_path, const json& opts)
         if (style.contains("font_size") && !style["font_size"].is_null()) {
             int font_size;
             try {
-                font_size = style["font_size"].get<int>();
+                font_size = checkedInt(style["font_size"]);
             } catch (...) {
                 throw std::runtime_error("font_size 必须是整数");
             }
@@ -131,7 +156,7 @@ std::string buildSubtitleFilter(const std::string& input_path, const json& opts)
         if (style.contains("outline_width") && !style["outline_width"].is_null()) {
             int outline_width;
             try {
-                outline_width = style["outline_width"].get<int>();
+                outline_width = checkedInt(style["outline_width"]);
             } catch (...) {
                 throw std::runtime_error("outline_width 必须是整数");
             }
@@ -168,7 +193,8 @@ std::vector<std::string> buildSubtitleCommand(
     const std::string& output_path,
     const json& subtitle_options,
     const json& video_options,
-    std::string input_pix_fmt /* = "" */) {
+    std::string input_pix_fmt /* = "" */,
+    const std::function<bool()>& isCancelled) {
 
     // ── 输入/输出路径安全检查 ──
     if (!isPathSafe(input_path))
@@ -240,10 +266,16 @@ std::vector<std::string> buildSubtitleCommand(
         vopts = {{"video_codec", "h264"}, {"gpu", "CPU"}, {"preset", "medium"}, {"video_bitrate", 2000}};
     }
 
+    // The mandatory subtitle filter cannot be combined with video stream copy.
+    if (vopts.contains("video_codec") && vopts["video_codec"] == "copy")
+        vopts["video_codec"] = "h264";
+    if (vopts.contains("video_codec") && vopts["video_codec"] == "none")
+        throw std::runtime_error("字幕烧录需要视频编码器，不能使用纯音频模式");
+
     // 探测源像素格式，自动选择输出格式（保留 10-bit）；调用方已探测时复用
     if (input_pix_fmt.empty()) {
         try {
-            auto probe = probeVideo(input_path);
+            auto probe = probeVideo(input_path, isCancelled);
             if (probe.success) {
                 input_pix_fmt = probe.info.value("pix_fmt", "");
             }
