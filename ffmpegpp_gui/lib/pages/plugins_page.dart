@@ -206,6 +206,7 @@ class _PluginsPageState extends State<PluginsPage> {
         inspection.manifest,
         extra:
             '${inspection.filePaths.length} files · ${inspection.expandedSize} bytes',
+        compact: true,
       ),
       _zh ? '安装（默认禁用）' : 'Install disabled',
     );
@@ -260,7 +261,7 @@ class _PluginsPageState extends State<PluginsPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  manifest.name,
+                  manifest.displayName(_language),
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 const SizedBox(height: 12),
@@ -385,8 +386,8 @@ class _PluginsPageState extends State<PluginsPage> {
       _zh ? '卸载插件？' : 'Uninstall plugin?',
       Text(
         _zh
-            ? '将删除 ${plugin.manifest.name}。现有图中的插件节点会保留，但无法执行。'
-            : 'Remove ${plugin.manifest.name}? Existing plugin nodes are retained but cannot execute.',
+            ? '将删除 ${plugin.manifest.displayName(_language)}。现有图中的插件节点会保留，但无法执行。'
+            : 'Remove ${plugin.manifest.displayName(_language)}? Existing plugin nodes are retained but cannot execute.',
       ),
       _zh ? '卸载' : 'Uninstall',
     );
@@ -595,12 +596,91 @@ class _PluginsPageState extends State<PluginsPage> {
     return author == null || author.isEmpty ? null : author;
   }
 
-  String _formatNodeName(PluginNodeDefinition node) =>
-      node.name.trim().isEmpty ? node.id : node.name;
+  String get _language => context.read<AppState>().config.language;
+
+  Widget _sectionHeading(String title, IconData icon) {
+    final colors = Theme.of(context).colorScheme;
+    return Row(
+      children: [
+        Icon(icon, size: 18, color: colors.primary),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            title,
+            style: Theme.of(context).textTheme.titleSmall,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _summaryPanel(String summary) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _sectionHeading(
+            _zh ? '插件介绍' : 'About this plugin',
+            Icons.info_outline,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            summary,
+            style: Theme.of(
+              context,
+            ).textTheme.bodyMedium?.copyWith(height: 1.5),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _detailSection({
+    required String title,
+    required IconData icon,
+    required Widget child,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: colors.outlineVariant.withValues(alpha: 0.45),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _sectionHeading(title, icon),
+          const SizedBox(height: 10),
+          child,
+        ],
+      ),
+    );
+  }
+
+  String _formatNodeName(PluginNodeDefinition node) {
+    final name = node.displayName(_language).trim();
+    return name.isEmpty ? node.id : name;
+  }
 
   Widget _nodeCard(InstalledPlugin plugin, PluginNodeDefinition node) {
     final enabled = plugin.isNodeEnabled(node.id);
     final colors = Theme.of(context).colorScheme;
+    final description = node.displayDescription(_language);
     return Container(
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -609,60 +689,67 @@ class _PluginsPageState extends State<PluginsPage> {
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.5)),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
-            node.isLogic ? Icons.account_tree_outlined : Icons.hub_outlined,
-            color: colors.primary,
-            size: 20,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  _formatNodeName(node),
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-                Text(
-                  node.id,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    fontFamily: 'monospace',
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-                if (node.fun.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 3),
-                    child: Text(
-                      node.fun,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Column(
-            mainAxisSize: MainAxisSize.min,
+          Row(
             children: [
-              Text(
-                enabled ? (_zh ? '启用' : 'On') : (_zh ? '禁用' : 'Off'),
-                style: Theme.of(context).textTheme.labelSmall,
+              Icon(
+                node.isLogic ? Icons.account_tree_outlined : Icons.hub_outlined,
+                color: colors.primary,
+                size: 20,
               ),
-              Switch.adaptive(
-                value: enabled,
-                onChanged: _busy
-                    ? null
-                    : (value) => _setNodeEnabled(plugin, node, value),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _formatNodeName(node),
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    Text(
+                      node.id,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        fontFamily: 'monospace',
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    enabled ? (_zh ? '启用' : 'On') : (_zh ? '禁用' : 'Off'),
+                    style: Theme.of(context).textTheme.labelSmall,
+                  ),
+                  Switch.adaptive(
+                    value: enabled,
+                    onChanged: _busy
+                        ? null
+                        : (value) => _setNodeEnabled(plugin, node, value),
+                  ),
+                ],
               ),
             ],
           ),
+          if (description.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(left: 30, top: 4),
+              child: Text(
+                description,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(height: 1.4),
+              ),
+            ),
         ],
       ),
     );
@@ -690,17 +777,22 @@ class _PluginsPageState extends State<PluginsPage> {
     PluginManifest manifest, {
     String? extra,
     bool includeIdentity = true,
+    bool compact = false,
   }) {
     final author = _pluginAuthor(manifest);
     final colors = Theme.of(context).colorScheme;
+    final summary = manifest.displaySummary(_language).trim();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         if (includeIdentity) ...[
-          Text(manifest.name, style: Theme.of(context).textTheme.titleLarge),
+          Text(
+            manifest.basicInfo.displayName(_language),
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
           Text(manifest.version, style: Theme.of(context).textTheme.bodyMedium),
-          if (author != null && author.isNotEmpty)
+          if (author != null)
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Row(
@@ -717,66 +809,92 @@ class _PluginsPageState extends State<PluginsPage> {
             ),
           const SizedBox(height: 10),
         ],
-        if (manifest.summary.trim().isNotEmpty) Text(manifest.summary),
+        if (summary.isNotEmpty)
+          includeIdentity
+              ? Text(
+                  summary,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodyMedium?.copyWith(height: 1.45),
+                )
+              : _summaryPanel(summary),
         const SizedBox(height: 10),
-        SelectableText(
-          manifest.id,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            fontFamily: 'monospace',
-            color: colors.onSurfaceVariant,
-          ),
-        ),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            Chip(label: Text('API ${manifest.apiVersion}')),
-            Chip(label: Text(manifest.appVersion)),
-            Chip(
-              label: Text('${manifest.nodes.length} ${_zh ? '个节点' : 'nodes'}'),
+        if (!compact)
+          _detailSection(
+            title: _zh ? '兼容与资源' : 'Compatibility & resources',
+            icon: Icons.tune_rounded,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SelectableText(
+                  manifest.id,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontFamily: 'monospace',
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    Chip(label: Text('API ${manifest.apiVersion}')),
+                    Chip(label: Text(manifest.appVersion)),
+                    Chip(
+                      label: Text(
+                        '${manifest.nodes.length} ${_zh ? '个节点' : 'nodes'}',
+                      ),
+                    ),
+                    if (manifest.isPreview)
+                      Chip(
+                        avatar: const Icon(Icons.science_outlined, size: 16),
+                        label: Text(_zh ? '预览版' : 'Preview'),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '${_zh ? '内存' : 'Memory'}: ${manifest.limits.memoryMb} MiB · ${_zh ? '时间' : 'Time'}: ${manifest.limits.timeMs} ms · Fuel: ${manifest.limits.fuel}',
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(height: 1.45),
+                ),
+                if (manifest.dependencies.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    _zh ? '依赖项' : 'Dependencies',
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                  for (final dependency in manifest.dependencies)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text('${dependency.id} · ${dependency.version}'),
+                    ),
+                ],
+                if (extra != null) ...[
+                  const SizedBox(height: 10),
+                  Text(extra, style: Theme.of(context).textTheme.bodySmall),
+                ],
+              ],
             ),
-            if (manifest.isPreview)
-              Chip(
-                avatar: const Icon(Icons.science_outlined, size: 16),
-                label: Text(_zh ? '预览版' : 'Preview'),
-              ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Text(
-          _zh ? '资源限制' : 'Resource limits',
-          style: Theme.of(context).textTheme.titleSmall,
-        ),
-        Text(
-          '${manifest.limits.memoryMb} MiB · ${manifest.limits.timeMs} ms · ${manifest.limits.fuel} fuel',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        if (manifest.dependencies.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Text(
-            _zh ? '依赖项' : 'Dependencies',
-            style: Theme.of(context).textTheme.titleSmall,
           ),
-          for (final dependency in manifest.dependencies)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text('${dependency.id} · ${dependency.version}'),
+        if (!compact && _permissionKeys(manifest).isNotEmpty) ...[
+          const SizedBox(height: 10),
+          _detailSection(
+            title: _zh ? '请求的权限' : 'Requested permissions',
+            icon: Icons.shield_outlined,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final permission in _permissionKeys(manifest))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(_permissionLabel(permission)),
+                  ),
+              ],
             ),
+          ),
         ],
-        if (_permissionKeys(manifest).isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Text(
-            _zh ? '请求的权限' : 'Requested permissions',
-            style: Theme.of(context).textTheme.titleSmall,
-          ),
-          for (final permission in _permissionKeys(manifest))
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(_permissionLabel(permission)),
-            ),
-        ],
-        if (extra != null) ...[const SizedBox(height: 12), Text(extra)],
       ],
     );
   }
@@ -833,7 +951,7 @@ class _PluginsPageState extends State<PluginsPage> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              manifest.name,
+                              manifest.basicInfo.displayName(_language),
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: Theme.of(context).textTheme.titleLarge,
@@ -856,35 +974,45 @@ class _PluginsPageState extends State<PluginsPage> {
                     _manifestDetails(manifest, includeIdentity: false),
                   if (manifest.nodes.isNotEmpty) ...[
                     const SizedBox(height: 20),
-                    Text(
-                      _zh ? '声明的节点' : 'Declared nodes',
-                      style: Theme.of(context).textTheme.titleMedium,
+                    _detailSection(
+                      title: _zh ? '声明的节点' : 'Declared nodes',
+                      icon: Icons.account_tree_outlined,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _zh
+                                ? '可逐项控制节点是否可用。更改会保存到插件设置。'
+                                : 'Choose which declared nodes are available. Changes are saved with the plugin settings.',
+                            style: Theme.of(
+                              context,
+                            ).textTheme.bodySmall?.copyWith(height: 1.45),
+                          ),
+                          for (final node in manifest.nodes)
+                            _nodeCard(plugin, node),
+                        ],
+                      ),
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      _zh
-                          ? '可逐项控制节点是否可用。更改会保存到插件设置。'
-                          : 'Choose which declared nodes are available. Changes are saved with the plugin settings.',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    for (final node in manifest.nodes) _nodeCard(plugin, node),
                   ],
                   if (!configureNodes) ...[
-                    const SizedBox(height: 18),
-                    Text(
-                      _zh ? '已授予的权限' : 'Granted permissions',
-                      style: Theme.of(context).textTheme.titleMedium,
+                    const SizedBox(height: 10),
+                    _detailSection(
+                      title: _zh ? '已授予的权限' : 'Granted permissions',
+                      icon: Icons.verified_user_outlined,
+                      child: plugin.grantedPermissions.isEmpty
+                          ? Text(_zh ? '无' : 'None')
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                for (final permission
+                                    in plugin.grantedPermissions)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 4),
+                                    child: Text(_permissionLabel(permission)),
+                                  ),
+                              ],
+                            ),
                     ),
-                    if (plugin.grantedPermissions.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text(_zh ? '无' : 'None'),
-                      ),
-                    for (final permission in plugin.grantedPermissions)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text(_permissionLabel(permission)),
-                      ),
                   ],
                 ],
               ),
@@ -922,6 +1050,16 @@ class _PluginsPageState extends State<PluginsPage> {
     final manifest = plugin.manifest;
     final colors = Theme.of(context).colorScheme;
     final author = _pluginAuthor(manifest);
+    final primaryActionStyle = FilledButton.styleFrom(
+      minimumSize: const Size(0, 44),
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    );
+    final secondaryActionStyle = OutlinedButton.styleFrom(
+      minimumSize: const Size(0, 44),
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    );
     final canEnable =
         context.read<AppState>().config.pluginsEnabled &&
         _readyManager.featureEnabled;
@@ -950,7 +1088,7 @@ class _PluginsPageState extends State<PluginsPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      manifest.name,
+                      manifest.basicInfo.displayName(_language),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.titleLarge,
@@ -1038,9 +1176,9 @@ class _PluginsPageState extends State<PluginsPage> {
               ),
             ],
           ),
-          if (manifest.summary.trim().isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Text(manifest.summary),
+          if (manifest.displaySummary(_language).trim().isNotEmpty) ...[
+            const SizedBox(height: 14),
+            _summaryPanel(manifest.displaySummary(_language)),
           ],
           if (plugin.lastError != null)
             Container(
@@ -1070,6 +1208,7 @@ class _PluginsPageState extends State<PluginsPage> {
             runSpacing: 8,
             children: [
               FilledButton.icon(
+                style: primaryActionStyle,
                 key: ValueKey('plugin_toggle_${manifest.id}'),
                 onPressed: _busy
                     ? null
@@ -1085,44 +1224,48 @@ class _PluginsPageState extends State<PluginsPage> {
                       ? Icons.pause_circle_outline
                       : Icons.play_arrow,
                 ),
-                label: Text(
+                label: _actionLabel(
                   plugin.enabled
                       ? (_zh ? '禁用插件' : 'Disable plugin')
                       : (_zh ? '启用插件' : 'Enable plugin'),
                 ),
               ),
               OutlinedButton.icon(
+                style: secondaryActionStyle,
                 onPressed: _busy ? null : () => _details(plugin),
                 icon: const Icon(Icons.info_outline),
-                label: Text(_zh ? '查看详情' : 'View details'),
+                label: _actionLabel(_zh ? '查看详情' : 'View details'),
               ),
               if (manifest.nodes.isNotEmpty)
                 OutlinedButton.icon(
+                  style: secondaryActionStyle,
                   onPressed: _busy
                       ? null
                       : () => _details(plugin, configureNodes: true),
                   icon: const Icon(Icons.tune_rounded),
-                  label: Text(_zh ? '节点配置' : 'Configure nodes'),
+                  label: _actionLabel(_zh ? '节点配置' : 'Configure nodes'),
                 ),
               for (final theme in manifest.themes)
                 OutlinedButton.icon(
+                  style: secondaryActionStyle,
                   onPressed:
                       _busy || !plugin.enabled || !_readyManager.featureEnabled
                       ? null
                       : () => _importTheme(plugin, theme),
                   icon: const Icon(Icons.palette_outlined),
-                  label: Text(
+                  label: _actionLabel(
                     _contributionName(theme, _zh ? '主题预览' : 'Preview theme'),
                   ),
                 ),
               for (final catalog in manifest.aiConfigs)
                 OutlinedButton.icon(
+                  style: secondaryActionStyle,
                   onPressed:
                       _busy || !plugin.enabled || !_readyManager.featureEnabled
                       ? null
                       : () => _importAi(plugin, catalog),
                   icon: const Icon(Icons.smart_toy_outlined),
-                  label: Text(
+                  label: _actionLabel(
                     _contributionName(
                       catalog,
                       _zh ? 'AI 配置预览' : 'Preview AI configuration',
@@ -1150,6 +1293,13 @@ class _PluginsPageState extends State<PluginsPage> {
       ),
     );
   }
+
+  Widget _actionLabel(String label) => Text(
+    label,
+    maxLines: 1,
+    softWrap: false,
+    overflow: TextOverflow.ellipsis,
+  );
 
   Widget _metadataBadge({
     required IconData icon,

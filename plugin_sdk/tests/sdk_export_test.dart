@@ -80,6 +80,7 @@ void main() {
     expect(archive.findFile('examples/video-flip/plugin.c'), isNotNull);
     expect(archive.findFile('tools/build_plugin.py'), isNotNull);
     expect(archive.findFile('schema/manifest.schema.json'), isNotNull);
+    expect(archive.findFile('schema/request.schema.json'), isNotNull);
     expect(PluginSdk.archiveFileName, endsWith('.zip'));
   });
 }

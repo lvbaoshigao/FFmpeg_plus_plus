@@ -837,6 +837,7 @@ class AppState extends ChangeNotifier {
             return Map<String, dynamic>.from(data);
           }),
           appVersion: '6.0.0-beta2',
+          localeProvider: () => config.language,
         );
         _plugins = manager;
         await manager.initialize();

@@ -153,6 +153,8 @@ void main() {
           'output_media_type': 'audio',
           'host': {
             'api_version': 1,
+            'language': 'en',
+            'locale': 'en',
             'operations': [
               'media.copy',
               'audio.volume',

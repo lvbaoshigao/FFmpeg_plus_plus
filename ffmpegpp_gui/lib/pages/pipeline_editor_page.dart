@@ -9295,8 +9295,11 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     };
     final entries = PluginNodeCatalog.instance.entries.where((entry) {
       final definition = entry.definition;
+      final localizedName = definition.displayName(state.config.language);
+      final localizedDescription =
+          definition.displayDescription(state.config.language);
       if (query.isNotEmpty &&
-          !'${definition.name} ${definition.fun} ${entry.pluginId} ${definition.id}'
+          !'$localizedName $localizedDescription ${definition.name} ${definition.fun} ${entry.pluginId} ${definition.id}'
               .toLowerCase()
               .contains(query)) {
         return false;
@@ -9316,8 +9319,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         return af ? -1 : 1;
       }
       return compareNodePickerEntries(
-        a.definition.name,
-        b.definition.name,
+        a.definition.displayName(state.config.language),
+        b.definition.displayName(state.config.language),
         keyA: ak,
         keyB: bk,
         sort: _toolboxSort,
@@ -9341,7 +9344,9 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
           Padding(
             padding: EdgeInsets.only(bottom: dense ? 4 : 6),
             child: Tooltip(
-              message: entry.definition.fun,
+              message: entry.definition.displayDescription(
+                state.config.language,
+              ),
               child: InkWell(
                 key: ValueKey(
                   'node-picker-plugin-${entry.pluginId}/${entry.definition.id}',
@@ -9360,7 +9365,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                 onSecondaryTap: () =>
                     _togglePluginFavorite(entry.pluginId, entry.definition.id),
                 child: _toolboxListRow(
-                  label: entry.definition.name,
+                  label: entry.definition.displayName(state.config.language),
                   tag:
                       "${entry.definition.inputTypes.join('/')} → ${entry.definition.outputType}",
                   icon: const TablerIcon(TablerGlyph.layersIntersect),
@@ -10613,8 +10618,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         out.add({
           'id': 'plugin:${entry.pluginId}/${entry.definition.id}',
           'kind': 'plugin',
-          'label': entry.definition.name,
-          'labelEn': entry.definition.name,
+          'label': entry.definition.displayName(_appState.config.language),
+          'labelEn': entry.definition.displayName('en'),
           'tag':
               "${entry.definition.inputTypes.join('/')} → ${entry.definition.outputType}",
           'group': 'plugin',

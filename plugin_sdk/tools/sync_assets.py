@@ -10,7 +10,8 @@ ASSETS = ROOT.parent / "ffmpegpp_gui" / "assets" / "plugin_sdk"
 FILES = [
     "README.md", "LICENSE", "include/ffmpegpp_plugin.h",
     "include/ffmpegpp_json.h", "include/ffmpegpp_ffmpeg.h",
-    "schema/manifest.schema.json", "schema/theme.schema.json", "schema/ai-config.schema.json",
+    "schema/manifest.schema.json", "schema/request.schema.json",
+    "schema/theme.schema.json", "schema/ai-config.schema.json",
     "tools/build_plugin.py", "tools/self_test.mjs",
     "examples/audio-gain/manifest.json", "examples/audio-gain/plugin.c",
     "examples/video-flip/manifest.json", "examples/video-flip/plugin.c",
