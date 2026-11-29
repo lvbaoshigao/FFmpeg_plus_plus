@@ -8,6 +8,7 @@ import argparse
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
 import shutil
 import subprocess
 import sys
@@ -22,6 +23,29 @@ def compact(value):
     return json.dumps(value, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
 
 
+def validate_localizations(value, field_limits, where):
+    """Validate display-only translations; the host remains authoritative."""
+    if value is None:
+        return
+    if not isinstance(value, dict) or len(value) > 32:
+        raise ValueError(where + " must be an object with at most 32 locales")
+    seen = set()
+    for locale, texts in value.items():
+        if (not isinstance(locale, str) or len(locale) > 63 or
+                not re.fullmatch(r"[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*", locale)):
+            raise ValueError(where + " contains an invalid locale tag")
+        normalized = locale.replace("_", "-").lower()
+        if normalized in seen:
+            raise ValueError(where + " contains duplicate locale tags")
+        seen.add(normalized)
+        if not isinstance(texts, dict) or not texts or set(texts) - set(field_limits):
+            raise ValueError(where + " contains unsupported display fields")
+        for key, text in texts.items():
+            if (not isinstance(text, str) or len(text) > field_limits[key] or
+                    "\0" in text or (key not in ("Summary", "fun") and not text.strip())):
+                raise ValueError(where + "." + key + " contains invalid display text")
+
+
 def read_manifest(path):
     with Path(path).open(encoding="utf-8") as stream:
         manifest = json.load(stream)
@@ -32,11 +56,26 @@ def read_manifest(path):
             raise ValueError(key + " must be integer 1")
     basic = manifest.get("Basic_info")
     required_basic = {"Name", "Version", "IsPreview", "Summary"}
-    allowed_basic = required_basic | {"Author", "Icon"}
+    allowed_basic = required_basic | {"Author", "Icon", "localizations"}
     if not isinstance(basic, dict) or not required_basic <= set(basic) or set(basic) - allowed_basic:
-        raise ValueError("Basic_info requires Name, Version, IsPreview and Summary; optional fields are Author and Icon")
+        raise ValueError("Basic_info requires Name, Version, IsPreview and Summary; optional fields are Author, Icon and localizations")
     if not all(isinstance(basic[k], str) and basic[k] for k in ("Name", "Version", "Summary")) or type(basic["IsPreview"]) is not bool:
         raise ValueError("invalid Basic_info types")
+    validate_localizations(basic.get("localizations"), {"Name": 120, "Summary": 4096}, "Basic_info.localizations")
+    nodes = manifest.get("Node_info", [])
+    if not isinstance(nodes, list):
+        raise ValueError("Node_info must be an array")
+    for node in nodes:
+        if not isinstance(node, dict):
+            raise ValueError("node declaration must be an object")
+        validate_localizations(node.get("localizations"), {"name": 120, "fun": 4096}, "node.localizations")
+        fields = node.get("fields", [])
+        if not isinstance(fields, list):
+            raise ValueError("node.fields must be an array")
+        for field in fields:
+            if not isinstance(field, dict):
+                raise ValueError("field declaration must be an object")
+            validate_localizations(field.get("localizations"), {"label": 256}, "field.localizations")
     author = basic.get("Author")
     if author is not None and (not isinstance(author, str) or not author.strip() or len(author) > 120):
         raise ValueError("Author must be a non-empty string of at most 120 characters")

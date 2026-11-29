@@ -1,6 +1,95 @@
 /// Versioned, host-validated plugin metadata. No Flutter or platform dependency.
 library;
 
+/// Canonicalizes the portable language tags used by the plugin JSON API.
+/// The protocol accepts language/script/region tags, not OS locale encodings.
+String normalizePluginLocale(String value) {
+  final locale = value.replaceAll('_', '-');
+  if (locale.length > 63 ||
+      !RegExp(r'^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$').hasMatch(locale)) {
+    throw const FormatException('Invalid plugin locale tag.');
+  }
+  final parts = locale.split('-');
+  return [
+    parts.first.toLowerCase(),
+    for (final part in parts.skip(1))
+      if (part.length == 4 && RegExp(r'^[A-Za-z]+$').hasMatch(part))
+        '${part[0].toUpperCase()}${part.substring(1).toLowerCase()}'
+      else if (part.length == 2 && RegExp(r'^[A-Za-z]+$').hasMatch(part))
+        part.toUpperCase()
+      else
+        part.toLowerCase(),
+  ].join('-');
+}
+
+/// Optional display text only. Stable IDs, parameter values, bounds and
+/// permissions never enter this map. Missing translations use the legacy text.
+class PluginLocalizations {
+  final Map<String, Map<String, String>> _values;
+  const PluginLocalizations.empty() : _values = const {};
+  const PluginLocalizations._(this._values);
+
+  factory PluginLocalizations.fromJson(
+    Object? value, {
+    required Map<String, int> fieldLimits,
+    Set<String> allowEmpty = const {},
+    String path = 'localizations',
+  }) {
+    if (value == null) return const PluginLocalizations.empty();
+    final raw = _object(value, path);
+    if (raw.length > 32) _fail('$path supports at most 32 locales');
+    final result = <String, Map<String, String>>{};
+    for (final entry in raw.entries) {
+      final locale = normalizePluginLocale(entry.key);
+      if (result.containsKey(locale)) _fail('Duplicate $path locale: $locale');
+      final texts = _object(entry.value, '$path.$locale');
+      _keys(texts, fieldLimits.keys.toSet(), '$path.$locale');
+      if (texts.isEmpty) _fail('$path.$locale must contain display text');
+      result[locale] = Map.unmodifiable({
+        for (final text in texts.entries)
+          text.key: _text(
+            text.value,
+            '$path.$locale.${text.key}',
+            max: fieldLimits[text.key]!,
+            allowEmpty: allowEmpty.contains(text.key),
+          ),
+      });
+    }
+    return PluginLocalizations._(Map.unmodifiable(result));
+  }
+
+  bool get isEmpty => _values.isEmpty;
+  List<String> get supportedLanguages => List.unmodifiable(_values.keys);
+
+  /// Full locale, parent tags, English, then the original manifest string.
+  /// Resolution does not mutate the declaration used for metadata validation.
+  String resolve(String field, String language, String fallback) {
+    String locale;
+    try {
+      locale = normalizePluginLocale(language);
+    } on FormatException {
+      locale = 'en';
+    }
+    final candidates = <String>[];
+    while (true) {
+      candidates.add(locale);
+      final separator = locale.lastIndexOf('-');
+      if (separator < 0) break;
+      locale = locale.substring(0, separator);
+    }
+    for (final candidate in {...candidates, 'en'}) {
+      final text = _values[candidate]?[field];
+      if (text != null) return text;
+    }
+    return fallback;
+  }
+
+  Map<String, dynamic> toJson() => {
+    for (final entry in _values.entries)
+      entry.key: Map<String, String>.of(entry.value),
+  };
+}
+
 class PluginBasicInfo {
   final String name;
   final String version;
@@ -8,6 +97,7 @@ class PluginBasicInfo {
   final String summary;
   final String? author;
   final String? iconPath;
+  final PluginLocalizations localizations;
 
   const PluginBasicInfo({
     required this.name,
@@ -16,6 +106,7 @@ class PluginBasicInfo {
     required this.summary,
     this.author,
     this.iconPath,
+    this.localizations = const PluginLocalizations.empty(),
   });
 
   factory PluginBasicInfo.fromJson(Map<String, dynamic> json) {
@@ -26,6 +117,7 @@ class PluginBasicInfo {
       'Summary',
       'Author',
       'Icon',
+      'localizations',
     }, 'Basic_info');
     final name = _text(json['Name'], 'Basic_info.Name', max: 120);
     final version = _text(json['Version'], 'Basic_info.Version', max: 256);
@@ -64,8 +156,20 @@ class PluginBasicInfo {
       ),
       author: normalizedAuthor,
       iconPath: iconPath,
+      localizations: PluginLocalizations.fromJson(
+        json['localizations'],
+        fieldLimits: const {'Name': 120, 'Summary': 4096},
+        allowEmpty: const {'Summary'},
+        path: 'Basic_info.localizations',
+      ),
     );
   }
+
+  List<String> get supportedLanguages => localizations.supportedLanguages;
+  String displayName([String language = 'en']) =>
+      localizations.resolve('Name', language, name);
+  String displaySummary([String language = 'en']) =>
+      localizations.resolve('Summary', language, summary);
 
   Map<String, dynamic> toJson() => {
     'Name': name,
@@ -74,6 +178,7 @@ class PluginBasicInfo {
     'Summary': summary,
     if (author != null) 'Author': author,
     if (iconPath != null) 'Icon': iconPath,
+    if (!localizations.isEmpty) 'localizations': localizations.toJson(),
   };
 }
 
@@ -229,6 +334,7 @@ class PluginFieldDefinition {
   final num? min;
   final num? max;
   final List<String> options;
+  final PluginLocalizations localizations;
 
   const PluginFieldDefinition({
     required this.key,
@@ -238,6 +344,7 @@ class PluginFieldDefinition {
     this.min,
     this.max,
     this.options = const [],
+    this.localizations = const PluginLocalizations.empty(),
   });
 
   factory PluginFieldDefinition.fromJson(Map<String, dynamic> json) {
@@ -249,6 +356,7 @@ class PluginFieldDefinition {
       'min',
       'max',
       'options',
+      'localizations',
     }, 'field');
     final key = _identifier(json['key'], 'field.key');
     final label = _text(json['label'], 'field.label', max: 256);
@@ -301,10 +409,19 @@ class PluginFieldDefinition {
       min: min,
       max: max,
       options: List.unmodifiable(options),
+      localizations: PluginLocalizations.fromJson(
+        json['localizations'],
+        fieldLimits: const {'label': 256},
+        path: 'field.localizations',
+      ),
     );
     result.validateValue(result.defaultValue);
     return result;
   }
+
+  List<String> get supportedLanguages => localizations.supportedLanguages;
+  String displayLabel([String language = 'en']) =>
+      localizations.resolve('label', language, label);
 
   dynamic validateValue(Object? value) {
     switch (type) {
@@ -338,6 +455,7 @@ class PluginFieldDefinition {
     if (min != null) 'min': min,
     if (max != null) 'max': max,
     if (type == 'select') 'options': List<String>.of(options),
+    if (!localizations.isEmpty) 'localizations': localizations.toJson(),
   };
 }
 
@@ -352,6 +470,7 @@ class PluginNodeDefinition {
   final String outputType;
   final int schemaVersion;
   final List<PluginFieldDefinition> fields;
+  final PluginLocalizations localizations;
 
   const PluginNodeDefinition({
     required this.id,
@@ -364,9 +483,18 @@ class PluginNodeDefinition {
     required this.outputType,
     this.schemaVersion = 1,
     this.fields = const [],
+    this.localizations = const PluginLocalizations.empty(),
   });
 
   String get description => fun;
+  List<String> get supportedLanguages => List.unmodifiable({
+    ...localizations.supportedLanguages,
+    for (final field in fields) ...field.supportedLanguages,
+  });
+  String displayName([String language = 'en']) =>
+      localizations.resolve('name', language, name);
+  String displayDescription([String language = 'en']) =>
+      localizations.resolve('fun', language, fun);
 
   factory PluginNodeDefinition.fromJson(Map<String, dynamic> json) {
     _keys(json, const {
@@ -379,6 +507,7 @@ class PluginNodeDefinition {
       'output_type',
       'schema_version',
       'fields',
+      'localizations',
     }, 'node');
     final io = _object(json['IO'], 'node.IO');
     _keys(io, const {'inputs', 'outputs'}, 'node.IO');
@@ -419,6 +548,12 @@ class PluginNodeDefinition {
         max: 1,
       ),
       fields: List.unmodifiable(fields),
+      localizations: PluginLocalizations.fromJson(
+        json['localizations'],
+        fieldLimits: const {'name': 120, 'fun': 4096},
+        allowEmpty: const {'fun'},
+        path: 'node.localizations',
+      ),
     );
   }
 
@@ -451,6 +586,7 @@ class PluginNodeDefinition {
     'output_type': outputType,
     'schema_version': schemaVersion,
     'fields': fields.map((field) => field.toJson()).toList(),
+    if (!localizations.isEmpty) 'localizations': localizations.toJson(),
   };
 }
 
@@ -490,6 +626,14 @@ class PluginManifest {
   String get version => basicInfo.version;
   bool get isPreview => basicInfo.isPreview;
   String get summary => basicInfo.summary;
+  List<String> get supportedLanguages => List.unmodifiable({
+    ...basicInfo.supportedLanguages,
+    for (final node in nodes) ...node.supportedLanguages,
+  });
+  String displayName([String language = 'en']) =>
+      basicInfo.displayName(language);
+  String displaySummary([String language = 'en']) =>
+      basicInfo.displaySummary(language);
   String? get module => modulePath;
   List<PluginNodeDefinition> get nodeInfo => nodes;
 

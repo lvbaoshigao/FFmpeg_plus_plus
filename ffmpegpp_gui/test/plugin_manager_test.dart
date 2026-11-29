@@ -168,6 +168,115 @@ void main() {
     },
   );
 
+  test(
+    'locale context reaches metadata and business entries without replacing capabilities',
+    () async {
+      manager.dispose();
+      var currentLocale = 'zh_hant_TW';
+      manager = PluginManager(
+        root: root,
+        runtime: runtime,
+        appVersion: '6.0.0-beta2',
+        catalog: catalog,
+        localeProvider: () => currentLocale,
+      );
+      await manager.initialize();
+      final manifest = _manifest();
+      (manifest['Basic_info'] as Map)['localizations'] = {
+        'zh': {'Summary': '插件说明'},
+      };
+      final node = (manifest['Node_info'] as List).single as Map;
+      node['localizations'] = {
+        'zh': {'fun': '调整音量'},
+      };
+      (node['fields'] as List).single['localizations'] = {
+        'zh': {'label': '增益'},
+      };
+      runtime.metadata = manifest;
+      final requests = <Map<String, dynamic>>[];
+      runtime.callback = (entry, request) async {
+        requests.add(request);
+        if (entry == 'Basic_info') {
+          return Map<String, dynamic>.from(manifest['Basic_info']);
+        }
+        if (entry == 'Node_info') return {'nodes': manifest['Node_info']};
+        if (entry == 'Node_editor_add') {
+          return {'fields': (manifest['Node_info'] as List).single['fields']};
+        }
+        return {'operation': 'audio.volume', 'decibels': 2};
+      };
+      await manager.installPackage(_package(manifest));
+      await manager.setFeatureEnabled(true);
+      await manager.setEnabled(_id, true);
+      expect(requests, hasLength(2));
+      for (final request in requests) {
+        expect(request['host'], {'language': 'zh', 'locale': 'zh-Hant-TW'});
+      }
+      await manager.invoke(_id, 'Node_editor_add', {'node_id': 'volume'});
+      currentLocale = 'en-US';
+      await manager.invoke(_id, 'Node_execute', {
+        ..._request(),
+        'host': {
+          'api_version': 1,
+          'operations': ['audio.volume'],
+          'language': 'spoof',
+          'locale': 'spoof',
+        },
+      });
+      expect(requests.last['host'], {
+        'api_version': 1,
+        'operations': ['audio.volume'],
+        'language': 'en',
+        'locale': 'en-US',
+      });
+      expect(manager.locale, 'en-US');
+      currentLocale = 'bad locale';
+      expect(manager.language, 'en');
+      expect(manager.locale, 'en');
+      expect(manager.plugin(_id)!.manifest.displaySummary('zh'), '插件说明');
+    },
+  );
+
+  test(
+    'one logical invocation captures locale across host continuations',
+    () async {
+      manager.dispose();
+      var currentLocale = 'zh-CN';
+      manager = PluginManager(
+        root: root,
+        runtime: runtime,
+        appVersion: '6.0.0-beta2',
+        catalog: catalog,
+        localeProvider: () => currentLocale,
+      );
+      await manager.initialize();
+      await manager.installPackage(_package(_manifest()));
+      await manager.setFeatureEnabled(true);
+      await manager.setEnabled(_id, true);
+      var count = 0;
+      runtime.callback = (entry, request) async {
+        expect(request['host']['locale'], 'zh-CN');
+        expect(request['host']['language'], 'zh');
+        if (++count == 1) {
+          currentLocale = 'en';
+          return {
+            'host_request': {
+              'id': 'read',
+              'method': 'file.read',
+              'path': 'missing.json',
+            },
+            'continuation': {'stage': 1},
+          };
+        }
+        expect(request['host_response']['ok'], isFalse);
+        return {'operation': 'audio.volume', 'decibels': 2};
+      };
+      await manager.invoke(_id, 'Node_execute', _request());
+      expect(count, 2);
+      expect(manager.language, 'en');
+    },
+  );
+
   test('enable checks both metadata exports before publishing nodes', () async {
     await manager.installPackage(_package(_manifest()));
     await manager.setFeatureEnabled(true);

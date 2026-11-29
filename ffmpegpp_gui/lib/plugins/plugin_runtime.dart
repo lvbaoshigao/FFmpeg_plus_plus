@@ -1,5 +1,26 @@
 import 'plugin_manifest.dart';
 
+/// Returns the host's current UI locale. Read once per logical invocation.
+typedef PluginLocaleProvider = String Function();
+
+/// Host-owned locale context carried by the existing JSON ABI. This does not
+/// grant capabilities or change canonical metadata returned by the guest.
+class PluginHostLocale {
+  final String locale;
+  const PluginHostLocale._(this.locale);
+
+  factory PluginHostLocale.fromLocale(String value) {
+    try {
+      return PluginHostLocale._(normalizePluginLocale(value));
+    } on FormatException {
+      return const PluginHostLocale._('en');
+    }
+  }
+
+  String get language => locale.split('-').first;
+  Map<String, dynamic> toJson() => {'language': language, 'locale': locale};
+}
+
 /// The sole executable boundary. Native backends enforce WASM memory/fuel/time.
 abstract class PluginRuntime {
   Future<Map<String, dynamic>> invoke(

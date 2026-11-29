@@ -30,6 +30,64 @@ class PluginSdkTests(unittest.TestCase):
             else:
                 self.fail("unexpected generated macro: " + name)
 
+    def test_localized_metadata_round_trips_and_generates_canonical_constants(self):
+        manifest = build_plugin.read_manifest(ROOT / "examples" / "audio-gain" / "manifest.json")
+        manifest["Basic_info"]["localizations"] = {"zh": {"Name": "音量插件", "Summary": "中文说明"}}
+        node = manifest["Node_info"][0]
+        node["localizations"] = {"zh-Hant": {"name": "音量", "fun": "調整音量"}}
+        node["fields"][0]["localizations"] = {"zh": {"label": "增益"}}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "manifest.json"
+            path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+            loaded = build_plugin.read_manifest(path)
+        self.assertEqual(loaded, manifest)
+        defines = build_plugin.generated_header(loaded)
+        for line in defines.splitlines()[1:]:
+            name, literal = line.split(" ", 2)[1:]
+            decoded = json.loads(json.loads(literal))
+            if name == "FPP_BASIC_JSON":
+                self.assertEqual(decoded, manifest["Basic_info"])
+            elif name == "FPP_NODES_JSON":
+                self.assertEqual(decoded, {"nodes": manifest["Node_info"]})
+            elif name == "FPP_EDITOR_JSON":
+                self.assertEqual(decoded, {"fields": node["fields"]})
+
+    def test_localizations_reject_executable_fields_and_invalid_text(self):
+        invalid = [
+            {"zh": {"Version": "2.0.0"}},
+            {"zh": {"Name": " "}},
+            {"zh": {"Summary": 4}},
+            {"zh": {"Summary": "x" * 4097}},
+            {"zh": {"Summary": "bad\0text"}},
+            {"invalid locale": {"Summary": "bad"}},
+            {"en-us": {"Summary": "one"}, "en_US": {"Summary": "two"}},
+            {"zh": {}},
+            {"en-" + str(i): {"Summary": "too many"} for i in range(33)},
+        ]
+        for translations in invalid:
+            with self.subTest(translations=translations), self.assertRaises(ValueError):
+                build_plugin.validate_localizations(translations, {"Name": 120, "Summary": 4096}, "basic")
+        with self.assertRaises(ValueError):
+            build_plugin.validate_localizations({"zh": {"min": -100}}, {"label": 256}, "field")
+        with self.assertRaises(ValueError):
+            build_plugin.validate_localizations({"zh": {"IsLogic": False}}, {"name": 120, "fun": 4096}, "node")
+
+    @unittest.skipUnless(shutil.which("clang") and shutil.which("node"), "real compilation requires clang, wasm-ld and node")
+    def test_localized_example_compiles_and_runs_with_unchanged_abi(self):
+        with tempfile.TemporaryDirectory() as directory:
+            example = Path(directory) / "localized"
+            shutil.copytree(ROOT / "examples" / "audio-gain", example)
+            manifest_path = example / "manifest.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest["Basic_info"]["localizations"] = {"zh": {"Summary": "中文说明"}}
+            manifest["Node_info"][0]["localizations"] = {"zh": {"fun": "调整音量"}}
+            manifest["Node_info"][0]["fields"][0]["localizations"] = {"zh": {"label": "增益"}}
+            manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+            output = Path(directory) / "localized.fppplugin"
+            build_plugin.build(example, output, self_test=True)
+            with zipfile.ZipFile(output) as archive:
+                self.assertEqual(json.loads(archive.read("manifest.json")), manifest)
+
     def test_deterministic_data_only_package(self):
         manifest = build_plugin.read_manifest(ROOT / "examples" / "theme-ai" / "manifest.json")
         first = build_plugin.package_bytes(manifest)

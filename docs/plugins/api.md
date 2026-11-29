@@ -14,7 +14,10 @@
     "Name": "Audio Tools",
     "Version": "1.0.0",
     "IsPreview": true,
-    "Summary": "Audio tools implemented through the host API."
+    "Summary": "Audio tools implemented through the host API.",
+    "localizations": {
+      "zh-Hans": {"Name": "音频工具", "Summary": "通过宿主 API 实现的音频工具。"}
+    }
   },
   "module": "plugin.wasm",
   "Node_info": [],
@@ -24,7 +27,7 @@
 }
 ~~~
 
-Basic_info 必需；字段大小写固定。ID 是小写反向域名，Version 为语义版本。Author 可选（非空显示名，最多 120 字符）；Icon 可选，使用包内相对路径指向 PNG/JPEG/WebP/GIF 图像，必须符合包路径与文件安全限制。安装、启用和调用受 api_version、app_version 与依赖约束控制。
+Basic_info 必需；字段大小写固定。ID 是小写反向域名，Version 为语义版本。Author 可选（非空显示名，最多 120 字符）；Icon 可选，使用包内相对路径指向 PNG/JPEG/WebP/GIF 图像，必须符合包路径与文件安全限制。安装、启用和调用受 api_version、app_version 与依赖约束控制。`Basic_info.localizations` 可选，为 Name、Summary 提供按 locale 区分的显示文本；原始 Name、Summary 仍必需，作为最终回退值。
 
 ## 节点声明及宿主 UI 扩展
 
@@ -38,8 +41,11 @@ Basic_info 必需；字段大小写固定。ID 是小写反向域名，Version �
   "input_types": ["audio"],
   "output_type": "audio",
   "schema_version": 1,
+  "localizations": {
+    "zh-Hans": {"name": "音频增益", "fun": "调整音频增益。"}
+  },
   "fields": [
-    {"key": "decibels", "label": "Gain (dB)", "type": "number", "default": -6, "min": -60, "max": 12}
+    {"key": "decibels", "label": "Gain (dB)", "type": "number", "default": -6, "min": -60, "max": 12, "localizations": {"zh-Hans": {"label": "增益 (dB)"}}}
   ]
 }
 ~~~
@@ -47,6 +53,10 @@ Basic_info 必需；字段大小写固定。ID 是小写反向域名，Version �
 - 未在 Node_info 中声明的节点不会注册。v1 数据节点固定一入一出；input_types 是 video/audio/image 的非空去重子集，output_type 独立声明一种目标媒体类型，两者可以不同。当前只有 ffmpeg.execute 支持跨媒体类型转换；旧 operation 仍要求输入与输出同类型。
 - IsLogic 表示是否允许现有使能/状态控制连接，与声明布尔门类型不同。宿主保持既有数据流与控制流的语义。
 - fields 支持 number、integer、string、boolean、select；每项有稳定 key、label、type 和 default。数值可带 min/max；select 使用去重字符串 options，默认值必须属于选项。
+- **可选多语言显示文本：** `Basic_info.localizations` 仅允许 `Name`、`Summary`；每个 `Node_info` 项的 `localizations` 仅允许 `name`、`fun`；每个 field 的 `localizations` 仅允许 `label`。形状为 {"locale-tag": {"显示字段": "译文"}}。每个 localizations 对象最多 32 个 locale；只翻译显示文本，不要放 ID、field key、参数值、范围、权限或执行逻辑。缺少 localizations 时仍使用原有单语言格式。
+- Locale tag 以 2–8 个字母开头，可追加由连字符或下划线分隔的 1–8 位字母数字子标记；长度最多 63。宿主将 `_` 规范为 `-`，语言小写、四字母 script 首字母大写、两字母 region 大写、其余子标记小写。规范化后重复的 locale 和未知显示字段会被拒绝。
+- 翻译按字段独立选择：完整 locale → 逐级移除末尾子标记后的父 locale → `en` → 对应必需的原始 `Name`、`Summary`、`name`、`fun` 或 `label` 字符串。非法宿主 locale 按 `en` 处理；部分翻译表合法，其他缺失项各自回退。
+- 清单中的 legacy 字符串仍必需，WASM `Basic_info`/`Node_info` 元数据响应仍须与完整声明一致（包括完整 localizations 表）；宿主不会按当前语言改写 guest 元数据。新字段需由理解它的宿主解析，旧版严格校验器可能拒绝；发布前应调整 `app_version` 下限，而非提高 ABI 版本。
 - **UI 是宿主 API。** 插件只返回字段声明和业务数据，Flutter 组件、输入校验、布局及无障碍交互由宿主现有控件实现。不能把任意 Widget、Dart 源码、HTML 或 native UI 注入应用。
 - 图中保存插件 ID、节点 ID、插件版本、schema_version、参数及显示快照。执行必须根据当前启用的真实声明重新校验；图中快照不能扩大能力、参数范围或权限。
 
@@ -112,6 +122,27 @@ v1 允许下列最终结果：
 宿主再次验证媒体兼容、数值和允许操作，再构造执行任务。WASM 请求中的 `media_type` 保持为输入类型（兼容旧字段）；`input_media_type` 与它一致，`output_media_type` 由宿主依据已安装插件的 live 节点声明确定和校验，不能由图快照或 guest 越权修改。节点始终固定一入一出，只有 `ffmpeg.execute` 可跨类型转换；旧 operation 要求输入、输出同类型。backend 若不支持该操作，宿主不会发布 `ffmpeg.execute` 或 `host.ffmpeg` 能力对象。
 
 `Node_execute` 请求的 `host` 对象由宿主注入，不是清单权限，也不能由插件扩大：它包含 `api_version: 1`、backend 当前开放的 `operations`，以及可选的 `ffmpeg` 能力对象。存在时，`host.ffmpeg` 包含 `api_version: 1`、`max_arguments`、`max_argument_bytes`、`max_total_argument_bytes`，以及 backend 公布的 `options` 和 `filters` 安全允许列表。v1 上限分别为 128 个参数、每项 8192 字节、总计 32768 字节。这些列表是宿主允许的语法范围，不是对当前 FFmpeg 安装所含 codec/filter 的动态探测；宿主可接受的具体处理仍可能因 FFmpeg 构建缺少某 encoder/filter 而失败。插件应按当前列表生成计划；不同 backend 不承诺相同选项。
+
+### 宿主语言与 locale
+
+宿主在所有四个插件 entry 的请求 `host` 中加入 `language`（基础语言子标记）和 `locale`（完整规范化标签）。例如：
+
+~~~json
+{
+  "host": {
+    "api_version": 1,
+    "operations": ["audio.volume"],
+    "language": "zh",
+    "locale": "zh-Hant-TW"
+  }
+}
+~~~
+
+插件可读取 `host.locale` 选择本地化提示或输出文本，必要时用 `host.language` 做语言级判断。locale 接受前述语言/script/region 标签并规范化；缺省或非法 provider locale 使用 `en`。`language` 与 `locale` 只提供当前界面语言信息，不授予文件、网络或其他能力。若请求携带同名值，宿主值覆盖它们，其他 `host` capability 字段保留。每个逻辑调用在首轮捕获 locale，后续 continuation 沿用同一组值；下一次独立调用再读取当时的界面语言。旧版 host 可能不提供这两个字段，guest 应有自己的默认语言。
+
+SDK 在 `ffmpegpp_plugin.h` 中提供 `FPP_HOST_LANGUAGE_PATH`（`host.language`）与 `FPP_HOST_LOCALE_PATH`（`host.locale`），可将它们传给 `fpp_json_lookup` 并用 `fpp_json_get_string` 读取。无需新增 WASM import 或 export；可选公共请求上下文见 SDK 的 `schema/request.schema.json`。
+
+宿主 Dart 元数据模型的解析接口包括 `PluginBasicInfo.displayName(language)`/`displaySummary(language)`、`PluginNodeDefinition.displayName(language)`/`displayDescription(language)`、`PluginFieldDefinition.displayLabel(language)`；`PluginManifest.supportedLanguages` 汇总清单声明的语言标签。
 
 `ffmpeg.execute` 的返回对象必须且只能包含 `operation` 和 `arguments`；operation 固定为 `ffmpeg.execute`，arguments 是受限的 FFmpeg 输出选项字符串数组，不是完整命令行。插件不能指定输入/输出路径、第二个输入、任意命令或 shell 字符串。宿主绑定节点图中的唯一输入/输出，并在现有队列执行；没有任意 shell、任意 FFmpeg 参数或 native DLL/SO 加载能力。
 
