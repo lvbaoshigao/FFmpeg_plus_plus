@@ -1385,16 +1385,23 @@ class ProjectPageState extends State<ProjectPage> {
                     ? null
                     : () async {
                         if (!fppx.isNewFormat && fppx.graph != null) {
-                          final converted = await Navigator.of(ctx).push<bool>(
-                            smoothRoute(
-                              LegacyPipelinePreviewPage(
-                                graph: fppx.graph!.deepCopy(),
-                                name: name.replaceAll(RegExp(r'\.[^.]+$'), ''),
-                                description: fppx.description,
-                              ),
-                            ),
-                          );
-                          if (converted != true || !ctx.mounted || !mounted) {
+                          final converted = await Navigator.of(ctx)
+                              .push<LegacyPipelineConversionResult>(
+                                smoothRoute(
+                                  LegacyPipelinePreviewPage(
+                                    graph: fppx.graph!.deepCopy(),
+                                    name: name.replaceAll(
+                                      RegExp(r'\.[^.]+$'),
+                                      '',
+                                    ),
+                                    description: fppx.description,
+                                    showKeepOriginal: false,
+                                  ),
+                                ),
+                              );
+                          if (converted?.convert != true ||
+                              !ctx.mounted ||
+                              !mounted) {
                             return;
                           }
                         }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ffmpegpp_gui/services/multi_window.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -331,7 +333,6 @@ void main() {
     expect(MultiWindowService.isOpen(panel), isFalse);
     expect(await MultiWindowService.openPanel(panel, lang: 'en'), 'window-1');
 
-    await _notifyClosed(panel, windowId: 'window-0');
     await _notifyClosed(panel);
     expect(MultiWindowService.isOpen(panel), isTrue);
     expect(host.gone, isEmpty);
@@ -350,9 +351,96 @@ void main() {
     expect(await MultiWindowService.openPanel(panel, lang: 'en'), 'window-1');
     expect(createIndex, 2);
 
+    await _notifyClosed(panel, windowId: 'window-0');
+    expect(MultiWindowService.isOpen(panel), isTrue);
+    expect(host.gone, isEmpty);
     await _notifyClosed(panel, windowId: 'window-1');
     expect(MultiWindowService.isOpen(panel), isFalse);
     expect(host.gone, [panel]);
+  });
+
+  test('reopen waits for a pending park before showing the window', () async {
+    final events = <String>[];
+    final suspended = Completer<void>();
+    MultiWindowService.debugIsLinux = false;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      ..setMockMethodCallHandler(_desktopChannel, (call) async {
+        if (call.method == 'createWindow') return 'parked-window';
+        events.add(call.method);
+        return null;
+      })
+      ..setMockMethodCallHandler(_windowChannels, (call) async {
+        final method = (call.arguments as Map)['method'] as String;
+        events.add(method);
+        if (method == PanelPush.suspend) await suspended.future;
+        return null;
+      });
+    const panel = DetachedPanel.elements;
+    await MultiWindowService.openPanel(panel, lang: 'zh');
+    final parking = MultiWindowService.parkPanel(panel);
+    final reopening = MultiWindowService.openPanel(panel, lang: 'zh');
+    suspended.complete();
+    await parking;
+    expect(await reopening, 'parked-window');
+    expect(events, [
+      'window_show',
+      PanelPush.suspend,
+      'window_hide',
+      PanelPush.reactivate,
+      'window_show',
+    ]);
+  });
+
+  test('concurrent shutdown requests close each window only once', () async {
+    final response = Completer<void>();
+    var closes = 0;
+    MultiWindowService.debugIsLinux = false;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      ..setMockMethodCallHandler(_desktopChannel, (call) async {
+        if (call.method == 'createWindow') return 'closing-window';
+        return null;
+      })
+      ..setMockMethodCallHandler(_windowChannels, (call) async {
+        if ((call.arguments as Map)['method'] == PanelPush.closeWindow) {
+          closes++;
+          await response.future;
+        }
+        return null;
+      });
+    const panel = DetachedPanel.elements;
+    await MultiWindowService.openPanel(panel, lang: 'zh');
+    final first = MultiWindowService.closePanel(panel);
+    final second = MultiWindowService.closeAll();
+    response.complete();
+    await Future.wait([first, second]);
+    expect(closes, 1);
+  });
+
+  testWidgets('shutdown consumes an already scheduled delayed close', (
+    tester,
+  ) async {
+    var closes = 0;
+    MultiWindowService.debugIsLinux = false;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      ..setMockMethodCallHandler(_desktopChannel, (call) async {
+        if (call.method == 'createWindow') return 'delayed-window';
+        return null;
+      })
+      ..setMockMethodCallHandler(_windowChannels, (call) async {
+        if ((call.arguments as Map)['method'] == PanelPush.closeWindow)
+          closes++;
+        return null;
+      });
+    const panel = DetachedPanel.elements;
+    await MultiWindowService.openPanel(panel, lang: 'zh');
+    final scheduled = MultiWindowService.closePanel(
+      panel,
+      delay: const Duration(milliseconds: 80),
+    );
+    await MultiWindowService.closeAll();
+    await tester.pump(const Duration(milliseconds: 80));
+    await scheduled;
+    expect(closes, 1);
   });
 
   test('closed notifications identify the actual sending window', () async {

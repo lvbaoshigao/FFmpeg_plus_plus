@@ -689,22 +689,28 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
 
   Future<void> _openEditor(_ConfigEntry entry) async {
     if (entry.format != 'v2') {
-      final convert = await Navigator.of(context).push<bool>(
-        smoothRoute<bool>(
-          LegacyPipelinePreviewPage(
-            graph: entry.graph,
-            name: entry.name,
-            description: entry.description,
-          ),
-        ),
-      );
-      if (convert == true && mounted) await _convertEntry(entry);
+      final conversion = await Navigator.of(context)
+          .push<LegacyPipelineConversionResult>(
+            smoothRoute<LegacyPipelineConversionResult>(
+              LegacyPipelinePreviewPage(
+                graph: entry.graph,
+                name: entry.name,
+                description: entry.description,
+              ),
+            ),
+          );
+      if (conversion?.convert == true && mounted) {
+        await _convertEntry(entry, keepOriginal: conversion!.keepOriginal);
+      }
       return;
     }
     _openV2Editor(entry);
   }
 
-  Future<void> _convertEntry(_ConfigEntry source) async {
+  Future<void> _convertEntry(
+    _ConfigEntry source, {
+    required bool keepOriginal,
+  }) async {
     final zh = AppStrings.of(context.read<AppState>().config.language).isZh;
     final copy = _ConfigEntry(
       id: _uuid.v4(),
@@ -714,7 +720,49 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
       format: 'v2',
     );
     copy._storedJson = source.toJson();
-    if (await _persistNewEntry(copy, zh) && mounted) _openV2Editor(copy);
+    if (!await _persistNewEntry(copy, zh) || !mounted) return;
+    if (!keepOriginal) await _removeConvertedLegacyEntry(source, copy, zh);
+    if (mounted) _openV2Editor(copy);
+  }
+
+  Future<bool> _removeConvertedLegacyEntry(
+    _ConfigEntry source,
+    _ConfigEntry copy,
+    bool zh,
+  ) async {
+    if (source.format == 'v2' ||
+        !_configs.any((entry) => entry.id == source.id)) {
+      return true;
+    }
+    final storage = context.read<AppState>().configService;
+    final remaining = _configs
+        .where((entry) => entry.id != source.id)
+        .map((entry) => entry.toJson())
+        .toList();
+    try {
+      await storage.saveLibrary(remaining);
+      final saved = await storage.loadLibraryStrict();
+      if (saved.any((entry) => entry['id'] == source.id) ||
+          !saved.any((entry) => entry['id'] == copy.id)) {
+        throw const FileSystemException(
+          'Legacy entry removal was not persisted',
+        );
+      }
+      if (!mounted) return false;
+      setState(() => _configs.removeWhere((entry) => entry.id == source.id));
+      return true;
+    } catch (_) {
+      if (mounted) {
+        showToast(
+          context,
+          zh
+              ? '新版副本已保存，旧版条目未删除'
+              : 'New-format copy saved; the legacy entry was kept.',
+          type: ToastType.warning,
+        );
+      }
+      return false;
+    }
   }
 
   void _openV2Editor(_ConfigEntry entry) {
@@ -2044,7 +2092,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
                 case 'edit':
                   _openEditor(entry);
                 case 'convert':
-                  _convertEntry(entry);
+                  _openEditor(entry);
                 case 'rename':
                   _renameEntry(entry);
                 case 'duplicate':

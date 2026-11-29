@@ -132,6 +132,41 @@ void main() {
     expect(await pending.exists(), isTrue);
   });
 
+  test(
+    'recursive diagnostic capture does not reenter the attachment provider',
+    () {
+      final isolated = CrashReportService.createForTesting()
+        ..directoryForTesting = directory;
+      var attachments = 0;
+      isolated.diagnosticAttachmentProvider = () {
+        attachments++;
+        isolated.captureException('nested error', StackTrace.empty);
+        return 'safe attachment';
+      };
+      final report = isolated.captureException(
+        'original error',
+        StackTrace.empty,
+      );
+      expect(attachments, 1);
+      expect(report.diagnosticTrace, 'safe attachment');
+      expect(isolated.reports.value, [report]);
+      isolated.reports.dispose();
+    },
+  );
+
+  test('opens only an existing report at the service-owned path', () async {
+    final opened = <String>[];
+    final isolated = CrashReportService.createForTesting(
+      openPath: (path) async => opened.add(path),
+    )..directoryForTesting = directory;
+    expect(await isolated.openReport(), isFalse);
+    expect(opened, isEmpty);
+    isolated.captureException('error', StackTrace.empty);
+    expect(await isolated.openReport(), isTrue);
+    expect(opened, [isolated.reportPath]);
+    isolated.reports.dispose();
+  });
+
   test('repeated appends remain within the file bound', () async {
     for (var i = 0; i < 24; i++) {
       service.captureException(

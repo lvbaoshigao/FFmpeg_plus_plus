@@ -9,6 +9,7 @@ import '../theme/app_strings.dart';
 import '../theme/mobile_ui.dart';
 import 'app_card.dart' show SurfaceStyle;
 import 'liquid_glass_fallback.dart';
+import 'liquid_glass_lens_navbar.dart';
 import 'selection_highlight.dart';
 import 'tabler_icon.dart';
 
@@ -100,8 +101,14 @@ class NavGlassPal {
 NavGlassPal navGlassPalOf(BuildContext context) =>
     context.select<AppState, NavGlassPal>((s) {
       final c = s.config;
+      // The explicit opt-in owns the liquid path. A stale navStyle=liquid is
+      // rendered as blur until the user enables mobile liquid navigation.
+      final effectiveStyle =
+          c.navStyle == SurfaceStyle.liquid && !c.mobileNavLiquidGlassEnabled
+          ? SurfaceStyle.blur
+          : c.navStyle;
       return NavGlassPal(
-        style: c.navStyle,
+        style: effectiveStyle,
         op: c.cardOpacity,
         primary: c.themeColor,
         useThemeColor: c.useThemeColor,
@@ -701,6 +708,7 @@ class _MobileNavRailState extends State<MobileNavRail> {
                         scheme: scheme,
                         isDark: isDark,
                         style: style,
+                        pal: pal,
                       ),
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -999,6 +1007,17 @@ class _MobileNavRailState extends State<MobileNavRail> {
   }) {
     final dragging = dragX != null;
     final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final indicatorStyle = context.select<AppState, String>(
+      (state) => state.config.selectionIndicatorStyle,
+    );
+    final liquidOptIn = context.select<AppState, bool>(
+      (state) => state.config.mobileNavLiquidGlassEnabled,
+    );
+    final selectionStyle = LiquidGlassLensNavBar.selectionStyleOf(
+      optIn: liquidOptIn,
+      navStyle: style,
+      indicatorStyle: indicatorStyle,
+    );
     final mask = AnimatedScale(
       // Deliberate tactile feedback while the user presses or drags the mask.
       scale: dragging && !reducedMotion ? 1.25 : 1.0,
@@ -1007,8 +1026,8 @@ class _MobileNavRailState extends State<MobileNavRail> {
           : const Duration(milliseconds: 150),
       curve: Curves.easeOutBack,
       child: isMobilePlatform
-          ? const MobileGlassSelection(radius: 22)
-          : const SelectionHighlight(radius: 22),
+          ? MobileGlassSelection(radius: 22, style: selectionStyle)
+          : SelectionHighlight(radius: 22, style: selectionStyle),
     );
 
     // 退出「拖菜单栏松手后的吸附窗口」的条件：PageView 已停稳且停在选中项上
@@ -1086,6 +1105,7 @@ class _MobileNavRailState extends State<MobileNavRail> {
     required ColorScheme scheme,
     required bool isDark,
     required String style,
+    required NavGlassPal pal,
   }) {
     return ValueListenableBuilder<double?>(
       valueListenable: _dragX,
@@ -1094,6 +1114,17 @@ class _MobileNavRailState extends State<MobileNavRail> {
         builder: (context, _, _) {
           final dragging = dragPos != null;
           final reducedMotion = MediaQuery.disableAnimationsOf(context);
+          final indicatorStyle = context.select<AppState, String>(
+            (state) => state.config.selectionIndicatorStyle,
+          );
+          final liquidOptIn = context.select<AppState, bool>(
+            (state) => state.config.mobileNavLiquidGlassEnabled,
+          );
+          final selectionStyle = LiquidGlassLensNavBar.selectionStyleOf(
+            optIn: liquidOptIn,
+            navStyle: pal.style,
+            indicatorStyle: indicatorStyle,
+          );
           final mask = AnimatedScale(
             scale: dragging && !reducedMotion ? 1.25 : 1.0,
             duration: reducedMotion
@@ -1101,8 +1132,8 @@ class _MobileNavRailState extends State<MobileNavRail> {
                 : const Duration(milliseconds: 150),
             curve: Curves.easeOutBack,
             child: isMobilePlatform
-                ? const MobileGlassSelection(radius: 22)
-                : const SelectionHighlight(radius: 22),
+                ? MobileGlassSelection(radius: 22, style: selectionStyle)
+                : SelectionHighlight(radius: 22, style: selectionStyle),
           );
 
           // 退出「拖菜单栏松手后的吸附窗口」的判定与横排一致：页面已停稳且

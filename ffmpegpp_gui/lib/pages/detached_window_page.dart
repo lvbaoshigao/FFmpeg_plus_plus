@@ -147,6 +147,8 @@ class PanelWindowStore extends ChangeNotifier {
 
   bool _ready = false;
   bool _disposed = false;
+  bool _closeQueued = false;
+  Future<void>? _dockingBack;
   bool get ready => _ready;
   bool suspended = false;
   String? appDataDir;
@@ -165,7 +167,7 @@ class PanelWindowStore extends ChangeNotifier {
 
   /// 主窗口推消息进来。
   Future<dynamic> onPush(String method, Map<String, dynamic> a) async {
-    if (_disposed) return null;
+    if (_disposed || _closeQueued) return null;
     switch (method) {
       case PanelPush.snapshot:
         hydrate(a);
@@ -206,10 +208,21 @@ class PanelWindowStore extends ChangeNotifier {
         notifyListeners();
         break;
       case PanelPush.closeWindow:
+        _closeQueued = true;
         // Reply before native close tears down this engine's method channel.
         unawaited(
           Future<void>.delayed(Duration.zero, () async {
-            await closeRequested?.call();
+            if (_disposed) return;
+            try {
+              await closeRequested?.call();
+            } catch (error, stack) {
+              _closeQueued = false;
+              CrashReportService.instance.captureException(
+                error,
+                stack,
+                context: 'detached panel close',
+              );
+            }
           }),
         );
         break;
@@ -300,11 +313,22 @@ class PanelWindowStore extends ChangeNotifier {
   ///
   /// AI 面板的对话必须跟着回去：本窗口一销毁，_AiPanelViewState 里的消息就没了，
   /// 而主窗口的抽屉会重新挂载，只能靠这份消息把对话续上。
-  Future<void> dockBack() => send(PanelMethod.dockBack, <String, dynamic>{
-    'panel': args.panel.id,
-    if (args.panel == DetachedPanel.ai)
-      'messages': aiApi?.exportMessages() ?? aiSeed,
-  });
+  Future<void> dockBack() async {
+    if (_disposed) return;
+    final pending = _dockingBack;
+    if (pending != null) return pending;
+    final docking = send(PanelMethod.dockBack, <String, dynamic>{
+      'panel': args.panel.id,
+      if (args.panel == DetachedPanel.ai)
+        'messages': aiApi?.exportMessages() ?? aiSeed,
+    }).then<void>((_) {});
+    _dockingBack = docking;
+    try {
+      await docking;
+    } finally {
+      if (identical(_dockingBack, docking)) _dockingBack = null;
+    }
+  }
 
   /// 某个节点的参数变了（编辑器是**原地改 map** 的，所以直接整份回传）。
   Future<void> pushParams(PipelineNode node) => send(
@@ -357,6 +381,7 @@ class _DetachedPanelAppState extends State<DetachedPanelApp>
   /// close 事件反过来又会触发 [onWindowClose]。没有这个标志就会自己叫自己，
   /// 无限循环。
   bool _closingSelf = false;
+  bool _handlingWindowClose = false;
   final Set<String> _loadedFonts = <String>{};
 
   Future<void> _loadConfiguredFont() async {
@@ -431,14 +456,16 @@ class _DetachedPanelAppState extends State<DetachedPanelApp>
   /// WM_CLOSE→DestroyWindow，macOS 走 performClose，Linux 走 gtk_window_close，
   /// 三边都只销毁这一个窗口。
   Future<void> _closeSelf() async {
-    if (_closingSelf) return;
+    if (!mounted || _closingSelf) return;
     _closingSelf = true;
     try {
       await windowManager.setPreventClose(false);
-    } catch (_) {}
-    try {
+      if (!mounted) return;
       await windowManager.close();
-    } catch (_) {}
+    } catch (_) {
+      _closingSelf = false;
+      rethrow;
+    }
   }
 
   Future<void> _bootstrap() async {
@@ -500,21 +527,32 @@ class _DetachedPanelAppState extends State<DetachedPanelApp>
   void onWindowClose() async {
     // 原生 close 事件既可能来自用户点 X，也可能来自我们自己的 _closeSelf()。
     // 后者不需要（也不能）再走一遍「收回 + 通知」，直接让窗口死掉即可。
-    if (_closingSelf) return;
-    // 用户点了系统标题栏的 X：语义与「吸附回主窗口」完全一致 —— 面板收回应用内
-    // （AI 会话一并交还），本窗口随即关闭。绝不允许出现「面板既不在主窗口、
-    // 窗口也没了」的死状态。
-    await _store.dockBack();
-    if (Platform.isLinux) {
+    if (!mounted || _closingSelf || _handlingWindowClose) return;
+    _handlingWindowClose = true;
+    try {
+      // 用户点了系统标题栏的 X：语义与「吸附回主窗口」完全一致 —— 面板收回应用内
+      // （AI 会话一并交还），本窗口随即关闭。绝不允许出现「面板既不在主窗口、
+      // 窗口也没了」的死状态。
+      await _store.dockBack();
+      if (Platform.isLinux) {
+        await _closeSelf();
+        return;
+      }
+      // 再通知一次「窗口已消失」，让主窗口清掉 _openWindows 里的登记 ——
+      // 否则下次拖出会去 show() 一个已经不存在的窗口。
+      await MultiWindowService.invokeHost(PanelMethod.closed, <String, dynamic>{
+        'panel': widget.args.panel.id,
+      });
       await _closeSelf();
-      return;
+    } catch (error, stack) {
+      CrashReportService.instance.captureException(
+        error,
+        stack,
+        context: 'detached panel close callback',
+      );
+    } finally {
+      _handlingWindowClose = false;
     }
-    // 再通知一次「窗口已消失」，让主窗口清掉 _openWindows 里的登记 ——
-    // 否则下次拖出会去 show() 一个已经不存在的窗口。
-    await MultiWindowService.invokeHost(PanelMethod.closed, <String, dynamic>{
-      'panel': widget.args.panel.id,
-    });
-    await _closeSelf();
   }
 
   @override

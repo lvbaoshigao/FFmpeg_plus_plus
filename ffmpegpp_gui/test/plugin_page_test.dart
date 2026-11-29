@@ -261,10 +261,14 @@ class _PageState extends AppState {
   }
 }
 
-Widget _host(_PageState state, {double scale = 1}) =>
+Widget _host(_PageState state, {double scale = 1, ThemeData? theme}) =>
     ChangeNotifierProvider<AppState>.value(
       value: state,
       child: MaterialApp(
+        theme: theme,
+        themeMode: theme?.brightness == Brightness.dark
+            ? ThemeMode.dark
+            : ThemeMode.system,
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(
             disableAnimations: true,
@@ -285,6 +289,61 @@ Future<void> _menu(WidgetTester tester, String label) async {
 
 void main() {
   tearDown(() => debugIsMobilePlatformOverride = null);
+
+  testWidgets('plugin counts are readable from the page title', (tester) async {
+    final manager = _Manager(InstalledPlugin(manifest: _manifest()));
+    final state = _PageState(manager);
+    await tester.pumpWidget(_host(state));
+
+    expect(find.byKey(const ValueKey('plugin_page_title')), findsOneWidget);
+    expect(
+      tester
+          .widget<Semantics>(
+            find.byKey(const ValueKey('plugin_stat_installed')),
+          )
+          .properties
+          .label,
+      'Installed: 1',
+    );
+    expect(
+      tester
+          .widget<Semantics>(find.byKey(const ValueKey('plugin_stat_enabled')))
+          .properties
+          .label,
+      'Enabled: 0',
+    );
+    expect(find.text('Installed plugins'), findsNothing);
+    expect(
+      find.text(
+        'Enable only plugins you trust, and manage each declared node individually.',
+      ),
+      findsOneWidget,
+    );
+
+    await tester.pumpWidget(const SizedBox());
+    state.dispose();
+    manager.dispose();
+  });
+
+  testWidgets('plugin introduction surface follows the dark theme', (
+    tester,
+  ) async {
+    final manager = _Manager(InstalledPlugin(manifest: _manifest()));
+    final state = _PageState(manager);
+    final theme = ThemeData.dark(useMaterial3: true);
+    await tester.pumpWidget(_host(state, theme: theme));
+
+    final panel = tester.widget<Container>(
+      find.byKey(const ValueKey('plugin_summary_panel')),
+    );
+    final color = (panel.decoration! as BoxDecoration).color;
+    expect(color, theme.colorScheme.surfaceContainerHigh);
+    expect(color, isNot(Colors.black));
+
+    await tester.pumpWidget(const SizedBox());
+    state.dispose();
+    manager.dispose();
+  });
 
   testWidgets('uninitialized manager shows a stable empty state', (
     tester,

@@ -255,7 +255,10 @@ class BuildHelpers(unittest.TestCase):
         dist = self.root / 'cache/dist'
         dist.mkdir(parents=True)
         for name in ['libffmpegpp.so', 'libffmpeg.so', 'libffprobe.so']:
-            (dist / name).write_text('mock binary h264_mediacodec')
+            content = 'mock binary h264_mediacodec'
+            if name == 'libffmpegpp.so':
+                content += ' plugin_capabilities plugin_set_root plugin_invoke'
+            (dist / name).write_text(content)
         flutter = self.root / 'Flutter SDK'
         (flutter / 'packages/flutter_tools/gradle').mkdir(parents=True)
         (flutter / 'bin').mkdir()
@@ -281,6 +284,28 @@ class BuildHelpers(unittest.TestCase):
         self.assertIn('-Ptarget-platform=android-arm64', args)
         self.assertEqual(args[args.index('--init-script') + 1], str(SCRIPTS / 'gradle-repositories.init.gradle'))
         self.assertIn('flutter.sdk=', (android / 'local.properties').read_text())
+
+    def test_apk_rejects_missing_plugin_backend_before_gradle(self):
+        _, state, _ = self.prepare_apk_fixture()
+        (self.root / 'cache/dist/libffmpegpp.so').unlink()
+        result = subprocess.run(['bash', str(SCRIPTS / 'build_apk.sh')], env=self.env,
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('build_ffmpeg.sh', result.stderr)
+        self.assertFalse(state.exists())
+
+    def test_apk_rejects_backend_with_disabled_plugin_runtime(self):
+        _, state, _ = self.prepare_apk_fixture()
+        backend = self.root / 'cache/dist/libffmpegpp.so'
+        backend.write_text(
+            'plugin_capabilities plugin_set_root plugin_invoke '
+            'WAMR is unavailable in this backend build'
+        )
+        result = subprocess.run(['bash', str(SCRIPTS / 'build_apk.sh')], env=self.env,
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('关闭了插件支持', result.stderr)
+        self.assertFalse(state.exists())
 
     def test_pub_failure_stops_before_gradle(self):
         _, state, _ = self.prepare_apk_fixture(pub_code=17)

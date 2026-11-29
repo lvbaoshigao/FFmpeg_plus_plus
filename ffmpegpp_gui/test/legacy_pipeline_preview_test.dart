@@ -71,7 +71,7 @@ PipelineGraph _fixture() => PipelineGraph(
 Future<void> _mount(
   WidgetTester tester, {
   required PipelineGraph graph,
-  required ValueChanged<bool?> onResult,
+  required ValueChanged<LegacyPipelineConversionResult?> onResult,
   double width = 1000,
   double height = 950,
   double textScale = 1,
@@ -103,9 +103,9 @@ Future<void> _mount(
           builder: (context) => Scaffold(
             body: TextButton(
               onPressed: () async => onResult(
-                await Navigator.push<bool>(
+                await Navigator.push<LegacyPipelineConversionResult>(
                   context,
-                  MaterialPageRoute(
+                  MaterialPageRoute<LegacyPipelineConversionResult>(
                     builder: (_) => LegacyPipelinePreviewPage(
                       graph: graph,
                       name: 'Legacy example',
@@ -125,11 +125,37 @@ Future<void> _mount(
   await tester.pumpAndSettle();
 }
 
+Future<void> _confirmConversion(
+  WidgetTester tester, {
+  bool keepOriginal = true,
+}) async {
+  await tester.tap(find.byKey(const ValueKey('legacy-preview-convert')));
+  await tester.pumpAndSettle();
+  final checkbox = tester.widget<CheckboxListTile>(
+    find.byKey(const ValueKey('legacy-convert-keep-original')),
+  );
+  expect(checkbox.value, isTrue);
+  if (!keepOriginal) {
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('legacy-convert-keep-original')),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('legacy-convert-keep-original')),
+    );
+    await tester.pumpAndSettle();
+  }
+  await tester.ensureVisible(
+    find.byKey(const ValueKey('legacy-convert-confirm')),
+  );
+  await tester.tap(find.byKey(const ValueKey('legacy-convert-confirm')));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   testWidgets(
     'short landscape at 2x text keeps browsing and conversion usable',
     (tester) async {
-      bool? result;
+      LegacyPipelineConversionResult? result;
       await _mount(
         tester,
         graph: _fixture(),
@@ -141,9 +167,9 @@ void main() {
       await tester.tap(find.text('Connections (1)'));
       await tester.pumpAndSettle();
       expect(find.text('1. Logic control flow'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('legacy-preview-convert')));
-      await tester.pumpAndSettle();
-      expect(result, isTrue);
+      await _confirmConversion(tester);
+      expect(result?.convert, isTrue);
+      expect(result?.keepOriginal, isTrue);
     },
   );
 
@@ -152,7 +178,7 @@ void main() {
     (tester) async {
       final graph = _fixture();
       final before = jsonEncode(graph.toJson());
-      bool? result;
+      LegacyPipelineConversionResult? result;
       await _mount(tester, graph: graph, onResult: (value) => result = value);
       expect(find.text('Legacy config · Read-only preview'), findsOneWidget);
       expect(find.text('Original description'), findsOneWidget);
@@ -183,7 +209,7 @@ void main() {
       );
       await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
-      expect(result, isFalse);
+      expect(result?.convert, isFalse);
       expect(jsonEncode(graph.toJson()), before);
     },
   );
@@ -193,18 +219,32 @@ void main() {
   ) async {
     final graph = _fixture();
     final before = jsonEncode(graph.toJson());
-    bool? result;
+    LegacyPipelineConversionResult? result;
     await _mount(tester, graph: graph, onResult: (value) => result = value);
-    await tester.tap(find.byKey(const ValueKey('legacy-preview-convert')));
-    await tester.pumpAndSettle();
-    expect(result, isTrue);
+    await _confirmConversion(tester);
+    expect(result?.convert, isTrue);
+    expect(result?.keepOriginal, isTrue);
     expect(jsonEncode(graph.toJson()), before);
+  });
+
+  testWidgets('unchecked retention is returned with confirmed conversion', (
+    tester,
+  ) async {
+    LegacyPipelineConversionResult? result;
+    await _mount(
+      tester,
+      graph: _fixture(),
+      onResult: (value) => result = value,
+    );
+    await _confirmConversion(tester, keepOriginal: false);
+    expect(result?.convert, isTrue);
+    expect(result?.keepOriginal, isFalse);
   });
 
   testWidgets('back returns false in compact light theme with larger text', (
     tester,
   ) async {
-    bool? result;
+    LegacyPipelineConversionResult? result;
     await _mount(
       tester,
       graph: _fixture(),
@@ -218,6 +258,6 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
-    expect(result, isFalse);
+    expect(result?.convert, isFalse);
   });
 }

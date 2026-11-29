@@ -1,7 +1,18 @@
 #include "native_crash_handler.h"
 
+#ifndef UNICODE
+#define UNICODE
+#endif
+#ifndef _UNICODE
+#define _UNICODE
+#endif
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0601
+#endif
 #include <windows.h>
 #include <dbghelp.h>
+#include <commctrl.h>
+#include <dwmapi.h>
 #include <shellapi.h>
 #include <strsafe.h>
 
@@ -22,6 +33,7 @@ using WriteDump = decltype(&MiniDumpWriteDump);
 wchar_t g_crash_directory[kPathCapacity] = {};
 wchar_t g_executable_path[kPathCapacity] = {};
 wchar_t g_dump_command[kPathCapacity * 2 + 160] = {};
+wchar_t g_crash_ui_command[kPathCapacity] = {};
 wchar_t g_report_path[kPathCapacity] = {};
 wchar_t g_dump_path[kPathCapacity] = {};
 wchar_t g_pending_path[kPathCapacity] = {};
@@ -29,13 +41,15 @@ wchar_t g_pending_temp_path[kPathCapacity] = {};
 wchar_t g_module_path[kPathCapacity] = {};
 wchar_t g_report[kReportCapacity] = {};
 char g_utf8_report[kReportCapacity * 3] = {};
-wchar_t g_dialog[kPathCapacity + 512] = {};
+wchar_t g_crash_fallback_dialog[kPathCapacity * 2 + 512] = {};
+
 WriteDump g_write_dump = nullptr;
 DWORD g_dump_load_error = ERROR_MOD_NOT_FOUND;
 volatile LONG g_handling_crash = 0;
 bool g_report_saved = false;
 bool g_pending_saved = false;
-bool g_is_dump_helper = false;
+bool g_is_crash_helper = false;
+bool g_is_report_helper = false;
 std::atomic<unsigned int> g_breadcrumb_index{0};
 std::atomic<const wchar_t*> g_breadcrumbs[kBreadcrumbCount] = {};
 static_assert(std::atomic<const wchar_t*>::is_always_lock_free,
@@ -299,41 +313,433 @@ void WriteCrashReport(EXCEPTION_POINTERS* exception) {
   SaveReports();
 }
 
-void ShowFatalDialog() {
-  const wchar_t* path = g_report_saved ? g_report_path :
-                        g_pending_saved ? g_pending_path : nullptr;
-  if (path) {
-    StringCchPrintfW(
-        g_dialog, ARRAYSIZE(g_dialog),
-        L"FFmpeg++ encountered a fatal native error and must close.\n\n"
-        L"Crash report:\n%s\n\n"
-        L"The report includes the minidump path and whether it was saved.", path);
-  } else {
-    StringCchPrintfW(
-        g_dialog, ARRAYSIZE(g_dialog),
-        L"FFmpeg++ encountered a fatal native error and must close.\n\n"
-        L"The crash report could not be saved. Check write access to:\n%s",
-        g_crash_directory[0] ? g_crash_directory : L"%APPDATA%\\FFmpeg++\\crashes");
+constexpr int kRestartButtonId = 101;
+constexpr DWORD kParentExitWaitMs = 12000;
+
+struct CrashDialogContext {
+  DWORD parent_process_id = 0;
+  wchar_t report_path[kPathCapacity] = {};
+  wchar_t log_directory[kPathCapacity] = {};
+  wchar_t dump_path[kPathCapacity] = {};
+  bool report_available = false;
+};
+
+bool ReadCrashReport(const wchar_t* path) {
+  if (!path || !path[0]) return false;
+  HANDLE file = CreateFileW(path, GENERIC_READ,
+                            FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
+                            OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+  if (file == INVALID_HANDLE_VALUE) return false;
+  LARGE_INTEGER size = {};
+  bool success = GetFileSizeEx(file, &size) && size.QuadPart > 0 &&
+                 size.QuadPart < static_cast<LONGLONG>(sizeof(g_utf8_report));
+  DWORD total = 0;
+  while (success && total < static_cast<DWORD>(size.QuadPart)) {
+    DWORD read = 0;
+    if (!ReadFile(file, g_utf8_report + total,
+                  static_cast<DWORD>(size.QuadPart) - total, &read, nullptr) ||
+        read == 0) {
+      success = false;
+      break;
+    }
+    total += read;
   }
-  // Synchronous, ownerless Win32 UI only: do not post work to Flutter or invoke
-  // a plugin/channel while an engine may already be shutting down.
-  MessageBoxW(nullptr, g_dialog, L"FFmpeg++ - fatal native error",
-              MB_OK | MB_ICONERROR | MB_SYSTEMMODAL | MB_SETFOREGROUND);
+  CloseHandle(file);
+  if (!success) return false;
+  const int characters = MultiByteToWideChar(
+      CP_UTF8, MB_ERR_INVALID_CHARS, g_utf8_report, static_cast<int>(total),
+      g_report, static_cast<int>(ARRAYSIZE(g_report) - 1));
+  if (characters <= 0) return false;
+  g_report[characters] = L'\0';
+  return true;
+}
+
+bool AppendDialogText(wchar_t* text, size_t capacity, const wchar_t* suffix) {
+  return SUCCEEDED(StringCchCatW(text, capacity, suffix));
+}
+
+bool AppendEscapedPath(wchar_t* text, size_t capacity, const wchar_t* path) {
+  size_t used = 0;
+  if (FAILED(StringCchLengthW(text, capacity, &used))) return false;
+  for (const wchar_t* current = path; *current; ++current) {
+    const wchar_t* escaped = nullptr;
+    switch (*current) {
+      case L'&': escaped = L"&amp;"; break;
+      case L'<': escaped = L"&lt;"; break;
+      case L'>': escaped = L"&gt;"; break;
+      default: break;
+    }
+    const wchar_t one_character[] = {*current, L'\0'};
+    const wchar_t* output = escaped ? escaped : one_character;
+    const size_t length = wcslen(output);
+    if (used + length >= capacity) return false;
+    memcpy(text + used, output, length * sizeof(wchar_t));
+    used += length;
+    text[used] = L'\0';
+  }
+  return true;
+}
+
+void DeriveDumpPath(CrashDialogContext* context) {
+  const size_t length = wcslen(context->report_path);
+  if (length < 4 || _wcsicmp(context->report_path + length - 4, L".txt") != 0)
+    return;
+  if (FAILED(StringCchCopyW(context->dump_path, kPathCapacity,
+                            context->report_path))) return;
+  context->dump_path[length - 3] = L'd';
+  context->dump_path[length - 2] = L'm';
+  context->dump_path[length - 1] = L'p';
+  const DWORD attributes = GetFileAttributesW(context->dump_path);
+  if (attributes == INVALID_FILE_ATTRIBUTES ||
+      (attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+    context->dump_path[0] = L'\0';
+  }
+}
+
+wchar_t* BuildDialogContent(const CrashDialogContext& context) {
+  const size_t path_characters = wcslen(context.report_path) +
+                                 wcslen(context.log_directory) +
+                                 wcslen(context.dump_path);
+  const size_t capacity = path_characters * 5 + 2048;
+  wchar_t* content = static_cast<wchar_t*>(HeapAlloc(
+      GetProcessHeap(), HEAP_ZERO_MEMORY, capacity * sizeof(wchar_t)));
+  if (!content) return nullptr;
+  const wchar_t* opening = L"以下是崩溃日志路径，您可以点击查看\r\n\r\n";
+  if (!AppendDialogText(content, capacity, opening)) goto failed;
+  if (context.log_directory[0] &&
+      !AppendDialogText(content, capacity,
+                        L"<a href=\"folder\">打开崩溃日志目录</a>"))
+    goto failed;
+  if (context.report_available) {
+    if (!AppendDialogText(content, capacity,
+                          L"\r\n崩溃报告正文：<a href=\"report\">")) goto failed;
+    if (!AppendEscapedPath(content, capacity, context.report_path) ||
+        !AppendDialogText(content, capacity, L"</a>")) goto failed;
+  } else {
+    if (!AppendDialogText(content, capacity,
+                          L"\r\n崩溃报告正文暂不可用。")) goto failed;
+  }
+  if (context.dump_path[0]) {
+    if (!AppendDialogText(content, capacity,
+                          L"\r\n转储文件：<a href=\"dump\">")) goto failed;
+    if (!AppendEscapedPath(content, capacity, context.dump_path) ||
+        !AppendDialogText(content, capacity, L"</a>")) goto failed;
+  }
+  if (context.log_directory[0]) {
+    if (!AppendDialogText(content, capacity,
+                          L"\r\n日志目录：<a href=\"folder\">")) goto failed;
+    if (!AppendEscapedPath(content, capacity, context.log_directory) ||
+        !AppendDialogText(content, capacity, L"</a>")) goto failed;
+  }
+  return content;
+failed:
+  HeapFree(GetProcessHeap(), 0, content);
+  return nullptr;
+}
+
+bool ReadAppsUseLightTheme(bool* is_light) {
+  HKEY key = nullptr;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER,
+                    L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                    0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) return false;
+  DWORD value = 1;
+  DWORD type = 0;
+  DWORD size = sizeof(value);
+  const LONG result = RegQueryValueExW(key, L"AppsUseLightTheme", nullptr,
+                                       &type, reinterpret_cast<BYTE*>(&value),
+                                       &size);
+  RegCloseKey(key);
+  if (result != ERROR_SUCCESS || type != REG_DWORD || size != sizeof(value))
+    return false;
+  *is_light = value != 0;
+  return true;
+}
+
+void ApplyWindowsTheme(HWND dialog) {
+  bool is_light = true;
+  if (!ReadAppsUseLightTheme(&is_light)) return;
+  // Read the current user's preference in the healthy helper process; do not
+  // inspect the crashed Flutter process. The common-controls TaskDialog keeps
+  // its native client styling, while DWM applies the matching caption theme.
+  const BOOL use_dark_caption = is_light ? FALSE : TRUE;
+  const DWORD attribute = 20;  // DWMWA_USE_IMMERSIVE_DARK_MODE (Windows 11+).
+  HRESULT result = DwmSetWindowAttribute(dialog, attribute, &use_dark_caption,
+                                         sizeof(use_dark_caption));
+  if (FAILED(result)) {
+    const DWORD legacy_attribute = 19;  // Windows 10 20H1 preview value.
+    DwmSetWindowAttribute(dialog, legacy_attribute, &use_dark_caption,
+                          sizeof(use_dark_caption));
+  }
+}
+
+bool OpenCrashPath(HWND dialog, const wchar_t* path) {
+  if (!path || !path[0]) return false;
+  const HINSTANCE result = ShellExecuteW(dialog, L"open", path, nullptr,
+                                         nullptr, SW_SHOWNORMAL);
+  if (reinterpret_cast<INT_PTR>(result) > 32) return true;
+  wchar_t footer[512] = {};
+  StringCchPrintfW(footer, ARRAYSIZE(footer),
+                   L"无法打开日志路径（错误 %Id）：%s",
+                   reinterpret_cast<INT_PTR>(result), path);
+  TaskDialog_UpdateElementText(dialog, TDE_FOOTER, footer);
+  return false;
+}
+
+bool RestartAfterCrashExit(const CrashDialogContext& context) {
+  if (context.parent_process_id == 0 || !g_executable_path[0]) return false;
+  HANDLE parent = OpenProcess(SYNCHRONIZE, FALSE, context.parent_process_id);
+  if (parent) {
+    const DWORD wait = WaitForSingleObject(parent, kParentExitWaitMs);
+    CloseHandle(parent);
+    if (wait != WAIT_OBJECT_0) return false;
+  } else if (GetLastError() != ERROR_INVALID_PARAMETER) {
+    // Do not risk starting a second copy if the original's state is unknown.
+    return false;
+  }
+
+  wchar_t command_line[kPathCapacity + 8] = {};
+  if (FAILED(StringCchPrintfW(command_line, ARRAYSIZE(command_line),
+                              L"\"%s\"", g_executable_path)))
+    return false;
+  STARTUPINFOW startup = {};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION restarted = {};
+  if (!CreateProcessW(g_executable_path, command_line, nullptr, nullptr, FALSE,
+                      0, nullptr, nullptr, &startup, &restarted)) return false;
+  CloseHandle(restarted.hThread);
+  CloseHandle(restarted.hProcess);
+  return true;
+}
+
+HRESULT CALLBACK CrashDialogCallback(HWND dialog, UINT notification,
+                                     WPARAM wparam, LPARAM lparam,
+                                     LONG_PTR callback_data) {
+  auto* context = reinterpret_cast<CrashDialogContext*>(callback_data);
+  if (notification == TDN_CREATED) {
+    ApplyWindowsTheme(dialog);
+  } else if (notification == TDN_HYPERLINK_CLICKED && context) {
+    const wchar_t* link = reinterpret_cast<const wchar_t*>(lparam);
+    if (wcscmp(link, L"report") == 0) {
+      OpenCrashPath(dialog, context->report_path);
+    } else if (wcscmp(link, L"folder") == 0) {
+      OpenCrashPath(dialog, context->log_directory);
+    } else if (wcscmp(link, L"dump") == 0) {
+      OpenCrashPath(dialog, context->dump_path);
+    }
+  } else if (notification == TDN_BUTTON_CLICKED &&
+             static_cast<int>(wparam) == kRestartButtonId && context) {
+    if (RestartAfterCrashExit(*context)) return S_OK;
+    TaskDialog_UpdateElementText(
+        dialog, TDE_FOOTER,
+        L"未能安全重启：故障进程尚未退出，或启动新进程失败。请关闭后手动重新启动。");
+    return S_OK;  // Keep the dialog open so the user can choose Close.
+  }
+  return S_OK;
+}
+
+bool CreateCommonControlsActivation(HANDLE* activation_context,
+                                    wchar_t* manifest_path,
+                                    size_t path_capacity) {
+  if (path_capacity < MAX_PATH) return false;
+  wchar_t temp_directory[MAX_PATH] = {};
+  const DWORD temp_length = GetTempPathW(ARRAYSIZE(temp_directory),
+                                         temp_directory);
+  if (temp_length == 0 || temp_length >= ARRAYSIZE(temp_directory) ||
+      GetTempFileNameW(temp_directory, L"fpp", 0, manifest_path) == 0)
+    return false;
+  HANDLE file = CreateFileW(manifest_path, GENERIC_WRITE, FILE_SHARE_READ,
+                            nullptr, TRUNCATE_EXISTING, FILE_ATTRIBUTE_TEMPORARY,
+                            nullptr);
+  if (file == INVALID_HANDLE_VALUE) {
+    DeleteFileW(manifest_path);
+    return false;
+  }
+  static constexpr char kManifest[] =
+      "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+      "<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">"
+      "<dependency><dependentAssembly><assemblyIdentity type=\"win32\" "
+      "name=\"Microsoft.Windows.Common-Controls\" version=\"6.0.0.0\" "
+      "processorArchitecture=\"*\" publicKeyToken=\"6595b64144ccf1df\" "
+      "language=\"*\"/></dependentAssembly></dependency></assembly>";
+  DWORD written = 0;
+  const DWORD bytes = static_cast<DWORD>(sizeof(kManifest) - 1);
+  const bool written_ok = WriteFile(file, kManifest, bytes, &written, nullptr) &&
+                          written == bytes && FlushFileBuffers(file);
+  CloseHandle(file);
+  if (!written_ok) {
+    DeleteFileW(manifest_path);
+    return false;
+  }
+  ACTCTXW activation = {};
+  activation.cbSize = sizeof(activation);
+  activation.lpSource = manifest_path;
+  HANDLE created = CreateActCtxW(&activation);
+  DeleteFileW(manifest_path);
+  if (created == INVALID_HANDLE_VALUE) return false;
+  *activation_context = created;
+  return true;
+}
+
+void ShowCrashDialogFallback(const CrashDialogContext& context) {
+  const wchar_t* required_copy =
+      L"我们遇到了一些问题，所以发生不可避免的错误\r\n\r\n"
+      L"以下是崩溃日志路径，您可以点击查看";
+  StringCchCopyW(g_crash_fallback_dialog, ARRAYSIZE(g_crash_fallback_dialog),
+                 required_copy);
+  if (context.report_path[0]) {
+    StringCchCatW(g_crash_fallback_dialog, ARRAYSIZE(g_crash_fallback_dialog),
+                  L"\r\n\r\n报告路径：\r\n");
+    StringCchCatW(g_crash_fallback_dialog, ARRAYSIZE(g_crash_fallback_dialog),
+                  context.report_path);
+  }
+  if (context.log_directory[0]) {
+    StringCchCatW(g_crash_fallback_dialog, ARRAYSIZE(g_crash_fallback_dialog),
+                  L"\r\n\r\n日志目录：\r\n");
+    StringCchCatW(g_crash_fallback_dialog, ARRAYSIZE(g_crash_fallback_dialog),
+                  context.log_directory);
+  }
+  MessageBoxW(nullptr, g_crash_fallback_dialog, L"flutter崩溃啦",
+              MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+}
+
+void ShowCrashReportDialog(DWORD parent_process_id, const wchar_t* report_path,
+                           const wchar_t* log_directory) {
+  CrashDialogContext context = {};
+  context.parent_process_id = parent_process_id;
+  if (report_path && report_path[0] &&
+      SUCCEEDED(StringCchCopyW(context.report_path, kPathCapacity,
+                               report_path))) {
+    const DWORD attributes = GetFileAttributesW(context.report_path);
+    context.report_available = attributes != INVALID_FILE_ATTRIBUTES &&
+                               (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+  }
+  if (log_directory && log_directory[0]) {
+    StringCchCopyW(context.log_directory, kPathCapacity, log_directory);
+  }
+  DeriveDumpPath(&context);
+  const bool report_loaded = context.report_available &&
+                             ReadCrashReport(context.report_path);
+  const wchar_t* details = report_loaded ? g_report :
+      L"无法读取崩溃报告正文。请检查日志目录中的报告文件。";
+  wchar_t* content = BuildDialogContent(context);
+  if (!content) {
+    ShowCrashDialogFallback(context);
+    return;
+  }
+
+  HANDLE activation_context = INVALID_HANDLE_VALUE;
+  wchar_t manifest_path[MAX_PATH] = {};
+  bool activated = false;
+  ULONG_PTR activation_cookie = 0;
+  if (CreateCommonControlsActivation(&activation_context, manifest_path,
+                                     ARRAYSIZE(manifest_path))) {
+    activated = ActivateActCtx(activation_context, &activation_cookie) != FALSE;
+  }
+  HMODULE common_controls = LoadLibraryW(L"comctl32.dll");
+  using TaskDialogIndirectFunction = HRESULT(WINAPI*)(
+      const TASKDIALOGCONFIG*, int*, int*, BOOL*);
+  TaskDialogIndirectFunction show_task_dialog = nullptr;
+  if (common_controls) {
+    const FARPROC entry = GetProcAddress(common_controls, "TaskDialogIndirect");
+    static_assert(sizeof(entry) == sizeof(show_task_dialog),
+                  "Windows function pointers must have equal size.");
+    memcpy_s(&show_task_dialog, sizeof(show_task_dialog), &entry, sizeof(entry));
+  }
+
+  if (show_task_dialog) {
+    const TASKDIALOG_BUTTON buttons[] = {
+        {IDOK, L"关闭"}, {kRestartButtonId, L"重启程序"}};
+    TASKDIALOGCONFIG config = {};
+    config.cbSize = sizeof(config);
+    config.hwndParent = nullptr;
+    config.hInstance = GetModuleHandleW(nullptr);
+    config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_ENABLE_HYPERLINKS |
+                     TDF_EXPANDED_BY_DEFAULT | TDF_EXPAND_FOOTER_AREA;
+    config.dwCommonButtons = 0;
+    config.pszWindowTitle = L"flutter崩溃啦";
+    config.pszMainIcon = TD_ERROR_ICON;
+    config.pszMainInstruction = L"我们遇到了一些问题，所以发生不可避免的错误";
+    config.pszContent = content;
+    config.cButtons = ARRAYSIZE(buttons);
+    config.pButtons = buttons;
+    config.nDefaultButton = IDOK;
+    config.pszExpandedInformation = details;
+    config.pszExpandedControlText = L"隐藏崩溃报告正文";
+    config.pszCollapsedControlText = L"查看崩溃报告正文";
+    config.pszFooter = L"关闭会结束故障程序；重启将在故障进程退出后启动。";
+    config.pfCallback = CrashDialogCallback;
+    config.lpCallbackData = reinterpret_cast<LONG_PTR>(&context);
+    show_task_dialog(&config, nullptr, nullptr, nullptr);
+  } else {
+    ShowCrashDialogFallback(context);
+  }
+  if (common_controls) FreeLibrary(common_controls);
+  if (activated) DeactivateActCtx(0, activation_cookie);
+  if (activation_context != INVALID_HANDLE_VALUE) ReleaseActCtx(activation_context);
+  HeapFree(GetProcessHeap(), 0, content);
+}
+
+void ShowCrashHelperLaunchFallback(const wchar_t* report_path) {
+  const wchar_t* required_copy =
+      L"我们遇到了一些问题，所以发生不可避免的错误\r\n\r\n"
+      L"以下是崩溃日志路径，您可以点击查看";
+  if (report_path && report_path[0]) {
+    StringCchPrintfW(g_crash_fallback_dialog, ARRAYSIZE(g_crash_fallback_dialog),
+                     L"%s\r\n\r\n报告路径：\r\n%s",
+                     required_copy, report_path);
+  } else {
+    StringCchCopyW(g_crash_fallback_dialog, ARRAYSIZE(g_crash_fallback_dialog),
+                   required_copy);
+  }
+  MessageBoxW(nullptr, g_crash_fallback_dialog, L"flutter崩溃啦",
+              MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+}
+
+void LaunchCrashReportHelper() {
+  const wchar_t* report_path = g_report_saved ? g_report_path :
+                               g_pending_saved ? g_pending_path : L"";
+  if (!g_executable_path[0]) {
+    ShowCrashHelperLaunchFallback(report_path);
+    return;
+  }
+  if (FAILED(StringCchPrintfW(
+          g_crash_ui_command, ARRAYSIZE(g_crash_ui_command),
+          L"\"%s\" --ffmpegpp-native-crash-report %lu \"%s\" \"%s\"",
+          g_executable_path, GetCurrentProcessId(), report_path,
+          g_crash_directory))) {
+    OutputDebugStringW(L"FFmpeg++: could not build native crash UI helper command.\n");
+    ShowCrashHelperLaunchFallback(report_path);
+    return;
+  }
+  STARTUPINFOW startup = {};
+  startup.cb = sizeof(startup);
+  startup.dwFlags = STARTF_USESHOWWINDOW;
+  startup.wShowWindow = SW_SHOWNORMAL;
+  PROCESS_INFORMATION helper = {};
+  if (!CreateProcessW(g_executable_path, g_crash_ui_command, nullptr, nullptr,
+                      FALSE, 0, nullptr, nullptr, &startup, &helper)) {
+    OutputDebugStringW(L"FFmpeg++: could not start native crash UI helper.\n");
+    ShowCrashHelperLaunchFallback(report_path);
+    return;
+  }
+  // The crash thread never waits for UI or calls into the damaged Flutter engine.
+  CloseHandle(helper.hThread);
+  CloseHandle(helper.hProcess);
 }
 
 LONG WINAPI HandleUnhandledException(EXCEPTION_POINTERS* exception) {
-  // A dump-only child must never recursively report or launch another helper.
-  if (g_is_dump_helper) return EXCEPTION_CONTINUE_SEARCH;
+  // Neither helper is allowed to recursively report or spawn another helper.
+  if (g_is_crash_helper) return EXCEPTION_CONTINUE_SEARCH;
   if (InterlockedCompareExchange(&g_handling_crash, 1, 0) != 0) {
     return EXCEPTION_CONTINUE_SEARCH;
   }
   __try {
     WriteCrashReport(exception);
   } __except (EXCEPTION_EXECUTE_HANDLER) {
-    // Reporting is best effort; still attempt the native fatal dialog.
+    // Reporting is best effort; still try to start the independent UI process.
   }
   __try {
-    ShowFatalDialog();
+    LaunchCrashReportHelper();
   } __except (EXCEPTION_EXECUTE_HANDLER) {
     // Never recurse into reporting or resume the faulting application.
   }
@@ -350,11 +756,13 @@ void InstallNativeCrashHandler() {
   int argc = 0;
   wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
   if (argv) {
-    g_is_dump_helper = argc > 1 &&
-        wcscmp(argv[1], L"--ffmpegpp-native-crash-dump") == 0;
+    g_is_report_helper = argc > 1 &&
+        wcscmp(argv[1], L"--ffmpegpp-native-crash-report") == 0;
+    g_is_crash_helper = g_is_report_helper ||
+        (argc > 1 && wcscmp(argv[1], L"--ffmpegpp-native-crash-dump") == 0);
     LocalFree(argv);
   }
-  if (g_is_dump_helper) {
+  if (g_is_crash_helper) {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
   }
   ULONG stack_guarantee = 64 * 1024;
@@ -362,22 +770,27 @@ void InstallNativeCrashHandler() {
   GetModuleFileNameW(nullptr, g_executable_path,
                      static_cast<DWORD>(kPathCapacity));
   g_executable_path[kPathCapacity - 1] = L'\0';
-  NativeCrashBreadcrumb(L"Native crash handler installed");
-  PrepareCrashDirectory();
-  LoadDumpWriter();
+  if (!g_is_crash_helper) NativeCrashBreadcrumb(L"Native crash handler installed");
+  if (!g_is_crash_helper) PrepareCrashDirectory();
+  if (!g_is_report_helper) LoadDumpWriter();
 }
 
-bool RunNativeCrashDumpHelperIfRequested(int* exit_code) {
-  if (!wcsstr(GetCommandLineW(), L"--ffmpegpp-native-crash-dump")) return false;
+bool RunNativeCrashHelperIfRequested(int* exit_code) {
   int argc = 0;
   wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
   if (!argv) return false;
-  if (argc < 2 || wcscmp(argv[1], L"--ffmpegpp-native-crash-dump") != 0) {
+  const bool dump_mode = argc > 1 &&
+      wcscmp(argv[1], L"--ffmpegpp-native-crash-dump") == 0;
+  const bool report_mode = argc > 1 &&
+      wcscmp(argv[1], L"--ffmpegpp-native-crash-report") == 0;
+  if (!dump_mode && !report_mode) {
     LocalFree(argv);
     return false;
   }
+  g_is_crash_helper = true;
+  g_is_report_helper = report_mode;
   *exit_code = ERROR_INVALID_PARAMETER;
-  if (argc == 6) {
+  if (dump_mode && argc == 6) {
     wchar_t* process_end = nullptr;
     wchar_t* thread_end = nullptr;
     wchar_t* pointer_end = nullptr;
@@ -400,6 +813,17 @@ bool RunNativeCrashDumpHelperIfRequested(int* exit_code) {
       } else {
         *exit_code = static_cast<int>(GetLastError());
       }
+    }
+  } else if (report_mode && argc == 5) {
+    wchar_t* process_end = nullptr;
+    const DWORD process_id = wcstoul(argv[2], &process_end, 10);
+    size_t report_length = 0;
+    size_t directory_length = 0;
+    if (process_id && process_end != argv[2] && *process_end == L'\0' &&
+        SUCCEEDED(StringCchLengthW(argv[3], kPathCapacity, &report_length)) &&
+        SUCCEEDED(StringCchLengthW(argv[4], kPathCapacity, &directory_length))) {
+      ShowCrashReportDialog(process_id, argv[3], argv[4]);
+      *exit_code = ERROR_SUCCESS;
     }
   }
   LocalFree(argv);

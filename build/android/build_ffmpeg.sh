@@ -505,6 +505,7 @@ else
       -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake \
       -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-${API} \
       -DCMAKE_BUILD_TYPE=Release \
+      -DFFMPEGPP_ENABLE_PLUGINS=ON \
       > $BUILD/server_cpp_cmake.log 2>&1 || { tail -30 $BUILD/server_cpp_cmake.log; exit 1; }
   cmake --build $BUILD/server_cpp_build -j$JOBS > $BUILD/server_cpp_make.log 2>&1 \
       || { tail -30 $BUILD/server_cpp_make.log; exit 1; }

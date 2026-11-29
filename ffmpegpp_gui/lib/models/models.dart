@@ -2656,6 +2656,11 @@ class AppConfig {
   // 滑动时自动收起底部菜单栏：内容上滑（元素向上移动）收起、下滑展开。
   // 仅移动端「底部」形态生效；侧边导轨形态与桌面端不受影响。
   bool navAutoHide;
+
+  /// Whether the mobile bottom/rail and secondary tab bars may use the
+  /// interactive liquid lens. Defaults off; navStyle remains the surface
+  /// preference and falls back to blur when this switch is off.
+  bool mobileNavLiquidGlassEnabled;
   // 移动端顶部药丸样式：与 cardStyle 同四值
   String pillStyle;
   // 桌面端菜单样式（左侧菜单栏 + 各页顶部菜单栏）：与 cardStyle 同四值。
@@ -2930,6 +2935,7 @@ class AppConfig {
     this.cardStyle = 'liquid',
     this.navStyle = 'liquid',
     this.navAutoHide = false,
+    this.mobileNavLiquidGlassEnabled = false,
     this.pillStyle = 'liquid',
     this.menuStyle = 'liquid',
     this.selectionIndicatorStyle = 'theme',
@@ -3130,6 +3136,8 @@ class AppConfig {
     cardStyle: _migrateSurfaceStyle(json['card_style'] as String?),
     navStyle: _migrateSurfaceStyle(json['nav_style'] as String?),
     navAutoHide: json['nav_auto_hide'] as bool? ?? false,
+    mobileNavLiquidGlassEnabled:
+        _softBool(json['mobile_nav_liquid_glass_enabled']) ?? false,
     pillStyle: _migrateSurfaceStyle(json['pill_style'] as String?),
     menuStyle: _migrateSurfaceStyle(json['menu_style'] as String? ?? 'liquid'),
     selectionIndicatorStyle: _normalizeSelectionIndicatorStyle(
@@ -3308,6 +3316,7 @@ class AppConfig {
     'glass_effect': glassEffect,
     'card_style': cardStyle, 'nav_style': navStyle, 'pill_style': pillStyle,
     'nav_auto_hide': navAutoHide,
+    'mobile_nav_liquid_glass_enabled': mobileNavLiquidGlassEnabled,
     'menu_style': menuStyle,
     'selection_indicator_style': _normalizeSelectionIndicatorStyle(
       selectionIndicatorStyle,

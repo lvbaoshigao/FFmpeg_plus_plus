@@ -158,6 +158,8 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
 
+  tearing_down_ = false;
+  frame_lifetime_ = std::make_shared<bool>(true);
   DropLog("===== OnCreate START =====");
 
   RECT frame = GetClientArea();
@@ -222,8 +224,9 @@ bool FlutterWindow::OnCreate() {
   DragAcceptFiles(top, TRUE);
   DropLog("WM_DROPFILES fallback configured");
 
-  flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
+  const std::weak_ptr<bool> frame_lifetime = frame_lifetime_;
+  flutter_controller_->engine()->SetNextFrameCallback([this, frame_lifetime]() {
+    if (!frame_lifetime.expired() && GetHandle()) Show();
   });
   flutter_controller_->ForceRedraw();
 
@@ -233,6 +236,9 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (tearing_down_) return;
+  tearing_down_ = true;
+  frame_lifetime_.reset();
   if (!flutter_controller_ && !drop_channel_ && !ole_initialized_) {
     Win32Window::OnDestroy();
     return;
@@ -263,7 +269,7 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
-  if (flutter_controller_) {
+  if (!tearing_down_ && flutter_controller_) {
     std::optional<LRESULT> result =
         flutter_controller_->HandleTopLevelWindowProc(hwnd, message, wparam,
                                                       lparam);

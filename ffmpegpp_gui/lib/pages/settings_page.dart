@@ -1359,6 +1359,7 @@ class _SettingsPageState extends State<SettingsPage> {
         state.config.useDynamicColor,
         state.config.mobileNavPlacement,
         state.config.mobileNavHideLabels,
+        state.config.mobileNavLiquidGlassEnabled,
         state.config.mobileTheme,
         // 底部动作按钮所在侧（仅移动端）：受控 _optionRow 直读 config，
         // 漏在签名外会「选了左侧但页面不重建、下拉仍显示旧值」
@@ -3479,11 +3480,13 @@ List<Widget> _buildEffectItems(BuildContext ctx, AppState state) {
 /// 一套样式预设控制的全局材质参数。
 ///
 /// 主题色与晨雾需要启用主题配色，其他方案保留用户此前的开关选择。
+/// 每个预设都完整指定导航选中遮罩，避免从液态玻璃切换后残留折射镜片。
 /// 壁纸、取色来源、显卡兼容选项和移动端独立主题均由各自的设置控制。
 @immutable
 final class _StyleValues {
   final String cardStyle;
   final String navStyle;
+  final bool mobileNavLiquidGlassEnabled;
   final String? selectionIndicatorStyle;
   final String pillStyle;
   final String menuStyle;
@@ -3503,6 +3506,7 @@ final class _StyleValues {
   const _StyleValues({
     required this.cardStyle,
     required this.navStyle,
+    required this.mobileNavLiquidGlassEnabled,
     this.selectionIndicatorStyle,
     required this.pillStyle,
     required this.menuStyle,
@@ -3523,6 +3527,7 @@ final class _StyleValues {
   AppConfig applyTo(AppConfig config) => config
     ..cardStyle = cardStyle
     ..navStyle = navStyle
+    ..mobileNavLiquidGlassEnabled = mobileNavLiquidGlassEnabled
     ..selectionIndicatorStyle =
         selectionIndicatorStyle ?? config.selectionIndicatorStyle
     ..pillStyle = pillStyle
@@ -3546,6 +3551,7 @@ final class _StyleValues {
   bool matches(AppConfig config) =>
       config.cardStyle == cardStyle &&
       config.navStyle == navStyle &&
+      config.mobileNavLiquidGlassEnabled == mobileNavLiquidGlassEnabled &&
       (selectionIndicatorStyle == null ||
           config.selectionIndicatorStyle == selectionIndicatorStyle) &&
       config.pillStyle == pillStyle &&
@@ -3599,6 +3605,7 @@ const _stylePresets = [
     _StyleValues(
       cardStyle: SurfaceStyle.liquid,
       navStyle: SurfaceStyle.liquid,
+      mobileNavLiquidGlassEnabled: true,
       selectionIndicatorStyle: 'liquid',
       pillStyle: SurfaceStyle.liquid,
       menuStyle: SurfaceStyle.liquid,
@@ -3623,6 +3630,8 @@ const _stylePresets = [
     _StyleValues(
       cardStyle: SurfaceStyle.liquid,
       navStyle: SurfaceStyle.liquid,
+      mobileNavLiquidGlassEnabled: true,
+      selectionIndicatorStyle: 'liquid',
       pillStyle: SurfaceStyle.liquid,
       menuStyle: SurfaceStyle.liquid,
       dropdownAppearance: 'highlight',
@@ -3646,6 +3655,8 @@ const _stylePresets = [
     _StyleValues(
       cardStyle: SurfaceStyle.theme,
       navStyle: SurfaceStyle.theme,
+      mobileNavLiquidGlassEnabled: false,
+      selectionIndicatorStyle: 'theme',
       pillStyle: SurfaceStyle.theme,
       menuStyle: SurfaceStyle.theme,
       dropdownAppearance: 'theme',
@@ -3670,6 +3681,8 @@ const _stylePresets = [
     _StyleValues(
       cardStyle: SurfaceStyle.blur,
       navStyle: SurfaceStyle.blur,
+      mobileNavLiquidGlassEnabled: false,
+      selectionIndicatorStyle: 'blur',
       pillStyle: SurfaceStyle.blur,
       menuStyle: SurfaceStyle.blur,
       dropdownAppearance: 'frosted',
@@ -3693,6 +3706,8 @@ const _stylePresets = [
     _StyleValues(
       cardStyle: SurfaceStyle.blur,
       navStyle: SurfaceStyle.blur,
+      mobileNavLiquidGlassEnabled: false,
+      selectionIndicatorStyle: 'blur',
       pillStyle: SurfaceStyle.blur,
       menuStyle: SurfaceStyle.blur,
       dropdownAppearance: 'frosted',
@@ -3717,6 +3732,8 @@ const _stylePresets = [
     _StyleValues(
       cardStyle: SurfaceStyle.gray,
       navStyle: SurfaceStyle.gray,
+      mobileNavLiquidGlassEnabled: false,
+      selectionIndicatorStyle: 'outline',
       pillStyle: SurfaceStyle.gray,
       menuStyle: SurfaceStyle.gray,
       dropdownAppearance: 'gray',
@@ -4282,6 +4299,21 @@ Widget _buildNavigationAppearance(BuildContext ctx, AppState state) {
         ),
         value: cfg.mobileNavHideLabels,
         onChanged: (v) => state.updateConfig((c) => c..mobileNavHideLabels = v),
+      ),
+      SwitchListTile(
+        key: const ValueKey('settings-mobile-nav-liquid-glass-enabled'),
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        title: Text(zh ? '底部菜单应用液态玻璃' : 'Apply liquid glass to navigation'),
+        subtitle: Text(
+          zh
+              ? '勾选后，底部菜单、侧边菜单与二级页面切换栏使用液态镜片；关闭时遵循各自的普通样式。'
+              : 'When enabled, bottom and side navigation plus secondary tabs use the liquid lens; otherwise they follow their regular styles.',
+        ),
+        value: cfg.mobileNavLiquidGlassEnabled,
+        onChanged: (value) => state.updateConfig(
+          (c) => c..mobileNavLiquidGlassEnabled = value,
+        ),
       ),
       _styleRow(
         ctx,

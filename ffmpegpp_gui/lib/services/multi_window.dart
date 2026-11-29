@@ -216,11 +216,14 @@ class MultiWindowService {
   static final Map<DetachedPanel, String> _openWindows = {};
   static final _desktopOpenGenerations = <DetachedPanel, int>{};
   static final _pendingDesktopOpens = <DetachedPanel, Future<String?>>{};
+  static final _pendingDesktopParks = <DetachedPanel, Future<void>>{};
+  static final _desktopClosesInFlight = <String, Future<void>>{};
 
   static void _invalidateDesktopOpen(DetachedPanel panel) {
     _desktopOpenGenerations[panel] = (_desktopOpenGenerations[panel] ?? 0) + 1;
     _pendingDesktopOpens.remove(panel);
   }
+
   // Failed close requests retain the ID so editor shutdown can retry them.
   static final Set<String> _pendingDesktopCloses = {};
   static final Map<DetachedPanel, _LinuxPanelProcess> _linuxPanels = {};
@@ -263,6 +266,8 @@ class MultiWindowService {
       _invalidateDesktopOpen(panel);
     }
     _pendingDesktopCloses.clear();
+    _pendingDesktopParks.clear();
+    _desktopClosesInFlight.clear();
     _hostInstalled = false;
     delegate = null;
     debugIsLinux = null;
@@ -382,6 +387,7 @@ class MultiWindowService {
           // A replaced window can finish closing after its successor opens.
           // Only its own registration may be removed by this notification.
           final windowId = args['windowId'];
+          if (windowId is String) _pendingDesktopCloses.remove(windowId);
           if (panel != null &&
               windowId is String &&
               _openWindows[panel] == windowId) {
@@ -517,7 +523,11 @@ class MultiWindowService {
     if (pending != null) return pending;
     final generation = _desktopOpenGenerations[panel] ?? 0;
     final opening = _openDesktopPanel(
-      panel, lang: lang, width: width, height: height, generation: generation,
+      panel,
+      lang: lang,
+      width: width,
+      height: height,
+      generation: generation,
     );
     _pendingDesktopOpens[panel] = opening;
     try {
@@ -537,6 +547,9 @@ class MultiWindowService {
     required int generation,
   }) async {
     bool current() => (_desktopOpenGenerations[panel] ?? 0) == generation;
+    // A late hide must finish before reactivation can show this window again.
+    await _pendingDesktopParks[panel];
+    if (!current()) return null;
     final existing = _openWindows[panel];
     if (existing != null) {
       final controller = WindowController.fromWindowId(existing);
@@ -604,17 +617,42 @@ class MultiWindowService {
       await closePanel(panel);
       return;
     }
+    final pending = _pendingDesktopParks[panel];
+    if (pending != null) return pending;
     _invalidateDesktopOpen(panel);
     final id = _openWindows[panel];
     if (id == null) return;
+    final generation = _desktopOpenGenerations[panel];
+    final parking = _parkDesktopPanel(panel, id, generation);
+    _pendingDesktopParks[panel] = parking;
+    try {
+      await parking;
+    } finally {
+      if (identical(_pendingDesktopParks[panel], parking)) {
+        _pendingDesktopParks.remove(panel);
+      }
+    }
+  }
+
+  static Future<void> _parkDesktopPanel(
+    DetachedPanel panel,
+    String id,
+    int? generation,
+  ) async {
+    bool current() =>
+        _desktopOpenGenerations[panel] == generation &&
+        _openWindows[panel] == id;
     final controller = WindowController.fromWindowId(id);
     try {
       await controller
           .invokeMethod(PanelPush.suspend)
           .timeout(const Duration(seconds: 5));
-      await controller.hide().timeout(const Duration(seconds: 5));
+      if (current()) {
+        await controller.hide().timeout(const Duration(seconds: 5));
+      }
     } catch (_) {
-      await closePanel(panel);
+      // A failed operation on an old window must never close its replacement.
+      if (current()) await closePanel(panel);
     }
   }
 
@@ -661,13 +699,28 @@ class MultiWindowService {
     // response is delivered. A quick reopen must create a new window.
     _pendingDesktopCloses.add(id);
     if (delay > Duration.zero) await Future<void>.delayed(delay);
-    await _closeDesktopWindow(id);
+    // Shutdown may already have completed this delayed request by window ID.
+    if (_pendingDesktopCloses.contains(id)) await _closeDesktopWindow(id);
   }
 
   // Close by ID even after a failed open/reactivation removed it from the map.
   // Let the guest close its own window; destroying its shared engine from the
   // host can terminate the entire Windows/macOS application.
   static Future<void> _closeDesktopWindow(String id) async {
+    final pending = _desktopClosesInFlight[id];
+    if (pending != null) return pending;
+    final closing = _requestDesktopClose(id);
+    _desktopClosesInFlight[id] = closing;
+    try {
+      await closing;
+    } finally {
+      if (identical(_desktopClosesInFlight[id], closing)) {
+        _desktopClosesInFlight.remove(id);
+      }
+    }
+  }
+
+  static Future<void> _requestDesktopClose(String id) async {
     _pendingDesktopCloses.add(id);
     try {
       await WindowController.fromWindowId(

@@ -97,9 +97,10 @@ class ConfigService {
       span = null;
     }
     _trace?.setEnabled(_config.veryVerboseLogs);
-    span ??= _trace?.begin('storage.settings_load', details: {
-      'reason': fileExists ? 'loaded' : 'missing',
-    });
+    span ??= _trace?.begin(
+      'storage.settings_load',
+      details: {'reason': fileExists ? 'loaded' : 'missing'},
+    );
 
     try {
       if (!json.containsKey('use_dynamic_color') && Platform.isAndroid) {
@@ -230,7 +231,8 @@ class ConfigService {
     } catch (error) {
       thrownError = error;
       reason = 'write_failed';
-      _persistenceError = 'Settings could not be saved; previous file preserved.';
+      _persistenceError =
+          'Settings could not be saved; previous file preserved.';
       rethrow;
     } finally {
       span?.finish(
@@ -270,9 +272,13 @@ class ConfigService {
       if (_dirty) {
         // Timer callbacks have no awaiting caller. Preserve dirty/error state
         // for flush/retry without promoting an ordinary I/O failure to a crash.
-        unawaited(save().catchError((Object error) {
-          debugPrint('[ConfigService] Settings save failed (${error.runtimeType}).');
-        }));
+        unawaited(
+          save().catchError((Object error) {
+            debugPrint(
+              '[ConfigService] Settings save failed (${error.runtimeType}).',
+            );
+          }),
+        );
       }
     });
   }
@@ -365,6 +371,29 @@ class ConfigService {
       );
       return [];
     }
+  }
+
+  /// Reads the library without converting I/O or JSON errors into an empty list.
+  /// Callers that make destructive decisions must use this variant so a failed
+  /// read cannot be mistaken for a successfully empty library.
+  Future<List<Map<String, dynamic>>> loadLibraryStrict() async {
+    final dir = await _configDir();
+    final file = File('$dir$_s$_libraryFilename');
+    if (!await file.exists()) return [];
+    final decoded = jsonDecode(await file.readAsString());
+    if (decoded is! List<dynamic>) {
+      throw const FormatException('Config library must contain a JSON list.');
+    }
+    final entries = <Map<String, dynamic>>[];
+    for (final entry in decoded) {
+      if (entry is! Map<String, dynamic>) {
+        throw const FormatException(
+          'Config library contains an invalid entry.',
+        );
+      }
+      entries.add(entry);
+    }
+    return entries;
   }
 
   Future<void> saveLibrary(List<Map<String, dynamic>> entries) async {
