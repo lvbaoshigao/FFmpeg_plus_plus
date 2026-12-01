@@ -1,5 +1,6 @@
 import 'package:ffmpegpp_gui/models/models.dart';
 import 'package:ffmpegpp_gui/theme/app_accent_surface.dart';
+import 'package:ffmpegpp_gui/theme/app_control_style.dart';
 import 'package:ffmpegpp_gui/theme/app_neutral_surface.dart';
 import 'package:ffmpegpp_gui/theme/app_semantic_colors.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
@@ -280,15 +281,21 @@ void main() {
           final custom = actionColor();
           expect(
             custom,
-            _theme(
-              brightness,
-              seedColor: config.themeColor,
-            ).colorScheme.primary,
+            AppControlStyle.surface(
+              _theme(brightness, seedColor: config.themeColor).colorScheme,
+              selected: true,
+            ),
           );
           await tester.tap(find.text('Toggle custom accents'));
           await tester.pumpAndSettle();
           final fallbackColor = _theme(brightness).colorScheme.primary;
-          expect(actionColor(), fallbackColor);
+          expect(
+            actionColor(),
+            AppControlStyle.surface(
+              _theme(brightness).colorScheme,
+              selected: true,
+            ),
+          );
           expect(actionColor(), isNot(custom));
           final context = tester.element(find.byType(LinearProgressIndicator));
           expect(Theme.of(context).progressIndicatorTheme.color, fallbackColor);

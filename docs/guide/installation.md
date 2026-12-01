@@ -26,7 +26,9 @@
 sudo apt install ./ffmpegpp_版本号_amd64.deb
 ```
 
-可使用 Tab 补全文件名；命令中的“版本号”为占位符，执行前必须替换。当前 Linux 打包配置还声明 GTK、FFmpeg 与 `libmpv2 | libmpv1` 运行依赖；其中 libmpv 用于编辑器音频预览。使用手动解包、旧安装包或其他发行版时，依赖是否齐全须另外核实，见[平台差异](../settings/platforms.md)。
+可使用 Tab 补全文件名；命令中的“版本号”为占位符，执行前必须替换。使用 APT 安装本地包会同时解析 GTK、FFmpeg 等运行依赖；`dpkg -i` 本身不会下载缺失依赖。如果旧安装包因缺少依赖停在“未配置”状态，可运行 `sudo apt --fix-broken install` 修复。
+
+编辑器音频试听使用 libmpv，当前打包将 `libmpv2 | libmpv1` 列为推荐依赖，APT 默认会尝试安装。缺少 libmpv 时，应用、原生后端与转码功能仍可使用，音频试听会提示安装运行库。新版 Ubuntu/Debian 可运行 `sudo apt install libmpv2`；Ubuntu 22.04 等旧发行版可运行 `sudo apt install libmpv1`。不需要安装开发包 `libmpv-dev`。平台边界见[平台差异](../settings/platforms.md)。
 
 ## 1.4 验证处理环境
 

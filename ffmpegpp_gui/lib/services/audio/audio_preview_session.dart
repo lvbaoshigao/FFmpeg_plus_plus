@@ -111,20 +111,25 @@ class AudioPreviewSession extends ChangeNotifier {
       }
       final player = _createPlayer();
       run.player = player;
-      run.subscription = player.playerStateStream.listen(
-        (state) {
-          if (!_isCurrent(run)) return;
-          if (state.processingState == ProcessingState.completed) {
-            unawaited(_finish(run));
-            return;
-          }
-          _playing = state.playing;
-          notifyListeners();
-        },
-        onError: (Object error, StackTrace stack) {
-          unawaited(_finish(run, failed: true));
-        },
+      void onPlayerError(Object error, [StackTrace? stack]) {
+        unawaited(_finish(run, failure: _safeFailureMessage(error)));
+      }
+
+      // just_audio broadcasts playback failures as errorStream data events,
+      // independently of playerStateStream and an acknowledged play() future.
+      run.errorSubscription = player.errorStream.listen(
+        onPlayerError,
+        onError: onPlayerError,
       );
+      run.subscription = player.playerStateStream.listen((state) {
+        if (!_isCurrent(run)) return;
+        if (state.processingState == ProcessingState.completed) {
+          unawaited(_finish(run));
+          return;
+        }
+        _playing = state.playing;
+        notifyListeners();
+      }, onError: onPlayerError);
       await player
           .setFilePath(output.path)
           .timeout(const Duration(seconds: 15));
@@ -133,8 +138,10 @@ class AudioPreviewSession extends ChangeNotifier {
       _playing = true;
       notifyListeners();
       unawaited(_play(run));
-    } catch (_) {
-      if (_isCurrent(run)) await _finish(run, failed: true);
+    } catch (error) {
+      if (_isCurrent(run)) {
+        await _finish(run, failure: _safeFailureMessage(error));
+      }
     } finally {
       // A stale request can finish after stop() or a new input has taken over.
       if (!_isCurrent(run)) await run.close();
@@ -148,20 +155,27 @@ class AudioPreviewSession extends ChangeNotifier {
       // Some compatible desktop adapters acknowledge play immediately; only the
       // processing-state stream can reliably signal playback completion.
       await run.player!.play();
-    } catch (_) {
-      if (_isCurrent(run)) await _finish(run, failed: true);
+    } catch (error) {
+      if (_isCurrent(run)) {
+        await _finish(run, failure: _safeFailureMessage(error));
+      }
     }
   }
 
-  Future<void> _finish(_PreviewRun run, {bool failed = false}) async {
+  static String _safeFailureMessage(Object error) {
+    // Only our path-free failure value may provide a specific user message.
+    // Unknown plugin errors can contain input paths or other private details.
+    return error is AudioPreviewMpvUnavailable
+        ? AudioPreviewMpvUnavailable.message
+        : 'Audio preview failed. Check the audio backend and input file.';
+  }
+
+  Future<void> _finish(_PreviewRun run, {String? failure}) async {
     if (!_isCurrent(run)) return;
     _active = null;
     _extracting = false;
     _playing = false;
-    if (failed) {
-      // Do not retain plugin exceptions, stack traces, paths, or widget closures.
-      _error = 'Audio preview failed. Check the audio backend and input file.';
-    }
+    if (failure != null) _error = failure;
     _cleanup = run.close();
     notifyListeners();
     await _cleanup;
@@ -202,6 +216,7 @@ class _PreviewRun {
   Directory? directory;
   AudioPlayer? player;
   StreamSubscription<PlayerState>? subscription;
+  StreamSubscription<PlayerException>? errorSubscription;
   Future<void>? _closing;
 
   Future<void> close() => _closing ??= _close();
@@ -211,6 +226,10 @@ class _PreviewRun {
       await subscription?.cancel();
     } catch (_) {}
     subscription = null;
+    try {
+      await errorSubscription?.cancel();
+    } catch (_) {}
+    errorSubscription = null;
     await process.cancel();
     final current = player;
     player = null;

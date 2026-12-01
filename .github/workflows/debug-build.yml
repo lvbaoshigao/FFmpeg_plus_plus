@@ -200,46 +200,20 @@ jobs:
           cp -r ffmpegpp_gui/build/linux/x64/release/bundle/* output/
           test -f output/lib/libffmpegpp.so
           python3 -m unittest discover -s build/linux -p 'test_*.py'
-          python3 build/linux/check_backend_abi.py --load output/lib/libffmpegpp.so
+          python3 build/linux/check_bundle.py --bundle output --arch x64 --smoke
           tar -czf "FFmpeg++_v${VER}_linux-x64_portable.tar.gz" -C output .
         env:
           VER: ${{ inputs.version }}
 
       - name: Build .deb package
         run: |
-          mkdir -p deb/DEBIAN deb/opt/ffmpegpp deb/usr/bin deb/usr/share/applications deb/usr/share/icons/hicolor/256x256/apps
-          # heredoc 必须无引号，${VER} 才会展开；此处原先写死 6.0.0-beta2，
-          # 传 version=5.31.0 时会出现「文件名 5.31、包内 Version 5.30」。
-          cat > deb/DEBIAN/control << EOF
-          Package: ffmpegpp
-          Version: ${VER}
-          Architecture: amd64
-          Maintainer: lvbaoshigao <noreply@github.com>
-          Description: FFmpeg++ - Advanced video/image/audio processing tool
-           A desktop application for video, image, and audio processing
-           with a node-based pipeline editor and batch processing support.
-          Depends: libgtk-3-0t64 | libgtk-3-0, libmpv2 | libmpv1, ffmpeg
-          Section: video
-          Priority: optional
-          Installed-Size: 25000
-          EOF
-          cat > deb/usr/share/applications/ffmpegpp.desktop << 'EOF'
-          [Desktop Entry]
-          Name=FFmpeg++
-          Comment=Advanced video/image/audio processing tool
-          Exec=/opt/ffmpegpp/ffmpegpp_gui
-          Icon=ffmpegpp
-          Terminal=false
-          Type=Application
-          Categories=AudioVideo;Video;Graphics;
-          EOF
-          echo '#!/bin/bash' > deb/usr/bin/ffmpegpp
-          echo 'exec /opt/ffmpegpp/ffmpegpp_gui "$@"' >> deb/usr/bin/ffmpegpp
-          chmod 755 deb/usr/bin/ffmpegpp
+          mkdir -p deb/opt/ffmpegpp
           tar -xzf "FFmpeg++_v${VER}_linux-x64_portable.tar.gz" -C deb/opt/ffmpegpp
-          cp "make/FFmpeg++.png" deb/usr/share/icons/hicolor/256x256/apps/ffmpegpp.png
-          chmod -R 755 deb/opt/ffmpegpp/
-          dpkg-deb --root-owner-group --build deb "ffmpegpp_${VER}_amd64.deb"
+          python3 build/linux/build_deb.py --bundle deb/opt/ffmpegpp --version "${VER}" --arch x64 --output "ffmpegpp_${VER}_amd64.deb" --icon make/FFmpeg++.png
+          dpkg-deb --info "ffmpegpp_${VER}_amd64.deb" | grep -E '^( Depends| Recommends):'
+          rm -rf package-check && dpkg-deb --extract "ffmpegpp_${VER}_amd64.deb" package-check
+          python3 build/linux/check_bundle.py --bundle package-check/opt/ffmpegpp --arch x64 --smoke
+
         env:
           VER: ${{ inputs.version }}
 
@@ -332,46 +306,21 @@ jobs:
         run: |
           mkdir -p output
           cp -r ffmpegpp_gui/build/linux/arm64/release/bundle/* output/
-          test -f output/lib/libffmpegpp.so
+          python3 -m unittest discover -s build/linux -p 'test_*.py'
+          python3 build/linux/check_bundle.py --bundle output --arch arm64 --smoke
           tar -czf "FFmpeg++_v${VER}_linux-arm64_portable.tar.gz" -C output .
         env:
           VER: ${{ inputs.version }}
 
       - name: Build .deb package
         run: |
-          mkdir -p deb/DEBIAN deb/opt/ffmpegpp deb/usr/bin deb/usr/share/applications deb/usr/share/icons/hicolor/256x256/apps
-          # heredoc 必须无引号，${VER} 才会展开；此处原先写死 6.0.0-beta2，
-          # 传 version=5.31.0 时会出现「文件名 5.31、包内 Version 5.30」。
-          cat > deb/DEBIAN/control << EOF
-          Package: ffmpegpp
-          Version: ${VER}
-          Architecture: arm64
-          Maintainer: lvbaoshigao <noreply@github.com>
-          Description: FFmpeg++ - Advanced video/image/audio processing tool
-           A desktop application for video, image, and audio processing
-           with a node-based pipeline editor and batch processing support.
-          Depends: libgtk-3-0t64 | libgtk-3-0, libmpv2 | libmpv1, ffmpeg
-          Section: video
-          Priority: optional
-          Installed-Size: 25000
-          EOF
-          cat > deb/usr/share/applications/ffmpegpp.desktop << 'EOF'
-          [Desktop Entry]
-          Name=FFmpeg++
-          Comment=Advanced video/image/audio processing tool
-          Exec=/opt/ffmpegpp/ffmpegpp_gui
-          Icon=ffmpegpp
-          Terminal=false
-          Type=Application
-          Categories=AudioVideo;Video;Graphics;
-          EOF
-          echo '#!/bin/bash' > deb/usr/bin/ffmpegpp
-          echo 'exec /opt/ffmpegpp/ffmpegpp_gui "$@"' >> deb/usr/bin/ffmpegpp
-          chmod 755 deb/usr/bin/ffmpegpp
+          mkdir -p deb/opt/ffmpegpp
           tar -xzf "FFmpeg++_v${VER}_linux-arm64_portable.tar.gz" -C deb/opt/ffmpegpp
-          cp "make/FFmpeg++.png" deb/usr/share/icons/hicolor/256x256/apps/ffmpegpp.png
-          chmod -R 755 deb/opt/ffmpegpp/
-          dpkg-deb --root-owner-group --build deb "ffmpegpp_${VER}_arm64.deb"
+          python3 build/linux/build_deb.py --bundle deb/opt/ffmpegpp --version "${VER}" --arch arm64 --output "ffmpegpp_${VER}_arm64.deb" --icon make/FFmpeg++.png
+          dpkg-deb --info "ffmpegpp_${VER}_arm64.deb" | grep -E '^( Depends| Recommends):'
+          rm -rf package-check && dpkg-deb --extract "ffmpegpp_${VER}_arm64.deb" package-check
+          python3 build/linux/check_bundle.py --bundle package-check/opt/ffmpegpp --arch arm64 --smoke
+
         env:
           VER: ${{ inputs.version }}
 

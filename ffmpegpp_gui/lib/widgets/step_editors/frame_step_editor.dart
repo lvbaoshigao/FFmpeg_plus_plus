@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../../providers/app_state.dart';
 
 import '../../services/frame_preview.dart';
+import '../../theme/app_control_style.dart';
 import '../app_slider.dart';
 import 'editor_kit.dart';
 
@@ -132,19 +133,21 @@ class _FrameStepEditorState extends State<FrameStepEditor> with StepEditorState<
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(zh ? '提取模式' : 'Mode', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: cs.primary)),
         const SizedBox(height: 8),
-        SegmentedButton<String>(
-          segments: [
-            ButtonSegment(value: 'single', label: Text(zh ? '单帧' : 'Single', style: const TextStyle(fontSize: 12)), icon: const Icon(Icons.photo_camera, size: 14)),
-            ButtonSegment(value: 'range', label: Text(zh ? '范围' : 'Range', style: const TextStyle(fontSize: 12)), icon: const Icon(Icons.burst_mode, size: 14)),
-            ButtonSegment(value: 'all', label: Text(zh ? '全部' : 'All', style: const TextStyle(fontSize: 12)), icon: const Icon(Icons.video_library, size: 14)),
-          ],
-          selected: {mode},
-          onSelectionChanged: (v) {
-            setState(() => p['extract_mode'] = v.first);
-            widget.onChanged();
-            _generatePreview();
-          },
-          style: const ButtonStyle(visualDensity: VisualDensity.compact),
+        AppControlGroup(
+          child: SegmentedButton<String>(
+            segments: [
+              ButtonSegment(value: 'single', label: Text(zh ? '单帧' : 'Single', style: const TextStyle(fontSize: 12)), icon: const Icon(Icons.photo_camera, size: 14)),
+              ButtonSegment(value: 'range', label: Text(zh ? '范围' : 'Range', style: const TextStyle(fontSize: 12)), icon: const Icon(Icons.burst_mode, size: 14)),
+              ButtonSegment(value: 'all', label: Text(zh ? '全部' : 'All', style: const TextStyle(fontSize: 12)), icon: const Icon(Icons.video_library, size: 14)),
+            ],
+            selected: {mode},
+            onSelectionChanged: (v) {
+              setState(() => p['extract_mode'] = v.first);
+              widget.onChanged();
+              _generatePreview();
+            },
+            style: const ButtonStyle(visualDensity: VisualDensity.compact),
+          ),
         ),
         const SizedBox(height: 8),
 

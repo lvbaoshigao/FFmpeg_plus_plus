@@ -24,6 +24,9 @@ class _PreviewPlayer extends Fake implements AudioPlayer {
   Stream<PlayerState> get playerStateStream => states.stream;
 
   @override
+  Stream<PlayerException> get errorStream => const Stream.empty();
+
+  @override
   Future<Duration?> setFilePath(
     String filePath, {
     Duration? initialPosition,

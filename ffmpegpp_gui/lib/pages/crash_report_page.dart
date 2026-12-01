@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../services/crash_report_service.dart';
+import '../theme/app_control_style.dart';
 
 /// Neutral recovery surface for one captured crash report.
 class CrashReportPage extends StatefulWidget {
@@ -198,7 +199,8 @@ class _CrashReportPageState extends State<CrashReportPage> {
                               ),
                             ),
                           ),
-                          child: InkWell(
+                          child: AppControl(
+                            borderRadius: BorderRadius.circular(8),
                             key: const ValueKey('crash-report-details'),
                             onTap: () => setState(() => _detailsOpen = true),
                             child: SingleChildScrollView(

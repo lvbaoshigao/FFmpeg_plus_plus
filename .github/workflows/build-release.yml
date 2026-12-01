@@ -152,7 +152,7 @@ jobs:
           cp -r ffmpegpp_gui/build/linux/x64/release/bundle/* output/
           test -f output/lib/libffmpegpp.so
           python3 -m unittest discover -s build/linux -p 'test_*.py'
-          python3 build/linux/check_backend_abi.py --load output/lib/libffmpegpp.so
+          python3 build/linux/check_bundle.py --bundle output --arch x64 --smoke
 
       - name: Pack bundle
         run: tar -czf linux-x64-bundle.tar.gz -C output .
@@ -240,7 +240,8 @@ jobs:
         run: |
           mkdir -p output
           cp -r ffmpegpp_gui/build/linux/arm64/release/bundle/* output/
-          test -f output/lib/libffmpegpp.so
+          python3 -m unittest discover -s build/linux -p 'test_*.py'
+          python3 build/linux/check_bundle.py --bundle output --arch arm64 --smoke
 
       - name: Pack bundle
         run: tar -czf linux-arm64-bundle.tar.gz -C output .
@@ -508,53 +509,12 @@ jobs:
 
       - name: Build .deb package
         run: |
-          mkdir -p deb/DEBIAN
           mkdir -p deb/opt/ffmpegpp
-          mkdir -p deb/usr/bin
-          mkdir -p deb/usr/share/applications
-          mkdir -p deb/usr/share/icons/hicolor/256x256/apps
-
-          # Control file
-          # 注意：heredoc 用不带引号的 EOF，${APP_VERSION} 才会被展开；
-          # 原先写死 6.0.0-beta2 且用 'EOF'，改版本时这里永远跟不上。
-          cat > deb/DEBIAN/control << EOF
-          Package: ffmpegpp
-          Version: ${APP_VERSION}
-          Architecture: amd64
-          Maintainer: lvbaoshigao <noreply@github.com>
-          Description: FFmpeg++ - Advanced video/image/audio processing tool
-           A desktop application for video, image, and audio processing
-           with a node-based pipeline editor and batch processing support.
-          Depends: libgtk-3-0t64 | libgtk-3-0, libmpv2 | libmpv1, ffmpeg
-          Section: video
-          Priority: optional
-          Installed-Size: 25000
-          EOF
-
-          # Desktop entry
-          cat > deb/usr/share/applications/ffmpegpp.desktop << 'EOF'
-          [Desktop Entry]
-          Name=FFmpeg++
-          Comment=Advanced video/image/audio processing tool
-          Exec=/opt/ffmpegpp/ffmpegpp_gui
-          Icon=ffmpegpp
-          Terminal=false
-          Type=Application
-          Categories=AudioVideo;Video;Graphics;
-          EOF
-
-          # Launcher script
-          echo '#!/bin/bash' > deb/usr/bin/ffmpegpp
-          echo 'exec /opt/ffmpegpp/ffmpegpp_gui "$@"' >> deb/usr/bin/ffmpegpp
-          chmod 755 deb/usr/bin/ffmpegpp
-
-          # 解压编译产物
           tar -xzf bundle/linux-x64-bundle.tar.gz -C deb/opt/ffmpegpp
-          cp "make/FFmpeg++.png" deb/usr/share/icons/hicolor/256x256/apps/ffmpegpp.png
-          chmod -R 755 deb/opt/ffmpegpp/
-
-          # Build deb
-          dpkg-deb --root-owner-group --build deb ffmpegpp_${APP_VERSION}_amd64.deb
+          python3 build/linux/build_deb.py --bundle deb/opt/ffmpegpp --version "${APP_VERSION}" --arch x64 --output "ffmpegpp_${APP_VERSION}_amd64.deb" --icon make/FFmpeg++.png
+          dpkg-deb --info "ffmpegpp_${APP_VERSION}_amd64.deb" | grep -E '^( Depends| Recommends):'
+          rm -rf package-check && dpkg-deb --extract "ffmpegpp_${APP_VERSION}_amd64.deb" package-check
+          python3 build/linux/check_bundle.py --bundle package-check/opt/ffmpegpp --arch x64 --smoke
 
       - name: Upload Linux x64 deb
         uses: actions/upload-artifact@v6
@@ -579,48 +539,12 @@ jobs:
 
       - name: Build .deb package
         run: |
-          mkdir -p deb/DEBIAN
           mkdir -p deb/opt/ffmpegpp
-          mkdir -p deb/usr/bin
-          mkdir -p deb/usr/share/applications
-          mkdir -p deb/usr/share/icons/hicolor/256x256/apps
-
-          # 注意：heredoc 用不带引号的 EOF，${APP_VERSION} 才会被展开；
-          # 原先写死 6.0.0-beta2 且用 'EOF'，改版本时这里永远跟不上。
-          cat > deb/DEBIAN/control << EOF
-          Package: ffmpegpp
-          Version: ${APP_VERSION}
-          Architecture: arm64
-          Maintainer: lvbaoshigao <noreply@github.com>
-          Description: FFmpeg++ - Advanced video/image/audio processing tool
-           A desktop application for video, image, and audio processing
-           with a node-based pipeline editor and batch processing support.
-          Depends: libgtk-3-0t64 | libgtk-3-0, libmpv2 | libmpv1, ffmpeg
-          Section: video
-          Priority: optional
-          Installed-Size: 25000
-          EOF
-
-          cat > deb/usr/share/applications/ffmpegpp.desktop << 'EOF'
-          [Desktop Entry]
-          Name=FFmpeg++
-          Comment=Advanced video/image/audio processing tool
-          Exec=/opt/ffmpegpp/ffmpegpp_gui
-          Icon=ffmpegpp
-          Terminal=false
-          Type=Application
-          Categories=AudioVideo;Video;Graphics;
-          EOF
-
-          echo '#!/bin/bash' > deb/usr/bin/ffmpegpp
-          echo 'exec /opt/ffmpegpp/ffmpegpp_gui "$@"' >> deb/usr/bin/ffmpegpp
-          chmod 755 deb/usr/bin/ffmpegpp
-
           tar -xzf bundle/linux-arm64-bundle.tar.gz -C deb/opt/ffmpegpp
-          cp "make/FFmpeg++.png" deb/usr/share/icons/hicolor/256x256/apps/ffmpegpp.png
-          chmod -R 755 deb/opt/ffmpegpp/
-
-          dpkg-deb --root-owner-group --build deb ffmpegpp_${APP_VERSION}_arm64.deb
+          python3 build/linux/build_deb.py --bundle deb/opt/ffmpegpp --version "${APP_VERSION}" --arch arm64 --output "ffmpegpp_${APP_VERSION}_arm64.deb" --icon make/FFmpeg++.png
+          dpkg-deb --info "ffmpegpp_${APP_VERSION}_arm64.deb" | grep -E '^( Depends| Recommends):'
+          rm -rf package-check && dpkg-deb --extract "ffmpegpp_${APP_VERSION}_arm64.deb" package-check
+          python3 build/linux/check_bundle.py --bundle package-check/opt/ffmpegpp --arch arm64 --smoke
 
       - name: Upload Linux ARM64 deb
         uses: actions/upload-artifact@v6

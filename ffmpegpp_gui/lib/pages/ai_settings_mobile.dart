@@ -10,6 +10,7 @@ import '../providers/app_state.dart';
 import '../services/ai_prompt.dart';
 import '../services/ai_settings_validation.dart';
 import '../theme/app_control_size.dart';
+import '../theme/app_control_style.dart';
 import '../theme/app_semantic_colors.dart';
 import '../theme/app_strings.dart';
 import '../theme/settings_typography.dart';
@@ -1631,7 +1632,7 @@ class _AiSearchPillState extends State<_AiSearchPill> {
         child: Semantics(
           button: true,
           label: widget.s.aiProvidersSearchHint,
-          child: InkWell(
+          child: AppControl(
             borderRadius: BorderRadius.circular(999),
             onTap: () {
               setState(() => _expanded = true);
@@ -1728,8 +1729,9 @@ class _SearchActionButton extends StatelessWidget {
       message: tooltip,
       child: Material(
         type: MaterialType.transparency,
-        child: InkWell(
+        child: AppControl(
           onTap: onTap,
+          selected: active,
           customBorder: const CircleBorder(),
           child: SizedBox(
             // 44×44：与移动端最小点按目标一致，而不是把 19px 图标
@@ -1789,7 +1791,8 @@ class _AiFilterPill extends StatelessWidget {
       message: tooltip,
       child: Material(
         color: Colors.transparent,
-        child: InkWell(
+        child: AppControl(
+          selected: active,
           borderRadius: BorderRadius.circular(999),
           onTap: onTap,
           child: AnimatedContainer(
@@ -1800,9 +1803,6 @@ class _AiFilterPill extends StatelessWidget {
             height: AppControlSize.comfortable.height,
             padding: const EdgeInsets.symmetric(horizontal: 14),
             decoration: BoxDecoration(
-              color: active
-                  ? scheme.primary.withAlpha(isDark ? 36 : 22)
-                  : scheme.surfaceContainerHighest.withAlpha(isDark ? 60 : 90),
               borderRadius: BorderRadius.circular(999),
               border: Border.all(
                 color: active
@@ -2195,7 +2195,8 @@ class _AiToggleChip extends StatelessWidget {
         .withValues(alpha: onTap == null ? 0.5 : 1);
     return Material(
       color: Colors.transparent,
-      child: InkWell(
+      child: AppControl(
+        selected: selected,
         borderRadius: BorderRadius.circular(9),
         onTap: onTap,
         child: AnimatedContainer(
@@ -2205,9 +2206,6 @@ class _AiToggleChip extends StatelessWidget {
           curve: Curves.easeOut,
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
           decoration: BoxDecoration(
-            color: selected
-                ? scheme.primary.withAlpha(isDark ? 42 : 26)
-                : scheme.surfaceContainerHighest.withAlpha(isDark ? 55 : 80),
             borderRadius: BorderRadius.circular(9),
             border: Border.all(
               color: selected

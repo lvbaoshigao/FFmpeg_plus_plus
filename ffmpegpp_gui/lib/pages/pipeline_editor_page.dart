@@ -41,6 +41,7 @@ import '../services/thumbnail_service.dart';
 // 不再各自写 32 / 36 / 40 这些互不相干的数字
 import '../theme/app_accent_surface.dart';
 import '../theme/app_control_size.dart';
+import '../theme/app_control_style.dart';
 import '../theme/app_neutral_surface.dart';
 import '../theme/app_semantic_colors.dart';
 import '../theme/app_strings.dart';
@@ -4286,28 +4287,32 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
               ],
             ),
             const SizedBox(height: 8),
-            SegmentedButton<String>(
-              segments: [
-                ButtonSegment(
-                  value: 'all',
-                  label: Text(
-                    isZh ? '全部处理' : 'All',
-                    style: const TextStyle(fontSize: 11),
+            AppControlGroup(
+              child: SegmentedButton<String>(
+                segments: [
+                  ButtonSegment(
+                    value: 'all',
+                    label: Text(
+                      isZh ? '全部处理' : 'All',
+                      style: const TextStyle(fontSize: 11),
+                    ),
                   ),
-                ),
-                ButtonSegment(
-                  value: 'select',
-                  label: Text(
-                    isZh ? '指定文件' : 'Select',
-                    style: const TextStyle(fontSize: 11),
+                  ButtonSegment(
+                    value: 'select',
+                    label: Text(
+                      isZh ? '指定文件' : 'Select',
+                      style: const TextStyle(fontSize: 11),
+                    ),
                   ),
-                ),
-              ],
-              selected: {mode},
-              onSelectionChanged: (s) {
-                setState(() => node.params['container_file_select'] = s.first);
-                onChanged();
-              },
+                ],
+                selected: {mode},
+                onSelectionChanged: (s) {
+                  setState(
+                    () => node.params['container_file_select'] = s.first,
+                  );
+                  onChanged();
+                },
+              ),
             ),
             if (mode == 'select') ...[
               const SizedBox(height: 8),
@@ -4977,7 +4982,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         children: [
           Tooltip(
             message: s.isZh ? '点击恢复 100%' : 'Click to reset to 100%',
-            child: InkWell(
+            child: AppControl(
               borderRadius: BorderRadius.circular(12),
               onTap: () => _zoomTo(1.0),
               child: Padding(
@@ -5131,7 +5136,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   }) {
     return Tooltip(
       message: tip,
-      child: InkWell(
+      child: AppControl(
         borderRadius: BorderRadius.circular(7),
         onTap: enabled ? onTap : null,
         child: Padding(
@@ -6727,7 +6732,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                           ),
                         ),
                         const SizedBox(height: 2),
-                        GestureDetector(
+                        AppControl(
+                          borderRadius: BorderRadius.circular(6),
                           onTap: () async {
                             final picked = await showAppDatePicker(
                               context: ctx,
@@ -6749,10 +6755,6 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                             padding: const EdgeInsets.symmetric(
                               horizontal: 8,
                               vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: scheme.surface.withAlpha(160),
-                              borderRadius: BorderRadius.circular(6),
                             ),
                             child: Text(
                               dateStr.isEmpty
@@ -6811,7 +6813,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                           ),
                         ),
                         const SizedBox(height: 2),
-                        GestureDetector(
+                        AppControl(
+                          borderRadius: BorderRadius.circular(6),
                           onTap: () async {
                             final t = await showAppTimePicker(
                               context: ctx,
@@ -6827,10 +6830,6 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                             padding: const EdgeInsets.symmetric(
                               horizontal: 8,
                               vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: scheme.surface.withAlpha(160),
-                              borderRadius: BorderRadius.circular(6),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -6890,7 +6889,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                         ),
                         const SizedBox(height: 2),
                         if (endTime == null)
-                          GestureDetector(
+                          AppControl(
+                            borderRadius: BorderRadius.circular(6),
                             onTap: () {
                               setDlg(
                                 () => endTime = TimeOfDay(
@@ -6905,10 +6905,6 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                                 horizontal: 8,
                                 vertical: 4,
                               ),
-                              decoration: BoxDecoration(
-                                color: scheme.surface.withAlpha(160),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
                               child: Text(
                                 isZh ? '精确时刻（无结束时间）' : 'Exact moment (no end)',
                                 style: TextStyle(
@@ -6921,7 +6917,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                         else
                           Row(
                             children: [
-                              GestureDetector(
+                              AppControl(
+                                borderRadius: BorderRadius.circular(6),
                                 onTap: () async {
                                   final t = await showAppTimePicker(
                                     context: ctx,
@@ -6938,10 +6935,6 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                                     horizontal: 8,
                                     vertical: 4,
                                   ),
-                                  decoration: BoxDecoration(
-                                    color: scheme.surface.withAlpha(160),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
@@ -6956,7 +6949,9 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                                 ),
                               ),
                               const SizedBox(width: 6),
-                              GestureDetector(
+                              AppControl(
+                                color: scheme.error.withAlpha(30),
+                                borderRadius: BorderRadius.circular(6),
                                 onTap: () {
                                   setDlg(() => endTime = null);
                                   doSave();
@@ -6965,10 +6960,6 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 6,
                                     vertical: 4,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: scheme.error.withAlpha(30),
-                                    borderRadius: BorderRadius.circular(6),
                                   ),
                                   child: Icon(
                                     Icons.close,
@@ -7827,15 +7818,13 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   }
 
   Widget _logicIconBtn(IconData icon, VoidCallback onTap) {
-    return GestureDetector(
+    return AppControl(
       onTap: onTap,
-      child: Container(
+      borderRadius: BorderRadius.circular(4),
+      color: context.sem.danger.withAlpha(30),
+      child: SizedBox(
         width: 20,
         height: 20,
-        decoration: BoxDecoration(
-          color: context.sem.danger.withAlpha(30),
-          borderRadius: BorderRadius.circular(4),
-        ),
         child: Icon(icon, size: 12, color: context.sem.danger),
       ),
     );
@@ -8812,7 +8801,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
               ),
               suffixIcon: _toolboxQuery.isEmpty
                   ? null
-                  : InkWell(
+                  : AppControl(
+                      customBorder: const CircleBorder(),
                       onTap: () {
                         _toolboxSearchCtrl.clear();
                         _updateToolbox(() => _toolboxQuery = '');
@@ -8923,7 +8913,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
               message: entry.definition.displayDescription(
                 state.config.language,
               ),
-              child: InkWell(
+              child: AppControl(
+                overlay: true,
                 key: ValueKey(
                   'node-picker-plugin-${entry.pluginId}/${entry.definition.id}',
                 ),
@@ -9142,7 +9133,9 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
             opacity: opacity,
           );
     if (atCanvas != null) {
-      return InkWell(
+      return AppControl(
+        overlay: true,
+        borderRadius: BorderRadius.circular(listLayout ? 8 : 6),
         key: ValueKey('node-picker-item-${t.name}'),
         onTap: () {
           _addNodeAt(t, atCanvas);
@@ -9155,7 +9148,9 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     // 移动端：工具箱是全屏弹层盖在画布上，拖拽落点被弹层拦截、竖向拖拽又被
     // 列表滚动抢走 —— 拖拽在手机上不可用。改为「点按即添加到画布中心」。
     if (isMobilePlatform) {
-      return GestureDetector(
+      return AppControl(
+        overlay: true,
+        borderRadius: BorderRadius.circular(listLayout ? 8 : 6),
         key: ValueKey('node-picker-item-${t.name}'),
         onTap: () => _mobileAddNode(t),
         // 长按 = 收藏 / 取消收藏。触摸设备没有右键，而「收藏」需要一个入口
@@ -9206,7 +9201,10 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         favorite: _isFavoriteType(t),
         opacity: 0.3,
       ),
-      child: GestureDetector(
+      child: AppControl(
+        overlay: true,
+        selected: _previewedToolboxType == t,
+        borderRadius: BorderRadius.circular(listLayout ? 8 : 6),
         onTap: () {
           setState(() {
             _previewedLogicType = null;
@@ -9393,7 +9391,9 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     // 逻辑块在移动端完全加不上。改为：点按即收起弹层并直接进入框选模式，
     // 画布上方会出现红色提示条引导手指框选。
     if (isMobilePlatform) {
-      return GestureDetector(
+      return AppControl(
+        overlay: true,
+        borderRadius: BorderRadius.circular(listLayout ? 8 : 6),
         key: ValueKey('node-picker-block-${type.name}'),
         onTap: () {
           setState(() => _mobileToolboxOpen = false);
@@ -9402,7 +9402,10 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         child: visual(),
       );
     }
-    return GestureDetector(
+    return AppControl(
+      overlay: true,
+      selected: isSelected,
+      borderRadius: BorderRadius.circular(listLayout ? 8 : 6),
       key: ValueKey('node-picker-block-${type.name}'),
       onTap: () {
         setState(() {
@@ -9439,7 +9442,9 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         : _gateChip(gate, scheme, s, opacity: opacity);
     if (isMobilePlatform) {
       // 与 _buildToolboxItem 同理：弹层遮挡画布，拖拽不可用 → 点按即添加。
-      return GestureDetector(
+      return AppControl(
+        overlay: true,
+        borderRadius: BorderRadius.circular(listLayout ? 8 : 5),
         key: ValueKey('node-picker-gate-${gate.name}'),
         onTap: () => _mobileAddGate(gate),
         child: visual(),
@@ -16418,7 +16423,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     radius: 14,
     blur: 12,
     style: style,
-    child: InkWell(
+    child: AppControl(
       borderRadius: BorderRadius.circular(14),
       onTap: () => setState(() => _expanded = true),
       child: Padding(
@@ -17623,18 +17628,8 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Material(
-                    // 底色与描边直接交给 Material：InkWell 的水波纹是画在 Material
-                    // 自身上的，若再套一层带填充色的 Container，波纹会被完全盖住，
-                    // 点上去没有任何反馈。
-                    color: scheme.surfaceContainerHighest.withAlpha(60),
-                    clipBehavior: Clip.antiAlias,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      side: BorderSide(
-                        color: scheme.outlineVariant.withAlpha(110),
-                      ),
-                    ),
-                    child: InkWell(
+                    type: MaterialType.transparency,
+                    child: AppControl(
                       borderRadius: BorderRadius.circular(14),
                       onTap: () {
                         _ctrl.text = h;
@@ -17837,11 +17832,10 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                 button: true,
                 selected: page == _mobileSidebarPage,
                 child: Material(
-                  color: page == _mobileSidebarPage
-                      ? scheme.secondaryContainer
-                      : Colors.transparent,
+                  color: Colors.transparent,
                   borderRadius: BorderRadius.circular(10),
-                  child: InkWell(
+                  child: AppControl(
+                    selected: page == _mobileSidebarPage,
                     borderRadius: BorderRadius.circular(10),
                     onTap: () => unawaited(openMobileSidebarPage(page)),
                     child: ConstrainedBox(
@@ -18576,7 +18570,8 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
               ? ''
               : '\n⚠ ${s.isZh ? 'AI 自动执行需要开启相应权限' : 'AI auto-execution needs permission'} (设置→AI)'),
       waitDuration: const Duration(milliseconds: 400),
-      child: InkWell(
+      child: AppControl(
+        borderRadius: BorderRadius.circular(8),
         // 右键：禁用 / 启用 该工具
         onSecondaryTap: () => _toggleToolEnabled(t.name, s),
         // 移动端没有右键 —— 长按是同一个入口。原实现下这个功能在手机上
@@ -19445,7 +19440,8 @@ class _ProcessTileState extends State<_ProcessTile> {
               Semantics(
                 button: true,
                 expanded: _expanded,
-                child: InkWell(
+                child: AppControl(
+                  selected: _expanded,
                   borderRadius: BorderRadius.circular(8),
                   onTap: () => setState(() => _expanded = !_expanded),
                   child: Container(
@@ -19455,13 +19451,6 @@ class _ProcessTileState extends State<_ProcessTile> {
                     padding: const EdgeInsets.symmetric(
                       horizontal: 8,
                       vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: scheme.surfaceContainerHighest.withAlpha(60),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: scheme.outlineVariant.withAlpha(60),
-                      ),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -19728,21 +19717,23 @@ class _ExportConfigDialogState extends State<_ExportConfigDialog> {
                       const SizedBox(height: 4),
                       SizedBox(
                         width: double.infinity,
-                        child: SegmentedButton<int>(
-                          segments: const [
-                            ButtonSegment(
-                              value: FppxService.algoAes256Cbc,
-                              label: Text('AES-256'),
-                            ),
-                            ButtonSegment(
-                              value: FppxService.algoAes128Cbc,
-                              label: Text('AES-128'),
-                            ),
-                          ],
-                          selected: {_algo},
-                          showSelectedIcon: false,
-                          onSelectionChanged: (v) =>
-                              setState(() => _algo = v.first),
+                        child: AppControlGroup(
+                          child: SegmentedButton<int>(
+                            segments: const [
+                              ButtonSegment(
+                                value: FppxService.algoAes256Cbc,
+                                label: Text('AES-256'),
+                              ),
+                              ButtonSegment(
+                                value: FppxService.algoAes128Cbc,
+                                label: Text('AES-128'),
+                              ),
+                            ],
+                            selected: {_algo},
+                            showSelectedIcon: false,
+                            onSelectionChanged: (v) =>
+                                setState(() => _algo = v.first),
+                          ),
                         ),
                       ),
                       const SizedBox(height: 10),

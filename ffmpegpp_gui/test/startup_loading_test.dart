@@ -221,6 +221,10 @@ void main() {
     await tester.pump();
     expect(state.initialized, isTrue);
     expect(state.envOk, isFalse);
+    expect(
+      state.logEntries.map((entry) => entry.message),
+      contains(contains('库路径：unavailable-test-backend')),
+    );
     expect(find.byType(AppShell), findsOneWidget);
     expect(find.byType(PolygonMorphLoader), findsNothing);
     expect(tester.takeException(), isNull);

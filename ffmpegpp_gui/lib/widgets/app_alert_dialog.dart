@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../theme/app_accent_surface.dart';
+import '../theme/app_control_style.dart';
 import '../theme/app_neutral_surface.dart';
 import 'liquid_glass_fallback.dart' show cachedGlassBlur;
 
@@ -57,6 +58,8 @@ class AppDialogAction extends StatelessWidget {
       ),
     };
     return ButtonStyle(
+      backgroundBuilder: AppControlStyle.backgroundBuilder,
+      elevation: const WidgetStatePropertyAll(0),
       backgroundColor: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.disabled)
             ? background.withAlpha(80)
@@ -111,11 +114,8 @@ class AppDialogAction extends StatelessWidget {
         width: double.infinity,
         child:
             styledChild ??
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: background,
-                borderRadius: BorderRadius.circular(999),
-              ),
+            AppControlSurface(
+              color: background,
               child: Center(
                 child: DefaultTextStyle.merge(
                   style: TextStyle(color: foreground),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/node_picker_options.dart';
+import '../theme/app_control_style.dart';
 import '../theme/app_neutral_surface.dart';
 
 /// Compact, exclusive categories shared by the editor's element panels.
@@ -102,9 +103,7 @@ class NodeCategoryFilter extends StatelessWidget {
                         width: focused || highContrast ? 1.5 : 1,
                       );
                     }),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
+                    shape: AppControlStyle.chipShape(scheme),
                     padding: EdgeInsets.symmetric(
                       horizontal: dense ? 10 : 12,
                       vertical: 4,

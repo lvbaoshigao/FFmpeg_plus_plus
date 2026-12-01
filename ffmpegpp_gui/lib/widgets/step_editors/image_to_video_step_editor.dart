@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../theme/app_control_style.dart';
 import '../app_slider.dart';
 import 'editor_kit.dart';
 
@@ -65,13 +66,15 @@ class _ImageToVideoStepEditorState extends State<ImageToVideoStepEditor> with St
         // 顺序
         Text(zh ? '图片顺序' : 'Order', style: TextStyle(fontSize: 12, color: cs.onSurface)),
         const SizedBox(height: 8),
-        SegmentedButton<String>(
-          segments: [
-            ButtonSegment(value: 'index', label: Text(zh ? '按编号' : 'By Index', style: const TextStyle(fontSize: 12))),
-            ButtonSegment(value: 'manual', label: Text(zh ? '手动' : 'Manual', style: const TextStyle(fontSize: 12))),
-          ],
-          selected: {orderMode},
-          onSelectionChanged: (s) => update('order_mode', s.first),
+        AppControlGroup(
+          child: SegmentedButton<String>(
+            segments: [
+              ButtonSegment(value: 'index', label: Text(zh ? '按编号' : 'By Index', style: const TextStyle(fontSize: 12))),
+              ButtonSegment(value: 'manual', label: Text(zh ? '手动' : 'Manual', style: const TextStyle(fontSize: 12))),
+            ],
+            selected: {orderMode},
+            onSelectionChanged: (s) => update('order_mode', s.first),
+          ),
         ),
 
         if (orderMode == 'manual') ...[

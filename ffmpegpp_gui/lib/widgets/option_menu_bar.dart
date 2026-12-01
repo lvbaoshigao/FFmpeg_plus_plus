@@ -9,11 +9,11 @@ import 'package:provider/provider.dart';
 
 import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
+import '../theme/app_control_style.dart';
 import '../theme/app_text_scale.dart';
 import '../theme/mobile_visual_theme.dart';
 import 'app_icon.dart';
 import 'liquid_glass_fallback.dart';
-import 'selection_highlight.dart';
 
 // Reduced motion can settle a reverse from didChangeDependencies. Portal
 // teardown and callbacks must wait until the current build has finished.
@@ -386,12 +386,11 @@ Widget _optionRow<T>({
   return Semantics(
     selected: selected,
     button: true,
-    // 左右 margin 由调用方（列表项）加在 InkWell 外面：高亮底色、hover 与
-    // 溅墨（InkWell）轮廓完全重合，不会出现「底色比水波窄 8px」的错位。
-    child: InkWell(
-      // 行高亮圆角与菜单面板圆角同一来源（_effectiveMenuRadius），
-      // 不再写死 8 / 12 两个互不相同的值。
+    // 左右 margin 由调用方（列表项）加在控件外面：底色与共享表面轮廓一致。
+    child: AppControl(
+      // 行高亮圆角与菜单面板圆角同一来源（_effectiveMenuRadius）。
       borderRadius: BorderRadius.circular(menuRadius),
+      selected: selected,
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
@@ -1201,8 +1200,11 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
   Widget _buildControl(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final current = widget.items.where(_selected).firstOrNull;
+    final triggerColor = neutralGray(
+      scheme.surfaceContainerHighest,
+    ).withAlpha(100);
     final trigger = BoxDecoration(
-      color: neutralGray(scheme.surfaceContainerHighest).withAlpha(100),
+      color: triggerColor,
       borderRadius: BorderRadius.circular(12),
     );
 
@@ -1239,9 +1241,10 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
             overlayChildBuilder: _buildOverlay,
             child: Material(
               color: Colors.transparent,
-              child: InkWell(
+              child: AppControl(
                 borderRadius: BorderRadius.circular(12),
-                // Inherit the bounded soft press and keyboard focus from AppTheme.
+                selected: _expanded,
+                color: triggerColor,
                 onTap: _toggle,
                 child: Container(
                   constraints: BoxConstraints(minHeight: widget.triggerHeight),
@@ -1249,7 +1252,8 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
                     horizontal: 10,
                     vertical: 7,
                   ),
-                  decoration: trigger,
+                  // AppControl owns the opaque face so its inset press lighting stays visible.
+                  decoration: trigger.copyWith(color: Colors.transparent),
                   child: Row(
                     children: [
                       if (widget.leadingWidget != null) ...[
@@ -1588,21 +1592,16 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
     final sel = _selected(it);
     final weight =
         Theme.of(context).textTheme.bodyMedium?.fontWeight ?? FontWeight.w400;
-    return Semantics(
-      selected: sel,
-      button: true,
-      child: Stack(
-        fit: StackFit.passthrough,
-        children: [
-          Positioned.fill(
-            child: sel
-                ? const SelectionHighlight(radius: 10)
-                : const SizedBox.shrink(),
-          ),
-          Material(
-            type: MaterialType.transparency,
-            child: InkWell(
+    return MergeSemantics(
+      child: Semantics(
+        selected: sel,
+        button: true,
+        child: Stack(
+          fit: StackFit.passthrough,
+          children: [
+            AppControl(
               borderRadius: BorderRadius.circular(10),
+              selected: sel,
               onTap: () => _pick(it),
               child: Padding(
                 padding: EdgeInsets.symmetric(
@@ -1659,8 +1658,8 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1883,8 +1882,9 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
           child: Tooltip(
             message: widget.tooltip ?? '',
             waitDuration: const Duration(milliseconds: 500),
-            child: InkWell(
+            child: AppControl(
               borderRadius: BorderRadius.circular(widget.size / 2),
+              selected: _expanded,
               onTap: _expanded ? _close : _open,
               child: Padding(
                 padding: widget.padding,

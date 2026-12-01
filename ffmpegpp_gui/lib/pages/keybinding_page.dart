@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../providers/app_state.dart';
+import '../theme/app_control_style.dart';
 import '../widgets/app_alert_dialog.dart';
 
 Future<void> showKeybindingDialog(BuildContext context, {required bool isZh}) {
@@ -273,30 +274,32 @@ class _KeybindingDialogState extends State<_KeybindingDialog> {
                 ),
                 subtitle: Padding(
                   padding: const EdgeInsets.only(top: 6),
-                  child: SegmentedButton<String>(
-                    segments: [
-                      ButtonSegment(
-                        value: 'left',
-                        label: Text(isZh ? '左键' : 'Left'),
+                  child: AppControlGroup(
+                    child: SegmentedButton<String>(
+                      segments: [
+                        ButtonSegment(
+                          value: 'left',
+                          label: Text(isZh ? '左键' : 'Left'),
+                        ),
+                        ButtonSegment(
+                          value: 'right',
+                          label: Text(isZh ? '右键' : 'Right'),
+                        ),
+                      ],
+                      selected: {panButton.first},
+                      onSelectionChanged: (v) {
+                        final newPan = v.first;
+                        final newSelect = newPan == 'left' ? 'right' : 'left';
+                        state.updateConfig(
+                          (c) => c
+                            ..keyBindings['canvas_pan_button'] = [newPan]
+                            ..keyBindings['canvas_select_button'] = [newSelect],
+                        );
+                        setState(() {});
+                      },
+                      style: const ButtonStyle(
+                        visualDensity: VisualDensity.compact,
                       ),
-                      ButtonSegment(
-                        value: 'right',
-                        label: Text(isZh ? '右键' : 'Right'),
-                      ),
-                    ],
-                    selected: {panButton.first},
-                    onSelectionChanged: (v) {
-                      final newPan = v.first;
-                      final newSelect = newPan == 'left' ? 'right' : 'left';
-                      state.updateConfig(
-                        (c) => c
-                          ..keyBindings['canvas_pan_button'] = [newPan]
-                          ..keyBindings['canvas_select_button'] = [newSelect],
-                      );
-                      setState(() {});
-                    },
-                    style: const ButtonStyle(
-                      visualDensity: VisualDensity.compact,
                     ),
                   ),
                 ),
@@ -310,30 +313,32 @@ class _KeybindingDialogState extends State<_KeybindingDialog> {
                 ),
                 subtitle: Padding(
                   padding: const EdgeInsets.only(top: 6),
-                  child: SegmentedButton<String>(
-                    segments: [
-                      ButtonSegment(
-                        value: 'left',
-                        label: Text(isZh ? '左键' : 'Left'),
+                  child: AppControlGroup(
+                    child: SegmentedButton<String>(
+                      segments: [
+                        ButtonSegment(
+                          value: 'left',
+                          label: Text(isZh ? '左键' : 'Left'),
+                        ),
+                        ButtonSegment(
+                          value: 'right',
+                          label: Text(isZh ? '右键' : 'Right'),
+                        ),
+                      ],
+                      selected: {selectButton.first},
+                      onSelectionChanged: (v) {
+                        final newSelect = v.first;
+                        final newPan = newSelect == 'left' ? 'right' : 'left';
+                        state.updateConfig(
+                          (c) => c
+                            ..keyBindings['canvas_select_button'] = [newSelect]
+                            ..keyBindings['canvas_pan_button'] = [newPan],
+                        );
+                        setState(() {});
+                      },
+                      style: const ButtonStyle(
+                        visualDensity: VisualDensity.compact,
                       ),
-                      ButtonSegment(
-                        value: 'right',
-                        label: Text(isZh ? '右键' : 'Right'),
-                      ),
-                    ],
-                    selected: {selectButton.first},
-                    onSelectionChanged: (v) {
-                      final newSelect = v.first;
-                      final newPan = newSelect == 'left' ? 'right' : 'left';
-                      state.updateConfig(
-                        (c) => c
-                          ..keyBindings['canvas_select_button'] = [newSelect]
-                          ..keyBindings['canvas_pan_button'] = [newPan],
-                      );
-                      setState(() {});
-                    },
-                    style: const ButtonStyle(
-                      visualDensity: VisualDensity.compact,
                     ),
                   ),
                 ),

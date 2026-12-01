@@ -70,6 +70,9 @@ class AppState extends ChangeNotifier {
   /// 但 `BackendClient.auditStream` 在本项目里零监听者，用户永远看不到
   /// 「输出文件与输入相同，会覆盖源文件」这类告警。这里把它接进日志。
   StreamSubscription<List<String>>? _auditSub;
+  StreamSubscription<Map<String, dynamic>>? _responseLogSubscription;
+  StreamSubscription<String>? _errorLogSubscription;
+  bool _logListenersSetUp = false;
   BackendClient _createBackend() {
     final client = BackendClient(pythonProcess, trace: diagnosticTrace);
     _auditSub = client.auditStream.listen((warnings) {
@@ -506,18 +509,15 @@ class AppState extends ChangeNotifier {
     // 不依赖后端，后端启动失败也要能看到历史记录。
     await _loadPersistedTasks();
     notifyListeners(); // 让 UI 用上 config 里的主题 + 恢复的任务队列
+    // Native startup failures are broadcast synchronously with start(). Attach
+    // first so missing libraries and loader diagnostics are never lost.
+    _setupLogListeners();
     try {
       debugPrint('[init] 3-calling pythonProcess.start($serverScript)');
       await pythonProcess.start(serverScript);
       debugPrint(
         '[init] 4-pythonProcess.start done, isRunning=${pythonProcess.isRunning}',
       );
-    } catch (e) {
-      debugPrint('[init] 4-ERROR: $e');
-      _envOk = false;
-      return false; // 收尾（_initialized / notify）由 init 的 finally 负责
-    }
-    try {
       debugPrint('[init] 5-waiting for ready...');
       final ready = await pythonProcess.waitForReady(
         timeout: const Duration(seconds: 30),
@@ -525,18 +525,28 @@ class AppState extends ChangeNotifier {
       debugPrint('[init] 6-ready result: ${ready['type']}');
       if (ready['type'] != 'ready') {
         _envOk = false;
+        final error = ready['error'];
+        if (error != null && pythonProcess.lastStartupError == null) {
+          addLog('后端启动失败: $error', category: 'error');
+        }
         return false;
       }
     } catch (e) {
-      debugPrint('[init] 6-ERROR: $e');
+      debugPrint('[init] 4/6-ERROR: $e');
       _envOk = false;
-      return false;
+      // NativeProcessManager has already emitted its detailed loader error;
+      // only add a fallback for alternate/test process implementations.
+      if (pythonProcess.lastStartupError == null) {
+        addLog(
+          '后端启动失败（库路径：$serverScript）。启动异常：$e。请检查库文件、动态依赖及系统 ABI 兼容性。',
+          category: 'error',
+        );
+      }
+      return false; // 收尾（_initialized / notify）由 init 的 finally 负责
     }
     await _configurePluginRuntimeRoot();
     // L-10：此处 env 尚未确知，recheckEnv() 会在结果确定后置真值并通知；
     // 不再抢先置 false 并 notify，避免启动瞬间 UI 闪一下「环境异常」。
-    debugPrint('[init] 7-setup log listeners');
-    _setupLogListeners();
     if (isAndroidPlatform) {
       await _setupAndroidBundledTools();
     } else {
@@ -739,9 +749,11 @@ class AppState extends ChangeNotifier {
   }
 
   void _setupLogListeners() {
+    if (_logListenersSetUp) return;
+    _logListenersSetUp = true;
     double lastProgressLog = -1;
     // stdout messages (typed: progress, audit, error, etc.)
-    pythonProcess.responses.listen((obj) {
+    _responseLogSubscription = pythonProcess.responses.listen((obj) {
       final t = obj['type'] as String? ?? '';
       if (t == 'progress') {
         final p = (obj['progress'] as num?)?.toDouble() ?? 0;
@@ -760,7 +772,13 @@ class AppState extends ChangeNotifier {
       }
     });
     // stderr (ffmpeg output, simplified)
-    pythonProcess.errors.listen((line) {
+    _errorLogSubscription = pythonProcess.errors.listen((line) {
+      // Native startup diagnostics are already actionable and should not be
+      // mistaken for ordinary ffmpeg stderr output.
+      if (line.startsWith('原生后端启动失败')) {
+        addLog(line, category: 'error');
+        return;
+      }
       // Skip ffmpeg header lines
       if (line.startsWith('ffmpeg version') ||
           line.startsWith('  built with') ||
@@ -6887,6 +6905,10 @@ class AppState extends ChangeNotifier {
     backend.dispose();
     _auditSub?.cancel(); // [FIX audit]
     _auditSub = null;
+    _responseLogSubscription?.cancel();
+    _responseLogSubscription = null;
+    _errorLogSubscription?.cancel();
+    _errorLogSubscription = null;
     pythonProcess.dispose();
     super.dispose();
   }

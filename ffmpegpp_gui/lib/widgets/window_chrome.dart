@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../platform/app_platform.dart';
+import '../theme/app_control_style.dart';
 import 'desktop_resize_scope.dart';
 import 'liquid_glass_fallback.dart';
 
@@ -204,8 +205,7 @@ class WindowChromeBar extends StatefulWidget {
   State<WindowChromeBar> createState() => _WindowChromeBarState();
 }
 
-class _WindowChromeBarState extends State<WindowChromeBar>
-    with WindowListener {
+class _WindowChromeBarState extends State<WindowChromeBar> with WindowListener {
   bool _maximized = false;
 
   @override
@@ -410,23 +410,20 @@ class _WindowChromeButtonState extends State<WindowChromeButton> {
   bool _hovering = false;
 
   @override
-  Widget build(BuildContext context) => Material(
-    color: _hovering
-        ? widget.hoverColor ?? widget.color.withAlpha(30)
-        : Colors.transparent,
-    child: InkWell(
-      onTap: widget.onTap,
-      onHover: (hovering) => setState(() => _hovering = hovering),
-      child: SizedBox(
-        width: 46,
-        height: kWindowChromeHeight,
-        child: Icon(
-          widget.icon,
-          size: 16,
-          color: _hovering && widget.hoverColor != null
-              ? Colors.white
-              : widget.color,
-        ),
+  Widget build(BuildContext context) => AppControl(
+    onTap: widget.onTap,
+    onHover: (hovering) => setState(() => _hovering = hovering),
+    borderRadius: BorderRadius.circular(8),
+    color: _hovering ? widget.hoverColor ?? widget.color.withAlpha(30) : null,
+    child: SizedBox(
+      width: 46,
+      height: kWindowChromeHeight,
+      child: Icon(
+        widget.icon,
+        size: 16,
+        color: _hovering && widget.hoverColor != null
+            ? Colors.white
+            : widget.color,
       ),
     ),
   );

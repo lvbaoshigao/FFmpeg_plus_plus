@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:oc_liquid_glass/oc_liquid_glass.dart';
 import 'package:provider/provider.dart';
 import '../platform/app_platform.dart';
@@ -376,10 +377,14 @@ class _AppCardState extends State<AppCard> {
         // Mobile liquid cards: translucent glass tint + highlights with capped
         // live blur (no per-card GPU shader group) for smoother scrolling.
         final blur = mobileGlassSigma(tuning.blur, max: 10.0);
-        final alphaTop =
-            ((isDark ? 74.0 : 96.0) * op * tScale).round().clamp(0, 255);
-        final alphaBot =
-            ((isDark ? 38.0 : 56.0) * op * tScale).round().clamp(0, 255);
+        final alphaTop = ((isDark ? 74.0 : 96.0) * op * tScale).round().clamp(
+          0,
+          255,
+        );
+        final alphaBot = ((isDark ? 38.0 : 56.0) * op * tScale).round().clamp(
+          0,
+          255,
+        );
         final top = glassBase.withAlpha(alphaTop);
         final bot = glassBase.withAlpha(alphaBot);
         final body = Container(
@@ -421,7 +426,7 @@ class _AppCardState extends State<AppCard> {
             if (w != null && pre != null && blur > 0) {
               return ClipRRect(
                 borderRadius: br,
-                child: CustomPaint(
+                child: _WallpaperWindow(
                   painter: _WallpaperWindowPainter(
                     image: w.image,
                     blurred: pre,
@@ -499,8 +504,8 @@ class _AppCardState extends State<AppCard> {
       // ── 玻璃分支：优先「壁纸开窗」绑定渲染 ──
       // 卡片不再实时采样合成场景（滚动中引擎 backdrop 采样滞后一帧 →
       // 玻璃与背景「图层分离」），而是 paint 时按当前帧的变换把静态
-      // 壁纸直接画进卡片 —— 卡片与背景同帧、同变换光栅化，几何上锁死，
-      // 滚动零滞后。壁纸源不可用（无壁纸 / 未加载完 / 非平移变换）时
+      // 壁纸直接画进卡片 —— 合成时从卡片映射到壁纸作用域，跨越滚动和
+      // 重绘层，保持同帧对齐。壁纸源不可用（无壁纸 / 未加载完）时
       // 回退到下方原 BackdropFilter / shader 路径。
       final win = WallpaperWindowScope.maybeOf(context);
       final resizing = DesktopResizeScope.isResizingOf(context);
@@ -580,7 +585,7 @@ class _AppCardState extends State<AppCard> {
             }
             final Widget glassSurface = ClipRRect(
               borderRadius: br,
-              child: CustomPaint(
+              child: _WallpaperWindow(
                 painter: resizing
                     ? null
                     : _WallpaperWindowPainter(
@@ -618,9 +623,8 @@ class _AppCardState extends State<AppCard> {
                 ),
               ),
             );
-            // 阴影必须在 ClipRRect 之外绘制（裁剪层会把 boxShadow 一并裁掉），
-            // 且不能包 RepaintBoundary（会把开窗 painter 光栅缓存掉，
-            // 滚动时表现为卡内壁纸跟着卡平移）。
+            // Keep the shadow outside the rounded clip. The wallpaper layer
+            // updates its geometry at composition, even inside cached content.
             return DecoratedBox(
               decoration: BoxDecoration(borderRadius: br, boxShadow: [shadow]),
               child: glassSurface,
@@ -780,19 +784,117 @@ class _AppCardState extends State<AppCard> {
   }
 }
 
+/// A window that keeps the glass shell local while sampling the wallpaper in
+/// its own viewport coordinates. Only the wallpaper gets a separate layer;
+/// content, tint, clipping, and highlights keep their existing paint order.
+class _WallpaperWindow extends SingleChildRenderObjectWidget {
+  const _WallpaperWindow({required this.painter, required super.child});
+
+  final _WallpaperWindowPainter? painter;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderWallpaperWindow(painter);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderWallpaperWindow renderObject,
+  ) {
+    renderObject.painter = painter;
+  }
+}
+
+class _RenderWallpaperWindow extends RenderProxyBox {
+  _RenderWallpaperWindow(this._painter);
+  final _windowLayer = LayerHandle<_WallpaperWindowLayer>();
+  _WallpaperWindowPainter? _painter;
+
+  set painter(_WallpaperWindowPainter? value) {
+    final old = _painter;
+    _painter = value;
+    if (old == null || value == null || value.shouldRepaint(old)) {
+      markNeedsPaint();
+    }
+  }
+
+  @override
+  bool get alwaysNeedsCompositing => true;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (_painter != null && !size.isEmpty) {
+      final window = _windowLayer.layer ??= _WallpaperWindowLayer(this);
+      window.offset = offset;
+      context.addLayer(window);
+    }
+    super.paint(context, offset);
+  }
+
+  @override
+  void dispose() {
+    _windowLayer.layer = null;
+    super.dispose();
+  }
+}
+
+/// Recompute geometry when a scene is actually composed, even if an ancestor
+/// repaint boundary only moved its retained layer. This does not schedule a
+/// frame or repaint the content, and an unchanged mapping reuses its picture.
+class _WallpaperWindowLayer extends Layer {
+  _WallpaperWindowLayer(this.renderObject);
+
+  final _RenderWallpaperWindow renderObject;
+  Offset offset = Offset.zero;
+  Matrix4? _transform;
+  Size? _size;
+  _WallpaperWindowPainter? _painter;
+  ui.Picture? _picture;
+
+  @override
+  bool get alwaysNeedsAddToScene => true;
+
+  @override
+  void addToScene(ui.SceneBuilder builder) {
+    if (!renderObject.attached || !renderObject.hasSize) return;
+    final viewport = WallpaperWindowScope.renderViewportOf(renderObject);
+    final painter = renderObject._painter;
+    if (viewport == null || !viewport.attached || painter == null) return;
+    final transform = renderObject.getTransformTo(viewport);
+    final size = renderObject.size;
+    if (_picture == null ||
+        _transform != transform ||
+        _size != size ||
+        _painter == null ||
+        painter.shouldRepaint(_painter!)) {
+      final recorder = ui.PictureRecorder();
+      painter.paint(Canvas(recorder), size, transform);
+      final previous = _picture;
+      _picture = recorder.endRecording();
+      _transform = transform;
+      _size = size;
+      _painter = painter;
+      previous?.dispose();
+    }
+    builder.addPicture(offset, _picture!);
+  }
+
+  @override
+  void dispose() {
+    _picture?.dispose();
+    _picture = null;
+    super.dispose();
+  }
+}
+
 /// 壁纸开窗画笔：把静态壁纸按「当前帧卡片→屏幕的变换」画进卡片本地坐标，
 /// 与背景壁纸逐像素对齐（同一帧、同一变换矩阵光栅化，不存在采样滞后）。
 ///
-/// 对齐方式：把当前画布变换**求逆**后 apply，直接在屏幕**逻辑**坐标里作画
-/// （屏幕左上角 = (0,0)，右下角 = 屏宽/高；画布 CTM 不含 DPR —— 根级 DPR
-/// 是 RenderView 挂的 TransformLayer，由引擎在光栅化阶段应用，见 paint 内
-/// [FIX 开窗DPR] 注释）。随后：
-///  1. drawImageRect 把壁纸画到屏幕对应位置（清晰度见下）；
-///  2. 叠 withWallpaper 的遮罩色（背景不透明度），保证玻璃里的壁纸亮度
-///     与卡片外的背景一致。
-/// 逆变换对**任意可逆变换**都成立，所以祖先带旋转 / 斜切 / 非等比缩放时同样
-/// 逐像素对齐（旧实现手算「设备平移 ÷ 总缩放」，只支持纯平移 + 等比缩放，
-/// 其余情况静默放弃绘制 → 卡片玻璃背景整块消失）。
+/// Geometry comes from the card's render transform to the wallpaper viewport,
+/// never the Canvas CTM (which ends at the nearest recording layer). It is
+/// resolved during composition so scrolling and ancestor transforms also update
+/// windows inside retained RepaintBoundary layers in the same frame. Coordinates
+/// and blur sigma stay logical; the root layer applies DPR exactly once.
 ///
 /// 清晰度来源有两条路径，观感一致、开销差一个数量级：
 ///  - **首选**：用 [blurred]（WallpaperWindowScope 预先离屏渲染好的整屏模糊
@@ -807,7 +909,7 @@ class _AppCardState extends State<AppCard> {
 /// 极窄的边缘变暗，通常被遮罩色盖住）；背景上若出现壁纸之外的内容
 /// （如另一张卡恰好滚到玻璃卡后面），开窗不会把它模糊进来 —— 设置列表
 /// 等卡片互不重叠的页面无此问题。
-class _WallpaperWindowPainter extends CustomPainter {
+class _WallpaperWindowPainter {
   final ui.Image image;
 
   /// 预模糊好的整屏壁纸（设备像素尺寸，见 [WallpaperWindow.blurred]）。
@@ -822,10 +924,6 @@ class _WallpaperWindowPainter extends CustomPainter {
   /// Lens strength; zero for matte blur and high-contrast surfaces.
   final double refraction;
 
-  // [FIX 开窗DPR] 原本还有 devicePixelRatio 字段：paint 误把逆变换后的画布
-  // 空间当设备像素、用它放大矩形与 σ。实际画布 CTM 不含 DPR（根级 DPR 在
-  // TransformLayer，引擎侧应用），绘制空间就是屏幕逻辑坐标 —— 字段随之删除。
-
   const _WallpaperWindowPainter({
     required this.image,
     required this.screen,
@@ -836,27 +934,9 @@ class _WallpaperWindowPainter extends CustomPainter {
     this.blurred,
   });
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    // ── 在「屏幕逻辑坐标」里作画 ──
-    // 做法：把当前画布变换**求逆后 apply 上去**，此后所有绘制坐标就等于最终
-    // 屏幕**逻辑**坐标（屏幕左上角 (0,0)，右下角 = 屏宽/高）。
-    //
-    // [FIX 开窗DPR] 关键事实：`canvas.getTransform()` 返回的 CTM 是
-    // 「卡片本地 → 屏幕逻辑」，**不含 DPR**。根级 DPR 变换是 RenderView 挂的
-    // TransformLayer（flutter/lib/src/rendering/view.dart 的 `_rootTransform`，
-    // 引擎在光栅化阶段应用），不在画布记录的 Picture 里；框架 getTransformTo
-    // 的文档也明确「映射到逻辑像素，取物理像素需再乘 RenderView 的变换」。
-    // 原实现误把求逆后的空间当**设备像素**，把矩形尺寸与回退 σ 全部 ×DPR：
-    // Windows DPR=1.0 时误差恰好为零（桌面端完全看不出），手机 DPR≈3 时
-    // 卡内壁纸被放大 3 倍、回退 σ 放大到 3 倍 —— 卡内背景与卡外完全对不上
-    // （用户看到的「玻璃卡里的壁纸背景没了」）。
-    //
-    // 逆变换对**任意可逆变换**都成立（旋转 / 斜切 / 非等比一并支持），旧版
-    // 手算「设备平移 ÷ 总缩放」只支持纯平移 + 等比缩放、其余情况静默放弃绘制
-    // 的失败路径也被这条方案覆盖。
+  void paint(Canvas canvas, Size size, Matrix4 transform) {
     if (size.isEmpty || screen.isEmpty) return;
-    final transform = Matrix4.fromFloat64List(canvas.getTransform());
+    if (!transform.storage.every((value) => value.isFinite)) return;
     final inv = Matrix4.tryInvert(transform);
     if (inv == null) return; // 退化变换（行列式为 0）：不存在可绘制区域
     canvas.save();
@@ -991,7 +1071,6 @@ class _WallpaperWindowPainter extends CustomPainter {
     }
   }
 
-  @override
   bool shouldRepaint(_WallpaperWindowPainter old) =>
       old.image != image ||
       // 预模糊图换成新的（含 null → 非 null）必须重绘，否则会停留在老清晰度

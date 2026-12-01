@@ -71,9 +71,7 @@ class AppControlSize {
   }) {
     // 类型必须是 OutlinedBorder（而非 ShapeBorder）：FilledButton/OutlinedButton
     // 的 styleFrom 都把这个参数声明成 OutlinedBorder?，宽类型会被判不兼容。
-    final OutlinedBorder shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(radius),
-    );
+    const OutlinedBorder shape = StadiumBorder();
     const MaterialTapTargetSize tap = MaterialTapTargetSize.shrinkWrap;
     final EdgeInsets padding = EdgeInsets.symmetric(horizontal: padH);
     final Size minSize = Size(0, height);

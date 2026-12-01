@@ -3,12 +3,12 @@ import 'dart:ui' show Tristate;
 import 'package:ffmpegpp_gui/models/models.dart';
 import 'package:ffmpegpp_gui/pages/ai_settings_mobile.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
+import 'package:ffmpegpp_gui/theme/app_control_style.dart';
 import 'package:ffmpegpp_gui/theme/app_press_feedback.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/widgets/liquid_modality_pills.dart';
 import 'package:ffmpegpp_gui/widgets/mobile_top_bar.dart';
 import 'package:ffmpegpp_gui/widgets/option_menu_bar.dart';
-import 'package:ffmpegpp_gui/widgets/selection_highlight.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -146,7 +146,12 @@ void main() {
       for (final style in ['theme', 'liquid', 'blur', 'outline']) {
         state.setSelectionStyle(style);
         await tester.pumpAndSettle();
-        expect(find.byType(SelectionHighlight), findsOneWidget);
+        expect(
+          tester
+              .widgetList<AppControl>(find.byType(AppControl))
+              .where((control) => control.selected),
+          hasLength(1),
+        );
         expect(tester.state(find.byType(OptionMenuBar<int>)), same(menuState));
         expect(tester.element(betaInk), same(inkElement));
       }
@@ -164,7 +169,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byType(Opacity),
-          matching: find.byType(SelectionHighlight),
+          matching: find.byType(AppControlSurface),
         ),
         findsNothing,
       );

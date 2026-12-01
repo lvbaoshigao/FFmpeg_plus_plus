@@ -183,8 +183,14 @@ void main() {
             tester.getSize(_chip(category)).height,
             inInclusiveRange(32, 40),
           );
-          final shape = material.shape! as RoundedRectangleBorder;
-          expect(shape.borderRadius, BorderRadius.circular(10));
+          final shape = material.shape! as OutlinedBorder;
+          final path = shape.getOuterPath(const Rect.fromLTWH(0, 0, 100, 36));
+          expect(path.getBounds(), const Rect.fromLTWH(0, 0, 100, 36));
+          expect(
+            path.contains(const Offset(5, 5)),
+            isFalse,
+            reason: 'shared controls use a capsule outline',
+          );
           expect(shape.side.width, greaterThan(0));
           expect(shape.side.color.a, greaterThan(0));
         }
@@ -241,16 +247,14 @@ void main() {
       for (final theme in [AppTheme.light(), AppTheme.dark()]) {
         await _mount(tester, theme: theme, highContrast: true);
         for (final category in _categories) {
-          final shape =
-              _surface(tester, category).shape! as RoundedRectangleBorder;
+          final shape = _surface(tester, category).shape! as OutlinedBorder;
           expect(shape.side.width, greaterThanOrEqualTo(1.5));
           expect(shape.side.color, theme.colorScheme.onSurface);
         }
         await tester.sendKeyEvent(LogicalKeyboardKey.tab);
         await tester.pumpAndSettle();
         final focused =
-            _surface(tester, NodePickerCategory.video).shape!
-                as RoundedRectangleBorder;
+            _surface(tester, NodePickerCategory.video).shape! as OutlinedBorder;
         expect(focused.side.color, theme.colorScheme.primary);
         expect(focused.side.width, greaterThanOrEqualTo(1.5));
       }

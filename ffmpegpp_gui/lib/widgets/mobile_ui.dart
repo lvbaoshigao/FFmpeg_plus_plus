@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
 
 import '../platform/app_platform.dart';
+import '../theme/app_control_style.dart';
 import '../theme/mobile_ui.dart';
 import 'app_icon.dart';
 import 'liquid_glass_fallback.dart' show MobileGlassFade;
@@ -304,13 +305,14 @@ class _MobilePillTopBarState extends State<MobilePillTopBar> {
                                           duration: duration,
                                           child: Center(
                                             child: standaloneSearch
-                                                ? Semantics(
+                                                ? MergeSemantics(
                                                     key: const ValueKey(
                                                       'mobile_search_action_semantics',
                                                     ),
-                                                    container: true,
-                                                    button: true,
-                                                    child: singleAction,
+                                                    child: Semantics(
+                                                      button: true,
+                                                      child: singleAction,
+                                                    ),
                                                   )
                                                 : AppIcon(
                                                     Icons.search,
@@ -544,7 +546,6 @@ class MobileSegmentedPills extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     if (tabs.isEmpty) return const SizedBox.shrink();
     final index = selectedIndex.clamp(0, tabs.length - 1);
 
@@ -580,14 +581,12 @@ class MobileSegmentedPills extends StatelessWidget {
                     bottom: 0,
                     left: index * itemW,
                     width: itemW,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: scheme.primary.withAlpha(isDark ? 80 : 60),
+                    child: AppControlSurface(
+                      selected: true,
+                      shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                          color: scheme.primary.withAlpha(110),
-                        ),
                       ),
+                      child: const SizedBox.expand(),
                     ),
                   ),
                   Row(

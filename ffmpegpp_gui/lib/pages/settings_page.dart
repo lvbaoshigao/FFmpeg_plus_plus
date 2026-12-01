@@ -36,6 +36,7 @@ import '../services/update_service.dart' as updater;
 import '../services/wallpaper/wallpaper_import.dart';
 // 控件高度档位令牌：MCP 卡的输入框/按钮、AI 配置详情页的按钮统一按档位取高度，
 // 不再用 `SizedBox(height: 30)` 压高度（会与主题 v12 内边距打架）
+import '../theme/app_control_style.dart';
 import '../theme/app_semantic_colors.dart';
 import '../theme/app_strings.dart';
 import '../theme/app_text_scale.dart';
@@ -1560,7 +1561,7 @@ class _SettingsPageState extends State<SettingsPage> {
                               : (s.isZh
                                     ? '收起设置导航'
                                     : 'Collapse settings navigation'),
-                          child: InkWell(
+                          child: AppControl(
                             key: const ValueKey('settings_section_nav_toggle'),
                             borderRadius: BorderRadius.circular(12),
                             onTap: () => setState(
@@ -1571,12 +1572,6 @@ class _SettingsPageState extends State<SettingsPage> {
                               height: _sectionNavRowHeight,
                               padding: EdgeInsets.symmetric(
                                 horizontal: collapsed ? 6 : 12,
-                              ),
-                              decoration: BoxDecoration(
-                                color: scheme.surfaceContainerHighest.withAlpha(
-                                  45,
-                                ),
-                                borderRadius: BorderRadius.circular(12),
                               ),
                               child: Row(
                                 mainAxisAlignment: collapsed
@@ -2691,9 +2686,10 @@ Widget _iosButton({
   required Color bg,
   required VoidCallback onTap,
 }) => Material(
-  color: bg,
+  color: Colors.transparent,
   borderRadius: BorderRadius.circular(14),
-  child: InkWell(
+  child: AppControl(
+    color: bg,
     onTap: onTap,
     borderRadius: BorderRadius.circular(14),
     child: Padding(
@@ -2728,47 +2724,66 @@ Widget _dot(
   Color c,
   String tip,
   VoidCallback onTap,
-) => Tooltip(
-  message: tip,
-  child: Semantics(
-    button: true,
-    selected: sel,
-    label: tip,
-    child: InkResponse(
-      onTap: onTap,
-      radius: 24,
-      child: SizedBox.square(
-        dimension: 48,
-        child: Center(
-          child: AnimatedContainer(
-            duration: MediaQuery.disableAnimationsOf(context)
-                ? Duration.zero
-                : const Duration(milliseconds: 150),
-            width: 28,
-            height: 28,
-            decoration: BoxDecoration(
-              color: c,
-              shape: BoxShape.circle,
-              border: Border.all(
-                color: sel ? sc.onSurface : sc.outlineVariant,
-                width: 3,
+) {
+  var pressed = false;
+  var hovered = false;
+  var focused = false;
+  return StatefulBuilder(
+    builder: (context, update) => Tooltip(
+      message: tip,
+      child: Semantics(
+        button: true,
+        selected: sel,
+        label: tip,
+        child: InkResponse(
+          onTap: onTap,
+          onHighlightChanged: (value) => update(() => pressed = value),
+          onHover: (value) => update(() => hovered = value),
+          onFocusChange: (value) => update(() => focused = value),
+          radius: 24,
+          child: SizedBox.square(
+            dimension: 48,
+            child: Center(
+              child: AppControlSurface(
+                overlay: true,
+                color: c,
+                shape: const CircleBorder(),
+                selected: sel,
+                pressed: pressed,
+                hovered: hovered,
+                focused: focused,
+                child: AnimatedContainer(
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 150),
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    color: c,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: sel ? sc.onSurface : sc.outlineVariant,
+                      width: 3,
+                    ),
+                  ),
+                  child: sel
+                      ? Icon(
+                          Icons.check,
+                          size: 16,
+                          color: c.computeLuminance() > 0.45
+                              ? Colors.black
+                              : Colors.white,
+                        )
+                      : null,
+                ),
               ),
             ),
-            child: sel
-                ? Icon(
-                    Icons.check,
-                    size: 16,
-                    color: c.computeLuminance() > 0.45
-                        ? Colors.black
-                        : Colors.white,
-                  )
-                : null,
           ),
         ),
       ),
     ),
-  ),
-);
+  );
+}
 
 /// 自定义取色入口按钮（内联于 _buildTheme，见其 Wrap 实现）
 
@@ -3326,14 +3341,14 @@ List<Widget> _buildBorderItems(BuildContext ctx, AppState state) {
           ),
           const SizedBox(width: 8),
           // 色块即按钮：复用主题色取色面板，仅显示纯色控件。
-          InkWell(
+          AppControl(
+            color: Color(cfg.borderColor),
             borderRadius: BorderRadius.circular(8),
             onTap: () => _pickBorderColor(ctx, state),
             child: Container(
               width: 44,
               height: 26,
               decoration: BoxDecoration(
-                color: Color(cfg.borderColor),
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(color: scheme.outlineVariant.withAlpha(120)),
               ),
