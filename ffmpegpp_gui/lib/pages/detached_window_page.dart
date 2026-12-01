@@ -28,7 +28,6 @@ import '../widgets/desktop_resize_scope.dart';
 import '../widgets/gate_symbol_painter.dart';
 import '../widgets/node_category_filter.dart';
 import '../widgets/node_icons.dart';
-import '../widgets/plugin_form.dart';
 import '../widgets/step_editors/audio_compressor_step_editor.dart';
 import '../widgets/step_editors/audio_convert_step_editor.dart';
 import '../widgets/step_editors/audio_denoise_step_editor.dart';
@@ -62,7 +61,9 @@ import '../widgets/step_editors/image_rotate_step_editor.dart';
 import '../widgets/step_editors/image_scale_step_editor.dart';
 import '../widgets/step_editors/image_sharpen_step_editor.dart';
 import '../widgets/step_editors/image_to_video_step_editor.dart';
+import '../widgets/step_editors/media_compress_step_editor.dart';
 import '../widgets/step_editors/output_step_editor.dart';
+import '../widgets/step_editors/plugin_step_editor.dart';
 import '../widgets/step_editors/speed_step_editor.dart';
 import '../widgets/step_editors/start_step_editor.dart';
 import '../widgets/step_editors/subtitle_step_editor.dart';
@@ -902,7 +903,9 @@ class _DetachedNodeToolboxState extends State<DetachedNodeToolbox> {
               key: ValueKey('detached-plugin-${entry['id']}'),
               label: '${entry['label']}', tag: '${entry['tag'] ?? ''}',
               icon: Icon(Icons.extension_outlined, size: 13, color: scheme.secondary),
-              accent: scheme.secondary, scheme: scheme, isZh: s.isZh, listLayout: listLayout,
+              accent: nodeAccentColor(PipelineStepType.plugin, scheme,
+                defaultColor: entry['defaultColor'] as String?),
+              scheme: scheme, isZh: s.isZh, listLayout: listLayout,
               onTap: () => unawaited(store.addNode(entry['id'] as String)),
             ),
           ], listLayout),
@@ -1314,40 +1317,20 @@ Widget buildDetachedNodeEditor(PanelWindowStore store, PipelineNode node) {
   Widget editor;
   switch (node.type) {
     case PipelineStepType.plugin:
-      final definition = node.pluginDisplayDefinition;
-      final values = params['values'];
-      final editable =
-          store.config.pluginsEnabled && store.props['pluginEditable'] == true;
       editor = Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            definition?.displayDescription(isZh ? 'zh' : 'en') ??
-                (isZh ? '插件节点' : 'Plugin node'),
-          ),
-          if (!editable)
-            Text(
-              isZh
-                  ? '插件未启用或不兼容；数据保持不变。'
-                  : 'Plugin unavailable; saved data is preserved.',
-            ),
-          const SizedBox(height: 8),
-          PluginForm(
-            fields:
-                definition?.fields.map((field) => field.toJson()).toList() ??
-                [],
-            values: values is Map && values.keys.every((key) => key is String)
-                ? Map<String, dynamic>.from(values)
-                : <String, dynamic>{},
-            language: isZh ? 'zh' : 'en',
-            enabled: editable,
-            onChanged: (next) {
-              if (editable) {
-                params['values'] = next;
-                onChanged();
-              }
+          PluginStepEditor(
+            key: ValueKey(node.id), node: node, isZh: isZh, onChanged: onChanged,
+            hostEditable: store.config.pluginsEnabled && store.props['pluginEditable'] == true,
+            fileContext: store.props['fileContext'] is Map
+                ? Map<String, dynamic>.from(store.props['fileContext'] as Map) : null,
+            loadEditor: () async {
+              final response = await store.send('plugin.editorMetadata', {'nodeId': node.id});
+              return response is Map ? Map<String, dynamic>.from(response) : <String, dynamic>{};
             },
           ),
+          NodeCustomizationFooter(node: node, isZh: isZh, onChanged: onChanged),
         ],
       );
     case PipelineStepType.start:
@@ -1668,6 +1651,13 @@ Widget buildDetachedNodeEditor(PanelWindowStore store, PipelineNode node) {
       editor = ImageAdjustStepEditor(
         key: ValueKey(node.id),
         params: params,
+        onChanged: onChanged,
+        isZh: isZh,
+      );
+    case PipelineStepType.mediaCompress:
+      editor = MediaCompressStepEditor(
+        key: ValueKey(node.id),
+        node: node,
         onChanged: onChanged,
         isZh: isZh,
       );

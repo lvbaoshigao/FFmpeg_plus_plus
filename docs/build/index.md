@@ -44,7 +44,13 @@ git clone https://github.com/lvbaoshigao/FFmpeg_plus_plus.git
 cd FFmpeg_plus_plus
 ```
 
-请确保依赖所需的 `third_party/` 内容完整。GUI 包含本地 path 依赖，因此仅复制 lib 目录不足以完成构建。
+请确保依赖所需的 `third_party/` 内容完整。GUI 包含本地 path 依赖，因此仅复制 lib 目录不足以完成构建。当前开发工作区的行为及发布标签差异见[版本与迁移](../reference/versions.md)，模块分工与开发检查见[开发指南](../development/index.md)。
+
+## 插件运行时构建选项
+
+后端 CMake 的 `FFMPEGPP_ENABLE_PLUGINS` 默认 ON，将固定版本 WAMR 静态编入共享库；这是构建时支持，与应用内默认关闭的实验开关分别控制。首次配置可能下载固定源码并校验 SHA-256。离线构建可设置 `-DFFMPEGPP_WAMR_SOURCE_DIR=/绝对路径/wasm-micro-runtime`，目录必须与[运行时 CMake](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/server_cpp/runtime/CMakeLists.txt)固定的源版本及补丁预期一致。
+
+`-DFFMPEGPP_ENABLE_PLUGINS=OFF` 可用于不含 WASM 运行时的原生专项构建；这样的后端不能执行 WASM 节点，当前 Android APK 脚本也会拒绝用它打包。接口需以 `plugin_capabilities` 的实际返回为准。
 
 ## 平台构建指南
 

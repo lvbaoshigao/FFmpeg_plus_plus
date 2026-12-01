@@ -6,6 +6,7 @@
   "include/ffmpegpp_ffmpeg.h",
   "schema/manifest.schema.json",
   "schema/request.schema.json",
+  "schema/node-execute-response.schema.json",
   "schema/theme.schema.json",
   "schema/ai-config.schema.json",
   "tools/build_plugin.py",

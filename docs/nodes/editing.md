@@ -1,5 +1,7 @@
 # 2.3 节点选择与参数编辑
 
+> 本页按当前开发工作区行为说明；新增能力不自动等同于已发布 beta2，版本证据见[版本参考](/reference/versions)。
+
 编辑参数前，先选择画布中的目标节点。工具箱预览与实际节点使用相似的属性界面，须通过属性标题和画布选中高亮确认编辑对象。
 
 ## 参数修改流程
@@ -55,6 +57,6 @@
 
 ## 源码核对
 
-参数变更回调见[步骤编辑器入口](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart#L3359-L3364)；通用类型切换见[类型选择器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/generic_step_editor.dart#L58-L94)；节点名称见[自定义区](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart#L3975-L4024)；输出默认值见[输出编辑器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/output_step_editor.dart#L33-L71)。
+参数变更回调见[步骤编辑器入口](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart)；通用类型切换见[类型选择器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/generic_step_editor.dart)；节点名称见[自定义区](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart)；输出默认值见[输出编辑器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/output_step_editor.dart)。
 
 [上一节：创建节点](creation.md) · [下一节：连线](connections.md)

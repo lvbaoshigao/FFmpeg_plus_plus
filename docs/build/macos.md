@@ -46,7 +46,7 @@ open ffmpegpp_gui/build/macos/Build/Products/Release/ffmpegpp_gui.app
 请显式使用 `--release`，并确认最终使用的 .app 位于 Release 目录。`flutter run` 生成的是开发产物，不应作为最终安装包。
 
 ::: tip macOS 一键构建脚本说明
-`build/build_desktop.sh macos` 也提供对应分支，但其中的后端并行构建使用 `nproc`，标准 macOS 环境可能未提供该命令。CI 同样使用 `sysctl -n hw.ncpu`，无需修改项目脚本。
+`build/build_desktop.sh macos` 已使用 `sysctl -n hw.ncpu` 获取并行度，并检查 Release 构建特征后复制后端。脚本默认构建本机架构；需要 Universal 后端时，仍须按上面的手动命令显式指定 `x86_64;arm64`。
 :::
 
-ffmpeg / ffprobe 的运行依赖仍需另外准备。依据：[macOS 发布阶段](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/.github/workflows/build-release.yml#L253)。
+ffmpeg / ffprobe 的运行依赖仍需另外准备。依据：[macOS 发布阶段](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/.github/workflows/build-release.yml)。

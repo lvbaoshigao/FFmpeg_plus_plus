@@ -8,6 +8,27 @@ import 'package:flutter_test/flutter_test.dart';
 class _BackendProcess extends NativeProcessManager {
   final replies = StreamController<Map<String, dynamic>>.broadcast();
   Future<Map<String, dynamic>> Function()? reply;
+  String? lastAction;
+  String? lastTaskId;
+  Map<String, dynamic>? lastParams;
+  List<String>? lastCancelledIds;
+
+  @override
+  void cancel([List<String>? taskIds]) {
+    lastCancelledIds = taskIds;
+  }
+
+  @override
+  Future<Map<String, dynamic>> requestWithId(
+    String id,
+    String action, [
+    Map<String, dynamic>? params,
+  ]) {
+    lastTaskId = id;
+    lastAction = action;
+    lastParams = params;
+    return reply!();
+  }
 
   @override
   Stream<Map<String, dynamic>> get responses => replies.stream;
@@ -49,6 +70,21 @@ void main() {
     client.dispose();
     await process.replies.close();
     process.dispose();
+  });
+
+  test('task probe keeps cancellation ID without advertising pause', () async {
+    final result = Completer<Map<String, dynamic>>();
+    process.reply = () => result.future;
+    final pending = client.probeForTask('owned-task', 'private-current-input');
+    expect(process.lastTaskId, 'owned-task');
+    expect(process.lastAction, 'probe');
+    expect(process.lastParams, {'filepath': 'private-current-input'});
+    expect(client.isTaskRunning('owned-task'), isFalse);
+    client.cancel(['owned-task']);
+    expect(process.lastCancelledIds, ['owned-task']);
+    result.complete({'success': false, 'cancelled': true});
+    expect((await pending)['cancelled'], isTrue);
+    expect(messages.join(' '), isNot(contains('private-current-input')));
   });
 
   test('pairs backend spans and records only response counts', () async {
@@ -135,6 +171,40 @@ void main() {
     await request;
     expect(messages, hasLength(count));
   });
+
+  test(
+    'media compression forwards degree and preserves result details',
+    () async {
+      final response = <String, dynamic>{
+        'success': true,
+        'data': {
+          'compressed': false,
+          'retained_original': true,
+          'input_size': 800,
+          'output_size': 800,
+          'reason': 'Already compact',
+        },
+      };
+      process.reply = () async => response;
+      expect(
+        await client.mediaCompress(
+          'private-task',
+          input: '/private/source.flac',
+          output: '/private/output.flac',
+          level: 'strong',
+        ),
+        same(response),
+      );
+      expect(process.lastTaskId, 'private-task');
+      expect(process.lastAction, 'media_compress');
+      expect(process.lastParams, {
+        'input': '/private/source.flac',
+        'output': '/private/output.flac',
+        'level': 'strong',
+      });
+      expect(messages.join(' '), isNot(contains('/private/')));
+    },
+  );
 
   test('disabled diagnostics preserve the backend result', () async {
     trace.setEnabled(false);

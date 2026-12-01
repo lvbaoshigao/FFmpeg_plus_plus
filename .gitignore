@@ -75,3 +75,29 @@ wb_an_*
 /ffmpegpp_gui/third_party/liquid_glass_renderer/CHANGELOG.md
 /ffmpegpp_gui/third_party/desktop_multi_window/CHANGELOG.md
 /_deadcode_report.txt
+
+# ---- Cross-project generated caches ----
+**/.cache/
+**/__pycache__/
+**/.pytest_cache/
+**/.dart_tool/
+**/node_modules/
+**/.gradle/
+**/.vitepress/cache/
+**/CMakeFiles/
+**/CMakeCache.txt
+**/Testing/
+*.pyc
+*.pyo
+
+# Build outputs in subprojects (the root /build/ source scripts are handled above)
+/docs/.vitepress/dist/
+/ffmpegpp_gui/build/
+/server_cpp/build*/
+
+# Audit/review-only directories and maintenance reports
+**/audit/
+**/audits/
+**/review/
+**/reviews/
+/docs/maintenance/

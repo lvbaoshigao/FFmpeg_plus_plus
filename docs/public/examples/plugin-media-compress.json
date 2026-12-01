@@ -1,0 +1,129 @@
+{
+  "nodes": [
+    {
+      "id": "source",
+      "type": "start",
+      "params": {
+        "file_media_type": "video"
+      },
+      "x": 80,
+      "y": 160
+    },
+    {
+      "id": "tone",
+      "type": "plugin",
+      "params": {
+        "_plugin": {
+          "id": "org.ffmpegpp.examples.media-toolkit",
+          "node": "video_tone",
+          "version": "1.0.0",
+          "schema_version": 1,
+          "snapshot": {
+            "id": "video_tone",
+            "name": "Video Tone",
+            "fun": "Adjust brightness, contrast and saturation; optionally make grayscale video.",
+            "IsLogic": true,
+            "IO": {
+              "inputs": 1,
+              "outputs": 1
+            },
+            "input_types": [
+              "video"
+            ],
+            "output_type": "video",
+            "schema_version": 1,
+            "fields": [
+              {
+                "key": "brightness",
+                "label": "Brightness",
+                "type": "number",
+                "default": 0,
+                "min": -1,
+                "max": 1
+              },
+              {
+                "key": "contrast",
+                "label": "Contrast",
+                "type": "number",
+                "default": 1,
+                "min": 0,
+                "max": 2
+              },
+              {
+                "key": "saturation",
+                "label": "Saturation",
+                "type": "number",
+                "default": 1,
+                "min": 0,
+                "max": 3
+              },
+              {
+                "key": "grayscale",
+                "label": "Grayscale",
+                "type": "boolean",
+                "default": false
+              }
+            ],
+            "default_color": "#2F80ED",
+            "connection_rules": {
+              "upstream": {
+                "deny": [
+                  {
+                    "category": "control"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "values": {
+          "brightness": 0,
+          "contrast": 1,
+          "saturation": 1,
+          "grayscale": false
+        }
+      },
+      "x": 360,
+      "y": 160
+    },
+    {
+      "id": "compress",
+      "type": "mediaCompress",
+      "params": {
+        "media_type": "video",
+        "level": "balanced"
+      },
+      "x": 640,
+      "y": 160
+    },
+    {
+      "id": "output",
+      "type": "output",
+      "params": {
+        "format": "keep",
+        "naming_mode": "suffix",
+        "naming_value": "_tone_compressed",
+        "output_dir": ""
+      },
+      "x": 920,
+      "y": 160
+    }
+  ],
+  "connections": [
+    {
+      "id": "c1",
+      "from": "source",
+      "to": "tone"
+    },
+    {
+      "id": "c2",
+      "from": "tone",
+      "to": "compress"
+    },
+    {
+      "id": "c3",
+      "from": "compress",
+      "to": "output"
+    }
+  ]
+}

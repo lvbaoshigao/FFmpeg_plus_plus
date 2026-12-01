@@ -1,6 +1,16 @@
-# 3.12 高级设置：启动、显示、日志与清理
+# 3.11 高级设置：启动、显示、日志与清理
+
+> 适用范围：本页按[当前开发工作区](/reference/versions)核实；已发布安装包的能力与入口请先核对版本边界。
 
 高级设置集中管理性能选项、诊断功能和数据清理。各项功能按需启用；排查问题时，应根据问题类型调整对应选项。
+
+## 实验性插件
+
+当前开发工作区在“设置 → 实验性功能 → 插件”提供总开关，默认关闭。启用后，桌面侧栏或移动导航显示“插件”页，可导入插件包并管理单个插件。总开关与单个插件启用状态分别控制可用性；操作步骤及节点、主题和 AI 配置的边界见[插件教程](/plugins/)。这部分能力在 beta2 标签之后加入，见[版本边界](/reference/versions)。
+
+## 更新源
+
+“设置 → 高级 → 更新源”可选择自动、GitHub 或蓝奏云，并同时影响手动与启动时检查。来源回退规则及安装方式见[关于与更新](about.md)。
 
 ## 显示与返回手势
 
@@ -20,7 +30,7 @@
 
 | 项目 | 用途 |
 | --- | --- |
-| 调试模式 | 应用调试相关行为与显示 |
+| 调试模式 | 启用一般信息和 FFmpeg 日志，并显示桌面侧栏日志入口；关闭时主要保留错误、警告、进度 |
 | 非常详细的日志 | 记录底层操作，建议排查时短期开启 |
 | 保存日志 | 将日志写到所选位置，需要目录可写 |
 | 查看日志 | 打开全局日志页 |
@@ -44,8 +54,8 @@
 
 ### 实现依据
 
-- [高级项目平台门控](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart#L1083-L1227)
-- [Android 刷新率实现](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/refresh_rate.dart#L5-L70)
-- [关闭预加载与日志设置](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart#L5812-L5897)
-- [频次重置边界](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart#L5989-L6036)
-- [两类清理](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart#L6925-L7103)
+- [高级与实验性设置入口](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart)：`_buildExperimentalPlugins`、`_buildUpdateSource`
+- [Android 刷新率实现](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/refresh_rate.dart)
+- [关闭预加载与日志设置](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart)
+- [频次重置边界](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart)
+- [两类清理](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart)

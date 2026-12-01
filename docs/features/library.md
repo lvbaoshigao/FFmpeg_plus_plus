@@ -1,4 +1,6 @@
-# 3.5 配置库与 FPPX 交换
+# 3.4 配置库与 FPPX 交换
+
+> 适用范围：本页按[当前开发工作区](/reference/versions)核实；已发布安装包的能力与入口请先核对版本边界。
 
 配置库管理可复用的节点配置与快捷配置，适用于重复执行相同流程的场景。FPPX 用于导入和导出这些配置。**配置文件不等同于媒体资源包或最终输出文件。** 在其他设备上使用时，仍须准备媒体、字体、字幕等依赖。
 
@@ -21,7 +23,7 @@
 5. 从兼容列表选择配置。应用会为目标文件创建流程副本，后续修改该文件的流程不会直接修改库中模板。
 6. 核对输出与参数，再加入队列。
 
-> **应用列表仅显示与当前文件兼容的配置。** 模板未显示不表示模板已丢失。媒体类型不匹配、图校验失败或快捷预设转换不完整等情况，均可能阻止应用。应返回配置库检查并修正后重试。
+> **应用列表仅显示与当前文件兼容的配置。** 模板未显示不表示模板已丢失。旧版节点条目尚未转换为新版副本、媒体类型不匹配、图校验失败或快捷预设转换不完整等情况，均可能阻止应用。应返回配置库检查并修正后重试。
 
 容器内文件的“应用到文件”只影响独立配置，容器整体运行仍用容器流程，见[项目与容器](project.md)。
 
@@ -34,6 +36,8 @@
 
 “旧版 FPPX 格式”与“没有节点图的传统配置”并不相同：旧版节点配置须先转换为新版副本，没有可用节点图的传统配置仍不能直接应用。快速模式 JSON 是独立的快捷配置格式，继续支持导入、编辑与应用。
 
+旧版只读预览及转换新版副本是 beta2 标签之后的开发行为，详见[版本边界](/reference/versions)。转换时可选择是否保留旧版条目；先确认新版副本已保存，再按需移除原条目。旧格式仍支持导入和按原格式导出；如需编辑或加密，应先转换新版副本。未知节点的“强制导入”不代表配置可以直接运行；仍须满足后续图校验、节点可用性及运行条件。
+
 ## 导出与加密
 
 导出时可填写介绍。新版支持 AES 加密，界面提供 AES-256（推荐）与 AES-128，并要求二次确认口令。**仅数据区被加密，介绍文本保持明文**；介绍中不应包含敏感信息。
@@ -42,12 +46,14 @@
 
 随后在系统保存界面选择目标位置。取消系统保存不会移除库中的配置。
 
+含插件节点的配置保存插件引用与参数，不会替接收设备安装插件。交换前请确认对方已安装并启用所需插件及兼容版本；详见[插件使用](/plugins/)。
+
 > **用户须妥善保管口令。** 本教程不提供遗忘口令的恢复方法。共享配置前，应与接收方确认软件版本及外部依赖。应用配置时，应优先检查兼容列表，避免依赖强制导入绕过兼容性提示。
 
 ### 实现依据
 
-- [新建格式与兼容说明](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/config_library_page.dart#L138-L239)
-- [模板深拷贝、类型及校验](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/saved_config_application.dart#L12-L68)
-- [导出与加密](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/config_library_page.dart#L636-L881)
-- [串行快捷配置导出](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/config_library_page.dart#L900-L940)
-- [项目导入目标与应用条件](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/project_page.dart#L1313-L1438)
+- [新建格式、旧版转换与导出](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/config_library_page.dart)：`_openEditor`、`_convertEntry`、`_ExportOptions`
+- [模板深拷贝、类型及校验](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/saved_config_application.dart)
+- [导出与加密](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/config_library_page.dart)
+- [串行快捷配置导出](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/config_library_page.dart)
+- [项目导入目标与应用条件](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/project_page.dart)

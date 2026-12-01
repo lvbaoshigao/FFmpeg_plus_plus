@@ -1,5 +1,7 @@
 # 1.3 下载与首次启动
 
+> 适用范围：本页按[当前开发工作区](/reference/versions)核实；已发布安装包的能力与入口请先核对版本边界。
+
 首次使用前，应安装与系统平台、处理器架构匹配的软件包，并验证原生后端、FFmpeg 与 ffprobe 的可用性。
 
 ## 选择安装包
@@ -24,7 +26,7 @@
 sudo apt install ./ffmpegpp_版本号_amd64.deb
 ```
 
-可使用 Tab 补全文件名；命令中的“版本号”为占位符，执行前必须替换。
+可使用 Tab 补全文件名；命令中的“版本号”为占位符，执行前必须替换。当前 Linux 打包配置还声明 GTK、FFmpeg 与 `libmpv2 | libmpv1` 运行依赖；其中 libmpv 用于编辑器音频预览。使用手动解包、旧安装包或其他发行版时，依赖是否齐全须另外核实，见[平台差异](../settings/platforms.md)。
 
 ## 1.4 验证处理环境
 
@@ -34,7 +36,7 @@ sudo apt install ./ffmpegpp_版本号_amd64.deb
 2. **原生后端**已连接，相关环境检查能够返回。
 3. **FFmpeg 与 ffprobe**均可用。
 
-桌面端缺少 FFmpeg 时，可以使用应用的安装助手，或按界面提供的压缩包导入方式准备环境。安装助手依系统调用 winget、常见 Linux 包管理器或 Homebrew；过程中需要网络，也可能需要系统授权。
+桌面端缺少 FFmpeg 时，可从设置 → 处理 → FFmpeg 打开安装助手。Windows 提供 Winget 或手动下载并导入 FFmpeg、ffprobe 两份 ZIP 的方式；Linux 使用 apt/dnf/pacman，macOS 使用已安装的 Homebrew。压缩包导入入口仅在 Windows 提供。安装过程需要网络，也可能需要系统授权。
 
 Android 的 FFmpeg、ffprobe 和原生后端随 APK 打包，通常无需单独安装可执行文件。
 

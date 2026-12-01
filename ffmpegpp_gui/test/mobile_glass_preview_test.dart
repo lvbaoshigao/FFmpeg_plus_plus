@@ -12,6 +12,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
+import 'helpers/wallpaper_wait.dart';
+
 const double _pixelRatio = 2;
 
 Future<String?> _loadPreviewFont() async {
@@ -200,14 +202,7 @@ void main() {
         ),
       ),
     );
-    final wallpaperDecoded = await tester.runAsync(() async {
-      await precacheImage(
-        wallpaperImageProvider(wallpaper.path, 393, 852, _pixelRatio),
-        tester.element(find.byType(AppShell)),
-      );
-      return true;
-    });
-    expect(wallpaperDecoded, isTrue);
+    await waitForAdmittedWallpaper(tester, wallpaper.absolute.path);
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
     expect(find.byType(AppShell), findsOneWidget);
     expect(find.text('Projects'), findsWidgets);
@@ -311,14 +306,7 @@ void main() {
     state.config.backgroundImage = flatBackground.absolute.path;
     state.refresh();
     await tester.pump();
-    final flatDecoded = await tester.runAsync(() async {
-      await precacheImage(
-        wallpaperImageProvider(flatBackground.path, 393, 852, _pixelRatio),
-        tester.element(find.byType(AppShell)),
-      );
-      return true;
-    });
-    expect(flatDecoded, isTrue);
+    await waitForAdmittedWallpaper(tester, flatBackground.absolute.path);
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
     expect(tester.takeException(), isNull);
     final flatPreview = await capture();

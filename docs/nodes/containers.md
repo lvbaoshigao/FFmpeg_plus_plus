@@ -1,5 +1,7 @@
 # 2.9 在容器中处理多个文件
 
+> 本页按当前开发工作区行为说明；新增能力不自动等同于已发布 beta2，版本证据见[版本参考](/reference/versions)。
+
 本章中的“容器”指项目中用于组织多个文件的对象，区别于MP4/MKV等媒体封装格式。仅在容器的节点编辑器中，工具箱才显示“合并媒体”和“图片合成视频”。
 
 ## 处理对象与前提条件
@@ -60,6 +62,6 @@
 
 ## 源码核对
 
-容器类别显隐见[工具箱](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart#L9140-L9162)，源媒体匹配和文件筛选见[连线检查](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart#L1491-L1512)及[筛选表单](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart#L3883-L3965)，合并字段和编号验证见[合并媒体编辑器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/concat_media_step_editor.dart#L18-L107)，图片序列字段见[图片合成视频](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/image_to_video_step_editor.dart#L18-L110)，文件/容器配置区别见[配置应用](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/saved_config_application.dart#L176-L185)。
+容器类别显隐见[工具箱](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart)，源媒体匹配和文件筛选见[连线检查](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart)及[筛选表单](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart)，合并字段和编号验证见[合并媒体编辑器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/concat_media_step_editor.dart)，图片序列字段见[图片合成视频](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/image_to_video_step_editor.dart)，文件/容器配置区别见[配置应用](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/saved_config_application.dart)。
 
 [上一节：图片与通用](image-common.md) · [下一节：逻辑](logic.md)

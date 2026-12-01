@@ -1,5 +1,7 @@
 # 2.6 视频节点及参数
 
+> 本页按当前开发工作区行为说明；新增能力不自动等同于已发布 beta2，版本证据见[版本参考](/reference/versions)。
+
 本页说明“视频”类别中当前可选的10个节点。使用前须将节点接入数据链，再设置参数；未连接至处理链的节点不参与处理。
 
 ## 节点选择参考
@@ -87,7 +89,7 @@
 
 默认帧率为30 fps。预设包含23.976、24、25、29.97、30、50、59.94、60，也支持自定义输入；界面标注为1–240 fps，实际输入检查要求大于0且不超过240。
 
-例如将目标帧率设为25后保存。节点会重新编码为恒定帧率，并保持音频；提高帧率通过补帧/重复帧处理实现，不能恢复原素材未记录的拍摄细节。
+例如将目标帧率设为25后保存。节点会重新编码为恒定帧率，并保持音频；提高或降低帧率按时间戳复制或丢弃帧，不能恢复原素材未记录的拍摄细节（不是光流插帧）。
 
 ## 视频去隔行
 
@@ -109,6 +111,6 @@
 
 ## 源码核对
 
-字段和默认值来自[音视频处理](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/av_process_step_editor.dart#L73-L101)、[字幕](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/subtitle_step_editor.dart#L27-L37)、[截取](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/clip_step_editor.dart#L38-L43)、[帧提取](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/frame_step_editor.dart#L36-L48)、[变速](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/speed_step_editor.dart#L18-L22)、[音频提取](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/extract_audio_step_editor.dart#L151-L169)、[帧率](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/video_frame_rate_step_editor.dart#L20-L80)、[去隔行](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/video_deinterlace_step_editor.dart#L30-L60)、[倒放](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/video_reverse_step_editor.dart#L20-L33)、[视频淡入淡出](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/video_fade_step_editor.dart#L37-L52)。
+字段和默认值来自[音视频处理](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/av_process_step_editor.dart)、[字幕](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/subtitle_step_editor.dart)、[截取](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/clip_step_editor.dart)、[帧提取](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/frame_step_editor.dart)、[变速](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/speed_step_editor.dart)、[音频提取](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/extract_audio_step_editor.dart)、[帧率](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/video_frame_rate_step_editor.dart)、[去隔行](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/video_deinterlace_step_editor.dart)、[倒放](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/video_reverse_step_editor.dart)、[视频淡入淡出](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/video_fade_step_editor.dart)。
 
 [上一节：画布](canvas.md) · [下一节：音频节点](audio.md)

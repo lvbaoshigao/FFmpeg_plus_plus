@@ -16,7 +16,15 @@ class PluginStepEditor extends StatefulWidget {
     required this.node,
     required this.isZh,
     required this.onChanged,
+    this.fileContext,
+    this.loadEditor,
+    this.hostEditable,
   });
+
+  /// Detached windows ask the authoritative host to invoke optional metadata.
+  final Future<Map<String, dynamic>> Function()? loadEditor;
+  final bool? hostEditable;
+  final Map<String, dynamic>? fileContext;
   final PipelineNode node;
   final bool isZh;
   final VoidCallback onChanged;
@@ -51,6 +59,8 @@ class _PluginStepEditorState extends State<PluginStepEditor> {
       node.pluginEnvelope['version'],
       PluginNodeCatalog.instance.revision,
       feature,
+      widget.fileContext,
+      widget.hostEditable,
     ]);
     if (_signature == signature) return;
     _signature = signature;
@@ -60,23 +70,38 @@ class _PluginStepEditorState extends State<PluginStepEditor> {
             .map((field) => field.toJson())
             .toList() ??
         [];
-    if (feature && node.pluginUnavailableReason == null) {
+    if (feature &&
+        (widget.hostEditable ?? (node.pluginUnavailableReason == null))) {
       unawaited(_loadOptionalEditor(generation));
     }
   }
 
   Future<void> _loadOptionalEditor(int generation) async {
     final node = widget.node;
-    final definition = node.pluginDefinition;
+    final definition =
+        node.pluginDefinition ??
+        (widget.loadEditor != null && widget.hostEditable == true
+            ? node.pluginDisplayDefinition
+            : null);
     if (definition == null) return;
     try {
       final manager = context.read<AppState>().plugins;
-      if (manager == null) return;
-      final response = await manager.invoke(node.pluginId, 'Node_editor_add', {
-        'api_version': 1,
-        'plugin_id': node.pluginId,
-        'node_id': node.pluginNodeId,
-      });
+      if (manager == null && widget.loadEditor == null) return;
+      final response = widget.loadEditor != null
+          ? await widget.loadEditor!()
+          : await manager!.invoke(node.pluginId, 'Node_editor_add', {
+              'api_version': 1,
+              'plugin_id': node.pluginId,
+              'node_id': node.pluginNodeId,
+              'file_context':
+                  widget.fileContext ??
+                  const {
+                    'schema_version': 1,
+                    'phase': 'design',
+                    'source': null,
+                    'input': null,
+                  },
+            });
       final raw = response['fields'];
       if (raw is! List || raw.length != definition.fields.length) return;
       final fields = <PluginFieldDefinition>[];
@@ -107,7 +132,7 @@ class _PluginStepEditorState extends State<PluginStepEditor> {
       }
       if (!mounted ||
           generation != _generation ||
-          node.pluginUnavailableReason != null) {
+          !(widget.hostEditable ?? (node.pluginUnavailableReason == null))) {
         return;
       }
       setState(() => _fields = fields.map((field) => field.toJson()).toList());
@@ -123,11 +148,16 @@ class _PluginStepEditorState extends State<PluginStepEditor> {
       (state) => state.config.pluginsEnabled,
     );
     final definition = node.pluginDisplayDefinition;
-    final ready = context.read<AppState>().plugins != null;
+    final ready =
+        widget.loadEditor != null || context.read<AppState>().plugins != null;
     final reason = !enabled
         ? (widget.isZh ? '实验性插件功能已关闭' : 'Experimental plugins are disabled')
         : !ready
         ? (widget.isZh ? '插件服务尚未就绪' : 'Plugin service is not ready')
+        : widget.hostEditable == false
+        ? (widget.isZh ? '插件未启用或不兼容' : 'Plugin unavailable or incompatible')
+        : widget.hostEditable == true
+        ? null
         : node.pluginUnavailableReason;
     final rawValues = node.params['values'];
     final values =
@@ -171,13 +201,21 @@ class _PluginStepEditorState extends State<PluginStepEditor> {
           fields: _fields,
           values: values,
           language: widget.isZh ? 'zh' : 'en',
-          enabled: enabled && ready && node.pluginCompatibilityIssue == null,
+          enabled:
+              enabled &&
+              ready &&
+              (widget.hostEditable ?? (node.pluginCompatibilityIssue == null)),
           onChanged: (next) {
-            final live = node.pluginDefinition;
+            final live =
+                node.pluginDefinition ??
+                (widget.loadEditor != null && widget.hostEditable == true
+                    ? node.pluginDisplayDefinition
+                    : null);
             if (live == null ||
                 !enabled ||
                 !ready ||
-                node.pluginCompatibilityIssue != null) {
+                !(widget.hostEditable ??
+                    (node.pluginCompatibilityIssue == null))) {
               return;
             }
             try {
@@ -189,6 +227,126 @@ class _PluginStepEditorState extends State<PluginStepEditor> {
           },
         ),
       ],
+    );
+  }
+}
+
+/// Host-owned naming and color controls shared by all node property surfaces.
+class NodeCustomizationFooter extends StatelessWidget {
+  const NodeCustomizationFooter({
+    super.key,
+    required this.node,
+    required this.isZh,
+    required this.onChanged,
+  });
+  final PipelineNode node;
+  final bool isZh;
+  final VoidCallback onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final nodeName = node.params['node_name'] as String? ?? '';
+    final nodeColorVal = node.params['node_color'] as int?;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: cs.surfaceContainerHighest.withAlpha(40),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              isZh ? '自定义' : 'Custom',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: cs.outline,
+              ),
+            ),
+            const SizedBox(height: 6),
+            TextFormField(
+              key: ValueKey('${node.id}_node_name'),
+              initialValue: nodeName,
+              decoration: InputDecoration(
+                labelText: isZh ? '节点名称' : 'Node Name',
+                labelStyle: TextStyle(fontSize: 11, color: cs.outline),
+                hintText: isZh ? '可选，显示在节点右下角' : 'Optional, shown bottom-right',
+                hintStyle: TextStyle(fontSize: 10, color: cs.outline),
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(6),
+                ),
+              ),
+              style: TextStyle(fontSize: 12, color: cs.onSurface),
+              onChanged: (v) {
+                node.params['node_name'] = v;
+                onChanged();
+              },
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Text(
+                  isZh ? '颜色: ' : 'Color: ',
+                  style: TextStyle(fontSize: 11, color: cs.outline),
+                ),
+                const SizedBox(width: 4),
+                for (final c in [
+                  null,
+                  0xFFEF4444,
+                  0xFF3B82F6,
+                  0xFF10B981,
+                  0xFFF59E0B,
+                  0xFF8B5CF6,
+                ])
+                  Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: GestureDetector(
+                      key: ValueKey('${node.id}_node_color_${c ?? 'default'}'),
+                      onTap: () {
+                        if (c == null) {
+                          node.params.remove('node_color');
+                        } else {
+                          node.params['node_color'] = c;
+                        }
+                        onChanged();
+                      },
+                      child: Container(
+                        width: 18,
+                        height: 18,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: c != null
+                              ? Color(c)
+                              : cs.surfaceContainerHighest,
+                          border: Border.all(
+                            color:
+                                nodeColorVal == c ||
+                                    (c == null && nodeColorVal == null)
+                                ? cs.onSurface
+                                : Colors.transparent,
+                            width: 2,
+                          ),
+                        ),
+                        child: c == null
+                            ? Icon(Icons.block, size: 10, color: cs.outline)
+                            : null,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

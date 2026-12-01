@@ -63,7 +63,10 @@ Map<String, dynamic> _manifest({
   'permissions': ?permissions,
   'limits': {'memory_mb': 16, 'time_ms': timeMs, 'fuel': 1000000},
 };
-Uint8List _package(Map<String, dynamic> manifest) {
+Uint8List _package(
+  Map<String, dynamic> manifest, {
+  Map<String, List<int>> files = const {},
+}) {
   final archive = Archive();
   final bytes = utf8.encode(jsonEncode(manifest));
   archive.addFile(ArchiveFile('manifest.json', bytes.length, bytes));
@@ -77,8 +80,35 @@ Uint8List _package(Map<String, dynamic> manifest) {
     const pngHeader = [137, 80, 78, 71, 13, 10, 26, 10];
     archive.addFile(ArchiveFile(icon, pngHeader.length, pngHeader));
   }
+  for (final entry in files.entries) {
+    archive.addFile(ArchiveFile(entry.key, entry.value.length, entry.value));
+  }
   return Uint8List.fromList(ZipEncoder().encode(archive));
 }
+
+Map<String, dynamic> _withSettings(Map<String, dynamic> manifest) =>
+    manifest
+      ..['settings'] = {
+        'schema_version': 1,
+        'fields': [
+          {
+            'key': 'count',
+            'label': 'Count',
+            'type': 'integer',
+            'default': 2,
+            'min': 1,
+            'max': 10,
+          },
+          {
+            'key': 'mode',
+            'label': 'Mode',
+            'type': 'select',
+            'default': 'soft',
+            'options': ['soft', 'hard'],
+          },
+          {'key': 'title', 'label': 'Title', 'type': 'string', 'default': ''},
+        ],
+      };
 
 Matcher _code(String value) =>
     isA<PluginException>().having((error) => error.code, 'code', value);
@@ -121,6 +151,7 @@ class _FailingStorage extends PluginStorage {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late Directory root;
   late _Runtime runtime;
   late PluginNodeCatalog catalog;
@@ -141,6 +172,378 @@ void main() {
     manager.dispose();
     await root.delete(recursive: true);
   });
+
+  test(
+    'host settings are isolated, immutable and validated while disabled',
+    () async {
+      await manager.installPackage(
+        _package(_withSettings(_manifest(module: false))),
+      );
+      const other = 'org.example.other';
+      await manager.installPackage(
+        _package(_withSettings(_manifest(id: other, module: false))),
+      );
+      expect(manager.readSettings(_id), {
+        'count': 2,
+        'mode': 'soft',
+        'title': '',
+      });
+      final updated = await manager.updateSettings(_id, {
+        'count': 5,
+        'title': 'kept',
+      });
+      expect(updated, {'count': 5, 'mode': 'soft', 'title': 'kept'});
+      expect(manager.readSettings(other)['count'], 2);
+      expect(() => updated['count'] = 9, throwsUnsupportedError);
+      for (final values in [
+        <String, dynamic>{'unknown': 1},
+        {'count': 11},
+        {'count': 1.5},
+        {'mode': 'bad'},
+        {'title': null},
+      ]) {
+        await expectLater(
+          manager.updateSettings(_id, values),
+          throwsFormatException,
+        );
+        expect(manager.readSettings(_id), updated);
+      }
+      expect(await manager.resetSettings(_id), {
+        'count': 2,
+        'mode': 'soft',
+        'title': '',
+      });
+      expect(manager.plugin(_id)!.enabled, isFalse);
+    },
+  );
+
+  test(
+    'settings survive disabling and restart, and uninstall removes them',
+    () async {
+      final manifest = _withSettings(_manifest());
+      runtime.metadata = manifest;
+      await manager.installPackage(_package(manifest));
+      await manager.setFeatureEnabled(true);
+      await manager.setEnabled(_id, true);
+      await manager.updateSettings(_id, {'count': 6});
+      await manager.setEnabled(_id, false);
+      manager.dispose();
+      manager = PluginManager(
+        root: root,
+        runtime: runtime,
+        appVersion: '6.0.0-beta2',
+        catalog: catalog,
+      );
+      await manager.initialize();
+      expect(manager.readSettings(_id)['count'], 6);
+      await manager.uninstall(_id);
+      await manager.installPackage(_package(manifest));
+      expect(manager.readSettings(_id)['count'], 2);
+    },
+  );
+
+  test(
+    'upgrade and rollback keep compatible values and replace changed schema values',
+    () async {
+      await manager.installPackage(
+        _package(_withSettings(_manifest(module: false))),
+      );
+      await manager.updateSettings(_id, {
+        'count': 8,
+        'mode': 'hard',
+        'title': 'keep me',
+      });
+      final upgraded = _withSettings(
+        _manifest(module: false, version: '2.0.0'),
+      );
+      final fields = (upgraded['settings'] as Map)['fields'] as List;
+      fields[0]['max'] = 4;
+      fields[0]['default'] = 3;
+      fields[1]['options'] = ['soft', 'new'];
+      fields[1]['default'] = 'new';
+      fields.add({
+        'key': 'flag',
+        'label': 'Flag',
+        'type': 'boolean',
+        'default': true,
+      });
+      await manager.installPackage(_package(upgraded));
+      expect(manager.readSettings(_id), {
+        'count': 3,
+        'mode': 'new',
+        'title': 'keep me',
+        'flag': true,
+      });
+      await manager.rollback(_id);
+      expect(manager.readSettings(_id), {
+        'count': 3,
+        'mode': 'soft',
+        'title': 'keep me',
+      });
+    },
+  );
+
+  test(
+    'settings commit failure keeps both the published and persisted value',
+    () async {
+      manager.dispose();
+      final storage = _FailingStorage(root);
+      manager = PluginManager(
+        root: root,
+        runtime: runtime,
+        appVersion: '6.0.0-beta2',
+        catalog: catalog,
+        storage: storage,
+      );
+      await manager.initialize();
+      await manager.installPackage(
+        _package(_withSettings(_manifest(module: false))),
+      );
+      await manager.updateSettings(_id, {'count': 4});
+      storage.failSave = true;
+      await expectLater(
+        manager.updateSettings(_id, {'count': 9}),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(manager.readSettings(_id)['count'], 4);
+      expect((await storage.load()).single.settings['count'], 4);
+    },
+  );
+
+  test(
+    'logical invocation fixes host settings and overrides forged settings and capabilities',
+    () async {
+      final manifest = _withSettings(_manifest());
+      runtime.metadata = manifest;
+      await manager.installPackage(_package(manifest));
+      await manager.setFeatureEnabled(true);
+      await manager.setEnabled(_id, true);
+      final observed = <int>[];
+      runtime.callback = (entry, request) async {
+        observed.add(request['settings']['count'] as int);
+        expect(
+          request['host']['capabilities'],
+          PluginHostCapabilities.toJson()['capabilities'],
+        );
+        if (!request.containsKey('continuation')) {
+          await manager.updateSettings(_id, {'count': 7});
+          request['settings']['count'] = 999;
+          return {
+            'host_request': {
+              'id': 'read',
+              'method': 'file.read',
+              'path': 'absent',
+            },
+            'continuation': 1,
+          };
+        }
+        return {'operation': 'audio.volume', 'decibels': 2};
+      };
+      await manager.invoke(_id, 'Node_execute', {
+        ..._request(),
+        'settings': Object(),
+        'host': {
+          'capabilities': ['shell.v1'],
+        },
+      });
+      expect(observed, [2, 2]);
+      expect(manager.readSettings(_id)['count'], 7);
+      observed.clear();
+      await manager.invoke(_id, 'Node_execute', _request());
+      expect(observed, [7, 7]);
+    },
+  );
+
+  test('settings have a host byte budget before registry mutation', () async {
+    final manifest = _manifest(module: false)
+      ..['settings'] = {
+        'schema_version': 1,
+        'fields': List.generate(
+          5,
+          (i) => {
+            'key': 'text$i',
+            'label': 'Text',
+            'type': 'string',
+            'default': '',
+          },
+        ),
+      };
+    await manager.installPackage(_package(manifest));
+    await expectLater(
+      manager.updateSettings(_id, {
+        for (var i = 0; i < 5; i++) 'text$i': 'a' * 16384,
+      }),
+      throwsA(_code('settings_size')),
+    );
+    expect(manager.readSettings(_id).values, everyElement(''));
+  });
+
+  test(
+    'unknown required capabilities reject inspect and install without executing',
+    () async {
+      final bytes = _package(
+        _manifest()..['required_capabilities'] = ['future.v2'],
+      );
+      await expectLater(
+        manager.inspectPackage(bytes),
+        throwsA(_code('capability_unavailable')),
+      );
+      await expectLater(
+        manager.installPackage(bytes),
+        throwsA(_code('capability_unavailable')),
+      );
+      expect(manager.plugins, isEmpty);
+      expect(runtime.entries, isEmpty);
+    },
+  );
+
+  test(
+    'package assets are byte bounded and reject arbitrary paths and symlinks',
+    () async {
+      await manager.installPackage(
+        _package(
+          _manifest(module: false),
+          files: {
+            'assets/note.txt': [1, 2, 3],
+          },
+        ),
+      );
+      expect(await manager.readPackageAsset(_id, 'assets/note.txt'), [1, 2, 3]);
+      await expectLater(
+        manager.readPackageAsset(_id, 'assets/note.txt', maxBytes: 2),
+        throwsA(isA<PluginException>()),
+      );
+      for (final path in [
+        '../registry.json',
+        '/etc/passwd',
+        r'C:\file',
+        'assets/../note.txt',
+      ]) {
+        await expectLater(
+          manager.readPackageAsset(_id, path),
+          throwsA(isA<PluginException>()),
+        );
+      }
+      expect(
+        () => manager.readPackageAsset(
+          _id,
+          'assets/note.txt',
+          maxBytes: 16 * 1024 * 1024 + 1,
+        ),
+        throwsA(_code('resource_size')),
+      );
+      final storage = PluginStorage(root);
+      await storage.initialize();
+      final record = (await storage.load()).single;
+      final asset = File(
+        '${root.path}/packages/${record.version.directoryName}/assets/note.txt',
+      );
+      await asset.delete();
+      await Link(asset.path).create('${root.path}/registry.json');
+      await expectLater(
+        manager.readPackageAsset(_id, 'assets/note.txt'),
+        throwsA(_code('unsafe_storage')),
+      );
+    },
+  );
+
+  for (final extension in <String, dynamic>{
+    'default_color': '#112233',
+    'output_policy': 'optional',
+    'category': 'analyze',
+    'connection_rules': {
+      'upstream': {
+        'deny': [
+          {'category': 'control'},
+        ],
+      },
+    },
+  }.entries) {
+    test('metadata cannot omit declared ${extension.key}', () async {
+      final manifest = _manifest();
+      ((manifest['Node_info'] as List).single as Map)[extension.key] =
+          extension.value;
+      await manager.installPackage(_package(manifest));
+      await manager.setFeatureEnabled(true);
+      await expectLater(
+        manager.setEnabled(_id, true),
+        throwsA(_code('metadata_mismatch')),
+      );
+      expect(catalog.lookup(_id, 'volume'), isNull);
+    });
+  }
+
+  test(
+    'inspection and installation reject absent and forged declared wallpapers',
+    () async {
+      final manifest = _manifest(module: false)
+        ..['themes'] = [
+          {
+            'kind': 'ffmpegpp.theme',
+            'schema_version': 1,
+            'id': 'paper',
+            'name': {'en': 'Paper'},
+            'values': <String, dynamic>{},
+            'wallpaper': {'path': 'assets/paper.png'},
+          },
+        ];
+      final missing = _package(manifest);
+      await expectLater(
+        manager.inspectPackage(missing),
+        throwsA(_code('invalid_wallpaper')),
+      );
+      await expectLater(
+        manager.installPackage(missing),
+        throwsA(_code('invalid_wallpaper')),
+      );
+      final forged = _package(
+        manifest,
+        files: {
+          'assets/paper.png': [137, 80, 78, 71, 13, 10, 26, 10],
+        },
+      );
+      await expectLater(
+        manager.inspectPackage(forged),
+        throwsA(_code('invalid_wallpaper')),
+      );
+      await expectLater(
+        manager.installPackage(forged),
+        throwsA(_code('invalid_wallpaper')),
+      );
+      expect(manager.plugins, isEmpty);
+      expect(runtime.entries, isEmpty);
+    },
+  );
+
+  test(
+    'real static wallpaper passes inspection and installs as a bounded package asset',
+    () async {
+      final manifest = _manifest(module: false)
+        ..['themes'] = [
+          {
+            'kind': 'ffmpegpp.theme',
+            'schema_version': 1,
+            'id': 'paper',
+            'name': {'en': 'Paper'},
+            'values': <String, dynamic>{},
+            'wallpaper': {'path': 'assets/paper.png'},
+          },
+        ];
+      final png = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACXBIWXMAAAABAAAAAQBPJcTWAAAAD0lEQVR4nGNgYPgHRmAKABfeA/n0AEaqAAAAAElFTkSuQmCC',
+      );
+      final bytes = _package(manifest, files: {'assets/paper.png': png});
+      expect(
+        (await manager.inspectPackage(bytes)).manifest.themes,
+        hasLength(1),
+      );
+      expect(manager.plugins, isEmpty);
+      await manager.installPackage(bytes);
+      expect(await manager.readPackageAsset(_id, 'assets/paper.png'), png);
+      expect(manager.plugin(_id)!.enabled, isFalse);
+      expect(runtime.entries, isEmpty);
+    },
+  );
 
   test(
     'installation is disabled, inspection never executes and data packages work without WASM',
@@ -210,7 +613,11 @@ void main() {
       await manager.setEnabled(_id, true);
       expect(requests, hasLength(2));
       for (final request in requests) {
-        expect(request['host'], {'language': 'zh', 'locale': 'zh-Hant-TW'});
+        expect(request['host'], {
+          'language': 'zh',
+          'locale': 'zh-Hant-TW',
+          ...PluginHostCapabilities.toJson(),
+        });
       }
       await manager.invoke(_id, 'Node_editor_add', {'node_id': 'volume'});
       currentLocale = 'en-US';
@@ -228,6 +635,7 @@ void main() {
         'operations': ['audio.volume'],
         'language': 'en',
         'locale': 'en-US',
+        ...PluginHostCapabilities.toJson(),
       });
       expect(manager.locale, 'en-US');
       currentLocale = 'bad locale';

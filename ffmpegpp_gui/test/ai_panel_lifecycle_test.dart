@@ -89,12 +89,20 @@ class _ChatServer {
       if (!started.isCompleted) started.complete();
       await release.future;
       if (tools.isNotEmpty) {
-        // Exercise the SDK's native function-call completion path.
+        // Real native calls, including IDs/names. Incomplete calls must never
+        // be regenerated and executed as a different model response.
         chunk({
           'tool_calls': [
-            {
-              'function': {'arguments': '{}'},
-            },
+            for (var i = 0; i < tools.length; i++)
+              {
+                'index': i,
+                'id': 'call-$i',
+                'type': 'function',
+                'function': {
+                  'name': 'pipeline_tool',
+                  'arguments': jsonEncode(tools[i]),
+                },
+              },
           ],
         });
         chunk({}, 'tool_calls');
@@ -487,9 +495,69 @@ void main() {
     },
   );
 
+  testWidgets(
+    'standalone JSON branch preserves same-type existing nodes and IDs',
+    (tester) async {
+      state.config.aiAutoExecute = true;
+      tester.view.physicalSize = const Size(1600, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      server.graphResponse =
+          '[MODE:modify]\n${String.fromCharCode(96) * 3}json\n${jsonEncode({
+            'nodes': [
+              {'id': 's', 'type': 'start'},
+              {
+                'id': 'e',
+                'type': 'avProcess',
+                'params': {'crf': 38},
+              },
+              {'id': 'o', 'type': 'output'},
+            ],
+            'connections': [
+              {'from': 's', 'to': 'e'},
+              {'from': 'e', 'to': 'o'},
+            ],
+          })}\n${String.fromCharCode(96) * 3}';
+      await _mount(tester, state);
+      final original = state.observedGraph!.deepCopy();
+      final encoderId = original.nodes
+          .singleWhere((n) => n.type == PipelineStepType.avProcess)
+          .id;
+      await _open(tester);
+      await _send(tester, server);
+      await _finish(tester, server);
+      final graph = state.observedGraph!;
+      expect(graph.nodes.length, 6);
+      expect(graph.connections.length, 4);
+      expect(
+        graph.nodes.singleWhere((n) => n.id == encoderId).params['crf'],
+        23,
+      );
+      expect(
+        graph.nodes
+            .where((n) => n.type == PipelineStepType.avProcess)
+            .map((n) => n.params['crf']),
+        containsAll([23, 38]),
+      );
+      expect(
+        original.connections.every(
+          (old) => graph.connections.any(
+            (c) =>
+                c.id == old.id &&
+                c.fromNodeId == old.fromNodeId &&
+                c.toNodeId == old.toNodeId,
+          ),
+        ),
+        true,
+      );
+      await _unmount(tester);
+    },
+  );
+
   testWidgets('JSON graph application commits typed parameters to AppState', (
     tester,
   ) async {
+    state.config.aiAutoExecute = true;
     tester.view.physicalSize = const Size(1600, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);

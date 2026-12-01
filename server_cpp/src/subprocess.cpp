@@ -16,6 +16,9 @@
 #include <tlhelp32.h>
 #else
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <signal.h>
@@ -74,21 +77,39 @@ static void closePipeHandle(HANDLE& handle) {
     handle = nullptr;
 }
 
+// Closing the retained job handle is a final host-exit safety net. Explicitly
+// terminate and wait for active members on ordinary completion as well, so a
+// child that spawned helpers cannot outlive the direct process.
+static void terminateAndCloseJob(HANDLE& job) noexcept {
+    if (!job || job == INVALID_HANDLE_VALUE) return;
+    TerminateJobObject(job, 1);
+    const ULONGLONG deadline = GetTickCount64() + 3000;
+    do {
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info = {};
+        if (QueryInformationJobObject(job, JobObjectBasicAccountingInformation,
+                                      &info, sizeof(info), nullptr) && info.ActiveProcesses == 0) break;
+        Sleep(1);
+    } while (GetTickCount64() < deadline);
+    closePipeHandle(job); // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+}
+
 // These references keep every handle covered if an output allocation throws.
 // Caller callbacks are never invoked from cleanup.
 class WindowsChildResources {
 public:
     WindowsChildResources(PROCESS_INFORMATION& process, HANDLE& stdoutRead, HANDLE& stdoutWrite,
-                          HANDLE& stderrRead, HANDLE& stderrWrite, HANDLE& input) noexcept
+                          HANDLE& stderrRead, HANDLE& stderrWrite, HANDLE& input, HANDLE& job) noexcept
         : process_(process), stdoutRead_(stdoutRead), stdoutWrite_(stdoutWrite),
-          stderrRead_(stderrRead), stderrWrite_(stderrWrite), input_(input) {}
+          stderrRead_(stderrRead), stderrWrite_(stderrWrite), input_(input), job_(job) {}
     WindowsChildResources(const WindowsChildResources&) = delete;
     WindowsChildResources& operator=(const WindowsChildResources&) = delete;
     ~WindowsChildResources() noexcept {
         if (process_.hProcess && WaitForSingleObject(process_.hProcess, 0) == WAIT_TIMEOUT) {
+            if (job_) TerminateJobObject(job_, 1);
             TerminateProcess(process_.hProcess, 1);
             WaitForSingleObject(process_.hProcess, 3000);
         }
+        terminateAndCloseJob(job_);
         closePipeHandle(process_.hProcess);
         closePipeHandle(process_.hThread);
         closePipeHandle(stdoutRead_);
@@ -99,14 +120,14 @@ public:
     }
 private:
     PROCESS_INFORMATION& process_;
-    HANDLE &stdoutRead_, &stdoutWrite_, &stderrRead_, &stderrWrite_, &input_;
+    HANDLE &stdoutRead_, &stdoutWrite_, &stderrRead_, &stderrWrite_, &input_, &job_;
 };
 
 // bInheritHandles alone also inherits unrelated workers' pipe writers (and
 // arbitrary inheritable host handles). Restrict inheritance to this child's
 // three standard handles, even when other threads launch processes concurrently.
 static bool createChildProcess(wchar_t* command, HANDLE output, HANDLE error,
-                               HANDLE input, PROCESS_INFORMATION& process) noexcept {
+                               HANDLE input, HANDLE job, PROCESS_INFORMATION& process) noexcept {
     SIZE_T bytes = 0;
     InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
     if (!bytes) return false;
@@ -128,13 +149,18 @@ static bool createChildProcess(wchar_t* command, HANDLE output, HANDLE error,
         si.StartupInfo.hStdInput = input;
         si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
         si.lpAttributeList = attributes;
+        // Keep the initial thread suspended until the process is assigned to its
+        // kill-on-close job; otherwise it could spawn an unowned descendant first.
         created = CreateProcessW(nullptr, command, nullptr, nullptr, TRUE,
-            CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr,
+            CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED, nullptr, nullptr,
             &si.StartupInfo, &process);
     }
     DeleteProcThreadAttributeList(attributes);
     HeapFree(GetProcessHeap(), 0, attributes);
-    return created != FALSE;
+    if (!created) return false;
+    if (!job || !AssignProcessToJobObject(job, process.hProcess)) return false;
+    if (ResumeThread(process.hThread) == static_cast<DWORD>(-1)) return false;
+    return true;
 }
 
 struct ReaderCompletion {
@@ -287,8 +313,16 @@ ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_s
     HANDLE hStdoutRead = nullptr, hStdoutWrite = nullptr;
     HANDLE hStderrRead = nullptr, hStderrWrite = nullptr;
     HANDLE hNul = nullptr;
+    HANDLE hJob = CreateJobObjectW(nullptr, nullptr);
+    if (!hJob) { result.exit_code = -1; return result; }
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION jobLimits = {};
+    jobLimits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!SetInformationJobObject(hJob, JobObjectExtendedLimitInformation,
+                                 &jobLimits, sizeof(jobLimits))) {
+        closePipeHandle(hJob); result.exit_code = -1; return result;
+    }
     PROCESS_INFORMATION pi = {};
-    WindowsChildResources resources(pi, hStdoutRead, hStdoutWrite, hStderrRead, hStderrWrite, hNul);
+    WindowsChildResources resources(pi, hStdoutRead, hStdoutWrite, hStderrRead, hStderrWrite, hNul, hJob);
     if (!CreatePipe(&hStdoutRead, &hStdoutWrite, &sa, 0) ||
         !CreatePipe(&hStderrRead, &hStderrWrite, &sa, 0)) {
         closePipeHandle(hStdoutRead);
@@ -304,7 +338,7 @@ ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_s
     hNul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
                        &sa, OPEN_EXISTING, 0, nullptr);
     if (hNul == INVALID_HANDLE_VALUE) return result;
-    const bool ok = createChildProcess(cmdBuf.data(), hStdoutWrite, hStderrWrite, hNul, pi);
+    const bool ok = createChildProcess(cmdBuf.data(), hStdoutWrite, hStderrWrite, hNul, hJob, pi);
     closePipeHandle(hNul);
     closePipeHandle(hStdoutWrite);
     closePipeHandle(hStderrWrite);
@@ -374,6 +408,10 @@ ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_s
         }
         Sleep(10);
     }
+
+    // The direct process may exit while a helper remains in the assigned job.
+    // Terminate and reap every remaining member before bounded pipe draining.
+    terminateAndCloseJob(hJob);
 
     // 兜底排空：与主循环保持同一上限，避免子进程在被 kill 前疯狂输出导致无界累积（L-6）
     // [FIX H-9] 先 PeekNamedPipe 探测可读数据量，避免写端被孙进程持有导致 ReadFile
@@ -458,8 +496,16 @@ ProcessResult Subprocess::runWithProgress(
     HANDLE hStdoutRead = nullptr, hStdoutWrite = nullptr;
     HANDLE hStderrRead = nullptr, hStderrWrite = nullptr;
     HANDLE hNul = nullptr;
+    HANDLE hJob = CreateJobObjectW(nullptr, nullptr);
+    if (!hJob) { result.exit_code = -1; return result; }
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION jobLimits = {};
+    jobLimits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!SetInformationJobObject(hJob, JobObjectExtendedLimitInformation,
+                                 &jobLimits, sizeof(jobLimits))) {
+        closePipeHandle(hJob); result.exit_code = -1; return result;
+    }
     PROCESS_INFORMATION pi = {};
-    WindowsChildResources resources(pi, hStdoutRead, hStdoutWrite, hStderrRead, hStderrWrite, hNul);
+    WindowsChildResources resources(pi, hStdoutRead, hStdoutWrite, hStderrRead, hStderrWrite, hNul, hJob);
     if (!CreatePipe(&hStdoutRead, &hStdoutWrite, &sa, 0) ||
         !CreatePipe(&hStderrRead, &hStderrWrite, &sa, 0)) {
         closePipeHandle(hStdoutRead);
@@ -475,7 +521,7 @@ ProcessResult Subprocess::runWithProgress(
     hNul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
                        &sa, OPEN_EXISTING, 0, nullptr);
     if (hNul == INVALID_HANDLE_VALUE) return result;
-    const bool ok = createChildProcess(cmdBuf.data(), hStdoutWrite, hStderrWrite, hNul, pi);
+    const bool ok = createChildProcess(cmdBuf.data(), hStdoutWrite, hStderrWrite, hNul, hJob, pi);
     closePipeHandle(hStdoutWrite);
     closePipeHandle(hStderrWrite);
     closePipeHandle(hNul);
@@ -648,6 +694,8 @@ ProcessResult Subprocess::runWithProgress(
         WaitForSingleObject(pi.hProcess, 3000);
         result.exit_code = -1;
     }
+    // End the whole job, including any descendant that outlived the direct child.
+    terminateAndCloseJob(hJob);
     // Let both readers consume buffered tail bytes after a normal exit. A
     // descendant retaining a writer must still not keep joins alive forever.
     if (result.exit_code != -1) {
@@ -740,23 +788,27 @@ static int createCloexecPipe(int fds[2]) {
 }
 
 // Covers throwing output allocations as well as early parent-side failures.
-// Destruction performs no allocation and never invokes caller callbacks.
+// The child creates a private process group before exec; retain its PGID separately
+// so descendants are killed even after the direct child has been reaped.
 class PosixChildResources {
 public:
-    PosixChildResources(pid_t pid, int stdoutFd, int stderrFd) noexcept
-        : pid_(pid), stdoutFd_(stdoutFd), stderrFd_(stderrFd) {}
+    PosixChildResources(pid_t pid, pid_t pgid, int stdoutFd, int stderrFd) noexcept
+        : pid_(pid), pgid_(pgid), stdoutFd_(stdoutFd), stderrFd_(stderrFd) {}
     PosixChildResources(const PosixChildResources&) = delete;
     PosixChildResources& operator=(const PosixChildResources&) = delete;
     ~PosixChildResources() noexcept {
         if (pid_ > 0) {
-            pid_t waited;
-            do { waited = waitpid(pid_, nullptr, WNOHANG); } while (waited < 0 && errno == EINTR);
-            if (waited == 0) {
-                kill(pid_, SIGKILL);
-                while (waitpid(pid_, nullptr, 0) < 0 && errno == EINTR) {}
-            }
+            terminateGroup();
+            while (waitpid(pid_, nullptr, 0) < 0 && errno == EINTR) {}
         }
         closePipes();
+    }
+    void terminateGroup() noexcept {
+        if (pgid_ > 0) {
+            kill(-pgid_, SIGCONT);
+            kill(-pgid_, SIGKILL);
+        }
+        if (pid_ > 0) kill(pid_, SIGKILL);
     }
     void reaped() noexcept { pid_ = -1; }
     void closePipes() noexcept {
@@ -765,12 +817,32 @@ public:
     }
 private:
     pid_t pid_;
+    const pid_t pgid_;
     int stdoutFd_, stderrFd_;
 };
+
+// WNOWAIT leaves the direct child as a zombie until its process group has been
+// signalled, preventing the numeric PGID from being reused before cleanup.
+static bool childExitedWithoutReaping(pid_t pid) noexcept {
+    siginfo_t info = {};
+    int rc;
+    do { rc = waitid(P_PID, static_cast<id_t>(pid), &info, WEXITED | WNOHANG | WNOWAIT); }
+    while (rc < 0 && errno == EINTR);
+    return rc == 0 && info.si_pid == pid;
+}
 
 static bool setNonblocking(int fd) {
     const int flags = fcntl(fd, F_GETFL);
     return flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
+}
+
+// The POSIX parent owns a dedicated process group. On Linux the supervisor
+// catches parent-death notification and kills the whole group, including the
+// exec'd media worker and any descendants it created.
+static void parentDeathKillProcessGroup(int) noexcept {
+    const pid_t ownPid = getpid();
+    kill(-ownPid, SIGKILL);
+    _exit(127);
 }
 
 // A descendant may retain a pipe writer after the direct child exits.
@@ -799,6 +871,7 @@ ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_s
         return result;
     }
 
+    const pid_t parentPid = getpid();
     pid_t pid = fork();
     if (pid < 0) {
         closeFd(stdout_pipe[0]); closeFd(stdout_pipe[1]);
@@ -808,7 +881,17 @@ ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_s
     }
 
     if (pid == 0) {
-        // 子进程
+        // Establish ownership before exec. Linux additionally kills the direct
+        // child if the host disappears, with a parent-PID recheck for the fork /
+        // prctl race.
+        if (setpgid(0, 0) != 0) _exit(127);
+#ifdef __linux__
+        if (prctl(PR_SET_PDEATHSIG, SIGTERM) != 0 || getppid() != parentPid) _exit(127);
+        struct sigaction parentDeathAction = {};
+        parentDeathAction.sa_handler = parentDeathKillProcessGroup;
+        sigemptyset(&parentDeathAction.sa_mask);
+        if (sigaction(SIGTERM, &parentDeathAction, nullptr) != 0) _exit(127);
+#endif
         close(stdout_pipe[0]);
         close(stderr_pipe[0]);
         if (dup2(stdout_pipe[1], STDOUT_FILENO) < 0 ||
@@ -820,7 +903,19 @@ ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_s
         if (devnull < 0 || dup2(devnull, STDIN_FILENO) < 0) _exit(127);
         if (devnull != STDIN_FILENO) close(devnull);
 
-        execvp(argv[0], argv.data());
+        // Keep a tiny supervisor as the process-group leader. If the host exits,
+        // Linux delivers SIGTERM here and its handler kills every group member.
+        const pid_t worker = fork();
+        if (worker < 0) _exit(127);
+        if (worker == 0) {
+            execvp(argv[0], argv.data());
+            _exit(127);
+        }
+        int workerStatus = 0;
+        pid_t waited;
+        do { waited = waitpid(worker, &workerStatus, 0); } while (waited < 0 && errno == EINTR);
+        if (waited == worker && WIFEXITED(workerStatus)) _exit(WEXITSTATUS(workerStatus));
+        if (waited == worker && WIFSIGNALED(workerStatus)) _exit(128 + WTERMSIG(workerStatus));
         _exit(127);
     }
 
@@ -828,7 +923,13 @@ ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_s
     close(stdout_pipe[1]);
     close(stderr_pipe[1]);
 
-    PosixChildResources resources(pid, stdout_pipe[0], stderr_pipe[0]);
+    PosixChildResources resources(pid, pid, stdout_pipe[0], stderr_pipe[0]);
+    // The child calls setpgid before exec. The parent-side attempt closes the
+    // scheduling race; EACCES means exec already happened, ESRCH means it exited.
+    if (setpgid(pid, pid) != 0 && errno != EACCES && errno != ESRCH) {
+        result.exit_code = -1;
+        return result;
+    }
     if (!setNonblocking(stdout_pipe[0]) || !setNonblocking(stderr_pipe[0])) return result;
 
     bool open[2] = {true, true};
@@ -839,17 +940,22 @@ ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_s
         if (!child_exited) {
             if (result.output_truncated || cancellationRequested(isCancelled) ||
                 (timeout_sec > 0 && std::chrono::steady_clock::now() - start >= std::chrono::seconds(timeout_sec))) {
-                kill(pid, SIGKILL);
+                resources.terminateGroup();
                 while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
                 resources.reaped();
                 result.exit_code = -1;
                 child_exited = true;
             } else {
-                int status = 0;
-                const pid_t w = waitpid(pid, &status, WNOHANG);
-                if (w == pid || (w < 0 && errno != EINTR)) {
+                if (childExitedWithoutReaping(pid)) {
+                    // Keep the zombie leader alive until after group kill, so this
+                    // owned PGID cannot be recycled to an unrelated process.
+                    resources.terminateGroup();
+                    int status = 0;
+                    pid_t w;
+                    do { w = waitpid(pid, &status, 0); } while (w < 0 && errno == EINTR);
                     if (w == pid && WIFEXITED(status)) result.exit_code = WEXITSTATUS(status);
                     else if (w == pid && WIFSIGNALED(status)) result.exit_code = -WTERMSIG(status);
+                    else result.exit_code = -1;
                     resources.reaped();
                     child_exited = true;
                 }
@@ -915,6 +1021,7 @@ ProcessResult Subprocess::runWithProgress(
         return result;
     }
 
+    const pid_t parentPid = getpid();
     pid_t pid = fork();
     if (pid < 0) {
         closeFd(stdout_pipe[0]); closeFd(stdout_pipe[1]);
@@ -924,7 +1031,17 @@ ProcessResult Subprocess::runWithProgress(
     }
 
     if (pid == 0) {
-        // 子进程
+        // Establish ownership before exec. Linux additionally kills the direct
+        // child if the host disappears, with a parent-PID recheck for the fork /
+        // prctl race.
+        if (setpgid(0, 0) != 0) _exit(127);
+#ifdef __linux__
+        if (prctl(PR_SET_PDEATHSIG, SIGTERM) != 0 || getppid() != parentPid) _exit(127);
+        struct sigaction parentDeathAction = {};
+        parentDeathAction.sa_handler = parentDeathKillProcessGroup;
+        sigemptyset(&parentDeathAction.sa_mask);
+        if (sigaction(SIGTERM, &parentDeathAction, nullptr) != 0) _exit(127);
+#endif
         close(stdout_pipe[0]);
         close(stderr_pipe[0]);
         if (dup2(stdout_pipe[1], STDOUT_FILENO) < 0 ||
@@ -936,7 +1053,19 @@ ProcessResult Subprocess::runWithProgress(
         if (devnull < 0 || dup2(devnull, STDIN_FILENO) < 0) _exit(127);
         if (devnull != STDIN_FILENO) close(devnull);
 
-        execvp(argv[0], argv.data());
+        // Keep a tiny supervisor as the process-group leader. If the host exits,
+        // Linux delivers SIGTERM here and its handler kills every group member.
+        const pid_t worker = fork();
+        if (worker < 0) _exit(127);
+        if (worker == 0) {
+            execvp(argv[0], argv.data());
+            _exit(127);
+        }
+        int workerStatus = 0;
+        pid_t waited;
+        do { waited = waitpid(worker, &workerStatus, 0); } while (waited < 0 && errno == EINTR);
+        if (waited == worker && WIFEXITED(workerStatus)) _exit(WEXITSTATUS(workerStatus));
+        if (waited == worker && WIFSIGNALED(workerStatus)) _exit(128 + WTERMSIG(workerStatus));
         _exit(127);
     }
 
@@ -946,7 +1075,13 @@ ProcessResult Subprocess::runWithProgress(
 
     // One nonblocking reader loop avoids two extra threads per task and lets
     // cancellation/exit bound the drain even when descendants retain pipe writers.
-    PosixChildResources resources(pid, stdout_pipe[0], stderr_pipe[0]);
+    PosixChildResources resources(pid, pid, stdout_pipe[0], stderr_pipe[0]);
+    // The child calls setpgid before exec. The parent-side attempt closes the
+    // scheduling race; EACCES means exec already happened, ESRCH means it exited.
+    if (setpgid(pid, pid) != 0 && errno != EACCES && errno != ESRCH) {
+        result.exit_code = -1;
+        return result;
+    }
     if (!setNonblocking(stdout_pipe[0]) || !setNonblocking(stderr_pipe[0])) return result;
     std::string stderr_line;
     bool open[2] = {true, true};
@@ -968,11 +1103,8 @@ ProcessResult Subprocess::runWithProgress(
     auto reap = [&]() {
         // 停止态进程收到 SIGKILL 会终止，但先 SIGCONT 能让内核立刻回收它，
         // 避免在内核已停止调度的情况下等待信号投递。
-        if (child_stopped) {
-            kill(pid, SIGCONT);
-            child_stopped = false;
-        }
-        kill(pid, SIGKILL);
+        if (child_stopped) child_stopped = false;
+        resources.terminateGroup();
         while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
         resources.reaped();
         result.exit_code = -1;
@@ -999,11 +1131,14 @@ ProcessResult Subprocess::runWithProgress(
                     // 收到 SIGSTOP 后立刻再查一次 waitpid：若 ffmpeg 在暂停信号
                     // 到达前已退出，这里能及时收割，否则会永久空转在僵尸进程上。
                 }
-                int status = 0;
-                pid_t w = waitpid(pid, &status, WNOHANG);
-                if (w == pid || (w < 0 && errno != EINTR)) {
+                if (childExitedWithoutReaping(pid)) {
+                    resources.terminateGroup();
+                    int status = 0;
+                    pid_t w;
+                    do { w = waitpid(pid, &status, 0); } while (w < 0 && errno == EINTR);
                     if (w == pid && WIFEXITED(status)) result.exit_code = WEXITSTATUS(status);
                     else if (w == pid && WIFSIGNALED(status)) result.exit_code = -WTERMSIG(status);
+                    else result.exit_code = -1;
                     resources.reaped();
                     exited = true;
                     drainDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
@@ -1018,11 +1153,14 @@ ProcessResult Subprocess::runWithProgress(
                     }
                     child_stopped = false;
                 }
-                int status = 0;
-                pid_t w = waitpid(pid, &status, WNOHANG);
-                if (w == pid || (w < 0 && errno != EINTR)) {
+                if (childExitedWithoutReaping(pid)) {
+                    resources.terminateGroup();
+                    int status = 0;
+                    pid_t w;
+                    do { w = waitpid(pid, &status, 0); } while (w < 0 && errno == EINTR);
                     if (w == pid && WIFEXITED(status)) result.exit_code = WEXITSTATUS(status);
                     else if (w == pid && WIFSIGNALED(status)) result.exit_code = -WTERMSIG(status);
+                    else result.exit_code = -1;
                     resources.reaped();
                     exited = true;
                     drainDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);

@@ -75,6 +75,11 @@ set_target_properties(${BINARY_NAME}
 )
 
 
+# Audio playback must not silently replace the application's allocator or add
+# an unrelated build-time download. Keep the system allocator for media_kit.
+set(MIMALLOC_USE_STATIC_LIBS OFF CACHE BOOL "Use the system allocator" FORCE)
+unset(MIMALLOC_LIB CACHE)
+
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
 include(flutter/generated_plugins.cmake)

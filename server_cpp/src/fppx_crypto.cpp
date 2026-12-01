@@ -1,4 +1,5 @@
 #include "fppx_crypto.h"
+#include "fppx_import_budget.h"
 
 #include <cstdio>
 #include <cstring>
@@ -104,7 +105,12 @@ void Sha256Ctx::update(const uint8_t* data, size_t len) {
             bufLen_ = 0;
         }
     }
+    size_t checkedAt = i;
     while (i + 64 <= len) {
+        if (i - checkedAt >= 32768) {
+            fppx_detail::checkImportCancelled();
+            checkedAt = i;
+        }
         transform(data + i);
         i += 64;
     }
@@ -216,6 +222,7 @@ std::vector<uint8_t> pbkdf2HmacSha256(const std::string& password, const uint8_t
         hmacSha256(pw, pwLen, saltBlock.data(), saltBlock.size(), u);
         std::memcpy(t, u, 32);
         for (uint32_t it = 1; it < iterations; ++it) {
+            if ((it & 1023u) == 0) fppx_detail::checkImportCancelled();
             hmacSha256(pw, pwLen, u, 32, u);
             for (int k = 0; k < 32; ++k) t[k] ^= u[k];
         }
@@ -443,6 +450,7 @@ bool aesCbcDecrypt(AesKeyBits bits, const uint8_t* key, const uint8_t* iv, const
 
     out.assign(cipherLen, 0);
     for (size_t off = 0; off < cipherLen; off += 16) {
+        if ((off & 32767u) == 0) fppx_detail::checkImportCancelled();
         uint8_t blk[16];
         std::memcpy(blk, cipher + off, 16);
         uint8_t cur[16];

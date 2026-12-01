@@ -11,6 +11,7 @@ import 'plugin_permissions.dart';
 import 'plugin_runtime.dart';
 import 'plugin_storage.dart' hide validatePluginRelativePath;
 import 'plugin_storage.dart' as storage_paths show validatePluginRelativePath;
+import 'plugin_wallpaper.dart';
 
 export 'plugin_runtime.dart';
 
@@ -132,6 +133,76 @@ class PluginManager extends ChangeNotifier {
     );
   }
 
+  /// A validated immutable snapshot, available while the plugin is disabled.
+  Map<String, dynamic> readSettings(String pluginId) {
+    _requireInitialized();
+    final record = _record(pluginId);
+    return _settingsValues(_manifest(record), record.settings);
+  }
+
+  /// Applies a patch; omitted fields keep their current value. All supplied keys
+  /// and values are checked before the atomic host-registry commit.
+  Future<Map<String, dynamic>> updateSettings(
+    String pluginId,
+    Map<String, dynamic> values,
+  ) {
+    final patch = Map<String, dynamic>.of(values);
+    return _mutate(() async {
+      _requireInitialized();
+      final record = _record(pluginId);
+      final manifest = _manifest(record);
+      final settings = _settingsValues(manifest, {
+        ...record.settings,
+        ...patch,
+      });
+      final next = Map<String, PluginStoredRecord>.of(_records);
+      next[pluginId] = _copy(
+        record,
+        enabled: record.enabled,
+        settings: settings,
+        lastError: record.lastError,
+      );
+      await _commit(next);
+      return settings;
+    });
+  }
+
+  Future<Map<String, dynamic>> resetSettings(String pluginId) =>
+      _mutate(() async {
+        _requireInitialized();
+        final record = _record(pluginId);
+        final settings = _settingsValues(_manifest(record), const {});
+        final next = Map<String, PluginStoredRecord>.of(_records);
+        next[pluginId] = _copy(
+          record,
+          enabled: record.enabled,
+          settings: settings,
+          lastError: record.lastError,
+        );
+        await _commit(next);
+        return settings;
+      });
+
+  /// Reads a member of the selected immutable package, never an arbitrary path.
+  Future<Uint8List> readPackageAsset(
+    String pluginId,
+    String relativePath, {
+    int maxBytes = 16 * 1024 * 1024,
+  }) {
+    _requireInitialized();
+    if (maxBytes < 1 || maxBytes > 16 * 1024 * 1024) {
+      throw const PluginException(
+        'Invalid package asset byte limit.',
+        code: 'resource_size',
+      );
+    }
+    return _storage.readPackageFile(
+      _record(pluginId).version,
+      relativePath,
+      maxBytes: maxBytes,
+    );
+  }
+
   Future<void> initialize() => _mutate(() async {
     if (_initialized) return;
     await _storage.initialize();
@@ -162,7 +233,14 @@ class PluginManager extends ChangeNotifier {
         manifest.permissions,
         record.grantedPermissions,
       );
-      loaded[manifest.id] = record;
+      _validateRequiredCapabilities(manifest);
+      final settings = _settingsValues(manifest, record.settings);
+      loaded[manifest.id] = _copy(
+        record,
+        enabled: record.enabled,
+        settings: settings,
+        lastError: record.lastError,
+      );
     }
     _records.addAll(loaded);
     _initialized = true;
@@ -243,7 +321,7 @@ class PluginManager extends ChangeNotifier {
 
   Future<PluginPackageInspection> inspectPackage(Uint8List bytes) async {
     final contents = decodePluginPackage(Uint8List.fromList(bytes));
-    final manifest = _validatePackage(contents);
+    final manifest = await _validatePackage(contents);
     return PluginPackageInspection(
       manifest: manifest,
       filePaths: contents.files.keys.toList()..sort(),
@@ -258,7 +336,7 @@ class PluginManager extends ChangeNotifier {
     return _mutate(() async {
       _requireInitialized();
       final contents = decodePluginPackage(input);
-      final manifest = _validatePackage(contents);
+      final manifest = await _validatePackage(contents);
       final old = _records[manifest.id];
       if (old == null && _records.length >= 256) {
         throw const PluginException('Plugin installation limit reached.');
@@ -282,6 +360,11 @@ class PluginManager extends ChangeNotifier {
         next[manifest.id] = PluginStoredRecord(
           version: staged,
           previousVersion: old?.version,
+          settings: _settingsValues(
+            manifest,
+            old?.settings ?? const {},
+            reconcile: true,
+          ),
         );
         _disableDependents(
           next,
@@ -454,6 +537,7 @@ class PluginManager extends ChangeNotifier {
         next[id] = PluginStoredRecord(
           version: previous,
           previousVersion: record.version,
+          settings: _settingsValues(manifest, record.settings, reconcile: true),
         );
         _disableDependents(
           next,
@@ -527,7 +611,10 @@ class PluginManager extends ChangeNotifier {
       _validateDependencies(pluginId, _records, requireVerified: true);
     }
 
-    final baseRequest = _withHostLocale(_copyJson(request), hostLocale)
+    final settingsSnapshot = _settingsValues(manifest, record.settings);
+    final callerRequest = Map<String, dynamic>.of(request)..remove('settings');
+    final baseRequest = _withHostLocale(_copyJson(callerRequest), hostLocale)
+      ..['settings'] = settingsSnapshot
       ..remove('continuation')
       ..remove('host_response');
     baseRequest['api_version'] = 1;
@@ -615,9 +702,45 @@ class PluginManager extends ChangeNotifier {
     }
   }
 
-  PluginManifest _validatePackage(PluginPackageContents contents) {
+  Future<PluginManifest> _validatePackage(
+    PluginPackageContents contents,
+  ) async {
     final manifest = PluginManifest.fromJson(contents.manifest);
     _validateContributions(manifest);
+    _validateRequiredCapabilities(manifest);
+    _settingsValues(manifest, const {});
+    final wallpapers = <String>{
+      for (final theme in manifest.themes)
+        if (PluginThemePreset.fromJson(theme).wallpaperPath
+            case final String path)
+          path,
+    };
+    var wallpaperBytes = 0;
+    for (final path in wallpapers) {
+      storage_paths.validatePluginRelativePath(path);
+      final bytes = contents.files[path];
+      if (bytes == null || bytes.isEmpty || bytes.length > 16 * 1024 * 1024) {
+        throw const PluginException(
+          'Declared wallpaper is missing or exceeds 16 MiB.',
+          code: 'invalid_wallpaper',
+        );
+      }
+      wallpaperBytes += bytes.length;
+      if (wallpaperBytes > 32 * 1024 * 1024) {
+        throw const PluginException(
+          'Declared wallpapers exceed the 32 MiB resource budget.',
+          code: 'resource_size',
+        );
+      }
+      try {
+        await validatePluginWallpaperBytes(bytes, path: path);
+      } catch (_) {
+        throw const PluginException(
+          'Declared wallpaper could not be decoded within host limits.',
+          code: 'invalid_wallpaper',
+        );
+      }
+    }
     final module = manifest.modulePath;
     if (module != null) {
       storage_paths.validatePluginRelativePath(module);
@@ -708,6 +831,7 @@ class PluginManager extends ChangeNotifier {
   ) async {
     final manifest = _manifest(record);
     _validateContributions(manifest);
+    _validateRequiredCapabilities(manifest);
     if (!manifest.supportsAppVersion(appVersion)) {
       throw PluginException(
         'Plugin requires application version ${manifest.appVersion}.',
@@ -725,7 +849,7 @@ class PluginManager extends ChangeNotifier {
     final metadataRequest = _withHostLocale({
       'api_version': 1,
       'plugin_id': manifest.id,
-    }, hostLocale);
+    }, hostLocale)..['settings'] = _settingsValues(manifest, record.settings);
     final basic = await _invokeBounded(
       module,
       'Basic_info',
@@ -793,7 +917,11 @@ class PluginManager extends ChangeNotifier {
     }
     return {
       ...request,
-      'host': {if (host is Map<String, dynamic>) ...host, ...locale.toJson()},
+      'host': {
+        if (host is Map<String, dynamic>) ...host,
+        ...locale.toJson(),
+        ...PluginHostCapabilities.toJson(),
+      },
     };
   }
 
@@ -1053,6 +1181,7 @@ class PluginManager extends ChangeNotifier {
     required bool enabled,
     Set<String>? grantedPermissions,
     Set<String>? disabledNodeIds,
+    Map<String, dynamic>? settings,
     bool clearGrants = false,
     String? lastError,
   }) => PluginStoredRecord(
@@ -1063,8 +1192,50 @@ class PluginManager extends ChangeNotifier {
         ? const {}
         : grantedPermissions ?? record.grantedPermissions,
     disabledNodeIds: disabledNodeIds ?? record.disabledNodeIds,
+    settings: settings ?? record.settings,
     lastError: lastError,
   );
+  static Map<String, dynamic> _settingsValues(
+    PluginManifest manifest,
+    Map<String, dynamic> values, {
+    bool reconcile = false,
+  }) {
+    final definition = manifest.settings;
+    final Map<String, dynamic> result;
+    if (definition == null) {
+      if (!reconcile && values.isNotEmpty) {
+        throw const FormatException('This plugin declares no settings.');
+      }
+      result = {};
+    } else {
+      result = reconcile
+          ? definition.reconcileValues(values)
+          : definition.validateValues(values);
+    }
+    if (utf8.encode(jsonEncode(result)).length > pluginMaxSettingsBytes) {
+      throw const PluginException(
+        'Plugin settings exceed 64 KiB.',
+        code: 'settings_size',
+      );
+    }
+    return Map.unmodifiable(result);
+  }
+
+  static void _validateRequiredCapabilities(PluginManifest manifest) {
+    final missing = manifest.requiredCapabilities
+        .where(
+          (capability) =>
+              !PluginHostCapabilities.supported.contains(capability),
+        )
+        .toList();
+    if (missing.isNotEmpty) {
+      throw PluginException(
+        'Unsupported required capabilities: ${missing.join(', ')}',
+        code: 'capability_unavailable',
+      );
+    }
+  }
+
   void _requireInitialized() {
     if (!_initialized || _disposed) {
       throw const PluginException('Plugin manager is not initialized.');

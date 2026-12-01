@@ -151,12 +151,14 @@ Map<String, dynamic> _entry({String? format = 'legacy'}) => {
 Future<_LibraryState> _mount(
   WidgetTester tester, {
   List<Map<String, dynamic>> entries = const [],
+  bool disableAnimations = true,
 }) async {
   tester.view.physicalSize = const Size(1800, 1000);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final state = _LibraryState();
   state.storage.entries = entries.map(_clone).toList();
+  state.storage.config.disableAnimations = disableAnimations;
   addTearDown(() async {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 500));
@@ -168,7 +170,9 @@ Future<_LibraryState> _mount(
       child: MaterialApp(
         theme: AppTheme.dark(glassEffect: 'none'),
         builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          data: MediaQuery.of(
+            context,
+          ).copyWith(disableAnimations: disableAnimations),
           child: child!,
         ),
         home: const ConfigLibraryPage(),
@@ -229,7 +233,7 @@ void main() {
   testWidgets('new config is persisted as v2 without format choice or beta', (
     tester,
   ) async {
-    final state = await _mount(tester);
+    final state = await _mount(tester, disableAnimations: false);
     await tester.tap(find.text('New Config').first);
     await tester.pumpAndSettle();
     expect(find.textContaining('Beta'), findsNothing);
@@ -243,7 +247,135 @@ void main() {
     expect(find.byType(PipelineEditorPage), findsOneWidget);
     expect(find.byType(LegacyPipelinePreviewPage), findsNothing);
     expect(find.textContaining('Beta'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
+
+  for (final disableAnimations in [false, true]) {
+    testWidgets(
+      'new config accepts keyboard submission, disableAnimations=$disableAnimations',
+      (tester) async {
+        final state = await _mount(
+          tester,
+          disableAnimations: disableAnimations,
+        );
+        await tester.tap(find.text('New Config').first);
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), '  Keyboard preset  ');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pumpAndSettle();
+        expect(state.storage.saves, 1);
+        expect(state.storage.entries.single['name'], 'Keyboard preset');
+        expect(find.byType(PipelineEditorPage), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final dismissal in ['cancel', 'barrier', 'escape']) {
+    testWidgets('new config can close and reopen via $dismissal', (
+      tester,
+    ) async {
+      final state = await _mount(tester, disableAnimations: false);
+      await tester.tap(find.text('New Config').first);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Discard this name');
+      switch (dismissal) {
+        case 'cancel':
+          await tester.tap(find.text('Cancel'));
+        case 'barrier':
+          await tester.tapAt(const Offset(10, 10));
+        case 'escape':
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      }
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
+      expect(state.storage.saves, 0);
+      expect(state.storage.entries, isEmpty);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('New Config').first);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'New Config',
+      );
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final keyboardSubmit in [false, true]) {
+    testWidgets('rename survives animated close, keyboard=$keyboardSubmit', (
+      tester,
+    ) async {
+      final original = _entry(format: 'v2');
+      final state = await _mount(
+        tester,
+        entries: [original],
+        disableAnimations: false,
+      );
+      await _menu(tester, 'Rename');
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        original['name'],
+      );
+      await tester.enterText(find.byType(TextField), '  Renamed preset  ');
+      if (keyboardSubmit) {
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+      } else {
+        await tester.tap(find.text('Confirm'));
+      }
+      await tester.pumpAndSettle();
+      expect(state.storage.saves, 1);
+      expect(state.storage.entries.single['name'], 'Renamed preset');
+      expect(state.storage.entries.single['graph'], original['graph']);
+      expect(find.text('Renamed preset'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets(
+    'encrypted export retains edits across rebuilds and animated cancel',
+    (tester) async {
+      final original = _entry(format: 'v2');
+      final state = await _mount(
+        tester,
+        entries: [original],
+        disableAnimations: false,
+      );
+      await _menu(tester, 'Export');
+      await tester.enterText(find.byType(TextField), 'Edited description');
+      await tester.tap(find.byType(SwitchListTile));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Export'));
+      await tester.pumpAndSettle();
+      expect(find.text('Password cannot be empty'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).at(1), 'secret');
+      await tester.enterText(find.byType(TextField).at(2), 'mismatch');
+      await tester.tap(find.widgetWithText(FilledButton, 'Export'));
+      await tester.pumpAndSettle();
+      expect(find.text('Passwords do not match'), findsOneWidget);
+      await tester.tap(find.byType(SwitchListTile));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(SwitchListTile));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widgetList<TextField>(find.byType(TextField))
+            .map((field) => field.controller!.text),
+        ['Edited description', 'secret', 'mismatch'],
+      );
+      await tester.tap(find.byType(TextField).at(2));
+      await tester.pump();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(state.storage.entries.single, original);
+      expect(state.storage.saves, 0);
+      expect(state.native.legacyExports + state.native.newExports, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   for (final format in <String?>['legacy', null]) {
     testWidgets(

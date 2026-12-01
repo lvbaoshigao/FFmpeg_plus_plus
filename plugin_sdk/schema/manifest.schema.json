@@ -169,6 +169,19 @@
         "$ref": "ai-config.schema.json"
       },
       "maxItems": 64
+    },
+    "settings": {
+      "$ref": "#/$defs/settings"
+    },
+    "required_capabilities": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 32,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]*\\.v[1-9][0-9]*$",
+        "maxLength": 128
+      }
     }
   },
   "allOf": [
@@ -404,6 +417,53 @@
         }
       ]
     },
+    "settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "fields"],
+      "properties": {
+        "schema_version": {"const": 1},
+        "fields": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {"$ref": "#/$defs/field"}
+        }
+      }
+    },
+    "connectionSelector": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "builtin_type": {"type": "string", "minLength": 1},
+        "plugin_id": {"type": "string", "minLength": 1},
+        "node_id": {"type": "string", "minLength": 1},
+        "category": {"enum": ["source", "transform", "analyze", "output", "control"]}
+      },
+      "oneOf": [
+        {"required": ["builtin_type"], "maxProperties": 1},
+        {"required": ["plugin_id", "node_id"], "maxProperties": 2},
+        {"required": ["category"], "maxProperties": 1}
+      ]
+    },
+    "connectionRules": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "upstream": {"$ref": "#/$defs/connectionDirection"},
+        "downstream": {"$ref": "#/$defs/connectionDirection"}
+      }
+    },
+    "connectionDirection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["deny"],
+      "properties": {
+        "deny": {
+          "type": "array", "maxItems": 64, "uniqueItems": true,
+          "items": {"$ref": "#/$defs/connectionSelector"}
+        }
+      }
+    },
     "node": {
       "type": "object",
       "additionalProperties": false,
@@ -413,7 +473,6 @@
         "fun",
         "IsLogic",
         "IO",
-        "input_types",
         "output_type"
       ],
       "properties": {
@@ -454,7 +513,9 @@
         },
         "input_types": {
           "type": "array",
+          "default": ["video", "audio", "image"],
           "minItems": 1,
+          "maxItems": 3,
           "uniqueItems": true,
           "items": {
             "enum": [
@@ -480,6 +541,21 @@
             "$ref": "#/$defs/field"
           },
           "maxItems": 64
+        },
+        "default_color": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "output_policy": {
+          "enum": ["required", "optional"],
+          "default": "required"
+        },
+        "category": {
+          "enum": ["source", "transform", "analyze", "output", "control"],
+          "default": "transform"
+        },
+        "connection_rules": {
+          "$ref": "#/$defs/connectionRules"
         }
       }
     }

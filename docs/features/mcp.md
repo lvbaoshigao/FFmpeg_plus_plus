@@ -1,4 +1,6 @@
-# 3.7 MCP 服务与外部客户端接入
+# 3.6 MCP 服务与外部客户端接入
+
+> 适用范围：本页按[当前开发工作区](/reference/versions)核实；已发布安装包的能力与入口请先核对版本边界。
 
 MCP 服务允许外部兼容客户端连接 FFmpeg++，读取任务、媒体或当前画布，并在授权范围内操作节点。MCP 与内置 AI 对话分别配置：启用 MCP 不会配置聊天模型，关闭聊天也不会关闭 MCP。应分别核对两个服务的开关。
 
@@ -60,7 +62,7 @@ x-mcp-token: <界面显示的访问令牌>
 
 ### 实现依据
 
-- [监听、默认地址和令牌](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/providers/app_state.dart#L4760-L4857)
-- [认证头及请求处理](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/providers/app_state.dart#L4940-L5053)
-- [方法与资源](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/providers/app_state.dart#L5078-L5224)
-- [设置入口与独立权限](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/ai_settings_mobile.dart#L2619-L2725)
+- [监听、默认地址和令牌](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/providers/app_state.dart)
+- [认证头及请求处理](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/providers/app_state.dart)
+- [方法与资源](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/providers/app_state.dart)
+- [设置入口与独立权限](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/ai_settings_mobile.dart)

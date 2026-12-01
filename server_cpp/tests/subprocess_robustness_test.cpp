@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <iostream>
 #include <new>
 #include <stdexcept>
@@ -44,7 +45,7 @@ using Clock = std::chrono::steady_clock;
 static void require(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
-static int childMain(const std::string& mode) {
+static int childMain(const std::string& mode, const std::string& marker) {
 #ifdef _WIN32
     _setmode(_fileno(stdout), _O_BINARY);
     _setmode(_fileno(stderr), _O_BINARY);
@@ -58,6 +59,17 @@ static int childMain(const std::string& mode) {
         std::this_thread::sleep_for(std::chrono::seconds(30));
         return 0;
     }
+#ifndef _WIN32
+    if (mode == "--child-spawn-descendant") {
+        const pid_t descendant = fork();
+        if (descendant < 0) return 4;
+        if (descendant == 0) {
+            for (;;) pause();
+        }
+        if (!marker.empty()) std::ofstream(marker) << descendant;
+        return 0;
+    }
+#endif
     if (mode == "--child-allocation") {
         char block[4096];
         std::memset(block, 'x', sizeof(block));
@@ -96,6 +108,22 @@ static void noChildLeft() {
     int status = 0;
     const pid_t child = waitpid(-1, &status, WNOHANG);
     require(child == -1 && errno == ECHILD, "child was left running or unreaped");
+}
+static bool processIsRunning(pid_t pid) {
+    if (kill(pid, 0) != 0 && errno == ESRCH) return false;
+#ifdef __linux__
+    char path[64];
+    std::snprintf(path, sizeof(path), "/proc/%ld/stat", static_cast<long>(pid));
+    FILE* stat = std::fopen(path, "r");
+    if (stat) {
+        char line[512] = {};
+        const bool read = std::fgets(line, sizeof(line), stat) != nullptr;
+        std::fclose(stat);
+        const char* close = std::strrchr(line, ')');
+        if (read && close && close[1] == ' ' && close[2] == 'Z') return false;
+    }
+#endif
+    return true;
 }
 static void closedStandardDescriptors(const std::string& self, bool progress) {
     const pid_t helper = fork();
@@ -159,7 +187,7 @@ int main(int argc, char** argv) {
             return 0;
         }
 #endif
-        return childMain(argv[1]);
+        return childMain(argv[1], argc > 2 ? argv[2] : "");
     }
     try {
         const std::string self = argv[0];
@@ -254,6 +282,18 @@ int main(int argc, char** argv) {
             [](const std::string&) { throw 1; }, {}, 2);
         require(r.exit_code == 0, "progress callback exception escaped");
 #ifndef _WIN32
+        const std::string descendantMarker = "/tmp/ffmpegpp-subprocess-descendant-" + std::to_string(getpid());
+        std::remove(descendantMarker.c_str());
+        r = Subprocess::run({self, "--child-spawn-descendant", descendantMarker}, 3);
+        require(r.exit_code == 0, "direct child spawning a descendant failed");
+        long descendantPid = 0;
+        { std::ifstream marker(descendantMarker); marker >> descendantPid; }
+        std::remove(descendantMarker.c_str());
+        require(descendantPid > 0, "descendant PID marker was not written");
+        const auto descendantDeadline = Clock::now() + std::chrono::seconds(2);
+        while (processIsRunning(static_cast<pid_t>(descendantPid)) && Clock::now() < descendantDeadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        require(!processIsRunning(static_cast<pid_t>(descendantPid)), "normal direct-child exit left its descendant running");
         noChildLeft();
 #endif
         std::cout << "subprocess robustness regressions passed\n";

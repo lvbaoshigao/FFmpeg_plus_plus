@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 /// A bounded, single-frame audio visualization passed directly to FFmpeg.
 final class AudioVisualization {
@@ -150,10 +151,28 @@ final class AudioVisualization {
 
 /// A stream's position on the input presentation timeline, in seconds.
 final class VideoTimelineStream {
-  const VideoTimelineStream(this.index, this.start, this.duration);
+  const VideoTimelineStream(
+    this.index,
+    this.start,
+    this.duration, {
+    this.width,
+    this.height,
+    this.pixelFormat,
+    this.frameRate,
+    this.frameCount,
+    this.sampleRate,
+    this.channels,
+  });
   final int index;
   final double start;
   final double? duration;
+  final int? width;
+  final int? height;
+  final String? pixelFormat;
+  final double? frameRate;
+  final double? frameCount;
+  final double? sampleRate;
+  final double? channels;
 }
 
 /// Reads stream durations, never substitutes a longer format/audio duration.
@@ -161,6 +180,7 @@ final class VideoTimeline {
   VideoTimeline.fromProbe(Map<String, dynamic> probe) {
     final format = probe['format'];
     formatStart = format is Map ? _decimal(format['start_time']) ?? 0 : 0;
+    formatDuration = format is Map ? _decimal(format['duration']) ?? 0 : 0;
     final streams = (probe['streams'] as List?) ?? const [];
     for (final stream in streams.whereType<Map>()) {
       final type = stream['codec_type'];
@@ -183,6 +203,15 @@ final class VideoTimeline {
         (stream['index'] as num).toInt(),
         start,
         duration != null && duration.isFinite && duration > 0 ? duration : null,
+        width: _decimal(stream['width'])?.toInt(),
+        height: _decimal(stream['height'])?.toInt(),
+        pixelFormat: stream['pix_fmt'] as String?,
+        frameRate:
+            _rational(stream['avg_frame_rate']) ??
+            _rational(stream['r_frame_rate']),
+        frameCount: _decimal(stream['nb_frames']),
+        sampleRate: _decimal(stream['sample_rate']),
+        channels: _decimal(stream['channels']),
       );
       if (type == 'video' && video == null) {
         video = timing;
@@ -196,11 +225,84 @@ final class VideoTimeline {
 
   VideoTimelineStream? video;
   double formatStart = 0;
+  double formatDuration = 0;
   String? pixelFormat;
   double get videoFilterStart =>
       (video!.start - formatStart).clamp(0.0, double.infinity);
   final List<VideoTimelineStream> audio = [];
   double? get videoDuration => video?.duration;
+
+  /// Conservative admission estimate for streams buffered by whole-media reverse.
+  /// Unknown stream metadata fails closed; this is not an OS RSS guarantee.
+  int estimateReverseBufferedBytes({int limit = 256 * 1024 * 1024}) {
+    double durationFor(VideoTimelineStream stream) {
+      final duration = math
+          .max(formatDuration, stream.duration ?? 0)
+          .toDouble();
+      if (!duration.isFinite || duration <= 0) {
+        throw const FormatException('无法确定倒放流时长，已停止执行以限制内存');
+      }
+      return duration;
+    }
+
+    final videoStream = video!;
+    final width = videoStream.width;
+    final height = videoStream.height;
+    final pixelFormat = videoStream.pixelFormat?.toLowerCase();
+    final duration = durationFor(videoStream);
+    if (width == null ||
+        height == null ||
+        width <= 0 ||
+        height <= 0 ||
+        pixelFormat == null ||
+        pixelFormat.isEmpty) {
+      throw const FormatException('无法确定倒放视频尺寸或像素格式，已停止执行以限制内存');
+    }
+    double bytesPerPixel;
+    if (pixelFormat.contains('rgba') ||
+        pixelFormat.contains('bgra') ||
+        pixelFormat.contains('rgb') ||
+        pixelFormat.contains('gbr')) {
+      bytesPerPixel = 4;
+    } else if (pixelFormat.contains('444')) {
+      bytesPerPixel = 3;
+    } else if (pixelFormat.contains('422')) {
+      bytesPerPixel = 2;
+    } else if (pixelFormat.contains('420') ||
+        const {'nv12', 'nv21', 'p010le'}.contains(pixelFormat)) {
+      bytesPerPixel = 1.5;
+    } else if (pixelFormat.contains('gray')) {
+      bytesPerPixel = 1;
+    } else {
+      throw const FormatException('无法识别倒放视频像素格式，已停止执行以限制内存');
+    }
+    if (RegExp(r'(10|12|14|16)').hasMatch(pixelFormat) ||
+        pixelFormat == 'p010le') {
+      bytesPerPixel *= 2;
+    }
+    final rate = videoStream.frameRate ?? 0;
+    var frames = videoStream.frameCount ?? 0;
+    if (rate > 0) {
+      frames = math.max(frames, (rate * duration).ceil()).toDouble();
+    }
+    if (!frames.isFinite || frames <= 0) {
+      throw const FormatException('无法确定倒放视频帧数，已停止执行以限制内存');
+    }
+    var estimate = width * height * bytesPerPixel * frames * 2;
+    for (final stream in audio) {
+      final audioDuration = durationFor(stream);
+      final sampleRate = stream.sampleRate ?? 0;
+      final channels = stream.channels ?? 0;
+      if (sampleRate <= 0 || channels <= 0) {
+        throw const FormatException('无法确定倒放音频采样率或声道数，已停止执行以限制内存');
+      }
+      estimate += audioDuration * sampleRate * channels * 8;
+    }
+    if (!estimate.isFinite || estimate <= 0 || estimate > limit) {
+      throw const FormatException('整个媒体倒放超过 256 MiB 内存准入预算');
+    }
+    return estimate.ceil();
+  }
 
   static double? _decimal(Object? value) {
     final parsed = value is num

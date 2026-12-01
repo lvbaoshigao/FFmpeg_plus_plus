@@ -64,7 +64,21 @@
                 "type": "boolean",
                 "default": false
               }
-            ]
+            ],
+            "default_color": "#2F80ED",
+            "category": "transform",
+            "connection_rules": {
+              "upstream": {
+                "deny": [
+                  {
+                    "category": "control"
+                  }
+                ]
+              },
+              "downstream": {
+                "deny": []
+              }
+            }
           },
           {
             "id": "audio_normalize",
@@ -80,6 +94,7 @@
             ],
             "output_type": "audio",
             "schema_version": 1,
+            "default_color": "#27AE60",
             "fields": [
               {
                 "key": "profile",
@@ -108,6 +123,9 @@
             ],
             "output_type": "image",
             "schema_version": 1,
+            "output_policy": "optional",
+            "category": "analyze",
+            "default_color": "#9B51E0",
             "fields": [
               {
                 "key": "width",

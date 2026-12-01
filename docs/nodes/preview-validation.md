@@ -1,5 +1,7 @@
 # 2.11 预览、探测与错误检查
 
+> 本页按当前开发工作区行为说明；新增能力不自动等同于已发布 beta2，版本证据见[版本参考](/reference/versions)。
+
 编辑器中的“预览”功能具有不同的内容范围。使用前须确认预览入口及其数据来源；源素材画面不能代表整条流程的最终输出。
 
 ## 预览内容与适用范围
@@ -23,7 +25,7 @@
 4. 图片裁剪需要可访问的源图片；上游运行时生成的图片可能无法即时预览，可先按已知尺寸手动填写参数。
 5. 使用最小处理链验证源文件和工具的可用性，再逐步恢复其他节点；增加节点不能替代源文件和工具检查。
 
-音频试听时，若源音频编码与临时M4A不兼容，可能导致提取失败。试听失败不表示整条正式输出链无效；正式输出仍须选择兼容的编码与格式。
+音频试听时，若源音频编码与临时M4A不兼容，可能导致提取失败。试听失败不表示整条正式输出链无效；正式输出仍须选择兼容的编码与格式。Linux 桌面试听由 `just_audio_media_kit` 使用系统 `libmpv.so.1` 或 `libmpv.so.2`；缺少该库或音频输出设备不可用时，试听会失败。试听只接受本地存在的输入，临时文件最长约30秒且不超过8 MiB，不改变正式任务的编码和时长限制。
 
 ## 探测模式操作步骤
 
@@ -65,6 +67,6 @@
 
 ## 源码核对
 
-工具箱临时预览见[预览节点](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart#L8990-L9007)，端口提示见[探测实现](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart#L6686-L6827)，试听见[临时音频提取](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/extract_audio_step_editor.dart#L103-L135)，保存检查见[校验入口](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart#L1812-L1879)及[图校验](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/graph_executor.dart#L102-L217)。
+工具箱临时预览见[预览节点](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart)，端口提示见[探测实现](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart)，试听见[临时音频提取](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/extract_audio_step_editor.dart)，保存检查见[校验入口](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart)及[图校验](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/graph_executor.dart)。
 
 [上一节：逻辑](logic.md) · [下一节：保存与交换](saving.md)

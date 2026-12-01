@@ -11,6 +11,8 @@ export default defineConfig({
   titleTemplate: ':title · 使用手册',
   description: 'FFmpeg++ 中文使用手册：节点编辑器、快捷配置、设置、源码构建与节点文件编写。',
   base: process.env.VITEPRESS_BASE || '/FFmpeg_plus_plus/',
+  // 本机测量证据和未纳入版本控制的阶段记录保留在原处，不作为公开手册构建。
+  srcExclude: ['reports/**', 'maintenance/plugin-memory-implementation-2026-11-30.md'],
   lastUpdated: true,
   cleanUrls: false,
   head: [['link', { rel: 'icon', href: (process.env.VITEPRESS_BASE || '/FFmpeg_plus_plus/') + 'images/app-icon.png' }]],
@@ -21,7 +23,9 @@ export default defineConfig({
       { text: '节点编辑器', link: '/nodes/' },
       { text: '编写节点文件', link: '/node-files/' },
       { text: '开发插件', link: '/plugins/' },
-      { text: '构建软件', link: '/build/' }
+      { text: '构建软件', link: '/build/' },
+      { text: '开发架构', link: '/development/' },
+      { text: '版本与迁移', link: '/reference/versions' }
     ],
     sidebar: [
     {
@@ -224,7 +228,10 @@ export default defineConfig({
         "items": [
             { "text": "插件系统入门", "link": "/plugins/" },
             { "text": "编译、导入并运行示例", "link": "/plugins/getting-started" },
+            { "text": "开发流程", "link": "/plugins/development" },
             { "text": "清单与 API", "link": "/plugins/api" },
+            { "text": "SDK 构建与验证", "link": "/plugins/sdk" },
+            { "text": "宿主内部架构", "link": "/plugins/architecture" },
             { "text": "主题与 AI 配置", "link": "/plugins/contributions" },
             { "text": "安全与兼容性", "link": "/plugins/security" }
         ]
@@ -233,6 +240,7 @@ export default defineConfig({
         "text": "7 附录与站点维护",
         "collapsed": true,
         "items": [
+            { "text": "版本边界与迁移", "link": "/reference/versions" },
             {
                 "text": "常见问题",
                 "link": "/reference/faq"
@@ -256,7 +264,16 @@ export default defineConfig({
             {
                 "text": "部署到 GitHub Pages",
                 "link": "/deployment/github-pages"
-            }
+            },
+            { "text": "历史维护记录（2026-11-29）", "link": "/maintenance/code-audit-2026-11-29" }
+        ]
+    },
+    {
+        "text": "8 宿主开发",
+        "collapsed": true,
+        "items": [
+            { "text": "开发指南与系统架构", "link": "/development/" },
+            { "text": "原生 FFI 与 JSON 协议", "link": "/development/backend-api" }
         ]
     }
 ],
@@ -287,6 +304,6 @@ export default defineConfig({
         } } }
       }
     },
-    footer: { message: '以当前仓库实现为依据 · 软件版本 6.0.0-beta2' }
+    footer: { message: '开发工作区手册 · 标签版与未发布能力请查阅“版本边界与迁移”' }
   }
 })

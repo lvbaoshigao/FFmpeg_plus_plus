@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:uuid/uuid.dart';
 
 import '../models/models.dart';
+import 'plugin_wallpaper.dart';
 
 /// A safe, non-secret change for a host-owned preview screen.
 final class PluginContributionChange {
@@ -23,7 +24,7 @@ final class PluginContributionChange {
 /// [applyTo] mutates its argument and returns it, matching AppState.updateConfig.
 /// No plugin gets an AppConfig or ThemeData reference.
 final class PluginThemePreset {
-  PluginThemePreset._(this.id, this._names, this.values);
+  PluginThemePreset._(this.id, this._names, this.values, this.wallpaper);
 
   factory PluginThemePreset.fromJson(Map<String, dynamic> json) {
     _envelope(json, 'ffmpegpp.theme', {
@@ -32,11 +33,15 @@ final class PluginThemePreset {
       'id',
       'name',
       'values',
+      'wallpaper',
     });
     final id = _identifier(json['id'], 'theme.id');
     final names = _parseNames(json['name'], 'theme.name');
+    final wallpaper = json.containsKey('wallpaper')
+        ? PluginWallpaperReference.fromJson(json['wallpaper'])
+        : null;
     final raw = _object(json['values'], 'theme.values');
-    if (raw.isEmpty || raw.length > 32) {
+    if ((raw.isEmpty && wallpaper == null) || raw.length > 32) {
       throw const FormatException('Theme values must contain 1 to 32 keys.');
     }
     final values = <String, dynamic>{};
@@ -76,12 +81,14 @@ final class PluginThemePreset {
           'frosted',
           'solid',
         }, where),
+        'mobile_theme' => _enum(value, const {'follow', 'miuix'}, where),
         'canvas_bg' => _enum(value, const {
           'global',
           'gray',
           'black',
           'white',
         }, where),
+        'background_opacity' ||
         'card_opacity' ||
         'glass_clarity' ||
         'glass_light_pos' => _number(value, where, 0, 1),
@@ -97,6 +104,7 @@ final class PluginThemePreset {
       id,
       names,
       Map<String, dynamic>.unmodifiable(values),
+      wallpaper,
     );
   }
 
@@ -105,6 +113,8 @@ final class PluginThemePreset {
 
   /// Validated AppConfig values; color strings have been converted to ARGB.
   final Map<String, dynamic> values;
+  final PluginWallpaperReference? wallpaper;
+  String? get wallpaperPath => wallpaper?.path;
 
   String get name => displayName();
   String displayName([String language = 'zh']) =>
@@ -157,6 +167,10 @@ final class PluginThemePreset {
           config.settingsGlassMode = value as String;
         case 'canvas_bg':
           config.canvasBg = value as String;
+        case 'background_opacity':
+          config.backgroundOpacity = value as double;
+        case 'mobile_theme':
+          config.mobileTheme = value as String;
         case 'card_opacity':
           config.cardOpacity = value as double;
         case 'glass_clarity':
@@ -185,6 +199,7 @@ final class PluginThemePreset {
     'schema_version': 1,
     'id': id,
     'name': Map<String, String>.of(_names),
+    if (wallpaper != null) 'wallpaper': wallpaper!.toJson(),
     'values': {
       for (final entry in values.entries)
         entry.key: switch (entry.key) {

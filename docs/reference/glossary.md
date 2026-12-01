@@ -1,4 +1,4 @@
-# 6.3 术语表
+# 7.3 术语表
 
 本节定义 FFmpeg++ 界面与文档中的常用术语。解释以本应用中的具体含义为准；相关操作与限制见对应章节。
 
@@ -15,9 +15,11 @@
 | 独立文件流程 | 绑定某一个文件的配置 | 容器整体运行仍用容器流程 |
 | 配置库 | 可重复应用的模板集合 | 不是媒体素材库 |
 | FPPX | 配置交换文件 | 不自动包含全部媒体与外部依赖 |
-| 草稿自动保存 | 编辑器定期留存恢复信息 | 不是完整项目备份或编码断点续传 |
+| 草稿自动保存 | 编辑器留存未提交图的恢复信息，具体触发方式见[保存与草稿](../nodes/saving.md) | 不是完整项目备份或编码断点续传 |
 | 入队 | 创建等待执行的任务 | 不等于立即开始 |
 | 终态 | 完成、失败与取消等任务结束状态 | “清除已完成”会清理这些终态记录 |
+| 无产物 | optional 插件显式结束且本次运行没有终端新文件的完成结果 | 不等于失败，不提供打开旧目标文件的入口 |
+| live 插件声明 | 当前已安装、启用且兼容的节点声明 | 决定执行能力；图中的 snapshot 仅作显示与保留数据 |
 
 ## 媒体处理
 
@@ -35,6 +37,18 @@
 | 码率 | 每秒数据量；与输出体积有关，但不等于质量的唯一指标 |
 | 中间文件 | 多步骤之间暂存的产物，会占用额外磁盘 |
 | 多帧提取 | 一次输出多张帧图，可能以目录形式传递，不能直接作为单张图片处理 |
+
+## 插件与协议
+
+| 术语 | 定义与边界 |
+| --- | --- |
+| 宿主 / guest | 宿主是 FFmpeg++ 及其后端；guest 是受限运行时中的 WASM 模块 |
+| SDK | 插件开发用头文件、Schema、示例与构建工具，不捆绑编译器或 FFmpeg |
+| capability | 宿主实际公布的能力标识；与应用版本范围、用户文件/网络授权分别检查 |
+| required / optional 产物 | 默认要求生成产物；仅声明 optional 的插件可显式报告无产物 |
+| format_version / api_version | 插件包格式与 WASM ABI 版本，不等于应用版本或插件自身版本 |
+
+精确字段见[插件 API](../plugins/api.md)，发布边界见[版本与迁移](versions.md)。
 
 ## AI 与平台
 
@@ -57,7 +71,7 @@
 
 ### 实现核对入口
 
-- [快捷串行链的类型约束](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/quick_config_pipeline.dart#L435-L525)
-- [容器任务与合并路径](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/providers/app_state.dart#L1628-L1762)
-- [编码器分组](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/av_process_step_editor.dart#L21-L48)
-- [MCP 与文件路径边界](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/directory_picker.dart#L3-L11)
+- [快捷串行链的类型约束](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/quick_config_pipeline.dart)
+- [容器任务与合并路径](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/providers/app_state.dart)
+- [编码器分组](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/av_process_step_editor.dart)
+- [MCP 与文件路径边界](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/directory_picker.dart)

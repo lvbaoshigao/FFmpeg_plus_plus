@@ -16,6 +16,7 @@ const pluginMaxIconBytes = 512 * 1024;
 const pluginMaxJsonBytes = 256 * 1024;
 const pluginMaxHostBytes = 128 * 1024;
 const pluginMaxDataBytes = 16 * 1024 * 1024;
+const pluginMaxSettingsBytes = 64 * 1024;
 const _maxEntries = 256;
 const _uuid = Uuid();
 
@@ -376,6 +377,9 @@ class PluginStoredRecord {
   final bool enabled;
   final Set<String> grantedPermissions;
   final String? lastError;
+
+  /// Host registry state, separate from guest-writable private files.
+  final Map<String, dynamic> settings;
   String get id => version.manifest['id'] as String;
   PluginStoredRecord({
     required this.version,
@@ -383,8 +387,10 @@ class PluginStoredRecord {
     this.enabled = false,
     Set<String> grantedPermissions = const {},
     Set<String> disabledNodeIds = const {},
+    Map<String, dynamic> settings = const {},
     this.lastError,
-  }) : grantedPermissions = Set.unmodifiable(grantedPermissions),
+  }) : settings = Map.unmodifiable(settings),
+       grantedPermissions = Set.unmodifiable(grantedPermissions),
        disabledNodeIds = Set.unmodifiable(disabledNodeIds);
   final Set<String> disabledNodeIds;
   Map<String, dynamic> toJson() => {
@@ -395,8 +401,28 @@ class PluginStoredRecord {
     if (disabledNodeIds.isNotEmpty)
       'disabled_nodes': disabledNodeIds.toList()..sort(),
     if (lastError != null) 'last_error': lastError,
+    if (settings.isNotEmpty) 'settings': Map<String, dynamic>.of(settings),
   };
   factory PluginStoredRecord.fromJson(Map<String, dynamic> value) {
+    final settings = value.containsKey('settings')
+        ? value['settings']
+        : <String, dynamic>{};
+    if (settings is! Map<String, dynamic> ||
+        settings.length > 64 ||
+        settings.entries.any(
+          (entry) =>
+              !RegExp(r'^[A-Za-z][A-Za-z0-9_.-]{0,127}$').hasMatch(entry.key) ||
+              (entry.value is! String &&
+                  entry.value is! bool &&
+                  entry.value is! num) ||
+              (entry.value is num && !(entry.value as num).isFinite),
+        ) ||
+        utf8.encode(jsonEncode(settings)).length > pluginMaxSettingsBytes) {
+      throw const PluginException(
+        'Invalid stored plugin settings.',
+        code: 'invalid_storage',
+      );
+    }
     final grants = value['granted_permissions'];
     final disabledNodes = value['disabled_nodes'] ?? const <dynamic>[];
     if (value['version'] is! Map<String, dynamic> ||
@@ -433,6 +459,7 @@ class PluginStoredRecord {
       grantedPermissions: grants.cast<String>().toSet(),
       disabledNodeIds: disabledNodes.cast<String>().toSet(),
       lastError: value['last_error'] as String?,
+      settings: settings,
     );
   }
 }
@@ -603,6 +630,12 @@ class PluginStorage {
     String relativePath, {
     int maxBytes = 512 * 1024,
   }) async {
+    if (maxBytes < 1 || maxBytes > pluginMaxExpandedBytes) {
+      throw const PluginException(
+        'Invalid package resource byte limit.',
+        code: 'resource_size',
+      );
+    }
     await validateVersion(version);
     final relative = validatePluginRelativePath(relativePath);
     final file = await _file('${_versionDirectory(version)}/$relative');

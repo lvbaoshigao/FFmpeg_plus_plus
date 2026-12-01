@@ -2,6 +2,8 @@
 
 节点编辑器用于定义媒体处理流程。每个节点对应一类操作，连线定义媒体数据的传递顺序。建立基础串行流程后，可按处理需求添加逻辑块。
 
+本章按当前开发工作区的可选目录说明；“体积压缩”和“插件”能力的发布边界不等同于已发布 beta2，版本证据见[版本参考](/reference/versions)。
+
 ## 界面区域
 
 | 区域 | 功能 | 操作示例 |
@@ -31,9 +33,10 @@
 | 视频 | 音视频处理、字幕烧录、片段截取、帧提取、变速、提取音频、帧率转换、视频去隔行、视频倒放、视频淡入淡出 | [2.6 视频节点](video.md) |
 | 音频 | 音质调整、调整速度、调整音量、压缩动态范围、元信息编辑、音频淡入淡出、响度标准化、音频噪声门、音频降噪、静音裁剪、音频频谱图、音频波形图、音频倒放、音频均衡器 | [2.7 音频节点](audio.md) |
 | 图片 | 亮度调节、添加噪点、图片降噪、通道提取、图片压缩 | [2.8 图片与通用节点](image-common.md) |
-| 通用 | 元数据删除、格式转换、缩放、裁剪、旋转翻转、色彩调整、锐化降噪、叠加 | [2.8 图片与通用节点](image-common.md) |
+| 通用 | 体积压缩、元数据删除、格式转换、缩放、裁剪、旋转翻转、色彩调整、锐化降噪、叠加 | [2.8 图片与通用节点](image-common.md) |
 | 控制与逻辑 | 开始、输出、13种逻辑门、4种逻辑块 | [2.10 逻辑控制](logic.md) |
 | 容器 | 合并媒体、图片合成视频；仅容器上下文显示 | [2.9 容器处理](containers.md) |
+| 插件 | 已启用插件清单提供的插件节点；插件未启用时不显示此类别 | [插件 API](/plugins/api) |
 
 “通用”类别中各节点支持的媒体类型不同。例如缩放支持视频和图片，叠加目前仅支持视频。添加节点后须确认“媒体类型”。旧配置可能包含“图片转换”“视频滤镜”等旧节点名，程序保留了兼容处理；新建流程时应从当前目录选择对应的通用节点。
 
@@ -47,4 +50,4 @@
 
 ## 源码核对
 
-节点目录见[选择器分类](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/models/node_picker_options.dart#L9-L90)，编辑器布局及移动端分支见[页面实现](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart#L4639-L4783)。本文按当前界面可选目录组织；模型枚举总数不作为界面功能目录的统计依据。
+节点目录见[选择器分类](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/models/node_picker_options.dart)，编辑器布局及移动端分支见[页面实现](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart)。本文按当前界面可选目录组织；模型枚举总数不作为界面功能目录的统计依据。

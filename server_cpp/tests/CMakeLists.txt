@@ -35,6 +35,11 @@ if(UNIX)
     target_link_libraries(backend_resource_test PRIVATE pthread)
     add_test(NAME backend_resource_test COMMAND backend_resource_test)
     set_tests_properties(backend_resource_test PROPERTIES TIMEOUT 30)
+    if(FFMPEGPP_ENABLE_SANITIZERS)
+        # Exact 16-MiB serialization boundaries are intentionally exercised.
+        # ASan/UBSan instrument every byte; keep this bounded but allow their cost.
+        set_tests_properties(backend_resource_test PROPERTIES TIMEOUT 120)
+    endif()
     add_executable(backend_handler_test backend_handler_test.cpp)
     target_include_directories(backend_handler_test PRIVATE ../src ../include)
     target_link_libraries(backend_handler_test PRIVATE ffmpegpp pthread)

@@ -107,6 +107,16 @@ static void my_application_activate(GApplication* application) {
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(project, self->dart_entrypoint_arguments);
 
+  // Flutter 3.50 enables Impeller by default on Linux. In headless/remote
+  // sessions without a direct-rendering device this selects Mesa llvmpipe and
+  // can retain hundreds of MiB for CPU-backed GPU surfaces. Keep Impeller on
+  // machines with DRM or proprietary NVIDIA devices; use Skia otherwise.
+  const gboolean has_drm = g_file_test("/dev/dri", G_FILE_TEST_IS_DIR);
+  const gboolean has_nvidia = g_file_test("/dev/nvidia0", G_FILE_TEST_EXISTS);
+  if (!has_drm && !has_nvidia) {
+    fl_dart_project_set_enable_impeller(project, FALSE);
+  }
+
   FlView* view = fl_view_new(project);
   // Flutter's default view clear color is opaque black. The Flutter root is
   // rounded with ClipRRect, so an opaque view clear color shows through the

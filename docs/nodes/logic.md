@@ -1,5 +1,7 @@
 # 2.10 逻辑门与逻辑块
 
+> 本页按当前开发工作区行为说明；新增能力不自动等同于已发布 beta2，版本证据见[版本参考](/reference/versions)。
+
 逻辑门通过0/1信号控制处理步骤是否执行；逻辑块用于组织一组处理节点，并定义重复、选择或条件执行规则。两者的作用不同。添加逻辑控制前，应先验证普通数据链能够执行。
 
 ## 逻辑门使能控制示例
@@ -98,14 +100,20 @@
 
 条件的判断对象是任务的**源输入文件**，而非中间临时产物；不能用于检测上一步输出的尺寸、时长或文件名。条件块包含最后处理步骤时，该步骤始终执行并产生警告；“不满足时中止”也不对该末步生效。
 
+## 插件节点的可选产物（用户行为）
+
+插件节点默认要求产物；只有插件清单声明 `output_policy: optional` 时，节点才可能报告“无产物”。因此，逻辑门只控制节点是否执行，不会把 required 节点变成可选产物。无产物结果不会打开或复用运行开始前遗留的目标文件。
+
+在循环或选择性循环中，某轮末端节点报告无产物时，依赖该产物的后续支路停止；此前本次运行已经生成的新文件保留。只有整次运行没有任何终端新产物时，任务才显示无产物。字段和插件端返回约束见[插件 API 参考](/plugins/api)。
+
 ## 当前实现限制
 
-- 普通节点的状态输出直接连接普通节点使能输入时，画布允许创建连线，但保存校验会拒绝。参见[连线限制](connections.md)。
+- 普通节点的状态输出可直接连接另一普通节点使能输入；状态输出按设计时启用值处理，不代表实时任务成功。多条控制线按“或”合并，端口能力和插件控制声明仍须满足。参见[使能连线](connections.md#状态输出与使能输入)。
 - 执行器可能将若干兼容节点合并为一次处理。若合并后的节点分属不同逻辑块，仅应用其中一个逻辑块的参数并产生警告；须将相关节点放入同一逻辑块，或调整步骤划分。
 - 探测仅显示设计时信号，不表示实际FFmpeg任务的实时状态；值为1不表示处理已成功。
 
 ## 源码核对
 
-门种类见[逻辑门模型](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/models/models.dart#L384-L429)，框选和创建限制见[逻辑块创建](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart#L2717-L2879)。时间及文本门见[门求值](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/graph_executor.dart#L662-L684)和[时间判定](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/graph_executor.dart#L751-L770)；循环字段见[逻辑块编辑器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/logic_block_editor.dart#L251-L392)，末步例外见[执行器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/graph_executor.dart#L934-L984)，有[逻辑执行回归测试](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/test/logic_nodes_test.dart#L67-L119)及[条件末步测试](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/test/logic_nodes_test.dart#L229-L244)。
+门种类见[逻辑门模型](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/models/models.dart)，框选和创建限制见[逻辑块创建](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart)。时间及文本门见[门求值](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/graph_executor.dart)和[时间判定](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/graph_executor.dart)；循环字段见[逻辑块编辑器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/logic_block_editor.dart)，末步例外见[执行器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/graph_executor.dart)，有[逻辑执行回归测试](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/test/logic_nodes_test.dart)及[条件末步测试](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/test/logic_nodes_test.dart)。
 
 [上一节：容器](containers.md) · [下一节：预览与检查](preview-validation.md)

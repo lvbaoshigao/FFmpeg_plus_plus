@@ -1708,7 +1708,8 @@ class ProjectPageState extends State<ProjectPage> {
     final zh = s.isZh;
     // 创建/重命名容器共用：弹出命名框
     Future<void> promptCreate(String defaultName, {bool empty = false}) async {
-      final ctrl = TextEditingController(text: defaultName);
+      if (!mounted || !context.mounted) return;
+      var rawName = defaultName;
       final name = await showDialog<String>(
         context: context,
         animationStyle: MediaQuery.disableAnimationsOf(context)
@@ -1719,11 +1720,15 @@ class ProjectPageState extends State<ProjectPage> {
             zh ? '容器名称' : 'Container Name',
             style: TextStyle(color: scheme.onSurface),
           ),
-          content: TextField(
-            controller: ctrl,
+          content: TextFormField(
+            initialValue: rawName,
+            onChanged: (value) => rawName = value,
             autofocus: true,
             decoration: const InputDecoration(hintText: ''),
-            onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+            onFieldSubmitted: (value) {
+              if (!mounted || !ctx.mounted) return;
+              Navigator.pop(ctx, value.trim());
+            },
           ),
           actions: [
             TextButton(
@@ -1731,13 +1736,16 @@ class ProjectPageState extends State<ProjectPage> {
               child: Text(s.cancel),
             ),
             FilledButton(
-              onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+              onPressed: () {
+                if (!mounted || !ctx.mounted) return;
+                Navigator.pop(ctx, rawName.trim());
+              },
               child: Text(zh ? '创建' : 'Create'),
             ),
           ],
         ),
-      ).whenComplete(() => ctrl.dispose());
-      if (name == null || name.isEmpty) return;
+      );
+      if (!mounted || !context.mounted || name == null || name.isEmpty) return;
       if (empty) {
         state.addEmptyContainer(name);
       } else {
@@ -1745,6 +1753,7 @@ class ProjectPageState extends State<ProjectPage> {
           type: FileType.custom,
           allowedExtensions: _exts,
         );
+        if (!mounted || !context.mounted) return;
         if (r.isNotEmpty) {
           final paths = r
               .where((f) => f.path != null)

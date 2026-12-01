@@ -21,10 +21,12 @@ import 'package:uuid/uuid.dart';
 import '../models/models.dart';
 import '../models/node_picker_options.dart';
 import '../platform/app_platform.dart';
+import '../plugins/plugin_file_context.dart';
 import '../plugins/plugin_node_catalog.dart';
 import '../providers/app_state.dart';
 import '../services/ai_chat_attachments.dart';
 import '../services/ai_chat_history.dart';
+import '../services/ai_graph_edit.dart';
 import '../services/ai_prompt.dart';
 import '../services/ai_stream_client.dart';
 import '../services/diagnostic_trace.dart';
@@ -102,6 +104,7 @@ import '../widgets/step_editors/image_scale_step_editor.dart';
 import '../widgets/step_editors/image_sharpen_step_editor.dart';
 import '../widgets/step_editors/image_to_video_step_editor.dart';
 import '../widgets/step_editors/logic_block_editor.dart';
+import '../widgets/step_editors/media_compress_step_editor.dart';
 import '../widgets/step_editors/output_step_editor.dart';
 import '../widgets/step_editors/plugin_step_editor.dart';
 import '../widgets/step_editors/speed_step_editor.dart';
@@ -925,18 +928,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       _commitChange();
       return true;
     };
-    _appState.mcpOnAddNode = (typeName, x, y) {
-      final type = PipelineStepType.values.firstWhere(
-        (t) => t.name == typeName,
-        orElse: () => throw ArgumentError('Unknown type: $typeName'),
-      );
-      final node = PipelineNode(id: _uuid.v4(), type: type, x: x, y: y);
-      _pushUndo();
-      setState(() => _nodes.add(node));
-      _commitChange();
-      _trackUsage(type);
-      return node.id;
-    };
+    _appState.mcpOnAddNode = _addNodeFromTypeName;
     _appState.mcpOnAddGate = (gateName, x, y) {
       LogicGateType? gate;
       for (final t in LogicGateType.values) {
@@ -966,30 +958,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       _deleteNode(nodeId);
       _commitChange();
     };
-    _appState.mcpOnConnect = (fromId, toId) {
-      if (fromId == toId) return false;
-      if (!_nodes.any((n) => n.id == fromId) ||
-          !_nodes.any((n) => n.id == toId)) {
-        return false;
-      }
-      if (_connections.any(
-        (c) => c.fromNodeId == fromId && c.toNodeId == toId,
-      )) {
-        return false;
-      }
-      _pushUndo();
-      setState(
-        () => _connections.add(
-          PipelineConnection(
-            id: _uuid.v4(),
-            fromNodeId: fromId,
-            toNodeId: toId,
-          ),
-        ),
-      );
-      _commitChange();
-      return true;
-    };
+    _appState.mcpOnConnect = (fromId, toId) => _aiOps.connectNodes(fromId, toId);
     _appState.mcpOnDisconnect = (connId) {
       final idx = _connections.indexWhere((c) => c.id == connId);
       if (idx < 0) return false;
@@ -1222,6 +1191,31 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   }) => nodeAccentColor(t, scheme, customColor: customColor);
 
   // ── 节点操作 ──
+
+  /// AI and MCP share the live catalog and cannot create anonymous plugin carriers.
+  String _addNodeFromTypeName(String typeName, double x, double y) {
+    if (typeName.startsWith('plugin:')) {
+      final identity = typeName.substring('plugin:'.length).split('/');
+      if (identity.length != 2 || identity.any((part) => part.isEmpty)) {
+        throw ArgumentError('Invalid plugin node identity');
+      }
+      return _addPluginNode(identity[0], identity[1], Offset(x, y)) ??
+          (throw ArgumentError('Plugin node is not enabled: $typeName'));
+    }
+    if (typeName == PipelineStepType.plugin.name) {
+      throw ArgumentError('Use plugin:<plugin_id>/<node_id>');
+    }
+    final type = PipelineStepType.values.firstWhere(
+      (t) => t.name == typeName,
+      orElse: () => throw ArgumentError('Unknown type: $typeName'),
+    );
+    final node = PipelineNode(id: _uuid.v4(), type: type, x: x, y: y);
+    _pushUndo();
+    setState(() => _nodes.add(node));
+    _commitChange();
+    _trackUsage(type);
+    return node.id;
+  }
 
   String? _addPluginNode(
     String pluginId,
@@ -1727,10 +1721,17 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     if (fromIdx < 0 || toIdx < 0) return;
     final fromNode = _nodes[fromIdx];
     final toNode = _nodes[toIdx];
-    if (_connections.any((c) => c.fromNodeId == fromId && c.toNodeId == toId)) {
+    if (_connections.any((c) => c.fromNodeId == fromId && c.toNodeId == toId && c.kind == kind)) {
       return;
     }
     final zh = context.read<AppState>().config.language == 'zh';
+    final policyError = AiGraphEditBatch.connectionError(
+      _nodes, _connections, fromId, toId, kind: kind,
+    );
+    if (policyError != null) {
+      showToast(context, policyError, type: ToastType.error);
+      return;
+    }
 
     if (kind == 'control') {
       // 控制连线验证：逻辑门 ↔ 逻辑门 / 逻辑门 → 使能端 / 状态端 → 使能端
@@ -3696,6 +3697,15 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     return trace(node.id);
   }
 
+  Map<String, dynamic> _pluginDesignContext(PipelineNode node) =>
+      PluginFileContext.design(
+        source: widget.containerInfo == null ? widget.video : null,
+        inputIsSource: _connections.any((connection) =>
+          connection.kind == 'data' && connection.toNodeId == node.id &&
+          _nodes.any((candidate) => candidate.id == connection.fromNodeId &&
+            candidate.type == PipelineStepType.start && !candidate.isGate)),
+      ).toJson();
+
   Widget _buildStepEditor(PipelineNode node, bool isZh) {
     // 任何参数编辑变化都会触发自动保存草稿（不持久化到父组件）
     void onChanged() {
@@ -3721,7 +3731,11 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     Widget editor;
     switch (node.type) {
       case PipelineStepType.plugin:
-        return PluginStepEditor(node: node, isZh: isZh, onChanged: onChanged);
+        editor = PluginStepEditor(
+          node: node, isZh: isZh, onChanged: onChanged,
+          fileContext: _pluginDesignContext(node),
+        );
+        break;
       case PipelineStepType.start:
         if (widget.containerInfo != null) {
           final cName = widget.containerInfo!.name;
@@ -4139,6 +4153,13 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
           onChanged: onChanged,
           isZh: isZh,
         );
+      case PipelineStepType.mediaCompress:
+        editor = MediaCompressStepEditor(
+          key: ValueKey(node.id),
+          node: node,
+          onChanged: onChanged,
+          isZh: isZh,
+        );
       case PipelineStepType.metadataStrip:
       case PipelineStepType.mediaConvert:
       case PipelineStepType.mediaScale:
@@ -4319,115 +4340,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   }
 
   Widget _buildNodeCustomSection(
-    PipelineNode node,
-    bool isZh,
-    ColorScheme cs,
-    VoidCallback onChanged,
-  ) {
-    final nodeName = node.params['node_name'] as String? ?? '';
-    final nodeColorVal = node.params['node_color'] as int?;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-      child: Container(
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: cs.surfaceContainerHighest.withAlpha(40),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              isZh ? '自定义' : 'Custom',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: cs.outline,
-              ),
-            ),
-            const SizedBox(height: 6),
-            TextFormField(
-              key: ValueKey('${node.id}_node_name'),
-              initialValue: nodeName,
-              decoration: InputDecoration(
-                labelText: isZh ? '节点名称' : 'Node Name',
-                labelStyle: TextStyle(fontSize: 11, color: cs.outline),
-                hintText: isZh ? '可选，显示在节点右下角' : 'Optional, shown bottom-right',
-                hintStyle: TextStyle(fontSize: 10, color: cs.outline),
-                isDense: true,
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 8,
-                ),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(6),
-                ),
-              ),
-              style: TextStyle(fontSize: 12, color: cs.onSurface),
-              onChanged: (v) {
-                setState(() => node.params['node_name'] = v);
-                onChanged();
-              },
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Text(
-                  isZh ? '颜色: ' : 'Color: ',
-                  style: TextStyle(fontSize: 11, color: cs.outline),
-                ),
-                const SizedBox(width: 4),
-                for (final c in [
-                  null,
-                  0xFFEF4444,
-                  0xFF3B82F6,
-                  0xFF10B981,
-                  0xFFF59E0B,
-                  0xFF8B5CF6,
-                ])
-                  Padding(
-                    padding: const EdgeInsets.only(right: 4),
-                    child: GestureDetector(
-                      onTap: () {
-                        setState(() {
-                          if (c == null) {
-                            node.params.remove('node_color');
-                          } else {
-                            node.params['node_color'] = c;
-                          }
-                        });
-                        onChanged();
-                      },
-                      child: Container(
-                        width: 18,
-                        height: 18,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: c != null
-                              ? Color(c)
-                              : cs.surfaceContainerHighest,
-                          border: Border.all(
-                            color:
-                                nodeColorVal == c ||
-                                    (c == null && nodeColorVal == null)
-                                ? cs.onSurface
-                                : Colors.transparent,
-                            width: 2,
-                          ),
-                        ),
-                        child: c == null
-                            ? Icon(Icons.block, size: 10, color: cs.outline)
-                            : null,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+    PipelineNode node, bool isZh, ColorScheme cs, VoidCallback onChanged,
+  ) => NodeCustomizationFooter(node: node, isZh: isZh, onChanged: onChanged);
 
   // ── Build ──
 
@@ -4941,7 +4855,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                       _nodeColor(
                         n.type,
                         scheme,
-                        customColor: n.params['node_color'] as int?,
+                        customColor: n.displayNodeColor,
                       ),
                   ],
                   connectionStarts: connectionStarts,
@@ -7412,7 +7326,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
               color: _nodeColor(
                 node.type,
                 scheme,
-                customColor: node.params['node_color'] as int?,
+                customColor: node.displayNodeColor,
               ),
               borderRadius: BorderRadius.circular(10),
               border: Border.all(
@@ -9031,7 +8945,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                   tag:
                       "${entry.definition.inputTypes.join('/')} → ${entry.definition.outputType}",
                   icon: const TablerIcon(TablerGlyph.layersIntersect),
-                  accent: scheme.secondaryContainer,
+                  accent: nodeAccentColor(PipelineStepType.plugin, scheme,
+                    defaultColor: entry.definition.defaultColor),
                   scheme: scheme,
                   favorite: state.config.favoriteNodeTypes.contains(
                     keyFor(entry.pluginId, entry.definition.id),
@@ -9706,59 +9621,12 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       _commitChange();
     },
     merge: (aiNodes, aiConns) {
+      // Generated graph IDs are already remapped. A standalone branch must not
+      // overwrite existing nodes merely because their types happen to match.
       _pushUndo();
       setState(() {
-        final idRemap = <String, String>{};
-        for (final n in aiNodes) {
-          final existing = _nodes.indexWhere(
-            (e) => e.type == n.type && !idRemap.containsValue(e.id),
-          );
-          if (existing >= 0) {
-            _nodes[existing].params.addAll(n.params);
-            idRemap[n.id] = _nodes[existing].id;
-          } else {
-            _nodes.add(n);
-            idRemap[n.id] = n.id;
-          }
-        }
-        final newConns = <PipelineConnection>[];
-        for (final c in aiConns) {
-          final fromId = idRemap[c.fromNodeId] ?? c.fromNodeId;
-          final toId = idRemap[c.toNodeId] ?? c.toNodeId;
-          if (!_connections.any(
-            (e) => e.fromNodeId == fromId && e.toNodeId == toId,
-          )) {
-            newConns.add(
-              PipelineConnection(
-                id: _uuid.v4(),
-                fromNodeId: fromId,
-                toNodeId: toId,
-              ),
-            );
-          }
-        }
-        final remappedConns = aiConns
-            .map(
-              (c) => (
-                from: idRemap[c.fromNodeId] ?? c.fromNodeId,
-                to: idRemap[c.toNodeId] ?? c.toNodeId,
-              ),
-            )
-            .toSet();
-        final aiNodeIds = remappedConns.expand((c) => [c.from, c.to]).toSet();
-        _connections.removeWhere((c) {
-          if (!aiNodeIds.contains(c.fromNodeId) ||
-              !aiNodeIds.contains(c.toNodeId)) {
-            return false;
-          }
-          if (remappedConns.any(
-            (r) => r.from == c.fromNodeId && r.to == c.toNodeId,
-          )) {
-            return false;
-          }
-          return true;
-        });
-        _connections.addAll(newConns);
+        _nodes.addAll(aiNodes);
+        _connections.addAll(aiConns);
       });
       _commitChange();
     },
@@ -9789,18 +9657,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     undo: _undo,
     redo: _redo,
     save: _saveGraph,
-    addNode: (type, x, y) {
-      final stepType = PipelineStepType.values.firstWhere(
-        (t) => t.name == type,
-        orElse: () => throw ArgumentError('Unknown type: $type'),
-      );
-      final node = PipelineNode(id: _uuid.v4(), type: stepType, x: x, y: y);
-      _pushUndo();
-      setState(() => _nodes.add(node));
-      _commitChange();
-      _trackUsage(stepType);
-      return node.id;
-    },
+    addNode: _addNodeFromTypeName,
     addGate: (gateName, x, y) {
       final gate = LogicGateType.values.asNameMap()[gateName];
       if (gate == null) throw ArgumentError('Unknown gate type: $gateName');
@@ -9834,23 +9691,27 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       _commitChange();
     },
     connectNodes: (fromId, toId) {
-      if (fromId == toId) return false;
-      if (!_nodes.any((n) => n.id == fromId) ||
-          !_nodes.any((n) => n.id == toId)) {
+      if (AiGraphEditBatch.connectionError(
+            _nodes,
+            _connections,
+            fromId,
+            toId,
+          ) !=
+          null) {
         return false;
       }
-      if (_connections.any(
-        (c) => c.fromNodeId == fromId && c.toNodeId == toId,
-      )) {
-        return false;
-      }
+      final from = _nodes.firstWhere((n) => n.id == fromId);
+      final to = _nodes.firstWhere((n) => n.id == toId);
+      final kind = from.isGate || to.isGate ? 'control' : 'data';
       _pushUndo();
+      if (kind == 'data') AiGraphEditBatch.adoptMediaTypes(from, to);
       setState(
         () => _connections.add(
           PipelineConnection(
             id: _uuid.v4(),
             fromNodeId: fromId,
             toNodeId: toId,
+            kind: kind,
           ),
         ),
       );
@@ -10218,6 +10079,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
               'pluginEditable':
                   cfg.pluginsEnabled && node!.pluginCompatibilityIssue == null,
               'pluginIssue': node!.pluginUnavailableReason,
+              'fileContext': _pluginDesignContext(node),
             },
             'outputName': resolvedExt == null
                 ? widget.video.filename
@@ -10295,6 +10157,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
           'tag':
               "${entry.definition.inputTypes.join('/')} → ${entry.definition.outputType}",
           'group': 'plugin',
+          if (entry.definition.defaultColor != null) 'defaultColor': entry.definition.defaultColor,
         });
       }
     }
@@ -10344,6 +10207,21 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
           }
           _dockExternalPanel(panel, fromWindow: true);
           return true;
+        }
+
+      case 'plugin.editorMetadata':
+        {
+          final nodeId = args['nodeId'];
+          final node = _nodes.where((candidate) => candidate.id == nodeId).firstOrNull;
+          final manager = _appState.plugins;
+          if (!_appState.config.pluginsEnabled || manager == null || node == null ||
+              node.type != PipelineStepType.plugin || node.pluginUnavailableReason != null) {
+            return <String, dynamic>{};
+          }
+          return manager.invoke(node.pluginId, 'Node_editor_add', {
+            'api_version': 1, 'plugin_id': node.pluginId, 'node_id': node.pluginNodeId,
+            'file_context': _pluginDesignContext(node),
+          });
         }
 
       case PanelMethod.setParams:
@@ -13086,14 +12964,7 @@ String stripRepeatedContinuation(String previous, String next) {
 /// 为什么自己实现而不直接调 SDK：请求侧裁剪必须能在离线测试里精确断言；而且
 /// [ai.ContextManager] 用的是同一条公式 —— 只要我们的估算不小于它的估算，
 /// 它内部的 slidingWindow 就永远不会触发（那套 LRU 会删出孤立 tool 消息）。
-int estimateRequestTokens(String text) {
-  if (text.isEmpty) return 0;
-  final nonWhitespace = text.replaceAll(RegExp(r'\s+'), '');
-  final charEstimate = (nonWhitespace.length / 4).ceil();
-  final words = text.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length;
-  final wordEstimate = (words * 1.3).ceil();
-  return ((charEstimate + wordEstimate) / 2).ceil();
-}
+int estimateRequestTokens(String text) => estimateAiTextTokens(text);
 
 /// 自动续写的轮次上限与决策（纯状态机）。
 ///
@@ -13521,6 +13392,8 @@ class _AiStreamRequest {
 
   final DiagnosticSpan? trace;
   final Completer<void> stopSignal = Completer<void>();
+  Completer<String>? pendingAnswer;
+  int? pendingQuestionIndex;
   StreamSubscription<ai.StreamChunk>? subscription;
   bool stopRequested = false;
   bool finished = false;
@@ -13625,6 +13498,9 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
 
   @override
   void importMessages(List<Map<String, dynamic>> messages) {
+    _activeRequest?.requestStop();
+    _activeRequest = null;
+    _loading = false;
     _historySessionGeneration++;
     _historyFilePath = null;
     _historyTitleOverride = null;
@@ -13832,6 +13708,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
   /// 最近一次工具执行结果文本。_handleToolCalls 用它回填给模型，而不再依赖
   /// `_messages.last.content` —— 停止时 UI 追加会被抑制，但模型结果不能丢。
   String _lastToolResultText = '';
+  bool _lastToolResultIsError = false;
 
   /// 单个工具调用的计时器：结果块写入 durationMs，工具卡片据此显示耗时。
   final Stopwatch _toolCallWatch = Stopwatch();
@@ -13979,6 +13856,12 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
       needsPath: false,
     ),
     (
+      name: 'edit_graph',
+      desc: '批量编辑图（原子校验与局部引用）',
+      template: '[TOOL_CALL:edit_graph|JSON操作数组]',
+      needsPath: false,
+    ),
+    (
       name: 'add_node',
       desc: '添加节点',
       template: '[TOOL_CALL:add_node|类型|x|y]',
@@ -14103,6 +13986,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     'probe_video',
     'pick_file',
     'modify_node',
+    'edit_graph',
     'add_node',
     'delete_node',
     'connect_nodes',
@@ -14190,6 +14074,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     FutureOr<void> Function() action,
   ) async {
     final s = widget.strings;
+    final owner = _toolCallOwner;
     final ok = await showDialog<bool>(
       context: context,
       animationStyle: MediaQuery.disableAnimationsOf(context)
@@ -14218,7 +14103,11 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
         ],
       ),
     );
-    if (!mounted) return;
+    if (!mounted ||
+        owner?.stopRequested == true ||
+        !identical(_activeRequest, owner)) {
+      return;
+    }
     if (ok == true) {
       await action();
     } else {
@@ -14264,7 +14153,8 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
       _toolCallWatch
         ..reset()
         ..start();
-      if (!_toolActions.contains(tool)) {
+      _lastToolResultIsError = false;
+      if (call.name != 'pipeline_tool' || !_toolActions.contains(tool)) {
         blocked++;
         _addToolResult(
           'blocked',
@@ -14363,346 +14253,436 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
         }
       }
 
-      switch (tool) {
-        case 'clear_all':
-          await run(() => widget.onClearAll());
-        case 'undo':
-          await run(() => widget.onUndo());
-        case 'redo':
-          await run(() => widget.onRedo());
-        case 'save':
-          await run(() => widget.onSave());
-        case 'error_check':
-          await run(() => _executeErrorCheck());
-        case 'ask_user':
-          // 需在设置→AI→权限 开启"允许 AI 询问用户"才执行
-          if (cfg.aiAllowAsk && parts.length >= 3) {
-            await run(() => _showAskUser(parts[1], parts[2].split(',')));
-          }
-        case 'list_directory':
-          if (cfg.aiReadAccess && parts.length >= 2) _executeListDir(parts[1]);
-        case 'read_file_info':
-          if (cfg.aiReadAccess && parts.length >= 2) {
-            _executeReadFileInfo(parts[1]);
-          }
-        case 'modify_node':
-          if (cfg.aiWriteAccess && parts.length >= 3) {
-            // 文本协议 → 带类型参数：数字/布尔不再被塞成 String（见 _parseToolParams）
-            final params = _parseToolParams(
-              parts[1],
-              parts.sublist(2).join(','),
-            );
-            if (params.isEmpty) {
-              // 旧实现解析不出键值时静默调用空 Map，AI 会以为改成功了
+      try {
+        switch (tool) {
+          case 'clear_all':
+            await run(() {
+              widget.onClearAll();
+              _addToolResult(tool, 'Canvas cleared.');
+            });
+          case 'undo':
+            await run(() {
+              widget.onUndo();
               _addToolResult(
-                'modify_node',
-                'Error: no key=value pair parsed from "${parts[2]}"',
+                tool,
+                'Undo requested; inspect the current canvas.',
               );
-            } else {
-              await run(() {
-                final ok = widget.onModifyNodeParams(parts[1], params);
+            });
+          case 'redo':
+            await run(() {
+              widget.onRedo();
+              _addToolResult(
+                tool,
+                'Redo requested; inspect the current canvas.',
+              );
+            });
+          case 'save':
+            await run(() {
+              widget.onSave();
+              _addToolResult(tool, 'Save requested.');
+            });
+          case 'error_check':
+            await run(() => _executeErrorCheck());
+          case 'ask_user':
+            // 需在设置→AI→权限 开启"允许 AI 询问用户"才执行
+            if (cfg.aiAllowAsk && parts.length >= 3) {
+              await run(() => _showAskUser(parts[1], parts[2].split(',')));
+            }
+          case 'list_directory':
+            if (cfg.aiReadAccess && parts.length >= 2) {
+              _executeListDir(parts[1]);
+            }
+          case 'read_file_info':
+            if (cfg.aiReadAccess && parts.length >= 2) {
+              _executeReadFileInfo(parts[1]);
+            }
+          case 'edit_graph':
+            if (cfg.aiWriteAccess && parts.length == 2) {
+              final operations = jsonDecode(parts[1]);
+              if (operations is! List ||
+                  operations.any(
+                    (op) => op is! Map || _disabledTools.contains(op['action']),
+                  )) {
+                _addToolResult(
+                  tool,
+                  'Blocked: batch contains a disabled or malformed action.',
+                  isError: true,
+                );
+              } else {
+                await run(() {
+                  final draft = AiGraphEditBatch.prepare(
+                    nodes: widget.existingNodes,
+                    connections: widget.existingConnections,
+                    operations: operations,
+                    isActionEnabled: (action) =>
+                        !_disabledTools.contains(action),
+                  );
+                  widget.onApplyGraph(draft.nodes, draft.connections);
+                  _addToolResult(
+                    tool,
+                    jsonEncode({
+                      'applied': true,
+                      'references': draft.references,
+                      'operations': draft.results,
+                      'validation_errors': draft.validationErrors,
+                    }),
+                  );
+                });
+              }
+            }
+          case 'modify_node':
+            if (cfg.aiWriteAccess && parts.length >= 3) {
+              // 文本协议 → 带类型参数：数字/布尔不再被塞成 String（见 _parseToolParams）
+              final params = _parseToolParams(
+                parts[1],
+                parts.sublist(2).join(','),
+              );
+              if (params.isEmpty) {
+                // 旧实现解析不出键值时静默调用空 Map，AI 会以为改成功了
                 _addToolResult(
                   'modify_node',
-                  ok
-                      ? 'Updated ${parts[1]}: ${params.entries.map((e) => '${e.key}=${e.value}').join(', ')}'
-                      : 'Error: node not found: ${parts[1]}',
+                  'Error: no key=value pair parsed from "${parts[2]}"',
                 );
+              } else {
+                await run(() {
+                  final ok = widget.onModifyNodeParams(parts[1], params);
+                  _addToolResult(
+                    'modify_node',
+                    ok
+                        ? 'Updated ${parts[1]}: ${params.entries.map((e) => '${e.key}=${e.value}').join(', ')}'
+                        : 'Error: node not found: ${parts[1]}',
+                  );
+                });
+              }
+            }
+          case 'add_node':
+            if (cfg.aiWriteAccess && parts.length >= 2) {
+              await run(() {
+                try {
+                  final paramIndex =
+                      parts.length > 2 && parts[2].trimLeft().startsWith('{')
+                      ? 2
+                      : 4;
+                  final x = paramIndex == 4 && parts.length >= 3
+                      ? double.tryParse(parts[2]) ?? 200
+                      : 200.0;
+                  final y = paramIndex == 4 && parts.length >= 4
+                      ? double.tryParse(parts[3]) ?? 200
+                      : 200.0;
+                  final nodeId = widget.onAddNode(parts[1], x, y);
+                  if (parts.length > paramIndex) {
+                    final params = _parseToolParams(
+                      nodeId,
+                      parts.sublist(paramIndex).join(','),
+                      nodeType: PipelineStepType.values.asNameMap()[parts[1]],
+                    );
+                    if (params.isEmpty ||
+                        !widget.onModifyNodeParams(nodeId, params)) {
+                      _addToolResult(
+                        'add_node',
+                        'Error: created node $nodeId, but could not apply its parameters.',
+                      );
+                      return;
+                    }
+                  }
+                  _addToolResult(
+                    'add_node',
+                    'Created node $nodeId (type: ${parts[1]})',
+                  );
+                } catch (e) {
+                  _addToolResult('add_node', 'Error: $e');
+                }
               });
             }
-          }
-        case 'add_node':
-          if (cfg.aiWriteAccess && parts.length >= 2) {
-            await run(() {
-              try {
-                final paramIndex =
-                    parts.length > 2 && parts[2].trimLeft().startsWith('{')
-                    ? 2
-                    : 4;
-                final x = paramIndex == 4 && parts.length >= 3
-                    ? double.tryParse(parts[2]) ?? 200
-                    : 200.0;
-                final y = paramIndex == 4 && parts.length >= 4
-                    ? double.tryParse(parts[3]) ?? 200
-                    : 200.0;
-                final nodeId = widget.onAddNode(parts[1], x, y);
-                if (parts.length > paramIndex) {
-                  final params = _parseToolParams(
-                    nodeId,
-                    parts.sublist(paramIndex).join(','),
-                    nodeType: PipelineStepType.values.asNameMap()[parts[1]],
-                  );
-                  if (params.isEmpty ||
-                      !widget.onModifyNodeParams(nodeId, params)) {
-                    _addToolResult(
-                      'add_node',
-                      'Error: created node $nodeId, but could not apply its parameters.',
-                    );
+          case 'delete_node':
+            if (cfg.aiWriteAccess && parts.length >= 2) {
+              await run(() {
+                try {
+                  if (!widget.existingNodes.any(
+                    (node) => node.id == parts[1],
+                  )) {
+                    _addToolResult(tool, 'Error: node not found: ${parts[1]}');
                     return;
                   }
+                  widget.onDeleteNode(parts[1]);
+                  _addToolResult('delete_node', 'Deleted node ${parts[1]}');
+                } catch (e) {
+                  _addToolResult('delete_node', 'Error: $e');
                 }
-                _addToolResult(
-                  'add_node',
-                  'Created node $nodeId (type: ${parts[1]})',
-                );
-              } catch (e) {
-                _addToolResult('add_node', 'Error: $e');
-              }
-            });
-          }
-        case 'delete_node':
-          if (cfg.aiWriteAccess && parts.length >= 2) {
-            await run(() {
-              try {
-                widget.onDeleteNode(parts[1]);
-                _addToolResult('delete_node', 'Deleted node ${parts[1]}');
-              } catch (e) {
-                _addToolResult('delete_node', 'Error: $e');
-              }
-            });
-          }
-        case 'connect_nodes':
-          if (cfg.aiWriteAccess && parts.length >= 3) {
-            await run(() {
-              final ok = widget.onConnectNodes(parts[1], parts[2]);
-              _addToolResult(
-                'connect_nodes',
-                ok
-                    ? 'Connected ${parts[1]} → ${parts[2]}'
-                    : 'Failed to connect',
-              );
-            });
-          }
-        case 'disconnect_nodes':
-          if (cfg.aiWriteAccess && parts.length >= 2) {
-            await run(() {
-              final ok = widget.onDisconnectNodes(parts[1]);
-              _addToolResult(
-                'disconnect_nodes',
-                ok ? 'Disconnected ${parts[1]}' : 'Connection not found',
-              );
-            });
-          }
-        case 'list_nodes':
-          final nodesJson = widget.existingNodes
-              .map((n) => n.toJson())
-              .toList();
-          _addToolResult('list_nodes', jsonEncode(nodesJson));
-        case 'list_connections':
-          final connsJson = widget.existingConnections
-              .map((c) => c.toJson())
-              .toList();
-          _addToolResult('list_connections', jsonEncode(connsJson));
-        case 'get_node_types':
-          final types = PipelineStepType.values.map((t) => t.name).toList();
-          _addToolResult('get_node_types', types.join(', '));
-        case 'list_tasks':
-          final tasks = appState.tasks;
-          final taskList = tasks
-              .map(
-                (t) => {
-                  'id': t.id,
-                  'filename': t.filename,
-                  'status': t.status.name,
-                  'progress': '${t.progress.toStringAsFixed(1)}%',
-                },
-              )
-              .toList();
-          _addToolResult('list_tasks', jsonEncode(taskList));
-        case 'cancel_tasks':
-          await run(() {
-            widget.onCancelTasks();
-            _addToolResult('cancel_tasks', 'All tasks cancelled');
-          });
-        case 'probe_video':
-          if (cfg.aiReadAccess && parts.length >= 2) {
-            await _executeProbeVideo(parts[1]);
-          }
-        case 'pick_file':
-          // 让用户选择文件（如字幕/封面），需用户同意；弹文件选择框并返回路径
-          await run(() async {
-            final purpose = parts.length >= 2 ? parts[1] : '';
-            final exts = parts.length >= 3
-                ? parts[2]
-                      .split(',')
-                      .map((e) => e.trim())
-                      .where((e) => e.isNotEmpty)
-                      .toList()
-                : null;
-            final picked = await FilePicker.pickFile(
-              type: exts == null || exts.isEmpty
-                  ? FileType.any
-                  : FileType.custom,
-              allowedExtensions: exts,
-              dialogTitle: purpose.isEmpty
-                  ? (widget.strings.isZh ? '请选择一个文件' : 'Pick a file')
-                  : purpose,
-            );
-            if (picked?.path != null) {
-              _addToolResult('pick_file', 'User picked: ${picked!.path}');
-            } else {
-              _addToolResult('pick_file', 'User cancelled file selection');
+              });
             }
-          });
-        case 'add_gate':
-          if (cfg.aiWriteAccess && parts.length >= 2) {
-            await run(() {
-              try {
-                final gateType = _parseGateType(parts[1]);
-                if (gateType == null) {
-                  _addToolResult(
-                    'add_gate',
-                    'Error: unknown gate type "${parts[1]}". Valid: and, or, not, nand, nor, const1, const0, time_trigger',
-                  );
+          case 'connect_nodes':
+            if (cfg.aiWriteAccess && parts.length >= 3) {
+              await run(() {
+                final error = AiGraphEditBatch.connectionError(
+                  widget.existingNodes,
+                  widget.existingConnections,
+                  parts[1],
+                  parts[2],
+                );
+                if (error != null) {
+                  _addToolResult(tool, 'Error: $error');
                   return;
                 }
-                final paramIndex =
-                    parts.length > 2 && parts[2].trimLeft().startsWith('{')
-                    ? 2
-                    : 4;
-                final x = paramIndex == 4 && parts.length >= 3
-                    ? double.tryParse(parts[2]) ?? 200
-                    : 200.0;
-                final y = paramIndex == 4 && parts.length >= 4
-                    ? double.tryParse(parts[3]) ?? 200
-                    : 200.0;
-                final nodeId = widget.onAddGate(gateType.name, x, y);
-                if (parts.length > paramIndex) {
-                  final params = _parseToolParams(
-                    nodeId,
-                    parts.sublist(paramIndex).join(','),
-                  );
-                  if (params.isEmpty ||
-                      !widget.onSetGateParams(nodeId, params)) {
+                final ok = widget.onConnectNodes(parts[1], parts[2]);
+                _addToolResult(
+                  'connect_nodes',
+                  ok
+                      ? 'Connected ${parts[1]} → ${parts[2]}'
+                      : 'Error: connection rejected; inspect the endpoints and their media/control ports.',
+                );
+              });
+            }
+          case 'disconnect_nodes':
+            if (cfg.aiWriteAccess && parts.length >= 2) {
+              await run(() {
+                final ok = widget.onDisconnectNodes(parts[1]);
+                _addToolResult(
+                  'disconnect_nodes',
+                  ok
+                      ? 'Disconnected ${parts[1]}'
+                      : 'Error: connection not found: ${parts[1]}',
+                );
+              });
+            }
+          case 'list_nodes':
+            final nodesJson = widget.existingNodes
+                .map((n) => n.toJson())
+                .toList();
+            _addToolResult('list_nodes', jsonEncode(nodesJson));
+          case 'list_connections':
+            final connsJson = widget.existingConnections
+                .map((c) => c.toJson())
+                .toList();
+            _addToolResult('list_connections', jsonEncode(connsJson));
+          case 'get_node_types':
+            final types = PipelineStepType.values.map((t) => t.name).toList();
+            _addToolResult('get_node_types', types.join(', '));
+          case 'list_tasks':
+            final tasks = appState.tasks;
+            final taskList = tasks
+                .map(
+                  (t) => {
+                    'id': t.id,
+                    'filename': t.filename,
+                    'status': t.status.name,
+                    'progress': '${t.progress.toStringAsFixed(1)}%',
+                  },
+                )
+                .toList();
+            _addToolResult('list_tasks', jsonEncode(taskList));
+          case 'cancel_tasks':
+            await run(() {
+              widget.onCancelTasks();
+              _addToolResult('cancel_tasks', 'All tasks cancelled');
+            });
+          case 'probe_video':
+            if (cfg.aiReadAccess && parts.length >= 2) {
+              await _executeProbeVideo(parts[1]);
+            }
+          case 'pick_file':
+            // 让用户选择文件（如字幕/封面），需用户同意；弹文件选择框并返回路径
+            await run(() async {
+              final purpose = parts.length >= 2 ? parts[1] : '';
+              final exts = parts.length >= 3
+                  ? parts[2]
+                        .split(',')
+                        .map((e) => e.trim())
+                        .where((e) => e.isNotEmpty)
+                        .toList()
+                  : null;
+              final picked = await FilePicker.pickFile(
+                type: exts == null || exts.isEmpty
+                    ? FileType.any
+                    : FileType.custom,
+                allowedExtensions: exts,
+                dialogTitle: purpose.isEmpty
+                    ? (widget.strings.isZh ? '请选择一个文件' : 'Pick a file')
+                    : purpose,
+              );
+              if (!mounted ||
+                  owner?.stopRequested == true ||
+                  !identical(_activeRequest, owner)) {
+                return;
+              }
+              if (picked?.path != null) {
+                _addToolResult('pick_file', 'User picked: ${picked!.path}');
+              } else {
+                _addToolResult('pick_file', 'User cancelled file selection');
+              }
+            });
+          case 'add_gate':
+            if (cfg.aiWriteAccess && parts.length >= 2) {
+              await run(() {
+                try {
+                  final gateType = _parseGateType(parts[1]);
+                  if (gateType == null) {
                     _addToolResult(
                       'add_gate',
-                      'Error: created gate $nodeId, but could not apply its parameters.',
+                      'Error: unknown gate type "${parts[1]}". Valid: and, or, not, nand, nor, const1, const0, time_trigger',
                     );
                     return;
                   }
+                  final paramIndex =
+                      parts.length > 2 && parts[2].trimLeft().startsWith('{')
+                      ? 2
+                      : 4;
+                  final x = paramIndex == 4 && parts.length >= 3
+                      ? double.tryParse(parts[2]) ?? 200
+                      : 200.0;
+                  final y = paramIndex == 4 && parts.length >= 4
+                      ? double.tryParse(parts[3]) ?? 200
+                      : 200.0;
+                  final nodeId = widget.onAddGate(gateType.name, x, y);
+                  if (parts.length > paramIndex) {
+                    final params = _parseToolParams(
+                      nodeId,
+                      parts.sublist(paramIndex).join(','),
+                    );
+                    if (params.isEmpty ||
+                        !widget.onSetGateParams(nodeId, params)) {
+                      _addToolResult(
+                        'add_gate',
+                        'Error: created gate $nodeId, but could not apply its parameters.',
+                      );
+                      return;
+                    }
+                  }
+                  _addToolResult(
+                    'add_gate',
+                    'Created gate $nodeId (type: ${parts[1]})',
+                  );
+                } catch (e) {
+                  _addToolResult('add_gate', 'Error: $e');
                 }
-                _addToolResult(
-                  'add_gate',
-                  'Created gate $nodeId (type: ${parts[1]})',
-                );
-              } catch (e) {
-                _addToolResult('add_gate', 'Error: $e');
-              }
-            });
-          }
-        case 'set_gate_params':
-          if (cfg.aiWriteAccess && parts.length >= 3) {
-            final params = _parseToolParams(
-              parts[1],
-              parts.sublist(2).join(','),
-            );
-            if (params.isEmpty) {
-              _addToolResult(
-                'set_gate_params',
-                'Error: no key=value pair parsed from "${parts[2]}"',
+              });
+            }
+          case 'set_gate_params':
+            if (cfg.aiWriteAccess && parts.length >= 3) {
+              final params = _parseToolParams(
+                parts[1],
+                parts.sublist(2).join(','),
               );
-            } else {
-              await run(() {
-                // 门参数走 onSetGateParams：该回调此前从未被调用，set_gate_params
-                // 一直误用 onModifyNodeParams，改失败时无从回填给 AI
-                final ok = widget.onSetGateParams(parts[1], params);
+              if (params.isEmpty) {
                 _addToolResult(
                   'set_gate_params',
+                  'Error: no key=value pair parsed from "${parts[2]}"',
+                );
+              } else {
+                await run(() {
+                  // 门参数走 onSetGateParams：该回调此前从未被调用，set_gate_params
+                  // 一直误用 onModifyNodeParams，改失败时无从回填给 AI
+                  final ok = widget.onSetGateParams(parts[1], params);
+                  _addToolResult(
+                    'set_gate_params',
+                    ok
+                        ? 'Gate ${parts[1]} params updated'
+                        : 'Error: gate not found: ${parts[1]}',
+                  );
+                });
+              }
+            }
+          case 'get_gate_types':
+            final gateTypes = LogicGateType.values.map((t) => t.name).toList();
+            _addToolResult('get_gate_types', gateTypes.join(', '));
+          case 'get_graph_stats':
+            final nodes = widget.existingNodes;
+            final conns = widget.existingConnections;
+            final srcCount = nodes
+                .where((n) => n.type == PipelineStepType.start && !n.isGate)
+                .length;
+            final outCount = nodes
+                .where((n) => n.type == PipelineStepType.output)
+                .length;
+            final gateCount = nodes.where((n) => n.isGate).length;
+            _addToolResult(
+              'get_graph_stats',
+              'nodes: ${nodes.length}, gates: $gateCount, connections: ${conns.length}, start: $srcCount, output: $outCount',
+            );
+          case 'list_containers':
+            final containers = context.read<AppState>().containers;
+            final containerList = containers
+                .map(
+                  (c) => {'id': c.id, 'name': c.name, 'fileCount': c.fileCount},
+                )
+                .toList();
+            _addToolResult('list_containers', jsonEncode(containerList));
+          case 'list_videos':
+            final videos = context.read<AppState>().videos;
+            final videoList = videos
+                .map(
+                  (v) => {
+                    'id': v.id,
+                    'filename': v.filename,
+                    'sizeMb': v.sizeMb,
+                    'parsed': v.parsed,
+                  },
+                )
+                .toList();
+            _addToolResult('list_videos', jsonEncode(videoList));
+          case 'read_logs':
+            final logs = context.read<AppState>().logEntries;
+            final recent = logs.length > 30
+                ? logs.sublist(logs.length - 30)
+                : logs;
+            final logText = recent
+                .map(
+                  (l) =>
+                      '[${l.timestamp.hour.toString().padLeft(2, '0')}:${l.timestamp.minute.toString().padLeft(2, '0')}] ${l.message}',
+                )
+                .join('\n');
+            _addToolResult(
+              'read_logs',
+              logText.isEmpty ? '(no logs)' : logText,
+            );
+          case 'get_task_info':
+            if (parts.length >= 2) {
+              final taskId = parts[1];
+              final tasks = context.read<AppState>().tasks;
+              final task = tasks.where((t) => t.id == taskId).firstOrNull;
+              if (task != null) {
+                _addToolResult(
+                  'get_task_info',
+                  jsonEncode({
+                    'id': task.id,
+                    'filename': task.filename,
+                    'status': task.status.name,
+                    'progress': '${task.progress.toStringAsFixed(1)}%',
+                    'inputPath': task.inputPath,
+                    'outputPath': task.outputPath,
+                  }),
+                );
+              } else {
+                _addToolResult('get_task_info', 'Task not found: $taskId');
+              }
+            }
+          case 'rename_node':
+            if (cfg.aiWriteAccess && parts.length >= 3) {
+              final nodeId = parts[1];
+              final name = parts[2];
+              await run(() {
+                final ok = widget.onModifyNodeParams(nodeId, <String, dynamic>{
+                  'node_name': name,
+                });
+                _addToolResult(
+                  'rename_node',
                   ok
-                      ? 'Gate ${parts[1]} params updated'
-                      : 'Error: gate not found: ${parts[1]}',
+                      ? 'Node $nodeId renamed to "$name"'
+                      : 'Error: node not found: $nodeId',
                 );
               });
             }
-          }
-        case 'get_gate_types':
-          final gateTypes = LogicGateType.values.map((t) => t.name).toList();
-          _addToolResult('get_gate_types', gateTypes.join(', '));
-        case 'get_graph_stats':
-          final nodes = widget.existingNodes;
-          final conns = widget.existingConnections;
-          final srcCount = nodes
-              .where((n) => n.type == PipelineStepType.start && !n.isGate)
-              .length;
-          final outCount = nodes
-              .where((n) => n.type == PipelineStepType.output)
-              .length;
-          final gateCount = nodes.where((n) => n.isGate).length;
-          _addToolResult(
-            'get_graph_stats',
-            'nodes: ${nodes.length}, gates: $gateCount, connections: ${conns.length}, start: $srcCount, output: $outCount',
-          );
-        case 'list_containers':
-          final containers = context.read<AppState>().containers;
-          final containerList = containers
-              .map(
-                (c) => {'id': c.id, 'name': c.name, 'fileCount': c.fileCount},
-              )
-              .toList();
-          _addToolResult('list_containers', jsonEncode(containerList));
-        case 'list_videos':
-          final videos = context.read<AppState>().videos;
-          final videoList = videos
-              .map(
-                (v) => {
-                  'id': v.id,
-                  'filename': v.filename,
-                  'sizeMb': v.sizeMb,
-                  'parsed': v.parsed,
-                },
-              )
-              .toList();
-          _addToolResult('list_videos', jsonEncode(videoList));
-        case 'read_logs':
-          final logs = context.read<AppState>().logEntries;
-          final recent = logs.length > 30
-              ? logs.sublist(logs.length - 30)
-              : logs;
-          final logText = recent
-              .map(
-                (l) =>
-                    '[${l.timestamp.hour.toString().padLeft(2, '0')}:${l.timestamp.minute.toString().padLeft(2, '0')}] ${l.message}',
-              )
-              .join('\n');
-          _addToolResult('read_logs', logText.isEmpty ? '(no logs)' : logText);
-        case 'get_task_info':
-          if (parts.length >= 2) {
-            final taskId = parts[1];
-            final tasks = context.read<AppState>().tasks;
-            final task = tasks.where((t) => t.id == taskId).firstOrNull;
-            if (task != null) {
-              _addToolResult(
-                'get_task_info',
-                jsonEncode({
-                  'id': task.id,
-                  'filename': task.filename,
-                  'status': task.status.name,
-                  'progress': '${task.progress.toStringAsFixed(1)}%',
-                  'inputPath': task.inputPath,
-                  'outputPath': task.outputPath,
-                }),
-              );
-            } else {
-              _addToolResult('get_task_info', 'Task not found: $taskId');
-            }
-          }
-        case 'rename_node':
-          if (cfg.aiWriteAccess && parts.length >= 3) {
-            final nodeId = parts[1];
-            final name = parts[2];
-            await run(() {
-              final ok = widget.onModifyNodeParams(nodeId, <String, dynamic>{
-                'node_name': name,
-              });
-              _addToolResult(
-                'rename_node',
-                ok
-                    ? 'Node $nodeId renamed to "$name"'
-                    : 'Error: node not found: $nodeId',
-              );
-            });
-          }
+        }
+      } on Object catch (error) {
+        if (owner?.stopRequested != true) {
+          _addToolResult(tool, 'Error: $error', isError: true);
+        }
       }
-
+      if (!mounted ||
+          owner?.stopRequested == true ||
+          !identical(_activeRequest, owner)) {
+        break;
+      }
       if (_lastToolResultText.isEmpty) {
         // 工具未执行（权限关闭 / 参数不足）：显式回填 blocked，避免模型
         // 以为调用成功。「是否执行」用结果文本判断，停止时 UI 追加被抑制
@@ -14714,13 +14694,13 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
       }
       final result = _lastToolResultText;
       if (result.startsWith('Blocked:')) blocked++;
-      if (result.startsWith('Error:')) failed++;
+      if (_lastToolResultIsError && !result.startsWith('Blocked:')) failed++;
       results.add(
         ai.Message.toolResult(
           toolCallId: call.id,
           name: call.name,
           result: result,
-          isError: result.startsWith('Error:') || result.startsWith('Blocked:'),
+          isError: _lastToolResultIsError,
         ),
       );
     }
@@ -14881,6 +14861,13 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
   void _addToolResult(String toolName, String result, {bool isError = false}) {
     // 结果文本始终记录：_handleToolCalls 需要把它回填给模型。
     _lastToolResultText = result;
+    isError =
+        isError ||
+        result.startsWith('Error:') ||
+        result.startsWith('Blocked:') ||
+        result.startsWith('Failed') ||
+        result.contains('not found:');
+    _lastToolResultIsError = isError;
     // 结果写入即停止计时（下一次工具调用会 reset()+start()）。不 stop 的话
     // isRunning 恒为真：迟到的 / 并非本次计时的结果也会被写上错误的
     // durationMs，异步工具（pick_file / ask_user）还会把上一段等待算进去。
@@ -14891,7 +14878,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     // 停止 / 重发竞态：工具执行（确认弹窗 / 文件选择）返回时用户可能已经
     // 停止，甚至已经发出新请求。此时把迟到气泡追加到列表尾部会排在新消息
     // 之后（错序），所以只回填模型结果、不写 UI。
-    if (_toolCallOwner?.stopRequested ?? false) return;
+    if (!mounted || (_toolCallOwner?.stopRequested ?? false)) return;
     setState(() {
       _messages.add((
         role: 'assistant',
@@ -14931,6 +14918,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     _addToolResult(
       'error_check',
       errors.isEmpty ? 'No errors found.' : errors.join('\n'),
+      isError: errors.isNotEmpty,
     );
   }
 
@@ -14974,9 +14962,15 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
   }
 
   Future<void> _executeProbeVideo(String path) async {
+    final owner = _toolCallOwner;
     try {
       // 走可覆写入口：独立面板窗口没有后端，由 MirrorAppState 转发回主窗口执行
       final resp = await context.read<AppState>().probeMedia(path);
+      if (!mounted ||
+          owner?.stopRequested == true ||
+          !identical(_activeRequest, owner)) {
+        return;
+      }
       if (resp['success'] == true) {
         _addToolResult('probe_video', jsonEncode(resp['data'] ?? resp));
       } else {
@@ -14986,26 +14980,49 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
         );
       }
     } catch (e) {
+      if (!mounted ||
+          owner?.stopRequested == true ||
+          !identical(_activeRequest, owner)) {
+        return;
+      }
       _addToolResult('probe_video', 'Error: $e');
     }
   }
 
-  void _showAskUser(String question, List<String> options) {
-    // ask_user 没有走 _addToolResult：这里同样记录回填给模型的结果文本，
-    // 并受停止竞态抑制（不再用 _messages.last 推断结果）。
-    _lastToolResultText =
-        'Asked user: $question (options: ${options.join(", ")})';
-    if (_toolCallOwner?.stopRequested ?? false) return;
+  Future<void> _showAskUser(String question, List<String> options) async {
+    final owner = _toolCallOwner;
+    if (owner == null || owner.stopRequested || !mounted) return;
+    final answer = Completer<String>();
+    owner.pendingAnswer = answer;
+    owner.pendingQuestionIndex = _messages.length;
     setState(() {
       _messages.add((
         role: 'assistant',
         content: '[ASK_USER]$question|${options.join(",")}',
         inputTokens: null,
         outputTokens: null,
-        blocks: null,
+        blocks: [
+          {'type': 'tool_question', 'toolCallId': _activeToolCallId},
+        ],
       ));
     });
     _scrollToBottom();
+    final chosen = await Future.any<String?>([
+      answer.future,
+      owner.stopSignal.future.then<String?>((_) => null),
+    ]);
+    owner.pendingAnswer = null;
+    owner.pendingQuestionIndex = null;
+    if (!mounted ||
+        chosen == null ||
+        owner.stopRequested ||
+        !identical(_activeRequest, owner)) {
+      return;
+    }
+    _addToolResult(
+      'ask_user',
+      jsonEncode({'question': question, 'answer': chosen}),
+    );
   }
 
   /// 解析字符串为 LogicGateType（兼容 name 和别名）。
@@ -15058,6 +15075,12 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     final raw = error.toString();
     final lower = raw.toLowerCase();
     final kept = s.isZh ? '上面已生成的内容已保留。' : 'The partial answer above is kept.';
+    if (error is AiContextLimitException ||
+        lower.contains('current tool turn exceeds')) {
+      return s.isZh
+          ? '已达到模型上下文上限，已完成的画布修改保留。请检查画布后继续。'
+          : 'The model context limit was reached. Completed canvas edits are preserved; inspect the canvas before continuing.';
+    }
     if (error is TimeoutException || lower.contains('timeout')) {
       return s.isZh
           ? '（请求超时）等待模型响应过久，已自动停止。$kept'
@@ -15224,12 +15247,30 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
       // SDK ContextManager 会按低估的 token 自行滑窗，长工具链里删掉本轮
       // user 或 assistant(tool_calls)，留下孤立 tool 消息 → 400，对话「断掉」。
       // 请求侧预算已由 requestHistoryIndices 按完整回合裁剪，这里不再二次裁剪。
-      contextManager: UntrimmedAiContext(systemPrompt: systemPrompt),
+      contextManager: UntrimmedAiContext(
+        systemPrompt: systemPrompt,
+        inputTokenLimit:
+            contextWindow -
+            maxTokens -
+            estimateAiTextTokens(
+              jsonEncode(_pipelineToolDefinition().toJson()),
+            ) -
+            256,
+      ),
     );
   }
 
   Future<void> _send() async {
     final text = _ctrl.text.trim();
+    final pending = _activeRequest?.pendingAnswer;
+    if (text.isNotEmpty &&
+        _activeRequest?.stopRequested == false &&
+        pending != null &&
+        !pending.isCompleted) {
+      pending.complete(text);
+      _ctrl.clear();
+      return;
+    }
     if ((text.isEmpty && _attachments.isEmpty) ||
         _loading ||
         _pickingAttachments) {
@@ -15453,6 +15494,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     var requestAttachmentCount = 0;
     // 每个请求独立一份续写预算（最多 3 轮），换气泡时 reset。
     final autoContinue = AiAutoContinuePolicy();
+    final toolBudget = AiToolRoundBudget();
     try {
       final imageBudget = AiAttachmentBudget();
       final msgIdx = _messages.length - 1;
@@ -15525,6 +15567,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
       for (final i in historyIndices) {
         final message = _messages[i];
         final blocks = message.blocks ?? const <Map<String, dynamic>>[];
+        if (blocks.any((block) => block['type'] == 'tool_question')) continue;
         final toolCalls = assistantToolCallsFromBlocks(blocks);
         final toolResultBlocks = blocks
             .where((block) => block['type'] == 'tool_result')
@@ -15649,6 +15692,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
         Object? streamError;
         ai.Usage? usage;
         var receivedToolCall = false;
+        var incompleteToolCalls = 0;
         ai.FinishReason? streamFinishReason;
         // 稳健解码器在 done chunk 里报告是否见到了结束标记；false = 连接在没有
         // finish_reason / [DONE] 的情况下关闭（网关掐断），应视为截断去续写。
@@ -15730,9 +15774,8 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                 if (chunk.type == ai.StreamEventType.toolCallDelta) {
                   receivedToolCall = true;
                   final complete = chunk.toolCallDelta;
-                  // Google / Ollama 的流式工具调用可能已经带完整 ToolCallContent；
-                  // OpenAI / Anthropic 只有 metadata['partial_args']，此时
-                  // chunk.toolCallDelta == null，需要非流式补齐（见下方）。
+                  // Partial argument events report progress; only complete
+                  // ToolCallContent values may be executed after the stream.
                   if (complete != null) completeToolCalls.add(complete);
                 }
                 if (chunk.finishReason != null) {
@@ -15744,6 +15787,11 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                 if (chunk.type == ai.StreamEventType.done) {
                   final terminated = chunk.metadata?[AiStreamMeta.terminated];
                   if (terminated is bool) streamTerminated = terminated;
+                  incompleteToolCalls =
+                      (chunk.metadata?[AiStreamMeta.incompleteToolCalls]
+                              as num?)
+                          ?.toInt() ??
+                      0;
                 }
                 usage = chunk.usage ?? usage;
                 if (chunk.isDelta || (showThinking && chunk.isThinkingDelta)) {
@@ -15798,61 +15846,25 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
           Error.throwWithStackTrace(streamError!, StackTrace.current);
         }
 
-        ai.AIResponse? response;
-        var toolCalls = List<ai.ToolCallContent>.of(completeToolCalls);
-        if (receivedToolCall && toolCalls.isEmpty) {
-          // 根因：SDK 1.9 的 OpenAI / Anthropic 流式工具调用只给 partial args
-          //（没有 id / name），无法构造合法的 ToolCallContent；旧实现拿到
-          // toolCallDelta 后一定再发一次非流式请求，并用 response.text 覆盖
-          // 已经流式展示的正文 —— 既双重生成，又可能把显示内容变短。
-          //
-          // 现在：只有在「流式确实没给完整 ToolCallContent」时才补这一枪
-          //（Google / Ollama 走 chunk.toolCallDelta，不会走到这里）。这次非
-          // 流式请求仍是同一轮的完整快照（SDK 没有只补 tool_calls 的接口），
-          // 成本上多一次生成，但正文用 mergeToolRoundText 定规则：
-          // 非流式更短/内容分叉时保留已展示的流式文本，绝不回退丢字。
-          request.attempts++;
-          request.trace?.record(
-            'ai.request.retry',
-            details: {
-              'reason': 'tool_call_completion',
-              'attempt': request.attempts,
-            },
+        final toolCalls = List<ai.ToolCallContent>.of(completeToolCalls);
+        if (incompleteToolCalls > 0 ||
+            (receivedToolCall &&
+                (toolCalls.isEmpty || streamTerminated == false))) {
+          // A second generation cannot recover the original missing call.
+          throw const FormatException(
+            'Incomplete tool call received. No actions from this round were executed; inspect the canvas before retrying.',
           );
-          request.trace?.record(
-            'ai.request.attempt',
-            details: {
-              'attempt': request.attempts,
-              'kind': 'tool_completion',
-              'messageCount': sdkClient.context.getMessagesForRequest().length,
-              'attachmentCount': requestAttachmentCount,
-              'maxTokens': sdkClient.config.maxTokens,
-            },
-          );
-          response = await Future.any<ai.AIResponse?>([
-            sdkClient.chatWithContent(const [], addToContext: false),
-            request.stopSignal.future.then<ai.AIResponse?>((_) => null),
-          ]);
-          if (response == null || request.stopRequested) break;
-          toolCalls = response.toolCalls ?? const <ai.ToolCallContent>[];
-          if (request.trace?.enabled == true) {
-            request.responseChars += response.text.length;
-          }
         }
 
-        final rawRoundText = mergeToolRoundText(
-          streamed: responseText.toString(),
-          nonStream: response?.text,
-        );
+        final rawRoundText = responseText.toString();
         // 续写轮去重：模型把已经写过的内容又输出一遍时先剥掉重复前缀，
         // 否则用户会看到同一段话出现两次（「续写绝不重复内容」）。
         final roundText = addedPartialAssistant
             ? stripRepeatedContinuation(roundBase, rawRoundText)
             : rawRoundText;
         bubbleContent = mergeContinuationText(roundBase, roundText);
-        final inTok = response?.usage?.promptTokens ?? usage?.promptTokens;
-        final outTok =
-            response?.usage?.completionTokens ?? usage?.completionTokens;
+        final inTok = usage?.promptTokens;
+        final outTok = usage?.completionTokens;
         // usage 字段在不同供应商/SDK 版本里可能是 num：统一收敛成 int 再累加。
         totalInputTokens += (inTok as num?)?.toInt() ?? 0;
         totalOutputTokens += (outTok as num?)?.toInt() ?? 0;
@@ -15868,9 +15880,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
         );
         addedPartialAssistant = false;
 
-        final thinking = showThinking
-            ? response?.thinking ?? thinkingText.toString()
-            : '';
+        final thinking = showThinking ? thinkingText.toString() : '';
         if (!mounted || request.stopRequested) break;
         setState(() {
           _messages[activeAssistantIdx] = (
@@ -15892,14 +15902,10 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
           // 明确给出 maxTokens；此时把「继续」指令只放进请求上下文，下一轮
           // 合并进同一个气泡。空正文 / 用户停止 / 达到 3 轮上限都不续写，
           // 因此不会无限循环。
-          // finishReason 取舍：非流式补全（工具轮）的 response 更权威；纯流式
-          // 时 response 为 null，用 done chunk 的 streamFinishReason。两者都缺失
-          //（中转 / 自建网关根本不回 finish_reason）时用 looksTruncatedText
-          // 判定「是否看起来被截断」，不再一律放弃续写。
-          final finishReason = response?.finishReason ?? streamFinishReason;
+          // 网关未提供 finish_reason 时，用正文与结束标记判断是否截断。
+          final finishReason = streamFinishReason;
           // 流在没有任何结束标记时被关闭：即使正文「看起来」完整也续写一轮。
           final abruptEnd =
-              response == null &&
               streamTerminated == false &&
               (finishReason == null || finishReason == ai.FinishReason.unknown);
           if (autoContinue.shouldContinue(
@@ -15910,11 +15916,20 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
             contentLooksTruncated: abruptEnd ? true : null,
           )) {
             if (!mounted || request.stopRequested) break;
+            final continuationContext = sdkClient.context
+                .getMessagesForRequest();
+            final continuationInputTokens = continuationContext.fold<int>(
+              0,
+              (sum, message) => sum + estimateAiMessageTokens(message),
+            );
             final continuationMaxTokens = aiContinuationOutputBudget(
               contextWindow: contextWindow,
               systemTokens: systemTokens,
               currentUserTokens: currentUserTokens,
-              partialAnswerTokens: estimateRequestTokens(bubbleContent) + 4,
+              partialAnswerTokens: math.max(
+                0,
+                continuationInputTokens - systemTokens - currentUserTokens,
+              ),
               continuationPromptTokens:
                   estimateRequestTokens(
                     AiAutoContinuePolicy.continuationPrompt,
@@ -15948,9 +15963,8 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
               },
             );
             requestAttachmentCount = attachments.length;
-            // Rebuild a compact continuation context. The SDK's sliding window
-            // counts the partial answer as input for the next round and could
-            // otherwise evict the current user turn before the continuation.
+            // Preserve the original user goal and all completed tool/result
+            // pairs. A continuation is internal to this same request turn.
             final continuationClient = _createAiClient(
               provider: effProvider,
               apiKey: effKey,
@@ -15964,18 +15978,23 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
               customHeaders: profile?.customHeaders,
               proxyUrl: profile?.proxyUrl,
             );
-            continuationClient.context.addMessage(
-              ai.Message(role: ai.MessageRole.user, content: currentContent),
-            );
-            continuationClient.context.addMessage(
-              ai.Message.assistant(bubbleContent),
-            );
+            for (final message in continuationContext) {
+              if (message.role != ai.MessageRole.system) {
+                continuationClient.context.addMessage(message);
+              }
+            }
             sdkClient.dispose();
             sdkClient = continuationClient;
             addedPartialAssistant = true;
             setState(() => _continuing = true);
             sdkClient.context.addMessage(
-              ai.Message.user(AiAutoContinuePolicy.continuationPrompt),
+              ai.Message(
+                role: ai.MessageRole.user,
+                content: [
+                  const ai.TextContent(AiAutoContinuePolicy.continuationPrompt),
+                ],
+                metadata: {'ai_internal_continuation': true},
+              ),
             );
             continue;
           }
@@ -15991,6 +16010,31 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
         // 工具轮：本轮正文 + tool_use 已写进当前气泡；工具结果各自成为
         // 独立 UI 消息（blocks 带 toolCallId），下一轮回答换新气泡。
         final messageCountBeforeTools = _messages.length;
+        if (!toolBudget.consume(toolCalls.length)) {
+          for (final call in toolCalls) {
+            _activeToolCallId = call.id;
+            _addToolResult(
+              'blocked',
+              'Blocked: tool round/call budget reached; no further actions executed.',
+              isError: true,
+            );
+          }
+          _activeToolCallId = null;
+          setState(() {
+            _messages.add((
+              role: 'assistant',
+              content: widget.strings.isZh
+                  ? '已达到本次工具执行上限，已完成的画布修改保留。请检查画布后继续。'
+                  : 'Tool execution limit reached. Completed canvas edits are preserved; inspect the canvas before continuing.',
+              inputTokens: null,
+              outputTokens: null,
+              blocks: null,
+            ));
+            activeAssistantIdx = _messages.length - 1;
+          });
+          finalContent = _messages[activeAssistantIdx].content;
+          break;
+        }
         final toolResults = await _handleToolCalls(toolCalls);
         if (request.stopRequested) {
           // 停止 / 重发竞态：工具可能含确认弹窗 / 文件选择，await 期间用户
@@ -16106,11 +16150,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
       setState(() {
         _messages.add((
           role: 'assistant',
-          content: partialContent.isNotEmpty
-              ? _aiFailureNote(e, widget.strings)
-              : (widget.strings.isZh
-                    ? '请求失败，请检查连接与模型设置。'
-                    : 'Request failed. Check connection and model settings.'),
+          content: _aiFailureNote(e, widget.strings),
           inputTokens: null,
           outputTokens: null,
           blocks: null,
@@ -16265,6 +16305,14 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
   void _tryParseGraph(String content) {
     final jsonMatch = RegExp(r'```json\s*([\s\S]*?)```').firstMatch(content);
     if (jsonMatch == null) return;
+    if (!context.read<AppState>().config.aiWriteAccess) {
+      _addToolResult(
+        'graph',
+        'Blocked: applying a graph requires Write Access.',
+        isError: true,
+      );
+      return;
+    }
     try {
       final graph = jsonDecode(jsonMatch.group(1)!);
       final nodesList = graph['nodes'] as List;
@@ -16275,11 +16323,17 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
 
       for (final n in nodesList) {
         final newId = _uuid.v4();
-        idMap[n['id'] as String] = newId;
+        final localId = n['id'] as String;
+        if (localId.isEmpty || idMap.containsKey(localId)) {
+          throw const FormatException(
+            'Graph IDs must be unique and non-empty.',
+          );
+        }
+        idMap[localId] = newId;
         final typeStr = n['type'] as String;
         final type = PipelineStepType.values.firstWhere(
           (t) => t.name == typeStr,
-          orElse: () => PipelineStepType.avProcess,
+          orElse: () => throw FormatException('Unknown node type: $typeStr'),
         );
         final params = <String, dynamic>{};
         if (n['params'] != null) {
@@ -16301,15 +16355,18 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
       for (final c in connsList) {
         final fromId = idMap[c['from'] as String];
         final toId = idMap[c['to'] as String];
-        if (fromId != null && toId != null) {
-          connections.add(
-            PipelineConnection(
-              id: _uuid.v4(),
-              fromNodeId: fromId,
-              toNodeId: toId,
-            ),
+        if (fromId == null || toId == null) {
+          throw const FormatException(
+            'A generated edge references an unknown node.',
           );
         }
+        connections.add(
+          PipelineConnection(
+            id: _uuid.v4(),
+            fromNodeId: fromId,
+            toNodeId: toId,
+          ),
+        );
       }
 
       if (nodes.isNotEmpty) {
@@ -16318,7 +16375,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
             content.contains('[MODE:modify]') || cfg.aiGraphMode == 'modify';
         // 会话模式：auto = 直接应用；ask = 生成后询问确认（图应用默认询问，
         // 白名单只影响工具类操作）。
-        final autoApply = _effectiveApproveMode == 'auto' || cfg.aiAutoExecute;
+        final autoApply = _effectiveApproveMode == 'auto' && cfg.aiAutoExecute;
         if (autoApply) {
           context.read<AppState>().logAiGraphApplied(
             nodes.length,
@@ -16337,7 +16394,13 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
           });
         }
       }
-    } catch (_) {}
+    } catch (error) {
+      _addToolResult(
+        'graph',
+        'Error: generated graph was not applied: $error',
+        isError: true,
+      );
+    }
   }
 
   @override
@@ -17362,14 +17425,18 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     final send = ValueListenableBuilder<TextEditingValue>(
       valueListenable: _ctrl,
       builder: (context, draft, _) {
-        final label = _loading
+        final answering =
+            _activeRequest?.pendingAnswer != null &&
+            draft.text.trim().isNotEmpty;
+        final generating = _loading && !answering;
+        final label = generating
             ? (zh ? '停止生成' : 'Stop generating')
             : (zh ? '发送消息' : 'Send message');
         final glyph = Icon(
-          _loading ? Icons.stop_rounded : Icons.arrow_upward,
+          generating ? Icons.stop_rounded : Icons.arrow_upward,
           size: 19,
         );
-        final action = _loading
+        final action = generating
             ? _stopGeneration
             : (draft.text.trim().isEmpty && _attachments.isEmpty ||
                       _pickingAttachments
@@ -17406,7 +17473,9 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
             onPressed: action,
             style: style,
             icon: glyph,
-            label: Text(_loading ? (zh ? '停止' : 'Stop') : (zh ? '发送' : 'Send')),
+            label: Text(
+              generating ? (zh ? '停止' : 'Stop') : (zh ? '发送' : 'Send'),
+            ),
           ),
         );
       },
@@ -18742,8 +18811,16 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                           ? MaterialTapTargetSize.padded
                           : MaterialTapTargetSize.shrinkWrap,
                       onPressed: () {
-                        _ctrl.text = opt.trim();
-                        _send();
+                        final request = _activeRequest;
+                        if (request?.pendingQuestionIndex ==
+                                _messages.indexOf(msg) &&
+                            request?.pendingAnswer?.isCompleted == false &&
+                            request?.stopRequested == false) {
+                          request!.pendingAnswer!.complete(opt.trim());
+                        } else if (!_loading) {
+                          _ctrl.text = opt.trim();
+                          _send();
+                        }
                       },
                     ),
                   )

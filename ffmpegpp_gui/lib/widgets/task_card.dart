@@ -32,6 +32,7 @@ String taskActionLabel(String action, bool zh) => switch (action) {
   'extract_frames_all' => zh ? '全部抽帧' : 'Extract All Frames',
   'image_convert' => zh ? '图片转换' : 'Image Convert',
   'image_compress' => zh ? '图片压缩' : 'Image Compress',
+  'media_compress' => zh ? '体积压缩' : 'Media Compress',
   'metadata_strip' => zh ? '元数据删除' : 'Metadata Strip',
   'image_crop' => zh ? '图片裁剪' : 'Image Crop',
   'image_rotate' => zh ? '图片旋转' : 'Image Rotate',
@@ -150,7 +151,8 @@ class TaskCard extends StatelessWidget {
       TaskStatus.processing => s.processing,
       // AppStrings 里没有 paused（主题文件不在本次改动范围），用共享助手取词。
       TaskStatus.paused => taskPausedLabel(s.isZh),
-      TaskStatus.completed => s.completed,
+      TaskStatus.completed => task.outputOutcome == TaskOutputOutcome.none
+          ? (s.isZh ? '完成（无产物）' : 'Completed (no output)') : s.completed,
       TaskStatus.failed => s.failed,
       TaskStatus.cancelled => s.cancelled,
     };
@@ -304,7 +306,9 @@ class TaskCard extends StatelessWidget {
                             padding: const EdgeInsets.symmetric(horizontal: 6),
                           ),
                         ),
-                      if (task.status == TaskStatus.completed) ...[
+                      if (task.status == TaskStatus.completed &&
+                          task.outputOutcome != TaskOutputOutcome.none &&
+                          task.outputPath.isNotEmpty) ...[
                         IconButton(
                           icon: const AppIcon(Icons.folder_open, size: 18),
                           tooltip: s.qOpenFolder,
@@ -1310,7 +1314,8 @@ class _SummaryBar extends StatelessWidget {
       TaskStatus.pending => s.pending,
       TaskStatus.processing => s.processing,
       TaskStatus.paused => taskPausedLabel(zh),
-      TaskStatus.completed => s.completed,
+      TaskStatus.completed => task.outputOutcome == TaskOutputOutcome.none
+          ? (s.isZh ? '完成（无产物）' : 'Completed (no output)') : s.completed,
       TaskStatus.failed => s.failed,
       TaskStatus.cancelled => s.cancelled,
     };
@@ -1324,8 +1329,9 @@ class _SummaryBar extends StatelessWidget {
         zh
             ? '进程已冻结（CPU 已释放），进度与已编码数据均保留'
             : 'Process frozen (CPU released); progress is preserved',
-      TaskStatus.completed =>
-        zh ? '输出已写入下方路径' : 'Output written to the path below',
+      TaskStatus.completed => task.outputOutcome == TaskOutputOutcome.none
+          ? (task.outputReason ?? (zh ? '插件成功完成，未生成文件' : 'Plugin completed without a file'))
+          : (zh ? '输出已写入下方路径' : 'Output written to the path below'),
       TaskStatus.failed =>
         zh ? '任务中断，错误详情见下方' : 'Task aborted — see error below',
       TaskStatus.cancelled => zh ? '已被手动取消' : 'Cancelled manually',
@@ -1556,7 +1562,9 @@ class _FileInfoPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final done = task.status == TaskStatus.completed;
+    final noOutput = task.outputOutcome == TaskOutputOutcome.none;
+    final done = task.status == TaskStatus.completed &&
+        !noOutput && task.outputPath.isNotEmpty;
     return _PanelBox(
       // 一个 SelectionArea 包住两条路径，替代原先两个 SelectableText：
       // 少一层 widget，而且两条路径可以跨行一起选中复制。
@@ -1582,20 +1590,24 @@ class _FileInfoPanel extends StatelessWidget {
             _pathRow(
               Icons.logout,
               s.qOutput,
-              task.outputPath,
+              noOutput
+                  ? (task.outputReason ?? (s.isZh ? '无产物' : 'No output'))
+                  : task.outputPath,
               actions: [
-                _action(
-                  Icons.folder_open,
-                  s.qOpenFolder,
-                  () => ShellOpen.reveal(task.outputPath),
-                  enabled: done,
-                ),
-                _action(
-                  Icons.open_in_new,
-                  s.qOpenFile,
-                  () => ShellOpen.path(task.outputPath),
-                  enabled: done,
-                ),
+                if (!noOutput) ...[
+                  _action(
+                    Icons.folder_open,
+                    s.qOpenFolder,
+                    () => ShellOpen.reveal(task.outputPath),
+                    enabled: done,
+                  ),
+                  _action(
+                    Icons.open_in_new,
+                    s.qOpenFile,
+                    () => ShellOpen.path(task.outputPath),
+                    enabled: done,
+                  ),
+                ],
               ],
             ),
           ],

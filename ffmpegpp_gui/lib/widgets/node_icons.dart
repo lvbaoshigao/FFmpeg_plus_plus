@@ -38,6 +38,7 @@ TablerGlyph stepIconFor(PipelineStepType type) => switch (type) {
   PipelineStepType.videoOverlay => TablerGlyph.layersIntersect,
   PipelineStepType.audioFade => TablerGlyph.chartLine,
   PipelineStepType.imageAdjust => TablerGlyph.adjustmentsHorizontal,
+  PipelineStepType.mediaCompress => TablerGlyph.arrowsMinimize,
   PipelineStepType.mediaConvert => TablerGlyph.switchHorizontal,
   PipelineStepType.mediaScale => TablerGlyph.resize,
   PipelineStepType.mediaCrop => TablerGlyph.crop,
@@ -66,13 +67,18 @@ TablerGlyph stepIconFor(PipelineStepType type) => switch (type) {
 
 /// 节点强调底色（工具栏芯片 / 节点卡片用）。
 Color nodeAccentColor(PipelineStepType t, ColorScheme scheme,
-    {int? customColor}) {
+    {int? customColor, String? defaultColor}) {
+  if (customColor == null && defaultColor != null &&
+      RegExp(r'^#[0-9A-Fa-f]{6}$').hasMatch(defaultColor)) {
+    customColor = int.parse('FF${defaultColor.substring(1)}', radix: 16);
+  }
   if (customColor != null) return Color(customColor).withAlpha(180);
   switch (t) {
     case PipelineStepType.start:
       return scheme.primaryContainer;
     case PipelineStepType.output:
       return scheme.tertiaryContainer;
+    case PipelineStepType.mediaCompress:
     case PipelineStepType.mediaConvert:
     case PipelineStepType.mediaScale:
     case PipelineStepType.mediaCrop:

@@ -1,4 +1,5 @@
 #include "plugin_ffmpeg.h"
+#include "probe.h"
 #include "ffmpegpp_exports.h"
 #include "json_io.h"
 
@@ -17,8 +18,10 @@ using Clock = std::chrono::steady_clock;
 // Compile the production builder into this target for direct, platform-neutral
 // tests; ABI integration below exercises the real shared-library implementation.
 namespace ffmpegpp {
+ProbeResult probeFile(const std::string&, const std::function<bool()>&) { return {}; }
 std::string getFFmpegPath() { return "ffmpeg"; }
-void runFFmpegProcess(const std::string&, const std::vector<std::string>&, const CancelCheck&, const std::string&, bool) {
+bool runFFmpegProcess(const std::string&, const std::vector<std::string>&, const CancelCheck&,
+                      const std::string&, bool, int, std::uint64_t, bool, bool) {
     throw std::runtime_error("unit-test process stub must not be called");
 }
 void JsonWriter::reply(const std::string&, bool, const json&, const std::string&) {
@@ -53,7 +56,19 @@ static int fakeTool(int argc, char** argv) {
         std::ofstream(fs::u8path(argv[argc - 1]).parent_path() / "ffprobe-called.marker") << "unexpected probe";
         if (fs::u8path(argv[argc - 1]).filename() == "slow-probe.mp4")
             std::this_thread::sleep_for(std::chrono::seconds(10));
-        std::cout << R"({"format":{"duration":"5.0","size":"10","format_name":"matroska"},"streams":[{"codec_type":"video","codec_name":"h264","width":32,"height":32,"pix_fmt":"yuv420p"},{"codec_type":"audio","codec_name":"pcm_s16le","sample_rate":"44100","channels":1}]})";
+        const auto inputName = fs::u8path(argv[argc - 1]).filename();
+        const bool oversizedReverse = inputName == "oversized-reverse.mp4";
+        const bool silentReverse = inputName == "silent-reverse.mp4";
+        const bool unreadableReverse = inputName == "unreadable-reverse.mp4";
+        if (oversizedReverse) {
+            std::cout << R"({"format":{"duration":"5.0","size":"10","format_name":"matroska"},"streams":[{"codec_type":"video","codec_name":"h264","width":1920,"height":1080,"pix_fmt":"yuv420p","avg_frame_rate":"30/1","r_frame_rate":"30/1","nb_frames":"150"}]})";
+        } else if (silentReverse) {
+            std::cout << R"({"format":{"duration":"5.0","size":"10","format_name":"matroska"},"streams":[{"codec_type":"video","codec_name":"h264","width":32,"height":32,"pix_fmt":"yuv420p","avg_frame_rate":"25/1","r_frame_rate":"25/1","nb_frames":"125"}]})";
+        } else if (unreadableReverse) {
+            std::cout << "not-json";
+        } else {
+            std::cout << R"({"format":{"duration":"5.0","size":"10","format_name":"matroska"},"streams":[{"codec_type":"video","codec_name":"h264","width":32,"height":32,"pix_fmt":"yuv420p","avg_frame_rate":"25/1","r_frame_rate":"25/1","nb_frames":"125"},{"codec_type":"audio","codec_name":"pcm_s16le","sample_rate":"44100","channels":1}]})";
+        }
         return 0;
     }
     std::vector<std::string> args(argv + 1, argv + argc);
@@ -61,16 +76,22 @@ static int fakeTool(int argc, char** argv) {
     require(std::count(args.begin(), args.end(), "-i") == 1, "fake tool observed multiple inputs");
     require(std::find(args.begin(), args.end(), "-nostdin") != args.end(), "stdin control missing");
     std::cerr << "  Duration: 00:00:05.00, start: 0.000000, bitrate: 10 kb/s\n";
-    bool longRun = false, fail = false;
+    bool longRun = false, fail = false, emptyOutput = false;
     for (size_t i = 0; i + 1 < args.size(); ++i) {
         if (args[i] == "-t" && args[i + 1] == "99") longRun = true;
         if (args[i] == "-crf" && args[i + 1] == "61") fail = true;
+        if (args[i] == "-crf" && args[i + 1] == "60") emptyOutput = true;
     }
-    if (fail) { std::cerr << "controlled FFmpeg failure\n"; return 7; }
+    if (fail) {
+        std::ofstream(fs::u8path(args.back()), std::ios::binary) << "partial failed output";
+        std::cerr << "controlled FFmpeg failure\n";
+        return 7;
+    }
     for (int i = 0; i < (longRun ? 1000 : 4); ++i) {
         std::cerr << "frame= " << i + 1 << " fps=25 time=00:00:01.00 bitrate=10kbits/s speed=1.0x\r" << std::flush;
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
+    if (emptyOutput) return 0;
     std::ofstream out(fs::u8path(args.back()), std::ios::binary); out << "controlled output";
     return out.good() ? 0 : 8;
 }
@@ -117,6 +138,22 @@ int main(int argc, char** argv) {
         require(in != command.end() && *std::next(in) == input, "input argv boundary changed");
         require(std::find(command.begin(), command.end(), "-protocol_whitelist") != command.end(), "protocol restrictions missing");
         require(std::find(command.begin(), command.end(), "-format_whitelist") != command.end(), "demuxer restrictions missing");
+        const auto reversePlan = ffmpegpp::buildPluginFFmpegPlan(input, output, json::array({"-vf", "reverse"}), "video", "video");
+        require(reversePlan.buffers_video && !reversePlan.buffers_audio, "video reverse lost its buffer marker");
+        const auto safeReverse = ffmpegpp::pluginFFmpegBufferUsage(reversePlan.command);
+        require(safeReverse.video_reverse && !safeReverse.unbounded_transform_chain, "simple video reverse was not budgetable");
+        const auto canonicalReverse = ffmpegpp::pluginFFmpegBufferUsage({
+            "ffmpeg", "-i", input, "-vf", "reverse,setpts=PTS-STARTPTS",
+            "-af", "areverse,asetpts=PTS-STARTPTS", output});
+        require(canonicalReverse.video_reverse && canonicalReverse.audio_reverse &&
+                    !canonicalReverse.unbounded_transform_chain,
+                "built-in reverse timestamp-reset chain was rejected");
+        const auto unsafeReverse = ffmpegpp::pluginFFmpegBufferUsage({"ffmpeg", "-i", input, "-vf", "scale=640:360,reverse", output});
+        require(unsafeReverse.video_reverse && unsafeReverse.unbounded_transform_chain, "reverse after an upstream transform was not fail-closed");
+        const auto unsafeAudioReverse = ffmpegpp::pluginFFmpegBufferUsage({
+            "ffmpeg", "-i", input, "-af", "volume=2,areverse,asetpts=PTS-STARTPTS", output});
+        require(unsafeAudioReverse.audio_reverse && unsafeAudioReverse.unbounded_transform_chain,
+                "audio reverse after an upstream transform was not fail-closed");
         build({"-af", "loudnorm=I=-16:TP=-1.5:LRA=11,atempo=1.1,afade=t=in:d=1,highpass=f=80,lowpass=f=16000,aformat=sample_fmts=fltp:channel_layouts=stereo", "-ar", "48000", "-ac", "2", "-b:a", "192k", "-c:a", "aac"}, "audio", files.path("audio.m4a"));
         build({"-filter_complex", "[0:v]split=2[a][b];[a]scale=320:240[x];[x][b]overlay=0:0[v]", "-map", "[v]", "-map", "0:a?"});
         const auto image = ffmpegpp::buildPluginFFmpegCommand(input, files.path("wave.png"),
@@ -125,6 +162,10 @@ int main(int argc, char** argv) {
         ffmpegpp::buildPluginFFmpegCommand(input, files.path("spectrum.png"), {"-filter_complex", "[0:a]showspectrumpic=s=640x480[v]", "-map", "[v]"}, "audio", "image");
         const auto caps = ffmpegpp::pluginFFmpegCapabilities();
         require(caps["api_version"] == 1 && caps["max_arguments"] == 128 && caps["max_argument_bytes"] == 8192 && caps["max_total_argument_bytes"] == 32768, "capability limits differ from contract");
+        require(caps["resource_limits"]["max_wall_time_sec"] == 600 &&
+                caps["resource_limits"]["max_output_bytes"] == 512ull * 1024 * 1024 &&
+                caps["resource_limits"]["max_buffered_media_bytes"] == 256ull * 1024 * 1024,
+                "FFmpeg resource limits missing from capability response");
         unsigned rejected = 0;
         auto reject = [&](const json& args) {
             bool failed = false; try { build(args); } catch (const std::exception&) { failed = true; }
@@ -221,14 +262,96 @@ int main(int argc, char** argv) {
         };
         send("malformed", "plugin_ffmpeg", params("invalid.mp4", {"-i", "/etc/passwd"})); require(!reply("malformed").value("success", true), "ABI accepted extra input");
         require(!fs::exists(fs::u8path(files.path("invalid.mp4"))), "invalid plan executed a process");
+        const auto successOutput = files.path("successful output ; literal.mp4");
+        std::ofstream(fs::u8path(successOutput)) << "old successful destination";
         send("success", "plugin_ffmpeg", params("successful output ; literal.mp4", {"-vf", "hflip", "-c:v", "libx264"}));
         const auto success = reply("success");
         require(success.value("success", false) && success["data"]["output_size"] == 17, "ABI normal FFmpeg task failed: " + success.dump());
         require(success["data"]["command"][0] == self, "plugin selected executable");
+        std::ifstream replacedSuccess(fs::u8path(successOutput));
+        std::string successContent;
+        std::getline(replacedSuccess, successContent);
+        require(successContent == "controlled output", "successful output was not atomically published");
         require(!fs::exists(files.root / "ffprobe-called.marker"), "plugin action launched the uncancellable ffprobe");
+
+        send("default-reverse", "plugin_ffmpeg",
+             params("default-reverse-output.mp4", {"-vf", "reverse,setpts=PTS-STARTPTS",
+                                                   "-af", "areverse,asetpts=PTS-STARTPTS"}));
+        require(reply("default-reverse").value("success", false),
+                "canonical default reverse timestamp chain failed end-to-end");
+
+        const auto silentInput = files.path("silent-reverse.mp4");
+        const auto silentOutput = files.path("silent-reverse-output.mp4");
+        std::ofstream(fs::u8path(silentInput)) << "video without audio";
+        std::ofstream(fs::u8path(silentOutput)) << "old silent destination";
+        send("silent-reverse", "plugin_ffmpeg",
+             {{"input", silentInput}, {"output", silentOutput},
+              {"arguments", json::array({"-vf", "reverse"})},
+              {"input_type", "video"}, {"output_type", "video"}});
+        require(reply("silent-reverse").value("success", false),
+                "video-only reverse incorrectly required audio metadata");
+
+        const auto unreadableInput = files.path("unreadable-reverse.mp4");
+        const auto unreadableOutput = files.path("unreadable-reverse-output.mp4");
+        std::ofstream(fs::u8path(unreadableInput)) << "unreadable media";
+        std::ofstream(fs::u8path(unreadableOutput)) << "preserve after failed probe";
+        send("unreadable-reverse", "plugin_ffmpeg",
+             {{"input", unreadableInput}, {"output", unreadableOutput},
+              {"arguments", json::array({"-vf", "reverse"})},
+              {"input_type", "video"}, {"output_type", "video"}});
+        require(!reply("unreadable-reverse").value("success", true),
+                "reverse was admitted without verified probe metadata");
+        std::ifstream unreadablePreserved(fs::u8path(unreadableOutput));
+        std::string unreadableContent;
+        std::getline(unreadablePreserved, unreadableContent);
+        require(unreadableContent == "preserve after failed probe",
+                "failed reverse preflight damaged the existing output");
+
+        const auto oversizedInput = files.path("oversized-reverse.mp4");
+        const auto oversizedOutput = files.path("oversized-reverse-output.mp4");
+        std::ofstream(fs::u8path(oversizedInput)) << "oversized input";
+        std::ofstream(fs::u8path(oversizedOutput)) << "keep existing destination";
+        fs::remove(files.root / "ffprobe-called.marker");
+        fs::remove(files.root / "ffmpeg-called.marker");
+        send("oversized-reverse", "plugin_ffmpeg",
+             {{"input", oversizedInput}, {"output", oversizedOutput},
+              {"arguments", json::array({"-vf", "reverse"})},
+              {"input_type", "video"}, {"output_type", "video"}});
+        const auto overBudget = reply("oversized-reverse");
+        require(!overBudget.value("success", true) &&
+                    overBudget.value("error", "").find("budget") != std::string::npos,
+                "oversized probed video reverse passed admission: " + overBudget.dump());
+        std::ifstream preserved(fs::u8path(oversizedOutput));
+        std::string preservedContent;
+        std::getline(preserved, preservedContent);
+        require(preservedContent == "keep existing destination",
+                "rejected reverse removed or replaced the existing destination");
+        require(fs::exists(files.root / "ffprobe-called.marker"),
+                "oversized reverse did not reach the metadata probe");
+        require(!fs::exists(files.root / "ffmpeg-called.marker"),
+                "over-budget reverse launched FFmpeg");
+        fs::remove(files.root / "ffprobe-called.marker");
+
+        const auto failureOutput = files.path("failure.mp4");
+        std::ofstream(fs::u8path(failureOutput)) << "preserve after encode failure";
         send("failure", "plugin_ffmpeg", params("failure.mp4", {"-crf", "61"})); const auto failure = reply("failure");
         require(!failure.value("success", true) && failure.value("error", "").find("controlled FFmpeg failure") != std::string::npos, "ABI process diagnostics lost");
+        std::ifstream failedOutput(fs::u8path(failureOutput));
+        std::string failedContent;
+        std::getline(failedOutput, failedContent);
+        require(failedContent == "preserve after encode failure", "failed encode damaged the existing destination");
 
+        const auto emptyOutput = files.path("empty.mp4");
+        std::ofstream(fs::u8path(emptyOutput)) << "preserve after empty encode";
+        send("empty-output", "plugin_ffmpeg", params("empty.mp4", {"-crf", "60"}));
+        require(!reply("empty-output").value("success", true), "empty output was accepted");
+        std::ifstream emptyPreserved(fs::u8path(emptyOutput));
+        std::string emptyContent;
+        std::getline(emptyPreserved, emptyContent);
+        require(emptyContent == "preserve after empty encode", "empty encode damaged the existing destination");
+
+        const auto cancelledOutput = files.path("cancelled.mp4");
+        std::ofstream(fs::u8path(cancelledOutput)) << "preserve after cancellation";
         send("active", "plugin_ffmpeg", params("cancelled.mp4", {"-t", "99"})); active("active");
         send("queued", "plugin_ffmpeg", params("queued.mp4"));
         send("pause", "pause", {{"task_ids", {"active"}}}); require(reply("pause").value("success", false), "pause failed");
@@ -237,6 +360,10 @@ int main(int argc, char** argv) {
         const auto cancelStart = Clock::now();
         require(!reply("active").value("success", true) && !reply("queued").value("success", true), "running/queued cancellation failed");
         require(Clock::now() - cancelStart < std::chrono::seconds(2), "paused task cancellation stalled");
+        std::ifstream cancelledPreserved(fs::u8path(cancelledOutput));
+        std::string cancelledContent;
+        std::getline(cancelledPreserved, cancelledContent);
+        require(cancelledContent == "preserve after cancellation", "cancelled encode damaged the existing destination");
         require(!fs::exists(fs::u8path(files.path("queued.mp4"))), "cancelled queued task executed");
         send("after-cancel", "plugin_ffmpeg", params("after-cancel.mp4")); require(reply("after-cancel").value("success", false), "pause/cancel state poisoned an unrelated task");
 

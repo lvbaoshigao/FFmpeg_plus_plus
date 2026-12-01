@@ -10,6 +10,7 @@ import gzip
 import io
 import json
 import math
+import re
 from pathlib import Path
 import struct
 import sys
@@ -18,9 +19,9 @@ import zlib
 HEADER = b"FPPX" + bytes([1, 2, 3, 2, 1])
 MAX_JSON = 16 * 1024 * 1024
 MAX_FILE = 256 * 1024 * 1024
-NODE_TYPES = set("start avProcess subtitle clip frame speed imageConvert audioConvert audioQuality audioSpeed audioVolume audioCompressor audioMetadata extractAudio concatMedia imageToVideo imageCrop imageRotate imageScale imageBrightness imageNoise imageSharpen imageDenoise imageChannelExtract videoCrop videoFilter videoGeometry videoOverlay audioFade imageAdjust mediaConvert mediaScale mediaCrop mediaRotate mediaColor mediaSharpen mediaOverlay output imageCompress audioNormalize audioNoiseGate videoFrameRate metadataStrip audioDenoise audioSilenceTrim videoDeinterlace audioSpectrum audioWaveform audioReverse videoReverse audioEqualizer videoFade".split())
+NODE_TYPES = set("start avProcess subtitle clip frame speed imageConvert audioConvert audioQuality audioSpeed audioVolume audioCompressor audioMetadata extractAudio concatMedia imageToVideo imageCrop imageRotate imageScale imageBrightness imageNoise imageSharpen imageDenoise imageChannelExtract videoCrop videoFilter videoGeometry videoOverlay audioFade imageAdjust mediaConvert mediaScale mediaCrop mediaRotate mediaColor mediaSharpen mediaOverlay output imageCompress audioNormalize audioNoiseGate videoFrameRate metadataStrip audioDenoise audioSilenceTrim videoDeinterlace audioSpectrum audioWaveform audioReverse videoReverse audioEqualizer videoFade plugin mediaCompress".split())
 GATES = set("and or not nand nor xor xnor const1 const0 timeTrigger random filenameMatch extensionMatch".split())
-GENERIC = set("mediaConvert mediaScale mediaCrop mediaRotate mediaColor mediaSharpen mediaOverlay metadataStrip".split())
+GENERIC = set("mediaCompress mediaConvert mediaScale mediaCrop mediaRotate mediaColor mediaSharpen mediaOverlay metadataStrip".split())
 
 
 def require(condition, message):
@@ -50,6 +51,68 @@ def decode_json(raw):
                       parse_constant=reject_constant)
 
 
+PLUGIN_ID = re.compile(r"[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*[.][a-z0-9]+(?:[.-][a-z0-9]+)*")
+IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9_.-]*")
+SEMVER = re.compile(r"(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-[0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?([+][0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?")
+CATEGORIES = {"source", "transform", "analyze", "output", "control"}
+
+
+def matches(value, pattern, maximum=128):
+    return isinstance(value, str) and len(value) <= maximum and pattern.fullmatch(value) is not None
+
+
+def validate_plugin(params, ident):
+    # This is the persisted carrier, not the UI catalog's plugin:<id>/<node>.
+    envelope = params.get("_plugin")
+    require(isinstance(envelope, dict), ident + ": plugin 必须有 params._plugin 对象")
+    require(matches(envelope.get("id"), PLUGIN_ID), ident + ": 无效的插件 id")
+    require(matches(envelope.get("node"), IDENTIFIER), ident + ": 无效的插件节点 id")
+    require(matches(envelope.get("version"), SEMVER), ident + ": 无效的插件版本")
+    require(type(envelope.get("schema_version")) is int and envelope["schema_version"] == 1,
+            ident + ": 插件节点 schema_version 必须为 1")
+    require(isinstance(params.get("values"), dict), ident + ": 插件 values 必须是对象")
+    snapshot = envelope.get("snapshot")
+    require(isinstance(snapshot, dict), ident + ": 插件必须保留节点声明 snapshot")
+    require(snapshot.get("id") == envelope["node"], ident + ": snapshot.id 与插件节点身份不同")
+    version = snapshot.get("schema_version", 1)
+    require(type(version) is int and version == 1, ident + ": snapshot.schema_version 必须为 1")
+    require(isinstance(snapshot.get("name"), str) and bool(snapshot["name"].strip()) and len(snapshot["name"]) <= 120,
+            ident + ": snapshot.name 必须是非空名称")
+    require(isinstance(snapshot.get("fun"), str) and len(snapshot["fun"]) <= 4096,
+            ident + ": snapshot.fun 必须是说明字符串")
+    require(type(snapshot.get("IsLogic")) is bool, ident + ": snapshot.IsLogic 必须为布尔值")
+    io = snapshot.get("IO")
+    require(isinstance(io, dict) and set(io) == {"inputs", "outputs"} and
+            all(type(io[key]) is int and io[key] == 1 for key in io), ident + ": 插件端口必须一入一出")
+    inputs = snapshot.get("input_types", ["video", "audio", "image"])
+    require(isinstance(inputs, list) and 1 <= len(inputs) <= 3 and
+            all(isinstance(value, str) and value in ("video", "audio", "image") for value in inputs) and
+            len(inputs) == len(set(inputs)), ident + ": 无效的 snapshot.input_types")
+    require(snapshot.get("output_type") in ("video", "audio", "image"), ident + ": 无效的 snapshot.output_type")
+    require("default_color" not in snapshot or matches(snapshot["default_color"], re.compile(r"#[0-9A-Fa-f]{6}")),
+            ident + ": default_color 必须为不透明 #RRGGBB")
+    require(snapshot.get("output_policy", "required") in ("required", "optional"), ident + ": 无效的 output_policy")
+    require(snapshot.get("category", "transform") in CATEGORIES, ident + ": 无效的 category")
+    rules = snapshot.get("connection_rules", {})
+    require(isinstance(rules, dict) and not set(rules) - {"upstream", "downstream"}, ident + ": 无效的 connection_rules")
+    for direction, rule in rules.items():
+        require(isinstance(rule, dict) and set(rule) == {"deny"} and isinstance(rule["deny"], list) and
+                len(rule["deny"]) <= 64, ident + ": " + direction + " 必须仅包含 deny 数组")
+        seen = set()
+        for selector in rule["deny"]:
+            require(isinstance(selector, dict), ident + ": deny selector 必须是对象")
+            keys = set(selector)
+            valid = (keys == {"builtin_type"} and isinstance(selector["builtin_type"], str) and
+                     selector["builtin_type"] in NODE_TYPES - {"plugin"}) or (
+                keys == {"plugin_id", "node_id"} and matches(selector["plugin_id"], PLUGIN_ID) and
+                matches(selector["node_id"], IDENTIFIER)) or (
+                keys == {"category"} and isinstance(selector["category"], str) and selector["category"] in CATEGORIES)
+            require(valid, ident + ": 无效的 deny selector")
+            encoded = json.dumps(selector, sort_keys=True)
+            require(encoded not in seen, ident + ": deny selector 重复")
+            seen.add(encoded)
+
+
 def validate(graph):
     require(isinstance(graph, dict), "根必须是图对象，不是 graph 外壳或数组")
     nodes = graph.get("nodes")
@@ -73,6 +136,10 @@ def validate(graph):
         params = node.get("params", {})
         if not gate and node["type"] in GENERIC:
             require(params.get("media_type") in ("video", "audio", "image"), ident + ": 通用节点必须声明 media_type")
+        if node["type"] == "plugin":
+            validate_plugin(params, ident)
+        if node["type"] == "mediaCompress":
+            require(params.get("level", "balanced") in ("light", "balanced", "strong"), ident + ": level 只能为 light/balanced/strong")
         if node["type"] == "clip":
             a, b = params.get("start_time"), params.get("end_time")
             require(number(a) and number(b) and 0 <= a < b, ident + ": 截取时间要用秒数，且 0 <= start_time < end_time")
@@ -107,8 +174,21 @@ def validate(graph):
             outgoing[a] += 1
             incoming[b] += 1
         else:
-            require(by_id[b].get("gate") is not None or by_id[a].get("gate") is not None,
-                    ident + ": 普通节点的使能端只能接逻辑门输出")
+            source, target = by_id[a], by_id[b]
+            source_gate = source.get("gate")
+            target_gate = target.get("gate")
+            source_control = (source_gate in GATES if source_gate is not None else
+                              source["type"] != "start" and
+                              (source["type"] != "plugin" or
+                               source["params"].get("_plugin", {}).get("snapshot", {}).get("IsLogic") is True))
+            target_gate_inputs = {"and": 2, "or": 2, "not": 1, "nand": 2,
+                                  "nor": 2, "xor": 2, "xnor": 2}
+            target_control = (target_gate in target_gate_inputs if target_gate is not None else
+                              target["type"] != "start" and
+                              (target["type"] != "plugin" or
+                               target["params"].get("_plugin", {}).get("snapshot", {}).get("IsLogic") is True))
+            require(source_control and target_control,
+                    ident + ": 控制线端点不具备对应控制端口；检查器仅覆盖端口能力，不计算控制逻辑结果")
         adjacency[a].append(b)
         indegree[b] += 1
     for ident, node in ordinary.items():
@@ -169,7 +249,7 @@ def unpack(source, target):
     require(source.stat().st_size <= MAX_FILE, "文件超过工具的 256 MiB 上限")
     data = source.read_bytes()
     require(len(data) >= 15 and data[:4] == b"FPPX", "不是有效的旧版 FPPX 文件")
-    require(data[4] != 255, "这是新版 FPPX；请先在应用中导出旧版，本工具不解码 v2/AES")
+    require(data[4] != 255, "这是新版 FPPX；本工具不解码 v2/AES，请使用应用或原生导入接口读取")
     require(data[8] == 1, "本工具只支持节点编辑器模式 0x01")
     require(data[4:6] == bytes([1, 2]), "本教程工具仅解包旧版配置格式 1.2")
     require(data[6] <= 5 <= data[6] + data[7], "文件头与当前旧版内部兼容值 5 不兼容")

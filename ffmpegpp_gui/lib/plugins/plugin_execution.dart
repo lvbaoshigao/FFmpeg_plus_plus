@@ -1,5 +1,36 @@
 import 'dart:convert';
 
+import 'plugin_runtime.dart';
+
+/// Returns the explicit successful no-output reason, or null for an operation.
+/// A malformed/mixed response is always an error, even for optional nodes.
+String? pluginNoOutputReason(
+  Map<String, dynamic> result, {
+  required String outputPolicy,
+}) {
+  if (!result.containsKey('output')) return null;
+  final output = result['output'];
+  if (outputPolicy != 'optional' ||
+      result.length != 1 ||
+      output is! Map ||
+      output.length != 2 ||
+      output['status'] != 'none' ||
+      output['reason'] is! String) {
+    throw const FormatException(
+      'Invalid or undeclared plugin no-output result.',
+    );
+  }
+  final reason = output['reason'] as String;
+  if (reason.trim().isEmpty ||
+      reason.length > 2048 ||
+      reason.contains('\u0000')) {
+    throw const FormatException(
+      'Plugin no-output result requires a valid reason.',
+    );
+  }
+  return reason.trim();
+}
+
 /// Host operations discovered from this backend, never from a saved graph.
 final class PluginExecutionCapabilities {
   const PluginExecutionCapabilities() : _ffmpeg = null;
@@ -55,6 +86,30 @@ final class PluginExecutionCapabilities {
       }
       normalized[key] = List<String>.unmodifiable(items.cast<String>());
     }
+    // Native execution remains authoritative. Preserve only complete, bounded
+    // budget declarations; older backends may omit this additive field.
+    if (value.containsKey('resource_limits')) {
+      const resourceMaxima = {
+        'max_wall_time_sec': 600,
+        'max_output_bytes': 512 * 1024 * 1024,
+        'max_buffered_media_bytes': 256 * 1024 * 1024,
+      };
+      final rawLimits = value['resource_limits'];
+      if (rawLimits is! Map ||
+          rawLimits.length != resourceMaxima.length ||
+          rawLimits.keys.any((key) => !resourceMaxima.containsKey(key))) {
+        return const PluginExecutionCapabilities();
+      }
+      final limits = <String, int>{};
+      for (final entry in resourceMaxima.entries) {
+        final limit = rawLimits[entry.key];
+        if (limit is! int || limit < 1 || limit > entry.value) {
+          return const PluginExecutionCapabilities();
+        }
+        limits[entry.key] = limit;
+      }
+      normalized['resource_limits'] = Map<String, int>.unmodifiable(limits);
+    }
     return PluginExecutionCapabilities._(Map.unmodifiable(normalized));
   }
 
@@ -63,11 +118,18 @@ final class PluginExecutionCapabilities {
   Map<String, dynamic> toRequestHost() => {
     'api_version': 1,
     'operations': [...legacyOperations, if (supportsFfmpeg) 'ffmpeg.execute'],
+    ...PluginHostCapabilities.toJson(),
+    'file_context': {'api_version': 1},
+    'optional_output': {'api_version': 1},
     if (_ffmpeg case final ffmpeg?)
       'ffmpeg': {
         ...ffmpeg,
         'options': List<String>.of(ffmpeg['options'] as List<String>),
         'filters': List<String>.of(ffmpeg['filters'] as List<String>),
+        if (ffmpeg['resource_limits'] != null)
+          'resource_limits': Map<String, int>.from(
+            ffmpeg['resource_limits'] as Map,
+          ),
       },
   };
 

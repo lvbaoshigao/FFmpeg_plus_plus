@@ -141,7 +141,12 @@ enum PipelineStepType {
 
   // One stable carrier; individual plugin node identities live in params._plugin.
   plugin,
+
+  // Append to preserve serialized enum indices for all existing node types.
+  mediaCompress,
 }
+
+const mediaCompressionLevels = <String>['light', 'balanced', 'strong'];
 
 class PipelineStep {
   final String id;
@@ -152,7 +157,9 @@ class PipelineStep {
     required this.id,
     required this.type,
     Map<String, dynamic>? params,
-  }) : params = params ?? {};
+  }) : params = type == PipelineStepType.mediaCompress
+           ? {'level': 'balanced', ...?params}
+           : params ?? {};
 
   PipelineStep copy() =>
       PipelineStep(id: _uuid.v4(), type: type, params: Map.of(params));
@@ -219,6 +226,8 @@ class PipelineStep {
         return '音频淡入淡出';
       case PipelineStepType.imageAdjust:
         return '图片调整';
+      case PipelineStepType.mediaCompress:
+        return '体积压缩';
       case PipelineStepType.mediaConvert:
         return '格式转换';
       case PipelineStepType.mediaScale:
@@ -332,6 +341,8 @@ class PipelineStep {
         return 'Audio Fade';
       case PipelineStepType.imageAdjust:
         return 'Image Adjust';
+      case PipelineStepType.mediaCompress:
+        return 'Media Compression';
       case PipelineStepType.mediaConvert:
         return 'Convert';
       case PipelineStepType.mediaScale:
@@ -460,7 +471,9 @@ class PipelineNode {
     this.y = 0,
     this.gateType,
     this.unknownTypeId,
-  }) : params = params ?? {};
+  }) : params = type == PipelineStepType.mediaCompress
+           ? {'level': 'balanced', ...?params}
+           : params ?? {};
 
   PipelineNode copy() => PipelineNode(
     id: _uuid.v4(),
@@ -529,6 +542,7 @@ class PipelineNode {
   /// 通用节点集合：语义跨 音/视频/图片。
   static const Set<PipelineStepType> genericMediaTypes = <PipelineStepType>{
     PipelineStepType.metadataStrip,
+    PipelineStepType.mediaCompress,
     PipelineStepType.mediaConvert,
     PipelineStepType.mediaScale,
     PipelineStepType.mediaCrop,
@@ -548,8 +562,8 @@ class PipelineNode {
   /// 未选时 [inputTypes] 为空 ⇒ 画布不允许连线，导出校验也会拦。
   MediaType? get mediaKind {
     if (!isGenericMedia) return null;
-    final v = params[mediaTypeParamKey] as String?;
-    if (v == null || v.isEmpty) return null;
+    final v = params[mediaTypeParamKey];
+    if (v is! String || v.isEmpty) return null;
     return MediaType.values.asNameMap()[v];
   }
 
@@ -557,6 +571,11 @@ class PipelineNode {
   /// 不在表中的组合在选择器里不出现（如「缩放」没有音频语义）。
   static const Map<PipelineStepType, List<MediaType>>
   genericSupportedKinds = <PipelineStepType, List<MediaType>>{
+    PipelineStepType.mediaCompress: <MediaType>[
+      MediaType.video,
+      MediaType.audio,
+      MediaType.image,
+    ],
     PipelineStepType.metadataStrip: <MediaType>[
       MediaType.video,
       MediaType.image,
@@ -583,6 +602,11 @@ class PipelineNode {
   /// 否则残留键已登记在别的旧节点名下，v2 导出会判 PKC_MISMATCH 拒绝写盘。
   static const Map<PipelineStepType, Map<MediaType, Set<String>>>
   genericParamKeys = <PipelineStepType, Map<MediaType, Set<String>>>{
+    PipelineStepType.mediaCompress: <MediaType, Set<String>>{
+      MediaType.video: <String>{'level'},
+      MediaType.audio: <String>{'level'},
+      MediaType.image: <String>{'level'},
+    },
     PipelineStepType.metadataStrip: <MediaType, Set<String>>{
       MediaType.video: <String>{'keep_chapters'},
       MediaType.image: <String>{},
@@ -803,6 +827,8 @@ class PipelineNode {
         return '音频淡入淡出';
       case PipelineStepType.imageAdjust:
         return '图片调整';
+      case PipelineStepType.mediaCompress:
+        return '体积压缩';
       case PipelineStepType.mediaConvert:
         return '格式转换';
       case PipelineStepType.mediaScale:
@@ -918,6 +944,8 @@ class PipelineNode {
         return 'Audio Fade';
       case PipelineStepType.imageAdjust:
         return 'Image Adjust';
+      case PipelineStepType.mediaCompress:
+        return 'Media Compression';
       case PipelineStepType.mediaConvert:
         return 'Convert';
       case PipelineStepType.mediaScale:
@@ -1004,6 +1032,16 @@ class PipelineNode {
     } on TypeError {
       return null;
     }
+  }
+
+  /// User customization wins; an unavailable plugin snapshot may supply display color.
+  int? get displayNodeColor {
+    final custom = params['node_color'];
+    if (custom is int) return custom;
+    if (type != PipelineStepType.plugin) return null;
+    final color = pluginDefinition?.defaultColor ?? pluginDisplayDefinition?.defaultColor;
+    if (color == null || !RegExp(r'^#[0-9A-Fa-f]{6}$').hasMatch(color)) return null;
+    return int.parse('FF${color.substring(1)}', radix: 16);
   }
 
   String? get pluginCompatibilityIssue {
@@ -1146,6 +1184,7 @@ class PipelineNode {
         MediaType.audio,
       },
       PipelineStepType.unknown || PipelineStepType.plugin => {},
+      PipelineStepType.mediaCompress ||
       PipelineStepType.mediaConvert ||
       PipelineStepType.mediaScale ||
       PipelineStepType.mediaCrop ||
@@ -1213,6 +1252,7 @@ class PipelineNode {
       PipelineStepType.imageAdjust => MediaType.image,
       PipelineStepType.output => null,
       PipelineStepType.unknown || PipelineStepType.plugin => null,
+      PipelineStepType.mediaCompress ||
       PipelineStepType.mediaConvert ||
       PipelineStepType.mediaScale ||
       PipelineStepType.mediaCrop ||
@@ -2054,9 +2094,17 @@ class TranscodeConfig {
 
 enum TaskStatus { pending, processing, completed, failed, cancelled, paused }
 
+/// Explicit artifact state; a successful optional plugin can produce no file.
+enum TaskOutputOutcome { pending, produced, none }
+
 class BackendCall {
   final String action;
   final Map<String, dynamic> params;
+
+  /// Host-owned dependency identities, never passed to a plugin as parameters.
+  String? producerId;
+  List<String> dependencyIds;
+  bool terminalOutput;
   int loopCount;
   String? loopMode;
 
@@ -2086,6 +2134,9 @@ class BackendCall {
   BackendCall({
     required this.action,
     required this.params,
+    this.producerId,
+    this.dependencyIds = const [],
+    this.terminalOutput = false,
     this.loopCount = 1,
     this.loopMode,
     this.blockId,
@@ -2100,6 +2151,9 @@ class BackendCall {
   Map<String, dynamic> toJson() => {
     'action': action,
     'params': params,
+    if (producerId != null) 'producer_id': producerId,
+    if (dependencyIds.isNotEmpty) 'dependency_ids': dependencyIds,
+    if (terminalOutput) 'terminal_output': true,
     if (loopCount != 1) 'loop_count': loopCount,
     if (loopMode != null) 'loop_mode': loopMode,
     if (blockId != null) 'block_id': blockId,
@@ -2113,6 +2167,9 @@ class BackendCall {
 
   factory BackendCall.fromJson(Map<String, dynamic> json) => BackendCall(
     action: json['action'] as String? ?? '',
+    producerId: json['producer_id'] as String?,
+    dependencyIds: (json['dependency_ids'] as List?)?.whereType<String>().toList() ?? const [],
+    terminalOutput: json['terminal_output'] == true,
     params: (json['params'] as Map?)?.cast<String, dynamic>() ?? {},
     loopCount: (json['loop_count'] as num?)?.toInt() ?? 1,
     loopMode: json['loop_mode'] as String?,
@@ -2129,6 +2186,8 @@ class BackendCall {
 class TaskInfo {
   final String id, videoId, filename, inputPath, outputPath;
   final TaskStatus status;
+  final TaskOutputOutcome outputOutcome;
+  final String? outputReason;
   final double progress;
   final String elapsed, remaining, speed, fps, bitrate;
   final int frame;
@@ -2152,6 +2211,8 @@ class TaskInfo {
     required this.inputPath,
     required this.outputPath,
     this.status = TaskStatus.pending,
+    this.outputOutcome = TaskOutputOutcome.pending,
+    this.outputReason,
     this.progress = 0,
     this.elapsed = '',
     this.remaining = '',
@@ -2176,6 +2237,9 @@ class TaskInfo {
   TaskInfo copyWith({
     String? outputPath,
     TaskStatus? status,
+    TaskOutputOutcome? outputOutcome,
+    String? outputReason,
+    bool clearOutputResult = false,
     double? progress,
     String? elapsed,
     String? remaining,
@@ -2205,6 +2269,8 @@ class TaskInfo {
     inputPath: inputPath,
     outputPath: outputPath ?? this.outputPath,
     status: status ?? this.status,
+    outputOutcome: clearOutputResult ? TaskOutputOutcome.pending : (outputOutcome ?? this.outputOutcome),
+    outputReason: clearOutputResult ? null : (outputReason ?? this.outputReason),
     progress: progress ?? this.progress,
     elapsed: elapsed ?? this.elapsed,
     remaining: remaining ?? this.remaining,
@@ -2217,7 +2283,7 @@ class TaskInfo {
     logLines: logLines ?? this.logLines,
     config: config,
     expanded: expanded ?? this.expanded,
-    outputSize: clearOutputSize ? null : (outputSize ?? this.outputSize),
+    outputSize: clearOutputSize || clearOutputResult ? null : (outputSize ?? this.outputSize),
     duration: clearDuration ? null : (duration ?? this.duration),
     command: clearCommand ? null : (command ?? this.command),
     pipelineCalls: clearPipelineCalls
@@ -2257,6 +2323,8 @@ class TaskInfo {
     'input_path': inputPath,
     'output_path': outputPath,
     'status': status.index,
+    'output_outcome': outputOutcome.name,
+    if (outputReason != null) 'output_reason': outputReason,
     'progress': progress,
     if (error != null) 'error': error,
     if (logLines.isNotEmpty)
@@ -2278,6 +2346,12 @@ class TaskInfo {
     filename: json['filename'] as String? ?? '',
     inputPath: json['input_path'] as String? ?? '',
     outputPath: json['output_path'] as String? ?? '',
+    outputOutcome: TaskOutputOutcome.values.asNameMap()[json['output_outcome']] ??
+        (json['status'] == TaskStatus.completed.index &&
+                (json['output_path'] as String? ?? '').isNotEmpty
+            ? TaskOutputOutcome.produced
+            : TaskOutputOutcome.pending),
+    outputReason: json['output_reason'] as String?,
     status:
         TaskStatus.values[((json['status'] as num?)?.toInt() ?? 0).clamp(
           0,

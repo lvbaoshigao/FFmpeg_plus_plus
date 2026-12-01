@@ -1,8 +1,12 @@
 #include "my_application.h"
+#include "preview_child.h"
 
 #include <cstring>
 
 int main(int argc, char** argv) {
+  if (argc > 1 && std::strcmp(argv[1], "--ffmpegpp-preview-child") == 0) {
+    return ffmpegpp_run_preview_child(argc, argv);
+  }
   bool is_panel_process = false;
   for (int i = 1; i < argc; ++i) {
     if (std::strcmp(argv[i], "ffmpegpp-panel-v1") == 0) {

@@ -6,6 +6,7 @@
 #include <map>
 #include <mutex>
 #include <random>
+#include <regex>
 #include <set>
 #include <stdexcept>
 
@@ -15,6 +16,52 @@ namespace ffmpegpp {
 namespace fppx_detail {
 
 namespace {
+bool validPluginGraphMetadata(const json& snapshot) {
+    auto textMatches = [](const json& value, const std::regex& pattern) {
+        return value.is_string() && value.get_ref<const std::string&>().size() <= 128 &&
+               std::regex_match(value.get_ref<const std::string&>(), pattern);
+    };
+    static const std::regex color("#[0-9A-Fa-f]{6}");
+    static const std::regex identifier("[A-Za-z][A-Za-z0-9_.-]*");
+    static const std::regex pluginId("[a-z][a-z0-9]*([.-][a-z0-9]+)*[.][a-z0-9]+([.-][a-z0-9]+)*");
+    static const std::set<std::string> categories = {"source", "transform", "analyze", "output", "control"};
+    if (snapshot.contains("default_color") && !textMatches(snapshot["default_color"], color)) return false;
+    if (snapshot.contains("output_policy") && snapshot["output_policy"] != "required" &&
+        snapshot["output_policy"] != "optional") return false;
+    if (snapshot.contains("category") && (!snapshot["category"].is_string() ||
+        !categories.count(snapshot["category"].get_ref<const std::string&>()))) return false;
+    if (!snapshot.contains("connection_rules")) return true;
+    const auto& rules = snapshot["connection_rules"];
+    if (!rules.is_object()) return false;
+    for (const auto& direction : rules.items()) {
+        if (direction.key() != "upstream" && direction.key() != "downstream") return false;
+        const auto& rule = direction.value();
+        if (!rule.is_object() || rule.size() != 1 || !rule.contains("deny") ||
+            !rule["deny"].is_array() || rule["deny"].size() > 64) return false;
+        std::set<std::string> seen;
+        for (const auto& selector : rule["deny"]) {
+            if (!selector.is_object()) return false;
+            if (selector.size() == 1 && selector.contains("builtin_type")) {
+                const auto& name = selector["builtin_type"];
+                if (!name.is_string() || name == "plugin" || name == "unknown" ||
+                    !findTypeByName(name.get_ref<const std::string&>())) return false;
+            } else if (selector.size() == 1 && selector.contains("category")) {
+                const auto& name = selector["category"];
+                if (!name.is_string() || !categories.count(name.get_ref<const std::string&>())) return false;
+            } else if (selector.size() == 2 && selector.contains("plugin_id") && selector.contains("node_id")) {
+                if (!textMatches(selector["plugin_id"], pluginId) ||
+                    !textMatches(selector["node_id"], identifier)) return false;
+            } else {
+                return false;
+            }
+            // Serialize only validated, tiny selectors; hostile nested/large values
+            // must not allocate a second JSON string before being rejected.
+            if (!seen.insert(selector.dump()).second) return false;
+        }
+    }
+    return true;
+}
+
 uint8_t mediaKindFromParam(const json& params) {
     if (!params.is_object()) return MK_NONE;
     const auto it = params.find("media_type");
@@ -49,11 +96,12 @@ void resolveGenericMediaPorts(VNode& node, const json& params,
             invalid(); return;
         }
         const auto& snapshot = envelope["snapshot"];
+        if (!validPluginGraphMetadata(snapshot)) { invalid(); return; }
         if (!snapshot.contains("IO") || !snapshot["IO"].is_object() ||
             !snapshot["IO"].contains("inputs") || snapshot["IO"]["inputs"] != 1 ||
             !snapshot["IO"].contains("outputs") || snapshot["IO"]["outputs"] != 1 ||
-            !snapshot.contains("input_types") || !snapshot["input_types"].is_array() ||
-            snapshot["input_types"].empty() || snapshot["input_types"].size() > 3 ||
+            (snapshot.contains("input_types") && (!snapshot["input_types"].is_array() ||
+             snapshot["input_types"].empty() || snapshot["input_types"].size() > 3)) ||
             !snapshot.contains("output_type") || !snapshot["output_type"].is_string() ||
             !snapshot.contains("IsLogic") || !snapshot["IsLogic"].is_boolean()) {
             invalid(); return;
@@ -65,11 +113,14 @@ void resolveGenericMediaPorts(VNode& node, const json& params,
             if (value == "audio") return MK_AUDIO;
             return MK_NONE;
         };
-        uint8_t inputs = MK_NONE;
-        for (const auto& value : snapshot["input_types"]) {
-            const auto k = kind(value);
-            if (k == MK_NONE) { invalid(); return; }
-            inputs |= k;
+        uint8_t inputs = MK_VIDEO | MK_IMAGE | MK_AUDIO;
+        if (snapshot.contains("input_types")) {
+            inputs = MK_NONE;
+            for (const auto& value : snapshot["input_types"]) {
+                const auto k = kind(value);
+                if (k == MK_NONE || (inputs & k) != 0) { invalid(); return; }
+                inputs |= k;
+            }
         }
         const auto output = kind(snapshot["output_type"]);
         if (output == MK_NONE) { invalid(); return; }
@@ -151,6 +202,9 @@ void buildVNodesFromJson(const json& nodes, std::vector<VNode>& out,
                 errors.push_back("未知节点 " + shortId(uuid) + " 缺少 type_id，无法写入文件");
             }
             v.label = "未知节点(" + std::to_string(v.typeIdInt) + ")";
+        } else if (type == "plugin" && !gate.empty()) {
+            errors.push_back("插件媒体节点不能冒充逻辑门");
+            v.label = "非法插件逻辑门";
         } else if (!gate.empty()) {
             v.spec = findGateByName(gate);
             if (!v.spec) {
@@ -273,6 +327,7 @@ void validateGraphSemantics(const std::vector<VNode>& nodes, const std::vector<V
             }
         }
     }
+
     // 门输入数上限
     for (const auto& [gi, cnt] : gateCtrlIn) {
         const VNode& v = nodes[gi];

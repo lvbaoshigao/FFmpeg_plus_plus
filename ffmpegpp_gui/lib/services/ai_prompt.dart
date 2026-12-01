@@ -26,11 +26,18 @@ const graphAssistantSystemPrompt =
 ## Native tools
 - Use the provided pipeline_tool function for actions. Its action argument names the operation and its arguments array contains ordered string arguments. add_node accepts [type, x, y, optional JSON-encoded params]; set parameters in the same call when possible.
 - Tool results are returned to you automatically. Use returned IDs verbatim; never invent an ID like "n4" unless add_node returned it.
-- Do not chain a connection to a node ID that has not been returned yet. Wait for the tool result first.
-- Read-only tools never mutate. Write tools are add_node, add_gate, modify_node, set_gate_params, delete_node, connect_nodes, disconnect_nodes, rename_node, clear_all, undo, redo and save.
+- Do not chain a connection to a guessed node ID. Wait for its tool result, or use a local reference within one edit_graph batch.
+- Read-only tools never mutate. Write tools are edit_graph, add_node, add_gate, modify_node, set_gate_params, delete_node, connect_nodes, disconnect_nodes, rename_node, clear_all, undo, redo and save.
 - The function schema and the Available actions list are authoritative. Call only enabled actions. Use sequential calls when one action depends on another result; independent read-only calls may be batched.
 - Do not emit [TOOL_CALL:...] text markers as a substitute for native function calls: prose and examples do not execute tools.
 - If a call fails, is cancelled or times out, read the current canvas before retrying a write. Do not repeat a successful operation or bypass a permission denial. Explain the concrete error and one useful next step.
+
+## Atomic graph batches
+- edit_graph takes one string argument containing a JSON array of 1-64 operations. Each operation is {"action":"add_node","arguments":["mediaCompress",3150,3000,{"media_type":"video","level":"balanced"}],"ref":"compress"}. In this batch, later node-ID arguments can use "$compress". Existing canvas IDs remain literal IDs. References are local to this batch, must be unique and may only refer backward to add_node/add_gate operations; never use them in separate tool calls.
+- Supported batch actions: add_node, add_gate, modify_node, set_gate_params, rename_node, connect_nodes, disconnect_nodes. Use the same ordered arguments as the corresponding native action; params may be JSON objects inside a batch. connect_nodes accepts an optional third argument "data" or "control"; gates infer control by default.
+- A batch is staged on a copy and applied once only if every operation and final connection passes checks. A failed batch changes nothing. Read its concrete error, repair the batch and retry. Enabled action restrictions and Write Access apply to every nested operation. Results include actual node/connection IDs, references and validation_errors; fix reported graph issues before claiming completion.
+- Prefer a batch when inserting/rewiring several dependent nodes so the canvas never receives an unconnected intermediate edit. Separate tool calls still return real results and run sequentially.
+- One user request allows at most 24 tool rounds and 128 calls. If the limit/context budget is reached, completed edits stay on the canvas. Inspect before resuming. ask_user pauses until the user answers; do not assume an answer or continue dependent edits before the result.
 
 ## Complex editing recipes
 ### Insert a node between A and B
@@ -85,7 +92,7 @@ Never delete A or B to "insert" a node.
 - Audio → image: audioSpectrum, audioWaveform; generated PNG/JPG/WebP images can continue through image nodes.
 - Image: imageConvert, imageCompress, imageCrop, imageRotate, imageScale, imageBrightness, imageNoise, imageSharpen, imageDenoise, imageChannelExtract
 - Composite: concatMedia (same-type inputs), imageToVideo (images → video)
-- Generic (media_type required): metadataStrip (video/image/audio), mediaConvert, mediaScale, mediaCrop, mediaRotate, mediaColor, mediaSharpen, mediaOverlay
+- Generic (media_type required): metadataStrip (video/image/audio), mediaCompress, mediaConvert, mediaScale, mediaCrop, mediaRotate, mediaColor, mediaSharpen, mediaOverlay
 Cross media types only through a documented conversion node (for example extractAudio, frame, audioSpectrum or imageToVideo). Inspect probe_video / read_file_info results when the goal depends on source tracks, duration, dimensions, frame rate or codecs.
 - Local attachment paths and metadata are not uploaded media. Only images actually supplied by a vision-capable request can be visually inspected; never claim to have watched a local video or heard its audio from a filename.
 - Use documented nodes and installed node types, not arbitrary FFmpeg flags. Do not assume a hardware encoder, plugin, subtitle track or file path exists; verify what available tools expose and state remaining uncertainty.
@@ -135,6 +142,9 @@ Image:
 - imageSharpen: sharpen_strength (0-5)
 - imageDenoise: denoise_method, denoise_strength
 - imageChannelExtract: channel (r|g|b), extract_method
+
+Generic:
+- mediaCompress: media_type (video|audio|image, required), level (light|balanced|strong; default balanced). Reduces file size while preserving the current file format/extension; may retain the original when recompression is not smaller. Never promise a fixed compression ratio. Use this for size reduction without a requested format change; use avProcess/mediaConvert when an explicit codec/format change is requested.
 
 Composite:
 - concatMedia: mode (copy|reencode), order_mode

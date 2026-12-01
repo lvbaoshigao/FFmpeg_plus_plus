@@ -1,0 +1,39 @@
+{
+  "manifest": {
+    "format_version": 1,
+    "id": "org.ffmpegpp.examples.protocol-demo",
+    "api_version": 1,
+    "app_version": ">=6.0.0-beta2 <7.0.0",
+    "Basic_info": {"Name": "Protocol Demo", "Version": "1.0.0", "IsPreview": true, "Summary": "Settings, context, deny and optional-output contract."},
+    "module": "plugin.wasm",
+    "Node_info": [{
+      "id": "probe", "name": "Probe", "fun": "Demonstrate a bounded optional result.", "IsLogic": true,
+      "IO": {"inputs": 1, "outputs": 1}, "input_types": ["video", "audio", "image"], "output_type": "image",
+      "default_color": "#2F80ED", "output_policy": "optional", "category": "analyze",
+      "connection_rules": {"upstream": {"deny": [{"category": "control"}]}, "downstream": {"deny": []}}
+    }],
+    "settings": {"schema_version": 1, "fields": [{"key": "quality", "label": "Quality", "type": "select", "default": "balanced", "options": ["fast", "balanced"]}]},
+    "required_capabilities": ["settings.v1", "default_color.v1", "file_context.v1", "optional_output.v1", "connection_rules.v1"],
+    "permissions": {"files": {"read": false, "write": false}, "network": []},
+    "dependencies": []
+  },
+  "requests": [{
+    "api_version": 1,
+    "plugin_id": "org.ffmpegpp.examples.protocol-demo",
+    "node_id": "probe",
+    "params": {"quality": "fast"},
+    "settings": {"quality": "balanced"},
+    "host": {
+      "api_version": 1,
+      "capabilities": ["settings.v1", "default_color.v1", "file_context.v1", "optional_output.v1", "connection_rules.v1", "theme_wallpaper.v1"],
+      "file_context": {"api_version": 1},
+      "optional_output": {"api_version": 1}
+    },
+    "file_context": {
+      "schema_version": 1, "phase": "execute",
+      "source": {"name": "sample.mp4", "extension": "mp4", "media_type": "video", "size_bytes": 1234, "duration_seconds": 1.0, "width": 160, "height": 96, "video_codec": "mpeg4", "audio_codec": "aac", "provenance": "source"},
+      "input": {"name": "current.wav", "extension": "wav", "media_type": "audio", "size_bytes": 456, "duration_seconds": 0.25, "width": null, "height": null, "video_codec": null, "audio_codec": "pcm_s16le", "provenance": "current"}
+    }
+  }],
+  "expected_optional_none": {"output": {"status": "none", "reason": "No matching frame"}}
+}

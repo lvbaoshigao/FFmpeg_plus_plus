@@ -63,8 +63,8 @@ static void desktop_multi_window_plugin_handle_method_call(
   if (strcmp(method, "createWindow") == 0) {
     auto* args = fl_method_call_get_args(method_call);
     auto window_id = MultiWindowManager::Instance()->Create(args);
-    response = FL_METHOD_RESPONSE(
-        fl_method_success_response_new(fl_value_new_string(window_id.c_str())));
+    g_autoptr(FlValue) result = fl_value_new_string(window_id.c_str());
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
   } else if (strcmp(method, "getWindowDefinition") == 0) {
     const gchar* window_id = self->window_id;
     const gchar* window_argument = self->window_argument;
@@ -77,7 +77,7 @@ static void desktop_multi_window_plugin_handle_method_call(
 
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(definition));
   } else if (strcmp(method, "getAllWindows") == 0) {
-    auto windows = MultiWindowManager::Instance()->GetAllWindows();
+    g_autoptr(FlValue) windows = MultiWindowManager::Instance()->GetAllWindows();
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(windows));
   } else {
     response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());

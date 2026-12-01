@@ -1,6 +1,7 @@
 import '../models/models.dart';
 import 'backend_client.dart';
 import 'diagnostic_trace.dart';
+import 'graph_connection_policy.dart';
 
 /// FPPX 配置文件的统一导入/导出入口。
 ///
@@ -80,6 +81,22 @@ class FppxService {
               .toList() ??
           const <Map<String, dynamic>>[];
 
+      // Native snapshots describe a file, not the currently enabled plugins.
+      // Preserve portable graphs, but show restrictions from the live catalog.
+      final warnings = List<String>.of(_strList(data['warnings']));
+      if (graph != null) {
+        final nodes = {for (final node in graph.nodes) node.id: node};
+        for (final edge in graph.connections) {
+          final from = nodes[edge.fromNodeId];
+          final to = nodes[edge.toNodeId];
+          if (from == null || to == null) continue;
+          final restriction = GraphConnectionPolicy.restrictionError(from, to);
+          if (restriction != null) {
+            warnings.add('已保留导入配置，当前启用插件禁止连接：$restriction');
+          }
+        }
+      }
+
       return _finishImport(span, FppxImportResult(
         success: true,
         isNewFormat: data['is_new_format'] == true,
@@ -89,7 +106,7 @@ class FppxService {
         graph: graph,
         quickItems: quickItems,
         errors: _strList(data['errors']),
-        warnings: _strList(data['warnings']),
+        warnings: warnings,
         unknownTypeIds: _strList(data['unknown_type_ids']),
         forced: data['forced'] == true,
       ));

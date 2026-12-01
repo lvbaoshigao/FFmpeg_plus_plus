@@ -2,14 +2,19 @@
 #include "constants.h"
 #include "installer.h"
 #include "json_io.h"
+#include "probe.h"
 
 #include <algorithm>
+#include <condition_variable>
+#include <cstdint>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <map>
 #include <regex>
 #include <set>
 #include <stdexcept>
+#include <mutex>
 
 namespace ffmpegpp {
 namespace {
@@ -112,7 +117,11 @@ void checkBitrate(const std::string& value) {
 
 bool isHostLabel(const std::string& label) { return matches(label, "0:[va](:[0-9]{1,2})?"); }
 bool isPrivateLabel(const std::string& label) { return matches(label, "[A-Za-z_][A-Za-z0-9_]{0,31}"); }
-struct FilterLabels { std::set<std::string> defined, used; };
+struct FilterLabels {
+    std::set<std::string> defined, used;
+    bool buffers_video = false;
+    bool buffers_audio = false;
+};
 std::string readLabel(const std::string& text, size_t& pos) {
     const auto end = text.find(']', pos + 1);
     if (end == std::string::npos) invalid("unterminated filter label");
@@ -150,6 +159,8 @@ FilterLabels checkFilters(const std::string& graph, const std::string& option) {
                (node[pos] >= '0' && node[pos] <= '9') || node[pos] == '_')) ++pos;
         const auto name = node.substr(nameStart, pos - nameStart);
         const bool video = kVideoFilters.count(name), audio = kAudioFilters.count(name);
+        if (name == "reverse") labels.buffers_video = true;
+        if (name == "areverse") labels.buffers_audio = true;
         if ((!video && !audio && !kVisualizers.count(name)) ||
             (option == "-vf" && !video) || (option == "-af" && !audio)) invalid("unsupported filter: " + name);
         std::string options;
@@ -217,7 +228,199 @@ std::pair<std::string, std::string> bindLocalFiles(const std::string& input, con
     if (in == out || (fs::exists(status) && fs::equivalent(in, out, ec))) invalid("input and output must be different files");
     return {in.u8string(), out.u8string()};
 }
+
+bool cancelled(const CancelCheck& check) {
+    try { return check && check(); } catch (...) { return true; }
+}
+
+double numericValue(const json& value) {
+    try {
+        if (value.is_number()) {
+            const double number = value.get<double>();
+            return std::isfinite(number) && number > 0 ? number : 0;
+        }
+        if (value.is_string()) {
+            const auto text = value.get<std::string>();
+            size_t used = 0;
+            const double number = std::stod(text, &used);
+            return used == text.size() && std::isfinite(number) && number > 0 ? number : 0;
+        }
+    } catch (...) {}
+    return 0;
+}
+
+double frameRate(const json& stream) {
+    double best = 0;
+    for (const char* key : {"avg_frame_rate", "r_frame_rate"}) {
+        if (!stream.contains(key) || !stream[key].is_string()) continue;
+        const auto text = stream[key].get<std::string>();
+        try {
+            const auto slash = text.find('/');
+            const double rate = slash == std::string::npos
+                ? std::stod(text)
+                : std::stod(text.substr(0, slash)) / std::stod(text.substr(slash + 1));
+            if (std::isfinite(rate) && rate > best) best = rate;
+        } catch (...) {}
+    }
+    return best;
+}
+
+long double decodedBytesPerPixel(const std::string& pixelFormat) {
+    if (pixelFormat.empty()) invalid("buffered media filter requires known pixel format");
+    long double bytes = 0;
+    if (pixelFormat.find("rgba") != std::string::npos || pixelFormat.find("bgra") != std::string::npos ||
+        pixelFormat.find("rgb") != std::string::npos || pixelFormat.find("gbr") != std::string::npos) bytes = 4;
+    else if (pixelFormat.find("444") != std::string::npos) bytes = 3;
+    else if (pixelFormat.find("422") != std::string::npos) bytes = 2;
+    else if (pixelFormat.find("420") != std::string::npos || pixelFormat == "nv12" ||
+             pixelFormat == "nv21" || pixelFormat == "p010le") bytes = 1.5L;
+    else if (pixelFormat.find("gray") != std::string::npos) bytes = 1;
+    else invalid("buffered media filter requires a supported pixel format");
+    if (pixelFormat.find("10") != std::string::npos || pixelFormat.find("12") != std::string::npos ||
+        pixelFormat.find("14") != std::string::npos || pixelFormat.find("16") != std::string::npos ||
+        pixelFormat == "p010le") bytes *= 2;
+    return bytes;
+}
+
+std::uint64_t estimateBufferedMediaBytes(const std::string& input, const PluginFFmpegBufferUsage& usage,
+                                        const CancelCheck& isCancelled) {
+    if (!usage.video_reverse && !usage.audio_reverse) return 0;
+    const ProbeResult probe = probeFile(input, isCancelled);
+    if (cancelled(isCancelled)) invalid("任务已取消");
+    if (!probe.success) invalid("cannot verify resource budget for whole-media buffered filter");
+    const json format = probe.info.value("format", json::object());
+    const double formatDuration = numericValue(format.value("duration", json()));
+    const json streams = probe.info.value("streams", json::array());
+    if (!streams.is_array()) invalid("cannot verify media stream metadata for buffered filter");
+    long double estimate = 0;
+    bool foundVideo = false, foundAudio = false;
+    for (const auto& stream : streams) {
+        if (!stream.is_object()) continue;
+        const std::string type = stream.value("codec_type", std::string());
+        if (usage.video_reverse && type == "video") {
+            foundVideo = true;
+            const double width = numericValue(stream.value("width", json()));
+            const double height = numericValue(stream.value("height", json()));
+            const double duration = std::max(formatDuration, numericValue(stream.value("duration", json())));
+            const double fps = frameRate(stream);
+            double frames = numericValue(stream.value("nb_frames", json()));
+            if (fps > 0 && duration > 0) frames = std::max(frames, std::ceil(fps * duration));
+            if (!(width > 0 && height > 0 && duration > 0 && frames > 0))
+                invalid("cannot verify duration, dimensions, or frame count for video reverse");
+            // Decode-frame size plus a 2x allowance for frame references/working
+            // buffers. This is admission accounting, not an OS RSS limit.
+            estimate += static_cast<long double>(width) * height * decodedBytesPerPixel(
+                stream.value("pix_fmt", std::string())) * frames * 2;
+        }
+        if (usage.audio_reverse && type == "audio") {
+            foundAudio = true;
+            const double duration = std::max(formatDuration, numericValue(stream.value("duration", json())));
+            const double sampleRate = numericValue(stream.value("sample_rate", json()));
+            const double channels = numericValue(stream.value("channels", json()));
+            if (!(duration > 0 && sampleRate > 0 && channels > 0))
+                invalid("cannot verify duration, sample rate, or channels for audio reverse");
+            estimate += static_cast<long double>(duration) * sampleRate * channels * 4 * 2;
+        }
+    }
+    if (usage.video_reverse && !foundVideo) invalid("video reverse requires a probed video stream");
+    // A successfully probed video-only file has zero audio buffering demand;
+    // this is distinct from a failed probe, which was rejected above.
+    if (usage.audio_reverse && !foundAudio && !foundVideo)
+        invalid("audio reverse requires a probed audio or video stream");
+    if (!std::isfinite(static_cast<double>(estimate)) || estimate <= 0 ||
+        estimate > static_cast<long double>(kPluginFFmpegMaxBufferedMediaBytes))
+        invalid("whole-media buffered filter exceeds the 256 MiB admission budget");
+    return static_cast<std::uint64_t>(std::ceil(estimate));
+}
+
+std::mutex g_pluginBufferMutex;
+std::condition_variable g_pluginBufferAvailable;
+std::uint64_t g_pluginBufferReserved = 0;
+
+bool containsFilterName(const std::string& graph, const std::string& name) {
+    auto identifier = [](unsigned char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+               (c >= '0' && c <= '9') || c == '_' || c == '@';
+    };
+    size_t pos = 0;
+    while ((pos = graph.find(name, pos)) != std::string::npos) {
+        const bool left = pos == 0 || !identifier(static_cast<unsigned char>(graph[pos - 1]));
+        const size_t end = pos + name.size();
+        const bool right = end == graph.size() || graph[end] == '@' ||
+            !identifier(static_cast<unsigned char>(graph[end]));
+        if (left && right) return true;
+        pos = end;
+    }
+    return false;
+}
+
 } // namespace
+
+PluginFFmpegBufferUsage pluginFFmpegBufferUsage(const std::vector<std::string>& command) {
+    PluginFFmpegBufferUsage usage;
+    bool inputSeen = false, inputTransform = false;
+    for (size_t i = 0; i + 1 < command.size(); ++i) {
+        const auto& option = command[i];
+        const auto& graph = command[i + 1];
+        if (option == "-i") { inputSeen = true; ++i; continue; }
+        const bool videoFilter = option == "-vf" || option.rfind("-filter:v", 0) == 0;
+        const bool audioFilter = option == "-af" || option.rfind("-filter:a", 0) == 0;
+        const bool complexFilter = option == "-filter_complex" || option == "-lavfi";
+        if (!inputSeen && (videoFilter || audioFilter || complexFilter || option == "-r" ||
+                           option == "-s" || option == "-ar" || option == "-ac"))
+            inputTransform = true;
+        if (videoFilter && containsFilterName(graph, "reverse")) {
+            usage.video_reverse = true;
+            // Reverse buffers the stream entering the filter. The only admitted
+            // multi-filter form is the built-in timestamp reset after reverse;
+            // any preceding transform can change dimensions or frame count and
+            // invalidate admission based on the probed source.
+            if (graph != "reverse" && graph != "reverse,setpts=PTS-STARTPTS")
+                usage.unbounded_transform_chain = true;
+        }
+        if (audioFilter && containsFilterName(graph, "areverse")) {
+            usage.audio_reverse = true;
+            if (graph != "areverse" && graph != "areverse,asetpts=PTS-STARTPTS")
+                usage.unbounded_transform_chain = true;
+        }
+        if (complexFilter) {
+            if (containsFilterName(graph, "reverse")) usage.video_reverse = true;
+            if (containsFilterName(graph, "areverse")) usage.audio_reverse = true;
+            if (usage.video_reverse || usage.audio_reverse) usage.unbounded_transform_chain = true;
+        }
+    }
+    if ((usage.video_reverse || usage.audio_reverse) && inputTransform) usage.unbounded_transform_chain = true;
+    return usage;
+}
+
+PluginFFmpegBufferReservation::~PluginFFmpegBufferReservation() {
+    if (!reserved_bytes_) return;
+    {
+        std::lock_guard<std::mutex> lock(g_pluginBufferMutex);
+        g_pluginBufferReserved -= reserved_bytes_;
+    }
+    reserved_bytes_ = 0;
+    g_pluginBufferAvailable.notify_all();
+}
+
+bool PluginFFmpegBufferReservation::acquire(const std::string& input,
+                                             const PluginFFmpegBufferUsage& usage,
+                                             const CancelCheck& isCancelled) {
+    if (reserved_bytes_) return false;
+    const auto bytes = estimateBufferedMediaBytes(input, usage, isCancelled);
+    if (!bytes) return true;
+    if (bytes > kPluginFFmpegMaxBufferedMediaBytes) return false;
+    std::unique_lock<std::mutex> lock(g_pluginBufferMutex);
+    while (g_pluginBufferReserved > kPluginFFmpegMaxBufferedMediaBytes - bytes) {
+        lock.unlock();
+        if (cancelled(isCancelled)) return false;
+        lock.lock();
+        g_pluginBufferAvailable.wait_for(lock, std::chrono::milliseconds(25));
+    }
+    g_pluginBufferReserved += bytes;
+    reserved_bytes_ = bytes;
+    return true;
+}
 
 json pluginFFmpegCapabilities() {
     auto filters = kVideoFilters;
@@ -225,10 +428,13 @@ json pluginFFmpegCapabilities() {
     filters.insert(kVisualizers.begin(), kVisualizers.end());
     return {{"api_version", 1}, {"max_arguments", kMaxArguments},
         {"max_argument_bytes", kMaxArgumentBytes}, {"max_total_argument_bytes", kMaxTotalArgumentBytes},
-        {"options", kOptions}, {"filters", filters}};
+        {"options", kOptions}, {"filters", filters},
+        {"resource_limits", {{"max_wall_time_sec", kPluginFFmpegMaxWallTimeSeconds},
+            {"max_output_bytes", kPluginFFmpegMaxOutputBytes},
+            {"max_buffered_media_bytes", kPluginFFmpegMaxBufferedMediaBytes}}}};
 }
 
-std::vector<std::string> buildPluginFFmpegCommand(
+PluginFFmpegPlan buildPluginFFmpegPlan(
     const std::string& input, const std::string& output, const json& arguments,
     const std::string& inputType, const std::string& outputType) {
     checkType(inputType); checkType(outputType); checkLocalPath(input); checkLocalPath(output);
@@ -282,6 +488,8 @@ std::vector<std::string> buildPluginFFmpegCommand(
         else if (option == "-vf" || option == "-af" || option == "-filter_complex") {
             const auto found = checkFilters(value, option);
             labels.defined.insert(found.defined.begin(), found.defined.end());
+            labels.buffers_video = labels.buffers_video || found.buffers_video;
+            labels.buffers_audio = labels.buffers_audio || found.buffers_audio;
         }
         else if (option == "-f") {
             const auto& muxers = outputType == "audio" ? kAudioMuxers : kVideoMuxers;
@@ -298,7 +506,13 @@ std::vector<std::string> buildPluginFFmpegCommand(
     if (outputType == "audio") command.push_back("-vn");
     if (outputType == "image") command.insert(command.end(), {"-an", "-frames:v", "1"});
     command.push_back(output);
-    return command;
+    return {std::move(command), labels.buffers_video, labels.buffers_audio};
+}
+
+std::vector<std::string> buildPluginFFmpegCommand(
+    const std::string& input, const std::string& output, const json& arguments,
+    const std::string& inputType, const std::string& outputType) {
+    return buildPluginFFmpegPlan(input, output, arguments, inputType, outputType).command;
 }
 
 void handlePluginFFmpeg(const json& req, const CancelCheck& isCancelled) {
@@ -310,10 +524,11 @@ void handlePluginFFmpeg(const json& req, const CancelCheck& isCancelled) {
         const std::set<std::string> keys = {"input", "output", "arguments", "input_type", "output_type"};
         for (auto it = params.begin(); it != params.end(); ++it) if (!keys.count(it.key())) invalid("unknown request parameter: " + it.key());
         const auto files = bindLocalFiles(params.at("input").get<std::string>(), params.at("output").get<std::string>());
-        const auto command = buildPluginFFmpegCommand(files.first, files.second, params.at("arguments"),
+        const auto plan = buildPluginFFmpegPlan(files.first, files.second, params.at("arguments"),
             params.at("input_type").get<std::string>(), params.at("output_type").get<std::string>());
-        if (isCancelled && isCancelled()) { JsonWriter::reply(id, false, nullptr, "任务已取消"); return; }
-        runFFmpegProcess(id, command, isCancelled, files.second, false);
+        if (cancelled(isCancelled)) { JsonWriter::reply(id, false, nullptr, "任务已取消"); return; }
+        runFFmpegProcess(id, plan.command, isCancelled, files.second, false,
+            kPluginFFmpegMaxWallTimeSeconds, kPluginFFmpegMaxOutputBytes, true, true);
     } catch (const std::exception& e) { JsonWriter::reply(id, false, nullptr, e.what()); }
 }
 } // namespace ffmpegpp

@@ -1614,10 +1614,15 @@ ai.BaseProvider createRobustAiProvider(
 /// assistant(tool_calls) 删掉，留下孤立的 tool 消息 —— 供应商直接 400，对话
 /// 看起来就是「聊着聊着断了」。请求侧的历史预算由页面的
 /// `requestHistoryIndices` 负责（按完整回合裁剪），这里保证装进来的消息
-/// 原样发出去。顺带省掉 SDK 每加一条消息就全量重估 token 的 O(n²) 开销。
+/// 配对不拆开；若设置 inputTokenLimit，则每次发送前按完整回合丢弃旧历史，
+/// 当前工具整轮放不下时显式停止。避免 SDK 每追加一条消息就全量重估的 O(n²) 开销。
 class UntrimmedAiContext extends ai.ContextManager {
-  UntrimmedAiContext({super.systemPrompt})
+  UntrimmedAiContext({super.systemPrompt, this.inputTokenLimit})
     : super(maxTokens: 0x3fffffff, reservedTokens: 0);
+
+  /// Applied before every network round, including tool and continuation rounds.
+  /// Never split the current turn's assistant calls from their real results.
+  final int? inputTokenLimit;
 
   @override
   void addMessage(ai.Message message) => conversation.addMessage(message);
@@ -1625,8 +1630,101 @@ class UntrimmedAiContext extends ai.ContextManager {
   /// 发送前修复工具调用顺序：悬空 tool_call / 孤立 tool 结果会让整个请求 400，
   /// 之后每一次发送都失败（对话「断掉」）。
   @override
-  List<ai.Message> getMessagesForRequest() =>
-      repairToolMessageSequence(conversation.allMessages);
+  List<ai.Message> getMessagesForRequest() {
+    final messages = repairToolMessageSequence(conversation.allMessages);
+    final limit = inputTokenLimit;
+    if (limit == null) return messages;
+    final system = messages
+        .where((m) => m.role == ai.MessageRole.system)
+        .toList();
+    final turns = <List<ai.Message>>[];
+    for (final message in messages.where(
+      (m) => m.role != ai.MessageRole.system,
+    )) {
+      if ((message.role == ai.MessageRole.user &&
+              message.metadata?['ai_internal_continuation'] != true) ||
+          turns.isEmpty) {
+        turns.add([]);
+      }
+      turns.last.add(message);
+    }
+    var tokens = messages.fold<int>(
+      0,
+      (sum, m) => sum + estimateAiMessageTokens(m),
+    );
+    while (tokens > limit && turns.length > 1) {
+      for (final message in turns.removeAt(0)) {
+        tokens -= estimateAiMessageTokens(message);
+      }
+    }
+    if (tokens > limit) throw AiContextLimitException(tokens, limit);
+    return [...system, for (final turn in turns) ...turn];
+  }
+}
+
+/// Conservative multilingual estimate; the SDK's word heuristic undercounts CJK.
+int estimateAiTextTokens(String text) {
+  var ascii = 0;
+  var other = 0;
+  for (final rune in text.runes) {
+    if (rune <= 0x7f) {
+      ascii++;
+    } else {
+      other++;
+    }
+  }
+  return (ascii / 4).ceil() + other;
+}
+
+int estimateAiMessageTokens(ai.Message message) {
+  var tokens = 8;
+  for (final part in message.content) {
+    if (part is ai.ImageContent) {
+      tokens += 1024;
+    } else if (part is ai.TextContent) {
+      tokens += estimateAiTextTokens(part.text);
+    } else if (part is ai.ToolResultContent) {
+      tokens += estimateAiTextTokens(jsonEncode(part.result)) + 16;
+    } else {
+      tokens += estimateAiTextTokens(jsonEncode(part.toJson()));
+    }
+  }
+  for (final call in message.toolCalls ?? const <ai.ToolCallContent>[]) {
+    tokens +=
+        estimateAiTextTokens(jsonEncode(call.arguments)) +
+        estimateAiTextTokens(call.name) +
+        24;
+  }
+  return tokens;
+}
+
+class AiContextLimitException implements Exception {
+  const AiContextLimitException(this.estimatedTokens, this.limit);
+  final int estimatedTokens;
+  final int limit;
+  @override
+  String toString() =>
+      'Current tool turn exceeds the model context '
+      '($estimatedTokens estimated input tokens, $limit available). '
+      'Completed canvas edits are preserved; inspect the canvas before continuing.';
+}
+
+/// Request-scoped guard against unbounded tool loops. Text continuations have a
+/// separate budget and cannot reset this guard.
+class AiToolRoundBudget {
+  AiToolRoundBudget({this.maxRounds = 24, this.maxCalls = 128});
+  final int maxRounds;
+  final int maxCalls;
+  int rounds = 0;
+  int calls = 0;
+  bool consume(int callCount) {
+    if (callCount <= 0 || rounds >= maxRounds || calls + callCount > maxCalls) {
+      return false;
+    }
+    rounds++;
+    calls += callCount;
+    return true;
+  }
 }
 
 /// 构造 assistant 上下文消息；正文为空时不带空 text 块。

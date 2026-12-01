@@ -20,6 +20,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
+import 'helpers/wallpaper_wait.dart';
+
 Widget _harness(AppState state, Widget child) =>
     ChangeNotifierProvider<AppState>.value(
       value: state,
@@ -220,11 +222,8 @@ void main() {
     await tester.pumpWidget(
       _harness(state, const MobileAiProviderDetailPage()),
     );
-    // 等真实图片解码完成后重建
-    await tester.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 600));
-    });
-    await tester.pump();
+    // The host admits a private snapshot before creating any image provider.
+    await waitForAdmittedWallpaper(tester, png.path);
     await tester.pump(const Duration(milliseconds: 300));
 
     // 壁纸：withWallpaper 里铺的壁纸 Image 应存在

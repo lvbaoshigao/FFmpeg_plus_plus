@@ -118,6 +118,13 @@ a default language. The optional common context is described by
 `schema/request.schema.json`; existing per-entry and capability fields are
 permitted by that schema. No new WASM import or export is needed.
 
+Effective plugin settings are injected at the top-level `settings` request path,
+not under `host`; the host replaces caller-supplied values. Use
+`FPP_SETTINGS_PATH` with `fpp_json_lookup`. Host feature negotiation is the
+host-owned `host.capabilities` list (`FPP_HOST_CAPABILITIES_PATH`); optional
+`host.file_context` and `host.optional_output` maps are compatibility hints,
+not substitutes for the capability list.
+
 `Basic_info`, `Node_info` and `Node_editor_add` must return the same canonical
 metadata and complete translation maps as the manifest, independent of the
 request language. The builder generates these constants from the manifest.

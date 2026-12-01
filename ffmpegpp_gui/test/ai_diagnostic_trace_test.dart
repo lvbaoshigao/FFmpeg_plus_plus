@@ -113,9 +113,25 @@ class _AiServer {
     if (tools && streams == 1) {
       chunk({
         'tool_calls': [
-          {
-            'function': {'arguments': '{}'},
-          },
+          for (final (index, action) in [
+            'add_node',
+            'connect_nodes',
+            'PRIVATE_TOOL',
+          ].indexed)
+            {
+              'index': index,
+              'id': 'private-$action',
+              'type': 'function',
+              'function': {
+                'name': 'pipeline_tool',
+                'arguments': jsonEncode({
+                  'action': action,
+                  'arguments': action == 'add_node'
+                      ? ['avProcess']
+                      : ['private-a', 'private-b'],
+                }),
+              },
+            },
         ],
       });
       chunk({}, 'tool_calls');
@@ -403,7 +419,7 @@ void main() {
   });
 
   testWidgets(
-    'records tool completion attempts and graph counts without arguments',
+    'records streamed tool attempts and graph counts without arguments',
     (tester) async {
       server.tools = true;
       var additions = 0;
@@ -414,15 +430,15 @@ void main() {
         () => find.byTooltip('Stop generating').evaluate().isEmpty,
       );
       expect(additions, 1);
-      expect(server.completions, 1);
+      expect(server.completions, 0);
       final logs = _trace(state);
       expect(
         logs,
         contains(
           allOf(
-            contains('ai.request.retry'),
-            contains('reason=tool_call_completion'),
-            contains('attempt=2'),
+            contains('ai.request.attempt'),
+            contains('kind=stream'),
+            contains('attempt=1'),
           ),
         ),
       );

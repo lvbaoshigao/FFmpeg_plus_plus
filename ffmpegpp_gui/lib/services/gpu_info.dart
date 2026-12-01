@@ -10,7 +10,7 @@ import 'dart:io';
 /// 探测策略（全部一次性 + 缓存，失败静默）：
 ///  - Windows：优先 nvidia-smi（~50ms，无 NVIDIA 时直接失败），
 ///    失败再走一次 CIM 查询（1~3s，后台执行不阻塞启动）
-///  - Linux：glxinfo（未安装则放弃，不强制安装）
+///  - Linux：glxinfo；若缺少诊断工具且没有可直连 GPU 设备，则按软件渲染处理
 ///  - macOS / 移动端：不探测（直接返回 null，保持现状）
 class GpuInfo {
   GpuInfo._();
@@ -34,15 +34,7 @@ class GpuInfo {
       if (Platform.isWindows) {
         name = await detectWindowsName();
       } else if (Platform.isLinux) {
-        final glx = await Process.run('glxinfo', ['-B'], runInShell: true);
-        final line = glx.stdout
-            .toString()
-            .split('\n')
-            .firstWhere(
-              (l) => l.contains('OpenGL renderer string'),
-              orElse: () => '',
-            );
-        name = line.split(':').last.trim();
+        name = await detectLinuxName();
       }
       // 空结果不缓存（下次启动可重试），避免临时故障永久屏蔽检测
       if (name != null && name.isNotEmpty) _cachedName = name;
@@ -50,6 +42,49 @@ class GpuInfo {
     } catch (_) {
       return null;
     }
+  }
+
+  /// Detects the Linux renderer, including headless hosts without glxinfo.
+  ///
+  /// Runner images and remote sessions often omit glxinfo. If neither DRM nor
+  /// NVIDIA devices are exposed, Mesa cannot use a direct-rendering GPU and
+  /// falls back to a software renderer; report that to the glass auto-tuner.
+  static Future<String?> detectLinuxName({
+    Future<ProcessResult> Function(String, List<String>)? runner,
+    bool? hasGpuDevice,
+    String? rendererOverride,
+  }) async {
+    final renderer =
+        (rendererOverride ?? Platform.environment['FLUTTER_LINUX_RENDERER'])
+            ?.trim()
+            .toLowerCase();
+    if (renderer == 'software') return 'Flutter software renderer';
+
+    final run = runner ?? Process.run;
+    try {
+      final glx = await run('glxinfo', ['-B']);
+      if (glx.exitCode == 0) {
+        final line = glx.stdout
+            .toString()
+            .split('\n')
+            .firstWhere(
+              (value) => value.contains('OpenGL renderer string'),
+              orElse: () => '',
+            );
+        final name = line.split(':').last.trim();
+        if (name.isNotEmpty) return name;
+      }
+    } catch (_) {
+      // glxinfo is optional; use platform/device signals below.
+    }
+
+    // Some proprietary NVIDIA installations expose /dev/nvidia0 without DRM.
+    final hasGpu =
+        hasGpuDevice ??
+        (Directory('/dev/dri').existsSync() ||
+            File('/dev/nvidia0').existsSync());
+    if (!hasGpu) return 'Software renderer (no GPU device)';
+    return null;
   }
 
   /// Detects a Windows GPU without using the shared platform cache.
@@ -94,6 +129,7 @@ class GpuInfo {
         n.contains('basic display adapter') ||
         n.contains('llvmpipe') ||
         n.contains('swrast') ||
+        n.contains('software renderer') ||
         n.contains('microsoft remote desktop');
   }
 }

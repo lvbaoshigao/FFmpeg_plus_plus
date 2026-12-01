@@ -7,10 +7,19 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT.parent / "ffmpegpp_gui" / "assets" / "plugin_sdk"
+PUBLIC_SCHEMAS = ROOT.parent / "docs" / "public" / "schemas"
+SCHEMAS = {
+    "schema/manifest.schema.json": "plugin-manifest.schema.json",
+    "schema/request.schema.json": "plugin-request.schema.json",
+    "schema/node-execute-response.schema.json": "plugin-node-execute-response.schema.json",
+    "schema/theme.schema.json": "theme.schema.json",
+    "schema/ai-config.schema.json": "ai-config.schema.json"
+}
 FILES = [
     "README.md", "LICENSE", "include/ffmpegpp_plugin.h",
     "include/ffmpegpp_json.h", "include/ffmpegpp_ffmpeg.h",
     "schema/manifest.schema.json", "schema/request.schema.json",
+    "schema/node-execute-response.schema.json",
     "schema/theme.schema.json", "schema/ai-config.schema.json",
     "tools/build_plugin.py", "tools/self_test.mjs",
     "examples/audio-gain/manifest.json", "examples/audio-gain/plugin.c",
@@ -28,16 +37,21 @@ def synchronize(check=False):
     expected["files.json"] = (json.dumps(FILES, indent=2) + "\n").encode("utf-8")
     if len(expected) != len(FILES) + 1:
         raise ValueError("flat SDK asset names collide")
-    stale = [name for name, data in expected.items() if not (ASSETS / name).is_file() or (ASSETS / name).read_bytes() != data]
+    targets = {ASSETS / name: data for name, data in expected.items()}
+    targets.update({PUBLIC_SCHEMAS / target: (ROOT / source).read_bytes()
+                    for source, target in SCHEMAS.items()})
+    stale = [str(path.relative_to(ROOT.parent)) for path, data in targets.items()
+             if not path.is_file() or path.read_bytes() != data]
     if check:
         if stale:
             print("Outdated SDK assets:", ", ".join(stale), file=sys.stderr)
             return 1
     else:
-        ASSETS.mkdir(parents=True, exist_ok=True)
-        for name, data in expected.items():
-            (ASSETS / name).write_bytes(data)
-    print("SDK assets:", len(FILES), "sources", "verified" if check else "synchronized")
+        for path, data in targets.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+    print("SDK assets:", len(FILES), "sources; public schemas:", len(SCHEMAS),
+          "verified" if check else "synchronized")
     return 0
 
 

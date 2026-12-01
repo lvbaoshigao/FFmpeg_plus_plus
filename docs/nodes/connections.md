@@ -1,5 +1,7 @@
 # 2.4 节点连接与流程约束
 
+> 本页按当前开发工作区行为说明；新增能力不自动等同于已发布 beta2，版本证据见[版本参考](/reference/versions)。
+
 数据线定义媒体数据的来源和传递目标；控制线决定处理步骤是否执行。应先建立完整数据链，再添加控制线并逐步检查。
 
 ## 串行数据链连接步骤
@@ -52,14 +54,18 @@
 
 桌面端右键点击连线，或手机端长按连线，选择“删除连线”；随后从端口重新拖动连线至目标端口。删除的连线可通过图级撤销恢复。
 
-## 状态输出直连使能输入的校验限制
+## 状态输出与使能输入
 
-当前画布允许将普通节点的状态输出直接连接到另一普通节点的使能输入，但保存校验要求使能输入来自逻辑门，因此此类连线无法通过保存校验。
+普通处理节点的状态输出可以直接连接到另一处理节点的使能输入，也可以先接入逻辑门再连接目标使能端。状态输出在设计/执行计划中表示已启用（值为1），不是实时任务成功回报；需要组合条件时，再使用逻辑门连接。
 
-应调整为：**状态输出 → 逻辑门输入 → 目标使能输入**，并核对逻辑门的输入数量和逻辑含义。画布允许创建连线，不表示该连线已通过保存校验。
+同一使能端收到多条控制线时按“或”合并：任一门为1即启用，全部明确为0才禁用；悬空或未知值按启用处理。控制连线仍须满足端口能力（逻辑门或声明控制能力的节点 → 有使能输入的节点），并通过保存校验。
+
+## 插件连接拒绝规则
+
+插件节点可以声明 `connection_rules` 的 `upstream.deny` 与 `downstream.deny`。每个 selector 恰好选择一个稳定内置类型（`builtin_type`）、插件节点（`plugin_id` + `node_id`）或类别（`source`、`transform`、`analyze`、`output`、`control`）。任一端声明 deny 即拒绝连接；规则不能绕过媒体类型、端口数量、单输入、环路或控制线结构校验。未声明插件 category 按 transform 处理。图快照只用于显示，连接授权按当前启用插件的 live 清单重新校验。
 
 ## 源码核对
 
-建连检查见[连接实现](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart#L1406-L1605)，端口松手判定见[拖线结束](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart#L7700-L7717)，断线菜单见[删除连线](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart#L1762-L1790)。单输入、环路与控制端限制见[图校验](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/graph_executor.dart#L126-L217)。
+建连检查见[连接实现](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart)，端口松手判定见[拖线结束](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart)，断线菜单见[删除连线](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart)。单输入、环路与控制端限制见[图校验](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/graph_executor.dart)。
 
 [上一节：编辑参数](editing.md) · [下一节：画布整理](canvas.md)

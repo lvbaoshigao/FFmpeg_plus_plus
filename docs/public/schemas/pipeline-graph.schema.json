@@ -44,6 +44,7 @@
           "minLength": 1
         },
         "type": {
+          "type": "string",
           "enum": [
             "start",
             "avProcess",
@@ -76,6 +77,7 @@
             "audioFade",
             "imageAdjust",
             "mediaConvert",
+            "mediaCompress",
             "mediaScale",
             "mediaCrop",
             "mediaRotate",
@@ -96,8 +98,10 @@
             "audioReverse",
             "videoReverse",
             "audioEqualizer",
-            "videoFade"
-          ]
+            "videoFade",
+            "plugin"
+          ],
+          "description": "Persisted PipelineStepType.name. UI catalog descriptors plugin:<id>/<node> are not graph types."
         },
         "params": {
           "type": "object"
@@ -124,6 +128,108 @@
             "filenameMatch",
             "extensionMatch"
           ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "plugin"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "type": "object",
+                "required": [
+                  "_plugin",
+                  "values"
+                ],
+                "properties": {
+                  "_plugin": {
+                    "$ref": "#/$defs/pluginEnvelope"
+                  },
+                  "values": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "mediaCompress"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "type": "object",
+                "required": [
+                  "media_type"
+                ],
+                "properties": {
+                  "media_type": {
+                    "enum": [
+                      "video",
+                      "audio",
+                      "image"
+                    ]
+                  },
+                  "level": {
+                    "enum": [
+                      "light",
+                      "balanced",
+                      "strong"
+                    ],
+                    "default": "balanced"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "pluginEnvelope": {
+      "type": "object",
+      "required": [
+        "id",
+        "node",
+        "version",
+        "schema_version",
+        "snapshot"
+      ],
+      "description": "Snapshot is retained display data, never execution authorization. Enabled installed declarations are authoritative.",
+      "properties": {
+        "id": {
+          "$ref": "plugin-manifest.schema.json#/properties/id"
+        },
+        "node": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[A-Za-z][A-Za-z0-9_.-]*$"
+        },
+        "version": {
+          "$ref": "plugin-manifest.schema.json#/properties/Basic_info/properties/Version"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "snapshot": {
+          "$ref": "plugin-manifest.schema.json#/$defs/node"
         }
       }
     },

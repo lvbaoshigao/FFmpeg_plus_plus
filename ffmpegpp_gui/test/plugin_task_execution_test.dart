@@ -141,6 +141,27 @@ void main() {
         TaskStatus.completed,
         reason: state.tasks.single.error,
       );
+      expect(invocations, hasLength(1));
+      final invocation = invocations.single;
+      expect(
+        invocation['file_context']['input']['size_bytes'],
+        inputBytes.length,
+      );
+      expect(invocation['file_context']['input']['name'], 'input.wav');
+      expect(invocation['file_context'].toString(), isNot(contains(root.path)));
+      expect(invocation['settings'], isA<Map>());
+      final host = Map<String, dynamic>.from(invocation['host'] as Map);
+      expect(
+        host['capabilities'],
+        containsAll(['file_context.v1', 'optional_output.v1']),
+      );
+      invocation.remove('settings');
+      invocation.remove('file_context');
+      host.remove('capabilities');
+      host.remove('file_context');
+      host.remove('optional_output');
+      host.remove('settings');
+      invocation['host'] = host;
       expect(invocations, [
         {
           'api_version': 1,
@@ -165,6 +186,89 @@ void main() {
         },
       ]);
       expect(await output.readAsBytes(), inputBytes);
+    },
+  );
+
+  test(
+    'MCP exposes only live plugin identities with connection metadata',
+    () async {
+      HttpOverrides.global = null;
+      final state = AppState();
+      final manifest = fixture.fixture();
+      PluginNodeCatalog.instance.replaceAll([manifest]);
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      state.mcpBindForTest = (_, _) async => server;
+      state.config
+        ..mcpHost = '127.0.0.1'
+        ..pluginsEnabled = true;
+      final client = HttpClient();
+      addTearDown(() async {
+        client.close(force: true);
+        await state.stopMcpServer();
+        state.dispose();
+        PluginNodeCatalog.instance.clear();
+      });
+      expect(await state.startMcpServer(), isTrue);
+      Future<List<dynamic>> types([String tool = 'get_node_types']) async {
+        final request = await client.post('127.0.0.1', server.port, '/');
+        request.headers.contentType = ContentType.json;
+        request.write(
+          jsonEncode({
+            'jsonrpc': '2.0',
+            'id': 1,
+            'method': 'tools/call',
+            'params': {'name': tool, 'arguments': <String, dynamic>{}},
+          }),
+        );
+        final response = await request.close().timeout(
+          const Duration(seconds: 5),
+        );
+        expect(response.statusCode, HttpStatus.ok);
+        final rpc = jsonDecode(await utf8.decoder.bind(response).join()) as Map;
+        return jsonDecode(rpc['result']['content'].single['text'] as String)
+            as List;
+      }
+
+      final live = await types();
+      expect(
+        live.where(
+          (entry) => entry['name'] == 'plugin' || entry['name'] == 'unknown',
+        ),
+        isEmpty,
+      );
+      final node =
+          live.singleWhere(
+                (entry) =>
+                    entry['name'] ==
+                    'plugin:${manifest.id}/${manifest.nodes.single.id}',
+              )
+              as Map;
+      expect(node['input_types'], manifest.nodes.single.inputTypes);
+      expect(node['output_type'], manifest.nodes.single.outputType);
+      expect(node['category'], 'transform');
+      state.addTaskForTest(
+        TaskInfo(
+          id: 'none',
+          videoId: '',
+          filename: 'source.wav',
+          inputPath: '/input.wav',
+          outputPath: '/old-output.wav',
+          config: TranscodeConfig(),
+          status: TaskStatus.completed,
+          outputOutcome: TaskOutputOutcome.none,
+          outputReason: 'No match',
+        ),
+      );
+      final tasks = await types('list_tasks');
+      expect(tasks.single['output_outcome'], 'none');
+      expect(tasks.single['output_reason'], 'No match');
+      state.config.pluginsEnabled = false;
+      expect(
+        (await types()).where(
+          (entry) => (entry['name'] as String).startsWith('plugin:'),
+        ),
+        isEmpty,
+      );
     },
   );
 }

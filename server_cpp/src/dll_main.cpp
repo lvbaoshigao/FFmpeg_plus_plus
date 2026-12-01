@@ -20,6 +20,7 @@
 #include "message_queues.h"
 #include "plugin_runtime.h"
 #include "plugin_ffmpeg.h"
+#include "fppx_import_budget.h"
 #include <set>
 #include <mutex>
 #include <vector>
@@ -345,6 +346,8 @@ static void workerLoop() try {
 
             if (action == "plugin_ffmpeg") {
                 handlePluginFFmpeg(req, isCancelled);
+            } else if (action == "media_compress") {
+                handleMediaCompress(req, isCancelled);
             } else if (action == "transcode") {
                 handleTranscode(req, isCancelled);
             } else if (action == "subtitle") {
@@ -634,10 +637,14 @@ FFMPEGPP_API int ffmpegpp_request(const char* json_utf8) try {
                         if (act == "probe") handleProbe(req, cancelled);
                         else if (act == "check_env") handleCheckEnv(req, cancelled);
                         else if (act == "query_ffmpeg_features") handleQueryFeatures(req, cancelled);
-                        else if (act == "fppx_import") handleFppxImport(req);
-                        else if (act == "fppx2_import") handleFppx2Import(req);
-                        else if (act == "fppx2_export") handleFppx2Export(req);
-                        else if (act == "fppx_legacy_import") handleFppxLegacyImport(req);
+                        else if (act == "fppx_import" || act == "fppx2_import" || act == "fppx_legacy_import") {
+                            // Keep shared admission/cancellation active through the
+                            // handler reply, including DOM copies and serialization.
+                            fppx_detail::ImportScope importScope(cancelled);
+                            if (act == "fppx_import") handleFppxImport(req);
+                            else if (act == "fppx2_import") handleFppx2Import(req);
+                            else handleFppxLegacyImport(req);
+                        } else if (act == "fppx2_export") handleFppx2Export(req);
                         else handleFppxLegacyExport(req);
                     } catch (const std::exception& e) {
                         slog("aux thread: request processing exception");

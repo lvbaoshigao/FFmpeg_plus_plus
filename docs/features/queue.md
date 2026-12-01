@@ -1,5 +1,7 @@
 # 3.3 处理队列与任务生命周期
 
+> 适用范围：本页按[当前开发工作区](/reference/versions)核实；已发布安装包的能力与入口请先核对版本边界。
+
 队列用于管理待执行任务及任务完成后的记录。加入队列不会立即启动任务；执行前可在队列中核对任务数量和输出位置。
 
 ## 执行一个或多个任务
@@ -19,6 +21,12 @@
 | 已完成 | 本任务执行结束，可打开输出检查 |
 | 失败 | 展开错误与命令/日志定位原因 |
 | 已取消 | 本次运行已停止，不会自动变成成功 |
+
+## 插件无产物与队列记录
+
+当前开发工作区中的部分插件允许正常结束而不生成文件。这类任务显示“完成（无产物）”及原因，不提供打开文件或所在位置的按钮；预先存在的同名文件也不会被当作本次结果。若本次循环的前几轮已有新输出，队列仍保留这些结果，后续无产物只结束依赖它的分支。
+
+无产物是插件声明并正常返回的结果；必须输出的插件缺少文件、协议错误或任务失败仍按失败处理，取消仍显示已取消。插件能力尚未包含在已发布 beta2 中，见[版本边界](/reference/versions)；开发者的输出契约见[插件 API](/plugins/api)。
 
 ## 暂停、继续与停止
 
@@ -43,8 +51,8 @@
 
 ### 实现依据
 
-- [顶部控制与清理条件](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/queue_page.dart#L305-L373)
-- [单任务操作](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/task_card.dart#L250-L338)
-- [真实暂停](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/providers/app_state.dart#L4388-L4425)
-- [暂停任务恢复为等待](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/providers/app_state.dart#L848-L867)
-- [终态清理](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/providers/app_state.dart#L4596-L4618)
+- [顶部控制与清理条件](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/queue_page.dart)
+- [单任务操作](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/task_card.dart)
+- [真实暂停与无产物完成判定](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/providers/app_state.dart)：`pauseTask`、`_applyTaskPausedState`、`TaskOutputOutcome`
+- [暂停任务恢复为等待](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/providers/app_state.dart)
+- [终态清理](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/providers/app_state.dart)

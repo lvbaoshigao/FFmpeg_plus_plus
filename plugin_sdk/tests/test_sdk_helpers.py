@@ -19,10 +19,10 @@ class SdkHelperTests(unittest.TestCase):
                 '#include "ffmpegpp_json.h"\n'
                 '#include "ffmpegpp_ffmpeg.h"\n'
                 'fpp_i32 c_smoke(void) { fpp_json_doc d; fpp_json_value v; '
-                'fpp_ffmpeg_plan p; char b[128]; fpp_i32 n; '
+                'fpp_ffmpeg_plan p; char b[128]; fpp_i32 n; const char *settings = FPP_SETTINGS_PATH; '
                 '(void)fpp_json_parse(&d, "{}", 2); (void)fpp_json_root(&d, &v); '
                 '(void)fpp_ffmpeg_plan_init(&p, b, sizeof(b)); '
-                '(void)fpp_ffmpeg_plan_write(&p, &n); return 0; }\n',
+                '(void)fpp_ffmpeg_plan_write(&p, &n); (void)settings; return 0; }\n',
                 encoding="ascii",
             )
             subprocess.run([
@@ -36,10 +36,10 @@ class SdkHelperTests(unittest.TestCase):
                 '#include "ffmpegpp_json.h"\n'
                 '#include "ffmpegpp_ffmpeg.h"\n'
                 'fpp_i32 cpp_smoke() { fpp_json_doc d{}; fpp_json_value v{}; '
-                'fpp_ffmpeg_plan p{}; char b[128]; fpp_i32 n = 0; '
+                'fpp_ffmpeg_plan p{}; char b[128]; fpp_i32 n = 0; const char *settings = FPP_SETTINGS_PATH; '
                 '(void)fpp_json_parse(&d, "{}", 2); (void)fpp_json_root(&d, &v); '
                 '(void)fpp_ffmpeg_plan_init(&p, b, sizeof(b)); '
-                '(void)fpp_ffmpeg_plan_write(&p, &n); return 0; }\n',
+                '(void)fpp_ffmpeg_plan_write(&p, &n); (void)settings; return 0; }\n',
                 encoding="ascii",
             )
             subprocess.run([

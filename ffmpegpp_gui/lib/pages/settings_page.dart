@@ -11,9 +11,8 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
-// 背景预览缩略图复用主壳那条**唯一**的壁纸解码入口：同参数（屏幕逻辑尺寸 +
-// DPR）构造出的 ResizeImage 与主壳的 `==` 相等 → 命中同一个 ImageCache 条目，
-// 不额外解码一份，也不会出现「缩略图与真实壁纸构图不一致」。
+// 背景预览与主壳使用相同准入和像素预算；每个视图持有已验证字节的私有快照，
+// 避免验证后再次打开原路径。构图仍使用屏幕逻辑尺寸与 DPR。
 // settings_page ↔ app.dart 互为循环引用，Dart 允许（wallpaper_background.dart
 // 与 app.dart 早就是同样的情况）。
 import '../app.dart' show wallpaperImageProvider;
@@ -34,7 +33,7 @@ import '../services/refresh_rate.dart';
 import '../services/shell_open.dart';
 import '../services/thumbnail_service.dart';
 import '../services/update_service.dart' as updater;
-import '../services/wallpaper_image_optimizer.dart';
+import '../services/wallpaper/wallpaper_import.dart';
 // 控件高度档位令牌：MCP 卡的输入框/按钮、AI 配置详情页的按钮统一按档位取高度，
 // 不再用 `SizedBox(height: 30)` 压高度（会与主题 v12 内边距打架）
 import '../theme/app_semantic_colors.dart';
@@ -72,7 +71,6 @@ import 'log_page.dart';
 import 'settings_search.dart';
 
 final _s = Platform.pathSeparator;
-const _maxWallpaperSourceBytes = 32 * 1024 * 1024;
 
 /// 应用文档目录（Android 持久化，避免 systemTemp 被系统清空）
 String _androidAppDir() => _cachedAppDir;
@@ -127,132 +125,46 @@ Future<String?> _copyToAppDir(String srcPath, String subDir) async {
   return null;
 }
 
-/// 壁纸优化复制：识别屏幕分辨率，若原图大于屏幕分辨率则先解码缩放到
-/// 屏幕大小并重编码为 PNG 再保存 —— 减小体积、避免大图导致添加后卡死/
-/// 内存暴涨。返回保存路径（失败回退为普通复制）。
-///
-/// [maxW]/[maxH] 为目标物理像素分辨率，调用方在 async 前从 View 同步取得，
-/// 避免 BuildContext 跨 async gap。
+/// All picker entry points use the same byte, format and decoded-pixel admission.
+/// No raw-copy fallback is allowed after a failed optimization.
 Future<String?> _copyBackgroundOptimized(
   String srcPath,
   int maxW,
   int maxH,
 ) async {
-  try {
-    final srcFile = File(srcPath);
-    if (!srcFile.existsSync()) return null;
-    if (await srcFile.length() > _maxWallpaperSourceBytes) {
-      return await _copyToAppDir(srcPath, 'background');
-    }
-    final bytes = await srcFile.readAsBytes();
-
-    final optimized = await WallpaperImageOptimizer.optimize(
-      bytes,
-      maxWidth: maxW,
-      maxHeight: maxH,
-    );
-    if (optimized == null || identical(optimized, bytes)) {
-      return await _copyToAppDir(srcPath, 'background');
-    }
-    final baseName = srcFile.uri.pathSegments.last.replaceAll(
-      RegExp(r'\.[^.]+$'),
-      '',
-    );
-    return await _saveRawBackground(optimized, '${baseName}_opt.png');
-  } on WallpaperImageTooLargeToResizeException {
-    rethrow;
-  } catch (_) {
-    // 解码/缩放失败（如超大图内存不足）：回退普通复制
-    return await _copyToAppDir(srcPath, 'background');
+  final file = File(srcPath);
+  if (await file.length() > WallpaperImportService.maxSourceBytes) {
+    throw const WallpaperImportException('Wallpaper exceeds 32 MiB.');
   }
+  return _saveBackgroundBytes(
+    await WallpaperImportService.readBounded(file.openRead()),
+    file.uri.pathSegments.last,
+    maxW,
+    maxH,
+  );
 }
 
-/// 从内存字节保存背景图（Android 11+ content:// URI 场景：picker 返回 bytes 而非路径）。
-/// 解码后用 [maxW]/[maxH] 限制最大尺寸，重编码为 PNG 存入应用文档目录。
 Future<String?> _saveBackgroundBytes(
   Uint8List bytes,
   String fileName,
   int maxW,
   int maxH,
 ) async {
-  final optimized = await WallpaperImageOptimizer.optimize(
+  final wallpaper = await WallpaperImportService.prepare(
     bytes,
+    fileName: fileName,
     maxWidth: maxW,
     maxHeight: maxH,
+    maxBytes: WallpaperImportService.maxSourceBytes,
+    allowBmp: true,
   );
-  if (optimized == null || identical(optimized, bytes)) {
-    return await _saveRawBackground(bytes, fileName);
-  }
-  final baseName = fileName.replaceAll(RegExp(r'\.[^.]+$'), '');
-  return await _saveRawBackground(optimized, '${baseName}_opt.png');
-}
-
-Future<String?> _saveBackgroundStream(
-  Stream<List<int>> source,
-  String fileName,
-) async {
-  File? destination;
-  IOSink? sink;
-  try {
-    final targetDir = Directory('${_userDataDir()}$_s${'background'}');
-    if (!targetDir.existsSync()) targetDir.createSync(recursive: true);
-    final safeName = fileName.replaceAll(RegExp(r'[^\\w.\\-]'), '_');
-    final boundedName = safeName.length > 100
-        ? safeName.substring(safeName.length - 100)
-        : safeName;
-    destination = File(
-      '${targetDir.path}$_s${DateTime.now().microsecondsSinceEpoch}_$boundedName',
-    );
-    sink = destination.openWrite();
-    await sink.addStream(source);
-    await sink.flush();
-    await sink.close();
-    return destination.path;
-  } catch (_) {
-    try {
-      await sink?.close();
-    } catch (_) {}
-    try {
-      await destination?.delete();
-    } catch (_) {}
-    return null;
-  }
-}
-
-/// 把背景字节直接写入应用文档目录 background/ 下，返回绝对路径（失败返回 null）
-Future<String?> _saveRawBackground(Uint8List bytes, String name) async {
-  try {
-    final targetDir = Directory('${_userDataDir()}$_s${'background'}');
-    if (!targetDir.existsSync()) targetDir.createSync(recursive: true);
-    final safeName = WallpaperImageOptimizer.contentAddressedFileName(
-      name,
-      bytes,
-    );
-    final destPath = '${targetDir.path}$_s$safeName';
-    if (!File(destPath).existsSync() || !_sameBytes(destPath, bytes)) {
-      await File(destPath).writeAsBytes(bytes, flush: true);
-    }
-    return destPath;
-  } catch (_) {
-    return null;
-  }
-}
-
-/// 快速判断目标文件内容是否与字节一致（避免重复写盘）
-bool _sameBytes(String path, Uint8List bytes) {
-  try {
-    final f = File(path);
-    if (!f.existsSync()) return false;
-    // 先比较长度（快速路径），再比较内容（避免同长度不同文件被误判）
-    if (f.lengthSync() != bytes.length) return false;
-    final existing = f.readAsBytesSync();
-    for (int i = 0; i < bytes.length; i++) {
-      if (existing[i] != bytes[i]) return false;
-    }
-    return true;
-  } catch (_) {
-    return false;
-  }
+  return WallpaperImportService.save(
+    wallpaper,
+    directory: Directory(
+      '${_userDataDir()}$_s'
+      'background',
+    ),
+  );
 }
 
 /// 用系统默认浏览器打开链接。见 [ShellOpen] 里关于 `cmd /c start` 注入的说明。
@@ -4504,15 +4416,6 @@ Widget _styleRow(
   );
 }
 
-void _showWallpaperTooLarge(BuildContext ctx, AppState state) {
-  if (!ctx.mounted) return;
-  showToast(
-    ctx,
-    AppStrings.of(state.config.language).bgAnimationTooLarge,
-    type: ToastType.warning,
-  );
-}
-
 Future<void> _pickBackground(BuildContext ctx, AppState state) async {
   final view = View.of(ctx);
   final dpr = view.devicePixelRatio;
@@ -4528,35 +4431,40 @@ Future<void> _pickBackground(BuildContext ctx, AppState state) async {
   // content:// 这类 SAF URI 天然为 null，不必再比较字符串前缀。
   final path = file.path;
   try {
+    final previousPath = state.config.backgroundImage;
+    final String? saved;
     if (path == null) {
-      // SAF 大文件直接流式落盘，避免 picker.readAsBytes 建立整文件副本。
-      final sourceBytes = await file.length();
-      if (sourceBytes == null || sourceBytes > _maxWallpaperSourceBytes) {
-        final saved = await _saveBackgroundStream(
-          file.readAsByteStream(),
-          file.name,
-        );
-        if (saved != null) {
-          state.updateConfig((c) => c..backgroundImage = saved);
-        }
-      } else {
-        final saved = await _saveBackgroundBytes(
-          await file.readAsBytes(),
-          file.name,
-          maxW,
-          maxH,
-        );
-        if (saved != null) {
-          state.updateConfig((c) => c..backgroundImage = saved);
-        }
+      final reportedSize = await file.length();
+      if (reportedSize != null &&
+          reportedSize > WallpaperImportService.maxSourceBytes) {
+        throw const WallpaperImportException('Wallpaper exceeds 32 MiB.');
       }
+      saved = await _saveBackgroundBytes(
+        await WallpaperImportService.readBounded(file.readAsByteStream()),
+        file.name,
+        maxW,
+        maxH,
+      );
     } else {
-      // 大图自动压缩到屏幕分辨率，避免体积过大导致卡死
-      final copied = await _copyBackgroundOptimized(path, maxW, maxH);
-      state.updateConfig((c) => c..backgroundImage = copied ?? path);
+      saved = await _copyBackgroundOptimized(path, maxW, maxH);
     }
-  } on WallpaperImageTooLargeToResizeException {
-    if (ctx.mounted) _showWallpaperTooLarge(ctx, state);
+    if (saved != null &&
+        ctx.mounted &&
+        state.config.backgroundImage == previousPath) {
+      await state.updateConfig((c) => c..backgroundImage = saved!);
+    }
+  } on WallpaperImportException catch (error) {
+    if (ctx.mounted) showToast(ctx, error.message, type: ToastType.warning);
+  } catch (_) {
+    if (ctx.mounted) {
+      showToast(
+        ctx,
+        state.config.language == 'zh'
+            ? '无法读取或保存壁纸。'
+            : 'Unable to read or save wallpaper.',
+        type: ToastType.error,
+      );
+    }
   }
 }
 
@@ -4570,8 +4478,8 @@ Future<void> _pickBackground(BuildContext ctx, AppState state) async {
 ///
 /// 为什么重写：原实现只有一个可点的整行 + 一个 16px 的小叉号 —— 看不到当前壁纸
 /// 长什么样，也读不出「点这里能干什么」，两个动作都没有文字（用户反馈「背景的
-/// 更改选项按钮太简单了」）。缩略图走主壳那条唯一的解码 provider，同参数
-/// ⇒ 同一个 ImageCache 条目，缓存命中时零额外开销。
+/// 更改选项按钮太简单了」）。缩略图经过与主壳相同的壁纸准入和像素预算，
+/// 使用同样的屏幕参数保持构图一致。
 class _ThemeBackgroundSection extends StatefulWidget {
   const _ThemeBackgroundSection();
   @override
@@ -4584,15 +4492,80 @@ class _ThemeBackgroundSectionState extends State<_ThemeBackgroundSection> {
   static const double _thumbW = 92;
   static const double _thumbH = 62;
 
-  /// 背景文件存在性的进程级缓存。
-  ///
-  /// 为什么必须缓存：本组件订阅了整个 AppState（见 build 里的 watch），转码
-  /// 进度心跳之类的 notify 也会让它重建 —— 在 build 里直接 `existsSync()`
-  /// 会把同步磁盘 IO 摊到每一次心跳上。与主壳同样策略（app.dart 的
-  /// `_bgFileExists`）：路径 → 结果，同一路径只查一次。
-  static final Map<String, bool> _existsCache = {};
-  static bool _bgExists(String path) =>
-      _existsCache.putIfAbsent(path, () => File(path).existsSync());
+  String? _validationIdentity;
+  int _validationGeneration = 0;
+  String? _watchedPath;
+  StreamSubscription<FileSystemEvent>? _thumbnailWatcher;
+  Future<WallpaperFileSnapshot?>? _validationFuture;
+  WallpaperFileSnapshot? _thumbnailSnapshot;
+
+  String _thumbnailIdentity(String path) {
+    try {
+      final stat = path.isEmpty ? null : File(path).statSync();
+      return '$path|${stat?.size}|${stat?.modified}|${stat?.changed}';
+    } catch (_) {
+      return '$path|invalid';
+    }
+  }
+
+  Future<WallpaperFileSnapshot?> _validateThumbnail(String path) {
+    if (_watchedPath != path) {
+      unawaited(_thumbnailWatcher?.cancel());
+      _watchedPath = path;
+      _thumbnailWatcher = null;
+      if (path.isNotEmpty) {
+        try {
+          _thumbnailWatcher = File(path).watch().listen(
+            (_) {
+              if (mounted && _watchedPath == path) {
+                setState(() => _validationIdentity = null);
+              }
+            },
+            onError: (Object _) {
+              if (mounted && _watchedPath == path) {
+                setState(() => _validationIdentity = null);
+              }
+            },
+          );
+        } catch (_) {
+          /* Rebuilds still check metadata on platforms without watch. */
+        }
+      }
+    }
+    final identity = _thumbnailIdentity(path);
+    if (identity != _validationIdentity) {
+      _validationIdentity = identity;
+      final generation = ++_validationGeneration;
+      final previous = _thumbnailSnapshot;
+      _thumbnailSnapshot = null;
+      if (previous != null) unawaited(previous.dispose());
+      _validationFuture = WallpaperImportService.snapshotFile(path).then((
+        snapshot,
+      ) {
+        if (!mounted || generation != _validationGeneration) {
+          if (snapshot != null) unawaited(snapshot.dispose());
+          return null;
+        }
+        if (_thumbnailIdentity(path) != identity) {
+          if (snapshot != null) unawaited(snapshot.dispose());
+          setState(() => _validationIdentity = null);
+          return null;
+        }
+        _thumbnailSnapshot = snapshot;
+        return snapshot;
+      });
+    }
+    return _validationFuture ?? Future.value();
+  }
+
+  @override
+  void dispose() {
+    _validationGeneration++;
+    unawaited(_thumbnailWatcher?.cancel());
+    final snapshot = _thumbnailSnapshot;
+    if (snapshot != null) unawaited(snapshot.dispose());
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -4727,27 +4700,32 @@ class _ThemeBackgroundSectionState extends State<_ThemeBackgroundSection> {
   /// 背景预览缩略图：有背景且文件在 → 真实预览；否则给一个中性占位框
   /// （不留破图，也避免"未设置"时留一块空白）。
   Widget _bgThumb(BuildContext context, ColorScheme scheme, String path) {
-    final bool ok = path.isNotEmpty && _bgExists(path);
+    final validation = _validateThumbnail(path);
     return ClipRRect(
       borderRadius: BorderRadius.circular(10),
       child: SizedBox(
         width: _thumbW,
         height: _thumbH,
-        child: ok
-            ? Image(
-                // 与主壳**同参数**：命中同一 ImageCache 条目，不二次解码
-                image: wallpaperImageProvider(
-                  path,
-                  MediaQuery.sizeOf(context).width,
-                  MediaQuery.sizeOf(context).height,
-                  MediaQuery.devicePixelRatioOf(context),
-                  disableAnimations: MediaQuery.disableAnimationsOf(context),
-                ),
-                fit: BoxFit.cover,
-                // 文件被外部删除 / 解码失败时回落到占位框
-                errorBuilder: (_, _, _) => _bgThumbPlaceholder(scheme),
-              )
-            : _bgThumbPlaceholder(scheme),
+        child: FutureBuilder<WallpaperFileSnapshot?>(
+          future: validation,
+          builder: (context, snapshot) =>
+              snapshot.connectionState == ConnectionState.done &&
+                  snapshot.data != null
+              ? Image(
+                  // Only the admitted snapshot can reach the decoder.
+                  image: wallpaperImageProvider(
+                    snapshot.data!.path,
+                    MediaQuery.sizeOf(context).width,
+                    MediaQuery.sizeOf(context).height,
+                    MediaQuery.devicePixelRatioOf(context),
+                    disableAnimations: MediaQuery.disableAnimationsOf(context),
+                  ),
+                  fit: BoxFit.cover,
+                  // 文件被外部删除 / 解码失败时回落到占位框
+                  errorBuilder: (_, _, _) => _bgThumbPlaceholder(scheme),
+                )
+              : _bgThumbPlaceholder(scheme),
+        ),
       ),
     );
   }

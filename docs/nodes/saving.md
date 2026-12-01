@@ -1,5 +1,7 @@
 # 2.12 保存、草稿、导入与导出
 
+> 本页按当前开发工作区行为说明；新增能力不自动等同于已发布 beta2，版本证据见[版本参考](/reference/versions)。
+
 **保存**用于提交当前节点图，**草稿**用于恢复异常退出前的编辑状态，**导出**用于生成可交换的配置文件。三者的用途和保存范围不同，不能相互替代。
 
 ## 节点图保存流程
@@ -26,7 +28,7 @@
 | 配置库的无源文件模板编辑 | 不启用这套自动草稿保存/恢复 |
 | 草稿损坏 | 忽略损坏草稿 |
 
-> 草稿保存不会在每次编辑时调用父级正式保存。自动保存提示不表示配置库模板或文件方案已正式提交；需要保留的节点图仍须点击“保存”。
+> 草稿保存不会在每次编辑时调用父级正式保存。当前编辑器固定采用约1.2秒的防抖间隔，设置页的自动保存秒数选项目前不改变此编辑器定时器。自动保存提示不表示配置库模板或文件方案已正式提交；需要保留的节点图仍须点击“保存”。
 
 ## 节点配置导入
 
@@ -49,14 +51,20 @@
 
 | 选项 | 行为与限制 |
 | --- | --- |
-| 旧版配置 | 兼容读取与只读查看；转换为新版副本后继续编辑 |
-| 新版 | 由后端写前校验；旧软件不能读取 |
+| 旧版配置 | 兼容读取与只读查看；配置库可按原格式导出，转换为新版副本后继续编辑或加密 |
+| 新版 | 编辑器导出为新版，由后端写前校验；旧软件不能读取 |
 | 加密 | 仅加密数据区，介绍仍为明文；介绍中不得写入敏感信息 |
 | 取消文件保存 | 不会生成目标配置文件；须核对最终成功提示 |
 
 导出仅用于配置交换，不打包媒体素材。字幕、封面、水印等外部文件路径须在接收设备上重新核对。
 
 配置编写、节点字段和文件格式见[第5章：节点文件编写](/node-files/)。应用显示的大版本号不能作为推算配置文件头字段的依据。
+
+## 插件可选产物与保存（用户行为）
+
+节点图保存插件身份、参数和输出策略；保存的输出路径只是计划目标，不代表文件已经生成。默认插件要求产物，只有启用插件清单声明 `output_policy: optional` 时，运行才可能显示“无产物”；无产物结果不提供打开文件入口，也不会读取运行前遗留的目标文件。导入的显示快照不能把 required 节点改成 optional。
+
+循环中某轮无产物后，依赖该产物的后续支路停止，而本次运行此前已生成的新文件继续可见。详细字段和返回约束见[插件 API 参考](/plugins/api)。
 
 ## 未知节点的保留与执行限制
 
@@ -66,6 +74,6 @@
 
 ## 源码核对
 
-正式提交与草稿区别见[保存和草稿](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart#L508-L619)，手动保存见[校验入口](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart#L1812-L1879)，导出格式见[导出流程](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart#L1882-L1999)，替换画布和快捷格式限制见[导入](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart#L2120-L2257)，未知节点执行限制见[图校验](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/graph_executor.dart#L115-L120)。
+正式提交与草稿区别见[保存和草稿](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart)，手动保存见[校验入口](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart)，导出格式见[导出流程](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart)，替换画布和快捷格式限制见[导入](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart)，未知节点执行限制见[图校验](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/graph_executor.dart)。
 
 [上一节：预览与检查](preview-validation.md) · [下一节：完整实例](recipes.md)

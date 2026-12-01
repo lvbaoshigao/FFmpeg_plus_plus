@@ -22,6 +22,7 @@ endif()
 # 共享源文件列表（两个目标共用）
 set(SHARED_SOURCES
     src/handlers.cpp
+    src/media_compress.cpp
     src/json_io.cpp
     src/message_queues.cpp
     src/subprocess.cpp
@@ -145,6 +146,37 @@ if(FFMPEGPP_BUILD_TESTS)
         target_compile_options(fppx_test PRIVATE -Wall)
     endif()
     add_test(NAME fppx_test COMMAND fppx_test)
+    add_executable(fppx_import_memory_test
+        tests/fppx_import_memory_test.cpp
+        src/fppx2.cpp
+        src/fppx_crypto.cpp
+        src/fppx_validate.cpp
+        src/fppx_legacy.cpp
+        src/fppx_gzip.cpp
+        src/node_registry.cpp
+        ${MINIZ_SOURCES}
+    )
+    target_include_directories(fppx_import_memory_test PRIVATE src include)
+    if(WIN32)
+        target_link_libraries(fppx_import_memory_test PRIVATE bcrypt)
+    elseif(NOT ANDROID)
+        target_link_libraries(fppx_import_memory_test PRIVATE pthread)
+    endif()
+    if(MSVC)
+        target_compile_options(fppx_import_memory_test PRIVATE /W3 /utf-8)
+    else()
+        target_compile_options(fppx_import_memory_test PRIVATE -Wall)
+    endif()
+    add_test(NAME fppx_import_memory_test COMMAND fppx_import_memory_test)
+    set_tests_properties(fppx_import_memory_test PROPERTIES TIMEOUT 60)
+    add_executable(plugin_graph_validation_test tests/plugin_graph_validation_test.cpp
+        src/fppx_validate.cpp src/node_registry.cpp)
+    target_include_directories(plugin_graph_validation_test PRIVATE src include)
+    if(UNIX AND NOT ANDROID)
+        target_link_libraries(plugin_graph_validation_test PRIVATE pthread)
+    endif()
+    add_test(NAME plugin_graph_validation_test COMMAND plugin_graph_validation_test)
+    set_tests_properties(plugin_graph_validation_test PROPERTIES TIMEOUT 20)
     if(FFMPEGPP_ENABLE_PLUGINS)
         add_executable(wamr_static_link_test tests/wamr_static_link_test.cpp)
         target_include_directories(wamr_static_link_test PRIVATE src)
@@ -167,6 +199,25 @@ if(FFMPEGPP_BUILD_TESTS)
         endif()
     endif()
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME preview_child_test COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/preview_child_test.py" -v)
+        set_tests_properties(preview_child_test PROPERTIES TIMEOUT 45)
+        if(NOT FFMPEGPP_ENABLE_SANITIZERS)
+            add_test(NAME import_memory_abi_test COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/import_memory_abi_test.py"
+                $<TARGET_FILE:ffmpegpp> --output "${CMAKE_CURRENT_BINARY_DIR}/import-memory-abi")
+            set_tests_properties(import_memory_abi_test PROPERTIES TIMEOUT 180)
+        endif()
+    endif()
+    find_program(FFMPEGPP_TEST_FFMPEG ffmpeg)
+    find_program(FFMPEGPP_TEST_FFPROBE ffprobe)
+    if(FFMPEGPP_TEST_FFMPEG AND FFMPEGPP_TEST_FFPROBE)
+        add_test(NAME media_compress_test
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/media_compress_test.py
+                $<TARGET_FILE:ffmpegpp> ${FFMPEGPP_TEST_FFMPEG} ${FFMPEGPP_TEST_FFPROBE})
+        set_tests_properties(media_compress_test PROPERTIES TIMEOUT 180)
+    endif()
     add_test(
         NAME generate_fppx_fixtures
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/gen_fixtures.py

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
+import '../plugins/plugin_file_context.dart';
 import '../providers/app_state.dart';
 import '../services/quick_config_pipeline.dart';
 import '../theme/app_strings.dart';
@@ -11,6 +12,7 @@ import '../widgets/app_alert_dialog.dart';
 import '../widgets/app_icon.dart';
 import '../widgets/app_slider.dart' show AppCircularProgressIndicator;
 import '../widgets/liquid_glass_fallback.dart' show cachedGlassBlur;
+import '../widgets/node_icons.dart';
 import '../widgets/step_editors/audio_compressor_step_editor.dart';
 import '../widgets/step_editors/audio_convert_step_editor.dart';
 import '../widgets/step_editors/audio_denoise_step_editor.dart';
@@ -44,6 +46,8 @@ import '../widgets/step_editors/image_rotate_step_editor.dart';
 import '../widgets/step_editors/image_scale_step_editor.dart';
 import '../widgets/step_editors/image_sharpen_step_editor.dart';
 import '../widgets/step_editors/image_to_video_step_editor.dart';
+import '../widgets/step_editors/media_compress_step_editor.dart';
+import '../widgets/step_editors/plugin_step_editor.dart';
 import '../widgets/step_editors/speed_step_editor.dart';
 import '../widgets/step_editors/subtitle_step_editor.dart';
 import '../widgets/step_editors/video_crop_step_editor.dart';
@@ -604,6 +608,8 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
 
   Widget _buildCatalog() {
     final types = availableQuickNodeTypes(_config.fileType, nodes: _nodes);
+    final pluginNodes = context.read<AppState>().config.pluginsEnabled
+        ? availableQuickPluginNodes(_config.fileType, nodes: _nodes) : <PipelineNode>[];
     final scheme = Theme.of(context).colorScheme;
     return _surface(
       child: Column(
@@ -622,11 +628,26 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 12),
-          if (types.isEmpty)
+          if (types.isEmpty && pluginNodes.isEmpty)
             Text(
               _text(
                 '请先修正右侧流程中的不兼容节点。',
                 'Resolve the incompatible nodes in the sequence first.',
+              ),
+            ),
+          for (final node in pluginNodes)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: OutlinedButton(
+                key: ValueKey('quick_pick_plugin_${node.pluginId}/${node.pluginNodeId}'),
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: nodeAccentColor(node.type, scheme, customColor: node.displayNodeColor)),
+                onPressed: () => setState(() {
+                  final copy = node.deepCopy();
+                  _nodes.add(copy);
+                  _selectedId = copy.id; _dirty = true; _error = null;
+                }),
+                child: Text(_label(node)),
               ),
             ),
           for (final type in types)
@@ -1095,6 +1116,13 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
           onChanged: onChanged,
           isZh: isZh,
         );
+      case PipelineStepType.mediaCompress:
+        editor = MediaCompressStepEditor(
+          key: ValueKey(node.id),
+          node: node,
+          onChanged: onChanged,
+          isZh: isZh,
+        );
       case PipelineStepType.imageCompress:
         editor = ImageCompressStepEditor(
           key: ValueKey(node.id),
@@ -1167,9 +1195,15 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
               ? widget.video?.filepath
               : null,
         );
+      case PipelineStepType.plugin:
+        editor = Column(mainAxisSize: MainAxisSize.min, children: [
+          PluginStepEditor(key: ValueKey(node.id), node: node, isZh: isZh, onChanged: onChanged,
+            fileContext: PluginFileContext.design(source: widget.video,
+              inputIsSource: _nodes.indexOf(node) == 0).toJson()),
+          NodeCustomizationFooter(node: node, isZh: isZh, onChanged: onChanged),
+        ]);
       case PipelineStepType.start:
       case PipelineStepType.output:
-      case PipelineStepType.plugin:
       case PipelineStepType.unknown:
         editor = Text(
           _text(

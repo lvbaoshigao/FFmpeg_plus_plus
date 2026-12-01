@@ -44,9 +44,21 @@
         }
       ]
     },
+    "wallpaper": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "maxLength": 240,
+          "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*[\\\\:]).+\\.(?:[pP][nN][gG]|[jJ][pP][eE]?[Gg]|[wW][eE][bB][pP])$"
+        }
+      }
+    },
     "values": {
       "type": "object",
-      "minProperties": 1,
+      "minProperties": 0,
       "description": "Only host-whitelisted AppConfig appearance keys. See contributions documentation for the accepted token list.",
       "additionalProperties": false,
       "properties": {
@@ -184,9 +196,24 @@
           "type": "number",
           "minimum": 0.5,
           "maximum": 4
+        },
+        "background_opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "mobile_theme": {
+          "enum": ["follow", "miuix"]
         }
       },
       "maxProperties": 32
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {"required": ["wallpaper"]},
+      "then": {"properties": {"values": {"minProperties": 0}}},
+      "else": {"properties": {"values": {"minProperties": 1}}}
+    }
+  ]
 }

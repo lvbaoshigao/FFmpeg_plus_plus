@@ -38,6 +38,9 @@ dependencies:
   # API 同名同形（MarkdownBody / MarkdownStyleSheet），仅 import 路径变化。
   flutter_markdown_plus: ^1.0.12
   just_audio: ^0.10.6
+  # Register a Linux backend; the system provides libmpv.so.1 or libmpv.so.2.
+  just_audio_media_kit: ^2.1.0
+  media_kit_libs_linux: ^1.2.1
   oc_liquid_glass: ^0.3.0
   # Verified upstream 1.17.3; path dependency avoids unavailable Dart registry sockets.
   liquid_glass_widgets:
