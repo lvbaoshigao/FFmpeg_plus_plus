@@ -33,10 +33,13 @@ features:
 | 查询设置项的作用 | [外观](./settings/appearance.md)、[处理](./settings/processing.md)、[高级](./settings/advanced.md) |
 | 通过文本编写流程文件 | [编写节点编辑器文件](./node-files/index.md) |
 | 从源码构建应用 | [构建前准备](./build/index.md) |
+| 开发宿主、理解模块和接口 | [开发架构](./development/index.md) → [原生 FFI 与 JSON 协议](./development/backend-api.md) |
+| 开发或安装实验插件 | [插件系统](./plugins/index.md) → [开发流程](./plugins/development.md) |
+| 核对标签版和迁移旧配置 | [版本边界与迁移](./reference/versions.md) |
 | 部署文档站点 | [GitHub Pages 部署](./deployment/github-pages.md) |
 
 ::: info 适用版本
-本手册对应 **6.0.0-beta2** 的仓库实现，核对基线为 `244623d`。菜单名称以中文界面为准；桌面端与 Android 的差异在相关章节中分别说明。建议先使用媒体副本或短素材验证示例，再扩大处理范围。
+本手册于 **2026-11-30** 核对，描述 **当前开发工作区**：`1056e513` 及审查前已有的未提交实现。应用版本字段仍为 `6.0.0-beta2+1`，但插件、旧配置只读迁移、体积压缩等并不都包含在 `6.0.0-beta2` 标签中。请先查阅[版本边界与迁移](./reference/versions.md)，再按实际构建使用功能。菜单名称以中文界面为准；桌面端与 Android 差异在相关章节中分别说明。
 :::
 
 ## 阅读方式

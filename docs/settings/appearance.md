@@ -1,4 +1,6 @@
-# 3.9 通用与外观设置
+# 3.8 通用与外观设置
+
+> 适用范围：本页按[当前开发工作区](/reference/versions)核实；已发布安装包的能力与入口请先核对版本边界。
 
 本页用于配置界面语言、主题、字体、背景和材质动效。调整时可按文字可读性、主题与背景、材质与动效的顺序进行，便于识别各项设置对界面的影响。
 
@@ -32,7 +34,7 @@
 
 应用内字号范围为 10–21。部分固定宽度选项不随应用字号变化，系统文字缩放仍可能生效。因此，部分文字的缩放比例可能与字号滑块不同。
 
-背景选择支持 JPG/JPEG、PNG、BMP 和 WebP。导入及解码过程对大图设有资源预算，因此选择失败不一定由文件损坏导致。排查时，可先选择一张常见尺寸的静态图片，再查看日志。清理“图片/字体”会删除已导入资源，之后需重新选择，详见[高级设置](advanced.md)。
+背景选择支持 JPG/JPEG、PNG、BMP 和 WebP。当前开发工作区的新导入仅接受静态图片，源文件不超过 32 MiB、源像素不超过 32 × 1024 × 1024；导入时会缩放并保存优化后的图片。动画 WebP 等多帧文件会被拒绝，大图失败也可能是资源预算限制。排查时，可先选择一张常见尺寸的静态图片，再查看日志。清理“图片/字体”会删除已导入资源，之后需重新选择，详见[高级设置](advanced.md)。
 
 ## 玻璃、卡片和菜单分别设置
 
@@ -43,6 +45,7 @@
 - **弹窗与面板**可单独选择液态玻璃、模糊或主题风格。
 - **下拉菜单**可独立选择不透明主题、液态玻璃、主题色毛玻璃、高光玻璃或极简灰。
 - 模糊强度、玻璃主题色、边框、通透度、高光和边缘光用于微调界面材质。
+- 当前“关闭所有动画效果”会立即停用转场、菜单、加载动效和动态壁纸，并保留单项特效偏好；这与“关闭预加载”是两个独立选项。
 
 > **材质设置分别作用于卡片、设置卡片、弹窗和下拉菜单。** 背景影响文字对比度时，可选择不透明风格；动效影响界面体验时，可关闭相关动效。调整这些选项不需要重置其他设置。
 
@@ -54,8 +57,9 @@
 
 ### 实现依据
 
-- [分区及设置卡片定义](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart#L660-L860)
-- [主题、取色与协调度](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart#L2953-L3153)
-- [材质作用范围](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart#L3167-L3332)
-- [字体入口及字号范围](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart#L4809-L4943)
-- [导航样式与位置](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart#L4211-L4325)
+- [分区及设置卡片定义](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart)
+- [主题、取色与协调度](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart)
+- [材质作用范围](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart)
+- [字体入口及字号范围](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart)
+- [导航样式与动画总开关](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart)：`_buildNavigationAppearance`、`_buildEffectItems`
+- [静态背景导入与预算](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/wallpaper/wallpaper_import.dart)：`WallpaperImportService.prepare`

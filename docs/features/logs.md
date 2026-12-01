@@ -1,10 +1,12 @@
-# 3.8 日志查看与故障定位
+# 3.7 日志查看与故障定位
+
+> 适用范围：本页按[当前开发工作区](/reference/versions)核实；已发布安装包的能力与入口请先核对版本边界。
 
 排查失败任务时，应保留输入条件、任务错误、实际命令与相关日志。应用提供全局日志页，以及各任务独立的命令与日志详情。
 
 ## 打开和筛选
 
-桌面可用侧栏“日志”（若显示），也可从设置 → 高级 → 调试 → 查看日志进入。移动端入口是设置 → 工具 → 日志。
+桌面开启“调试模式”或“非常详细的日志”后显示侧栏“日志”，也可随时从设置 → 高级 → 调试 → 查看日志进入。移动端入口是设置 → 工具 → 日志。
 
 日志页提供全部、信息、FFmpeg、进度、错误、探针等筛选。可先通过“错误”定位异常时间，再切换至“全部”查看前后上下文，避免仅依据最后一条日志判断原因。
 
@@ -22,13 +24,13 @@
 
 | 选项 | 用途与限制 |
 | --- | --- |
-| 普通日志 | 日常查看导入、处理与错误 |
+| 普通日志 | 调试模式关闭时，主要保留错误、警告和进度；查看一般信息与 FFmpeg 条目时需开启调试模式后重新复现 |
 | 调试模式 | 按需要开启应用调试显示/行为，不等于永久保存日志 |
 | 非常详细的日志 | 短期观察底层操作，记录更多，也可能增加开销 |
-| 保存日志 | 需要写目录留存时开启，并检查路径可写 |
+| 保存日志 | 需要写目录留存时开启，并检查路径可写；只写入已接收的非进度条目，不会补写先前日志 |
 | 探针筛选 | 查看底层跟踪；未开详细跟踪时可能没有条目 |
 
-内存日志仅保留最近 2000 条，磁盘日志也受大小限制，不能作为永久审计存档。复现问题后，应及时保存所需日志片段。
+内存日志最多保留最近 2000 条，同时受总字符预算限制，超长单条也会截断；因此实际保留的条数可能更少。磁盘日志达到大小限制时会轮换，也不能作为永久审计存档。复现问题后，应及时保存所需日志片段。
 
 ## 日志解释与排查范围
 
@@ -40,7 +42,8 @@
 
 ### 实现依据
 
-- [分类、筛选与选择](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/log_page.dart#L31-L81)
-- [复制与清空](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/log_page.dart#L179-L201)
-- [内存及磁盘日志边界](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/providers/app_state.dart#L306-L410)
-- [调试和保存日志](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart#L5842-L5897)
+- [分类、筛选与选择](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/log_page.dart)
+- [复制与清空](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/log_page.dart)
+- [接收类别与内存日志边界](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/providers/app_state.dart)：`addLog`
+- [磁盘日志轮换](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/bounded_log_writer.dart)：`BoundedLogWriter`
+- [调试和保存日志](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart)

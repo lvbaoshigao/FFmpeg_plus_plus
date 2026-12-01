@@ -205,6 +205,16 @@ class BackendClient {
     return resp;
   }
 
+  /// Probes the current pipeline input using the owning task's cancellation ID.
+  /// The native probe enforces its 240-second wall budget. This auxiliary work
+  /// is intentionally not advertised as a pausable worker media process.
+  Future<Map<String, dynamic>> probeForTask(String taskId, String filepath) =>
+      _traceRequest(
+        'probe',
+        () => _process.requestWithId(taskId, 'probe', {'filepath': filepath}),
+        requestFields: 1,
+      );
+
   /// 视频转码（taskId 用于匹配进度推送）
   Future<Map<String, dynamic>> transcode(
     String taskId, {
@@ -225,6 +235,25 @@ class BackendClient {
       ),
     );
   }
+
+  /// Compresses media without changing its file format; may retain original bytes.
+  Future<Map<String, dynamic>> mediaCompress(
+    String taskId, {
+    required String input,
+    required String output,
+    String level = 'balanced',
+  }) => _runTracked(
+    taskId,
+    () => _traceRequest(
+      'media_compress',
+      () => _process.requestWithId(taskId, 'media_compress', {
+        'input': input,
+        'output': output,
+        'level': level,
+      }),
+      requestFields: 3,
+    ),
+  );
 
   /// Executes a validated plugin plan using the ordinary task worker.
   Future<Map<String, dynamic>> pluginFfmpeg(

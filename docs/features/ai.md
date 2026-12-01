@@ -1,4 +1,6 @@
-# 3.6 AI 助手配置与使用
+# 3.5 AI 助手配置与使用
+
+> 适用范围：本页按[当前开发工作区](/reference/versions)核实；已发布安装包的能力与入口请先核对版本边界。
 
 AI 助手位于节点编辑器中，可结合当前画布讨论处理方法、生成流程、修改节点参数，并通过工具执行检查。使用前须配置模型服务；应用不提供无需配置即可持续使用的内置备用模型。
 
@@ -22,6 +24,18 @@ AI 助手位于节点编辑器中，可结合当前画布讨论处理方法、�
 > 将当前视频缩到 1920×1080 范围内，保持纵横比，音频保留。先说明要添加或修改哪些节点，等我确认再应用。
 
 收到结果后，应核对输入类型、被替换的节点、输出路径、编码器、尺寸与音轨。通过图校验后，先使用短素材执行验证。模型生成某个参数名称，不表示当前 FFmpeg、硬件或节点实现支持该参数。
+
+## 多轮任务与复杂节点编排
+
+已发布的 beta1/beta2 已有多轮工具交互；以下用户等待、轮数与上下文预算控制，以及 `edit_graph` 批量编辑，按[当前开发工作区](/reference/versions)说明，不应据此判断已发布 beta2 具备这些增强。
+
+AI 可以在同一请求中读取画布、创建节点、建立连线、检查错误并根据工具结果继续修正；后续消息继续使用当前画布和配对的工具历史。模型调用“询问用户”时会暂停当前任务，收到选项或文字答复后才把真实答案交回模型；停止请求或切换会话会结束等待。
+
+复杂流程可使用内置 `edit_graph` 批量工具：一次最多 64 个操作，支持创建节点与逻辑门、设置参数、重命名、连接及断开连线。新节点可用批内 `ref` 和 `$ref` 引用，减少猜测节点 ID 与反复请求。批次在独立草稿中检查操作和连线，失败不会留下半批节点；接受后作为一次编辑应用，可以撤销。为了分步搭建，批次可能保留尚未接完整的图，并把剩余问题返回给模型；仍需完成图校验后才能保存和运行。子操作受相同的工具权限和确认设置约束。
+
+例如可以连续提出：“保留现有流程，在裁剪之后增加降噪和水印，再用均衡体积压缩收尾；检查连线”“把体积压缩改成轻度，其他参数保持”“再建立提取音频的分支，并说明需要我确认的输出设置”。应按媒体类型使用对应节点；模型仍须依据节点工具返回的支持范围建立分支。
+
+每个请求最多 24 轮工具交互、128 次工具调用；超限时会停止并保留已完成的编辑，用户可检查画布后发送下一条请求继续。每轮续接重新检查上下文预算，仅整轮移除旧历史，不拆散工具调用与结果；当前轮过大时会明确停止，避免发送无效请求或重复执行写操作。以上机制提高执行可靠性，复杂任务能否正确规划仍取决于所配置模型及其工具调用能力；画布编辑成功不等于媒体任务已执行。
 
 ## 权限与操作确认机制
 
@@ -51,9 +65,11 @@ AI 助手位于节点编辑器中，可结合当前画布讨论处理方法、�
 
 ### 实现依据
 
-- [提供商连接和管理字段](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/ai_settings_mobile.dart#L3851-L4118)
-- [权限设置](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/ai_settings_mobile.dart#L2513-L2550)
-- [会话模式与跳过询问](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/ai_settings_mobile.dart#L5185-L5337)
-- [发送限制和上下文预算](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart#L15274-L15436)
-- [附件限额](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/ai_chat_attachments.dart#L52-L55)
-- [图片与元数据组装](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/ai_chat_attachments.dart#L145-L200)
+- [提供商连接和管理字段](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/ai_settings_mobile.dart)
+- [权限设置](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/ai_settings_mobile.dart)
+- [会话模式与跳过询问](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/ai_settings_mobile.dart)
+- [请求处理与 Responses API 拒绝入口](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart)：`_send`、`edit_graph` 工具分派
+- [批量编辑的草稿与校验](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/ai_graph_edit.dart)：`AiGraphEditBatch.prepare`
+- [轮数与调用预算](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/ai_stream_client.dart)：`AiToolRoundBudget`
+- [附件限额](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/ai_chat_attachments.dart)
+- [图片与元数据组装](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/ai_chat_attachments.dart)

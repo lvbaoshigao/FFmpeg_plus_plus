@@ -1,5 +1,7 @@
 # 3.1 项目与媒体导入
 
+> 适用范围：本页按[当前开发工作区](/reference/versions)核实；已发布安装包的能力与入口请先核对版本边界。
+
 项目页用于导入媒体并配置处理流程。添加媒体后，可为单个文件配置流程，或将多个文件加入容器进行批量处理。首次执行任务的步骤见[第一个任务](/guide/first-task)。
 
 ## 添加单个文件
@@ -42,7 +44,7 @@
 
 ### 实现依据
 
-- [项目选择器、临时导入与快捷模式入口](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/project_page.dart#L1491-L1646)
-- [桌面拖放过滤与平台门控](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/project_page.dart#L158-L228)
-- [文件夹扫描与容器移除](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/providers/app_state.dart#L1369-L1418)
-- [容器运行与文件独立配置](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/saved_config_application.dart#L176-L185)
+- [项目选择器、临时导入与快捷模式入口](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/project_page.dart)
+- [桌面拖放过滤与平台门控](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/project_page.dart)
+- [文件夹扫描与容器移除](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/providers/app_state.dart)
+- [容器运行与文件独立配置](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/saved_config_application.dart)

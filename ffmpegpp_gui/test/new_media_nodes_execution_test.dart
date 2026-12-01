@@ -10,14 +10,17 @@ import 'package:ffmpegpp_gui/services/task_process_runner.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 final class _FinishedProcess implements Process {
-  _FinishedProcess(this.code);
+  _FinishedProcess(this.code, {this.stdoutText = ''});
   final int code;
+  final String stdoutText;
   @override
   int get pid => 123;
   @override
   Future<int> get exitCode async => code;
   @override
-  Stream<List<int>> get stdout => const Stream.empty();
+  Stream<List<int>> get stdout => stdoutText.isEmpty
+      ? const Stream.empty()
+      : Stream.value(utf8.encode(stdoutText));
   @override
   Stream<List<int>> get stderr => code == 0
       ? const Stream.empty()
@@ -138,48 +141,45 @@ void main() {
       }
     }
 
-    test(
-      'should retain the actual image suffix through chained operations and cleanup',
-      () {
-        final graph = _graph([
-          _node(
-            PipelineStepType.audioSpectrum,
-            id: 'spectrum',
-            params: {'output_format': 'jpeg'},
-          ),
-          _node(
-            PipelineStepType.imageScale,
-            id: 'scale',
-            params: {'scale_factor': 0.5},
-          ),
-          _node(
-            PipelineStepType.imageCompress,
-            id: 'compress',
-            params: {'output_format': 'webp'},
-          ),
-        ]);
-        final calls = _calls(graph, output: '/tmp/final.webp');
-        final processing = calls
-            .where((call) => call.action != '_cleanup')
-            .toList();
-        final paths = processing
-            .take(2)
-            .map((call) => call.params['output'])
-            .toList();
-        expect(paths, everyElement(endsWith('.jpg')));
-        expect(processing[1].params['input'], paths[0]);
-        expect(processing[2].params['input'], paths[1]);
-        expect(processing.last.params['output'], '/tmp/final.webp');
-        expect(
-          calls
-              .where((call) => call.action == '_cleanup')
-              .map((call) => call.params['path']),
-          unorderedEquals(paths),
-        );
-        final other = _calls(graph, output: '/tmp/final.webp');
-        expect(other.first.params['output'], isNot(paths.first));
-      },
-    );
+    test('should retain the actual image suffix through chained operations and cleanup', () {
+      final graph = _graph([
+        _node(
+          PipelineStepType.audioSpectrum,
+          id: 'spectrum',
+          params: {'output_format': 'jpeg'},
+        ),
+        _node(
+          PipelineStepType.imageScale,
+          id: 'scale',
+          params: {'scale_factor': 0.5},
+        ),
+        _node(
+          PipelineStepType.imageCompress,
+          id: 'compress',
+          params: {'output_format': 'webp'},
+        ),
+      ]);
+      final calls = _calls(graph, output: '/tmp/final.webp');
+      final processing = calls
+          .where((call) => call.action != '_cleanup')
+          .toList();
+      final paths = processing
+          .take(2)
+          .map((call) => call.params['output'])
+          .toList();
+      expect(paths, everyElement(endsWith('.jpg')));
+      expect(processing[1].params['input'], paths[0]);
+      expect(processing[2].params['input'], paths[1]);
+      expect(processing.last.params['output'], '/tmp/final.webp');
+      expect(
+        calls
+            .where((call) => call.action == '_cleanup')
+            .map((call) => call.params['path']),
+        unorderedEquals(paths),
+      );
+      final other = _calls(graph, output: '/tmp/final.webp');
+      expect(other.first.params['output'], isNot(paths.first));
+    });
 
     test('should reject image-only input to an audio visualization', () {
       expect(
@@ -432,97 +432,91 @@ void main() {
       );
     });
 
-    test(
-      'should use video stream duration and preserve all reversed audio offsets',
-      () {
-        final timeline = VideoTimeline.fromProbe({
-          'format': {'duration': '4'},
-          'streams': [
-            {
-              'index': 0,
-              'codec_type': 'video',
-              'start_time': '0',
-              'duration': '1',
-            },
-            {
-              'index': 1,
-              'codec_type': 'audio',
-              'start_time': '0.1',
-              'duration': '0.4',
-            },
-            {
-              'index': 2,
-              'codec_type': 'audio',
-              'start_time': '0.4',
-              'duration': '0.3',
-            },
-          ],
-        });
-        expect(timeline.videoDuration, 1);
-        final args = timeline.reverseArguments(
-          input: '/tmp/in.mkv',
-          output: '/tmp/out.webm',
-          options: GraphExecutor.videoOptionsForPath('/tmp/out.webm'),
-        );
-        final graph = args[args.indexOf('-filter_complex') + 1];
-        expect(
-          graph,
-          contains('[0:1]areverse,asetpts=PTS-STARTPTS+0.500000/TB[a0]'),
-        );
-        expect(
-          graph,
-          contains('[0:2]areverse,asetpts=PTS-STARTPTS+0.300000/TB[a1]'),
-        );
-        expect(
-          args,
-          containsAllInOrder(['-map', '[v]', '-map', '[a0]', '-map', '[a1]']),
-        );
-        final unknown = VideoTimeline.fromProbe({
-          'streams': [
-            {'index': 0, 'codec_type': 'video'},
-          ],
-        });
-        expect(
-          () => unknown.reverseArguments(
-            input: 'in.mkv',
-            output: 'out.mkv',
-            options: {},
-          ),
-          throwsFormatException,
-        );
-      },
-    );
+    test('should use video stream duration and preserve all reversed audio offsets', () {
+      final timeline = VideoTimeline.fromProbe({
+        'format': {'duration': '4'},
+        'streams': [
+          {
+            'index': 0,
+            'codec_type': 'video',
+            'start_time': '0',
+            'duration': '1',
+          },
+          {
+            'index': 1,
+            'codec_type': 'audio',
+            'start_time': '0.1',
+            'duration': '0.4',
+          },
+          {
+            'index': 2,
+            'codec_type': 'audio',
+            'start_time': '0.4',
+            'duration': '0.3',
+          },
+        ],
+      });
+      expect(timeline.videoDuration, 1);
+      final args = timeline.reverseArguments(
+        input: '/tmp/in.mkv',
+        output: '/tmp/out.webm',
+        options: GraphExecutor.videoOptionsForPath('/tmp/out.webm'),
+      );
+      final graph = args[args.indexOf('-filter_complex') + 1];
+      expect(
+        graph,
+        contains('[0:1]areverse,asetpts=PTS-STARTPTS+0.500000/TB[a0]'),
+      );
+      expect(
+        graph,
+        contains('[0:2]areverse,asetpts=PTS-STARTPTS+0.300000/TB[a1]'),
+      );
+      expect(
+        args,
+        containsAllInOrder(['-map', '[v]', '-map', '[a0]', '-map', '[a1]']),
+      );
+      final unknown = VideoTimeline.fromProbe({
+        'streams': [
+          {'index': 0, 'codec_type': 'video'},
+        ],
+      });
+      expect(
+        () => unknown.reverseArguments(
+          input: 'in.mkv',
+          output: 'out.mkv',
+          options: {},
+        ),
+        throwsFormatException,
+      );
+    });
 
-    test(
-      'should exclusively publish and preserve an output occupied after planning',
-      () async {
-        final staged = File('${directory.path}/private.png')
-          ..writeAsStringSync('new');
-        final destination = AudioVisualization.uniqueOutput(
-          '${directory.path}/public.png',
-          [],
-        );
-        final sentinel = File(destination)..writeAsStringSync('late cover');
-        await expectLater(
-          AudioVisualization.publish(staged.path, destination),
-          throwsA(isA<FileSystemException>()),
-        );
-        expect(sentinel.readAsStringSync(), 'late cover');
-        final cancelled = '${directory.path}/cancelled.png';
-        var checks = 0;
-        await expectLater(
-          AudioVisualization.publish(
-            staged.path,
-            cancelled,
-            checkCancelled: () {
-              if (++checks == 2) throw const TaskProcessCancelled();
-            },
-          ),
-          throwsA(isA<TaskProcessCancelled>()),
-        );
-        expect(File(cancelled).existsSync(), isFalse);
-      },
-    );
+    test('should exclusively publish and preserve an output occupied after planning', () async {
+      final staged = File('${directory.path}/private.png')
+        ..writeAsStringSync('new');
+      final destination = AudioVisualization.uniqueOutput(
+        '${directory.path}/public.png',
+        [],
+      );
+      final sentinel = File(destination)..writeAsStringSync('late cover');
+      await expectLater(
+        AudioVisualization.publish(staged.path, destination),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(sentinel.readAsStringSync(), 'late cover');
+      final cancelled = '${directory.path}/cancelled.png';
+      var checks = 0;
+      await expectLater(
+        AudioVisualization.publish(
+          staged.path,
+          cancelled,
+          checkCancelled: () {
+            if (++checks == 2) throw const TaskProcessCancelled();
+          },
+        ),
+        throwsA(isA<TaskProcessCancelled>()),
+      );
+      expect(File(cancelled).existsSync(), isFalse);
+    });
   });
 
   group('AppState protected visualization outputs', () {
@@ -535,6 +529,73 @@ void main() {
     tearDown(() {
       directory.deleteSync(recursive: true);
     });
+
+    test(
+      'should reject oversized GUI video reverse before launching FFmpeg',
+      () async {
+        final input = '${directory.path}/oversized.mkv';
+        final output = '${directory.path}/reversed.mp4';
+        File(input).writeAsStringSync('probe fixture');
+        final probe = jsonEncode({
+          'format': {'duration': '5.0'},
+          'streams': [
+            {
+              'index': 0,
+              'codec_type': 'video',
+              'width': 1920,
+              'height': 1080,
+              'pix_fmt': 'yuv420p',
+              'avg_frame_rate': '30/1',
+              'nb_frames': '150',
+              'duration': '5.0',
+            },
+          ],
+        });
+        final finished = Completer<TaskStatus>();
+        final fakeFfprobe = '${directory.path}/fake-ffprobe';
+        File(fakeFfprobe).writeAsStringSync('');
+        var ffmpegLaunches = 0;
+        final state = AppState()
+          ..config.ffmpegPath = 'fake-ffmpeg'
+          ..config.ffprobePath = fakeFfprobe
+          ..setTaskProcessRunnerForTest(
+            TaskProcessRunner(
+              starter: (executable, _) async {
+                if (executable == fakeFfprobe) {
+                  return _FinishedProcess(0, stdoutText: probe);
+                }
+                ffmpegLaunches++;
+                return _FinishedProcess(0);
+              },
+            ),
+          )
+          ..onTaskFinished = (_, status) => finished.complete(status);
+        addTearDown(state.dispose);
+        state.addTaskForTest(
+          TaskInfo(
+            id: 'oversized-reverse',
+            videoId: 'video',
+            filename: 'oversized.mkv',
+            inputPath: input,
+            outputPath: output,
+            config: TranscodeConfig(),
+            pipelineCalls: _calls(
+              _graph([_node(PipelineStepType.videoReverse)], media: 'video'),
+              input: input,
+              output: output,
+            ),
+          ),
+        );
+        await state.processNextTask();
+        expect(
+          await finished.future.timeout(const Duration(seconds: 5)),
+          TaskStatus.failed,
+        );
+        expect(ffmpegLaunches, 0);
+        expect(state.tasks.single.error, contains('256 MiB'));
+        expect(File(output).existsSync(), isFalse);
+      },
+    );
 
     test(
       'should reserve final formats across repeated queues and same stems',
@@ -691,46 +752,43 @@ void main() {
   });
 
   group('Delayed video and directory planning', () {
-    test(
-      'should apply fades relative to delayed video and preserve ten-bit output',
-      () {
-        final timeline = VideoTimeline.fromProbe({
-          'format': {'start_time': '0'},
-          'streams': [
-            {
-              'index': 0,
-              'codec_type': 'video',
-              'start_time': '0.5',
-              'duration': '1',
-              'pix_fmt': 'yuv420p10le',
-            },
-            {
-              'index': 1,
-              'codec_type': 'audio',
-              'start_time': '0',
-              'duration': '4',
-            },
-          ],
-        });
-        final filters = GraphExecutor.videoFadeFilters(
-          {'fade_in': '.25', 'fade_out': '.25'},
-          duration: timeline.videoDuration,
-          startTime: timeline.videoFilterStart,
-        );
-        expect(filters, [
-          'fade=t=in:st=0.500:d=0.250',
-          'fade=t=out:st=1.250:d=0.250',
-        ]);
-        final args = VideoTimeline.fadeArguments(
-          input: 'in.mkv',
-          output: 'out.webm',
-          filters: filters,
-          options: GraphExecutor.videoOptionsForPath('out.webm'),
-          sourcePixelFormat: timeline.pixelFormat,
-        );
-        expect(args[args.indexOf('-pix_fmt') + 1], 'yuv420p10le');
-      },
-    );
+    test('should apply fades relative to delayed video and preserve ten-bit output', () {
+      final timeline = VideoTimeline.fromProbe({
+        'format': {'start_time': '0'},
+        'streams': [
+          {
+            'index': 0,
+            'codec_type': 'video',
+            'start_time': '0.5',
+            'duration': '1',
+            'pix_fmt': 'yuv420p10le',
+          },
+          {
+            'index': 1,
+            'codec_type': 'audio',
+            'start_time': '0',
+            'duration': '4',
+          },
+        ],
+      });
+      final filters = GraphExecutor.videoFadeFilters(
+        {'fade_in': '.25', 'fade_out': '.25'},
+        duration: timeline.videoDuration,
+        startTime: timeline.videoFilterStart,
+      );
+      expect(filters, [
+        'fade=t=in:st=0.500:d=0.250',
+        'fade=t=out:st=1.250:d=0.250',
+      ]);
+      final args = VideoTimeline.fadeArguments(
+        input: 'in.mkv',
+        output: 'out.webm',
+        filters: filters,
+        options: GraphExecutor.videoOptionsForPath('out.webm'),
+        sourcePixelFormat: timeline.pixelFormat,
+      );
+      expect(args[args.indexOf('-pix_fmt') + 1], 'yuv420p10le');
+    });
 
     test('should reserve and rewrite frame-directory outputs consistently', () {
       final dir = Directory.systemTemp.createTempSync('ffmpegpp_viz_dirs_');
@@ -796,7 +854,9 @@ void main() {
       () {
         final config = AudioVisualization.fromParams({'output_format': 'webp'});
         final root = Directory.systemTemp.absolute.path;
-        final input = '$root${Platform.pathSeparator}' r'audio $(literal) "a".wav';
+        final input =
+            '$root${Platform.pathSeparator}'
+            r'audio $(literal) "a".wav';
         final output = '$root${Platform.pathSeparator}result %03d.webp';
         final args = config.arguments(
           input: input,
@@ -1115,174 +1175,171 @@ void main() {
         );
       }
 
-      test(
-        'should fade on the video duration and retain delayed multi-audio through WebM',
-        () async {
-          Future<void> ff(List<String> args) async {
-            final result = await Process.run(ffmpeg!, ['-v', 'error', ...args]);
-            expect(result.exitCode, 0, reason: result.stderr.toString());
-          }
+      test('should fade on the video duration and retain delayed multi-audio through WebM', () async {
+        Future<void> ff(List<String> args) async {
+          final result = await Process.run(ffmpeg!, ['-v', 'error', ...args]);
+          expect(result.exitCode, 0, reason: result.stderr.toString());
+        }
 
-          Future<Map<String, dynamic>> probe(String input) async {
-            final result = await Process.run(ffprobe!, [
-              '-v',
-              'error',
-              '-show_streams',
-              '-show_format',
-              '-of',
-              'json',
-              input,
-            ]);
-            expect(result.exitCode, 0, reason: result.stderr.toString());
-            return jsonDecode(result.stdout as String) as Map<String, dynamic>;
-          }
-
-          final longAudio = '${directory.path}/long_audio.mkv';
-          await ff([
-            '-f',
-            'lavfi',
-            '-i',
-            'color=c=white:s=64x64:r=10:d=1',
-            '-f',
-            'lavfi',
-            '-i',
-            'sine=frequency=440:duration=4',
-            '-c:v',
-            'ffv1',
-            '-c:a',
-            'pcm_s16le',
-            '-threads:v',
-            '1',
-            '-y',
-            longAudio,
-          ]);
-          final timeline = VideoTimeline.fromProbe(await probe(longAudio));
-          expect(timeline.videoDuration, closeTo(1, .02));
-          final faded = '${directory.path}/faded.mp4';
-          await ff(
-            VideoTimeline.fadeArguments(
-              input: longAudio,
-              output: faded,
-              filters: GraphExecutor.videoFadeFilters({
-                'fade_in': 0,
-                'fade_out': .5,
-              }, duration: timeline.videoDuration),
-              options: GraphExecutor.videoOptionsForPath(faded),
-            ),
-          );
-          final raw = await Process.run(ffmpeg!, [
+        Future<Map<String, dynamic>> probe(String input) async {
+          final result = await Process.run(ffprobe!, [
             '-v',
             'error',
-            '-ss',
-            '0.9',
-            '-i',
-            faded,
-            '-frames:v',
-            '1',
-            '-pix_fmt',
-            'gray',
-            '-f',
-            'rawvideo',
-            '-',
-          ], stdoutEncoding: null);
-          final pixels = raw.stdout as List<int>;
-          expect(raw.exitCode, 0, reason: raw.stderr.toString());
-          expect(pixels, isNotEmpty);
-          expect(pixels.reduce((a, b) => a + b) / pixels.length, lessThan(90));
-          final input = '${directory.path}/delayed.mkv';
-          await ff([
-            '-f',
-            'lavfi',
-            '-i',
-            'testsrc=s=64x64:r=10:d=1',
-            '-itsoffset',
-            '0.1',
-            '-f',
-            'lavfi',
-            '-i',
-            'sine=frequency=440:duration=0.4',
-            '-itsoffset',
-            '0.4',
-            '-f',
-            'lavfi',
-            '-i',
-            'sine=frequency=880:duration=0.3',
-            '-map',
-            '0:v',
-            '-map',
-            '1:a',
-            '-map',
-            '2:a',
-            '-c:v',
-            'ffv1',
-            '-c:a',
-            'pcm_s16le',
-            '-threads:v',
-            '1',
-            '-y',
+            '-show_streams',
+            '-show_format',
+            '-of',
+            'json',
             input,
           ]);
-          final timing = VideoTimeline.fromProbe(await probe(input));
-          final webm = '${directory.path}/reversed.webm';
-          await ff(
-            timing.reverseArguments(
-              input: input,
-              output: webm,
-              options: GraphExecutor.videoOptionsForPath(webm),
+          expect(result.exitCode, 0, reason: result.stderr.toString());
+          return jsonDecode(result.stdout as String) as Map<String, dynamic>;
+        }
+
+        final longAudio = '${directory.path}/long_audio.mkv';
+        await ff([
+          '-f',
+          'lavfi',
+          '-i',
+          'color=c=white:s=64x64:r=10:d=1',
+          '-f',
+          'lavfi',
+          '-i',
+          'sine=frequency=440:duration=4',
+          '-c:v',
+          'ffv1',
+          '-c:a',
+          'pcm_s16le',
+          '-threads:v',
+          '1',
+          '-y',
+          longAudio,
+        ]);
+        final timeline = VideoTimeline.fromProbe(await probe(longAudio));
+        expect(timeline.videoDuration, closeTo(1, .02));
+        final faded = '${directory.path}/faded.mp4';
+        await ff(
+          VideoTimeline.fadeArguments(
+            input: longAudio,
+            output: faded,
+            filters: GraphExecutor.videoFadeFilters({
+              'fade_in': 0,
+              'fade_out': .5,
+            }, duration: timeline.videoDuration),
+            options: GraphExecutor.videoOptionsForPath(faded),
+          ),
+        );
+        final raw = await Process.run(ffmpeg!, [
+          '-v',
+          'error',
+          '-ss',
+          '0.9',
+          '-i',
+          faded,
+          '-frames:v',
+          '1',
+          '-pix_fmt',
+          'gray',
+          '-f',
+          'rawvideo',
+          '-',
+        ], stdoutEncoding: null);
+        final pixels = raw.stdout as List<int>;
+        expect(raw.exitCode, 0, reason: raw.stderr.toString());
+        expect(pixels, isNotEmpty);
+        expect(pixels.reduce((a, b) => a + b) / pixels.length, lessThan(90));
+        final input = '${directory.path}/delayed.mkv';
+        await ff([
+          '-f',
+          'lavfi',
+          '-i',
+          'testsrc=s=64x64:r=10:d=1',
+          '-itsoffset',
+          '0.1',
+          '-f',
+          'lavfi',
+          '-i',
+          'sine=frequency=440:duration=0.4',
+          '-itsoffset',
+          '0.4',
+          '-f',
+          'lavfi',
+          '-i',
+          'sine=frequency=880:duration=0.3',
+          '-map',
+          '0:v',
+          '-map',
+          '1:a',
+          '-map',
+          '2:a',
+          '-c:v',
+          'ffv1',
+          '-c:a',
+          'pcm_s16le',
+          '-threads:v',
+          '1',
+          '-y',
+          input,
+        ]);
+        final timing = VideoTimeline.fromProbe(await probe(input));
+        final webm = '${directory.path}/reversed.webm';
+        await ff(
+          timing.reverseArguments(
+            input: input,
+            output: webm,
+            options: GraphExecutor.videoOptionsForPath(webm),
+          ),
+        );
+        final outputTimeline = VideoTimeline.fromProbe(await probe(webm));
+        expect(outputTimeline.audio, hasLength(2));
+        for (var i = 0; i < timing.audio.length; i++) {
+          final expected =
+              1 - timing.audio[i].start - timing.audio[i].duration!;
+          expect(outputTimeline.audio[i].start, closeTo(expected, .04));
+        }
+        final finalMp4 = '${directory.path}/after_webm.mp4';
+        final finished = Completer<TaskStatus>();
+        final state = AppState()
+          ..config.ffmpegPath = ffmpeg
+          ..config.ffprobePath = ffprobe!
+          ..setTaskProcessRunnerForTest(TaskProcessRunner())
+          ..onTaskFinished = (_, status) => finished.complete(status);
+        addTearDown(state.dispose);
+        final calls = _calls(
+          _graph([
+            _node(PipelineStepType.videoReverse, id: 'reverse'),
+            _node(
+              PipelineStepType.videoFade,
+              id: 'fade',
+              params: {'fade_in': 0, 'fade_out': .2},
             ),
-          );
-          final outputTimeline = VideoTimeline.fromProbe(await probe(webm));
-          expect(outputTimeline.audio, hasLength(2));
-          for (var i = 0; i < timing.audio.length; i++) {
-            final expected =
-                1 - timing.audio[i].start - timing.audio[i].duration!;
-            expect(outputTimeline.audio[i].start, closeTo(expected, .04));
-          }
-          final finalMp4 = '${directory.path}/after_webm.mp4';
-          final finished = Completer<TaskStatus>();
-          final state = AppState()
-            ..config.ffmpegPath = ffmpeg
-            ..config.ffprobePath = ffprobe!
-            ..setTaskProcessRunnerForTest(TaskProcessRunner())
-            ..onTaskFinished = (_, status) => finished.complete(status);
-          addTearDown(state.dispose);
-          final calls = _calls(
-            _graph([
-              _node(PipelineStepType.videoReverse, id: 'reverse'),
-              _node(
-                PipelineStepType.videoFade,
-                id: 'fade',
-                params: {'fade_in': 0, 'fade_out': .2},
-              ),
-            ], media: 'video'),
-            input: webm,
-            output: finalMp4,
-          );
-          state.addTaskForTest(
-            TaskInfo(
-              id: 'webm_chain',
-              videoId: 'v',
-              filename: 'input.webm',
-              inputPath: webm,
-              outputPath: finalMp4,
-              config: TranscodeConfig(),
-              pipelineCalls: calls,
-            ),
-          );
-          await state.processNextTask();
-          expect(
-            await finished.future.timeout(const Duration(seconds: 30)),
-            TaskStatus.completed,
-            reason: state.tasks.single.error,
-          );
-          expect(
-            (await probe(
-              finalMp4,
-            ))['streams'].where((s) => s['codec_type'] == 'audio'),
-            hasLength(2),
-          );
-        },
-      );
+          ], media: 'video'),
+          input: webm,
+          output: finalMp4,
+        );
+        state.addTaskForTest(
+          TaskInfo(
+            id: 'webm_chain',
+            videoId: 'v',
+            filename: 'input.webm',
+            inputPath: webm,
+            outputPath: finalMp4,
+            config: TranscodeConfig(),
+            pipelineCalls: calls,
+          ),
+        );
+        await state.processNextTask();
+        expect(
+          await finished.future.timeout(const Duration(seconds: 30)),
+          TaskStatus.completed,
+          reason: state.tasks.single.error,
+        );
+        expect(
+          (await probe(
+            finalMp4,
+          ))['streams'].where((s) => s['codec_type'] == 'audio'),
+          hasLength(2),
+        );
+      });
 
       test('should retain ten-bit video in the local WebM runner', () async {
         final input = '${directory.path}/ten_bit.mkv';
@@ -1340,54 +1397,51 @@ void main() {
         );
       });
 
-      test(
-        'should run visualization and image conversion with real paths and cleanup',
-        () async {
-          final graph = _graph([
-            _node(
-              PipelineStepType.audioWaveform,
-              id: 'wave',
-              params: {'width': 160, 'height': 96},
-            ),
-            _node(
-              PipelineStepType.imageConvert,
-              id: 'convert',
-              params: {'output_format': 'webp'},
-            ),
-          ]);
-          final output = '${directory.path}/converted.webp';
-          final calls = _calls(graph, input: audio, output: output);
-          final finished = Completer<TaskStatus>();
-          final state = AppState()
-            ..config.ffmpegPath = ffmpeg!
-            ..config.ffprobePath = ffprobe!
-            ..setTaskProcessRunnerForTest(TaskProcessRunner())
-            ..onTaskFinished = (_, status) => finished.complete(status);
-          addTearDown(state.dispose);
-          state.addTaskForTest(
-            TaskInfo(
-              id: 'image-chain',
-              videoId: 'v',
-              filename: 'tone.wav',
-              inputPath: audio,
-              outputPath: output,
-              config: TranscodeConfig(),
-              pipelineCalls: calls,
-            ),
-          );
-          await state.processNextTask();
-          expect(
-            await finished.future.timeout(const Duration(seconds: 20)),
-            TaskStatus.completed,
-            reason: state.tasks.single.error,
-          );
-          expect(state.tasks.single.outputPath, output);
-          expect(state.tasks.single.outputSize, await File(output).length());
-          for (final call in calls.where((call) => call.action == '_cleanup')) {
-            expect(File(call.params['path'] as String).existsSync(), isFalse);
-          }
-        },
-      );
+      test('should run visualization and image conversion with real paths and cleanup', () async {
+        final graph = _graph([
+          _node(
+            PipelineStepType.audioWaveform,
+            id: 'wave',
+            params: {'width': 160, 'height': 96},
+          ),
+          _node(
+            PipelineStepType.imageConvert,
+            id: 'convert',
+            params: {'output_format': 'webp'},
+          ),
+        ]);
+        final output = '${directory.path}/converted.webp';
+        final calls = _calls(graph, input: audio, output: output);
+        final finished = Completer<TaskStatus>();
+        final state = AppState()
+          ..config.ffmpegPath = ffmpeg!
+          ..config.ffprobePath = ffprobe!
+          ..setTaskProcessRunnerForTest(TaskProcessRunner())
+          ..onTaskFinished = (_, status) => finished.complete(status);
+        addTearDown(state.dispose);
+        state.addTaskForTest(
+          TaskInfo(
+            id: 'image-chain',
+            videoId: 'v',
+            filename: 'tone.wav',
+            inputPath: audio,
+            outputPath: output,
+            config: TranscodeConfig(),
+            pipelineCalls: calls,
+          ),
+        );
+        await state.processNextTask();
+        expect(
+          await finished.future.timeout(const Duration(seconds: 20)),
+          TaskStatus.completed,
+          reason: state.tasks.single.error,
+        );
+        expect(state.tasks.single.outputPath, output);
+        expect(state.tasks.single.outputSize, await File(output).length());
+        for (final call in calls.where((call) => call.action == '_cleanup')) {
+          expect(File(call.params['path'] as String).existsSync(), isFalse);
+        }
+      });
     },
     skip: ffmpeg == null || ffprobe == null
         ? 'Set FFMPEGPP_MEDIA_TEST_FFMPEG and FFMPEGPP_MEDIA_TEST_FFPROBE for tiny real-media checks.'

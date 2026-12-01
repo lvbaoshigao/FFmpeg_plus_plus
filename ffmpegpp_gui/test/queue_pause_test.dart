@@ -50,6 +50,46 @@ Widget _detailHarness(AppState state, Widget child) =>
       child: MaterialApp(home: Scaffold(body: child)),
     );
 
+Future<void> _verifyNarrowSections(WidgetTester tester, TaskInfo task) async {
+  Finder chip(String title) => find.widgetWithText(ChoiceChip, title);
+
+  Future<void> select(String title) async {
+    final target = chip(title);
+    await tester.ensureVisible(target);
+    await tester.tap(target);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(tester.widget<ChoiceChip>(target).selected, isTrue);
+    expect(tester.takeException(), isNull);
+  }
+
+  expect(find.byType(RunningNodeViewport), findsOneWidget);
+  for (final title in ['文件信息', '处理流水线', '技术参数', '高级信息']) {
+    expect(chip(title), findsOneWidget);
+  }
+  expect(tester.widget<ChoiceChip>(chip('文件信息')).selected, isTrue);
+  expect(find.text('输入'), findsOneWidget);
+  expect(find.text('输出'), findsOneWidget);
+
+  await select('处理流水线');
+  expect(find.text('输入'), findsNothing);
+  await select('技术参数');
+  expect(find.text(task.outputSizeStr), findsOneWidget);
+  await select('高级信息');
+  final logsHeader = find.text('高级信息').last;
+  await tester.ensureVisible(logsHeader);
+  await tester.tap(logsHeader);
+  await tester.pump(const Duration(milliseconds: 250));
+  expect(find.byWidgetPredicate((widget) => widget is SelectableText &&
+      widget.data == task.command!.join(' ')), findsOneWidget);
+  expect(find.byWidgetPredicate((widget) => widget is SelectableText &&
+      widget.data == task.logLines.join('\n')), findsOneWidget);
+
+  await select('文件信息');
+  expect(find.text('输入'), findsOneWidget);
+  expect(find.text('输出'), findsOneWidget);
+  expect(tester.takeException(), isNull);
+}
+
 void main() {
   group('AppState 真实暂停', () {
     test('没有可冻结进程时拒绝暂停，且不改状态（不产生假暂停）', () async {
@@ -330,7 +370,7 @@ void main() {
   });
 
   group('移动端详情布局', () {
-    testWidgets('结构化流程结果保留命令日志及基本信息/高级两栏', (tester) async {
+    testWidgets('结构化流程结果保留命令日志及窄屏分区切换', (tester) async {
       tester.view.physicalSize = const Size(430, 932);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -360,19 +400,10 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.byType(RunningNodeViewport), findsOneWidget);
-      expect(find.text('基本信息'), findsOneWidget);
-      expect(find.text('高级'), findsOneWidget);
-      expect(find.text('文件信息'), findsOneWidget);
-      expect(find.text('技术参数'), findsOneWidget);
-      expect(find.text('处理流水线'), findsOneWidget);
-      expect(find.text('高级信息'), findsOneWidget);
-      expect(find.text('输入'), findsOneWidget);
-      expect(find.text('输出'), findsOneWidget);
-      expect(tester.takeException(), isNull);
+      await _verifyNarrowSections(tester, detailTask);
     });
 
-    testWidgets('360dp 窄屏：两栏布局不溢出', (tester) async {
+    testWidgets('360dp 窄屏：分区内容可访问且不溢出', (tester) async {
       tester.view.physicalSize = const Size(360, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -402,9 +433,7 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.text('基本信息'), findsOneWidget);
-      expect(find.text('高级'), findsOneWidget);
-      expect(tester.takeException(), isNull);
+      await _verifyNarrowSections(tester, detailTask);
     });
 
     testWidgets('桌面（mobile: false）保持单列内联展开，不出现视口', (tester) async {

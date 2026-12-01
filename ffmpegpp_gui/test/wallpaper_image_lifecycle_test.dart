@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:ffmpegpp_gui/providers/app_state.dart';
@@ -28,6 +30,85 @@ void main() {
     WallpaperBlurCache.release();
     WallpaperBlurCache.rasterizeForTesting = null;
   });
+  testWidgets(
+    'legacy wallpaper stays absent until admitted and rechecks same-path changes',
+    (tester) async {
+      final directory = Directory.systemTemp.createTempSync(
+        'wallpaper-viewport-',
+      );
+      final file = File('${directory.path}/old.png')
+        ..writeAsBytesSync([1, 2, 3]);
+      final state = AppState();
+      final previous = state.config.backgroundImage;
+      state.config.backgroundImage = file.path;
+      addTearDown(() {
+        state.config.backgroundImage = previous;
+        state.dispose();
+        directory.deleteSync(recursive: true);
+      });
+      await tester.pumpWidget(_admissionHost(state));
+      expect(find.byType(Image), findsNothing);
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+      });
+      await tester.pump();
+      expect(find.byType(Image), findsNothing);
+      await tester.runAsync(() async {
+        await file.writeAsBytes(await _admissionPng());
+      });
+      await tester.pumpWidget(_admissionHost(state));
+      await _waitForAdmission(tester);
+      expect(find.byType(Image), findsOneWidget);
+      final admittedProvider =
+          tester.widget<Image>(find.byType(Image)).image as ResizeImage;
+      final snapshotPath =
+          (admittedProvider.imageProvider as FileImage).file.path;
+      expect(snapshotPath, isNot(file.path));
+      expect(File(snapshotPath).existsSync(), isTrue);
+      final modified = file.lastModifiedSync();
+      final bytes = file.readAsBytesSync();
+      bytes[0] = 0;
+      await tester.runAsync(() async {
+        await file.writeAsBytes(bytes);
+        await file.setLastModified(modified);
+      });
+      await tester.pumpWidget(_admissionHost(state));
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+      });
+      await tester.pump();
+      expect(
+        find.byType(Image),
+        findsNothing,
+        reason:
+            'Same path/length/mtime cannot bypass watch and ctime admission.',
+      );
+      expect(File(snapshotPath).parent.existsSync(), isFalse);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('oversized legacy animation creates no image provider', (
+    tester,
+  ) async {
+    final state = AppState();
+    final previous = state.config.backgroundImage;
+    state.config.backgroundImage = File(
+      'test/services/fixtures/animated_over_budget.png',
+    ).absolute.path;
+    addTearDown(() {
+      state.config.backgroundImage = previous;
+      state.dispose();
+    });
+    await tester.pumpWidget(_admissionHost(state));
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pump();
+    expect(find.byType(Image), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   group('Wallpaper image lifecycle', () {
     testWidgets(
       'should reuse blur across cloned source handles and release them',
@@ -312,6 +393,32 @@ void main() {
       state.dispose();
     });
   });
+}
+
+Widget _admissionHost(AppState state) => ChangeNotifierProvider<AppState>.value(
+  value: state,
+  child: const MaterialApp(home: WallpaperBackground(child: SizedBox())),
+);
+
+Future<Uint8List> _admissionPng() async {
+  final image = await createImage();
+  try {
+    final data = (await image.toByteData(format: ui.ImageByteFormat.png))!;
+    return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+  } finally {
+    image.dispose();
+  }
+}
+
+Future<void> _waitForAdmission(WidgetTester tester) async {
+  for (var i = 0; i < 100; i++) {
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    });
+    await tester.pump();
+    if (find.byType(Image).evaluate().isNotEmpty) return;
+  }
+  fail('Wallpaper admission did not complete.');
 }
 
 class _ImageProvider extends ImageProvider<_ImageProvider> {

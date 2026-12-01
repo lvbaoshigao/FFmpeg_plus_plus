@@ -4649,7 +4649,7 @@ class _MobileAiProviderDetailPageState
     int maxLines = 1,
     String? Function(String)? validator,
   }) {
-    final ctrl = TextEditingController(text: initial);
+    var text = initial;
     final scheme = Theme.of(context).colorScheme;
     String? validationError;
     return showDialog<String>(
@@ -4663,17 +4663,16 @@ class _MobileAiProviderDetailPageState
             title,
             style: TextStyle(fontSize: 15, color: scheme.onSurface),
           ),
-          content: TextField(
-            controller: ctrl,
+          content: TextFormField(
+            initialValue: text,
             autofocus: true,
             maxLines: maxLines,
             minLines: maxLines > 1 ? maxLines : 1,
             style: const TextStyle(fontSize: 13),
-            onChanged: (_) {
+            onChanged: (value) {
+              text = value;
               if (validationError != null) {
-                updateDialog(
-                  () => validationError = validator?.call(ctrl.text),
-                );
+                updateDialog(() => validationError = validator?.call(text));
               }
             },
             decoration: InputDecoration(
@@ -4692,19 +4691,20 @@ class _MobileAiProviderDetailPageState
             ),
             FilledButton(
               onPressed: () {
-                final error = validator?.call(ctrl.text);
+                if (!mounted || !dCtx.mounted) return;
+                final error = validator?.call(text);
                 if (error != null) {
                   updateDialog(() => validationError = error);
                   return;
                 }
-                Navigator.pop(dCtx, ctrl.text);
+                Navigator.pop(dCtx, text);
               },
               child: Text(s.save),
             ),
           ],
         ),
       ),
-    ).whenComplete(ctrl.dispose);
+    );
   }
 }
 

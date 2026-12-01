@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import '../models/models.dart';
 import 'audio_visualization.dart';
+import 'graph_connection_policy.dart';
 
 class ExecutionStep {
   final String action;
@@ -118,6 +119,7 @@ class _GraphIndex {
 
 class GraphExecutor {
   static const _newMediaNodes = {
+    PipelineStepType.mediaCompress,
     PipelineStepType.audioSpectrum,
     PipelineStepType.audioWaveform,
     PipelineStepType.audioReverse,
@@ -153,6 +155,16 @@ class GraphExecutor {
       final reason = node.pluginUnavailableReason;
       if (reason != null) errors.add(reason);
       if (node.gateType != null) errors.add('插件媒体节点不能冒充逻辑门');
+    }
+
+    for (final node in graph.nodes.where(
+      (n) => n.type == PipelineStepType.mediaCompress,
+    )) {
+      if (!mediaCompressionLevels.contains(
+        node.params['level'] ?? 'balanced',
+      )) {
+        errors.add('体积压缩: 压缩程度必须为 light / balanced / strong');
+      }
     }
 
     if (startNodes.isEmpty) errors.add('缺少源文件节点');
@@ -206,6 +218,10 @@ class GraphExecutor {
       final to = index.nodesById[conn.toNodeId];
       if (from == null) { errors.add('连线引用了不存在的源节点'); continue; }
       if (to == null) { errors.add('连线引用了不存在的目标节点'); continue; }
+      final policyError = GraphConnectionPolicy.endpointError(
+        from, to, conn.kind, zh: true,
+      );
+      if (policyError != null) errors.add(policyError);
       // 数据连线：检查数据端口能力
       if (conn.kind == 'data') {
         if (!from.hasOutput) errors.add('"${from.label}" 不能作为数据连线起点');
@@ -546,6 +562,7 @@ class GraphExecutor {
             PipelineStepType.videoReverse => 'video_reverse',
             PipelineStepType.audioEqualizer => 'audio_equalizer',
             PipelineStepType.videoFade => 'video_fade',
+            PipelineStepType.mediaCompress => 'media_compress',
             PipelineStepType.imageCompress => 'image_compress',
             PipelineStepType.audioNormalize => 'audio_normalize',
             PipelineStepType.audioNoiseGate => 'audio_noise_gate',
@@ -889,6 +906,12 @@ class GraphExecutor {
     };
   }
 
+  static bool _hasVideoConversion(ExecutionStep step) => step.nodes.any(
+    (node) => node.type == PipelineStepType.avProcess ||
+        (node.type == PipelineStepType.mediaConvert &&
+            node.mediaKind == MediaType.video),
+  );
+
   // ── 将执行计划转为后端调用 ──
 
   /// 将执行计划转为后端调用。
@@ -917,12 +940,29 @@ class GraphExecutor {
         ..addAll(warnings);
       return null;
     }
+    // Plans can outlive a catalog/settings change; snapshots cannot waive live rules.
+    for (final connection in plan.graph.connections) {
+      final from = index.nodesById[connection.fromNodeId];
+      final to = index.nodesById[connection.toNodeId];
+      if (from == null || to == null) return fail('Connection endpoint not found');
+      final restriction = GraphConnectionPolicy.restrictionError(from, to);
+      if (restriction != null) return fail(restriction);
+    }
     // Keep user-visible frame output naming stable; intermediates belong to
     // this build, even when the same plan is queued repeatedly.
     final outputSalt = _stableHash('${plan.outputNode?.id ?? ''}\u0000$outputPath');
     final tmpSalt = '${const Uuid().v4()}_${++_buildSequence}';
 
     var currentInput = inputPath;
+    final finalMedia = plan.steps.isEmpty
+        ? plan.startNode.outputType
+        : plan.steps.last.nodes.last.outputType ?? plan.startNode.outputType;
+    final compressionFormat = plan.steps.any(
+          (step) => step.action == 'media_compress',
+        ) &&
+        finalMedia == MediaType.video
+        ? plan.outputNode?.params['format'] as String?
+        : null;
 
     for (var i = 0; i < plan.steps.length; i++) {
       final step = plan.steps[i];
@@ -990,6 +1030,21 @@ class GraphExecutor {
       }
       final inputExt = currentInput.split('.').last;
       var currentOutput = isLast ? outputPath : _tempPath(inputPath, i, inputExt, tmpSalt);
+      // A requested video container belongs to the explicit conversion step.
+      // Its intermediate must use that suffix before compression preserves it.
+      if (!isLast && _hasVideoConversion(step) &&
+          compressionFormat != null && compressionFormat != 'keep') {
+        currentOutput = _tempPath(inputPath, i, compressionFormat, tmpSalt);
+      } else if (!isLast &&
+          _hasVideoConversion(step) &&
+          plan.steps.any((candidate) => candidate.action == 'media_compress') &&
+          finalMedia != MediaType.video) {
+        // The video segment ends at an audio/image extraction; output.format
+        // belongs to that later media, not this intermediate video. Matroska
+        // safely carries common re-encoded H.264/AAC streams (including from
+        // WebM sources) until the downstream media-type conversion.
+        currentOutput = _tempPath(inputPath, i, 'mkv', tmpSalt);
+      }
 
       final callsBeforeStep = calls.length;
 
@@ -1566,6 +1621,45 @@ class GraphExecutor {
           currentInput = outPath;
           continue;
 
+        // Preserve the actual upstream format, including intermediate conversions.
+        // Output-node defaults must never turn compression into a conversion.
+        case 'media_compress':
+          final node = step.nodes.single;
+          final media = node.mediaKind;
+          if (media == null) return fail('体积压缩: 请先选择媒体类型');
+          final level = node.params['level'] ?? 'balanced';
+          if (!mediaCompressionLevels.contains(level)) {
+            return fail('体积压缩: 压缩程度必须为 light / balanced / strong');
+          }
+          final ext = _fileExtension(currentInput);
+          if (ext.isEmpty) {
+            return fail('体积压缩: 输入文件缺少扩展名，无法保持原格式');
+          }
+          final outPath = isLast
+              ? AudioVisualization.withExtension(outputPath, ext)
+              : _tempPath(inputPath, i, ext, tmpSalt);
+          if (outPath == currentInput) {
+            return fail('体积压缩: 输出路径不能覆盖当前输入文件');
+          }
+          if (isLast && outPath != outputPath) {
+            warnings.add('体积压缩保持输入格式，输出扩展名已改为 .$ext');
+          }
+          if (!isLast) tempFiles.add(outPath);
+          calls.add(
+            BackendCall(
+              action: 'media_compress',
+              params: {
+                'input': currentInput,
+                'output': outPath,
+                'level': level,
+                'media_type': media.name,
+              },
+            ),
+          );
+          stepCallRanges.add((callsBeforeStep, calls.length, step));
+          currentInput = outPath;
+          continue;
+
         // ── 图片压缩（复用 Dart 端 image_convert 执行器）──
         // 与图片转换共用同一套质量语义：JPEG 用 -q:v（quality 0→最差，100→最佳），
         // WebP 用 -quality，PNG 无质量参数（下面会给出告警，避免"压了但没变化"
@@ -2054,6 +2148,15 @@ class GraphExecutor {
       }
     }
 
+    // Each compiled branch has its own identities even when paths are shared.
+    // AppState rewrites these identities for each expanded loop iteration.
+    final branchId = '${plan.startNode.id}:${plan.outputNode?.id ?? outputSalt}';
+    for (var ci = 0; ci < calls.length; ci++) {
+      calls[ci].producerId = '$branchId:call:$ci';
+      calls[ci].dependencyIds = ci == 0 ? const [] : [calls[ci - 1].producerId!];
+      calls[ci].terminalOutput = ci == calls.length - 1;
+    }
+
     for (final tf in tempFiles) {
       calls.add(BackendCall(action: '_cleanup', params: {'path': tf}));
     }
@@ -2071,6 +2174,14 @@ class GraphExecutor {
     'image' => 'png',
     _ => throw FormatException('Unsupported plugin output media type: $mediaType'),
   };
+
+  static String _fileExtension(String path) {
+    final separator = math.max(path.lastIndexOf('/'), path.lastIndexOf(r'\'));
+    final dot = path.lastIndexOf('.');
+    return dot > separator + 1 && dot < path.length - 1
+        ? path.substring(dot + 1)
+        : '';
+  }
 
   // ── 输出路径 ──
 
@@ -2103,10 +2214,20 @@ class GraphExecutor {
     final hasPluginStillOutput = hasPluginImageConversion && finalMedia == MediaType.image;
     final hasImageOutput = (hasVisualization || hasSingleFrame ||
         hasPluginStillOutput) && finalMedia == MediaType.image;
-    if (format != 'keep' && !hasImageOutput) {
+    // Compression alone keeps the original format. A deliberate video conversion
+    // can still select an output container; unrelated retained settings cannot.
+    final hasCompression = plan.steps.any(
+      (step) => step.action == 'media_compress',
+    );
+    final hasVideoConversion = plan.steps.any(_hasVideoConversion);
+    if (format != 'keep' &&
+        !hasImageOutput &&
+        (!hasCompression || (finalMedia == MediaType.video && hasVideoConversion))) {
       ext = format;
     } else {
-      ext = video.filename.split('.').last;
+      ext = hasCompression
+          ? _fileExtension(video.filepath)
+          : video.filename.split('.').last;
       var currentMedia = plan.startNode.outputType ?? video.fileMediaType;
       for (final step in plan.steps) {
         final nextMedia = step.nodes.last.outputType ?? currentMedia;
@@ -2122,6 +2243,7 @@ class GraphExecutor {
           'image_compress' when step.nodes.first.params['output_format'] != null &&
               step.nodes.first.params['output_format'] != 'keep' =>
             AudioVisualization.normalizeFormat(step.nodes.first.params['output_format']),
+          _ when _hasVideoConversion(step) && format != 'keep' => format,
           _ => ext,
         };
         currentMedia = nextMedia;
@@ -2233,6 +2355,11 @@ class GraphExecutor {
               break;
             case PipelineStepType.imageConvert:
               descs.add('图片转换(→${n.params['output_format'] ?? 'png'})');
+              break;
+            case PipelineStepType.mediaCompress:
+              descs.add(
+                '体积压缩(${n.mediaKind?.name ?? '未选类型'}, ${n.params['level'] ?? 'balanced'}, 保持格式)',
+              );
               break;
             case PipelineStepType.imageCompress:
               descs.add('图片压缩(→${n.params['output_format'] ?? 'keep'}, 质量 ${n.params['quality'] ?? 75})');

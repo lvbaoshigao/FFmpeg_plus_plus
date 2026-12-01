@@ -9,6 +9,7 @@ import '../app.dart';
 import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
 import '../services/image_memory_budget.dart';
+import '../services/wallpaper/wallpaper_import.dart';
 import '../theme/app_neutral_surface.dart';
 import 'desktop_resize_scope.dart';
 // effectiveGlassSigma / glassTuningOf：开窗预模糊的 σ 必须与 AppCard 开窗
@@ -85,25 +86,104 @@ class _WallpaperViewport extends StatefulWidget {
 class _WallpaperViewportState extends State<_WallpaperViewport> {
   ({String path, Size size, double dpr, bool disableAnimations})? _decodeTarget;
   ImageProvider<Object>? _provider;
-  late bool _pathExists = _fileExists(widget.path);
+  WallpaperFileSnapshot? _snapshot;
+  int _admissionGeneration = 0;
+  String? _fileIdentity;
+  StreamSubscription<FileSystemEvent>? _fileWatcher;
 
-  static bool _fileExists(String path) =>
-      path.isNotEmpty && File(path).existsSync();
-
-  @override
-  void didUpdateWidget(_WallpaperViewport oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.path != widget.path) {
-      _pathExists = _fileExists(widget.path);
+  String? _identity() {
+    if (widget.path.isEmpty) return null;
+    try {
+      final stat = File(widget.path).statSync();
+      if (stat.type != FileSystemEntityType.file) return null;
+      return '${widget.path}|${stat.size}|${stat.modified.microsecondsSinceEpoch}|${stat.changed.microsecondsSinceEpoch}';
+    } catch (_) {
+      return null;
     }
   }
 
   @override
+  void initState() {
+    super.initState();
+    _watchFile();
+    _admit();
+  }
+
+  void _watchFile() {
+    unawaited(_fileWatcher?.cancel());
+    _fileWatcher = null;
+    if (widget.path.isEmpty) return;
+    try {
+      _fileWatcher = File(widget.path).watch().listen(
+        (_) {
+          if (mounted) setState(() => _admit(force: true));
+        },
+        onError: (Object _) {
+          if (mounted) setState(() => _admit(force: true));
+        },
+      );
+    } catch (_) {
+      // File.watch is unavailable on some platforms; every rebuild also checks
+      // size, mtime and ctime before allowing the cached provider to survive.
+    }
+  }
+
+  void _admit({bool force = false}) {
+    final identity = _identity();
+    if (!force && identity == _fileIdentity) return;
+    _fileIdentity = identity;
+    final previousSnapshot = _snapshot;
+    _snapshot = null;
+    if (previousSnapshot != null) unawaited(previousSnapshot.dispose());
+    final previousProvider = _provider;
+    _provider = null;
+    _decodeTarget = null;
+    if (previousProvider != null) unawaited(previousProvider.evict());
+    final generation = ++_admissionGeneration;
+    final path = widget.path;
+    if (identity == null) return;
+    unawaited(
+      WallpaperImportService.snapshotFile(path).then((snapshot) {
+        if (!mounted ||
+            generation != _admissionGeneration ||
+            path != widget.path) {
+          if (snapshot != null) unawaited(snapshot.dispose());
+          return;
+        }
+        if (_identity() != identity) {
+          if (snapshot != null) unawaited(snapshot.dispose());
+          setState(() => _admit(force: true));
+          return;
+        }
+        setState(() => _snapshot = snapshot);
+      }),
+    );
+  }
+
+  @override
+  void didUpdateWidget(_WallpaperViewport oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.path != widget.path) _watchFile();
+    _admit();
+  }
+
+  @override
+  void dispose() {
+    _admissionGeneration++;
+    unawaited(_fileWatcher?.cancel());
+    if (_provider != null) unawaited(_provider!.evict());
+    final snapshot = _snapshot;
+    if (snapshot != null) unawaited(snapshot.dispose());
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    _admit();
     final path = widget.path;
     final screen = MediaQuery.sizeOf(context);
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
-    final hasWallpaper = path.isNotEmpty && _pathExists;
+    final hasWallpaper = path.isNotEmpty && _snapshot != null;
     final resizing = DesktopResizeScope.isResizingOf(context);
     if (!hasWallpaper) {
       _provider = null;
@@ -126,7 +206,7 @@ class _WallpaperViewportState extends State<_WallpaperViewport> {
       );
       if (!size.isEmpty && target != _decodeTarget) {
         _provider = wallpaperImageProvider(
-          path,
+          _snapshot!.path,
           size.width,
           size.height,
           dpr,

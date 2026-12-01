@@ -1,11 +1,14 @@
 # 2.8 图片与通用节点
 
+> 本页按当前开发工作区行为说明；新增能力不自动等同于已发布 beta2，版本证据见[版本参考](/reference/versions)。
+
 图片类别提供亮度、噪点、降噪、通道和压缩5种专用操作；转换、缩放、裁剪等操作位于“通用”类别。使用通用节点时，须先选择“媒体类型”，再设置对应参数。
 
 ## 通用节点的媒体类型支持范围
 
 | 节点 | 视频 | 图片 | 音频 | 连接后的配置要求 |
 | --- | --- | --- | --- | --- |
+| 体积压缩 | 支持 | 支持 | 支持 | 选择轻度 / 均衡 / 强力，保持当前输入格式 |
 | 元数据删除 | 支持 | 支持 | 支持 | 确认是否保留章节或删除封面 |
 | 格式转换 | 支持 | 支持 | 支持 | 选择格式和编码器；仅修改扩展名不能转换格式 |
 | 缩放 | 支持 | 支持 | 不支持 | 视频选择尺寸设置方式，图片选择缩放倍数 |
@@ -16,6 +19,14 @@
 | 叠加 | 支持 | 不支持 | 不支持 | 选择水印/Logo图片 |
 
 通用节点初始未选择媒体类型。连接时可能根据上游节点回填，仍须核对回填结果。切换类型会清除不适用的旧参数。
+
+## 体积压缩
+
+在“通用”类别添加“体积压缩”，连接为 **开始 → 体积压缩 → 输出**。选择或通过上游连线采用视频、音频、图片类型，再设置压缩程度，默认“均衡”。轻度优先保留质量；强力更积极地减小体积，可能降低画质或音质。
+
+本节点保持当前输入的文件格式、扩展名、媒体编码、尺寸、声道和采样率，不通过改后缀伪装格式转换。视频按源码率与编码设置压缩，音频按现有编码调整码率，PNG/TIFF/FLAC使用相应压缩设置。处理后比较实际字节数，只有结果更小时才采用，并复核媒体轨道与时长；压缩无收益、WAV PCM 等不适合继续压缩的编码、多页 TIFF 或不支持安全压缩的动画格式会保留原文件内容并写入日志。FFmpeg缺少所需编码器等执行错误会报告失败，已有输出不会被半成品替换。
+
+格式保持以**到达本节点时的文件**为准：上游若显式转换为WebP，这里继续压缩WebP。未添加显式格式转换的压缩链路不使用输出节点里遗留的格式设置；确实需要更换格式时，应添加“格式转换”节点。最终输出为视频时，通过输出节点选择转换后的目标封装。压缩放在转换前时处理原格式，放在转换后时处理转换后的格式。建议把体积压缩放在滤镜和裁剪之后，以免后续重新编码抵消节省。压缩率无法保证，不会为了缩小文件擅自删除音轨、字幕或改变分辨率。
 
 ## 元数据删除
 
@@ -106,6 +117,6 @@
 
 ## 源码核对
 
-支持矩阵见[通用媒体类型](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/models/models.dart#L547-L570)，复用表单见[通用编辑器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/generic_step_editor.dart#L127-L174)。具体初值见[画面变换](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/video_geometry_step_editor.dart#L25-L32)、[图片旋转](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/image_rotate_step_editor.dart#L15)、[滤镜](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/video_filter_step_editor.dart#L25-L99)、[叠加](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/video_overlay_step_editor.dart#L27-L33)、[图片压缩](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/image_compress_step_editor.dart#L23-L44)、[视频裁剪](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/video_crop_step_editor.dart#L59-L65)。
+支持矩阵见[通用媒体类型](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/models/models.dart)，复用表单见[通用编辑器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/generic_step_editor.dart)。具体初值见[画面变换](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/video_geometry_step_editor.dart)、[图片旋转](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/image_rotate_step_editor.dart)、[滤镜](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/video_filter_step_editor.dart)、[叠加](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/video_overlay_step_editor.dart)、[图片压缩](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/image_compress_step_editor.dart)、[视频裁剪](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/video_crop_step_editor.dart)。
 
 [上一节：音频节点](audio.md) · [下一节：容器](containers.md)

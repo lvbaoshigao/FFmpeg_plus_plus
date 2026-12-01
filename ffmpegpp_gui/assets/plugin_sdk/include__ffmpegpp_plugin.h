@@ -16,6 +16,10 @@
  * localizations maps, never rewrite metadata according to the request locale. */
 #define FPP_HOST_LANGUAGE_PATH "host.language"
 #define FPP_HOST_LOCALE_PATH "host.locale"
+/* Effective plugin settings are injected at the request top level. The host
+ * replaces caller-provided settings; host.capabilities is a separate list. */
+#define FPP_SETTINGS_PATH "settings"
+#define FPP_HOST_CAPABILITIES_PATH "host.capabilities"
 #define FPP_EXPORT(name) __attribute__((export_name(#name), used))
 #define FPP_IMPORT(name) __attribute__((import_module("ffmpegpp"), import_name(name)))
 typedef __INT32_TYPE__ fpp_i32;

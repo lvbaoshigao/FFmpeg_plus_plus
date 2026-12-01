@@ -3,6 +3,8 @@ import 'dart:io' show Platform;
 import 'package:uuid/uuid.dart';
 import '../models/models.dart';
 import '../models/node_picker_options.dart';
+import '../plugins/plugin_node_catalog.dart';
+import 'graph_connection_policy.dart';
 import 'graph_executor.dart';
 
 /// 快捷配置 (QuickConfig) → 节点处理图 (PipelineGraph) 映射。
@@ -506,8 +508,61 @@ List<PipelineStepType> availableQuickNodeTypes(
       ...nodePickerImageTypes,
       PipelineStepType.imageToVideo,
     ])
-      if (_acceptsQuickInput(_quickCandidate(type, media), media)) type,
+      if (_acceptsQuickInput(_quickCandidate(type, media), media) &&
+          GraphConnectionPolicy.restrictionError(
+                nodes.isEmpty
+                    ? PipelineNode(
+                        id: '__quick_source__',
+                        type: PipelineStepType.start,
+                      )
+                    : nodes.last,
+                _quickCandidate(type, media),
+              ) ==
+              null)
+        type,
   ];
+}
+
+/// Enabled plugin nodes use the same serial admission checks as built-ins.
+List<PipelineNode> availableQuickPluginNodes(
+  QuickFileType fileType, {
+  List<PipelineNode> nodes = const [],
+}) {
+  var media = quickMediaType(fileType);
+  var previous = PipelineNode(
+    id: '__quick_source__',
+    type: PipelineStepType.start,
+    params: {'file_media_type': fileType.name},
+  );
+  for (final node in nodes) {
+    if (!_acceptsQuickInput(node, media) ||
+        _outputsFrameSet(node) ||
+        GraphConnectionPolicy.restrictionError(previous, node) != null) {
+      return const [];
+    }
+    previous = node;
+    media = node.outputType!;
+  }
+  final catalog = PluginNodeCatalog.instance;
+  return [
+        for (final entry in catalog.entries)
+          if (catalog.plugin(entry.pluginId) case final manifest?)
+            PipelineNode(
+              id: 'qn_${_uuid.v4()}',
+              type: PipelineStepType.plugin,
+              params: PipelineNode.pluginParams(
+                pluginId: entry.pluginId,
+                pluginVersion: manifest.version,
+                definition: entry.definition,
+              ),
+            ),
+      ]
+      .where(
+        (node) =>
+            _acceptsQuickInput(node, media) &&
+            GraphConnectionPolicy.restrictionError(previous, node) == null,
+      )
+      .toList();
 }
 
 PipelineNode _quickCandidate(PipelineStepType type, MediaType media) =>
@@ -540,6 +595,11 @@ List<String> validateQuickConfigNodes(QuickConfig config, {bool isZh = true}) {
   var media = quickMediaType(config.fileType);
   final ids = <String>{};
   var frameSet = false;
+  var previous = PipelineNode(
+    id: '__quick_source__',
+    type: PipelineStepType.start,
+    params: {'file_media_type': config.fileType.name},
+  );
   for (final (index, node) in (config.nodes ?? <PipelineNode>[]).indexed) {
     final name = isZh ? node.label : node.labelEn;
     if (node.id.isEmpty || !ids.add(node.id)) {
@@ -563,9 +623,21 @@ List<String> validateQuickConfigNodes(QuickConfig config, {bool isZh = true}) {
             : 'Multi-frame extraction produces a folder; end the sequence here or add Image to Video',
       );
     }
+    final restriction = GraphConnectionPolicy.restrictionError(previous, node);
+    if (restriction != null) errors.add(restriction);
+    if (node.type == PipelineStepType.plugin &&
+        node.pluginUnavailableReason != null) {
+      errors.add(node.pluginUnavailableReason!);
+    }
+    previous = node;
     frameSet = _outputsFrameSet(node);
     if (node.outputType != null) media = node.outputType!;
   }
+  final terminalRestriction = GraphConnectionPolicy.restrictionError(
+    previous,
+    PipelineNode(id: '__quick_output__', type: PipelineStepType.output),
+  );
+  if (terminalRestriction != null) errors.add(terminalRestriction);
   return errors;
 }
 

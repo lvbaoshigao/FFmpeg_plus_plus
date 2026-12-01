@@ -89,10 +89,10 @@ ProbeResult probeFile(const std::string& filepath, const std::function<bool()>& 
         "stream=index,codec_type,codec_name,codec_long_name,profile,"
         "width,height,pix_fmt,nb_frames,avg_frame_rate,r_frame_rate,"
         "color_space,color_transfer,color_primaries,sample_aspect_ratio,"
-        "channels,channel_layout,sample_rate",
+        "channels,channel_layout,sample_rate,bit_rate,bits_per_raw_sample,bits_per_sample",
         // attached_pic 必须显式列出：ffprobe 只会输出这里点名的 disposition 字段，
         // 缺了它内嵌封面流就永远读成 0，无法与真正的视频轨区分。
-        "-show_entries", "stream_disposition=forced,default,attached_pic:stream_tags=language,title",
+        "-show_entries", "stream_disposition=forced,default,attached_pic:stream_tags=language,title:stream_side_data=rotation",
         "-show_format", filepath
     };
     // Keep cancellation latched across the process boundary. In particular, a

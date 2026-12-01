@@ -9,11 +9,10 @@ Flutter 的 Linux 工程已集成 C++ 后端，因此通常无需先单独编译
 ```sh
 sudo apt update
 sudo apt install cmake g++ clang libgtk-3-dev pkg-config ninja-build \
-  libsecret-1-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
-  gstreamer1.0-plugins-good
+  libsecret-1-dev libmpv-dev libunwind-dev
 ```
 
-请准备 Git、curl、unzip、xz 等 Flutter 安装所需工具，并通过 `flutter doctor -v` 确认 Linux 桌面工具链正常。libsecret 也用于应用的密钥存储，因此即使未使用 AI 功能，也不能据此排除该依赖。
+请准备 Git、curl、unzip、xz 等 Flutter 安装所需工具，并通过 `flutter doctor -v` 确认 Linux 桌面工具链正常。libsecret 用于密钥存储。当前工作区的 Linux 音频试听使用 just_audio_media_kit / media_kit_libs_linux，依赖系统 libmpv（`libmpv.so.1` 或 `libmpv.so.2`）；发布流程安装 libmpv-dev、libunwind-dev。不要沿用只安装 GStreamer 开发包的旧依赖清单。
 
 ## 2. 构建
 
@@ -60,6 +59,7 @@ test -f ffmpegpp_gui/build/linux/x64/release/bundle/lib/libffmpegpp.so
 - 桌面文件选择器、D-Bus、密钥存储服务等属于桌面运行环境的一部分；精简容器或最小化远程环境可能未提供这些组件。
 - 遇到 GPU 或渲染问题时，应先检查日志和驱动；高内存占用或软件渲染本身不能直接证明存在转码故障。
 - ffmpeg / ffprobe 仍需安装或由应用安装助手准备。
+- 当前 deb 声明 `libmpv2 | libmpv1` 运行依赖；自行分发可移植 bundle 时也须提供系统 libmpv，GUI 构建成功不等于音频播放器可加载。该音频后端属于未发布工作区改动，见[版本边界](../reference/versions.md)。
 
 制作 deb 时，可参照发布工作流 Linux 打包阶段的目录布局、依赖和架构字段。请先验证 bundle，再制作系统安装包。
 

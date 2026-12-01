@@ -40,6 +40,30 @@ void main() {
     }
   });
 
+  test('public plugin compression fixture matches actual persisted models', () async {
+    final fixture = jsonDecode(await File(
+      '../docs/public/examples/plugin-media-compress.json',
+    ).readAsString()) as Map<String, dynamic>;
+    final graph = PipelineGraph.fromJson(fixture);
+    expect(graph.toJson(), fixture);
+    final plugin = graph.nodes.singleWhere((node) => node.type == PipelineStepType.plugin);
+    expect(plugin.toJson()['type'], 'plugin');
+    final manifest = PluginManifest.fromJson(jsonDecode(await File(
+      '../plugin_sdk/examples/media-toolkit/manifest.json',
+    ).readAsString()) as Map<String, dynamic>);
+    final definition = manifest.nodes.singleWhere((node) => node.id == plugin.pluginNodeId);
+    expect(plugin.params, PipelineNode.pluginParams(
+      pluginId: manifest.id,
+      pluginVersion: manifest.version,
+      definition: definition,
+    ));
+    final compress = graph.nodes.singleWhere((node) => node.type == PipelineStepType.mediaCompress);
+    expect(compress.params, {'media_type': 'video', 'level': 'balanced'});
+    expect(PipelineNode.fromJson({
+      'id': 'catalog-only', 'type': 'plugin:org.ffmpegpp.examples.media-toolkit/video_tone',
+    }).type, PipelineStepType.unknown);
+  });
+
   test('SDK ZIP exports every source asset byte for byte', () async {
     final zipBytes = await PluginSdk.createArchive();
     expect(zipBytes, isNotEmpty);

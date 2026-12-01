@@ -1,7 +1,5 @@
-import 'dart:async';
 import 'dart:io';
 
-import 'package:ffmpegpp_gui/app.dart' show wallpaperImageProvider;
 
 import 'package:ffmpegpp_gui/platform/app_platform.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
@@ -12,6 +10,21 @@ import 'package:ffmpegpp_gui/widgets/wallpaper_background.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+
+Future<void> _waitForAdmittedWallpaper(WidgetTester tester) async {
+  final watch = Stopwatch()..start();
+  while (watch.elapsed < const Duration(seconds: 30)) {
+    await tester.runAsync(() => Future<void>.delayed(
+      const Duration(milliseconds: 20),
+    ));
+    await tester.pump();
+    final raw = find.byType(RawImage);
+    if (raw.evaluate().isNotEmpty && tester.widget<RawImage>(raw).image != null) {
+      return;
+    }
+  }
+  fail('Validated wallpaper snapshot did not finish decoding.');
+}
 
 void main() {
   group('DesktopResizeScope', () {
@@ -84,24 +97,6 @@ void main() {
         final path = File('rele/icon.png').absolute.path;
         final state = AppState()..config.backgroundImage = path;
         addTearDown(state.dispose);
-        // FileImage must start and complete its I/O in the same test zone.
-        await tester.runAsync(() async {
-          final provider = wallpaperImageProvider(path, 800, 600, 1);
-          final stream = provider.resolve(ImageConfiguration.empty);
-          final decoded = Completer<void>();
-          final listener = ImageStreamListener((info, _) {
-            info.dispose();
-            if (!decoded.isCompleted) {
-              decoded.complete();
-            }
-          }, onError: decoded.completeError);
-          stream.addListener(listener);
-          try {
-            await decoded.future;
-          } finally {
-            stream.removeListener(listener);
-          }
-        });
         await tester.pumpWidget(
           ChangeNotifierProvider.value(
             value: state,
@@ -112,6 +107,9 @@ void main() {
             ),
           ),
         );
+        // Admission validates and snapshots the source before creating its
+        // provider. Warming the old source-path cache cannot skip that boundary.
+        await _waitForAdmittedWallpaper(tester);
         final image = find.byType(Image);
         final firstProvider = tester.widget<Image>(image).image;
         await tester.pump();

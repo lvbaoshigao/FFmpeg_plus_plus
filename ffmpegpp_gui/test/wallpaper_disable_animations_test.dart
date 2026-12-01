@@ -429,6 +429,7 @@ Future<void> _waitForImage(
       () => Future<void>.delayed(const Duration(milliseconds: 10)),
     );
     await tester.pump();
+    if (find.byType(RawImage).evaluate().isEmpty) continue;
     final image = tester.widget<RawImage>(find.byType(RawImage)).image;
     if (image != null && (ready?.call() ?? true)) return;
   }

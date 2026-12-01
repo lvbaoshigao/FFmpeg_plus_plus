@@ -91,6 +91,9 @@ node and ends with an **Output** node; processing nodes go in between:
   extraction, interactive video crop.
 - **Combining**: concatenating multiple files, turning an image sequence into video, subtitle burn-in
   (SRT / ASS / SSA with a color picker and font selector).
+- **Media Compression** (General): compress video, audio, and images with Light / Balanced / Strong
+  levels while keeping the current input format and extension. Adopt the result only when it is smaller;
+  otherwise retain the original bytes. Strong compression may reduce visual or audio quality; savings depend on the source.
 
 The **Audio Spectrum / Audio Waveform** nodes generate a single PNG, JPG, or WebP image with
 configurable dimensions. Their image outputs can continue through image processing nodes.
@@ -131,6 +134,8 @@ still be verified with the intended media.
 
 The built-in AI chat panel accepts natural-language requests, such as compressing a video and
 adding a watermark. The configured model can generate or modify nodes and parameters on the canvas.
+Tool results drive multi-round checks and repairs; user questions wait for an answer before continuing.
+Complex edits can use validated batches with local node references and a single undo step. Planning quality still depends on the configured model and its tool-calling capabilities.
 
 Both the **OpenAI** and **Anthropic** protocols are supported, with multiple model profiles and
 multi-API-key rotation. Keys are encrypted locally.

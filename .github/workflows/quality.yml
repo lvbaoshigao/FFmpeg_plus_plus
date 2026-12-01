@@ -7,11 +7,17 @@ on:
     paths:
       - 'ffmpegpp_gui/**'
       - 'plugin_sdk/**'
+      - 'build/linux/**'
+      - '.github/workflows/build-release.yml'
+      - '.github/workflows/debug-build.yml'
       - '.github/workflows/quality.yml'
   pull_request:
     paths:
       - 'ffmpegpp_gui/**'
       - 'plugin_sdk/**'
+      - 'build/linux/**'
+      - '.github/workflows/build-release.yml'
+      - '.github/workflows/debug-build.yml'
       # PR 改的如果就是这个 workflow 本身，也要跑一次验证语法/行为
       - '.github/workflows/quality.yml'
   workflow_dispatch:
@@ -56,6 +62,9 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
           pub-cache: true
+
+      - name: Verify Linux package dependency contracts
+        run: python3 -m unittest discover -s ../build/linux -p 'test_*.py'
 
       - name: Install dependencies
         run: flutter pub get

@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:ffmpegpp_gui/models/models.dart';
+import 'package:ffmpegpp_gui/plugins/plugin_manifest.dart';
+import 'package:ffmpegpp_gui/plugins/plugin_node_catalog.dart';
 import 'package:ffmpegpp_gui/services/backend_client.dart';
 import 'package:ffmpegpp_gui/services/diagnostic_trace.dart';
 import 'package:ffmpegpp_gui/services/fppx2_service.dart';
@@ -55,6 +57,25 @@ class _FppxBackend extends BackendClient {
   }
 }
 
+PluginManifest _pluginManifest({bool deny = false}) => PluginManifest.fromJson({
+  'format_version': 1,
+  'api_version': 1,
+  'id': 'org.ffmpegpp.import',
+  'app_version': '>=6.0.0-beta2 <7.0.0',
+  'module': 'plugin.wasm',
+  'Basic_info': {
+    'Name': 'Import restriction fixture', 'Version': '1.0.0',
+    'IsPreview': false, 'Summary': 'Import policy regression',
+  },
+  'Node_info': [{
+    'id': 'transform', 'name': 'Transform', 'fun': '', 'IsLogic': false,
+    'IO': {'inputs': 1, 'outputs': 1}, 'output_type': 'video',
+    if (deny) 'connection_rules': {
+      'upstream': {'deny': [{'builtin_type': 'start'}]},
+    },
+  }],
+});
+
 void main() {
   late List<String> messages;
   late DiagnosticTrace trace;
@@ -66,12 +87,44 @@ void main() {
   );
 
   setUp(() {
+    PluginNodeCatalog.instance.clear();
     messages = [];
     trace = DiagnosticTrace(messages.add)..setEnabled(true);
     backend = _FppxBackend(trace);
     service = FppxService(backend);
   });
-  tearDown(() => backend.dispose());
+  tearDown(() {
+    PluginNodeCatalog.instance.clear();
+    backend.dispose();
+  });
+
+  for (final mode in ['live-deny', 'snapshot-deny', 'missing-plugin']) {
+    test('import preserves graph and uses only enabled policy: $mode', () async {
+      final snapshot = _pluginManifest(deny: mode != 'live-deny');
+      if (mode != 'missing-plugin') {
+        PluginNodeCatalog.instance.replaceAll([
+          _pluginManifest(deny: mode == 'live-deny'),
+        ]);
+      }
+      final imported = PipelineGraph(nodes: [
+        PipelineNode(id: 's', type: PipelineStepType.start),
+        PipelineNode(id: 'p', type: PipelineStepType.plugin,
+          params: PipelineNode.pluginParams(pluginId: snapshot.id,
+            pluginVersion: snapshot.version, definition: snapshot.nodes.single)),
+      ], connections: [PipelineConnection(id: 'c', fromNodeId: 's', toNodeId: 'p')]);
+      backend.reply = () async => {'success': true, 'data': {
+        'graph': imported.toJson(), 'warnings': ['native-warning'],
+      }};
+      final result = await service.importFile('fixture.fppx');
+      expect(result.success, isTrue);
+      expect(result.graph!.toJson(), imported.toJson());
+      expect(result.warnings.first, 'native-warning');
+      expect(result.warnings.length, mode == 'live-deny' ? 2 : 1);
+      if (mode == 'live-deny') {
+        expect(result.warnings.last, contains('当前启用插件禁止连接'));
+      }
+    });
+  }
 
   test('imports model semantics and safe counts from backend trace', () async {
     backend.reply = () async => {

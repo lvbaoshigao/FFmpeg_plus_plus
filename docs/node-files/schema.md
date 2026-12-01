@@ -37,7 +37,8 @@ JSON 配置中较易出错的部分通常是**字段名、值类型和引用关�
 | 视频倒放 / 视频淡入淡出 | `videoReverse` / `videoFade` |
 | 通用格式 / 缩放 / 裁剪 | `mediaConvert` / `mediaScale` / `mediaCrop` |
 | 通用旋转 / 色彩 / 锐化 / 叠加 | `mediaRotate` / `mediaColor` / `mediaSharpen` / `mediaOverlay` |
-| 元数据删除 / 图片压缩 | `metadataStrip` / `imageCompress` |
+| 元数据删除 / 图片压缩 / 体积压缩 | `metadataStrip` / `imageCompress` / `mediaCompress` |
+| 插件节点承载类型 | `plugin`；身份与参数见下文 |
 | 媒体拼接 / 图片合成视频 | `concatMedia` / `imageToVideo` |
 
 其余类型以应用导出的配置为样板，并对照[视频](../nodes/video.md)、[音频](../nodes/audio.md)、[图片与通用节点](../nodes/image-common.md)。旧类型仍可能为兼容而保留；“模型能读”不表示选择器还提供它。
@@ -102,12 +103,20 @@ JSON 配置中较易出错的部分通常是**字段名、值类型和引用关�
 
 `keep` 不表示“完全不处理、永远沿用原扩展名”。上游若已把音频变成图片，最终仍要服从该处理步骤的输出语义。
 
+## 工作区扩展字段
+
+`mediaCompress` 是当前开发工作区的通用体积压缩节点，尚无可证实的发布版本。参数为 `media_type`（`video`、`audio` 或 `image`）和 `level`（`light`、`balanced`、`strong`，省略为 `balanced`）。它保持到达该节点时的格式，具体限制见[体积压缩](../nodes/image-common.md#体积压缩)。
+
+插件节点的持久化 `type` 固定为 `plugin`，`params` 中包含 `_plugin` 身份封套和 `values` 用户参数；`_plugin` 包含 `id`、`node`、`version`、`schema_version` 和 `snapshot`。`plugin:<plugin_id>/<node_id>` 是编辑器目录描述符，不能写入图的 `type`。示例见[插件与压缩组合图](/examples/plugin-media-compress.json)，完整约束见[插件 API](../plugins/api.md)。图中快照只用于显示和保留配置，执行仍需当前已安装、启用且兼容的插件。
+
+这些类型需使用理解它们的应用与后端。旧版 1.2 封装或 Schema 校验通过不代表旧应用可执行它们；版本边界见[版本与迁移](../reference/versions.md)。
+
 ## 参数名核对方法
 
-可通过以下步骤核对参数名：在应用中创建对应类型的节点，只修改一项参数，导出旧版文件后使用工具解包，并比较修改前后的 JSON。该方法可以确定当前版本实际保存的键和值。
+本章只列出常用参数，不是所有内置节点参数的完整规范。手写时以随附 JSON 为起点，对照当前节点属性编辑器写入的 `params` 键以及执行器读取方式。当前节点编辑器导出新版 FPPX；配置库仅为既有旧条目保留旧格式导出，不能把新增或编辑后的新版图任意转换成旧版。因此不能以“编辑新节点后从画布导出旧版并用教程工具解包”作为通用提取参数的方法；教程工具也不解码新版文件。开发者需要读取新版图时，可使用[后端 `fppx_import` 接口](../development/backend-api.md#配置文件接口)取得解码结果，并保留原始 JSON 源文件。
 
 请勿根据显示名称自行翻译并创建参数键，例如 `"结束时间"`。程序不会读取此键；该键可能被原样保存，但不会产生处理效果。
 
 ::: info 从源码核对
-图、节点和连线的 JSON 字段可对照[模型序列化实现](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/models/models.dart#L712)。参数默认值主要在对应节点属性编辑器中，执行解释则在图执行器和任务处理代码中。
+图、节点和连线的 JSON 字段可对照[模型序列化实现](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/models/models.dart)。参数默认值主要在对应节点属性编辑器中，执行解释则在图执行器和任务处理代码中。
 :::

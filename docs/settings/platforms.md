@@ -1,4 +1,6 @@
-# 6.4 平台差异与能力边界
+# 7.4 平台差异与能力边界
+
+> 适用范围：本页按[当前开发工作区](/reference/versions)核实；已发布安装包的能力与入口请先核对版本边界。
 
 某项设置未在设备上显示时，可能是平台支持范围不同。可先依据下表确认平台差异，再查看对应教程。本文区分“代码包含移动端布局分支”与“平台能力已完整验证”；代码路径涉及 iOS 不表示 Android 原生服务在所有移动平台均可用。
 
@@ -6,7 +8,8 @@
 
 | 功能 | 桌面 | Android / 移动布局 |
 | --- | --- | --- |
-| 主页面导航 | 侧栏切换项目、队列、配置库、设置和日志 | 底部导航切换项目、队列、配置库和设置；日志放在设置 → 工具 |
+| 主页面导航 | 侧栏切换项目、队列、配置库和设置；调试模式或非常详细日志开启时显示日志 | 默认底部导航，宽屏可改用侧栏；日志放在设置 → 工具 |
+| 插件（实验性） | 设置 → 实验性功能启用后出现在侧栏 | 同一总开关启用后出现在主导航 |
 | 编辑模式、自动保存 | 设置 → 编辑器 | 设置 → 外观 → 节点编辑器 |
 | FFmpeg 安装/路径 | 检测、安装、手动选择 | Android 工具随应用提供，移动布局隐藏安装组 |
 | 文件拖放 | 项目页提供 | 移动端不挂桌面拖放入口 |
@@ -35,6 +38,10 @@
 
 输出目录选择使用真实文件系统路径；任意 SAF 目录 URI 不能直接作为 FFmpeg 输出目录。Android 通过系统文件服务打开结果。文件管理器无法浏览私有目录时，应用会尝试直接打开输出文件。
 
+## 媒体预览
+
+编辑器音频试听使用独立的播放器。当前 Linux 音频预览需要 libmpv，发布打包配置声明 `libmpv2 | libmpv1`；手动解包或旧包缺少依赖时，应检查发行版提供的运行库。FFmpeg 能转码不表示播放器运行库已就绪。安装入口见[下载与首次启动](../guide/installation.md)，具体预览操作见[节点预览](/nodes/preview-validation)。
+
 ## 通知
 
 - 普通任务完成通知仍受系统通知权限、总开关和后台策略影响。
@@ -50,11 +57,13 @@
 
 ### 实现依据
 
-- [平台判定](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/platform/app_platform.dart#L9-L25)
-- [设置分组的门控](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart#L863-L1112)
-- [编码器与 iOS 分支](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/av_process_step_editor.dart#L21-L83)
-- [GPU 选项的平台菜单](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/av_process_step_editor.dart#L205-L225)
-- [旧快捷项 Android 映射](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/quick_config_pipeline.dart#L133-L156)
-- [目录真实路径边界](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/directory_picker.dart#L3-L11)
-- [通知能力条件](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/progress_feature_availability.dart#L3-L15)
-- [本地进程暂停限制](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/task_process_runner.dart#L71-L89)
+- [平台判定](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/platform/app_platform.dart)
+- [设置分组的门控](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart)
+- [编码器与 iOS 分支](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/av_process_step_editor.dart)
+- [GPU 选项的平台菜单](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/av_process_step_editor.dart)
+- [旧快捷项 Android 映射](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/quick_config_pipeline.dart)
+- [目录真实路径边界](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/directory_picker.dart)
+- [通知能力条件](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/progress_feature_availability.dart)
+- [本地进程暂停限制](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/task_process_runner.dart)：`TaskProcessRun.pause`、`_control`
+- [Linux 音频播放器注册](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/audio/audio_preview_backend.dart)：`AudioPreviewBackend.createPlayer`
+- [Linux 包运行依赖](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/.github/workflows/build-release.yml)：`package-linux-x64`、`package-linux-arm64`

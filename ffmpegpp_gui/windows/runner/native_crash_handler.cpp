@@ -481,7 +481,7 @@ bool OpenCrashPath(HWND dialog, const wchar_t* path) {
   StringCchPrintfW(footer, ARRAYSIZE(footer),
                    L"无法打开日志路径（错误 %Id）：%s",
                    reinterpret_cast<INT_PTR>(result), path);
-  SendMessageW(dialog, TDM_UPDATE_ELEMENT_TEXT, TDE_FOOTER,
+  SendMessageW(dialog, TDM_SET_ELEMENT_TEXT, TDE_FOOTER,
                reinterpret_cast<LPARAM>(footer));
   return false;
 }
@@ -531,7 +531,7 @@ HRESULT CALLBACK CrashDialogCallback(HWND dialog, UINT notification,
              static_cast<int>(wparam) == kRestartButtonId && context) {
     if (RestartAfterCrashExit(*context)) return S_OK;
     SendMessageW(
-        dialog, TDM_UPDATE_ELEMENT_TEXT, TDE_FOOTER,
+        dialog, TDM_SET_ELEMENT_TEXT, TDE_FOOTER,
         reinterpret_cast<LPARAM>(
             L"未能安全重启：故障进程尚未退出，或启动新进程失败。请关闭后手动重新启动。"));
     return S_OK;  // Keep the dialog open so the user can choose Close.

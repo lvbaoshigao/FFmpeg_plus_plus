@@ -18,6 +18,8 @@
 #include "fppx_atomic_file.h"
 #include "fppx_crypto.h"
 #include "fppx_gzip.h"
+#include "fppx_import_budget.h"
+#include "fppx_import_json.h"
 #include "fppx_validate.h"
 #include "node_registry.h"
 
@@ -59,12 +61,18 @@ bool readFileBytes(const std::string& path, std::vector<uint8_t>& out, std::stri
         err = "文件大小异常（上限 256MB）";
         return false;
     }
+    fd::reserveImportBytes(static_cast<size_t>(n));
     f.seekg(0, std::ios::beg);
     out.resize(static_cast<size_t>(n));
-    if (n > 0) f.read(reinterpret_cast<char*>(out.data()), n);
-    if (!f) {
-        err = "读取文件失败: " + path;
-        return false;
+    for (size_t offset = 0; offset < out.size();) {
+        fd::checkImportCancelled();
+        const size_t count = std::min<size_t>(32768, out.size() - offset);
+        f.read(reinterpret_cast<char*>(out.data() + offset), static_cast<std::streamsize>(count));
+        if (!f) {
+            err = "读取文件失败: " + path;
+            return false;
+        }
+        offset += count;
     }
     return true;
 }
@@ -221,6 +229,7 @@ bool parseIndexPayload(const uint8_t* p, size_t n, size_t fileSize,
     // 256MB 文件可令 reserve 申请约 340MB（12B/条），放大内存占用。超限按结构非法
     // 处理（回退线性扫描），真机 K 恒为 6/7，不受影响。
     if (k > FPPX2_INDEX_MAX_ENTRIES) return false;
+    fd::reserveImportBytes(static_cast<size_t>(k) * 512);
     out.reserve(k);
     size_t q = FPPX2_INDEX_HEADER_LEN;
     for (uint32_t i = 0; i < k; ++i) {
@@ -508,6 +517,7 @@ bool parseNodeGraph(const std::vector<uint8_t>& payload, bool force, Fppx2Result
         return false;
     }
 
+    fd::reserveImportBytes(static_cast<size_t>(n) * 4096);
     std::vector<fd::VNode> vnodes(n);
     std::vector<json> nodeJsons(n);
     std::vector<std::array<std::vector<int>, FPPX2_CONN_BLOCK_COUNT>> blocks(n);
@@ -516,6 +526,7 @@ bool parseNodeGraph(const std::vector<uint8_t>& payload, bool force, Fppx2Result
     std::set<std::string> unknownSeen;
 
     for (uint32_t i = 0; i < n; ++i) {
+        fd::checkImportCancelled();
         NodeTypeId tid{};
         rd.bytes16(tid.data());
         uint32_t recSize = rd.u32();
@@ -552,7 +563,9 @@ bool parseNodeGraph(const std::vector<uint8_t>& payload, bool force, Fppx2Result
             if (bs > need)
                 r.warnings.push_back("连线块含未知扩展数据（" +
                                      std::to_string(bs - static_cast<uint32_t>(need)) + " 字节），已跳过");
+            fd::reserveImportBytes(static_cast<size_t>(k) * 1024);
             for (uint32_t p = 0; p < k; ++p) {
+                if ((p & 255u) == 0) fd::checkImportCancelled();
                 uint32_t peer = rd.u32();
                 if (peer >= n) {
                     r.errors.push_back("连线引用了不存在的节点文件 ID: " +
@@ -573,7 +586,9 @@ bool parseNodeGraph(const std::vector<uint8_t>& payload, bool force, Fppx2Result
         }
         json attr;
         try {
-            attr = fd::parseJsonBounded(attrRaw, asz);
+            attr = fd::parseImportJson(attrRaw, asz);
+        } catch (const fd::ImportResourceError&) {
+            throw;
         } catch (const std::exception&) {
             r.errors.push_back("节点属性 JSON 解析失败（节点 " + std::to_string(fid) + "）");
             return false;
@@ -589,6 +604,10 @@ bool parseNodeGraph(const std::vector<uint8_t>& payload, bool force, Fppx2Result
         // 类型解析
         fd::VNode v;
         v.uuid = attr.value("id", std::string(""));
+        if (v.uuid.size() > 1024) {
+            r.errors.push_back("节点 id 超过 1024 字节上限");
+            return false;
+        }
         if (v.uuid.empty()) v.uuid = fd::genUuid();
         if (!uuids.insert(v.uuid).second) {
             r.errors.push_back("节点 id 重复: " + fd::shortId(v.uuid));
@@ -735,6 +754,7 @@ bool parseNodeGraph(const std::vector<uint8_t>& payload, bool force, Fppx2Result
     for (uint32_t i = 0; i < n; ++i) uuidToFile[nodeJsons[i]["id"].get<std::string>()] = i;
     json lbs = json::array();
     for (uint32_t b = 0; b < m; ++b) {
+        fd::checkImportCancelled();
         uint32_t bs = rd.u32();
         const uint8_t* raw = rd.peek(bs);
         if (!rd.ok() || !raw) {
@@ -743,7 +763,9 @@ bool parseNodeGraph(const std::vector<uint8_t>& payload, bool force, Fppx2Result
         }
         json lb;
         try {
-            lb = fd::parseJsonBounded(raw, bs);
+            lb = fd::parseImportJson(raw, bs);
+        } catch (const fd::ImportResourceError&) {
+            throw;
         } catch (const std::exception&) {
             r.errors.push_back("逻辑块 JSON 解析失败");
             return false;
@@ -760,7 +782,8 @@ bool parseNodeGraph(const std::vector<uint8_t>& payload, bool force, Fppx2Result
                     continue;
                 }
                 const uint32_t cfileId = cfi.get<uint32_t>();
-                childUuids.push_back(nodeJsons[cfileId]["id"].get<std::string>());
+                fd::reserveImportBytes(512 + vnodes[cfileId].uuid.size() * 8);
+                childUuids.push_back(vnodes[cfileId].uuid);
             }
         }
         guiLb["childNodeIds"] = childUuids;
@@ -772,6 +795,7 @@ bool parseNodeGraph(const std::vector<uint8_t>& payload, bool force, Fppx2Result
     json conns = json::array();
     int ci = 0;
     for (const auto& e : edges) {
+        fd::reserveImportBytes(1024 + (vnodes[e.from].uuid.size() + vnodes[e.to].uuid.size()) * 8);
         conns.push_back({{"id", "conn_" + std::to_string(ci++)},
                          {"from", vnodes[e.from].uuid},
                          {"to", vnodes[e.to].uuid},
@@ -779,9 +803,9 @@ bool parseNodeGraph(const std::vector<uint8_t>& payload, bool force, Fppx2Result
     }
 
     r.graph = json::object();
-    r.graph["nodes"] = nodeJsons;
-    r.graph["connections"] = conns;
-    r.graph["logicBlocks"] = normBlocks;
+    r.graph["nodes"] = std::move(nodeJsons);
+    r.graph["connections"] = std::move(conns);
+    r.graph["logicBlocks"] = std::move(normBlocks);
     return true;
 }
 
@@ -795,6 +819,7 @@ bool parseQuickItems(const std::vector<uint8_t>& payload, Fppx2Result& r) {
     }
     r.quickItems = json::array();
     for (uint32_t i = 0; i < k; ++i) {
+        fd::checkImportCancelled();
         uint32_t sz = rd.u32();
         const uint8_t* raw = rd.peek(sz);
         if (!rd.ok() || !raw) {
@@ -803,7 +828,9 @@ bool parseQuickItems(const std::vector<uint8_t>& payload, Fppx2Result& r) {
         }
         json item;
         try {
-            item = fd::parseJsonBounded(raw, sz);
+            item = fd::parseImportJson(raw, sz);
+        } catch (const fd::ImportResourceError&) {
+            throw;
         } catch (const std::exception&) {
             r.errors.push_back("第 " + std::to_string(i + 1) + " 个参数项 JSON 解析失败");
             return false;
@@ -1140,8 +1167,11 @@ Fppx2Result fppx2Export(const json& params) {
     return r;
 }
 
-Fppx2Result fppx2Import(const std::string& path, bool force, const std::string& password) {
+Fppx2Result fppx2Import(const std::string& path, bool force, const std::string& password) try {
+    fd::ImportScope importScope;
     Fppx2Result r;
+    r.importBudgetLease = importScope.lease();
+    fd::checkImportCancelled();
     r.forced = force;
     if (path.find('\0') != std::string::npos) {
         r.errors.push_back("路径不能包含 NUL 字节");
@@ -1226,6 +1256,7 @@ Fppx2Result fppx2Import(const std::string& path, bool force, const std::string& 
         // 线性扫描：模块序列 [1B ID][4B 载荷长度][载荷]
         ByteReader rd(bytes.data(), bytes.size(), 6);
         while (!rd.atEnd()) {
+            fd::reserveImportBytes(512);
             size_t moduleStart = rd.pos();
             uint8_t id = rd.u8();
             uint32_t sz = rd.u32();
@@ -1268,6 +1299,7 @@ Fppx2Result fppx2Import(const std::string& path, bool force, const std::string& 
     std::vector<uint8_t> payload;
 
     for (const FppxIndexEntry& m : mods) {
+        fd::checkImportCancelled();
         if (m.id == FPPX2_MODULE_INDEX) continue; // 索引自身
         const size_t moduleStart = m.offset;
         const uint32_t loadLen = m.size >= FPPX2_MODULE_HEADER_LEN
@@ -1299,6 +1331,7 @@ Fppx2Result fppx2Import(const std::string& path, bool force, const std::string& 
                     r.warnings.push_back("介绍模块重复，已忽略后者");
                     break;
                 }
+                fd::reserveImportBytes(static_cast<size_t>(sz) * 8);
                 r.description.assign(reinterpret_cast<const char*>(load), sz);
                 if (!r.description.empty() &&
                     !fppx2IsValidUtf8(reinterpret_cast<const uint8_t*>(r.description.data()),
@@ -1360,6 +1393,7 @@ Fppx2Result fppx2Import(const std::string& path, bool force, const std::string& 
                     r.warnings.push_back("逻辑块内容模块重复，已忽略后者");
                     break;
                 }
+                fd::reserveImportBytes(sz);
                 payload.assign(load, load + sz);
                 sawPayload = true;
                 break;
@@ -1367,6 +1401,10 @@ Fppx2Result fppx2Import(const std::string& path, bool force, const std::string& 
             case FPPX2_MODULE_MAC: {
                 if (sawMac) break;
                 macStart = moduleStart;
+                if (sz != FPPX2_MAC_LEN_SHA256) {
+                    r.errors.push_back("认证标签模块大小异常（应为 32 字节）");
+                    return r;
+                }
                 macStored.assign(load, load + sz);
                 sawMac = true;
                 break;
@@ -1439,6 +1477,7 @@ Fppx2Result fppx2Import(const std::string& path, bool force, const std::string& 
             r.errors.push_back("口令错误，或文件已损坏 / 被篡改");
             return r;
         }
+        fd::reserveImportBytes(payload.size());
         std::vector<uint8_t> plain;
         if (!fppx_crypto::aesCbcDecrypt(aesBitsOf(encInfo.algo), encKey.data(), encInfo.iv.data(),
                                         payload.data(), payload.size(), plain)) {
@@ -1472,6 +1511,8 @@ Fppx2Result fppx2Import(const std::string& path, bool force, const std::string& 
     try {
         ok = (mode == FPPX2_MODE_NODE_EDITOR) ? parseNodeGraph(payload, force, r)
                                               : parseQuickItems(payload, r);
+    } catch (const fd::ImportResourceError&) {
+        throw;
     } catch (const std::exception& e) {
         r.errors.push_back(std::string("配置载荷结构非法（解析中止）: ") + e.what());
         return r;
@@ -1481,12 +1522,19 @@ Fppx2Result fppx2Import(const std::string& path, bool force, const std::string& 
     // 累积，不会让上面的 parse 返回 false。旧代码无条件置 success=true，
     // 结果是"校验不通过"的配置被当成正常导入，GUI 静默应用一张残缺的图。
     if (!r.errors.empty()) return r;
+    fd::checkImportCancelled();
     r.success = true;
+    return r;
+} catch (const fd::ImportResourceError& e) {
+    Fppx2Result r;
+    r.errors.push_back(e.what());
     return r;
 }
 
 Fppx2Result fppxAutoImport(const std::string& path, bool force,
-                           const std::string& password) {
+                           const std::string& password) try {
+    fd::ImportScope importScope;
+    fd::checkImportCancelled();
     // 只看文件头 6 字节判别格式，完整解析交给对应导入器
     if (path.find('\0') != std::string::npos) {
         Fppx2Result r;
@@ -1511,6 +1559,10 @@ Fppx2Result fppxAutoImport(const std::string& path, bool force,
     Fppx2Result r = (header[4] == FPPX2_MARKER) ? fppx2Import(path, force, password)
                                                : fppxLegacyImport(path);
     r.isNewFormat = (header[4] == FPPX2_MARKER);
+    return r;
+} catch (const fd::ImportResourceError& e) {
+    Fppx2Result r;
+    r.errors.push_back(e.what());
     return r;
 }
 

@@ -1,6 +1,8 @@
-# 3.13 关于、版本与更新
+# 3.12 关于、版本与更新
 
-报告问题时，可在“设置”→“关于”中确认软件版本和编译日期。版本表示发布标识，编译日期用于区分不同构建。
+> 适用范围：本页按[当前开发工作区](/reference/versions)核实；已发布安装包的能力与入口请先核对版本边界。
+
+报告问题时，可在“设置”→“关于”中查看软件版本和界面显示的编译日期。当前版本文本和编译日期均来自源码中的手工常量，开发构建可能沿用旧值，不能单凭它们确认安装包包含哪些后续功能。自行构建时还应记录提交和本地修改；已发布版与开发工作区的边界见[版本说明](/reference/versions)。
 
 ## 检查更新
 
@@ -23,7 +25,9 @@
 
 应用会尝试使用发布资产提供的 SHA-256 摘要校验下载。若发布方未提供摘要，应用仅检查文件非空及扩展名、平台匹配等条件，并显示警告；此时未完成密码学完整性校验。
 
-中文界面下，更新检查优先使用蓝奏来源并获取 GitHub 发布说明，失败后再回退；其他语言优先尝试 GitHub。因此，不同语言下使用的网络来源和自动安装条件可能不同。手动下载时应核对操作系统和架构；同属 Linux 的软件包不一定兼容。
+当前“设置 → 高级 → 更新源”可选择自动、GitHub 或蓝奏云，手动与启动时检查均使用该选择。自动模式在中文界面下优先使用蓝奏来源，其他语言优先 GitHub；首选来源连接失败时尝试另一来源。指定 GitHub 或蓝奏云后不会自动切换下载源，蓝奏云的发布说明仍从 GitHub 获取。此入口以[当前开发工作区](/reference/versions)为准。
+
+手动下载时应核对操作系统和架构；同属 Linux 的软件包不一定兼容。
 
 ## 关于页中的其他入口
 
@@ -33,8 +37,8 @@
 
 ### 实现依据
 
-- [关于页及更新入口](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart#L6122-L6376)
-- [自动安装门控](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart#L7149-L7260)
-- [更新源优先级](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/update_service.dart#L178-L209)
-- [缺少摘要时的降级检查](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/update_service.dart#L519-L528)
-- [实际安装和退出方式](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/update_service.dart#L594-L616)
+- [关于页及更新源设置](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart)：`_buildAbout`、`kAboutBuildDate`、`_buildUpdateSource`
+- [自动安装门控](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart)
+- [版本常量及更新源优先级](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/update_service.dart)：`currentVersion`、`UpdateSourceChoice`、`_checkForUpdate`
+- [缺少摘要时的降级检查](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/update_service.dart)
+- [实际安装和退出方式](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/update_service.dart)

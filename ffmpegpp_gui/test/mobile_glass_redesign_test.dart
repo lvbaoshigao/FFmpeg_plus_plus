@@ -221,6 +221,7 @@ void main() {
     tester,
   ) async {
     state.config
+      ..mobileNavLiquidGlassEnabled = true
       ..navStyle = 'liquid'
       ..selectionIndicatorStyle = 'liquid';
     await tester.pumpWidget(

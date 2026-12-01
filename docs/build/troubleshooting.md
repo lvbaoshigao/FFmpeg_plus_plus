@@ -19,13 +19,15 @@
 | --- | --- |
 | Dart SDK 版本不满足 | 检查 Flutter 实际版本、pubspec 约束，以及 PATH 是否指向预期 SDK |
 | 找不到本地 path 包 | 检查 third_party 是否完整，以及是否仅复制了部分 GUI 目录 |
-| Linux 找不到 GTK / libsecret / GStreamer | 检查系统开发包和 pkg-config，并参照 Linux 构建页安装 |
+| Linux 找不到 GTK / libsecret / libmpv | 检查系统开发包和 pkg-config，并参照 Linux 构建页安装；当前音频后端依赖系统 libmpv |
 | Windows 缺少 NMake / cl.exe | 检查 Visual Studio C++ 组件和 SDK，并使用仓库的 MSVC 初始化脚本 |
 | 更换工具链后 CMake 缓存冲突 | 使用后端脚本的缓存识别逻辑；修复冲突后再打包，勿沿用旧库 |
-| macOS nproc 不存在 | 使用 macOS 构建页提供的 sysctl 并行构建命令 |
+| 旧 macOS 脚本提示 nproc 不存在 | 当前脚本已改用 sysctl；核对 checkout 与实际运行的脚本 |
 | Android local.properties / SDK 路径错误 | 检查 ANDROID_HOME、FLUTTER_BIN 和脚本的实际路径解析结果 |
 | Android 缺原生 .so | 先构建 FFmpeg 和后端，再构建 APK |
 | Android 缺少 h264_mediacodec | 重新构建原生 FFmpeg，不应跳过检查继续打包 |
+| Android 提示 WAMR 插件运行时缺失或后端过旧 | 重新运行原生构建，确认 `FFMPEGPP_ENABLE_PLUGINS=ON`；APK 步骤不会替旧后端补齐运行时 |
+| Linux 音频试听初始化失败或缺少 libmpv | 检查当前 bundle、播放器注册及系统 libmpv，媒体提取成功不等于播放成功 |
 | Gradle 网络、429、daemon 或内存故障 | 检查缓存盘和网络；脚本仅对识别出的暂时性故障进行有限重试 |
 | 界面打开但后端未连接 | 检查后端库路径、架构、运行时依赖和构建时间 |
 | 后端连接却无法探测媒体 | 运行时 ffprobe、文件权限和访问路径 |

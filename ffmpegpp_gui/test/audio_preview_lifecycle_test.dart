@@ -2,16 +2,20 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:ffmpegpp_gui/providers/app_state.dart';
+import 'package:ffmpegpp_gui/services/audio/audio_preview_session.dart';
+
 import 'package:ffmpegpp_gui/widgets/step_editors/extract_audio_step_editor.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:provider/provider.dart';
 
+import 'audio/preview_fakes.dart';
+
 class _PreviewPlayer extends Fake implements AudioPlayer {
-  final states = StreamController<PlayerState>.broadcast();
-  final playback = Completer<void>();
-  final loading = Completer<void>();
+  late final states = StreamController<PlayerState>.broadcast();
+  late final playback = Completer<void>();
+  late final loading = Completer<void>();
   bool holdLoad = false;
   int playCalls = 0;
   int disposals = 0;
@@ -59,24 +63,19 @@ void main() {
   late _PreviewPlayer player;
   late Directory directory;
   late String videoPath;
-  late File preview;
 
   setUp(() {
     player = _PreviewPlayer();
     directory = Directory.systemTemp.createTempSync('fpp_audio_lifecycle_');
     videoPath = '${directory.path}/source.mp4';
-    final hash = '${videoPath.hashCode}_0_100';
-    preview = File(
-      '${Directory.systemTemp.path}${Platform.pathSeparator}ffmpegpp_audio_preview_$hash.m4a',
-    )..writeAsBytesSync([0]);
+    File(videoPath).writeAsBytesSync([0]);
   });
 
   tearDown(() async {
-    await preview.delete();
     await directory.delete(recursive: true);
   });
 
-  Future<void> pumpEditor(WidgetTester tester) async {
+  Future<void> pumpEditor(WidgetTester tester, {bool preview = true}) async {
     final params = <String, dynamic>{'extract_mode': 'clip'};
     await tester.pumpWidget(
       ChangeNotifierProvider<AppState>(
@@ -89,14 +88,20 @@ void main() {
               videoPath: videoPath,
               videoDuration: 10,
               isZh: false,
-              createPlayer: () => player,
+              createPreviewSession: () => AudioPreviewSession(
+                createPlayer: () => player,
+                createProcess: PreviewProcessFake.new,
+                resolveFfmpeg: () => 'unused-test-ffmpeg',
+              ),
             ),
           ),
         ),
       ),
     );
-    await tester.tap(find.byTooltip('Preview'));
-    await tester.pump();
+    if (preview) {
+      await tester.tap(find.byTooltip('Preview'));
+      await tester.pump();
+    }
   }
 
   testWidgets('preview exposes stop until playback completes', (tester) async {
@@ -107,6 +112,10 @@ void main() {
     await tester.pump();
     expect(find.byTooltip('Preview'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump();
     expect(player.disposals, 1);
     expect(tester.takeException(), isNull);
   });
@@ -120,6 +129,10 @@ void main() {
     player.loading.complete();
     await tester.pump();
     expect(player.playCalls, 0);
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump();
     expect(player.disposals, 1);
     expect(tester.takeException(), isNull);
   });
@@ -135,7 +148,34 @@ void main() {
     await tester.pump();
     expect(player.playCalls, 0);
     await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump();
     expect(player.disposals, 1);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'closed text input callback releases editor and ignores late input',
+    (tester) async {
+      await pumpEditor(tester, preview: false);
+      final editor = tester.widget<ExtractAudioStepEditor>(
+        find.byType(ExtractAudioStepEditor),
+      );
+      final field = tester.widget<TextFormField>(
+        find.byType(TextFormField).first,
+      );
+      final retainedCallback = field.onChanged!;
+      await tester.tap(find.byType(TextFormField).first);
+      await tester.enterText(find.byType(TextFormField).first, '1');
+      await tester.pump();
+      final valueBeforeRemoval = editor.params['start_time'];
+      await tester.pumpWidget(const SizedBox.shrink());
+      retainedCallback('2');
+      expect(editor.params['start_time'], valueBeforeRemoval);
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

@@ -1,4 +1,4 @@
-# 6.2 快捷键与作用范围
+# 7.2 快捷键与作用范围
 
 下表列出源码中的默认绑定。已有配置可能保留用户修改过的绑定，实际值以设置页为准。默认表使用 Control；在 macOS 上，不能假定所有 Ctrl 绑定均自动替换为 Command。
 
@@ -40,7 +40,9 @@
 | 未设置 | 探测模式快捷键，需自行配置 |
 | 未设置 | 隐藏逻辑部分快捷键，需自行配置 |
 
-鼠标平移与选择按钮可在快捷键设置中调整。画布焦点、弹窗与输入框均会影响按键分发。快捷键未生效时，应点击画布空白处，并核对绑定及冲突提示后重试。
+设置页可以保存鼠标平移与框选按钮，但当前画布仍按右键平移、左键框选直接判断，重绑定可能不生效。全选、复制和粘贴也仍以 A/C/V 判断，不支持任意按键替换；撤销、重做、探测和隐藏逻辑线使用可配置匹配器。macOS 的自定义组合应明确选择 Meta/Cmd 并验证。
+
+画布焦点、弹窗与输入框均影响按键分发；具体边界见[画布操作](../nodes/canvas.md)。
 
 探测模式的用法及其与实际执行的区别见[预览与校验](/nodes/preview-validation)。移动端主要通过触摸与页面按钮操作，具体入口以对应平台说明为准。
 
@@ -50,7 +52,7 @@
 
 ### 实现依据
 
-- [完整默认键表](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/models/models.dart#L2752-L2770)
-- [绑定编辑、清空与冲突提示](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/keybinding_page.dart#L80-L161)
-- [录入上限与确认](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/keybinding_page.dart#L618-L717)
-- [输入框保护及项目/队列作用域](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/app.dart#L853-L976)
+- [完整默认键表](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/models/models.dart)
+- [绑定编辑、清空与冲突提示](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/keybinding_page.dart)
+- [录入上限与确认](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/keybinding_page.dart)
+- [输入框保护及项目/队列作用域](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/app.dart)

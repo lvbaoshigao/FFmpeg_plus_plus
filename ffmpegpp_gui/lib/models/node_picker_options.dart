@@ -8,6 +8,7 @@ enum NodePickerSort { name, usage }
 
 const nodePickerGenericTypes = [
   PipelineStepType.metadataStrip,
+  PipelineStepType.mediaCompress,
   PipelineStepType.mediaConvert,
   PipelineStepType.mediaScale,
   PipelineStepType.mediaCrop,

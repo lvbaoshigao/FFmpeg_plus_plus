@@ -3,6 +3,7 @@
 #include <vector>
 #include <atomic>
 #include <functional>
+#include <cstdint>
 #include "nlohmann/json.hpp"
 
 namespace ffmpegpp {
@@ -44,6 +45,7 @@ void handleCheckEnv(const json& req, const CancelCheck& isCancelled = {});
 void handleProbe(const json& req, const CancelCheck& isCancelled = {});
 void handleQueryFeatures(const json& req, const CancelCheck& isCancelled = {});
 void handleTranscode(const json& req, const CancelCheck& isCancelled);
+void handleMediaCompress(const json& req, const CancelCheck& isCancelled);
 void handleSubtitle(const json& req, const CancelCheck& isCancelled);
 void handleExtractFrame(const json& req, const CancelCheck& isCancelled);
 void handleRemoveMetadata(const json& req, const CancelCheck& isCancelled);
@@ -57,10 +59,14 @@ void handleFppx2Export(const json& req);
 void handleFppxLegacyImport(const json& req);
 void handleFppxLegacyExport(const json& req);
 
-void runFFmpegProcess(const std::string& task_id,
+bool runFFmpegProcess(const std::string& task_id,
                       const std::vector<std::string>& cmd,
                       const CancelCheck& isCancelled,
                       const std::string& output_path,
-                      bool probeInput = true);
+                      bool probeInput = true,
+                      int timeout_sec = 0,
+                      std::uint64_t max_output_bytes = 0,
+                      bool require_nonempty_output = false,
+                      bool cleanup_output_on_failure = false);
 
 } // namespace ffmpegpp

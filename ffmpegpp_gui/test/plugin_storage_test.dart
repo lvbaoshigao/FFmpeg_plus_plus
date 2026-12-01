@@ -230,6 +230,43 @@ void main() {
     expect(() => decodePluginPackage(damaged), throwsA(isA<PluginException>()));
   });
 
+  test(
+    'stored host settings are bounded ordinary values and old records remain compatible',
+    () {
+      final record = PluginStoredRecord(
+        version: PluginStoredVersion(
+          directoryName: 'v_11111111-1111-4111-8111-111111111111',
+          manifest: {'id': 'org.example.data'},
+        ),
+        settings: {'count': 3, 'enabled': true, 'title': ''},
+      );
+      expect(
+        PluginStoredRecord.fromJson(record.toJson()).settings,
+        record.settings,
+      );
+      expect(() => record.settings['count'] = 5, throwsUnsupportedError);
+      final legacy = record.toJson()..remove('settings');
+      expect(PluginStoredRecord.fromJson(legacy).settings, isEmpty);
+      for (final settings in [
+        null,
+        [],
+        {'nested': <String, dynamic>{}},
+        {'value': null},
+        {'value': double.infinity},
+        {'bad/key': 'x'},
+        {'value': 'a' * (pluginMaxSettingsBytes + 1)},
+        {for (var i = 0; i < 65; i++) 'key$i': i},
+      ]) {
+        expect(
+          () => PluginStoredRecord.fromJson(
+            record.toJson()..['settings'] = settings,
+          ),
+          throwsA(isA<PluginException>()),
+        );
+      }
+    },
+  );
+
   group('private filesystem', () {
     late Directory root;
     late Directory outside;
@@ -244,6 +281,33 @@ void main() {
       await root.delete(recursive: true);
       await outside.delete(recursive: true);
     });
+
+    test(
+      'guest private registry file cannot replace host-owned settings',
+      () async {
+        final record = PluginStoredRecord(
+          version: PluginStoredVersion(
+            directoryName: 'v_11111111-1111-4111-8111-111111111111',
+            manifest: {'id': 'org.example.data'},
+          ),
+          settings: {'count': 3},
+        );
+        await storage.save([record]);
+        await storage.writeData(
+          'org.example.data',
+          'registry.json',
+          Uint8List.fromList(utf8.encode('{"settings":{"count":999}}')),
+          checkActive: () {},
+        );
+        expect((await storage.load()).single.settings, {'count': 3});
+        expect(
+          utf8.decode(
+            await storage.readData('org.example.data', 'registry.json'),
+          ),
+          contains('999'),
+        );
+      },
+    );
 
     test('rejects an absolute or traversing file path', () async {
       for (final path in [

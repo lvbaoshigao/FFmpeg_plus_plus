@@ -71,6 +71,60 @@ AiProfile localProfile() => AiProfile(
 
 void main() {
   group('host-owned theme presets', () {
+    test('advanced keys are strict and wallpaper stays out of AppConfig', () {
+      final config = AppConfig(backgroundImage: '/user/own.png');
+      final original = Map<String, dynamic>.of(config.toJson());
+      final preset = PluginThemePreset.fromJson({
+        ...theme({'background_opacity': 0.25, 'mobile_theme': 'miuix'}),
+        'wallpaper': {'path': 'assets/still.png'},
+      });
+      expect(preset.wallpaperPath, 'assets/still.png');
+      expect(config.toJson(), original);
+      preset.applyTo(config);
+      expect(config.backgroundOpacity, 0.25);
+      expect(config.mobileTheme, 'miuix');
+      expect(config.backgroundImage, '/user/own.png');
+      expect(
+        PluginThemePreset.fromJson(preset.toJson()).wallpaperPath,
+        preset.wallpaperPath,
+      );
+      expect(
+        PluginThemePreset.fromJson({
+          ...theme({}),
+          'wallpaper': {'path': 'a.png'},
+        }).values,
+        isEmpty,
+      );
+      for (final invalid in [
+        double.nan,
+        double.infinity,
+        -0.01,
+        1.01,
+        '0.5',
+        null,
+      ]) {
+        expect(
+          () => PluginThemePreset.fromJson(
+            theme({'background_opacity': invalid}),
+          ),
+          throwsFormatException,
+        );
+      }
+      for (final invalid in ['system', 'dark', '', null, 1]) {
+        expect(
+          () => PluginThemePreset.fromJson(theme({'mobile_theme': invalid})),
+          throwsFormatException,
+        );
+      }
+      expect(
+        () => PluginThemePreset.fromJson({...theme({}), 'wallpaper': null}),
+        throwsFormatException,
+      );
+      expect(
+        () => PluginThemePreset.fromJson(theme({})),
+        throwsFormatException,
+      );
+    });
     test(
       'preview is inert and apply changes only explicit appearance keys',
       () {

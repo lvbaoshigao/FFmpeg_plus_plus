@@ -1,4 +1,4 @@
-# 6.6 部署到 GitHub Pages
+# 7.6 部署到 GitHub Pages
 
 本地构建通过后，可将站点部署到 GitHub Pages。以下工作流模板仅在手动触发时部署，便于先检查文档，再安排发布。
 

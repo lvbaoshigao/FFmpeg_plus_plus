@@ -1,4 +1,4 @@
-# 6.1 常见问题与故障定位
+# 7.1 常见问题与故障定位
 
 排查问题时，应先确定异常发生在媒体导入、流程配置、任务入队、执行或结果访问阶段，再检查对应条件。无需将重置全部设置作为首要步骤。
 
@@ -94,8 +94,8 @@ AI 与 MCP 的权限独立配置。应检查 MCP 服务的写入与文件系统�
 
 ### 关键实现依据
 
-- [导入探测流程](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/providers/app_state.dart#L1037-L1117)
-- [串行快捷链约束](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/quick_config_pipeline.dart#L435-L556)
-- [恢复状态修正](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/providers/app_state.dart#L6121-L6149)
-- [Android 硬编选项](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/av_process_step_editor.dart#L21-L48)
-- [AI 发送守卫](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart#L15298-L15357)
+- [导入探测流程](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/providers/app_state.dart)
+- [串行快捷链约束](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/quick_config_pipeline.dart)
+- [恢复状态修正](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/providers/app_state.dart)
+- [Android 硬编选项](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/av_process_step_editor.dart)
+- [AI 发送守卫](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart)

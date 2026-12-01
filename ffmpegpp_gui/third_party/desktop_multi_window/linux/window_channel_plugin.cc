@@ -20,6 +20,7 @@ enum class RegistrationOutcome {
 
 struct _WindowChannelPlugin {
   GObject parent_instance;
+  // Borrowed from the messenger-owned channel; never holds a self/channel cycle.
   FlMethodChannel* channel;
   std::vector<std::string>* registered_channels;
 };
@@ -206,15 +207,14 @@ void window_channel_plugin_invoke_method(WindowChannelPlugin* self,
                                   +[](GObject* source_object, GAsyncResult* res,
                                       gpointer user_data) {
                                     auto* call = (FlMethodCall*)user_data;
-                                    GError* error = nullptr;
-                                    auto* result = fl_method_channel_invoke_method_finish(
+                                    g_autoptr(GError) error = nullptr;
+                                    g_autoptr(FlMethodResponse) result = fl_method_channel_invoke_method_finish(
                                         FL_METHOD_CHANNEL(source_object), res,
                                         &error);
                                     if (error != nullptr) {
                                       fl_method_call_respond_error(
                                           call, "INVOKE_ERROR", error->message,
                                           nullptr, nullptr);
-                                      g_error_free(error);
                                     } else {
                                       fl_method_call_respond(call, result,
                                                             nullptr);
@@ -358,13 +358,15 @@ void window_channel_plugin_register_with_registrar(
       window_channel_plugin_get_type(), nullptr);
 
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
-  plugin->channel = fl_method_channel_new(
+  g_autoptr(FlMethodChannel) channel = fl_method_channel_new(
       fl_plugin_registrar_get_messenger(registrar),
       "mixin.one/desktop_multi_window/channels", FL_METHOD_CODEC(codec));
 
-  fl_method_channel_set_method_call_handler(plugin->channel, handle_method_call,
-                                            plugin, g_object_unref);
+  plugin->channel = channel;
+  fl_method_channel_set_method_call_handler(channel, handle_method_call,
+                                            g_object_ref(plugin), g_object_unref);
 
-  // Keep plugin alive - it will be cleaned up when the registrar is destroyed
-  g_object_ref(plugin);
+  // The messenger owns the channel and its handler owns exactly one plugin ref.
+  // Closing the engine releases both, allowing registry cleanup in dispose().
+  g_object_unref(plugin);
 }

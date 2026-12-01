@@ -152,11 +152,11 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
     );
   }
 
-  void _newConfig() {
+  Future<void> _newConfig() async {
     final scheme = Theme.of(context).colorScheme;
     final zh = AppStrings.of(context.read<AppState>().config.language).isZh;
-    final nameCtrl = TextEditingController(text: zh ? '新配置' : 'New Config');
-    showDialog(
+    var name = zh ? '新配置' : 'New Config';
+    final result = await showDialog<String>(
       context: context,
       animationStyle: MediaQuery.disableAnimationsOf(context)
           ? AnimationStyle.noAnimation
@@ -167,8 +167,10 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
         title: Text(zh ? '新建配置' : 'New Config'),
         content: SizedBox(
           width: 360,
-          child: TextField(
-            controller: nameCtrl,
+          // Let the field own its controller until the closing route unmounts.
+          child: TextFormField(
+            initialValue: name,
+            onChanged: (value) => name = value,
             autofocus: true,
             decoration: InputDecoration(
               labelText: zh ? '配置名称' : 'Config Name',
@@ -177,10 +179,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
               ),
             ),
             style: TextStyle(fontSize: 14, color: scheme.onSurface),
-            onSubmitted: (_) {
-              Navigator.pop(ctx);
-              _createEntry(nameCtrl.text, zh);
-            },
+            onFieldSubmitted: (value) => Navigator.pop(ctx, value),
           ),
         ),
         actions: [
@@ -189,15 +188,14 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
             child: Text(zh ? '取消' : 'Cancel'),
           ),
           FilledButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              _createEntry(nameCtrl.text, zh);
-            },
+            onPressed: () => Navigator.pop(ctx, name),
             child: Text(zh ? '创建' : 'Create'),
           ),
         ],
       ),
-    ).whenComplete(nameCtrl.dispose);
+    );
+    if (!mounted || result == null) return;
+    await _createEntry(result, zh);
   }
 
   Future<void> _createEntry(String rawName, bool zh) async {
@@ -788,11 +786,11 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
     );
   }
 
-  void _renameEntry(_ConfigEntry entry) {
+  Future<void> _renameEntry(_ConfigEntry entry) async {
     final zh = AppStrings.of(context.read<AppState>().config.language).isZh;
     final scheme = Theme.of(context).colorScheme;
-    final ctrl = TextEditingController(text: entry.name);
-    showDialog(
+    var name = entry.name;
+    final result = await showDialog<String>(
       context: context,
       animationStyle: MediaQuery.disableAnimationsOf(context)
           ? AnimationStyle.noAnimation
@@ -802,17 +800,15 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
           zh ? '重命名' : 'Rename',
           style: TextStyle(color: scheme.onSurface),
         ),
-        content: TextField(
-          controller: ctrl,
+        content: TextFormField(
+          initialValue: name,
+          onChanged: (value) => name = value,
           autofocus: true,
           decoration: InputDecoration(
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
           ),
           style: TextStyle(fontSize: 14, color: scheme.onSurface),
-          onSubmitted: (_) {
-            Navigator.pop(ctx);
-            _doRename(entry, ctrl.text, zh);
-          },
+          onFieldSubmitted: (value) => Navigator.pop(ctx, value),
         ),
         actions: [
           TextButton(
@@ -820,15 +816,14 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
             child: Text(zh ? '取消' : 'Cancel'),
           ),
           FilledButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              _doRename(entry, ctrl.text, zh);
-            },
+            onPressed: () => Navigator.pop(ctx, name),
             child: Text(zh ? '确认' : 'Confirm'),
           ),
         ],
       ),
-    ).whenComplete(ctrl.dispose);
+    );
+    if (!mounted || result == null) return;
+    _doRename(entry, result, zh);
   }
 
   void _doRename(_ConfigEntry entry, String rawName, bool zh) {
@@ -951,15 +946,15 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
     bool readOnlyDescription = false,
   }) async {
     final scheme = Theme.of(context).colorScheme;
-    final descCtrl = TextEditingController(text: initialDescription);
-    final pwdCtrl = TextEditingController();
-    final pwd2Ctrl = TextEditingController();
+    var description = initialDescription;
+    var password = '';
+    var confirmPassword = '';
     var encrypt = false;
     var jsonFormat = quickFormats;
     var algo = FppxService.algoAes256Cbc;
     String? err;
 
-    final result = await showDialog<_ExportOptions>(
+    return showDialog<_ExportOptions>(
       context: context,
       animationStyle: MediaQuery.disableAnimationsOf(context)
           ? AnimationStyle.noAnimation
@@ -999,8 +994,9 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
                       ),
                       const SizedBox(height: 12),
                     ],
-                    TextField(
-                      controller: descCtrl,
+                    TextFormField(
+                      initialValue: description,
+                      onChanged: (value) => description = value,
                       readOnly: readOnlyDescription,
                       maxLines: 3,
                       decoration: InputDecoration(
@@ -1045,8 +1041,9 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
                         }),
                       ),
                       if (encrypt) ...[
-                        TextField(
-                          controller: pwdCtrl,
+                        TextFormField(
+                          initialValue: password,
+                          onChanged: (value) => password = value,
                           obscureText: true,
                           decoration: InputDecoration(
                             labelText: zh ? '口令' : 'Password',
@@ -1056,8 +1053,9 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
                           ),
                         ),
                         const SizedBox(height: 8),
-                        TextField(
-                          controller: pwd2Ctrl,
+                        TextFormField(
+                          initialValue: confirmPassword,
+                          onChanged: (value) => confirmPassword = value,
                           obscureText: true,
                           decoration: InputDecoration(
                             labelText: zh ? '再次输入口令' : 'Confirm password',
@@ -1105,13 +1103,13 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
               FilledButton(
                 onPressed: () {
                   if (allowEncryption && encrypt) {
-                    if (pwdCtrl.text.isEmpty) {
+                    if (password.isEmpty) {
                       setDialogState(
                         () => err = zh ? '口令不能为空' : 'Password cannot be empty',
                       );
                       return;
                     }
-                    if (pwdCtrl.text != pwd2Ctrl.text) {
+                    if (password != confirmPassword) {
                       setDialogState(
                         () =>
                             err = zh ? '两次输入的口令不一致' : 'Passwords do not match',
@@ -1122,9 +1120,9 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
                   Navigator.pop(
                     ctx,
                     _ExportOptions(
-                      description: descCtrl.text,
+                      description: description,
                       encrypted: allowEncryption && encrypt,
-                      password: allowEncryption && encrypt ? pwdCtrl.text : '',
+                      password: allowEncryption && encrypt ? password : '',
                       algo: algo,
                       jsonFormat: jsonFormat,
                     ),
@@ -1137,10 +1135,6 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
         },
       ),
     );
-    descCtrl.dispose();
-    pwdCtrl.dispose();
-    pwd2Ctrl.dispose();
-    return result;
   }
 
   /// 移动端导出用的临时文件路径（应用缓存目录，C++ 可直接写）

@@ -25,7 +25,9 @@
         "card_style": "liquid",
         "nav_style": "liquid",
         "pill_style": "liquid",
-        "menu_style": "liquid"
+        "menu_style": "liquid",
+        "background_opacity": 0.82,
+        "mobile_theme": "follow"
       }
     }
   ],

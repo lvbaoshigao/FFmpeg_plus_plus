@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:archive/archive.dart';
 import 'package:ffmpegpp_gui/models/models.dart';
@@ -52,6 +53,8 @@ PluginManifest _manifest({
   bool preview = false,
   bool contributions = false,
   bool withNode = false,
+  bool withSettings = false,
+  String? wallpaper,
 }) => PluginManifest.fromJson({
   'format_version': 1,
   'id': 'org.example.test',
@@ -82,7 +85,31 @@ PluginManifest _manifest({
     'files': {'read': true, 'write': true},
     'network': ['https://example.org'],
   },
-  if (contributions) 'themes': [_theme],
+  if (contributions)
+    'themes': [
+      {
+        ..._theme,
+        if (wallpaper != null) 'wallpaper': {'path': wallpaper},
+      },
+    ],
+  if (withSettings)
+    'settings': {
+      'schema_version': 1,
+      'fields': [
+        {
+          'key': 'gain',
+          'label': 'Default gain',
+          'localizations': {
+            'en': {'label': 'Default gain'},
+            'zh': {'label': '默认增益'},
+          },
+          'type': 'integer',
+          'default': 2,
+          'min': 0,
+          'max': 10,
+        },
+      ],
+    },
   if (contributions) 'ai_configs': [_ai],
 });
 
@@ -149,6 +176,36 @@ class _Manager extends PluginManager {
       );
   final List<InstalledPlugin> records;
   final calls = <String>[];
+  Map<String, dynamic> preferences = {'gain': 2};
+  Uint8List? wallpaperBytes;
+  @override
+  Map<String, dynamic> readSettings(String pluginId) =>
+      Map.unmodifiable(preferences);
+  @override
+  Future<Map<String, dynamic>> updateSettings(
+    String pluginId,
+    Map<String, dynamic> values,
+  ) async {
+    records.single.manifest.settings!.validateValues(values);
+    calls.add('settings:save');
+    preferences = Map.of(values);
+    return Map.unmodifiable(preferences);
+  }
+
+  @override
+  Future<Map<String, dynamic>> resetSettings(String pluginId) async {
+    calls.add('settings:reset');
+    preferences = {'gain': 2};
+    return Map.unmodifiable(preferences);
+  }
+
+  @override
+  Future<Uint8List> readPackageAsset(
+    String pluginId,
+    String relativePath, {
+    int maxBytes = 16 * 1024 * 1024,
+  }) async => wallpaperBytes!;
+
   final nodeToggles = <String, bool>{};
   final inspected = Completer<void>();
   bool acknowledged = false;
@@ -587,6 +644,157 @@ void main() {
       expect(manager.calls.last, 'uninstall');
       expect(find.text('No plugins installed'), findsOneWidget);
       await tester.pump(const Duration(seconds: 4));
+      await tester.pumpWidget(const SizedBox());
+      state.dispose();
+      manager.dispose();
+    },
+  );
+
+  testWidgets(
+    'disabled plugin settings validate drafts, save and confirm reset',
+    (tester) async {
+      final manager = _Manager(
+        InstalledPlugin(
+          manifest: _manifest(withSettings: true),
+          enabled: false,
+        ),
+      );
+      final state = _PageState(manager);
+      await tester.pumpWidget(_host(state));
+      await tester.tap(
+        find.byKey(const ValueKey('plugin_settings_org.example.test')),
+      );
+      await tester.pumpAndSettle();
+      final field = find.byKey(const ValueKey('plugin_field_gain'));
+      await tester.enterText(field, '99');
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.byKey(const ValueKey('plugin_settings_save')),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(manager.preferences['gain'], 2);
+      await tester.enterText(field, '7');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('plugin_settings_save')));
+      await tester.pumpAndSettle();
+      expect(manager.preferences['gain'], 7);
+      expect(manager.calls, ['settings:save']);
+      expect(state.updates, 0);
+      await tester.tap(
+        find.byKey(const ValueKey('plugin_settings_org.example.test')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('plugin_settings_reset')));
+      await tester.pumpAndSettle();
+      expect(manager.calls, ['settings:save']);
+      await tester.tap(find.widgetWithText(FilledButton, 'Reset'));
+      await tester.pumpAndSettle();
+      expect(manager.preferences['gain'], 2);
+      expect(manager.calls, ['settings:save', 'settings:reset']);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+      state.dispose();
+      manager.dispose();
+    },
+  );
+
+  testWidgets('cancelling plugin settings never persists a draft', (
+    tester,
+  ) async {
+    final manager = _Manager(
+      InstalledPlugin(manifest: _manifest(withSettings: true)),
+    );
+    final state = _PageState(manager);
+    await tester.pumpWidget(_host(state));
+    await tester.tap(
+      find.byKey(const ValueKey('plugin_settings_org.example.test')),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('plugin_field_gain')),
+      '6',
+    );
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(manager.preferences['gain'], 2);
+    expect(manager.calls, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+    state.dispose();
+    manager.dispose();
+  });
+
+  testWidgets('theme confirmation does not overwrite a later user setting', (
+    tester,
+  ) async {
+    final manager = _Manager(
+      InstalledPlugin(manifest: _manifest(contributions: true), enabled: true),
+    );
+    final state = _PageState(manager);
+    await tester.pumpWidget(_host(state));
+    await tester.tap(find.text('Smoke theme'));
+    await tester.pumpAndSettle();
+    state.fixture.cardStyle = 'blur';
+    await tester.tap(find.widgetWithText(FilledButton, 'Apply theme settings'));
+    await tester.pumpAndSettle();
+    expect(state.config.cardStyle, 'blur');
+    expect(state.updates, 0);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpWidget(const SizedBox());
+    state.dispose();
+    manager.dispose();
+  });
+
+  testWidgets(
+    'wallpaper preview decodes safely and cancellation keeps config',
+    (tester) async {
+      final manager = _Manager(
+        InstalledPlugin(
+          manifest: _manifest(
+            contributions: true,
+            wallpaper: 'assets/still.png',
+          ),
+          enabled: true,
+        ),
+      );
+      final recorder = ui.PictureRecorder();
+      ui.Canvas(recorder).drawColor(const Color(0xff123456), ui.BlendMode.src);
+      final picture = recorder.endRecording();
+      await tester.runAsync(() async {
+        final image = await picture.toImage(2, 2);
+        try {
+          final data = (await image.toByteData(
+            format: ui.ImageByteFormat.png,
+          ))!;
+          manager.wallpaperBytes = data.buffer.asUint8List(
+            data.offsetInBytes,
+            data.lengthInBytes,
+          );
+        } finally {
+          image.dispose();
+          picture.dispose();
+        }
+      });
+      final state = _PageState(manager)
+        ..fixture.backgroundImage = '/user/current.png';
+      await tester.pumpWidget(_host(state));
+      await tester.tap(find.text('Smoke theme'));
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('Preview theme import'), findsOneWidget);
+      expect(find.byType(Image), findsWidgets);
+      expect(state.config.backgroundImage, '/user/current.png');
+      expect(state.updates, 0);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(state.config.backgroundImage, '/user/current.png');
+      expect(state.updates, 0);
       await tester.pumpWidget(const SizedBox());
       state.dispose();
       manager.dispose();

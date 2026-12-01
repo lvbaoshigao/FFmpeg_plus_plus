@@ -2,6 +2,7 @@
 #include "json_io.h"
 #include "subprocess.h"
 #include "probe.h"
+#include "plugin_ffmpeg.h"
 #include "transcoder.h"
 #include <fstream>
 #include <filesystem>
@@ -15,6 +16,7 @@
 #include <iomanip>
 #include <locale>
 #include <sstream>
+#include <cstdio>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -25,6 +27,9 @@
 #endif
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <atomic>
+#include <thread>
 #include <limits>
 #include <regex>
 #include <algorithm>
@@ -45,6 +50,79 @@ std::filesystem::path u8path(const std::string& s) {
     return std::filesystem::path(s);
 #endif
 }
+
+std::filesystem::path uniqueSiblingOutput(const std::filesystem::path& destination) {
+    static std::atomic<std::uint64_t> sequence{0};
+    for (unsigned attempt = 0; attempt < 16; ++attempt) {
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        const auto name = std::string("fppx-tmp-") + std::to_string(stamp) + "-" +
+            std::to_string(sequence.fetch_add(1)) + destination.extension().u8string();
+        const auto candidate = destination.parent_path() / std::filesystem::u8path(name);
+        std::error_code ec;
+        const auto status = std::filesystem::symlink_status(candidate, ec);
+        if (ec == std::errc::no_such_file_or_directory ||
+            (!ec && status.type() == std::filesystem::file_type::not_found))
+            return candidate;
+        if (ec) return {};
+    }
+    return {};
+}
+
+bool replaceOutputAtomically(const std::filesystem::path& temporary,
+                             const std::filesystem::path& destination) {
+#ifdef _WIN32
+    return MoveFileExW(temporary.c_str(), destination.c_str(),
+                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+    return std::rename(temporary.c_str(), destination.c_str()) == 0;
+#endif
+}
+
+class OutputFileGuard {
+public:
+    OutputFileGuard(std::filesystem::path path, bool enabled) : path_(std::move(path)), enabled_(enabled) {}
+    OutputFileGuard(const OutputFileGuard&) = delete;
+    OutputFileGuard& operator=(const OutputFileGuard&) = delete;
+    ~OutputFileGuard() {
+        if (!enabled_ || keep_) return;
+        std::error_code ec;
+        std::filesystem::remove(path_, ec);
+    }
+    void keep() noexcept { keep_ = true; }
+private:
+    std::filesystem::path path_;
+    bool enabled_;
+    bool keep_ = false;
+};
+
+class OutputSizeMonitor {
+public:
+    OutputSizeMonitor(std::filesystem::path path, std::uint64_t limit) : path_(std::move(path)), limit_(limit) {
+        if (!limit_) return;
+        worker_ = std::thread([this] {
+            while (!stop_.load()) {
+                std::error_code ec;
+                const auto size = std::filesystem::file_size(path_, ec);
+                if (!ec && size > limit_) { exceeded_.store(true); return; }
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+        });
+    }
+    OutputSizeMonitor(const OutputSizeMonitor&) = delete;
+    OutputSizeMonitor& operator=(const OutputSizeMonitor&) = delete;
+    ~OutputSizeMonitor() { stop(); }
+    void stop() noexcept {
+        stop_.store(true);
+        if (worker_.joinable()) worker_.join();
+    }
+    bool exceeded() const noexcept { return exceeded_.load(); }
+private:
+    std::filesystem::path path_;
+    const std::uint64_t limit_;
+    std::atomic<bool> stop_{false};
+    std::atomic<bool> exceeded_{false};
+    std::thread worker_;
+};
 
 // 提取请求参数对象：缺失或非 object 时回退为空对象
 json getParams(const json& req) {
@@ -369,19 +447,44 @@ void handleQueryFeatures(const json& req, const CancelCheck& isCancelled) {
     }
 }
 
-static void runFFmpegProcessWithProbe(const std::string& task_id,
+static bool runFFmpegProcessWithProbe(const std::string& task_id,
                       const std::vector<std::string>& cmd,
                       const CancelCheck& isCancelled,
                       const std::string& output_path,
-                      bool probeInput, const ProbeResult* input_probe) {
-    if (isCancelled && isCancelled()) {
+                      bool probeInput, const ProbeResult* input_probe,
+                      int timeout_sec = 0, std::uint64_t max_output_bytes = 0,
+                      bool require_nonempty_output = false, bool cleanup_output_on_failure = false) {
+    bool initiallyCancelled = false;
+    try { initiallyCancelled = isCancelled && isCancelled(); } catch (...) { initiallyCancelled = true; }
+    if (initiallyCancelled) {
         JsonWriter::reply(task_id, false, nullptr, "任务已取消");
-        return;
+        return false;
     }
-    if (rejectSourceOverwrite(task_id, cmd)) return;
+    if (rejectSourceOverwrite(task_id, cmd)) return false;
     std::string cmd_str;
     for (auto& a : cmd) { if (!cmd_str.empty()) cmd_str += " "; cmd_str += a; }
     slog("runFFmpeg: cmd=%s", cmd_str.c_str());
+
+    // Determine memory-heavy filters from the actual argv, not action names or
+    // request metadata. Built-in graph nodes and plugins share this admission.
+    const auto bufferUsage = pluginFFmpegBufferUsage(cmd);
+    const bool needsBufferBudget = bufferUsage.video_reverse || bufferUsage.audio_reverse;
+    if (needsBufferBudget && bufferUsage.unbounded_transform_chain) {
+        JsonWriter::reply(task_id, false, nullptr,
+            "cannot bound whole-media reverse after upstream transforms or complex filter fan-out");
+        return false;
+    }
+    if (needsBufferBudget) {
+        timeout_sec = timeout_sec > 0
+            ? std::min(timeout_sec, kPluginFFmpegMaxWallTimeSeconds)
+            : kPluginFFmpegMaxWallTimeSeconds;
+        max_output_bytes = max_output_bytes > 0
+            ? std::min(max_output_bytes, kPluginFFmpegMaxOutputBytes)
+            : kPluginFFmpegMaxOutputBytes;
+        require_nonempty_output = true;
+        cleanup_output_on_failure = true;
+    }
+    if (max_output_bytes > 0 || require_nonempty_output) cleanup_output_on_failure = true;
 
     double total_duration = input_probe && input_probe->success
         ? input_probe->info.value("duration", 0.0) : 0.0;
@@ -407,11 +510,57 @@ static void runFFmpegProcessWithProbe(const std::string& task_id,
         }
     }
 
+    PluginFFmpegBufferReservation bufferReservation;
+    if (needsBufferBudget) {
+        std::string inputPath;
+        size_t inputCount = 0;
+        for (size_t i = 0; i + 1 < cmd.size(); ++i) {
+            if (cmd[i] == "-i") { inputPath = cmd[i + 1]; ++inputCount; }
+        }
+        if (inputCount != 1 || inputPath.empty()) {
+            JsonWriter::reply(task_id, false, nullptr, "cannot safely inspect input for whole-media buffering filter");
+            return false;
+        }
+        try {
+            if (!bufferReservation.acquire(inputPath, bufferUsage, isCancelled)) {
+                JsonWriter::reply(task_id, false, nullptr, "任务已取消");
+                return false;
+            }
+        } catch (const std::exception& e) {
+            JsonWriter::reply(task_id, false, nullptr, e.what());
+            return false;
+        }
+    }
+
     ProgressParser parser;
     parser.total_duration = total_duration;
 
     JsonWriter::progress(task_id, parser.stats());
     slog("runFFmpeg: starting ffmpeg process...");
+
+    if (isCancelled && isCancelled()) {
+        JsonWriter::reply(task_id, false, nullptr, "任务已取消");
+        return false;
+    }
+    auto processCommand = cmd;
+    std::filesystem::path processOutputPath;
+    const bool transactionalOutput = cleanup_output_on_failure && !output_path.empty();
+    if (!output_path.empty()) processOutputPath = u8path(output_path);
+    if (transactionalOutput) {
+        if (processCommand.empty() || processCommand.back() != output_path) {
+            JsonWriter::reply(task_id, false, nullptr, "cannot isolate FFmpeg output file");
+            return false;
+        }
+        processOutputPath = uniqueSiblingOutput(processOutputPath);
+        if (processOutputPath.empty()) {
+            JsonWriter::reply(task_id, false, nullptr, "cannot allocate temporary FFmpeg output file");
+            return false;
+        }
+        processCommand.back() = processOutputPath.u8string();
+    }
+    OutputFileGuard outputGuard(processOutputPath, transactionalOutput);
+    const auto monitorLimit = output_path.empty() ? 0 : max_output_bytes;
+    OutputSizeMonitor outputSizeMonitor(processOutputPath, monitorLimit);
 
     auto start = std::chrono::steady_clock::now();
     // 只保留最近 200 行 stderr（原实现无界累积，长转码会存几十万行只为取最后 100 行）
@@ -423,7 +572,11 @@ static void runFFmpegProcessWithProbe(const std::string& task_id,
     double last_sent_progress = -1.0;
     auto last_sent_time = start;
 
-    auto result = Subprocess::runWithProgress(cmd,
+    auto childCancelled = [&] {
+        try { return (isCancelled && isCancelled()) || outputSizeMonitor.exceeded(); }
+        catch (...) { return true; }
+    };
+    auto result = Subprocess::runWithProgress(processCommand,
         [&](const std::string& line) {
             // Bound bytes as well as line count: 200 huge lines can otherwise
             // retain gigabytes. Keep the tail, where FFmpeg reports errors.
@@ -468,7 +621,8 @@ static void runFFmpegProcessWithProbe(const std::string& task_id,
                 last_sent_time = now;
             }
         },
-        isCancelled);
+        childCancelled, timeout_sec);
+    outputSizeMonitor.stop();
 
     JsonWriter::progress(task_id, parser.stats());
     slog("runFFmpeg: done, code=%d, stderr=%zu, progress_count=%d", result.exit_code, stderr_lines.size(), progress_count);
@@ -476,49 +630,81 @@ static void runFFmpegProcessWithProbe(const std::string& task_id,
     auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - start).count() / 1000.0;
 
-    if (isCancelled && isCancelled()) {
+    bool wasCancelled = false;
+    try { wasCancelled = isCancelled && isCancelled(); } catch (...) { wasCancelled = true; }
+    if (wasCancelled) {
         JsonWriter::reply(task_id, false, nullptr, "任务已取消");
-        return;
+        return false;
     }
 
-    if (result.exit_code == 0) {
-        JsonWriter::progress(task_id, {{"progress", 100.0}, {"speed", "0.00x"}, {"remaining", "00:00:00"}});
-
-        int64_t out_size = 0;
-        if (!output_path.empty()) {
-            try { out_size = std::filesystem::file_size(u8path(output_path)); } catch (...) {}
+    const bool outputExceeded = outputSizeMonitor.exceeded();
+    std::string outputValidationError;
+    std::uint64_t out_size = 0;
+    if (result.exit_code == 0 && require_nonempty_output) {
+        if (output_path.empty()) {
+            outputValidationError = "FFmpeg output path is missing";
+        } else {
+            std::error_code ec;
+            const auto status = std::filesystem::symlink_status(processOutputPath, ec);
+            if (ec || !std::filesystem::is_regular_file(status)) {
+                outputValidationError = "FFmpeg did not create a regular output file";
+            } else {
+                out_size = std::filesystem::file_size(processOutputPath, ec);
+                if (ec) outputValidationError = "cannot inspect FFmpeg output file";
+                else if (out_size == 0) outputValidationError = "FFmpeg created an empty output file";
+                else if (max_output_bytes && out_size > max_output_bytes)
+                    outputValidationError = "FFmpeg output exceeded its byte budget";
+            }
         }
+    } else if (!output_path.empty()) {
+        std::error_code ec;
+        out_size = std::filesystem::file_size(processOutputPath, ec);
+        if (ec) out_size = 0;
+    }
+    if (result.exit_code == 0 && outputValidationError.empty() && !outputExceeded) {
+        if (transactionalOutput && !replaceOutputAtomically(processOutputPath, u8path(output_path))) {
+            JsonWriter::reply(task_id, false, nullptr, "cannot atomically replace FFmpeg output file");
+            return false;
+        }
+        JsonWriter::progress(task_id, {{"progress", 100.0}, {"speed", "0.00x"}, {"remaining", "00:00:00"}});
         JsonWriter::reply(task_id, true, {
             {"output_path", output_path},
             {"output_size", out_size},
             {"duration", elapsed},
             {"command", cmd},
         });
-    } else {
-        std::string error_msg;
+        outputGuard.keep();
+        return true;
+    }
+
+    std::string error_msg;
+    if (outputExceeded) error_msg = "FFmpeg output exceeded its byte budget";
+    else if (timeout_sec > 0 && elapsed >= timeout_sec) error_msg = "FFmpeg exceeded its wall-time budget";
+    else if (!outputValidationError.empty()) error_msg = outputValidationError;
+    else {
         size_t start_idx = stderr_lines.size() > 5 ? stderr_lines.size() - 5 : 0;
         for (size_t i = start_idx; i < stderr_lines.size(); ++i) {
             if (!error_msg.empty()) error_msg += "; ";
             error_msg += stderr_lines[i];
         }
         if (error_msg.empty()) error_msg = "退出码 " + std::to_string(result.exit_code);
-
-        json log_lines = json::array();
-        size_t log_start = stderr_lines.size() > 100 ? stderr_lines.size() - 100 : 0;
-        for (size_t i = log_start; i < stderr_lines.size(); ++i) {
-            log_lines.push_back(stderr_lines[i]);
-        }
-
-        JsonWriter::reply(task_id, false, {{"log_lines", log_lines}, {"command", cmd}}, error_msg);
     }
+
+    json log_lines = json::array();
+    size_t log_start = stderr_lines.size() > 100 ? stderr_lines.size() - 100 : 0;
+    for (size_t i = log_start; i < stderr_lines.size(); ++i) log_lines.push_back(stderr_lines[i]);
+    JsonWriter::reply(task_id, false, {{"log_lines", log_lines}, {"command", cmd}}, error_msg);
+    return false;
 }
 
-void runFFmpegProcess(const std::string& task_id,
+bool runFFmpegProcess(const std::string& task_id,
                       const std::vector<std::string>& cmd,
                       const CancelCheck& isCancelled,
                       const std::string& output_path,
-                      bool probeInput) {
-    runFFmpegProcessWithProbe(task_id, cmd, isCancelled, output_path, probeInput, nullptr);
+                      bool probeInput, int timeout_sec, std::uint64_t max_output_bytes,
+                      bool require_nonempty_output, bool cleanup_output_on_failure) {
+    return runFFmpegProcessWithProbe(task_id, cmd, isCancelled, output_path, probeInput, nullptr,
+        timeout_sec, max_output_bytes, require_nonempty_output, cleanup_output_on_failure);
 }
 
 void handleTranscode(const json& req, const CancelCheck& isCancelled) {

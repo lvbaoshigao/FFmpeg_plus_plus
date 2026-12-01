@@ -1,5 +1,6 @@
 #include "fppx_legacy.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -15,6 +16,8 @@
 #include "fppx2_format.h"
 #include "fppx_atomic_file.h"
 #include "fppx_gzip.h"
+#include "fppx_import_budget.h"
+#include "fppx_import_json.h"
 #include "fppx_validate.h"
 #include "node_registry.h"
 
@@ -52,12 +55,18 @@ bool readFileBytes(const std::string& path, std::vector<uint8_t>& out, std::stri
         err = "文件大小异常（上限 256MB）";
         return false;
     }
+    fd::reserveImportBytes(static_cast<size_t>(n));
     f.seekg(0, std::ios::beg);
     out.resize(static_cast<size_t>(n));
-    if (n > 0) f.read(reinterpret_cast<char*>(out.data()), n);
-    if (!f) {
-        err = "读取文件失败: " + path;
-        return false;
+    for (size_t offset = 0; offset < out.size();) {
+        fd::checkImportCancelled();
+        const size_t count = std::min<size_t>(32768, out.size() - offset);
+        f.read(reinterpret_cast<char*>(out.data() + offset), static_cast<std::streamsize>(count));
+        if (!f) {
+            err = "读取文件失败: " + path;
+            return false;
+        }
+        offset += count;
     }
     return true;
 }
@@ -172,8 +181,11 @@ Fppx2Result fppxLegacyExport(const json& params) {
     return r;
 }
 
-Fppx2Result fppxLegacyImport(const std::string& path) {
+Fppx2Result fppxLegacyImport(const std::string& path) try {
+    fd::ImportScope importScope;
     Fppx2Result r;
+    r.importBudgetLease = importScope.lease();
+    fd::checkImportCancelled();
     if (path.find('\0') != std::string::npos) {
         r.errors.push_back("路径不能包含 NUL 字节");
         return r;
@@ -245,13 +257,15 @@ Fppx2Result fppxLegacyImport(const std::string& path) {
     // 解压 + JSON 解析
     std::vector<uint8_t> plain;
     std::string gzErr;
-    if (!gzipDecompress(bytes.data() + dataLenOffset + 4, dataLen, plain, gzErr)) {
+    if (!gzipDecompress(bytes.data() + dataLenOffset + 4, dataLen, plain, gzErr, fd::kImportJsonLimitBytes)) {
         r.errors.push_back("配置解压失败: " + gzErr);
         return r;
     }
     json parsed;
     try {
-        parsed = fd::parseJsonBounded(plain.data(), plain.size());
+        parsed = fd::parseImportJson(plain.data(), plain.size());
+    } catch (const fd::ImportResourceError&) {
+        throw;
     } catch (const std::exception&) {
         r.errors.push_back("配置 JSON 解析失败");
         return r;
@@ -266,6 +280,7 @@ Fppx2Result fppxLegacyImport(const std::string& path) {
         // 注册表覆盖全部 PipelineStepType 名 + 门（门在旧格式 JSON 里 type 也是 start）
         std::set<std::string> uuids;
         for (const auto& n : parsed["nodes"]) {
+            fd::checkImportCancelled();
             if (!n.is_object()) {
                 r.errors.push_back("配置节点必须是 JSON 对象");
                 continue;
@@ -293,7 +308,8 @@ Fppx2Result fppxLegacyImport(const std::string& path) {
         if (!r.errors.empty()) return r;
         // 图语义校验（导入侧只警告不阻断？与旧版行为不同——旧版不校验。
         // 为兼容旧行为：这里只跑张冠李戴级别检查，语义错误由 GUI GraphExecutor 报）
-        r.graph = parsed;
+        fd::checkImportCancelled();
+        r.graph = std::move(parsed);
         r.success = true;
         return r;
     }
@@ -301,9 +317,13 @@ Fppx2Result fppxLegacyImport(const std::string& path) {
     // 旧版非节点编辑器载荷（旧 Dart 行为：存入 legacyConfig 由 GUI 拒绝）。
     // 这里必须给错误：否则 success=true + graph=null，GUI 只能显示一句笼统的
     // "导入失败"（errors 为空）或直接打开一张空图。
-    r.legacy = parsed;
+    r.legacy = std::move(parsed);
     r.errors.push_back("该配置不是节点编辑器格式（mode=" + std::to_string(static_cast<int>(mode)) +
                        "），无法导入");
+    return r;
+} catch (const fd::ImportResourceError& e) {
+    Fppx2Result r;
+    r.errors.push_back(e.what());
     return r;
 }
 

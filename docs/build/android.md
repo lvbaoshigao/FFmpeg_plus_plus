@@ -63,7 +63,9 @@ bash build/android/build_apk.sh
 
 脚本会从 dist 同步原生组件到 jniLibs、解析 pub 依赖、配置 SDK 路径、处理仓库内定义的插件补丁，再执行 Gradle Release 构建。
 
-该脚本会检查 FFmpeg 是否包含 `h264_mediacodec` 标识。Android 当前提供 H.264 / HEVC MediaCodec 相关选项，其实际可用性取决于设备与编译能力。
+该脚本会检查 FFmpeg 是否包含 `h264_mediacodec` 标识，并检查后端的插件入口及 WAMR 可用性标识。原生构建显式开启 `FFMPEGPP_ENABLE_PLUGINS=ON`；旧产物或关闭运行时的产物会在 APK 打包前被拒绝，须重建原生组件，不能仅重跑 Flutter。该静态标识检查不替代设备运行验证。
+
+Android 提供 H.264 / HEVC MediaCodec 选项，实际可用性取决于设备与 FFmpeg 编译能力。插件支持来自 beta2 标签之后的开发提交，见[版本与迁移](../reference/versions.md)。
 
 APK 目标路径：
 

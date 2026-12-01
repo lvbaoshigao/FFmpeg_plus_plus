@@ -1,5 +1,7 @@
 # 插件系统（实验性）
 
+以下说明对应[当前开发工作区](../reference/versions.md)。插件系统及文中扩展在已发布 beta2 标签之后引入；示例清单中的 `app_version` 是声明约束，不能当作 beta2 已包含这些能力的证明。
+
 插件通过 WebAssembly 计算和声明式配置扩展 FFmpeg++。先在 **设置 → 实验性功能 → 插件系统** 打开开关；默认关闭。打开后，桌面端从左侧栏进入，移动端从底部导航进入。
 
 插件页可以导入插件包、查看详情与权限、启用/禁用/卸载、回滚可用的旧版本，并在新增入口导出完整开发 SDK。插件可展示作者名称和自定义图标。安装后的插件保持禁用；启用前须确认来源与风险提示，预览版还需确认稳定性提示。文件与网络权限默认不授予，由使用者逐项选择。
@@ -11,11 +13,13 @@
 ## 从示例开始
 
 - [编译、导入并运行音频增益节点与 C/C++ 媒体节点](./getting-started.md)
+- [插件开发流程](./development.md)与 [SDK 构建、测试、发布及下载包边界](./sdk.md)
 - [清单、WASM ABI、执行能力与宿主 UI API](./api.md)
 - [主题配置与 AI 目录导入](./contributions.md)
 - [权限、资源限制、依赖与升级](./security.md)
+- [宿主内部架构](./architecture.md)（维护者参考）
 
-可下载 [Audio Gain 预编译示例](/examples/plugin-demo.fppplugin)、[Video Flip 预编译示例](/examples/video-flip.fppplugin)、[Media Toolkit 三节点示例](/examples/media-toolkit.fppplugin) 和 [主题/AI 数据包示例](/examples/plugin-theme-ai.fppplugin)。示例故意标记为预览版以展示确认流程；请先使用可重复生成的测试媒体验证输出。
+可下载 [Audio Gain 预编译示例](/examples/plugin-demo.fppplugin)、[Video Flip 预编译示例](/examples/video-flip.fppplugin)、[Media Toolkit 三节点示例](/examples/media-toolkit.fppplugin) 和 [主题/AI 数据包示例](/examples/plugin-theme-ai.fppplugin)。这些是保留的基础演示产物，故意标记为预览版以展示确认流程；Media Toolkit 和主题/AI 包尚未包含当前 SDK 的部分扩展，具体差异见 [SDK 文档](./sdk.md#历史下载产物)。验证新增协议时请从当前 SDK 构建，运行前先使用可重复生成的测试媒体。
 
 ## 能力边界
 

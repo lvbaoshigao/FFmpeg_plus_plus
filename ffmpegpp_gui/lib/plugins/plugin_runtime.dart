@@ -21,6 +21,15 @@ class PluginHostLocale {
   Map<String, dynamic> toJson() => {'language': language, 'locale': locale};
 }
 
+/// Host feature negotiation. These names never grant file or network access.
+class PluginHostCapabilities {
+  static const supported = pluginSupportedCapabilities;
+
+  static Map<String, dynamic> toJson() => {
+    'capabilities': supported.toList()..sort(),
+  };
+}
+
 /// The sole executable boundary. Native backends enforce WASM memory/fuel/time.
 abstract class PluginRuntime {
   Future<Map<String, dynamic>> invoke(

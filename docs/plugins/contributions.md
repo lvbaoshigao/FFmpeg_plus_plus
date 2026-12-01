@@ -1,101 +1,41 @@
-# 主题与 AI 配置协议
+# 主题与 AI 配置开发
 
-两种贡献都由清单中的独立白名单协议解析。它们不接收 AppConfig、AiProfile 或 ThemeData 的引用；安装时不会自动更改用户设置。只含数据贡献时可省略 WASM module。
+本页描述[当前开发工作区](../reference/versions.md)的数据贡献流程。主题与 AI 目录由独立白名单协议解析，字段、示例和 Schema 集中在 [API 参考](./api.md#主题与-ai-贡献字段)。插件不会获得宿主 AppConfig、AiProfile、ThemeData 或凭据引用，安装时也不自动更改用户设置。
 
-SDK 的 theme-ai 数据包可直接构建，无需编译器：
+只含数据贡献的包可以省略模块。在**解压后的 SDK 根目录**（仓库对应 `plugin_sdk/`）构建 theme-ai 示例，无需编译器：
 
 ~~~sh
 python3 tools/build_plugin.py --example examples/theme-ai --output dist/theme-ai.fppplugin
 ~~~
 
-或下载 [已打包示例](/examples/plugin-theme-ai.fppplugin)，在插件页导入、启用后分别预览并确认主题与 AI 导入。示例 AI 端点和模型是占位演示，不代表真实服务，使用前应在正常 AI 设置中修改。
+生成后在插件页导入、启用，再分别预览并确认主题与 AI 导入。也可下载[历史主题/AI 示例](/examples/plugin-theme-ai.fppplugin)演示基础玻璃主题和目录导入；该包尚未包含当前 SDK 新增的背景透明度与移动主题字段，不携带壁纸。它的清单版本范围不证明 beta2 已发布插件功能，下载与源码的具体边界见 [SDK 文档](./sdk.md#历史下载产物)。
 
 ## 主题预设
 
-放入 manifest.themes 数组：
+从 SDK 的数据包示例修改主题身份、名称与外观 token，按 [API 的主题预设](./api.md#主题预设)保持白名单格式。宿主把这些 token 应用到已有渲染器，液态玻璃值用于选择宿主已实现的效果；新增渲染器需要修改宿主。
 
-~~~json
-{
-  "kind":"ffmpegpp.theme",
-  "schema_version":1,
-  "id":"demo-glass",
-  "name":{"zh":"示例玻璃主题","en":"Demo Glass"},
-  "values":{
-    "use_theme_color":true,
-    "theme_color":"#FF3870B8",
-    "theme_color2":null,
-    "card_style":"liquid",
-    "nav_style":"liquid",
-    "pill_style":"liquid",
-    "menu_style":"liquid"
-  }
-}
-~~~
+在应用中先查看差异，取消时应保持原配置，确认后再检查外观。主题不修改字体、亮暗模式、动态取色、GPU 兼容或无障碍偏好。安装、启用与应用主题是不同动作；重复应用前应检查用户已经修改的设置。
 
-name 可使用非空字符串或语言对象。values 只允许下列字段：
+## 壁纸与移动主题
 
-| 字段 | 值 |
-| --- | --- |
-| theme_color、theme_color2 | #AARRGGBB，强调色 AA 必须为 FF；theme_color2 可为 null 以取消渐变 |
-| border_color | #AARRGGBB |
-| use_theme_color、glass_follow_theme、border_enabled | 布尔值 |
-| card_style、nav_style、pill_style、menu_style | theme / liquid / blur / gray |
-| glass_effect | liquid / blur / none |
-| dropdown_appearance | theme / liquid / frosted / highlight / gray |
-| selection_indicator_style | theme / liquid / blur / outline |
-| settings_glass_mode | follow / frosted / solid |
-| canvas_bg | global / gray / black / white |
-| card_opacity、glass_clarity、glass_light_pos | 0 到 1 |
-| glass_blur | 0 到 30 |
-| glass_highlight | 0 到 1.6 |
-| glass_edge | 0 到 2 |
-| theme_tone | 0 到 0.8 |
-| border_width | 0.5 到 4 |
+使用[壁纸扩展字段](./api.md#壁纸与移动主题)时，声明对应必需能力，将真实的静态 PNG/JPEG/WebP 放在清单引用的包内路径，并检查 ZIP 内容。当前 SDK 构建工具不会自动收集主题壁纸，只会打包清单、模块和声明图标；添加壁纸的包需自行将资源连同清单打包为 ZIP，根目录保留清单。
 
-颜色或数值非法、包含未知键会拒绝导入。主题不修改字体、亮暗模式、动态取色、GPU 兼容或无障碍偏好。宿主把这些 token 应用到已有渲染器，因此 liquid 表示选择现有液态玻璃效果；插件不能直接创建新的 Flutter Theme 或运行任意着色器。
+插件包的每个文件都受 8 MiB 限制，不能因为壁纸处理层接受至多 16 MiB 就放入更大的图片。所有包与解码预算见[安全说明](./security.md#壁纸主题)。确认前只在内存预览；解码或优化失败会拒绝，不复制原图回退。
+
+用户确认后，宿主写入自己持有的背景副本。禁用或卸载插件不会删除这个已应用副本，也不覆盖用户之后修改的背景。发布前检查取消预览、确认应用、禁用与卸载后的结果。背景透明度与移动主题只使用宿主现有设置，不授予任意配置写入能力。
 
 ## AI 目录结构
 
-放入 manifest.ai_configs 数组：
+供应商和模型结构见 [API 的 AI 目录](./api.md#ai-目录结构)。目录身份表示配置来源，供应商的 source_id 与本机生成的身份不同。先用占位端点构造目录，导入前验证名称、协议、端点、请求方式及模型条目；解析本身不进行网络请求。
 
-~~~json
-{
-  "kind":"ffmpegpp.ai-config",
-  "schema_version":1,
-  "bundle_id":"org.example.models",
-  "name":{"zh":"示例目录","en":"Example Catalog"},
-  "profiles":[{
-    "source_id":"sample-provider",
-    "profile":{
-      "name":"Example Provider",
-      "provider":"openai",
-      "api_url":"https://api.example.org/v1",
-      "api_path":"/chat/completions",
-      "model":"example-chat-model",
-      "models":[{
-        "id":"example-chat-model",
-        "display_name":"Example Chat Model",
-        "capabilities":["chat"],
-        "input_modalities":["text"],
-        "output_modalities":["text"],
-        "context_window":8192,
-        "max_tokens":2048
-      }]
-    }
-  }]
-}
-~~~
-
-bundle_id 标识目录来源，source_id 标识该目录中的供应商项，与本机供应商 UUID 不同。供应商支持 openai 或 anthropic 协议，以及白名单字段 name、api_url、api_path、use_responses_api、model、group、context_window、max_tokens、temperature、models。models 必须是数组，条目复用现有模型元数据字段：id、display_name、enabled、capabilities、input_modalities、output_modalities、context_window、max_tokens、temperature、top_p。宿主校验能力/模态枚举、有限数值与上限；每个供应商最多 1024 个模型，单个目录最多 4096 个模型。
+SDK 示例中的 AI 端点与模型是虚构演示，不代表真实服务。使用前在正常 AI 设置中修改服务信息，凭据通过宿主原有设置和安全存储管理，不能写进插件包或让插件读取。
 
 ## 预览、新增和合并
 
-1. 解析并验证目录，不进行网络请求。
-2. 展示将新增的供应商/模型数量及字段变化。
-3. 默认新增为本机独立配置，生成本机身份，并保持 disabled；不会切换当前活动供应商。
-4. 用户可明确将 source_id 映射到一个本机供应商作为合并目标。宿主要求协议、端点和请求方式一致；合并仅添加缺失模型，保留既有模型设置、用户配置和凭据。存在自定义请求头或代理的目标不能作为含义不明的合并对象。
-5. 预览后本机配置若已变化，旧导入计划会被拒绝，需要重新预览。
+1. 导入时先解析验证目录，查看新增供应商/模型数量与字段差异。
+2. 默认新增为本机独立配置，生成本机身份并保持禁用，不切换当前活动供应商。
+3. 若需要合并，明确将目录中的供应商映射到本机目标。宿主要求协议、端点与请求方式一致；自定义请求头或代理会使目标不能合并。
+4. 合并只添加缺失模型，保留既有模型设置、用户配置与凭据。
+5. 预览后本机配置发生变化时，旧计划会被拒绝，需要重新预览。
 
-api_key、api_keys、custom_headers、proxy_url 和其他非白名单字段不能随插件目录导入，也不能让插件读取本机凭据。AI 设置中的密钥继续由已有安全存储管理。配置导入成功不代表端点或模型可用；用户还需检查服务信息、凭据与网络环境。
-
-卸载插件不会自动撤销用户已确认导入的独立 AI 配置或主题设置，避免误删用户后续编辑。可以在正常设置中编辑、删除或更换这些结果。
+导入成功不代表服务端点、凭据、模型或网络可用，仍需在正常 AI 设置中验证。卸载插件不会撤销用户已确认导入的独立 AI 配置或主题设置；用户可在正常设置中编辑、删除或更换，避免误删后续编辑。

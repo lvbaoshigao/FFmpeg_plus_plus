@@ -1,5 +1,7 @@
 # 2.13 完整处理流程实例
 
+> 本页按当前开发工作区行为说明；新增能力不自动等同于已发布 beta2，版本证据见[版本参考](/reference/versions)。
+
 本页实例均采用串行数据链，节点名称与工具箱一致。通用节点须选择媒体类型。每例应先使用短素材验证结果，再处理正式文件。
 
 ## 例一：截取20秒、转换为25 fps并应用画面淡入淡出
@@ -86,6 +88,6 @@
 
 ## 源码核对
 
-实例使用的节点类型见[当前目录](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/models/node_picker_options.dart#L9-L61)，跨媒体端口见[输入类型](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/models/models.dart#L960-L1014)，可视化和图片链有[回归测试](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/test/node_picker_test.dart#L476-L503)，条件末步例外见[执行器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/graph_executor.dart#L960-L984)。各字段初值见对应[视频](video.md)、[音频](audio.md)、[图片与通用](image-common.md)参考。
+实例使用的节点类型见[当前目录](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/models/node_picker_options.dart)，跨媒体端口见[输入类型](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/models/models.dart)，可视化和图片链有[回归测试](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/test/node_picker_test.dart)，条件末步例外见[执行器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/graph_executor.dart)。各字段初值见对应[视频](video.md)、[音频](audio.md)、[图片与通用](image-common.md)参考。
 
 [上一节：保存与交换](saving.md) · [返回本章目录](index.md)

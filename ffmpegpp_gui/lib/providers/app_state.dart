@@ -12,7 +12,9 @@ import 'package:uuid/uuid.dart';
 import '../models/models.dart';
 import '../platform/app_platform.dart';
 import '../plugins/plugin_execution.dart';
+import '../plugins/plugin_file_context.dart';
 import '../plugins/plugin_manager.dart';
+import '../plugins/plugin_node_catalog.dart';
 import '../services/android_platform.dart';
 import '../services/audio_visualization.dart';
 import '../services/backend_client.dart';
@@ -140,6 +142,7 @@ class AppState extends ChangeNotifier {
       _safeNotify();
     }
   }
+
   // 媒体库指纹：项目页用 Selector 订阅它，替代「订阅整个 AppState」。
   // 只聚合媒体库相关的可变状态（视频/容器数量、探测状态、语言），
   // 因此进度心跳、日志、任务等无关 notifyListeners 不会触发项目页重建。
@@ -381,8 +384,11 @@ class AppState extends ChangeNotifier {
 
     if (message.length > _maxLogMessageChars) {
       const marker = '[...truncated...]\n';
-      message = marker +
-          message.substring(message.length - _maxLogMessageChars + marker.length);
+      message =
+          marker +
+          message.substring(
+            message.length - _maxLogMessageChars + marker.length,
+          );
     }
     _logEntries.add(
       LogEntry(timestamp: DateTime.now(), message: message, category: cat),
@@ -805,7 +811,8 @@ class AppState extends ChangeNotifier {
       final capabilities = await backend.pluginCapabilities();
       _pluginExecutionCapabilities =
           PluginExecutionCapabilities.fromBackendResponse(capabilities);
-      final supported = capabilities['success'] == true &&
+      final supported =
+          capabilities['success'] == true &&
           capabilities['data']?['available'] == true;
       if (!supported) {
         addLog(
@@ -839,15 +846,23 @@ class AppState extends ChangeNotifier {
       try {
         final support = await getApplicationSupportDirectory();
         if (_disposed) return;
-        final root = Directory('${support.path}${Platform.pathSeparator}plugins');
+        final root = Directory(
+          '${support.path}${Platform.pathSeparator}plugins',
+        );
         await root.create(recursive: true);
         if (_disposed) return;
         _pluginRoot = root;
         final manager = PluginManager(
           root: root,
-          runtime: CallbackPluginRuntime((modulePath, entry, request, limits) async {
-            final timeoutSeconds =
-                ((limits.timeMs * 17 + 999) ~/ 1000).clamp(2, 90).toInt();
+          runtime: CallbackPluginRuntime((
+            modulePath,
+            entry,
+            request,
+            limits,
+          ) async {
+            final timeoutSeconds = ((limits.timeMs * 17 + 999) ~/ 1000)
+                .clamp(2, 90)
+                .toInt();
             final response = await backend.invokePlugin(
               modulePath: modulePath,
               entry: entry,
@@ -857,7 +872,8 @@ class AppState extends ChangeNotifier {
             );
             if (response['success'] != true) {
               throw PluginException(
-                response['error'] as String? ?? 'WebAssembly plugin execution failed.',
+                response['error'] as String? ??
+                    'WebAssembly plugin execution failed.',
                 code: 'runtime_failure',
               );
             }
@@ -1966,6 +1982,20 @@ class AppState extends ChangeNotifier {
       addLog('节点图中未找到完整的 源文件→输出 任务', category: 'error');
       return;
     }
+    // Only compression graphs need the stricter reservation: keeping legacy
+    // naming unchanged elsewhere avoids surprising unrelated task behavior.
+    final hasCompression = plans.any(
+      (plan) => plan.steps.any((step) => step.action == 'media_compress'),
+    );
+    final reservedOutputs = hasCompression
+        ? _tasks
+              .expand(
+                (task) =>
+                    _pipelineOutputPaths(task.pipelineCalls, task.outputPath),
+              )
+              .map(_outputPathKey)
+              .toSet()
+        : <String>{};
     for (var i = 0; i < plans.length; i++) {
       final plan = plans[i];
       final outputPath = GraphExecutor.resolveOutputPath(plan, video, config);
@@ -2022,7 +2052,7 @@ class AppState extends ChangeNotifier {
         (call) =>
             call.action == 'audio_spectrum' || call.action == 'audio_waveform',
       );
-      if (visualizesAudio) {
+      if (visualizesAudio && !hasCompression) {
         final reserved = AudioVisualization.uniqueOutput(
           effectiveOutput,
           _tasks.map((task) => task.outputPath),
@@ -2034,6 +2064,35 @@ class AppState extends ChangeNotifier {
           last.params['output_dir'] = reserved;
         }
         effectiveOutput = reserved;
+      }
+      if (hasCompression) {
+        // Reserve actual outputs after the builder has corrected extensions,
+        // including every public iteration of a final loop. Rename only the
+        // terminal template; runtime loop/input rewrites then stay consistent.
+        final last = calls.lastWhere((call) => call.action != '_cleanup');
+        final key = last.params['output'] is String
+            ? 'output'
+            : last.params['output_dir'] is String
+            ? 'output_dir'
+            : null;
+        if (key == null) {
+          addLog('任务 ${i + 1} 缺少实际输出路径，已跳过', category: 'error');
+          continue;
+        }
+        final template = effectiveOutput;
+        var suffix = 1;
+        var outputs = _pipelineOutputPaths(calls, effectiveOutput);
+        while (outputs.any(
+          (path) =>
+              reservedOutputs.contains(_outputPathKey(path)) ||
+              FileSystemEntity.typeSync(path, followLinks: false) !=
+                  FileSystemEntityType.notFound,
+        )) {
+          effectiveOutput = _numberedOutputPath(template, ++suffix);
+          last.params[key] = effectiveOutput;
+          outputs = _pipelineOutputPaths(calls, effectiveOutput);
+        }
+        reservedOutputs.addAll(outputs.map(_outputPathKey));
       }
       final label = plans.length > 1
           ? '${video.filename} [任务${i + 1}]'
@@ -2124,7 +2183,10 @@ class AppState extends ChangeNotifier {
       _runInputs[run] = task;
       _cancelledTaskIds.remove(task.id);
       _runningTaskIds.add(task.id);
-      _tasks[pi] = task.copyWith(status: TaskStatus.processing);
+      _tasks[pi] = task.copyWith(
+        status: TaskStatus.processing,
+        clearOutputResult: true,
+      );
       _tasksNotify();
       _scheduleTaskPersist();
       addLog('开始处理: ${task.filename}', category: 'info');
@@ -2342,6 +2404,7 @@ class AppState extends ChangeNotifier {
         final d = resp['data'] as Map<String, dynamic>?;
         _tasks[fi] = _tasks[fi].copyWith(
           status: TaskStatus.completed,
+          outputOutcome: TaskOutputOutcome.produced,
           progress: 100,
           // 完成态把每步进度补满 1.0：后端只为流式步骤发进度事件，快速步骤
           // （清理/移动等）可能停在 0，UI 上会出现「完成了但最后一段是空的」
@@ -2393,6 +2456,7 @@ class AppState extends ChangeNotifier {
       'video_fade',
       'image_convert',
       'image_compress',
+      'media_compress',
       'metadata_strip',
       'image_crop',
       'image_rotate',
@@ -2472,6 +2536,8 @@ class AppState extends ChangeNotifier {
     //   · 链式累积（accumulate：本轮输入 = 上一轮输出）
     //   · 失败策略与重试（透传给执行层）
     final expandedCalls = <BackendCall>[];
+    final hasDeclaredTerminals = realCalls.any((call) => call.terminalOutput);
+    final latestProducerFor = <String, String>{};
     // Only intermediates are cleaned up. Every iteration of the final step
     // produces a public output; the last one retains the original path.
     // Earlier loop groups still feed their final iteration into the next step.
@@ -2496,6 +2562,7 @@ class AppState extends ChangeNotifier {
             call.useVars && group.any((gc) => _hasIterationVar(gc.params));
         // 链式累积：上一轮该组的最终产物，作为本轮第一条 call 的输入
         String? carryInput;
+        String? carryProducer;
 
         // Duplicate the entire group N times, rewriting input/output paths
         for (var li = 0; li < total; li++) {
@@ -2508,7 +2575,8 @@ class AppState extends ChangeNotifier {
             final gc = group[gi];
             final p = gc.params;
             final isTaskOutput =
-                j == realCalls.length && gi == group.length - 1;
+                gc.terminalOutput ||
+                (j == realCalls.length && gi == group.length - 1);
             var loopParams = Map<String, dynamic>.from(p);
             if (call.useVars) {
               // 变量替换放在最前面：output / output_dir / input 的统一按替换后的
@@ -2555,14 +2623,33 @@ class AppState extends ChangeNotifier {
               BackendCall(
                 action: gc.action,
                 params: loopParams,
+                producerId: gc.producerId == null
+                    ? null
+                    : '${gc.producerId}@$li',
+                dependencyIds: [
+                  for (final dep in gc.dependencyIds)
+                    latestProducerFor[dep] ?? dep,
+                  if (call.accumulate && gi == 0 && carryProducer != null)
+                    carryProducer,
+                ],
+                terminalOutput:
+                    gc.terminalOutput ||
+                    (!hasDeclaredTerminals && isTaskOutput),
                 blockId: gc.blockId, // 仅用于日志/排查定位所属逻辑块
                 // 失败的「跳过 / 中止」与重试次数随 call 一起进执行层
                 errorPolicy: gc.errorPolicy,
                 retries: gc.retries,
               ),
             );
+            if (gc.producerId != null) {
+              latestProducerFor[gc.producerId!] =
+                  expandedCalls.last.producerId!;
+            }
           }
-          if (call.accumulate) carryInput = iterTailOutput;
+          if (call.accumulate) {
+            carryInput = iterTailOutput;
+            carryProducer = expandedCalls.last.producerId;
+          }
         }
         ci2 = j;
       } else {
@@ -2572,19 +2659,50 @@ class AppState extends ChangeNotifier {
             action: call.action,
             params: call.useVars && call.blockId != null
                 ? _substituteIterationVars(
-                    call.params,
-                    call.loopIndexBase,
-                    0,
-                    1,
-                  ) as Map<String, dynamic>
+                        call.params,
+                        call.loopIndexBase,
+                        0,
+                        1,
+                      )
+                      as Map<String, dynamic>
                 : Map<String, dynamic>.from(call.params),
+            producerId: call.producerId == null ? null : '${call.producerId}@0',
+            dependencyIds: [
+              for (final dep in call.dependencyIds)
+                latestProducerFor[dep] ?? dep,
+            ],
+            terminalOutput:
+                call.terminalOutput ||
+                (!hasDeclaredTerminals && ci2 == realCalls.length - 1),
             loopCount: call.loopCount,
             loopMode: call.loopMode,
             errorPolicy: call.errorPolicy,
             retries: call.retries,
           ),
         );
+        if (call.producerId != null) {
+          latestProducerFor[call.producerId!] = expandedCalls.last.producerId!;
+        }
         ci2++;
+      }
+    }
+    // Legacy persisted plans have no explicit IDs. Infer only real file consumers
+    // and retain the latest producer for reused loop paths.
+    final producerForPath = <String, String>{};
+    for (var index = 0; index < expandedCalls.length; index++) {
+      final call = expandedCalls[index];
+      call.producerId ??= 'legacy:$index';
+      call.dependencyIds = {
+        ...call.dependencyIds,
+        for (final input in [
+          call.params['input'],
+          ...?((call.params['files'] as List?)?.whereType<String>()),
+        ])
+          ?producerForPath[input],
+      }.toList();
+      for (final path in [call.params['output'], call.params['output_dir']]) {
+        if (path is String && path.isNotEmpty)
+          producerForPath[path] = call.producerId!;
       }
     }
     // 循环中间产物与正常临时文件一起清理（成功/失败路径都会执行 _cleanupTempFiles）
@@ -2663,6 +2781,10 @@ class AppState extends ChangeNotifier {
     // 扩展名，下游 input 需要跟随最近一个实际产物，而非只看紧邻上一步（否则中间有不消费
     // input 的步骤时链路断裂，第三步指向不存在的旧路径）。
     final actualOutputFor = <String, String>{};
+    final outputAvailable = <String, bool>{};
+    final noOutputReasons = <String, String>{};
+    final producedTerminalOutputs = <String>[];
+    var hadContinuedFailure = false;
     for (var ci = 0; ci < expandedCalls.length; ci++) {
       // Cancelled identities never start another step.
       if (!_ownsRun(taskId, run) ||
@@ -2671,6 +2793,26 @@ class AppState extends ChangeNotifier {
         break;
       }
       final call = expandedCalls[ci];
+      final blockedBy = call.dependencyIds
+          .where((id) => outputAvailable[id] == false)
+          .toList();
+      if (blockedBy.isNotEmpty) {
+        outputAvailable[call.producerId!] = false;
+        final reason = blockedBy
+            .map((id) => noOutputReasons[id])
+            .whereType<String>()
+            .firstOrNull;
+        if (reason != null) noOutputReasons[call.producerId!] = reason;
+        final index = _tasks.indexWhere((task) => task.id == taskId);
+        if (index >= 0) {
+          final progresses = List<double>.from(_tasks[index].callProgresses);
+          progresses[ci] = 1;
+          _tasks[index] = _tasks[index].copyWith(callProgresses: progresses);
+          _tasksNotify();
+        }
+        addLog('步骤 ${ci + 1} 无输入产物，已停止此依赖分支', category: 'info');
+        continue;
+      }
       // 沿执行链向前查找：若本步 input 等于某步「计划 output」且那一步改写了实际产物，
       // 则用实际产物路径替换（中间有「不消费/不产出」的步骤也不会断裂）。
       final inp = call.params['input'];
@@ -2815,6 +2957,21 @@ class AppState extends ChangeNotifier {
             case 'image_convert':
               resp = await _runImageConvert(run, p);
               break;
+            case 'media_compress':
+              resp = await backend.mediaCompress(
+                task.id,
+                input: p['input'] as String,
+                output: p['output'] as String,
+                level: p['level'] as String? ?? 'balanced',
+              );
+              final compressionData = resp['data'];
+              if (resp['success'] == true && compressionData is Map) {
+                final reason = compressionData['reason'];
+                if (reason is String && reason.isNotEmpty) {
+                  addLog(reason, category: 'info');
+                }
+              }
+              break;
             case 'image_compress':
               // 图片压缩与图片转换共用执行器（质量/格式语义完全一致），
               // 只把日志标签区分开，便于在任务日志里看出是压缩节点。
@@ -2951,6 +3108,8 @@ class AppState extends ChangeNotifier {
             'pipeline.step.skip',
             details: {'stepIndex': ci + 1},
           );
+          outputAvailable[call.producerId!] = false;
+          hadContinuedFailure = true;
           addLog(
             '步骤 ${ci + 1} 失败，已按「跳过继续」策略忽略: ${resp['error']}',
             category: 'warning',
@@ -2976,6 +3135,22 @@ class AppState extends ChangeNotifier {
         }
         await _cleanupTempFiles(cleanupCalls);
         return;
+      }
+      final isNone = resp['_output_none'] == true;
+      outputAvailable[call.producerId!] = !isNone;
+      if (isNone) {
+        noOutputReasons[call.producerId!] = resp['_output_reason'] as String;
+        addLog(
+          '步骤 ${ci + 1} 成功但无产物: ${resp['_output_reason']}',
+          category: 'info',
+        );
+      } else if (call.terminalOutput) {
+        final path =
+            resp['_actual_output'] ??
+            call.params['output'] ??
+            call.params['output_dir'];
+        if (path is String && path.isNotEmpty)
+          producedTerminalOutputs.add(path);
       }
       // 标记当前步骤为完成
       final fiDone = _tasks.indexWhere((t) => t.id == taskId);
@@ -3017,14 +3192,23 @@ class AppState extends ChangeNotifier {
       }
     }
 
-    final finalOutput = expandedCalls.isEmpty
-        ? task.outputPath
-        : (expandedCalls.last.params['output'] ??
-                      expandedCalls.last.params['output_dir'])
-                  as String? ??
-              task.outputPath;
+    final hasOutput = producedTerminalOutputs.isNotEmpty;
+    final noneReason = noOutputReasons.values.toSet().join('; ');
+    if (!hasOutput &&
+        _ownsRun(taskId, run) &&
+        (noneReason.isEmpty || hadContinuedFailure)) {
+      await _cleanupTempFiles(cleanupCalls);
+      throw const FormatException(
+        'Pipeline did not produce an output or an explicit successful no-output result.',
+      );
+    }
+    // Preserve the planned destination for retry, but never inspect/open it when
+    // this invocation explicitly produced nothing. It may contain an older file.
+    final finalOutput = hasOutput
+        ? producedTerminalOutputs.last
+        : task.outputPath;
     var effectiveOutput = actualOutputFor[finalOutput] ?? finalOutput;
-    if (publicOutput != null && _ownsRun(taskId, run)) {
+    if (hasOutput && publicOutput != null && _ownsRun(taskId, run)) {
       effectiveOutput = await AudioVisualization.publish(
         effectiveOutput,
         publicOutput,
@@ -3036,7 +3220,9 @@ class AppState extends ChangeNotifier {
         fi3 >= 0 &&
         !_cancelRequested &&
         _isLiveStatus(_tasks[fi3].status)) {
-      final outSize = await _measureOutputSize(effectiveOutput);
+      final outSize = hasOutput
+          ? await _measureOutputSize(effectiveOutput)
+          : null;
       // [FIX 收尾下标必须在 await 之后重新解析] _measureOutputSize 是**异步**目录
       // 遍历 + 逐项 length()（帧提取可能产出上万张 PNG，耗时可达数秒）。这段窗口
       // 里用户完全可以：① removeTask / clearCompletedTasks / clearAllTasks 让列表
@@ -3057,6 +3243,11 @@ class AppState extends ChangeNotifier {
             _tasks[fiDone].callProgresses.length,
             1.0,
           ),
+          clearOutputSize: !hasOutput,
+          outputOutcome: hasOutput
+              ? TaskOutputOutcome.produced
+              : TaskOutputOutcome.none,
+          outputReason: hasOutput ? null : noneReason,
           outputSize: outSize,
           outputPath: effectiveOutput,
         );
@@ -3266,12 +3457,24 @@ class AppState extends ChangeNotifier {
       final timeline = await _probeVideoTimeline(run, input);
       run.throwIfCancelled();
       final options = GraphExecutor.videoOptionsForPath(output);
+      Directory? reverseStagingDirectory;
       final args = reverse
-          ? timeline.reverseArguments(
-              input: input,
-              output: output,
-              options: options,
-            )
+          ? (() {
+              timeline.estimateReverseBufferedBytes();
+              final destination = File(output);
+              _ensureOutputDir(output);
+              final stagingDirectory = destination.parent.createTempSync(
+                '.ffmpegpp-reverse-',
+              );
+              reverseStagingDirectory = stagingDirectory;
+              final stagedOutput =
+                  '${stagingDirectory.path}/${destination.uri.pathSegments.last}';
+              return timeline.reverseArguments(
+                input: input,
+                output: stagedOutput,
+                options: options,
+              );
+            })()
           : VideoTimeline.fadeArguments(
               input: input,
               output: output,
@@ -3284,14 +3487,30 @@ class AppState extends ChangeNotifier {
               ),
             );
       _ensureOutputDir(output);
-      return await _runFfmpegWithProgress(
-        run,
-        taskId,
-        args,
-        reverse ? '视频倒放' : '视频淡入淡出',
-        totalDuration: timeline.videoDuration,
-        callIndex: callIndex,
-      );
+      try {
+        return await _runFfmpegWithProgress(
+          run,
+          taskId,
+          args,
+          reverse ? '视频倒放' : '视频淡入淡出',
+          totalDuration: timeline.videoDuration,
+          callIndex: callIndex,
+          wallTimeLimit: reverse ? const Duration(seconds: 600) : null,
+          outputByteLimit: reverse ? 512 * 1024 * 1024 : null,
+          publishOutput: reverse
+              ? (temporary) => AudioVisualization.publish(
+                  temporary,
+                  output,
+                  checkCancelled: run.throwIfCancelled,
+                )
+              : null,
+        );
+      } finally {
+        if (reverseStagingDirectory != null &&
+            reverseStagingDirectory!.existsSync()) {
+          await reverseStagingDirectory!.delete(recursive: true);
+        }
+      }
     } on TaskProcessCancelled {
       rethrow;
     } on FormatException catch (error) {
@@ -3655,6 +3874,9 @@ class AppState extends ChangeNotifier {
     String label, {
     double? totalDuration,
     int? callIndex,
+    Duration? wallTimeLimit,
+    int? outputByteLimit,
+    Future<String> Function(String temporaryOutput)? publishOutput,
   }) async {
     var pendingLine = '';
     void consume(String chunk) {
@@ -3671,8 +3893,42 @@ class AppState extends ChangeNotifier {
       }
     }
 
+    Timer? wallTimer;
+    Timer? outputMonitor;
+    String? budgetError;
+    final monitoredOutput = args.isEmpty ? null : File(args.last);
+    void stopBudgetMonitors() {
+      wallTimer?.cancel();
+      outputMonitor?.cancel();
+    }
+
+    if (wallTimeLimit != null) {
+      wallTimer = Timer(wallTimeLimit, () {
+        budgetError = '$label exceeded its 600-second wall-time budget';
+        run.cancel();
+      });
+    }
+    final maxOutputBytes = outputByteLimit;
+    if (maxOutputBytes != null && monitoredOutput != null) {
+      outputMonitor = Timer.periodic(const Duration(milliseconds: 100), (_) {
+        try {
+          if (monitoredOutput.existsSync() &&
+              monitoredOutput.lengthSync() > maxOutputBytes) {
+            budgetError = '$label exceeded its 512 MiB output budget';
+            run.cancel();
+          }
+        } on FileSystemException {
+          // The output may not exist until FFmpeg opens it.
+        }
+      });
+    }
+
     try {
       final result = await run.run(_ffmpegBin, args, onStderr: consume);
+      stopBudgetMonitors();
+      if (budgetError != null) {
+        return {'success': false, 'error': budgetError};
+      }
       run.throwIfCancelled();
       if (pendingLine.isNotEmpty) {
         _parseFfmpegProgressLine(
@@ -3685,16 +3941,34 @@ class AppState extends ChangeNotifier {
       }
       final output = args.last;
       if (result.exitCode == 0 && File(output).existsSync()) {
+        if (outputByteLimit != null) {
+          final outputSize = File(output).lengthSync();
+          if (outputSize == 0 || outputSize > outputByteLimit) {
+            return {
+              'success': false,
+              'error': outputSize == 0
+                  ? '$label produced an empty output file'
+                  : '$label exceeded its 512 MiB output budget',
+            };
+          }
+        }
+        final publishedOutput = publishOutput == null
+            ? output
+            : await publishOutput(output);
+        run.throwIfCancelled();
         return {
           'success': true,
-          'data': {'output_path': output},
+          'data': {'output_path': publishedOutput},
         };
       }
       return _ffmpegFailResult(label, (result.stderr as String).trim(), args);
     } on TaskProcessCancelled {
+      if (budgetError != null) return {'success': false, 'error': budgetError};
       rethrow;
     } catch (e) {
       return {'success': false, 'error': '$label异常: $e'};
+    } finally {
+      stopBudgetMonitors();
     }
   }
 
@@ -4203,7 +4477,10 @@ class AppState extends ChangeNotifier {
     run.throwIfCancelled();
     final manager = plugins;
     if (!config.pluginsEnabled || manager == null) {
-      return {'success': false, 'error': 'Plugins are disabled or unavailable.'};
+      return {
+        'success': false,
+        'error': 'Plugins are disabled or unavailable.',
+      };
     }
     // GraphExecutor stores params._plugin directly in the compiled call.
     final identity = call['plugin'];
@@ -4228,13 +4505,19 @@ class AppState extends ChangeNotifier {
         installed.manifest.version != pluginVersion ||
         schemaVersion is! int ||
         !manager.isActive(pluginId)) {
-      return {'success': false, 'error': 'Plugin node is disabled, stale, or unavailable.'};
+      return {
+        'success': false,
+        'error': 'Plugin node is disabled, stale, or unavailable.',
+      };
     }
     final definition = installed.manifest.nodes
         .where((candidate) => candidate.id == pluginNodeId)
         .firstOrNull;
     if (definition == null || definition.schemaVersion != schemaVersion) {
-      return {'success': false, 'error': 'Plugin node schema is no longer available.'};
+      return {
+        'success': false,
+        'error': 'Plugin node schema is no longer available.',
+      };
     }
     final pluginGeneration = manager.generation(pluginId);
     void ensurePluginGeneration() {
@@ -4256,43 +4539,57 @@ class AppState extends ChangeNotifier {
         );
       }
     }
+
     final mediaType = call['input_media_type'] ?? call['media_type'];
     final outputMediaType = call['output_media_type'] ?? definition.outputType;
     if (mediaType is! String ||
         !definition.inputTypes.contains(mediaType) ||
         outputMediaType != definition.outputType ||
         (call['media_type'] != null && call['media_type'] != mediaType)) {
-      return {'success': false, 'error': 'Unsupported plugin media conversion.'};
-    }
-    Future<Map<String, dynamic>> applyOperation(
-      Future<Map<String, dynamic>> Function() execute,
-    ) async {
-      ensurePluginGeneration();
-      final response = await execute();
-      ensurePluginGeneration();
-      return response;
+      return {
+        'success': false,
+        'error': 'Unsupported plugin media conversion.',
+      };
     }
     try {
       ensurePluginGeneration();
+      final input = call['input'];
+      final output = call['output'];
+      if (input is! String || output is! String) {
+        throw const FormatException(
+          'Plugin node is missing its host-managed media chain.',
+        );
+      }
+      final fileContext = await PluginFileContext.forExecution(
+        sourcePath: _runInputs[run]?.inputPath ?? input,
+        inputPath: input,
+        inputMediaType: mediaType,
+        probe: (path) => probePluginFileMetadata(path, taskId: taskId),
+        checkActive: ensurePluginGeneration,
+      );
+      Future<Map<String, dynamic>> applyOperation(
+        Future<Map<String, dynamic>> Function(String) execute,
+      ) => _runPluginOperation(
+        input: input,
+        output: output,
+        execute: execute,
+        checkActive: ensurePluginGeneration,
+      );
       final normalizedValues = definition.validateValues(
         Map<String, dynamic>.from(values),
       );
-      final result = await manager.invoke(
-        pluginId,
-        'Node_execute',
-        {
-          'api_version': 1,
-          'plugin_id': identity['id'],
-          'node_id': pluginNodeId,
-          'schema_version': schemaVersion,
-          'params': normalizedValues,
-          'media_type': mediaType,
-          'input_media_type': mediaType,
-          'output_media_type': outputMediaType,
-          'host': pluginExecutionCapabilities.toRequestHost(),
-        },
-        isCancelled: () => run.isCancelled,
-      );
+      final result = await manager.invoke(pluginId, 'Node_execute', {
+        'api_version': 1,
+        'plugin_id': identity['id'],
+        'node_id': pluginNodeId,
+        'schema_version': schemaVersion,
+        'params': normalizedValues,
+        'media_type': mediaType,
+        'input_media_type': mediaType,
+        'output_media_type': outputMediaType,
+        'host': pluginExecutionCapabilities.toRequestHost(),
+        'file_context': fileContext.toJson(),
+      }, isCancelled: () => run.isCancelled);
       ensurePluginGeneration();
       if (result.containsKey('error')) {
         final message = result['error'];
@@ -4305,23 +4602,32 @@ class AppState extends ChangeNotifier {
         }
         throw PluginException(message, code: 'guest_error');
       }
-      final operation = result['operation'];
-      final input = call['input'];
-      final output = call['output'];
-      if (input is! String || output is! String) {
-        throw const FormatException('Plugin node is missing its host-managed media chain.');
+      final noOutputReason = pluginNoOutputReason(
+        result,
+        outputPolicy: definition.outputPolicy,
+      );
+      if (noOutputReason != null) {
+        return {
+          'success': true,
+          '_output_none': true,
+          '_output_reason': noOutputReason,
+        };
       }
+      final operation = result['operation'];
       switch (operation) {
         case 'media.copy':
           if (mediaType != outputMediaType) {
-            throw const FormatException('media.copy cannot change the media type.');
+            throw const FormatException(
+              'media.copy cannot change the media type.',
+            );
           }
           return await applyOperation(
-            () => _runFileCopy({'input': input, 'output': output}),
+            (staged) => _runFileCopy({'input': input, 'output': staged}),
           );
         case 'ffmpeg.execute':
-          final arguments =
-              pluginExecutionCapabilities.validateFfmpegResult(result);
+          final arguments = pluginExecutionCapabilities.validateFfmpegResult(
+            result,
+          );
           return await _runPluginFfmpeg(
             taskId,
             input: input,
@@ -4342,11 +4648,14 @@ class AppState extends ChangeNotifier {
             throw const FormatException('Invalid audio.volume result.');
           }
           return await applyOperation(
-            () => backend.transcode(
+            (staged) => backend.transcode(
               taskId,
               input: input,
-              output: output,
-              options: {'af_filters': ['volume=${amount}dB'], 'overwrite': true},
+              output: staged,
+              options: {
+                'af_filters': ['volume=${amount}dB'],
+                'overwrite': true,
+              },
             ),
           );
         case 'video.flip':
@@ -4357,10 +4666,10 @@ class AppState extends ChangeNotifier {
             throw const FormatException('Invalid video.flip result.');
           }
           return await applyOperation(
-            () => backend.transcode(
+            (staged) => backend.transcode(
               taskId,
               input: input,
-              output: output,
+              output: staged,
               options: {
                 'vf_filters': [axis == 'horizontal' ? 'hflip' : 'vflip'],
                 'overwrite': true,
@@ -4381,10 +4690,10 @@ class AppState extends ChangeNotifier {
             throw const FormatException('Invalid video.scale result.');
           }
           return await applyOperation(
-            () => backend.transcode(
+            (staged) => backend.transcode(
               taskId,
               input: input,
-              output: output,
+              output: staged,
               options: {
                 'vf_filters': ['scale=$width:$height'],
                 'overwrite': true,
@@ -4392,7 +4701,9 @@ class AppState extends ChangeNotifier {
             ),
           );
         default:
-          throw const FormatException('Plugin returned an unsupported operation.');
+          throw const FormatException(
+            'Plugin returned an unsupported operation.',
+          );
       }
     } on TaskProcessCancelled {
       rethrow;
@@ -4401,7 +4712,18 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// Publishes a plugin result only after native success and a live-state check.
+  /// Metadata uses the configured native probe; unavailable probes stay unknown.
+  @visibleForTesting
+  Future<Map<String, dynamic>?> probePluginFileMetadata(
+    String path, {
+    required String taskId,
+  }) async {
+    if (!pythonProcess.isRunning) return null;
+    // Keep the probe in this task's cancellation identity, including source
+    // metadata. The native auxiliary worker still enforces its 240s wall limit.
+    return backend.probeForTask(taskId, path);
+  }
+
   Future<Map<String, dynamic>> _runPluginFfmpeg(
     String taskId, {
     required String input,
@@ -4410,12 +4732,34 @@ class AppState extends ChangeNotifier {
     required String inputType,
     required String outputType,
     required void Function() checkActive,
+  }) => _runPluginOperation(
+    input: input,
+    output: output,
+    checkActive: checkActive,
+    execute: (staged) => backend.pluginFfmpeg(
+      taskId,
+      input: input,
+      output: staged,
+      arguments: arguments,
+      inputType: inputType,
+      outputType: outputType,
+    ),
+  );
+
+  /// A fresh staging file prevents retries from treating an old output as success.
+  Future<Map<String, dynamic>> _runPluginOperation({
+    required String input,
+    required String output,
+    required Future<Map<String, dynamic>> Function(String) execute,
+    required void Function() checkActive,
   }) async {
     checkActive();
     final requestedTarget = File(output);
     var target = requestedTarget;
     if (!target.isAbsolute) {
-      throw const FormatException('Plugin output must be a host-bound absolute path.');
+      throw const FormatException(
+        'Plugin output must be a host-bound absolute path.',
+      );
     }
     void checkTarget() {
       final type = FileSystemEntity.typeSync(target.path, followLinks: false);
@@ -4428,6 +4772,7 @@ class AppState extends ChangeNotifier {
         throw const FormatException('Plugin input and output must differ.');
       }
     }
+
     checkTarget();
     // This is the compiled host output, never a path supplied by the guest.
     await target.parent.create(recursive: true);
@@ -4446,22 +4791,20 @@ class AppState extends ChangeNotifier {
       final staged = File(
         '${workspace.path}${Platform.pathSeparator}${target.uri.pathSegments.last}',
       );
-      final response = await backend.pluginFfmpeg(
-        taskId,
-        input: input,
-        output: staged.path,
-        arguments: arguments,
-        inputType: inputType,
-        outputType: outputType,
-      );
+      final response = await execute(staged.path);
       checkActive();
       if (response['success'] != true) return response;
       if (FileSystemEntity.typeSync(staged.path, followLinks: false) !=
-          FileSystemEntityType.file) {
-        throw const FormatException('FFmpeg did not produce its staged output file.');
+              FileSystemEntityType.file ||
+          staged.lengthSync() == 0) {
+        throw const FormatException(
+          'Plugin operation did not produce a non-empty staged output file.',
+        );
       }
       if (requestedTarget.parent.resolveSymbolicLinksSync() != parent.path) {
-        throw const FormatException('Plugin output directory changed during execution.');
+        throw const FormatException(
+          'Plugin output directory changed during execution.',
+        );
       }
       checkTarget();
       // No await between the final state check and this same-filesystem commit.
@@ -4607,6 +4950,68 @@ class AppState extends ChangeNotifier {
           .toList();
     }
     return value;
+  }
+
+  static String _outputPathKey(String path) {
+    final normalized = File(path).absolute.uri.normalizePath().toFilePath();
+    return Platform.isWindows ? normalized.toLowerCase() : normalized;
+  }
+
+  static String _numberedOutputPath(String path, int suffix) {
+    final separator = max(path.lastIndexOf('/'), path.lastIndexOf(r'\'));
+    final dot = path.lastIndexOf('.');
+    return dot > separator + 1
+        ? '${path.substring(0, dot)}_$suffix${path.substring(dot)}'
+        : '${path}_$suffix';
+  }
+
+  // Mirrors only the public tail of the existing loop expansion. Intermediates
+  // stay private; include fallback for completed tasks with a resolved path.
+  static List<String> _pipelineOutputPaths(
+    List<BackendCall>? calls,
+    String fallback,
+  ) {
+    final paths = <String>{if (fallback.isNotEmpty) fallback};
+    final real =
+        calls?.where((call) => call.action != '_cleanup').toList() ??
+        <BackendCall>[];
+    if (real.isEmpty) return paths.toList();
+    final tail = real.last;
+    final output =
+        tail.params['output'] as String? ??
+        tail.params['output_dir'] as String?;
+    if (output == null || output.isEmpty) return paths.toList();
+    var first = real.length - 1;
+    if (tail.loopCount > 1) {
+      while (first > 0 &&
+          real[first - 1].loopCount == tail.loopCount &&
+          real[first - 1].blockId == tail.blockId) {
+        first--;
+      }
+    }
+    final head = real[first];
+    final total = max(1, tail.loopCount);
+    final usesVars =
+        head.useVars &&
+        real.skip(first).any((call) => _hasIterationVar(call.params));
+    for (var iteration = 0; iteration < total; iteration++) {
+      var actual = output;
+      if (head.useVars && (total > 1 || head.blockId != null)) {
+        actual =
+            _substituteIterationVars(
+                  output,
+                  head.loopIndexBase + iteration * head.loopIndexStep,
+                  iteration,
+                  total,
+                )
+                as String;
+      }
+      if (iteration != total - 1 && !usesVars) {
+        actual = _loopPath(actual, iteration + 1);
+      }
+      paths.add(actual);
+    }
+    return paths.toList();
   }
 
   static String _loopPath(String path, int iteration) {
@@ -4818,7 +5223,10 @@ class AppState extends ChangeNotifier {
     for (int i = 0; i < _tasks.length; i++) {
       final st = _tasks[i].status;
       if (_isLiveStatus(st) || st == TaskStatus.pending) {
-        _tasks[i] = _tasks[i].copyWith(status: TaskStatus.cancelled);
+        _tasks[i] = _tasks[i].copyWith(
+          status: TaskStatus.cancelled,
+          clearOutputResult: true,
+        );
       }
     }
     _runningTaskIds.removeWhere((id) => !_taskRuns.containsKey(id));
@@ -4839,7 +5247,10 @@ class AppState extends ChangeNotifier {
       'task.cancel',
       details: {'previousStatus': st.name},
     );
-    _tasks[i] = _tasks[i].copyWith(status: TaskStatus.cancelled);
+    _tasks[i] = _tasks[i].copyWith(
+      status: TaskStatus.cancelled,
+      clearOutputResult: true,
+    );
     _taskRuns[taskId]?.cancel();
     _cancelledTaskIds.add(taskId);
     // 先解冻再发取消：暂停中的进程必须先 SIGCONT，否则 SIGTERM 会一直挂起
@@ -4971,7 +5382,9 @@ class AppState extends ChangeNotifier {
   }
 
   /// Persists a security-sensitive import immediately and reports disk failures.
-  Future<void> updateConfigAndFlush(AppConfig Function(AppConfig) transform) async {
+  Future<void> updateConfigAndFlush(
+    AppConfig Function(AppConfig) transform,
+  ) async {
     await updateConfig(transform);
     await configService.flush();
     final failure = configService.persistenceError;
@@ -5035,7 +5448,8 @@ class AppState extends ChangeNotifier {
   int _mcpServerGeneration = 0;
 
   @visibleForTesting
-  Future<HttpServer> Function(InternetAddress address, int port)? mcpBindForTest;
+  Future<HttpServer> Function(InternetAddress address, int port)?
+  mcpBindForTest;
 
   static const int _maxConcurrentMcpRequests = 8;
   int _activeMcpRequests = 0;
@@ -5151,7 +5565,9 @@ class AppState extends ChangeNotifier {
           unawaited(
             _handleMcpRequest(req)
                 .whenComplete(() => _activeMcpRequests--)
-                .catchError((Object error) => _closeFailedMcpResponse(req, error)),
+                .catchError(
+                  (Object error) => _closeFailedMcpResponse(req, error),
+                ),
           );
         },
         onError: (e) {
@@ -6138,14 +6554,31 @@ class AppState extends ChangeNotifier {
         if (mcpOnListConnections == null) return (noEditor, true);
         return (jsonEncode(mcpOnListConnections!()), false);
       case 'get_node_types':
-        final types = PipelineStepType.values
-            .map(
-              (t) => {
-                'name': t.name,
-                'label': PipelineStep(id: '', type: t).labelEn,
+        final types = <Map<String, dynamic>>[
+          for (final type in PipelineStepType.values)
+            if (type != PipelineStepType.plugin &&
+                type != PipelineStepType.unknown)
+              {
+                'name': type.name,
+                'label': PipelineStep(id: '', type: type).labelEn,
               },
-            )
-            .toList();
+          if (config.pluginsEnabled)
+            for (final entry in PluginNodeCatalog.instance.availableNodes)
+              {
+                'name': 'plugin:${entry.pluginId}/${entry.nodeId}',
+                'type': 'plugin:${entry.pluginId}/${entry.nodeId}',
+                'label': entry.definition.displayName(config.language),
+                'plugin_id': entry.pluginId,
+                'node_id': entry.nodeId,
+                'input_types': entry.definition.inputTypes,
+                'output_type': entry.definition.outputType,
+                'output_policy': entry.definition.outputPolicy,
+                'category': entry.definition.category,
+                if (entry.definition.connectionRules != null)
+                  'connection_rules': entry.definition.connectionRules!
+                      .toJson(),
+              },
+        ];
         return (jsonEncode(types), false);
       case 'probe_video':
         final path = args['filepath'] as String? ?? '';
@@ -6170,6 +6603,8 @@ class AppState extends ChangeNotifier {
                 'filename': t.filename,
                 'status': t.status.name,
                 'progress': t.progress.toStringAsFixed(1),
+                'output_outcome': t.outputOutcome.name,
+                if (t.outputReason != null) 'output_reason': t.outputReason,
                 'elapsed': t.elapsed,
                 'remaining': t.remaining,
                 'speed': t.speed,
@@ -6349,6 +6784,8 @@ class AppState extends ChangeNotifier {
                   'filename': t.filename,
                   'status': t.status.name,
                   'progress': t.progress,
+                  'output_outcome': t.outputOutcome.name,
+                  if (t.outputReason != null) 'output_reason': t.outputReason,
                   'elapsed': t.elapsed,
                   'remaining': t.remaining,
                 },
@@ -6480,6 +6917,7 @@ TaskInfo normalizeRestoredTask(TaskInfo t, {required bool zh}) {
         bitrate: '',
         callProgresses: const [],
         currentCallIndex: 0,
+        clearOutputResult: true,
         error: error,
       );
   if (t.videoId.isEmpty &&

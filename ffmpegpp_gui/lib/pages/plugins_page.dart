@@ -10,6 +10,7 @@ import '../plugins/plugin_manager.dart';
 import '../plugins/plugin_manifest.dart';
 import '../plugins/plugin_sdk.dart';
 import '../providers/app_state.dart';
+import '../services/wallpaper/wallpaper_import.dart';
 import '../widgets/adaptive_top_bar.dart';
 import '../widgets/app_alert_dialog.dart';
 import '../widgets/app_card.dart';
@@ -20,6 +21,7 @@ import '../widgets/mobile_glass_pill.dart';
 import '../widgets/mobile_nav_scope.dart';
 import '../widgets/mobile_ui.dart';
 import '../widgets/option_menu_bar.dart';
+import '../widgets/plugin_form.dart';
 import '../widgets/toast.dart';
 
 /// Experimental plugin management. All executable work is delegated to the
@@ -434,6 +436,133 @@ class _PluginsPageState extends State<PluginsPage> {
     }
   }
 
+  Future<void> _settings(InstalledPlugin plugin) => _run(() async {
+    final manager = _readyManager;
+    final definition = plugin.manifest.settings;
+    if (definition == null) return;
+    var values = Map<String, dynamic>.of(
+      manager.readSettings(plugin.manifest.id),
+    );
+    var saving = false;
+    var valid = true;
+    var revision = 0;
+    String? error;
+    void assertInstalled() {
+      if (manager.plugin(plugin.manifest.id)?.manifest.version !=
+          plugin.manifest.version) {
+        throw const FormatException('Plugin changed; reopen settings.');
+      }
+    }
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, refresh) {
+          Future<void> persist({required bool reset}) async {
+            refresh(() {
+              saving = true;
+              error = null;
+            });
+            try {
+              assertInstalled();
+              final saved = reset
+                  ? await manager.resetSettings(plugin.manifest.id)
+                  : await manager.updateSettings(plugin.manifest.id, values);
+              if (!dialogContext.mounted) return;
+              if (!reset) {
+                Navigator.pop(dialogContext);
+                return;
+              }
+              refresh(() {
+                values = Map.of(saved);
+                revision++;
+                valid = true;
+              });
+            } catch (problem) {
+              if (dialogContext.mounted) refresh(() => error = '$problem');
+            } finally {
+              if (dialogContext.mounted) refresh(() => saving = false);
+            }
+          }
+
+          return PopScope(
+            canPop: !saving,
+            child: AppAlertDialog(
+              scrollable: true,
+              title: Text(_zh ? '插件设置' : 'Plugin settings'),
+              content: SizedBox(
+                width: 480,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(plugin.manifest.displayName(_language)),
+                    const SizedBox(height: 12),
+                    PluginForm(
+                      key: ValueKey('plugin_settings_form_$revision'),
+                      fields: definition.fields
+                          .map((field) => field.toJson())
+                          .toList(),
+                      values: values,
+                      enabled: !saving,
+                      language: _language,
+                      onChanged: (draft) => values = draft,
+                      onValidityChanged: (value) {
+                        if (dialogContext.mounted && valid != value) {
+                          refresh(() => valid = value);
+                        }
+                      },
+                    ),
+                    if (error != null)
+                      Text(
+                        error!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  key: const ValueKey('plugin_settings_reset'),
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          if (await _confirm(
+                                _zh ? '重置插件设置？' : 'Reset plugin settings?',
+                                Text(
+                                  _zh
+                                      ? '恢复并立即保存此插件的默认设置。'
+                                      : 'Restore and immediately save this plugin’s defaults.',
+                                ),
+                                _zh ? '重置' : 'Reset',
+                              ) &&
+                              dialogContext.mounted) {
+                            await persist(reset: true);
+                          }
+                        },
+                  child: Text(_zh ? '恢复默认' : 'Reset defaults'),
+                ),
+                TextButton(
+                  onPressed: saving ? null : () => Navigator.pop(dialogContext),
+                  child: Text(_zh ? '取消' : 'Cancel'),
+                ),
+                FilledButton(
+                  key: const ValueKey('plugin_settings_save'),
+                  onPressed: saving || !valid
+                      ? null
+                      : () => persist(reset: false),
+                  child: Text(_zh ? '保存' : 'Save'),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  });
+
   Future<void> _importTheme(
     InstalledPlugin plugin,
     Map<String, dynamic> json,
@@ -441,7 +570,20 @@ class _PluginsPageState extends State<PluginsPage> {
     _assertActive(plugin);
     final state = context.read<AppState>();
     final preset = PluginThemePreset.fromJson(json);
+    final before = state.config.toJson();
     final changes = preset.preview(state.config);
+    final view = View.of(context);
+    PreparedWallpaper? wallpaper;
+    if (preset.wallpaperPath case final path?) {
+      wallpaper = await WallpaperImportService.prepare(
+        await _readyManager.readPackageAsset(plugin.manifest.id, path),
+        fileName: path,
+        maxWidth: view.physicalSize.width.ceil().clamp(1, 8192),
+        maxHeight: view.physicalSize.height.ceil().clamp(1, 8192),
+      );
+      if (!mounted) return;
+      _assertActive(plugin);
+    }
     final accepted = await _confirm(
       _zh ? '主题导入预览' : 'Preview theme import',
       Column(
@@ -453,7 +595,16 @@ class _PluginsPageState extends State<PluginsPage> {
             style: Theme.of(context).textTheme.titleMedium,
           ),
           const SizedBox(height: 8),
-          if (changes.isEmpty)
+          if (wallpaper != null) ...[
+            Image.memory(wallpaper.pngBytes, height: 160, fit: BoxFit.contain),
+            const SizedBox(height: 8),
+            Text(
+              _zh
+                  ? '确认后保存宿主壁纸副本；卸载插件不会删除。'
+                  : 'Confirmation saves a host-owned wallpaper copy; uninstalling the plugin keeps it.',
+            ),
+          ],
+          if (changes.isEmpty && wallpaper == null)
             Text(
               _zh ? '当前配置已与主题一致。' : 'The theme already matches your settings.',
             ),
@@ -470,7 +621,30 @@ class _PluginsPageState extends State<PluginsPage> {
     );
     if (!accepted || !mounted) return;
     _assertActive(plugin);
-    await state.updateConfigAndFlush(preset.applyTo);
+    void ensureUnchanged() {
+      final current = state.config.toJson();
+      if (preset.values.keys.any((key) => current[key] != before[key]) ||
+          (wallpaper != null &&
+              current['background_image'] != before['background_image'])) {
+        throw FormatException(
+          _zh ? '配置已变化，请重新预览主题。' : 'Settings changed; preview the theme again.',
+        );
+      }
+    }
+
+    ensureUnchanged();
+    final backgroundPath = wallpaper == null
+        ? null
+        : await WallpaperImportService.save(wallpaper);
+    if (!mounted) return;
+    _assertActive(plugin);
+    ensureUnchanged();
+    await state.updateConfigAndFlush((config) {
+      ensureUnchanged();
+      preset.applyTo(config);
+      if (backgroundPath != null) config.backgroundImage = backgroundPath;
+      return config;
+    });
     if (mounted) {
       showToast(
         context,
@@ -1248,6 +1422,14 @@ class _PluginsPageState extends State<PluginsPage> {
                 icon: const AppIcon(Icons.info_outline),
                 label: _actionLabel(_zh ? '查看详情' : 'View details'),
               ),
+              if (manifest.settings != null)
+                OutlinedButton.icon(
+                  key: ValueKey('plugin_settings_${manifest.id}'),
+                  style: secondaryActionStyle,
+                  onPressed: _busy ? null : () => _settings(plugin),
+                  icon: const AppIcon(Icons.settings_outlined),
+                  label: _actionLabel(_zh ? '插件设置' : 'Plugin settings'),
+                ),
               if (manifest.nodes.isNotEmpty)
                 OutlinedButton.icon(
                   style: secondaryActionStyle,

@@ -56,6 +56,287 @@ Map<String, dynamic> manifestJson({String id = 'org.example.volume'}) => {
 };
 
 void main() {
+  group('plugin extension declarations', () {
+    test(
+      'omitted additions preserve legacy metadata and only omitted input types default',
+      () {
+        final manifest = PluginManifest.fromJson(manifestJson());
+        expect(manifest.settings, isNull);
+        expect(manifest.requiredCapabilities, isEmpty);
+        expect(manifest.toJson(), isNot(contains('settings')));
+        expect(manifest.toJson(), isNot(contains('required_capabilities')));
+        final node = manifest.nodes.single;
+        expect(node.outputPolicy, 'required');
+        expect(node.category, 'transform');
+        expect(node.defaultColor, isNull);
+        expect(node.connectionRules, isNull);
+        for (final key in [
+          'output_policy',
+          'category',
+          'default_color',
+          'connection_rules',
+        ]) {
+          expect(node.toJson(), isNot(contains(key)));
+        }
+        expect(
+          PluginNodeDefinition.fromJson(
+            nodeJson()..remove('input_types'),
+          ).inputTypes,
+          ['video', 'audio', 'image'],
+        );
+        for (final value in [
+          null,
+          [],
+          ['audio', 'audio'],
+          ['text'],
+          'audio',
+        ]) {
+          expect(
+            () => PluginNodeDefinition.fromJson(
+              nodeJson()..['input_types'] = value,
+            ),
+            throwsFormatException,
+          );
+        }
+      },
+    );
+
+    test(
+      'settings, colors, optional output and direction rules round trip',
+      () {
+        final json = manifestJson();
+        json['settings'] = {
+          'schema_version': 1,
+          'fields': nodeJson()['fields'],
+        };
+        json['required_capabilities'] = pluginSupportedCapabilities.toList();
+        final node = (json['Node_info'] as List).single as Map;
+        node['default_color'] = '#19aBcD';
+        node['output_policy'] = 'optional';
+        node['category'] = 'analyze';
+        node['connection_rules'] = {
+          'upstream': {
+            'deny': [
+              {'builtin_type': 'extractAudio'},
+              {'category': 'control'},
+            ],
+          },
+          'downstream': {
+            'deny': [
+              {'plugin_id': 'org.example.other', 'node_id': 'sink'},
+            ],
+          },
+        };
+        final manifest = PluginManifest.fromJson(json);
+        manifest.validateCompatibility('6.0.0-beta2');
+        expect(manifest.settings!.defaults['count'], 2);
+        expect(manifest.nodes.single.defaultColor, '#19aBcD');
+        expect(
+          manifest.nodes.single.connectionRules!.upstream.first.builtinType,
+          'extractAudio',
+        );
+        expect(
+          manifest.nodes.single.connectionRules!.downstream.single.nodeId,
+          'sink',
+        );
+        expect(
+          PluginManifest.fromJson(manifest.toJson()).toJson(),
+          manifest.toJson(),
+        );
+        expect(manifest.withNodes([]).settings, same(manifest.settings));
+        expect(
+          manifest.withNodes([]).requiredCapabilities,
+          manifest.requiredCapabilities,
+        );
+      },
+    );
+
+    test(
+      'strict extensions reject nulls, ambiguous colors and unknown policies',
+      () {
+        for (final key in [
+          'default_color',
+          'output_policy',
+          'category',
+          'connection_rules',
+        ]) {
+          expect(
+            () => PluginNodeDefinition.fromJson(nodeJson()..[key] = null),
+            throwsFormatException,
+          );
+        }
+        for (final color in [
+          '#123',
+          '#80123456',
+          'red',
+          '#gg2233',
+          '#11223344',
+          ' #112233',
+        ]) {
+          expect(
+            () => PluginNodeDefinition.fromJson(
+              nodeJson()..['default_color'] = color,
+            ),
+            throwsFormatException,
+          );
+        }
+        expect(
+          () => PluginNodeDefinition.fromJson(
+            nodeJson()..['output_policy'] = 'none',
+          ),
+          throwsFormatException,
+        );
+        expect(
+          () => PluginNodeDefinition.fromJson(
+            nodeJson()..['category'] = 'translated name',
+          ),
+          throwsFormatException,
+        );
+      },
+    );
+
+    test(
+      'deny selectors use exactly one stable identity and bounded directions',
+      () {
+        for (final selector in [
+          {},
+          {'builtin_type': 'unknown'},
+          {'builtin_type': 'plugin'},
+          {'builtin_type': 'renamed'},
+          {'builtin_type': 'clip', 'category': 'transform'},
+          {'plugin_id': 'org.example.other'},
+          {'node_id': 'sink'},
+          {'plugin_id': 'invalid', 'node_id': 'sink'},
+          {'category': 'video'},
+          {'category': 'control', 'display_name': 'logic'},
+        ]) {
+          expect(
+            () => PluginConnectionSelector.fromJson(
+              Map<String, dynamic>.from(selector),
+            ),
+            throwsFormatException,
+          );
+        }
+        for (final rule in [
+          {'default': 'allow'},
+          {'upstream': null},
+          {'upstream': {}},
+          {
+            'upstream': {'deny': null},
+          },
+          {
+            'upstream': {'allow': [], 'deny': []},
+          },
+          {
+            'upstream': {
+              'deny': [
+                {'category': 'control'},
+                {'category': 'control'},
+              ],
+            },
+          },
+          {
+            'downstream': {
+              'deny': List.generate(65, (_) => {'category': 'output'}),
+            },
+          },
+        ]) {
+          expect(
+            () =>
+                PluginConnectionRules.fromJson(Map<String, dynamic>.from(rule)),
+            throwsFormatException,
+          );
+        }
+      },
+    );
+
+    test(
+      'setting schemas and values share strict ordinary field validation',
+      () {
+        final definition = PluginSettingsDefinition.fromJson({
+          'schema_version': 1,
+          'fields': nodeJson()['fields'],
+        });
+        expect(definition.validateValues({'count': 4})['gain'], 0);
+        expect(() => definition.defaults['count'] = 3, throwsUnsupportedError);
+        for (final values in [
+          <String, dynamic>{'secret': 'no'},
+          {'count': 0},
+          {'mode': 'invalid'},
+          {'enabled': 1},
+        ]) {
+          expect(
+            () => definition.validateValues(values),
+            throwsFormatException,
+          );
+        }
+        for (final schema in [
+          {'schema_version': 2, 'fields': []},
+          {'schema_version': 1, 'fields': null},
+          {
+            'schema_version': 1,
+            'fields': [nodeJson()['fields'][0], nodeJson()['fields'][0]],
+          },
+          {
+            'schema_version': 1,
+            'fields': [
+              {
+                'key': 'password',
+                'label': 'Secret',
+                'type': 'secret',
+                'default': '',
+              },
+            ],
+          },
+        ]) {
+          expect(
+            () => PluginSettingsDefinition.fromJson(schema),
+            throwsFormatException,
+          );
+        }
+      },
+    );
+
+    test(
+      'required capability names are strict and unavailable features reject',
+      () {
+        for (final value in [
+          null,
+          'settings.v1',
+          ['settings.v1', 'settings.v1'],
+          [''],
+          ['settings'],
+          ['Settings.v1'],
+          ['settings.v0'],
+        ]) {
+          expect(
+            () => PluginManifest.fromJson(
+              manifestJson()..['required_capabilities'] = value,
+            ),
+            throwsFormatException,
+          );
+        }
+        final unknown = PluginManifest.fromJson(
+          manifestJson()..['required_capabilities'] = ['future.v2'],
+        );
+        expect(
+          () => unknown.validateCompatibility('6.0.0-beta2'),
+          throwsFormatException,
+        );
+        final supported = PluginManifest.fromJson(
+          manifestJson()..['required_capabilities'] = ['settings.v1'],
+        );
+        expect(
+          () => supported.validateCompatibility(
+            '6.0.0-beta2',
+            supportedCapabilities: const {},
+          ),
+          throwsFormatException,
+        );
+      },
+    );
+  });
+
   group('plugin display localizations', () {
     test('legacy manifests retain their text and serialized shape', () {
       final manifest = PluginManifest.fromJson(manifestJson());

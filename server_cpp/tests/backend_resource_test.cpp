@@ -1,5 +1,6 @@
 #include "message_queues.h"
 #include "json_io.h"
+#include "fppx_import_budget.h"
 #include "audit.h"
 #include "transcoder.h"
 #include "subtitle.h"
@@ -167,6 +168,39 @@ int main(int argc, char** argv) {
     reply = json::parse(popOutput());
     require(reply.value("id", "") == "after-large" && reply.value("success", false),
             "writer did not recover after oversized result");
+    // Both APIs replace invalid UTF-8 exactly as the former dump() path did.
+    JsonWriter::reply("utf8", false, {{"nested", std::string("\xff", 1)}}, "fixture");
+    reply = json::parse(popOutput());
+    require(reply["data"]["nested"] == "\xef\xbf\xbd" && reply["error"] == "fixture",
+            "bounded reply changed UTF-8 replacement or error semantics");
+    JsonWriter::send({{"id", "send-large"}, {"data", std::string(kMaxOutputMessageBytes, 'x')}});
+    reply = json::parse(popOutput());
+    require(reply.value("id", "") == "send-large" && !reply.value("success", true),
+            "bounded send lost correlated size error");
+    const auto overhead = json({{"id", "boundary"}, {"success", true}, {"data", ""}}).dump().size() + 1;
+    JsonWriter::reply("boundary", true, std::string(kMaxOutputMessageBytes - overhead, 'x'));
+    const auto boundary = popOutput();
+    require(boundary.size() == kMaxOutputMessageBytes && json::parse(boundary).value("success", false),
+            "writer rejected an exact-boundary response");
+    require(popOutput().empty(), "writer queued a partial or duplicate response");
+    {
+        fppx_detail::ImportScope cancelled([] { return true; });
+        JsonWriter::reply("cancelled-import", false, {{"errors", {"cancelled"}}});
+        reply = json::parse(popOutput());
+        require(reply.value("id", "") == "cancelled-import" && !reply.value("success", true) &&
+                reply.value("error", "").find("取消") != std::string::npos,
+                "cancelled reply recursively used its cancelled budget");
+    }
+    {
+        fppx_detail::ImportScope full;
+        fppx_detail::reserveImportBytes(fppx_detail::kImportRequestBudgetBytes);
+        JsonWriter::reply("exhausted-import", true, {{"ok", true}});
+        reply = json::parse(popOutput());
+        require(reply.value("id", "") == "exhausted-import" && !reply.value("success", true) &&
+                reply.value("error", "").find("预算") != std::string::npos,
+                "exhausted reply lost a bounded resource error");
+    }
+    require(fppx_detail::importBudgetBytesInUse() == 0, "reply budget lease was retained");
     resetMessageQueues();
 
     const auto directory = std::filesystem::temp_directory_path() /

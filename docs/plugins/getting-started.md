@@ -1,5 +1,7 @@
 # 编译并运行第一个插件
 
+本教程面向[当前开发工作区](../reference/versions.md)，不代表已发布 beta2 包含插件功能。示例中的应用版本范围只作声明，使用新增扩展还需对应宿主能力；字段与 ABI 统一见 [API 参考](./api.md)。
+
 本例使用无 libc 的 C 代码构建 Audio Gain 节点，默认降低音量 6 dB。它通过宿主现有音频处理流程执行，不读取媒体文件、不直接启动 FFmpeg，也不申请网络权限。
 
 ## 1. 导出 SDK 并安装工具链
@@ -34,13 +36,13 @@ py -3 tools/build_plugin.py --clang "C:/tools/wasi-sdk/bin/clang.exe" --self-tes
 
 脚本从清单生成元数据头，避免 Basic_info 与 Node_info 在清单和代码中漂移。它使用 --no-entry 和有界线性内存；四个业务函数均为 void(void)，仅导入 request_read 与 response_write。自测真实实例化 WASM 并执行 16 组输入，覆盖元数据、宿主表单字段、合法增益、错误媒体/节点、越界参数和过长请求。
 
-在仓库根目录复现已发布的示例及运行时 fixture：
+仓库开发者也可在**仓库根目录**构建到本地 dist，避免覆盖站点历史下载：
 
 ~~~sh
-python3 plugin_sdk/tools/build_plugin.py --output docs/public/examples/plugin-demo.fppplugin --emit-wasm docs/public/examples/plugin-demo.wasm --self-test --fixtures docs/public/examples/plugin-fixtures/selftest.json
+python3 plugin_sdk/tools/build_plugin.py --output plugin_sdk/dist/audio-gain.fppplugin --emit-wasm plugin_sdk/dist/audio-gain.wasm --self-test --fixtures plugin_sdk/dist/selftest.json
 ~~~
 
-可直接下载 [已编译插件包](/examples/plugin-demo.fppplugin)、[WASM 模块](/examples/plugin-demo.wasm) 和 [自测请求/响应](/examples/plugin-fixtures/selftest.json)。Node 自测验证 ABI 和示例逻辑；应用内采用原生 WASM 沙箱，还需要通过应用运行时测试。
+也可直接下载保留的 [Audio Gain 插件包](/examples/plugin-demo.fppplugin)、[WASM 模块](/examples/plugin-demo.wasm) 和 [16 组自测请求/响应](/examples/plugin-fixtures/selftest.json)。包内清单与当前 Audio Gain 示例一致；本次核对没有重新编译或证明字节级复现。Node 自测验证 ABI 和示例逻辑；应用内采用原生 WASM 沙箱，还需要通过应用运行时测试。其他下载与当前 SDK 的差异见 [SDK 文档](./sdk.md#历史下载产物)。
 
 ## 3. 导入并启用
 
@@ -76,26 +78,24 @@ ffmpeg -f lavfi -i "sine=frequency=440:duration=1" -c:a pcm_s16le input.wav
 
 SDK 允许将插件自己的 C/C++ 业务代码编译为 freestanding WASM；它不加载 native DLL/SO，也不让 guest 直接访问 FFmpeg、shell、媒体路径或输入/输出文件。可从 SDK `examples/media-toolkit/` 查看 `video_tone`、`audio_normalize` 与 `audio_waveform` 三节点示例：前两者在同类型视频/音频上处理，波形节点把音频转换为单帧图片。Node_info 仍固定一入一出；声明 `input_types` 与 `output_type`，只有 `ffmpeg.execute` 可跨类型转换。
 
-`Node_execute` 请求带有当前输入类型的 `media_type`/`input_media_type`、由 live 节点声明确定的 `output_media_type`，以及宿主注入的 `host` capabilities。使用 `ffmpegpp_json.h` 中的 `fpp_json_parse`、typed getters 与 `fpp_host_capabilities_init` 读取请求、参数和当前 advertised capabilities；由 `fpp_host_supports_operation`/`fpp_host_supports_ffmpeg_option`/`fpp_host_supports_ffmpeg_filter` 检查对应能力。用 `ffmpegpp_ffmpeg.h` 的 plan writer 构造输出；`fpp_ffmpeg_plan_add_filter` 只适用于简单视频 `-vf`，`-af` 与 `-filter_complex` 通过 `fpp_ffmpeg_plan_add_option` 传入。不要写死 backend 选项列表；后端仍会执行完整语法及 UTF-8 字节限制校验。`ffmpeg.execute` 结果仅为 {"operation":"ffmpeg.execute","arguments":[...strings]}。参数只放允许的输出选项/滤镜；宿主绑定当前图中的唯一输入和输出，通过普通任务队列执行，保留进度、暂停和取消。
+阅读示例时，先看 C++ 的请求解析与节点分派，再看 C 文件如何生成滤镜。SDK 的有界 JSON helper 读取类型化参数与当前宿主能力，计划 writer 只构造输出选项，宿主绑定输入/输出并通过普通任务队列执行。完整 helper、执行请求、返回对象与 FFmpeg 安全语法集中在 [API 的 WASM ABI 与节点执行](./api.md#wasm-abi)；不要写死后端支持列表。
 
 ### 可选多语言显示文本和宿主语言
 
-在清单的 `Basic_info.localizations` 中为 `Name`/`Summary` 提供译文；在每个 `Node_info` 节点的 `localizations` 中翻译 `name`/`fun`，在每个 field 的 `localizations` 中翻译 `label`。原始单语言字符串仍是必需字段，作为缺少译文时的最后回退；ID、参数 key、参数值及权限不能本地化。完整的 locale 规则、限制和示例见 [API 参考](./api.md)。
-
-宿主会在四类 entry 的请求 `host` 对象中提供 `language` 和 `locale`，例如 `{"language":"zh","locale":"zh-Hant-TW"}`。两者仅供显示/语言选择，不是能力或权限。WASM guest 可从请求读取 `host.locale`；SDK 头文件提供 `FPP_HOST_LANGUAGE_PATH`、`FPP_HOST_LOCALE_PATH` 路径宏，并可结合已有 JSON lookup/string getter 读取。一个逻辑调用的续调保持首轮 locale，后续独立调用才采用更新后的界面语言。
+需要多语言时，保留默认文案再添加显示译文；切换宿主语言，检查缺失译文的逐字段回退，以及执行请求中的本地化提示。译文不改变节点身份、参数或权限，模块元数据仍须回传完整声明。具体字段与 locale 规则见 [API 的节点声明](./api.md#节点声明及宿主-ui-扩展)，读取宿主语言与续调快照见 [API 的语言上下文](./api.md#宿主语言与-locale)。
 
 跨媒体转换的默认输出扩展名为目标类型对应的 WAV（音频）、MKV（视频）或 PNG（图像）；同类型流程沿用现有后缀，临时文件也匹配目标类型。最终图像输出不受视频格式设置覆盖，自定义输出名的扩展会归一为图像格式并避让已有文件。实际是否支持选定的编码器/滤镜仍取决于运行时 FFmpeg 构建。`ffmpeg.execute` 的精确参数和语法边界见 [API 参考](./api.md)。
 
-`media-toolkit` 的 `build.json` 声明多源编译，`selftest.json` 会在构建时自动运行（需要 Node.js）。`--source` 可重复传入、相对 `--example` 目录，并覆盖 `build.json`；`--test-cases` 可改用外部 case 文件，接受用例数组或包含 `cases` 数组的对象。单次用例包含 `name`、`entry`、`request`、`response`；多步用例用 `name` 与 `steps` 数组描述每轮请求和预期响应，步骤可继承用例的 `entry`。每次调用（包括每一步）都使用新的 WASM 实例，续调请求需在用例中明确给出。自定义用例仍会独立校验清单元数据。解压 SDK 后，在 SDK 根目录执行：
+`media-toolkit` 自带多源构建配置和自动发现的测试套件，构建时需要 Node.js。源文件选择、外部测试套件与多步用例的写法见 [SDK 的示例与 fixture](./sdk.md#示例与-fixture)。解压 SDK 后，在 SDK 根目录执行：
 
 ~~~sh
 python3 tools/build_plugin.py --example examples/media-toolkit --output dist/media-toolkit.fppplugin --emit-wasm dist/media-toolkit.wasm --self-test --fixtures dist/media-toolkit-selftest.json
 ~~~
 
-可直接下载 [Media Toolkit 插件包](/examples/media-toolkit.fppplugin)、[WASM 模块](/examples/media-toolkit.wasm) 和 [自测请求/响应](/examples/plugin-fixtures/media-toolkit-selftest.json)。在仓库根目录复现这些下载产物：
+保留的 [Media Toolkit 插件包](/examples/media-toolkit.fppplugin)、[WASM 模块](/examples/media-toolkit.wasm) 与 [57 组自测请求/响应](/examples/plugin-fixtures/media-toolkit-selftest.json) 展示基础三节点处理。它们缺少当前 SDK 的设置、能力要求与新增节点元数据，不适合作为扩展协议 fixture；当前 SDK 的节点元数据用例已不同。需要验证扩展时，从当前 SDK 编译。在**仓库根目录**使用：
 
 ~~~sh
-python3 plugin_sdk/tools/build_plugin.py --example plugin_sdk/examples/media-toolkit --output docs/public/examples/media-toolkit.fppplugin --emit-wasm docs/public/examples/media-toolkit.wasm --self-test --fixtures docs/public/examples/plugin-fixtures/media-toolkit-selftest.json
+python3 plugin_sdk/tools/build_plugin.py --example plugin_sdk/examples/media-toolkit --output plugin_sdk/dist/media-toolkit.fppplugin --emit-wasm plugin_sdk/dist/media-toolkit.wasm --self-test --fixtures plugin_sdk/dist/media-toolkit-selftest.json
 ~~~
 
 导入并启用后，可分别连接 **视频开始 → Video Tone → 输出**、**音频开始 → Audio Normalize → 输出**，或 **音频开始 → Audio Waveform → 输出** 验证三类处理。波形节点输出单帧 PNG；运行前确认后端已提供 `ffmpeg.execute`，且当前 FFmpeg 构建包含示例使用的 `eq`、`hue`、`loudnorm` 和 `showwavespic` 滤镜。

@@ -1,5 +1,7 @@
 # 2.2 节点查找与创建
 
+> 本页按当前开发工作区行为说明；新增能力不自动等同于已发布 beta2，版本证据见[版本参考](/reference/versions)。
+
 添加处理节点前，在工具箱中选择类别，再使用搜索功能定位节点。搜索范围限于当前类别。
 
 ## 搜索、排序与收藏
@@ -52,6 +54,6 @@
 
 ## 源码核对
 
-搜索与排序见[选择器逻辑](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/models/node_picker_options.dart#L97-L146)；创建与收藏手势见[工具项实现](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart#L9446-L9528)；可用类型过滤见[媒体类型闭包](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart#L2935-L3002)；预览与插入计数有[回归测试](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/test/node_picker_test.dart#L202-L260)。
+搜索与排序见[选择器逻辑](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/models/node_picker_options.dart)；创建与收藏手势见[工具项实现](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart)；可用类型过滤见[媒体类型闭包](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart)；预览与插入计数有[回归测试](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/test/node_picker_test.dart)。
 
 [上一节：界面入门](index.md) · [下一节：编辑参数](editing.md)

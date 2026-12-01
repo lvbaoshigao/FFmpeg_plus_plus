@@ -459,6 +459,257 @@ class PluginFieldDefinition {
   };
 }
 
+/// Ordinary host-owned preferences. Values never live in node parameters or in
+/// the guest-writable private data directory.
+class PluginSettingsDefinition {
+  final int schemaVersion;
+  final List<PluginFieldDefinition> fields;
+
+  const PluginSettingsDefinition({
+    this.schemaVersion = 1,
+    this.fields = const [],
+  });
+
+  factory PluginSettingsDefinition.fromJson(Map<String, dynamic> json) {
+    _keys(json, const {'schema_version', 'fields'}, 'settings');
+    final version = _integer(
+      json['schema_version'],
+      'settings.schema_version',
+      min: 1,
+      max: 1,
+    );
+    final fields = _list(json['fields'], 'settings.fields', max: 64)
+        .map(
+          (value) =>
+              PluginFieldDefinition.fromJson(_object(value, 'settings field')),
+        )
+        .toList();
+    if (fields.map((field) => field.key).toSet().length != fields.length) {
+      _fail('Setting field keys must be unique');
+    }
+    return PluginSettingsDefinition(
+      schemaVersion: version,
+      fields: List.unmodifiable(fields),
+    );
+  }
+
+  Map<String, dynamic> get defaults =>
+      Map.unmodifiable(validateValues(const {}));
+
+  Map<String, dynamic> validateValues(
+    Map<String, dynamic> values, {
+    bool fillDefaults = true,
+  }) {
+    final known = fields.map((field) => field.key).toSet();
+    for (final key in values.keys) {
+      if (!known.contains(key)) _fail('Unknown plugin setting: $key');
+    }
+    return {
+      for (final field in fields)
+        if (values.containsKey(field.key))
+          field.key: field.validateValue(values[field.key])
+        else if (fillDefaults)
+          field.key: field.validateValue(field.defaultValue),
+    };
+  }
+
+  /// Upgrades and rollbacks keep only values compatible with the live schema.
+  /// Changed types/ranges and removed fields cannot preserve invalid authority.
+  Map<String, dynamic> reconcileValues(Map<String, dynamic> previous) => {
+    for (final field in fields) field.key: _compatibleValue(field, previous),
+  };
+
+  static dynamic _compatibleValue(
+    PluginFieldDefinition field,
+    Map<String, dynamic> previous,
+  ) {
+    if (previous.containsKey(field.key)) {
+      try {
+        return field.validateValue(previous[field.key]);
+      } on FormatException {
+        // A schema change uses the new validated default; no migration code runs.
+      }
+    }
+    return field.validateValue(field.defaultValue);
+  }
+
+  Map<String, dynamic> toJson() => {
+    'schema_version': schemaVersion,
+    'fields': fields.map((field) => field.toJson()).toList(),
+  };
+}
+
+const pluginNodeCategories = {
+  'source',
+  'transform',
+  'analyze',
+  'output',
+  'control',
+};
+
+/// Stable built-in identities, independent of translated node names.
+const pluginBuiltinNodeTypes = {
+  'start',
+  'avProcess',
+  'subtitle',
+  'clip',
+  'frame',
+  'speed',
+  'imageConvert',
+  'audioConvert',
+  'audioQuality',
+  'audioSpeed',
+  'audioVolume',
+  'audioCompressor',
+  'audioMetadata',
+  'extractAudio',
+  'concatMedia',
+  'imageToVideo',
+  'imageCrop',
+  'imageRotate',
+  'imageScale',
+  'imageBrightness',
+  'imageNoise',
+  'imageSharpen',
+  'imageDenoise',
+  'imageChannelExtract',
+  'videoCrop',
+  'videoFilter',
+  'videoGeometry',
+  'videoOverlay',
+  'audioFade',
+  'imageAdjust',
+  'mediaConvert',
+  'mediaScale',
+  'mediaCrop',
+  'mediaRotate',
+  'mediaColor',
+  'mediaSharpen',
+  'mediaOverlay',
+  'output',
+  'imageCompress',
+  'audioNormalize',
+  'audioNoiseGate',
+  'videoFrameRate',
+  'metadataStrip',
+  'audioDenoise',
+  'audioSilenceTrim',
+  'videoDeinterlace',
+  'audioSpectrum',
+  'audioWaveform',
+  'audioReverse',
+  'videoReverse',
+  'audioEqualizer',
+  'videoFade',
+  'mediaCompress',
+};
+
+class PluginConnectionSelector {
+  final String? builtinType;
+  final String? pluginId;
+  final String? nodeId;
+  final String? category;
+
+  const PluginConnectionSelector({
+    this.builtinType,
+    this.pluginId,
+    this.nodeId,
+    this.category,
+  });
+
+  factory PluginConnectionSelector.fromJson(Map<String, dynamic> json) {
+    _keys(json, const {
+      'builtin_type',
+      'plugin_id',
+      'node_id',
+      'category',
+    }, 'connection selector');
+    if (json.length == 1 && json.containsKey('builtin_type')) {
+      final type = _text(
+        json['builtin_type'],
+        'selector.builtin_type',
+        max: 128,
+      );
+      if (!pluginBuiltinNodeTypes.contains(type)) {
+        _fail('Unknown built-in node type: $type');
+      }
+      return PluginConnectionSelector(builtinType: type);
+    }
+    if (json.length == 2 &&
+        json.containsKey('plugin_id') &&
+        json.containsKey('node_id')) {
+      return PluginConnectionSelector(
+        pluginId: _pluginId(json['plugin_id'], 'selector.plugin_id'),
+        nodeId: _identifier(json['node_id'], 'selector.node_id'),
+      );
+    }
+    if (json.length == 1 && json.containsKey('category')) {
+      final category = _text(json['category'], 'selector.category', max: 32);
+      if (!pluginNodeCategories.contains(category)) {
+        _fail('Unknown node category: $category');
+      }
+      return PluginConnectionSelector(category: category);
+    }
+    _fail(
+      'Connection selectors must identify exactly one built-in, plugin node or category',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    if (builtinType != null) 'builtin_type': builtinType,
+    if (pluginId != null) 'plugin_id': pluginId,
+    if (nodeId != null) 'node_id': nodeId,
+    if (category != null) 'category': category,
+  };
+}
+
+/// Additional restrictions only: either endpoint can deny a connection.
+class PluginConnectionRules {
+  final List<PluginConnectionSelector> upstream;
+  final List<PluginConnectionSelector> downstream;
+
+  const PluginConnectionRules({
+    this.upstream = const [],
+    this.downstream = const [],
+  });
+
+  factory PluginConnectionRules.fromJson(Map<String, dynamic> json) {
+    _keys(json, const {'upstream', 'downstream'}, 'connection_rules');
+    List<PluginConnectionSelector> parse(String direction) {
+      if (!json.containsKey(direction)) return const [];
+      final rule = _object(json[direction], 'connection_rules.$direction');
+      _keys(rule, const {'deny'}, 'connection_rules.$direction');
+      final selectors =
+          _list(rule['deny'], 'connection_rules.$direction.deny', max: 64)
+              .map(
+                (value) => PluginConnectionSelector.fromJson(
+                  _object(value, 'connection selector'),
+                ),
+              )
+              .toList();
+      final unique = selectors
+          .map((selector) => selector.toJson().toString())
+          .toSet();
+      if (unique.length != selectors.length) {
+        _fail('Duplicate connection selector');
+      }
+      return List.unmodifiable(selectors);
+    }
+
+    return PluginConnectionRules(
+      upstream: parse('upstream'),
+      downstream: parse('downstream'),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    if (upstream.isNotEmpty)
+      'upstream': {'deny': upstream.map((rule) => rule.toJson()).toList()},
+    if (downstream.isNotEmpty)
+      'downstream': {'deny': downstream.map((rule) => rule.toJson()).toList()},
+  };
+}
+
 class PluginNodeDefinition {
   final String id;
   final String name;
@@ -471,6 +722,10 @@ class PluginNodeDefinition {
   final int schemaVersion;
   final List<PluginFieldDefinition> fields;
   final PluginLocalizations localizations;
+  final String? defaultColor;
+  final String outputPolicy;
+  final String category;
+  final PluginConnectionRules? connectionRules;
 
   const PluginNodeDefinition({
     required this.id,
@@ -484,6 +739,10 @@ class PluginNodeDefinition {
     this.schemaVersion = 1,
     this.fields = const [],
     this.localizations = const PluginLocalizations.empty(),
+    this.defaultColor,
+    this.outputPolicy = 'required',
+    this.category = 'transform',
+    this.connectionRules,
   });
 
   String get description => fun;
@@ -508,6 +767,10 @@ class PluginNodeDefinition {
       'schema_version',
       'fields',
       'localizations',
+      'default_color',
+      'output_policy',
+      'category',
+      'connection_rules',
     }, 'node');
     final io = _object(json['IO'], 'node.IO');
     _keys(io, const {'inputs', 'outputs'}, 'node.IO');
@@ -519,7 +782,9 @@ class PluginNodeDefinition {
       max: 1,
     );
     final inputTypes = _list(
-      json['input_types'],
+      json.containsKey('input_types')
+          ? json['input_types']
+          : const ['video', 'audio', 'image'],
       'node.input_types',
       max: 3,
     ).map((value) => _mediaType(value, 'node.input_types')).toList();
@@ -532,7 +797,34 @@ class PluginNodeDefinition {
     if (fields.map((field) => field.key).toSet().length != fields.length) {
       _fail('Node field keys must be unique');
     }
+    final defaultColor = json.containsKey('default_color')
+        ? _text(json['default_color'], 'node.default_color', max: 7)
+        : null;
+    if (defaultColor != null &&
+        !RegExp(r'^#[0-9A-Fa-f]{6}$').hasMatch(defaultColor)) {
+      _fail('node.default_color must be an opaque #RRGGBB color');
+    }
+    final outputPolicy = json.containsKey('output_policy')
+        ? _text(json['output_policy'], 'node.output_policy', max: 16)
+        : 'required';
+    if (!const {'required', 'optional'}.contains(outputPolicy)) {
+      _fail('Unknown node.output_policy');
+    }
+    final category = json.containsKey('category')
+        ? _text(json['category'], 'node.category', max: 32)
+        : 'transform';
+    if (!pluginNodeCategories.contains(category)) {
+      _fail('Unknown node.category');
+    }
     return PluginNodeDefinition(
+      defaultColor: defaultColor,
+      outputPolicy: outputPolicy,
+      category: category,
+      connectionRules: json.containsKey('connection_rules')
+          ? PluginConnectionRules.fromJson(
+              _object(json['connection_rules'], 'node.connection_rules'),
+            )
+          : null,
       id: _identifier(json['id'], 'node.id'),
       name: _text(json['name'], 'node.name', max: 120),
       fun: _text(json['fun'], 'node.fun', max: 4096, allowEmpty: true),
@@ -587,8 +879,22 @@ class PluginNodeDefinition {
     'schema_version': schemaVersion,
     'fields': fields.map((field) => field.toJson()).toList(),
     if (!localizations.isEmpty) 'localizations': localizations.toJson(),
+    if (defaultColor != null) 'default_color': defaultColor,
+    if (outputPolicy != 'required') 'output_policy': outputPolicy,
+    if (category != 'transform') 'category': category,
+    if (connectionRules != null) 'connection_rules': connectionRules!.toJson(),
   };
 }
+
+/// Feature support only; file/network access still needs a permission grant.
+const pluginSupportedCapabilities = {
+  'settings.v1',
+  'default_color.v1',
+  'file_context.v1',
+  'optional_output.v1',
+  'connection_rules.v1',
+  'theme_wallpaper.v1',
+};
 
 /// One installation manifest. Constructed values are revalidated before publishing.
 class PluginManifest {
@@ -606,6 +912,8 @@ class PluginManifest {
   final List<PluginDependency> dependencies;
   final List<Map<String, dynamic>> themes;
   final List<Map<String, dynamic>> aiConfigs;
+  final PluginSettingsDefinition? settings;
+  final List<String> requiredCapabilities;
 
   const PluginManifest({
     this.formatVersion = currentFormatVersion,
@@ -620,6 +928,8 @@ class PluginManifest {
     this.dependencies = const [],
     this.themes = const [],
     this.aiConfigs = const [],
+    this.settings,
+    this.requiredCapabilities = const [],
   });
 
   String get name => basicInfo.name;
@@ -629,6 +939,8 @@ class PluginManifest {
   List<String> get supportedLanguages => List.unmodifiable({
     ...basicInfo.supportedLanguages,
     for (final node in nodes) ...node.supportedLanguages,
+    for (final field in settings?.fields ?? const <PluginFieldDefinition>[])
+      ...field.supportedLanguages,
   });
   String displayName([String language = 'en']) =>
       basicInfo.displayName(language);
@@ -652,6 +964,8 @@ class PluginManifest {
         dependencies: dependencies,
         themes: themes,
         aiConfigs: aiConfigs,
+        settings: settings,
+        requiredCapabilities: requiredCapabilities,
       );
 
   PluginVersionConstraint get appVersionConstraint =>
@@ -673,6 +987,8 @@ class PluginManifest {
       'dependencies',
       'themes',
       'ai_configs',
+      'settings',
+      'required_capabilities',
     }, 'manifest');
     final formatVersion = _integer(
       json['format_version'],
@@ -718,7 +1034,31 @@ class PluginManifest {
         dependencies.length) {
       _fail('Duplicate plugin dependencies');
     }
+    final requiredCapabilities = json.containsKey('required_capabilities')
+        ? _list(
+            json['required_capabilities'],
+            'required_capabilities',
+            max: 32,
+          ).map((value) {
+            final capability = _text(value, 'required capability', max: 128);
+            if (!RegExp(
+              r'^[a-z][a-z0-9_]*\.v[1-9][0-9]*$',
+            ).hasMatch(capability)) {
+              _fail('Invalid required capability: $capability');
+            }
+            return capability;
+          }).toList()
+        : <String>[];
+    if (requiredCapabilities.toSet().length != requiredCapabilities.length) {
+      _fail('Duplicate required capability');
+    }
     return PluginManifest(
+      settings: json.containsKey('settings')
+          ? PluginSettingsDefinition.fromJson(
+              _object(json['settings'], 'settings'),
+            )
+          : null,
+      requiredCapabilities: List.unmodifiable(requiredCapabilities),
       formatVersion: formatVersion,
       id: id,
       apiVersion: apiVersion,
@@ -744,9 +1084,16 @@ class PluginManifest {
   void validateCompatibility(
     String appVersion, {
     int supportedApiVersion = currentApiVersion,
+    Set<String> supportedCapabilities = pluginSupportedCapabilities,
   }) {
     if (apiVersion != supportedApiVersion) {
       _fail('Unsupported plugin API version: $apiVersion');
+    }
+    final missing = requiredCapabilities.where(
+      (capability) => !supportedCapabilities.contains(capability),
+    );
+    if (missing.isNotEmpty) {
+      _fail('Unsupported required capabilities: ${missing.join(', ')}');
     }
     if (!supportsAppVersion(appVersion)) {
       _fail('Plugin $id is incompatible with application $appVersion');
@@ -769,6 +1116,9 @@ class PluginManifest {
         .toList(),
     'themes': _jsonCopy(themes),
     'ai_configs': _jsonCopy(aiConfigs),
+    if (settings != null) 'settings': settings!.toJson(),
+    if (requiredCapabilities.isNotEmpty)
+      'required_capabilities': List<String>.of(requiredCapabilities),
   };
 }
 

@@ -169,11 +169,14 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
 
+      # The 22.04 runner has LLVM 14 unwinder headers via libc++-dev, which
+      # break GStreamer's libunwind-dev dependency. Request libunwind-dev
+      # explicitly so apt can replace the conflicting development packages.
       - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake g++ libgtk-3-dev pkg-config ninja-build \
-            libsecret-1-dev \
+            libsecret-1-dev libmpv-dev libunwind-dev \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good
 
       - name: Setup Flutter
@@ -215,7 +218,7 @@ jobs:
           Description: FFmpeg++ - Advanced video/image/audio processing tool
            A desktop application for video, image, and audio processing
            with a node-based pipeline editor and batch processing support.
-          Depends: libgtk-3-0t64 | libgtk-3-0, ffmpeg
+          Depends: libgtk-3-0t64 | libgtk-3-0, libmpv2 | libmpv1, ffmpeg
           Section: video
           Priority: optional
           Installed-Size: 25000
@@ -264,7 +267,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake g++ libgtk-3-dev pkg-config ninja-build clang curl git unzip xz-utils \
-            libsecret-1-dev \
+            libsecret-1-dev libmpv-dev \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good
 
       # ── 安装 Flutter（原生 arm64 SDK）─────────────────────────────────
@@ -347,7 +350,7 @@ jobs:
           Description: FFmpeg++ - Advanced video/image/audio processing tool
            A desktop application for video, image, and audio processing
            with a node-based pipeline editor and batch processing support.
-          Depends: libgtk-3-0t64 | libgtk-3-0, ffmpeg
+          Depends: libgtk-3-0t64 | libgtk-3-0, libmpv2 | libmpv1, ffmpeg
           Section: video
           Priority: optional
           Installed-Size: 25000

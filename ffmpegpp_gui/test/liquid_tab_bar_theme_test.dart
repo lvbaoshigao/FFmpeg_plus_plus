@@ -25,7 +25,10 @@ void main() {
     previousMobileOverride = debugIsMobilePlatformOverride;
     debugIsMobilePlatformOverride = true;
     state = AppState()..config.language = 'en';
-    state.config.selectionIndicatorStyle = 'liquid';
+    state.config
+      ..mobileNavLiquidGlassEnabled = true
+      ..navStyle = 'liquid'
+      ..selectionIndicatorStyle = 'liquid';
   });
 
   tearDown(() {

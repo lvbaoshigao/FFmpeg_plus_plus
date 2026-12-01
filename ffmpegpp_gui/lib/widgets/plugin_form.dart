@@ -13,6 +13,7 @@ class PluginForm extends StatefulWidget {
     required this.values,
     required this.onChanged,
     this.enabled = true,
+    this.onValidityChanged,
     this.language = 'en',
   });
 
@@ -20,6 +21,7 @@ class PluginForm extends StatefulWidget {
   final Map<String, dynamic> values;
   final ValueChanged<Map<String, dynamic>> onChanged;
   final bool enabled;
+  final ValueChanged<bool>? onValidityChanged;
 
   /// Host UI language used only for display labels.
   final String language;
@@ -39,6 +41,7 @@ class _PluginFormState extends State<PluginForm> {
   void initState() {
     super.initState();
     _configure();
+    _reportValidity();
   }
 
   @override
@@ -47,24 +50,31 @@ class _PluginFormState extends State<PluginForm> {
     if (!_sameFields(oldWidget.fields, widget.fields) ||
         !mapEquals(oldWidget.values, widget.values)) {
       _configure();
+      _reportValidity();
     }
   }
 
-  bool _sameFields(List<Map<String, dynamic>> a, List<Map<String, dynamic>> b) {
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (a[i].length != b[i].length) return false;
-      for (final key in a[i].keys) {
-        final left = a[i][key];
-        final right = b[i][key];
-        if (left is List && right is List) {
-          if (!listEquals(left, right)) return false;
-        } else if (left != right) {
-          return false;
-        }
-      }
+  bool _sameFields(
+    List<Map<String, dynamic>> a,
+    List<Map<String, dynamic>> b,
+  ) => _sameValue(a, b);
+
+  bool _sameValue(Object? a, Object? b) {
+    if (identical(a, b)) return true;
+    if (a is Map && b is Map) {
+      return a.length == b.length &&
+          a.keys.every(
+            (key) => b.containsKey(key) && _sameValue(a[key], b[key]),
+          );
     }
-    return true;
+    if (a is List && b is List) {
+      if (a.length != b.length) return false;
+      for (var i = 0; i < a.length; i++) {
+        if (!_sameValue(a[i], b[i])) return false;
+      }
+      return true;
+    }
+    return a == b;
   }
 
   void _configure() {
@@ -124,6 +134,13 @@ class _PluginFormState extends State<PluginForm> {
     }
   }
 
+  void _reportValidity() {
+    final valid = _schemaError == null && _errors.isEmpty;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onValidityChanged?.call(valid);
+    });
+  }
+
   void _change(PluginFieldDefinition field, dynamic value) {
     if (!widget.enabled || _schemaError != null) return;
     setState(() {
@@ -135,6 +152,7 @@ class _PluginFormState extends State<PluginForm> {
         _errors[field.key] = error;
       }
     });
+    widget.onValidityChanged?.call(_schemaError == null && _errors.isEmpty);
     // Invalid drafts never enter graph state or cross the WASM boundary.
     if (_errors.isEmpty) widget.onChanged(Map<String, dynamic>.of(_values));
   }

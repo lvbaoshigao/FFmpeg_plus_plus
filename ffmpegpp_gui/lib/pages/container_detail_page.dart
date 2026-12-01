@@ -513,7 +513,7 @@ class _ContainerDetailPageState extends State<ContainerDetailPage> {
   }
 
   void _rename(AppState state, FileContainer container, AppStrings s) {
-    final ctrl = TextEditingController(text: container.name);
+    var name = container.name;
     showDialog(
       context: context,
       animationStyle: MediaQuery.disableAnimationsOf(context)
@@ -526,8 +526,9 @@ class _ContainerDetailPageState extends State<ContainerDetailPage> {
             s.isZh ? '重命名容器' : 'Rename Container',
             style: TextStyle(color: cs.onSurface),
           ),
-          content: TextField(
-            controller: ctrl,
+          content: TextFormField(
+            initialValue: name,
+            onChanged: (value) => name = value,
             autofocus: true,
             style: TextStyle(color: cs.onSurface),
             decoration: InputDecoration(
@@ -545,8 +546,10 @@ class _ContainerDetailPageState extends State<ContainerDetailPage> {
             ),
             FilledButton(
               onPressed: () {
-                if (ctrl.text.trim().isNotEmpty) {
-                  state.renameContainer(container.id, ctrl.text.trim());
+                if (!mounted || !ctx.mounted) return;
+                final trimmedName = name.trim();
+                if (trimmedName.isNotEmpty) {
+                  state.renameContainer(container.id, trimmedName);
                 }
                 Navigator.pop(ctx);
               },
@@ -555,7 +558,7 @@ class _ContainerDetailPageState extends State<ContainerDetailPage> {
           ],
         );
       },
-    ).then((_) => ctrl.dispose());
+    );
   }
 
   void _editPipeline(AppState state, FileContainer container) {

@@ -1,5 +1,7 @@
 # 3.2 快捷配置与单文件串行处理
 
+> 适用范围：本页按[当前开发工作区](/reference/versions)核实；已发布安装包的能力与入口请先核对版本边界。
+
 快捷配置适用于按顺序执行的单文件流程，例如先裁剪、再调整、最后编码。与旧版固定选项不同，当前向导支持添加处理节点、重复添加同类节点，并保留节点顺序。
 
 ## 打开向导
@@ -35,13 +37,15 @@
 
 多帧提取输出文件夹，不能当成一张普通图片继续接任意操作。当前快捷链允许它放在末尾，或后接“图片合成视频”。
 
+当前开发工作区还提供“体积压缩”，并可列出已启用、输入输出适合当前串行链的插件节点。插件必须已经安装且可用；没有单一媒体输出的节点不能加入快捷链。可用节点随上游类型和连线限制变化，详情见[插件使用](/plugins/)及[版本边界](/reference/versions)。
+
 > **“配置已保存，加入队列失败”表示配置保存成功，但入队失败。** 请检查当前文件是否仍在项目中，以及节点和参数是否有效，然后重试入队。此状态不表示配置保存失败。
 
 快捷配置最终转换为节点图执行。模板与导出也需保留顺序，详见[配置库与 FPPX](library.md)。
 
 ### 实现依据
 
-- [添加、排序、保存及入队顺序](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/quick_config_page.dart#L133-L207)
-- [向导步骤与按钮](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/quick_config_page.dart#L311-L370)
-- [节点兼容性及多帧输出限制](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/quick_config_pipeline.dart#L435-L556)
-- [复杂流程转回节点编辑器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/project_page.dart#L1563-L1598)
+- [添加、排序、保存及入队顺序](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/quick_config_page.dart)
+- [向导步骤与按钮](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/quick_config_page.dart)
+- [节点兼容性、插件及多帧输出限制](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/quick_config_pipeline.dart)：`availableQuickPluginNodes`、`validateQuickConfigNodes`
+- [复杂流程转回节点编辑器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/project_page.dart)

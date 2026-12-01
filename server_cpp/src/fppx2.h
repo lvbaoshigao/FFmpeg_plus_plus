@@ -9,6 +9,7 @@
 //   图语义层：连线完整性/自环/环检测/媒体类型兼容/start-output 可达/门上限
 // ═══════════════════════════════════════════════════════════════
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -18,7 +19,12 @@ namespace ffmpegpp {
 
 using json = nlohmann::json;
 
+namespace fppx_detail { class ImportBudget; }
+
 struct Fppx2Result {
+    // Declared first so the quota outlives every owned JSON/string on destruction.
+    // Internal only; never serialized or sent to the plugin/GUI.
+    std::shared_ptr<fppx_detail::ImportBudget> importBudgetLease;
     bool success = false;
     int mode = 0;                       // FPPX2_MODE_NODE_EDITOR / FPPX2_MODE_QUICK
     std::string description;

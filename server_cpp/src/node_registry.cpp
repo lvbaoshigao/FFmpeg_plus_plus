@@ -215,6 +215,9 @@ const NodeTypeSpec kTypes[] = {
     {makeTypeId(0x33), "plugin", nullptr, "插件节点",
      MK_VIDEO | MK_IMAGE | MK_AUDIO, MK_VIDEO | MK_IMAGE | MK_AUDIO,
      false, 0, {COMMON_KEYS, "_plugin", "values"}},
+    {makeTypeId(0x34), "mediaCompress", nullptr, "体积压缩",
+     MK_VIDEO | MK_IMAGE | MK_AUDIO, MK_VIDEO | MK_IMAGE | MK_AUDIO,
+     false, 0, {COMMON_KEYS, "media_type", "level"}},
 };
 
 // ── 结构性节点（源/输出）──────────────────────────────────────
