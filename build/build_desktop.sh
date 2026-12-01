@@ -56,6 +56,7 @@ if [ "$TARGET" = linux ]; then
   esac
   LIB="$ROOT/ffmpegpp_gui/build/linux/$ARCH/release/bundle/lib/libffmpegpp.so"
   test -f "$LIB" || { echo "Flutter bundle 缺少后端库: $LIB" >&2; exit 1; }
+  python3 "$ROOT/build/linux/check_bundle.py" --bundle "$(dirname "$(dirname "$LIB")")" --arch "$ARCH" --smoke
   echo "✅ 桌面端构建完成: $TARGET"
   exit 0
 fi

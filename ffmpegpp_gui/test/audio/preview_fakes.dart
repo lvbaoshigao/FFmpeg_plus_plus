@@ -7,6 +7,7 @@ import 'package:just_audio/just_audio.dart';
 
 class PreviewPlayerFake extends Fake implements AudioPlayer {
   final states = StreamController<PlayerState>.broadcast();
+  final errors = StreamController<PlayerException>.broadcast();
   final loading = Completer<void>();
   final playback = Completer<void>();
   bool holdLoad = false;
@@ -15,10 +16,15 @@ class PreviewPlayerFake extends Fake implements AudioPlayer {
   bool acknowledgePlayImmediately = false;
   int playCalls = 0;
   int disposals = 0;
+  bool? stateListenerOnDispose;
+  bool? errorListenerOnDispose;
   String? loadedPath;
 
   @override
   Stream<PlayerState> get playerStateStream => states.stream;
+
+  @override
+  Stream<PlayerException> get errorStream => errors.stream;
 
   @override
   Future<Duration?> setFilePath(
@@ -54,7 +60,10 @@ class PreviewPlayerFake extends Fake implements AudioPlayer {
   Future<void> dispose() async {
     disposals++;
     if (!playback.isCompleted) playback.complete();
+    stateListenerOnDispose = states.hasListener;
+    errorListenerOnDispose = errors.hasListener;
     await states.close();
+    await errors.close();
     if (failDispose) throw StateError('dispose failed');
   }
 }

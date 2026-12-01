@@ -9,14 +9,16 @@ import 'package:flutter_test/flutter_test.dart';
 
 class _FakeBridge implements NativeBridge {
   int requestResult = -1;
+  int initResult = 0;
   int pollCount = 0;
+  int shutdownCount = 0;
   bool autoReply = true;
   Object? requestError;
   final replies = <String>[];
   final requests = <Map<String, dynamic>>[];
 
   @override
-  int init() => 0;
+  int init() => initResult;
 
   @override
   int request(String encoded) {
@@ -36,7 +38,7 @@ class _FakeBridge implements NativeBridge {
   }
 
   @override
-  void shutdown() {}
+  void shutdown() => shutdownCount++;
 }
 
 void main() {
@@ -57,6 +59,57 @@ void main() {
       );
       expect(ready['type'], 'error');
       expect(ready['error'], contains('libffmpegpp.so'));
+    });
+
+    test('preserves loader details and path on startup failure', () async {
+      final bridgeError = ArgumentError(
+        'dlopen failed: /opt/ffmpegpp/libffmpegpp.so: undefined symbol: av_new',
+      );
+      process.dispose();
+      process = NativeProcessManager.withBridgeFactory(
+        (_) => throw bridgeError,
+      );
+      final errors = process.errors.first;
+
+      await expectLater(
+        process.start('/opt/ffmpegpp/libffmpegpp.so'),
+        throwsA(same(bridgeError)),
+      );
+      final message = await errors.timeout(const Duration(seconds: 1));
+      expect(message, contains('/opt/ffmpegpp/libffmpegpp.so'));
+      expect(message, contains('undefined symbol: av_new'));
+      expect(message, contains('ABI'));
+      expect((await process.waitForReady())['error'], contains('动态加载器原始错误'));
+    });
+
+    test('shuts down a bridge when native init fails', () async {
+      final bridge = _FakeBridge()..initResult = 42;
+      process.dispose();
+      process = NativeProcessManager.withBridgeFactory((_) => bridge);
+
+      await expectLater(
+        process.start('/init-fails'),
+        throwsA(isA<StateError>()),
+      );
+      expect(bridge.shutdownCount, 1);
+      expect(process.isRunning, isFalse);
+    });
+
+    test('classifies common dynamic loader failures', () async {
+      const failures = {
+        'cannot open shared object file': '库文件或其依赖未找到',
+        "version `GLIBC_2.38' not found": '系统 GLIBC 版本不兼容',
+        'undefined symbol: av_new': '缺少符号或 ABI 不匹配',
+      };
+      for (final entry in failures.entries) {
+        process.dispose();
+        final cause = ArgumentError(entry.key);
+        process = NativeProcessManager.withBridgeFactory((_) => throw cause);
+        final errors = process.errors.first;
+
+        await expectLater(process.start('/loader-case'), throwsA(same(cause)));
+        expect(await errors, contains(entry.value));
+      }
     });
 
     group('synchronous native rejection', () {

@@ -40,7 +40,7 @@
 
 ## 媒体预览
 
-编辑器音频试听使用独立的播放器。当前 Linux 音频预览需要 libmpv，发布打包配置声明 `libmpv2 | libmpv1`；手动解包或旧包缺少依赖时，应检查发行版提供的运行库。FFmpeg 能转码不表示播放器运行库已就绪。安装入口见[下载与首次启动](../guide/installation.md)，具体预览操作见[节点预览](/nodes/preview-validation)。
+编辑器音频试听使用独立的播放器，仅在开始试听时加载 libmpv。Linux 发布包将 `libmpv2 | libmpv1` 列为推荐依赖；缺少它时会显示安装提示，应用、原生后端和转码功能仍可使用。新版 Ubuntu/Debian 安装 `libmpv2`，Ubuntu 22.04 等旧发行版安装 `libmpv1`。FFmpeg 能转码不表示播放器运行库已就绪。安装入口见[下载与首次启动](../guide/installation.md)，具体预览操作见[节点预览](/nodes/preview-validation)。
 
 ## 通知
 

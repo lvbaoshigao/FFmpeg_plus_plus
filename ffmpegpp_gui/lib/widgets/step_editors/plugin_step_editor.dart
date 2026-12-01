@@ -7,6 +7,7 @@ import '../../models/models.dart';
 import '../../plugins/plugin_manifest.dart';
 import '../../plugins/plugin_node_catalog.dart';
 import '../../providers/app_state.dart';
+import '../../theme/app_control_style.dart';
 import '../plugin_form.dart';
 
 /// A host-owned form. WASM may describe controls, never construct Widgets.
@@ -309,7 +310,10 @@ class NodeCustomizationFooter extends StatelessWidget {
                 ])
                   Padding(
                     padding: const EdgeInsets.only(right: 4),
-                    child: GestureDetector(
+                    child: AppControl(
+                      customBorder: const CircleBorder(),
+                      color: c != null ? Color(c) : null,
+                      selected: nodeColorVal == c,
                       key: ValueKey('${node.id}_node_color_${c ?? 'default'}'),
                       onTap: () {
                         if (c == null) {
@@ -324,9 +328,6 @@ class NodeCustomizationFooter extends StatelessWidget {
                         height: 18,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: c != null
-                              ? Color(c)
-                              : cs.surfaceContainerHighest,
                           border: Border.all(
                             color:
                                 nodeColorVal == c ||

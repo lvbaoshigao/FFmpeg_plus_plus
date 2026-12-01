@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../providers/app_state.dart';
 import '../../services/frame_preview.dart';
+import '../../theme/app_control_style.dart';
 import '../../theme/app_semantic_colors.dart';
 import '../app_alert_dialog.dart';
 import '../app_slider.dart';
@@ -271,20 +272,22 @@ class _VideoCropStepEditorState extends State<VideoCropStepEditor> {
             style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: cs.onSurface)),
         const SizedBox(height: 8),
 
-        SegmentedButton<String>(
-          segments: [
-            ButtonSegment(value: 'keep', label: Text(zh ? '保留区域' : 'Keep', style: const TextStyle(fontSize: 12))),
-            ButtonSegment(value: 'remove', label: Text(zh ? '移除区域' : 'Remove', style: const TextStyle(fontSize: 12))),
-          ],
-          selected: {mode},
-          onSelectionChanged: (v) {
-            _update('crop_mode', v.first);
-            if (regions.isNotEmpty) {
-              setState(() => _computeFinalCrop(regions));
-              widget.onChanged();
-            }
-          },
-          style: const ButtonStyle(visualDensity: VisualDensity.compact),
+        AppControlGroup(
+          child: SegmentedButton<String>(
+            segments: [
+              ButtonSegment(value: 'keep', label: Text(zh ? '保留区域' : 'Keep', style: const TextStyle(fontSize: 12))),
+              ButtonSegment(value: 'remove', label: Text(zh ? '移除区域' : 'Remove', style: const TextStyle(fontSize: 12))),
+            ],
+            selected: {mode},
+            onSelectionChanged: (v) {
+              _update('crop_mode', v.first);
+              if (regions.isNotEmpty) {
+                setState(() => _computeFinalCrop(regions));
+                widget.onChanged();
+              }
+            },
+            style: const ButtonStyle(visualDensity: VisualDensity.compact),
+          ),
         ),
         const SizedBox(height: 8),
 

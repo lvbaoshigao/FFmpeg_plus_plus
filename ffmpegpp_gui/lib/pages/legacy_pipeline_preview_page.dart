@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../models/models.dart';
 import '../providers/app_state.dart';
 import '../theme/app_control_size.dart';
+import '../theme/app_control_style.dart';
 import '../theme/app_strings.dart';
 import '../widgets/adaptive_top_bar.dart';
 import '../widgets/app_alert_dialog.dart';
@@ -273,6 +274,18 @@ class _LegacyPipelinePreviewPageState extends State<LegacyPipelinePreviewPage> {
       },
     );
 
+    ButtonStyle footerActionStyle(AppDialogActionRole role) =>
+        AppDialogAction.styleOf(context, role).copyWith(
+          // Footer actions live in a Wrap, not a full-width dialog column.
+          // Bound their intrinsic width/height so large text cannot consume the
+          // entire short preview viewport or hide the read-only lists.
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          ),
+          minimumSize: const WidgetStatePropertyAll(Size(64, 44)),
+          maximumSize: const WidgetStatePropertyAll(Size(360, 52)),
+        );
+
     final topBar = AdaptiveTopBar(
       compactBuilder: (_) => MobileSubPageTopBar(
         title: title,
@@ -327,7 +340,7 @@ class _LegacyPipelinePreviewPageState extends State<LegacyPipelinePreviewPage> {
                 runSpacing: 8,
                 children: [
                   OutlinedButton(
-                    style: AppControlSize.comfortable.buttonStyle(),
+                    style: footerActionStyle(AppDialogActionRole.cancel),
                     onPressed: () => Navigator.pop(
                       context,
                       LegacyPipelineConversionResult.cancelled,
@@ -336,7 +349,7 @@ class _LegacyPipelinePreviewPageState extends State<LegacyPipelinePreviewPage> {
                   ),
                   FilledButton.icon(
                     key: const ValueKey('legacy-preview-convert'),
-                    style: AppControlSize.comfortable.buttonStyle(filled: true),
+                    style: footerActionStyle(AppDialogActionRole.primary),
                     onPressed: () => _requestConversion(zh),
                     icon: AppIcon(
                       Icons.auto_awesome,
@@ -607,14 +620,12 @@ class _LegacyTabSelector extends StatelessWidget {
                           onTap: () => onSelected(i),
                           child: Material(
                             type: MaterialType.transparency,
-                            child: InkWell(
+                            child: AppControl(
+                              selected: selectedIndex == i,
                               borderRadius: BorderRadius.circular(15),
                               onTap: () => onSelected(i),
                               child: Container(
                                 decoration: BoxDecoration(
-                                  color: selectedIndex == i
-                                      ? scheme.primary.withAlpha(36)
-                                      : Colors.transparent,
                                   border: selectedIndex == i
                                       ? Border.all(
                                           color: scheme.primary.withAlpha(100),

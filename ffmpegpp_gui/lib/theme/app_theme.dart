@@ -4,7 +4,10 @@ import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 
 import '../widgets/app_slider.dart' show appSliderThemeFor;
+import '../widgets/app_switch.dart'
+    show appSwitchThemeFor, AppSwitchThemeAdaptation;
 import 'app_accent_surface.dart';
+import 'app_control_style.dart';
 import 'app_neutral_surface.dart';
 import 'app_page_transitions.dart';
 import 'app_press_feedback.dart';
@@ -208,6 +211,7 @@ class AppTheme {
 
     return ThemeData(
       useMaterial3: true,
+      adaptations: const [AppSwitchThemeAdaptation()],
       colorScheme: scheme,
       // The context-aware AppPressTheme wrapper adds reduced-motion/high-contrast
       // variants; this OS-aware base also covers isolated widgets and previews.
@@ -261,24 +265,31 @@ class AppTheme {
               : scheme.outline,
         ),
       ),
-      switchTheme: SwitchThemeData(
-        trackOutlineColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.selected)
-              ? Colors.transparent
-              : scheme.outlineVariant,
+      switchTheme: appSwitchThemeFor(scheme),
+      chipTheme: ChipThemeData(
+        shape: AppControlStyle.chipShape(scheme),
+        side: BorderSide.none,
+        color: WidgetStateProperty.resolveWith(
+          (states) => AppControlStyle.surface(
+            scheme,
+            selected: states.contains(WidgetState.selected),
+          ),
         ),
+        labelStyle: TextStyle(
+          color: WidgetStateColor.resolveWith(
+            (states) => states.contains(WidgetState.disabled)
+                ? scheme.onSurface.withValues(alpha: 0.38)
+                : scheme.primary,
+          ),
+        ),
+        elevation: 0,
+        pressElevation: 0,
+        surfaceTintColor: Colors.transparent,
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(
-        style: ButtonStyle(
-          overlayColor: AppPressFeedback.overlayColor(scheme),
+        style: AppControlStyle.buttonStyle(scheme).copyWith(
           padding: const WidgetStatePropertyAll(
             EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          ),
-          shape: WidgetStatePropertyAll(
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-          ),
-          side: WidgetStatePropertyAll(
-            BorderSide(color: scheme.outlineVariant),
           ),
         ),
       ),
@@ -337,34 +348,34 @@ class AppTheme {
         ),
         isDense: true,
       ),
+      // Native buttons and custom edge controls share one raised / inset painter.
+      // Local size and semantic-color overrides still merge into these styles.
       textButtonTheme: TextButtonThemeData(
-        style: ButtonStyle(overlayColor: AppPressFeedback.overlayColor(scheme)),
+        style: AppControlStyle.buttonStyle(scheme),
       ),
       iconButtonTheme: IconButtonThemeData(
-        style: ButtonStyle(overlayColor: AppPressFeedback.overlayColor(scheme)),
+        style: AppControlStyle.buttonStyle(scheme, icon: true),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
-        style: ElevatedButton.styleFrom(
-          elevation: 0,
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        ).copyWith(overlayColor: AppPressFeedback.overlayColor(scheme)),
+        style: AppControlStyle.buttonStyle(scheme).copyWith(
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          ),
+        ),
       ),
       filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        ).copyWith(overlayColor: AppPressFeedback.overlayColor(scheme)),
+        style: AppControlStyle.buttonStyle(scheme, emphasized: true).copyWith(
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          ),
+        ),
       ),
-      // 必须和 filledButtonTheme 保持同样的圆角/内边距：否则 OutlinedButton 会退回
-      // Material 3 默认值（胶囊形 + 更小的内边距），和旁边的 FilledButton 并排时
-      // 高度和圆角都对不上（例如「容器」与「添加文件」）。
       outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          side: BorderSide(color: scheme.outlineVariant.withAlpha(160)),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        ).copyWith(overlayColor: AppPressFeedback.overlayColor(scheme)),
+        style: AppControlStyle.buttonStyle(scheme).copyWith(
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          ),
+        ),
       ),
       // ── 统一的滑动条 / 进度条样式 ──
       // 用户要求：所有进度条（滑动条）样式统一 —— 两边大圆角的矩形轨道、内部可滑动、

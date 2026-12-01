@@ -3,6 +3,7 @@ import 'package:oc_liquid_glass/oc_liquid_glass.dart';
 import 'package:provider/provider.dart';
 import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
+import '../theme/app_control_style.dart';
 import '../theme/app_neutral_surface.dart';
 import '../theme/app_press_feedback.dart';
 import '../theme/mobile_ui.dart';
@@ -129,35 +130,15 @@ class MobileGlassPillAction extends StatelessWidget {
         child: Align(widthFactor: 1, heightFactor: 1, child: face),
       );
     }
-    final scheme = Theme.of(context).colorScheme;
-    final action = InkWell(
+    final action = AppControl(
       onTap: onTap,
       borderRadius: BorderRadius.circular(mobile ? 22 : size / 2),
-      splashFactory: mobile ? NoSplash.splashFactory : null,
-      overlayColor: mobile
-          ? WidgetStateProperty.resolveWith((states) {
-              if (states.contains(WidgetState.pressed)) {
-                return scheme.onSurface.withValues(alpha: 0.10);
-              }
-              if (states.contains(WidgetState.focused)) {
-                return scheme.onSurface.withValues(alpha: 0.16);
-              }
-              if (states.contains(WidgetState.hovered)) {
-                return scheme.onSurface.withValues(alpha: 0.06);
-              }
-              return null;
-            })
-          : null,
       child: face,
     );
     return Tooltip(
       message: tooltip,
       child: mobile
-          ? Semantics(
-              button: true,
-              enabled: onTap != null,
-              child: Material(type: MaterialType.transparency, child: action),
-            )
+          ? Semantics(button: true, enabled: onTap != null, child: action)
           : action,
     );
   }
@@ -365,6 +346,16 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
         curve: mobile && !pressed ? Curves.easeOutBack : Curves.easeOutCubic,
         child: child,
         builder: (context, amount, child) {
+          final pressSurface = widget.pressable
+              ? AppControlSurface(
+                  pressed: pressed,
+                  overlay: true,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(widget.radius),
+                  ),
+                  child: child!,
+                )
+              : child!;
           final painted = CustomPaint(
             foregroundPainter: _PillPressPainter(
               amount: amount.clamp(0.0, 1.0),
@@ -373,7 +364,7 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
                 alpha: color.a * MobileGlassFade.opacityOf(context),
               ),
             ),
-            child: child,
+            child: pressSurface,
           );
           if (!mobile) return painted;
           // Keep this ancestor when motion preferences change so the pill and

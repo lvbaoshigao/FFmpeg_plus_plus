@@ -45,12 +45,14 @@ build/android/build_apk.sh
 Linux 音频预览使用 `just_audio_media_kit` / libmpv，不依赖 Android/macOS 的
 `just_audio` 原生实现。Ubuntu/Debian 构建机安装 `libmpv-dev`；运行机安装
 `libmpv2`（Ubuntu 24.04 / 新版 Debian）或 `libmpv1`（Ubuntu 22.04）。
-`.deb` 已声明 `libmpv2 | libmpv1`，但可移植 tar.gz 不会携带系统媒体库，
+`.deb` 将 mpv 声明为 `Recommends: libmpv2 | libmpv1`：apt 安装会默认带上它，
+而直接 `sudo dpkg -i` 不会因可选音频库缺失而阻止核心后端配置；缺库时音频预览
+会提示安装对应包，视频/图像后端仍可启动。可移植 tar.gz 不携带系统媒体库，
 使用该包时需自行安装对应运行依赖。系统音频服务/可用输出设备仍需正常工作。
-
 Linux 工程禁用媒体依赖的静态 mimalloc 替换，保留系统分配器，也不额外下载
-mimalloc 源码；这不是音频功能的必需依赖。x64 发布仍在 Ubuntu 22.04 构建，
-不能以新版系统编译的二进制替代其 ABI 基线。
+mimalloc 源码；这不是音频功能的必需依赖。x64 发布在 Ubuntu 22.04 构建并检查
+该 ABI 基线；ARM64 使用 Ubuntu 24.04 构建和 ABI 基线。不能用新版系统编译的
+二进制替代较旧的基线产物。两架构均检查最终包中后端的加载、依赖和 FFI 启动。
 
 依赖声明回归检查：
 

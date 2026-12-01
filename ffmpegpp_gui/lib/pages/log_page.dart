@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../models/models.dart';
 import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
+import '../theme/app_control_style.dart';
 import '../theme/app_semantic_colors.dart';
 import '../theme/app_theme.dart';
 import '../widgets/adaptive_top_bar.dart';
@@ -319,7 +320,8 @@ class _LogPageState extends State<LogPage> {
                     selected: _filter == filter,
                     child: Material(
                       type: MaterialType.transparency,
-                      child: InkWell(
+                      child: AppControl(
+                        selected: _filter == filter,
                         key: ValueKey('log-mobile-filter-$filter'),
                         borderRadius: BorderRadius.circular(heights.target / 2),
                         onTap: () => _selectFilter(filter),
@@ -331,25 +333,6 @@ class _LogPageState extends State<LogPage> {
                           child: Stack(
                             alignment: Alignment.center,
                             children: [
-                              Positioned(
-                                left: 2,
-                                right: 2,
-                                child: AnimatedContainer(
-                                  duration:
-                                      MediaQuery.disableAnimationsOf(context)
-                                      ? Duration.zero
-                                      : const Duration(milliseconds: 180),
-                                  height: heights.surface - 4,
-                                  decoration: BoxDecoration(
-                                    color: _filter == filter
-                                        ? scheme.primary.withAlpha(60)
-                                        : Colors.transparent,
-                                    borderRadius: BorderRadius.circular(
-                                      heights.surface / 2,
-                                    ),
-                                  ),
-                                ),
-                              ),
                               Padding(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 8,
@@ -457,8 +440,11 @@ class _LogPageState extends State<LogPage> {
                 width: selected ? 1.2 : 0.7,
               ),
             ),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
+            clipBehavior: Clip.none,
+            child: AppControl(
+              color: surface,
+              selected: selected,
+              borderRadius: BorderRadius.circular(12),
               onTap: () => setState(() {
                 if (!_selected.add(entry)) _selected.remove(entry);
               }),

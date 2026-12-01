@@ -66,8 +66,7 @@ class AppAccentSurface {
     Size minimumSize = const Size(0, 44),
     bool transparentFill = false,
   }) {
-    final resolvedShape =
-        shape ?? RoundedRectangleBorder(borderRadius: BorderRadius.circular(12));
+    final resolvedShape = shape ?? const StadiumBorder();
     return ButtonStyle(
       backgroundColor: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.disabled)

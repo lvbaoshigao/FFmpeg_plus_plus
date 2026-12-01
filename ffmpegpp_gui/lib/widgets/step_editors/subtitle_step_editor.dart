@@ -1,6 +1,7 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../../theme/app_control_style.dart';
 import '../app_alert_dialog.dart';
 import '../app_slider.dart';
 import '../font_picker.dart';
@@ -248,13 +249,14 @@ class _SubtitleStepEditorState extends State<SubtitleStepEditor>
           ),
         ),
         const SizedBox(width: 8),
-        GestureDetector(
+        AppControl(
+          color: _hexToColor(hex),
+          borderRadius: BorderRadius.circular(6),
           onTap: () => _pickColor(key),
           child: Container(
             width: 32,
             height: 32,
             decoration: BoxDecoration(
-              color: _hexToColor(hex),
               borderRadius: BorderRadius.circular(6),
               border: Border.all(color: cs.outline),
             ),

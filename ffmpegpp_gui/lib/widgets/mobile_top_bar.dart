@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 // Esc 收起溢出操作（桌面端键盘可达）；只取需要的两个名字，避免整包 services 泄漏到本文件。
 import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
+import '../theme/app_control_style.dart';
 import '../theme/mobile_ui.dart';
 import 'app_icon.dart';
 import 'mobile_glass_pill.dart';
@@ -492,29 +493,27 @@ class _MobilePillBarLayoutState extends State<MobilePillBarLayout>
         message: _expanded
             ? (zh ? '收起' : 'Collapse')
             : (zh ? '更多操作' : 'More actions'),
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            onTap: _toggle,
-            borderRadius: BorderRadius.circular(MobileUi.actionButtonSize / 2),
-            child: SizedBox(
-              width: MobileUi.actionButtonSize,
-              height: MobileUi.actionButtonSize,
-              child: AnimatedSwitcher(
-                key: ValueKey(_reduceMotion),
-                duration: _reduceMotion ? Duration.zero : _overflowDuration,
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeOutCubic,
-                transitionBuilder: (child, anim) => ScaleTransition(
-                  scale: anim,
-                  child: FadeTransition(opacity: anim, child: child),
-                ),
-                child: AppIcon(
-                  _expanded ? Icons.arrow_forward : Icons.more_horiz,
-                  key: ValueKey<bool>(_expanded),
-                  size: MobileUi.actionIconSize,
-                  color: scheme.onSurface,
-                ),
+        child: AppControl(
+          onTap: _toggle,
+          borderRadius: BorderRadius.circular(MobileUi.actionButtonSize / 2),
+          selected: _expanded,
+          child: SizedBox(
+            width: MobileUi.actionButtonSize,
+            height: MobileUi.actionButtonSize,
+            child: AnimatedSwitcher(
+              key: ValueKey(_reduceMotion),
+              duration: _reduceMotion ? Duration.zero : _overflowDuration,
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeOutCubic,
+              transitionBuilder: (child, anim) => ScaleTransition(
+                scale: anim,
+                child: FadeTransition(opacity: anim, child: child),
+              ),
+              child: AppIcon(
+                _expanded ? Icons.arrow_forward : Icons.more_horiz,
+                key: ValueKey<bool>(_expanded),
+                size: MobileUi.actionIconSize,
+                color: scheme.onSurface,
               ),
             ),
           ),

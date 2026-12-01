@@ -14,6 +14,7 @@ import '../models/node_picker_options.dart';
 import '../providers/app_state.dart';
 import '../services/crash_report_service.dart';
 import '../services/multi_window.dart';
+import '../theme/app_control_style.dart';
 import '../theme/app_motion.dart';
 import '../theme/app_press_feedback.dart';
 import '../theme/app_strings.dart';
@@ -996,16 +997,16 @@ class _DetachedNodeToolboxState extends State<DetachedNodeToolbox> {
     return Tooltip(
       message: isZh ? '$label：点按添加到画布' : 'Add $label to canvas',
       excludeFromSemantics: true,
-      child: InkWell(
+      child: AppControl(
         key: key,
         borderRadius: BorderRadius.circular(6),
+        color: listLayout
+            ? scheme.surfaceContainerLow.withAlpha(150)
+            : accent.withAlpha(180),
         onTap: onTap,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
           decoration: BoxDecoration(
-            color: listLayout
-                ? scheme.surfaceContainerLow.withAlpha(150)
-                : accent.withAlpha(180),
             borderRadius: BorderRadius.circular(6),
             border: Border.all(
               color: listLayout
@@ -2286,7 +2287,8 @@ Widget _buildDetachedTimeTrigger(
                         ),
                       ),
                       const SizedBox(height: 2),
-                      GestureDetector(
+                      AppControl(
+                        borderRadius: BorderRadius.circular(6),
                         onTap: () async {
                           final picked = await showAppDatePicker(
                             context: ctx,
@@ -2308,10 +2310,6 @@ Widget _buildDetachedTimeTrigger(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 8,
                             vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: scheme.surface.withAlpha(160),
-                            borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
                             dateStr.isEmpty
@@ -2370,7 +2368,8 @@ Widget _buildDetachedTimeTrigger(
                         ),
                       ),
                       const SizedBox(height: 2),
-                      GestureDetector(
+                      AppControl(
+                        borderRadius: BorderRadius.circular(6),
                         onTap: () async {
                           final t = await showAppTimePicker(
                             context: ctx,
@@ -2386,10 +2385,6 @@ Widget _buildDetachedTimeTrigger(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 8,
                             vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: scheme.surface.withAlpha(160),
-                            borderRadius: BorderRadius.circular(6),
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
@@ -2449,7 +2444,8 @@ Widget _buildDetachedTimeTrigger(
                       ),
                       const SizedBox(height: 2),
                       if (endTime == null)
-                        GestureDetector(
+                        AppControl(
+                          borderRadius: BorderRadius.circular(6),
                           onTap: () {
                             setDlg(
                               () => endTime = TimeOfDay(
@@ -2464,10 +2460,6 @@ Widget _buildDetachedTimeTrigger(
                               horizontal: 8,
                               vertical: 4,
                             ),
-                            decoration: BoxDecoration(
-                              color: scheme.surface.withAlpha(160),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
                             child: Text(
                               isZh ? '精确时刻（无结束时间）' : 'Exact moment (no end)',
                               style: TextStyle(
@@ -2480,7 +2472,8 @@ Widget _buildDetachedTimeTrigger(
                       else
                         Row(
                           children: [
-                            GestureDetector(
+                            AppControl(
+                              borderRadius: BorderRadius.circular(6),
                               onTap: () async {
                                 final t = await showAppTimePicker(
                                   context: ctx,
@@ -2497,10 +2490,6 @@ Widget _buildDetachedTimeTrigger(
                                   horizontal: 8,
                                   vertical: 4,
                                 ),
-                                decoration: BoxDecoration(
-                                  color: scheme.surface.withAlpha(160),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
@@ -2515,7 +2504,9 @@ Widget _buildDetachedTimeTrigger(
                               ),
                             ),
                             const SizedBox(width: 6),
-                            GestureDetector(
+                            AppControl(
+                              color: scheme.error.withAlpha(30),
+                              borderRadius: BorderRadius.circular(6),
                               onTap: () {
                                 setDlg(() => endTime = null);
                                 doSave();
@@ -2524,10 +2515,6 @@ Widget _buildDetachedTimeTrigger(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 6,
                                   vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: scheme.error.withAlpha(30),
-                                  borderRadius: BorderRadius.circular(6),
                                 ),
                                 child: Icon(
                                   Icons.close,

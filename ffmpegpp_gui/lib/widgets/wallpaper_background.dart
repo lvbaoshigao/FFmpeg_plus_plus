@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:provider/provider.dart';
 import '../app.dart';
 import '../platform/app_platform.dart';
@@ -603,6 +604,18 @@ class WallpaperWindowScope extends StatefulWidget {
     return inherited?.window;
   }
 
+  /// The render-space origin used by both the displayed wallpaper and its
+  /// glass windows. Canvas transforms only reach the current recording layer;
+  /// a render-tree transform also crosses ListView and nested repaint layers.
+  static RenderBox? renderViewportOf(RenderObject descendant) {
+    RenderObject? ancestor = descendant.parent;
+    while (ancestor != null) {
+      if (ancestor is _RenderWallpaperViewport) return ancestor;
+      ancestor = ancestor.parent;
+    }
+    return null;
+  }
+
   @override
   State<WallpaperWindowScope> createState() => _WallpaperWindowScopeState();
 }
@@ -854,9 +867,22 @@ class _WallpaperWindowScopeState extends State<WallpaperWindowScope> {
   @override
   Widget build(BuildContext context) {
     _requestBlur();
-    return _WallpaperWindowInherited(window: _window, child: widget.child);
+    return _WallpaperWindowInherited(
+      window: _window,
+      child: _WallpaperViewportAnchor(child: widget.child),
+    );
   }
 }
+
+class _WallpaperViewportAnchor extends SingleChildRenderObjectWidget {
+  const _WallpaperViewportAnchor({required super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderWallpaperViewport();
+}
+
+class _RenderWallpaperViewport extends RenderProxyBox {}
 
 class _WallpaperWindowInherited extends InheritedWidget {
   final ValueNotifier<WallpaperWindow?> window;

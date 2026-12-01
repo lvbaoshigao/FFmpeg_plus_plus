@@ -92,6 +92,12 @@ else()
         target_link_libraries(ffmpegpp PRIVATE pthread)
     endif()
     target_compile_options(ffmpegpp PRIVATE -fvisibility=hidden)
+    # Some vendored C sources do not emit .note.GNU-stack. Do not make the
+    # shipped FFI library request an executable process stack: hardened Linux
+    # loaders reject that dlopen even though the symbols and ABI are valid.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_options(ffmpegpp PRIVATE "-Wl,-z,noexecstack")
+    endif()
     set_target_properties(ffmpegpp PROPERTIES POSITION_INDEPENDENT_CODE ON)
 endif()
 

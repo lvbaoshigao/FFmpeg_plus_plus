@@ -12,6 +12,7 @@ import '../services/shell_open.dart';
 import '../services/task_progress_display.dart';
 import '../services/thumbnail_service.dart';
 import '../theme/app_neutral_surface.dart';
+import '../theme/app_control_style.dart';
 import '../theme/app_semantic_colors.dart';
 import '../theme/app_strings.dart';
 import '../theme/app_theme.dart';
@@ -151,8 +152,10 @@ class TaskCard extends StatelessWidget {
       TaskStatus.processing => s.processing,
       // AppStrings 里没有 paused（主题文件不在本次改动范围），用共享助手取词。
       TaskStatus.paused => taskPausedLabel(s.isZh),
-      TaskStatus.completed => task.outputOutcome == TaskOutputOutcome.none
-          ? (s.isZh ? '完成（无产物）' : 'Completed (no output)') : s.completed,
+      TaskStatus.completed =>
+        task.outputOutcome == TaskOutputOutcome.none
+            ? (s.isZh ? '完成（无产物）' : 'Completed (no output)')
+            : s.completed,
       TaskStatus.failed => s.failed,
       TaskStatus.cancelled => s.cancelled,
     };
@@ -167,7 +170,8 @@ class TaskCard extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 8),
       child: Column(
         children: [
-          InkWell(
+          AppControl(
+            overlay: true,
             borderRadius: BorderRadius.circular(12),
             onTap: () => sheet
                 ? showTaskDetailsSheet(context, task.id)
@@ -1314,8 +1318,10 @@ class _SummaryBar extends StatelessWidget {
       TaskStatus.pending => s.pending,
       TaskStatus.processing => s.processing,
       TaskStatus.paused => taskPausedLabel(zh),
-      TaskStatus.completed => task.outputOutcome == TaskOutputOutcome.none
-          ? (s.isZh ? '完成（无产物）' : 'Completed (no output)') : s.completed,
+      TaskStatus.completed =>
+        task.outputOutcome == TaskOutputOutcome.none
+            ? (s.isZh ? '完成（无产物）' : 'Completed (no output)')
+            : s.completed,
       TaskStatus.failed => s.failed,
       TaskStatus.cancelled => s.cancelled,
     };
@@ -1329,9 +1335,11 @@ class _SummaryBar extends StatelessWidget {
         zh
             ? '进程已冻结（CPU 已释放），进度与已编码数据均保留'
             : 'Process frozen (CPU released); progress is preserved',
-      TaskStatus.completed => task.outputOutcome == TaskOutputOutcome.none
-          ? (task.outputReason ?? (zh ? '插件成功完成，未生成文件' : 'Plugin completed without a file'))
-          : (zh ? '输出已写入下方路径' : 'Output written to the path below'),
+      TaskStatus.completed =>
+        task.outputOutcome == TaskOutputOutcome.none
+            ? (task.outputReason ??
+                  (zh ? '插件成功完成，未生成文件' : 'Plugin completed without a file'))
+            : (zh ? '输出已写入下方路径' : 'Output written to the path below'),
       TaskStatus.failed =>
         zh ? '任务中断，错误详情见下方' : 'Task aborted — see error below',
       TaskStatus.cancelled => zh ? '已被手动取消' : 'Cancelled manually',
@@ -1563,8 +1571,10 @@ class _FileInfoPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final noOutput = task.outputOutcome == TaskOutputOutcome.none;
-    final done = task.status == TaskStatus.completed &&
-        !noOutput && task.outputPath.isNotEmpty;
+    final done =
+        task.status == TaskStatus.completed &&
+        !noOutput &&
+        task.outputPath.isNotEmpty;
     return _PanelBox(
       // 一个 SelectionArea 包住两条路径，替代原先两个 SelectableText：
       // 少一层 widget，而且两条路径可以跨行一起选中复制。
@@ -1792,7 +1802,8 @@ class _LogsPanelState extends State<_LogsPanel> {
       padding: EdgeInsets.zero,
       child: Column(
         children: [
-          InkWell(
+          AppControl(
+            overlay: true,
             borderRadius: BorderRadius.circular(10),
             onTap: () => setState(() => _expanded = !_expanded),
             child: Padding(

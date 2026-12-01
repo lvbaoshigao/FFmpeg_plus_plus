@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../platform/app_platform.dart';
+import '../theme/app_control_style.dart';
 import '../providers/app_state.dart';
 import 'liquid_glass_fallback.dart';
 import 'option_menu_bar.dart' show optionMenuPanel;
@@ -431,7 +432,7 @@ class _MenuRow<T> extends StatelessWidget {
       ),
     );
     if (!item.enabled) return row;
-    return InkWell(
+    return AppControl(
       onTap: () {
         if (item.onTap != null) {
           item.onTap!();

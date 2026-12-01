@@ -55,6 +55,11 @@ class NativeProcessManager {
   Stream<String> get errors => _errorController.stream;
   bool get isRunning => _bridge != null;
 
+  /// The most recent startup failure, retained for callers that attach a log
+  /// listener before [start] and need to avoid replacing native diagnostics.
+  String? get lastStartupError => _lastStartupError;
+  String? _lastStartupError;
+
   Future<Map<String, dynamic>> waitForReady({
     Duration timeout = const Duration(seconds: 30),
   }) async {
@@ -81,6 +86,7 @@ class NativeProcessManager {
     if (_disposed) throw StateError('后端已销毁');
     if (_bridge != null) return;
     _cachedReady = null;
+    _lastStartupError = null;
     _readyCompleter = Completer<Map<String, dynamic>>();
     await _startDll(serverPath);
   }
@@ -99,18 +105,37 @@ class NativeProcessManager {
 
       _startPolling();
     } catch (e) {
-      debugPrint('[DLL] native library load failed');
+      debugPrint('[DLL] native library startup failed');
+      // init() can fail after the dynamic library and bridge were acquired.
+      // Release that native state before allowing a retry or disposal.
+      _shutdownBridge();
+
+      final error = _formatStartupError(dllPath, e);
+      _lastStartupError = error;
       // [FIX M-2] 析构后不要对已关闭的 Controller 调 add
-      if (!_errorController.isClosed) {
-        _errorController.add('DLL load error: $e');
-      }
-      _bridge = null;
-      _cachedReady = {'type': 'error', 'error': 'DLL load error: $e'};
-      if (!_readyCompleter!.isCompleted) {
-        _readyCompleter!.complete(_cachedReady!);
-      }
+      if (!_errorController.isClosed) _errorController.add(error);
+      _cachedReady = {'type': 'error', 'error': error};
+      final ready = _readyCompleter;
+      if (ready != null && !ready.isCompleted) ready.complete(_cachedReady!);
       rethrow;
     }
+  }
+
+  String _formatStartupError(String dllPath, Object error) {
+    final cause = error.toString();
+    final lower = cause.toLowerCase();
+    final hint = lower.contains('glibc')
+        ? '系统 GLIBC 版本不兼容；请使用针对当前发行版构建的后端，或升级系统运行库。'
+        : lower.contains('undefined symbol') ||
+              lower.contains('symbol not found')
+        ? '缺少符号或 ABI 不匹配；请确保后端与所有依赖来自兼容版本，并重新部署完整依赖。'
+        : lower.contains('no such file') ||
+              lower.contains('cannot open shared object') ||
+              lower.contains('failed to load dynamic library') ||
+              lower.contains('image not found')
+        ? '库文件或其依赖未找到；确认目标路径存在，并检查动态依赖及搜索路径（Linux 可用 ldd，macOS 可用 otool -L）。'
+        : '请确认库文件、动态依赖和当前系统 ABI 均兼容。';
+    return '原生后端启动失败（库路径：$dllPath）。动态加载器原始错误：$cause。$hint';
   }
 
   void _schedulePoll() {

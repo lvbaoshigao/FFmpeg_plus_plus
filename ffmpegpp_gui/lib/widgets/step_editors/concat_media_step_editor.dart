@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../theme/app_control_style.dart';
 import '../../theme/app_semantic_colors.dart';
 import 'editor_kit.dart';
 
@@ -37,13 +38,15 @@ class _ConcatMediaStepEditorState extends State<ConcatMediaStepEditor> with Step
         // 模式
         Text(zh ? '合并模式' : 'Mode', style: TextStyle(fontSize: 12, color: cs.onSurface)),
         const SizedBox(height: 8),
-        SegmentedButton<String>(
-          segments: [
-            ButtonSegment(value: 'copy', label: Text(zh ? '流复制' : 'Stream Copy', style: const TextStyle(fontSize: 12))),
-            ButtonSegment(value: 'reencode', label: Text(zh ? '重新编码' : 'Re-encode', style: const TextStyle(fontSize: 12))),
-          ],
-          selected: {mode},
-          onSelectionChanged: (s) => update('mode', s.first),
+        AppControlGroup(
+          child: SegmentedButton<String>(
+            segments: [
+              ButtonSegment(value: 'copy', label: Text(zh ? '流复制' : 'Stream Copy', style: const TextStyle(fontSize: 12))),
+              ButtonSegment(value: 'reencode', label: Text(zh ? '重新编码' : 'Re-encode', style: const TextStyle(fontSize: 12))),
+            ],
+            selected: {mode},
+            onSelectionChanged: (s) => update('mode', s.first),
+          ),
         ),
         const SizedBox(height: 4),
         Text(zh ? '流复制速度快但要求所有文件格式一致' : 'Stream copy is fast but requires same format',
@@ -54,13 +57,15 @@ class _ConcatMediaStepEditorState extends State<ConcatMediaStepEditor> with Step
         // 顺序
         Text(zh ? '合并顺序' : 'Order', style: TextStyle(fontSize: 12, color: cs.onSurface)),
         const SizedBox(height: 8),
-        SegmentedButton<String>(
-          segments: [
-            ButtonSegment(value: 'index', label: Text(zh ? '按编号' : 'By Index', style: const TextStyle(fontSize: 12))),
-            ButtonSegment(value: 'manual', label: Text(zh ? '手动' : 'Manual', style: const TextStyle(fontSize: 12))),
-          ],
-          selected: {orderMode},
-          onSelectionChanged: (s) => update('order_mode', s.first),
+        AppControlGroup(
+          child: SegmentedButton<String>(
+            segments: [
+              ButtonSegment(value: 'index', label: Text(zh ? '按编号' : 'By Index', style: const TextStyle(fontSize: 12))),
+              ButtonSegment(value: 'manual', label: Text(zh ? '手动' : 'Manual', style: const TextStyle(fontSize: 12))),
+            ],
+            selected: {orderMode},
+            onSelectionChanged: (s) => update('order_mode', s.first),
+          ),
         ),
 
         if (orderMode == 'manual') ...[

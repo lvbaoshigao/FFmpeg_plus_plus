@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
+import '../theme/app_control_style.dart';
 import 'liquid_glass_fallback.dart';
 import 'selection_highlight.dart';
 
@@ -298,19 +299,13 @@ class _LiquidModalityPillsState extends State<LiquidModalityPills>
               radius: radius,
               dragPlaceholder: true,
             ),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                surface,
-                Material(
-                  type: MaterialType.transparency,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(radius),
-                    excludeFromSemantics: true,
-                    onTap: widget.enabled ? () => widget.onToggle(value) : null,
-                  ),
-                ),
-              ],
+            child: AppControl(
+              overlay: true,
+              selected: selected,
+              borderRadius: BorderRadius.circular(radius),
+              excludeFromSemantics: true,
+              onTap: widget.enabled ? () => widget.onToggle(value) : null,
+              child: surface,
             ),
           );
         },

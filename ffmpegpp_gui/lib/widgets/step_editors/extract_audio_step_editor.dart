@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
 
 import '../../services/audio/audio_preview_session.dart';
+import '../../theme/app_control_style.dart';
 import '../app_slider.dart';
 import '../audio/detachable_audio_text_callback.dart';
 import 'editor_kit.dart';
@@ -254,29 +255,31 @@ class _ExtractAudioStepEditorState extends State<ExtractAudioStepEditor>
           : 'Select "Copy" codec to extract original audio losslessly.\nOther codecs will re-encode the audio.',
       scrollable: true,
       children: [
-        SegmentedButton<String>(
-          segments: [
-            ButtonSegment(
-              value: 'full',
-              label: Text(
-                zh ? '完整提取' : 'Full',
-                style: const TextStyle(fontSize: 12),
+        AppControlGroup(
+          child: SegmentedButton<String>(
+            segments: [
+              ButtonSegment(
+                value: 'full',
+                label: Text(
+                  zh ? '完整提取' : 'Full',
+                  style: const TextStyle(fontSize: 12),
+                ),
               ),
-            ),
-            ButtonSegment(
-              value: 'clip',
-              label: Text(
-                zh ? '片段提取' : 'Clip',
-                style: const TextStyle(fontSize: 12),
+              ButtonSegment(
+                value: 'clip',
+                label: Text(
+                  zh ? '片段提取' : 'Clip',
+                  style: const TextStyle(fontSize: 12),
+                ),
               ),
-            ),
-          ],
-          selected: {mode},
-          onSelectionChanged: (v) {
-            update('extract_mode', v.first);
-            unawaited(_stopPreview());
-          },
-          style: const ButtonStyle(visualDensity: VisualDensity.compact),
+            ],
+            selected: {mode},
+            onSelectionChanged: (v) {
+              update('extract_mode', v.first);
+              unawaited(_stopPreview());
+            },
+            style: const ButtonStyle(visualDensity: VisualDensity.compact),
+          ),
         ),
         const SizedBox(height: 8),
 
