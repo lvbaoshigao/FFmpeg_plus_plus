@@ -394,7 +394,8 @@ void main() {
       find.byKey(const ValueKey('plugin_summary_panel')),
     );
     final color = (panel.decoration! as BoxDecoration).color;
-    expect(color, theme.colorScheme.surfaceContainerHigh);
+    expect(color, theme.colorScheme.primary.withValues(alpha: 0.065));
+    expect(color!.a, lessThan(1));
     expect(color, isNot(Colors.black));
 
     await tester.pumpWidget(const SizedBox());
@@ -427,31 +428,32 @@ void main() {
     manager.dispose();
   });
 
-  testWidgets('settings-on state is distinct from a runtime that is not ready', (
-    tester,
-  ) async {
-    final manager = _Manager(InstalledPlugin(manifest: _manifest()))
-      ..runtimeReady = false;
-    final state = _PageState(manager);
-    await tester.pumpWidget(_host(state));
-    expect(
-      find.text('Plugin setting is on; runtime is not ready'),
-      findsOneWidget,
-    );
-    expect(
-      find.text(
-        'To use plugins, go to Settings → Experimental features and turn on “Enable plugins”.',
-      ),
-      findsNothing,
-    );
-    final enable = tester.widget<FilledButton>(
-      find.byKey(const ValueKey('plugin_toggle_org.example.test')),
-    );
-    expect(enable.onPressed, isNull);
-    await tester.pumpWidget(const SizedBox());
-    state.dispose();
-    manager.dispose();
-  });
+  testWidgets(
+    'settings-on state is distinct from a runtime that is not ready',
+    (tester) async {
+      final manager = _Manager(InstalledPlugin(manifest: _manifest()))
+        ..runtimeReady = false;
+      final state = _PageState(manager);
+      await tester.pumpWidget(_host(state));
+      expect(
+        find.text('Plugin setting is on; runtime is not ready'),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'To use plugins, go to Settings → Experimental features and turn on “Enable plugins”.',
+        ),
+        findsNothing,
+      );
+      final enable = tester.widget<FilledButton>(
+        find.byKey(const ValueKey('plugin_toggle_org.example.test')),
+      );
+      expect(enable.onPressed, isNull);
+      await tester.pumpWidget(const SizedBox());
+      state.dispose();
+      manager.dispose();
+    },
+  );
 
   testWidgets(
     'declared nodes can be toggled individually from the plugin card',
@@ -783,11 +785,18 @@ void main() {
         ..fixture.backgroundImage = '/user/current.png';
       await tester.pumpWidget(_host(state));
       await tester.tap(find.text('Smoke theme'));
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-      });
+      final preview = find.text('Preview theme import');
+      final waiting = Stopwatch()..start();
+      // The real decoder can finish between frames; a fixed sleep can race it.
+      while (preview.evaluate().isEmpty &&
+          waiting.elapsed < const Duration(seconds: 10)) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
       await tester.pumpAndSettle();
-      expect(find.text('Preview theme import'), findsOneWidget);
+      expect(preview, findsOneWidget);
       expect(find.byType(Image), findsWidgets);
       expect(state.config.backgroundImage, '/user/current.png');
       expect(state.updates, 0);

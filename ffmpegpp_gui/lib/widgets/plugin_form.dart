@@ -254,7 +254,6 @@ class _PluginFormState extends State<PluginForm> {
         helperText: field.min != null || field.max != null
             ? '${field.min ?? '−∞'} … ${field.max ?? '∞'}'
             : null,
-        border: const OutlineInputBorder(),
       ),
       onChanged: (raw) => _change(
         field,

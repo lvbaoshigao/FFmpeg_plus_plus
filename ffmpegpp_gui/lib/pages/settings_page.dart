@@ -37,7 +37,6 @@ import '../services/wallpaper/wallpaper_import.dart';
 // 控件高度档位令牌：MCP 卡的输入框/按钮、AI 配置详情页的按钮统一按档位取高度，
 // 不再用 `SizedBox(height: 30)` 压高度（会与主题 v12 内边距打架）
 import '../theme/app_control_style.dart';
-import '../theme/app_semantic_colors.dart';
 import '../theme/app_strings.dart';
 import '../theme/app_text_scale.dart';
 import '../theme/settings_typography.dart';
@@ -46,6 +45,7 @@ import '../widgets/app_alert_dialog.dart';
 import '../widgets/app_card.dart';
 import '../widgets/app_slider.dart';
 import '../widgets/cache_cleanup_dialog.dart';
+import '../widgets/ffmpeg_status_panel.dart';
 import '../widgets/font_picker.dart';
 import '../widgets/glass_panel.dart';
 import '../widgets/install_dialog.dart';
@@ -2944,9 +2944,7 @@ Widget _buildTheme(BuildContext ctx, AppState state) {
       if (isMobilePlatform) ...[
         _glass(ctx, state, s.isZh ? '移动端主题' : 'Mobile theme', [
           Text(
-            s.isZh
-                ? '全站中性表面 + 更大圆角（菜单 20 / 气泡 20）；主题色、字体与材质保持独立。'
-                : 'Neutral surfaces and larger radii (menus 20 / bubbles 20) across the whole app; accent, fonts and materials stay independent.',
+            s.isZh ? '全站中性表面 + 更大圆角（菜单 20 / 气泡 20）；主题色、字体与材质保持独立。' : 'Neutral surfaces and larger radii (menus 20 / bubbles 20) across the whole app; accent, fonts and materials stay independent.',
             style: SettingsTypography.description.copyWith(
               color: scheme.onSurfaceVariant,
             ),
@@ -2991,9 +2989,7 @@ Widget _buildTheme(BuildContext ctx, AppState state) {
             style: TextStyle(color: clr),
           ),
           subtitle: Text(
-            s.isZh
-                ? '关闭后恢复默认强调色，已选颜色会保留'
-                : 'Use default accent colors; your selected colors are preserved',
+            s.isZh ? '关闭后恢复默认强调色，已选颜色会保留' : 'Use default accent colors; your selected colors are preserved',
             style: SettingsTypography.description.copyWith(
               color: scheme.onSurfaceVariant,
             ),
@@ -3122,9 +3118,7 @@ Widget _buildTheme(BuildContext ctx, AppState state) {
           onCommit: (v) => state.updateConfig((c) => c..themeTone = v),
         ),
         Text(
-          s.isZh
-              ? '仅作用于「跟随主题色」的卡片 / 底栏 / 药丸底色，0% 即原主题色'
-              : 'Only affects accent-tinted cards, nav bar and pills; 0% = raw accent',
+          s.isZh ? '仅作用于「跟随主题色」的卡片 / 底栏 / 药丸底色，0% 即原主题色' : 'Only affects accent-tinted cards, nav bar and pills; 0% = raw accent',
           style: SettingsTypography.description.copyWith(
             color: scheme.onSurfaceVariant,
           ),
@@ -3949,9 +3943,7 @@ Widget _buildNodeEditorStyleCard(BuildContext ctx, AppState state) {
         style: TextStyle(color: clr, fontSize: 12),
       ),
       subtitle: Text(
-        s.isZh
-            ? '右下角显示全图缩略图与当前视口框，点击可跳转'
-            : 'Show an overview with the current viewport in the bottom-right corner',
+        s.isZh ? '右下角显示全图缩略图与当前视口框，点击可跳转' : 'Show an overview with the current viewport in the bottom-right corner',
         style: SettingsTypography.description.copyWith(
           color: scheme.onSurfaceVariant,
         ),
@@ -4234,14 +4226,11 @@ Widget _buildNavigationAppearance(BuildContext ctx, AppState state) {
         contentPadding: EdgeInsets.zero,
         title: Text(zh ? '底部菜单应用液态玻璃' : 'Apply liquid glass to navigation'),
         subtitle: Text(
-          zh
-              ? '勾选后，底部菜单、侧边菜单与二级页面切换栏使用液态镜片；关闭时遵循各自的普通样式。'
-              : 'When enabled, bottom and side navigation plus secondary tabs use the liquid lens; otherwise they follow their regular styles.',
+          zh ? '勾选后，底部菜单、侧边菜单与二级页面切换栏使用液态镜片；关闭时遵循各自的普通样式。' : 'When enabled, bottom and side navigation plus secondary tabs use the liquid lens; otherwise they follow their regular styles.',
         ),
         value: cfg.mobileNavLiquidGlassEnabled,
-        onChanged: (value) => state.updateConfig(
-          (c) => c..mobileNavLiquidGlassEnabled = value,
-        ),
+        onChanged: (value) =>
+            state.updateConfig((c) => c..mobileNavLiquidGlassEnabled = value),
       ),
       _styleRow(
         ctx,
@@ -4556,21 +4545,20 @@ class _ThemeBackgroundSectionState extends State<_ThemeBackgroundSection> {
       final previous = _thumbnailSnapshot;
       _thumbnailSnapshot = null;
       if (previous != null) unawaited(previous.dispose());
-      _validationFuture = WallpaperImportService.snapshotFile(path).then((
-        snapshot,
-      ) {
-        if (!mounted || generation != _validationGeneration) {
-          if (snapshot != null) unawaited(snapshot.dispose());
-          return null;
-        }
-        if (_thumbnailIdentity(path) != identity) {
-          if (snapshot != null) unawaited(snapshot.dispose());
-          setState(() => _validationIdentity = null);
-          return null;
-        }
-        _thumbnailSnapshot = snapshot;
-        return snapshot;
-      });
+      _validationFuture = WallpaperImportService.snapshotFile(path)
+          .then((snapshot) {
+            if (!mounted || generation != _validationGeneration) {
+              if (snapshot != null) unawaited(snapshot.dispose());
+              return null;
+            }
+            if (_thumbnailIdentity(path) != identity) {
+              if (snapshot != null) unawaited(snapshot.dispose());
+              setState(() => _validationIdentity = null);
+              return null;
+            }
+            _thumbnailSnapshot = snapshot;
+            return snapshot;
+          });
     }
     return _validationFuture ?? Future.value();
   }
@@ -5062,9 +5050,7 @@ Widget _buildEditorMode(BuildContext ctx, AppState state) {
           1,
           s.isZh ? '快速模式' : 'Quick Mode',
           icon: Icons.bolt_outlined,
-          subtitle: s.isZh
-              ? '选择文件后快速配置处理参数，适配视频/图片/音频'
-              : 'Quickly configure processing per file type (video/image/audio)',
+          subtitle: s.isZh ? '选择文件后快速配置处理参数，适配视频/图片/音频' : 'Quickly configure processing per file type (video/image/audio)',
         ),
       ],
       onChanged: (v) => state.updateConfig((c) => c..editMode = v),
@@ -5087,9 +5073,7 @@ Widget _buildAutosave(BuildContext ctx, AppState state) {
           style: TextStyle(color: clr, fontSize: 13),
         ),
         subtitle: Text(
-          s.isZh
-              ? '进入节点编辑器时默认横屏显示，画布更宽（移动端）'
-              : 'Open the node editor in landscape by default for a wider canvas (mobile)',
+          s.isZh ? '进入节点编辑器时默认横屏显示，画布更宽（移动端）' : 'Open the node editor in landscape by default for a wider canvas (mobile)',
           style: SettingsTypography.description.copyWith(
             color: scheme.onSurfaceVariant,
           ),
@@ -5108,9 +5092,7 @@ Widget _buildAutosave(BuildContext ctx, AppState state) {
         style: TextStyle(color: clr, fontSize: 13),
       ),
       subtitle: Text(
-        s.isZh
-            ? '编辑节点画布时定期保存草稿，异常退出后可恢复'
-            : 'Periodically save drafts while editing; restore after abnormal exit',
+        s.isZh ? '编辑节点画布时定期保存草稿，异常退出后可恢复' : 'Periodically save drafts while editing; restore after abnormal exit',
         style: SettingsTypography.description.copyWith(
           color: scheme.onSurfaceVariant,
         ),
@@ -5241,9 +5223,7 @@ Widget _buildTasks(BuildContext ctx, AppState state) {
         ),
         const SizedBox(height: 4),
         Text(
-          s.isZh
-              ? '自动模式按设备限制并发；手动档位最多可设为 8 个任务'
-              : 'Auto mode caps concurrency by platform; manual mode allows up to 8 tasks',
+          s.isZh ? '自动模式按设备限制并发；手动档位最多可设为 8 个任务' : 'Auto mode caps concurrency by platform; manual mode allows up to 8 tasks',
           style: SettingsTypography.description.copyWith(
             color: scheme.onSurfaceVariant,
           ),
@@ -5409,9 +5389,7 @@ Future<void> _sendTestNotification(BuildContext ctx, AppStrings s) async {
     default:
       showToast(
         ctx,
-        s.isZh
-            ? '测试通知发送失败：系统版本过旧或通知被系统拒绝'
-            : 'Test notification failed: system too old or notification rejected',
+        s.isZh ? '测试通知发送失败：系统版本过旧或通知被系统拒绝' : 'Test notification failed: system too old or notification rejected',
         type: ToastType.error,
       );
   }
@@ -5855,9 +5833,7 @@ Widget _buildUpdateSource(BuildContext ctx, AppState state) {
   final scheme = Theme.of(ctx).colorScheme;
   return _glass(ctx, state, s.isZh ? '更新源' : 'Update source', [
     Text(
-      s.isZh
-          ? '手动检查和启动时自动检查均使用此来源。自动模式会在连接失败时尝试另一来源。'
-          : 'Used by manual and startup checks. Automatic mode tries the other source if the preferred one is unavailable.',
+      s.isZh ? '手动检查和启动时自动检查均使用此来源。自动模式会在连接失败时尝试另一来源。' : 'Used by manual and startup checks. Automatic mode tries the other source if the preferred one is unavailable.',
       style: SettingsTypography.description.copyWith(
         color: scheme.onSurfaceVariant,
       ),
@@ -5885,9 +5861,7 @@ Widget _buildUpdateSource(BuildContext ctx, AppState state) {
     ),
     const SizedBox(height: 8),
     Text(
-      s.isZh
-          ? '指定来源后不会自动切换下载源。蓝奏云的版本说明仍从 GitHub 获取。'
-          : 'A specific source stays selected. Lanzou release notes are still retrieved from GitHub.',
+      s.isZh ? '指定来源后不会自动切换下载源。蓝奏云的版本说明仍从 GitHub 获取。' : 'A specific source stays selected. Lanzou release notes are still retrieved from GitHub.',
       style: SettingsTypography.description.copyWith(
         color: scheme.onSurfaceVariant,
       ),
@@ -5907,14 +5881,12 @@ Widget _buildPreload(BuildContext ctx, AppState state) {
         s.isZh ? '关闭预加载' : 'Disable Preload',
         style: TextStyle(color: scheme.onSurface, fontSize: 13),
       ),
-      // 文案要与实际被跳过的项目对齐：此前只写了「其他页面切换时才绘制」，
-      // 而实测这条开关同时管着字体列表枚举与壁纸解码（见 main.dart 的
-      // warmupEnabled），说明与实际不符。
-      // 唯一不受它管的是「自定义字体加载」—— 那是功能不是预热，不做就缺字体。
+      // 启动始终只挂载首页，字体名单也始终按需读取；开关只收紧已访问
+      // 页面缓存（2 → 1）并跳过额外壁纸预热，不影响必需的字体加载。
       subtitle: Text(
         s.isZh
-            ? '启动时只绘制当前页面：跳过后台页面构建、字体列表枚举与壁纸解码预热。\n注意：首次切换到某个页面时会现场构建，可能短暂增加 CPU 占用。'
-            : 'At startup only the current page is drawn: background page builds, font-list enumeration and wallpaper decode are skipped.\nNote: the first visit to a page builds it on the spot, which may briefly raise CPU usage.',
+            ? '启动时始终只构建首页，字体名单始终按需加载。开启后，已访问页面的保留数量从最多 2 页减为 1 页，并跳过额外的壁纸预热。\n注意：返回未保留的页面时会重新构建，可能短暂增加 CPU 占用。'
+            : 'Startup always builds only the home page, and font lists load on demand. Enabling this reduces retained visited pages from up to 2 to 1 and skips extra wallpaper warmup.\nNote: returning to an evicted page rebuilds it and may briefly raise CPU usage.',
         style: SettingsTypography.description.copyWith(
           color: scheme.onSurfaceVariant,
         ),
@@ -5972,9 +5944,7 @@ Widget _buildDebug(BuildContext ctx, AppState state) {
         style: TextStyle(color: clr, fontSize: 13),
       ),
       subtitle: Text(
-        s.isZh
-            ? '在日志页记录底层操作，仅建议调试时开启。'
-            : 'Records low-level operations in Logs. Enable only while debugging.',
+        s.isZh ? '在日志页记录底层操作，仅建议调试时开启。' : 'Records low-level operations in Logs. Enable only while debugging.',
       ),
       value: cfg.veryVerboseLogs,
       onChanged: (value) => _setVeryVerboseLogs(ctx, state, s, value),
@@ -6181,9 +6151,7 @@ Widget _buildCache(BuildContext ctx, AppState state) {
     ),
     const SizedBox(height: 8),
     Text(
-      s.isZh
-          ? '清理可再生成缓存，或单独管理导入的背景图片与字体。'
-          : 'Clear rebuildable cache, or separately remove imported backgrounds and fonts.',
+      s.isZh ? '清理可再生成缓存，或单独管理导入的背景图片与字体。' : 'Clear rebuildable cache, or separately remove imported backgrounds and fonts.',
       style: SettingsTypography.description.copyWith(
         color: Theme.of(ctx).colorScheme.onSurfaceVariant,
       ),
@@ -7199,9 +7167,9 @@ Future<CacheCleanupResult> _performCacheCleanup(
   if (scope == CacheCleanupScope.importedAssets && result.deletedFiles > 0) {
     final removedFonts = <String>{
       for (final path in result.removedPaths)
-        if (File(
-              path,
-            ).parent.uri.pathSegments.where((s) => s.isNotEmpty).last ==
+        if (File(path).parent.uri.pathSegments
+                .where((s) => s.isNotEmpty)
+                .last ==
             'fonts')
           File(path).uri.pathSegments.last.replaceAll(RegExp(r'\.[^.]+$'), ''),
     };
@@ -7414,8 +7382,7 @@ void _showUpdateDialog(
             onPressed: () {
               Navigator.pop(dCtx);
               openExternalUrl(
-                result.downloadUrl ??
-                    'https://github.com/lvbaoshigao/FFmpeg_plus_plus/releases/latest',
+                result.downloadUrl ?? 'https://github.com/lvbaoshigao/FFmpeg_plus_plus/releases/latest',
               );
             },
             child: Text(s.goDownload),
@@ -7492,9 +7459,7 @@ Future<void> _downloadAndInstall(
     if (expectedSha256 == null || expectedSha256.isEmpty) {
       showToast(
         ctx,
-        s.isZh
-            ? '提示：发布方未提供 SHA-256，安装包未做完整性校验'
-            : 'Note: publisher provided no SHA-256; package integrity was not verified',
+        s.isZh ? '提示：发布方未提供 SHA-256，安装包未做完整性校验' : 'Note: publisher provided no SHA-256; package integrity was not verified',
         type: ToastType.warning,
       );
     }
@@ -7783,78 +7748,91 @@ class _FfmpegCardState extends State<_FfmpegCard> {
   }
 
   Future<void> _detect() async {
-    setState(() => _checking = true);
-    await widget.state.recheckEnv();
-    if (!mounted) return;
-    setState(() {
-      _checking = false;
-      _found = widget.state.envOk;
-      _version = widget.state.ffmpegVersion;
-      _path = widget.state.config.ffmpegPath;
-    });
-    widget.state.addLog(
-      _found ? 'FFmpeg detected: $_version' : 'FFmpeg not found',
-      category: _found ? 'ffmpeg' : 'error',
-    );
-  }
-
-  Future<void> _browseFfmpeg() async {
-    final isZh = widget.state.config.language == 'zh';
-    final picked = await FilePicker.pickFile(
-      type: Platform.isWindows ? FileType.custom : FileType.any,
-      allowedExtensions: Platform.isWindows ? ['exe'] : null,
-      dialogTitle: isZh ? '选择 ffmpeg' : 'Select ffmpeg',
-    );
-    final exePath = picked?.path;
-    if (exePath == null) return;
+    if (!mounted || _checking) return;
+    final state = widget.state;
     setState(() => _checking = true);
     try {
-      final result = await Process.run(exePath, [
-        '-version',
-      ], runInShell: false);
-      if (result.exitCode == 0 &&
-          result.stdout.toString().contains('ffmpeg version')) {
-        final versionLine = result.stdout.toString().split('\n').first;
-        final dir = exePath.replaceAll(RegExp(r'[\\/][^\\/]+$'), '');
-        final ffprobeName = Platform.isWindows ? 'ffprobe.exe' : 'ffprobe';
-        if (!mounted) return;
-        setState(() {
-          _found = true;
-          _version = versionLine;
-          _path = exePath;
-          _checking = false;
-        });
-        widget.state.updateConfig(
-          (c) => c
-            ..ffmpegPath = exePath
-            ..ffprobePath = '$dir${Platform.pathSeparator}$ffprobeName',
-        );
-        widget.state.backend.setPaths(
-          ffmpeg: exePath,
-          ffprobe: '$dir${Platform.pathSeparator}$ffprobeName',
-        );
-        if (Platform.isWindows) await _addToPath(dir);
-        widget.state.addLog('FFmpeg configured: $_version', category: 'ffmpeg');
-        if (mounted) {
-          showToast(context, 'FFmpeg found at: $dir', type: ToastType.success);
-        }
-      } else {
-        if (!mounted) return;
-        setState(() => _checking = false);
-        showToast(
-          context,
-          isZh ? '所选文件不是有效的 ffmpeg' : 'Selected file is not a valid ffmpeg',
-          type: ToastType.error,
-        );
-      }
+      await state.recheckEnv();
+      if (!mounted) return;
+      setState(_syncState);
+      state.addLog(
+        _found ? 'FFmpeg detected: $_version' : 'FFmpeg not found',
+        category: _found ? 'ffmpeg' : 'error',
+      );
     } catch (e) {
       if (!mounted) return;
-      setState(() => _checking = false);
+      state.addLog('FFmpeg detection failed: $e', category: 'error');
+      final isZh = state.config.language == 'zh';
       showToast(
         context,
         isZh ? '检测失败: $e' : 'Detection failed: $e',
         type: ToastType.error,
       );
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
+
+  Future<void> _browseFfmpeg() async {
+    if (!mounted || _checking) return;
+    final state = widget.state;
+    final isZh = state.config.language == 'zh';
+    setState(() => _checking = true);
+    try {
+      final picked = await FilePicker.pickFile(
+        type: Platform.isWindows ? FileType.custom : FileType.any,
+        allowedExtensions: Platform.isWindows ? ['exe'] : null,
+        dialogTitle: isZh ? '选择 ffmpeg' : 'Select ffmpeg',
+      );
+      if (!mounted) return;
+      final exePath = picked?.path;
+      if (exePath == null) return;
+      final result = await Process.run(exePath, [
+        '-version',
+      ], runInShell: false);
+      if (!mounted) return;
+      if (result.exitCode != 0 ||
+          !result.stdout.toString().contains('ffmpeg version')) {
+        showToast(
+          context,
+          isZh ? '所选文件不是有效的 ffmpeg' : 'Selected file is not a valid ffmpeg',
+          type: ToastType.error,
+        );
+        return;
+      }
+
+      final versionLine = result.stdout.toString().split('\n').first;
+      final dir = exePath.replaceAll(RegExp(r'[\\/][^\\/]+$'), '');
+      final ffprobeName = Platform.isWindows ? 'ffprobe.exe' : 'ffprobe';
+      await state.updateConfig(
+        (c) => c
+          ..ffmpegPath = exePath
+          ..ffprobePath = '$dir${Platform.pathSeparator}$ffprobeName',
+      );
+      if (!mounted) return;
+      await state.backend.setPaths(
+        ffmpeg: exePath,
+        ffprobe: '$dir${Platform.pathSeparator}$ffprobeName',
+      );
+      if (!mounted) return;
+      if (Platform.isWindows) await _addToPath(dir);
+      if (!mounted) return;
+      setState(() {
+        _found = true;
+        _version = versionLine;
+        _path = exePath;
+      });
+      state.addLog('FFmpeg configured: $_version', category: 'ffmpeg');
+      showToast(context, 'FFmpeg found at: $dir', type: ToastType.success);
+    } catch (e) {
+      if (!mounted) return;
+      showToast(
+        context,
+        isZh ? '检测失败: $e' : 'Detection failed: $e',
+        type: ToastType.error,
+      );
+    } finally {
+      if (mounted) setState(() => _checking = false);
     }
   }
 
@@ -7983,233 +7961,35 @@ class _FfmpegCardState extends State<_FfmpegCard> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final cfg = widget.state.config;
-    final s = AppStrings.of(cfg.language);
-    final isZh = cfg.language == 'zh';
-
-    // 移动端：FFmpeg 已内置在 APK 中（jniLibs），无需安装/选择/删除
-    if (isMobilePlatform) {
-      return _glass(context, widget.state, s.ffmpegSettings, [
-        Row(
-          children: [
-            Icon(
-              Icons.check_circle,
-              size: 16,
-              color: _found ? scheme.sem.success : scheme.sem.warning,
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                _found
-                    ? s.ffmpegFound
-                    : (isZh ? '内置 FFmpeg 加载中…' : 'Bundled FFmpeg loading…'),
-                style: TextStyle(
-                  fontSize: 13,
-                  color: _found ? scheme.sem.success : scheme.sem.warning,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
-        ),
-        if (_version.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 4, bottom: 6),
-            child: Text(
-              _version,
-              style: SettingsTypography.description.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        if (_path.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: Text(
-              _path,
-              style: TextStyle(
-                fontSize: 9,
-                color: scheme.outline.withAlpha(150),
-              ),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                icon: const Icon(Icons.refresh, size: 14),
-                label: Text(s.recheck, style: const TextStyle(fontSize: 11)),
-                onPressed: _detect,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        Text(
-          isZh
-              ? '移动端已内置 FFmpeg 库，无需额外安装'
-              : 'FFmpeg is bundled with the app on mobile — no installation needed',
-          style: SettingsTypography.description.copyWith(
-            color: scheme.onSurfaceVariant,
-          ),
-        ),
-      ]);
-    }
-
-    if (!_found && !_checking) {
-      return _glass(context, widget.state, s.ffmpegSettings, [
-        Center(
-          child: Column(
-            children: [
-              Icon(Icons.warning_amber, size: 32, color: scheme.sem.warning),
-              const SizedBox(height: 8),
-              Text(
-                s.ffmpegNotFound,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: scheme.sem.warning,
-                ),
-              ),
-              const SizedBox(height: 12),
-              FilledButton.icon(
-                icon: const Icon(Icons.download, size: 18),
-                label: Text(
-                  isZh ? '自动安装 FFmpeg' : 'Install FFmpeg',
-                  style: const TextStyle(fontSize: 13),
-                ),
-                onPressed: () async {
-                  final ok = await FfmpegInstallDialog.show(context);
-                  if (ok == true) _detect();
-                },
-              ),
-              const SizedBox(height: 8),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  FilledButton.tonalIcon(
-                    icon: const Icon(Icons.search, size: 16),
-                    label: Text(
-                      isZh ? '检测' : 'Detect',
-                      style: const TextStyle(fontSize: 11),
-                    ),
-                    onPressed: _detect,
-                  ),
-                  const SizedBox(width: 8),
-                  TextButton.icon(
-                    icon: const Icon(Icons.folder_open, size: 14),
-                    label: Text(
-                      isZh ? '手动选择' : 'Manual',
-                      style: const TextStyle(fontSize: 11),
-                    ),
-                    onPressed: _browseFfmpeg,
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 4),
-        Wrap(
-          spacing: 4,
-          runSpacing: 4,
-          alignment: WrapAlignment.center,
-          children: _ffmpegLinks,
-        ),
-      ]);
-    }
-
-    if (_checking) {
-      return _glass(context, widget.state, s.ffmpegSettings, [
-        const SizedBox(height: 12),
-        const Center(child: AppCircularProgressIndicator()),
-        const SizedBox(height: 8),
-        Center(
-          child: Text(
-            isZh ? '正在检测...' : 'Detecting...',
-            style: SettingsTypography.description.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-      ]);
-    }
-
+    final s = AppStrings.of(widget.state.config.language);
+    final mobile = isMobilePlatform;
     final isBundled =
+        !mobile &&
+        _found &&
         FfmpegInstaller.isInstalled &&
         _path.isNotEmpty &&
         _path.startsWith(Directory(Platform.resolvedExecutable).parent.path);
+
     return _glass(context, widget.state, s.ffmpegSettings, [
-      Row(
-        children: [
-          Icon(Icons.check_circle, size: 16, color: scheme.sem.success),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              s.ffmpegFound,
-              style: TextStyle(
-                fontSize: 13,
-                color: scheme.sem.success,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
+      FfmpegStatusPanel(
+        strings: s,
+        checking: _checking,
+        found: _found,
+        version: _version,
+        path: _path,
+        mobileBundled: mobile,
+        onDetect: _detect,
+        onInstall: mobile
+            ? null
+            : () async {
+                final ok = await FfmpegInstallDialog.show(context);
+                if (!mounted || ok != true) return;
+                await _detect();
+              },
+        onBrowse: mobile ? null : _browseFfmpeg,
+        onDelete: isBundled ? () => _confirmDelete(s.isZh) : null,
+        links: mobile ? const [] : _ffmpegLinks,
       ),
-      if (_version.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.only(top: 4, bottom: 6),
-          child: Text(
-            _version,
-            style: SettingsTypography.description.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-      if (_path.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 6),
-          child: Text(
-            _path,
-            style: TextStyle(fontSize: 9, color: scheme.outline.withAlpha(150)),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-      Row(
-        children: [
-          Expanded(
-            child: OutlinedButton.icon(
-              icon: const Icon(Icons.refresh, size: 14),
-              label: Text(s.recheck, style: const TextStyle(fontSize: 11)),
-              onPressed: _detect,
-            ),
-          ),
-          if (isBundled) ...[
-            const SizedBox(width: 8),
-            OutlinedButton.icon(
-              icon: Icon(Icons.delete_outline, size: 14, color: scheme.error),
-              label: Text(
-                isZh ? '删除' : 'Delete',
-                style: TextStyle(fontSize: 11, color: scheme.error),
-              ),
-              style: OutlinedButton.styleFrom(
-                side: BorderSide(color: scheme.error.withAlpha(120)),
-              ),
-              onPressed: () => _confirmDelete(isZh),
-            ),
-          ],
-        ],
-      ),
-      const SizedBox(height: 4),
-      Wrap(spacing: 4, runSpacing: 4, children: _ffmpegLinks),
     ]);
   }
 

@@ -182,7 +182,7 @@ class _FfmpegppAppState extends State<FfmpegppApp> with WidgetsBindingObserver {
     );
     // ── 内存自检 ──
     // 每 60 秒把进程 RSS 与图片缓存占用记一条日志（debug 模式开启时可见，
-    // 关闭 debug 模式则整类 info 日志不记录，零成本）。用途是**区分**两种
+    // 关闭 debug 模式则在读取 RSS 和格式化消息前返回）。用途是**区分**两种
     // 完全不同的情况：
     //  - 常态化高水位（玻璃离屏纹理 / 引擎 / .so）：数字大但来回切换页面、
     //    反复进出编辑器时基本不涨 → 属渲染开销，只能用「少用玻璃」来换；
@@ -191,8 +191,10 @@ class _FfmpegppAppState extends State<FfmpegppApp> with WidgetsBindingObserver {
     // 没有这行数字就只能靠猜，所以留着。
     _memProbe = Timer.periodic(const Duration(seconds: 60), (_) {
       if (!mounted) return;
+      final state = context.read<AppState>();
+      if (!state.config.debugMode) return;
       final cache = PaintingBinding.instance.imageCache;
-      context.read<AppState>().addLog(
+      state.addLog(
         '[内存] RSS ${(ProcessInfo.currentRss / 1048576).toStringAsFixed(1)}MB · '
         '图片缓存 ${(cache.currentSizeBytes / 1048576).toStringAsFixed(1)}MB/'
         '${cache.currentSize}张（存活 ${cache.liveImageCount}）',

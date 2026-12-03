@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../models/models.dart';
 import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
+import '../theme/app_accent_surface.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_semantic_colors.dart';
 import '../theme/app_theme.dart';
@@ -341,9 +342,8 @@ class _LogPageState extends State<LogPage> {
                                   _filterLabel(filter, zh),
                                   maxLines: 1,
                                   softWrap: false,
-                                  style: _filterStyleOf(
-                                    context,
-                                  ).copyWith(color: scheme.onSurface),
+                                  style: _filterStyleOf(context)
+                                      .copyWith(color: scheme.onSurface),
                                 ),
                               ),
                             ],
@@ -358,31 +358,63 @@ class _LogPageState extends State<LogPage> {
         ),
       );
     }
+    final accent = AppAccentSurface.fromScheme(scheme);
+    final highContrast = MediaQuery.highContrastOf(context);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: SingleChildScrollView(
+        key: const ValueKey('log-desktop-filters'),
         scrollDirection: Axis.horizontal,
-        child: Row(
-          spacing: 6,
-          children: [
-            for (final filter in _filters)
-              FilterChip(
-                label: Text(_filterLabel(filter, zh)),
-                labelStyle: TextStyle(
-                  fontSize: 11,
-                  color: _filter == filter
-                      ? scheme.onPrimaryContainer
-                      : scheme.onSurface,
-                ),
-                selected: _filter == filter,
-                onSelected: (_) => _selectFilter(filter),
-                selectedColor: scheme.primaryContainer,
-                backgroundColor: scheme.surfaceContainerHighest,
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                visualDensity: VisualDensity.compact,
-                showCheckmark: false,
-              ),
-          ],
+        child: MobileGlassPill(
+          key: const ValueKey('log-desktop-filter-surface'),
+          radius: 24,
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          // RawChip paints its Ink on a canvas Material whose fallback color is
+          // Theme.canvasColor. Both the native canvas and the Ink must be clear.
+          child: Theme(
+            data: Theme.of(context).copyWith(canvasColor: Colors.transparent),
+            child: Row(
+              spacing: 4,
+              children: [
+                for (final filter in _filters)
+                  FilterChip(
+                    key: ValueKey('log-desktop-filter-$filter'),
+                    label: Text(_filterLabel(filter, zh)),
+                    labelStyle: _filterStyleOf(context).copyWith(
+                      color: _filter == filter
+                          ? accent.foreground
+                          : scheme.onSurface,
+                    ),
+                    selected: _filter == filter,
+                    onSelected: (_) => _selectFilter(filter),
+                    // ChipTheme.color takes priority over backgroundColor. Resolve
+                    // it here so the native chip cannot restore an opaque face on
+                    // top of the shared glass surface.
+                    color: WidgetStateProperty.resolveWith((states) {
+                      if (states.contains(WidgetState.selected)) {
+                        return accent.fill;
+                      }
+                      if (highContrast) return scheme.surfaceContainerHigh;
+                      return Colors.transparent;
+                    }),
+                    side: BorderSide(
+                      color: _filter == filter
+                          ? accent.border
+                          : highContrast
+                          ? scheme.outline
+                          : Colors.transparent,
+                    ),
+                    shape: const StadiumBorder(),
+                    surfaceTintColor: Colors.transparent,
+                    elevation: 0,
+                    pressElevation: 0,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    visualDensity: VisualDensity.compact,
+                    showCheckmark: false,
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );

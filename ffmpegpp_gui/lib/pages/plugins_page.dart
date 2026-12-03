@@ -17,6 +17,8 @@ import '../widgets/app_card.dart';
 import '../widgets/app_icon.dart';
 import '../widgets/app_slider.dart' show AppCircularProgressIndicator;
 import '../widgets/glass_panel.dart';
+import '../widgets/liquid_glass_fallback.dart'
+    show cachedGlassBlur, glassTuningOf, themedGlassBase, tunedGlassSigma;
 import '../widgets/mobile_glass_pill.dart';
 import '../widgets/mobile_nav_scope.dart';
 import '../widgets/mobile_ui.dart';
@@ -31,6 +33,186 @@ class PluginsPage extends StatefulWidget {
 
   @override
   State<PluginsPage> createState() => _PluginsPageState();
+}
+
+// Inset content inherits the parent glass instead of covering it with another
+// opaque card. High contrast retains a solid, theme-owned reading surface.
+BoxDecoration _pluginInsetDecoration(
+  BuildContext context, {
+  bool emphasized = false,
+}) {
+  final colors = Theme.of(context).colorScheme;
+  final dark = colors.brightness == Brightness.dark;
+  final highContrast = MediaQuery.highContrastOf(context);
+  return BoxDecoration(
+    color: highContrast
+        ? colors.surfaceContainerHigh
+        : (emphasized ? colors.primary : colors.onSurface).withValues(
+            alpha: emphasized ? (dark ? 0.065 : 0.045) : 0.025,
+          ),
+    borderRadius: BorderRadius.circular(14),
+    border: Border.all(
+      color: highContrast
+          ? colors.outline
+          : (emphasized ? colors.primary : colors.outlineVariant).withValues(
+              alpha: emphasized ? 0.2 : 0.4,
+            ),
+    ),
+  );
+}
+
+/// Local shell until the shared alert can sample behind its Material surface.
+/// Tint belongs inside the filter; the outer dialog must remain transparent.
+class _PluginDialog extends StatelessWidget {
+  const _PluginDialog({
+    required this.title,
+    this.content,
+    required this.actions,
+  });
+
+  final Widget title;
+  final Widget? content;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final modal = DialogTheme.of(context);
+    final media = MediaQuery.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final appearance = context
+        .select<
+          AppState,
+          ({
+            String effect,
+            bool solid,
+            bool reduceMotion,
+            bool follow,
+            double opacity,
+            double tone,
+            int second,
+          })
+        >(
+          (state) => (
+            effect: SurfaceStyle.normalize(state.config.glassEffect),
+            solid: state.config.noCardGlass,
+            reduceMotion: state.config.disableAnimations,
+            follow: state.config.useThemeColor && state.config.glassFollowTheme,
+            opacity: state.config.cardOpacity,
+            tone: state.config.themeTone,
+            second: state.config.useThemeColor ? state.config.themeColor2 : -1,
+          ),
+        );
+    final tuning = glassTuningOf(context);
+    final glass =
+        !appearance.solid &&
+        !media.highContrast &&
+        (appearance.effect == SurfaceStyle.liquid ||
+            appearance.effect == SurfaceStyle.blur);
+    final reduced = media.disableAnimations || appearance.reduceMotion;
+    final base = glass
+        ? themedGlassBase(
+            colors,
+            appearance.tone,
+            appearance.follow,
+            second: appearance.second,
+          )
+        : (modal.backgroundColor ?? colors.surfaceContainerHigh);
+    // Match the shared smoke material's density floor, even over white wallpaper.
+    final alpha = !glass
+        ? 255
+        : reduced
+        ? (dark ? 235 : 246)
+        : ((dark ? 224 : 240) *
+                  appearance.opacity.clamp(0.0, 1.0) *
+                  tuning.tintScale)
+              .round()
+              .clamp(dark ? 220 : 232, dark ? 235 : 246);
+    final shape =
+        modal.shape ??
+        RoundedRectangleBorder(borderRadius: BorderRadius.circular(28));
+    final sigma = tunedGlassSigma(12, tuning).clamp(0.0, 8.0);
+    return DialogTheme(
+      data: modal.copyWith(
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+      ),
+      child: AppModalSurface(
+        child: BackdropFilter(
+          key: const ValueKey('plugin_dialog_backdrop'),
+          enabled: glass && !reduced && sigma > 0,
+          filter: cachedGlassBlur(sigma),
+          child: DecoratedBox(
+            key: const ValueKey('plugin_dialog_tint'),
+            decoration: ShapeDecoration(
+              color: base.withAlpha(alpha),
+              shape: shape,
+            ),
+            // Nested pickers/confirmations must keep their original dialog theme.
+            child: DialogTheme(
+              data: modal,
+              child: Material(
+                type: MaterialType.transparency,
+                child: SingleChildScrollView(
+                  child: SizedBox(
+                    width: modal.constraints?.maxWidth ?? 560,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(24, 20, 24, 8),
+                          child: Semantics(
+                            namesRoute: true,
+                            child: DefaultTextStyle(
+                              style:
+                                  modal.titleTextStyle ??
+                                  theme.textTheme.titleLarge!,
+                              child: title,
+                            ),
+                          ),
+                        ),
+                        if (content != null)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+                            child: DefaultTextStyle(
+                              style:
+                                  modal.contentTextStyle ??
+                                  theme.textTheme.bodyMedium!,
+                              child: content!,
+                            ),
+                          ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (var i = 0; i < actions.length; i++) ...[
+                                if (i > 0) const SizedBox(height: 8),
+                                AppDialogAction(
+                                  role: i == actions.length - 1
+                                      ? AppDialogActionRole.primary
+                                      : AppDialogActionRole.neutral,
+                                  child: actions[i],
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _PluginIcon extends StatefulWidget {
@@ -111,8 +293,20 @@ class _PluginIconState extends State<_PluginIcon> {
               builder: (context, snapshot) {
                 final bytes = snapshot.data;
                 if (bytes == null || bytes.isEmpty) return _fallback(context);
-                return Image.memory(
-                  bytes,
+                // Compressed plugin icons may be much larger than their tile.
+                // Bound decoded pixels while preserving the source aspect ratio.
+                final dpr = MediaQuery.devicePixelRatioOf(context);
+                final decodeSize =
+                    (widget.size * (dpr.isFinite && dpr > 0 ? dpr : 1))
+                        .clamp(1.0, 1024.0)
+                        .ceil();
+                return Image(
+                  image: ResizeImage(
+                    MemoryImage(bytes),
+                    width: decodeSize,
+                    height: decodeSize,
+                    policy: ResizeImagePolicy.fit,
+                  ),
                   width: widget.size,
                   height: widget.size,
                   fit: BoxFit.cover,
@@ -290,9 +484,9 @@ class _PluginsPageState extends State<PluginsPage> {
                               ? '本应用仅校验插件包格式和接口兼容性，不会对插件代码进行安全检测或审计。启用后，其声明的节点可在工作流中运行；请自行核对来源、功能和权限请求，并自行承担使用风险。因不当使用造成的任何后果，开发者不承担责任。'
                               : 'This app validates package format and API compatibility only; it does not security-test or audit plugin code. Enabled plugins can run their declared nodes in workflows. Review the source, behavior, and permissions yourself and accept the risk. Developers are not responsible for consequences of misuse.',
                           style: TextStyle(
-                            color: Theme.of(
-                              context,
-                            ).colorScheme.onErrorContainer,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onErrorContainer,
                           ),
                         ),
                       ),
@@ -302,9 +496,7 @@ class _PluginsPageState extends State<PluginsPage> {
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(
-                    _zh
-                        ? '我已核对插件来源，并确认仍要启用'
-                        : 'I have reviewed the source and want to enable this plugin',
+                    _zh ? '我已核对插件来源，并确认仍要启用' : 'I have reviewed the source and want to enable this plugin',
                   ),
                   value: trustAcknowledged,
                   onChanged: (value) =>
@@ -402,9 +594,7 @@ class _PluginsPageState extends State<PluginsPage> {
     if (await _confirm(
           _zh ? '回滚插件？' : 'Roll back plugin?',
           Text(
-            _zh
-                ? '恢复上一版本并禁用插件；重新启用时会再次检查权限。'
-                : 'Restore the previous version and disable this plugin; review permissions again before enabling.',
+            _zh ? '恢复上一版本并禁用插件；重新启用时会再次检查权限。' : 'Restore the previous version and disable this plugin; review permissions again before enabling.',
           ),
           _zh ? '回滚' : 'Roll back',
         ) &&
@@ -487,8 +677,7 @@ class _PluginsPageState extends State<PluginsPage> {
 
           return PopScope(
             canPop: !saving,
-            child: AppAlertDialog(
-              scrollable: true,
+            child: _PluginDialog(
               title: Text(_zh ? '插件设置' : 'Plugin settings'),
               content: SizedBox(
                 width: 480,
@@ -532,9 +721,7 @@ class _PluginsPageState extends State<PluginsPage> {
                           if (await _confirm(
                                 _zh ? '重置插件设置？' : 'Reset plugin settings?',
                                 Text(
-                                  _zh
-                                      ? '恢复并立即保存此插件的默认设置。'
-                                      : 'Restore and immediately save this plugin’s defaults.',
+                                  _zh ? '恢复并立即保存此插件的默认设置。' : 'Restore and immediately save this plugin’s defaults.',
                                 ),
                                 _zh ? '重置' : 'Reset',
                               ) &&
@@ -599,9 +786,7 @@ class _PluginsPageState extends State<PluginsPage> {
             Image.memory(wallpaper.pngBytes, height: 160, fit: BoxFit.contain),
             const SizedBox(height: 8),
             Text(
-              _zh
-                  ? '确认后保存宿主壁纸副本；卸载插件不会删除。'
-                  : 'Confirmation saves a host-owned wallpaper copy; uninstalling the plugin keeps it.',
+              _zh ? '确认后保存宿主壁纸副本；卸载插件不会删除。' : 'Confirmation saves a host-owned wallpaper copy; uninstalling the plugin keeps it.',
             ),
           ],
           if (changes.isEmpty && wallpaper == null)
@@ -683,9 +868,7 @@ class _PluginsPageState extends State<PluginsPage> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    _zh
-                        ? '默认新增为禁用配置；不会导入密钥或切换当前供应商。选择现有配置时仅追加缺失模型。'
-                        : 'New profiles start disabled. Keys and the active provider stay unchanged. Merging only adds missing models.',
+                    _zh ? '默认新增为禁用配置；不会导入密钥或切换当前供应商。选择现有配置时仅追加缺失模型。' : 'New profiles start disabled. Keys and the active provider stay unchanged. Merging only adds missing models.',
                   ),
                   const SizedBox(height: 12),
                   for (final source in catalog.profiles) ...[
@@ -793,16 +976,11 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 
   Widget _summaryPanel(String summary) {
-    final colors = Theme.of(context).colorScheme;
     return Container(
       width: double.infinity,
       padding: EdgeInsets.all(isMobilePlatform ? 12 : 14),
       key: const ValueKey('plugin_summary_panel'),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.5)),
-      ),
+      decoration: _pluginInsetDecoration(context, emphasized: true),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -813,9 +991,8 @@ class _PluginsPageState extends State<PluginsPage> {
           const SizedBox(height: 8),
           Text(
             summary,
-            style: Theme.of(
-              context,
-            ).textTheme.bodyMedium?.copyWith(height: 1.5),
+            style: Theme.of(context).textTheme.bodyMedium
+                ?.copyWith(height: 1.5),
           ),
         ],
       ),
@@ -827,17 +1004,10 @@ class _PluginsPageState extends State<PluginsPage> {
     required IconData icon,
     required Widget child,
   }) {
-    final colors = Theme.of(context).colorScheme;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: colors.outlineVariant.withValues(alpha: 0.45),
-        ),
-      ),
+      decoration: _pluginInsetDecoration(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -931,9 +1101,8 @@ class _PluginsPageState extends State<PluginsPage> {
                 description,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(height: 1.4),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(height: 1.4),
               ),
             ),
         ],
@@ -999,9 +1168,8 @@ class _PluginsPageState extends State<PluginsPage> {
           includeIdentity
               ? Text(
                   summary,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodyMedium?.copyWith(height: 1.45),
+                  style: Theme.of(context).textTheme.bodyMedium
+                      ?.copyWith(height: 1.45),
                 )
               : _summaryPanel(summary),
         const SizedBox(height: 10),
@@ -1041,9 +1209,8 @@ class _PluginsPageState extends State<PluginsPage> {
                 const SizedBox(height: 6),
                 Text(
                   '${_zh ? '内存' : 'Memory'}: ${manifest.limits.memoryMb} MiB · ${_zh ? '时间' : 'Time'}: ${manifest.limits.timeMs} ms · Fuel: ${manifest.limits.fuel}',
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodySmall?.copyWith(height: 1.45),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(height: 1.45),
                 ),
                 if (manifest.dependencies.isNotEmpty) ...[
                   const SizedBox(height: 10),
@@ -1095,7 +1262,7 @@ class _PluginsPageState extends State<PluginsPage> {
         builder: (ctx, _) {
           final plugin = manager.plugin(pluginId);
           if (plugin == null) {
-            return AppAlertDialog(
+            return _PluginDialog(
               title: Text(_zh ? '插件已卸载' : 'Plugin is no longer installed'),
               actions: [
                 TextButton(
@@ -1107,8 +1274,7 @@ class _PluginsPageState extends State<PluginsPage> {
           }
           final manifest = plugin.manifest;
           final author = _pluginAuthor(manifest);
-          return AppAlertDialog(
-            scrollable: true,
+          return _PluginDialog(
             title: Text(
               configureNodes
                   ? (_zh ? '节点配置' : 'Node configuration')
@@ -1167,12 +1333,9 @@ class _PluginsPageState extends State<PluginsPage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            _zh
-                                ? '可逐项控制节点是否可用。更改会保存到插件设置。'
-                                : 'Choose which declared nodes are available. Changes are saved with the plugin settings.',
-                            style: Theme.of(
-                              context,
-                            ).textTheme.bodySmall?.copyWith(height: 1.45),
+                            _zh ? '可逐项控制节点是否可用。更改会保存到插件设置。' : 'Choose which declared nodes are available. Changes are saved with the plugin settings.',
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(height: 1.45),
                           ),
                           for (final node in manifest.nodes)
                             _nodeCard(plugin, node),
@@ -1516,11 +1679,13 @@ class _PluginsPageState extends State<PluginsPage> {
         children: [
           AppIcon(icon, size: 14, color: tint),
           const SizedBox(width: 4),
-          Text(
-            label,
-            style: Theme.of(
-              context,
-            ).textTheme.labelSmall?.copyWith(color: tint),
+          Flexible(
+            child: Text(
+              label,
+              softWrap: true,
+              style: Theme.of(context).textTheme.labelSmall
+                  ?.copyWith(color: tint),
+            ),
           ),
         ],
       ),
@@ -1569,9 +1734,8 @@ class _PluginsPageState extends State<PluginsPage> {
                       : (_zh
                             ? '插件系统在设置中处于关闭状态'
                             : 'Plugin system is turned off in Settings'),
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleSmall?.copyWith(color: onColor),
+                  style: Theme.of(context).textTheme.titleSmall
+                      ?.copyWith(color: onColor),
                 ),
                 const SizedBox(height: 3),
                 Text(
@@ -1582,9 +1746,8 @@ class _PluginsPageState extends State<PluginsPage> {
                       : (_zh
                             ? '如需使用插件，请前往 设置 → 实验性功能，开启“启用插件系统”。'
                             : 'To use plugins, go to Settings → Experimental features and turn on “Enable plugins”.'),
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodySmall?.copyWith(color: onColor),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: onColor),
                 ),
               ],
             ),
@@ -1780,14 +1943,12 @@ class _PluginsPageState extends State<PluginsPage> {
                             isMobilePlatform ? 10 : 14,
                           ),
                           child: Text(
-                            zh
-                                ? '仅启用你信任的插件，并按需管理每个声明节点。'
-                                : 'Enable only plugins you trust, and manage each declared node individually.',
+                            zh ? '仅启用你信任的插件，并按需管理每个声明节点。' : 'Enable only plugins you trust, and manage each declared node individually.',
                             style: Theme.of(context).textTheme.bodySmall
                                 ?.copyWith(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onSurfaceVariant,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
                                 ),
                           ),
                         ),
@@ -1806,15 +1967,13 @@ class _PluginsPageState extends State<PluginsPage> {
                                 const SizedBox(height: 14),
                                 Text(
                                   zh ? '尚未安装插件' : 'No plugins installed',
-                                  style: Theme.of(
-                                    context,
-                                  ).textTheme.titleMedium,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium,
                                 ),
                                 const SizedBox(height: 8),
                                 Text(
-                                  zh
-                                      ? '导入 .fppplugin，或点击新建按钮导出开发 SDK。'
-                                      : 'Import a .fppplugin package, or export the development SDK to get started.',
+                                  zh ? '导入 .fppplugin，或点击新建按钮导出开发 SDK。' : 'Import a .fppplugin package, or export the development SDK to get started.',
                                   textAlign: TextAlign.center,
                                 ),
                               ],

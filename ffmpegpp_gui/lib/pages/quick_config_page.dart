@@ -11,7 +11,8 @@ import '../theme/app_strings.dart';
 import '../widgets/app_alert_dialog.dart';
 import '../widgets/app_icon.dart';
 import '../widgets/app_slider.dart' show AppCircularProgressIndicator;
-import '../widgets/liquid_glass_fallback.dart' show cachedGlassBlur;
+import '../widgets/liquid_glass_fallback.dart'
+    show cachedGlassBlur, glassTuningOf, themedGlassBase, tunedGlassSigma;
 import '../widgets/node_icons.dart';
 import '../widgets/step_editors/audio_compressor_step_editor.dart';
 import '../widgets/step_editors/audio_convert_step_editor.dart';
@@ -58,6 +59,7 @@ import '../widgets/step_editors/video_frame_rate_step_editor.dart';
 import '../widgets/step_editors/video_geometry_step_editor.dart';
 import '../widgets/step_editors/video_overlay_step_editor.dart';
 import '../widgets/step_editors/video_reverse_step_editor.dart';
+import '../widgets/tabler_icon.dart';
 
 /// 单文件快捷配置向导。第一页选择有序处理节点，点击一行打开原节点参数编辑器。
 ///
@@ -262,19 +264,19 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    final dialogSurface =
-        DialogTheme.of(context).backgroundColor ?? scheme.surfaceContainerHigh;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final errors = [
       ...validateQuickConfigNodes(_config, isZh: _isZh),
       ...validateQuickConfigParameters(_config, isZh: _isZh),
     ];
     final canSave = _nodes.isNotEmpty && errors.isEmpty && !_saving;
+    final inset = media.size.width < 600 ? 16.0 : 24.0;
     final availableHeight =
         media.size.height -
         media.viewInsets.bottom -
         media.padding.vertical -
-        32;
+        inset * 2;
     final dialogHeight = math.min(740.0, math.max(0.0, availableHeight));
     final compactViewport =
         availableHeight < 460 || media.textScaler.scale(14) >= 20;
@@ -286,7 +288,7 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
           Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: scheme.primaryContainer.withAlpha(150),
+              color: scheme.primary.withAlpha(22),
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: scheme.primary.withAlpha(36)),
             ),
@@ -315,7 +317,9 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
                       : ''}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: scheme.onSurfaceVariant),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
                 ),
               ],
             ),
@@ -354,7 +358,7 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
     );
     final footer = Container(
       decoration: BoxDecoration(
-        color: scheme.surface.withAlpha(90),
+        color: scheme.surface.withAlpha(24),
         border: Border(
           top: BorderSide(color: scheme.outlineVariant.withAlpha(72)),
         ),
@@ -440,25 +444,38 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
             ],
           );
 
+    // Only the shell gets a transparent Material. Restore the original theme
+    // inside it so editor pickers and confirmation dialogs retain their chrome.
+    final shellTheme = theme.copyWith(
+      dialogTheme: DialogTheme.of(context).copyWith(
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        shadowColor: Colors.transparent,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(28)),
+        ),
+      ),
+    );
     return PopScope(
       canPop: _closing || (!_dirty && !_saving),
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && !_saving) _requestClose();
       },
-      child: AppModalSurface(
-        insetPadding: EdgeInsets.all(media.size.width < 600 ? 16 : 24),
-        constraints: const BoxConstraints(maxWidth: 980),
-        // The shared modal supplies the themed surface, border, and shape clip.
-        child: BackdropFilter(
-          filter: cachedGlassBlur(8),
-          enabled:
-              !media.highContrast &&
-              !media.disableAnimations &&
-              dialogSurface.a < 1,
-          child: SizedBox(
-            width: math.min(980.0, media.size.width - 16),
-            height: dialogHeight,
-            child: layout,
+      child: Theme(
+        data: shellTheme,
+        child: AppModalSurface(
+          insetPadding: EdgeInsets.all(inset),
+          constraints: const BoxConstraints(maxWidth: 980),
+          child: Theme(
+            data: theme,
+            child: _QuickConfigDialogGlass(
+              child: SizedBox(
+                width: math.min(980.0, media.size.width - inset * 2),
+                height: dialogHeight,
+                child: layout,
+              ),
+            ),
           ),
         ),
       ),
@@ -472,9 +489,7 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
         decoration: BoxDecoration(
-          color: active
-              ? scheme.primaryContainer.withAlpha(140)
-              : scheme.surface.withAlpha(70),
+          color: active ? scheme.primary.withAlpha(22) : Colors.transparent,
           borderRadius: BorderRadius.circular(99),
           border: Border.all(
             color: active
@@ -493,7 +508,7 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
     );
   }
 
-  // One shared glass backdrop; inner layers only tint it to keep scrolling light.
+  // The dialog owns the only backdrop; nested groups stay light and inexpensive.
   Widget _surface({
     required Widget child,
     EdgeInsetsGeometry padding = const EdgeInsets.all(16),
@@ -504,41 +519,82 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
       padding: padding,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(20),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            scheme.surface.withAlpha(dark ? 110 : 165),
-            scheme.surfaceContainerHigh.withAlpha(dark ? 85 : 110),
-          ],
-        ),
-        border: Border.all(color: scheme.outlineVariant.withAlpha(90)),
+        color: MediaQuery.highContrastOf(context)
+            ? scheme.surfaceContainerHigh
+            : scheme.surface.withAlpha(dark ? 28 : 64),
+        border: Border.all(color: scheme.outlineVariant.withAlpha(64)),
       ),
       child: child,
     );
   }
 
-  Widget _notice(String text, {required bool warning}) => ConstrainedBox(
-    constraints: const BoxConstraints(maxHeight: 96),
-    child: SingleChildScrollView(
+  Widget _notice(String text, {required bool warning}) {
+    final scheme = Theme.of(context).colorScheme;
+    final accent = warning ? scheme.error : scheme.primary;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
       child: Container(
-        width: double.infinity,
-        color: warning
-            ? Theme.of(context).colorScheme.errorContainer
-            : Theme.of(context).colorScheme.secondaryContainer,
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-        child: Text(
-          text,
-          style: TextStyle(
-            fontSize: 12,
-            color: warning
-                ? Theme.of(context).colorScheme.onErrorContainer
-                : Theme.of(context).colorScheme.onSecondaryContainer,
-          ),
+        key: ValueKey(warning ? 'quick_warning' : 'quick_notice'),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: accent.withAlpha(MediaQuery.highContrastOf(context) ? 28 : 14),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: accent.withAlpha(56)),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            AppIcon(
+              warning ? Icons.error_outline : Icons.info_outline,
+              size: 18,
+              color: accent,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 72),
+                child: SingleChildScrollView(
+                  child: Text(
+                    text,
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: scheme.onSurface, height: 1.5),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
-    ),
-  );
+    );
+  }
+
+  Widget _sectionHeading(IconData icon, String title, String hint) {
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            AppIcon(icon, size: 18, color: scheme.primary),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(
+                title,
+                style: Theme.of(context).textTheme.titleSmall
+                    ?.copyWith(fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          hint,
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: scheme.onSurfaceVariant, height: 1.5),
+        ),
+      ],
+    );
+  }
 
   Widget _buildSelection({bool scrollable = true}) => LayoutBuilder(
     builder: (context, bounds) {
@@ -574,7 +630,7 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
                 child: _buildCatalog(),
               ),
             ),
-            const VerticalDivider(width: 1),
+            const SizedBox(width: 4),
             Expanded(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.all(20),
@@ -594,7 +650,7 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
               child: _buildCatalog(),
             ),
           ),
-          const VerticalDivider(width: 1),
+          const SizedBox(width: 4),
           Expanded(
             child: Padding(
               padding: const EdgeInsets.all(20),
@@ -609,76 +665,99 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
   Widget _buildCatalog() {
     final types = availableQuickNodeTypes(_config.fileType, nodes: _nodes);
     final pluginNodes = context.read<AppState>().config.pluginsEnabled
-        ? availableQuickPluginNodes(_config.fileType, nodes: _nodes) : <PipelineNode>[];
-    final scheme = Theme.of(context).colorScheme;
+        ? availableQuickPluginNodes(_config.fileType, nodes: _nodes)
+        : <PipelineNode>[];
+    final candidates = [
+      ...pluginNodes,
+      for (final type in types) PipelineNode(id: '', type: type),
+    ];
     return _surface(
       child: Column(
+        key: const ValueKey('quick_catalog'),
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
+          _sectionHeading(
+            Icons.add_circle_outline,
             _text('可用节点', 'Available nodes'),
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          const SizedBox(height: 6),
-          Text(
             _text(
               '点击添加，可重复添加。不兼容的节点已自动隐藏。',
               'Tap to add; repeat any node. Incompatible nodes are hidden.',
             ),
-            style: Theme.of(context).textTheme.bodySmall,
           ),
-          const SizedBox(height: 12),
-          if (types.isEmpty && pluginNodes.isEmpty)
+          const SizedBox(height: 16),
+          if (candidates.isEmpty)
             Text(
               _text(
-                '请先修正右侧流程中的不兼容节点。',
+                '请先修正处理顺序中的不兼容节点。',
                 'Resolve the incompatible nodes in the sequence first.',
               ),
-            ),
-          for (final node in pluginNodes)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: OutlinedButton(
-                key: ValueKey('quick_pick_plugin_${node.pluginId}/${node.pluginNodeId}'),
-                style: OutlinedButton.styleFrom(
-                  backgroundColor: nodeAccentColor(node.type, scheme, customColor: node.displayNodeColor)),
-                onPressed: () => setState(() {
-                  final copy = node.deepCopy();
-                  _nodes.add(copy);
-                  _selectedId = copy.id; _dirty = true; _error = null;
-                }),
-                child: Text(_label(node)),
-              ),
-            ),
-          for (final type in types)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: OutlinedButton(
-                key: ValueKey('quick_pick_${type.name}'),
-                onPressed: () => _add(type),
-                style: OutlinedButton.styleFrom(
-                  alignment: Alignment.centerLeft,
-                  backgroundColor: scheme.surface.withAlpha(65),
-                  side: BorderSide(color: scheme.outlineVariant.withAlpha(110)),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 12,
-                  ),
-                ),
-                child: Row(
+            )
+          else
+            LayoutBuilder(
+              builder: (context, bounds) {
+                final twoColumns =
+                    bounds.maxWidth >= 380 &&
+                    MediaQuery.textScalerOf(context).scale(14) < 20;
+                final width = twoColumns
+                    ? (bounds.maxWidth - 8) / 2
+                    : bounds.maxWidth;
+                return Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
-                    const AppIcon(Icons.add_circle_outline, size: 18),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(_label(PipelineNode(id: '', type: type))),
-                    ),
+                    for (final node in candidates)
+                      SizedBox(width: width, child: _catalogButton(node)),
                   ],
-                ),
-              ),
+                );
+              },
             ),
+        ],
+      ),
+    );
+  }
+
+  Widget _catalogButton(PipelineNode node) {
+    final scheme = Theme.of(context).colorScheme;
+    final plugin = node.type == PipelineStepType.plugin;
+    final accent = plugin && node.displayNodeColor != null
+        ? nodeAccentColor(node.type, scheme, customColor: node.displayNodeColor)
+        : scheme.primary;
+    return OutlinedButton(
+      key: ValueKey(
+        plugin
+            ? 'quick_pick_plugin_${node.pluginId}/${node.pluginNodeId}'
+            : 'quick_pick_${node.type.name}',
+      ),
+      onPressed: plugin
+          ? () => setState(() {
+              final copy = node.deepCopy();
+              _nodes.add(copy);
+              _selectedId = copy.id;
+              _dirty = true;
+              _error = null;
+            })
+          : () => _add(node.type),
+      style: OutlinedButton.styleFrom(
+        alignment: Alignment.centerLeft,
+        foregroundColor: scheme.onSurface,
+        backgroundColor: accent.withAlpha(plugin ? 16 : 6),
+        side: BorderSide(color: scheme.outlineVariant.withAlpha(80)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        minimumSize: const Size(0, 60),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      ),
+      child: Row(
+        children: [
+          TablerIcon(stepIconFor(node.type), size: 18, color: scheme.primary),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              _label(node),
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
+          ),
+          const SizedBox(width: 6),
+          AppIcon(Icons.add, size: 16, color: scheme.onSurfaceVariant),
         ],
       ),
     );
@@ -688,17 +767,13 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
+        _sectionHeading(
+          Icons.format_list_numbered,
           _text('处理顺序（${_nodes.length}）', 'Sequence (${_nodes.length})'),
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
-        const SizedBox(height: 6),
-        Text(
           _text(
-            '按列表从上到下串行执行。点击节点编辑参数。',
-            'Runs serially from top to bottom. Tap a node to edit its settings.',
+            '从上到下依次执行。点击节点编辑参数，使用箭头调整顺序。',
+            'Runs from top to bottom. Tap to edit; use the arrows to reorder.',
           ),
-          style: Theme.of(context).textTheme.bodySmall,
         ),
         const SizedBox(height: 12),
         if (_nodes.isEmpty)
@@ -723,16 +798,15 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
           Card(
             margin: const EdgeInsets.only(bottom: 8),
             elevation: 0,
-            color: Theme.of(context).colorScheme.surface.withAlpha(90),
+            color: Theme.of(context).colorScheme.surface.withAlpha(28),
             surfaceTintColor: Colors.transparent,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(14),
               side: BorderSide(
                 color: node.id == _selectedId
                     ? Theme.of(context).colorScheme.primary.withAlpha(100)
-                    : Theme.of(
-                        context,
-                      ).colorScheme.outlineVariant.withAlpha(80),
+                    : Theme.of(context).colorScheme.outlineVariant
+                          .withAlpha(80),
               ),
             ),
             clipBehavior: Clip.antiAlias,
@@ -742,12 +816,9 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
                   key: ValueKey('quick_node_${node.id}'),
                   leading: CircleAvatar(
                     radius: 16,
-                    backgroundColor: Theme.of(
-                      context,
-                    ).colorScheme.primaryContainer.withAlpha(150),
-                    foregroundColor: Theme.of(
-                      context,
-                    ).colorScheme.onPrimaryContainer,
+                    backgroundColor: Theme.of(context).colorScheme.primary
+                        .withAlpha(24),
+                    foregroundColor: Theme.of(context).colorScheme.primary,
                     child: Text('${index + 1}'),
                   ),
                   title: Text(
@@ -755,7 +826,14 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  subtitle: Text(node.mediaTag, maxLines: 1),
+                  subtitle: Text(
+                    node.mediaTag,
+                    maxLines: 1,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      fontSize: 12,
+                    ),
+                  ),
                   trailing: const AppIcon(Icons.chevron_right),
                   onTap: () => _openNode(node),
                 ),
@@ -820,6 +898,8 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
                 child: Text(
                   '${index + 1}/${_nodes.length} · ${_label(node)}',
                   textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w600),
                 ),
               ),
               IconButton(
@@ -1196,12 +1276,26 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
               : null,
         );
       case PipelineStepType.plugin:
-        editor = Column(mainAxisSize: MainAxisSize.min, children: [
-          PluginStepEditor(key: ValueKey(node.id), node: node, isZh: isZh, onChanged: onChanged,
-            fileContext: PluginFileContext.design(source: widget.video,
-              inputIsSource: _nodes.indexOf(node) == 0).toJson()),
-          NodeCustomizationFooter(node: node, isZh: isZh, onChanged: onChanged),
-        ]);
+        editor = Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            PluginStepEditor(
+              key: ValueKey(node.id),
+              node: node,
+              isZh: isZh,
+              onChanged: onChanged,
+              fileContext: PluginFileContext.design(
+                source: widget.video,
+                inputIsSource: _nodes.indexOf(node) == 0,
+              ).toJson(),
+            ),
+            NodeCustomizationFooter(
+              node: node,
+              isZh: isZh,
+              onChanged: onChanged,
+            ),
+          ],
+        );
       case PipelineStepType.start:
       case PipelineStepType.output:
       case PipelineStepType.unknown:
@@ -1213,5 +1307,89 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
         );
     }
     return editor;
+  }
+}
+
+/// Keep the live backdrop behind the tint, outside the dialog's Material fill.
+/// Nested groups intentionally do not create filters or shader layers.
+class _QuickConfigDialogGlass extends StatelessWidget {
+  const _QuickConfigDialogGlass({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final media = MediaQuery.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final settings = context
+        .select<
+          AppState,
+          ({
+            String effect,
+            double opacity,
+            bool solid,
+            bool follow,
+            double tone,
+            int second,
+          })
+        >((state) {
+          final config = state.config;
+          return (
+            effect: config.glassEffect,
+            opacity: config.cardOpacity,
+            solid: config.noCardGlass,
+            follow: config.useThemeColor && config.glassFollowTheme,
+            tone: config.themeTone,
+            second: config.useThemeColor ? config.themeColor2 : -1,
+          );
+        });
+    final tuning = glassTuningOf(context);
+    final glass =
+        !settings.solid &&
+        (settings.effect == 'liquid' || settings.effect == 'blur');
+    final useBlur = glass && !media.highContrast && !media.disableAnimations;
+    final base = glass || settings.effect == 'theme'
+        ? themedGlassBase(
+            scheme,
+            settings.tone,
+            settings.follow || settings.effect == 'theme',
+            second: settings.second,
+          )
+        : scheme.surfaceContainerHigh;
+    final alpha = !glass || media.highContrast
+        ? 255
+        : media.disableAnimations
+        ? (dark ? 235 : 246)
+        : ((dark ? 220 : 240) *
+                  settings.opacity.clamp(0.0, 1.0) *
+                  tuning.tintScale)
+              .round()
+              .clamp(dark ? 210 : 232, dark ? 235 : 248);
+    final content = DecoratedBox(
+      key: const ValueKey('quick_dialog_glass'),
+      decoration: BoxDecoration(
+        color: base.withAlpha(alpha),
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(
+          color: media.highContrast
+              ? scheme.onSurface.withAlpha(160)
+              : scheme.outlineVariant.withAlpha(dark ? 100 : 140),
+        ),
+      ),
+      child: child,
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(28),
+      child: useBlur
+          ? BackdropFilter(
+              filter: cachedGlassBlur(
+                tunedGlassSigma(12, tuning).clamp(0.0, 8.0),
+              ),
+              child: content,
+            )
+          : content,
+    );
   }
 }

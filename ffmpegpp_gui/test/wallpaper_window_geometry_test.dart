@@ -399,6 +399,9 @@ void main() {
         Offset(300, 220),
       ]);
       await tester.pumpWidget(const SizedBox());
+      // Routes share this bounded cache entry after their listeners detach.
+      // Evict it before checking that only the test-owned source handle remains.
+      await provider.evict();
       await tester.pump();
       expect(source.debugGetOpenHandleStackTraces(), hasLength(1));
       expect(tester.takeException(), isNull);
