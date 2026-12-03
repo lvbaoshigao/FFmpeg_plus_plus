@@ -2,10 +2,10 @@ import 'dart:ui' as ui;
 
 import 'package:ffmpegpp_gui/theme/app_press_feedback.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 const _imageKey = ValueKey('press-capture');
 const _buttonKey = ValueKey('press-button');

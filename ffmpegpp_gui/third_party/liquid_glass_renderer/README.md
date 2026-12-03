@@ -132,8 +132,8 @@ In a `LiquidGlassBlendGroup`, moving any shape forces all shapes in the group to
 To create glass shapes, you must wrap them in a `LiquidGlassLayer`. This layer manages the rendering of all glass effects within it.
 
 ```dart
-import 'package:flutter/material.dart';
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
+import 'package:material_ui/material_ui.dart';
 
 class MyGlassWidget extends StatelessWidget {
   @override

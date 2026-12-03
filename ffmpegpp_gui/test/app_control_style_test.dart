@@ -3,10 +3,10 @@ import 'dart:ui' as ui;
 
 import 'package:ffmpegpp_gui/theme/app_control_style.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 const _captureKey = ValueKey<String>('control-style-capture');
 const _buttonKey = ValueKey<String>('control-style-button');
@@ -184,7 +184,7 @@ void main() {
   });
 
   test(
-    'buttonStyle exposes one state-aware surface contract in both themes',
+    'button styles distinguish flat, outlined and primary actions in both themes',
     () {
       for (final theme in [
         _lightTheme(seedColor: 0xFF087F8B),
@@ -237,9 +237,18 @@ void main() {
         expect(style.backgroundBuilder, isNotNull);
         expect(
           style.shape!.resolve(const <WidgetState>{}),
-          isA<StadiumBorder>(),
+          isA<RoundedRectangleBorder>(),
         );
-        expect(style.side!.resolve(const <WidgetState>{}), BorderSide.none);
+        expect(style.side!.resolve(const <WidgetState>{})!.width, 1);
+        final flat = AppControlStyle.buttonStyle(
+          scheme,
+          appearance: AppControlAppearance.flat,
+        );
+        final outlined = AppControlStyle.buttonStyle(scheme, outlined: true);
+        expect(flat.backgroundColor!.resolve({}), Colors.transparent);
+        expect(flat.side!.resolve({}), BorderSide.none);
+        expect(outlined.backgroundColor!.resolve({}), Colors.transparent);
+        expect(outlined.side!.resolve({})!.color.a, greaterThan(0));
         expect(style.elevation!.resolve(const <WidgetState>{}), 0);
         expect(
           style.shadowColor!.resolve(const <WidgetState>{}),
@@ -265,106 +274,126 @@ void main() {
     },
   );
 
-  testWidgets('supported native button families share the painted surface', (
-    tester,
-  ) async {
-    var selectedValues = <Set<int>>[];
-    await _pumpHost(
-      tester,
-      RepaintBoundary(
-        key: _captureKey,
-        child: ColoredBox(
-          color: _lightTheme().scaffoldBackgroundColor,
-          child: SizedBox(
-            width: 420,
-            height: 560,
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: _nativeButtonGallery(
-                onSelectionChanged: (values) =>
-                    selectedValues = [...selectedValues, values],
+  testWidgets(
+    'native button roles preserve interaction without painting identical faces',
+    (tester) async {
+      var selectedValues = <Set<int>>[];
+      await _pumpHost(
+        tester,
+        RepaintBoundary(
+          key: _captureKey,
+          child: ColoredBox(
+            color: _lightTheme().scaffoldBackgroundColor,
+            child: SizedBox(
+              width: 420,
+              height: 560,
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: _nativeButtonGallery(
+                  onSelectionChanged: (values) =>
+                      selectedValues = [...selectedValues, values],
+                ),
               ),
             ),
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final nativeIdle = await _capture(
-      tester,
-      saveAs: 'build/control_style_native.png',
-    );
-    final nativePress = await tester.startGesture(
-      tester.getCenter(find.byKey(const ValueKey<String>('native-text'))),
-    );
-    await tester.pump(const Duration(milliseconds: 120));
-    await tester.pump(const Duration(milliseconds: 120));
-    final nativePressed = await _capture(
-      tester,
-      saveAs: 'build/control_style_native_pressed.png',
-    );
-    expect(_differentPixels(nativeIdle, nativePressed), greaterThan(20));
-    expect(
-      _buttonSurface(tester, const ValueKey<String>('native-text')).pressed,
-      isTrue,
-    );
-    await nativePress.cancel();
-    await tester.pumpAndSettle();
-
-    final theme = Theme.of(
-      tester.element(find.byKey(const ValueKey<String>('native-text'))),
-    );
-    final styles = <ButtonStyle?>[
-      theme.textButtonTheme.style,
-      theme.iconButtonTheme.style,
-      theme.elevatedButtonTheme.style,
-      theme.filledButtonTheme.style,
-      theme.outlinedButtonTheme.style,
-      theme.segmentedButtonTheme.style,
-    ];
-    expect(styles, everyElement(isNotNull));
-    final surfaceBuilders = styles
-        .map((style) => style!.backgroundBuilder)
-        .toSet();
-    expect(surfaceBuilders, hasLength(1));
-    expect(surfaceBuilders.single, isNotNull);
-
-    for (final key in const [
-      ValueKey<String>('native-text'),
-      ValueKey<String>('native-icon'),
-      ValueKey<String>('native-elevated'),
-      ValueKey<String>('native-filled'),
-      ValueKey<String>('native-outlined'),
-      ValueKey<String>('native-segmented'),
-    ]) {
-      expect(
-        find.descendant(
-          of: find.byKey(key),
-          matching: find.byType(AppControlSurface),
-        ),
-        findsWidgets,
-        reason: '$key should build the shared surface widget',
       );
-    }
+      await tester.pumpAndSettle();
+      final nativeIdle = await _capture(
+        tester,
+        saveAs: 'build/control_style_native.png',
+      );
+      final nativePress = await tester.startGesture(
+        tester.getCenter(find.byKey(const ValueKey<String>('native-text'))),
+      );
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pump(const Duration(milliseconds: 120));
+      final nativePressed = await _capture(
+        tester,
+        saveAs: 'build/control_style_native_pressed.png',
+      );
+      expect(_differentPixels(nativeIdle, nativePressed), greaterThan(20));
+      expect(
+        _buttonSurface(tester, const ValueKey<String>('native-text')).pressed,
+        isTrue,
+      );
+      await nativePress.cancel();
+      await tester.pumpAndSettle();
 
-    final groupedSurface = find.descendant(
-      of: find.byKey(const ValueKey<String>('native-segmented-group')),
-      matching: find.byType(AppControlSurface),
-    );
-    expect(groupedSurface, findsOneWidget);
-    final segmentPress = await tester.startGesture(
-      tester.getCenter(find.text('One')),
-    );
-    await tester.pump(const Duration(milliseconds: 120));
-    expect(tester.widget<AppControlSurface>(groupedSurface).pressed, isTrue);
-    await segmentPress.cancel();
-    await tester.pumpAndSettle();
-    expect(tester.widget<AppControlSurface>(groupedSurface).pressed, isFalse);
-    await tester.tap(find.text('Two'));
-    expect(selectedValues, [
-      <int>{2},
-    ]);
-  });
+      final theme = Theme.of(
+        tester.element(find.byKey(const ValueKey<String>('native-text'))),
+      );
+      final styles = <ButtonStyle?>[
+        theme.textButtonTheme.style,
+        theme.iconButtonTheme.style,
+        theme.elevatedButtonTheme.style,
+        theme.filledButtonTheme.style,
+        theme.outlinedButtonTheme.style,
+        theme.segmentedButtonTheme.style,
+      ];
+      expect(styles, everyElement(isNotNull));
+      final surfaceBuilders = styles
+          .map((style) => style!.backgroundBuilder)
+          .toSet();
+      expect(surfaceBuilders, hasLength(2));
+      expect(surfaceBuilders, everyElement(isNotNull));
+      expect(
+        theme.textButtonTheme.style!.backgroundColor!.resolve({}),
+        Colors.transparent,
+      );
+      expect(
+        theme.outlinedButtonTheme.style!.backgroundColor!.resolve({}),
+        Colors.transparent,
+      );
+      expect(
+        theme.filledButtonTheme.style!.backgroundColor!.resolve({}),
+        isNot(Colors.transparent),
+      );
+      expect(
+        _buttonSurface(
+          tester,
+          const ValueKey<String>('native-text'),
+        ).appearance,
+        AppControlAppearance.flat,
+      );
+
+      for (final key in const [
+        ValueKey<String>('native-text'),
+        ValueKey<String>('native-icon'),
+        ValueKey<String>('native-elevated'),
+        ValueKey<String>('native-filled'),
+        ValueKey<String>('native-outlined'),
+        ValueKey<String>('native-segmented'),
+      ]) {
+        expect(
+          find.descendant(
+            of: find.byKey(key),
+            matching: find.byType(AppControlSurface),
+          ),
+          findsWidgets,
+          reason: '$key should build the shared surface widget',
+        );
+      }
+
+      final groupedSurface = find.descendant(
+        of: find.byKey(const ValueKey<String>('native-segmented-group')),
+        matching: find.byType(AppControlSurface),
+      );
+      expect(groupedSurface, findsOneWidget);
+      final segmentPress = await tester.startGesture(
+        tester.getCenter(find.text('One')),
+      );
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(tester.widget<AppControlSurface>(groupedSurface).pressed, isTrue);
+      await segmentPress.cancel();
+      await tester.pumpAndSettle();
+      expect(tester.widget<AppControlSurface>(groupedSurface).pressed, isFalse);
+      await tester.tap(find.text('Two'));
+      expect(selectedValues, [
+        <int>{2},
+      ]);
+    },
+  );
 
   testWidgets(
     'native controls expose press cancellation, keyboard focus, disabled and selection states',
@@ -687,6 +716,91 @@ void main() {
       expect(actionTaps, 1);
     },
   );
+
+  testWidgets('flat controls preserve the backdrop and explicit transparency', (
+    tester,
+  ) async {
+    for (final theme in [_lightTheme(), _darkTheme()]) {
+      Widget host(Widget child) => RepaintBoundary(
+        key: _captureKey,
+        child: ColoredBox(
+          color: const Color(0xFF3F887D),
+          child: SizedBox(width: 200, height: 64, child: Center(child: child)),
+        ),
+      );
+      const content = SizedBox(
+        key: ValueKey('flat-control-child'),
+        width: 160,
+        height: 40,
+      );
+      final focus = FocusNode();
+      addTearDown(focus.dispose);
+      await _pumpHost(tester, host(content), theme: theme, reducedMotion: true);
+      await tester.pumpAndSettle();
+      final backdrop = await _capture(tester);
+      await _pumpHost(
+        tester,
+        host(AppControl(focusNode: focus, onTap: () {}, child: content)),
+        theme: theme,
+        reducedMotion: true,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        _differentPixels(backdrop, await _capture(tester)),
+        0,
+        reason: 'idle navigation and menu controls must not add opaque faces',
+      );
+      final childElement = tester.element(find.byKey(content.key!));
+      focus.requestFocus();
+      await tester.pumpAndSettle();
+      expect(focus.hasFocus, isTrue);
+      expect(tester.element(find.byKey(content.key!)), same(childElement));
+      expect(
+        _differentPixels(backdrop, await _capture(tester)),
+        greaterThan(20),
+        reason: 'keyboard focus remains visible on fully transparent controls',
+      );
+      focus.unfocus();
+      await tester.pumpAndSettle();
+      expect(tester.element(find.byKey(content.key!)), same(childElement));
+      expect(_differentPixels(backdrop, await _capture(tester)), 0);
+      await _pumpHost(
+        tester,
+        host(
+          const AppControlSurface(
+            appearance: AppControlAppearance.flat,
+            selected: true,
+            child: content,
+          ),
+        ),
+        theme: theme,
+        reducedMotion: true,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        _differentPixels(backdrop, await _capture(tester)),
+        greaterThan(20),
+      );
+      await _pumpHost(
+        tester,
+        host(
+          TextButton(
+            onPressed: () {},
+            style: TextButton.styleFrom(backgroundColor: Colors.transparent),
+            child: content,
+          ),
+        ),
+        theme: theme,
+        reducedMotion: true,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        _differentPixels(backdrop, await _capture(tester)),
+        0,
+        reason: 'a transparent Material override must remain transparent',
+      );
+    }
+  });
 
   testWidgets(
     'AppControl routes gestures and focus without changing child dimensions',

@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
@@ -12,6 +12,7 @@ import '../app.dart';
 import '../models/models.dart';
 import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
+import '../services/config_service.dart';
 import '../services/fppx2_service.dart';
 import '../services/quick_config_json_codec.dart';
 import '../services/quick_config_pipeline.dart';
@@ -57,8 +58,8 @@ class _ConfigEntry {
   String description;
   DateTime updatedAt;
 
-  /// 导出用的文件格式：'legacy' = 旧版 FPPX（gzip+JSON），'v2' = 新版模块化二进制。
-  /// 旧版仅可兼容查看；转换为 v2 副本后才能编辑。
+  /// 导出格式：legacy 只读兼容，v2 历史二进制，v3 当前全二进制。
+  /// legacy 仅可兼容查看；转换为当前格式副本后才能编辑。
   String format;
 
   // Keep loaded legacy records intact, including fields this version cannot read.
@@ -70,10 +71,16 @@ class _ConfigEntry {
     required this.graph,
     this.description = '',
     DateTime? updatedAt,
-    this.format = 'v2',
+    this.format = 'v3',
   }) : updatedAt = updatedAt ?? DateTime.now();
 
-  Map<String, dynamic> toJson() => format != 'v2' && _storedJson != null
+  bool get isEditable => format == 'v2' || format == 'v3';
+  String get documentId {
+    final value = graph.extraFields['documentId'];
+    return value is String && value.isNotEmpty ? value : id;
+  }
+
+  Map<String, dynamic> toJson() => !isEditable && _storedJson != null
       ? PipelineNode.deepCopyMap(_storedJson!)
       : {
           ...?_storedJson,
@@ -114,6 +121,8 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
   final List<QuickConfig> _quickConfigs = [];
   bool _loaded = false;
   bool _savingNewEntry = false;
+  bool _librarySaving = false;
+  Object? _libraryError;
   int _tabIndex = 0; // 0=节点编辑器配置, 1=快捷配置
 
   @override
@@ -124,35 +133,65 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
 
   Future<void> _loadLibrary() async {
     final state = context.read<AppState>();
-    final results = await Future.wait([
-      state.configService.loadLibrary(),
-      QuickConfigStorage.loadAll(null),
-    ]);
-    if (!mounted) return;
-    final list = results[0] as List<dynamic>;
-    final quick = results[1] as List<QuickConfig>;
-    setState(() {
-      _configs.clear();
-      for (final json in list) {
-        try {
-          _configs.add(_ConfigEntry.fromJson(json as Map<String, dynamic>));
-        } catch (_) {}
-      }
-      _quickConfigs
-        ..clear()
-        ..addAll(quick);
-      _loaded = true;
-    });
+    try {
+      final list = await state.configService.loadLibrary();
+      // Storage keeps damaged records quarantined. Never silently omit another
+      // record here and then replace the library with that incomplete view.
+      final entries = list.map(_ConfigEntry.fromJson).toList();
+      if (!mounted) return;
+      setState(() {
+        _configs..clear()..addAll(entries);
+        _libraryError = null;
+        _loaded = true;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() { _libraryError = error; _loaded = true; });
+    }
+    try {
+      final quick = await QuickConfigStorage.loadAll(null);
+      if (mounted) setState(() { _quickConfigs..clear()..addAll(quick); });
+    } catch (error) {
+      if (mounted) _showPersistenceError(error);
+    }
   }
 
-  Future<void> _saveLibrary() async {
-    final state = context.read<AppState>();
-    await state.configService.saveLibrary(
-      _configs.map((e) => e.toJson()).toList(),
-    );
+  Future<void> _commitLibrary(List<_ConfigEntry> entries) async {
+    if (!_loaded || _libraryError != null) {
+      throw StateError('Library could not be loaded; retry loading before saving');
+    }
+    if (_librarySaving) throw StateError('Library save in progress; please wait');
+    final storage = context.read<AppState>().configService;
+    final snapshot = entries.map((entry) => PipelineNode.deepCopyMap(entry.toJson())).toList();
+    setState(() => _librarySaving = true);
+    try {
+      await storage.saveLibrary(snapshot);
+      if (mounted) setState(() { _configs..clear()..addAll(entries); });
+    } catch (error) {
+      if (mounted && storage.libraryLoadState == LibraryLoadState.failed) {
+        setState(() => _libraryError = error);
+      }
+      rethrow;
+    } finally {
+      if (mounted) setState(() => _librarySaving = false);
+    }
+  }
+
+  List<_ConfigEntry> _replacing(_ConfigEntry updated) => [
+    for (final entry in _configs) entry.id == updated.id ? updated : entry,
+  ];
+
+  void _showPersistenceError(Object error) {
+    final zh = AppStrings.of(context.read<AppState>().config.language).isZh;
+    showToast(context, zh ? '配置保存失败，原内容已保留：$error' :
+        'Could not save config; the original was kept: $error', type: ToastType.error);
   }
 
   Future<void> _newConfig() async {
+    if (!_loaded || _libraryError != null || _librarySaving) {
+      _showPersistenceError(_libraryError ?? StateError('Library is busy'));
+      return;
+    }
     final scheme = Theme.of(context).colorScheme;
     final zh = AppStrings.of(context.read<AppState>().config.language).isZh;
     var name = zh ? '新配置' : 'New Config';
@@ -206,7 +245,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
       id: _uuid.v4(),
       name: name,
       graph: PipelineGraph(),
-      format: 'v2',
+      format: 'v3',
     );
     if (await _persistNewEntry(entry, zh) && mounted) _openEditor(entry);
   }
@@ -214,19 +253,9 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
   Future<bool> _persistNewEntry(_ConfigEntry entry, bool zh) async {
     if (_savingNewEntry) return false;
     _savingNewEntry = true;
-    final storage = context.read<AppState>().configService;
-    final payload = entry.toJson();
     try {
-      await storage.saveLibrary([..._configs.map((e) => e.toJson()), payload]);
-      // ConfigService currently absorbs write errors; verify before editing.
-      final saved = await storage.loadLibrary();
-      if (!saved.any(
-        (e) => e['id'] == entry.id && jsonEncode(e) == jsonEncode(payload),
-      )) {
-        throw const FileSystemException('Library save was not persisted');
-      }
+      await _commitLibrary([..._configs, entry]);
       if (!mounted) return false;
-      setState(() => _configs.add(entry));
       return true;
     } catch (_) {
       if (mounted) {
@@ -403,6 +432,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
     );
     if (!mounted) return;
     if (result == null) return;
+    if (_rejectReadOnlyImport(result, zh)) return;
 
     if (!result.success) {
       _showImportErrors(
@@ -516,6 +546,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
 
     // 快速模式（0x02）：导入为快捷配置（逻辑块无节点 ID，只存命令参数）
     if (result.mode == FppxService.modeQuick) {
+      if (result.formatVersion >= 3 && _rejectUnsupportedQuickItems(result, zh)) return;
       final now = DateTime.now();
       final cfg = QuickConfig(
         id: _uuid.v4(),
@@ -528,11 +559,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
         updatedAt: now,
         items: [
           for (final item in result.quickItems)
-            QuickConfigItem(
-              key: item['key'] as String? ?? '',
-              params: (item['params'] as Map<String, dynamic>?) ?? {},
-              enabled: item['enabled'] != false,
-            ),
+            QuickConfigItem.fromJson(PipelineNode.deepCopyMap(item)),
         ],
       );
       try {
@@ -576,10 +603,9 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
       name: baseName,
       graph: graph,
       description: result.description,
-      format: result.isNewFormat ? 'v2' : 'legacy',
+      format: result.isNewFormat ? (result.formatVersion >= 3 ? 'v3' : 'v2') : 'legacy',
     );
-    if (mounted) setState(() => _configs.add(entry));
-    _saveLibrary();
+    if (!await _persistNewEntry(entry, zh) || !mounted) return;
     if (mounted) {
       showToast(
         context,
@@ -602,6 +628,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
     );
     if (!mounted) return;
     if (result == null) return;
+    if (_rejectReadOnlyImport(result, zh)) return;
     if (!result.success) {
       _showImportErrors(
         zh ? '导入失败' : 'Import Failed',
@@ -629,15 +656,35 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
       name: baseName,
       graph: graph,
       description: result.description,
-      format: result.isNewFormat ? 'v2' : 'legacy',
+      format: result.isNewFormat ? (result.formatVersion >= 3 ? 'v3' : 'v2') : 'legacy',
     );
-    setState(() => _configs.add(entry));
-    _saveLibrary();
+    if (!await _persistNewEntry(entry, zh) || !mounted) return;
     showToast(
       context,
       zh ? '已导入: $baseName' : 'Imported: $baseName',
       type: ToastType.success,
     );
+  }
+
+  bool _rejectUnsupportedQuickItems(FppxImportResult result, bool zh) {
+    final issue = result.quickImportIssue;
+    if (issue == null) return false;
+    _showImportErrors(zh ? '无法安全导入快捷配置' : 'Cannot safely import quick configuration', [
+      zh ? '含未支持的快捷项或字段，未写入配置库。原文件已保留。' :
+          'Unsupported quick items or fields were not saved. The original file was kept.',
+      issue,
+    ]);
+    return true;
+  }
+
+  bool _rejectReadOnlyImport(FppxImportResult result, bool zh) {
+    if (!result.isReadOnlyDocument) return false;
+    _showImportErrors(zh ? '只读配置' : 'Read-only configuration', [
+      zh ? '含未支持的扩展，仅可读取，无法安全重新保存。原文件已保留。' :
+          'Unsupported extensions make this file read-only; it cannot be safely resaved. The original file was kept.',
+      if (result.formatExtensions.isNotEmpty) jsonEncode(result.formatExtensions),
+    ]);
+    return true;
   }
 
   void _showImportErrors(String title, List<String> errors) {
@@ -686,7 +733,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
   }
 
   Future<void> _openEditor(_ConfigEntry entry) async {
-    if (entry.format != 'v2') {
+    if (!entry.isEditable) {
       final conversion = await Navigator.of(context)
           .push<LegacyPipelineConversionResult>(
             smoothRoute<LegacyPipelineConversionResult>(
@@ -715,7 +762,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
       name: '${source.name} ${zh ? '(新版副本)' : '(new format copy)'}',
       graph: source.graph.deepCopy(),
       description: source.description,
-      format: 'v2',
+      format: 'v3',
     );
     copy._storedJson = source.toJson();
     if (!await _persistNewEntry(copy, zh) || !mounted) return;
@@ -728,26 +775,14 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
     _ConfigEntry copy,
     bool zh,
   ) async {
-    if (source.format == 'v2' ||
+    if (source.isEditable ||
         !_configs.any((entry) => entry.id == source.id)) {
       return true;
     }
-    final storage = context.read<AppState>().configService;
-    final remaining = _configs
-        .where((entry) => entry.id != source.id)
-        .map((entry) => entry.toJson())
-        .toList();
+    final remaining = _configs.where((entry) => entry.id != source.id).toList();
     try {
-      await storage.saveLibrary(remaining);
-      final saved = await storage.loadLibraryStrict();
-      if (saved.any((entry) => entry['id'] == source.id) ||
-          !saved.any((entry) => entry['id'] == copy.id)) {
-        throw const FileSystemException(
-          'Legacy entry removal was not persisted',
-        );
-      }
+      await _commitLibrary(remaining);
       if (!mounted) return false;
-      setState(() => _configs.removeWhere((entry) => entry.id == source.id));
       return true;
     } catch (_) {
       if (mounted) {
@@ -772,14 +807,15 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
       smoothRoute(
         PipelineEditorPage(
           video: dummyVideo.copyWith(pipelineGraph: entry.graph.deepCopy()),
-          onSave: (graph) {
-            setState(() {
-              entry.graph = graph.deepCopy();
-              entry._storedJson?['graph'] = entry.graph.toJson();
-              entry.format = 'v2';
-              entry.updatedAt = DateTime.now();
-            });
-            _saveLibrary();
+          documentId: entry.documentId,
+          onSave: (graph) async {
+            final updated = _ConfigEntry.fromJson(entry.toJson())
+              ..graph = graph.deepCopy()
+              ..format = 'v3'
+              ..updatedAt = DateTime.now();
+            updated._storedJson?['graph'] = updated.graph.toJson();
+            await _commitLibrary(_replacing(updated));
+            entry = updated;
           },
         ),
       ),
@@ -823,27 +859,27 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
       ),
     );
     if (!mounted || result == null) return;
-    _doRename(entry, result, zh);
+    await _doRename(entry, result, zh);
   }
 
-  void _doRename(_ConfigEntry entry, String rawName, bool zh) {
+  Future<void> _doRename(_ConfigEntry entry, String rawName, bool zh) async {
     final name = rawName.trim();
     if (name.isEmpty || name == entry.name) return;
-    setState(() {
-      entry.name = name;
-      entry.updatedAt = DateTime.now();
-      entry._storedJson?['name'] = entry.name;
-      entry._storedJson?['updated_at'] = entry.updatedAt.toIso8601String();
-    });
-    _saveLibrary();
+    final updated = _ConfigEntry.fromJson(entry.toJson())
+      ..name = name
+      ..updatedAt = DateTime.now();
+    updated._storedJson?['name'] = updated.name;
+    updated._storedJson?['updated_at'] = updated.updatedAt.toIso8601String();
+    try { await _commitLibrary(_replacing(updated)); }
+    catch (error) { if (mounted) _showPersistenceError(error); }
   }
 
-  void _duplicateEntry(_ConfigEntry entry) {
+  Future<void> _duplicateEntry(_ConfigEntry entry) async {
     final zh = AppStrings.of(context.read<AppState>().config.language).isZh;
     final copy = _ConfigEntry(
       id: _uuid.v4(),
       name: '${entry.name} ${zh ? '(副本)' : '(copy)'}',
-      graph: entry.graph.deepCopy(),
+      graph: entry.isEditable ? entry.graph.copy() : entry.graph.deepCopy(),
       description: entry.description,
       format: entry.format,
     );
@@ -851,14 +887,14 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
       ..['id'] = copy.id
       ..['name'] = copy.name
       ..['updated_at'] = copy.updatedAt.toIso8601String();
-    setState(() => _configs.add(copy));
-    _saveLibrary();
+    if (copy.isEditable) copy._storedJson?['graph'] = copy.graph.toJson();
+    if (!await _persistNewEntry(copy, zh) || !mounted) return;
     showToast(context, zh ? '已复制' : 'Duplicated', type: ToastType.success);
   }
 
   Future<void> _exportEntry(_ConfigEntry entry) async {
     final zh = AppStrings.of(context.read<AppState>().config.language).isZh;
-    final newFormat = entry.format == 'v2';
+    final newFormat = entry.isEditable;
     final opts = await _askExportOptions(
       zh: zh,
       title: zh ? '导出配置' : 'Export Config',
@@ -868,9 +904,11 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
     );
     if (opts == null || !mounted) return;
 
-    if (newFormat) {
-      entry.description = opts.description;
-      _saveLibrary();
+    if (newFormat && entry.description != opts.description) {
+      final updated = _ConfigEntry.fromJson(entry.toJson())..description = opts.description;
+      try { await _commitLibrary(_replacing(updated)); }
+      catch (error) { if (mounted) _showPersistenceError(error); return; }
+      entry = updated;
     }
     if (!mounted) return;
 
@@ -880,9 +918,10 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
     // 交给 saveFile 落盘。（移动端 SAF 本来就只接受字节流，桌面端因此也照此走。）
     final state = context.read<AppState>();
     String? result;
-    String? tmpPath;
+    Directory? tmpDirectory;
     try {
-      tmpPath = await _tempExportPath('${entry.name}.fppx');
+      tmpDirectory = await _tempExportDirectory();
+      final tmpPath = '${tmpDirectory.path}${Platform.pathSeparator}document.fppx';
       final exportRes = await FppxService(state.backend).exportGraph(
         entry.graph,
         tmpPath,
@@ -918,9 +957,9 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
       }
       return;
     } finally {
-      if (tmpPath != null) {
+      if (tmpDirectory != null) {
         try {
-          await File(tmpPath).delete();
+          await tmpDirectory.delete(recursive: true);
         } catch (_) {}
       }
     }
@@ -1028,8 +1067,8 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
                         ),
                         subtitle: Text(
                           zh
-                              ? '仅加密数据区；介绍文本保持明文'
-                              : 'Only the data section is encrypted; description stays plain',
+                              ? 'V3 加密整个文档（含介绍和元数据）'
+                              : 'V3 encrypts the whole document, including description and metadata',
                           style: TextStyle(
                             fontSize: 10.5,
                             color: scheme.onSurfaceVariant,
@@ -1138,9 +1177,9 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
   }
 
   /// 移动端导出用的临时文件路径（应用缓存目录，C++ 可直接写）
-  Future<String> _tempExportPath(String name) async {
+  Future<Directory> _tempExportDirectory() async {
     final dir = await getTemporaryDirectory();
-    return '${dir.path}${Platform.pathSeparator}export_$name';
+    return dir.createTemp('fppx_export_');
   }
 
   /// JSON 保留完整编辑配置；FPPX 使用带媒体类型、可快速编辑的串行图。
@@ -1161,11 +1200,12 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
     }
     final state = context.read<AppState>();
     String? result;
-    String? tmpPath;
+    Directory? tmpDirectory;
     try {
       // 同 _exportConfig：v13 的 saveFile 必填 bytes 且返回 Uri，
       // 桌面/移动统一为「先写临时文件 → 读回字节 → saveFile 落盘」。
-      tmpPath = await _tempExportPath('${cfg.name}.fppx');
+      tmpDirectory = await _tempExportDirectory();
+      final tmpPath = '${tmpDirectory.path}${Platform.pathSeparator}document.fppx';
       final service = FppxService(state.backend);
       // Legacy quick_items omit file_type (e.g. audio bitrate-only presets are
       // inferred as video on import). Preserve source media and the executable
@@ -1205,9 +1245,9 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
       }
       return;
     } finally {
-      if (tmpPath != null) {
+      if (tmpDirectory != null) {
         try {
-          await File(tmpPath).delete();
+          await tmpDirectory.delete(recursive: true);
         } catch (_) {}
       }
     }
@@ -1220,10 +1260,10 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
     }
   }
 
-  void _deleteEntry(int index) {
+  Future<void> _deleteEntry(int index) async {
     final zh = AppStrings.of(context.read<AppState>().config.language).isZh;
     final entry = _configs[index];
-    showDialog(
+    final confirmed = await showDialog<bool>(
       context: context,
       animationStyle: MediaQuery.disableAnimationsOf(context)
           ? AnimationStyle.noAnimation
@@ -1247,17 +1287,17 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
                 backgroundColor: colors.error,
                 foregroundColor: colors.onError,
               ),
-              onPressed: () {
-                Navigator.pop(ctx);
-                setState(() => _configs.removeAt(index));
-                _saveLibrary();
-              },
+              onPressed: () => Navigator.pop(ctx, true),
               child: Text(zh ? '删除' : 'Delete'),
             ),
           ],
         );
       },
     );
+    if (confirmed != true || !mounted) return;
+    try {
+      await _commitLibrary(_configs.where((item) => item.id != entry.id).toList());
+    } catch (error) { if (mounted) _showPersistenceError(error); }
   }
 
   // ── 快捷配置 (Quick Config) ──
@@ -1852,7 +1892,27 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
           for (final q in _quickConfigs) _buildQuickConfigCard(q, scheme, zh),
       ];
     }
+    if (_libraryError != null) {
+      return [
+        ListTile(
+          key: const ValueKey('config-library-load-error'),
+          leading: Icon(Icons.error_outline, color: scheme.error),
+          title: Text(zh ? '配置库读取失败，修改已暂停' : 'Could not load the library; changes are paused'),
+          subtitle: Text('$_libraryError'),
+          trailing: TextButton(onPressed: _loadLibrary, child: Text(zh ? '重试' : 'Retry')),
+        ),
+      ];
+    }
+    final quarantined = context.read<AppState>().configService.quarantinedLibraryEntryCount;
     return [
+      if (quarantined > 0) ListTile(
+        leading: Icon(Icons.warning_amber, color: scheme.error),
+        title: Text(zh ? '$quarantined 条损坏配置已隔离保留' : '$quarantined damaged entries were retained separately'),
+      ),
+      if (_librarySaving) ListTile(
+        leading: const Icon(Icons.save_outlined),
+        title: Text(zh ? '正在保存…' : 'Saving…'),
+      ),
       if (_configs.isEmpty)
         _buildEmptyState(scheme, zh)
       else
@@ -2003,7 +2063,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
                       ),
                       const SizedBox(width: 8),
                       Text(
-                        entry.format == 'v2'
+                        entry.isEditable
                             ? (zh ? '新版' : 'New format')
                             : (zh ? '旧版 · 只读' : 'Legacy · Read-only'),
                         style: TextStyle(fontSize: 11, color: scheme.outline),
@@ -2046,14 +2106,14 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
             items: [
               OptionItem(
                 'edit',
-                entry.format == 'v2'
+                entry.isEditable
                     ? (zh ? '编辑' : 'Edit')
                     : (zh ? '查看旧版' : 'View legacy'),
-                icon: entry.format == 'v2'
+                icon: entry.isEditable
                     ? Icons.edit_outlined
                     : Icons.visibility_outlined,
               ),
-              if (entry.format != 'v2')
+              if (!entry.isEditable)
                 OptionItem(
                   'convert',
                   zh ? '转换为新版副本' : 'Convert to new format copy',

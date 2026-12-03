@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/app_state.dart';
@@ -324,7 +324,8 @@ class _SidebarState extends State<Sidebar> {
           color: Colors.transparent,
           child: InkWell(
             borderRadius: BorderRadius.circular(10),
-            hoverColor: Colors.transparent,
+            // The single moving highlight owns selection; ink only adds
+            // transient hover and keyboard focus feedback.
             splashFactory: NoSplash.splashFactory,
             splashColor: Colors.transparent,
             highlightColor: Colors.transparent,

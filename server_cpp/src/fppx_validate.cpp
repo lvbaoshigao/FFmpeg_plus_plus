@@ -2,15 +2,16 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cmath>
 #include <functional>
 #include <map>
 #include <mutex>
 #include <random>
 #include <regex>
 #include <set>
-#include <stdexcept>
 
 #include "fppx2_format.h"
+#include "fppx_import_budget.h"
 
 namespace ffmpegpp {
 namespace fppx_detail {
@@ -73,15 +74,6 @@ uint8_t mediaKindFromParam(const json& params) {
     return MK_NONE;
 }
 } // namespace
-
-json parseJsonBounded(const uint8_t* data, size_t size) {
-    return json::parse(data, data + size, [](int depth, json::parse_event_t event, json&) {
-        if (depth >= kMaxJsonDepth &&
-            (event == json::parse_event_t::object_start || event == json::parse_event_t::array_start))
-            throw std::length_error("JSON nesting depth exceeds limit");
-        return true;
-    });
-}
 
 void resolveGenericMediaPorts(VNode& node, const json& params,
                               std::vector<std::string>& errors) {
@@ -480,6 +472,131 @@ json validateLogicBlocks(const json& logicBlocks, const std::map<std::string, in
         ++bi;
     }
     return outBlocks;
+}
+
+namespace {
+void documentError(std::vector<std::string>& errors, const std::string& message) {
+    if (errors.size() < 64) errors.push_back(message);
+}
+
+bool documentText(const json& object, const char* field, bool required,
+                  std::vector<std::string>& errors) {
+    auto it = object.find(field);
+    if (it == object.end()) {
+        if (required) documentError(errors, std::string("文档缺少字段 ") + field);
+        return !required;
+    }
+    if (!it->is_string() || (required && it->get_ref<const std::string&>().empty())) {
+        documentError(errors, std::string("文档字段必须是有效字符串: ") + field);
+        return false;
+    }
+    return true;
+}
+
+void documentObjectFields(const json& object, std::vector<std::string>& errors, bool block = false) {
+    auto params = object.find("params");
+    if (params != object.end() && !params->is_object())
+        documentError(errors, "文档 params 必须是对象");
+    for (const char* field : {"x", "y", "width", "height"}) {
+        if (!block && (std::string(field) == "width" || std::string(field) == "height")) continue;
+        auto it = object.find(field);
+        if (it != object.end() && (!it->is_number() || !std::isfinite(it->get<double>())))
+            documentError(errors, std::string("文档坐标/尺寸必须是有限数值: ") + field);
+    }
+}
+} // namespace
+
+void validateDocumentStructure(const json& graph, std::vector<std::string>& errors) {
+    if (!graph.is_object()) {
+        documentError(errors, "graph 必须是对象");
+        return;
+    }
+    for (const char* field : {"nodes", "connections", "logicBlocks"}) {
+        if (graph.contains(field) && !graph[field].is_array())
+            documentError(errors, std::string("文档字段必须是数组: ") + field);
+    }
+    std::set<std::string> nodeIds, edgeIds, blockIds;
+    const json emptyNodes = json::array();
+    const auto& nodes = graph.contains("nodes") && graph["nodes"].is_array() ? graph["nodes"] : emptyNodes;
+    for (const auto& node : nodes) {
+        checkImportCancelled();
+        if (!node.is_object()) { documentError(errors, "节点必须是对象"); continue; }
+        if (documentText(node, "id", true, errors) &&
+            !nodeIds.insert(node["id"].get<std::string>()).second)
+            documentError(errors, "节点 id 重复");
+        documentText(node, "type", true, errors);
+        documentText(node, "gate", false, errors);
+        documentText(node, "gateType", false, errors);
+        auto typeId = node.find("type_id");
+        if (typeId != node.end() && !typeId->is_string() && !typeId->is_number_integer())
+            documentError(errors, "节点 type_id 必须是整数或精确字符串");
+        documentObjectFields(node, errors);
+    }
+    if (graph.contains("connections") && graph["connections"].is_array()) {
+        for (const auto& edge : graph["connections"]) {
+            checkImportCancelled();
+            if (!edge.is_object()) { documentError(errors, "连线必须是对象"); continue; }
+            if (documentText(edge, "id", true, errors) &&
+                !edgeIds.insert(edge["id"].get<std::string>()).second)
+                documentError(errors, "连线 id 重复");
+            for (const char* endpoint : {"from", "to"}) {
+                if (documentText(edge, endpoint, true, errors) &&
+                    !nodeIds.count(edge[endpoint].get<std::string>()))
+                    documentError(errors, "连线引用了不存在的节点");
+            }
+            if (edge.contains("kind")) documentText(edge, "kind", true, errors);
+            for (const char* port : {"fromPort", "toPort"})
+                if (edge.contains(port)) documentText(edge, port, false, errors);
+            auto order = edge.find("order");
+            if (order != edge.end() &&
+                (!order->is_number_integer() || (order->is_number_integer() && *order < 0)))
+                documentError(errors, "连线 order 必须是非负整数");
+        }
+    }
+    if (graph.contains("logicBlocks") && graph["logicBlocks"].is_array()) {
+        for (const auto& block : graph["logicBlocks"]) {
+            checkImportCancelled();
+            if (!block.is_object()) { documentError(errors, "逻辑块必须是对象"); continue; }
+            if (documentText(block, "id", true, errors) &&
+                !blockIds.insert(block["id"].get<std::string>()).second)
+                documentError(errors, "逻辑块 id 重复");
+            documentText(block, "type", true, errors);
+            documentText(block, "name", false, errors);
+            documentObjectFields(block, errors, true);
+            auto children = block.find("childNodeIds");
+            if (children != block.end()) {
+                if (!children->is_array()) documentError(errors, "逻辑块 childNodeIds 必须是数组");
+                else for (const auto& child : *children)
+                    if (!child.is_string() || !nodeIds.count(child.get<std::string>()))
+                        documentError(errors, "逻辑块引用了不存在的节点");
+            }
+            if (block.value("type", json()) == "selectiveLoop" && block.contains("params") &&
+                block["params"].is_object() && block["params"].contains("selections")) {
+                const auto& selections = block["params"]["selections"];
+                if (!selections.is_array()) documentError(errors, "selections 必须是数组");
+                else for (const auto& selection : selections) {
+                    if (!selection.is_object()) { documentError(errors, "selection 必须是对象"); continue; }
+                    if (selection.contains("nodeId") &&
+                        ( !documentText(selection, "nodeId", true, errors) ||
+                          !nodeIds.count(selection["nodeId"].get<std::string>())))
+                        documentError(errors, "selection 引用了不存在的节点");
+                }
+            }
+        }
+    }
+}
+
+void validateQuickItemsStructure(const json& items, std::vector<std::string>& errors) {
+    if (!items.is_array()) { documentError(errors, "quick_items 必须是数组"); return; }
+    for (const auto& item : items) {
+        checkImportCancelled();
+        if (!item.is_object()) { documentError(errors, "快速参数项必须是对象"); continue; }
+        documentText(item, "key", true, errors);
+        if (item.contains("params") && !item["params"].is_object())
+            documentError(errors, "快速 params 必须是对象");
+        if (item.contains("enabled") && !item["enabled"].is_boolean())
+            documentError(errors, "快速 enabled 必须是布尔值");
+    }
 }
 
 } // namespace fppx_detail

@@ -1,83 +1,125 @@
-import 'dart:math' as math;
-
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'
     show KeyDownEvent, KeyEvent, KeyUpEvent, LogicalKeyboardKey;
+import 'package:material_ui/material_ui.dart';
 
 import 'app_accent_surface.dart';
 import 'app_press_feedback.dart';
 
-/// Shared raised / inset treatment for native buttons and custom edge controls.
-/// Keep dimensions and gestures at the call site; all lighting lives here.
+/// Filled controls have a quiet face; navigation and menu rows stay transparent.
+enum AppControlAppearance { surface, flat }
+
+/// Shared interaction and color tokens, with an explicit visual hierarchy.
 abstract final class AppControlStyle {
   static Color surface(ColorScheme scheme, {bool selected = false}) {
     if (selected) return AppAccentSurface.fromScheme(scheme).fill;
-    return Color.alphaBlend(
-      scheme.primary.withValues(
-        alpha: scheme.brightness == Brightness.dark ? 0.07 : 0.045,
-      ),
-      scheme.surfaceContainerLow,
-    );
+    return scheme.surfaceContainerLow;
   }
 
   static ButtonStyle buttonStyle(
     ColorScheme scheme, {
     bool emphasized = false,
     bool icon = false,
-  }) => ButtonStyle(
-    backgroundColor: WidgetStateProperty.resolveWith((states) {
-      final fill = surface(
-        scheme,
-        selected: emphasized || states.contains(WidgetState.selected),
-      );
-      return states.contains(WidgetState.disabled)
-          ? Color.alphaBlend(
-              scheme.onSurface.withValues(alpha: 0.04),
-              scheme.surfaceContainerLow,
-            )
-          : fill;
-    }),
-    foregroundColor: WidgetStateProperty.resolveWith(
-      (states) => states.contains(WidgetState.disabled)
-          ? scheme.onSurface.withValues(alpha: 0.38)
-          : scheme.primary,
-    ),
-    elevation: const WidgetStatePropertyAll(0),
-    shadowColor: const WidgetStatePropertyAll(Colors.transparent),
-    surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
-    side: const WidgetStatePropertyAll(BorderSide.none),
-    shape: WidgetStatePropertyAll(
-      icon ? const CircleBorder() : const StadiumBorder(),
-    ),
-    overlayColor: AppPressFeedback.overlayColor(scheme),
-    backgroundBuilder: backgroundBuilder,
-  );
+    bool outlined = false,
+    AppControlAppearance appearance = AppControlAppearance.surface,
+  }) {
+    final flat = appearance == AppControlAppearance.flat;
+    final accent = AppAccentSurface.fromScheme(scheme);
+    return ButtonStyle(
+      backgroundColor: icon && flat
+          ? null
+          : WidgetStateProperty.resolveWith((states) {
+              if (flat || outlined) return Colors.transparent;
+              if (states.contains(WidgetState.disabled)) {
+                return Color.alphaBlend(
+                  scheme.onSurface.withValues(alpha: 0.04),
+                  scheme.surfaceContainerLow,
+                );
+              }
+              return surface(
+                scheme,
+                selected: emphasized || states.contains(WidgetState.selected),
+              );
+            }),
+      foregroundColor: icon && flat
+          ? null
+          : WidgetStateProperty.resolveWith(
+              (states) => states.contains(WidgetState.disabled)
+                  ? scheme.onSurface.withValues(alpha: 0.38)
+                  : emphasized
+                  ? accent.foreground
+                  : scheme.primary,
+            ),
+      elevation: const WidgetStatePropertyAll(0),
+      shadowColor: const WidgetStatePropertyAll(Colors.transparent),
+      surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+      side: icon && flat
+          ? null
+          : WidgetStateProperty.resolveWith((states) {
+              if (flat) return BorderSide.none;
+              if (states.contains(WidgetState.disabled)) {
+                return BorderSide(
+                  color: scheme.onSurface.withValues(alpha: 0.10),
+                );
+              }
+              return BorderSide(
+                color: emphasized || states.contains(WidgetState.selected)
+                    ? accent.border
+                    : scheme.outlineVariant.withValues(alpha: 0.65),
+              );
+            }),
+      shape: WidgetStatePropertyAll(
+        icon
+            ? const CircleBorder()
+            : RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+      overlayColor: AppPressFeedback.overlayColor(scheme),
+      // Material owns the fill and border. Only the keyboard focus ring is
+      // painted above it, so transparent and semantic overrides stay intact.
+      backgroundBuilder: flat ? flatBackgroundBuilder : backgroundBuilder,
+    );
+  }
 
-  /// Chips do not expose a background builder. A stateful shape paints the same
-  /// lighting around their native ink without replacing their semantics.
   static OutlinedBorder chipShape(
     ColorScheme scheme, {
     OutlinedBorder shape = const StadiumBorder(),
-  }) => WidgetStateOutlinedBorder.resolveWith(
-    (states) => _ControlSurfaceBorder(
-      scheme: scheme,
-      shape: shape,
-      pressed: states.contains(WidgetState.pressed),
-      selected: states.contains(WidgetState.selected),
-      enabled: !states.contains(WidgetState.disabled),
-      focused: states.contains(WidgetState.focused),
-      hovered: states.contains(WidgetState.hovered),
-    ),
-  );
+  }) => WidgetStateOutlinedBorder.resolveWith((states) {
+    final disabled = states.contains(WidgetState.disabled);
+    final focused = states.contains(WidgetState.focused);
+    final selected = states.contains(WidgetState.selected);
+    return shape.copyWith(
+      side: BorderSide(
+        color: disabled
+            ? scheme.onSurface.withValues(alpha: 0.10)
+            : focused
+            ? scheme.primary
+            : selected
+            ? AppAccentSurface.fromScheme(scheme).border
+            : scheme.outlineVariant.withValues(alpha: 0.65),
+        width: focused ? 1.5 : 1,
+      ),
+    );
+  });
 
-  /// Reads the resolved native Material, so local size, shape and semantic color
-  /// overrides still work without forking the shared lighting implementation.
   static Widget backgroundBuilder(
     BuildContext context,
     Set<WidgetState> states,
     Widget? child,
+  ) => _nativeBackground(states, child, AppControlAppearance.surface);
+
+  static Widget flatBackgroundBuilder(
+    BuildContext context,
+    Set<WidgetState> states,
+    Widget? child,
+  ) => _nativeBackground(states, child, AppControlAppearance.flat);
+
+  static Widget _nativeBackground(
+    Set<WidgetState> states,
+    Widget? child,
+    AppControlAppearance appearance,
   ) => AppControlSurface(
     inheritMaterial: true,
+    overlay: true,
+    appearance: appearance,
     pressed: states.contains(WidgetState.pressed),
     selected: states.contains(WidgetState.selected),
     hovered: states.contains(WidgetState.hovered),
@@ -87,7 +129,7 @@ abstract final class AppControlStyle {
   );
 }
 
-/// Paint-only surface: it never adds padding, a hit target or semantics.
+/// Paint-only surface: no padding, hit target, semantics or layout changes.
 class AppControlSurface extends StatelessWidget {
   const AppControlSurface({
     super.key,
@@ -101,6 +143,7 @@ class AppControlSurface extends StatelessWidget {
     this.shape = const StadiumBorder(),
     this.inheritMaterial = false,
     this.overlay = false,
+    this.appearance = AppControlAppearance.surface,
   });
 
   final Widget child;
@@ -112,9 +155,8 @@ class AppControlSurface extends StatelessWidget {
   final Color? color;
   final OutlinedBorder shape;
   final bool inheritMaterial;
-
-  /// Edge lighting above an existing opaque or glass face, without a new fill.
   final bool overlay;
+  final AppControlAppearance appearance;
 
   @override
   Widget build(BuildContext context) {
@@ -122,47 +164,56 @@ class AppControlSurface extends StatelessWidget {
     final material = inheritMaterial
         ? context.findAncestorWidgetOfExactType<Material>()
         : null;
-    final inheritedColor = material?.color;
+    final flat = appearance == AppControlAppearance.flat;
     final fill =
         color ??
-        (inheritedColor != null && inheritedColor.a > 0.05
-            ? Color.alphaBlend(inheritedColor, AppControlStyle.surface(scheme))
+        material?.color ??
+        (flat
+            ? selected && enabled
+                  ? scheme.primary.withValues(alpha: 0.12)
+                  : Colors.transparent
             : AppControlStyle.surface(scheme, selected: selected));
-    final resolvedShape = material?.shape ?? shape;
-    return TweenAnimationBuilder<double>(
-      tween: Tween(end: pressed || selected ? 1 : 0),
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : const Duration(milliseconds: 120),
-      curve: Curves.easeOutCubic,
-      builder: (context, depth, child) {
-        final painter = _ControlSurfacePainter(
-          fill: fill,
-          accent: scheme.primary,
-          dark: scheme.brightness == Brightness.dark,
-          depth: depth,
-          enabled: enabled,
-          hovered: hovered,
-          focused: focused,
-          highContrast: MediaQuery.highContrastOf(context),
-          shape: resolvedShape,
-          textDirection: Directionality.of(context),
-          paintFill: !overlay,
-          reserveShadowSpace: inheritMaterial && !overlay,
-        );
-        return CustomPaint(
-          painter: overlay ? null : painter,
-          foregroundPainter: overlay ? painter : null,
-          child: child,
-        );
-      },
+    final paintsFace = !overlay && (!flat || fill.a > 0);
+    // Native ink owns hover/press animation. Quiet controls have no surface
+    // painter at all, and existing glass/material faces are never painted twice.
+    // Keep the wrapper stable so focus changes cannot remount a stateful child.
+    return CustomPaint(
+      painter: paintsFace
+          ? _ControlSurfacePainter(
+              fill: fill,
+              scheme: scheme,
+              press: enabled && pressed ? 1 : 0,
+              enabled: enabled,
+              hovered: hovered,
+              focused: false,
+              highContrast: false,
+              shape: material?.shape ?? shape,
+              textDirection: Directionality.of(context),
+              paintFill: true,
+              drawBorder: !flat,
+            )
+          : null,
+      foregroundPainter: focused && enabled
+          ? _ControlSurfacePainter(
+              fill: fill,
+              scheme: scheme,
+              press: 0,
+              enabled: enabled,
+              hovered: false,
+              focused: true,
+              highContrast: MediaQuery.highContrastOf(context),
+              shape: material?.shape ?? shape,
+              textDirection: Directionality.of(context),
+              paintFill: false,
+              drawBorder: false,
+            )
+          : null,
       child: child,
     );
   }
 }
 
-/// Adds the shared lighting to controls that discard ButtonStyle layer builders
-/// (notably native SegmentedButton), preserving every native child gesture.
+/// Preserves native segment gestures while supplying keyboard focus feedback.
 class AppControlGroup extends StatefulWidget {
   const AppControlGroup({
     super.key,
@@ -241,6 +292,7 @@ class _AppControlGroupState extends State<AppControlGroup> {
       },
       child: AppControlSurface(
         overlay: true,
+        appearance: AppControlAppearance.flat,
         enabled: _enabled,
         pressed: _enabled && _pressed,
         focused: _focused,
@@ -251,8 +303,7 @@ class _AppControlGroupState extends State<AppControlGroup> {
   );
 }
 
-/// Native ink interaction for custom menu, title-bar and floating controls.
-/// The original child determines layout, including compact desktop hit areas.
+/// Native ink interaction for custom controls; flat unless a face is requested.
 class AppControl extends StatefulWidget {
   const AppControl({
     super.key,
@@ -268,12 +319,14 @@ class AppControl extends StatefulWidget {
     this.color,
     this.selected = false,
     this.overlay = false,
+    this.appearance = AppControlAppearance.flat,
     this.focusNode,
     this.autofocus = false,
     this.mouseCursor,
     this.excludeFromSemantics = false,
     this.canRequestFocus = true,
     this.enableFeedback = true,
+    this.overlayColor,
   });
 
   final Widget child;
@@ -288,12 +341,14 @@ class AppControl extends StatefulWidget {
   final Color? color;
   final bool selected;
   final bool overlay;
+  final AppControlAppearance appearance;
   final FocusNode? focusNode;
   final bool autofocus;
   final MouseCursor? mouseCursor;
   final bool excludeFromSemantics;
   final bool canRequestFocus;
   final bool enableFeedback;
+  final WidgetStateProperty<Color?>? overlayColor;
 
   @override
   State<AppControl> createState() => _AppControlState();
@@ -324,6 +379,7 @@ class _AppControlState extends State<AppControl> {
     return Semantics(
       button: !widget.excludeFromSemantics,
       enabled: enabled,
+      selected: widget.selected ? true : null,
       child: Material(
         type: MaterialType.transparency,
         child: InkWell(
@@ -342,13 +398,15 @@ class _AppControlState extends State<AppControl> {
           excludeFromSemantics: widget.excludeFromSemantics,
           canRequestFocus: widget.canRequestFocus,
           enableFeedback: widget.enableFeedback,
-          overlayColor: AppPressFeedback.overlayColor(scheme),
+          overlayColor:
+              widget.overlayColor ?? AppPressFeedback.overlayColor(scheme),
           child: ValueListenableBuilder<Set<WidgetState>>(
             valueListenable: _states,
             builder: (context, states, child) => AppControlSurface(
               shape: shape is OutlinedBorder ? shape : const StadiumBorder(),
               color: widget.color,
               overlay: widget.overlay,
+              appearance: widget.appearance,
               selected: widget.selected,
               enabled: enabled,
               pressed: states.contains(WidgetState.pressed),
@@ -367,23 +425,21 @@ class _AppControlState extends State<AppControl> {
 class _ControlSurfacePainter extends CustomPainter {
   const _ControlSurfacePainter({
     required this.fill,
-    required this.accent,
-    required this.dark,
-    required this.depth,
+    required this.scheme,
+    required this.press,
     required this.enabled,
     required this.hovered,
     required this.focused,
     required this.highContrast,
     required this.shape,
     required this.textDirection,
-    this.paintFill = true,
-    this.reserveShadowSpace = false,
+    required this.paintFill,
+    required this.drawBorder,
   });
 
   final Color fill;
-  final Color accent;
-  final bool dark;
-  final double depth;
+  final ColorScheme scheme;
+  final double press;
   final bool enabled;
   final bool hovered;
   final bool focused;
@@ -391,237 +447,54 @@ class _ControlSurfacePainter extends CustomPainter {
   final ShapeBorder shape;
   final TextDirection textDirection;
   final bool paintFill;
-  final bool reserveShadowSpace;
+  final bool drawBorder;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
-    final scale = (size.shortestSide / 40).clamp(0.45, 1.2);
-    // Flutter clips native button background builders. A small shoulder keeps
-    // both directional shadows inside that clip without changing hit targets.
-    final rect = (Offset.zero & size).deflate(
-      0.5 + (reserveShadowSpace ? 3.0 * scale : 0),
-    );
+    final focus = focused && enabled;
+    final width = focus && highContrast
+        ? 2.0
+        : focus
+        ? 1.5
+        : 1.0;
+    final rect = (Offset.zero & size).deflate(width / 2);
     if (rect.isEmpty) return;
     final path = shape.getOuterPath(rect, textDirection: textDirection);
-    final distance = 3.0 * scale;
-    final blur = 4.0 * scale;
-    final strength = enabled ? 1.0 : 0.24;
-    final raised = (1 - depth) * strength;
-    final light = Colors.white.withValues(
-      alpha: (dark ? 0.075 : 0.88) * raised,
-    );
-    final shade = (dark ? Colors.black : const Color(0xFF7F8AA5)).withValues(
-      alpha: (dark ? 0.40 : 0.28) * raised,
-    );
-    if (raised > 0.001) {
-      if (!paintFill) {
-        canvas.save();
-        canvas.clipPath(
-          Path()
-            ..fillType = PathFillType.evenOdd
-            ..addRect(rect.inflate(24))
-            ..addPath(path, Offset.zero),
-        );
-      }
-      final paint = Paint()
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, blur);
-      canvas.drawPath(
-        path.shift(Offset(-distance, -distance)),
-        paint..color = light,
-      );
-      canvas.drawPath(
-        path.shift(Offset(distance, distance)),
-        paint..color = shade,
-      );
-      if (!paintFill) canvas.restore();
-    }
-    final face = hovered && enabled
-        ? Color.alphaBlend(accent.withValues(alpha: 0.035), fill)
-        : fill;
-    final top = Color.lerp(
-      face,
-      Colors.white,
-      (dark ? 0.025 : 0.12) * (1 - depth),
-    )!;
-    final bottom = Color.lerp(
-      face,
-      Colors.black,
-      (dark ? 0.055 : 0.025) * (1 - depth),
-    )!;
     if (paintFill) {
+      final stateAlpha = enabled ? (hovered ? 0.04 : 0.0) + press * 0.055 : 0.0;
+      final face = stateAlpha > 0
+          ? Color.alphaBlend(
+              scheme.onSurface.withValues(alpha: stateAlpha),
+              fill,
+            )
+          : fill;
+      canvas.drawPath(path, Paint()..color = face);
+    }
+    if (focus || drawBorder) {
       canvas.drawPath(
         path,
         Paint()
-          ..shader = LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [top, bottom],
-          ).createShader(rect),
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = width
+          ..color = focus
+              ? scheme.primary
+              : scheme.outlineVariant.withValues(alpha: enabled ? 0.65 : 0.25),
       );
     }
-    if (depth > 0.001) {
-      canvas.save();
-      canvas.clipPath(path);
-      final extent = rect.inflate(math.max(20, blur * 6));
-      final paint = Paint()
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, blur * 0.85);
-      Path outside(Offset shift) => Path()
-        ..fillType = PathFillType.evenOdd
-        ..addRect(extent)
-        ..addPath(path.shift(shift), Offset.zero);
-      canvas.drawPath(
-        outside(Offset(distance, distance)),
-        paint
-          ..color = (dark ? Colors.black : const Color(0xFF79859E)).withValues(
-            alpha: (dark ? 0.56 : 0.38) * depth * strength,
-          ),
-      );
-      canvas.drawPath(
-        outside(Offset(-distance, -distance)),
-        paint
-          ..color = Colors.white.withValues(
-            alpha: (dark ? 0.12 : 0.85) * depth * strength,
-          ),
-      );
-      canvas.restore();
-    }
-    final rim = focused || highContrast
-        ? accent.withValues(alpha: enabled ? 0.8 : 0.3)
-        : Color.lerp(
-            Colors.white,
-            accent,
-            dark ? 0.55 : 0.12,
-          )!.withValues(alpha: (dark ? 0.10 : 0.42) * strength);
-    canvas.drawPath(
-      path,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = focused || highContrast ? 1.5 : 0.7
-        ..color = rim,
-    );
   }
 
   @override
-  bool shouldRepaint(_ControlSurfacePainter oldDelegate) =>
-      oldDelegate.fill != fill ||
-      oldDelegate.accent != accent ||
-      oldDelegate.dark != dark ||
-      oldDelegate.depth != depth ||
-      oldDelegate.enabled != enabled ||
-      oldDelegate.hovered != hovered ||
-      oldDelegate.focused != focused ||
-      oldDelegate.highContrast != highContrast ||
-      oldDelegate.shape != shape ||
-      oldDelegate.textDirection != textDirection ||
-      oldDelegate.paintFill != paintFill ||
-      oldDelegate.reserveShadowSpace != reserveShadowSpace;
-}
-
-/// Shared lighting for chip shapes. Paints only at the rim, keeping labels clear.
-class _ControlSurfaceBorder extends OutlinedBorder {
-  const _ControlSurfaceBorder({
-    required this.scheme,
-    required this.shape,
-    required this.pressed,
-    required this.selected,
-    required this.enabled,
-    required this.focused,
-    required this.hovered,
-    super.side,
-  });
-
-  final ColorScheme scheme;
-  final OutlinedBorder shape;
-  final bool pressed;
-  final bool selected;
-  final bool enabled;
-  final bool focused;
-  final bool hovered;
-
-  @override
-  EdgeInsetsGeometry get dimensions => shape.copyWith(side: side).dimensions;
-
-  @override
-  Path getInnerPath(Rect rect, {TextDirection? textDirection}) => shape
-      .copyWith(side: side)
-      .getInnerPath(rect, textDirection: textDirection);
-
-  @override
-  Path getOuterPath(Rect rect, {TextDirection? textDirection}) =>
-      shape.getOuterPath(rect, textDirection: textDirection);
-
-  @override
-  _ControlSurfaceBorder copyWith({BorderSide? side}) => _ControlSurfaceBorder(
-    scheme: scheme,
-    shape: shape,
-    pressed: pressed,
-    selected: selected,
-    enabled: enabled,
-    focused: focused,
-    hovered: hovered,
-    side: side ?? this.side,
-  );
-
-  @override
-  ShapeBorder scale(double t) => _ControlSurfaceBorder(
-    scheme: scheme,
-    shape: shape.scale(t) as OutlinedBorder,
-    pressed: pressed,
-    selected: selected,
-    enabled: enabled,
-    focused: focused,
-    hovered: hovered,
-    side: side.scale(t),
-  );
-
-  @override
-  void paint(Canvas canvas, Rect rect, {TextDirection? textDirection}) {
-    canvas.save();
-    canvas.translate(rect.left, rect.top);
-    _ControlSurfacePainter(
-      fill: AppControlStyle.surface(scheme, selected: selected),
-      accent: scheme.primary,
-      dark: scheme.brightness == Brightness.dark,
-      depth: pressed || selected ? 1 : 0,
-      enabled: enabled,
-      hovered: hovered,
-      focused: focused,
-      highContrast: false,
-      shape: shape,
-      textDirection: textDirection ?? TextDirection.ltr,
-      paintFill: false,
-    ).paint(canvas, rect.size);
-    // Preserve a caller's focus/semantic outline as well as the shared lighting.
-    if (side != BorderSide.none) {
-      shape
-          .copyWith(side: side)
-          .paint(canvas, Offset.zero & rect.size, textDirection: textDirection);
-    }
-    canvas.restore();
-  }
-
-  @override
-  bool operator ==(Object other) =>
-      other is _ControlSurfaceBorder &&
-      other.scheme == scheme &&
-      other.shape == shape &&
-      other.pressed == pressed &&
-      other.selected == selected &&
-      other.enabled == enabled &&
-      other.focused == focused &&
-      other.hovered == hovered &&
-      other.side == side;
-
-  @override
-  int get hashCode => Object.hash(
-    scheme,
-    shape,
-    pressed,
-    selected,
-    enabled,
-    focused,
-    hovered,
-    side,
-  );
+  bool shouldRepaint(_ControlSurfacePainter old) =>
+      old.fill != fill ||
+      old.scheme != scheme ||
+      old.press != press ||
+      old.enabled != enabled ||
+      old.hovered != hovered ||
+      old.focused != focused ||
+      old.highContrast != highContrast ||
+      old.shape != shape ||
+      old.textDirection != textDirection ||
+      old.paintFill != paintFill ||
+      old.drawBorder != drawBorder;
 }

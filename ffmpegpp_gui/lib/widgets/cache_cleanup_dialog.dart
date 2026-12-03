@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../services/cache_cleanup.dart';
 import 'app_alert_dialog.dart';

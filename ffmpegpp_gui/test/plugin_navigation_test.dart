@@ -6,8 +6,8 @@ import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/widgets/liquid_glass_mobile_nav.dart';
 import 'package:ffmpegpp_gui/widgets/mobile_bottom_nav.dart';
 import 'package:ffmpegpp_gui/widgets/sidebar.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 /// UI tests keep configuration updates in memory; lifecycle and permission

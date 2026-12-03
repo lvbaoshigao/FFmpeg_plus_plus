@@ -1,8 +1,8 @@
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
-import 'package:flutter/material.dart';
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart' as lgr;
+import 'package:material_ui/material_ui.dart';
 
 import 'droplet_track.dart';
 import 'glass_surface.dart';

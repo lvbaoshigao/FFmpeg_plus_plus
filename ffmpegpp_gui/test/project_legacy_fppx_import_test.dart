@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ffmpegpp_gui/models/models.dart';
@@ -8,8 +9,8 @@ import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/services/backend_client.dart';
 import 'package:ffmpegpp_gui/services/native_process.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 PipelineGraph _importGraph() => PipelineGraph(
@@ -33,9 +34,11 @@ PipelineGraph _importGraph() => PipelineGraph(
 );
 
 class _ImportBackend extends BackendClient {
-  _ImportBackend({required this.isNewFormat}) : super(NativeProcessManager());
+  _ImportBackend({required this.isNewFormat, this.importData = const {}})
+    : super(NativeProcessManager());
 
   final bool isNewFormat;
+  final Map<String, dynamic> importData;
 
   @override
   Future<Map<String, dynamic>> fppxImport(
@@ -49,13 +52,19 @@ class _ImportBackend extends BackendClient {
       'is_new_format': isNewFormat,
       'description': 'Imported graph description',
       'graph': _importGraph().toJson(),
+      ...importData,
     },
   };
 }
 
 class _ProjectState extends AppState {
-  _ProjectState({required bool isNewFormat})
-    : importBackend = _ImportBackend(isNewFormat: isNewFormat) {
+  _ProjectState({
+    required bool isNewFormat,
+    Map<String, dynamic> importData = const {},
+  }) : importBackend = _ImportBackend(
+         isNewFormat: isNewFormat,
+         importData: importData,
+       ) {
     config
       ..language = 'en'
       ..editMode = 0
@@ -102,10 +111,13 @@ class _ProjectState extends AppState {
 }
 
 final class _FppxFile extends PlatformFile {
+  _FppxFile([this.filePath = '/tmp/workflow.fppx']);
+  final String filePath;
+
   @override
   String get name => 'workflow.fppx';
   @override
-  Uri get uri => Uri.file('/tmp/workflow.fppx');
+  Uri get uri => Uri.file(filePath);
   @override
   Never get xFile => throw UnimplementedError();
   @override
@@ -119,6 +131,9 @@ final class _FppxFile extends PlatformFile {
 }
 
 class _ImportPicker extends FilePickerPlatform {
+  _ImportPicker([this.sourcePath]);
+  final String? sourcePath;
+
   @override
   Future<PlatformFile?> pickFile({
     String? dialogTitle,
@@ -132,16 +147,21 @@ class _ImportPicker extends FilePickerPlatform {
     WindowsOptions windowsOptions = const WindowsOptions(),
     LinuxOptions linuxOptions = const LinuxOptions(),
     WebOptions webOptions = const WebOptions(),
-  }) async => _FppxFile();
+  }) async => _FppxFile(sourcePath ?? '/tmp/workflow.fppx');
 }
 
-Future<void> _pumpImport(WidgetTester tester, _ProjectState state) async {
+Future<void> _pumpImport(
+  WidgetTester tester,
+  _ProjectState state, {
+  bool selectTargets = true,
+  String? sourcePath,
+}) async {
   tester.view.physicalSize = const Size(1280, 900);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final previousPicker = FilePickerPlatform.instance;
   final previousMobile = debugIsMobilePlatformOverride;
-  FilePickerPlatform.instance = _ImportPicker();
+  FilePickerPlatform.instance = _ImportPicker(sourcePath);
   debugIsMobilePlatformOverride = false;
   addTearDown(() async {
     await tester.pump(const Duration(seconds: 5));
@@ -165,11 +185,27 @@ Future<void> _pumpImport(WidgetTester tester, _ProjectState state) async {
   await tester.pumpAndSettle();
   await tester.tap(find.byTooltip('Import Config'));
   await tester.pumpAndSettle();
+  if (!selectTargets) return;
   expect(find.byType(CheckboxListTile), findsNWidgets(2));
   for (var index = 0; index < 2; index++) {
     await tester.tap(find.byType(CheckboxListTile).at(index));
     await tester.pumpAndSettle();
   }
+}
+
+Future<File> _sourceFile(WidgetTester tester, List<int> bytes) async {
+  final source = await tester.runAsync(() async {
+    final directory = await Directory.systemTemp.createTemp(
+      'project_import_preservation_',
+    );
+    final file = File('${directory.path}/workflow.fppx');
+    await file.writeAsBytes(bytes, flush: true);
+    return file;
+  });
+  addTearDown(
+    () => tester.runAsync(() => source!.parent.delete(recursive: true)),
+  );
+  return source!;
 }
 
 void main() {
@@ -217,6 +253,83 @@ void main() {
           ]);
         }
         expect(state.tasks, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final version in [2, 3]) {
+    testWidgets(
+      'read-only V$version project import preserves the source and refuses application',
+      (tester) async {
+        final original = <int>[0x46, 0x50, 0x50, 0x58, version, 0, 0xff];
+        final source = await _sourceFile(tester, original);
+        final state = _ProjectState(
+          isNewFormat: true,
+          importData: {'format_version': version, 'read_only': true},
+        );
+        await _pumpImport(
+          tester,
+          state,
+          selectTargets: false,
+          sourcePath: source.path,
+        );
+        expect(find.textContaining('read-only'), findsOneWidget);
+        expect(find.byType(CheckboxListTile), findsNothing);
+        expect(find.widgetWithText(FilledButton, 'Apply'), findsNothing);
+        expect(state.applied, isEmpty);
+        expect(state.tasks, isEmpty);
+        expect(await tester.runAsync(source.readAsBytes), original);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  final unsafeQuickItems = <String, Map<String, dynamic>>{
+    'unknown operation': {
+      'key': 'future_operation',
+      'params': <String, dynamic>{},
+    },
+    'extra item field': {
+      'key': 'compress',
+      'params': <String, dynamic>{},
+      'future_field': true,
+    },
+  };
+  for (final entry in unsafeQuickItems.entries) {
+    testWidgets(
+      'V3 project quick import refuses an ${entry.key} without changing source or targets',
+      (tester) async {
+        final original = <int>[0x46, 0x50, 0x50, 0x58, 3, 2, 0xff];
+        final source = await _sourceFile(tester, original);
+        final state = _ProjectState(
+          isNewFormat: true,
+          importData: {
+            'format_version': 3,
+            'mode': 2,
+            'graph': null,
+            'quick_items': [entry.value],
+          },
+        );
+        final before = state.files
+            .map((file) => file.pipelineGraph.toJson())
+            .toList();
+        await _pumpImport(
+          tester,
+          state,
+          selectTargets: false,
+          sourcePath: source.path,
+        );
+        expect(find.textContaining('cannot be preserved'), findsOneWidget);
+        expect(find.byType(CheckboxListTile), findsNothing);
+        expect(find.widgetWithText(FilledButton, 'Apply'), findsNothing);
+        expect(state.applied, isEmpty);
+        expect(state.tasks, isEmpty);
+        expect(
+          state.files.map((file) => file.pipelineGraph.toJson()).toList(),
+          before,
+        );
+        expect(await tester.runAsync(source.readAsBytes), original);
         expect(tester.takeException(), isNull);
       },
     );

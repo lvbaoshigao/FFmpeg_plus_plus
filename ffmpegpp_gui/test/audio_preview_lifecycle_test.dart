@@ -3,11 +3,10 @@ import 'dart:io';
 
 import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/services/audio/audio_preview_session.dart';
-
 import 'package:ffmpegpp_gui/widgets/step_editors/extract_audio_step_editor.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import 'audio/preview_fakes.dart';

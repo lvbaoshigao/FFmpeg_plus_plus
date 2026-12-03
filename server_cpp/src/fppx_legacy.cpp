@@ -14,6 +14,7 @@
 #endif
 
 #include "fppx2_format.h"
+#include "fppx3_format.h"
 #include "fppx_atomic_file.h"
 #include "fppx_gzip.h"
 #include "fppx_import_budget.h"
@@ -77,7 +78,15 @@ bool readFileBytes(const std::string& path, std::vector<uint8_t>& out, std::stri
 
 Fppx2Result fppxLegacyExport(const json& params) {
     Fppx2Result r;
+    r.formatVersion = 1;
     r.mode = LEGACY_MODE_NODE_EDITOR;
+    if ((params.contains("read_only") && params["read_only"] != false) ||
+        (params.contains("format_extensions") && !params["format_extensions"].empty()) ||
+        (params.contains("graph") && params["graph"].is_object() &&
+         params["graph"].contains(FPPX3_READ_ONLY_KEY) && params["graph"][FPPX3_READ_ONLY_KEY] != false)) {
+        r.errors.push_back("只读扩展不能安全重新保存，请保留原文件");
+        return r;
+    }
 
     std::string path = params.value("path", std::string(""));
     if (path.empty()) {
@@ -184,6 +193,7 @@ Fppx2Result fppxLegacyExport(const json& params) {
 Fppx2Result fppxLegacyImport(const std::string& path) try {
     fd::ImportScope importScope;
     Fppx2Result r;
+    r.formatVersion = 1;
     r.importBudgetLease = importScope.lease();
     fd::checkImportCancelled();
     if (path.find('\0') != std::string::npos) {
@@ -323,6 +333,7 @@ Fppx2Result fppxLegacyImport(const std::string& path) try {
     return r;
 } catch (const fd::ImportResourceError& e) {
     Fppx2Result r;
+    r.formatVersion = 1;
     r.errors.push_back(e.what());
     return r;
 }

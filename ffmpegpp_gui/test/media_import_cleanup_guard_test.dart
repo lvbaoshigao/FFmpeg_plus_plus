@@ -11,8 +11,8 @@ import 'package:ffmpegpp_gui/services/cache_cleanup.dart';
 import 'package:ffmpegpp_gui/services/config_service.dart';
 import 'package:ffmpegpp_gui/services/native_process.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 class _MemoryConfig extends ConfigService {

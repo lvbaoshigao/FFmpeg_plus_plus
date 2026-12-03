@@ -1,33 +1,118 @@
 import 'dart:io';
+import 'dart:ui' as ui show Tristate;
 
 import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/widgets/app_dropdown.dart';
 import 'package:ffmpegpp_gui/widgets/step_editors/editor_kit.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 /// 下拉控件共享同一套圆角浮层、缩放动画和选项交互。
 Widget _wrap(Widget child) => MaterialApp(
-      theme: ThemeData(useMaterial3: true),
-      home: Scaffold(
-        body: Center(child: SizedBox(width: 260, child: child)),
-      ),
-    );
+  theme: ThemeData(useMaterial3: true),
+  home: Scaffold(
+    body: Center(child: SizedBox(width: 260, child: child)),
+  ),
+);
 
 void main() {
+  testWidgets('expanded form width is preserved and compact mode is opt in', (
+    tester,
+  ) async {
+    Future<void> pump(bool expand) => tester.pumpWidget(
+      _wrap(
+        AppDropdown<int>(
+          value: 1,
+          expand: expand,
+          items: const [AppDropdownItem(1, '1'), AppDropdownItem(2, '2')],
+          onChanged: (_) {},
+        ),
+      ),
+    );
+    Finder ink() =>
+        find.ancestor(of: find.text('1'), matching: find.byType(InkWell)).first;
+    await pump(true);
+    expect(tester.getSize(ink()).width, 260);
+    await pump(false);
+    expect(tester.getSize(ink()).width, lessThan(72));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('null onChanged disables pointer, keyboard focus and semantics', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      await tester.pumpWidget(
+        _wrap(
+          const AppDropdown<int>(
+            value: 1,
+            items: [AppDropdownItem(1, '1'), AppDropdownItem(2, '2')],
+          ),
+        ),
+      );
+      final trigger = find
+          .ancestor(of: find.text('1'), matching: find.byType(InkWell))
+          .first;
+      final ink = tester.widget<InkWell>(trigger);
+      expect(ink.onTap, isNull);
+      expect(ink.canRequestFocus, isFalse);
+      final node = tester.getSemantics(trigger);
+      expect(node.flagsCollection.isEnabled, ui.Tristate.isFalse);
+      await tester.tap(find.text('1'));
+      await tester.pumpAndSettle();
+      expect(find.text('2'), findsNothing);
+    } finally {
+      semantics.dispose();
+    }
+  });
+
+  testWidgets('short numeric values retain enough width for automatic search', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _wrap(
+        AppDropdown<int>(
+          value: 1,
+          expand: false,
+          items: [for (var i = 1; i <= 9; i++) AppDropdownItem(i, '$i')],
+          onChanged: (_) {},
+        ),
+      ),
+    );
+    await tester.tap(find.text('1'));
+    await tester.pumpAndSettle();
+    final field = find.byType(TextField);
+    expect(field, findsOneWidget);
+    expect(tester.getSize(field).width, greaterThanOrEqualTo(184));
+    await tester.enterText(field, '9');
+    await tester.pumpAndSettle();
+    expect(
+      find
+          .descendant(of: find.byType(ListView), matching: find.text('9'))
+          .hitTestable(),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('AppDropdown 显示标签/当前值，并在统一浮层中选择', (tester) async {
     String? picked;
-    await tester.pumpWidget(_wrap(AppDropdown<String>(
-      label: '格式',
-      value: 'mp4',
-      items: const [
-        AppDropdownItem('mp4', 'MP4'),
-        AppDropdownItem('mkv', 'MKV'),
-        AppDropdownItem('webm', 'WebM'),
-      ],
-      onChanged: (v) => picked = v,
-    )));
+    await tester.pumpWidget(
+      _wrap(
+        AppDropdown<String>(
+          label: '格式',
+          value: 'mp4',
+          items: const [
+            AppDropdownItem('mp4', 'MP4'),
+            AppDropdownItem('mkv', 'MKV'),
+            AppDropdownItem('webm', 'WebM'),
+          ],
+          onChanged: (v) => picked = v,
+        ),
+      ),
+    );
 
     expect(find.text('格式'), findsOneWidget);
     expect(find.text('MP4'), findsOneWidget);
@@ -54,12 +139,16 @@ void main() {
 
   testWidgets('EditorDropdown 复用同一套下拉外观', (tester) async {
     String? picked;
-    await tester.pumpWidget(_wrap(EditorDropdown(
-      label: '输出格式',
-      value: 'png',
-      items: const [('png', 'PNG'), ('jpg', 'JPEG')],
-      onChanged: (v) => picked = v,
-    )));
+    await tester.pumpWidget(
+      _wrap(
+        EditorDropdown(
+          label: '输出格式',
+          value: 'png',
+          items: const [('png', 'PNG'), ('jpg', 'JPEG')],
+          onChanged: (v) => picked = v,
+        ),
+      ),
+    );
 
     expect(find.text('输出格式'), findsOneWidget);
     expect(find.text('PNG'), findsOneWidget);
@@ -73,25 +162,27 @@ void main() {
 
   /// 打开一个包含 count 个条目的下拉。
   Future<void> openWith(WidgetTester tester, int count) async {
-    await tester.pumpWidget(_wrap(AppDropdown<int>(
-      value: 0,
-      items: [for (var i = 0; i < count; i++) AppDropdownItem(i, '选项$i')],
-      onChanged: (_) {},
-    )));
+    await tester.pumpWidget(
+      _wrap(
+        AppDropdown<int>(
+          value: 0,
+          items: [for (var i = 0; i < count; i++) AppDropdownItem(i, '选项$i')],
+          onChanged: (_) {},
+        ),
+      ),
+    );
     await tester.tap(find.text('选项0'));
     await tester.pumpAndSettle();
   }
 
   testWidgets('条目多时自动带搜索框', (tester) async {
     await openWith(tester, 10);
-    expect(find.byType(TextField), findsOneWidget,
-        reason: '10 项应自动开启搜索');
+    expect(find.byType(TextField), findsOneWidget, reason: '10 项应自动开启搜索');
   });
 
   testWidgets('条目少时不带搜索框', (tester) async {
     await openWith(tester, 3);
-    expect(find.byType(TextField), findsNothing,
-        reason: '3 项不应出现搜索框');
+    expect(find.byType(TextField), findsNothing, reason: '3 项不应出现搜索框');
   });
 
   test('lib 内不再直接使用系统下拉/右键菜单 API（防止样式回退）', () {
@@ -101,7 +192,9 @@ void main() {
       r'\b(DropdownButtonFormField|DropdownButton|DropdownMenu|PopupMenuButton|showMenu)\s*[(<]',
     );
     final offenders = <String>[];
-    for (final f in Directory('lib').listSync(recursive: true).whereType<File>()) {
+    for (final f in Directory(
+      'lib',
+    ).listSync(recursive: true).whereType<File>()) {
       if (!f.path.endsWith('.dart')) continue;
       final lines = f.readAsLinesSync();
       for (var i = 0; i < lines.length; i++) {
@@ -112,54 +205,59 @@ void main() {
     expect(
       offenders,
       isEmpty,
-      reason: '请改用 AppDropdown / EditorDropdown / showAnimatedMenu，违规位置: ${offenders.join(' | ')}',
+      reason:
+          '请改用 AppDropdown / EditorDropdown / showAnimatedMenu，违规位置: ${offenders.join(' | ')}',
     );
   });
 
   testWidgets('未选中的旧值会安全回退到首项，不出现空触发钮', (tester) async {
-    await tester.pumpWidget(_wrap(AppDropdown<String>(
-      value: 'deleted-value',
-      items: const [
-        AppDropdownItem('a', '甲'),
-        AppDropdownItem('b', '乙'),
-      ],
-      onChanged: (_) {},
-    )));
+    await tester.pumpWidget(
+      _wrap(
+        AppDropdown<String>(
+          value: 'deleted-value',
+          items: const [AppDropdownItem('a', '甲'), AppDropdownItem('b', '乙')],
+          onChanged: (_) {},
+        ),
+      ),
+    );
     expect(find.text('甲'), findsOneWidget);
   });
 
-  testWidgets('grouped options render headers below search and remain selectable', (
-    tester,
-  ) async {
-    String? picked;
-    await tester.pumpWidget(_wrap(AppDropdown<String>(
-      value: 'a1',
-      searchable: true,
-      groups: const [
-        AppDropdownGroup('Supplier A', [
-          AppDropdownItem('a1', 'Alpha'),
-          AppDropdownItem('a2', 'Atlas'),
-        ]),
-        AppDropdownGroup('Supplier B', [
-          AppDropdownItem('b1', 'Beta'),
-        ]),
-      ],
-      onChanged: (value) => picked = value,
-    )));
+  testWidgets(
+    'grouped options render headers below search and remain selectable',
+    (tester) async {
+      String? picked;
+      await tester.pumpWidget(
+        _wrap(
+          AppDropdown<String>(
+            value: 'a1',
+            searchable: true,
+            groups: const [
+              AppDropdownGroup('Supplier A', [
+                AppDropdownItem('a1', 'Alpha'),
+                AppDropdownItem('a2', 'Atlas'),
+              ]),
+              AppDropdownGroup('Supplier B', [AppDropdownItem('b1', 'Beta')]),
+            ],
+            onChanged: (value) => picked = value,
+          ),
+        ),
+      );
 
-    await tester.tap(find.text('Alpha'));
-    await tester.pumpAndSettle();
-    expect(find.text('Supplier A'), findsOneWidget);
-    expect(find.text('Supplier B'), findsOneWidget);
-    expect(
-      tester.getBottomLeft(find.byType(TextField)).dy,
-      lessThan(tester.getTopLeft(find.text('Supplier A')).dy),
-    );
+      await tester.tap(find.text('Alpha'));
+      await tester.pumpAndSettle();
+      expect(find.text('Supplier A'), findsOneWidget);
+      expect(find.text('Supplier B'), findsOneWidget);
+      expect(
+        tester.getBottomLeft(find.byType(TextField)).dy,
+        lessThan(tester.getTopLeft(find.text('Supplier A')).dy),
+      );
 
-    await tester.tap(find.text('Beta'));
-    await tester.pumpAndSettle();
-    expect(picked, 'b1');
-  });
+      await tester.tap(find.text('Beta'));
+      await tester.pumpAndSettle();
+      expect(picked, 'b1');
+    },
+  );
 
   testWidgets('global dropdown appearance config controls glass treatment', (
     tester,
@@ -205,7 +303,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(option, findsOneWidget);
       final tint = find.ancestor(of: option, matching: find.byType(Material));
-      return tester.widget<Material>(tint.first).color!;
+      return tester
+          .widgetList<Material>(tint)
+          .firstWhere((material) => (material.color?.a ?? 0) > 0)
+          .color!;
     }
 
     expect(await openPanel('theme'), cs.surface);
@@ -220,6 +321,9 @@ void main() {
     final frosted = await openPanel('frosted');
     expect(panelBackdrop, findsOneWidget);
     expect(frosted.a, inExclusiveRange(liquid.a, 1));
-    expect(HSLColor.fromColor(frosted).saturation, greaterThan(liquidSaturation));
+    expect(
+      HSLColor.fromColor(frosted).saturation,
+      greaterThan(liquidSaturation),
+    );
   });
 }

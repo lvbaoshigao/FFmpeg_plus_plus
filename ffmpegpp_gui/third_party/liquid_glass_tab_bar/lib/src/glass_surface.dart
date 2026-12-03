@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart' as lgr;
+import 'package:material_ui/material_ui.dart';
 
 /// The bar's own glass: a real refracting surface (liquid_glass_renderer) with
 /// a soft outside-only shadow and a 1 px rim.

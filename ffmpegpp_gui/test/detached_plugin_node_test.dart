@@ -1,4 +1,5 @@
 import 'dart:convert';
+
 import 'package:ffmpegpp_gui/models/models.dart';
 import 'package:ffmpegpp_gui/models/node_picker_options.dart';
 import 'package:ffmpegpp_gui/pages/detached_window_page.dart';
@@ -9,10 +10,11 @@ import 'package:ffmpegpp_gui/services/multi_window.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/widgets/node_category_filter.dart';
 import 'package:ffmpegpp_gui/widgets/plugin_form.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+
 import 'plugin_node_test.dart' as fixture;
 
 typedef HostCall = ({String method, Map<String, dynamic> args});

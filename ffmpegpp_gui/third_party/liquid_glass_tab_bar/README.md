@@ -40,7 +40,7 @@ While you press or drag, the selection becomes a glass droplet:
 
 ## Requirements
 
-- Flutter 3.32.4 or newer.
+- Flutter 3.47.0 or newer (Dart 3.13.0 or newer); the vendored package uses `material_ui`.
 - **Impeller** (the default renderer on iOS and Android). Web and desktop
   are not supported yet.
 

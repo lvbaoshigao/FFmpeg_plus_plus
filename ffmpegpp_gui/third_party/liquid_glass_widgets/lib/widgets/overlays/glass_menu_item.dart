@@ -1,4 +1,4 @@
-import 'package:flutter/cupertino.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import '../../theme/glass_theme.dart';
 import '../../types/glass_style.dart';
 import '../shared/glass_focus_region.dart';

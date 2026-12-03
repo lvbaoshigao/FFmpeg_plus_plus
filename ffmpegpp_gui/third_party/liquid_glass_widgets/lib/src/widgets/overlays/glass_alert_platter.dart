@@ -23,7 +23,7 @@
 
 import 'dart:ui' show SemanticsRole;
 
-import 'package:flutter/cupertino.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../../../src/renderer/liquid_glass_renderer.dart';
 import '../../../src/utils/glass_localizations.dart';

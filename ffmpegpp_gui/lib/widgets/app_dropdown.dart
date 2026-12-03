@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'option_menu_bar.dart';
 
@@ -52,6 +52,7 @@ class AppDropdown<T> extends StatelessWidget {
     this.groups = const [],
     this.onChanged,
     this.height = 36,
+    this.expand = true,
     this.labelColor,
     this.menuWidth,
     this.searchable,
@@ -69,9 +70,12 @@ class AppDropdown<T> extends StatelessWidget {
 
   /// 触发钮高度（默认 36；紧凑工具栏可传 30~34，表单可传 40~44）。
   final double height;
+
+  /// Fill the available form width by default; false fits compact toolbar values.
+  final bool expand;
   final Color? labelColor;
 
-  /// 浮层固定宽度（null = 跟随触发钮宽度）。
+  /// 浮层固定宽度（null = 按内容与触发钮测量，受视口约束）。
   final double? menuWidth;
 
   /// 是否显示搜索框；null = 条目数 > 8 时自动开启。
@@ -138,7 +142,9 @@ class AppDropdown<T> extends StatelessWidget {
           value: safeValue,
           items: menuItems,
           onChanged: (v) => onChanged?.call(v),
+          enabled: onChanged != null,
           triggerHeight: height,
+          expand: expand,
           searchable: searchable ?? menuItems.length > 8,
           searchHint: searchHint,
           emptyLabel: emptyLabel,

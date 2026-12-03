@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'editor_kit.dart';
 
 /// 图片调整：饱和度 / 伽马 / 对比度（eq 滤镜）。

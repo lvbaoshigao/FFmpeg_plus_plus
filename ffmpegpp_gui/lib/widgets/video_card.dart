@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../app.dart';
@@ -212,11 +212,11 @@ class VideoCard extends StatelessWidget {
         PipelineEditorPage(
           video: current,
           onSave: (graph) {
-            state.updateVideoConfig(video.id, video.config);
-            final idx = state.videos.indexWhere((v) => v.id == video.id);
-            if (idx >= 0) {
-              state.updateVideoPipeline(video.id, graph);
+            if (state.videoById(video.id) == null) {
+              throw StateError('Cannot save pipeline: the file was removed.');
             }
+            state.updateVideoConfig(video.id, video.config);
+            state.updateVideoPipeline(video.id, graph);
           },
         ),
       ),

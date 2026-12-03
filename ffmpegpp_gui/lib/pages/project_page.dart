@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../app.dart' show smoothRoute;
@@ -1073,6 +1073,29 @@ class ProjectPageState extends State<ProjectPage> {
       }
       return;
     }
+    if (imported.readOnly) {
+      showToast(
+        context,
+        zh
+            ? '此配置需要当前版本不支持的功能，无法应用；原文件已保留。'
+            : 'This configuration is read-only and cannot be applied. The original file was kept.',
+        type: ToastType.error,
+      );
+      return;
+    }
+    final quickIssue = imported.mode == FppxService.modeQuick
+        ? imported.quickImportIssue
+        : null;
+    if (quickIssue != null) {
+      showToast(
+        context,
+        zh
+            ? '当前版本无法完整保留此快捷配置：$quickIssue。原文件已保留。'
+            : 'This quick configuration cannot be preserved: $quickIssue. The original file was kept.',
+        type: ToastType.error,
+      );
+      return;
+    }
     final fppx = _FppxView.fromImport(imported);
 
     if (!mounted) return;
@@ -1684,6 +1707,9 @@ class ProjectPageState extends State<ProjectPage> {
         PipelineEditorPage(
           video: video,
           onSave: (graph) {
+            if (state.videoById(video.id) == null) {
+              throw StateError('Cannot save pipeline: the file was removed.');
+            }
             state.updateVideoPipeline(video.id, graph);
           },
         ),

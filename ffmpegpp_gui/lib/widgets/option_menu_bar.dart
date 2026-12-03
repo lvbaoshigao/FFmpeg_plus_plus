@@ -1,9 +1,9 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show SchedulerPhase;
 import 'package:flutter/services.dart'
     show KeyDownEvent, KeyRepeatEvent, LogicalKeyboardKey;
+import 'package:material_ui/material_ui.dart';
 import 'package:oc_liquid_glass/oc_liquid_glass.dart';
 import 'package:provider/provider.dart';
 
@@ -388,6 +388,8 @@ Widget _optionRow<T>({
     button: true,
     // 左右 margin 由调用方（列表项）加在控件外面：底色与共享表面轮廓一致。
     child: AppControl(
+      appearance: AppControlAppearance.flat,
+      overlay: true,
       // 行高亮圆角与菜单面板圆角同一来源（_effectiveMenuRadius）。
       borderRadius: BorderRadius.circular(menuRadius),
       selected: selected,
@@ -800,10 +802,120 @@ TextStyle _menuLabelStyle<T>(
   );
 }
 
+/// Measure the full menu independently of its compact trigger. Cache text work
+/// across keyboard highlights and equivalent option lists rebuilt by a parent.
+class _MenuWidthCache<T> {
+  Object? _environment;
+  List<OptionItem<T>> _items = [];
+  int _selectedIndex = -1;
+  double _width = 64;
+
+  double measure(
+    BuildContext context,
+    List<OptionItem<T>> items, {
+    int selectedIndex = -1,
+  }) {
+    final media = MediaQuery.of(context);
+    final systemScale = AppTextScale.systemScaleOf(
+      context,
+    ).clamp(AppTextScale.minScale, AppTextScale.maxScale);
+    final scaler = (media.textScaler.scale(14) / 14 - systemScale).abs() < 0.001
+        ? media.textScaler
+        : TextScaler.linear(systemScale);
+    final base = Theme.of(context).textTheme.bodyMedium ?? const TextStyle();
+    final direction = Directionality.of(context);
+    final locale = Localizations.maybeLocaleOf(context);
+    final overrides = TextStyle(
+      fontWeight: media.boldText ? FontWeight.bold : null,
+      height: MediaQuery.maybeLineHeightScaleFactorOverrideOf(context),
+      letterSpacing: MediaQuery.maybeLetterSpacingOverrideOf(context),
+      wordSpacing: MediaQuery.maybeWordSpacingOverrideOf(context),
+    );
+    final environment = (base, direction, locale, scaler, overrides);
+    if (_environment == environment &&
+        _selectedIndex == selectedIndex &&
+        _sameOptionItems(_items, items)) {
+      return _width;
+    }
+
+    double textWidth(String text, TextStyle style) {
+      final painter = TextPainter(
+        text: TextSpan(text: text, style: base.merge(style).merge(overrides)),
+        textDirection: direction,
+        locale: locale,
+        textScaler: scaler,
+      )..layout();
+      final width = painter.width;
+      painter.dispose();
+      return width;
+    }
+
+    var width = 64.0;
+    for (var i = 0; i < items.length; i++) {
+      final item = items[i];
+      // Row margins + padding + checkmark gap/slot; leading content is 20 + 10.
+      final chrome =
+          54.0 + (item.icon != null || item.leading != null ? 30 : 0);
+      width = math.max(
+        width,
+        chrome +
+            textWidth(
+              item.label,
+              _menuLabelStyle(context, item, i == selectedIndex),
+            ),
+      );
+      if (item.subtitle != null) {
+        width = math.max(
+          width,
+          chrome +
+              textWidth(
+                item.subtitle!,
+                const TextStyle(fontSize: 10, height: 1.3),
+              ),
+        );
+      }
+      if (item.groupLabel != null) {
+        width = math.max(
+          width,
+          24 +
+              textWidth(
+                item.groupLabel!,
+                const TextStyle(
+                  fontSize: 10.5,
+                  height: 1.3,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+        );
+      }
+    }
+    _environment = environment;
+    _items = List.of(items);
+    _selectedIndex = selectedIndex;
+    return _width = width.ceilToDouble();
+  }
+}
+
+(double, double) _menuHorizontalBounds(BuildContext context) {
+  final media = MediaQuery.of(context);
+  final left = math.min(
+    media.size.width / 2,
+    math.max(media.padding.left, media.viewInsets.left) + 12,
+  );
+  final right = math.max(
+    left,
+    media.size.width -
+        math.max(media.padding.right, media.viewInsets.right) -
+        12,
+  );
+  return (left, right);
+}
+
 class OptionMenuBar<T> extends StatefulWidget {
   final List<OptionItem<T>> items;
   final T value;
   final ValueChanged<T> onChanged;
+  final bool enabled;
 
   /// expandable（按钮+展开列表）模式：触发按钮左侧的说明文字（可空）
   final String? label;
@@ -814,6 +926,10 @@ class OptionMenuBar<T> extends StatefulWidget {
 
   /// false = 行内分段药丸；true = 按钮 + 展开选项列表
   final bool expandable;
+
+  /// Expandable trigger only: true fills a bounded form field; false hugs its value.
+  /// Compact triggers align to the trailing edge of an allocated settings slot.
+  final bool expand;
   final double triggerHeight;
 
   /// 浮层内显示搜索框（条目多时用，例如模型列表）。
@@ -828,7 +944,7 @@ class OptionMenuBar<T> extends StatefulWidget {
   /// 共享控件不写死语言：英文界面由调用点传 "No matches"。
   final String? emptyLabel;
 
-  /// 浮层固定宽度（null = 跟随触发按钮宽度）。
+  /// 浮层固定宽度（null = 按内容与触发按钮测量，受视口约束）。
   ///
   /// 模型选择这类「触发按钮很窄、条目很长」的场景传 320~360，
   /// 让长模型名不再被 200px 截断成省略号。
@@ -843,10 +959,12 @@ class OptionMenuBar<T> extends StatefulWidget {
     required this.items,
     required this.value,
     required this.onChanged,
+    this.enabled = true,
     this.label,
     this.leadingIcon,
     this.leadingWidget,
     this.expandable = true,
+    this.expand = true,
     this.triggerHeight = 38,
     this.searchable = false,
     this.searchHint,
@@ -871,8 +989,14 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
   /// 触发按钮与浮层之间的定位链接（滚动时浮层自动跟随按钮）。
   final LayerLink _link = LayerLink();
 
-  /// 触发按钮宽度：浮层与按钮等宽（由 LayoutBuilder 写入）。
-  double _triggerWidth = 200;
+  /// Measure the actual trigger, not the wider settings slot around it.
+  final GlobalKey _triggerKey = GlobalKey();
+  final _menuWidthCache = _MenuWidthCache<T>();
+
+  RenderBox? get _triggerBox {
+    final box = _triggerKey.currentContext?.findRenderObject();
+    return box is RenderBox && box.hasSize ? box : null;
+  }
 
   String _dropdownAppearance = 'theme';
 
@@ -961,6 +1085,11 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
   @override
   void didUpdateWidget(covariant OptionMenuBar<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!widget.enabled && oldWidget.enabled) {
+      _afterClose = null;
+      _selectionSerial++;
+      _close();
+    }
     // 外部改掉选中值 -> 重置键盘高亮，否则 ↑/↓ 会从旧下标继续走。
     // 旧方案是让调用点把 value 塞进 ValueKey 强制重建 State
     // （ai_settings_mobile 的 _AiDropdown），代价是收起动画中途被卸载。
@@ -1004,7 +1133,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
 
   /// 展开浮层（箭头旋转动画由 _expanded 驱动，浮层本身由 _ovCtrl 驱动）。
   void _open() {
-    if (_afterClose != null) return;
+    if (!widget.enabled || widget.items.isEmpty || _afterClose != null) return;
     final wasShowing = _portal.isShowing;
     _portal.show();
     if (!wasShowing) {
@@ -1163,7 +1292,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
   bool _selected(OptionItem<T> it) => it.value == widget.value;
 
   void _pick(OptionItem<T> it) {
-    if (_afterClose != null) return;
+    if (!widget.enabled || _afterClose != null) return;
     if (_selected(it)) {
       if (widget.expandable) _close();
       return;
@@ -1233,8 +1362,9 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
     // 点浮层外 / Esc / 选中某项都会关闭；下方空间不足时自动向上弹出。
     return LayoutBuilder(
       builder: (context, cons) {
-        _triggerWidth = cons.maxWidth.isFinite ? cons.maxWidth : 200;
-        return CompositedTransformTarget(
+        final expands = widget.expand && cons.hasBoundedWidth;
+        final trigger = CompositedTransformTarget(
+          key: _triggerKey,
           link: _link,
           child: OverlayPortal(
             controller: _portal,
@@ -1242,19 +1372,22 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
             child: Material(
               color: Colors.transparent,
               child: AppControl(
+                appearance: AppControlAppearance.surface,
                 borderRadius: BorderRadius.circular(12),
                 selected: _expanded,
                 color: triggerColor,
-                onTap: _toggle,
+                onTap: widget.enabled && widget.items.isNotEmpty
+                    ? _toggle
+                    : null,
+                canRequestFocus: widget.enabled && widget.items.isNotEmpty,
                 child: Container(
                   constraints: BoxConstraints(minHeight: widget.triggerHeight),
                   padding: const EdgeInsets.symmetric(
                     horizontal: 10,
                     vertical: 7,
                   ),
-                  // AppControl owns the opaque face so its inset press lighting stays visible.
-                  decoration: trigger.copyWith(color: Colors.transparent),
                   child: Row(
+                    mainAxisSize: expands ? MainAxisSize.max : MainAxisSize.min,
                     children: [
                       if (widget.leadingWidget != null) ...[
                         widget.leadingWidget!,
@@ -1281,13 +1414,10 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
                         ),
                         const SizedBox(width: 8),
                       ],
-                      // 当前值：独占全部剩余宽度（Expanded），不与任何 Spacer 平分。
-                      //
-                      // 旧写法是 [const Spacer(), Flexible(Text)]，两者 flex 都是 1，
-                      // 剩余宽度被平分成两半 —— 文字只拿到一半，于是 132px 的框里
-                      // 「跟随主题色（纯色）」被截成「跟随 ...」。这里没有 label 时
-                      // 只有一个弹性子项，文字自然占满整行；箭头固定在右端。
-                      Expanded(
+                      // Compact fields use loose flex so a short value never
+                      // inherits empty width from its surrounding settings slot.
+                      Flexible(
+                        fit: expands ? FlexFit.tight : FlexFit.loose,
                         child: Text(
                           current?.label ?? '',
                           maxLines: widget.triggerMaxLines,
@@ -1320,39 +1450,46 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
             ),
           ),
         );
+        return expands
+            ? trigger
+            : Align(
+                alignment: AlignmentDirectional.centerEnd,
+                widthFactor: 1,
+                heightFactor: 1,
+                child: trigger,
+              );
       },
     );
   }
 
-  /// 浮层宽度：显式 OptionMenuBar.menuWidth 优先（模型列表要更宽），
-  /// 否则跟随触发按钮；两者都夹在「屏幕宽度 - 24」以内。
+  /// Explicit menu widths win; otherwise fit all options and the actual trigger.
+  /// A short value stays compact while longer options can use a wider panel.
   double _panelWidth(BuildContext overlayContext) {
-    final screenW = MediaQuery.sizeOf(overlayContext).width;
-    final maxW = math.max(120.0, screenW - 24);
-    if (widget.menuWidth != null) {
-      return math.min(widget.menuWidth!, maxW);
-    }
-    // 浮层宽度与选择框一致（用户反馈「下拉菜单与选择框大小差异明显」）；
-    // 只有可搜索列表需要更宽的下限放搜索框。
-    final minW = math.min(widget.searchable ? 200.0 : 96.0, maxW);
-    return _triggerWidth.clamp(minW, math.min(360.0, maxW));
+    final bounds = _menuHorizontalBounds(overlayContext);
+    final maxWidth = bounds.$2 - bounds.$1;
+    if (widget.menuWidth != null) return widget.menuWidth!.clamp(0, maxWidth);
+    final contentWidth = _menuWidthCache.measure(
+      overlayContext,
+      widget.items,
+      selectedIndex: _selectedIndex(widget.items),
+    );
+    final desired = math.max(
+      _triggerBox?.size.width ?? 0,
+      math.max(widget.searchable ? 200.0 : 64.0, contentWidth),
+    );
+    return math.min(desired, math.min(360.0, maxWidth));
   }
 
-  /// 浮层水平平移量：锚点恒为「触发钮左缘」，浮层向右铺 menuWidth。
-  ///
-  /// 触发钮本身靠右时（移动端 AI 设置的下拉是右对齐、浮层 220~260 宽），
-  /// 右缘会跑出屏幕，勾选标记与长文案被裁掉。这里把浮层整体左移到屏幕内：
-  /// 只平移、不翻转锚点方向（翻转会改变「从哪个角放大」的观感）。
-  double _panelDx(BuildContext overlayContext, double panelW) {
-    final ro = context.findRenderObject();
-    if (ro is! RenderBox || !ro.hasSize) return 0;
-    final left = ro.localToGlobal(Offset.zero).dx;
-    final screenW = MediaQuery.sizeOf(overlayContext).width;
-    const margin = 12.0;
-    final overflow = left + panelW + margin - screenW;
-    if (overflow <= 0) return 0;
-    // 面板比「屏幕 - 左右边距」还宽时，最多推到贴左边距，别把左缘推出屏幕。
-    return -math.min(overflow, math.max(0.0, left - margin));
+  double _panelDx(BuildContext overlayContext, double panelWidth) {
+    final box = _triggerBox;
+    if (box == null) return 0;
+    final rtl = Directionality.of(overlayContext) == TextDirection.rtl;
+    final left =
+        box.localToGlobal(Offset.zero).dx +
+        (rtl ? box.size.width - panelWidth : 0);
+    final bounds = _menuHorizontalBounds(overlayContext);
+    return left.clamp(bounds.$1, math.max(bounds.$1, bounds.$2 - panelWidth)) -
+        left;
   }
 
   /// 浮层选项列表：挂在 Overlay 上，因此**不会**撑高宿主卡片。
@@ -1361,7 +1498,10 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
     final visual = MobileVisualTheme.of(overlayContext);
     final scheme = visual.applyTo(Theme.of(overlayContext)).colorScheme;
     final media = MediaQuery.of(overlayContext);
-    final ro = context.findRenderObject();
+    final rtl = Directionality.of(overlayContext) == TextDirection.rtl;
+    final topStart = rtl ? Alignment.topRight : Alignment.topLeft;
+    final bottomStart = rtl ? Alignment.bottomRight : Alignment.bottomLeft;
+    final ro = _triggerBox;
     final hasBox = ro is RenderBox && ro.hasSize;
     final triggerTop = hasBox ? ro.localToGlobal(Offset.zero).dy : 0.0;
     final triggerBottom = triggerTop + (hasBox ? ro.size.height : 0.0);
@@ -1466,14 +1606,14 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
             CompositedTransformFollower(
               link: _link,
               showWhenUnlinked: false,
-              targetAnchor: openUp ? Alignment.topLeft : Alignment.bottomLeft,
-              followerAnchor: openUp ? Alignment.bottomLeft : Alignment.topLeft,
+              targetAnchor: openUp ? topStart : bottomStart,
+              followerAnchor: openUp ? bottomStart : topStart,
               offset: Offset(
                 _panelDx(overlayContext, _panelWidth(overlayContext)),
                 panelDy,
               ),
               child: Align(
-                alignment: openUp ? Alignment.bottomLeft : Alignment.topLeft,
+                alignment: openUp ? bottomStart : topStart,
                 child: SizedBox(
                   width: _panelWidth(overlayContext),
                   child: Focus(
@@ -1486,9 +1626,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
                     child: ScaleTransition(
                       // 锚点与弹出方向一致：向下弹从左上角放大，向上弹从左下角放大
                       scale: _ovScale,
-                      alignment: openUp
-                          ? Alignment.bottomLeft
-                          : Alignment.topLeft,
+                      alignment: openUp ? bottomStart : topStart,
                       child: panel,
                     ),
                   ),
@@ -1600,9 +1738,11 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
           fit: StackFit.passthrough,
           children: [
             AppControl(
+              appearance: AppControlAppearance.flat,
               borderRadius: BorderRadius.circular(10),
               selected: sel,
-              onTap: () => _pick(it),
+              onTap: widget.enabled ? () => _pick(it) : null,
+              canRequestFocus: widget.enabled,
               child: Padding(
                 padding: EdgeInsets.symmetric(
                   horizontal: compact ? 6 : 10,
@@ -1689,7 +1829,7 @@ class ScaleMenuButton<T> extends StatefulWidget {
   final List<OptionItem<T>> items;
   final ValueChanged<T> onSelected;
 
-  /// 浮层宽度（null = 220）。
+  /// 浮层宽度（null = 按内容测量，受视口约束）。
   final double? menuWidth;
   final EdgeInsetsGeometry padding;
 
@@ -1713,6 +1853,7 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
     with SingleTickerProviderStateMixin {
   final OverlayPortalController _portal = OverlayPortalController();
   final LayerLink _link = LayerLink();
+  final _menuWidthCache = _MenuWidthCache<T>();
   bool _expanded = false;
   bool _reduceMotion = false;
 
@@ -1883,6 +2024,7 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
             message: widget.tooltip ?? '',
             waitDuration: const Duration(milliseconds: 500),
             child: AppControl(
+              appearance: AppControlAppearance.flat,
               borderRadius: BorderRadius.circular(widget.size / 2),
               selected: _expanded,
               onTap: _expanded ? _close : _open,
@@ -1909,24 +2051,33 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
     );
   }
 
-  double _panelDx(BuildContext overlayContext, double panelW) {
+  double _panelDx(BuildContext overlayContext, double panelWidth) {
     final ro = context.findRenderObject();
     if (ro is! RenderBox || !ro.hasSize) return 0;
-    final right = ro.localToGlobal(Offset.zero).dx + ro.size.width;
-    final screenW = MediaQuery.sizeOf(overlayContext).width;
-    const margin = 12.0;
-    final needed = panelW + margin - right;
-    if (needed <= 0) return 0;
-    return math.min(needed, math.max(0.0, screenW - margin - right));
+    final rtl = Directionality.of(overlayContext) == TextDirection.rtl;
+    final left =
+        ro.localToGlobal(Offset.zero).dx +
+        (rtl ? 0 : ro.size.width - panelWidth);
+    final bounds = _menuHorizontalBounds(overlayContext);
+    return left.clamp(bounds.$1, math.max(bounds.$1, bounds.$2 - panelWidth)) -
+        left;
   }
 
   Widget _buildOverlay(BuildContext overlayContext) {
     final visual = MobileVisualTheme.of(overlayContext);
     final scheme = visual.applyTo(Theme.of(overlayContext)).colorScheme;
     final media = MediaQuery.of(overlayContext);
+    final rtl = Directionality.of(overlayContext) == TextDirection.rtl;
+    final topEnd = rtl ? Alignment.topLeft : Alignment.topRight;
+    final bottomEnd = rtl ? Alignment.bottomLeft : Alignment.bottomRight;
+    final bounds = _menuHorizontalBounds(overlayContext);
     final width = math.min(
-      widget.menuWidth ?? 220.0,
-      math.max(140.0, media.size.width - 24),
+      widget.menuWidth ??
+          math.min(
+            360.0,
+            _menuWidthCache.measure(overlayContext, widget.items),
+          ),
+      bounds.$2 - bounds.$1,
     );
     final ro = context.findRenderObject();
     final hasBox = ro is RenderBox && ro.hasSize;
@@ -2002,22 +2153,18 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
             CompositedTransformFollower(
               link: _link,
               showWhenUnlinked: false,
-              targetAnchor: openUp ? Alignment.topRight : Alignment.bottomRight,
-              followerAnchor: openUp
-                  ? Alignment.bottomRight
-                  : Alignment.topRight,
+              targetAnchor: openUp ? topEnd : bottomEnd,
+              followerAnchor: openUp ? bottomEnd : topEnd,
               offset: Offset(_panelDx(overlayContext, width), panelDy),
               child: Align(
-                alignment: openUp ? Alignment.bottomRight : Alignment.topRight,
+                alignment: openUp ? bottomEnd : topEnd,
                 child: SizedBox(
                   width: width,
                   // 玻璃本体不做 opacity 动画（同 OptionMenuBar）：只缩放，
                   // 内容保持稳定，避免每帧重建或离屏透明度层。
                   child: ScaleTransition(
                     scale: _mountScale,
-                    alignment: openUp
-                        ? Alignment.bottomRight
-                        : Alignment.topRight,
+                    alignment: openUp ? bottomEnd : topEnd,
                     child: Focus(
                       autofocus: true,
                       onKeyEvent: _onPanelKey,

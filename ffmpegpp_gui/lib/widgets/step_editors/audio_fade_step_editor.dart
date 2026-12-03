@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'editor_kit.dart';
 
 /// 音频淡入 / 淡出（afade）。

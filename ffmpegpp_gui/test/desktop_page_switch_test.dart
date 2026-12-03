@@ -3,9 +3,11 @@ import 'dart:ui' show Tristate;
 import 'package:ffmpegpp_gui/app.dart';
 import 'package:ffmpegpp_gui/pages/settings_page.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
-import 'package:flutter/material.dart';
+import 'package:ffmpegpp_gui/theme/app_control_style.dart';
+import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 class _TickingPage extends StatefulWidget {
@@ -61,6 +63,7 @@ Future<void> _pumpDesktopSettings(
   bool disableAnimations = false,
   Size size = const Size(1280, 1100),
   String language = 'en',
+  ThemeData? theme,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -74,6 +77,7 @@ Future<void> _pumpDesktopSettings(
     ChangeNotifierProvider<AppState>.value(
       value: state,
       child: MaterialApp(
+        theme: theme,
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(
             context,
@@ -201,6 +205,76 @@ void main() {
   });
 
   group('SettingsPage desktop navigation', () {
+    for (final dark in [false, true]) {
+      testWidgets('flat collapse keeps focus and one selection (dark: $dark)', (
+        tester,
+      ) async {
+        await _pumpDesktopSettings(
+          tester,
+          disableAnimations: true,
+          theme: dark ? AppTheme.dark() : AppTheme.light(),
+        );
+        final toggle = find.byKey(
+          const ValueKey('settings_section_nav_toggle'),
+        );
+        expect(
+          tester.widget<AppControl>(toggle).appearance,
+          AppControlAppearance.flat,
+        );
+        final surface = find.descendant(
+          of: toggle,
+          matching: find.byType(AppControlSurface),
+        );
+        expect(tester.widget<AppControlSurface>(surface).selected, isFalse);
+        final initialWidth = tester.getSize(toggle).width;
+        final focus = Focus.of(
+          tester.element(
+            find.descendant(of: toggle, matching: find.byType(Icon)),
+          ),
+        );
+        focus.requestFocus();
+        await tester.pumpAndSettle();
+        expect(focus.hasPrimaryFocus, isTrue);
+        expect(tester.widget<AppControlSurface>(surface).focused, isTrue);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(tester.getSize(toggle).width, lessThan(initialWidth));
+        expect(focus.hasPrimaryFocus, isTrue);
+        expect(_settingsSelection, findsOneWidget);
+        expect(
+          tester.getRect(_settingsSelection),
+          tester.getRect(_settingsRow('general')),
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        await tester.pumpAndSettle();
+        expect(tester.getSize(toggle).width, initialWidth);
+
+        final appearance = _settingsRow('appearance');
+        final rowFocus = Focus.of(
+          tester.element(
+            find.descendant(of: appearance, matching: find.byType(Icon)).first,
+          ),
+        );
+        rowFocus.requestFocus();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('pane_appearance')), findsOneWidget);
+        expect(_settingsSelection, findsOneWidget);
+        expect(tester.getRect(_settingsSelection), tester.getRect(appearance));
+        expect(
+          find.descendant(
+            of: appearance,
+            matching: find.byType(AppControlSurface),
+          ),
+          findsNothing,
+          reason: 'the selected row must not add a second control frame',
+        );
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
+
     testWidgets('should open the shared language dropdown', (tester) async {
       await _pumpDesktopSettings(tester);
       final selector = find.byKey(const ValueKey('settings_language_menu'));

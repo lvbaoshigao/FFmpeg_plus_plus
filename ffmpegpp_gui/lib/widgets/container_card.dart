@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../app.dart';
@@ -152,6 +152,9 @@ class ContainerCard extends StatelessWidget {
         initialGraph: container.pipelineGraph,
         containerInfo: (name: container.name, fileCount: container.fileCount, typeCounts: typeCounts, fileIds: files.map((f) => f.id).toList()),
         onSave: (graph) {
+          if (!state.containers.any((item) => item.id == container.id)) {
+            throw StateError('Cannot save pipeline: the container was removed.');
+          }
           state.updateContainerPipeline(container.id, graph);
         },
       ),

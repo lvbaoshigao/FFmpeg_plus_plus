@@ -5,7 +5,7 @@
 **Cross-platform audio, video, and image processing with visual node workflows**
 
 [![Platform](https://img.shields.io/badge/platform-Windows%20|%20Linux%20|%20macOS-blue?logo=flutter)](https://flutter.dev)
-[![Flutter](https://img.shields.io/badge/Flutter-3.44+-02569B?logo=flutter)](https://flutter.dev)
+[![Flutter](https://img.shields.io/badge/Flutter-3.47+-02569B?logo=flutter)](https://flutter.dev)
 [![C++](https://img.shields.io/badge/C++-17-00599C?logo=cplusplus)](https://isocpp.org)
 [![FFmpeg](https://img.shields.io/badge/FFmpeg-8.0-007808?logo=ffmpeg)](https://ffmpeg.org)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
@@ -246,7 +246,7 @@ Simplified Chinese, Traditional Chinese and English setup wizards; the `.deb` pa
 
 ### Prerequisites
 
-- [Flutter SDK](https://flutter.dev) 3.44+
+- [Flutter SDK](https://flutter.dev) 3.47+
 - [CMake](https://cmake.org) 3.20+
 - **Windows**: Visual Studio 2022/2025 with the C++ desktop workload, and
   [Inno Setup](https://jrsoftware.org/isinfo.php) 6+
@@ -303,7 +303,7 @@ FFmpeg_plus_plus/
 
 | Layer | Technology |
 |-------|------------|
-| UI framework | Flutter 3.44 · Material Design 3 |
+| UI framework | Flutter 3.47 · Material Design 3 |
 | State management | Provider (ChangeNotifier) |
 | Backend | C++17 shared library (dll / so / dylib), loaded via Dart FFI |
 | Processing engine | FFmpeg 8.0 / ffprobe (subprocess) |

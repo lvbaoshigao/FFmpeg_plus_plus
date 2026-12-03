@@ -94,14 +94,16 @@ void main() {
         service.dispose();
         await root.delete(recursive: true);
       });
-      await Future.wait([
-        save(service, [
-          {'value': 'failed'},
-        ]),
-        save(service, [
-          {'value': 'recovered'},
-        ]),
+      final failing = save(service, [
+        {'value': 'failed'},
       ]);
+      final checkedFailure = history
+          ? failing
+          : expectLater(failing, throwsA(isA<FileSystemException>()));
+      final retry = save(service, [
+        {'value': 'recovered'},
+      ]);
+      await Future.wait([checkedFailure, retry]);
       expect(await load(service), [
         {'value': 'recovered'},
       ]);

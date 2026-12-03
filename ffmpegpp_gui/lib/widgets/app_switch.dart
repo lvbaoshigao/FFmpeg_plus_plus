@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Shared lighting for the existing native [Switch] and [SwitchListTile]s.
 ///

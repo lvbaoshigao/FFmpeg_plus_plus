@@ -10,14 +10,15 @@ import 'package:file_picker/file_picker.dart';
 // 所以 material.dart 拿不到它 —— 而 _GridPainter.transformCtrl 需要这个类型。
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_ai_sdk/flutter_ai_sdk.dart' as ai;
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
+
 import '../models/models.dart';
 import '../models/node_picker_options.dart';
 import '../platform/app_platform.dart';
@@ -316,7 +317,8 @@ class _DesktopEditorPanel {
 
 class PipelineEditorPage extends StatefulWidget {
   final VideoFile video;
-  final void Function(PipelineGraph graph) onSave;
+  final FutureOr<void> Function(PipelineGraph graph) onSave;
+  final String? documentId;
   final PipelineGraph? initialGraph;
   final ({
     String name,
@@ -331,6 +333,7 @@ class PipelineEditorPage extends StatefulWidget {
     required this.video,
     required this.onSave,
     this.initialGraph,
+    this.documentId,
     this.containerInfo,
   });
   @override
@@ -468,7 +471,10 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
 
   // ── 自动保存草稿 ──
   // 稳定 key：容器模式用「容器名 + 文件id 列表」，单文件模式用 video id。
-  String _autosaveKey = ''; // 空 = 未启用自动保存（config 模式）
+  String _autosaveKey = '';
+  late PipelineGraph _graphDocument;
+  String _persistedGraphJson = '';
+  bool _saveInProgress = false;
   String _legacyAutosaveKey = '';
   Timer? _autosaveTimer; // 防抖定时器，避免每次拖动都落盘
   bool _autosaveIndicator = false; // 显示"已自动保存"提示
@@ -594,7 +600,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
 
   /// Editing and export use the current format. Legacy files are viewed or
   /// explicitly converted before their graph is loaded into this editor.
-  static const String _writeFormat = 'v2';
+  static const String _writeFormat = 'v3';
 
   /// 图 JSON 的缓存签名：每次提交（_commitChange / undo / redo）+1。
   int _sizeTick = 0;
@@ -610,11 +616,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   // 原先走 jsonEncode→jsonDecode 往返：一次快照需序列化整图 + 反序列化重建全部对象，
   // 在 50 步栈深、大图（数百节点）场景下是明确的卡顿源；改为模型层 deepCopy() 后省去
   // 字符串编解码、字段名 hash 查找与 num/String 装箱转换，同时保住 id（含未知类型节点）。
-  PipelineGraph _snapshot() => PipelineGraph(
-    nodes: List.of(_nodes),
-    connections: List.of(_connections),
-    logicBlocks: List.of(_logicBlocks),
-  ).deepCopy();
+  PipelineGraph _snapshot() => _currentGraph().deepCopy();
 
   /// 撤销栈深度上限（[FIX M2]）。
   ///
@@ -632,6 +634,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   }
 
   void _pushUndo() {
+    _ensureEditable();
     _undoStack.add(_snapshot());
     // 只在栈满后裁剪；图变大时（例如删掉一半节点再来一步）按当前上限收敛
     if (_undoStack.length > _undoDepthLimit) {
@@ -641,19 +644,23 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   }
 
   void _undo() {
+    _ensureEditable();
     if (_undoStack.isEmpty) return;
     _redoStack.add(_snapshot());
     _restoreSnapshot(_undoStack.removeLast());
   }
 
   void _redo() {
+    _ensureEditable();
     if (_redoStack.isEmpty) return;
     _undoStack.add(_snapshot());
     _restoreSnapshot(_redoStack.removeLast());
   }
 
   void _restoreSnapshot(PipelineGraph g) {
+    _ensureEditable();
     setState(() {
+      _graphDocument = g.deepCopy();
       _nodes.clear();
       _nodes.addAll(g.nodes);
       _connections.clear();
@@ -667,13 +674,58 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     _commitChange();
   }
 
-  void _saveGraph() {
-    _sizeTick++; // An explicit save supersedes any draft read already in flight.
-    final graph = _currentGraph();
-    widget.onSave(graph);
-    context.read<AppState>().setCurrentPipeline(graph);
-    // 防抖自动保存草稿：编辑后 1.2s 无新动作才落盘，避免拖动/快速连续操作时频繁写磁盘。
-    _scheduleAutosave(graph);
+  Future<void> _saveGraph() => _persistGraph();
+
+  void _ensureEditable() {
+    if (_saveInProgress) throw StateError('Save in progress; please wait');
+  }
+
+  Future<void> _persistGraph({bool close = false}) async {
+    _ensureEditable();
+    // The callback receives a detached document, never the live canvas lists.
+    final graph = _snapshot();
+    final errors = GraphExecutor.validateDocument(graph);
+    if (errors.isNotEmpty) throw FormatException(errors.join('\n'));
+    if (graph.extraFields.containsKey('_fppx3_read_only') &&
+        graph.extraFields['_fppx3_read_only'] != false) {
+      throw const FormatException('This document contains unsupported extensions and is read-only');
+    }
+    final savedJson = jsonEncode(graph.toJson());
+    final generation = ++_sizeTick; // Supersede draft reads already in flight.
+    _autosaveTimer?.cancel();
+    setState(() { _saveInProgress = true; _autosaveIndicator = false; });
+    try {
+      await widget.onSave(graph);
+      if (!mounted) return;
+      // An asynchronous editor operation may have completed while saving.
+      // Keep that newer work and its draft instead of clearing or closing it.
+      var unchanged = generation == _sizeTick &&
+          savedJson == jsonEncode(_currentGraph().toJson());
+      if (unchanged) await _clearDraft();
+      if (!mounted) return;
+      unchanged = generation == _sizeTick && savedJson == jsonEncode(_currentGraph().toJson());
+      _persistedGraphJson = savedJson;
+      _appState.setCurrentPipeline(_currentGraph());
+      if (close && unchanged) Navigator.pop(context);
+    } catch (error) {
+      if (mounted && _autosaveKey.isNotEmpty && _appState.config.autosaveEnabled) {
+        try { await PipelineAutosave.save(_autosaveKey, _snapshot().toJson()); }
+        catch (draftError) { _appState.addLog('[自动保存] 草稿保存失败: $draftError', category: 'error'); }
+      }
+      if (mounted) {
+        final zh = AppStrings.of(_appState.config.language).isZh;
+        showToast(context, zh ? '保存失败，编辑和草稿已保留：$error' :
+            'Save failed; edits and draft were kept: $error', type: ToastType.error);
+      }
+      rethrow;
+    } finally {
+      if (mounted) {
+        setState(() => _saveInProgress = false);
+        if (_persistedGraphJson != jsonEncode(_currentGraph().toJson())) {
+          _scheduleAutosave(_currentGraph());
+        }
+      }
+    }
   }
 
   /// 编辑动作后的内部提交：只同步 AI/MCP 工具可见的实时画布（_currentPipelineGraph）
@@ -683,9 +735,10 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   void _commitChange() {
     final graph = _currentGraph();
     context.read<AppState>().setCurrentPipeline(graph);
-    _scheduleAutosave(graph);
     // 图 JSON 的缓存签名：任何一次提交都可能改变配置内容
     _sizeTick++;
+    _autosaveIndicator = false;
+    _scheduleAutosave(graph);
   }
 
   /// 每次 `setState` 之后同步一次独立面板窗口。
@@ -700,7 +753,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     _syncOpenPanels();
   }
 
-  PipelineGraph _currentGraph() => PipelineGraph(
+  PipelineGraph _currentGraph() => _graphDocument.copyWith(
     nodes: _nodes,
     connections: _connections,
     logicBlocks: _logicBlocks,
@@ -708,13 +761,19 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
 
   void _scheduleAutosave(PipelineGraph graph) {
     _autosaveTimer?.cancel();
-    if (_autosaveKey.isEmpty) return; // config 模式不自动保存
+    if (_autosaveKey.isEmpty || _saveInProgress) return;
     final cfg = context.read<AppState>().config;
     if (!cfg.autosaveEnabled) return; // 用户在设置中禁用了自动保存
-    _autosaveTimer = Timer(const Duration(milliseconds: 1200), () {
-      final g = graph.toJson();
-      PipelineAutosave.save(_autosaveKey, g);
-      if (!mounted) return;
+    final snapshot = graph.deepCopy().toJson();
+    final generation = _sizeTick;
+    _autosaveTimer = Timer(const Duration(milliseconds: 1200), () async {
+      try {
+        await PipelineAutosave.save(_autosaveKey, snapshot);
+      } catch (error) {
+        if (mounted) _appState.addLog('[自动保存] 草稿保存失败: $error', category: 'error');
+        return;
+      }
+      if (!mounted || _saveInProgress || generation != _sizeTick) return;
       // 调试模式：记录自动保存事件
       if (context.read<AppState>().config.debugMode) {
         context.read<AppState>().addLog(
@@ -740,20 +799,25 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   void _markDirty() => _commitChange();
 
   /// 仅「显式保存」或「确认放弃」时清除草稿；普通退出（窗口关闭/崩溃）保留草稿供恢复。
-  void _clearDraft() {
+  Future<void> _clearDraft() async {
     _autosaveTimer?.cancel();
     if (_autosaveKey.isNotEmpty) {
-      PipelineAutosave.clear(_autosaveKey);
+      await PipelineAutosave.clear(_autosaveKey);
     }
     if (_legacyAutosaveKey.isNotEmpty) {
-      PipelineAutosave.clear(_legacyAutosaveKey);
+      await PipelineAutosave.clear(_legacyAutosaveKey);
     }
   }
 
   /// 计算稳定的草稿 key，并在打开编辑器时检测上一份未保存的草稿：
   /// 若存在草稿，则用草稿覆盖当前图并提示「已恢复未保存的草稿」。
   void _setupAutosave(bool isConfigMode) {
-    if (isConfigMode) return; // 配置模板模式不做自动保存恢复
+    if (isConfigMode) {
+      final id = widget.documentId ?? _graphDocument.extraFields['documentId'] ?? widget.video.id;
+      _autosaveKey = 'document:$id';
+      unawaited(_tryRestoreDraft());
+      return;
+    }
     final name = widget.containerInfo?.name;
     if (name != null && name.isNotEmpty) {
       final fileIds = widget.containerInfo?.fileIds ?? const <String>[];
@@ -777,37 +841,35 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
 
   Future<void> _tryRestoreDraft() async {
     final editGeneration = _sizeTick;
-    var draft = await PipelineAutosave.load(_autosaveKey);
-    var fromLegacy = false;
-    if (draft == null && _legacyAutosaveKey.isNotEmpty) {
-      draft = await PipelineAutosave.load(_legacyAutosaveKey);
-      fromLegacy = draft != null;
-    }
-    if (!mounted || draft == null || editGeneration != _sizeTick) return;
     try {
+      var draft = await PipelineAutosave.load(_autosaveKey);
+      var fromLegacy = false;
+      if (draft == null && _legacyAutosaveKey.isNotEmpty) {
+        draft = await PipelineAutosave.load(_legacyAutosaveKey);
+        fromLegacy = draft != null;
+      }
+      if (!mounted || draft == null || editGeneration != _sizeTick) return;
       final restored = PipelineGraph.fromJson(draft);
-      // 未显式保存或放弃的编辑会保留草稿，供下次打开时恢复。
-      // 只有草稿确实记录了内容时才恢复，避免把空白草稿盖上正式图。
-      if (restored.nodes.isEmpty && restored.connections.isEmpty) return;
+      // Empty and incomplete documents are legitimate recoverable work.
+      if (GraphExecutor.validateDocument(restored).isNotEmpty) return;
       setState(() {
-        _nodes.clear();
-        _nodes.addAll(restored.nodes);
-        _connections.clear();
-        _connections.addAll(restored.connections);
-        _logicBlocks.clear();
-        _logicBlocks.addAll(restored.logicBlocks);
+        _graphDocument = restored;
+        _nodes..clear()..addAll(restored.nodes);
+        _connections..clear()..addAll(restored.connections);
+        _logicBlocks..clear()..addAll(restored.logicBlocks);
       });
       _sizeTick++;
       _appState.setCurrentPipeline(_currentGraph());
       if (fromLegacy) {
-        // Keep the old copy until explicit cleanup, even if promotion fails.
-        unawaited(PipelineAutosave.save(_autosaveKey, draft));
+        try { await PipelineAutosave.save(_autosaveKey, draft); }
+        catch (error) { _appState.addLog('[草稿恢复] 草稿迁移失败: $error', category: 'error'); }
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('检测到未保存的草稿，已自动恢复')));
-    } catch (_) {
-      // 草稿损坏则忽略
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('检测到未保存的草稿，已自动恢复')),
+      );
+    } catch (error) {
+      if (mounted) _appState.addLog('[草稿恢复] 无法读取草稿: $error', category: 'error');
     }
   }
 
@@ -834,8 +896,12 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     // 包裹）。这样也去掉了 windowManager 对本 State 的强引用。
     final g = widget.initialGraph ?? widget.video.pipelineGraph;
     final isConfigMode = widget.video.filepath.isEmpty;
-    if (g.nodes.isNotEmpty) {
-      final copied = g.copy();
+    _graphDocument = g.deepCopy();
+    if (isConfigMode) {
+      _graphDocument.extraFields.putIfAbsent('documentId', () => widget.documentId ?? widget.video.id);
+    }
+    if (g.nodes.isNotEmpty || g.connections.isNotEmpty || g.logicBlocks.isNotEmpty) {
+      final copied = _graphDocument;
       _nodes.addAll(copied.nodes);
       _connections.addAll(copied.connections);
       _logicBlocks.addAll(copied.logicBlocks);
@@ -874,6 +940,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       }
     }
     _appState.setCurrentPipeline(_currentGraph());
+    _persistedGraphJson = jsonEncode(_currentGraph().toJson());
     _setupAutosave(isConfigMode);
     ThumbnailService.cacheRevision.addListener(_onThumbnailCacheCleared);
     // 逆矩阵缓存：变换任何变化（平移或缩放）都必须失效，与只关心缩放的
@@ -1488,20 +1555,13 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       shift = Offset(_gridStep * _pasteRound, _gridStep * _pasteRound);
     }
 
-    // 新节点必须显式构造（而不是 copy() + 改字段）：copy() 的 params 是浅拷贝，
-    // 嵌套 Map/List 参数会与源节点共享，改副本等于改原件。
+    // Model copies preserve unknown fields and recursively detach parameters.
     final idMap = <String, String>{};
     final pasted = <PipelineNode>[];
     for (final src in _clipNodes) {
-      final node = PipelineNode(
-        id: _uuid.v4(),
-        type: src.type,
-        params: PipelineNode.deepCopyMap(src.params),
-        x: src.x + shift.dx,
-        y: src.y + shift.dy,
-        gateType: src.gateType,
-        unknownTypeId: src.unknownTypeId,
-      );
+      final node = src.copy(id: _uuid.v4())
+        ..x = src.x + shift.dx
+        ..y = src.y + shift.dy;
       idMap[src.id] = node.id;
       pasted.add(node);
     }
@@ -1511,12 +1571,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       final to = idMap[c.toNodeId];
       if (from == null || to == null) continue;
       newConns.add(
-        PipelineConnection(
-          id: _uuid.v4(),
-          fromNodeId: from,
-          toNodeId: to,
-          kind: c.kind,
-        ),
+        c.copy(id: _uuid.v4(), fromNodeId: from, toNodeId: to),
       );
     }
 
@@ -2160,13 +2215,10 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     ),
   );
 
-  void _save() {
-    final graph = PipelineGraph(
-      nodes: _nodes,
-      connections: _connections,
-      logicBlocks: _logicBlocks,
-    );
-    final errors = GraphExecutor.validateGraph(graph);
+  Future<void> _save() async {
+    if (_saveInProgress) return;
+    final graph = _snapshot();
+    final errors = GraphExecutor.validateDocument(graph);
     if (errors.isNotEmpty) {
       final scheme = Theme.of(context).colorScheme;
       final s = AppStrings.of(context.read<AppState>().config.language);
@@ -2228,18 +2280,16 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       );
       return;
     }
-    widget.onSave(graph);
-    _clearDraft();
-    Navigator.pop(context);
+    try {
+      await _persistGraph(close: true);
+    } catch (_) {
+      // The persistence boundary has already shown the error and retained edits.
+    }
   }
 
   Future<void> _exportConfig(AppStrings s) async {
     final appState = context.read<AppState>();
-    final graph = PipelineGraph(
-      nodes: _nodes,
-      connections: _connections,
-      logicBlocks: _logicBlocks,
-    );
+    final graph = _snapshot();
     // The current binary format is validated by the backend before writing.
 
     final scheme = Theme.of(context).colorScheme;
@@ -2268,8 +2318,10 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     // 先让 C++ 写到临时文件，读回字节后再交给 saveFile 落盘。
     final exportName =
         '${widget.video.filename.replaceAll(RegExp(r'\.[^.]+$'), '')}_config.fppx';
-    final tmpPath =
-        '${Directory.systemTemp.path}${Platform.pathSeparator}export_$exportName';
+    Directory? tmpDirectory;
+    try {
+    tmpDirectory = await Directory.systemTemp.createTemp('fppx_export_');
+    final tmpPath = '${tmpDirectory.path}${Platform.pathSeparator}document.fppx';
 
     // 写盘由 C++ 端完成（写前完整校验；失败不落盘并带回 errors）
     const exportFormat = _writeFormat;
@@ -2284,9 +2336,6 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     );
     if (!mounted) return;
     if (!exportRes.success) {
-      // 清理临时文件用 unawaited：本分支紧接 showDialog(context:...)，
-      // 若在这里 await 就形成新的异步间隙，会触发 use_build_context_synchronously。
-      unawaited(File(tmpPath).delete().then((_) {}, onError: (Object _) {}));
       showDialog(
         context: context,
         animationStyle: MediaQuery.disableAnimationsOf(context)
@@ -2356,9 +2405,6 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       mimeType: 'application/octet-stream',
       bytes: exportBytes,
     );
-    try {
-      await File(tmpPath).delete();
-    } catch (_) {}
     if (saved == null) return; // 用户取消
     final result = saved.scheme == 'file'
         ? saved.toFilePath()
@@ -2375,6 +2421,13 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         zh ? '已导出: $result' : 'Exported: $result',
         type: ToastType.success,
       );
+    }
+    } catch (error) {
+      if (mounted) showToast(context, zh ? '导出失败: $error' : 'Export failed: $error', type: ToastType.error);
+    } finally {
+      if (tmpDirectory != null) {
+        try { await tmpDirectory.delete(recursive: true); } catch (_) {}
+      }
     }
   }
 
@@ -2539,7 +2592,10 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       if (!mounted) return;
       // Replace the canvas only after legacy conversion is explicitly accepted.
       _pushUndo();
+      _ensureEditable();
       setState(() {
+        _graphDocument = graph.deepCopy();
+        if (widget.documentId != null) _graphDocument.extraFields['documentId'] = widget.documentId;
         _nodes.clear();
         _nodes.addAll(graph.nodes);
         _connections.clear();
@@ -2549,6 +2605,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         _selectedNodeIds.clear();
         _lastSelectedId = null;
       });
+      _commitChange();
       if (mounted) {
         showToast(
           context,
@@ -2571,6 +2628,12 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     FppxImportResult imported, {
     required String name,
   }) async {
+    if (imported.isReadOnlyDocument) {
+      final zh = AppStrings.of(_appState.config.language).isZh;
+      showToast(context, zh ? '含未支持的扩展，仅可读取，无法安全重新保存。原文件已保留。' :
+          'Unsupported extensions make this file read-only; it cannot be safely resaved. The original file was kept.', type: ToastType.error);
+      return false;
+    }
     if (imported.isNewFormat) return true;
     final graph = imported.graph;
     if (graph == null) return false;
@@ -2619,7 +2682,10 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       }
       if (!mounted) return;
       _pushUndo();
+      _ensureEditable();
       setState(() {
+        _graphDocument = graph.deepCopy();
+        if (widget.documentId != null) _graphDocument.extraFields['documentId'] = widget.documentId;
         _nodes.clear();
         _nodes.addAll(graph.nodes);
         _connections.clear();
@@ -2629,6 +2695,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         _selectedNodeIds.clear();
         _lastSelectedId = null;
       });
+      _commitChange();
       showToast(
         context,
         zh ? '已加载 ${_nodes.length} 个节点' : 'Loaded ${_nodes.length} nodes',
@@ -2646,11 +2713,12 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   }
 
   Future<bool> _onWillPop() async {
+    if (_saveInProgress) return false;
     if (_mobileAiVisible.value) {
       _closeMobileAi();
       return false;
     }
-    if (_nodes.isEmpty) return true;
+    if (_persistedGraphJson == jsonEncode(_currentGraph().toJson())) return true;
     final scheme = Theme.of(context).colorScheme;
     final s = AppStrings.of(context.read<AppState>().config.language);
     final result = await showDialog<bool>(
@@ -2709,7 +2777,12 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         ],
       ),
     );
-    if (result == true) _clearDraft();
+    if (result == true) {
+      try { await _clearDraft(); } catch (error) {
+        if (mounted) showToast(context, 'Could not clear draft: $error', type: ToastType.error);
+        return false;
+      }
+    }
     return result ?? false;
   }
 
@@ -3197,6 +3270,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   /// 新建后必须让用户立刻看到一条能改的具体规则。
   static Map<String, dynamic> _defaultLogicParams(LogicBlockType type) =>
       switch (type) {
+        LogicBlockType.unknown => const {},
         LogicBlockType.loop => const {'countMode': 'count', 'count': 10},
         // [FIX B4] 默认模式改 'all'：'random' 尚未实现（执行层按全量跑），
         // 把它设为默认会让用户以为选了"每轮随机挑几个"，实际是"全部跑 N 遍"。
@@ -4396,7 +4470,9 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
             onBack: () async {
               if (await _onWillPop()) nav.pop();
             },
-            child: Scaffold(
+            child: AbsorbPointer(
+              absorbing: _saveInProgress,
+              child: Scaffold(
               backgroundColor: Colors.transparent,
               body: Column(
                 children: [
@@ -4405,6 +4481,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                   Expanded(child: _buildBody(scheme, s)),
                 ],
               ),
+            ),
             ),
           ),
         ),
@@ -5631,6 +5708,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       child: Focus(
         autofocus: true,
         onKeyEvent: (node, event) {
+          if (_saveInProgress) return KeyEventResult.handled;
           if (event is! KeyDownEvent) return KeyEventResult.ignored;
           final bindings = context.read<AppState>().config.keyBindings;
 
@@ -6733,6 +6811,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                         ),
                         const SizedBox(height: 2),
                         AppControl(
+                          appearance: AppControlAppearance.surface,
                           borderRadius: BorderRadius.circular(6),
                           onTap: () async {
                             final picked = await showAppDatePicker(
@@ -6814,6 +6893,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                         ),
                         const SizedBox(height: 2),
                         AppControl(
+                          appearance: AppControlAppearance.surface,
                           borderRadius: BorderRadius.circular(6),
                           onTap: () async {
                             final t = await showAppTimePicker(
@@ -6918,6 +6998,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                           Row(
                             children: [
                               AppControl(
+                                appearance: AppControlAppearance.surface,
                                 borderRadius: BorderRadius.circular(6),
                                 onTap: () async {
                                   final t = await showAppTimePicker(
@@ -9006,7 +9087,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     final showLogic = _toolboxCategory == NodePickerCategory.control;
     final logicTypes =
         [
-          for (final type in LogicBlockType.values)
+          for (final type in LogicBlockType.values.where((type) => type != LogicBlockType.unknown))
             if (query.isEmpty ||
                 '${logicBlockTypeLabel(type, true)} ${logicBlockTypeLabel(type, false)} ${type.name}'
                     .toLowerCase()
@@ -9327,6 +9408,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     LogicBlockType.selectiveLoop => Icons.shuffle,
     LogicBlockType.group => Icons.folder_special_outlined,
     LogicBlockType.condition => Icons.rule,
+    LogicBlockType.unknown => Icons.help_outline,
   };
 
   Widget _buildLogicToolboxItem(
@@ -10187,6 +10269,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     String method,
     Map<String, dynamic> args,
   ) async {
+    if (method == PanelMethod.setParams) _ensureEditable();
     final panel = DetachedPanel.fromId(args['panel'] as String?);
     switch (method) {
       case PanelMethod.ready:
@@ -10339,7 +10422,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         return true;
 
       case PanelMethod.graphSave:
-        _aiOps.save();
+        await _aiOps.save();
         return true;
 
       case PanelMethod.graphCancelTasks:
@@ -12269,15 +12352,9 @@ class _ConnectionPainter extends CustomPainter {
   PipelineNode _shifted(PipelineNode n) {
     final d = dragDeltas?.value?[n.id];
     if (d == null || (d.dx == 0 && d.dy == 0)) return n;
-    return PipelineNode(
-      id: n.id,
-      type: n.type,
-      params: n.params,
-      x: n.x + d.dx,
-      y: n.y + d.dy,
-      gateType: n.gateType,
-      unknownTypeId: n.unknownTypeId,
-    );
+    return n.deepCopy()
+      ..x = n.x + d.dx
+      ..y = n.y + d.dy;
   }
 
   @override
@@ -12741,7 +12818,7 @@ class AiGraphOps {
   final VoidCallback clearAll;
   final VoidCallback undo;
   final VoidCallback redo;
-  final VoidCallback save;
+  final FutureOr<void> Function() save;
   final String Function(String type, double x, double y) addNode;
   final String Function(String gateName, double x, double y) addGate;
   final bool Function(String nodeId, Map<String, dynamic> params) setGateParams;
@@ -12771,7 +12848,7 @@ class AiPanelView extends StatefulWidget {
   final VoidCallback onClearAll;
   final VoidCallback onUndo;
   final VoidCallback onRedo;
-  final VoidCallback onSave;
+  final FutureOr<void> Function() onSave;
   final String Function(String type, double x, double y) onAddNode;
   final String Function(String gateName, double x, double y) onAddGate;
   final bool Function(String nodeId, Map<String, dynamic> params)
@@ -14282,9 +14359,9 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
               );
             });
           case 'save':
-            await run(() {
-              widget.onSave();
-              _addToolResult(tool, 'Save requested.');
+            await run(() async {
+              await widget.onSave();
+              _addToolResult(tool, 'Save completed.');
             });
           case 'error_check':
             await run(() => _executeErrorCheck());
@@ -17630,6 +17707,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                   child: Material(
                     type: MaterialType.transparency,
                     child: AppControl(
+                      appearance: AppControlAppearance.surface,
                       borderRadius: BorderRadius.circular(14),
                       onTap: () {
                         _ctrl.text = h;
@@ -19694,8 +19772,8 @@ class _ExportConfigDialogState extends State<_ExportConfigDialog> {
                               ),
                               Text(
                                 zh
-                                    ? '仅数据区被加密；介绍文本与元数据保持明文'
-                                    : 'Only the data region is encrypted; description stays plain',
+                                    ? 'V3 加密整个文档（含介绍和元数据）'
+                                    : 'V3 encrypts the whole document, including description and metadata',
                                 style: TextStyle(
                                   fontSize: 11,
                                   color: scheme.outline,

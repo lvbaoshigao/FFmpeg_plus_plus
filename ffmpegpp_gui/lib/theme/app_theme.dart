@@ -1,7 +1,8 @@
 import 'dart:io' show Platform;
 
-import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoPageTransitionsBuilder;
+import 'package:material_ui/material_ui.dart';
 
 import '../widgets/app_slider.dart' show appSliderThemeFor;
 import '../widgets/app_switch.dart'
@@ -268,7 +269,12 @@ class AppTheme {
       switchTheme: appSwitchThemeFor(scheme),
       chipTheme: ChipThemeData(
         shape: AppControlStyle.chipShape(scheme),
-        side: BorderSide.none,
+        side: WidgetStateBorderSide.resolveWith(
+          (states) => WidgetStateProperty.resolveAs<OutlinedBorder>(
+            AppControlStyle.chipShape(scheme),
+            states,
+          ).side,
+        ),
         color: WidgetStateProperty.resolveWith(
           (states) => AppControlStyle.surface(
             scheme,
@@ -287,7 +293,12 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(
-        style: AppControlStyle.buttonStyle(scheme).copyWith(
+        style: AppControlStyle.buttonStyle(scheme, outlined: true).copyWith(
+          backgroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? AppControlStyle.surface(scheme, selected: true)
+                : Colors.transparent,
+          ),
           padding: const WidgetStatePropertyAll(
             EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           ),
@@ -348,13 +359,20 @@ class AppTheme {
         ),
         isDense: true,
       ),
-      // Native buttons and custom edge controls share one raised / inset painter.
-      // Local size and semantic-color overrides still merge into these styles.
+      // Keep action hierarchy visible: text/icons are quiet, outlined actions
+      // have a single edge, and primary actions use a restrained accent face.
       textButtonTheme: TextButtonThemeData(
-        style: AppControlStyle.buttonStyle(scheme),
+        style: AppControlStyle.buttonStyle(
+          scheme,
+          appearance: AppControlAppearance.flat,
+        ),
       ),
       iconButtonTheme: IconButtonThemeData(
-        style: AppControlStyle.buttonStyle(scheme, icon: true),
+        style: AppControlStyle.buttonStyle(
+          scheme,
+          icon: true,
+          appearance: AppControlAppearance.flat,
+        ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: AppControlStyle.buttonStyle(scheme).copyWith(
@@ -371,7 +389,7 @@ class AppTheme {
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
-        style: AppControlStyle.buttonStyle(scheme).copyWith(
+        style: AppControlStyle.buttonStyle(scheme, outlined: true).copyWith(
           padding: const WidgetStatePropertyAll(
             EdgeInsets.symmetric(horizontal: 20, vertical: 12),
           ),
@@ -521,10 +539,10 @@ class AppTheme {
         confirmButtonStyle: TextButton.styleFrom(
           backgroundColor: pickerAccent.fill,
           foregroundColor: pickerAccent.foreground,
+          side: BorderSide(color: pickerAccent.border),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(20),
-            side: BorderSide(color: pickerAccent.border),
           ),
         ),
       ),
@@ -569,10 +587,10 @@ class AppTheme {
         confirmButtonStyle: TextButton.styleFrom(
           backgroundColor: pickerAccent.fill,
           foregroundColor: pickerAccent.foreground,
+          side: BorderSide(color: pickerAccent.border),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(20),
-            side: BorderSide(color: pickerAccent.border),
           ),
         ),
       ),

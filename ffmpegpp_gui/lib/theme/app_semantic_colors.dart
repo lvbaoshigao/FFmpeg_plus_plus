@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 语义色（成功 / 警告 / 危险 / 信息 / 中性）。
 ///

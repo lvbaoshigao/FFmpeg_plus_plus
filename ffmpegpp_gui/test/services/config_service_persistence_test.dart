@@ -23,6 +23,9 @@ class _InterruptedFile implements File {
   @override
   Directory get parent => file.parent;
   @override
+  Future<String> readAsString({Encoding encoding = utf8}) =>
+      file.readAsString(encoding: encoding);
+  @override
   Future<File> writeAsString(
     String contents, {
     FileMode mode = FileMode.write,
@@ -89,9 +92,12 @@ void main() {
               );
               expect(service.persistenceError, isNotNull);
             case 'library':
-              await service.saveLibrary([
-                {'value': 'replacement'},
-              ]);
+              await expectLater(
+                service.saveLibrary([
+                  {'value': 'replacement'},
+                ]),
+                throwsA(isA<FileSystemException>()),
+              );
             case 'history':
               await service.saveTaskHistory([
                 {'value': 'replacement'},
@@ -136,13 +142,9 @@ void main() {
       fail = false;
       await service.flush();
       expect(service.persistenceError, isNull);
-      final stored =
-          jsonDecode(
-                await File(
-                  '${root.path}/ffmpegpp_gui/settings.json',
-                ).readAsString(),
-              )
-              as Map;
+      final stored = jsonDecode(
+        await File('${root.path}/ffmpegpp_gui/settings.json').readAsString(),
+      ) as Map;
       expect(stored['language'], 'en');
     },
   );

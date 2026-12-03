@@ -1,8 +1,8 @@
 import 'dart:ui' as ui;
 
 import 'package:ffmpegpp_gui/widgets/wallpaper_background.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 内存专项回归（对应 .workbuddy/reports/memory-audit-2026-10-02.md 的 M1）：
 /// WallpaperBlurCache 用静态字段持有两张全屏 ui.Image，必须有释放入口。

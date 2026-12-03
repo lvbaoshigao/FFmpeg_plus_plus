@@ -16,7 +16,7 @@
 
 ## 工具链要求
 
-当前发布工作流固定使用 **Flutter 3.50.0**；GUI 的 pubspec 中 Dart 约束为 `^3.12.1`。建议本地首先使用与工作流相同的 Flutter 版本，再根据需要调整环境。
+当前发布工作流固定使用 **Flutter 3.50.0**；GUI 的 pubspec 要求 Dart `^3.13.0`、Flutter `>=3.47.0`。建议本地首先使用与工作流相同的 Flutter 版本，再根据需要调整环境。
 
 ```sh
 flutter --version

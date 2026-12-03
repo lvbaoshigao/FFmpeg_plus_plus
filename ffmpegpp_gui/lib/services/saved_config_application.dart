@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../models/models.dart';
 import '../providers/app_state.dart';
@@ -73,7 +73,7 @@ Future<List<SavedConfigChoice>> loadSavedConfigChoices(AppState state) async {
   for (final entry in library) {
     try {
       // Historical entries without a format marker are legacy, read-only presets.
-      if (entry['format'] != 'v2') continue;
+      if (entry['format'] != 'v2' && entry['format'] != 'v3') continue;
       final graph = entry['graph'];
       if (graph is! Map<String, dynamic>) continue;
       choices.add(

@@ -7,10 +7,10 @@ import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/theme/mobile_visual_theme.dart';
 import 'package:ffmpegpp_gui/widgets/ai_workflow_card.dart';
 import 'package:ffmpegpp_gui/widgets/glass_panel.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_ai_sdk/flutter_ai_sdk.dart' as ai;
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 AiPanelView _testPanel({

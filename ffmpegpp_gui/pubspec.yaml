@@ -1,16 +1,19 @@
 name: ffmpegpp_gui
 description: "FFmpeg++ Desktop — 视频处理工具"
 publish_to: 'none'
-version: 6.0.0-beta2+1
+version: 6.0.0-beta3+2
 
 environment:
-  sdk: ^3.12.1
+  sdk: ^3.13.0
+  flutter: ">=3.47.0"
 
 dependencies:
   flutter:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
+  material_ui: ^1.11.1
+  cupertino_ui: ^1.1.7
   provider: ^6.1.5+1
   file_picker: ^13.1.0
   path_provider: ^2.1.6
@@ -35,8 +38,9 @@ dependencies:
   ffi: ^2.2.0
   archive: ^4.3.0
   # 替换已停维的 flutter_markdown（pub.dev 2025-05-30 标记 discontinued）。
-  # API 同名同形（MarkdownBody / MarkdownStyleSheet），仅 import 路径变化。
-  flutter_markdown_plus: ^1.0.12
+  # 本地补丁让主题、文本选择与本地化统一使用官方独立 UI 包。
+  flutter_markdown_plus:
+    path: third_party/flutter_markdown_plus
   just_audio: ^0.10.6
   # Register a Linux backend; the system provides libmpv.so.1 or libmpv.so.2.
   just_audio_media_kit: ^2.1.0

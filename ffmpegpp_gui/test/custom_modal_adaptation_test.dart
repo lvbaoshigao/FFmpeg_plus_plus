@@ -9,8 +9,8 @@ import 'package:ffmpegpp_gui/widgets/app_alert_dialog.dart';
 import 'package:ffmpegpp_gui/widgets/font_picker.dart';
 import 'package:ffmpegpp_gui/widgets/step_editors/image_crop_dialog.dart';
 import 'package:ffmpegpp_gui/widgets/step_editors/video_crop_step_editor.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 Future<void> _host(

@@ -11,8 +11,8 @@ import 'package:ffmpegpp_gui/services/image_memory_budget.dart';
 import 'package:ffmpegpp_gui/services/static_file_image.dart';
 import 'package:ffmpegpp_gui/widgets/desktop_resize_scope.dart';
 import 'package:ffmpegpp_gui/widgets/wallpaper_background.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 // Three 1x1 RGB frames, looping with a 100 ms delay between frames.

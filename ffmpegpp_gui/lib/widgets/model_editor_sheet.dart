@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
+import 'package:material_ui/material_ui.dart';
 
 import '../models/models.dart';
 import '../services/ai_settings_validation.dart';

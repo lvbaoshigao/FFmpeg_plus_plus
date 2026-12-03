@@ -1,10 +1,88 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:ffmpegpp_gui/services/pipeline_autosave.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+final class _DraftIo extends IOOverrides {
+  bool failRenames = false;
+  String? failReadPath;
+  String? failDeletePath;
+
+  @override
+  File createFile(String path) => _DraftFile(super.createFile(path), this);
+}
+
+class _DraftFile implements File {
+  _DraftFile(this.file, this.control);
+  final File file;
+  final _DraftIo control;
+
+  @override
+  String get path => file.path;
+  @override
+  Future<File> create({bool recursive = false, bool exclusive = false}) =>
+      file.create(recursive: recursive, exclusive: exclusive);
+  @override
+  Future<bool> exists() => file.exists();
+  @override
+  Future<String> readAsString({Encoding encoding = utf8}) {
+    if (path == control.failReadPath) {
+      throw FileSystemException(
+        'Denied read',
+        path,
+        const OSError('denied', 13),
+      );
+    }
+    return file.readAsString(encoding: encoding);
+  }
+
+  @override
+  Future<Uint8List> readAsBytes() {
+    if (path == control.failReadPath) {
+      throw FileSystemException(
+        'Denied read',
+        path,
+        const OSError('denied', 13),
+      );
+    }
+    return file.readAsBytes();
+  }
+
+  @override
+  Future<File> writeAsString(
+    String contents, {
+    FileMode mode = FileMode.write,
+    Encoding encoding = utf8,
+    bool flush = false,
+  }) => file.writeAsString(
+    contents,
+    mode: mode,
+    encoding: encoding,
+    flush: flush,
+  );
+
+  @override
+  Future<File> rename(String newPath) {
+    if (control.failRenames)
+      throw const FileSystemException('Replacement failed');
+    return file.rename(newPath);
+  }
+
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) {
+    if (path == control.failDeletePath) {
+      throw const FileSystemException('Deletion failed');
+    }
+    return file.delete(recursive: recursive);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 void main() {
   late Directory directory;
@@ -230,25 +308,217 @@ void main() {
     },
   );
 
+  test('truncated or failed writes preserve the old draft and do not poison the queue', () async {
+    const key = 'retry';
+    await PipelineAutosave.save(key, graph('old'));
+    PipelineAutosave.writeOverride = (file, contents) async {
+      await file.writeAsString(contents.substring(0, 8), flush: true);
+    };
+    await expectLater(
+      PipelineAutosave.save(key, graph('truncated')),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(await PipelineAutosave.load(key), graph('old'));
+    PipelineAutosave.writeOverride = (file, contents) async {
+      throw const FileSystemException('injected write failure');
+    };
+    await expectLater(
+      PipelineAutosave.save(key, graph('failed')),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(await PipelineAutosave.load(key), graph('old'));
+    PipelineAutosave.writeOverride = null;
+    await PipelineAutosave.save(key, graph('retry'));
+    expect(await PipelineAutosave.load(key), graph('retry'));
+    expect(await directory.list().length, 1);
+    await PipelineAutosave.clear(key);
+    expect(await PipelineAutosave.load(key), isNull);
+  });
+
   test(
-    'truncated or failed writes preserve the old draft and do not poison the queue',
+    'encoding failures throw asynchronously and preserve the previous draft',
     () async {
-      const key = 'retry';
+      const key = 'encoding-failure';
       await PipelineAutosave.save(key, graph('old'));
-      PipelineAutosave.writeOverride = (file, contents) async {
-        await file.writeAsString(contents.substring(0, 8), flush: true);
-      };
-      await PipelineAutosave.save(key, graph('truncated'));
+      final before = await hashedFile(key).readAsString();
+      await expectLater(
+        PipelineAutosave.save(key, {'unsupported': Object()}),
+        throwsA(isA<JsonUnsupportedObjectError>()),
+      );
+      expect(await hashedFile(key).readAsString(), before);
       expect(await PipelineAutosave.load(key), graph('old'));
-      PipelineAutosave.writeOverride = (file, contents) async {
-        throw const FileSystemException('injected write failure');
-      };
-      await PipelineAutosave.save(key, graph('failed'));
-      expect(await PipelineAutosave.load(key), graph('old'));
-      PipelineAutosave.writeOverride = null;
       await PipelineAutosave.save(key, graph('retry'));
       expect(await PipelineAutosave.load(key), graph('retry'));
-      expect(await directory.list().length, 1);
+    },
+  );
+
+  test('atomic replacement failure throws, cleans staging, and preserves reopening', () async {
+    const key = 'rename-failure';
+    await PipelineAutosave.save(key, graph('old'));
+    final before = await hashedFile(key).readAsString();
+    final io = _DraftIo()..failRenames = true;
+    await IOOverrides.runWithIOOverrides(() async {
+      await expectLater(
+        PipelineAutosave.save(key, graph('failed')),
+        throwsA(isA<FileSystemException>()),
+      );
+    }, io);
+    expect(await hashedFile(key).readAsString(), before);
+    expect(await PipelineAutosave.load(key), graph('old'));
+    expect(await directory.list().length, 1);
+    await PipelineAutosave.save(key, graph('retry'));
+    expect(await PipelineAutosave.load(key), graph('retry'));
+  });
+
+  test(
+    'a failed pending save does not poison an already queued successor',
+    () async {
+      const key = 'queued-failure';
+      await PipelineAutosave.save(key, graph('old'));
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      var writes = 0;
+      PipelineAutosave.writeOverride = (file, contents) async {
+        if (++writes == 1) {
+          entered.complete();
+          await release.future;
+          throw const FileSystemException('First write failed');
+        }
+        await file.writeAsString(contents, flush: true);
+      };
+      final failed = expectLater(
+        PipelineAutosave.save(key, graph('failed')),
+        throwsA(isA<FileSystemException>()),
+      );
+      await entered.future;
+      final retry = PipelineAutosave.save(key, graph('retry'));
+      release.complete();
+      await Future.wait([failed, retry]);
+      expect(await PipelineAutosave.load(key), graph('retry'));
+      await PipelineAutosave.clear(key);
+      expect(await PipelineAutosave.load(key), isNull);
+    },
+  );
+
+  test(
+    'load reports corrupt envelopes and denied reads without changing files',
+    () async {
+      const key = 'read-failure';
+      final file = hashedFile(key);
+      const malformed = '{incomplete';
+      await file.writeAsString(malformed);
+      await expectLater(
+        PipelineAutosave.load(key),
+        throwsA(isA<FormatException>()),
+      );
+      expect(await file.readAsString(), malformed);
+      await file.writeAsString(jsonEncode({'key': key, 'graph': false}));
+      await expectLater(
+        PipelineAutosave.load(key),
+        throwsA(isA<FormatException>()),
+      );
+      await PipelineAutosave.save(key, graph('old'));
+      final before = await file.readAsString();
+      final io = _DraftIo()..failReadPath = file.path;
+      await IOOverrides.runWithIOOverrides(() async {
+        await expectLater(
+          PipelineAutosave.load(key),
+          throwsA(isA<FileSystemException>()),
+        );
+      }, io);
+      expect(await file.readAsString(), before);
+      expect(await PipelineAutosave.load(key), graph('old'));
+    },
+  );
+
+  test(
+    'a valid legacy draft can recover from a damaged current envelope',
+    () async {
+      const key = 'legacy-fallback';
+      const malformed = '{incomplete';
+      await hashedFile(key).writeAsString(malformed);
+      await legacyFile(key)
+          .writeAsString(jsonEncode({'key': key, 'graph': graph('legacy')}));
+      expect(await PipelineAutosave.load(key), graph('legacy'));
+      expect(await hashedFile(key).readAsString(), malformed);
+    },
+  );
+
+  final corruptLegacyCases = <String, List<int>>{
+    'bad JSON': utf8.encode('{incomplete'),
+    'non-object JSON': utf8.encode('[]'),
+    'invalid UTF-8': [0xff, 0xfe, 0x7b],
+  };
+  for (final entry in corruptLegacyCases.entries) {
+    test(
+      'clear preserves legacy ${entry.key} without blocking valid hashed draft cleanup',
+      () async {
+        const key = 'corrupt-legacy';
+        await PipelineAutosave.save(key, graph('valid-current'));
+        final legacy = legacyFile(key);
+        await legacy.writeAsBytes(entry.value, flush: true);
+        expect(await PipelineAutosave.load(key), graph('valid-current'));
+
+        await PipelineAutosave.clear(key);
+        expect(await hashedFile(key).exists(), isFalse);
+        expect(await legacy.readAsBytes(), entry.value);
+        await expectLater(
+          PipelineAutosave.load(key),
+          throwsA(isA<FormatException>()),
+        );
+
+        // A later save/clear remains usable, and never discards the unknown owner.
+        await PipelineAutosave.save(key, graph('next'));
+        expect(await PipelineAutosave.load(key), graph('next'));
+        await PipelineAutosave.clear(key);
+        expect(await hashedFile(key).exists(), isFalse);
+        expect(await legacy.readAsBytes(), entry.value);
+      },
+    );
+  }
+
+  for (final failure in ['read', 'delete']) {
+    test(
+      'legacy $failure I/O failures still escape clear and permit retry',
+      () async {
+        const key = 'legacy-io-failure';
+        await PipelineAutosave.save(key, graph('valid-current'));
+        final legacy = legacyFile(key);
+        final contents = jsonEncode({'key': key, 'graph': graph('legacy')});
+        await legacy.writeAsString(contents, flush: true);
+        final io = _DraftIo();
+        if (failure == 'read') {
+          io.failReadPath = legacy.path;
+        } else {
+          io.failDeletePath = legacy.path;
+        }
+        await IOOverrides.runWithIOOverrides(() async {
+          await expectLater(
+            PipelineAutosave.clear(key),
+            throwsA(isA<FileSystemException>()),
+          );
+        }, io);
+        expect(await legacy.readAsString(), contents);
+        await PipelineAutosave.clear(key);
+        expect(await legacy.exists(), isFalse);
+        expect(await PipelineAutosave.load(key), isNull);
+      },
+    );
+  }
+
+  test(
+    'failed clear throws and a retry remains available in the same queue',
+    () async {
+      const key = 'clear-failure';
+      await PipelineAutosave.save(key, graph('retained'));
+      final io = _DraftIo()..failDeletePath = hashedFile(key).path;
+      await IOOverrides.runWithIOOverrides(() async {
+        await expectLater(
+          PipelineAutosave.clear(key),
+          throwsA(isA<FileSystemException>()),
+        );
+      }, io);
+      expect(await PipelineAutosave.load(key), graph('retained'));
       await PipelineAutosave.clear(key);
       expect(await PipelineAutosave.load(key), isNull);
     },

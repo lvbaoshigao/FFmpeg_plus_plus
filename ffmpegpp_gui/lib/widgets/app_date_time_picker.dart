@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Date picker with the same defaults as [showDatePicker], plus the app's
 /// reduced-motion route behavior.

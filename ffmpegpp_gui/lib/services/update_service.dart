@@ -6,7 +6,7 @@ import 'package:http/http.dart' as http;
 
 import 'diagnostic_trace.dart';
 
-const _currentVersion = '6.0.0-beta2';
+const _currentVersion = '6.0.0-beta3';
 
 const _lanzouUrls = {
   'windows': 'https://wwbrq.lanzouv.com/b002w12goj',

@@ -1,9 +1,11 @@
 # Vendored: liquid_glass_tab_bar 0.1.0-dev.10
 
 Upstream: https://github.com/KananTaghili/liquid_glass_tab_bar (pub.dev
-`liquid_glass_tab_bar` `0.1.0-dev.10`). Copied verbatim from the pub cache
-(`lib/`, `pubspec.yaml`, `LICENSE`, `CHANGELOG.md`, `README.md`); the app
-resolves it through a `dependency_overrides` path entry in `pubspec.yaml`.
+`liquid_glass_tab_bar` `0.1.0-dev.10`). Vendored from the pub cache
+(`lib/`, `pubspec.yaml`, `LICENSE`, `CHANGELOG.md`, `README.md`) with the local
+Material imports migrated to the official `material_ui` package and the minimum
+Dart/Flutter SDK constraints raised for that package. The app resolves it through
+a `dependency_overrides` path entry in `pubspec.yaml`.
 
 ## Why vendored
 

@@ -9,6 +9,77 @@ export 'quick_config.dart';
 
 const _uuid = Uuid();
 
+Map<String, dynamic> _objectField(Map<String, dynamic> json, String key) {
+  if (!json.containsKey(key)) return {};
+  final value = json[key];
+  if (value is! Map || value.keys.any((key) => key is! String)) {
+    throw FormatException('$key must be an object with string keys');
+  }
+  return PipelineNode.deepCopyMap(Map<String, dynamic>.from(value));
+}
+
+String? _stringField(Map<String, dynamic> json, String key) {
+  final value = json[key];
+  if (json.containsKey(key) && value is! String) {
+    throw FormatException('$key must be a string');
+  }
+  return value as String?;
+}
+
+String _requiredString(Map<String, dynamic> json, String key) {
+  final value = _stringField(json, key);
+  if (value == null || value.isEmpty) {
+    throw FormatException('$key must be a non-empty string');
+  }
+  return value;
+}
+
+double _numberField(Map<String, dynamic> json, String key, double fallback) {
+  if (!json.containsKey(key)) return fallback;
+  final value = json[key];
+  if (value is! num || !value.isFinite) {
+    throw FormatException('$key must be a finite number');
+  }
+  return value.toDouble();
+}
+
+List<dynamic> _listField(Map<String, dynamic> json, String key) {
+  if (!json.containsKey(key)) return [];
+  final value = json[key];
+  if (value is! List) throw FormatException('$key must be an array');
+  return value;
+}
+
+Map<String, dynamic> _recordObject(dynamic value, String path) {
+  if (value is! Map || value.keys.any((key) => key is! String)) {
+    throw FormatException('$path must be an object with string keys');
+  }
+  return Map<String, dynamic>.from(value);
+}
+
+Map<String, dynamic> _extraFields(
+  Map<String, dynamic> json,
+  Set<String> known,
+) => PipelineNode.deepCopyMap(
+  Map.fromEntries(json.entries.where((entry) => !known.contains(entry.key))),
+);
+
+Object? _rawTypeId(Map<String, dynamic> json) {
+  if (!json.containsKey('type_id')) return null;
+  final value = json['type_id'];
+  if (value is int || value is String) return value;
+  throw const FormatException(
+    'type_id must be an integer or exact string, never a floating-point number',
+  );
+}
+
+int? _connectionOrder(Map<String, dynamic> json) {
+  if (!json.containsKey('order')) return null;
+  final value = json['order'];
+  if (value is int && value >= 0) return value;
+  throw const FormatException('order must be a non-negative integer');
+}
+
 /// 默认字体族。
 ///
 /// 桌面端给出各自的系统中文字体族名（theme 里 `fontFamily.isNotEmpty` 才应用它）。
@@ -459,9 +530,14 @@ class PipelineNode {
   /// 只通过控制连线连接"使能端/状态端"，不参与媒体数据流。
   String? gateType;
 
-  /// 新版 .fppx 强制导入时保留的原始 16B 节点类型 ID（十进制）。
-  /// 仅 [PipelineStepType.unknown] 节点携带；原样导出以保住往返。
+  /// Legacy int-only compatibility field (signed 64-bit on the Dart VM).
+  /// Full 128-bit IDs are retained as exact strings in [rawTypeId].
   int? unknownTypeId;
+
+  /// Exact wire value for a full 128-bit type ID; never convert through double.
+  Object? rawTypeId;
+  String? unknownTypeName;
+  final Map<String, dynamic> extraFields;
 
   PipelineNode({
     required this.id,
@@ -471,18 +547,25 @@ class PipelineNode {
     this.y = 0,
     this.gateType,
     this.unknownTypeId,
-  }) : params = type == PipelineStepType.mediaCompress
+    this.rawTypeId,
+    this.unknownTypeName,
+    Map<String, dynamic>? extraFields,
+  }) : extraFields = deepCopyMap(extraFields ?? {}),
+       params = type == PipelineStepType.mediaCompress
            ? {'level': 'balanced', ...?params}
            : params ?? {};
 
-  PipelineNode copy() => PipelineNode(
-    id: _uuid.v4(),
+  PipelineNode copy({String? id}) => PipelineNode(
+    id: id ?? _uuid.v4(),
     type: type,
-    params: Map.of(params),
+    params: deepCopyMap(params),
     x: x,
     y: y,
     gateType: gateType,
     unknownTypeId: unknownTypeId,
+    rawTypeId: rawTypeId,
+    unknownTypeName: unknownTypeName,
+    extraFields: extraFields,
   );
 
   /// 保留 id 的深拷贝，用于 undo/redo 快照。
@@ -496,6 +579,9 @@ class PipelineNode {
     y: y,
     gateType: gateType,
     unknownTypeId: unknownTypeId,
+    rawTypeId: rawTypeId,
+    unknownTypeName: unknownTypeName,
+    extraFields: extraFields,
   );
 
   /// 递归深拷贝一个 params Map（供 PipelineNode / LogicBlock 快照共用）。
@@ -506,7 +592,12 @@ class PipelineNode {
   }
 
   static dynamic _deepCopyValue(dynamic v) {
-    if (v is Map) return deepCopyMap(v.cast<String, dynamic>());
+    if (v is Map) {
+      if (v.keys.any((key) => key is! String)) {
+        throw const FormatException('object keys must be strings');
+      }
+      return deepCopyMap(Map<String, dynamic>.from(v));
+    }
     if (v is List) return v.map(_deepCopyValue).toList();
     return v; // 标量（num/String/bool/null）不可变，直接共享
   }
@@ -743,27 +834,49 @@ class PipelineNode {
   }
 
   Map<String, dynamic> toJson() => {
+    ...deepCopyMap(extraFields),
     'id': id,
-    'type': type.name,
-    'params': params,
+    'type': type == PipelineStepType.unknown
+        ? unknownTypeName ?? type.name
+        : type.name,
+    'params': deepCopyMap(params),
     'x': x,
     'y': y,
     if (gateType != null) 'gate': gateType,
-    if (unknownTypeId != null) 'type_id': unknownTypeId,
+    if (rawTypeId != null || unknownTypeId != null)
+      'type_id': rawTypeId ?? unknownTypeId,
   };
 
-  factory PipelineNode.fromJson(Map<String, dynamic> json) => PipelineNode(
-    id: json['id'] as String? ?? _uuid.v4(),
-    type: PipelineStepType.values.firstWhere(
-      (t) => t.name == json['type'],
-      orElse: () => PipelineStepType.unknown,
-    ),
-    params: (json['params'] as Map<String, dynamic>?) ?? {},
-    x: (json['x'] as num?)?.toDouble() ?? 0,
-    y: (json['y'] as num?)?.toDouble() ?? 0,
-    gateType: (json['gate'] as String?) ?? (json['gateType'] as String?),
-    unknownTypeId: (json['type_id'] as num?)?.toInt(),
-  );
+  factory PipelineNode.fromJson(Map<String, dynamic> json) {
+    final typeName = _requiredString(json, 'type');
+    final type =
+        PipelineStepType.values.asNameMap()[typeName] ??
+        PipelineStepType.unknown;
+    final typeId = _rawTypeId(json);
+    final gate = _stringField(json, 'gate');
+    final gateAlias = _stringField(json, 'gateType');
+    return PipelineNode(
+      id: _requiredString(json, 'id'),
+      type: type,
+      unknownTypeName: type == PipelineStepType.unknown ? typeName : null,
+      params: _objectField(json, 'params'),
+      x: _numberField(json, 'x', 0),
+      y: _numberField(json, 'y', 0),
+      gateType: gate ?? gateAlias,
+      unknownTypeId: typeId is int ? typeId : null,
+      rawTypeId: typeId,
+      extraFields: _extraFields(json, {
+        'id',
+        'type',
+        'params',
+        'x',
+        'y',
+        'gate',
+        'gateType',
+        'type_id',
+      }),
+    );
+  }
 
   String get label {
     switch (type) {
@@ -876,7 +989,8 @@ class PipelineNode {
       case PipelineStepType.plugin:
         return pluginDisplayDefinition?.name ?? '插件节点';
       case PipelineStepType.unknown:
-        return '未知节点${unknownTypeId == null ? '' : ' $unknownTypeId'}';
+        return '未知节点 ${rawTypeId ?? unknownTypeId ?? unknownTypeName ?? ''}'
+            .trim();
     }
   }
 
@@ -1281,44 +1395,69 @@ class PipelineConnection {
   final String fromNodeId;
   final String toNodeId;
 
-  /// 连线类型：'data' 数据流（媒体载荷） / 'control' 控制流（使能/状态/逻辑信号）
+  /// Named ports and ordering are preserved as document metadata. The current
+  /// executor still supports only the legacy single data input.
   String kind;
+  String? fromPort;
+  String? toPort;
+  int? order;
+  final Map<String, dynamic> extraFields;
 
   PipelineConnection({
     required this.id,
     required this.fromNodeId,
     required this.toNodeId,
     this.kind = 'data',
-  });
+    this.fromPort,
+    this.toPort,
+    this.order,
+    Map<String, dynamic>? extraFields,
+  }) : extraFields = PipelineNode.deepCopyMap(extraFields ?? {});
 
-  PipelineConnection copy() => PipelineConnection(
-    id: _uuid.v4(),
-    fromNodeId: fromNodeId,
-    toNodeId: toNodeId,
-    kind: kind,
-  );
+  PipelineConnection copy({String? id, String? fromNodeId, String? toNodeId}) =>
+      PipelineConnection(
+        id: id ?? _uuid.v4(),
+        fromNodeId: fromNodeId ?? this.fromNodeId,
+        toNodeId: toNodeId ?? this.toNodeId,
+        kind: kind,
+        fromPort: fromPort,
+        toPort: toPort,
+        order: order,
+        extraFields: extraFields,
+      );
 
-  /// 保留 id 的拷贝（字段全为不可变标量，无需递归深拷贝），用于 undo/redo 快照。
-  PipelineConnection deepCopy() => PipelineConnection(
-    id: id,
-    fromNodeId: fromNodeId,
-    toNodeId: toNodeId,
-    kind: kind,
-  );
+  /// Preserve identity and recursively isolate extension data for undo/redo.
+  PipelineConnection deepCopy() => copy(id: id);
 
   Map<String, dynamic> toJson() => {
+    ...PipelineNode.deepCopyMap(extraFields),
     'id': id,
     'from': fromNodeId,
     'to': toNodeId,
     if (kind != 'data') 'kind': kind,
+    if (fromPort != null) 'fromPort': fromPort,
+    if (toPort != null) 'toPort': toPort,
+    if (order != null) 'order': order,
   };
 
   factory PipelineConnection.fromJson(Map<String, dynamic> json) =>
       PipelineConnection(
-        id: json['id'] as String? ?? _uuid.v4(),
-        fromNodeId: json['from'] as String? ?? '',
-        toNodeId: json['to'] as String? ?? '',
-        kind: (json['kind'] as String?) ?? 'data',
+        id: _requiredString(json, 'id'),
+        fromNodeId: _requiredString(json, 'from'),
+        toNodeId: _requiredString(json, 'to'),
+        kind: json.containsKey('kind') ? _requiredString(json, 'kind') : 'data',
+        fromPort: _stringField(json, 'fromPort'),
+        toPort: _stringField(json, 'toPort'),
+        order: _connectionOrder(json),
+        extraFields: _extraFields(json, {
+          'id',
+          'from',
+          'to',
+          'kind',
+          'fromPort',
+          'toPort',
+          'order',
+        }),
       );
 }
 
@@ -1345,6 +1484,9 @@ enum LogicBlockType {
 
   /// 条件执行：按输入文件的属性（扩展名 / 文件名 / 大小 / 路径）决定是否执行框内节点
   condition,
+
+  /// A future semantic object: preserve it, but never execute it.
+  unknown,
 }
 
 /// 条件块的判断字段。全部是**无需解码媒体**就能拿到的元数据 ——
@@ -1360,6 +1502,7 @@ String logicBlockTypeLabel(LogicBlockType t, bool zh) => switch (t) {
   LogicBlockType.selectiveLoop => zh ? '选择性循环' : 'Sel.Loop',
   LogicBlockType.group => zh ? '分组' : 'Group',
   LogicBlockType.condition => zh ? '条件' : 'Condition',
+  LogicBlockType.unknown => zh ? '未知逻辑块' : 'Unknown block',
 };
 
 String logicConditionFieldLabel(LogicConditionField f, bool zh) => switch (f) {
@@ -1385,6 +1528,8 @@ String logicConditionOpLabel(LogicConditionOp op, bool zh) => switch (op) {
 class LogicBlock {
   final String id;
   LogicBlockType type;
+  String? unknownTypeName;
+  final Map<String, dynamic> extraFields;
   String name;
   List<String> childNodeIds;
   Map<String, dynamic> params;
@@ -1400,19 +1545,24 @@ class LogicBlock {
     this.y = 0,
     this.width = 200,
     this.height = 100,
-  }) : childNodeIds = childNodeIds ?? [],
+    this.unknownTypeName,
+    Map<String, dynamic>? extraFields,
+  }) : extraFields = PipelineNode.deepCopyMap(extraFields ?? {}),
+       childNodeIds = childNodeIds ?? [],
        params = params ?? {};
 
-  LogicBlock copy() => LogicBlock(
-    id: _uuid.v4(),
+  LogicBlock copy({String? id}) => LogicBlock(
+    id: id ?? _uuid.v4(),
     type: type,
     name: name,
     childNodeIds: List.of(childNodeIds),
-    params: Map.of(params),
+    params: PipelineNode.deepCopyMap(params),
     x: x,
     y: y,
     width: width,
     height: height,
+    unknownTypeName: unknownTypeName,
+    extraFields: extraFields,
   );
 
   /// 保留 id 的深拷贝，用于 undo/redo 快照（params 递归复制、childNodeIds 复制）。
@@ -1426,34 +1576,59 @@ class LogicBlock {
     y: y,
     width: width,
     height: height,
+    unknownTypeName: unknownTypeName,
+    extraFields: extraFields,
   );
 
   Map<String, dynamic> toJson() => {
+    ...PipelineNode.deepCopyMap(extraFields),
     'id': id,
-    'type': type.name,
+    'type': type == LogicBlockType.unknown
+        ? unknownTypeName ?? type.name
+        : type.name,
     'name': name,
-    'childNodeIds': childNodeIds,
-    'params': params,
+    'childNodeIds': List<String>.of(childNodeIds),
+    'params': PipelineNode.deepCopyMap(params),
     'x': x,
     'y': y,
     'width': width,
     'height': height,
   };
 
-  factory LogicBlock.fromJson(Map<String, dynamic> json) => LogicBlock(
-    id: json['id'] as String? ?? _uuid.v4(),
-    type: LogicBlockType.values.firstWhere(
-      (t) => t.name == json['type'],
-      orElse: () => LogicBlockType.loop,
-    ),
-    name: json['name'] as String? ?? '',
-    childNodeIds: (json['childNodeIds'] as List?)?.cast<String>() ?? [],
-    params: (json['params'] as Map<String, dynamic>?) ?? {},
-    x: (json['x'] as num?)?.toDouble() ?? 0,
-    y: (json['y'] as num?)?.toDouble() ?? 0,
-    width: (json['width'] as num?)?.toDouble() ?? 200,
-    height: (json['height'] as num?)?.toDouble() ?? 100,
-  );
+  factory LogicBlock.fromJson(Map<String, dynamic> json) {
+    final typeName = _requiredString(json, 'type');
+    final type =
+        LogicBlockType.values.asNameMap()[typeName] ?? LogicBlockType.unknown;
+    final children = _listField(json, 'childNodeIds');
+    if (children.any((child) => child is! String || child.isEmpty)) {
+      throw const FormatException(
+        'childNodeIds must contain non-empty strings',
+      );
+    }
+    return LogicBlock(
+      id: _requiredString(json, 'id'),
+      type: type,
+      unknownTypeName: type == LogicBlockType.unknown ? typeName : null,
+      name: _stringField(json, 'name') ?? '',
+      childNodeIds: children.cast<String>().toList(),
+      params: _objectField(json, 'params'),
+      x: _numberField(json, 'x', 0),
+      y: _numberField(json, 'y', 0),
+      width: _numberField(json, 'width', 200),
+      height: _numberField(json, 'height', 100),
+      extraFields: _extraFields(json, {
+        'id',
+        'type',
+        'name',
+        'childNodeIds',
+        'params',
+        'x',
+        'y',
+        'width',
+        'height',
+      }),
+    );
+  }
 
   // ── 执行语义（编辑器与 GraphExecutor / AppState 共用同一份解析）──
 
@@ -1536,6 +1711,7 @@ class LogicBlock {
       LogicBlockType.condition => ' · ${conditionSummary(isZh)}',
       LogicBlockType.group =>
         ' · ${childNodeIds.length}${isZh ? ' 项' : ' items'}',
+      LogicBlockType.unknown => ' · $unknownTypeName',
     };
     final nameStr = name.isNotEmpty ? ' · $name' : '';
     return '$typeName$suffix$nameStr';
@@ -1546,94 +1722,112 @@ class PipelineGraph {
   final List<PipelineNode> nodes;
   final List<PipelineConnection> connections;
   final List<LogicBlock> logicBlocks;
+  final Map<String, dynamic> extraFields;
 
   PipelineGraph({
     List<PipelineNode>? nodes,
     List<PipelineConnection>? connections,
     List<LogicBlock>? logicBlocks,
+    Map<String, dynamic>? extraFields,
   }) : nodes = nodes ?? [],
        connections = connections ?? [],
-       logicBlocks = logicBlocks ?? [];
+       logicBlocks = logicBlocks ?? [],
+       extraFields = PipelineNode.deepCopyMap(extraFields ?? {});
 
+  /// Keep root metadata when an editor replaces its mutable element lists.
+  /// Element identity is retained; use deepCopy for isolated undo snapshots.
+  PipelineGraph copyWith({
+    List<PipelineNode>? nodes,
+    List<PipelineConnection>? connections,
+    List<LogicBlock>? logicBlocks,
+    Map<String, dynamic>? extraFields,
+  }) => PipelineGraph(
+    nodes: nodes ?? this.nodes,
+    connections: connections ?? this.connections,
+    logicBlocks: logicBlocks ?? this.logicBlocks,
+    extraFields: extraFields ?? this.extraFields,
+  );
+
+  /// Duplicate a document with new element IDs and remap only known references.
+  /// Opaque extension strings cannot safely be interpreted as node references.
   PipelineGraph copy() {
     final idMap = <String, String>{};
-    final newNodes = nodes.map((n) {
-      final newId = _uuid.v4();
-      idMap[n.id] = newId;
-      // unknownTypeId 必须一并复制：含未知节点的图被复制（撤销/重做、模板复用、
-      // 容器复制）后若丢失该字段，再次导出时 type_id 变为 null，
-      // 原本「原样保留、可重新导入」的未知节点会破坏 .fppx 往返契约（M-2）。
-      return PipelineNode(
-        id: newId,
-        type: n.type,
-        params: PipelineNode.deepCopyMap(n.params),
-        x: n.x,
-        y: n.y,
-        gateType: n.gateType,
-        unknownTypeId: n.unknownTypeId,
-      );
+    final newNodes = nodes.map((node) {
+      final copy = node.copy();
+      idMap[node.id] = copy.id;
+      return copy;
     }).toList();
     final newConns = connections
         .map(
-          (c) => PipelineConnection(
-            id: _uuid.v4(),
-            fromNodeId: idMap[c.fromNodeId] ?? c.fromNodeId,
-            toNodeId: idMap[c.toNodeId] ?? c.toNodeId,
-            kind: c.kind,
+          (edge) => edge.copy(
+            fromNodeId: idMap[edge.fromNodeId] ?? edge.fromNodeId,
+            toNodeId: idMap[edge.toNodeId] ?? edge.toNodeId,
           ),
         )
         .toList();
-    final newBlocks = logicBlocks.map((b) {
-      final nb = b.copy();
-      nb.params = PipelineNode.deepCopyMap(b.params);
-      nb.childNodeIds = b.childNodeIds.map((cid) => idMap[cid] ?? cid).toList();
-      // Selection entries are node references too. Rewrite only this known
-      // field, leaving arbitrary strings and unresolved references untouched.
-      final selections = nb.params['selections'];
-      if (selections is List) {
+    final newBlocks = logicBlocks.map((block) {
+      final copy = block.copy();
+      copy.childNodeIds = block.childNodeIds
+          .map((id) => idMap[id] ?? id)
+          .toList();
+      // This is a known field for supported blocks only. Future block params
+      // remain opaque, even if a future author happens to reuse this key.
+      final selections = copy.params['selections'];
+      if (block.type != LogicBlockType.unknown && selections is List) {
         for (final selection in selections) {
           if (selection is Map) {
-            final nodeId = selection['nodeId'];
-            if (nodeId is String && idMap.containsKey(nodeId)) {
-              selection['nodeId'] = idMap[nodeId];
+            final id = selection['nodeId'];
+            if (id is String && idMap.containsKey(id)) {
+              selection['nodeId'] = idMap[id];
             }
           }
         }
       }
-      return nb;
+      return copy;
     }).toList();
+    final metadata = PipelineNode.deepCopyMap(extraFields);
+    if (metadata.containsKey('documentId')) metadata['documentId'] = _uuid.v4();
     return PipelineGraph(
       nodes: newNodes,
       connections: newConns,
       logicBlocks: newBlocks,
+      extraFields: metadata,
     );
   }
 
-  /// 保留 id 的整体深拷贝，用于 undo/redo 快照与节点复制以外的场景。
-  /// 相比 jsonEncode→jsonDecode 往返，省去字符串编解码、字段名查找与类型转换开销。
+  /// Fully isolated snapshot preserving every element ID and opaque field.
   PipelineGraph deepCopy() => PipelineGraph(
-    nodes: nodes.map((n) => n.deepCopy()).toList(),
-    connections: connections.map((c) => c.deepCopy()).toList(),
-    logicBlocks: logicBlocks.map((b) => b.deepCopy()).toList(),
+    nodes: nodes.map((node) => node.deepCopy()).toList(),
+    connections: connections.map((edge) => edge.deepCopy()).toList(),
+    logicBlocks: logicBlocks.map((block) => block.deepCopy()).toList(),
+    extraFields: extraFields,
   );
 
   Map<String, dynamic> toJson() => {
-    'nodes': nodes.map((n) => n.toJson()).toList(),
-    'connections': connections.map((c) => c.toJson()).toList(),
+    ...PipelineNode.deepCopyMap(extraFields),
+    'nodes': nodes.map((node) => node.toJson()).toList(),
+    'connections': connections.map((edge) => edge.toJson()).toList(),
     if (logicBlocks.isNotEmpty)
-      'logicBlocks': logicBlocks.map((b) => b.toJson()).toList(),
+      'logicBlocks': logicBlocks.map((block) => block.toJson()).toList(),
   };
 
   factory PipelineGraph.fromJson(Map<String, dynamic> json) => PipelineGraph(
-    nodes: (json['nodes'] as List?)
-        ?.map((n) => PipelineNode.fromJson(n as Map<String, dynamic>))
+    nodes: _listField(json, 'nodes')
+        .map((value) => PipelineNode.fromJson(_recordObject(value, 'nodes[]')))
         .toList(),
-    connections: (json['connections'] as List?)
-        ?.map((c) => PipelineConnection.fromJson(c as Map<String, dynamic>))
+    connections: _listField(json, 'connections')
+        .map(
+          (value) => PipelineConnection.fromJson(
+            _recordObject(value, 'connections[]'),
+          ),
+        )
         .toList(),
-    logicBlocks: (json['logicBlocks'] as List?)
-        ?.map((b) => LogicBlock.fromJson(b as Map<String, dynamic>))
+    logicBlocks: _listField(json, 'logicBlocks')
+        .map(
+          (value) => LogicBlock.fromJson(_recordObject(value, 'logicBlocks[]')),
+        )
         .toList(),
+    extraFields: _extraFields(json, {'nodes', 'connections', 'logicBlocks'}),
   );
 }
 

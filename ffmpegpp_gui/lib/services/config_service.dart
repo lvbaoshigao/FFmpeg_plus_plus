@@ -1,13 +1,43 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
+
 import '../models/models.dart';
 import 'ai_credential_store.dart';
 import 'diagnostic_trace.dart';
 
 final _s = Platform.pathSeparator;
+
+/// A failed read never represents an empty library. Partial reads retain every
+/// unsupported record for subsequent saves, even when callers cannot display it.
+enum LibraryLoadState { notLoaded, missing, loaded, partiallyLoaded, failed }
+
+/// Best-effort detection against the last known snapshot, not a cross-process
+/// atomic compare-and-swap: independent processes can still race after the read.
+class LibraryConflictException implements Exception {
+  const LibraryConflictException();
+
+  @override
+  String toString() =>
+      'Config library changed since it was loaded; reload before saving.';
+}
+
+class _LibrarySnapshot {
+  _LibrarySnapshot(this.contents, this.records, this.quarantinedIndices);
+
+  final String? contents;
+  final List<dynamic> records;
+  final Set<int> quarantinedIndices;
+
+  List<Map<String, dynamic>> get entries => [
+    for (var index = 0; index < records.length; index++)
+      if (!quarantinedIndices.contains(index))
+        records[index] as Map<String, dynamic>,
+  ];
+}
 
 class ConfigService {
   ConfigService({
@@ -41,7 +71,23 @@ class ConfigService {
 
   Timer? _saveTimer;
   Future<void>? _saveInFlight;
+  // Loads, writes and recovery share one queue so a failed read cannot race a
+  // pending whole-library replacement. Its tail always succeeds; callers still
+  // receive the error from their own operation.
   Future<void> _librarySave = Future<void>.value();
+  LibraryLoadState _libraryLoadState = LibraryLoadState.notLoaded;
+  Object? _libraryLoadError;
+  _LibrarySnapshot? _librarySnapshot;
+  String? _libraryPath;
+  File? _libraryRecoveryBackup;
+
+  LibraryLoadState get libraryLoadState => _libraryLoadState;
+  Object? get libraryLoadError => _libraryLoadError;
+  int get quarantinedLibraryEntryCount =>
+      _librarySnapshot?.quarantinedIndices.length ?? 0;
+
+  /// Also available if recovery backed up the source but replacement failed.
+  File? get libraryRecoveryBackup => _libraryRecoveryBackup;
   Future<void> _taskHistorySave = Future<void>.value();
   bool _dirty = false;
 
@@ -330,36 +376,120 @@ class ConfigService {
 
   // --- Config Library persistence ---
 
-  Future<List<Map<String, dynamic>>> loadLibrary() async {
+  Future<T> _serializeLibrary<T>(Future<T> Function() operation) {
+    final result = _librarySave.then((_) => operation());
+    _librarySave = result.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return result;
+  }
+
+  static bool _isMissingFile(Object error) =>
+      error is FileSystemException && error.osError?.errorCode == 2;
+
+  static bool _isSupportedLibraryEntry(Map<String, dynamic> entry) {
+    try {
+      // Match the document reader's basic types without requiring a runnable
+      // graph, installed plugins, or a particular export format.
+      for (final key in ['id', 'name', 'description', 'updated_at', 'format']) {
+        if (entry[key] != null && entry[key] is! String) return false;
+      }
+      if (entry['graph'] != null) {
+        if (entry['graph'] is! Map<String, dynamic>) return false;
+        PipelineGraph.fromJson(entry['graph'] as Map<String, dynamic>);
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static _LibrarySnapshot _parseLibrary(String? contents) {
+    if (contents == null) return _LibrarySnapshot(null, [], {});
+    final decoded = jsonDecode(contents);
+    if (decoded is! List<dynamic>) {
+      throw const FormatException('Config library must contain a JSON list.');
+    }
+    final quarantined = <int>{};
+    for (var index = 0; index < decoded.length; index++) {
+      final entry = decoded[index];
+      if (entry is! Map<String, dynamic> || !_isSupportedLibraryEntry(entry)) {
+        quarantined.add(index);
+      }
+    }
+    return _LibrarySnapshot(contents, decoded, quarantined);
+  }
+
+  static Future<_LibrarySnapshot> _readLibrary(File file) async {
+    String? contents;
+    try {
+      // File.exists() can hide access errors as a missing file. Only an actual
+      // ENOENT read is an empty library; directories and denied reads fail.
+      contents = await file.readAsString();
+    } catch (error) {
+      if (!_isMissingFile(error)) rethrow;
+    }
+    return _parseLibrary(contents);
+  }
+
+  void _acceptLibrary(String path, _LibrarySnapshot snapshot) {
+    _libraryPath = path;
+    _librarySnapshot = snapshot;
+    _libraryLoadError = null;
+    _libraryLoadState = snapshot.contents == null
+        ? LibraryLoadState.missing
+        : snapshot.quarantinedIndices.isEmpty
+        ? LibraryLoadState.loaded
+        : LibraryLoadState.partiallyLoaded;
+  }
+
+  void _failLibraryRead(Object error) {
+    _libraryLoadState = LibraryLoadState.failed;
+    _libraryLoadError = error;
+  }
+
+  /// Returns supported records and keeps unsupported records in isolation.
+  /// I/O and whole-file parse failures throw and block saveLibrary until an
+  /// explicit successful load or recoverLibrary. The original is never changed.
+  Future<List<Map<String, dynamic>>> loadLibrary() =>
+      _loadLibrary(strict: false);
+
+  /// Like loadLibrary, but rejects even a partial library. The partial snapshot
+  /// remains isolated and ordinary saves still preserve its unsupported records.
+  Future<List<Map<String, dynamic>>> loadLibraryStrict() =>
+      _loadLibrary(strict: true);
+
+  Future<List<Map<String, dynamic>>> _loadLibrary({
+    required bool strict,
+  }) async {
     final span = _trace?.begin('storage.library_load');
     try {
-      final dir = await _configDir();
-      final file = File('$dir$_s$_libraryFilename');
-      if (!await file.exists()) {
-        span?.finish(
-          success: true,
-          details: {'reason': 'missing', 'itemCount': 0, 'skippedCount': 0},
-        );
-        return [];
-      }
-      final list = jsonDecode(await file.readAsString()) as List<dynamic>;
-      // 逐个验证条目类型（cast 是懒加载的，坏条目会在首次使用时抛 TypeCastError）；
-      // 坏条目只跳过，不能因为一条损坏就把整个配置库丢光。
-      final entries = <Map<String, dynamic>>[];
-      var skippedCount = 0;
-      for (final entry in list) {
-        if (entry is Map<String, dynamic>) {
-          entries.add(entry);
-        } else {
-          skippedCount++;
+      final entries = await _serializeLibrary(() async {
+        final File file;
+        final _LibrarySnapshot snapshot;
+        try {
+          final dir = await _configDir();
+          file = File('$dir$_s$_libraryFilename');
+          snapshot = await _readLibrary(file);
+        } catch (error) {
+          _failLibraryRead(error);
+          rethrow;
         }
-      }
+        _acceptLibrary(file.path, snapshot);
+        if (strict && snapshot.quarantinedIndices.isNotEmpty) {
+          throw const FormatException(
+            'Config library contains isolated unsupported entries.',
+          );
+        }
+        return snapshot.entries;
+      });
       span?.finish(
         success: true,
         details: {
+          'reason': _libraryLoadState.name,
           'itemCount': entries.length,
-          'skippedCount': skippedCount,
-          'totalCount': list.length,
+          'skippedCount': quarantinedLibraryEntryCount,
         },
       );
       return entries;
@@ -369,50 +499,62 @@ class ConfigService {
         error: error,
         details: {'reason': 'read_failed'},
       );
-      return [];
+      rethrow;
     }
   }
 
-  /// Reads the library without converting I/O or JSON errors into an empty list.
-  /// Callers that make destructive decisions must use this variant so a failed
-  /// read cannot be mistaken for a successfully empty library.
-  Future<List<Map<String, dynamic>>> loadLibraryStrict() async {
-    final dir = await _configDir();
-    final file = File('$dir$_s$_libraryFilename');
-    if (!await file.exists()) return [];
-    final decoded = jsonDecode(await file.readAsString());
-    if (decoded is! List<dynamic>) {
-      throw const FormatException('Config library must contain a JSON list.');
+  static _LibrarySnapshot _freezeLibrary(List<Map<String, dynamic>> entries) {
+    final snapshot = _parseLibrary(
+      const JsonEncoder.withIndent('  ').convert(entries),
+    );
+    if (snapshot.quarantinedIndices.isNotEmpty) {
+      throw const FormatException('Cannot save an unsupported config entry.');
     }
-    final entries = <Map<String, dynamic>>[];
-    for (final entry in decoded) {
-      if (entry is! Map<String, dynamic>) {
-        throw const FormatException(
-          'Config library contains an invalid entry.',
-        );
-      }
-      entries.add(entry);
-    }
-    return entries;
+    return snapshot;
   }
 
+  /// Completes only after atomic replacement. Encoding, read and write failures
+  /// throw. Each invocation freezes its payload before joining the shared queue.
+  /// Isolated on-disk records are merged into that payload, including bad maps.
   Future<void> saveLibrary(List<Map<String, dynamic>> entries) async {
     final span = _trace?.begin(
       'storage.library_save',
       details: {'itemCount': entries.length},
     );
     try {
-      // Capture the payload before waiting; callers can keep editing their list.
-      final contents = const JsonEncoder.withIndent('  ').convert(entries);
-      final save = _librarySave.then((_) async {
+      final frozen = _freezeLibrary(entries);
+      await _serializeLibrary(() async {
+        if (_libraryLoadState == LibraryLoadState.failed) {
+          throw StateError(
+            'Config library read failed; reload or recoverLibrary before saving.',
+          );
+        }
         final dir = await _configDir();
-        await _replaceFile(File('$dir$_s$_libraryFilename'), contents);
+        final file = File('$dir$_s$_libraryFilename');
+        final _LibrarySnapshot current;
+        try {
+          current = await _readLibrary(file);
+        } catch (error) {
+          _failLibraryRead(error);
+          rethrow;
+        }
+        final previous = _librarySnapshot;
+        if (_libraryPath == file.path &&
+            previous != null &&
+            previous.contents != current.contents) {
+          throw const LibraryConflictException();
+        }
+        final combined = List<dynamic>.of(frozen.records);
+        for (final index in current.quarantinedIndices) {
+          combined.insert(
+            index < combined.length ? index : combined.length,
+            current.records[index],
+          );
+        }
+        final contents = const JsonEncoder.withIndent('  ').convert(combined);
+        await _replaceFile(file, contents);
+        _acceptLibrary(file.path, _parseLibrary(contents));
       });
-      _librarySave = save.then<void>(
-        (_) {},
-        onError: (Object _, StackTrace _) {},
-      );
-      await save;
       span?.finish(success: true, details: {'itemCount': entries.length});
     } catch (error) {
       span?.finish(
@@ -420,7 +562,57 @@ class ConfigService {
         error: error,
         details: {'reason': 'write_failed', 'itemCount': entries.length},
       );
+      rethrow;
     }
+  }
+
+  /// Explicitly replaces an unreadable/partial library after preserving its
+  /// exact original bytes in a unique recovery directory. A backup failure
+  /// prevents replacement. A replacement failure preserves the backup and the
+  /// source, keeps saving blocked, and can be retried.
+  /// Returns the backup file, or null when the original did not exist.
+  Future<File?> recoverLibrary(List<Map<String, dynamic>> entries) async {
+    final frozen = _freezeLibrary(entries);
+    return _serializeLibrary(() async {
+      try {
+        final dir = await _configDir();
+        final file = File('$dir$_s$_libraryFilename');
+        List<int>? original;
+        try {
+          original = await file.readAsBytes();
+        } catch (error) {
+          if (!_isMissingFile(error)) rethrow;
+        }
+        File? backup;
+        if (original != null) {
+          final backupDir = await file.parent.createTemp('.library-recovery-');
+          backup = File('${backupDir.path}${_s}config_library.json');
+          try {
+            await backup.writeAsBytes(original, flush: true);
+            if (!listEquals(await backup.readAsBytes(), original)) {
+              throw const FileSystemException(
+                'Incomplete library recovery backup',
+              );
+            }
+          } catch (_) {
+            // Only an incomplete backup is disposable. A complete backup must
+            // survive a later replacement failure.
+            try {
+              await backupDir.delete(recursive: true);
+            } catch (_) {}
+            rethrow;
+          }
+          _libraryRecoveryBackup = backup;
+        }
+        await _replaceFile(file, frozen.contents!);
+        _acceptLibrary(file.path, frozen);
+        _libraryRecoveryBackup = backup;
+        return backup;
+      } catch (error) {
+        _failLibraryRead(error);
+        rethrow;
+      }
+    });
   }
 
   // --- 处理队列结果持久化 ---

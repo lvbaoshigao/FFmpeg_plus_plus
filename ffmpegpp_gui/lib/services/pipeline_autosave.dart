@@ -92,29 +92,41 @@ class PipelineAutosave {
     return File('${directory.path}${_sep}draft_$digest.json');
   }
 
-  static File _legacyDraftFile(Directory directory, String key) {
+  static File? _legacyDraftFile(Directory directory, String key) {
     final safe = key.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
-    return File('${directory.path}${_sep}draft_$safe.json');
+    final filename = 'draft_$safe.json';
+    // The old ASCII filename could never exist beyond the component limit.
+    // Skip that fallback without hiding real read errors for bounded paths.
+    if (filename.length > 255) return null;
+    return File('${directory.path}$_sep$filename');
   }
 
   static Future<Map<String, dynamic>?> _readEnvelope(
     File file,
     String key,
   ) async {
+    final List<int> bytes;
     try {
-      if (!await file.exists()) return null;
-      final decoded = jsonDecode(await file.readAsString());
-      if (decoded is! Map<String, dynamic> || decoded['key'] != key) {
-        return null;
-      }
-      return decoded;
-    } catch (_) {
-      return null;
+      bytes = await file.readAsBytes();
+    } catch (error) {
+      if (_isMissingFile(error)) return null;
+      rethrow;
     }
+    // Decode separately so malformed text is distinguishable from an I/O
+    // failure. Loading reports both; clearing can preserve unowned bad text.
+    final decoded = jsonDecode(utf8.decode(bytes));
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Pipeline draft must contain an object');
+    }
+    if (decoded['key'] != key) return null;
+    return decoded;
   }
 
+  static bool _isMissingFile(Object error) =>
+      error is FileSystemException && error.osError?.errorCode == 2;
+
   /// 在调用时冻结完整快照，写入完成前不会替换上一份有效草稿。
-  /// 草稿只是兜底，失败不打断编辑，也不阻断同 key 的后续操作。
+  /// 仅完整写入并原子替换后成功；失败抛出，且不阻断同 key 后续操作。
   static Future<void> save(String key, Map<String, dynamic> graphJson) {
     final String contents;
     try {
@@ -123,73 +135,91 @@ class PipelineAutosave {
         'saved_at': DateTime.now().toIso8601String(),
         'graph': graphJson,
       });
-    } catch (_) {
-      return Future<void>.value();
+    } catch (error, stack) {
+      return Future<void>.error(error, stack);
     }
     return _serialize(key, () async {
+      final directory = await _draftDirectory();
+      await directory.create(recursive: true);
+      final target = _draftFile(directory, key);
+      final temporary = File(
+        '${directory.path}$_sep.pipeline-draft-${_uuid.v4()}.tmp',
+      );
+      var created = false;
       try {
-        final directory = await _draftDirectory();
-        await directory.create(recursive: true);
-        final target = _draftFile(directory, key);
-        final temporary = File(
-          '${directory.path}$_sep.pipeline-draft-${_uuid.v4()}.tmp',
-        );
-        var created = false;
-        try {
-          await temporary.create(exclusive: true);
-          created = true;
-          final writer = writeOverride;
-          if (writer != null) {
-            await writer(temporary, contents);
-          } else {
-            await temporary.writeAsString(contents, flush: true);
-          }
-          if (await temporary.readAsString() != contents) {
-            throw const FileSystemException('Incomplete pipeline draft write');
-          }
-          await temporary.rename(target.path);
-        } finally {
-          if (created) {
-            try {
-              if (await temporary.exists()) await temporary.delete();
-            } catch (_) {}
-          }
+        await temporary.create(exclusive: true);
+        created = true;
+        final writer = writeOverride;
+        if (writer != null) {
+          await writer(temporary, contents);
+        } else {
+          await temporary.writeAsString(contents, flush: true);
         }
-      } catch (_) {}
+        if (await temporary.readAsString() != contents) {
+          throw const FileSystemException('Incomplete pipeline draft write');
+        }
+        await temporary.rename(target.path);
+      } finally {
+        if (created) {
+          try {
+            if (await temporary.exists()) await temporary.delete();
+          } catch (_) {}
+        }
+      }
     });
   }
 
   /// 仅读取原始 key 匹配的草稿；兼容旧版替换字符得到的文件名。
+  /// 无匹配草稿返回 null；真实读取/解析失败抛出，允许调用方明确提示。
   static Future<Map<String, dynamic>?> load(String key) =>
       _serialize(key, () async {
-        try {
-          final directory = await _draftDirectory();
-          for (final file in [
-            _draftFile(directory, key),
-            _legacyDraftFile(directory, key),
-          ]) {
+        final directory = await _draftDirectory();
+        final legacy = _legacyDraftFile(directory, key);
+        Object? readError;
+        StackTrace? readStack;
+        for (final file in [
+          _draftFile(directory, key),
+          if (legacy != null) legacy,
+        ]) {
+          try {
             final envelope = await _readEnvelope(file, key);
-            final graph = envelope?['graph'];
-            if (graph is Map<String, dynamic>) return graph;
+            if (envelope == null) continue;
+            final graph = envelope['graph'];
+            if (graph is! Map<String, dynamic>) {
+              throw const FormatException(
+                'Pipeline draft graph must be an object',
+              );
+            }
+            return graph;
+          } catch (error, stack) {
+            readError ??= error;
+            readStack ??= stack;
           }
-        } catch (_) {}
+        }
+        if (readError != null) Error.throwWithStackTrace(readError, readStack!);
         return null;
       });
 
   /// 清除新旧草稿；旧文件只有原始 key 匹配时才删除，避免删除碰撞项目的草稿。
+  /// 无法解析或确认归属的旧文件保留并跳过；真实读取/删除失败仍抛出。
   static Future<void> clear(String key) => _serialize(key, () async {
+    final directory = await _draftDirectory();
+    final target = _draftFile(directory, key);
     try {
-      final directory = await _draftDirectory();
-      final target = _draftFile(directory, key);
-      try {
-        if (await target.exists()) await target.delete();
-      } catch (_) {}
-      final legacy = _legacyDraftFile(directory, key);
-      if (await _readEnvelope(legacy, key) != null) {
-        try {
-          await legacy.delete();
-        } catch (_) {}
-      }
-    } catch (_) {}
+      await target.delete();
+    } catch (error) {
+      if (!_isMissingFile(error)) rethrow;
+    }
+    final legacy = _legacyDraftFile(directory, key);
+    if (legacy == null) return;
+    final Map<String, dynamic>? envelope;
+    try {
+      envelope = await _readEnvelope(legacy, key);
+    } on FormatException {
+      // An old filename may collide with another key. Corrupt contents cannot
+      // establish ownership, so preserve that file without blocking cleanup.
+      return;
+    }
+    if (envelope != null) await legacy.delete();
   });
 }

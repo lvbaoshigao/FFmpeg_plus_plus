@@ -1,8 +1,9 @@
 # 本地 vendor：liquid_glass_renderer
 
 本目录是 [liquid_glass_renderer](https://pub.dev/packages/liquid_glass_renderer)
-**0.2.0-dev.4** 的副本（MIT，见 `LICENSE`），仅做了下述着色器兼容性修补。
-它不是上游代码的改写版，除着色器外与上游逐字节一致。
+**0.2.0-dev.4** 的副本（MIT，见 `LICENSE`），保留下述着色器兼容性修补。
+为适配 Flutter 3.47 的官方 UI 包，Dart 源码还将 Material 导入迁移到
+`material_ui`；除此之外没有行为改写。
 
 ## 为什么必须 vendor
 

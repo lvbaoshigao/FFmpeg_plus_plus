@@ -15,8 +15,8 @@ topics:
   - effects
 
 environment:
-  sdk: ">=3.0.0 <4.0.0"
-  flutter: ">=3.32.4"
+  sdk: ">=3.13.0 <4.0.0"
+  flutter: ">=3.47.0"
 
 # We only support Platforms that support Impeller.
 platforms:
@@ -30,6 +30,7 @@ dependencies:
     sdk: flutter
   flutter_shaders: ^0.1.3
   logging: ^1.3.0
+  material_ui: ^1.11.1
   meta: ^1.16.0
   motor: ^1.0.1
 

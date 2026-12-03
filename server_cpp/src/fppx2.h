@@ -31,7 +31,10 @@ struct Fppx2Result {
     bool encrypted = false;
     // 导入加密文件但未提供口令时置 true（不是错误）：Dart 弹口令框后带口令重调
     bool needPassword = false;
-    bool isNewFormat = false;           // 自动路由导入时：true = 新版 v2
+    bool isNewFormat = false;           // true for V2 and V3, including direct entry points
+    int formatVersion = 0;              // legacy=1, V2=2, V3=3; unknown before routing=0
+    bool readOnly = false;              // unsupported optional V3 information: retain original file
+    json formatExtensions;              // diagnostic metadata only, never a writable opaque copy
     json graph;                         // 0x01：{nodes, connections, logicBlocks}
     json quickItems;                    // 0x02：[{key, params, enabled}]
     json legacy;                        // 旧格式 mode!=0x01 时的原始载荷
@@ -44,6 +47,7 @@ struct Fppx2Result {
 };
 
 // ── v2 格式 ──
+// params.format_version=3 dispatches to V3; absent/2 retains the frozen V2 wire format.
 // params: {path, mode?, description?, encrypted?, password?, encrypt_algo?,
 //          graph?, quick_items?}
 // encrypted=true 时必须给出非空 password（GUI 侧已二次确认）；
@@ -62,7 +66,7 @@ Fppx2Result fppx2Import(const std::string& path, bool force,
                         const std::string& password = std::string());
 
 // 自动路由导入：按文件头第 5 字节判别新旧格式后分发
-// （0xFF → fppx2Import，否则 → fppxLegacyImport）。结果 isNewFormat 标记来源。
+// （0xFF → V2，0xFE → V3，否则 → legacy）。结果 formatVersion 标记来源。
 // GUI 端不读配置文件的任何字节，路由完全由 C++ 决定。
 Fppx2Result fppxAutoImport(const std::string& path, bool force,
                            const std::string& password = std::string());

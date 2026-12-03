@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Supporting settings typography, in logical pixels before app text scaling.
 abstract final class SettingsTypography {

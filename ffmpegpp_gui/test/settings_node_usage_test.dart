@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'package:ffmpegpp_gui/pages/settings_page.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/services/config_service.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 // Exercise real config transforms and notifications without writing user files.
