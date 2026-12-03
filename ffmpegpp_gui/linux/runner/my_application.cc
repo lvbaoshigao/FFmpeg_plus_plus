@@ -1,4 +1,5 @@
 #include "my_application.h"
+#include "renderer_policy.h"
 
 #include <flutter_linux/flutter_linux.h>
 #include <string>
@@ -107,13 +108,17 @@ static void my_application_activate(GApplication* application) {
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(project, self->dart_entrypoint_arguments);
 
-  // Flutter 3.50 enables Impeller by default on Linux. In headless/remote
-  // sessions without a direct-rendering device this selects Mesa llvmpipe and
-  // can retain hundreds of MiB for CPU-backed GPU surfaces. Keep Impeller on
-  // machines with DRM or proprietary NVIDIA devices; use Skia otherwise.
+  // Keep the existing Impeller compatibility gate: when neither device path
+  // exists, OpenGL uses Skia. Skia/OpenGL can still allocate Mesa llvmpipe GPU
+  // surfaces; disabling Impeller alone does not select CPU software rendering.
+  // main() selects FLUTTER_LINUX_RENDERER=software before GTK only when device
+  // probes confirm no DRM/NVIDIA/WSLg hardware and the user has not chosen a
+  // renderer. Software composition must also disable Impeller when /dev/dri
+  // exists but is empty. Other choices retain the existing compatibility gate.
   const gboolean has_drm = g_file_test("/dev/dri", G_FILE_TEST_IS_DIR);
   const gboolean has_nvidia = g_file_test("/dev/nvidia0", G_FILE_TEST_EXISTS);
-  if (!has_drm && !has_nvidia) {
+  if (ffmpegpp::linux_renderer::ShouldDisableImpeller(
+          g_getenv("FLUTTER_LINUX_RENDERER"), has_drm, has_nvidia)) {
     fl_dart_project_set_enable_impeller(project, FALSE);
   }
 

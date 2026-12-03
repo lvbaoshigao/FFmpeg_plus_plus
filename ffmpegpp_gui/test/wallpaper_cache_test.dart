@@ -11,7 +11,7 @@ void main() {
     final rec = ui.PictureRecorder();
     ui.Canvas(rec).drawRect(const Rect.fromLTWH(0, 0, 2, 2), ui.Paint());
     final pic = rec.endRecording();
-    final img = await pic.toImage(2, 2);
+    final img = (await tester.runAsync(() => pic.toImage(2, 2)))!;
     pic.dispose();
 
     WallpaperBlurCache.image.value = img;
@@ -20,8 +20,11 @@ void main() {
     WallpaperBlurCache.release();
 
     // 核心断言：静态引用必须交还给 GC（否则壁纸移除后会常驻到进程退出）
-    expect(WallpaperBlurCache.image.value, isNull,
-        reason: 'release() 必须清空 image.value');
+    expect(
+      WallpaperBlurCache.image.value,
+      isNull,
+      reason: 'release() 必须清空 image.value',
+    );
     // 源图引用也要一并清掉，否则它会把整屏壁纸钉在 ImageCache 管辖之外
     expect(WallpaperBlurCache.currentFor(img, const Size(100, 100)), isNull);
 

@@ -11,7 +11,7 @@ import '../app.dart';
 import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
 import '../services/image_memory_budget.dart';
-import '../services/wallpaper/wallpaper_import.dart';
+import '../services/static_file_image.dart';
 import '../theme/app_neutral_surface.dart';
 import 'desktop_resize_scope.dart';
 // effectiveGlassSigma / glassTuningOf：开窗预模糊的 σ 必须与 AppCard 开窗
@@ -88,21 +88,12 @@ class _WallpaperViewport extends StatefulWidget {
 class _WallpaperViewportState extends State<_WallpaperViewport> {
   ({String path, Size size, double dpr, bool disableAnimations})? _decodeTarget;
   ImageProvider<Object>? _provider;
-  WallpaperFileSnapshot? _snapshot;
+  WallpaperSnapshotLease? _snapshot;
   int _admissionGeneration = 0;
   String? _fileIdentity;
   StreamSubscription<FileSystemEvent>? _fileWatcher;
 
-  String? _identity() {
-    if (widget.path.isEmpty) return null;
-    try {
-      final stat = File(widget.path).statSync();
-      if (stat.type != FileSystemEntityType.file) return null;
-      return '${widget.path}|${stat.size}|${stat.modified.microsecondsSinceEpoch}|${stat.changed.microsecondsSinceEpoch}';
-    } catch (_) {
-      return null;
-    }
-  }
+  String? _identity() => WallpaperSnapshotCache.identityFor(widget.path);
 
   @override
   void initState() {
@@ -131,30 +122,42 @@ class _WallpaperViewportState extends State<_WallpaperViewport> {
   }
 
   void _admit({bool force = false}) {
+    if (force) WallpaperSnapshotCache.invalidate(widget.path);
     final identity = _identity();
     if (!force && identity == _fileIdentity) return;
     _fileIdentity = identity;
     final previousSnapshot = _snapshot;
     _snapshot = null;
-    if (previousSnapshot != null) unawaited(previousSnapshot.dispose());
-    final previousProvider = _provider;
+    if (previousSnapshot != null) unawaited(previousSnapshot.release());
     _provider = null;
     _decodeTarget = null;
-    if (previousProvider != null) unawaited(previousProvider.evict());
     final generation = ++_admissionGeneration;
     final path = widget.path;
     if (identity == null) return;
+    final immediate = WallpaperSnapshotCache.tryAcquire(path);
+    if (immediate != null) {
+      _snapshot = immediate;
+      return;
+    }
+    final cacheGeneration = WallpaperSnapshotCache.clearGeneration;
     unawaited(
-      WallpaperImportService.snapshotFile(path).then((snapshot) {
+      WallpaperSnapshotCache.acquire(path).then((snapshot) {
         if (!mounted ||
             generation != _admissionGeneration ||
             path != widget.path) {
-          if (snapshot != null) unawaited(snapshot.dispose());
+          if (snapshot != null) unawaited(snapshot.release());
           return;
         }
         if (_identity() != identity) {
-          if (snapshot != null) unawaited(snapshot.dispose());
+          if (snapshot != null) unawaited(snapshot.release());
           setState(() => _admit(force: true));
+          return;
+        }
+        if (snapshot == null &&
+            cacheGeneration != WallpaperSnapshotCache.clearGeneration) {
+          // Clearing cancels pending work, not the visible owner's wallpaper.
+          // Retry on the next build without invalidating another route's load.
+          setState(() => _fileIdentity = null);
           return;
         }
         setState(() => _snapshot = snapshot);
@@ -173,9 +176,8 @@ class _WallpaperViewportState extends State<_WallpaperViewport> {
   void dispose() {
     _admissionGeneration++;
     unawaited(_fileWatcher?.cancel());
-    if (_provider != null) unawaited(_provider!.evict());
     final snapshot = _snapshot;
-    if (snapshot != null) unawaited(snapshot.dispose());
+    if (snapshot != null) unawaited(snapshot.release());
     super.dispose();
   }
 
@@ -572,7 +574,10 @@ final class _BlurRequest {
 
 final class _WallpaperMemoryObserver with WidgetsBindingObserver {
   @override
-  void didHaveMemoryPressure() => WallpaperBlurCache.release();
+  void didHaveMemoryPressure() {
+    WallpaperBlurCache.release();
+    WallpaperSnapshotCache.clear();
+  }
 }
 
 /// 壁纸窗口作用域：把当前壁纸解析为 [ui.Image]（异步，加载完成前
@@ -791,26 +796,13 @@ class _WallpaperWindowScopeState extends State<WallpaperWindowScope> {
 
   void _unsubscribe() {
     _resolveEpoch++;
-    final previous = _resolvedFor;
     final l = _listener;
     if (l != null) _stream?.removeListener(l);
     _stream = null;
     _listener = null;
     _resolvedFor = null;
-    if (previous != null) {
-      unawaited(_evictOldDecode(previous));
-    }
-  }
-
-  // Evict the keep-alive entry, while other live views may still reuse it. Their
-  // ImageInfo handles and ImageStream listeners retain pixels until replacement.
-  static Future<void> _evictOldDecode(ImageProvider provider) async {
-    try {
-      final key = await provider.obtainKey(ImageConfiguration.empty);
-      PaintingBinding.instance.imageCache.evict(key, includeLive: false);
-    } catch (_) {
-      // A failed provider has no decoded keep-alive image to retain.
-    }
+    // Keep the ImageCache entry available to other live routes. The cache's
+    // bounded size and the shared snapshot lease handle eventual reclamation.
   }
 
   /// 把共享缓存里当前可用的预模糊图重新发布给页内玻璃卡（其余字段沿用）。

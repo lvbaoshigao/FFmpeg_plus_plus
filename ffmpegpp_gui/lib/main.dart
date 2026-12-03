@@ -20,6 +20,7 @@ import 'services/integrity.dart';
 import 'services/multi_window.dart';
 // 高刷新率（Android 专用）：在支持 90/120/144Hz 的屏幕上按设置请求最高刷新率
 import 'services/refresh_rate.dart';
+import 'services/static_file_image.dart';
 import 'theme/app_motion_binding.dart';
 // shaderGlassSupported：玻璃 shader 是否被当前后端支持（Skia/Windows 为 false）。
 // 用于门控下面的 shader 预加载，避免在永远走不到 shader 分支的平台上白编译。
@@ -339,6 +340,7 @@ Future<void> _autoTuneGlass(AppState state) async {
 /// 预热壁纸到 ImageCache（共用固定像素预算和解码 key），
 /// 避免进入主界面瞬间解码大图卡顿。
 Future<void> _precacheWallpaper(AppState state) async {
+  WallpaperSnapshotLease? snapshot;
   try {
     final bg = state.config.backgroundImage;
     if (bg.isEmpty || !File(bg).existsSync()) return;
@@ -346,8 +348,12 @@ Future<void> _precacheWallpaper(AppState state) async {
     if (views.isEmpty) return;
     final view = views.first;
     final size = view.physicalSize / view.devicePixelRatio;
+    // Use the same admitted private file as visible viewports. Preloading the
+    // original path created a second decode that could never hit their cache.
+    snapshot = await WallpaperSnapshotCache.acquire(bg);
+    if (snapshot == null || state.config.backgroundImage != bg) return;
     final provider = wallpaperImageProvider(
-      bg,
+      snapshot.path,
       size.width,
       size.height,
       view.devicePixelRatio,
@@ -382,6 +388,8 @@ Future<void> _precacheWallpaper(AppState state) async {
     _startupLog('9b-wallpaper precached');
   } catch (e) {
     _startupLog('9b-wallpaper precache error: $e');
+  } finally {
+    await snapshot?.release();
   }
 }
 
