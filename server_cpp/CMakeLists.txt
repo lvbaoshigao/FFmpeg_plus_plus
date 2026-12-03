@@ -33,6 +33,8 @@ set(SHARED_SOURCES
     src/audit.cpp
     src/ffmpeg_features.cpp
     src/fppx2.cpp
+    src/fppx3.cpp
+    src/fppx3_cbor.cpp
     src/fppx_crypto.cpp
     src/fppx_validate.cpp
     src/fppx_legacy.cpp
@@ -132,6 +134,8 @@ if(FFMPEGPP_BUILD_TESTS)
     add_executable(fppx_test
         tests/fppx_test.cpp
         src/fppx2.cpp
+        src/fppx3.cpp
+        src/fppx3_cbor.cpp
         src/fppx_crypto.cpp
         src/fppx_validate.cpp
         src/fppx_legacy.cpp
@@ -155,6 +159,8 @@ if(FFMPEGPP_BUILD_TESTS)
     add_executable(fppx_import_memory_test
         tests/fppx_import_memory_test.cpp
         src/fppx2.cpp
+        src/fppx3.cpp
+        src/fppx3_cbor.cpp
         src/fppx_crypto.cpp
         src/fppx_validate.cpp
         src/fppx_legacy.cpp
@@ -175,6 +181,32 @@ if(FFMPEGPP_BUILD_TESTS)
     endif()
     add_test(NAME fppx_import_memory_test COMMAND fppx_import_memory_test)
     set_tests_properties(fppx_import_memory_test PROPERTIES TIMEOUT 60)
+    set(FPPX3_TEST_SOURCES src/fppx2.cpp src/fppx3.cpp src/fppx3_cbor.cpp
+        src/fppx_crypto.cpp src/fppx_validate.cpp src/fppx_legacy.cpp
+        src/fppx_gzip.cpp src/node_registry.cpp ${MINIZ_SOURCES})
+    foreach(FPPX3_TEST IN ITEMS fppx3_test fppx3_adversarial_test)
+        if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/${FPPX3_TEST}.cpp")
+            add_executable(${FPPX3_TEST} tests/${FPPX3_TEST}.cpp ${FPPX3_TEST_SOURCES})
+            target_include_directories(${FPPX3_TEST} PRIVATE src include)
+            if(WIN32)
+                target_link_libraries(${FPPX3_TEST} PRIVATE bcrypt)
+            elseif(NOT ANDROID)
+                target_link_libraries(${FPPX3_TEST} PRIVATE pthread)
+            endif()
+            if(MSVC)
+                target_compile_options(${FPPX3_TEST} PRIVATE /W3 /utf-8)
+            else()
+                target_compile_options(${FPPX3_TEST} PRIVATE -Wall)
+            endif()
+            add_test(NAME ${FPPX3_TEST} COMMAND ${FPPX3_TEST})
+            set_tests_properties(${FPPX3_TEST} PROPERTIES TIMEOUT 120)
+        endif()
+    endforeach()
+    if(TARGET fppx3_adversarial_test)
+        # The adversarial suite loads checked-in documentation fixtures at runtime.
+        set_tests_properties(fppx3_adversarial_test PROPERTIES
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
+    endif()
     add_executable(plugin_graph_validation_test tests/plugin_graph_validation_test.cpp
         src/fppx_validate.cpp src/node_registry.cpp)
     target_include_directories(plugin_graph_validation_test PRIVATE src include)

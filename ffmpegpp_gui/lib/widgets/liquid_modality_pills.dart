@@ -1,8 +1,8 @@
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show listEquals, setEquals;
-import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../platform/app_platform.dart';

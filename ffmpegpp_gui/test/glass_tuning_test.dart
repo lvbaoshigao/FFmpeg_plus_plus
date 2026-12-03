@@ -5,9 +5,9 @@ import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/widgets/liquid_glass_fallback.dart';
 import 'package:ffmpegpp_gui/widgets/liquid_modality_pills.dart';
 import 'package:ffmpegpp_gui/widgets/option_menu_bar.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 class _State extends AppState {

@@ -5,8 +5,8 @@ import 'package:ffmpegpp_gui/pages/legacy_pipeline_preview_page.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/services/config_service.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 class _PreviewConfig extends ConfigService {

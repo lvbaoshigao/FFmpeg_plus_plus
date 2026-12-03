@@ -4,8 +4,8 @@ import 'package:ffmpegpp_gui/pages/detached_window_page.dart';
 import 'package:ffmpegpp_gui/services/crash_report_service.dart';
 import 'package:ffmpegpp_gui/services/multi_window.dart';
 import 'package:ffmpegpp_gui/widgets/crash_report_host.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

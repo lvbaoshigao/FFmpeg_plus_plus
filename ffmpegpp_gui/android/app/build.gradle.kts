@@ -46,7 +46,7 @@ android {
         minSdk = 26
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
-        versionName = "6.0.0-beta2"
+        versionName = flutter.versionName
         buildConfigField("String", "OPPO_FLUID_CLOUD_INTENT_NAME", buildConfigString(oppoFluidCloudIntentName))
         buildConfigField("String", "OPPO_FLUID_CLOUD_LAUNCHER_SERVICE_ID", buildConfigString(oppoFluidCloudLauncherServiceId))
         buildConfigField("String", "OPPO_FLUID_CLOUD_SERVICE_ID", buildConfigString(oppoFluidCloudServiceId))

@@ -1,7 +1,7 @@
 import 'package:ffmpegpp_gui/theme/app_motion.dart';
 import 'package:ffmpegpp_gui/theme/app_motion_binding.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 class _MotionTestBinding extends AutomatedTestWidgetsFlutterBinding
     with AppMotionBinding {}

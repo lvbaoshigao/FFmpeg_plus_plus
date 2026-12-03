@@ -4,8 +4,8 @@ import 'package:ffmpegpp_gui/services/task_progress_display.dart';
 import 'package:ffmpegpp_gui/widgets/app_slider.dart';
 import 'package:ffmpegpp_gui/widgets/polygon_morph_loader.dart';
 import 'package:ffmpegpp_gui/widgets/task_card.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 TaskInfo _task({

@@ -27,7 +27,7 @@ on:
       version:
         description: '版本标签（仅用于产物命名，如 6.0.0-beta2）'
         required: false
-        default: '6.0.0-beta2'
+        default: '6.0.0-beta3'
         type: string
       ref:
         description: '要检出的 git 分支或 tag（留空构建上方所选分支的本次提交）'

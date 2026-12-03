@@ -17,7 +17,6 @@ using json = nlohmann::json;
 
 // Bound untrusted JSON before recursive downstream copies and serialization.
 constexpr int kMaxJsonDepth = 128;
-json parseJsonBounded(const uint8_t* data, size_t size);
 
 struct VNode {
     std::string uuid;
@@ -52,6 +51,11 @@ void resolveGenericMediaPorts(VNode& node, const json& params,
 // 由 GUI JSON 节点数组构建 VNode（fileId = 数组序；缺 id/type 记入 errors）
 void buildVNodesFromJson(const json& nodes, std::vector<VNode>& out,
                          std::vector<std::string>& errors, std::vector<std::string>& warnings);
+
+// V3 document checks do not require an executable graph or installed plugins.
+// Unknown semantic types/fields and incomplete but structurally valid graphs survive.
+void validateDocumentStructure(const json& graph, std::vector<std::string>& errors);
+void validateQuickItemsStructure(const json& items, std::vector<std::string>& errors);
 
 // 图语义校验：连线完整性/端口方向/媒体类型/门上限/缺连线/可达性/环
 void validateGraphSemantics(const std::vector<VNode>& nodes, const std::vector<VEdge>& edges,

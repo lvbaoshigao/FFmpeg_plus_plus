@@ -7,8 +7,8 @@ import 'package:ffmpegpp_gui/pages/pipeline_editor_page.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/services/ai_chat_history.dart';
 import 'package:ffmpegpp_gui/theme/app_strings.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 typedef Reply = Map<String, dynamic> Function(int round);

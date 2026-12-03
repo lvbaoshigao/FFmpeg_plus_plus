@@ -13,10 +13,13 @@ class _FppxBackend extends BackendClient {
   _FppxBackend(DiagnosticTrace trace)
     : super(NativeProcessManager(), trace: trace);
 
-  Future<Map<String, dynamic>> Function() reply = () async => {'success': true};
+  Future<Map<String, dynamic>> Function() reply = () async => {
+    'success': true, 'data': {'format_version': 3},
+  };
   bool? lastForce;
   String? lastPassword;
   int? lastMode;
+  int? lastFormatVersion;
   bool legacy = false;
 
   @override
@@ -40,8 +43,10 @@ class _FppxBackend extends BackendClient {
     bool encrypted = false,
     String password = '',
     int encryptAlgo = 0x02,
+    int? formatVersion,
   }) {
     lastMode = mode;
+    lastFormatVersion = formatVersion;
     lastPassword = password;
     return reply();
   }
@@ -96,6 +101,102 @@ void main() {
   tearDown(() {
     PluginNodeCatalog.instance.clear();
     backend.dispose();
+  });
+
+  for (final version in [1, 2, 3]) {
+    test('import exposes container version $version without changing graph metadata', () async {
+      final document = graph.deepCopy()..extraFields['vendor'] = {'revision': 8};
+      backend.reply = () async => {'success': true, 'data': {
+        'format_version': version,
+        'is_new_format': version > 1,
+        'graph': document.toJson(),
+      }};
+      final result = await service.importFile('version.fppx');
+      expect(result.formatVersion, version);
+      expect(result.isNewFormat, version > 1);
+      expect(result.graph!.toJson(), document.toJson());
+    });
+  }
+
+  test('legacy and v2 responses without a version keep their compatibility defaults', () async {
+    for (final modern in [false, true]) {
+      backend.reply = () async => {'success': true, 'data': {'is_new_format': modern}};
+      expect((await service.importFile('old.fppx')).formatVersion, modern ? 2 : 1);
+    }
+  });
+
+  test('read-only extension diagnostics survive import as detached metadata', () async {
+    final extensions = <String, dynamic>{
+      'manifest': {'optional_capabilities': ['future-ui']},
+      'opaque_modules': [{'id': 112, 'version': 4, 'size': 7}],
+    };
+    backend.reply = () async => {'success': true, 'data': {
+      'format_version': 3, 'is_new_format': true, 'read_only': true,
+      'format_extensions': extensions,
+      'graph': {...graph.toJson(), '_fppx3_read_only': true},
+    }};
+    final result = await service.importFile('future.fppx');
+    expect(result.readOnly, isTrue);
+    expect(result.formatExtensions, extensions);
+    extensions['manifest']['optional_capabilities'].add('later');
+    expect(result.formatExtensions['manifest']['optional_capabilities'], ['future-ui']);
+    for (final modern in [false, true]) {
+      final exported = await service.exportGraph(result.graph!, 'future-copy.fppx',
+          description: '', newFormat: modern);
+      expect(exported.success, isFalse);
+      expect(exported.error, contains('read-only'));
+    }
+    expect(backend.legacy, isFalse);
+    expect(backend.lastMode, isNull);
+  });
+
+  for (final reportedVersion in [null, 2, 3]) {
+    test('v3 exports require the backend to confirm version $reportedVersion', () async {
+      backend.reply = () async => {'success': true, 'data': {
+        if (reportedVersion != null) 'format_version': reportedVersion,
+      }};
+      final graphResult = await service.exportGraph(graph, 'graph.fppx',
+          description: '', newFormat: true);
+      final quickResult = await service.exportQuickItems('quick.fppx', description: '', items: []);
+      expect(graphResult.success, reportedVersion == 3);
+      expect(quickResult.success, reportedVersion == 3);
+      if (reportedVersion != 3) {
+        expect(graphResult.error, contains('Backend did not confirm V3'));
+        expect(quickResult.error, contains('Backend did not confirm V3'));
+      }
+      // Explicit V2 and legacy retain their old unversioned response contract.
+      expect((await service.exportGraph(graph, 'v2.fppx', description: '',
+          newFormat: true, formatVersion: 2)).success, isTrue);
+      expect((await service.exportGraph(graph, 'old.fppx', description: '',
+          newFormat: false)).success, isTrue);
+    });
+  }
+
+  test('v3 quick import rejects fields the typed application cannot retain', () {
+    FppxImportResult quick(List<Map<String, dynamic>> items, {int version = 3}) =>
+        FppxImportResult(success: true, formatVersion: version,
+            mode: FppxService.modeQuick, quickItems: items);
+    final known = <String, dynamic>{'key': 'bitrate', 'params': {'bitrate': 192},
+      'title': 'Original title', 'enabled': false};
+    expect(quick([known]).quickImportIssue, isNull);
+    expect(quick([{'key': 'future', 'params': {}}]).quickImportIssue, contains('Unsupported quick item'));
+    expect(quick([{...known, 'future': true}]).quickImportIssue, contains('Unsupported quick fields'));
+    expect(quick([{...known, 'params': {'future': true}}]).quickImportIssue, contains('Unsupported quick parameters'));
+    expect(quick([known, known]).quickImportIssue, contains('Repeated'));
+    expect(quick([{...known, 'params': []}]).quickImportIssue, contains('Invalid'));
+    expect(quick([{'key': 'future'}], version: 2).quickImportIssue, isNull);
+  });
+
+  test('current exports explicitly select v3 while v2 and legacy remain opt-in', () async {
+    await service.exportGraph(graph, 'current.fppx', description: '', newFormat: true);
+    expect(backend.lastFormatVersion, 3);
+    await service.exportQuickItems('quick.fppx', description: '', items: []);
+    expect(backend.lastFormatVersion, 3);
+    await service.exportGraph(graph, 'v2.fppx', description: '', newFormat: true,
+        formatVersion: 2);
+    expect(backend.lastFormatVersion, 2);
+    await service.exportGraph(graph, 'legacy.fppx', description: '', newFormat: false);
+    expect(backend.legacy, isTrue);
   });
 
   for (final mode in ['live-deny', 'snapshot-deny', 'missing-plugin']) {
@@ -320,7 +421,7 @@ void main() {
 
   test('disabled diagnostics retain normal result models', () async {
     trace.setEnabled(false);
-    backend.reply = () async => {'success': true};
+    backend.reply = () async => {'success': true, 'data': {'format_version': 3}};
     expect((await service.importFile('private-path')).success, isTrue);
     expect(
       (await service.exportQuickItems(

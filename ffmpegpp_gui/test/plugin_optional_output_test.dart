@@ -13,8 +13,8 @@ import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/services/config_service.dart';
 import 'package:ffmpegpp_gui/services/graph_executor.dart';
 import 'package:ffmpegpp_gui/widgets/task_card.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import 'plugin_node_test.dart' as fixture;

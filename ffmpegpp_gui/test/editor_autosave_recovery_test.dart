@@ -10,9 +10,9 @@ import 'package:ffmpegpp_gui/services/config_service.dart';
 import 'package:ffmpegpp_gui/services/pipeline_autosave.dart';
 import 'package:ffmpegpp_gui/services/thumbnail_service.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 class _MemoryConfig extends ConfigService {
@@ -96,10 +96,15 @@ void main() {
     nodes: [PipelineNode(id: 'recovered-start', type: PipelineStepType.start)],
   );
 
-  Future<void> openEditor(WidgetTester tester, {bool container = false}) {
+  Future<void> openEditor(WidgetTester tester, {
+    bool container = false,
+    bool template = false,
+    String documentId = 'stable-template',
+    FutureOr<void> Function(PipelineGraph)? onSave,
+  }) {
     final video = VideoFile(
       id: 'new-import-id',
-      filepath: source,
+      filepath: template ? '' : source,
       filename: 'source.mp4',
     );
     state.files[video.id] = video;
@@ -114,6 +119,7 @@ void main() {
           ),
           home: PipelineEditorPage(
             video: video,
+            documentId: template ? documentId : null,
             containerInfo: container
                 ? (
                     name: 'Legacy collection',
@@ -122,7 +128,7 @@ void main() {
                     fileIds: <String>[video.id],
                   )
                 : null,
-            onSave: (_) {},
+            onSave: onSave ?? (_) {},
           ),
         ),
       ),
@@ -150,6 +156,79 @@ void main() {
         'recovered-start',
       ]);
       expect(state.currentGraph!.nodes.single.id, 'recovered-start');
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  });
+
+  testWidgets('template document drafts restore metadata and undo keeps the document', (tester) async {
+    await tester.runAsync(() async {
+      final draft = savedGraph()..extraFields.addAll({
+        'documentId': 'stable-template', 'vendor': {'revision': 9},
+      });
+      await PipelineAutosave.save('document:stable-template', draft.toJson());
+      await openEditor(tester, template: true);
+      await PipelineAutosave.load('document:stable-template');
+      await tester.pump();
+      expect(state.currentGraph!.nodes.single.id, 'recovered-start');
+      state.mcpOnAddNode!('audioVolume', 0, 0);
+      state.mcpOnUndo!();
+      expect(state.currentGraph!.toJson(), draft.toJson());
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  });
+
+  testWidgets('asynchronous save freezes incomplete documents and clears draft only after commit', (tester) async {
+    await tester.runAsync(() async {
+      const key = 'document:stable-template';
+      await PipelineAutosave.save(key, savedGraph().toJson());
+      final committed = Completer<void>();
+      PipelineGraph? snapshot;
+      var calls = 0;
+      await openEditor(tester, template: true, onSave: (graph) async {
+        calls++;
+        snapshot = graph;
+        await committed.future;
+      });
+      await PipelineAutosave.load(key);
+      await tester.pump();
+      final pending = Future<void>.sync(() => state.mcpOnSave!());
+      expect(calls, 1);
+      expect(snapshot!.nodes.single.id, 'recovered-start');
+      expect(snapshot!.nodes, isNot(same(state.currentGraph!.nodes)));
+      expect(await PipelineAutosave.load(key), isNotNull);
+      await expectLater(Future<void>.sync(() => state.mcpOnSave!()), throwsStateError);
+      expect(() => state.mcpOnAddNode!('audioVolume', 0, 0), throwsStateError);
+      expect(calls, 1);
+      committed.complete();
+      await pending;
+      expect(await PipelineAutosave.load(key), isNull);
+      expect(find.byType(PipelineEditorPage), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  });
+
+  testWidgets('failed asynchronous save retains editable graph metadata and recoverable draft', (tester) async {
+    await tester.runAsync(() async {
+      const key = 'document:stable-template';
+      final draft = savedGraph()..extraFields['vendor'] = {'keep': true};
+      await PipelineAutosave.save(key, draft.toJson());
+      final commit = Completer<void>();
+      await openEditor(tester, template: true, onSave: (_) => commit.future);
+      await PipelineAutosave.load(key);
+      await tester.pump();
+      final saving = Future<void>.sync(() => state.mcpOnSave!());
+      final expectedFailure = expectLater(saving, throwsA(isA<FileSystemException>()));
+      commit.completeError(const FileSystemException('disk full'));
+      await expectedFailure;
+      await tester.pump();
+      expect(find.byType(PipelineEditorPage), findsOneWidget);
+      expect(state.currentGraph!.toJson(), draft.toJson());
+      expect(await PipelineAutosave.load(key), draft.toJson());
+      expect(find.textContaining('Save failed'), findsOneWidget);
+      state.mcpOnAddNode!('audioVolume', 0, 0);
+      expect(state.currentGraph!.nodes, hasLength(2));
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     });
@@ -226,9 +305,12 @@ void main() {
         final editedId = action == 'edit'
             ? state.mcpOnAddNode!('audioVolume', 0, 0)
             : null;
-        if (action == 'save') state.mcpOnSave!();
+        final saving = action == 'save'
+            ? Future<void>.sync(() => state.mcpOnSave!())
+            : null;
         releaseWrite.complete();
         await pendingSave;
+        await saving;
         await PipelineAutosave.load(key);
         await tester.pump();
         final ids = state.mcpOnListNodes!().map((node) => node['id']).toList();

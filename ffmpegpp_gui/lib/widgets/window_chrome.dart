@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../platform/app_platform.dart';
@@ -411,13 +411,33 @@ class _WindowChromeButtonState extends State<WindowChromeButton> {
 
   @override
   Widget build(BuildContext context) => AppControl(
+    appearance: AppControlAppearance.flat,
+    overlay: true,
     onTap: widget.onTap,
     onHover: (hovering) => setState(() => _hovering = hovering),
     borderRadius: BorderRadius.circular(8),
-    color: _hovering ? widget.hoverColor ?? widget.color.withAlpha(30) : null,
-    child: SizedBox(
+    // The window owns its system colors; shared controls supply the keyboard
+    // focus ring without tinting the close button's red hover face.
+    overlayColor: WidgetStateProperty.resolveWith((states) {
+      if (states.contains(WidgetState.pressed)) {
+        return _hovering && widget.hoverColor != null
+            ? Colors.white.withAlpha(24)
+            : widget.color.withAlpha(24);
+      }
+      if (states.contains(WidgetState.focused) && !_hovering) {
+        return widget.color.withAlpha(20);
+      }
+      return Colors.transparent;
+    }),
+    child: Ink(
       width: 46,
       height: kWindowChromeHeight,
+      decoration: BoxDecoration(
+        color: _hovering
+            ? widget.hoverColor ?? widget.color.withAlpha(30)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(8),
+      ),
       child: Icon(
         widget.icon,
         size: 16,

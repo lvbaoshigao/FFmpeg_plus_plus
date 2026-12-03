@@ -1,19 +1,19 @@
-import 'dart:ui' show Tristate;
+import 'dart:ui' show PointerDeviceKind, Tristate;
 
 import 'package:ffmpegpp_gui/platform/app_platform.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/theme/mobile_ui.dart';
-import 'package:ffmpegpp_gui/widgets/liquid_glass_mobile_nav.dart';
 import 'package:ffmpegpp_gui/widgets/liquid_glass_lens_navbar.dart';
+import 'package:ffmpegpp_gui/widgets/liquid_glass_mobile_nav.dart';
 import 'package:ffmpegpp_gui/widgets/mobile_bottom_nav.dart';
 import 'package:ffmpegpp_gui/widgets/selection_highlight.dart';
 import 'package:ffmpegpp_gui/widgets/sidebar.dart';
 import 'package:ffmpegpp_gui/widgets/tabler_icon.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_tab_bar/liquid_glass_tab_bar.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 AppState _state(
@@ -292,7 +292,9 @@ void main() {
       expect(ink.splashFactory, NoSplash.splashFactory);
       expect(ink.splashColor, Colors.transparent);
       expect(ink.highlightColor, Colors.transparent);
-      expect(ink.hoverColor, Colors.transparent);
+      expect(ink.hoverColor, isNull, reason: 'retain inherited hover feedback');
+      expect(ink.overlayColor!.resolve({WidgetState.hovered}), isNull);
+      expect(Theme.of(tester.element(item)).hoverColor.a, greaterThan(0));
       expect(
         ink.overlayColor!.resolve({WidgetState.pressed}),
         Colors.transparent,
@@ -310,6 +312,66 @@ void main() {
         tester.getSemantics(item).flagsCollection.isSelected,
         Tristate.isTrue,
       );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'sidebar keeps one selection and keyboard access when collapsed',
+    (tester) async {
+      final state = _state('outline');
+      var selected = 0;
+      await _mount(
+        tester,
+        state,
+        StatefulBuilder(
+          builder: (context, setState) => Align(
+            alignment: Alignment.centerLeft,
+            child: SizedBox(
+              height: 700,
+              child: Sidebar(
+                selectedIndex: selected,
+                onSelected: (index) => setState(() => selected = index),
+              ),
+            ),
+          ),
+        ),
+      );
+      final selection = find.byKey(const ValueKey('sidebar_selection'));
+      expect(selection, findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(Sidebar)).width, 72);
+
+      // Traversal moves from the collapse header to Projects, then Queue.
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      final queue = find.byKey(const ValueKey('sidebar_nav_1'));
+      expect(selected, 1);
+      expect(
+        tester.getSemantics(queue).flagsCollection.isSelected,
+        Tristate.isTrue,
+      );
+      expect(selection, findsOneWidget);
+      expect(tester.getTopLeft(selection).dy, tester.getTopLeft(queue).dy);
+      expect(tester.getSize(selection).height, 40);
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(
+        tester.getCenter(find.byKey(const ValueKey('sidebar_nav_2'))),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        selected,
+        1,
+        reason: 'hover must not move the selected destination',
+      );
+      expect(selection, findsOneWidget);
+      await mouse.removePointer();
       expect(tester.takeException(), isNull);
     },
   );

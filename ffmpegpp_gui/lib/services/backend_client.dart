@@ -447,6 +447,7 @@ class BackendClient {
     bool encrypted = false,
     String password = '',
     int encryptAlgo = 0x02,
+    int? formatVersion,
   }) async {
     return _traceRequest(
       'fppx2_export',
@@ -459,8 +460,9 @@ class BackendClient {
         'encrypt_algo': encryptAlgo,
         'graph': ?graph,
         'quick_items': ?quickItems,
+        'format_version': ?formatVersion,
       }),
-      requestFields: 8,
+      requestFields: formatVersion == null ? 8 : 9,
     );
   }
 

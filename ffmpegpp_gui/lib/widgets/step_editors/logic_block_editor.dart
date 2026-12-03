@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../models/models.dart';
 import '../../theme/app_control_size.dart';
@@ -45,6 +45,7 @@ class _LogicBlockEditorState extends State<LogicBlockEditor> {
   @override
   void initState() {
     super.initState();
+    if (b.type == LogicBlockType.unknown) return;
     // 默认值按「用到才补」写入 —— 老工程里已存在的逻辑块只会带上 count，
     // 这里补的全是新参数，不会覆盖用户已经改过的值。
     p.putIfAbsent('countMode', () => 'fixed');
@@ -198,6 +199,11 @@ class _LogicBlockEditorState extends State<LogicBlockEditor> {
 
   Widget _header(ColorScheme cs) {
     final (IconData icon, String title, String desc) = switch (b.type) {
+      LogicBlockType.unknown => (
+          Icons.help_outline,
+          b.unknownTypeName ?? (zh ? '未知逻辑块' : 'Unknown block'),
+          zh ? '此类型无法执行；原始字段会随文档保存' : 'Execution is unavailable; original fields are preserved when saved',
+        ),
       LogicBlockType.loop => (
           Icons.repeat,
           zh ? '循环' : 'Loop',
@@ -532,6 +538,9 @@ class _LogicBlockEditorState extends State<LogicBlockEditor> {
   Widget _footerBox(ColorScheme cs) {
     final count = b.effectiveCount;
     final text = switch (b.type) {
+      LogicBlockType.unknown => zh
+          ? '未知逻辑块不参与执行，请使用支持该类型的版本'
+          : 'This block cannot run; use a version that supports its type',
       LogicBlockType.loop => zh
           ? '循环 $count 次将生成 $count 个输出文件（中间产物会在任务结束时清理）'
           : 'Looping $count times produces $count output files (intermediates are cleaned up)',

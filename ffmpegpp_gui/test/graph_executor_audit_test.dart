@@ -129,6 +129,10 @@ void main() {
       'output2',
     ]);
     graph.connections.removeWhere((edge) => edge.id == 'branch');
+    expect(GraphExecutor.validateDocument(graph), isEmpty);
+    expect(GraphExecutor.validateGraph(graph), isNotEmpty);
+    expect(GraphExecutor.resolvePlans(graph), isEmpty);
+    graph.nodes.removeWhere((node) => node.id == 'output2');
     expect(GraphExecutor.resolvePlans(graph).map((p) => p.outputNode!.id), [
       'output',
     ]);

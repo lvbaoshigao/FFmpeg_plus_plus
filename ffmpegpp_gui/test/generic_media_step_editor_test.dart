@@ -1,7 +1,7 @@
 import 'package:ffmpegpp_gui/models/models.dart';
 import 'package:ffmpegpp_gui/widgets/step_editors/generic_step_editor.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
   testWidgets('generic media type is selected with the shared dropdown', (

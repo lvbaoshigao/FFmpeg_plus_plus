@@ -3,8 +3,8 @@ import 'dart:ui' as ui;
 
 import 'package:ffmpegpp_gui/widgets/polygon_morph_loader.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 // Captured from PolyMorph.sample(t) in both reference SVG scripts. The scripts
 // produce identical vertices, including the loop correction in the last 2 steps.

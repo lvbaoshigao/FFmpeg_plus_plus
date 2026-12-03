@@ -1263,9 +1263,6 @@ class PluginVersionConstraint {
   String toString() => value;
 }
 
-typedef NodeDefinition = PluginNodeDefinition;
-typedef PluginField = PluginFieldDefinition;
-
 Never _fail(String message) => throw FormatException(message);
 void _keys(Map<String, dynamic> value, Set<String> allowed, String path) {
   for (final key in value.keys) {

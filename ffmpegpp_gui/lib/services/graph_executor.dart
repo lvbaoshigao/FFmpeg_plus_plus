@@ -131,8 +131,241 @@ class GraphExecutor {
 
   // ── 验证 ──
 
-  static List<String> validateGraph(PipelineGraph graph) {
+  /// Validate the editable document, independent of installed plugins and
+  /// execution readiness. Empty/incomplete graphs and future semantics can be
+  /// saved; malformed identities, references and scalar values cannot.
+  static List<String> validateDocument(PipelineGraph graph) {
     final errors = <String>[];
+    final nodeIds = <String>{};
+    final edgeIds = <String>{};
+    final blockIds = <String>{};
+    var values = 0;
+    var overBudget = false;
+    void value(dynamic item, String path, [int depth = 0]) {
+      if (overBudget) return;
+      if (++values > 1000000) {
+        errors.add('Document exceeds 1000000 values');
+        overBudget = true;
+        return;
+      }
+      if (depth > 128) {
+        errors.add('$path exceeds maximum nesting depth 128');
+      } else if (item == null || item is String || item is bool) {
+        return;
+      } else if (item is num) {
+        if (!item.isFinite) errors.add('$path must be finite');
+      } else if (item is List) {
+        for (var i = 0; i < item.length; i++) {
+          value(item[i], '$path[$i]', depth + 1);
+        }
+      } else if (item is Map) {
+        for (final entry in item.entries) {
+          if (entry.key is! String) {
+            errors.add('$path must use string object keys');
+          } else {
+            value(entry.value, '$path.${entry.key}', depth + 1);
+          }
+        }
+      } else {
+        errors.add(
+          '$path must contain only JSON scalar, array or object values',
+        );
+      }
+    }
+
+    void identity(String id, Set<String> seen, String path) {
+      if (id.isEmpty) errors.add('$path must be a non-empty string');
+      if (!seen.add(id)) errors.add('$path duplicates ID "$id"');
+    }
+
+    for (final node in graph.nodes) {
+      identity(node.id, nodeIds, 'node.id');
+      if (node.type == PipelineStepType.unknown && node.unknownTypeName == '') {
+        errors.add('node.type must be a non-empty string');
+      }
+      if (!node.x.isFinite || !node.y.isFinite) {
+        errors.add('node ${node.id} x/y must be finite');
+      }
+      if (node.rawTypeId != null &&
+          node.rawTypeId is! String &&
+          node.rawTypeId is! int) {
+        errors.add(
+          'node ${node.id} type_id must be an integer or exact string',
+        );
+      }
+      value(node.params, 'node ${node.id}.params');
+      value(node.extraFields, 'node ${node.id}.extraFields');
+    }
+    for (final edge in graph.connections) {
+      identity(edge.id, edgeIds, 'connection.id');
+      if (!nodeIds.contains(edge.fromNodeId)) {
+        errors.add(
+          'connection ${edge.id} references missing source ${edge.fromNodeId}',
+        );
+      }
+      if (!nodeIds.contains(edge.toNodeId)) {
+        errors.add(
+          'connection ${edge.id} references missing target ${edge.toNodeId}',
+        );
+      }
+      if (edge.kind.isEmpty) {
+        errors.add(
+          'connection ${edge.id} kind must be a non-empty string',
+        );
+      }
+      if (edge.order != null && edge.order! < 0) {
+        errors.add(
+          'connection ${edge.id} order must be a non-negative integer',
+        );
+      }
+      value(edge.extraFields, 'connection ${edge.id}.extraFields');
+    }
+    for (final block in graph.logicBlocks) {
+      identity(block.id, blockIds, 'logicBlock.id');
+      if (block.type == LogicBlockType.unknown && block.unknownTypeName == '') {
+        errors.add('logicBlock.type must be a non-empty string');
+      }
+      if (![
+        block.x,
+        block.y,
+        block.width,
+        block.height,
+      ].every((number) => number.isFinite)) {
+        errors.add('logicBlock ${block.id} geometry must be finite');
+      }
+      for (final child in block.childNodeIds) {
+        if (!nodeIds.contains(child)) {
+          errors.add(
+            'logicBlock ${block.id} references missing node $child',
+          );
+        }
+      }
+      final selections = block.params['selections'];
+      if (block.type == LogicBlockType.selectiveLoop &&
+          block.params.containsKey('selections')) {
+        if (selections is! List) {
+          errors.add(
+            'logicBlock ${block.id}.params.selections must be an array of objects',
+          );
+        } else {
+          for (final selection in selections) {
+            if (selection is! Map) {
+              errors.add(
+                'logicBlock ${block.id}.params.selections[] must be an object',
+              );
+            } else if (selection.containsKey('nodeId')) {
+              final id = selection['nodeId'];
+              if (id is! String || !nodeIds.contains(id)) {
+                errors.add(
+                  'logicBlock ${block.id}.params.selections references missing node $id',
+                );
+              }
+            }
+          }
+        }
+      }
+      value(block.params, 'logicBlock ${block.id}.params');
+      value(block.extraFields, 'logicBlock ${block.id}.extraFields');
+    }
+    value(graph.extraFields, 'graph.extraFields');
+    return errors;
+  }
+
+  static List<String> _semanticErrors(PipelineGraph graph) {
+    final errors = <String>[];
+    if (graph.extraFields.containsKey('_fppx3_read_only') &&
+        graph.extraFields['_fppx3_read_only'] != false) {
+      errors.add('Read-only FPPX document contains unsupported capabilities or extensions; execution is unavailable');
+    }
+    for (final node in graph.nodes) {
+      if (node.type == PipelineStepType.mediaCompress &&
+          !mediaCompressionLevels.contains(node.params['level'] ?? 'balanced')) {
+        errors.add('体积压缩: 压缩程度必须为 light / balanced / strong');
+      }
+      if (node.type == PipelineStepType.unknown) {
+        errors.add(
+          '未知节点 ${node.id}: ${node.rawTypeId ??
+                      node.unknownTypeId ??
+                      node.unknownTypeName ??
+                      'unknown'}，无法执行（可以保存或导出）',
+        );
+      }
+      if (node.gateType != null && node.gate == null) {
+        errors.add('未知逻辑门 gateType: ${node.gateType!}，无法执行');
+      }
+      if (node.type == PipelineStepType.plugin) {
+        final reason = node.pluginUnavailableReason;
+        if (reason != null) errors.add(reason);
+        if (node.gateType != null) errors.add('插件媒体节点不能冒充逻辑门');
+      }
+    }
+    for (final block in graph.logicBlocks) {
+      if (block.type == LogicBlockType.unknown) {
+        errors.add(
+          '未知逻辑块类型 ${block.unknownTypeName ?? 'unknown'} (${block.id})，无法执行',
+        );
+        continue;
+      }
+      void enumValue(String key, Iterable<String> allowed) {
+        if (block.params.containsKey(key) &&
+            !allowed.contains(block.params[key])) {
+          errors.add(
+            '逻辑块 ${block.id} 不支持 $key=${block.params[key]}',
+          );
+        }
+      }
+
+      void integer(String key, {int? min, int? max}) {
+        if (!block.params.containsKey(key)) return;
+        final number = block.params[key];
+        if (number is! num ||
+            !number.isFinite ||
+            number != number.truncateToDouble() ||
+            (min != null && number < min) ||
+            (max != null && number > max)) {
+          errors.add('逻辑块 ${block.id} 的 $key 必须为有效范围内的整数');
+        }
+      }
+
+      enumValue('onError', const ['stop', 'continue']);
+      integer('retries', min: 0, max: 10);
+      if (block.params.containsKey('accumulate') &&
+          block.params['accumulate'] is! bool) {
+        errors.add('逻辑块 ${block.id} 的 accumulate 必须为布尔值');
+      }
+      if (block.isRepeating) {
+        enumValue('countMode', const ['count', 'fixed', 'range']);
+        enumValue('mode', const ['all', 'manual', 'random']);
+        integer('count', min: 1, max: 10000);
+        integer('from');
+        integer('to');
+        integer('step', min: 1);
+      }
+      if (block.type == LogicBlockType.condition) {
+        enumValue(
+          'condField',
+          LogicConditionField.values.map((item) => item.name),
+        );
+        enumValue('condOp', LogicConditionOp.values.map((item) => item.name));
+        enumValue('condElse', const ['skip', 'stop']);
+        if (block.params.containsKey('condValue') &&
+            block.params['condValue'] is! String) {
+          errors.add('逻辑块 ${block.id} 的 condValue 必须为字符串');
+        }
+      }
+    }
+    for (final edge in graph.connections) {
+      final error = GraphConnectionPolicy.metadataError(edge);
+      if (error != null) errors.add(error);
+    }
+    return errors;
+  }
+
+  static List<String> validateGraph(PipelineGraph graph) {
+    final errors = validateDocument(graph);
+    if (errors.isNotEmpty) return errors;
+    errors.addAll(_semanticErrors(graph));
+    if (errors.isNotEmpty) return errors;
     if (graph.nodes.isEmpty) {
       errors.add('画布为空，请添加节点');
       return errors;
@@ -142,30 +375,6 @@ class GraphExecutor {
     final outputNodes = graph.nodes.where((n) => n.type == PipelineStepType.output && !n.isGate).toList();
     final gateNodes = graph.nodes.where((n) => n.isGate).toList();
     final index = _GraphIndex(graph);
-
-    // 未知节点（新版 .fppx 强制导入的占位类型）无法翻译成 ffmpeg 步骤，
-    // 阻止执行但允许编辑/保存/原样导出
-    final unknownNodes = graph.nodes.where((n) => n.type == PipelineStepType.unknown).toList();
-    for (final node in unknownNodes) {
-      errors.add('程序找不到ID为${node.unknownTypeId ?? '?'}节点的具体含义，无法执行转码'
-          '（可以保存或导出该配置，但不能用于任务）');
-    }
-
-    for (final node in graph.nodes.where((n) => n.type == PipelineStepType.plugin)) {
-      final reason = node.pluginUnavailableReason;
-      if (reason != null) errors.add(reason);
-      if (node.gateType != null) errors.add('插件媒体节点不能冒充逻辑门');
-    }
-
-    for (final node in graph.nodes.where(
-      (n) => n.type == PipelineStepType.mediaCompress,
-    )) {
-      if (!mediaCompressionLevels.contains(
-        node.params['level'] ?? 'balanced',
-      )) {
-        errors.add('体积压缩: 压缩程度必须为 light / balanced / strong');
-      }
-    }
 
     if (startNodes.isEmpty) errors.add('缺少源文件节点');
     if (outputNodes.isEmpty) errors.add('缺少输出节点');
@@ -622,16 +831,18 @@ class GraphExecutor {
       // effectiveCount：分组 / 条件块恒为 1；循环块按「固定次数」或「区间」折算。
       // 原实现直接读 params['count']，区间模式下会永远得到 10（或任何残留值）。
       step.loopCount = block.effectiveCount;
-      step.loopMode = block.params['mode'] as String? ?? 'all';
+      step.loopMode = block.isRepeating ? block.params['mode'] as String? ?? 'all' : null;
       step.blockId = block.id; // [FIX B1] 展平阶段按块身份分组
-      step.selection = (block.params['selections'] as List?)
-          ?.map((m) => m is Map ? m['nodeId'] as String? : null)
-          .whereType<String>().toList() ?? const [];
+      step.selection = block.type == LogicBlockType.selectiveLoop
+          ? (block.params['selections'] as List?)
+              ?.map((m) => m is Map ? m['nodeId'] as String? : null)
+              .whereType<String>().toList() ?? const []
+          : const [];
       step.accumulate = block.accumulate;
       step.errorPolicy = block.errorPolicy;
       step.retries = block.retries;
-      step.loopIndexBase = block.iterationBase;
-      step.loopIndexStep = block.iterationStep;
+      step.loopIndexBase = block.isRepeating ? block.iterationBase : 1;
+      step.loopIndexStep = block.isRepeating ? block.iterationStep : 1;
       if (block.type == LogicBlockType.condition) {
         step.condField = block.conditionField;
         step.condOp = block.conditionOp;
@@ -658,6 +869,7 @@ class GraphExecutor {
   // ── 解析所有执行计划 ──
 
   static List<ExecutionPlan> resolvePlans(PipelineGraph graph) {
+    if (validateGraph(graph).isNotEmpty) return [];
     final plans = <ExecutionPlan>[];
     final index = _GraphIndex(graph);
     // 逻辑门是控制流节点，不参与媒体数据流，不计入独立任务
@@ -940,6 +1152,8 @@ class GraphExecutor {
         ..addAll(warnings);
       return null;
     }
+    final validationErrors = validateGraph(plan.graph);
+    if (validationErrors.isNotEmpty) return fail(validationErrors.join("; "));
     // Plans can outlive a catalog/settings change; snapshots cannot waive live rules.
     for (final connection in plan.graph.connections) {
       final from = index.nodesById[connection.fromNodeId];

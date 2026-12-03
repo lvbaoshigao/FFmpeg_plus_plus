@@ -4,6 +4,18 @@ import '../plugins/plugin_manifest.dart';
 /// Shared host policy for drag, AI/MCP, imported graphs and execution.
 /// Only the enabled catalog supplies plugin restrictions; snapshots are display-only.
 class GraphConnectionPolicy {
+  /// Persist future port metadata, but do not silently execute a graph whose
+  /// named port routing has no implementation in this executor.
+  static String? metadataError(PipelineConnection edge) {
+    if (edge.fromPort != null || edge.toPort != null) {
+      return 'Named connection ports are not supported for execution: ${edge.id}';
+    }
+    if (edge.kind != 'data' && edge.kind != 'control') {
+      return 'Unknown connection kind: ${edge.kind}';
+    }
+    return null;
+  }
+
   static String categoryOf(PipelineNode node) {
     if (node.isGate) return 'control';
     if (node.type == PipelineStepType.start) return 'source';
@@ -40,7 +52,6 @@ class GraphConnectionPolicy {
     return null;
   }
 
-
   /// Edge-local checks also used by the indexed whole-graph validator.
   static String? endpointError(
     PipelineNode from,
@@ -48,6 +59,13 @@ class GraphConnectionPolicy {
     String kind, {
     bool zh = false,
   }) {
+    if (from.type == PipelineStepType.unknown ||
+        to.type == PipelineStepType.unknown) {
+      return 'Unknown node types cannot be connected for execution.';
+    }
+    if ((from.isGate && from.gate == null) || (to.isGate && to.gate == null)) {
+      return 'Unknown gate type cannot be connected for execution.';
+    }
     if (from.id == to.id) return 'Self connections are not allowed.';
     final restriction = restrictionError(from, to);
     if (restriction != null) return restriction;

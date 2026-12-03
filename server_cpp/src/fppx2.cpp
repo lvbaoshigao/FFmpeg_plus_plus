@@ -15,6 +15,7 @@
 #endif
 
 #include "fppx2_format.h"
+#include "fppx3.h"
 #include "fppx_atomic_file.h"
 #include "fppx_crypto.h"
 #include "fppx_gzip.h"
@@ -33,6 +34,20 @@ namespace fd = fppx_detail;
 // ═══════════════════════════════════════════════
 
 namespace {
+
+// V2 interpretation remains frozen. Information it cannot represent on a new
+// export is diagnosed as read-only, rather than silently lost during migration.
+void markV2ReadOnly(Fppx2Result& result, const std::string& reason) {
+    result.readOnly = true;
+    if (!result.formatExtensions.is_object())
+        result.formatExtensions = {{"source_format_version", 2}, {"reasons", json::array()},
+                                   {"opaque_modules", json::array()}};
+    auto& reasons = result.formatExtensions["reasons"];
+    if (reasons.size() < 64 && std::find(reasons.begin(), reasons.end(), json(reason)) == reasons.end()) {
+        fd::reserveImportBytes(2048);
+        reasons.push_back(reason);
+    }
+}
 
 // GUI 传来的是 UTF-8 路径；Windows 文件 API 需要宽字符才能正确处理中文路径
 std::filesystem::path utf8ToPath(const std::string& p) {
@@ -251,7 +266,7 @@ bool parseIndexPayload(const uint8_t* p, size_t n, size_t fileSize,
         if (out[i].size == 0) return false;
         // 用 64 位求和不回绕：否则恶意条目（size≈0xFFFFFFF0）可让上一条的
         // offset+size 在 32 位下回绕，从而骗过“偏移严格递增且不重叠”这条校验。
-        if (out[i].offset < static_cast<uint64_t>(out[i - 1].offset) + out[i - 1].size)
+        if (out[i].offset != static_cast<uint64_t>(out[i - 1].offset) + out[i - 1].size)
             return false;
     }
     // 规则 6：末条恰好收在文件末尾，且必须是 0xFF 结尾模块
@@ -560,9 +575,11 @@ bool parseNodeGraph(const std::vector<uint8_t>& payload, bool force, Fppx2Result
                 r.errors.push_back("连线块大小异常（节点 " + std::to_string(fid) + "）");
                 return false;
             }
-            if (bs > need)
+            if (bs > need) {
+                markV2ReadOnly(r, "connection_block_extension");
                 r.warnings.push_back("连线块含未知扩展数据（" +
-                                     std::to_string(bs - static_cast<uint32_t>(need)) + " 字节），已跳过");
+                                     std::to_string(bs - static_cast<uint32_t>(need)) + " 字节），仅可读取");
+            }
             fd::reserveImportBytes(static_cast<size_t>(k) * 1024);
             for (uint32_t p = 0; p < k; ++p) {
                 if ((p & 255u) == 0) fd::checkImportCancelled();
@@ -594,6 +611,13 @@ bool parseNodeGraph(const std::vector<uint8_t>& payload, bool force, Fppx2Result
             return false;
         }
 
+        if (!attr.is_object() || (attr.contains("params") && !attr["params"].is_object())) {
+            r.errors.push_back("节点属性必须是对象，且 params 必须是对象");
+            return false;
+        }
+        for (const auto& item : attr.items())
+            if (item.key() != "id" && item.key() != "params" && item.key() != "x" && item.key() != "y")
+                markV2ReadOnly(r, "node_attribute_extension");
         size_t consumed = rd.pos() - recStart;
         if (consumed != recSize) {
             r.errors.push_back("节点记录大小不一致（声明 " + std::to_string(recSize) + "，实际 " +
@@ -770,6 +794,15 @@ bool parseNodeGraph(const std::vector<uint8_t>& payload, bool force, Fppx2Result
             r.errors.push_back("逻辑块 JSON 解析失败");
             return false;
         }
+        if (!lb.is_object() || (lb.contains("params") && !lb["params"].is_object())) {
+            r.errors.push_back("逻辑块必须是对象，且 params 必须是对象");
+            return false;
+        }
+        for (const auto& item : lb.items())
+            if (item.key() != "id" && item.key() != "type" && item.key() != "name" &&
+                item.key() != "params" && item.key() != "x" && item.key() != "y" &&
+                item.key() != "width" && item.key() != "height" && item.key() != "child_ids")
+                markV2ReadOnly(r, "logic_block_extension");
         // 文件里是 child_ids（文件 ID），转回 GUI 的 childNodeIds（UUID）
         json guiLb = lb;
         json childUuids = json::array();
@@ -789,6 +822,7 @@ bool parseNodeGraph(const std::vector<uint8_t>& payload, bool force, Fppx2Result
         guiLb["childNodeIds"] = childUuids;
         lbs.push_back(guiLb);
     }
+    if (rd.remaining() != 0) markV2ReadOnly(r, "node_payload_trailing_extension");
     json normBlocks = fd::validateLogicBlocks(lbs, uuidToFile, vnodes, r.errors);
 
     // 连线 → GUI JSON（形状与 PipelineConnection.fromJson 对齐）
@@ -835,6 +869,14 @@ bool parseQuickItems(const std::vector<uint8_t>& payload, Fppx2Result& r) {
             r.errors.push_back("第 " + std::to_string(i + 1) + " 个参数项 JSON 解析失败");
             return false;
         }
+        if (!item.is_object() || (item.contains("params") && !item["params"].is_object()) ||
+            (item.contains("enabled") && !item["enabled"].is_boolean())) {
+            r.errors.push_back("快速参数项必须是对象，params 必须是对象且 enabled 必须是布尔值");
+            return false;
+        }
+        for (const auto& field : item.items())
+            if (field.key() != "key" && field.key() != "params" && field.key() != "enabled")
+                markV2ReadOnly(r, "quick_item_extension");
         std::string key = item.value("key", std::string(""));
         if (key.empty()) {
             r.errors.push_back("参数项缺少 key（第 " + std::to_string(i + 1) + " 项）");
@@ -847,6 +889,7 @@ bool parseQuickItems(const std::vector<uint8_t>& payload, Fppx2Result& r) {
                      {"enabled", item.value("enabled", true)}};
         r.quickItems.push_back(norm);
     }
+    if (rd.remaining() != 0) markV2ReadOnly(r, "quick_payload_trailing_extension");
     return true;
 }
 
@@ -864,6 +907,9 @@ json Fppx2Result::toJson() const {
     j["encrypted"] = encrypted;
     j["need_password"] = needPassword;
     j["is_new_format"] = isNewFormat;
+    j["format_version"] = formatVersion;
+    j["read_only"] = readOnly;
+    j["format_extensions"] = formatExtensions;
     j["graph"] = graph;
     j["quick_items"] = quickItems;
     j["legacy"] = legacy;
@@ -875,7 +921,23 @@ json Fppx2Result::toJson() const {
 }
 
 Fppx2Result fppx2Export(const json& params) {
+    if (params.is_object() && params.contains("format_version") && params["format_version"] == 3 &&
+        params["format_version"].is_number_integer()) return fppx3Export(params);
     Fppx2Result r;
+    r.formatVersion = 2;
+    r.isNewFormat = true;
+    if (!params.is_object() || (params.contains("format_version") &&
+        (!params["format_version"].is_number_integer() || params["format_version"] != 2))) {
+        r.errors.push_back("不支持的 format_version（仅支持整数 2 或 3）");
+        return r;
+    }
+    if ((params.contains("read_only") && params["read_only"] != false) ||
+        (params.contains("format_extensions") && !params["format_extensions"].empty()) ||
+        (params.contains("graph") && params["graph"].is_object() &&
+         params["graph"].contains(FPPX3_READ_ONLY_KEY) && params["graph"][FPPX3_READ_ONLY_KEY] != false)) {
+        r.errors.push_back("只读扩展不能安全重新保存，请保留原文件");
+        return r;
+    }
     std::string path = params.value("path", std::string(""));
     if (path.empty()) {
         r.errors.push_back("缺少保存路径 path");
@@ -894,6 +956,10 @@ Fppx2Result fppx2Export(const json& params) {
     const int mode = rawMode.get<int>();
     r.mode = mode;
     r.description = params.value("description", std::string(""));
+    if (r.description.size() > FPPX3_MAX_DESCRIPTION_BYTES) {
+        r.errors.push_back("描述超过 1MiB 上限");
+        return r;
+    }
     r.encrypted = params.value("encrypted", false);
     // 介绍（0x01 载荷）按原始字节写入文件：非合法 UTF-8 一律拒绝，
     // 不让乱码字节进入存档（GUI 侧 JSON 通道理论上是合法 UTF-8，此为防线）
@@ -956,6 +1022,20 @@ Fppx2Result fppx2Export(const json& params) {
             return r;
         }
         const json& graph = params["graph"];
+        for (const auto& node : graph["nodes"]) {
+            if (!node.is_object() || (node.contains("params") && !node["params"].is_object())) {
+                r.errors.push_back("节点必须是对象，且 params 必须是对象");
+                return r;
+            }
+        }
+        if (graph.contains("logicBlocks") && graph["logicBlocks"].is_array()) {
+            for (const auto& block : graph["logicBlocks"]) {
+                if (!block.is_object() || (block.contains("params") && !block["params"].is_object())) {
+                    r.errors.push_back("逻辑块必须是对象，且 params 必须是对象");
+                    return r;
+                }
+            }
+        }
         std::vector<fd::VNode> vnodes;
         fd::buildVNodesFromJson(graph["nodes"], vnodes, r.errors, r.warnings);
         if (!r.errors.empty()) return r; // 节点缺 id/type 等硬错误，直接拒绝
@@ -1016,6 +1096,11 @@ Fppx2Result fppx2Export(const json& params) {
         const json& items = params["quick_items"];
         itemW.u32(static_cast<uint32_t>(items.size()));
         for (const auto& item : items) {
+            if (!item.is_object() || (item.contains("params") && !item["params"].is_object()) ||
+                (item.contains("enabled") && !item["enabled"].is_boolean())) {
+                r.errors.push_back("快速参数项必须是对象，params 必须是对象且 enabled 必须是布尔值");
+                return r;
+            }
             std::string key = item.value("key", std::string(""));
             if (key.empty()) {
                 r.errors.push_back("快速参数项缺少 key");
@@ -1171,6 +1256,8 @@ Fppx2Result fppx2Import(const std::string& path, bool force, const std::string& 
     fd::ImportScope importScope;
     Fppx2Result r;
     r.importBudgetLease = importScope.lease();
+    r.formatVersion = 2;
+    r.isNewFormat = true;
     fd::checkImportCancelled();
     r.forced = force;
     if (path.find('\0') != std::string::npos) {
@@ -1432,6 +1519,9 @@ Fppx2Result fppx2Import(const std::string& path, bool force, const std::string& 
                 break;
             }
             default: {
+                markV2ReadOnly(r, "unknown_module");
+                fd::reserveImportBytes(2048);
+                r.formatExtensions["opaque_modules"].push_back({{"id", m.id}, {"size", sz}});
                 r.warnings.push_back("遇到未知模块 0x" + hexByte(m.id) +
                                      "（可能由更高版本软件创建），已跳过 " + std::to_string(sz) +
                                      " 字节");
@@ -1522,11 +1612,17 @@ Fppx2Result fppx2Import(const std::string& path, bool force, const std::string& 
     // 累积，不会让上面的 parse 返回 false。旧代码无条件置 success=true，
     // 结果是"校验不通过"的配置被当成正常导入，GUI 静默应用一张残缺的图。
     if (!r.errors.empty()) return r;
+    if (r.readOnly) {
+        if (r.graph.is_object()) r.graph[FPPX3_READ_ONLY_KEY] = true;
+        r.warnings.push_back("V2 文件包含不能安全重存的扩展，仅可读取；请保留原文件");
+    }
     fd::checkImportCancelled();
     r.success = true;
     return r;
 } catch (const fd::ImportResourceError& e) {
     Fppx2Result r;
+    r.formatVersion = 2;
+    r.isNewFormat = true;
     r.errors.push_back(e.what());
     return r;
 }
@@ -1556,9 +1652,10 @@ Fppx2Result fppxAutoImport(const std::string& path, bool force,
             return r;
         }
     }
-    Fppx2Result r = (header[4] == FPPX2_MARKER) ? fppx2Import(path, force, password)
+    Fppx2Result r = header[4] == FPPX3_MARKER ? fppx3Import(path, force, password)
+                    : header[4] == FPPX2_MARKER ? fppx2Import(path, force, password)
                                                : fppxLegacyImport(path);
-    r.isNewFormat = (header[4] == FPPX2_MARKER);
+    r.isNewFormat = (header[4] == FPPX2_MARKER || header[4] == FPPX3_MARKER);
     return r;
 } catch (const fd::ImportResourceError& e) {
     Fppx2Result r;

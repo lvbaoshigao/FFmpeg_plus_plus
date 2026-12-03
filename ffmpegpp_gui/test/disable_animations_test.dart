@@ -9,8 +9,8 @@ import 'package:ffmpegpp_gui/services/native_process.dart';
 import 'package:ffmpegpp_gui/theme/app_motion.dart';
 import 'package:ffmpegpp_gui/theme/app_page_transitions.dart';
 import 'package:ffmpegpp_gui/widgets/polygon_morph_loader.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 class _MemoryConfigService extends ConfigService {

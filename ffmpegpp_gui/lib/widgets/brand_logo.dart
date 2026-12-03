@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// ════════════════════════════════════════════════════════════════════
 /// AI 提供商 / 模型品牌 logo（本地 SVG，无网络依赖）

@@ -1,7 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
@@ -26,9 +26,9 @@ import '../widgets/liquid_glass_mobile_nav.dart';
 import '../widgets/liquid_modality_pills.dart';
 import '../widgets/masonry_grid.dart';
 import '../widgets/mobile_glass_pill.dart';
+import '../widgets/mobile_nav_scope.dart' show mobileNavClearanceOf;
 import '../widgets/mobile_top_bar.dart';
 import '../widgets/mobile_ui.dart';
-import '../widgets/mobile_nav_scope.dart' show mobileNavClearanceOf;
 import '../widgets/model_editor_sheet.dart';
 import '../widgets/option_menu_bar.dart';
 import '../widgets/toast.dart';

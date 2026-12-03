@@ -9,9 +9,9 @@ import 'package:ffmpegpp_gui/services/fppx2_service.dart';
 import 'package:ffmpegpp_gui/services/native_process.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 PipelineGraph _graph(String prefix) => PipelineGraph(
@@ -41,6 +41,9 @@ PipelineGraph _graph(String prefix) => PipelineGraph(
 class _MigrationBackend extends BackendClient {
   _MigrationBackend() : super(NativeProcessManager());
   bool newFormat = false;
+  int importVersion = 2;
+  bool readOnly = false;
+  int? exportedVersion;
   int currentExports = 0;
   int legacyExports = 0;
   final imported = _graph('imported');
@@ -55,6 +58,8 @@ class _MigrationBackend extends BackendClient {
     'success': true,
     'data': {
       'is_new_format': newFormat,
+      'format_version': newFormat ? importVersion : 1,
+      'read_only': readOnly,
       'mode': FppxService.modeNodeEditor,
       'graph': imported.toJson(),
       'description': 'Legacy fixture',
@@ -71,8 +76,10 @@ class _MigrationBackend extends BackendClient {
     bool encrypted = false,
     String password = '',
     int encryptAlgo = 0x02,
+    int? formatVersion,
   }) async {
     currentExports++;
+    exportedVersion = formatVersion;
     exportedGraph = graph;
     return {
       'success': false,
@@ -103,6 +110,8 @@ class _MemoryConfig extends ConfigService {
     ..pillStyle = 'gray';
   @override
   AppConfig get config => fixture;
+  @override
+  Future<void> update(AppConfig Function(AppConfig) transform) async { transform(fixture); }
   @override
   void dispose() {}
 }
@@ -239,11 +248,17 @@ void main() {
         findsNothing,
       );
       expect(find.textContaining('Beta'), findsNothing);
-      await tester.tap(find.byTooltip('Export Config'));
-      await _settle(tester);
-      await tester.tap(find.widgetWithText(FilledButton, 'Export'));
-      await _settle(tester);
+      await tester.runAsync(() async {
+        await tester.tap(find.byTooltip('Export Config'));
+        await _settle(tester);
+        await tester.tap(find.widgetWithText(FilledButton, 'Export'));
+        for (var i = 0; i < 20 && state.native.currentExports == 0; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        await _settle(tester);
+      });
       expect(state.native.currentExports, 1);
+      expect(state.native.exportedVersion, 3);
       expect(state.native.legacyExports, 0);
       expect(
         (state.native.exportedGraph!['nodes'] as List).map(
@@ -254,6 +269,44 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('V3 import retains root metadata through editing and undo', (tester) async {
+    final state = await _mount(tester);
+    state.native.newFormat = true;
+    state.native.importVersion = 3;
+    state.native.imported.extraFields['metadata'] = {'future': [1, true, null]};
+    await tester.tap(find.byTooltip('Load Config'));
+    await _settle(tester);
+    state.mcpOnAddNode!('audioVolume', 0, 0);
+    state.mcpOnUndo!();
+    // Export observes the complete current document after import and undo.
+    await tester.runAsync(() async {
+      await tester.tap(find.byTooltip('Export Config'));
+      await _settle(tester);
+      await tester.tap(find.widgetWithText(FilledButton, 'Export'));
+      for (var i = 0; i < 20 && state.native.currentExports == 0; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await _settle(tester);
+    });
+    expect(state.native.exportedVersion, 3);
+    expect(state.native.exportedGraph!['metadata'], {'future': [1, true, null]});
+    expect(_ids(state), {'imported-in', 'imported-out'});
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('read-only V3 import preserves the existing editable document', (tester) async {
+    final state = await _mount(tester);
+    final original = _ids(state);
+    state.native.newFormat = true;
+    state.native.importVersion = 3;
+    state.native.readOnly = true;
+    await tester.tap(find.byTooltip('Load Config'));
+    await _settle(tester);
+    expect(_ids(state), original);
+    expect(find.textContaining('read-only'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'current-format imports open for editing without a legacy conversion prompt',

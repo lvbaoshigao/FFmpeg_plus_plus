@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'glass_panel.dart';
 
@@ -72,59 +72,6 @@ class _NodeEditorPanelFrameState extends State<NodeEditorPanelFrame> {
         );
       },
     ),
-  );
-}
-
-class NodeEditorPanelSection extends StatefulWidget {
-  const NodeEditorPanelSection({
-    super.key,
-    required this.header,
-    required this.child,
-    required this.expanded,
-    required this.headerHeight,
-  });
-
-  final Widget header;
-  final Widget child;
-  final bool expanded;
-  final double headerHeight;
-
-  @override
-  State<NodeEditorPanelSection> createState() => _NodeEditorPanelSectionState();
-}
-
-class _NodeEditorPanelSectionState extends State<NodeEditorPanelSection> {
-  double _bodyHeight = 160;
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      if (widget.expanded) {
-        _bodyHeight = math.max(0, constraints.maxHeight - widget.headerHeight);
-      }
-      return Column(
-        children: [
-          SizedBox(height: widget.headerHeight, child: widget.header),
-          Expanded(
-            child: ClipRect(
-              child: OverflowBox(
-                alignment: Alignment.topCenter,
-                minHeight: _bodyHeight,
-                maxHeight: _bodyHeight,
-                child: Visibility(
-                  visible: widget.expanded,
-                  maintainState: true,
-                  child: ExcludeFocus(
-                    excluding: !widget.expanded,
-                    child: widget.child,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      );
-    },
   );
 }
 

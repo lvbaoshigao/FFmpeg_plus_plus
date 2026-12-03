@@ -3,8 +3,8 @@ import 'dart:async';
 import 'package:ffmpegpp_gui/pages/queue_page.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/services/system_monitor.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 Map<String, dynamic> _stats(double cpu) => {

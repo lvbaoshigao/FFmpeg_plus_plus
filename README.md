@@ -5,7 +5,7 @@
 **基于节点工作流的跨平台音视频与图像处理应用**
 
 [![Platform](https://img.shields.io/badge/platform-Windows%20|%20Linux%20|%20macOS%20|%20Android-blue?logo=flutter)](https://flutter.dev)
-[![Flutter](https://img.shields.io/badge/Flutter-3.44+-02569B?logo=flutter)](https://flutter.dev)
+[![Flutter](https://img.shields.io/badge/Flutter-3.47+-02569B?logo=flutter)](https://flutter.dev)
 [![C++](https://img.shields.io/badge/C++-17-00599C?logo=cplusplus)](https://isocpp.org)
 [![FFmpeg](https://img.shields.io/badge/FFmpeg-8.0-007808?logo=ffmpeg)](https://ffmpeg.org)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
@@ -187,7 +187,7 @@ FFmpeg++ 内置 MCP HTTP 服务器（**默认关闭**），向兼容 AI 客户�
 
 ### 环境要求
 
-- [Flutter SDK](https://flutter.dev) 3.44+
+- [Flutter SDK](https://flutter.dev) 3.47+
 - [CMake](https://cmake.org) 3.20+
 - **Windows**：Visual Studio 2022/2025（C++ 桌面开发负载）、[Inno Setup](https://jrsoftware.org/isinfo.php) 6+
 - **Linux**：`cmake g++ libgtk-3-dev pkg-config ninja-build`
@@ -243,7 +243,7 @@ FFmpeg_plus_plus/
 
 | 层级 | 技术 |
 |------|------|
-| UI 框架 | Flutter 3.44 · Material Design 3 |
+| UI 框架 | Flutter 3.47 · Material Design 3 |
 | 状态管理 | Provider（ChangeNotifier） |
 | 后端 | C++17 共享库（dll / so / dylib），Dart FFI 加载 |
 | 处理引擎 | FFmpeg 8.0 / ffprobe（子进程） |

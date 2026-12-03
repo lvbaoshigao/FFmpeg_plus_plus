@@ -18,7 +18,7 @@ concurrency:
 # Release 名共 5 处，改版本要逐处找，漏一处就出现「文件名 5.31 而包内
 # Version 仍是 5.30」的不一致。
 env:
-  APP_VERSION: '6.0.0-beta2'
+  APP_VERSION: '6.0.0-beta3'
   # 全平台锁定同一 Flutter 版本，原因：
   #   1) 保证同一 Release 里各平台产物来自同一 Flutter，
   #      避免「stable 发了新版 → x64 平台已 3.51、arm64 平台还是 3.50」；

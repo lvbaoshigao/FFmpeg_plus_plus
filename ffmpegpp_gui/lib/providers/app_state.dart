@@ -904,7 +904,7 @@ class AppState extends ChangeNotifier {
             }
             return Map<String, dynamic>.from(data);
           }),
-          appVersion: '6.0.0-beta2',
+          appVersion: '6.0.0-beta3',
           localeProvider: () => config.language,
         );
         _plugins = manager;
@@ -5486,7 +5486,8 @@ class AppState extends ChangeNotifier {
     _currentPipelineGraph = g;
   }
 
-  VoidCallback? mcpOnClearAll, mcpOnUndo, mcpOnRedo, mcpOnSave;
+  VoidCallback? mcpOnClearAll, mcpOnUndo, mcpOnRedo;
+  FutureOr<void> Function()? mcpOnSave;
   bool Function(String nodeId, Map<String, dynamic> params)? mcpOnModifyNode;
   String Function(String type, double x, double y)? mcpOnAddNode;
   String Function(String gateType, double x, double y)? mcpOnAddGate;
@@ -5929,7 +5930,7 @@ class AppState extends ChangeNotifier {
           'result': {
             'protocolVersion': negotiated,
             'capabilities': {'tools': {}, 'resources': {}},
-            'serverInfo': {'name': 'ffmpegpp', 'version': '6.0.0-beta2'},
+            'serverInfo': {'name': 'ffmpegpp', 'version': '6.0.0-beta3'},
           },
         };
       // MCP 规范要求的心跳：客户端定期 ping 判定连接存活，
@@ -6442,8 +6443,12 @@ class AppState extends ChangeNotifier {
         return ('Redo executed', false);
       case 'save':
         if (mcpOnSave == null) return (noEditor, true);
-        mcpOnSave!();
-        return ('Save executed', false);
+        try {
+          await mcpOnSave!();
+          return ('Save completed', false);
+        } catch (error) {
+          return ('Error: Save failed: $error', true);
+        }
       case 'list_directory':
         final path = args['path'] as String? ?? '.';
         try {

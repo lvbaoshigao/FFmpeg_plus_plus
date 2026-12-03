@@ -4,8 +4,8 @@ import 'package:ffmpegpp_gui/theme/app_accent_surface.dart';
 import 'package:ffmpegpp_gui/theme/app_neutral_surface.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/widgets/app_alert_dialog.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 主行动按钮不能再是「整块饱和主题色 + 无描边」：琥珀 / 亮黄主题下那会变成
 /// 一块没有边界的荧光色板（用户反馈：按钮始终是黄色的，而且没有任何边框）。
@@ -101,7 +101,9 @@ void main() {
       expect(_saturation(background), lessThan(0.5));
     });
 
-    test('picker confirm buttons share the same tinted surface', () {
+    testWidgets('picker confirm buttons retain their actual Material border', (
+      tester,
+    ) async {
       for (final theme in [AppTheme.dark(), AppTheme.light()]) {
         final accent = AppAccentSurface.fromScheme(theme.colorScheme);
         for (final picker in [
@@ -110,8 +112,33 @@ void main() {
         ]) {
           expect(picker.backgroundColor!.resolve({}), accent.fill);
           expect(picker.foregroundColor!.resolve({}), accent.foreground);
-          final shape = picker.shape!.resolve({})! as RoundedRectangleBorder;
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: theme,
+              home: Scaffold(
+                body: Center(
+                  child: TextButton(
+                    style: picker,
+                    onPressed: () {},
+                    child: const Text('Confirm'),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final material = tester.widget<Material>(
+            find
+                .descendant(
+                  of: find.byType(TextButton),
+                  matching: find.byType(Material),
+                )
+                .first,
+          );
+          expect(material.color, accent.fill);
+          final shape = material.shape! as OutlinedBorder;
           expect(shape.side.color, accent.border);
+          expect(shape.side.width, 1);
         }
       }
     });

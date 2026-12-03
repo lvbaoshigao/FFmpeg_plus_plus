@@ -100,6 +100,12 @@ class FppxService {
       return _finishImport(span, FppxImportResult(
         success: true,
         isNewFormat: data['is_new_format'] == true,
+        formatVersion: (data['format_version'] as num?)?.toInt() ??
+            (data['is_new_format'] == true ? 2 : 1),
+        readOnly: data['read_only'] == true,
+        formatExtensions: data['format_extensions'] is Map<String, dynamic>
+            ? PipelineNode.deepCopyMap(data['format_extensions'] as Map<String, dynamic>)
+            : const {},
         mode: (data['mode'] as num?)?.toInt() ?? 0,
         description: (data['description'] as String?) ?? '',
         encrypted: data['encrypted'] == true,
@@ -118,11 +124,11 @@ class FppxService {
 
   // ── 导出 ──
 
-  /// 导出节点图为 .fppx。[newFormat]=true 走新版 v2 二进制，false 走旧版。
-  /// C++ 端写盘前完整校验（张冠李戴/连线/环/媒体类型等），失败不落盘。
+  /// 导出节点图为 .fppx。[newFormat]=true 默认走 V3 全二进制，false 保持旧版。
+  /// C++ 写盘前校验：V3 验证文档结构，V2/legacy 保持原有运行约束。
   ///
   /// [encrypted] 仅对 [newFormat]=true 有效；旧版会直接拒收（结构上无位置放）。
-  /// 加密范围只有数据区（模块 0x03），介绍文本与各类元数据保持明文。
+  /// V3 加密整个文档模块序列（含介绍与 manifest）；旧 V2 仅加密数据区。
   Future<FppxExportResult> exportGraph(
     PipelineGraph graph,
     String path, {
@@ -131,6 +137,7 @@ class FppxService {
     bool encrypted = false,
     String password = '',
     int encryptAlgo = algoAes256Cbc,
+    int formatVersion = 3,
   }) async {
     return _traceExport('fppx.export_graph', {
       'mode': modeNodeEditor,
@@ -139,9 +146,15 @@ class FppxService {
       'nodeCount': graph.nodes.length,
     }, () async {
       final graphJson = graph.toJson();
+      if (graphJson.containsKey('_fppx3_read_only') && graphJson['_fppx3_read_only'] != false) {
+        return const FppxExportResult(success: false,
+          error: 'This document contains unsupported extensions and is read-only',
+          errors: ['This document contains unsupported extensions and is read-only']);
+      }
       final resp = newFormat
           ? await backend.fppx2Export(path,
               mode: modeNodeEditor,
+              formatVersion: formatVersion,
               description: description,
               graph: graphJson,
               encrypted: encrypted,
@@ -150,7 +163,7 @@ class FppxService {
           : await backend.fppxLegacyExport(
               path, graph: graphJson, description: description);
 
-      return _toExportResult(resp);
+      return _toExportResult(resp, expectedFormatVersion: newFormat ? formatVersion : null);
     });
   }
 
@@ -162,6 +175,7 @@ class FppxService {
     bool encrypted = false,
     String password = '',
     int encryptAlgo = algoAes256Cbc,
+    int formatVersion = 3,
   }) async {
     return _traceExport('fppx.export_quick', {
       'mode': modeQuick,
@@ -171,12 +185,13 @@ class FppxService {
     }, () async {
       final resp = await backend.fppx2Export(path,
           mode: modeQuick,
+          formatVersion: formatVersion,
           description: description,
           quickItems: items,
           encrypted: encrypted,
           password: password,
           encryptAlgo: encryptAlgo);
-      return _toExportResult(resp);
+      return _toExportResult(resp, expectedFormatVersion: formatVersion);
     });
   }
 
@@ -243,8 +258,13 @@ class FppxService {
     });
   }
 
-  FppxExportResult _toExportResult(Map<String, dynamic> resp) {
+  FppxExportResult _toExportResult(Map<String, dynamic> resp, {int? expectedFormatVersion}) {
     final data = (resp['data'] as Map<String, dynamic>?) ?? const {};
+    if (resp['success'] == true && expectedFormatVersion == 3 && data['format_version'] != 3) {
+      const error = '后端未确认 FPPX V3，请更新后端后重试 (Backend did not confirm V3).';
+      return FppxExportResult(success: false, error: error, errors: const [error],
+          warnings: _strList(data['warnings']));
+    }
     return FppxExportResult(
       success: resp['success'] == true,
       error: (resp['error'] as String?) ?? _strList(data['errors']).firstOrNull,
@@ -265,6 +285,9 @@ class FppxImportResult {
   /// 这不是错误（[error] 为空、[errors] 为空）。
   final bool needPassword;
   final bool isNewFormat;
+  final int formatVersion;
+  final bool readOnly;
+  final Map<String, dynamic> formatExtensions;
   final int mode;
   final String description;
   final bool encrypted;
@@ -280,6 +303,9 @@ class FppxImportResult {
     this.error,
     this.needPassword = false,
     this.isNewFormat = false,
+    this.formatVersion = 1,
+    this.readOnly = false,
+    this.formatExtensions = const {},
     this.mode = 0,
     this.description = '',
     this.encrypted = false,
@@ -290,6 +316,45 @@ class FppxImportResult {
     this.unknownTypeIds = const [],
     this.forced = false,
   });
+
+  bool get isReadOnlyDocument => readOnly ||
+      (graph?.extraFields.containsKey('_fppx3_read_only') == true &&
+          graph!.extraFields['_fppx3_read_only'] != false);
+
+  /// V3 quick documents may enter the typed quick editor only when every
+  /// field and operation can be retained through its application/export path.
+  String? get quickImportIssue {
+    if (formatVersion < 3 || mode != FppxService.modeQuick) return null;
+    const fields = {'key', 'params', 'enabled', 'title', 'title_zh', 'title_en'};
+    const parameters = <String, Set<String>>{
+      'compress': {'codec', 'preset', 'format', 'quality'},
+      'bitrate': {'crf', 'bitrate'},
+      'crop': {'w', 'h', 'x', 'y'},
+      'rotate': {'angle'},
+      'subtitle': {'subtitle_path', 'index'},
+      'resize': {'w', 'h', 'fit'},
+      'convert_format': {'format'},
+      'filters': {'brightness', 'contrast', 'saturation'},
+      'sample_rate': {'rate'},
+      'watermark': {}, 'channels': {}, 'normalize': {},
+    };
+    final seen = <String>{};
+    for (final item in quickItems) {
+      final key = item['key'];
+      if (key is! String || !parameters.containsKey(key)) return 'Unsupported quick item: $key';
+      if (!seen.add(key)) return 'Repeated quick item cannot be represented safely: $key';
+      final unknown = item.keys.where((field) => !fields.contains(field)).toList();
+      if (unknown.isNotEmpty) return 'Unsupported quick fields in $key: ${unknown.join(', ')}';
+      try { QuickConfigItem.fromJson(item); }
+      catch (_) { return 'Invalid quick item fields: $key'; }
+      final params = item['params'];
+      if (params is Map) {
+        final unknownParams = params.keys.where((field) => !parameters[key]!.contains(field)).toList();
+        if (unknownParams.isNotEmpty) return 'Unsupported quick parameters in $key: ${unknownParams.join(', ')}';
+      }
+    }
+    return null;
+  }
 
   /// 是否需要弹"强制导入"确认框（存在未知节点类型且尚未确认）。
   bool get needsForceConfirm => success && graph == null && unknownTypeIds.isNotEmpty;

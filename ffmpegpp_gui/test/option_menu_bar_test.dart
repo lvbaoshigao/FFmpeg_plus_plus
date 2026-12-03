@@ -1,9 +1,10 @@
+import 'package:ffmpegpp_gui/theme/app_control_style.dart';
 import 'package:ffmpegpp_gui/theme/mobile_visual_theme.dart';
 import 'package:ffmpegpp_gui/widgets/option_menu_bar.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// OptionMenuBar / ScaleMenuButton 的键盘与浮层定位回归。
 ///
@@ -22,6 +23,282 @@ List<OptionItem<String>> _items() => const [
 ];
 
 void main() {
+  group('dropdown sizing and menu hierarchy', () {
+    Finder triggerInk() => find
+        .descendant(
+          of: find.byType(CompositedTransformTarget),
+          matching: find.byType(InkWell),
+        )
+        .first;
+
+    testWidgets(
+      'compact numeric trigger hugs its value; form width stays expanded',
+      (tester) async {
+        Future<void> pump(bool expand) => tester.pumpWidget(
+          _host(
+            SizedBox(
+              width: 104,
+              child: OptionMenuBar<int>(
+                value: 1,
+                expand: expand,
+                triggerHeight: 34,
+                items: [for (var i = 1; i <= 8; i++) OptionItem(i, '$i')],
+                onChanged: (_) {},
+              ),
+            ),
+          ),
+        );
+        await pump(true);
+        expect(tester.getSize(triggerInk()).width, 104);
+        await pump(false);
+        final triggerRect = tester.getRect(triggerInk());
+        final slotRect = tester.getRect(find.byType(OptionMenuBar<int>));
+        expect(triggerRect.width, lessThan(72));
+        expect(triggerRect.height, 34);
+        expect(triggerRect.right, slotRect.right);
+        await tester.tap(find.text('1'));
+        await tester.pumpAndSettle();
+        expect(tester.getSize(find.byType(ListView)).width, lessThan(104));
+        final rows = tester.widgetList<AppControl>(
+          find.descendant(
+            of: find.byType(ListView),
+            matching: find.byType(AppControl),
+          ),
+        );
+        expect(rows, isNotEmpty);
+        expect(
+          rows.every((row) => row.appearance == AppControlAppearance.flat),
+          isTrue,
+        );
+        await tester.drag(find.byType(ListView), const Offset(0, -500));
+        await tester.pumpAndSettle();
+        expect(find.text('8').hitTestable(), findsOneWidget);
+        final list = tester.getRect(find.byType(ListView));
+        final last = tester.getRect(find.text('8'));
+        expect(last.top, greaterThanOrEqualTo(list.top));
+        expect(last.bottom, lessThanOrEqualTo(list.bottom));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'menus align to logical start and action end in both directions',
+      (tester) async {
+        for (final direction in TextDirection.values) {
+          for (final actionMenu in [false, true]) {
+            await tester.pumpWidget(const SizedBox.shrink());
+            await tester.pumpWidget(
+              MaterialApp(
+                builder: (context, child) =>
+                    Directionality(textDirection: direction, child: child!),
+                home: Scaffold(
+                  body: Center(
+                    child: actionMenu
+                        ? ScaleMenuButton<String>(
+                            icon: Icons.more_vert,
+                            items: _items(),
+                            onSelected: (_) {},
+                          )
+                        : SizedBox(
+                            width: 195,
+                            child: OptionMenuBar<String>(
+                              value: 'alpha',
+                              expand: false,
+                              items: _items(),
+                              onChanged: (_) {},
+                            ),
+                          ),
+                  ),
+                ),
+              ),
+            );
+            final trigger = tester.getRect(triggerInk());
+            await tester.tap(
+              actionMenu ? find.byIcon(Icons.more_vert) : find.text('Alpha'),
+            );
+            await tester.pumpAndSettle();
+            final panel = tester.getRect(find.byType(ListView));
+            final alignRight = actionMenu == (direction == TextDirection.ltr);
+            expect(
+              alignRight ? panel.right : panel.left,
+              closeTo(alignRight ? trigger.right : trigger.left, 0.01),
+            );
+            expect(tester.takeException(), isNull);
+          }
+        }
+      },
+    );
+
+    testWidgets('compact trigger works in an unbounded toolbar row', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _host(
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              OptionMenuBar<int>(
+                value: 1,
+                expand: false,
+                items: const [OptionItem(1, '1'), OptionItem(2, '2')],
+                onChanged: (_) {},
+              ),
+              const Text('Tasks'),
+            ],
+          ),
+        ),
+      );
+      expect(tester.getSize(triggerInk()).width, lessThan(72));
+      await tester.tap(find.text('1'));
+      await tester.pumpAndSettle();
+      expect(find.text('2').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    for (final scale in [1.0, 1.5, 2.0]) {
+      testWidgets(
+        'compact appearance selector and full menu fit at text scale $scale',
+        (tester) async {
+          tester.view.physicalSize = const Size(360, 700);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+          for (final direction in TextDirection.values) {
+            await tester.pumpWidget(const SizedBox.shrink());
+            await tester.pumpWidget(
+              MaterialApp(
+                builder: (context, child) => Directionality(
+                  textDirection: direction,
+                  child: MediaQuery(
+                    data: MediaQuery.of(
+                      context,
+                    ).copyWith(textScaler: TextScaler.linear(scale)),
+                    child: child!,
+                  ),
+                ),
+                home: Scaffold(
+                  body: Align(
+                    alignment: direction == TextDirection.ltr
+                        ? Alignment.bottomRight
+                        : Alignment.bottomLeft,
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: SizedBox(
+                        width: 195,
+                        child: OptionMenuBar<String>(
+                          value: 'liquid',
+                          expand: false,
+                          triggerHeight: 36,
+                          triggerMaxLines: 2,
+                          items: const [
+                            OptionItem('liquid', '液态玻璃'),
+                            OptionItem(
+                              'theme',
+                              '跟随主题（不透明）',
+                              icon: Icons.palette_outlined,
+                            ),
+                            OptionItem(
+                              'glass',
+                              'Theme-tinted frosted glass',
+                              subtitle: 'A longer semantic description',
+                            ),
+                          ],
+                          onChanged: (_) {},
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+            final inkRect = tester.getRect(triggerInk());
+            expect(inkRect.width, lessThan(195));
+            final text = tester.renderObject<RenderParagraph>(
+              find.text('液态玻璃'),
+            );
+            expect(text.didExceedMaxLines, isFalse);
+            if (scale == 1) expect(inkRect.height, 36);
+            await tester.tap(find.text('液态玻璃'));
+            await tester.pumpAndSettle();
+            final panel = tester.getRect(find.byType(ListView));
+            expect(panel.left, greaterThanOrEqualTo(12));
+            expect(panel.right, lessThanOrEqualTo(348));
+            expect(panel.bottom, lessThanOrEqualTo(inkRect.top));
+            final longText = tester.renderObject<RenderParagraph>(
+              find.text('跟随主题（不透明）'),
+            );
+            expect(longText.didExceedMaxLines, isFalse);
+            expect(tester.takeException(), isNull);
+          }
+        },
+      );
+    }
+
+    testWidgets(
+      'measured menu grows for text overrides without clipping the final keyboard choice',
+      (tester) async {
+        tester.view.physicalSize = const Size(340, 430);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        var scale = 1.0;
+        late StateSetter refresh;
+        int? picked;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: StatefulBuilder(
+              builder: (context, setState) {
+                refresh = setState;
+                return MediaQuery(
+                  data: MediaQuery.of(context).copyWith(
+                    textScaler: TextScaler.linear(scale),
+                    boldText: true,
+                  ),
+                  child: Scaffold(
+                    body: Align(
+                      alignment: Alignment.topRight,
+                      child: SizedBox(
+                        width: 84,
+                        child: OptionMenuBar<int>(
+                          value: 0,
+                          expand: false,
+                          items: [
+                            for (var i = 0; i < 24; i++)
+                              OptionItem(i, 'Choice $i'),
+                          ],
+                          onChanged: (value) => picked = value,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+        await tester.tap(find.text('Choice 0'));
+        await tester.pumpAndSettle();
+        final originalWidth = tester.getSize(find.byType(ListView)).width;
+        refresh(() => scale = 2);
+        await tester.pumpAndSettle();
+        expect(
+          tester.getSize(find.byType(ListView)).width,
+          greaterThan(originalWidth),
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pumpAndSettle();
+        expect(find.text('Choice 23').hitTestable(), findsOneWidget);
+        final last = tester.getRect(find.text('Choice 23'));
+        final list = tester.getRect(find.byType(ListView));
+        expect(last.top, greaterThanOrEqualTo(list.top));
+        expect(last.bottom, lessThanOrEqualTo(list.bottom));
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(picked, 23);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
+
   group('menu animation lifecycle', () {
     for (final actionMenu in [false, true]) {
       final kind = actionMenu ? 'action menu' : 'dropdown';

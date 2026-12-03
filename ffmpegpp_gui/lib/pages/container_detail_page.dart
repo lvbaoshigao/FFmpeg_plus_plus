@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../app.dart';
@@ -583,7 +583,12 @@ class _ContainerDetailPageState extends State<ContainerDetailPage> {
             typeCounts: typeCounts,
             fileIds: files.map((f) => f.id).toList(),
           ),
-          onSave: (graph) => state.updateContainerPipeline(container.id, graph),
+          onSave: (graph) {
+            if (!state.containers.any((item) => item.id == container.id)) {
+              throw StateError('Cannot save pipeline: the container was removed.');
+            }
+            state.updateContainerPipeline(container.id, graph);
+          },
         ),
       ),
     );

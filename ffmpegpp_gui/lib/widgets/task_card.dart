@@ -1,8 +1,8 @@
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
@@ -11,8 +11,8 @@ import '../providers/app_state.dart';
 import '../services/shell_open.dart';
 import '../services/task_progress_display.dart';
 import '../services/thumbnail_service.dart';
-import '../theme/app_neutral_surface.dart';
 import '../theme/app_control_style.dart';
+import '../theme/app_neutral_surface.dart';
 import '../theme/app_semantic_colors.dart';
 import '../theme/app_strings.dart';
 import '../theme/app_theme.dart';

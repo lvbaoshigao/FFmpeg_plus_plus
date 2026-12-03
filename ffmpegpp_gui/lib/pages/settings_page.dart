@@ -5,9 +5,9 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show FontLoader, ByteData;
 import 'package:http/http.dart' as http;
+import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
@@ -1563,6 +1563,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                     : 'Collapse settings navigation'),
                           child: AppControl(
                             key: const ValueKey('settings_section_nav_toggle'),
+                            appearance: AppControlAppearance.flat,
                             borderRadius: BorderRadius.circular(12),
                             onTap: () => setState(
                               () =>
@@ -4370,7 +4371,8 @@ Widget _optionRow(
       key: menuKey,
       value: value,
       items: items,
-      triggerHeight: 44,
+      expand: false,
+      triggerHeight: 36,
       triggerMaxLines: 2,
       itemLabelMaxLines: null,
       onChanged: onSelected,
@@ -5219,6 +5221,7 @@ Widget _buildTasks(BuildContext ctx, AppState state) {
                 // 统一下拉样式：OptionMenuBar（圆角 14 浮层 + 200ms 缩放展开）
                 child: OptionMenuBar<int>(
                   value: cfg.maxConcurrentTasks,
+                  expand: false,
                   triggerHeight: 34,
                   items: [
                     for (var i = 1; i <= 8; i++) OptionItem(i, '$i'),
@@ -5263,6 +5266,7 @@ Widget _buildTasks(BuildContext ctx, AppState state) {
                 // 统一下拉样式：OptionMenuBar（圆角 14 浮层 + 200ms 缩放展开）
                 child: OptionMenuBar<int>(
                   value: cfg.probeThreads,
+                  expand: false,
                   triggerHeight: 34,
                   items: [for (var i = 1; i <= 8; i++) OptionItem(i, '$i')],
                   onChanged: (v) =>

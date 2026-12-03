@@ -4,8 +4,8 @@ import 'package:ffmpegpp_gui/pages/quick_config_page.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/services/multi_window.dart';
 import 'package:ffmpegpp_gui/widgets/step_editors/media_compress_step_editor.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 Future<void> _select(WidgetTester tester, String current, String next) async {

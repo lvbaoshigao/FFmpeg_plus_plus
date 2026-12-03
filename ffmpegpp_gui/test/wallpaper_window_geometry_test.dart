@@ -7,9 +7,9 @@ import 'package:ffmpegpp_gui/widgets/ai_workflow_card.dart';
 import 'package:ffmpegpp_gui/widgets/app_card.dart';
 import 'package:ffmpegpp_gui/widgets/wallpaper_background.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 const _captureKey = ValueKey('wallpaper-capture');

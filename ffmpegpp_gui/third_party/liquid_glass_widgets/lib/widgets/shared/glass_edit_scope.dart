@@ -1,4 +1,4 @@
-import 'package:flutter/cupertino.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 
 /// The editing state of a list or form, providing parity with SwiftUI's `EditMode`.
 enum GlassEditMode {

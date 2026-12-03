@@ -7,9 +7,12 @@
 - License: MIT; upstream `LICENSE` retained.
 
 The archive checksum was verified before extraction. Runtime `lib/`, `shaders/`,
-`ios/`, `pubspec.yaml`, `LICENSE`, and `README.md` are retained without source
-modifications. Upstream examples, tests, documentation assets, and agent skills
-are omitted. The path dependency follows this project's existing vendor workflow:
+`ios/`, `LICENSE`, and `README.md` are retained. For this migration, the vendored
+Dart sources replace Flutter SDK Material/Cupertino imports with the official
+`material_ui`/`cupertino_ui` packages; shader, native, and widget behavior patches
+are otherwise unchanged. `pubspec.yaml` records the direct UI dependencies and
+Dart/Flutter minimums. Upstream examples, tests, documentation assets, and agent
+skills are omitted. The path dependency follows this project's existing vendor workflow:
 Dart registry socket requests failed against both the configured mirror and
 `pub.dev`, while the official release archive was retrievable.
 

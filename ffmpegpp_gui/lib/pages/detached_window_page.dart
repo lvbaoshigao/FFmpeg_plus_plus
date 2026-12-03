@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show GlobalCupertinoLocalizations;
 import 'package:flutter/services.dart' show ByteData, FontLoader;
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_localizations/flutter_localizations.dart'
+    show GlobalWidgetsLocalizations;
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
 import 'package:window_manager/window_manager.dart';
@@ -154,6 +157,15 @@ class PanelWindowStore extends ChangeNotifier {
   bool get ready => _ready;
   bool suspended = false;
   String? appDataDir;
+
+  /// Saving requires a positive host acknowledgement after persistence.
+  Future<void> saveGraph() async {
+    if (_disposed) throw StateError('Save failed: panel is closed');
+    final result = await send(PanelMethod.graphSave, const {});
+    if (result != true) {
+      throw StateError('Save failed: the host did not confirm persistence');
+    }
+  }
 
   /// 向主窗口报到并取首份快照。
   Future<void> bootstrap() async {
@@ -1894,7 +1906,7 @@ class _AiWindow extends StatelessWidget {
 
 /// 把 AI 面板的图操作回调转发给主窗口。
 ///
-/// 面板的回调签名是**同步**的（`bool Function(...)` / `String Function(...)`），
+/// 除保存必须等待宿主持久化确认外，面板图操作回调仍是同步的（bool / String），
 /// 而通道是异步的。这里的原则：
 ///  * 需要返回 id 的（加节点 / 加逻辑门）—— id 在本地生成后随请求一起回传，
 ///    主窗口按这个 id 建节点，于是「本地返回值」与「主窗口真实 id」一致；
@@ -2288,6 +2300,7 @@ Widget _buildDetachedTimeTrigger(
                       ),
                       const SizedBox(height: 2),
                       AppControl(
+                        appearance: AppControlAppearance.surface,
                         borderRadius: BorderRadius.circular(6),
                         onTap: () async {
                           final picked = await showAppDatePicker(
@@ -2369,6 +2382,7 @@ Widget _buildDetachedTimeTrigger(
                       ),
                       const SizedBox(height: 2),
                       AppControl(
+                        appearance: AppControlAppearance.surface,
                         borderRadius: BorderRadius.circular(6),
                         onTap: () async {
                           final t = await showAppTimePicker(
@@ -2473,6 +2487,7 @@ Widget _buildDetachedTimeTrigger(
                         Row(
                           children: [
                             AppControl(
+                              appearance: AppControlAppearance.surface,
                               borderRadius: BorderRadius.circular(6),
                               onTap: () async {
                                 final t = await showAppTimePicker(
@@ -2653,7 +2668,7 @@ class _RemoteAiOps {
 
   void redo() => unawaited(_invoke(PanelMethod.graphRedo, const {}));
 
-  void save() => unawaited(_invoke(PanelMethod.graphSave, const {}));
+  Future<void> save() => store.saveGraph();
 
   String addNode(String type, double x, double y) {
     final id = const Uuid().v4();

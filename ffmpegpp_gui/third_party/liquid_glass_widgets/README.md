@@ -33,7 +33,7 @@ dependencies:
 flutter pub get
 ```
 
-> **Requirements:** Flutter ≥ 3.41.0 (Dart ≥ 3.5.0).
+**Requirements:** Flutter ≥ 3.47.0 (Dart ≥ 3.13.0), matching this vendored package's extracted `material_ui` / `cupertino_ui` dependencies.
 
 
 ## Quick Start
@@ -45,8 +45,9 @@ Two steps — that's the entire setup:
 **Step 2.** Wrap your app with `LiquidGlassWidgets.wrap()`:
 
 ```dart
-import 'package:flutter/cupertino.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:material_ui/material_ui.dart' show Theme;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();

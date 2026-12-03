@@ -1,11 +1,13 @@
 import 'dart:io';
 import 'dart:math' as math;
+
 // [FIX H-13 快修] shouldRepaint 里用了 listEquals，但它不在 material/widgets 的
 // 导出面里，缺这一行是**编译错误**（会让 flutter build 直接失败）。
 import 'package:flutter/foundation.dart' show listEquals;
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+
 import '../../providers/app_state.dart';
 import '../../services/frame_preview.dart';
 import '../../theme/app_control_style.dart';

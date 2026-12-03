@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:liquid_glass_tab_bar/liquid_glass_tab_bar.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../platform/app_platform.dart';
@@ -9,7 +9,6 @@ import '../theme/app_strings.dart';
 import '../theme/mobile_ui.dart';
 import 'liquid_glass_fallback.dart';
 import 'liquid_glass_lens_navbar.dart';
-import 'mobile_nav_scope.dart';
 import 'mobile_bottom_nav.dart'
     show
         NavGlassShell,
@@ -17,6 +16,7 @@ import 'mobile_bottom_nav.dart'
         navGlassLook,
         mobileNavOrder,
         mobileNavItem;
+import 'mobile_nav_scope.dart';
 import 'selection_highlight.dart';
 import 'tabler_icon.dart';
 

@@ -6,8 +6,8 @@ import 'package:ffmpegpp_gui/services/graph_connection_policy.dart';
 import 'package:ffmpegpp_gui/services/graph_executor.dart';
 import 'package:ffmpegpp_gui/services/quick_config_pipeline.dart';
 import 'package:ffmpegpp_gui/widgets/node_icons.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'plugin_node_test.dart' as fixture;
 

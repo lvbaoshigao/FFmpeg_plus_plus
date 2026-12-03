@@ -1,7 +1,7 @@
 import 'package:ffmpegpp_gui/widgets/liquid_glass_fallback.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
+import 'package:material_ui/material_ui.dart';
 
 void main() {
   tearDown(resetDesktopGlassForTesting);

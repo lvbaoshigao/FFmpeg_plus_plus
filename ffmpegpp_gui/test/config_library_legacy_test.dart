@@ -13,9 +13,9 @@ import 'package:ffmpegpp_gui/services/config_service.dart';
 import 'package:ffmpegpp_gui/services/native_process.dart';
 import 'package:ffmpegpp_gui/services/quick_config_storage.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 Map<String, dynamic> _clone(Map<String, dynamic> value) =>
@@ -34,6 +34,7 @@ class _MemoryConfig extends ConfigService {
   List<Map<String, dynamic>> entries = [];
   int saves = 0;
   bool discardSave = false;
+  Object? loadFailure;
   Completer<void>? saveGate;
 
   @override
@@ -44,8 +45,10 @@ class _MemoryConfig extends ConfigService {
   }
 
   @override
-  Future<List<Map<String, dynamic>>> loadLibrary() async =>
-      entries.map(_clone).toList();
+  Future<List<Map<String, dynamic>>> loadLibrary() async {
+    if (loadFailure != null) throw loadFailure!;
+    return entries.map(_clone).toList();
+  }
 
   @override
   Future<List<Map<String, dynamic>>> loadLibraryStrict() async =>
@@ -54,7 +57,8 @@ class _MemoryConfig extends ConfigService {
   Future<void> saveLibrary(List<Map<String, dynamic>> value) async {
     saves++;
     await saveGate?.future;
-    if (!discardSave) entries = value.map(_clone).toList();
+    if (discardSave) throw const FileSystemException('Simulated save failure');
+    entries = value.map(_clone).toList();
   }
 
   @override
@@ -88,6 +92,7 @@ class _Backend extends BackendClient {
     bool encrypted = false,
     String password = '',
     int encryptAlgo = 0x02,
+    int? formatVersion,
   }) async {
     newExports++;
     return {'success': false, 'error': 'No native IO in library tests'};
@@ -152,12 +157,14 @@ Future<_LibraryState> _mount(
   WidgetTester tester, {
   List<Map<String, dynamic>> entries = const [],
   bool disableAnimations = true,
+  Object? loadFailure,
 }) async {
   tester.view.physicalSize = const Size(1800, 1000);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final state = _LibraryState();
   state.storage.entries = entries.map(_clone).toList();
+  state.storage.loadFailure = loadFailure;
   state.storage.config.disableAnimations = disableAnimations;
   addTearDown(() async {
     await tester.pumpWidget(const SizedBox.shrink());
@@ -230,7 +237,46 @@ void main() {
         .setMockMethodCallHandler(windowChannel, null);
   });
 
-  testWidgets('new config is persisted as v2 without format choice or beta', (
+  testWidgets('library load failure is visible and cannot replace it with an empty library', (tester) async {
+    final original = _entry(format: 'v3');
+    final state = await _mount(tester, entries: [original],
+        loadFailure: const FileSystemException('unreadable library'));
+    expect(find.byKey(const ValueKey('config-library-load-error')), findsOneWidget);
+    await tester.tap(find.byTooltip('New Config'));
+    await tester.pumpAndSettle();
+    expect(state.storage.saves, 0);
+    expect(state.storage.entries, [original]);
+    state.storage.loadFailure = null;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('config-library-load-error')), findsNothing);
+    expect(find.text('Archive preset'), findsOneWidget);
+    expect(state.storage.saves, 0);
+  });
+
+  for (final operation in ['Rename', 'Duplicate', 'Delete']) {
+    testWidgets('failed $operation keeps the visible and persisted library entry', (tester) async {
+      final original = _entry(format: 'v3');
+      final state = await _mount(tester, entries: [original]);
+      state.storage.discardSave = true;
+      await _menu(tester, operation);
+      if (operation == 'Rename') {
+        await tester.enterText(find.byType(TextField), 'Should not persist');
+        await tester.tap(find.text('Confirm'));
+      } else if (operation == 'Delete') {
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+      }
+      await tester.pumpAndSettle();
+      expect(state.storage.entries, [original]);
+      expect(find.text('Archive preset'), findsOneWidget);
+      expect(find.text('Should not persist'), findsNothing);
+      expect(find.text('Archive preset (copy)'), findsNothing);
+      expect(find.textContaining('Could not save config'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('new config is persisted as v3 without format choice or beta', (
     tester,
   ) async {
     final state = await _mount(tester, disableAnimations: false);
@@ -242,7 +288,7 @@ void main() {
     await tester.enterText(find.byType(TextField), 'Modern preset');
     await tester.tap(find.text('Create'));
     await tester.pumpAndSettle();
-    expect(state.storage.entries.single['format'], 'v2');
+    expect(state.storage.entries.single['format'], 'v3');
     expect(state.storage.entries.single['name'], 'Modern preset');
     expect(find.byType(PipelineEditorPage), findsOneWidget);
     expect(find.byType(LegacyPipelinePreviewPage), findsNothing);
@@ -406,7 +452,7 @@ void main() {
   }
 
   testWidgets(
-    'conversion waits for persistence and isolates v2 copy and raw params',
+    'conversion waits for persistence and isolates v3 copy and raw params',
     (tester) async {
       final original = _entry(format: null);
       final state = await _mount(tester, entries: [original]);
@@ -427,7 +473,7 @@ void main() {
       expect(state.storage.entries.first, original);
       final copy = state.storage.entries.last;
       expect(copy['id'], isNot('original'));
-      expect(copy['format'], 'v2');
+      expect(copy['format'], 'v3');
       expect(copy['description'], original['description']);
       expect(copy['future_entry_data'], original['future_entry_data']);
       final originalNode = (original['graph']['nodes'] as List).single;
@@ -445,7 +491,7 @@ void main() {
       editor.onSave(editable);
       await tester.pumpAndSettle();
       expect(state.storage.entries.first, original);
-      expect(state.storage.entries.last['format'], 'v2');
+      expect(state.storage.entries.last['format'], 'v3');
     },
   );
 
@@ -466,7 +512,7 @@ void main() {
     expect(state.storage.saves, 2);
     expect(state.storage.entries, hasLength(1));
     expect(state.storage.entries.single['id'], isNot('original'));
-    expect(state.storage.entries.single['format'], 'v2');
+    expect(state.storage.entries.single['format'], 'v3');
     expect(find.byType(PipelineEditorPage), findsOneWidget);
   });
 
@@ -484,7 +530,7 @@ void main() {
     expect(find.textContaining('Could not save config'), findsOneWidget);
   });
 
-  testWidgets('v2 opens directly and save retains its format', (tester) async {
+  testWidgets('v2 opens directly and saves as the current v3 format', (tester) async {
     final state = await _mount(tester, entries: [_entry(format: 'v2')]);
     await tester.tap(find.text('Archive preset'));
     await tester.pumpAndSettle();
@@ -498,14 +544,14 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(state.storage.entries.single['format'], 'v2');
+    expect(state.storage.entries.single['format'], 'v3');
     expect(
       state.storage.entries.single['graph']['nodes'].single['id'],
       'edited',
     );
   });
 
-  for (final format in ['legacy', 'v2']) {
+  for (final format in ['legacy', 'v2', 'v3']) {
     testWidgets('ordinary duplicate keeps format=$format', (tester) async {
       final original = _entry(format: format);
       final state = await _mount(tester, entries: [original]);
@@ -521,8 +567,13 @@ void main() {
       );
       expect(
         find.byType(PipelineEditorPage),
-        format == 'v2' ? findsOneWidget : findsNothing,
+        format != 'legacy' ? findsOneWidget : findsNothing,
       );
+      if (format == 'legacy') {
+        final preview = tester.widget<LegacyPipelinePreviewPage>(find.byType(LegacyPipelinePreviewPage));
+        expect(preview.graph.nodes.single.id, 'future');
+        expect(preview.graph.extraFields['future_graph_data'], 'keep source exactly');
+      }
     });
   }
 
