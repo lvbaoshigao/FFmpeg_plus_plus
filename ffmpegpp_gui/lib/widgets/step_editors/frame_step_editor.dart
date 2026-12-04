@@ -38,6 +38,10 @@ class _FrameStepEditorState extends State<FrameStepEditor> with StepEditorState<
   Timer? _debounceTimer;
   int _previewRequest = 0;
   bool _loading = false;
+  late String _inputSignature;
+
+  String get _currentInputSignature =>
+      '${widget.videoPath}|${widget.videoDuration}|${p["time"]}|${p["range_start"]}|${p["range_end"]}|${p["fps_rate"]}|${p["extract_mode"]}';
 
   static const _formats = ['png', 'jpg', 'bmp'];
 
@@ -52,6 +56,21 @@ class _FrameStepEditorState extends State<FrameStepEditor> with StepEditorState<
     _startCtrl = TextEditingController(text: _fmt((p['range_start'] as num?)?.toDouble() ?? 0.0));
     _endCtrl = TextEditingController(text: _fmt((p['range_end'] as num?)?.toDouble() ?? widget.videoDuration));
     _fpsCtrl = TextEditingController(text: '${(p['fps_rate'] as num?)?.toDouble() ?? 1.0}');
+    _inputSignature = _currentInputSignature;
+    _generatePreview();
+  }
+
+  @override
+  void didUpdateWidget(covariant FrameStepEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final signature = _currentInputSignature;
+    if (signature == _inputSignature) return;
+    _inputSignature = signature;
+    _timeCtrl.text = _fmt((p['time'] as num?)?.toDouble() ?? 0);
+    _startCtrl.text = _fmt((p['range_start'] as num?)?.toDouble() ?? 0);
+    _endCtrl.text = _fmt((p['range_end'] as num?)?.toDouble() ?? widget.videoDuration);
+    _fpsCtrl.text = '${(p["fps_rate"] as num?)?.toDouble() ?? 1.0}';
+    _previewPath = null;
     _generatePreview();
   }
 
@@ -83,6 +102,11 @@ class _FrameStepEditorState extends State<FrameStepEditor> with StepEditorState<
       return int.parse(parts[0]) * 3600.0 + int.parse(parts[1]) * 60.0 +
           int.parse(secParts[0]) + (secParts.length > 1 ? int.parse(secParts[1].padRight(3, '0').substring(0, 3)) / 1000.0 : 0);
     } catch (_) { return 0; }
+  }
+
+  void _notifyChanged() {
+    _inputSignature = _currentInputSignature;
+    widget.onChanged();
   }
 
   void _debounced() {
@@ -117,7 +141,7 @@ class _FrameStepEditorState extends State<FrameStepEditor> with StepEditorState<
     final c = t.clamp(0.0, widget.videoDuration);
     p['time'] = c;
     _timeCtrl.text = _fmt(c);
-    setState(() {}); widget.onChanged(); _debounced();
+    setState(() {}); _notifyChanged(); _debounced();
   }
 
 
@@ -143,7 +167,7 @@ class _FrameStepEditorState extends State<FrameStepEditor> with StepEditorState<
             selected: {mode},
             onSelectionChanged: (v) {
               setState(() => p['extract_mode'] = v.first);
-              widget.onChanged();
+              _notifyChanged();
               _generatePreview();
             },
             style: const ButtonStyle(visualDensity: VisualDensity.compact),
@@ -189,7 +213,7 @@ class _FrameStepEditorState extends State<FrameStepEditor> with StepEditorState<
             items: [for (final f in _formats) (f, f.toUpperCase())],
             onChanged: (v) {
               setState(() => p['output_format'] = v);
-              widget.onChanged();
+              _notifyChanged();
             },
           )),
           const SizedBox(width: 12),
@@ -241,7 +265,7 @@ class _FrameStepEditorState extends State<FrameStepEditor> with StepEditorState<
         onChanged: (v) {
           setState(() { p['range_start'] = v.start; p['range_end'] = v.end;
             _startCtrl.text = _fmt(v.start); _endCtrl.text = _fmt(v.end); });
-          widget.onChanged(); _debounced();
+          _notifyChanged(); _debounced();
         },
       ),
       Row(children: [
@@ -255,7 +279,7 @@ class _FrameStepEditorState extends State<FrameStepEditor> with StepEditorState<
             if (st > en && en > 0) st = en;
             p['range_start'] = st;
             setState(() {});
-            widget.onChanged(); _debounced();
+            _notifyChanged(); _debounced();
           },
         )),
         Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Text('→', style: TextStyle(color: cs.outline))),
@@ -268,7 +292,7 @@ class _FrameStepEditorState extends State<FrameStepEditor> with StepEditorState<
             if (en < st) en = st;
             p['range_end'] = en;
             setState(() {});
-            widget.onChanged();
+            _notifyChanged();
           },
         )),
       ]),
@@ -278,7 +302,7 @@ class _FrameStepEditorState extends State<FrameStepEditor> with StepEditorState<
         SizedBox(width: 80, child: TextFormField(
           controller: _fpsCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true),
           decoration: const InputDecoration(labelText: 'fps'), style: TextStyle(fontSize: 13, color: cs.onSurface),
-          onChanged: (v) { p['fps_rate'] = double.tryParse(v) ?? 1.0; setState(() {}); widget.onChanged(); },
+          onChanged: (v) { p['fps_rate'] = double.tryParse(v) ?? 1.0; setState(() {}); _notifyChanged(); },
         )),
         const SizedBox(width: 12),
         Flexible(
@@ -302,7 +326,7 @@ class _FrameStepEditorState extends State<FrameStepEditor> with StepEditorState<
         SizedBox(width: 80, child: TextFormField(
           controller: _fpsCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true),
           decoration: const InputDecoration(labelText: 'fps'), style: TextStyle(fontSize: 13, color: cs.onSurface),
-          onChanged: (v) { p['fps_rate'] = double.tryParse(v) ?? 1.0; setState(() {}); widget.onChanged(); },
+          onChanged: (v) { p['fps_rate'] = double.tryParse(v) ?? 1.0; setState(() {}); _notifyChanged(); },
         )),
         const SizedBox(width: 12),
         Flexible(

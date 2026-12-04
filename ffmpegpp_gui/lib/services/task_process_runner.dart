@@ -50,6 +50,7 @@ class TaskProcessRun {
   Completer<void>? _operation;
   Timer? _killTimer;
   bool _cancelled = false;
+  bool _stopRequested = false;
   DiagnosticSpan? _span;
 
   bool get isCancelled => _cancelled;
@@ -65,6 +66,15 @@ class TaskProcessRun {
     if (_cancelled) return;
     _cancelled = true;
     _span?.record('ffmpeg.process.cancel');
+    _terminate();
+  }
+
+  /// Stops only the current child process; the containing task remains live so
+  /// resource-budget failures can be recorded as failures rather than cancels.
+  void requestStop() {
+    if (_cancelled || _stopRequested) return;
+    _stopRequested = true;
+    _span?.record('ffmpeg.process.stop_requested');
     _terminate();
   }
 
@@ -163,7 +173,7 @@ class TaskProcessRun {
       failureKind = 'none';
       span?.record('ffmpeg.process.started');
       // No await between registration and rechecking the latched cancellation.
-      if (_cancelled) {
+      if (_cancelled || _stopRequested) {
         _terminate();
       }
       Object? failure;
@@ -267,6 +277,9 @@ class TaskProcessRun {
       _killTimer?.cancel();
       _killTimer = null;
       _process = null;
+      // The stop applies to this child only; retries/next pipeline steps own a
+      // fresh process invocation inside the same task identity.
+      _stopRequested = false;
       _operation = null;
       operation.complete();
     }

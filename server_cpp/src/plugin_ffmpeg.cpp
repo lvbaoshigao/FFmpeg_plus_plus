@@ -121,6 +121,14 @@ struct FilterLabels {
     std::set<std::string> defined, used;
     bool buffers_video = false;
     bool buffers_audio = false;
+    std::uint32_t audio_visualization_count = 0;
+    bool expands_audio = false;
+};
+// These filters preserve (or reduce) the number of samples, channels and sample
+// rate entering a later whole-audio visualizer. Fan-out is charged per visualizer.
+const std::set<std::string> kNonExpandingAudioFilters = {
+    "anull", "volume", "atrim", "asetpts", "afade", "highpass", "lowpass",
+    "equalizer", "bass", "treble", "acompressor", "agate", "alimiter", "asplit"
 };
 std::string readLabel(const std::string& text, size_t& pos) {
     const auto end = text.find(']', pos + 1);
@@ -161,6 +169,10 @@ FilterLabels checkFilters(const std::string& graph, const std::string& option) {
         const bool video = kVideoFilters.count(name), audio = kAudioFilters.count(name);
         if (name == "reverse") labels.buffers_video = true;
         if (name == "areverse") labels.buffers_audio = true;
+        if (kVisualizers.count(name)) {
+            labels.buffers_audio = true;
+            ++labels.audio_visualization_count;
+        }
         if ((!video && !audio && !kVisualizers.count(name)) ||
             (option == "-vf" && !video) || (option == "-af" && !audio)) invalid("unsupported filter: " + name);
         std::string options;
@@ -189,6 +201,12 @@ FilterLabels checkFilters(const std::string& graph, const std::string& option) {
                 fieldStart = fieldEnd + 1;
             }
         }
+        // Resampling, tempo changes, mixing and channel-layout conversion can
+        // expand the cached audio beyond the source probe. A sample-format-only
+        // conversion is safe: visualization itself negotiates s16/float samples.
+        if (audio && !kNonExpandingAudioFilters.count(name) &&
+            !(name == "aformat" && matches(options, "sample_fmts=[A-Za-z0-9_|]+")))
+            labels.expands_audio = true;
         if ((name == "split" || name == "asplit") && !options.empty()) {
             auto outputs = options;
             if (outputs.rfind("outputs=", 0) == 0) outputs = outputs.substr(8);
@@ -276,7 +294,10 @@ long double decodedBytesPerPixel(const std::string& pixelFormat) {
              pixelFormat == "nv21" || pixelFormat == "p010le") bytes = 1.5L;
     else if (pixelFormat.find("gray") != std::string::npos) bytes = 1;
     else invalid("buffered media filter requires a supported pixel format");
-    if (pixelFormat.find("10") != std::string::npos || pixelFormat.find("12") != std::string::npos ||
+    // Float pixel formats use four bytes per component, including planar GBR
+    // and grayscale. The working-buffer allowance below is separate from depth.
+    if (pixelFormat.find("f32") != std::string::npos) bytes *= 4;
+    else if (pixelFormat.find("10") != std::string::npos || pixelFormat.find("12") != std::string::npos ||
         pixelFormat.find("14") != std::string::npos || pixelFormat.find("16") != std::string::npos ||
         pixelFormat == "p010le") bytes *= 2;
     return bytes;
@@ -284,7 +305,7 @@ long double decodedBytesPerPixel(const std::string& pixelFormat) {
 
 std::uint64_t estimateBufferedMediaBytes(const std::string& input, const PluginFFmpegBufferUsage& usage,
                                         const CancelCheck& isCancelled) {
-    if (!usage.video_reverse && !usage.audio_reverse) return 0;
+    if (!usage.video_reverse && !usage.audio_reverse && !usage.audio_visualization) return 0;
     const ProbeResult probe = probeFile(input, isCancelled);
     if (cancelled(isCancelled)) invalid("任务已取消");
     if (!probe.success) invalid("cannot verify resource budget for whole-media buffered filter");
@@ -312,21 +333,23 @@ std::uint64_t estimateBufferedMediaBytes(const std::string& input, const PluginF
             estimate += static_cast<long double>(width) * height * decodedBytesPerPixel(
                 stream.value("pix_fmt", std::string())) * frames * 2;
         }
-        if (usage.audio_reverse && type == "audio") {
+        if ((usage.audio_reverse || usage.audio_visualization) && type == "audio") {
             foundAudio = true;
             const double duration = std::max(formatDuration, numericValue(stream.value("duration", json())));
             const double sampleRate = numericValue(stream.value("sample_rate", json()));
             const double channels = numericValue(stream.value("channels", json()));
             if (!(duration > 0 && sampleRate > 0 && channels > 0))
-                invalid("cannot verify duration, sample rate, or channels for audio reverse");
-            estimate += static_cast<long double>(duration) * sampleRate * channels * 4 * 2;
+                invalid("cannot verify duration, sample rate, or channels for whole-audio buffered filter");
+            const std::uint64_t copies = (usage.audio_reverse ? 1u : 0u) +
+                (usage.audio_visualization ? std::max(1u, usage.audio_visualization_count) : 0u);
+            estimate += static_cast<long double>(duration) * sampleRate * channels * 4 * 2 * copies;
         }
     }
     if (usage.video_reverse && !foundVideo) invalid("video reverse requires a probed video stream");
     // A successfully probed video-only file has zero audio buffering demand;
     // this is distinct from a failed probe, which was rejected above.
-    if (usage.audio_reverse && !foundAudio && !foundVideo)
-        invalid("audio reverse requires a probed audio or video stream");
+    if ((usage.audio_visualization || (usage.audio_reverse && !foundVideo)) && !foundAudio)
+        invalid("whole-audio buffered filter requires a probed audio stream");
     if (!std::isfinite(static_cast<double>(estimate)) || estimate <= 0 ||
         estimate > static_cast<long double>(kPluginFFmpegMaxBufferedMediaBytes))
         invalid("whole-media buffered filter exceeds the 256 MiB admission budget");
@@ -388,8 +411,26 @@ PluginFFmpegBufferUsage pluginFFmpegBufferUsage(const std::vector<std::string>& 
             if (containsFilterName(graph, "areverse")) usage.audio_reverse = true;
             if (usage.video_reverse || usage.audio_reverse) usage.unbounded_transform_chain = true;
         }
+        if ((videoFilter || audioFilter || complexFilter) &&
+            (containsFilterName(graph, "showwavespic") || containsFilterName(graph, "showspectrumpic"))) {
+            try {
+                const auto filters = checkFilters(graph, option == "-lavfi" ? "-filter_complex" : option);
+                if (filters.audio_visualization_count) {
+                    usage.audio_visualization = true;
+                    usage.audio_visualization_count += filters.audio_visualization_count;
+                    if (filters.expands_audio) usage.unbounded_transform_chain = true;
+                }
+            } catch (const std::exception&) {
+                // Never admit an unrecognized audio-expanding graph based only
+                // on the source probe. The normal built-in visualizer -> format
+                // chain and bounded non-expanding/fan-out chains pass above.
+                usage.audio_visualization = true;
+                usage.unbounded_transform_chain = true;
+            }
+        }
     }
-    if ((usage.video_reverse || usage.audio_reverse) && inputTransform) usage.unbounded_transform_chain = true;
+    if ((usage.video_reverse || usage.audio_reverse || usage.audio_visualization) && inputTransform)
+        usage.unbounded_transform_chain = true;
     return usage;
 }
 

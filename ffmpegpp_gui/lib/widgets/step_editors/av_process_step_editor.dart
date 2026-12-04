@@ -68,6 +68,10 @@ class _AvProcessStepEditorState extends State<AvProcessStepEditor> with StepEdit
   static const _pixFmts = ['auto', 'yuv420p', 'yuv422p', 'yuv444p', 'yuv420p10le', 'yuv422p10le', 'nv12', 'p010le', 'rgb24'];
 
   late TextEditingController _bitrateCtrl, _resWCtrl, _resHCtrl, _fpsCtrl, _audioBitrateCtrl;
+  late (Object?, Object?, Object?, Object?, Object?) _fieldValues;
+
+  (Object?, Object?, Object?, Object?, Object?) get _currentFieldValues =>
+      (p['video_bitrate'], p['resolution_w'], p['resolution_h'], p['fps_value'], p['audio_bitrate']);
 
   @override
   void initState() {
@@ -99,6 +103,28 @@ class _AvProcessStepEditorState extends State<AvProcessStepEditor> with StepEdit
     _resHCtrl = TextEditingController(text: '${p['resolution_h'] ?? ''}');
     _fpsCtrl = TextEditingController(text: '${p['fps_value'] ?? ''}');
     _audioBitrateCtrl = TextEditingController(text: '${p['audio_bitrate'] ?? ''}');
+    _fieldValues = _currentFieldValues;
+  }
+
+  @override
+  void didUpdateWidget(covariant AvProcessStepEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final values = _currentFieldValues;
+    if (values == _fieldValues) return;
+    final previous = _fieldValues;
+    _fieldValues = values;
+    for (final (controller, oldValue, value) in [
+      (_bitrateCtrl, previous.$1, values.$1), (_resWCtrl, previous.$2, values.$2),
+      (_resHCtrl, previous.$3, values.$3), (_fpsCtrl, previous.$4, values.$4),
+      (_audioBitrateCtrl, previous.$5, values.$5),
+    ]) {
+      if (oldValue == value) continue;
+      final text = '${value ?? ''}';
+      if (controller.text != text &&
+          (value is! num || num.tryParse(controller.text) != value)) {
+        controller.text = text;
+      }
+    }
   }
 
   @override

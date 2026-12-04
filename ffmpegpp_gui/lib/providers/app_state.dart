@@ -217,6 +217,12 @@ class AppState extends ChangeNotifier {
   bool _taskProcessTestMode = false;
 
   @visibleForTesting
+  Duration? taskProcessWallTimeLimitForTest;
+
+  @visibleForTesting
+  int? taskProcessOutputByteLimitForTest;
+
+  @visibleForTesting
   void setTaskProcessRunnerForTest(TaskProcessRunner runner) {
     _taskProcessRunner = runner;
     _taskProcessTestMode = true;
@@ -453,6 +459,7 @@ class AppState extends ChangeNotifier {
   int get selectedNav => _selectedNav;
 
   bool _initialized = false;
+  Future<void>? _initialization;
   bool get initialized => _initialized;
 
   /// Startup motion stays still until the saved preference is available.
@@ -470,12 +477,19 @@ class AppState extends ChangeNotifier {
   ///   · `_initialized` 永远停在 false → 用户看到的是一块**永久转圈的启动画面**，
   ///     且没有任何错误提示（异常只被 PlatformDispatcher.onError 吞进 startup.log）。
   /// 现在无论成功、失败还是异常，外壳都能进入主界面，失败原因进日志面板。
-  Future<void> init(String serverScript) async {
+  Future<void> init(String serverScript) {
+    if (_disposed || _initialized) return Future<void>.value();
+    return _initialization ??= _initialize(serverScript);
+  }
+
+  Future<void> _initialize(String serverScript) async {
     DiagnosticSpan? span;
     try {
       await configService.load();
+      if (_disposed) return;
       _configLoaded = true;
       _safeNotify();
+      if (_disposed) return;
       // Plugin metadata loading must not hold the splash screen hostage.
       // It performs no WASM calls; the native root is configured only after
       // the backend announces readiness.
@@ -498,8 +512,10 @@ class AppState extends ChangeNotifier {
       debugPrint('[init] FAILED: $e\n$st');
       addLog('初始化失败: $e', category: 'error');
     } finally {
-      _initialized = true;
-      _safeNotify();
+      if (!_disposed) {
+        _initialized = true;
+        _safeNotify();
+      }
     }
   }
 
@@ -508,13 +524,16 @@ class AppState extends ChangeNotifier {
     // 恢复上次退出时的处理队列结果（含孤儿导入缓存清理）；
     // 不依赖后端，后端启动失败也要能看到历史记录。
     await _loadPersistedTasks();
-    notifyListeners(); // 让 UI 用上 config 里的主题 + 恢复的任务队列
+    if (_disposed) return false;
+    _safeNotify(); // 让 UI 用上 config 里的主题 + 恢复的任务队列
+    if (_disposed) return false;
     // Native startup failures are broadcast synchronously with start(). Attach
     // first so missing libraries and loader diagnostics are never lost.
     _setupLogListeners();
     try {
       debugPrint('[init] 3-calling pythonProcess.start($serverScript)');
       await pythonProcess.start(serverScript);
+      if (_disposed) return false;
       debugPrint(
         '[init] 4-pythonProcess.start done, isRunning=${pythonProcess.isRunning}',
       );
@@ -522,6 +541,7 @@ class AppState extends ChangeNotifier {
       final ready = await pythonProcess.waitForReady(
         timeout: const Duration(seconds: 30),
       );
+      if (_disposed) return false;
       debugPrint('[init] 6-ready result: ${ready['type']}');
       if (ready['type'] != 'ready') {
         _envOk = false;
@@ -545,6 +565,7 @@ class AppState extends ChangeNotifier {
       return false; // 收尾（_initialized / notify）由 init 的 finally 负责
     }
     await _configurePluginRuntimeRoot();
+    if (_disposed) return false;
     // L-10：此处 env 尚未确知，recheckEnv() 会在结果确定后置真值并通知；
     // 不再抢先置 false 并 notify，避免启动瞬间 UI 闪一下「环境异常」。
     if (isAndroidPlatform) {
@@ -552,7 +573,11 @@ class AppState extends ChangeNotifier {
     } else {
       _autoDetectLocalFfmpeg();
     }
-    recheckEnv();
+    if (_disposed) return false;
+    unawaited(recheckEnv().catchError((Object error) {
+      addLog('环境检测失败: $error', category: 'error');
+      return <String, dynamic>{'success': false};
+    }));
     if (config.mcpEnabled) startMcpServer();
     return true;
   }
@@ -1010,6 +1035,7 @@ class AppState extends ChangeNotifier {
   Future<void> _loadPersistedTasks() async {
     try {
       final list = await configService.loadTaskHistory();
+      if (_disposed) return;
       final zh = config.language == 'zh';
       var restored = 0;
       for (final e in list) {
@@ -1083,28 +1109,33 @@ class AppState extends ChangeNotifier {
     }
 
     try {
-      final referenced = <String>{
-        for (final v in _videos) v.filepath,
-        for (final t in _tasks) ...[t.inputPath, t.outputPath],
-      };
+      bool isReferenced(String path) {
+        final key = _outputPathKey(path);
+        return _videos.any((v) => _outputPathKey(v.filepath) == key) ||
+            [..._tasks, ..._runInputs.values].any((task) =>
+                _outputPathKey(task.inputPath) == key ||
+                _outputPathKey(task.outputPath) == key);
+      }
       final now = DateTime.now();
 
       Future<void> purge(
         String dirPath,
         bool Function(String name) match, {
         Duration? olderThan,
+        bool recursive = false,
       }) async {
         try {
           final dir = Directory(dirPath);
           if (!await dir.exists()) return;
           await for (final ent in dir.list(
-            recursive: true,
+            recursive: recursive,
             followLinks: false,
           )) {
+            if (_disposed) return;
             if (ent is! File) continue;
             final name = ent.path.split(RegExp(r'[\\/]')).last;
             if (!match(name)) continue;
-            if (referenced.contains(ent.path)) {
+            if (isReferenced(ent.path) || importingMedia) {
               retained++;
               continue;
             }
@@ -1118,6 +1149,17 @@ class AppState extends ChangeNotifier {
             try {
               // 先量体积再删：删除失败时不会把未释放的空间算进「已释放」。
               final len = await ent.length();
+              // References can change while stat/length is pending. Removed
+              // queue entries still protect files until their run has settled.
+              if (_disposed || importingMedia || isReferenced(ent.path) ||
+                  !((await ent.lastModified()).isBefore(now))) {
+                retained++;
+                continue;
+              }
+              if (_disposed || importingMedia || isReferenced(ent.path)) {
+                retained++;
+                continue;
+              }
               await ent.delete();
               freed += len;
               deleted++;
@@ -1130,11 +1172,11 @@ class AppState extends ChangeNotifier {
         }
       }
 
-      final cacheDir = Directory.systemTemp.path;
+      final cacheDir = (_importCacheDirectoryForTest ?? Directory.systemTemp).path;
       // 本应用流式导入产生的副本（含默认输出到输入目录的产物）
       await purge(cacheDir, (n) => n.startsWith('ffmpegpp_import_'));
       // file_picker 的 SAF 缓存目录
-      await purge('$cacheDir${Platform.pathSeparator}file_picker', (n) => true);
+      await purge('$cacheDir${Platform.pathSeparator}file_picker', (n) => true, recursive: true);
       // 任务卡片缩略图（可重建）
       await purge(
         cacheDir,
@@ -1159,11 +1201,14 @@ class AppState extends ChangeNotifier {
       );
       // 旧版 ensureReadableImport 的兜底复制目录
       try {
-        final docsDir = await getApplicationDocumentsDirectory();
-        await purge(
-          '${docsDir.path}${Platform.pathSeparator}ffmpegpp_imports',
-          (n) => true,
-        );
+        if (_importCacheDirectoryForTest == null) {
+          final docsDir = await getApplicationDocumentsDirectory();
+          await purge(
+            '${docsDir.path}${Platform.pathSeparator}ffmpegpp_imports',
+            (n) => true,
+            recursive: true,
+          );
+        }
       } catch (error) {
         recordFailure(error);
       }
@@ -1184,7 +1229,7 @@ class AppState extends ChangeNotifier {
 
   /// 启动后的静默清理（仅移动端：桌面端导入直接用原路径，不会产生副本）。
   Future<void> _cleanupOrphanImportCaches() async {
-    if (!isMobilePlatform) return;
+    if (_disposed || !isMobilePlatform) return;
     await _purgeImportCaches();
   }
 
@@ -3418,6 +3463,24 @@ class AppState extends ChangeNotifier {
     required bool waveform,
     int? callIndex,
   }) async {
+    final label = waveform ? '音频波形图' : '音频频谱图';
+    try {
+      final probe = await run.run(_ffprobeBin, [
+        '-v', 'error', '-show_streams', '-show_format', '-of', 'json',
+        params['input'] as String,
+      ]);
+      run.throwIfCancelled();
+      if (probe.exitCode != 0) {
+        return _ffmpegFailResult(label, probe.stderr as String, const []);
+      }
+      AudioVisualization.estimateBufferedBytes(
+        jsonDecode(probe.stdout as String) as Map<String, dynamic>,
+      );
+    } on TaskProcessCancelled {
+      rethrow;
+    } on FormatException catch (error) {
+      return {'success': false, 'error': error.message};
+    }
     final visualization = AudioVisualization.fromParams(params);
     final output = AudioVisualization.withExtension(
       params['output'] as String,
@@ -3430,7 +3493,6 @@ class AppState extends ChangeNotifier {
       waveform: waveform,
       overwrite: params['_owned_output'] == true,
     );
-    final label = waveform ? '音频波形图' : '音频频谱图';
     addLog('$label: $_ffmpegBin ${args.join(' ')}', category: 'info');
     final response = await _runFfmpegWithProgress(
       run,
@@ -3438,6 +3500,8 @@ class AppState extends ChangeNotifier {
       args,
       label,
       callIndex: callIndex,
+      wallTimeLimit: taskProcessWallTimeLimitForTest ?? const Duration(seconds: 600),
+      outputByteLimit: taskProcessOutputByteLimitForTest ?? 512 * 1024 * 1024,
     );
     if (response['success'] == true) response['_actual_output'] = output;
     return response;
@@ -3513,8 +3577,12 @@ class AppState extends ChangeNotifier {
           reverse ? '视频倒放' : '视频淡入淡出',
           totalDuration: timeline.videoDuration,
           callIndex: callIndex,
-          wallTimeLimit: reverse ? const Duration(seconds: 600) : null,
-          outputByteLimit: reverse ? 512 * 1024 * 1024 : null,
+          wallTimeLimit:
+              taskProcessWallTimeLimitForTest ??
+              (reverse ? const Duration(seconds: 600) : null),
+          outputByteLimit:
+              taskProcessOutputByteLimitForTest ??
+              (reverse ? 512 * 1024 * 1024 : null),
           publishOutput: reverse
               ? (temporary) => AudioVisualization.publish(
                   temporary,
@@ -3923,7 +3991,7 @@ class AppState extends ChangeNotifier {
     if (wallTimeLimit != null) {
       wallTimer = Timer(wallTimeLimit, () {
         budgetError = '$label exceeded its 600-second wall-time budget';
-        run.cancel();
+        run.requestStop();
       });
     }
     final maxOutputBytes = outputByteLimit;
@@ -3933,7 +4001,7 @@ class AppState extends ChangeNotifier {
           if (monitoredOutput.existsSync() &&
               monitoredOutput.lengthSync() > maxOutputBytes) {
             budgetError = '$label exceeded its 512 MiB output budget';
-            run.cancel();
+            run.requestStop();
           }
         } on FileSystemException {
           // The output may not exist until FFmpeg opens it.
@@ -3981,7 +4049,8 @@ class AppState extends ChangeNotifier {
       }
       return _ffmpegFailResult(label, (result.stderr as String).trim(), args);
     } on TaskProcessCancelled {
-      if (budgetError != null) return {'success': false, 'error': budgetError};
+      // Explicit task cancellation remains terminal even if it races a budget
+      // stop; only requestStop (not cancel) lets a budget failure be recorded.
       rethrow;
     } catch (e) {
       return {'success': false, 'error': '$label异常: $e'};
@@ -4897,6 +4966,7 @@ class AppState extends ChangeNotifier {
     if (lyricsContent != null) opts['metadata'] = {'lyrics': lyricsContent};
     if (removeCover) opts['remove_cover'] = true;
     if (removeLyrics) opts['remove_lyrics'] = true;
+    run.throwIfCancelled();
     // 即使无元数据改动仍执行 copy 透传，保证输出文件真实存在，下游链路不断链。
     return await backend.transcode(
       taskId,
@@ -5143,6 +5213,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<bool> _applyTaskPausedState(String taskId, bool pause) async {
+    if (_disposed) return false;
     final i = _tasks.indexWhere((t) => t.id == taskId);
     if (i < 0) return false;
     final before = _tasks[i].status;
@@ -5153,7 +5224,7 @@ class AppState extends ChangeNotifier {
     }
     final runBefore = _taskRuns[taskId];
     final signaled = await _signalTaskProcesses(taskId, pause: pause);
-    if (!identical(runBefore, _taskRuns[taskId]) ||
+    if (_disposed || !identical(runBefore, _taskRuns[taskId]) ||
         (runBefore?.isCancelled ?? false)) {
       return false;
     }
@@ -5356,7 +5427,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> toggleDarkMode(bool v) async {
     await configService.update((c) => c..darkMode = v);
-    notifyListeners();
+    _safeNotify();
   }
 
   Future<void> updateConfig(AppConfig Function(AppConfig) f) async {
@@ -5391,12 +5462,13 @@ class AppState extends ChangeNotifier {
       }
       return updated;
     });
+    if (_disposed) return;
     _invalidateBinCache(); // ffmpeg/ffprobe 路径可能已变更
     if (pluginsWereEnabled != config.pluginsEnabled) {
       if (_plugins == null) await _initializePlugins();
       await _configurePluginRuntimeRoot();
     }
-    notifyListeners();
+    _safeNotify();
   }
 
   /// Persists a security-sensitive import immediately and reports disk failures.
@@ -5413,7 +5485,11 @@ class AppState extends ChangeNotifier {
   Future<void> setVeryVerboseLogs(bool enabled) =>
       updateConfig((current) => current..veryVerboseLogs = enabled);
 
+  int _environmentCheckGeneration = 0;
+
   Future<Map<String, dynamic>> recheckEnv() async {
+    if (_disposed) return {'success': false};
+    final generation = ++_environmentCheckGeneration;
     final span = diagnosticTrace.begin(
       'environment.check',
       details: {
@@ -5422,7 +5498,7 @@ class AppState extends ChangeNotifier {
       },
     );
     try {
-      final result = await _recheckEnvInternal();
+      final result = await _recheckEnvInternal(generation);
       span?.finish(
         success: _envOk,
         details: {'backendRunning': pythonProcess.isRunning},
@@ -5434,14 +5510,18 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<Map<String, dynamic>> _recheckEnvInternal() async {
+  Future<Map<String, dynamic>> _recheckEnvInternal(int generation) async {
     addLog('检测 FFmpeg 环境...', category: 'info');
     _invalidateBinCache();
     await backend.setPaths(
       ffmpeg: config.ffmpegPath,
       ffprobe: config.ffprobePath,
     );
+    if (_disposed || generation != _environmentCheckGeneration) {
+      return {'success': false};
+    }
     final env = await backend.checkEnv();
+    if (_disposed || generation != _environmentCheckGeneration) return env;
     _envOk =
         env['success'] == true && (env['data']?['all_ok'] as bool? ?? false);
     // C++ handleCheckEnv 返回嵌套结构：data.ffmpeg.version / data.ffmpeg.path
@@ -5456,7 +5536,7 @@ class AppState extends ChangeNotifier {
     } else {
       addLog('FFmpeg 环境异常: ${env['error'] ?? '未知错误'}', category: 'error');
     }
-    notifyListeners();
+    _safeNotify();
     return env;
   }
 
@@ -5470,6 +5550,7 @@ class AppState extends ChangeNotifier {
   mcpBindForTest;
 
   static const int _maxConcurrentMcpRequests = 8;
+  static const int _maxMcpBatchItems = 128;
   int _activeMcpRequests = 0;
   bool get mcpRunning => _mcpServer != null;
   String? mcpError;
@@ -5550,7 +5631,7 @@ class AppState extends ChangeNotifier {
         addLog('[MCP] 服务已启动 (仅本机)，端口: $port', category: 'info');
       } else {
         addLog(
-          '[MCP] 服务已启动 (监听 $host:$port)，访问令牌: $_mcpToken — 请勿泄露',
+          '[MCP] 服务已启动 (监听 $host:$port)，已启用访问令牌认证；请在设置页查看令牌',
           category: 'warn',
         ); // [FIX M-12] 统一拼写
       }
@@ -5795,6 +5876,27 @@ class AppState extends ChangeNotifier {
       // JSON-RPC 2.0 批量请求（MCP 规范允许）：数组中的每个请求各产生一条响应，
       // 通知（无 id）不产生响应；全部是通知时按规范返回 202 空体。
       if (decoded is List) {
+        // Reject the entire batch before dispatch, including any write tools.
+        // The body limit alone still permits hundreds of thousands of nulls.
+        if (decoded.isEmpty || decoded.length > _maxMcpBatchItems) {
+          req.response
+            ..statusCode = HttpStatus.badRequest
+            ..headers.contentType = ContentType.json
+            ..write(
+              jsonEncode({
+                'jsonrpc': '2.0',
+                'id': null,
+                'error': {
+                  'code': -32600,
+                  'message': decoded.isEmpty
+                      ? 'Invalid Request: batch must not be empty'
+                      : 'Invalid Request: batch exceeds $_maxMcpBatchItems items',
+                },
+              }),
+            );
+          await req.response.close();
+          return;
+        }
         final responses = <Map<String, dynamic>>[];
         for (final item in decoded) {
           if (item is Map<String, dynamic>) {
@@ -5821,9 +5923,14 @@ class AppState extends ChangeNotifier {
       }
 
       if (decoded is! Map<String, dynamic>) {
-        throw const FormatException(
-          'Request body must be a JSON object or array',
-        );
+        req.response
+          ..statusCode = HttpStatus.badRequest
+          ..headers.contentType = ContentType.json
+          ..write(
+            '{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request: expected an object or array"}}',
+          );
+        await req.response.close();
+        return;
       }
       final single = await _handleMcpJsonRpcItem(decoded);
       req.response
@@ -5881,7 +5988,7 @@ class AppState extends ChangeNotifier {
       'mcp.rpc',
       details: {
         'method': methods[method] ?? 'other',
-        'notification': json['id'] == null,
+        'notification': !json.containsKey('id'),
       },
     );
     try {
@@ -5907,19 +6014,44 @@ class AppState extends ChangeNotifier {
     Map<String, dynamic> json,
   ) async {
     final id = json['id'];
-    final method = json['method'] as String? ?? '';
+    final method = json['method'];
+    final validId = id == null || id is String || (id is num && id.isFinite);
+    // Validate before notification suppression or any tool callback. An empty
+    // object is an invalid request, and an invalid id must never be echoed.
+    if (json['jsonrpc'] != '2.0' ||
+        method is! String ||
+        method.isEmpty ||
+        !validId) {
+      return {
+        'jsonrpc': '2.0',
+        'id': null,
+        'error': {'code': -32600, 'message': 'Invalid Request'},
+      };
+    }
+    Map<String, dynamic> invalidParams() => {
+      'jsonrpc': '2.0',
+      'id': id,
+      'error': {'code': -32602, 'message': 'Invalid params'},
+    };
+    // MCP methods use named parameters. Explicit null, scalars and positional
+    // arrays are rejected instead of throwing casts or defaulting write args.
+    if (json.containsKey('params') && json['params'] is! Map<String, dynamic>) {
+      return invalidParams();
+    }
     final params = json['params'] as Map<String, dynamic>? ?? {};
 
-    // JSON-RPC 通知（没有 id，如 notifications/initialized、
-    // notifications/cancelled）按规范「绝不能」返回响应体：MCP 客户端收到
-    // 带 id:null 的响应会当成协议错误报警。
-    if (!json.containsKey('id') || id == null) return null;
+    // Valid notifications have no id. An explicit id:null is a request and
+    // receives a response, as required by JSON-RPC 2.0.
+    if (!json.containsKey('id')) return null;
 
     switch (method) {
       case 'initialize':
         // 版本协商：客户端请求的版本在支持集合内则原样回显；
         // 不支持时按规范返回服务器自己的最新受支持版本（此处为基线版本）。
         final requested = params['protocolVersion'];
+        if (params.containsKey('protocolVersion') && requested is! String) {
+          return invalidParams();
+        }
         final negotiated =
             requested is String && _mcpSupportedVersions.contains(requested)
             ? requested
@@ -5946,8 +6078,15 @@ class AppState extends ChangeNotifier {
           'result': {'tools': _mcpToolsList()},
         };
       case 'tools/call':
-        final toolName = params['name'] as String? ?? '';
+        final toolName = params['name'];
+        if (toolName is! String ||
+            toolName.isEmpty ||
+            (params.containsKey('arguments') &&
+                params['arguments'] is! Map<String, dynamic>)) {
+          return invalidParams();
+        }
         final args = params['arguments'] as Map<String, dynamic>? ?? {};
+        if (!_mcpToolArgumentsValid(toolName, args)) return invalidParams();
         final (result, isError) = await _mcpCallTool(toolName, args);
         return {
           'jsonrpc': '2.0',
@@ -5966,7 +6105,8 @@ class AppState extends ChangeNotifier {
           'result': {'resources': _mcpResourcesList()},
         };
       case 'resources/read':
-        final uri = params['uri'] as String? ?? '';
+        final uri = params['uri'];
+        if (uri is! String || uri.isEmpty) return invalidParams();
         // H-2/M-11：所有资源接口（含文件名/用户路径）受文件系统访问开关约束
         if (!config.mcpAllowFsAccess) {
           return {
@@ -6009,6 +6149,33 @@ class AppState extends ChangeNotifier {
           'error': {'code': -32601, 'message': 'Method not found: $method'},
         };
     }
+  }
+
+  // Validate required fields and the advertised argument types before write
+  // callbacks run. Nested node params remain open objects by design.
+  bool _mcpToolArgumentsValid(String name, Map<String, dynamic> args) {
+    final tool = _mcpToolsRawCache
+        .where((tool) => tool['name'] == name)
+        .firstOrNull;
+    // Unknown tools keep the existing MCP tool-error response.
+    if (tool == null) return true;
+    final schema = tool['inputSchema'] as Map<String, dynamic>;
+    final properties = schema['properties'] as Map;
+    final required = schema['required'] as List? ?? const [];
+    if (required.any((key) => !args.containsKey(key))) return false;
+    for (final entry in args.entries) {
+      final property = properties[entry.key];
+      if (property is! Map) return false;
+      final value = entry.value;
+      final valid = switch (property['type']) {
+        'string' => value is String,
+        'number' => value is num && value.isFinite,
+        'object' => value is Map<String, dynamic>,
+        _ => false,
+      };
+      if (!valid) return false;
+    }
+    return true;
   }
 
   /// 工具清单。出口统一给每个 inputSchema 补 `additionalProperties: false`，
@@ -6757,8 +6924,10 @@ class AppState extends ChangeNotifier {
             'filename': task.filename,
             'status': task.status.name,
             'progress': task.progress.toStringAsFixed(1),
-            'inputPath': task.inputPath,
-            'outputPath': task.outputPath,
+            if (config.mcpAllowFsAccess) ...{
+              'inputPath': task.inputPath,
+              'outputPath': task.outputPath,
+            },
             if (task.error != null) 'error': task.error,
           }),
           false,

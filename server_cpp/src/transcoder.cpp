@@ -130,7 +130,13 @@ std::vector<std::string> buildEncodingParams(const json& options, const std::str
 
     // video_codec != "none" 才处理视频流（"none" = 纯音频模式）
     if (video_codec != "none") {
-        if (has_vf && video_codec == "copy") {
+        const bool changes_video_format =
+            (options.contains("resolution") && !options["resolution"].is_null()) ||
+            (options.contains("framerate") && !options["framerate"].is_null()) ||
+            (options.contains("pix_fmt") && !options["pix_fmt"].is_null());
+        // Stream copy cannot resize, resample frames or convert pixel formats.
+        // Match the existing filter policy instead of silently ignoring them.
+        if ((has_vf || changes_video_format) && video_codec == "copy") {
             video_codec = "h264";
         }
         std::string encoder = resolveEncoder(gpu, video_codec);
@@ -283,7 +289,10 @@ std::vector<std::string> buildEncodingParams(const json& options, const std::str
     if (!isInWhitelist(audio_codec, VALID_AUDIO_CODECS))
         throw std::runtime_error("不支持的音频编码器: " + audio_codec);
     bool has_af = options.contains("af_filters") && options["af_filters"].is_array() && !options["af_filters"].empty();
-    if (has_af && (audio_codec == "copy" || audio_codec.empty())) {
+    const bool changes_audio_format =
+        (options.contains("sample_rate") && !options["sample_rate"].is_null()) ||
+        (options.contains("audio_channels") && !options["audio_channels"].is_null());
+    if ((has_af || changes_audio_format) && (audio_codec == "copy" || audio_codec.empty())) {
         audio_codec = "aac";
     }
     if (!audio_codec.empty()) {

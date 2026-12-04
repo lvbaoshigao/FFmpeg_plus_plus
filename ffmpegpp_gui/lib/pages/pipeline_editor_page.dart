@@ -13584,6 +13584,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     _activeRequest = null;
     _loading = false;
     _historySessionGeneration++;
+    _historyIdentityGeneration++;
     _historyFilePath = null;
     _historyTitleOverride = null;
     setState(() {
@@ -13632,6 +13633,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
   List<Map<String, dynamic>> _historySessions = [];
   int _historyListGeneration = 0;
   int _historySessionGeneration = 0;
+  int _historyIdentityGeneration = 0;
   _AiMobileSidebarPage _mobileSidebarPage = _AiMobileSidebarPage.history;
 
   /// File backing the current session. Reused so auto-saves overwrite instead of
@@ -13644,7 +13646,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
   /// 覆盖同一个文件，于是「重命名当前会话 → 再发一条消息」会把标题静默改
   /// 回去。这里记住用户的选择，保存时优先用它；新建/删除当前会话时清空。
   String? _historyTitleOverride;
-  bool _savingHistory = false;
+  Future<String?>? _pendingHistorySave;
 
   Future<void> _pickAttachments() async {
     if (_pickingAttachments || _loading) return;
@@ -15391,13 +15393,9 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
       );
       return;
     }
-    // Key 解析：多 Key 模式按 apiKeys 轮换（单 Key 作首位一并参与），
-    // 均为空时回退全局默认 Key。
+    // Follow the profile's mode: disabled multi-key lists must stay inactive.
     String effKey;
-    final keyPool = <String>[
-      if (profile?.apiKey.isNotEmpty == true) profile!.apiKey,
-      ...?profile?.apiKeys.where((k) => k.isNotEmpty),
-    ];
+    final keyPool = profile?.effectiveKeys ?? const <String>[];
     if (keyPool.isEmpty) {
       effKey = cfg.aiApiKey;
     } else if (keyPool.length == 1) {
@@ -16846,6 +16844,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
   /// 会把新话题写回旧会话里（两个话题混成一条历史）。
   void _startNewChat() {
     _historySessionGeneration++;
+    _historyIdentityGeneration++;
     if (_loading) _stopGeneration();
     setState(() {
       _messages.clear();
@@ -18157,7 +18156,11 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
   Future<void> _clearChatHistory() async {
     _historySessionGeneration++;
     _historyListGeneration++;
+    final identity = ++_historyIdentityGeneration;
+    _historyFilePath = null;
+    _historyTitleOverride = null;
     await AiChatHistory.clearAll();
+    if (identity != _historyIdentityGeneration) return;
     if (!mounted) return;
     setState(() {
       _historyFilePath = null;
@@ -18311,6 +18314,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     await AiChatHistory.deleteSession(file);
     final wasCurrent = _historyFilePath == file;
     if (wasCurrent) {
+      _historyIdentityGeneration++;
       // 先断开正在进行的生成：否则流式回调会在清空后的 _messages 上按
       // activeAssistantIdx 赋值（越界 RangeError，且异常不在 _send 的
       // try 里，会变成未捕获异常）。
@@ -18425,6 +18429,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     }
     final msgs = ((entry['messages'] as List?) ?? const [])
         .whereType<Map<String, dynamic>>();
+    _historyIdentityGeneration++;
     _historyFilePath = entry['_file'] as String?;
     // 换会话了：上一个会话的手动标题不能带过来。
     _historyTitleOverride = entry['title'] as String?;
@@ -18473,7 +18478,14 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
   ///  * 生成中不落盘（避免把半截流式占位写进历史），并过滤空 assistant 占位；
   ///  * 保存动作发生在 _send 的 finally（生成已结束）以及用户手动保存时。
   Future<String?> _saveCurrentSession() async {
-    if (_savingHistory) return _historyFilePath;
+    final identity = _historyIdentityGeneration;
+    // Wait for the previous snapshot, then save the latest contents. A busy
+    // save must not silently drop a newer turn or bind a different session.
+    while (_pendingHistorySave != null) {
+      await _pendingHistorySave;
+      if (!mounted || identity != _historyIdentityGeneration) return null;
+    }
+    if (!mounted) return null;
     // 生成还在进行时不保存：此时 assistant 气泡是流式中的半成品。
     if (_loading) return _historyFilePath;
     // 过滤空 assistant 占位（停止/异常路径可能残留），但保留有 blocks 的
@@ -18508,33 +18520,35 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
             ? (userMsgs.first.blocks?.firstOrNull?['name'] as String? ??
                   'Attachments')
             : (title.length > 24 ? '${title.substring(0, 24)}…' : title));
-    _savingHistory = true;
+    final saving = AiChatHistory.saveSession(
+      title: t,
+      provider: _effectiveProvider,
+      model: _effectiveModel,
+      messages: persistable
+          .map(
+            (m) => {
+              'role': m.role,
+              'content': m.content,
+              // 统一新键；_loadHistorySession / importMessages 读取时兼容旧键。
+              'in': m.inputTokens,
+              'out': m.outputTokens,
+              'blocks': m.blocks,
+            },
+          )
+          .toList(),
+      filePath: _historyFilePath,
+      // 会话级累计用量：消息里的 in/out 只是最后一轮，重开统计会变少。
+      totalInputTokens: _totalInputTokens,
+      totalOutputTokens: _totalOutputTokens,
+    );
+    _pendingHistorySave = saving;
     try {
-      final path = await AiChatHistory.saveSession(
-        title: t,
-        provider: _effectiveProvider,
-        model: _effectiveModel,
-        messages: persistable
-            .map(
-              (m) => {
-                'role': m.role,
-                'content': m.content,
-                // 统一新键；_loadHistorySession / importMessages 读取时兼容旧键。
-                'in': m.inputTokens,
-                'out': m.outputTokens,
-                'blocks': m.blocks,
-              },
-            )
-            .toList(),
-        filePath: _historyFilePath,
-        // 会话级累计用量：消息里的 in/out 只是最后一轮，重开统计会变少。
-        totalInputTokens: _totalInputTokens,
-        totalOutputTokens: _totalOutputTokens,
-      );
+      final path = await saving;
+      if (!mounted || identity != _historyIdentityGeneration) return null;
       if (path != null) _historyFilePath = path;
       return path;
     } finally {
-      _savingHistory = false;
+      if (identical(_pendingHistorySave, saving)) _pendingHistorySave = null;
     }
   }
 

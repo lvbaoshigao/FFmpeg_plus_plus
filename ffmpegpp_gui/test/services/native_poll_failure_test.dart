@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 class _FailingPollBridge implements NativeBridge {
   bool failPoll = true;
   bool failShutdown = false;
+  bool autoReply = true;
   int pollCount = 0;
   int shutdownCount = 0;
   final replies = <String>[];
@@ -18,7 +19,7 @@ class _FailingPollBridge implements NativeBridge {
 
   @override
   int request(String encoded) {
-    if (!failPoll) {
+    if (!failPoll && autoReply) {
       final request = jsonDecode(encoded) as Map<String, dynamic>;
       replies.add(jsonEncode({'id': request['id'], 'success': true}));
     }
@@ -88,6 +89,52 @@ void main() {
       await process.shutdown();
     });
   }
+
+  testWidgets('delivery loss fails all waiters and shuts down exactly once', (
+    tester,
+  ) async {
+    final bridge = _FailingPollBridge()
+      ..failPoll = false
+      ..autoReply = false;
+    final process = NativeProcessManager.withBridgeFactory((_) => bridge);
+    addTearDown(process.dispose);
+    final errors = <String>[];
+    final subscription = process.errors.listen(errors.add);
+    addTearDown(subscription.cancel);
+    await process.start('overflow-bridge');
+    final ready = process.waitForReady();
+    final unbounded = process.requestWithId('encoding', 'transcode');
+    final bounded = process.requestWithTimeout('probe', 120);
+    bridge.replies.addAll([
+      jsonEncode({'type': 'transport_error'}),
+      jsonEncode({'id': 'encoding', 'success': true}),
+    ]);
+
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(tester.takeException(), isNull);
+    expect(process.isRunning, isFalse);
+    expect((await ready)['type'], 'error');
+    expect((await unbounded)['success'], isFalse);
+    expect((await bounded)['success'], isFalse);
+    expect(errors.single, contains('响应已丢失'));
+    expect(bridge.shutdownCount, 1);
+    expect(bridge.pollCount, 1);
+    await process.shutdown();
+    expect(bridge.shutdownCount, 1);
+
+    // Native init resets both queued messages and the reliable loss flag.
+    bridge
+      ..replies.clear()
+      ..autoReply = true;
+    await process.start('restarted-overflow-bridge');
+    bridge.replies.add(jsonEncode({'type': 'ready'}));
+    final restarted = process.requestWithId('encoding', 'transcode');
+    await tester.pump(const Duration(milliseconds: 16));
+    expect((await process.waitForReady())['type'], 'ready');
+    expect((await restarted)['success'], isTrue);
+    await process.shutdown();
+    expect(bridge.shutdownCount, 2);
+  });
 
   testWidgets('poll failure after a reply leaves no receive trace timer', (
     tester,

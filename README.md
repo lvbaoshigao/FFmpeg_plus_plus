@@ -192,7 +192,7 @@ FFmpeg++ 内置 MCP HTTP 服务器（**默认关闭**），向兼容 AI 客户�
 - **Windows**：Visual Studio 2022/2025（C++ 桌面开发负载）、[Inno Setup](https://jrsoftware.org/isinfo.php) 6+
 - **Linux**：`cmake g++ libgtk-3-dev pkg-config ninja-build`
 - **macOS**：Xcode Command Line Tools
-- **Android**：Android SDK + NDK 28.2 + JDK 17+
+- **Android**：Android SDK + JDK 17+；FFmpeg/C++ 交叉编译用 NDK 26.1（本机默认 r26d），Gradle 按 app 配置使用 NDK 28.2
 
 ### 手动构建
 

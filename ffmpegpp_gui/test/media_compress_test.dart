@@ -496,12 +496,15 @@ void main() {
       'rejects missing media types and invalid levels before backend execution',
       () {
         for (final level in ['extreme', 50, true]) {
-          final graph = _graph([_compress('video', level: level)]);
+          final node = _compress('video');
+          final graph = _graph([node]);
+          final plan = GraphExecutor.resolvePlans(graph).single;
+          node.params['level'] = level;
           expect(
             GraphExecutor.validateGraph(graph).join(),
             contains('light / balanced / strong'),
           );
-          final plan = GraphExecutor.resolvePlans(graph).single;
+          expect(GraphExecutor.resolvePlans(graph), isEmpty);
           expect(
             GraphExecutor.buildBackendCalls(
               plan,
@@ -512,13 +515,12 @@ void main() {
           );
           expect(plan.warnings.join(), contains('light / balanced / strong'));
         }
-        final node = PipelineNode(
-          id: 'compress',
-          type: PipelineStepType.mediaCompress,
-        );
+        final node = _compress('video');
         final graph = _graph([node]);
-        expect(GraphExecutor.validateGraph(graph).join(), contains('选择媒体类型'));
         final plan = GraphExecutor.resolvePlans(graph).single;
+        node.params.remove('media_type');
+        expect(GraphExecutor.validateGraph(graph).join(), contains('选择媒体类型'));
+        expect(GraphExecutor.resolvePlans(graph), isEmpty);
         expect(
           GraphExecutor.buildBackendCalls(
             plan,

@@ -40,6 +40,12 @@ build/android/build_ffmpeg.sh
 build/android/build_apk.sh
 ```
 
+## Android 发布签名
+
+Release workflow 要求 repository secrets：`ANDROID_KEYSTORE_BASE64`（正式 JKS/keystore 的单行 Base64）、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS` 和 `ANDROID_KEY_PASSWORD`。可在 Linux 用 `base64 -w0 <keystore>` 生成 Base64 值；四项任何一项缺失都会在 Android SDK/NDK 安装和构建前硬失败，不会生成/发布 debug 签名 APK。CI 临时解码到 `RUNNER_TEMP/ffmpegpp-release.jks`，只生成被 `.gitignore` 忽略的 `ffmpegpp_gui/android/key.properties`；成功或失败都会清理两者。签名输入使用 Java Properties 转义写入，不输出密钥内容。
+
+本地正式签名时，把 `ffmpegpp_gui/android/key.properties.example` 复制为 `ffmpegpp_gui/android/key.properties` 并填写真实值。建议 keystore 放在 `ffmpegpp_gui/android/` 内（`.jks`/`.keystore` 已忽略）；`storeFile` 路径按 Gradle app 模块解析，可相对写为 `../ffmpegpp-release.jks`。不要提交 keystore 或 `key.properties`。本地/Debug APK 在没有该文件时仍可用 Gradle debug key 供测试，但不可作为发布或应用升级包。
+
 ## Linux 音频运行依赖
 
 Linux 音频预览使用 `just_audio_media_kit` / libmpv，不依赖 Android/macOS 的
@@ -73,8 +79,14 @@ python3 -m unittest discover -s build/linux -p 'test_*.py'
 | `FFMPEGPP_MAVEN_CENTRAL_MIRROR` | Google 托管的 Maven Central 镜像 | 可配置为可信的 HTTPS 镜像，同时保留官方仓库 |
 | `FFMPEGPP_RETRY_MAX_ATTEMPTS` | `5` | Gradle 暂时性失败的总尝试次数，上限 10 |
 | `FFMPEGPP_RETRY_BASE_DELAY` | `20` | 指数退避初值（秒），最多等待 180 秒 |
-| `NDK_HOME` | sdb2 `reversing/tools/ndk/android-ndk-r26d` | NDK（r26d） |
+| `NDK_HOME` | sdb2 `reversing/tools/ndk/android-ndk-r26d` | 仅供 FFmpeg 与 C++ 后端交叉编译（Android NDK r26d；CI 使用 26.1.10909125） |
 
+> Android 使用两个独立 NDK 版本：`NDK_HOME`（r26d/CI 26.1）编译 FFmpeg 与 `libffmpegpp.so`，
+> Gradle 根据 `ffmpegpp_gui/android/app/build.gradle.kts` 的 `ndkVersion` 使用 NDK 28.2。
+> 两者用途不同；不能把 28.2 与 26.1/r26d 缓存路径互换。
+> x264 源码归档固定到提交并校验 SHA-256；静态库和已链接它的 FFmpeg 均记录来源标记。
+> 从旧 CI 缓存恢复时，标记缺失或不符会触发重建，避免继续打包静态链接旧 x264 的 FFmpeg。
+>
 > 开发环境的 sdb2 容量为 20G。该环境中，Gradle 的
 > `caches/9.1.0/{transforms,generated-gradle-jars}` 已迁移至
 > `/media/lvbaoshigao/SSD/ffmpegpp-build-cache/`，并在

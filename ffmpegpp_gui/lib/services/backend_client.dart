@@ -140,7 +140,9 @@ class BackendClient {
     String taskId,
     Future<Map<String, dynamic>> Function() start,
   ) async {
-    _activeTaskIds.add(taskId);
+    if (!_activeTaskIds.add(taskId)) {
+      return {'id': taskId, 'success': false, 'error': '请求 ID 已在使用中'};
+    }
     try {
       return await start();
     } finally {

@@ -468,10 +468,11 @@ static bool runFFmpegProcessWithProbe(const std::string& task_id,
     // Determine memory-heavy filters from the actual argv, not action names or
     // request metadata. Built-in graph nodes and plugins share this admission.
     const auto bufferUsage = pluginFFmpegBufferUsage(cmd);
-    const bool needsBufferBudget = bufferUsage.video_reverse || bufferUsage.audio_reverse;
+    const bool needsBufferBudget = bufferUsage.video_reverse || bufferUsage.audio_reverse ||
+                                   bufferUsage.audio_visualization;
     if (needsBufferBudget && bufferUsage.unbounded_transform_chain) {
         JsonWriter::reply(task_id, false, nullptr,
-            "cannot bound whole-media reverse after upstream transforms or complex filter fan-out");
+            "cannot bound whole-media buffering after upstream transforms or complex filter fan-out");
         return false;
     }
     if (needsBufferBudget) {
@@ -798,7 +799,16 @@ void handleExtractFrame(const json& req, const CancelCheck& isCancelled) {
     json params = getParams(req);
     std::string input = params.value("input", "");
     std::string output = params.value("output", "");
+    if (params.contains("time") && !params["time"].is_number()) {
+        JsonWriter::reply(req["id"], false, nullptr, "time 必须是数字");
+        return;
+    }
     double time = params.value("time", 0.0);
+    if (!std::isfinite(time) || time < 0 ||
+        time >= static_cast<double>(std::numeric_limits<int64_t>::max()) / 1000000.0) {
+        JsonWriter::reply(req["id"], false, nullptr, "time 超出可表示的时间范围");
+        return;
+    }
 
     if (!isPathSafe(input) || !isPathSafe(output)) {
         JsonWriter::reply(req["id"], false, nullptr, "路径包含不安全字符");
@@ -812,26 +822,10 @@ void handleExtractFrame(const json& req, const CancelCheck& isCancelled) {
 
     slog("extractFrame: time=%.3f input=%s output=%s", time, input.c_str(), output.c_str());
 
-    if (rejectSourceOverwrite(req["id"], cmd)) return;
-    // 走 runWithProgress 以支持取消（原实现用 Subprocess::run，帧提取无法中断）
-    auto result = Subprocess::runWithProgress(cmd, [](const std::string&) {}, isCancelled, 30);
-
-    if (isCancelled && isCancelled()) {
-        JsonWriter::reply(req["id"], false, nullptr, "任务已取消");
-        return;
-    }
-
-    if (result.exit_code == 0) {
-        int64_t out_size = 0;
-        try { out_size = std::filesystem::file_size(u8path(output)); } catch (...) {}
-        JsonWriter::reply(req["id"], true, {
-            {"output_path", output},
-            {"output_size", out_size},
-        });
-    } else {
-        std::string err = result.stderr_output.empty() ? "退出码 " + std::to_string(result.exit_code) : result.stderr_output.substr(0, 300);
-        JsonWriter::reply(req["id"], false, nullptr, err);
-    }
+    // FFmpeg can exit successfully after seeking beyond EOF without producing
+    // an image. Require a new nonempty file and commit it only on success, so
+    // absent/partial output cannot be mistaken for a previously existing image.
+    runFFmpegProcess(req["id"], cmd, isCancelled, output, false, 30, 0, true, true);
 }
 
 // ═══════════════════════════════════════════

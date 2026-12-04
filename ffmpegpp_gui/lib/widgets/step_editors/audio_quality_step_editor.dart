@@ -11,6 +11,7 @@ class AudioQualityStepEditor extends ParamsStepEditor {
 
 class _AudioQualityStepEditorState extends State<AudioQualityStepEditor> with StepEditorState<AudioQualityStepEditor> {
   late TextEditingController _customBitrateCtrl;
+  Object? _bitrateValue;
 
   static const _sampleRates = ['keep', '22050', '44100', '48000', '96000'];
   static const _sampleRateLabels = ['保持原始', '22.05 kHz', '44.1 kHz', '48 kHz', '96 kHz'];
@@ -26,6 +27,20 @@ class _AudioQualityStepEditorState extends State<AudioQualityStepEditor> with St
     // audio_bitrate 为 null 表示不指定码率（keep），非 keep 非 custom 时写入 int kbps
     initDefaults(const {'bitrate_mode': 'keep', 'audio_bitrate': null, 'sample_rate': 'keep'});
     _customBitrateCtrl = TextEditingController(text: '${(p['audio_bitrate'] as num?)?.toInt() ?? 128}');
+    _bitrateValue = p['audio_bitrate'];
+  }
+
+  @override
+  void didUpdateWidget(covariant AudioQualityStepEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final value = p['audio_bitrate'];
+    if (value == _bitrateValue) return;
+    _bitrateValue = value;
+    final text = '${value ?? ''}';
+    if (_customBitrateCtrl.text != text &&
+        (value is! num || num.tryParse(_customBitrateCtrl.text) != value)) {
+      _customBitrateCtrl.text = text;
+    }
   }
 
   @override

@@ -1,6 +1,7 @@
 library;
 
 import 'dart:io' show Platform;
+
 import 'package:flutter/foundation.dart';
 
 /// 平台判定工具 —— 所有移动端适配都通过这里的判定 gate 起来，
@@ -15,7 +16,11 @@ bool get isMobilePlatform =>
     (!kIsWeb && (Platform.isAndroid || Platform.isIOS));
 
 /// 是否为 Android。
-bool get isAndroidPlatform => !kIsWeb && Platform.isAndroid;
+@visibleForTesting
+bool? debugIsAndroidPlatformOverride;
+
+bool get isAndroidPlatform =>
+    debugIsAndroidPlatformOverride ?? (!kIsWeb && Platform.isAndroid);
 
 /// Whether the app runs in a native desktop window.
 bool get isDesktopPlatform =>

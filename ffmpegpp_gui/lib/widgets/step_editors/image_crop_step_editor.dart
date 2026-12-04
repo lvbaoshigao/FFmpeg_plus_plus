@@ -33,6 +33,12 @@ class _ImageCropStepEditorState extends State<ImageCropStepEditor> {
   Size? _imageSize;
   // 图片是否存在（_loadImageSize 异步探测，避免 build 中同步 File.existsSync）
   bool _imageExists = false;
+  int _imageRequest = 0;
+  bool _cropToolOpen = false;
+  (Object?, Object?, Object?, Object?)? _paramValues;
+
+  (Object?, Object?, Object?, Object?) get _currentParamValues =>
+      (p['crop_x'], p['crop_y'], p['crop_w'], p['crop_h']);
 
   @override
   void initState() {
@@ -45,11 +51,13 @@ class _ImageCropStepEditorState extends State<ImageCropStepEditor> {
     _yCtrl = TextEditingController(text: '${(p['crop_y'] as num?)?.toInt() ?? 0}');
     _wCtrl = TextEditingController(text: '${(p['crop_w'] as num?)?.toInt() ?? 0}');
     _hCtrl = TextEditingController(text: '${(p['crop_h'] as num?)?.toInt() ?? 0}');
+    _paramValues = _currentParamValues;
     _loadImageSize();
   }
 
   @override
   void dispose() {
+    _imageRequest++;
     _xCtrl.dispose();
     _yCtrl.dispose();
     _wCtrl.dispose();
@@ -60,11 +68,18 @@ class _ImageCropStepEditorState extends State<ImageCropStepEditor> {
   @override
   void didUpdateWidget(covariant ImageCropStepEditor oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // 上游换图后旧尺寸/预览会与新图错位，需重新加载
+    final paramsChanged = !identical(oldWidget.params, widget.params);
+    if (paramsChanged || _paramValues != _currentParamValues) {
+      _syncControllers();
+    }
+    // A replaced document or source invalidates both pending reads and dialogs.
     if (oldWidget.sourceImagePath != widget.sourceImagePath) {
       _imageSize = null;
       _imageExists = false;
       _loadImageSize();
+    } else if (paramsChanged) {
+      _imageRequest++;
+      if (_imageSize == null) _loadImageSize();
     }
   }
 
@@ -81,36 +96,40 @@ class _ImageCropStepEditorState extends State<ImageCropStepEditor> {
   /// 现在改用 [ui.ImageDescriptor.encoded] 只解析编码流头部拿尺寸，开销 KB 级，
   /// 无离屏位图、无待释放对象。
   Future<void> _loadImageSize() async {
+    final request = ++_imageRequest;
+    final params = p;
     final path = widget.sourceImagePath;
+    bool current() => mounted && request == _imageRequest && identical(params, p);
     if (path == null || path.isEmpty) return;
     final file = File(path);
-    if (!await file.exists()) {
-      if (mounted) setState(() => _imageExists = false);
-      return;
-    }
     ui.ImmutableBuffer? buffer;
     ui.ImageDescriptor? descriptor;
     try {
+      if (!await file.exists()) {
+        if (current()) setState(() => _imageExists = false);
+        return;
+      }
+      if (!current()) return;
       final bytes = await file.readAsBytes();
+      if (!current()) return;
       buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
       descriptor = await ui.ImageDescriptor.encoded(buffer);
       final w = descriptor.width;
       final h = descriptor.height;
-      if (!mounted) return;
+      if (!current()) return;
       setState(() {
         _imageExists = true;
         _imageSize = Size(w.toDouble(), h.toDouble());
         if ((p['crop_w'] as num?)?.toInt() == 0) {
           p['crop_w'] = w;
           p['crop_h'] = h;
-          _wCtrl.text = '$w';
-          _hCtrl.text = '$h';
+          _syncControllers();
           widget.onChanged();
         }
       });
     } catch (_) {
       // 头解析失败（非图片 / 文件损坏）：与旧实现一致，按「图片不存在」处理
-      if (mounted) setState(() => _imageExists = false);
+      if (current()) setState(() => _imageExists = false);
     } finally {
       descriptor?.dispose();
       buffer?.dispose();
@@ -119,10 +138,12 @@ class _ImageCropStepEditorState extends State<ImageCropStepEditor> {
 
   void _updateParam(String key, int value) {
     setState(() => p[key] = value);
+    _paramValues = _currentParamValues;
     widget.onChanged();
   }
 
   void _syncControllers() {
+    _paramValues = _currentParamValues;
     _xCtrl.text = '${(p['crop_x'] as num?)?.toInt() ?? 0}';
     _yCtrl.text = '${(p['crop_y'] as num?)?.toInt() ?? 0}';
     _wCtrl.text = '${(p['crop_w'] as num?)?.toInt() ?? 0}';
@@ -137,7 +158,9 @@ class _ImageCropStepEditorState extends State<ImageCropStepEditor> {
   Future<void> _openCropTool() async {
     final size = _imageSize;
     final path = widget.sourceImagePath;
-    if (size == null || path == null || path.isEmpty || !_imageExists) return;
+    if (size == null || path == null || path.isEmpty || !_imageExists || _cropToolOpen) return;
+    final request = _imageRequest;
+    final params = p;
 
     final imgW = size.width;
     final imgH = size.height;
@@ -154,14 +177,20 @@ class _ImageCropStepEditorState extends State<ImageCropStepEditor> {
       cropH,
     );
 
-    final result = await showImageCropDialog(
-      context,
-      imagePath: path,
-      imageSize: size,
-      initialRect: initial,
-      isZh: widget.isZh,
-    );
-    if (result == null || !mounted) return;
+    _cropToolOpen = true;
+    final Rect? result;
+    try {
+      result = await showImageCropDialog(
+        context,
+        imagePath: path,
+        imageSize: size,
+        initialRect: initial,
+        isZh: widget.isZh,
+      );
+    } finally {
+      _cropToolOpen = false;
+    }
+    if (result == null || !mounted || request != _imageRequest || !identical(params, p)) return;
 
     final imgWi = imgW.toInt();
     final imgHi = imgH.toInt();

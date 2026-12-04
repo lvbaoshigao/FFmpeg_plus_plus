@@ -245,6 +245,23 @@ def main():
                 require(imported.get('success'), str(imported))
                 node = next(node for node in imported['data']['graph']['nodes'] if node['type'] == 'mediaCompress')
                 require(node['params']['media_type'] == kind and node['params']['level'] == 'strong', 'compression config changed')
+            # Invalid probe channel counts fail before narrowing or encoder launch.
+            # In particular, INT_MAX also used to overflow 6000 * channels.
+            malformed_probe = root / "invalid-channel-probe"
+            for channels in (2147483647, 1e100, 1.5):
+                metadata = {"format": {"format_name": "mp3", "duration": "2"}, "streams": [
+                    {"index": 0, "codec_type": "audio", "codec_name": "mp3",
+                     "bit_rate": "320000", "channels": channels},
+                ]}
+                malformed_probe.write_text("#!/bin/sh\nprintf '%s' '" + json.dumps(metadata) + "'\n")
+                malformed_probe.chmod(0o700)
+                require(request("set_paths", {"ffprobe": str(malformed_probe)}).get("success"), "cannot set malformed probe fixture")
+                destination = root / "invalid-channel-output.mp3"
+                destination.write_bytes(b"keep malformed destination")
+                failure = request("media_compress", {"input": str(root / "audio.mp3"), "output": str(destination)})
+                require(not failure.get("success") and "声道" in failure.get("error", ""), "invalid probe channels were accepted")
+                require(destination.read_bytes() == b"keep malformed destination", "invalid channels changed destination")
+            require(request("set_paths", {"ffprobe": ffprobe}).get("success"), "cannot restore probe tool")
             # An encoder failure must clean its private temporary and preserve the destination.
             missing_tool = str(root / "missing-ffmpeg")
             require(request("set_paths", {"ffmpeg": missing_tool}).get("success"), "cannot set missing tool fixture")

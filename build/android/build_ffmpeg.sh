@@ -52,28 +52,41 @@ CC=$BUILD/binwrap/aarch64-linux-android-gcc
 CXX=$BUILD/binwrap/aarch64-linux-android-g++
 CFLAGS_COMMON="--sysroot=$SYSROOT -O2 -fPIC"
 
-# fetch <outfile> <url...> —— 下载源码包，校验 magic bytes 判定"真实压缩包"，
-# 失败时清理残缺文件并依次尝试备用源。仅靠 curl -f 不够：
-# 服务器有时会返回 HTTP 200 + HTML 错误页（前几 KB 是小 HTML），
-# 此时 tar/bzip2 会直接报 "not a bzip2 file"。因此在解包前验证文件头。
+# fetch [--sha256 <hex>] <outfile> <url...> —— 下载源码包，校验 magic bytes
+# 判定"真实压缩包"；带 --sha256 时还要求归档内容精确匹配，且缓存命中同样复核。
+# 失败时清理残缺文件并依次尝试备用源。仅靠 curl -f 不够：服务器有时会返回
+# HTTP 200 + HTML 错误页（前几 KB 是小 HTML），此时 tar 会直接报错。
+sha256_matches() {
+  local expected="$1" file="$2" actual
+  actual="$(sha256sum "$file" | awk '{print $1}')" || return 1
+  [[ "$actual" == "$expected" ]]
+}
 fetch() {
+  local expected_sha256=""
+  if [[ "${1:-}" == "--sha256" ]]; then
+    expected_sha256="$2"
+    shift 2
+  fi
   local out="$1"; shift
   local urls=("$@")
   for attempt in 1 2 3 4; do
     for url in "${urls[@]}"; do
-      # 已有且校验通过的压缩包直接复用（配合 actions/cache 缓存 src/）
-      if [ -f "$out" ] && is_valid_archive "$out"; then
+      # 已有且校验通过的压缩包直接复用（配合 actions/cache 缓存 src/）。
+      if [ -f "$out" ] && is_valid_archive "$out" &&
+         { [ -z "$expected_sha256" ] || sha256_matches "$expected_sha256" "$out"; }; then
         log "cached $out"
         return 0
       fi
-      rm -f "$out"   # 残缺/无效文件先清掉，避免坏响应被误判为缓存
+      rm -f "$out"   # 残缺/无效/摘要不符文件先清掉，避免坏响应被误判为缓存
       log "downloading $out (attempt $attempt): $url"
-      if curl -fSL --retry 3 --retry-delay 3 -o "$out" "$url" && is_valid_archive "$out"; then
+      if curl -fSL --retry 3 --retry-delay 3 -o "$out" "$url" &&
+         is_valid_archive "$out" &&
+         { [ -z "$expected_sha256" ] || sha256_matches "$expected_sha256" "$out"; }; then
         log "ok: $out ($(wc -c < "$out") bytes)"
         return 0
       fi
       rm -f "$out"
-      log "download failed, trying next source..."
+      log "download failed or checksum mismatch, trying next source..."
       sleep 3
     done
   done
@@ -97,11 +110,17 @@ is_valid_archive() {
 }
 
 # ── 1. x264 ──
-if [ ! -f $PREFIX/lib/libx264.a ]; then
-  fetch x264.tar.bz2 \
-    "https://code.videolan.org/videolan/x264/-/archive/master/x264-master.tar.bz2" \
-    "https://github.com/mirror/x264/archive/refs/heads/master.tar.gz"
-  rm -rf x264 && mkdir x264 && tar xf x264.tar.bz2 -C x264 --strip-components=1
+# Pin both mirrors to the same upstream commit and verify the archive bytes.
+X264_COMMIT="0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee"
+X264_SHA256="d0967a1348c85dfde363bb52610403be898171493100561efa0dd05d5fd1ae50"
+X264_STAMP="$PREFIX/lib/libx264.a.ffmpegpp-source"
+X264_SOURCE_ID="$X264_COMMIT:$X264_SHA256"
+if [ ! -f "$PREFIX/lib/libx264.a" ] || [ ! -f "$X264_STAMP" ] ||
+   [ "$(cat "$X264_STAMP" 2>/dev/null || true)" != "$X264_SOURCE_ID" ]; then
+  fetch --sha256 "$X264_SHA256" x264.tar.gz \
+    "https://code.videolan.org/videolan/x264/-/archive/$X264_COMMIT/x264-$X264_COMMIT.tar.gz" \
+    "https://github.com/mirror/x264/archive/$X264_COMMIT/x264-$X264_COMMIT.tar.gz"
+  rm -rf x264 && mkdir x264 && tar xf x264.tar.gz -C x264 --strip-components=1
   cd x264
   log "building x264"
   ./configure --prefix=$PREFIX --host=aarch64-linux-android \
@@ -110,6 +129,7 @@ if [ ! -f $PREFIX/lib/libx264.a ]; then
       --extra-cflags="$CFLAGS_COMMON" > $BUILD/x264.log 2>&1
   make -j$JOBS >> $BUILD/x264.log 2>&1
   make install >> $BUILD/x264.log 2>&1
+  printf '%s\n' "$X264_SOURCE_ID" > "$X264_STAMP"
   cd $BUILD/src
   log "x264 done"
 else
@@ -280,7 +300,11 @@ fi
 # 缓存守卫：sysroot 安装产物缺失，或已 stage 的 dist 二进制缺失/无效（缺 PT_INTERP）
 # 都强制重建。教训：此前守卫只看 $PREFIX/bin/ffmpeg，ldflags 变更（-static-pie →
 # 动态 PIE）后旧静态产物被原样 stage、打包、安装，app 内 exec 直接 SIGSEGV(-11)。
+FFMPEG_X264_STAMP="$PREFIX/bin/ffmpeg.ffmpegpp-x264-source"
 _ffmpeg_dist_ok() {
+  # FFmpeg links x264 statically; a rebuilt libx264.a does not update old binaries.
+  [ -f "$FFMPEG_X264_STAMP" ] &&
+    [ "$(cat "$FFMPEG_X264_STAMP" 2>/dev/null || true)" = "$X264_SOURCE_ID" ] || return 1
   [ -f $BUILD/dist/libffmpeg.so ] && [ -f $BUILD/dist/libffprobe.so ] || return 1
   for _b in $BUILD/dist/libffmpeg.so $BUILD/dist/libffprobe.so; do
     $TOOLCHAIN/bin/llvm-readelf -lW "$_b" 2>/dev/null \
@@ -429,6 +453,7 @@ if [ ! -f $PREFIX/bin/ffmpeg ] || ! _ffmpeg_dist_ok; then
   log "building ffmpeg"
   make -j$JOBS > $BUILD/ffmpeg_make.log 2>&1 || { tail -40 $BUILD/ffmpeg_make.log; exit 1; }
   make install >> $BUILD/ffmpeg_make.log 2>&1
+  printf '%s\n' "$X264_SOURCE_ID" > "$FFMPEG_X264_STAMP"
   log "ffmpeg done"
 else
   log "ffmpeg cached"

@@ -87,6 +87,33 @@ void main() {
     expect(messages.join(' '), isNot(contains('private-current-input')));
   });
 
+  test('duplicate task does not remove the active task pause state', () async {
+    final firstReply = Completer<Map<String, dynamic>>();
+    var started = 0;
+    process.reply = () {
+      started++;
+      return firstReply.future;
+    };
+    final first = client.transcode('same-task',
+        input: 'input.mkv', output: 'output.mkv', options: {});
+    expect(client.isTaskRunning('same-task'), isTrue);
+    Map<String, dynamic>? duplicate;
+    unawaited(client.extractFrame('same-task',
+        input: 'input.mkv', output: 'frame.png', time: 0).then((reply) {
+      duplicate = reply;
+    }));
+    await Future<void>.delayed(Duration.zero);
+    try {
+      expect(started, 1);
+      expect(duplicate?['success'], isFalse);
+      expect(client.isTaskRunning('same-task'), isTrue);
+    } finally {
+      firstReply.complete({'success': true});
+      expect((await first)['success'], isTrue);
+    }
+    expect(client.isTaskRunning('same-task'), isFalse);
+  });
+
   test('pairs backend spans and records only response counts', () async {
     process.reply = () async => {
       'success': true,

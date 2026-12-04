@@ -220,7 +220,7 @@ void main() {
               PipelineStepType.audioEqualizer,
               params: {
                 'bass_db': -999,
-                'mid_db': double.infinity,
+                'mid_db': 'Infinity',
                 'treble_db': '1;amovie=bad',
               },
             ),
@@ -236,6 +236,20 @@ void main() {
         ]);
       },
     );
+
+    test('should reject non-finite numeric EQ values before planning', () {
+      final graph = _graph([
+        _node(
+          PipelineStepType.audioEqualizer,
+          params: {'mid_db': double.infinity},
+        ),
+      ]);
+      expect(
+        GraphExecutor.validateGraph(graph),
+        contains(contains('must be finite')),
+      );
+      expect(GraphExecutor.resolvePlans(graph), isEmpty);
+    });
 
     test('should reverse video and audio together with timestamps reset', () {
       final call = _calls(
@@ -651,6 +665,21 @@ void main() {
             ..setTaskProcessRunnerForTest(
               TaskProcessRunner(
                 starter: (_, args) async {
+                  if (args.contains('-show_streams')) {
+                    return _FinishedProcess(
+                      0,
+                      stdoutText: jsonEncode({
+                        'format': {'duration': '1'},
+                        'streams': [
+                          {
+                            'codec_type': 'audio',
+                            'sample_rate': '48000',
+                            'channels': 2,
+                          },
+                        ],
+                      }),
+                    );
+                  }
                   launches++;
                   File(target).writeAsStringSync('late user file');
                   File(args.last).writeAsStringSync('new private output');
@@ -733,14 +762,14 @@ void main() {
     );
 
     test('should reject duplicate new types in a parallel execution step', () {
-      final one = _node(PipelineStepType.audioSpectrum, id: 'one');
-      final two = _node(PipelineStepType.audioSpectrum, id: 'two');
+      final one = _node(PipelineStepType.audioReverse, id: 'one');
+      final two = _node(PipelineStepType.audioReverse, id: 'two');
       final graph = _graph([one, two]);
       final plan = ExecutionPlan(
         startNode: graph.nodes.first,
         graph: graph,
         steps: [
-          ExecutionStep('audio_spectrum', [one, two]),
+          ExecutionStep('audio_reverse', [one, two]),
         ],
       );
       expect(
@@ -906,6 +935,21 @@ void main() {
           ..setTaskProcessRunnerForTest(
             TaskProcessRunner(
               starter: (_, args) async {
+                if (args.contains('-show_streams')) {
+                  return _FinishedProcess(
+                    0,
+                    stdoutText: jsonEncode({
+                      'format': {'duration': '1'},
+                      'streams': [
+                        {
+                          'codec_type': 'audio',
+                          'sample_rate': '48000',
+                          'channels': 2,
+                        },
+                      ],
+                    }),
+                  );
+                }
                 launches.add(args);
                 if (launches.length == 1) return _FinishedProcess(1);
                 File(args.last).writeAsBytesSync([1, 2, 3]);

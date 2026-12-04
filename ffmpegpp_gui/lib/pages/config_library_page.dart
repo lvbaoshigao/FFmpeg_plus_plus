@@ -120,6 +120,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
   final List<_ConfigEntry> _configs = [];
   final List<QuickConfig> _quickConfigs = [];
   bool _loaded = false;
+  bool _libraryLoading = false;
   bool _savingNewEntry = false;
   bool _librarySaving = false;
   Object? _libraryError;
@@ -132,6 +133,8 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
   }
 
   Future<void> _loadLibrary() async {
+    if (_libraryLoading || _librarySaving) return;
+    setState(() { _libraryLoading = true; _loaded = false; });
     final state = context.read<AppState>();
     try {
       final list = await state.configService.loadLibrary();
@@ -142,17 +145,18 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
       setState(() {
         _configs..clear()..addAll(entries);
         _libraryError = null;
-        _loaded = true;
       });
     } catch (error) {
       if (!mounted) return;
-      setState(() { _libraryError = error; _loaded = true; });
+      setState(() => _libraryError = error);
     }
     try {
       final quick = await QuickConfigStorage.loadAll(null);
       if (mounted) setState(() { _quickConfigs..clear()..addAll(quick); });
     } catch (error) {
       if (mounted) _showPersistenceError(error);
+    } finally {
+      if (mounted) setState(() { _loaded = true; _libraryLoading = false; });
     }
   }
 

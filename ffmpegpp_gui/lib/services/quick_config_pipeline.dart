@@ -127,6 +127,29 @@ QuickPipelineResult buildGraphFromQuickConfig(
   }
   final skipped = <String>[];
   final applied = <String>[];
+  final supported = switch (cfg.fileType) {
+    QuickFileType.video => const {
+      'compress', 'bitrate', 'crop', 'rotate', 'subtitle', 'watermark',
+    },
+    QuickFileType.image => const {
+      'resize', 'convert_format', 'compress', 'filters', 'watermark',
+    },
+    QuickFileType.audio => const {
+      'bitrate', 'sample_rate', 'convert_format', 'channels', 'normalize',
+    },
+  };
+  final seen = <String>{};
+  for (final item in cfg.items.where((item) => item.enabled)) {
+    if (!supported.contains(item.key)) {
+      skipped.add(isZh
+          ? '不支持的快捷配置项：${item.key}'
+          : 'Unsupported quick configuration item: ${item.key}');
+    } else if (!seen.add(item.key)) {
+      skipped.add(isZh
+          ? '重复的旧版快捷配置项无法完整应用：${item.key}'
+          : 'Repeated legacy quick item cannot be applied completely: ${item.key}');
+    }
+  }
 
   switch (cfg.fileType) {
     // ═══════════════════ 视频 ═══════════════════
@@ -678,6 +701,18 @@ QuickConfig quickConfigFromGraph({
   String? id,
   String name = '',
 }) {
+  // Serial editing recreates connections and cannot retain document-level
+  // execution restrictions or named-port routing. Keep those graphs intact.
+  if (graph.extraFields.containsKey('_fppx3_read_only') &&
+      graph.extraFields['_fppx3_read_only'] != false) {
+    throw const FormatException(
+      'Read-only documents cannot be converted to quick configurations',
+    );
+  }
+  for (final edge in graph.connections) {
+    final error = GraphConnectionPolicy.metadataError(edge);
+    if (error != null) throw FormatException(error);
+  }
   QuickConfig empty() => QuickConfig(
     id: id ?? _uuid.v4(),
     fileType: fileType,

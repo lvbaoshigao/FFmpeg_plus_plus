@@ -37,6 +37,10 @@ class _ClipStepEditorState extends State<ClipStepEditor> with StepEditorState<Cl
   String? _previewPath;
   Timer? _debounceTimer;
   int _previewRequest = 0;
+  late String _inputSignature;
+
+  String get _currentInputSignature =>
+      '${widget.videoPath}|${widget.videoDuration}|${p["start_time"]}|${p["end_time"]}';
 
   @override
   void initState() {
@@ -46,6 +50,19 @@ class _ClipStepEditorState extends State<ClipStepEditor> with StepEditorState<Cl
     p.putIfAbsent('end_time', () => widget.videoDuration);
     _startCtrl = TextEditingController(text: _formatTime((p['start_time'] as num?)?.toDouble() ?? 0.0));
     _endCtrl = TextEditingController(text: _formatTime((p['end_time'] as num?)?.toDouble() ?? widget.videoDuration));
+    _inputSignature = _currentInputSignature;
+    _generatePreview();
+  }
+
+  @override
+  void didUpdateWidget(covariant ClipStepEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final signature = _currentInputSignature;
+    if (signature == _inputSignature) return;
+    _inputSignature = signature;
+    _startCtrl.text = _formatTime((p['start_time'] as num?)?.toDouble() ?? 0);
+    _endCtrl.text = _formatTime((p['end_time'] as num?)?.toDouble() ?? widget.videoDuration);
+    _previewPath = null;
     _generatePreview();
   }
 
@@ -82,6 +99,11 @@ class _ClipStepEditorState extends State<ClipStepEditor> with StepEditorState<Cl
     } catch (_) {
       return -1; // 返回 -1 表示解析失败
     }
+  }
+
+  void _notifyChanged() {
+    _inputSignature = _currentInputSignature;
+    widget.onChanged();
   }
 
   void _debouncedPreview() {
@@ -150,7 +172,7 @@ class _ClipStepEditorState extends State<ClipStepEditor> with StepEditorState<Cl
                 final t = parsed.clamp(0.0, dur);
                 p['start_time'] = t;
                 if (t > ((p['end_time'] as num?)?.toDouble() ?? dur)) { p['end_time'] = t; _endCtrl.text = _formatTime(t); }
-                setState(() {}); widget.onChanged(); _debouncedPreview();
+                setState(() {}); _notifyChanged(); _debouncedPreview();
               },
             )),
             const SizedBox(width: 12),
@@ -164,7 +186,7 @@ class _ClipStepEditorState extends State<ClipStepEditor> with StepEditorState<Cl
                 final t = parsed.clamp(0.0, dur);
                 p['end_time'] = t;
                 if (t < ((p['start_time'] as num?)?.toDouble() ?? 0.0)) { p['start_time'] = t; _startCtrl.text = _formatTime(t); }
-                setState(() {}); widget.onChanged(); _debouncedPreview();
+                setState(() {}); _notifyChanged(); _debouncedPreview();
               },
             )),
           ]),
@@ -184,7 +206,7 @@ class _ClipStepEditorState extends State<ClipStepEditor> with StepEditorState<Cl
               }
               p['start_time'] = st; p['end_time'] = en;
               _startCtrl.text = _formatTime(st); _endCtrl.text = _formatTime(en);
-              setState(() {}); widget.onChanged(); _debouncedPreview();
+              setState(() {}); _notifyChanged(); _debouncedPreview();
             },
           ),
           const SizedBox(height: 8),

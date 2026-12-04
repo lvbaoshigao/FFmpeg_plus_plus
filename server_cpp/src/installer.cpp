@@ -204,6 +204,28 @@ json getInstallGuide() {
             "6. 打开新的 cmd 窗口，输入 ffmpeg -version 验证",
         }},
     };
+#elif defined(__APPLE__)
+    return {
+        {"platform", "macos"},
+        {"download_url", "https://ffmpeg.org/download.html#build-mac"},
+        {"steps", {
+            "1. 已安装 Homebrew 时，在终端执行 brew install ffmpeg",
+            "2. 或从 https://ffmpeg.org/download.html 获取 macOS 预编译版本",
+            "3. 将 ffmpeg 和 ffprobe 放入 PATH，或在设置中指定各自路径",
+            "4. 打开终端，输入 ffmpeg -version 和 ffprobe -version 验证",
+        }},
+    };
+#elif defined(__ANDROID__)
+    return {
+        {"platform", "android"},
+        {"download_url", "https://github.com/lvbaoshigao/FFmpeg_plus_plus/releases"},
+        {"steps", {
+            "1. Android 版随应用提供 FFmpeg 和 ffprobe，无需使用桌面 Linux 包管理器",
+            "2. 在设置中重新检查环境",
+            "3. 检测仍失败时，请更新或重新安装与设备架构匹配的 Android 安装包",
+            "4. 将环境检查错误及设备信息提供给开发者",
+        }},
+    };
 #else
     return {
         {"platform", "linux"},

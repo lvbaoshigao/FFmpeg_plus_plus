@@ -593,7 +593,8 @@ void main() {
       ),
       // Twenty-five real HTTP/UI rounds can exceed the single-round deadline
       // when the complete suite shares CPU with native integration builds.
-      timeout: const Duration(seconds: 10),
+      // Keep the 25-request/result assertions below; bound only the harness wait.
+      timeout: const Duration(seconds: 45),
       diagnostics: () => jsonEncode({
         'requests': server.requests.length,
         'toolResults': canvas.toolResults.length,

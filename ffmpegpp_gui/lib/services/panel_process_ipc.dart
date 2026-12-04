@@ -3,8 +3,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-typedef PanelIpcRequestHandler =
-    FutureOr<dynamic> Function(String method, Map<String, dynamic> args);
+typedef PanelIpcRequestHandler = FutureOr<dynamic> Function(
+  String method,
+  Map<String, dynamic> args,
+);
 
 class PanelProcessIpc {
   PanelProcessIpc(this._socket) {
@@ -18,6 +20,7 @@ class PanelProcessIpc {
 
   static const int maxMessageBytes = 8 * 1024 * 1024;
   static const int maxPendingRequests = 64;
+  static const int maxConcurrentRequests = 64;
 
   final Socket _socket;
   late final StreamSubscription<List<int>> _subscription;
@@ -26,6 +29,7 @@ class PanelProcessIpc {
   final BytesBuilder _buffer = BytesBuilder(copy: false);
   int _bufferLength = 0;
   int _nextId = 0;
+  int _activeRequests = 0;
   bool _closed = false;
   PanelIpcRequestHandler? onRequest;
   void Function()? onClosed;
@@ -117,6 +121,11 @@ class PanelProcessIpc {
           rawArgs is! Map) {
         throw const FormatException('Invalid IPC request');
       }
+      if (_activeRequests >= maxConcurrentRequests) {
+        _finish(StateError('Too many concurrent panel IPC requests'));
+        return;
+      }
+      _activeRequests++;
       unawaited(_dispatch(id, method, Map<String, dynamic>.from(rawArgs)));
     } catch (_) {
       _finish(StateError('Invalid panel IPC data'));
@@ -140,6 +149,8 @@ class PanelProcessIpc {
           _finish(StateError('Could not reply over panel IPC'));
         }
       }
+    } finally {
+      _activeRequests--;
     }
   }
 

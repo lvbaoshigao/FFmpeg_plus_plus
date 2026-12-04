@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Focused build-script tests. No Flutter, FFmpeg, or Android compilation."""
+import base64
 import importlib.util
 import json
 import os
@@ -15,6 +16,13 @@ ROOT = SCRIPTS.parent.parent
 
 def load_properties_helper():
     spec = importlib.util.spec_from_file_location('local_properties', SCRIPTS / 'configure_local_properties.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def load_signing_helper():
+    spec = importlib.util.spec_from_file_location('signing_properties', SCRIPTS / 'write_keystore_properties.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -273,6 +281,114 @@ class BuildHelpers(unittest.TestCase):
         wrapper.write_bytes(command.read_bytes())
         wrapper.chmod(0o755)
         return android, state, arguments
+
+    def test_keystore_writer_escapes_java_properties_values_and_locks_permissions(self):
+        helper = load_signing_helper()
+        output = self.root / 'android/key.properties'
+        keystore = self.root / 'runner temp/ffmpegpp-release.jks'
+        payload = b'fake keystore fixture only'
+        values = {
+            'FFMPEGPP_ANDROID_KEYSTORE_BASE64': base64.b64encode(payload).decode('ascii'),
+            'FFMPEGPP_ANDROID_KEYSTORE_PASSWORD': ' leading\\path\nsecond\tpart\rend\f!',
+            'FFMPEGPP_ANDROID_KEY_ALIAS': ' alias:=#!\\雪',
+            'FFMPEGPP_ANDROID_KEY_PASSWORD': 'value with spaces',
+        }
+        helper.write_signing_inputs(output, keystore, values)
+        content = output.read_text(encoding='ascii')
+        self.assertIn('keyAlias=\\ alias\\:\\=\\#\\!\\\\\\u96ea\n', content)
+        self.assertIn('keyPassword=value with spaces\n', content)
+        self.assertIn('storePassword=\\ leading\\\\path\\nsecond\\tpart\\rend\\f\\!\n', content)
+        self.assertIn(f'storeFile={keystore.resolve()}\n', content)
+        self.assertEqual(keystore.read_bytes(), payload)
+        self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(keystore.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn('secret', content.lower())
+
+    def test_keystore_writer_rejects_missing_or_invalid_credentials(self):
+        helper = load_signing_helper()
+        output = self.root / 'android/key.properties'
+        keystore = self.root / 'runner temp/ffmpegpp-release.jks'
+        with self.assertRaisesRegex(ValueError, 'missing required'):
+            helper.write_signing_inputs(output, keystore, {})
+        with self.assertRaisesRegex(ValueError, 'valid base64'):
+            helper.write_signing_inputs(output, keystore, {
+                'FFMPEGPP_ANDROID_KEYSTORE_BASE64': 'not base64!',
+                'FFMPEGPP_ANDROID_KEYSTORE_PASSWORD': 'store',
+                'FFMPEGPP_ANDROID_KEY_ALIAS': 'alias',
+                'FFMPEGPP_ANDROID_KEY_PASSWORD': 'key',
+            })
+        self.assertFalse(output.exists())
+        self.assertFalse(keystore.exists())
+
+    def test_release_workflow_requires_production_android_signing_secrets(self):
+        workflow = (ROOT / '.github/workflows/build-release.yml').read_text()
+        for secret in ('ANDROID_KEYSTORE_BASE64', 'ANDROID_KEYSTORE_PASSWORD',
+                       'ANDROID_KEY_ALIAS', 'ANDROID_KEY_PASSWORD'):
+            with self.subTest(secret=secret):
+                self.assertIn(f'secrets.{secret}', workflow)
+        self.assertIn('Configure Android release signing', workflow)
+        self.assertIn('missing required Android release signing secret', workflow)
+        self.assertIn('refusing to build an unsigned/debug-signed release', workflow)
+        self.assertIn('build/android/write_keystore_properties.py', workflow)
+        self.assertIn('Cleanup Android release signing inputs', workflow)
+        self.assertIn('if: always()', workflow)
+        self.assertIn('assembleRelease', (SCRIPTS / 'build_apk.sh').read_text())
+
+    def test_android_x264_source_is_commit_and_checksum_pinned(self):
+        script = (SCRIPTS / 'build_ffmpeg.sh').read_text()
+        commit = '0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee'
+        digest = 'd0967a1348c85dfde363bb52610403be898171493100561efa0dd05d5fd1ae50'
+        self.assertIn(f'X264_COMMIT="{commit}"', script)
+        self.assertIn(f'X264_SHA256="{digest}"', script)
+        self.assertIn('fetch --sha256 "$X264_SHA256" x264.tar.gz', script)
+        self.assertIn('X264_SOURCE_ID="$X264_COMMIT:$X264_SHA256"', script)
+        self.assertIn('"$PREFIX/lib/libx264.a.ffmpegpp-source"', script)
+        self.assertIn(f'videolan/x264/-/archive/$X264_COMMIT/x264-$X264_COMMIT.tar.gz', script)
+        self.assertIn(f'mirror/x264/archive/$X264_COMMIT/x264-$X264_COMMIT.tar.gz', script)
+        self.assertNotIn('videolan/x264/-/archive/master/', script)
+        self.assertNotIn('mirror/x264/archive/refs/heads/master', script)
+        self.assertIn('sha256_matches "$expected_sha256" "$out"', script)
+
+    def test_android_ffmpeg_cache_tracks_the_linked_x264_source(self):
+        script = (SCRIPTS / 'build_ffmpeg.sh').read_text()
+        section = script.split('# ── 5. ffmpeg ──', 1)[1].split('# ── 6. 拷贝', 1)[0]
+        # Exercise the actual guard with otherwise valid old FFmpeg artifacts.
+        # fetch exits immediately, before any download/configure/compilation.
+        with tempfile.TemporaryDirectory(prefix='ffmpegpp-ffmpeg-cache-') as temporary:
+            root = Path(temporary)
+            prefix = root / 'prefix'
+            (prefix / 'bin').mkdir(parents=True)
+            for name in ('ffmpeg', 'ffprobe'):
+                (prefix / 'bin' / name).write_text('installed FFmpeg fixture')
+            (root / 'dist').mkdir()
+            for name in ('libffmpeg.so', 'libffprobe.so'):
+                (root / 'dist' / name).write_text('libwebp h264_mediacodec')
+            toolchain = root / 'toolchain'
+            (toolchain / 'bin').mkdir(parents=True)
+            readelf = toolchain / 'bin/llvm-readelf'
+            readelf.write_text('#!/usr/bin/env bash\n'
+                               'if [ "$1" = "-lW" ]; then\n'
+                               '  echo "Requesting program interpreter: /system/bin/linker64"\n'
+                               'fi\nexit 0\n')
+            readelf.chmod(0o755)
+            environment = self.env.copy()
+            environment.update({'BUILD': str(root), 'PREFIX': str(prefix),
+                                'TOOLCHAIN': str(toolchain), 'X264_SOURCE_ID': 'current-x264-source'})
+            stamp = prefix / 'bin/ffmpeg.ffmpegpp-x264-source'
+            for source_id, expected_code in ((None, 97), ('old-x264-source', 97),
+                                              ('current-x264-source', 0)):
+                with self.subTest(source_id=source_id):
+                    if source_id is not None:
+                        stamp.write_text(source_id + '\n')
+                    result = subprocess.run([
+                        'bash', '-c',
+                        'set -euo pipefail; log() { echo "$*"; }; '
+                        'fetch() { echo rebuild-required; exit 97; }; eval "$1"',
+                        '_', section,
+                    ], env=environment, capture_output=True, text=True, timeout=15)
+                    self.assertEqual(result.returncode, expected_code, result.stdout + result.stderr)
+                    self.assertIn('ffmpeg cached' if expected_code == 0 else 'rebuild-required',
+                                  result.stdout)
 
     def test_apk_entrypoint_generates_paths_and_passes_the_init_policy(self):
         android, state, arguments = self.prepare_apk_fixture()

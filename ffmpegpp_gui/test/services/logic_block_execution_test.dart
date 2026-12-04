@@ -43,9 +43,8 @@ void main() {
           state.dispose();
           await root.delete(recursive: true);
         });
-        final input = await File(
-          '${root.path}/source.bin',
-        ).writeAsString('source');
+        final input = await File('${root.path}/source.bin')
+            .writeAsString('source');
         final template = useVariables
             ? '${root.path}/result_{i}.bin'
             : '${root.path}/result.bin';
@@ -110,7 +109,21 @@ void main() {
     );
   }
 
-  for (final type in LogicBlockType.values) {
+  test('unknown logic blocks are rejected instead of executed', () {
+    final graph = _graph(
+      LogicBlock(
+        id: 'unknown-block',
+        type: LogicBlockType.unknown,
+        childNodeIds: ['edit'],
+        params: {'onError': 'continue'},
+      ),
+    );
+    expect(GraphExecutor.resolvePlans(graph), isEmpty);
+  });
+
+  for (final type in LogicBlockType.values.where(
+    (type) => type != LogicBlockType.unknown,
+  )) {
     test('preserves failure policy for a single-round $type block', () {
       final graph = _graph(
         LogicBlock(
@@ -159,51 +172,46 @@ void main() {
     expect(call.loopIndexStep, 2);
   });
 
-  test(
-    'substitutes variables in a one-iteration task without mutating its snapshot',
-    () async {
-      final root = await Directory.systemTemp.createTemp('one_round_');
-      final state = _State();
-      addTearDown(() async {
-        state.dispose();
-        await root.delete(recursive: true);
-      });
-      final input = await File(
-        '${root.path}/source.bin',
-      ).writeAsString('source');
-      final template = '${root.path}/result_{i:03}_{i0}_{n}.bin';
-      final call = BackendCall(
-        action: '_file_copy',
-        params: {'input': input.path, 'output': template},
-        blockId: 'range',
-        loopIndexBase: 7,
-        loopIndexStep: 2,
-      );
-      state.addTaskForTest(
-        TaskInfo(
-          id: 'one-round',
-          videoId: 'source',
-          filename: 'source.bin',
-          inputPath: input.path,
-          outputPath: template,
-          config: TranscodeConfig(),
-          pipelineCalls: [call],
-        ),
-      );
-      final drained = Completer<void>();
-      state.addListener(() {
-        if (!state.processing && !drained.isCompleted) drained.complete();
-      });
-      await state.processNextTask();
-      await drained.future.timeout(const Duration(seconds: 5));
+  test('substitutes variables in a one-iteration task without mutating its snapshot', () async {
+    final root = await Directory.systemTemp.createTemp('one_round_');
+    final state = _State();
+    addTearDown(() async {
+      state.dispose();
+      await root.delete(recursive: true);
+    });
+    final input = await File('${root.path}/source.bin').writeAsString('source');
+    final template = '${root.path}/result_{i:03}_{i0}_{n}.bin';
+    final call = BackendCall(
+      action: '_file_copy',
+      params: {'input': input.path, 'output': template},
+      blockId: 'range',
+      loopIndexBase: 7,
+      loopIndexStep: 2,
+    );
+    state.addTaskForTest(
+      TaskInfo(
+        id: 'one-round',
+        videoId: 'source',
+        filename: 'source.bin',
+        inputPath: input.path,
+        outputPath: template,
+        config: TranscodeConfig(),
+        pipelineCalls: [call],
+      ),
+    );
+    final drained = Completer<void>();
+    state.addListener(() {
+      if (!state.processing && !drained.isCompleted) drained.complete();
+    });
+    await state.processNextTask();
+    await drained.future.timeout(const Duration(seconds: 5));
 
-      expect(state.tasks.single.status, TaskStatus.completed);
-      expect(state.tasks.single.outputPath, '${root.path}/result_007_0_1.bin');
-      expect(
-        await File('${root.path}/result_007_0_1.bin').readAsString(),
-        'source',
-      );
-      expect(call.params['output'], template);
-    },
-  );
+    expect(state.tasks.single.status, TaskStatus.completed);
+    expect(state.tasks.single.outputPath, '${root.path}/result_007_0_1.bin');
+    expect(
+      await File('${root.path}/result_007_0_1.bin').readAsString(),
+      'source',
+    );
+    expect(call.params['output'], template);
+  });
 }

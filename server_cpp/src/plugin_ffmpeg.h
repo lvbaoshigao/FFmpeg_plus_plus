@@ -17,6 +17,8 @@ json pluginFFmpegCapabilities();
 struct PluginFFmpegBufferUsage {
     bool video_reverse = false;
     bool audio_reverse = false;
+    bool audio_visualization = false;
+    std::uint32_t audio_visualization_count = 0;
     bool unbounded_transform_chain = false;
 };
 struct PluginFFmpegPlan {

@@ -355,6 +355,35 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # Release artifacts must be signed with the repository's production key.
+      # Local/debug APK builds intentionally keep the Gradle debug-key fallback;
+      # this release job must never upload a debug-signed artifact.
+      - name: Configure Android release signing
+        shell: bash
+        env:
+          FFMPEGPP_ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          FFMPEGPP_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          FFMPEGPP_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          FFMPEGPP_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for variable in \
+            FFMPEGPP_ANDROID_KEYSTORE_BASE64 \
+            FFMPEGPP_ANDROID_KEYSTORE_PASSWORD \
+            FFMPEGPP_ANDROID_KEY_ALIAS \
+            FFMPEGPP_ANDROID_KEY_PASSWORD; do
+            if [ -z "${!variable:-}" ]; then
+              echo "ERROR: missing required Android release signing secret: ${variable}" >&2
+              echo "Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD; refusing to build an unsigned/debug-signed release." >&2
+              exit 1
+            fi
+          done
+          umask 077
+          keystore="${RUNNER_TEMP}/ffmpegpp-release.jks"
+          python3 build/android/write_keystore_properties.py \
+            --output ffmpegpp_gui/android/key.properties \
+            --keystore "${keystore}"
+
       # 交叉编译 ffmpeg/libffmpegpp.so 需要 NDK r26d；
       # 同时安装 app/build.gradle.kts 声明的 NDK 28.2 供 Gradle 打包使用。
       - name: Setup Android SDK & NDK
@@ -443,6 +472,15 @@ jobs:
           GRADLE_USER_HOME: ${{ runner.temp }}/gradle-home
           PUB_CACHE: ${{ env.PUB_CACHE }}
           NDK_HOME: ${{ env.NDK_HOME }}
+
+      # Always remove both the private properties file and temporary keystore,
+      # including when compilation/signing fails. Do not retain them in artifacts.
+      - name: Cleanup Android release signing inputs
+        if: always()
+        shell: bash
+        run: |
+          rm -f -- "${RUNNER_TEMP}/ffmpegpp-release.jks" \
+            ffmpegpp_gui/android/key.properties
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v6

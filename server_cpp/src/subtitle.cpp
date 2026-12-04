@@ -68,9 +68,12 @@ std::string hexToASS(const std::string& hex) {
     // [FIX M-18] 只接受 6/8 位十六进制颜色，非法长度（含原 size()>8 丢弃中间字符、
     // 或 <6 产出非法 ASS）一律返回安全默认色，避免产出非法 ASS 导致滤镜解析失败。
     if (h.size() != 6 && h.size() != 8) return kDefaultAssColor;
-    // 8 位 ARGB(#AARRGGBB) → ASS &HAABBGGRR&：高位 alpha，之后 B、G、R
+    // ARGB alpha is opacity (FF = opaque); ASS alpha is transparency.
     if (h.size() == 8) {
-        return "&H" + h.substr(0, 2) + h.substr(6, 2) + h.substr(4, 2) + h.substr(2, 2) + "&";
+        const auto alpha = 255 - std::stoi(h.substr(0, 2), nullptr, 16);
+        constexpr char digits[] = "0123456789ABCDEF";
+        const std::string assAlpha{digits[alpha >> 4], digits[alpha & 15]};
+        return "&H" + assAlpha + h.substr(6, 2) + h.substr(4, 2) + h.substr(2, 2) + "&";
     }
     // 6 位 RGB → ASS BGR 格式 (&HBBGGRR&)
     return "&H" + h.substr(4, 2) + h.substr(2, 2) + h.substr(0, 2) + "&";
@@ -124,7 +127,7 @@ std::string buildSubtitleFilter(const std::string& input_path, const json& opts)
             for (char c : fn) {
                 if (c == ';' || c == '\'' || c == '"' || c == '\\' || c == '|'
                     || c == '`' || c == '$' || c == '\n' || c == '\r'
-                    || c == ',' || c == '=' || c == '[' || c == ']') {
+                    || c == ',' || c == '=' || c == '[' || c == ']' || c == ':' || c == '\0') {
                     fn_safe = false;
                     break;
                 }

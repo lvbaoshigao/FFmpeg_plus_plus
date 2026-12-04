@@ -27,6 +27,8 @@ import '../platform/app_platform.dart';
 class RefreshRate {
   RefreshRate._();
 
+  static int _applyGeneration = 0;
+
   /// 与 MainActivity 的其它原生能力共用同一条 channel（见 android_platform.dart）。
   static const MethodChannel _channel = MethodChannel('ffmpegpp/android');
 
@@ -37,7 +39,7 @@ class RefreshRate {
     try {
       final v = await _channel.invokeMethod<num>('maxRefreshRate');
       final d = v?.toDouble();
-      return (d == null || d <= 0) ? null : d;
+      return (d == null || !d.isFinite || d <= 0) ? null : d;
     } catch (_) {
       return null;
     }
@@ -48,10 +50,9 @@ class RefreshRate {
   static Future<bool> apply(double? hz) async {
     if (!isAndroidPlatform) return false;
     try {
-      final ok = await _channel.invokeMethod<bool>(
-        'setPreferredRefreshRate',
-        {'rate': (hz == null || hz <= 0) ? 0.0 : hz},
-      );
+      final ok = await _channel.invokeMethod<bool>('setPreferredRefreshRate', {
+        'rate': (hz == null || hz <= 0) ? 0.0 : hz,
+      });
       return ok ?? false;
     } catch (_) {
       return false;
@@ -63,10 +64,11 @@ class RefreshRate {
   /// * `enabled == true`  → 取当前分辨率下的最高刷新率并请求之；
   ///   取不到（模拟器/异常 ROM）则**什么都不做**，而不是盲目塞一个 120。
   static Future<bool> applyEnabled(bool enabled) async {
+    final generation = ++_applyGeneration;
     if (!isAndroidPlatform) return false;
     if (!enabled) return apply(0);
     final max = await maxRefreshRate();
-    if (max == null) return false;
+    if (generation != _applyGeneration || max == null) return false;
     return apply(max);
   }
 }

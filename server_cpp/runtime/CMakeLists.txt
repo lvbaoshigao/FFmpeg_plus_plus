@@ -69,16 +69,45 @@ foreach(_ffmpegpp_wamr_loader_patch RANGE 1 2)
   string(REPLACE "${_ffmpegpp_wamr_before}" "${_ffmpegpp_wamr_after}"
     _ffmpegpp_wamr_loader_source "${_ffmpegpp_wamr_loader_source}")
 endforeach()
+# Empty linear memories can have a NULL allocation. Even adding zero to that
+# pointer is undefined; retain NULL bounds until memory is actually allocated.
+set(_ffmpegpp_wamr_runtime_file "core/iwasm/interpreter/wasm_runtime.c")
+file(READ "${ffmpegpp_wamr_SOURCE_DIR}/${_ffmpegpp_wamr_runtime_file}"
+  _ffmpegpp_wamr_runtime_source)
+set(_ffmpegpp_wamr_memory_before [=[        memory->heap_data = memory->memory_data + heap_offset;
+        memory->heap_data_end = memory->heap_data + heap_size;
+        memory->memory_data_end = memory->memory_data + memory_data_size;]=])
+set(_ffmpegpp_wamr_memory_after [=[        memory->heap_data = memory->memory_data
+                                ? memory->memory_data + heap_offset : NULL;
+        memory->heap_data_end = memory->heap_data
+                                    ? memory->heap_data + heap_size : NULL;
+        memory->memory_data_end = memory->memory_data
+                                      ? memory->memory_data + memory_data_size : NULL;]=])
+string(REPLACE "${_ffmpegpp_wamr_memory_before}" "" _ffmpegpp_wamr_runtime_without_match
+  "${_ffmpegpp_wamr_runtime_source}")
+string(LENGTH "${_ffmpegpp_wamr_runtime_source}" _ffmpegpp_wamr_runtime_length)
+string(LENGTH "${_ffmpegpp_wamr_runtime_without_match}" _ffmpegpp_wamr_unmatched_length)
+string(LENGTH "${_ffmpegpp_wamr_memory_before}" _ffmpegpp_wamr_match_length)
+math(EXPR _ffmpegpp_wamr_removed_length
+  "${_ffmpegpp_wamr_runtime_length} - ${_ffmpegpp_wamr_unmatched_length}")
+if(NOT _ffmpegpp_wamr_removed_length EQUAL _ffmpegpp_wamr_match_length)
+  message(FATAL_ERROR "WAMR empty memory patch requires exactly one expected source fragment; review the pinned/offline source")
+endif()
+string(REPLACE "${_ffmpegpp_wamr_memory_before}" "${_ffmpegpp_wamr_memory_after}"
+  _ffmpegpp_wamr_runtime_source "${_ffmpegpp_wamr_runtime_source}")
 set(WAMR_ROOT_DIR "${CMAKE_CURRENT_BINARY_DIR}/wamr-private")
 file(COPY "${ffmpegpp_wamr_SOURCE_DIR}/core" "${ffmpegpp_wamr_SOURCE_DIR}/build-scripts"
   DESTINATION "${WAMR_ROOT_DIR}"
-  PATTERN "wasm_interp.h" EXCLUDE PATTERN "wasm_loader.c" EXCLUDE)
+  PATTERN "wasm_interp.h" EXCLUDE PATTERN "wasm_loader.c" EXCLUDE
+  PATTERN "wasm_runtime.c" EXCLUDE)
 # Avoid replacing the patched header with the original on each configure:
 # file(CONFIGURE) updates its timestamp only when the patched content changes.
 file(CONFIGURE OUTPUT "${WAMR_ROOT_DIR}/${_ffmpegpp_wamr_frame_header}"
   CONTENT "${_ffmpegpp_wamr_interp_header}" @ONLY)
 file(CONFIGURE OUTPUT "${WAMR_ROOT_DIR}/${_ffmpegpp_wamr_loader_file}"
   CONTENT "${_ffmpegpp_wamr_loader_source}" @ONLY)
+file(CONFIGURE OUTPUT "${WAMR_ROOT_DIR}/${_ffmpegpp_wamr_runtime_file}"
+  CONTENT "${_ffmpegpp_wamr_runtime_source}" @ONLY)
 if(ANDROID)
   set(WAMR_BUILD_PLATFORM android)
 elseif(WIN32)

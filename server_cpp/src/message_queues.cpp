@@ -5,6 +5,9 @@ namespace ffmpegpp {
 static std::queue<std::string> g_outputQueue;
 static std::mutex g_outputMutex;
 static size_t g_outputBytes = 0;
+// Loss notifications live outside the bounded queue so they cannot themselves
+// be evicted. A receiver must fail outstanding requests after delivery loss.
+static bool g_outputLost = false;
 
 static std::queue<std::string> g_inputQueue;
 static std::mutex g_inputMutex;
@@ -20,14 +23,25 @@ bool pushOutput(const std::string& line) {
             line.size() > kMaxOutputQueueBytes - g_outputBytes)) {
         g_outputBytes -= g_outputQueue.front().size();
         g_outputQueue.pop();
+        g_outputLost = true;
     }
     g_outputQueue.push(line);
     g_outputBytes += line.size();
     return true;
 }
 
+void markOutputLost() {
+    std::lock_guard<std::mutex> lock(g_outputMutex);
+    g_outputLost = true;
+}
+
 std::string popOutput() {
     std::lock_guard<std::mutex> lock(g_outputMutex);
+    if (g_outputLost) {
+        std::string notice = "{\"type\":\"transport_error\",\"error\":\"后端响应队列溢出，响应已丢失\"}\n";
+        g_outputLost = false;
+        return notice;
+    }
     if (g_outputQueue.empty()) return "";
     std::string front = std::move(g_outputQueue.front());
     g_outputQueue.pop();
@@ -85,6 +99,7 @@ void resetMessageQueues() {
     std::queue<std::string>().swap(g_outputQueue);
     g_inputBytes = 0;
     g_outputBytes = 0;
+    g_outputLost = false;
     g_inputWake = false;
 }
 

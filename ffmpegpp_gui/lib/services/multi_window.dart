@@ -251,6 +251,10 @@ class MultiWindowService {
   static Duration? debugLinuxHandshakeTimeout;
 
   @visibleForTesting
+  static Future<Process> Function(String executable, List<String> arguments)?
+  debugLinuxProcessStarter;
+
+  @visibleForTesting
   static String? get debugLinuxSocketPath => _linuxSocketPath;
 
   @visibleForTesting
@@ -272,6 +276,7 @@ class MultiWindowService {
     delegate = null;
     debugIsLinux = null;
     debugLinuxHandshakeTimeout = null;
+    debugLinuxProcessStarter = null;
     debugLinuxOnConnectionAccepted = null;
     debugOpenPanelOverride = null;
   }
@@ -668,6 +673,7 @@ class MultiWindowService {
       final entry = _linuxPanels.remove(panel);
       if (entry == null) return;
       entry.expectedExit = true;
+      if (!entry.ready.isCompleted) entry.ready.complete(false);
       final connection = entry.connection;
       if (connection != null) {
         try {
@@ -723,9 +729,9 @@ class MultiWindowService {
   static Future<void> _requestDesktopClose(String id) async {
     _pendingDesktopCloses.add(id);
     try {
-      await WindowController.fromWindowId(
-        id,
-      ).invokeMethod(PanelPush.closeWindow).timeout(const Duration(seconds: 5));
+      await WindowController.fromWindowId(id)
+          .invokeMethod(PanelPush.closeWindow)
+          .timeout(const Duration(seconds: 5));
       _pendingDesktopCloses.remove(id);
     } catch (_) {}
   }
@@ -784,9 +790,9 @@ class MultiWindowService {
     final id = _openWindows[panel];
     if (id == null) return;
     try {
-      await WindowController.fromWindowId(
-        id,
-      ).invokeMethod(method, args).timeout(const Duration(seconds: 5));
+      await WindowController.fromWindowId(id)
+          .invokeMethod(method, args)
+          .timeout(const Duration(seconds: 5));
     } catch (_) {}
   }
 
@@ -906,7 +912,8 @@ class MultiWindowService {
       if (method == PanelMethod.ready && !current.ready.isCompleted) {
         current.ready.complete(true);
       }
-      if (method == PanelMethod.closed) {
+      if (method == PanelMethod.closed &&
+          identical(_linuxPanels[current.panel], current)) {
         _linuxPanels.remove(current.panel);
         host.onPanelWindowGone(current.panel);
       }
@@ -966,10 +973,18 @@ class MultiWindowService {
     required double width,
     required double height,
   }) async {
+    final hostGeneration = _linuxHostGeneration;
+    _LinuxPanelProcess? openingEntry;
+    bool current(_LinuxPanelProcess entry) =>
+        hostGeneration == _linuxHostGeneration &&
+        !entry.expectedExit &&
+        identical(_linuxPanels[panel], entry);
     try {
       await _ensureLinuxHost();
+      if (hostGeneration != _linuxHostGeneration) return null;
       final existing = _linuxPanels[panel];
       if (existing != null && !existing.expectedExit) {
+        openingEntry = existing;
         final connection =
             existing.connection ??
             await existing.connectionReady.future.timeout(
@@ -980,12 +995,14 @@ class MultiWindowService {
           await _abortLinuxPanelStart(panel, existing);
           return null;
         }
+        if (!current(existing)) return null;
         await connection.invoke(
           PanelPush.reactivate,
           delegate?.panelSnapshot(panel) ?? const <String, dynamic>{},
         );
+        if (!current(existing)) return null;
         await connection.invoke(PanelPush.showWindow);
-        return panel.id;
+        return current(existing) ? panel.id : null;
       }
 
       final socketPath = _linuxSocketPath;
@@ -995,6 +1012,7 @@ class MultiWindowService {
           .encode(List<int>.generate(32, (_) => random.nextInt(256)))
           .replaceAll('=', '');
       final entry = _LinuxPanelProcess(panel, token);
+      openingEntry = entry;
       _linuxPanels[panel] = entry;
       final args = DetachedWindowArgs(
         panel: panel,
@@ -1003,14 +1021,17 @@ class MultiWindowService {
         height: height,
         ipcSocketPath: socketPath,
       );
-      final process = await Process.start(Platform.resolvedExecutable, [
+      final starter =
+          debugLinuxProcessStarter ??
+          ((String executable, List<String> arguments) => Process.start(
+            executable,
+            arguments,
+            mode: ProcessStartMode.normal,
+          ));
+      final process = await starter(Platform.resolvedExecutable, [
         linuxProcessArgument,
         args.encode(),
-      ], mode: ProcessStartMode.normal);
-      if (entry.expectedExit || !identical(_linuxPanels[panel], entry)) {
-        process.kill();
-        return null;
-      }
+      ]);
       entry.process = process;
       process.stdout
           .transform(utf8.decoder)
@@ -1034,6 +1055,10 @@ class MultiWindowService {
           entry.ready.complete(false);
         }
       });
+      if (!current(entry)) {
+        await _abortLinuxPanelStart(panel, entry);
+        return null;
+      }
       process.stdin.writeln(token);
       await process.stdin.flush();
       await process.stdin.close();
@@ -1045,10 +1070,11 @@ class MultiWindowService {
         await _abortLinuxPanelStart(panel, entry);
         return null;
       }
-      return panel.id;
+      return current(entry) ? panel.id : null;
     } catch (error, stack) {
       debugPrint('Could not open Linux detached panel: $error\n$stack');
-      final entry = _linuxPanels[panel];
+      // A stale failed start/reactivation only owns its original process.
+      final entry = openingEntry;
       if (entry != null) await _abortLinuxPanelStart(panel, entry);
       return null;
     }
