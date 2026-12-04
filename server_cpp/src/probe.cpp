@@ -5,45 +5,42 @@
 #include <algorithm>
 #include <cctype>
 #include <signal.h>
+#include <stdexcept>
 
 namespace ffmpegpp {
 
 namespace {
 
 double parseFps(const json& stream) {
-    for (const auto& key : {"r_frame_rate", "avg_frame_rate"}) {
-        // 字段可能缺失、为 null 或非字符串（不同 ffprobe 版本/异常流），
-        // 直接 get<std::string>() 会抛 type_error 中断整个探测（M-12）。
-        if (stream.contains(key) && stream[key].is_string()) {
-            std::string fps_str = stream[key].get<std::string>();
-            auto slash = fps_str.find('/');
-            if (slash != std::string::npos) {
-                try {
-                    double num = std::stod(fps_str.substr(0, slash));
-                    double den = std::stod(fps_str.substr(slash + 1));
-                    if (den > 0) return std::round(num / den * 100.0) / 100.0;
-                } catch (...) {}
-            } else {
-                try { return std::stod(fps_str); } catch (...) {}
-            }
-        }
+    // The nominal rate can be a timestamp-derived multiple for VFR media.
+    // Prefer the measured average; malformed/unknown rates fall back safely.
+    const auto number = [](const std::string& text) {
+        size_t consumed = 0;
+        const double value = std::stod(text, &consumed);
+        if (consumed != text.size() || !std::isfinite(value) || value <= 0)
+            throw std::invalid_argument("invalid frame rate");
+        return value;
+    };
+    for (const auto& key : {"avg_frame_rate", "r_frame_rate"}) {
+        if (!stream.contains(key) || !stream[key].is_string()) continue;
+        try {
+            const auto text = stream[key].get<std::string>();
+            const auto slash = text.find('/');
+            const double rate = slash == std::string::npos ? number(text)
+                : number(text.substr(0, slash)) / number(text.substr(slash + 1));
+            const double rounded = std::round(rate * 100.0) / 100.0;
+            if (std::isfinite(rounded)) return rounded;
+        } catch (const std::exception&) {}
     }
     return 0.0;
 }
 
 bool detectHdr(const json& stream) {
     std::string ct = stream.value("color_transfer", "");
-    std::string cs = stream.value("color_space", "");
     std::transform(ct.begin(), ct.end(), ct.begin(),
         [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    std::transform(cs.begin(), cs.end(), cs.begin(),
-        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    std::vector<std::string> indicators = {"smpte2084", "arib-std-b67", "bt2020"};
-    for (const auto& ind : indicators) {
-        if (ct.find(ind) != std::string::npos || cs.find(ind) != std::string::npos)
-            return true;
-    }
-    return false;
+    // BT.2020 also carries SDR video; wide gamut alone does not imply HDR.
+    return ct == "smpte2084" || ct == "arib-std-b67";
 }
 
 std::string formatDuration(double seconds) {
@@ -237,6 +234,8 @@ ProbeResult probeVideo(const std::string& filepath, const std::function<bool()>&
         try { format_size = std::stoll(size_str); } catch (...) {}
         double format_duration = 0.0;
         try { format_duration = std::stod(format.value("duration", "0.0")); } catch (...) {}
+        if (!std::isfinite(format_duration) || format_duration < 0) format_duration = 0;
+        format_size = std::max<int64_t>(0, format_size);
 
         // 检测文件媒体类型：video / audio / image
         // 旧逻辑用 "duration <= 0.1" 判断图片，但 ffprobe 对读不出时长的
@@ -261,6 +260,7 @@ ProbeResult probeVideo(const std::string& filepath, const std::function<bool()>&
         std::string bit_rate_str = format.value("bit_rate", "0");
         long long bit_rate = 0;
         try { bit_rate = std::stoll(bit_rate_str); } catch (...) {}
+        bit_rate = std::max(0LL, bit_rate);
         result.info = {
             {"filename", (sep_pos != std::string::npos) ? filepath.substr(sep_pos + 1) : filepath},
             {"filepath", filepath},

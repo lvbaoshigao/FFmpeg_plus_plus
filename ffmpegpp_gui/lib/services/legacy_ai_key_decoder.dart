@@ -38,11 +38,13 @@ class LegacyAiKeyDecoder {
       return utf8.decode([
         for (var i = 0; i < encrypted.length; i++) encrypted[i] ^ stream[i],
       ]);
-    } catch (error) {
-      debugPrint(
-        '[LegacyAiKeyDecoder] Could not migrate a legacy AI key: $error',
+    } catch (_) {
+      debugPrint('[LegacyAiKeyDecoder] Could not migrate a legacy AI key.');
+      // An undecodable credential is not an empty credential. ConfigService
+      // must retain the source settings rather than migrate and erase it.
+      throw const FormatException(
+        'Legacy AI credentials could not be decoded.',
       );
-      return '';
     }
   }
 

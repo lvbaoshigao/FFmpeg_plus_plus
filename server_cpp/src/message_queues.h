@@ -16,8 +16,10 @@ inline constexpr size_t kMaxOutputQueueBytes = 32u * 1024 * 1024;
 inline constexpr size_t kMaxOutputMessageBytes = 16u * 1024 * 1024;
 
 // C++ → Dart 输出队列；超大单条消息返回 false，积压时丢弃最旧输出。
+// 丢弃后 popOutput 优先返回 transport_error 事件，宿主必须失败全部等待者。
 bool pushOutput(const std::string& line);
 std::string popOutput(); // 非阻塞，空时返回 ""
+void markOutputLost(); // poll 分配失败等消费后丢失也须通知宿主
 
 // Dart → C++ 输入队列
 bool pushInput(const std::string& line); // 满队列返回 false，不丢弃旧请求

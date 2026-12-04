@@ -142,6 +142,8 @@ int main(int argc, char** argv) {
 
     for (size_t i = 0; i < kMaxOutputQueueSize + 1; ++i)
         require(pushOutput(std::to_string(i)), "small output rejected");
+    require(json::parse(popOutput()).value("type", "") == "transport_error",
+            "output count saturation did not report lost responses");
     for (size_t i = 1; i <= kMaxOutputQueueSize; ++i)
         require(popOutput() == std::to_string(i), "output count saturation lost newest response");
     require(popOutput().empty(), "output count cap was exceeded");
@@ -152,6 +154,8 @@ int main(int argc, char** argv) {
             chunk[0] = static_cast<char>('a' + i);
             require(pushOutput(chunk), "exact output message limit rejected");
         }
+        require(json::parse(popOutput()).value("type", "") == "transport_error",
+                "output byte saturation did not report lost responses");
         for (size_t i = 1; i <= retained; ++i) {
             const auto output = popOutput();
             require(output.size() == chunk.size() && output[0] == static_cast<char>('a' + i),
@@ -159,6 +163,13 @@ int main(int argc, char** argv) {
         }
         require(popOutput().empty(), "output byte cap was exceeded");
     }
+    markOutputLost();
+    require(json::parse(popOutput()).value("type", "") == "transport_error",
+            "consumed output loss did not produce a transport event");
+    require(popOutput().empty(), "transport event repeated without additional loss");
+    markOutputLost();
+    resetMessageQueues();
+    require(popOutput().empty(), "new session retained a stale output-loss event");
     require(!pushOutput(std::string(kMaxOutputMessageBytes + 1, 'x')), "oversized output accepted");
     JsonWriter::reply("large-result", true, std::string(kMaxOutputMessageBytes, 'x'));
     auto reply = json::parse(popOutput());

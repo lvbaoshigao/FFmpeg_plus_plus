@@ -77,6 +77,7 @@ bool readFileBytes(const std::string& path, std::vector<uint8_t>& out, std::stri
 } // namespace
 
 Fppx2Result fppxLegacyExport(const json& params) {
+    fd::checkImportCancelled();
     Fppx2Result r;
     r.formatVersion = 1;
     r.mode = LEGACY_MODE_NODE_EDITOR;
@@ -182,6 +183,7 @@ Fppx2Result fppxLegacyExport(const json& params) {
         r.errors.push_back("旧版导出临时文件自校验失败，原文件未更改");
         return r;
     }
+    fd::checkImportCancelled();
     if (!pending.commit(err)) {
         r.errors.push_back(err);
         return r;

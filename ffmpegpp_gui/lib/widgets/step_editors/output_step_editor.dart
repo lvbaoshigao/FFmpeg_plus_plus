@@ -25,6 +25,10 @@ class OutputStepEditor extends ParamsStepEditor {
 class _OutputStepEditorState extends State<OutputStepEditor> with StepEditorState<OutputStepEditor> {
   late TextEditingController _namingCtrl;
   late TextEditingController _dirCtrl;
+  late (Object?, Object?) _fieldValues;
+
+  (Object?, Object?) get _currentFieldValues =>
+      (p['naming_value'], p['output_dir']);
 
   static const _namingModes = ['keep', 'suffix', 'custom'];
 
@@ -36,6 +40,19 @@ class _OutputStepEditorState extends State<OutputStepEditor> with StepEditorStat
     p.putIfAbsent('output_dir', () => widget.defaultOutputDir);
     _namingCtrl = TextEditingController(text: p['naming_value'] as String? ?? '_processed');
     _dirCtrl = TextEditingController(text: p['output_dir'] as String? ?? widget.defaultOutputDir);
+    _fieldValues = _currentFieldValues;
+  }
+
+  @override
+  void didUpdateWidget(covariant OutputStepEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final values = _currentFieldValues;
+    if (values == _fieldValues && oldWidget.defaultOutputDir == widget.defaultOutputDir) return;
+    _fieldValues = values;
+    final name = values.$1 as String? ?? '_processed';
+    final dir = values.$2 as String? ?? widget.defaultOutputDir;
+    if (_namingCtrl.text != name) _namingCtrl.text = name;
+    if (_dirCtrl.text != dir) _dirCtrl.text = dir;
   }
 
   @override

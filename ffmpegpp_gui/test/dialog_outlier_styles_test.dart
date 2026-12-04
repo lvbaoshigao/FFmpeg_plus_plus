@@ -62,6 +62,21 @@ void _expectThemedSurface(Material material) {
   expect(material.color, _surface);
 }
 
+void _expectQuickShell(Material material) {
+  // The wizard owns one readable glass surface inside a transparent shell.
+  // Ordinary nested dialogs still inherit the original application theme.
+  expect(
+    material.shape,
+    const RoundedRectangleBorder(
+      borderRadius: BorderRadius.all(Radius.circular(28)),
+    ),
+  );
+  expect(material.color, Colors.transparent);
+  expect(material.elevation, 0);
+  expect(material.surfaceTintColor, Colors.transparent);
+  expect(material.clipBehavior, Clip.antiAlias);
+}
+
 Future<void> _cacheCropImage(WidgetTester tester, Iterable<int> widths) async {
   final context = tester.element(find.byType(Scaffold));
   await tester.runAsync(() async {
@@ -113,7 +128,7 @@ void main() {
   });
 
   for (final size in [const Size(390, 844), const Size(1440, 900)]) {
-    testWidgets('quick config keeps themed edges and safe insets at $size', (
+    testWidgets('quick config keeps its glass shell and safe insets at $size', (
       tester,
     ) async {
       final app = AppState();
@@ -136,7 +151,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      _expectThemedSurface(_dialogMaterial(tester));
+      _expectQuickShell(_dialogMaterial(tester));
       final rect = tester.getRect(find.byWidget(_dialogMaterial(tester)));
       expect(rect.left, greaterThanOrEqualTo(16));
       expect(rect.right, lessThanOrEqualTo(size.width - 16));
@@ -146,7 +161,7 @@ void main() {
 
       tester.view.viewInsets = const FakeViewPadding(bottom: 280);
       await tester.pumpAndSettle();
-      _expectThemedSurface(_dialogMaterial(tester));
+      _expectQuickShell(_dialogMaterial(tester));
       expect(
         tester.getRect(find.byWidget(_dialogMaterial(tester))).bottom,
         lessThanOrEqualTo(size.height - 280 - 16),
@@ -192,45 +207,45 @@ void main() {
         ),
       );
       final themes = [
-        (AppTheme.dark(), true),
-        (AppTheme.light(), true),
-        (AppTheme.dark(glassEffect: 'blur'), true),
-        (AppTheme.light(glassEffect: 'none'), false),
-        (customTheme, false),
-        (ThemeData(), false),
+        (AppTheme.dark(), 'liquid', true),
+        (AppTheme.light(), 'liquid', true),
+        (AppTheme.dark(glassEffect: 'blur'), 'blur', true),
+        (AppTheme.light(glassEffect: 'none'), 'none', false),
+        (customTheme, 'none', false),
+        (ThemeData(), 'none', false),
       ];
       State? wizardState;
-      for (final (theme, blurred) in themes) {
+      for (final (theme, effect, blurred) in themes) {
+        app.config.glassEffect = effect;
         await _pumpHost(tester, page, theme: theme);
         await tester.pumpAndSettle();
         final material = _dialogMaterial(tester);
-        if (theme.dialogTheme.shape != null) {
-          expect(material.shape, theme.dialogTheme.shape);
-        }
+        _expectQuickShell(material);
         expect(
-          material.color,
-          theme.dialogTheme.backgroundColor ??
-              theme.colorScheme.surfaceContainerHigh,
+          Theme.of(tester.element(find.byKey(const ValueKey('quick_close'))))
+              .dialogTheme,
+          theme.dialogTheme,
         );
-        expect(material.clipBehavior, Clip.antiAlias);
-        if (theme.dialogTheme.elevation != null) {
-          expect(material.elevation, theme.dialogTheme.elevation);
-        }
-        if (theme.dialogTheme.surfaceTintColor != null) {
-          expect(material.surfaceTintColor, theme.dialogTheme.surfaceTintColor);
-        }
-        final backdrop = find
-            .descendant(
-              of: find.byType(Dialog),
-              matching: find.byType(BackdropFilter),
-            )
-            .first;
-        expect(tester.widget<BackdropFilter>(backdrop).enabled, blurred);
-        expect(
-          find.ancestor(of: backdrop, matching: find.byType(ClipRRect)),
-          findsNothing,
-          reason: 'The glass backdrop must share the themed dialog outline.',
+        final surface =
+            tester
+                    .widget<DecoratedBox>(
+                      find.byKey(const ValueKey('quick_dialog_glass')),
+                    )
+                    .decoration
+                as BoxDecoration;
+        expect(surface.color!.a, blurred ? lessThan(1) : 1);
+        final backdrop = find.ancestor(
+          of: find.byKey(const ValueKey('quick_dialog_glass')),
+          matching: find.byType(BackdropFilter),
         );
+        expect(backdrop, blurred ? findsOneWidget : findsNothing);
+        if (blurred) {
+          expect(
+            find.ancestor(of: backdrop, matching: find.byType(ClipRRect)),
+            findsOneWidget,
+            reason: 'Clip the only backdrop to the wizard outline.',
+          );
+        }
         if (wizardState == null) {
           await tester.tap(find.byKey(ValueKey('quick_node_${node.id}')));
           await tester.pumpAndSettle();

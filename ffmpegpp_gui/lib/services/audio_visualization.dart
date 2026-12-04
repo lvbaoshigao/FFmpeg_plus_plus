@@ -120,6 +120,59 @@ final class AudioVisualization {
     return '$base.$extension';
   }
 
+  /// Picture visualizers retain decoded audio until EOF, even for one image.
+  /// Estimate the first audio stream selected by [arguments] before launching it.
+  static int estimateBufferedBytes(
+    Map<String, dynamic> probe, {
+    int limit = 256 * 1024 * 1024,
+  }) {
+    final streams = probe['streams'];
+    if (streams is! List) {
+      throw const FormatException('无法读取音频流，已停止可视化以限制内存');
+    }
+    final audio = streams
+        .whereType<Map>()
+        .where((s) => s['codec_type'] == 'audio')
+        .firstOrNull;
+    if (audio == null) throw const FormatException('当前素材没有可用的音频流');
+    final format = probe['format'];
+    final formatDuration = format is Map
+        ? VideoTimeline._decimal(format['duration']) ?? 0
+        : 0.0;
+    var streamDuration = VideoTimeline._decimal(audio['duration']);
+    final ticks = VideoTimeline._decimal(audio['duration_ts']);
+    final timeBase = VideoTimeline._rational(audio['time_base']);
+    if (streamDuration == null && ticks != null && timeBase != null) {
+      streamDuration = ticks * timeBase;
+    }
+    final tags = audio['tags'];
+    if (streamDuration == null && tags is Map) {
+      final end = VideoTimeline._timestamp(
+        tags['DURATION'] ?? tags['duration'],
+      );
+      if (end != null)
+        streamDuration =
+            end - (VideoTimeline._decimal(audio['start_time']) ?? 0);
+    }
+    final duration = math.max(formatDuration, streamDuration ?? 0).toDouble();
+    final sampleRate = VideoTimeline._decimal(audio['sample_rate']) ?? 0;
+    final channels = VideoTimeline._decimal(audio['channels']) ?? 0;
+    if (!duration.isFinite ||
+        duration <= 0 ||
+        sampleRate <= 0 ||
+        channels <= 0 ||
+        channels != channels.truncateToDouble()) {
+      throw const FormatException('无法确定音频时长、采样率或声道数，已停止可视化以限制内存');
+    }
+    // Both filters buffer float32 samples. Allow 2x for frame references and
+    // working buffers, matching whole-media reverse admission accounting.
+    final estimate = duration * sampleRate * channels * 8;
+    if (!estimate.isFinite || estimate <= 0 || estimate > limit) {
+      throw const FormatException('音频可视化超过 256 MiB 内存准入预算，请先截取或降低采样率');
+    }
+    return estimate.ceil();
+  }
+
   /// Creates argv, never a shell command or a user-supplied filter expression.
   List<String> arguments({
     required String input,
@@ -276,7 +329,9 @@ final class VideoTimeline {
     } else {
       throw const FormatException('无法识别倒放视频像素格式，已停止执行以限制内存');
     }
-    if (RegExp(r'(10|12|14|16)').hasMatch(pixelFormat) ||
+    if (pixelFormat.contains('f32')) {
+      bytesPerPixel *= 4;
+    } else if (RegExp(r'(10|12|14|16)').hasMatch(pixelFormat) ||
         pixelFormat == 'p010le') {
       bytesPerPixel *= 2;
     }

@@ -22,9 +22,9 @@
 {"id":"check-1","action":"ping","params":{}}
 ```
 
-普通请求使用唯一非空字符串 id（UTF-8 最多 1024 字节）、字符串 action 和对象 params。部分内联控制历史上允许省略 id；新客户端应统一提供并避免重复。单条请求必须小于 4 MiB，JSON 容器嵌套最多 64 层。
+普通请求使用唯一非空字符串 id（UTF-8 最多 1024 字节）、字符串 action 和对象 params。内联控制、媒体工作队列与辅助线程共享 ID 空间：运行或排队中的 ID 不能重复使用。部分内联控制历史上允许省略 id；新客户端应统一提供。单条请求必须小于 4 MiB，JSON 容器嵌套最多 64 层。
 
-成功响应：`{"id":"check-1","success":true,"data":{"pong":true}}`。失败使用 `success:false` 和 error；data 可包含结构化错误/警告。请求返回 -1 时也可能已经排入错误响应，客户端不能无限等待必然存在的回复。
+成功响应：`{"id":"check-1","success":true,"data":{"pong":true}}`。失败使用 `success:false` 和 error；data 可包含结构化错误/警告。请求返回 -1 时不能无限等待回复；重复活跃 ID 只返回 -1，不排入同 ID 错误，以免误完成原请求。其他拒绝可能在返回前已同步排入错误响应，立即重用 ID 前须先消费这些响应，同时继续分发其他 ID 的回复。
 
 | 消息 | 分发方式 |
 | --- | --- |
@@ -32,8 +32,9 @@
 | `{id,success,data?,error?}` | 按请求 ID 完成等待者 |
 | `{type:"progress",task_id,...}` | 任务进度；不能当最终成功响应 |
 | `{type:"audit",task_id,warnings:[...]}` | 任务警告；结合最终结果判断 |
+| `{type:"transport_error",error:...}` | 至少一条响应已丢失；失败全部等待者、停止提交并调用 C shutdown，再重新 init |
 
-轮询应由单个接收器集中分发，避免一个请求消费另一个请求的响应。客户端必须设置超时；当前[消息队列](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/server_cpp/src/message_queues.h)限制输入 1024 条/16 MiB、输出 4096 条/32 MiB、单条输出 16 MiB，输出积压会丢弃最旧消息。超时或关闭应清理等待者，不能把“尚未收到”认作“未曾执行”。
+轮询应由单个接收器集中分发，避免一个请求消费另一个请求的响应。短请求应设置超时；长媒体请求必须在终态、传输失败或关闭时完成等待者。当前[消息队列](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/server_cpp/src/message_queues.h)限制输入 1024 条/16 MiB、输出 4096 条/32 MiB、单条输出 16 MiB，输出积压会丢弃最旧消息，并在下一次 poll 优先返回可靠的 transport_error 事件。该事件位于有界队列之外，不会被后续积压淘汰；poll 分配失败或无法序列化失败回复时也使用该通知。宿主收到后必须失败全部等待者并 shutdown，不能继续信任剩余消息构成完整结果；重新 init 会清空队列及丢失标志。超大单条业务结果会优先转为关联失败回复。超时或关闭应清理等待者，不能把“尚未收到”认作“未曾执行”。
 
 ## 常用 action
 

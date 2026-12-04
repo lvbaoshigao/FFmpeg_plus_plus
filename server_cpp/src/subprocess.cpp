@@ -845,6 +845,30 @@ static void parentDeathKillProcessGroup(int) noexcept {
     _exit(127);
 }
 
+// Preserve the worker's wait status through the supervisor. Exiting with
+// 128 + signal would conflate a real exit code with signal termination. Only
+// async-signal-safe operations are used after fork in the multithreaded host.
+[[noreturn]] static void exitWithWorkerStatus(pid_t worker) noexcept {
+    int status = 0;
+    pid_t waited;
+    do { waited = waitpid(worker, &status, 0); } while (waited < 0 && errno == EINTR);
+    if (waited == worker && WIFEXITED(status)) _exit(WEXITSTATUS(status));
+    if (waited == worker && WIFSIGNALED(status)) {
+        const int signal = WTERMSIG(status);
+        struct sigaction action = {};
+        action.sa_handler = SIG_DFL;
+        sigemptyset(&action.sa_mask);
+        sigaction(signal, &action, nullptr);
+        sigset_t unblocked;
+        sigemptyset(&unblocked);
+        sigaddset(&unblocked, signal);
+        sigprocmask(SIG_UNBLOCK, &unblocked, nullptr);
+        kill(getpid(), signal);
+        _exit(128 + signal); // Fallback only if self-signalling failed.
+    }
+    _exit(127);
+}
+
 // A descendant may retain a pipe writer after the direct child exits.
 static constexpr int kPostExitDrainMs = 250;
 
@@ -911,12 +935,7 @@ ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_s
             execvp(argv[0], argv.data());
             _exit(127);
         }
-        int workerStatus = 0;
-        pid_t waited;
-        do { waited = waitpid(worker, &workerStatus, 0); } while (waited < 0 && errno == EINTR);
-        if (waited == worker && WIFEXITED(workerStatus)) _exit(WEXITSTATUS(workerStatus));
-        if (waited == worker && WIFSIGNALED(workerStatus)) _exit(128 + WTERMSIG(workerStatus));
-        _exit(127);
+        exitWithWorkerStatus(worker);
     }
 
     // 父进程
@@ -1061,12 +1080,7 @@ ProcessResult Subprocess::runWithProgress(
             execvp(argv[0], argv.data());
             _exit(127);
         }
-        int workerStatus = 0;
-        pid_t waited;
-        do { waited = waitpid(worker, &workerStatus, 0); } while (waited < 0 && errno == EINTR);
-        if (waited == worker && WIFEXITED(workerStatus)) _exit(WEXITSTATUS(workerStatus));
-        if (waited == worker && WIFSIGNALED(workerStatus)) _exit(128 + WTERMSIG(workerStatus));
-        _exit(127);
+        exitWithWorkerStatus(worker);
     }
 
     // 父进程
@@ -1119,10 +1133,10 @@ ProcessResult Subprocess::runWithProgress(
                 std::chrono::steady_clock::now() - start >= std::chrono::seconds(timeout_sec))) {
                 reap();
             } else if (currentTaskPaused()) {
-                // Freeze only this task's ffmpeg child. Keep the worker in the
-                // loop so cancellation can still kill the stopped process.
+                // Freeze this task's whole private group, including the media
+                // worker behind the supervisor. Keep checking cancellation.
                 if (!child_stopped) {
-                    if (kill(pid, SIGSTOP) != 0) {
+                    if (kill(-pid, SIGSTOP) != 0) {
                         // 无法暂停：如实失败，而不是让前端显示一个假的「已暂停」。
                         reap();
                         continue;
@@ -1147,7 +1161,7 @@ ProcessResult Subprocess::runWithProgress(
                 continue;
             } else {
                 if (child_stopped) {
-                    if (kill(pid, SIGCONT) != 0) {
+                    if (kill(-pid, SIGCONT) != 0) {
                         reap();
                         continue;
                     }

@@ -98,6 +98,23 @@ FPP_EXPORT(run_sdk_helpers) void run_sdk_helpers(void) {
     expect(fpp_json_parse(&doc, "1e309", 5) == FPP_JSON_OK && fpp_json_root(&doc, &value) == FPP_JSON_OK && fpp_json_get_number(&value, &number) == FPP_JSON_E_OVERFLOW, 19);
     expect(fpp_json_parse(&doc, "0.005", 5) == FPP_JSON_OK && fpp_json_root(&doc, &value) == FPP_JSON_OK && fpp_json_get_number(&value, &number) == FPP_JSON_OK && number > 0.0049 && number < 0.0051, 39);
     expect(fpp_json_parse(&doc, "1.25e1", 6) == FPP_JSON_OK && fpp_json_root(&doc, &value) == FPP_JSON_OK && fpp_json_get_number(&value, &number) == FPP_JSON_OK && number > 12.49 && number < 12.51, 40);
+    expect(parse_document("1.7976931348623157e308", &doc) == FPP_JSON_OK && fpp_json_root(&doc, &value) == FPP_JSON_OK && fpp_json_get_number(&value, &number) == FPP_JSON_OK && number > 1.79e308, 70);
+    expect(parse_document("4.9406564584124654e-324", &doc) == FPP_JSON_OK && fpp_json_root(&doc, &value) == FPP_JSON_OK && fpp_json_get_number(&value, &number) == FPP_JSON_OK && number == 0x1p-1074, 71);
+    /* Finite results must not be rejected/zeroed by intermediate decimal scaling. */
+    expect(parse_document("1e-309", &doc) == FPP_JSON_OK && fpp_json_root(&doc, &value) == FPP_JSON_OK && fpp_json_get_number(&value, &number) == FPP_JSON_OK && number > 0.9e-309 && number < 1.1e-309, 65);
+    expect(parse_document("0.01e310", &doc) == FPP_JSON_OK && fpp_json_root(&doc, &value) == FPP_JSON_OK && fpp_json_get_number(&value, &number) == FPP_JSON_OK && number > 0.99e308 && number < 1.01e308, 66);
+    expect(parse_document("0e99999", &doc) == FPP_JSON_OK && fpp_json_root(&doc, &value) == FPP_JSON_OK && fpp_json_get_number(&value, &number) == FPP_JSON_OK && number == 0.0, 67);
+    {
+        char scaled[352];
+        scaled[0] = '1';
+        for (i = 1; i <= 330; ++i) scaled[i] = '0';
+        scaled[331] = 'e'; scaled[332] = '-'; scaled[333] = '3'; scaled[334] = '3'; scaled[335] = '0'; scaled[336] = 0;
+        expect(parse_document(scaled, &doc) == FPP_JSON_OK && fpp_json_root(&doc, &value) == FPP_JSON_OK && fpp_json_get_number(&value, &number) == FPP_JSON_OK && number > 0.999 && number < 1.001, 68);
+        scaled[0] = '0'; scaled[1] = '.';
+        for (i = 2; i <= 331; ++i) scaled[i] = '0';
+        scaled[332] = '1'; scaled[333] = 'e'; scaled[334] = '3'; scaled[335] = '3'; scaled[336] = '1'; scaled[337] = 0;
+        expect(parse_document(scaled, &doc) == FPP_JSON_OK && fpp_json_root(&doc, &value) == FPP_JSON_OK && fpp_json_get_number(&value, &number) == FPP_JSON_OK && number > 0.999 && number < 1.001, 69);
+    }
     expect(fpp_json_parse(&doc, "-9223372036854775808", 20) == FPP_JSON_OK && fpp_json_root(&doc, &value) == FPP_JSON_OK && fpp_json_get_i64(&value, &wide) == FPP_JSON_OK && wide == (fpp_i64)(-9223372036854775807ll - 1ll), 41);
     expect(fpp_json_parse(&doc, "9223372036854775807", 19) == FPP_JSON_OK && fpp_json_root(&doc, &value) == FPP_JSON_OK && fpp_json_get_i64(&value, &wide) == FPP_JSON_OK && wide == (fpp_i64)9223372036854775807ll, 42);
     expect(fpp_json_parse(&doc, "9223372036854775808", 19) == FPP_JSON_OK && fpp_json_root(&doc, &value) == FPP_JSON_OK && fpp_json_get_i64(&value, &wide) == FPP_JSON_E_OVERFLOW, 43);

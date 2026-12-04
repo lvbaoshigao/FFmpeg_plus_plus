@@ -50,6 +50,24 @@ static std::mutex g_cancelMutex;
 static std::set<std::string> g_pendingRequestIds;
 static std::mutex g_pendingMutex;
 static std::string g_activeWorkerId;
+// Auxiliary work shares the correlation/cancellation namespace with the worker.
+// Protected by g_pendingMutex; release only after cancellation cleanup finishes.
+static std::set<std::string> g_auxRequestIds;
+
+static bool requestIdInUseLocked(const std::string& id) {
+    return id == g_activeWorkerId || g_pendingRequestIds.count(id) != 0 ||
+           g_auxRequestIds.count(id) != 0;
+}
+
+struct AuxRequestScope {
+    const std::string& id;
+    ~AuxRequestScope() {
+        try {
+            std::lock_guard<std::mutex> lock(g_pendingMutex);
+            g_auxRequestIds.erase(id);
+        } catch (...) {}
+    }
+};
 
 static constexpr size_t kMaxRequestLen = 1u << 22;
 static constexpr size_t kMaxRequestIdBytes = 1024;
@@ -221,6 +239,35 @@ static void spawnAuxThread(std::function<void()> fn) {
     }), done});
 }
 
+static void spawnAuxRequestThread(const std::string& id, std::function<void()> fn) {
+    {
+        std::lock_guard<std::mutex> lock(g_pendingMutex);
+        g_auxRequestIds.insert(id);
+    }
+    try {
+        spawnAuxThread([id, fn = std::move(fn)] {
+            AuxRequestScope requestScope{id};
+            CancellationScope cancellationScope{id};
+            fn();
+        });
+    } catch (...) {
+        std::lock_guard<std::mutex> lock(g_pendingMutex);
+        g_auxRequestIds.erase(id);
+        throw;
+    }
+    // A cancellation recorded before admission must not expire while accepted
+    // work is still running. Do not pin it if thread creation was rejected.
+    std::lock_guard<std::mutex> pendingLock(g_pendingMutex);
+    if (g_auxRequestIds.count(id) != 0) {
+        std::lock_guard<std::mutex> cancelLock(g_cancelMutex);
+        const auto expiry = g_cancelledTaskExpiryById.find(id);
+        if (expiry != g_cancelledTaskExpiryById.end()) {
+            g_cancelledTaskExpirations.erase(expiry->second);
+            g_cancelledTaskExpiryById.erase(expiry);
+        }
+    }
+}
+
 static void joinAuxThreads() {
     // 兜底回收：shutdown / DETACH 时等待所有辅助线程结束（此时允许阻塞）。
     std::vector<AuxThread> threads;
@@ -272,7 +319,6 @@ static void workerLoop() try {
             continue;
         }
 
-        CancellationScope cancellationScope{reqId};
         slog("dll worker: processing request");
 
         // 每个任务启动时清掉全局「停止所有」标志。
@@ -300,6 +346,8 @@ static void workerLoop() try {
                 } catch (...) {}
             }
         } workerIdScope;
+        // Keep the id reserved until cancellation cleanup is complete.
+        CancellationScope cancellationScope{reqId};
 
         try {
             // 队列中已被取消的任务直接跳过（cancel 携带 task_ids 时），
@@ -405,6 +453,7 @@ FFMPEGPP_API int ffmpegpp_init() {
                 std::lock_guard<std::mutex> pendingLock(g_pendingMutex);
                 g_pendingRequestIds.clear();
                 g_activeWorkerId.clear();
+                g_auxRequestIds.clear();
             }
             Subprocess::clearAllPaused();
             g_shutdownFlag.store(false);
@@ -458,6 +507,12 @@ FFMPEGPP_API int ffmpegpp_request(const char* json_utf8) try {
     try {
         json req = parseRequest(line);
         if (hasRequestId(req)) pendingId = req.at("id").get<std::string>();
+        if (!pendingId.empty()) {
+            std::lock_guard<std::mutex> pendingLock(g_pendingMutex);
+            // A rejection with this id would be indistinguishable from the
+            // original request's final reply. Report it only via the C return.
+            if (requestIdInUseLocked(pendingId)) return -1;
+        }
         if (!req.is_object() || (req.contains("action") && !req["action"].is_string()) ||
             (req.contains("id") && !hasRequestId(req))) {
             JsonWriter::reply(pendingId.empty() ? "unknown" : pendingId, false, nullptr,
@@ -538,7 +593,7 @@ FFMPEGPP_API int ffmpegpp_request(const char* json_utf8) try {
                 cleanupCancelledTaskIdsLocked(std::chrono::steady_clock::now());
                 const std::set<std::string> uniqueIds(controlIds.begin(), controlIds.end());
                 auto knownTask = [](const std::string& id) {
-                    return id == g_activeWorkerId || g_pendingRequestIds.count(id) != 0;
+                    return requestIdInUseLocked(id);
                 };
                 size_t newUnknownIds = 0;
                 for (const auto& id : uniqueIds)
@@ -586,13 +641,12 @@ FFMPEGPP_API int ffmpegpp_request(const char* json_utf8) try {
                 return 0;
             }
             try {
-                spawnAuxThread([req, invoke, action, cancelGeneration]() {
+                spawnAuxRequestThread(pendingId, [req, invoke, action, cancelGeneration]() {
                     struct Admission {
                         bool active;
                         ~Admission() { if (active) g_pluginRequests.fetch_sub(1); }
                     } admission{invoke};
                     const auto id = req.at("id").get<std::string>();
-                    CancellationScope cancellationScope{id};
                     try {
                         auto cancelled = [id, cancelGeneration]() {
                             if (g_shutdownFlag.load() || g_cancelAllGeneration.load() != cancelGeneration) return true;
@@ -624,11 +678,10 @@ FFMPEGPP_API int ffmpegpp_request(const char* json_utf8) try {
             action == "fppx_legacy_import" || action == "fppx_legacy_export") {
             // 捕获 lambda 内的异常，避免线程内未捕获导致程序终止
             try {
-                spawnAuxThread([req, cancelGeneration]() {
+                spawnAuxRequestThread(pendingId, [req, cancelGeneration]() {
                     try {
                         const std::string act = req.value("action", "");
                         const auto id = req.at("id").get<std::string>();
-                        CancellationScope cancellationScope{id};
                         auto cancelled = [id, cancelGeneration]() {
                             if (g_shutdownFlag.load() || g_cancelAllGeneration.load() != cancelGeneration) return true;
                             std::lock_guard<std::mutex> lock(g_cancelMutex);
@@ -637,15 +690,17 @@ FFMPEGPP_API int ffmpegpp_request(const char* json_utf8) try {
                         if (act == "probe") handleProbe(req, cancelled);
                         else if (act == "check_env") handleCheckEnv(req, cancelled);
                         else if (act == "query_ffmpeg_features") handleQueryFeatures(req, cancelled);
-                        else if (act == "fppx_import" || act == "fppx2_import" || act == "fppx_legacy_import") {
-                            // Keep shared admission/cancellation active through the
-                            // handler reply, including DOM copies and serialization.
+                        else {
+                            // Imports and export self-verification borrow the same
+                            // cancellation/quota through publication and the reply.
                             fppx_detail::ImportScope importScope(cancelled);
+                            fppx_detail::checkImportCancelled();
                             if (act == "fppx_import") handleFppxImport(req);
                             else if (act == "fppx2_import") handleFppx2Import(req);
-                            else handleFppxLegacyImport(req);
-                        } else if (act == "fppx2_export") handleFppx2Export(req);
-                        else handleFppxLegacyExport(req);
+                            else if (act == "fppx_legacy_import") handleFppxLegacyImport(req);
+                            else if (act == "fppx2_export") handleFppx2Export(req);
+                            else handleFppxLegacyExport(req);
+                        }
                     } catch (const std::exception& e) {
                         slog("aux thread: request processing exception");
                         JsonWriter::reply(req.value("id", ""), false, nullptr, std::string("服务器异常: ") + e.what());
@@ -678,10 +733,8 @@ FFMPEGPP_API int ffmpegpp_request(const char* json_utf8) try {
 
     {
         std::lock_guard<std::mutex> pendLock(g_pendingMutex);
-        if (pendingId == g_activeWorkerId || !g_pendingRequestIds.insert(pendingId).second) {
-            JsonWriter::reply(pendingId, false, nullptr, "请求 id 已在运行或排队中");
+        if (requestIdInUseLocked(pendingId) || !g_pendingRequestIds.insert(pendingId).second)
             return -1;
-        }
         try {
             if (pushInput(line)) {
                 // The worker cannot consume this id until pendingLock releases.
@@ -715,10 +768,12 @@ FFMPEGPP_API char* ffmpegpp_poll() try {
     char* result = strdup(line.c_str());
     if (!result) {
         // 内存分配失败时记录错误（避免静默失败）
+        markOutputLost();
         slog("ffmpegpp_poll: strdup failed, line length=%zu", line.size());
     }
     return result;
 } catch (...) {
+    try { markOutputLost(); } catch (...) {}
     return nullptr;
 }
 

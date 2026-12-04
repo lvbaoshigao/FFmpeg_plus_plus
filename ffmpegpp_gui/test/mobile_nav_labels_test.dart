@@ -30,6 +30,11 @@ Widget _host(AppState state, Widget child, {double textScale = 1}) =>
       ),
     );
 
+// The hosted lens uses material_ui Tooltip; match that widget directly.
+Finder _navTooltip(String label) => find.byWidgetPredicate(
+  (widget) => widget is Tooltip && widget.message == label,
+);
+
 Future<void> _dragBetween(
   WidgetTester tester,
   Finder first,
@@ -163,7 +168,7 @@ void main() {
             );
             for (final label in ['Projects', 'Queue', 'Configs', 'Settings']) {
               expect(find.text(label), findsNothing);
-              expect(find.byTooltip(label), findsWidgets);
+              expect(_navTooltip(label), findsWidgets);
               expect(find.bySemanticsLabel(label), findsWidgets);
             }
             if (navStyle == 'liquid' && indicatorStyle == 'liquid') {
@@ -172,13 +177,13 @@ void main() {
               expect(find.byType(LiquidGlassTabBar), findsNothing);
             }
 
-            await tester.tap(find.byTooltip('Queue').first);
+            await tester.tap(_navTooltip('Queue').first);
             await tester.pumpAndSettle();
             expect(selections, [1]);
             await _dragBetween(
               tester,
-              find.byTooltip('Projects').first,
-              find.byTooltip('Settings').first,
+              _navTooltip('Projects').first,
+              _navTooltip('Settings').first,
             );
             expect(selections.last, settingsNavDestination);
 
@@ -210,7 +215,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Plugins'), findsNothing);
       expect(find.bySemanticsLabel('Plugins'), findsOneWidget);
-      await tester.tap(find.byTooltip('Plugins'));
+      await tester.tap(_navTooltip('Plugins'));
       await tester.pumpAndSettle();
       expect(selections, [pluginsNavDestination]);
       expect(tester.takeException(), isNull);
@@ -276,7 +281,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.element(find.byType(MobileNavRail)), same(element));
         expect(find.text('Queue'), findsNothing);
-        expect(find.byTooltip('Queue'), findsOneWidget);
+        expect(_navTooltip('Queue'), findsOneWidget);
         tester.semantics.tap(find.semantics.byLabel('Queue'));
         await tester.pump();
         expect(selections, [1]);
@@ -317,9 +322,9 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Queue'), findsNothing);
-        expect(find.byTooltip('Queue'), findsOneWidget);
+        expect(_navTooltip('Queue'), findsOneWidget);
         expect(find.bySemanticsLabel('Queue'), findsOneWidget);
-        await tester.tap(find.byTooltip('Queue'));
+        await tester.tap(_navTooltip('Queue'));
         await tester.pumpAndSettle();
         expect(selections, [1]);
         expect(tester.takeException(), isNull);

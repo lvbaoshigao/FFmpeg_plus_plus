@@ -13,6 +13,7 @@ class SpeedStepEditor extends ParamsStepEditor {
 
 class _SpeedStepEditorState extends State<SpeedStepEditor> with StepEditorState<SpeedStepEditor> {
   late TextEditingController _customCtrl;
+  Object? _customValue;
 
   @override
   void initState() {
@@ -21,6 +22,19 @@ class _SpeedStepEditorState extends State<SpeedStepEditor> with StepEditorState<
     _customCtrl = TextEditingController(
       text: (p['custom_speed_value'] as num?)?.toStringAsFixed(1) ?? '10.0',
     );
+    _customValue = p['custom_speed_value'];
+  }
+
+  @override
+  void didUpdateWidget(covariant SpeedStepEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final value = p['custom_speed_value'];
+    if (value == _customValue) return;
+    _customValue = value;
+    final text = '${value ?? 10.0}';
+    if (_customCtrl.text != text && num.tryParse(_customCtrl.text) != value) {
+      _customCtrl.text = text;
+    }
   }
 
   @override

@@ -60,6 +60,19 @@ static int childMain(const std::string& mode, const std::string& marker) {
         return 0;
     }
 #ifndef _WIN32
+    if (mode == "--child-signal") {
+        raise(SIGTERM);
+        return 4;
+    }
+    if (mode == "--child-exit-143") return 143;
+    if (mode == "--child-heartbeat") {
+        std::ofstream output(marker, std::ios::binary);
+        for (;;) {
+            output.put('x');
+            output.flush();
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
     if (mode == "--child-spawn-descendant") {
         const pid_t descendant = fork();
         if (descendant < 0) return 4;
@@ -144,6 +157,44 @@ static void closedStandardDescriptors(const std::string& self, bool progress) {
     require(waitpid(helper, &status, 0) == helper && WIFEXITED(status) && WEXITSTATUS(status) == 0,
             progress ? "progress capture failed with closed stdio" : "sync capture failed with closed stdio");
 }
+static void pauseWorkerProcess(const std::string& self) {
+    const std::string marker = "/tmp/ffmpegpp-subprocess-heartbeat-" + std::to_string(getpid());
+    std::remove(marker.c_str());
+    std::atomic<bool> cancel{false};
+    ProcessResult result;
+    std::thread runner([&] {
+        Subprocess::setCurrentTaskId("pause-worker-regression");
+        result = Subprocess::runWithProgress({self, "--child-heartbeat", marker}, {},
+            [&] { return cancel.load(); }, 5);
+        Subprocess::setCurrentTaskId("");
+    });
+    const auto bytes = [&]() {
+        std::ifstream file(marker, std::ios::binary | std::ios::ate);
+        return file ? static_cast<long long>(file.tellg()) : 0LL;
+    };
+    const auto deadline = Clock::now() + std::chrono::seconds(2);
+    while (bytes() == 0 && Clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    const bool started = bytes() > 0;
+    Subprocess::setTaskPaused("pause-worker-regression", true);
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    const auto pausedBytes = bytes();
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    const bool stopped = bytes() == pausedBytes;
+    Subprocess::setTaskPaused("pause-worker-regression", false);
+    const auto resumedDeadline = Clock::now() + std::chrono::seconds(1);
+    while (bytes() <= pausedBytes && Clock::now() < resumedDeadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    const bool resumed = bytes() > pausedBytes;
+    cancel.store(true);
+    runner.join();
+    std::remove(marker.c_str());
+    require(started, "heartbeat worker failed to start");
+    require(stopped, "pause stopped only the supervisor; media worker kept writing");
+    require(resumed, "resume did not restart the media worker");
+    require(result.exit_code == -1, "heartbeat worker cancellation failed");
+    noChildLeft();
+}
 static void allocationFailureCleanup(const std::string& self, bool progress) {
     const size_t before = fdCount();
     bool caught = false;
@@ -196,6 +247,17 @@ int main(int argc, char** argv) {
         closedStandardDescriptors(self, true);
         allocationFailureCleanup(self, false);
         allocationFailureCleanup(self, true);
+        pauseWorkerProcess(self);
+        for (bool progress : {false, true}) {
+            const auto signalled = progress
+                ? Subprocess::runWithProgress({self, "--child-signal"}, {}, {}, 2)
+                : Subprocess::run({self, "--child-signal"}, 2);
+            require(signalled.exit_code == -SIGTERM, "worker signal was changed into a normal exit code");
+            const auto exited = progress
+                ? Subprocess::runWithProgress({self, "--child-exit-143"}, {}, {}, 2)
+                : Subprocess::run({self, "--child-exit-143"}, 2);
+            require(exited.exit_code == 143, "normal exit code was mistaken for a signal");
+        }
 #endif
         const auto throwingProbe = ffmpegpp::probeFile("unused", []() -> bool { throw 1; });
         require(!throwingProbe.success && throwingProbe.error == "任务已取消",

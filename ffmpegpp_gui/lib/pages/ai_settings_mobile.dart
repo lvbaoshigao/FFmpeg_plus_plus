@@ -3227,6 +3227,8 @@ class _MobileAiProviderDetailPageState
   bool _forcedNew = false; // 打开时配置已被删除 → 按新建处理
   bool get _isNew => widget.profileId == null || _forcedNew;
   AiProfile _draft = AiProfile();
+  bool _saving = false;
+  bool _closing = false;
 
   /// 底部分栏：0 = 基本，1 = 模型。
   late int _tab = widget.initialTab;
@@ -3299,6 +3301,7 @@ class _MobileAiProviderDetailPageState
   }
 
   Future<void> _save() async {
+    if (_saving || _closing) return;
     final context = this.context;
     final s = AppStrings.of(context.read<AppState>().config.language);
     final error = aiProfileError(_draft, isZh: s.isZh);
@@ -3312,26 +3315,38 @@ class _MobileAiProviderDetailPageState
       ..apiPath = _draft.apiPath.trim()
       ..proxyUrl = _draft.proxyUrl.trim();
     final state = context.read<AppState>();
-    state.updateConfig((c) {
-      final idx = c.aiProfiles.indexWhere((e) => e.id == _draft.id);
-      if (idx >= 0) {
-        c.aiProfiles[idx] = _draft;
-      } else {
-        c.aiProfiles.add(_draft);
-      }
-      // Active providers must remain enabled; fall back to another enabled profile.
-      final activeProfile = c.aiProfiles
-          .where((e) => e.id == c.activeAiProfileId)
-          .firstOrNull;
-      if (activeProfile == null || !activeProfile.enabled) {
-        c.activeAiProfileId =
-            c.aiProfiles.where((e) => e.enabled).firstOrNull?.id ?? '';
-      }
-      return c;
-    });
-    if (!mounted) return;
-    showToast(context, s.aiProviderSaved, type: ToastType.success);
-    Navigator.of(context).pop();
+    final snapshot = _draft.copyWith();
+    setState(() => _saving = true);
+    try {
+      await state.updateConfigAndFlush((c) {
+        final idx = c.aiProfiles.indexWhere((e) => e.id == snapshot.id);
+        if (idx >= 0) {
+          c.aiProfiles[idx] = snapshot;
+        } else {
+          c.aiProfiles.add(snapshot);
+        }
+        // Active providers must remain enabled; fall back to another enabled profile.
+        final activeProfile = c.aiProfiles
+            .where((e) => e.id == c.activeAiProfileId)
+            .firstOrNull;
+        if (activeProfile == null || !activeProfile.enabled) {
+          c.activeAiProfileId =
+              c.aiProfiles.where((e) => e.enabled).firstOrNull?.id ?? '';
+        }
+        return c;
+      });
+      if (!mounted) return;
+      showToast(context, s.aiProviderSaved, type: ToastType.success);
+      setState(() => _closing = true);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ModalRoute.of(context)?.isCurrent == true) Navigator.of(context).pop();
+      });
+    } catch (_) {
+      if (!mounted) return;
+      showToast(context, s.isZh ? '保存提供商失败，请重试' : 'Could not save provider. Please try again.', type: ToastType.error);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   void _delete() {
@@ -3429,7 +3444,9 @@ class _MobileAiProviderDetailPageState
           ? (s.isZh ? '新建提供商配置' : 'New provider configuration')
           : '${_draft.provider.isEmpty ? s.aiProviderDetail : _draft.provider}'
                 ' · ${s.aiModelCount(_modelCount(_draft))}',
-      onBack: () => Navigator.of(context).maybePop(),
+      onBack: () {
+        if (!_saving && !_closing) Navigator.of(context).maybePop();
+      },
       compactActions: [
         if (!_isNew)
           MobileGlassPillAction(
@@ -3457,7 +3474,7 @@ class _MobileAiProviderDetailPageState
           icon: Icons.check_rounded,
           tooltip: s.save,
           color: scheme.primary,
-          onTap: _save,
+          onTap: _saving || _closing ? null : _save,
         ),
       ],
       inlineActionLimit: 3,
@@ -3481,7 +3498,7 @@ class _MobileAiProviderDetailPageState
           ),
         const SizedBox(width: 8),
         FilledButton.icon(
-          onPressed: _save,
+          onPressed: _saving || _closing ? null : _save,
           icon: const AppIcon(Icons.save_outlined, size: 18),
           label: Text(s.save),
         ),
@@ -3553,9 +3570,12 @@ class _MobileAiProviderDetailPageState
         ),
       );
     }
-    final Widget page = Scaffold(
-      backgroundColor: Colors.transparent,
-      body: body,
+    final Widget page = PopScope(
+      canPop: !_saving || _closing,
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: AbsorbPointer(absorbing: _saving || _closing, child: body),
+      ),
     );
     // 壁纸 → WindowChrome（Linux 36px 玻璃 CSD）→ Scaffold：WindowChrome 必须
     // 嵌在 withWallpaper 的内层，标题栏玻璃才能采样到壁纸；非 Linux 平台 no-op。

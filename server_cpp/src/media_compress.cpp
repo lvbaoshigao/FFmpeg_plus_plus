@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <limits>
 #include <set>
 #include <stdexcept>
 
@@ -210,7 +211,13 @@ CompressionPlan planCompression(const json& probe, const std::string& ext,
                 if (encoder == encoders.end()) continue;
                 double bitrate = number(stream, "bit_rate");
                 if (bitrate <= 0 && videoCount == 0) bitrate = totalRate / std::max<size_t>(streams.size(), 1);
-                const int channels = static_cast<int>(number(stream, "channels", 2));
+                const double channelCount = stream.contains("channels") ? number(stream, "channels") : 2;
+                // Validate before float-to-int narrowing and the Opus minimum
+                // calculation below; malformed probe data must not invoke UB.
+                if (channelCount < 1 || std::trunc(channelCount) != channelCount ||
+                    channelCount > std::numeric_limits<int>::max() / 6000)
+                    throw std::runtime_error("ffprobe 返回了无效的音频声道数");
+                const int channels = static_cast<int>(channelCount);
                 if (bitrate <= 0) bitrate = std::max(1, channels) * 96000.0;
                 const int64_t target = static_cast<int64_t>(std::min(bitrate * ratio, 640000.0));
                 // Already tiny streams are copied rather than increased to an encoder minimum.

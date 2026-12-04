@@ -533,6 +533,9 @@ void main() {
         expect(tester.takeException(), isNull);
       }
       if (!Platform.isWindows) {
+        // Resizing is not an edit; make the document dirty before testing discard.
+        state.mcpOnAddNode!('clip', 3000, 3000);
+        await _layout(tester);
         await tester.tap(
           find
               .descendant(of: canvasBar(), matching: find.byTooltip('Back'))
@@ -542,6 +545,15 @@ void main() {
         expect(find.text('Discard changes?'), findsOneWidget);
         await tester.tap(find.widgetWithText(FilledButton, 'Discard'));
         await _layout(tester);
+        // Discard clears real draft files before popping the route.
+        final deadline = Stopwatch()..start();
+        while (find.byType(PipelineEditorPage).evaluate().isNotEmpty &&
+            deadline.elapsed < const Duration(seconds: 5)) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump(const Duration(milliseconds: 20));
+        }
         expect(find.byKey(_openRouteKey).hitTestable(), findsOneWidget);
         expect(find.byType(PipelineEditorPage), findsNothing);
         expect(tester.takeException(), isNull);

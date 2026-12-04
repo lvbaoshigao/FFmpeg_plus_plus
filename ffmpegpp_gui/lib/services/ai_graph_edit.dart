@@ -315,8 +315,21 @@ class AiGraphEditBatch {
         );
       }
     }
-    if (node.type == PipelineStepType.avProcess) number('crf', min: 0, max: 51);
-    if (node.type == PipelineStepType.speed) number('speed', positive: true);
+    if (node.type == PipelineStepType.avProcess) {
+      number('crf', min: 0, max: 51);
+      final crf = node.params['crf'];
+      if (crf != null && crf is! int) {
+        throw const FormatException('crf must be an integer.');
+      }
+    }
+    if (node.type == PipelineStepType.speed) {
+      number('speed', positive: true);
+      number('custom_speed_value', positive: true);
+      final custom = node.params['custom_speed'];
+      if (custom != null && custom is! bool) {
+        throw const FormatException('custom_speed must be a boolean.');
+      }
+    }
     for (final key in const ['subtitle_file', 'overlay_input', 'output_dir']) {
       final path = node.params[key];
       if (path != null &&
@@ -361,6 +374,10 @@ class AiGraphEditBatch {
     String toId, {
     String? kind,
   }) => GraphConnectionPolicy.connectionError(
-    nodes, connections, fromId, toId, kind: kind,
+    nodes,
+    connections,
+    fromId,
+    toId,
+    kind: kind,
   );
 }

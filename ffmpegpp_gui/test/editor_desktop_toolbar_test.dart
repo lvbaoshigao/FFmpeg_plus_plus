@@ -160,6 +160,26 @@ Future<_Harness> _mount(
   );
   await tester.tap(find.text('Open editor'));
   await _layout(tester);
+  // Finish real draft reads in this test's fake zone before it is discarded.
+  // Otherwise a later test reusing this video ID waits on the old zone's queue.
+  var draftsReady = false;
+  final key = PipelineAutosave.keyForVideo(
+    autosave ? '/missing/autosave-test.mp4' : '',
+    fallbackId: 'desktop-toolbar',
+  );
+  unawaited(() async {
+    await PipelineAutosave.load(key);
+    await PipelineAutosave.load('video:desktop-toolbar');
+    draftsReady = true;
+  }());
+  final watch = Stopwatch()..start();
+  while (!draftsReady && watch.elapsed < const Duration(seconds: 5)) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump();
+  }
+  expect(draftsReady, isTrue, reason: 'Initial draft reads must finish');
   return harness;
 }
 
@@ -220,6 +240,16 @@ IconButton _icon(WidgetTester tester, String tooltip) =>
     );
 
 void main() {
+  late Directory draftDirectory;
+  final previousDraftDirectory = PipelineAutosave.directoryOverride;
+  setUpAll(() async {
+    draftDirectory = await Directory.systemTemp.createTemp('toolbar_drafts_');
+    PipelineAutosave.directoryOverride = draftDirectory;
+  });
+  tearDownAll(() async {
+    PipelineAutosave.directoryOverride = previousDraftDirectory;
+    await draftDirectory.delete(recursive: true);
+  });
   const channel = MethodChannel('window_manager');
   bool? previousMobile;
   setUp(() {
@@ -365,6 +395,9 @@ void main() {
       () => Directory.systemTemp.createTemp('editor_undo_draft_'),
     ))!;
     addTearDown(() => tester.runAsync(() => directory.delete(recursive: true)));
+    final previousDirectory = PipelineAutosave.directoryOverride;
+    PipelineAutosave.directoryOverride = directory;
+    addTearDown(() => PipelineAutosave.directoryOverride = previousDirectory);
     await IOOverrides.runWithIOOverrides(() async {
       await _mount(tester, autosave: true);
       final state = tester
@@ -394,9 +427,9 @@ void main() {
               PipelineAutosave.load(key).then((json) {
                 final node = json == null
                     ? null
-                    : PipelineGraph.fromJson(
-                        json,
-                      ).nodes.where((node) => node.id == nodeId).firstOrNull;
+                    : PipelineGraph.fromJson(json).nodes
+                          .where((node) => node.id == nodeId)
+                          .firstOrNull;
                 actual = node?.params['crf'] as int?;
                 reading = false;
               }),
@@ -511,12 +544,41 @@ void main() {
       await _layout(tester);
       expect(picker.calls, 1);
       expect(find.byType(PipelineEditorPage), findsOneWidget);
+      var saveFinished = Platform.isWindows;
+      Object? saveError;
       if (!Platform.isWindows) {
         await tester.ensureVisible(_save);
-        await tester.tap(_save);
+        final save = tester.widget<FilledButton>(_save).onPressed!;
+        // The editor's draft queue was created in FakeAsync. Start saving here
+        // too, then yield for disk I/O and pump its queued continuations.
+        final pending = Function.apply(save, const []) as Future<void>;
+        unawaited(
+          pending.then<void>(
+            (_) => saveFinished = true,
+            onError: (Object error) {
+              saveError = error;
+              saveFinished = true;
+            },
+          ),
+        );
       } else {
         await tester.tap(find.byTooltip('Save'));
       }
+      final watch = Stopwatch()..start();
+      while ((!saveFinished ||
+              find.byType(PipelineEditorPage).evaluate().isNotEmpty) &&
+          watch.elapsed < const Duration(seconds: 5)) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
+      expect(
+        saveFinished,
+        isTrue,
+        reason: 'The actual save callback must finish',
+      );
+      expect(saveError, isNull);
       await _layout(tester);
       expect(harness.saved, hasLength(1));
       expect(harness.saved.single.nodes, hasLength(2));

@@ -309,7 +309,8 @@ Future<UpdateResult> _checkGithub() async {
     final archSuffix = _assetSuffix();
     for (final a in assets) {
       final name = (a['name'] as String?) ?? '';
-      if (name.contains(archSuffix)) {
+      // Checksum/signature sidecars may precede the installer in Releases.
+      if (name.endsWith(archSuffix)) {
         assetUrl = a['browser_download_url'] as String?;
         // 同名 .sha256 资产（发布侧约定）；找不到则下载时无法校验
         for (final b in assets) {

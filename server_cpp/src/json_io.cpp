@@ -64,7 +64,7 @@ std::string responseId(const json& obj) {
 
 } // namespace
 
-void JsonWriter::send(const json& obj) {
+void JsonWriter::send(const json& obj) try {
     try {
         const auto output = std::make_shared<BoundedOutput>();
         appendJson(output, obj);
@@ -79,10 +79,14 @@ void JsonWriter::send(const json& obj) {
         return;
     }
     failureReply(responseId(obj), "响应超过消息大小上限");
+} catch (...) {
+    // If even the bounded fallback cannot be allocated, the receiver must not
+    // keep waiting for a terminal reply that was never queued.
+    markOutputLost();
 }
 
 void JsonWriter::reply(const std::string& id, bool success,
-                       const json& data, const std::string& error) {
+                       const json& data, const std::string& error) try {
     try {
         const auto output = std::make_shared<BoundedOutput>();
         output->literal("{\"id\":");
@@ -107,6 +111,8 @@ void JsonWriter::reply(const std::string& id, bool success,
         return;
     }
     failureReply(id, "响应超过消息大小上限");
+} catch (...) {
+    markOutputLost();
 }
 
 void JsonWriter::progress(const std::string& task_id, const json& stats) {

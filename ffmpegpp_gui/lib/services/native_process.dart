@@ -165,6 +165,7 @@ class NativeProcessManager {
         if (line == null) break;
         _handleLine(line.trim());
         count++;
+        if (!identical(_bridge, bridge)) break;
       }
     } catch (_) {
       _record('ffi.read.failed', {
@@ -174,12 +175,7 @@ class NativeProcessManager {
       });
       // Timer callbacks have no caller to catch a read failure. Stop the
       // transport and resolve unbounded requests before dropping the bridge.
-      const error = '后端响应读取失败';
-      _cachedReady = {'type': 'error', 'error': error};
-      _stopPolling(error);
-      _failAllPending(error);
-      _shutdownBridge();
-      if (!_errorController.isClosed) _errorController.add(error);
+      _failTransport('后端响应读取失败');
     } finally {
       if (!_disposed &&
           identical(_bridge, bridge) &&
@@ -213,6 +209,14 @@ class NativeProcessManager {
         _schedulePoll();
       }
     }
+  }
+
+  void _failTransport(String error) {
+    _cachedReady = {'type': 'error', 'error': error};
+    _stopPolling(error);
+    _failAllPending(error);
+    _shutdownBridge();
+    if (!_errorController.isClosed) _errorController.add(error);
   }
 
   void _flushReceiveTrace() {
@@ -297,6 +301,10 @@ class NativeProcessManager {
     if (_disposed || line.isEmpty) return;
     try {
       final obj = jsonDecode(line) as Map<String, dynamic>;
+      if (obj['type'] == 'transport_error') {
+        _failTransport('后端响应队列溢出，响应已丢失');
+        return;
+      }
       if (obj.containsKey('type')) {
         if (obj['type'] == 'ready') {
           _record('ffi.ready');
@@ -348,8 +356,23 @@ class NativeProcessManager {
       () => bridge.request(jsonEncode(req)),
     );
     if (result != 0) {
-      // Rejection may not enqueue a reply. Both request paths catch this and
-      // remove their pending completer before returning a failure immediately.
+      // A rejected native request may already have queued a correlated error.
+      // Consume it before releasing the id, otherwise an immediate retry can
+      // complete from the previous attempt's rejection. Native errors are queued
+      // synchronously before request() returns; unrelated replies still dispatch.
+      try {
+        for (var count = 0; identical(_bridge, bridge); count++) {
+          final line = bridge.poll();
+          if (line == null) break;
+          _handleLine(line.trim());
+          if (count >= 4096) {
+            _failTransport('后端拒绝请求后的响应无法排空');
+            break;
+          }
+        }
+      } catch (_) {
+        _failTransport('后端响应读取失败');
+      }
       throw StateError('后端拒绝请求 (code=$result)');
     }
     _startPolling();
@@ -504,10 +527,11 @@ class NativeProcessManager {
       span?.finish(success: false, details: {'failureKind': 'unavailable'});
       return;
     }
-    final Map<String, dynamic> req = {
-      'id': 'cancel_${++_reqCounter}',
-      'action': 'cancel',
-    };
+    String id;
+    do {
+      id = 'cancel_${++_reqCounter}';
+    } while (_pendingCompleters.containsKey(id));
+    final Map<String, dynamic> req = {'id': id, 'action': 'cancel'};
     if (taskIds != null && taskIds.isNotEmpty) {
       req['params'] = {'task_ids': taskIds};
     }
@@ -550,10 +574,10 @@ class NativeProcessManager {
     _pollTimer?.cancel();
     _pollTimer = null;
     _flushReceiveTrace();
+    final failure = <String, dynamic>{'type': 'error', 'error': error};
+    _cachedReady = failure;
     final ready = _readyCompleter;
     if (ready != null && !ready.isCompleted) {
-      final failure = <String, dynamic>{'type': 'error', 'error': error};
-      _cachedReady = failure;
       ready.complete(failure);
     }
   }

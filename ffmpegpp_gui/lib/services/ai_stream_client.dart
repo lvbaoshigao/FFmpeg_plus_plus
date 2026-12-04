@@ -455,8 +455,9 @@ class RobustAiHttpClient extends ai.AIHttpClient {
   /// Uses the selected provider's proxy for both streaming and SDK requests.
   final String? proxyUrl;
 
-  static dio.Dio? _proxyDio(ai.AIConfig config, String? proxyUrl) {
-    if (proxyUrl == null || proxyUrl.trim().isEmpty) return null;
+  static dio.Dio _proxyDio(ai.AIConfig config, String? proxyUrl) {
+    // Keep direct and proxied SDK requests under the same header policy.
+    // The SDK fallback checks custom auth headers case-sensitively.
     final headers = <String, String>{
       'Content-Type': 'application/json',
       ...?config.headers,
@@ -778,9 +779,32 @@ class _AiStreamJob {
   }
 
   void _pipe(HttpClientResponse response) {
+    var lineBytes = 0;
+    final data = StringBuffer();
+    var hasData = false;
+    void dispatchEvent() {
+      if (!hasData) return;
+      if (!_finished) controller.add('data: ${data.toString()}');
+      data.clear();
+      hasData = false;
+    }
+
     _armIdleTimer();
     _subscription = response
         .map((chunk) {
+          // Bound unfinished lines before UTF-8/LineSplitter buffer them. CR and
+          // LF are single-byte delimiters even when UTF-8 or CRLF spans chunks.
+          // Reset per line so a long conversation has no cumulative byte cap.
+          for (final byte in chunk) {
+            if (byte == 0x0a || byte == 0x0d) {
+              lineBytes = 0;
+            } else if (++lineBytes > 4 * 1024 * 1024) {
+              throw ai.AIInvalidRequestError(
+                message: 'The AI response line exceeds the size limit.',
+                code: 'response_too_large',
+              );
+            }
+          }
           _receivedData = true;
           _armIdleTimer();
           return chunk;
@@ -791,11 +815,39 @@ class _AiStreamJob {
         .transform(const LineSplitter())
         .listen(
           (line) {
-            final trimmed = line.trim();
-            if (trimmed.isNotEmpty && !_finished) controller.add(trimmed);
+            if (_finished) return;
+            if (line.isEmpty) {
+              dispatchEvent();
+            } else if (line.startsWith('data:')) {
+              // SSE data fields in one event form one payload, joined with LF.
+              // Decoding each field independently silently loses valid JSON.
+              var payload = line.substring(5);
+              if (payload.startsWith(' ')) payload = payload.substring(1);
+              if (hasData) data.write('\n');
+              data.write(payload);
+              hasData = true;
+              if (data.length > 4 * 1024 * 1024) {
+                _fail(
+                  ai.AIInvalidRequestError(
+                    message: 'The AI event exceeds the response size limit.',
+                    code: 'response_too_large',
+                  ),
+                  StackTrace.current,
+                );
+              }
+            } else if (!line.startsWith(':') &&
+                !_sseFieldLine.hasMatch(line)) {
+              // Keep non-stream JSON responses compatible with the decoder.
+              final trimmed = line.trim();
+              if (trimmed.isNotEmpty) controller.add(trimmed);
+            }
           },
           onError: _fail,
-          onDone: _complete,
+          onDone: () {
+            // Some compatible endpoints omit the final empty line at EOF.
+            dispatchEvent();
+            _complete();
+          },
           cancelOnError: true,
         );
   }
@@ -919,7 +971,8 @@ class _AiStreamJob {
 // 流解码
 // ════════════════════════════════════════════════════════════════════════
 
-/// 把一条原始行流（SSE 行）解码成 [ai.StreamChunk] 序列的有状态解码器。
+/// 把传输层组装好的 SSE 事件或非流式 JSON 行解码成 [ai.StreamChunk]。
+/// SSE 事件可含多条 data 字段，传输层已用换行合并为一条 data 字符串。
 ///
 /// 约定：
 ///  * [add] 对格式不对的行**只忽略、不抛错**；只有服务端明确发来 error 事件

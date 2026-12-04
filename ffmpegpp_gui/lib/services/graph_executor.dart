@@ -3065,7 +3065,12 @@ class GraphExecutor {
   }
 
   static String _tempPath(String inputPath, int step, [String ext = 'mp4', String salt = '']) {
-    final base = inputPath.split('\\').last.split('/').last.replaceAll(RegExp(r'\.[^.]+$'), '');
+    final originalBase = inputPath.split('\\').last.split('/').last.replaceAll(RegExp(r'\.[^.]+$'), '');
+    // Keep valid near-limit source names from making generated components exceed
+    // the filesystem limit after run identity and step suffixes are appended.
+    final base = String.fromCharCodes(originalBase.runes.take(20));
+    // A dot in a parent path is not an extension; use a safe intermediate type.
+    final safeExt = RegExp(r'^[A-Za-z0-9]{1,16}$').hasMatch(ext) ? ext : 'mkv';
     // String.hashCode 跨运行不稳定且可碰撞；改用稳定的 FNV-1a 摘要。
     // 引入 salt（本计划最终输出路径）区分：同一源文件拆成多个输出计划并发执行时，
     // 各自的中间产物不会互相覆盖。
@@ -3077,7 +3082,7 @@ class GraphExecutor {
     final dir = _sessionTempDir();
     // Keep the sequence outside the 32-bit hash so distinct builds cannot
     // collide merely because their hash does. salt is generated internally.
-    return '$dir${Platform.pathSeparator}ffmpegpp_${salt}_${pathHash}_${base}_step$step.$ext';
+    return '$dir${Platform.pathSeparator}ffmpegpp_${salt}_${pathHash}_${base}_step$step.$safeExt';
   }
 
   // 进程级独占临时子目录：惰性创建，整个会话复用（每个任务内部仍用哈希+步骤区分，

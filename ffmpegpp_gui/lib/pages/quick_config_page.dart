@@ -92,6 +92,7 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
   bool _dirty = false;
   bool _saving = false;
   bool _closing = false;
+  bool _confirmingClose = false;
   bool _editing = false;
   String? _selectedId;
   String? _error;
@@ -180,7 +181,7 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
   });
 
   Future<void> _save({bool execute = false}) async {
-    if (_saving || _nodes.isEmpty) return;
+    if (_saving || _closing || _nodes.isEmpty) return;
     FocusScope.of(context).unfocus();
     final errors = [
       ...validateQuickConfigNodes(_config, isZh: _isZh),
@@ -221,44 +222,52 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
   }
 
   void _close([QuickConfig? result]) {
+    if (!mounted || _closing) return;
     setState(() => _closing = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) Navigator.of(context).pop(result);
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.of(context).pop(result);
+      }
     });
   }
 
   Future<void> _requestClose() async {
-    if (_saving) return;
+    if (_saving || _closing || _confirmingClose) return;
     if (!_dirty) {
       _close();
       return;
     }
-    final discard = await showDialog<bool>(
-      context: context,
-      animationStyle: MediaQuery.disableAnimationsOf(context)
-          ? AnimationStyle.noAnimation
-          : null,
-      builder: (ctx) => AppAlertDialog(
-        title: Text(_text('放弃更改？', 'Discard changes?')),
-        content: Text(
-          _text(
-            '尚未保存的节点与参数将被丢弃。',
-            'Unsaved nodes and settings will be discarded.',
+    _confirmingClose = true;
+    try {
+      final discard = await showDialog<bool>(
+        context: context,
+        animationStyle: MediaQuery.disableAnimationsOf(context)
+            ? AnimationStyle.noAnimation
+            : null,
+        builder: (ctx) => AppAlertDialog(
+          title: Text(_text('放弃更改？', 'Discard changes?')),
+          content: Text(
+            _text(
+              '尚未保存的节点与参数将被丢弃。',
+              'Unsaved nodes and settings will be discarded.',
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(_text('继续编辑', 'Keep editing')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(_text('放弃', 'Discard')),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(_text('继续编辑', 'Keep editing')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(_text('放弃', 'Discard')),
-          ),
-        ],
-      ),
-    );
-    if (discard == true && mounted) _close();
+      );
+      if (discard == true && mounted) _close();
+    } finally {
+      _confirmingClose = false;
+    }
   }
 
   @override

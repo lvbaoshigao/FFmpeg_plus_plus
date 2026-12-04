@@ -13,12 +13,24 @@ class ImageToVideoStepEditor extends ParamsStepEditor {
 
 class _ImageToVideoStepEditorState extends State<ImageToVideoStepEditor> with StepEditorState<ImageToVideoStepEditor> {
   late TextEditingController _orderCtrl;
+  String? _orderValue;
 
   @override
   void initState() {
     super.initState();
     initDefaults(const {'framerate': 30.0, 'order_mode': 'index', 'manual_order': '', 'output_format': 'mp4', 'video_codec': 'h264'});
     _orderCtrl = TextEditingController(text: p['manual_order'] as String? ?? '');
+    _orderValue = p['manual_order'] as String?;
+  }
+
+  @override
+  void didUpdateWidget(covariant ImageToVideoStepEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final value = p['manual_order'] as String?;
+    if (value == _orderValue) return;
+    _orderValue = value;
+    final text = value ?? '';
+    if (_orderCtrl.text != text) _orderCtrl.text = text;
   }
 
   @override

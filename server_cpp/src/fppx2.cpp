@@ -921,6 +921,7 @@ json Fppx2Result::toJson() const {
 }
 
 Fppx2Result fppx2Export(const json& params) {
+    fd::checkImportCancelled();
     if (params.is_object() && params.contains("format_version") && params["format_version"] == 3 &&
         params["format_version"].is_number_integer()) return fppx3Export(params);
     Fppx2Result r;
@@ -1243,6 +1244,7 @@ Fppx2Result fppx2Export(const json& params) {
         r.errors.push_back("导出临时文件自校验失败，原文件未更改: " + first);
         return r;
     }
+    fd::checkImportCancelled();
     if (!pending.commit(err)) {
         r.errors.push_back(err);
         return r;

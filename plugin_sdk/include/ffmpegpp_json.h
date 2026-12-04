@@ -489,21 +489,55 @@ static inline int fpp_json_get_i32(const fpp_json_value *value, fpp_i32 *out) {
 
 static inline int fpp_json_get_number(const fpp_json_value *value, double *out) {
     fpp_i32 p, end, exponent = 0, exponent_negative = 0, negative = 0;
-    double number = 0.0;
+    fpp_i32 shift = 0, fraction = 0, kept = 0;
+    static const double powers[] = {1e1, 1e2, 1e4, 1e8, 1e16, 1e32, 1e64, 1e128, 1e256};
+    double number = 0.0, scale = 1.0;
     if (!value || !out || value->type != FPP_JSON_NUMBER || !value->doc) return FPP_JSON_E_TYPE;
     p = value->begin; end = value->end;
     if (value->doc->data[p] == '-') { negative = 1; ++p; }
-    while (p < end && value->doc->data[p] >= '0' && value->doc->data[p] <= '9') number = number * 10.0 + (double)(value->doc->data[p++] - '0');
-    if (p < end && value->doc->data[p] == '.') {
-        double scale = 0.1; ++p;
-        while (p < end && value->doc->data[p] >= '0' && value->doc->data[p] <= '9') { number += (double)(value->doc->data[p++] - '0') * scale; scale *= 0.1; }
+    /* Keep a bounded significand and combine the decimal position with the
+     * explicit exponent before scaling. A long integer can overflow, or a tiny
+     * fraction underflow, even when the final JSON number is near one. */
+    while (p < end) {
+        char c = value->doc->data[p];
+        if (c == '.' && !fraction) { fraction = 1; ++p; continue; }
+        if (c < '0' || c > '9') break;
+        ++p;
+        if (fraction) --shift;
+        if (kept || c != '0') {
+            if (kept < 19) { number = number * 10.0 + (double)(c - '0'); ++kept; }
+            else ++shift;
+        }
     }
     if (p < end && (value->doc->data[p] == 'e' || value->doc->data[p] == 'E')) {
         ++p; if (p < end && (value->doc->data[p] == '+' || value->doc->data[p] == '-')) { exponent_negative = value->doc->data[p] == '-'; ++p; }
-        while (p < end && value->doc->data[p] >= '0' && value->doc->data[p] <= '9') { if (exponent < 10000) exponent = exponent * 10 + (value->doc->data[p] - '0'); ++p; }
+        while (p < end && value->doc->data[p] >= '0' && value->doc->data[p] <= '9') {
+            /* A document has at most 262144 bytes, so a larger exponent cannot
+             * be cancelled by its decimal position. Saturate without overflow. */
+            if (exponent < FPP_JSON_MAX_DOCUMENT) exponent = exponent * 10 + (value->doc->data[p] - '0');
+            ++p;
+        }
     }
-    if (p != end || exponent > 308) return FPP_JSON_E_OVERFLOW;
-    while (exponent-- > 0) number = exponent_negative ? number * 0.1 : number * 10.0;
+    if (p != end) return FPP_JSON_E_OVERFLOW;
+    shift += exponent_negative ? -exponent : exponent;
+    if (number != 0.0) {
+        if (shift > 308) return FPP_JSON_E_OVERFLOW;
+        if (shift < -400) number = 0.0;
+        else {
+            /* Divide in two stages so the scale itself never overflows, while
+             * still permitting finite subnormal results down to DBL_TRUE_MIN. */
+            if (shift < -308) { number /= 1e308; shift += 308; }
+            exponent_negative = shift < 0;
+            exponent = exponent_negative ? -shift : shift;
+            kept = 0;
+            while (exponent) {
+                if (exponent & 1) scale *= powers[kept];
+                exponent >>= 1;
+                ++kept;
+            }
+            number = exponent_negative ? number / scale : number * scale;
+        }
+    }
     if (negative) number = -number;
     if (!(number == number) || number > 1.7976931348623157e308 || number < -1.7976931348623157e308) return FPP_JSON_E_OVERFLOW;
     *out = number;

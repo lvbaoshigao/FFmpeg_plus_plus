@@ -13,6 +13,7 @@ class _FakeBridge implements NativeBridge {
   int pollCount = 0;
   int shutdownCount = 0;
   bool autoReply = true;
+  bool replyOnRejection = false;
   Object? requestError;
   final replies = <String>[];
   final requests = <Map<String, dynamic>>[];
@@ -27,6 +28,10 @@ class _FakeBridge implements NativeBridge {
     if (requestError != null) throw requestError!;
     if (requestResult == 0 && autoReply) {
       replies.add(jsonEncode({'id': request['id'], 'success': true}));
+    } else if (requestResult != 0 && replyOnRejection) {
+      replies.add(jsonEncode({
+        'id': request['id'], 'success': false, 'error': 'previous attempt rejected',
+      }));
     }
     return requestResult;
   }
@@ -184,6 +189,66 @@ void main() {
       );
     });
 
+    testWidgets('rejected replies cannot complete a retry with the same ID', (
+      tester,
+    ) async {
+      final bridge = _FakeBridge()
+        ..requestResult = 0
+        ..autoReply = false
+        ..replyOnRejection = true;
+      process.dispose();
+      process = NativeProcessManager.withBridgeFactory((_) => bridge);
+      await process.start('isolated-fake-bridge');
+      Map<String, dynamic>? unrelated;
+      Map<String, dynamic>? retried;
+      unawaited(process.requestWithId('other-job', 'transcode').then((reply) {
+        unrelated = reply;
+      }));
+      bridge.replies.add(jsonEncode({'id': 'other-job', 'success': true}));
+      bridge.requestResult = -1;
+      expect((await process.requestWithId('retry-job', 'transcode'))['success'],
+          isFalse);
+      bridge
+        ..requestResult = 0
+        ..autoReply = true;
+      unawaited(process.requestWithId('retry-job', 'transcode').then((reply) {
+        retried = reply;
+      }));
+      // Advance the fake clock even when exercising the unfixed implementation:
+      // awaiting an unpolled response here would hang instead of failing.
+      for (var frame = 0; frame < 10 && (unrelated == null || retried == null); frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(unrelated?['success'], isTrue);
+      expect(retried?['success'], isTrue);
+      await process.shutdown();
+    });
+
+    testWidgets('cancellation IDs skip pending explicit task IDs', (tester) async {
+      final bridge = _FakeBridge()
+        ..requestResult = 0
+        ..autoReply = false;
+      process.dispose();
+      process = NativeProcessManager.withBridgeFactory((_) => bridge);
+      await process.start('isolated-fake-bridge');
+      Map<String, dynamic>? result;
+      unawaited(process.requestWithId('cancel_1', 'transcode').then((reply) {
+        result = reply;
+      }));
+      process.cancel(['cancel_1']);
+      final cancelId = bridge.requests.last['id'];
+      expect(cancelId, isNot('cancel_1'));
+      bridge.replies.add(jsonEncode({'id': cancelId, 'success': true}));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(result, isNull);
+      bridge.replies.add(jsonEncode({
+        'id': 'cancel_1', 'success': false, 'error': 'task cancelled',
+      }));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(result?['success'], isFalse);
+      await process.shutdown();
+    });
+
     for (final bounded in [false, true]) {
       testWidgets(
         '${bounded ? 'timed' : 'default'} request skips pending explicit IDs',
@@ -337,6 +402,21 @@ void main() {
         );
       },
     );
+
+    testWidgets('shutdown invalidates a previously cached ready event', (
+      tester,
+    ) async {
+      final bridge = _FakeBridge()..requestResult = 0;
+      process.dispose();
+      process = NativeProcessManager.withBridgeFactory((_) => bridge);
+      await process.start('isolated-fake-bridge');
+      bridge.replies.add(jsonEncode({'type': 'ready'}));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect((await process.waitForReady())['type'], 'ready');
+      await process.shutdown();
+      expect(process.isRunning, isFalse);
+      expect((await process.waitForReady())['type'], 'error');
+    });
 
     testWidgets('pairs native request timeout spans without payloads', (
       tester,

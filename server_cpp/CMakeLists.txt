@@ -250,7 +250,9 @@ if(FFMPEGPP_BUILD_TESTS)
     endif()
     find_program(FFMPEGPP_TEST_FFMPEG ffmpeg)
     find_program(FFMPEGPP_TEST_FFPROBE ffprobe)
-    if(FFMPEGPP_TEST_FFMPEG AND FFMPEGPP_TEST_FFPROBE)
+    # Like import_memory_abi_test, this ctypes host cannot load an ASan library.
+    # Keep real-media coverage in normal builds and native checks under ASan.
+    if(FFMPEGPP_TEST_FFMPEG AND FFMPEGPP_TEST_FFPROBE AND NOT FFMPEGPP_ENABLE_SANITIZERS)
         add_test(NAME media_compress_test
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/media_compress_test.py
                 $<TARGET_FILE:ffmpegpp> ${FFMPEGPP_TEST_FFMPEG} ${FFMPEGPP_TEST_FFPROBE})
