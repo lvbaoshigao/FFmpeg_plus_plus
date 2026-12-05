@@ -15,6 +15,7 @@ import '../theme/app_semantic_colors.dart';
 import '../theme/app_strings.dart';
 import '../theme/app_theme.dart';
 import '../widgets/adaptive_top_bar.dart';
+import '../widgets/app_card.dart';
 import '../widgets/app_icon.dart';
 import '../widgets/glass_panel.dart';
 import '../widgets/mobile_glass_pill.dart';
@@ -109,6 +110,7 @@ class _QueuePageState extends State<QueuePage> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _monitor.stop();
     _monitorActive.dispose();
+    _selectedTaskId.dispose();
     super.dispose();
   }
 
@@ -117,6 +119,7 @@ class _QueuePageState extends State<QueuePage> with WidgetsBindingObserver {
   /// 旧的 widget 实例——Element.updateChild 对 identical 的 widget 跳过
   /// 重建，进度心跳只重建真正变化了的卡片，而不是整列。
   final List<TaskCard> _taskCardWidgets = [];
+  final ValueNotifier<String?> _selectedTaskId = ValueNotifier<String?>(null);
 
   @override
   Widget build(BuildContext context) {
@@ -227,21 +230,90 @@ class _QueuePageState extends State<QueuePage> with WidgetsBindingObserver {
                                     ],
                                   ),
                                 )
-                              : RepaintBoundary(
-                                  child: ListView.builder(
-                                    // 开窗卡所在列表必须关（见 app_card 的
-                                    // _WallpaperWindowPainter）
-                                    addRepaintBoundaries: false,
-                                    padding: const EdgeInsets.fromLTRB(
-                                      16,
-                                      8,
-                                      16,
-                                      8,
-                                    ),
-                                    itemCount: tasks.length,
-                                    itemBuilder: (_, i) =>
-                                        _taskCardFor(tasks, i),
-                                  ),
+                              : LayoutBuilder(
+                                  builder: (context, constraints) {
+                                    final showDetailsPane =
+                                        constraints.maxWidth >= 980;
+                                    if (!showDetailsPane) {
+                                      return RepaintBoundary(
+                                        child: ListView.builder(
+                                          // 开窗卡所在列表必须关（见 app_card 的
+                                          // _WallpaperWindowPainter）
+                                          addRepaintBoundaries: false,
+                                          padding: const EdgeInsets.fromLTRB(
+                                            16,
+                                            8,
+                                            16,
+                                            8,
+                                          ),
+                                          itemCount: tasks.length,
+                                          itemBuilder: (_, i) => _taskCardFor(
+                                            tasks,
+                                            i,
+                                            detailsInSheet: true,
+                                          ),
+                                        ),
+                                      );
+                                    }
+
+                                    return ValueListenableBuilder<String?>(
+                                      valueListenable: _selectedTaskId,
+                                      builder: (context, selectedTaskId, _) {
+                                        final selectedTask =
+                                            tasks
+                                                .where(
+                                                  (task) =>
+                                                      task.id == selectedTaskId,
+                                                )
+                                                .firstOrNull ??
+                                            tasks.first;
+                                        return Padding(
+                                          padding: const EdgeInsets.fromLTRB(
+                                            16,
+                                            8,
+                                            16,
+                                            16,
+                                          ),
+                                          child: Row(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.stretch,
+                                            children: [
+                                              Expanded(
+                                                flex: 5,
+                                                child: RepaintBoundary(
+                                                  child: ListView.builder(
+                                                    // 开窗卡所在列表必须关（见 app_card 的
+                                                    // _WallpaperWindowPainter）
+                                                    addRepaintBoundaries: false,
+                                                    padding: EdgeInsets.zero,
+                                                    itemCount: tasks.length,
+                                                    itemBuilder: (_, i) {
+                                                      final task = tasks[i];
+                                                      return _taskCardFor(
+                                                        tasks,
+                                                        i,
+                                                        detailsInPane: true,
+                                                        selected:
+                                                            task.id ==
+                                                            selectedTask.id,
+                                                      );
+                                                    },
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 16),
+                                              Expanded(
+                                                flex: 6,
+                                                child: _QueueDetailsPane(
+                                                  task: selectedTask,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                      },
+                                    );
+                                  },
                                 ),
                         ),
                       ],
@@ -266,20 +338,31 @@ class _QueuePageState extends State<QueuePage> with WidgetsBindingObserver {
   /// 卡片会重建，而不是整列 20~50 张卡片每 300ms 全量重建。
   ///
   /// [tasks] 由调用方传入构建期取好的同一份快照（见 build 内注释）。
-  TaskCard _taskCardFor(List<TaskInfo> tasks, int i) {
+  TaskCard _taskCardFor(
+    List<TaskInfo> tasks,
+    int i, {
+    bool detailsInSheet = true,
+    bool detailsInPane = false,
+    bool selected = false,
+  }) {
     // 任务列表缩短时裁掉尾部缓存
     if (_taskCardWidgets.length > tasks.length) {
       _taskCardWidgets.removeRange(tasks.length, _taskCardWidgets.length);
     }
     final task = tasks[i];
     if (i < _taskCardWidgets.length &&
-        identical(_taskCardWidgets[i].task, task)) {
+        identical(_taskCardWidgets[i].task, task) &&
+        _taskCardWidgets[i].detailsInSheet == detailsInSheet &&
+        _taskCardWidgets[i].selected == selected &&
+        (_taskCardWidgets[i].onSelected != null) == detailsInPane) {
       return _taskCardWidgets[i];
     }
     final card = TaskCard(
       key: ValueKey(task.id),
       task: task,
-      detailsInSheet: isMobilePlatform,
+      detailsInSheet: detailsInSheet,
+      selected: selected,
+      onSelected: detailsInPane ? _selectTask : null,
     );
     // 关键修复：不能用 `_taskCardWidgets.length = i + 1` 扩容——非空类型
     // List 的 length= 会以 null 填充新槽位，运行时抛
@@ -291,6 +374,11 @@ class _QueuePageState extends State<QueuePage> with WidgetsBindingObserver {
       _taskCardWidgets[i] = card;
     }
     return card;
+  }
+
+  void _selectTask(String id) {
+    if (_selectedTaskId.value == id) return;
+    _selectedTaskId.value = id;
   }
 
   Widget _monitorBar(ColorScheme scheme) =>
@@ -468,6 +556,96 @@ class _QueuePageState extends State<QueuePage> with WidgetsBindingObserver {
       // 主界面不折叠（用户要求「主界面不要搞...了」）：队列页的操作项固定且不多，
       // 挤在同一颗药丸里比收进「…」更好点。
       collapseActions: false,
+    );
+  }
+}
+
+/// Persistent desktop details card for the selected queue task.
+/// Its surface uses the same configurable card style as the queue rows.
+class _QueueDetailsPane extends StatelessWidget {
+  const _QueueDetailsPane({required this.task});
+
+  final TaskInfo task;
+
+  @override
+  Widget build(BuildContext context) {
+    final language = context.select<AppState, String>(
+      (state) => state.config.language,
+    );
+    final cardStyle = context.select<AppState, String>(
+      (state) => state.config.cardStyle,
+    );
+    final scheme = Theme.of(context).colorScheme;
+    final s = AppStrings.of(language);
+    final titleStyle = Theme.of(context).textTheme.titleSmall;
+    final labelStyle = Theme.of(context).textTheme.labelMedium;
+
+    return AppCard(
+      style: cardStyle,
+      radius: 18,
+      margin: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+            child: Row(
+              children: [
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: scheme.primaryContainer.withAlpha(150),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: SizedBox(
+                    width: 38,
+                    height: 38,
+                    child: AppIcon(
+                      Icons.description_outlined,
+                      size: 19,
+                      color: scheme.onPrimaryContainer,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        s.isZh ? '任务详情' : 'Task details',
+                        style: labelStyle?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        task.filename,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: titleStyle?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onSurface,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Divider(
+            height: 1,
+            thickness: 1,
+            color: scheme.outlineVariant.withAlpha(120),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 20),
+              child: TaskDetails(task: task, mobile: false),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
