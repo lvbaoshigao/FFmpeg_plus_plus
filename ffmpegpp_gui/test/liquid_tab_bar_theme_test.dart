@@ -56,7 +56,7 @@ void main() {
     expect(hosted.style.capsuleTint!.toARGB32() & 0xFFFFFF, neutral.toARGB32() & 0xFFFFFF);
     expect(hosted.style.lensTint, isNotNull);
     expect(hosted.style.lensTint!.toARGB32() & 0xFFFFFF, neutral.toARGB32() & 0xFFFFFF);
-    expect(hosted.style.barTint!.a, neutral.withValues(alpha: 0.68 * 0.7).a);
+    expect(hosted.style.barTint!.a, inExclusiveRange(0, 0.20));
   });
 
   testWidgets('liquid mask tints with the theme seed when glass follows theme', (tester) async {

@@ -231,6 +231,9 @@ class AppState extends ChangeNotifier {
   @visibleForTesting
   bool isTaskRunActiveForTest(String id) => _taskRuns.containsKey(id);
 
+  @visibleForTesting
+  int get cancellationTombstoneCountForTest => _cancelledTaskIds.length;
+
   bool _ownsRun(String id, TaskProcessRun run) =>
       !_disposed && identical(_taskRuns[id], run) && !run.isCancelled;
 
@@ -490,10 +493,10 @@ class AppState extends ChangeNotifier {
       _configLoaded = true;
       _safeNotify();
       if (_disposed) return;
-      // Plugin metadata loading must not hold the splash screen hostage.
-      // It performs no WASM calls; the native root is configured only after
-      // the backend announces readiness.
-      unawaited(_initializePlugins());
+      // Disabled plugins load their registry on first enable in updateConfig.
+      // Enabled metadata loading must not hold the splash screen hostage; the
+      // native root is configured only after the backend announces readiness.
+      if (config.pluginsEnabled) unawaited(_initializePlugins());
       diagnosticTrace.setEnabled(config.veryVerboseLogs);
       span = diagnosticTrace.begin(
         'app.initialize',
@@ -2310,6 +2313,7 @@ class AppState extends ChangeNotifier {
       }
       if (identical(_taskRuns[task.id], run)) {
         _taskRuns.remove(task.id);
+        _cancelledTaskIds.remove(task.id);
         _runningTaskIds.remove(task.id);
         _pendingProgress.remove(task.id);
         if (!_disposed) {
@@ -5340,8 +5344,10 @@ class AppState extends ChangeNotifier {
       status: TaskStatus.cancelled,
       clearOutputResult: true,
     );
-    _taskRuns[taskId]?.cancel();
-    _cancelledTaskIds.add(taskId);
+    final run = _taskRuns[taskId];
+    run?.cancel();
+    // Only in-flight work needs a tombstone, until its owning run settles.
+    if (run != null) _cancelledTaskIds.add(taskId);
     // 先解冻再发取消：暂停中的进程必须先 SIGCONT，否则 SIGTERM 会一直挂起
     //（假取消）。顺序反了也不会死锁（C++ 的 reap 会补 SIGCONT），但这样最直观。
     _unpauseTaskProcessesNow(taskId);

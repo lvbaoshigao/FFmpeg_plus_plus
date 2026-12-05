@@ -185,8 +185,8 @@ class TaskCard extends StatelessWidget {
             onTap: onSelected != null
                 ? () => onSelected!(task.id)
                 : sheet
-                ? showTaskDetailsSheet(context, task.id)
-                : context.read<AppState>().toggleTaskExpanded(task.id),
+                ? () => showTaskDetailsSheet(context, task.id)
+                : () => context.read<AppState>().toggleTaskExpanded(task.id),
             // 长按删除：终态任务（已完成/失败/已取消）可从列表移除记录，
             // 弹确认框防误触。处理中的任务不允许删除。
             onLongPress: _isTerminal ? () => _confirmRemove(context) : null,

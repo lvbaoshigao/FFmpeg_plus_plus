@@ -983,6 +983,17 @@ class _AiStreamJob {
 ///  * [close] 的最后一个 chunk 一定是 done，`finishReason` 如实为空（不伪造
 ///    stop），并带 [AiStreamMeta] 的元信息。
 abstract class AiStreamDecoder {
+  /// Tool-only limits for one response, measured in UTF-16 code units.
+  /// Arguments include serialized Anthropic preset inputs and later deltas;
+  /// aggregate data also includes retained IDs/names. At most two bytes of
+  /// string storage are needed per code unit, excluding parsed JSON overhead.
+  /// The call limit also bounds pending objects and their index-map entries.
+  /// Reused indices do not reset these cumulative response budgets. Ordinary
+  /// text/thinking deltas are streamed without a cumulative size limit here.
+  static const maxToolArgumentChars = 4 * 1024 * 1024;
+  static const maxRetainedToolChars = 8 * 1024 * 1024;
+  static const maxToolCalls = 128;
+
   List<ai.StreamChunk> add(String line);
 
   List<ai.StreamChunk> close();
@@ -991,11 +1002,79 @@ abstract class AiStreamDecoder {
   bool get isTerminated;
 }
 
+class _ToolResponseBudget {
+  int _callCount = 0;
+  int _retainedChars = 0;
+  ai.AIInvalidRequestError? _failure;
+
+  void check() {
+    final failure = _failure;
+    if (failure != null) throw failure;
+  }
+
+  Never _reject() {
+    _failure ??= const ai.AIInvalidRequestError(
+      message: 'The AI tool response exceeds the size limit.',
+      code: 'response_too_large',
+    );
+    throw _failure!;
+  }
+
+  void startCall() {
+    check();
+    if (_callCount >= AiStreamDecoder.maxToolCalls) _reject();
+    _callCount++;
+  }
+
+  void retain(int chars) {
+    check();
+    if (chars > AiStreamDecoder.maxRetainedToolChars - _retainedChars) {
+      _reject();
+    }
+    _retainedChars += chars;
+  }
+
+  void retainArguments(int previousChars, int chars) {
+    if (chars > AiStreamDecoder.maxToolArgumentChars - previousChars) {
+      _reject();
+    }
+    retain(chars);
+  }
+}
+
 class _PendingToolCall {
+  _PendingToolCall(this._budget) {
+    _budget.startCall();
+  }
+
+  final _ToolResponseBudget _budget;
+  int _argumentChars = 0;
   String? id;
   String? name;
   Map<String, dynamic>? preset;
   final StringBuffer arguments = StringBuffer();
+
+  void identify(String? id, String? name) {
+    _budget.retain(
+      (this.id == null ? (id?.length ?? 0) : 0) +
+          (this.name == null ? (name?.length ?? 0) : 0),
+    );
+    this.id ??= id;
+    this.name ??= name;
+  }
+
+  void setPreset(Map<dynamic, dynamic> input) {
+    final chars = jsonEncode(input).length;
+    _budget.retainArguments(_argumentChars, chars);
+    _argumentChars += chars;
+    preset = Map<String, dynamic>.from(input);
+  }
+
+  void appendArguments(String delta) {
+    _budget.retainArguments(_argumentChars, delta.length);
+    _argumentChars += delta.length;
+    arguments.write(delta);
+  }
 }
 
 Map<String, dynamic>? _decodeToolArguments(
@@ -1146,6 +1225,7 @@ abstract class _SseJsonDecoder implements AiStreamDecoder {
 
 /// OpenAI Chat Completions 流（以及一切 OpenAI 兼容网关）的解码器。
 class OpenAiStreamDecoder extends _SseJsonDecoder {
+  final _toolBudget = _ToolResponseBudget();
   final List<_PendingToolCall> _calls = [];
   final Map<int, _PendingToolCall> _callsByIndex = {};
   ai.FinishReason? _finishReason;
@@ -1238,13 +1318,12 @@ class OpenAiStreamDecoder extends _SseJsonDecoder {
       call = _calls.last;
     }
     if (call == null) {
-      call = _PendingToolCall();
+      call = _PendingToolCall(_toolBudget);
       _calls.add(call);
       if (index != null) _callsByIndex[index] = call;
     }
-    call.id ??= id;
-    call.name ??= name;
-    if (arguments != null) call.arguments.write(arguments);
+    call.identify(id, name);
+    if (arguments != null) call.appendArguments(arguments);
     return _toolProgressChunk(arguments ?? '');
   }
 
@@ -1293,6 +1372,7 @@ class OpenAiStreamDecoder extends _SseJsonDecoder {
 
   @override
   List<ai.StreamChunk> finish() {
+    _toolBudget.check();
     final calls = _finishToolCalls(_calls);
     var reason = _finishReason;
     // 有完整工具调用但结束原因缺失 / 写成了 stop（老版本 Ollama 等）：以工具
@@ -1320,6 +1400,7 @@ class OpenAiStreamDecoder extends _SseJsonDecoder {
 
 /// Anthropic Messages 流的解码器。
 class AnthropicStreamDecoder extends _SseJsonDecoder {
+  final _toolBudget = _ToolResponseBudget();
   final Map<int, _PendingToolCall> _callsByIndex = {};
   ai.FinishReason? _finishReason;
   int? _inputTokens;
@@ -1391,15 +1472,12 @@ class AnthropicStreamDecoder extends _SseJsonDecoder {
       case 'tool_use':
         // SDK 的解析器不看 content_block_start，于是流式工具调用永远没有
         // id / name，页面只能再发一次非流式请求。
-        final call = _PendingToolCall();
+        final call = _PendingToolCall(_toolBudget);
         final id = block['id'];
         final name = block['name'];
-        if (id is String) call.id = id;
-        if (name is String) call.name = name;
+        call.identify(id is String ? id : null, name is String ? name : null);
         final input = block['input'];
-        if (input is Map && input.isNotEmpty) {
-          call.preset = Map<String, dynamic>.from(input);
-        }
+        if (input is Map && input.isNotEmpty) call.setPreset(input);
         _callsByIndex[index ?? _callsByIndex.length] = call;
         return [_toolProgressChunk('')];
     }
@@ -1423,7 +1501,7 @@ class AnthropicStreamDecoder extends _SseJsonDecoder {
         final call = _callsByIndex[index] ??
             (_callsByIndex.isEmpty ? null : _callsByIndex.values.last);
         if (partial is String && call != null) {
-          call.arguments.write(partial);
+          call.appendArguments(partial);
           return [_toolProgressChunk(partial)];
         }
     }
@@ -1455,6 +1533,7 @@ class AnthropicStreamDecoder extends _SseJsonDecoder {
 
   @override
   List<ai.StreamChunk> finish() {
+    _toolBudget.check();
     final calls = _finishToolCalls(_callsByIndex.values);
     var reason = _finishReason;
     if (calls.complete.isNotEmpty &&

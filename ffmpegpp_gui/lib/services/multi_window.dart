@@ -227,6 +227,8 @@ class MultiWindowService {
   // Failed close requests retain the ID so editor shutdown can retry them.
   static final Set<String> _pendingDesktopCloses = {};
   static final Map<DetachedPanel, _LinuxPanelProcess> _linuxPanels = {};
+  // Closing entries still own late starts and failed reaps after a quick reopen.
+  static final Set<_LinuxPanelProcess> _linuxOwnedPanels = {};
   static ServerSocket? _linuxServer;
   static Directory? _linuxIpcDirectory;
   static Future<void>? _startingLinuxServer;
@@ -249,6 +251,9 @@ class MultiWindowService {
 
   @visibleForTesting
   static Duration? debugLinuxHandshakeTimeout;
+
+  @visibleForTesting
+  static Duration? debugLinuxProcessExitTimeout;
 
   @visibleForTesting
   static Future<Process> Function(String executable, List<String> arguments)?
@@ -276,6 +281,7 @@ class MultiWindowService {
     delegate = null;
     debugIsLinux = null;
     debugLinuxHandshakeTimeout = null;
+    debugLinuxProcessExitTimeout = null;
     debugLinuxProcessStarter = null;
     debugLinuxOnConnectionAccepted = null;
     debugOpenPanelOverride = null;
@@ -670,32 +676,12 @@ class MultiWindowService {
   }) async {
     if (!supported) return;
     if (_isLinuxForPanelLifecycle) {
-      final entry = _linuxPanels.remove(panel);
-      if (entry == null) return;
-      entry.expectedExit = true;
-      if (!entry.ready.isCompleted) entry.ready.complete(false);
-      final connection = entry.connection;
-      if (connection != null) {
-        try {
-          await connection
-              .invoke(PanelPush.closeWindow, const {})
-              .timeout(const Duration(seconds: 3));
-        } catch (_) {}
-      } else {
-        if (!entry.connectionReady.isCompleted) {
-          entry.connectionReady.complete(null);
-        }
-      }
-      final process = entry.process;
-      if (process != null) {
-        try {
-          await process.exitCode.timeout(const Duration(seconds: 5));
-        } on TimeoutException {
-          process.kill();
-          await process.exitCode.timeout(const Duration(seconds: 2));
-        }
-      }
-      await connection?.close();
+      final entries = _linuxOwnedPanels
+          .where((entry) => entry.panel == panel)
+          .toList();
+      await Future.wait(
+        entries.map((entry) => _closeLinuxPanel(entry, graceful: true)),
+      );
       return;
     }
     _invalidateDesktopOpen(panel);
@@ -753,9 +739,11 @@ class MultiWindowService {
     }
     if (_isLinuxForPanelLifecycle) {
       try {
-        for (final panel in List<DetachedPanel>.from(_linuxPanels.keys)) {
-          await closePanel(panel);
-        }
+        await Future.wait(
+          List<_LinuxPanelProcess>.of(_linuxOwnedPanels).map(
+            (entry) => _closeLinuxPanel(entry, graceful: true),
+          ),
+        );
       } finally {
         await _closeLinuxHost();
       }
@@ -925,7 +913,11 @@ class MultiWindowService {
       final current = entry;
       if (current != null && identical(current.connection, connection)) {
         current.connection = null;
-        if (!current.expectedExit) current.process?.kill();
+        if (!current.expectedExit) {
+          final wasCurrent = identical(_linuxPanels[current.panel], current);
+          unawaited(_closeLinuxPanel(current));
+          if (wasCurrent) delegate?.onPanelWindowGone(current.panel);
+        }
       }
     };
     debugLinuxOnConnectionAccepted?.call();
@@ -992,7 +984,7 @@ class MultiWindowService {
             );
         if (connection == null ||
             !await existing.ready.future.timeout(const Duration(seconds: 25))) {
-          await _abortLinuxPanelStart(panel, existing);
+          await _closeLinuxPanel(existing);
           return null;
         }
         if (!current(existing)) return null;
@@ -1014,6 +1006,7 @@ class MultiWindowService {
       final entry = _LinuxPanelProcess(panel, token);
       openingEntry = entry;
       _linuxPanels[panel] = entry;
+      _linuxOwnedPanels.add(entry);
       final args = DetachedWindowArgs(
         panel: panel,
         lang: lang,
@@ -1028,10 +1021,16 @@ class MultiWindowService {
             arguments,
             mode: ProcessStartMode.normal,
           ));
-      final process = await starter(Platform.resolvedExecutable, [
-        linuxProcessArgument,
-        args.encode(),
-      ]);
+      late final Process process;
+      entry.starting = true;
+      try {
+        process = await starter(Platform.resolvedExecutable, [
+          linuxProcessArgument,
+          args.encode(),
+        ]);
+      } finally {
+        entry.starting = false;
+      }
       entry.process = process;
       process.stdout
           .transform(utf8.decoder)
@@ -1043,7 +1042,8 @@ class MultiWindowService {
           .listen((line) => debugPrint('[panel:${panel.id}] $line'));
       process.exitCode.then((code) {
         entry.exited = true;
-        unawaited(entry.connection?.close());
+        _linuxOwnedPanels.remove(entry);
+        if (!entry.expectedExit) unawaited(entry.connection?.close());
         if (identical(_linuxPanels[panel], entry)) {
           _linuxPanels.remove(panel);
           if (!entry.expectedExit) delegate?.onPanelWindowGone(panel);
@@ -1054,9 +1054,15 @@ class MultiWindowService {
         if (!entry.ready.isCompleted) {
           entry.ready.complete(false);
         }
+      }, onError: (Object error, StackTrace stack) {
+        debugPrint('Could not observe Linux panel process exit: $error');
+        if (!entry.connectionReady.isCompleted) {
+          entry.connectionReady.complete(null);
+        }
+        if (!entry.ready.isCompleted) entry.ready.complete(false);
       });
       if (!current(entry)) {
-        await _abortLinuxPanelStart(panel, entry);
+        await _closeLinuxPanel(entry);
         return null;
       }
       process.stdin.writeln(token);
@@ -1067,7 +1073,7 @@ class MultiWindowService {
       );
       if (connected == null ||
           !await entry.ready.future.timeout(const Duration(seconds: 25))) {
-        await _abortLinuxPanelStart(panel, entry);
+        await _closeLinuxPanel(entry);
         return null;
       }
       return current(entry) ? panel.id : null;
@@ -1075,36 +1081,99 @@ class MultiWindowService {
       debugPrint('Could not open Linux detached panel: $error\n$stack');
       // A stale failed start/reactivation only owns its original process.
       final entry = openingEntry;
-      if (entry != null) await _abortLinuxPanelStart(panel, entry);
+      if (entry != null) await _closeLinuxPanel(entry);
       return null;
     }
   }
 
-  static Future<void> _abortLinuxPanelStart(
-    DetachedPanel panel,
-    _LinuxPanelProcess entry,
-  ) async {
-    if (identical(_linuxPanels[panel], entry)) {
-      _linuxPanels.remove(panel);
-    }
+  static Future<void> _closeLinuxPanel(
+    _LinuxPanelProcess entry, {
+    bool graceful = false,
+  }) async {
     entry.expectedExit = true;
+    if (identical(_linuxPanels[entry.panel], entry)) {
+      _linuxPanels.remove(entry.panel);
+    }
     if (!entry.connectionReady.isCompleted) {
       entry.connectionReady.complete(null);
     }
-    if (!entry.ready.isCompleted) {
-      entry.ready.complete(false);
-    }
+    if (!entry.ready.isCompleted) entry.ready.complete(false);
 
     final process = entry.process;
-    if (process != null && !entry.exited) {
-      process.kill();
+    if (process == null) {
+      // Do not cache this cleanup: Process.start can still return a live child.
+      // Its continuation must reap that child even if this close has finished.
       try {
-        await process.exitCode.timeout(const Duration(seconds: 2));
+        await entry.connection?.close();
+      } finally {
+        if (!entry.starting && entry.process == null) {
+          _linuxOwnedPanels.remove(entry);
+        }
+      }
+      return;
+    }
+    final pending = entry.closing;
+    if (pending != null) return pending;
+    final closing = _reapLinuxPanel(entry, process, graceful: graceful);
+    entry.closing = closing;
+    try {
+      await closing;
+    } finally {
+      if (identical(entry.closing, closing)) entry.closing = null;
+    }
+  }
+
+  static Future<void> _reapLinuxPanel(
+    _LinuxPanelProcess entry,
+    Process process, {
+    required bool graceful,
+  }) async {
+    final connection = entry.connection;
+    Future<bool> waitForExit(Duration timeout) async {
+      if (entry.exited) return true;
+      try {
+        await process.exitCode.timeout(debugLinuxProcessExitTimeout ?? timeout);
+        entry.exited = true;
+        return true;
       } on TimeoutException {
-        debugPrint('Linux detached panel did not exit after being killed');
+        return false;
+      } catch (error) {
+        debugPrint('Could not confirm Linux panel exit: $error');
+        return false;
       }
     }
-    await entry.connection?.close();
+
+    try {
+      if (graceful) {
+        if (connection != null) {
+          try {
+            await connection.invoke(
+              PanelPush.closeWindow,
+              const {},
+              const Duration(seconds: 3),
+            );
+          } catch (_) {}
+        }
+        if (await waitForExit(const Duration(seconds: 5))) return;
+      }
+      for (final signal in [ProcessSignal.sigterm, ProcessSignal.sigkill]) {
+        if (entry.exited) return;
+        try {
+          process.kill(signal);
+        } catch (error) {
+          debugPrint('Could not signal Linux panel process: $error');
+        }
+        if (await waitForExit(const Duration(seconds: 2))) return;
+      }
+      // Keep ownership so another close/closeAll can retry a failed reap.
+      debugPrint('Linux detached panel exit unconfirmed after SIGKILL');
+    } finally {
+      try {
+        await connection?.close();
+      } finally {
+        if (entry.exited) _linuxOwnedPanels.remove(entry);
+      }
+    }
   }
 
   static Future<void> _closeLinuxHost() async {
@@ -1147,6 +1216,8 @@ class _LinuxPanelProcess {
   final Completer<bool> ready = Completer<bool>();
   Process? process;
   PanelProcessIpc? connection;
+  Future<void>? closing;
+  bool starting = false;
   bool expectedExit = false;
   bool exited = false;
 }

@@ -66,19 +66,25 @@ void main() {
     vec2 displacement = decodeDisplacement(geometryData, maxDisplacement);
     
     vec2 invUSize = 1.0 / uSize;
+    vec2 sampleOffset = displacement * invUSize;
+    #ifdef IMPELLER_TARGET_OPENGLES
+        // Geometry vectors use downwards screen Y; the sampled texture was
+        // flipped above. Transform the vector as well as the sample origin.
+        sampleOffset.y = -sampleOffset.y;
+    #endif
     
     vec4 refractColor;
     if (uChromaticAberration < 0.01) {
-        vec2 refractedUV = screenUV + displacement * invUSize;
+        vec2 refractedUV = screenUV + sampleOffset;
         refractColor = texture(uBackgroundTexture, refractedUV);
     } else {
         float dispersionStrength = uChromaticAberration * 0.5;
-        vec2 redOffset = displacement * (1.0 + dispersionStrength);
-        vec2 blueOffset = displacement * (1.0 - dispersionStrength);
+        vec2 redOffset = sampleOffset * (1.0 + dispersionStrength);
+        vec2 blueOffset = sampleOffset * (1.0 - dispersionStrength);
         
-        vec2 redUV = screenUV + redOffset * invUSize;
-        vec2 greenUV = screenUV + displacement * invUSize;
-        vec2 blueUV = screenUV + blueOffset * invUSize;
+        vec2 redUV = screenUV + redOffset;
+        vec2 greenUV = screenUV + sampleOffset;
+        vec2 blueUV = screenUV + blueOffset;
         
         float red = texture(uBackgroundTexture, redUV).r;
         vec4 greenSample = texture(uBackgroundTexture, greenUV);

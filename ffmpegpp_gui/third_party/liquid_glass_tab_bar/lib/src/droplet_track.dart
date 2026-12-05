@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
+
+import 'backdrop_lens.dart';
 
 /// The row of items plus the moving selection capsule ("droplet").
 ///
@@ -9,8 +12,8 @@ import 'package:material_ui/material_ui.dart';
 /// [indicatorBuilder] / [indicatorBelowBuilder] and what the items look like
 /// from [itemBuilder]. Behaviour:
 ///
-///  * tapping another item makes the capsule flow there — it stretches and
-///    thins on the way and settles with a small overshoot (easeOutBack);
+///  * tapping another item makes the capsule flow there with a velocity-aware
+///    physical spring and a modest stretch;
 ///  * dragging horizontally moves the capsule with the finger; on release it
 ///    snaps to the nearest item;
 ///  * while a finger is down (press-and-hold, drag) or during a tap the
@@ -84,17 +87,28 @@ class DropletTrack extends StatefulWidget {
 
 class _DropletTrackState extends State<DropletTrack>
     with TickerProviderStateMixin {
-  /// Slide between items after a tap.
-  late final AnimationController _anim = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 380),
-  )..addListener(() => setState(() {}));
+  /// Physical slot position. This unbounded controller retains the current
+  /// position and velocity when a selection is retargeted, so interruptions do
+  /// not snap the droplet or discard momentum.
+  late final AnimationController _anim;
 
-  /// 0→1 while a finger is down. Very short so fast drags feel immediate.
-  late final AnimationController _dragAnim = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 80),
-  )..addListener(() => setState(() {}));
+  /// Spring-driven pressure (0 at rest, 1 while pressed). It is intentionally
+  /// unbounded internally so the spring can overshoot without clipping its
+  /// state; visual consumers clamp the finite value to safe ranges.
+  late final AnimationController _dragAnim;
+
+  static const _selectionSpring = SpringDescription(
+    mass: 1,
+    stiffness: 700,
+    damping: 42,
+  );
+  static const _pressureSpring = SpringDescription(
+    mass: 1,
+    stiffness: 430,
+    damping: 30,
+  );
+  static const _springTolerance =
+      Tolerance(distance: 0.00001, velocity: 0.0001);
 
   /// 0→1 while the droplet is MOVING; when the finger stops the speed stretch
   /// eases out with it. Fast forward, slow reverse.
@@ -117,10 +131,6 @@ class _DropletTrackState extends State<DropletTrack>
 
   /// Fires shortly after the last drag event: the finger has stopped.
   Timer? _stillTimer;
-
-  /// Press-and-hold without moving also turns the capsule into glass; the
-  /// short delay separates a quick tap (which gets a pulse anyway) from a hold.
-  Timer? _holdTimer;
 
   /// Ends the short "active" phase after a tap.
   Timer? _bumpTimer;
@@ -148,14 +158,31 @@ class _DropletTrackState extends State<DropletTrack>
   /// Stretch caused by drag speed (0..1). Rises instantly, decays smoothly.
   double _dragStretch = 0;
 
+  /// Signed slot-per-second pointer speed used only as the release spring's
+  /// initial velocity.
+  double _dragVelocity = 0;
+
   /// Timestamp of the previous drag event, so speed does not depend on the
   /// frame rate.
   Duration? _lastMoveTs;
+
+  /// Last pointer location in normalized track coordinates; it anchors the
+  /// pressure-localized backdrop lens without changing drag/selection rules.
+  double _fingerX = 0.5;
+  double _fingerY = 0.5;
 
   @override
   void initState() {
     super.initState();
     _from = _to = widget.selectedSlot.toDouble();
+    _anim = AnimationController.unbounded(
+      vsync: this,
+      value: _to,
+    )..addListener(() => setState(() {}));
+    _dragAnim = AnimationController.unbounded(
+      vsync: this,
+      value: 0,
+    )..addListener(() => setState(() {}));
   }
 
   @override
@@ -171,7 +198,6 @@ class _DropletTrackState extends State<DropletTrack>
   @override
   void dispose() {
     _stillTimer?.cancel();
-    _holdTimer?.cancel();
     _bumpTimer?.cancel();
     _anim.dispose();
     _dragAnim.dispose();
@@ -184,35 +210,65 @@ class _DropletTrackState extends State<DropletTrack>
     _moveAnim.forward();
     _stillTimer?.cancel();
     _stillTimer = Timer(const Duration(milliseconds: 150), () {
-      if (mounted) _moveAnim.reverse();
+      if (mounted) {
+        _dragVelocity = 0;
+        _moveAnim.reverse();
+      }
     });
   }
 
-  /// Current droplet position in slot units (fractional).
+  double _finite(double value, double fallback) =>
+      value.isFinite ? value : fallback;
+
+  double _unit(double value) =>
+      _finite(value, 0).clamp(0.0, 1.0).toDouble();
+
+  void _setFingerPosition(Offset position, Size size) {
+    if (size.width <= 0 || size.height <= 0) return;
+    _fingerX = _unit(position.dx / size.width);
+    _fingerY = _unit(position.dy / size.height);
+  }
+
+  /// Current droplet position in slot units (fractional). Do not clamp the
+  /// physical controller here: a small spring overshoot is intentional.
   double get _pos {
     final drag = _dragPos;
     if (drag != null) return drag;
-    if (_anim.isAnimating) {
-      // easeOutBack overshoots slightly at the end — the droplet "wobble".
-      return _from + (_to - _from) * Curves.easeOutBack.transform(_anim.value);
-    }
-    return _to;
+    return _finite(_anim.value, _to);
   }
 
   void _goTo(int slot) {
+    final dragPosition = _dragPos;
     _from = _pos;
     _to = slot.toDouble();
+    final start = dragPosition ?? _finite(_anim.value, _from);
+    final velocity = dragPosition != null
+        ? _finite(_dragVelocity, 0)
+        : _finite(_anim.velocity, 0);
     _dragPos = null;
-    // `_dragStretch` is intentionally NOT reset here: it is multiplied by
-    // `_moveAnim.value` which fades out smoothly; resetting caused a one-frame
-    // jump on release.
-    // Longer jumps take a little longer: 380 ms to the neighbour, +160 ms per
-    // extra item — a fixed time made far jumps look rushed.
-    final distance = (_to - _from).abs();
-    _anim.duration = Duration(
-      milliseconds: (380 + 160 * (distance - 1)).clamp(380, 860).round(),
+    _anim.animateWith(
+      SpringSimulation(
+        _selectionSpring,
+        start,
+        _to,
+        velocity,
+        tolerance: _springTolerance,
+      ),
     );
-    _anim.forward(from: 0);
+  }
+
+  void _pressTo(double target) {
+    final start = _finite(_dragAnim.value, 0);
+    final velocity = _finite(_dragAnim.velocity, 0);
+    _dragAnim.animateWith(
+      SpringSimulation(
+        _pressureSpring,
+        start,
+        target.clamp(0.0, 1.0).toDouble(),
+        velocity,
+        tolerance: _springTolerance,
+      ),
+    );
   }
 
   /// Marks the bar as active for a short moment (tap, switch, end of hold).
@@ -263,12 +319,13 @@ class _DropletTrackState extends State<DropletTrack>
   }
 
   void _endDrag() {
+    if (!mounted) return;
     final drag = _dragPos;
     // The drag never started (the gesture arena gave the pointer to the tap).
     if (drag == null) return;
     _stillTimer?.cancel();
     _moveAnim.reverse();
-    _dragAnim.reverse();
+    _pressTo(0);
     widget.onActiveChanged?.call(false);
     // A "drag" that never moved sideways (the finger slid off the bar
     // vertically and the tap was cancelled) must not select the previewed
@@ -297,21 +354,24 @@ class _DropletTrackState extends State<DropletTrack>
         // jumps stretch more, at most 65% of a fast drag so a long jump does
         // not turn the capsule into a long bar), or the finger speed while
         // dragging.
+        final slideProgress = _from == _to
+            ? 0.0
+            : ((_pos - _from) / (_to - _from)).clamp(0.0, 1.0).toDouble();
         final animStretch = _anim.isAnimating
             ? 0.65 *
-                math.sin(math.pi * _anim.value.clamp(0.0, 1.0)) *
+                math.sin(math.pi * slideProgress) *
                 ((_to - _from).abs() / 2).clamp(0.0, 1.0)
             : 0.0;
         final s = math.max(animStretch, _dragStretch * _moveAnim.value);
 
-        final dragT = Curves.easeOut.transform(_dragAnim.value);
+        final dragT = Curves.easeOut.transform(_unit(_dragAnim.value));
         final pulseT = Curves.easeOut.transform(_pulseAnim.value);
         final press = math.max(dragT, pulseT);
 
         // The capsule also turns into glass while sliding after a tap: full
         // glass half-way, plain capsule again when it arrives.
         final slideGlass = _anim.isAnimating
-            ? math.sin(math.pi * _anim.value.clamp(0.0, 1.0)).clamp(0.0, 1.0)
+            ? math.sin(math.pi * slideProgress).clamp(0.0, 1.0).toDouble()
             : 0.0;
         final glass = math.max(press, slideGlass);
 
@@ -326,13 +386,13 @@ class _DropletTrackState extends State<DropletTrack>
         // out. A tap pulse grows it a little less.
         final grow = math.max(dragT, 0.55 * pulseT);
         // 0.36 (was 0.45): a fast drag stretched the droplet too far.
-        final sx = (1 + 0.36 * s) * (1 + 0.232 * grow);
+        final sx = (1 + 0.36 * s) * (1 + 0.08 * grow);
         // 0.28: with the 54 high capsule this keeps the held droplet as tall
         // as before (about 69); 0.355 made it stick out too far. As glass it
         // never gets shorter than [minGlassHeight].
         final minSy =
             1 + (math.max(widget.minGlassHeight / h, 1.0) - 1) * glass;
-        final sy = math.max((1 - 0.14 * s) * (1 + 0.28 * grow), minSy);
+        final sy = math.max((1 - 0.14 * s) * (1 + 0.10 * grow), minSy);
 
         // Clamp by the STRETCHED width so a stretched droplet pushes against
         // the bar's end instead of sliding out of it. As glass it may stick
@@ -340,9 +400,9 @@ class _DropletTrackState extends State<DropletTrack>
         final halfW = w * sx / 2;
         final overhang = widget.maxOverhang + 9 * glass;
         final centerX = (slotW * (_pos + 0.5)).clamp(
-          halfW - overhang,
-          box.maxWidth + overhang - halfW,
-        );
+          math.min(halfW - overhang, box.maxWidth + overhang - halfW),
+          math.max(halfW - overhang, box.maxWidth + overhang - halfW),
+        ).toDouble();
         final left = centerX - w / 2;
         final top = (box.maxHeight - h) / 2;
         final dropRect = Rect.fromCenter(
@@ -351,14 +411,34 @@ class _DropletTrackState extends State<DropletTrack>
           height: h * sy,
         );
 
+        // Keep the backdrop refraction local to the active droplet. The offset
+        // is the affine focal correction: it keeps the touched source point
+        // under the same screen point as magnification changes.
+        final magnifierWidth = math.min(box.maxWidth, w * sx).toDouble();
+        final magnifierHeight = math.min(box.maxHeight, h * sy).toDouble();
+        final magnifierCenter = Offset(
+          centerX.clamp(
+            magnifierWidth / 2,
+            box.maxWidth - magnifierWidth / 2,
+          ).toDouble(),
+          (box.maxHeight / 2).clamp(
+            magnifierHeight / 2,
+            box.maxHeight - magnifierHeight / 2,
+          ).toDouble(),
+        );
+        final magnifierFocus = Offset(
+          _fingerX * box.maxWidth,
+          _fingerY * box.maxHeight,
+        );
+
         // Items are drawn twice: all unselected below, all selected on top but
         // clipped to the droplet — so only the part under the droplet takes
         // the selected color and the color flows as the droplet moves.
         Widget itemAt(int i, {required bool active}) => Transform.scale(
               // At rest the selected item is slightly larger (iOS 26); under the
-              // glass it shrinks — the native lens is a minifying one.
+              // glass keeps a subtle positive magnification instead of minifying.
               scale: 1 +
-                  (0.07 - 0.14 * glass) *
+                  (0.06 - 0.006 * _unit(glass)) *
                       (1 - (_pos - i).abs()).clamp(0.0, 1.0),
               child: widget.itemBuilder(context, i, active),
             );
@@ -379,24 +459,27 @@ class _DropletTrackState extends State<DropletTrack>
         // tracked without competing with the tap / drag recognizers.
         return Listener(
           onPointerDown: (e) {
+            if (!mounted) return;
+            _setFingerPosition(e.localPosition, box.biggest);
             _startPreview(
               (e.localPosition.dx / slotW).floor().clamp(
                     0,
                     widget.slotCount - 1,
                   ),
             );
-            _holdTimer?.cancel();
-            _holdTimer = Timer(const Duration(milliseconds: 150), () {
-              if (!mounted) return;
-              _dragAnim.forward();
-              _bumpTimer?.cancel();
-              widget.onActiveChanged?.call(true);
-            });
+            _pressTo(1);
+            _bumpTimer?.cancel();
+            if (_preview == null) widget.onActiveChanged?.call(true);
+          },
+          onPointerMove: (e) {
+            if (!mounted) return;
+            _setFingerPosition(e.localPosition, box.biggest);
+            if (mounted && _dragAnim.value.abs() > 0.01) setState(() {});
           },
           onPointerUp: (_) {
-            _holdTimer?.cancel();
+            if (!mounted) return;
             if (_dragPos == null) {
-              _dragAnim.reverse();
+              _pressTo(0);
               _bump(const Duration(milliseconds: 150));
             }
             // The tap (if any) is delivered later in this same event; check
@@ -404,9 +487,9 @@ class _DropletTrackState extends State<DropletTrack>
             scheduleMicrotask(_settlePreview);
           },
           onPointerCancel: (_) {
-            _holdTimer?.cancel();
+            if (!mounted) return;
             if (_dragPos == null) {
-              _dragAnim.reverse();
+              _pressTo(0);
               _bump(const Duration(milliseconds: 150));
             }
             scheduleMicrotask(_settlePreview);
@@ -419,14 +502,16 @@ class _DropletTrackState extends State<DropletTrack>
               _dragMoved = false;
               _preview = null;
               _anim.stop();
-              _dragAnim.forward();
+              _pressTo(1);
               _bumpTimer?.cancel();
               widget.onActiveChanged?.call(true);
               _lastMoveTs = d.sourceTimeStamp;
               _dragStretch = 0;
+              _dragVelocity = 0;
               setState(() => _dragPos = _pos);
             },
             onHorizontalDragUpdate: (d) {
+              _setFingerPosition(d.localPosition, box.biggest);
               final delta = d.primaryDelta ?? 0;
               final prev = _dragPos ?? _pos;
               final next = (prev + delta / slotW).clamp(
@@ -452,6 +537,9 @@ class _DropletTrackState extends State<DropletTrack>
                 );
               }
               if (ts != null) _lastMoveTs = ts;
+              _dragVelocity = ((next - prev) / dtSec)
+                  .clamp(-12.0, 12.0)
+                  .toDouble();
               final target = (moved / dtSec / 6).clamp(0.0, 1.0);
               // Time-based asymmetric smoothing: raw per-event speed is noisy
               // and made the droplet shake. Fast rise (~30 ms), slow decay
@@ -471,6 +559,23 @@ class _DropletTrackState extends State<DropletTrack>
               children: [
                 if (widget.indicatorBelowBuilder != null)
                   capsule(widget.indicatorBelowBuilder!(context, glass)),
+                // Sample only the scene; both icon-color layers paint afterwards.
+                if (glass > 0.01 && magnifierWidth > 0 && magnifierHeight > 0)
+                  Positioned(
+                    left: magnifierCenter.dx - magnifierWidth / 2,
+                    top: magnifierCenter.dy - magnifierHeight / 2,
+                    width: magnifierWidth,
+                    height: magnifierHeight,
+                    child: IgnorePointer(
+                      child: GlassBackdropLens(
+                        magnifierKey: const ValueKey('hosted-droplet-backdrop-lens'),
+                        size: Size(magnifierWidth, magnifierHeight),
+                        focus: magnifierFocus - magnifierCenter +
+                            Offset(magnifierWidth / 2, magnifierHeight / 2),
+                        activation: glass,
+                      ),
+                    ),
+                  ),
                 Row(
                   children: [
                     for (var i = 0; i < widget.slotCount; i++)
@@ -498,7 +603,7 @@ class _DropletTrackState extends State<DropletTrack>
                     ),
                   ),
                 ),
-                // The lens is drawn ABOVE the items so it refracts them.
+                // Only surface reflection paints above the sharp icon rows.
                 capsule(widget.indicatorBuilder(context, glass)),
               ],
             ),

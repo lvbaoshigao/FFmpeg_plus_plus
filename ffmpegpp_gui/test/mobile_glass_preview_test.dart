@@ -6,6 +6,7 @@ import 'package:ffmpegpp_gui/platform/app_platform.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/widgets/app_alert_dialog.dart';
+import 'package:ffmpegpp_gui/widgets/liquid_glass_mobile_nav.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -79,6 +80,38 @@ Future<Uint8List> _makeBackdrop() async {
         const Color(0xFFE6A85F).withValues(alpha: 0),
       ]),
   );
+  // Cross the navigation's footprint with recognisable detail so captures can
+  // distinguish live frost from an opaque, uniformly tinted container.
+  for (var i = 0; i < 3; i++) {
+    final ribbon = Path()
+      ..moveTo(-60, 1520 + i * 47.0)
+      ..cubicTo(
+        170,
+        1410 + i * 47.0,
+        430,
+        1710 + i * 30.0,
+        850,
+        1510 + i * 40.0,
+      );
+    canvas.drawPath(
+      ribbon,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 28
+        ..color = const [
+          Color(0xFF66BEB6),
+          Color(0xFF8B9BCB),
+          Color(0xFFD1A6B9),
+        ][i].withValues(alpha: 0.28),
+    );
+    canvas.drawPath(
+      ribbon,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..color = Colors.white.withValues(alpha: 0.22),
+    );
+  }
   final artPaint = Paint();
   final art = RRect.fromRectAndRadius(
     const Rect.fromLTWH(54, 320, 315, 205),
@@ -265,6 +298,70 @@ void main() {
 
     final wallpaperPreview = await capture();
     await savePreview('mobile-glass-wallpaper.png', wallpaperPreview);
+    final viewport = MediaQuery.sizeOf(tester.element(find.byType(AppShell)));
+    await savePreview(
+      'mobile-glass-navigation-detail.png',
+      await capture(
+        region: Rect.fromLTWH(0, viewport.height - 120, viewport.width, 120),
+      ),
+    );
+
+    if (const bool.fromEnvironment('CAPTURE_LIQUID_GLASS_MOTION')) {
+      final frames = Directory('preview/liquid-glass-motion-frames');
+      await tester.runAsync(() => frames.create(recursive: true));
+      var frame = 0;
+      final region = Rect.fromLTWH(
+        0,
+        viewport.height - 160,
+        viewport.width,
+        160,
+      );
+      Future<void> record([int count = 1]) async {
+        for (var i = 0; i < count; i++) {
+          await tester.pump(const Duration(milliseconds: 40));
+          final bytes = await capture(region: region);
+          await tester.runAsync(
+            () => File(
+              '${frames.path}/frame_${(frame++).toString().padLeft(3, '0')}.png',
+            ).writeAsBytes(bytes),
+          );
+        }
+      }
+
+      Finder tab(int i) => find.descendant(
+        of: find.byType(LiquidGlassMobileNav),
+        matching: find.byKey(ValueKey('app-tab-$i')),
+      );
+      final selection = find.descendant(
+        of: find.byType(LiquidGlassMobileNav),
+        matching: find.byKey(const ValueKey('app-tab-selection')),
+      );
+      await record(6);
+      final gesture = await tester.startGesture(tester.getCenter(tab(0)));
+      await record(16);
+      expect(find.byType(RawMagnifier), findsOneWidget);
+      final start = tester.getCenter(tab(0));
+      final finish = tester.getCenter(tab(2));
+      for (var step = 1; step <= 16; step++) {
+        await gesture.moveTo(Offset.lerp(start, finish, step / 16)!);
+        await record();
+      }
+      await record(4);
+      expect(
+        tester.getCenter(selection).dx,
+        closeTo(tester.getCenter(tab(2)).dx, 3),
+      );
+      await gesture.up();
+      await record(18);
+      await tester.tap(tab(1));
+      await record(2);
+      await tester.tap(tab(3));
+      await record(2);
+      await tester.tap(tab(0));
+      await record(20);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
 
     final dialogContext = tester.element(find.byType(AppShell));
     final result = showDialog<bool>(

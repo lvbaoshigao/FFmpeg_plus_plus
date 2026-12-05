@@ -567,10 +567,15 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     _syncOpenPanels();
   }
 
-  /// AI 面板的窄接口句柄：外置交接会话（导出 / 导入消息）时要用。
-  /// 面板 unmount 后它会被置空，所以另有 [_aiSessionCache] 兜底。
-  AiPanelApi? _aiPanelApi;
-  final GlobalKey _aiPanelKey = GlobalKey(debugLabel: 'editor-ai-session');
+  /// 只访问仍挂载的 AI 面板；外置后用 [_aiSessionCache] 交接消息，
+  /// 避免宿主持有已销毁的 State 及其完整对话历史。
+  AiPanelApi? get _aiPanelApi {
+    final state = _aiPanelKey.currentState;
+    return state != null && state.mounted ? state : null;
+  }
+
+  final GlobalKey<_AiPanelViewState> _aiPanelKey =
+      GlobalKey<_AiPanelViewState>(debugLabel: 'editor-ai-session');
   final OverlayPortalController _mobileAiPortal = OverlayPortalController(
     debugLabel: 'editor-mobile-ai',
   );
@@ -5654,7 +5659,6 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                                       key: _aiPanelKey,
                                       startExpanded: true,
                                       initialMessages: _aiSessionCache,
-                                      onApiReady: (api) => _aiPanelApi = api,
                                       onTitleGenerated: (title) => setState(
                                         () => _aiSessionTitle = title,
                                       ),
@@ -6012,8 +6016,6 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                                                     DetachedPanel.ai,
                                                   ),
                                               initialMessages: _aiSessionCache,
-                                              onApiReady: (api) =>
-                                                  _aiPanelApi = api,
                                               onTitleGenerated: (title) =>
                                                   setState(
                                                     () =>
@@ -10731,7 +10733,6 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                                   startExpanded: true,
                                   mobileSheet: true,
                                   onCloseRequested: _closeMobileAi,
-                                  onApiReady: (api) => _aiPanelApi = api,
                                   onTitleGenerated: (title) {
                                     if (mounted) {
                                       setState(() => _aiSessionTitle = title);
