@@ -1,14 +1,17 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:liquid_glass_tab_bar/liquid_glass_tab_bar.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
-import '../theme/app_neutral_surface.dart';
 import '../theme/app_strings.dart';
 import '../theme/mobile_ui.dart';
 import 'liquid_glass_fallback.dart';
 import 'liquid_glass_lens_navbar.dart';
+import 'liquid_glass_nav_motion.dart';
 import 'mobile_bottom_nav.dart'
     show
         NavGlassShell,
@@ -136,12 +139,7 @@ class AppLiquidTabBar extends StatelessWidget {
           currentIndex: currentIndex,
           onTap: onTap,
           onTapIntercept: onTapIntercept,
-          // 移动端选中图标用中性前景色，不混入莫奈动态色。
-          selectedColor:
-              selectedColor ??
-              (isMobilePlatform
-                  ? theme.colorScheme.onSurface
-                  : theme.colorScheme.primary),
+          selectedColor: selectedColor ?? theme.colorScheme.primary,
           unselectedColor:
               unselectedColor ?? theme.colorScheme.onSurfaceVariant,
           style: effectiveStyle,
@@ -213,11 +211,9 @@ LiquidGlassTabBarStyle _tabStyleOf(
   );
 }
 
-/// 托管水滴栏（liquid 遮罩）的主题化样式：把栏玻璃 / 静止胶囊 / 水滴镜片
-/// 的颜色接到应用的液态玻璃配色上——中性玻璃底色（AppNeutralSurface /
-/// #FAFAFA），开启「玻璃底色遵循主题色」时混入主题强调色——而不是上游
-/// 硬编码的 iOS 中性白/黑，这样底栏遮罩颜色与应用其余液态玻璃一致。
-/// 没有 AppState（纯 widget 测试等）时退回上游原色。
+/// Keep the hosted lens on the same pale, low-density glass palette.
+/// Theme-following glass can still add a small accent tint; dark mode never
+/// adds a black film over the background.
 LiquidGlassTabBarStyle _themedStyleOf(
   BuildContext context,
   LiquidGlassTabBarStyle style,
@@ -229,12 +225,9 @@ LiquidGlassTabBarStyle _themedStyleOf(
   final dark = Theme.of(context).brightness == Brightness.dark;
   final highContrast = MediaQuery.highContrastOf(context);
   final pal = navGlassPalOf(context);
-  final neutral = dark
-      ? AppNeutralSurface.darkBackground
-      : const Color(0xFFFAFAFA);
-  final accentNeutral = dark
-      ? AppNeutralSurface.darkBackground
-      : const Color(0xFFF8FAFA);
+  // Reflected light stays pale in dark mode; a dark tint obscures the scene.
+  const neutral = Color(0xFFFAFAFA);
+  const accentNeutral = Color(0xFFF8FAFA);
   final accent = !highContrast && pal.follow && pal.useThemeColor
       ? themedGlassBase(scheme, pal.tone, true, second: pal.second)
       : null;
@@ -250,9 +243,8 @@ LiquidGlassTabBarStyle _themedStyleOf(
     bottomGap: base.bottomGap,
     iconSize: base.iconSize,
     labelStyle: base.labelStyle,
-    // 透明度比例沿用上游（白 68% / 黑 35%），只把色相换成应用玻璃底色。
-    barTint: baseTint.withValues(alpha: (dark ? 0.35 : 0.68) * op),
-    capsuleTint: baseTint.withValues(alpha: dark ? 0.25 : 0.05),
+    barTint: baseTint.withValues(alpha: (dark ? 0.10 : 0.18) * op),
+    capsuleTint: baseTint.withValues(alpha: dark ? 0.10 : 0.20),
     lensTint: baseTint,
   );
 }
@@ -269,14 +261,43 @@ class _StyledAppTabBar extends StatefulWidget {
   State<_StyledAppTabBar> createState() => _StyledAppTabBarState();
 }
 
-class _StyledAppTabBarState extends State<_StyledAppTabBar> {
+class _StyledAppTabBarState extends State<_StyledAppTabBar>
+    with TickerProviderStateMixin {
   final ValueNotifier<double?> _dragPosition = ValueNotifier(null);
+  late final GlassNavMotion _motion;
   int? _focused;
+
+  @override
+  void initState() {
+    super.initState();
+    _motion = GlassNavMotion(
+      vsync: this,
+      selectedIndex: widget.bar.currentIndex,
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _motion.configure(
+      enabled: !mobileGlassEffectsReducedOf(context),
+      selectedIndex: widget.bar.currentIndex,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _StyledAppTabBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.bar.currentIndex != widget.bar.currentIndex) {
+      _motion.select(widget.bar.currentIndex);
+    }
+  }
 
   void _activate(int index) {
     final bar = widget.bar;
     final intercepted = bar.onTapIntercept?.call(index) ?? false;
     _dragPosition.value = null;
+    _motion.settle();
     if (!intercepted) bar.onTap(index);
   }
 
@@ -285,11 +306,14 @@ class _StyledAppTabBarState extends State<_StyledAppTabBar> {
     if (slot != null) _activate(slot.round());
   }
 
+  // A losing recognizer also cancels when tap/drag/hold wins the arena.
+  // Contact optics end only on the actual pointer up/cancel or activation.
   void _cancelDrag() => _dragPosition.value = null;
 
   @override
   void dispose() {
     _dragPosition.dispose();
+    _motion.dispose();
     super.dispose();
   }
 
@@ -318,6 +342,8 @@ class _StyledAppTabBarState extends State<_StyledAppTabBar> {
     // 移动端底栏轨道一律去饱和：不让莫奈动态色混进玻璃。
     final neutralTrack = mobile;
     final trackTint = look?.tint ?? scheme.surfaceContainerHigh;
+    final glassTrack = mobile && !(look?.solid ?? false);
+    final glassLighting = glassTrack && !mobileGlassEffectsReducedOf(context);
     final rtl = Directionality.of(context) == TextDirection.rtl;
     final track = DecoratedBox(
       decoration: BoxDecoration(
@@ -342,7 +368,7 @@ class _StyledAppTabBarState extends State<_StyledAppTabBar> {
             builder: (context, constraints) {
               final slotWidth = constraints.maxWidth / bar.items.length;
               if (slotWidth <= 0) return const SizedBox.shrink();
-              final reducedMotion = MediaQuery.disableAnimationsOf(context);
+              final reducedMotion = mobileGlassEffectsReducedOf(context);
               final lastSlot = bar.items.length - 1.0;
               double positionFor(double dx) {
                 final slot = dx / slotWidth - 0.5;
@@ -386,101 +412,122 @@ class _StyledAppTabBarState extends State<_StyledAppTabBar> {
                       );
               }
 
-              return GestureDetector(
-                key: const ValueKey('app-tab-drag-surface'),
-                behavior: HitTestBehavior.opaque,
-                excludeFromSemantics: true,
-                onHorizontalDragStart: (_) {
-                  _dragPosition.value = bar.currentIndex.toDouble();
+              return Listener(
+                onPointerDown: (event) => _motion.press(
+                  event.pointer,
+                  positionFor(event.localPosition.dx),
+                  event.localPosition.dy / style.capsuleHeight,
+                ),
+                onPointerMove: (event) => _motion.move(
+                  event.pointer,
+                  _dragPosition.value ?? positionFor(event.localPosition.dx),
+                  event.localPosition.dy / style.capsuleHeight,
+                ),
+                onPointerUp: (event) {
+                  _motion.release(event.pointer);
+                  // Gesture callbacks run in the same pointer dispatch. Settle
+                  // again afterwards, using the parent's accepted selection.
+                  scheduleMicrotask(() {
+                    if (mounted) _motion.select(widget.bar.currentIndex);
+                  });
                 },
-                onHorizontalDragUpdate: (details) {
-                  _dragPosition.value =
-                      ((_dragPosition.value ?? bar.currentIndex.toDouble()) +
-                              (details.primaryDelta ?? 0) /
-                                  slotWidth *
-                                  (rtl ? -1 : 1))
-                          .clamp(0.0, bar.items.length - 1.0);
-                },
-                onHorizontalDragEnd: (_) => _finishDrag(),
-                onHorizontalDragCancel: _cancelDrag,
-                onLongPressStart: (details) {
-                  _dragPosition.value = positionFor(details.localPosition.dx);
-                },
-                onLongPressMoveUpdate: (details) {
-                  _dragPosition.value = positionFor(details.localPosition.dx);
-                },
-                onLongPressEnd: (_) => _finishDrag(),
-                onLongPressCancel: _cancelDrag,
-                child: ValueListenableBuilder<double?>(
-                  valueListenable: _dragPosition,
-                  child: staticRows,
-                  builder: (context, dragPosition, rows) =>
-                      TweenAnimationBuilder<double>(
-                        tween: Tween<double>(
-                          end: dragPosition ?? bar.currentIndex.toDouble(),
-                        ),
-                        // 松手后约 420ms 弹性归位（轻微越过再落定）。
-                        duration: reducedMotion || dragPosition != null
-                            ? Duration.zero
-                            : Duration(milliseconds: mobile ? 420 : 240),
-                        curve: mobile && !reducedMotion
-                            ? const Cubic(0.34, 1.26, 0.64, 1)
-                            : Curves.easeOutCubic,
-                        child: rows,
-                        builder: (context, position, staticRows) {
-                          final rows = staticRows! as _StaticTabRows;
-                          final raw = reducedMotion
-                              ? dragPosition ?? bar.currentIndex.toDouble()
-                              : position;
-                          // 移动端弹性曲线会越过终点：限制在首尾 tab 之间。
-                          final rect = selectionRect(
-                            mobile ? raw.clamp(0.0, lastSlot.toDouble()) : raw,
-                          );
-                          return Stack(
-                            clipBehavior: Clip.none,
-                            children: [
-                              Positioned.fromRect(
-                                rect: rect,
-                                child: mobile
-                                    ? _StretchingSelection(
-                                        // 拖动时选中片轻微横向拉伸，松开约 420ms 回弹；
-                                        // 减少动态效果时直接是静态选中片（无动画层）。
-                                        stretching:
-                                            dragPosition != null &&
-                                            !reducedMotion,
-                                        animate: !reducedMotion,
-                                        child: MobileGlassSelection(
-                                          key: const ValueKey(
-                                            'app-tab-selection',
-                                          ),
-                                          radius: rect.height / 2,
-                                          style: widget.indicatorStyle,
-                                        ),
-                                      )
-                                    : SelectionHighlight(
-                                        key: const ValueKey(
-                                          'app-tab-selection',
-                                        ),
-                                        radius: style.capsuleHeight / 2,
-                                        style: widget.indicatorStyle,
-                                      ),
-                              ),
-                              rows.normal,
-                              if (rows.selected != null)
-                                Positioned.fill(
-                                  child: IgnorePointer(
-                                    child: ExcludeSemantics(
-                                      child: ClipPath(
-                                        clipper: _TabSelectionClipper(rect),
-                                        child: rows.selected,
-                                      ),
+                onPointerCancel: (event) => _motion.release(event.pointer),
+                child: GestureDetector(
+                  key: const ValueKey('app-tab-drag-surface'),
+                  behavior: HitTestBehavior.opaque,
+                  excludeFromSemantics: true,
+                  onHorizontalDragStart: (_) {
+                    _dragPosition.value = bar.currentIndex.toDouble();
+                    _motion.follow(_dragPosition.value!);
+                  },
+                  onHorizontalDragUpdate: (details) {
+                    _dragPosition.value =
+                        ((_dragPosition.value ?? bar.currentIndex.toDouble()) +
+                                (details.primaryDelta ?? 0) /
+                                    slotWidth *
+                                    (rtl ? -1 : 1))
+                            .clamp(0.0, bar.items.length - 1.0);
+                    _motion.follow(_dragPosition.value!);
+                  },
+                  onHorizontalDragEnd: (_) => _finishDrag(),
+                  onHorizontalDragCancel: _cancelDrag,
+                  onLongPressStart: (details) {
+                    _dragPosition.value = positionFor(details.localPosition.dx);
+                    _motion.follow(_dragPosition.value!);
+                  },
+                  onLongPressMoveUpdate: (details) {
+                    _dragPosition.value = positionFor(details.localPosition.dx);
+                    _motion.follow(_dragPosition.value!);
+                  },
+                  onLongPressEnd: (_) => _finishDrag(),
+                  onLongPressCancel: _cancelDrag,
+                  child: ValueListenableBuilder<double?>(
+                    valueListenable: _dragPosition,
+                    child: staticRows,
+                    builder: (context, dragPosition, rows) => AnimatedBuilder(
+                      animation: _motion,
+                      child: rows,
+                      builder: (context, staticRows) {
+                        final rows = staticRows! as _StaticTabRows;
+                        final raw = reducedMotion
+                            ? dragPosition ?? bar.currentIndex.toDouble()
+                            : _motion.position;
+                        // A small overshoot stays inside the existing capsule.
+                        final overshoot = mobile ? 2.0 / slotWidth : 0.04;
+                        final position = raw.clamp(
+                          -overshoot,
+                          lastSlot + overshoot,
+                        );
+                        final restRect = selectionRect(position);
+                        final pressure = reducedMotion ? 0.0 : _motion.pressure;
+                        final stretch = reducedMotion
+                            ? 0.0
+                            : (_motion.speed / 18).clamp(0.0, 1.0);
+                        final rect = Rect.fromCenter(
+                          center: restRect.center,
+                          width:
+                              restRect.width *
+                              (1 + 0.08 * pressure + 0.025 * stretch),
+                          height:
+                              restRect.height *
+                              (1 + 0.09 * pressure - 0.015 * stretch),
+                        );
+                        return Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            Positioned.fromRect(
+                              rect: rect,
+                              child: mobile
+                                  ? MobileGlassSelection(
+                                      key: const ValueKey('app-tab-selection'),
+                                      radius: rect.height / 2,
+                                      style: widget.indicatorStyle,
+                                      translucent: glassTrack,
+                                      activation: pressure,
+                                    )
+                                  : SelectionHighlight(
+                                      key: const ValueKey('app-tab-selection'),
+                                      radius: style.capsuleHeight / 2,
+                                      style: widget.indicatorStyle,
+                                    ),
+                            ),
+                            rows.normal,
+                            if (rows.selected != null)
+                              Positioned.fill(
+                                child: IgnorePointer(
+                                  child: ExcludeSemantics(
+                                    child: ClipPath(
+                                      clipper: _TabSelectionClipper(rect),
+                                      child: rows.selected,
                                     ),
                                   ),
                                 ),
-                            ],
-                          );
-                        },
-                      ),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
                 ),
               );
             },
@@ -500,6 +547,16 @@ class _StyledAppTabBarState extends State<_StyledAppTabBar> {
               tuning: pal?.tuning ?? const GlassTuning(),
               opacity: pal?.op ?? 0.7,
               liquid: look?.style != 'blur',
+              translucent: true,
+              backdropLens: GlassNavLens(
+                motion: _motion,
+                itemCount: bar.items.length,
+                contentInsets: EdgeInsets.symmetric(
+                  horizontal: style.capsuleInset + style.capsuleOverhang,
+                  vertical: style.capsuleInset,
+                ),
+                rtl: rtl,
+              ),
               accent:
                   !neutralTrack &&
                       pal != null &&
@@ -512,16 +569,61 @@ class _StyledAppTabBarState extends State<_StyledAppTabBar> {
       if (hasAppState) {
         surface = withConfigurableBorder(context, surface, radius: shape);
       }
+      final shadowOpacity =
+          (pal?.op ?? 0.7).clamp(0.0, 1.0) * MobileGlassFade.opacityOf(context);
+      surface = DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: shape,
+          boxShadow: glassLighting
+              ? [
+                  BoxShadow(
+                    color: Colors.black.withValues(
+                      alpha: 0.065 * shadowOpacity,
+                    ),
+                    blurRadius: 18,
+                    spreadRadius: -2,
+                    offset: const Offset(0, 5),
+                    // Keep the shadow from darkening the scene sampled by glass.
+                    blurStyle: BlurStyle.outer,
+                  ),
+                ]
+              : null,
+        ),
+        child: surface,
+      );
       return Padding(padding: margins, child: surface);
     }
+    // Compact secondary pages can use this same bar on desktop. The affine
+    // optical layer remains local to its track there as well.
+    final desktopTrack = Stack(
+      children: [
+        if (look != null && !look.solid)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: ExcludeSemantics(
+                child: GlassNavLens(
+                  motion: _motion,
+                  itemCount: bar.items.length,
+                  contentInsets: EdgeInsets.symmetric(
+                    horizontal: style.capsuleInset + style.capsuleOverhang,
+                    vertical: style.capsuleInset,
+                  ),
+                  rtl: rtl,
+                ),
+              ),
+            ),
+          ),
+        track,
+      ],
+    );
     return pal == null
-        ? Padding(padding: margins, child: track)
+        ? Padding(padding: margins, child: desktopTrack)
         : NavGlassShell(
             pal: pal,
             radius: radius,
             padding: margins,
             keyPrefix: 'styledAppTabBar',
-            child: track,
+            child: desktopTrack,
           );
   }
 
@@ -566,11 +668,28 @@ class _StyledAppTabBarState extends State<_StyledAppTabBar> {
               ? Border.all(color: scheme.onSurface, width: 2)
               : null,
         ),
-        child: _itemContent(
-          context,
-          index,
-          mobile && index == bar.currentIndex,
-          style,
+        child: AnimatedBuilder(
+          animation: _motion,
+          child: _itemContent(
+            context,
+            index,
+            mobile && index == bar.currentIndex,
+            style,
+          ),
+          builder: (context, child) {
+            final distance = (_motion.position - index).abs();
+            final influence = math.exp(-3.2 * distance * distance);
+            final p = _motion.pressure;
+            return Transform.scale(
+              key: ValueKey('app-tab-content-magnification-$index'),
+              scale: 1 + 0.055 * p * influence,
+              alignment: Alignment(
+                0,
+                ((_motion.fingerY - 0.5) * 0.5).clamp(-0.25, 0.25),
+              ),
+              child: child,
+            );
+          },
         ),
       ),
     );
@@ -620,49 +739,61 @@ class _StyledAppTabBarState extends State<_StyledAppTabBar> {
         ? scheme.onSurface
         : selected
         ? bar.selectedColor ??
-              (highContrast || mobile ? scheme.onSurface : scheme.primary)
+              (highContrast ? scheme.onSurface : scheme.primary)
         : bar.unselectedColor ??
               (mobile
                   ? Color.lerp(scheme.onSurface, scheme.onSurfaceVariant, 0.40)!
                   : scheme.onSurfaceVariant);
-    final icon =
-        item.iconBuilder?.call(color) ??
-        IconTheme.merge(
-          data: IconThemeData(color: color, size: bar.style.iconSize),
-          child: item.icon!,
-        );
-    final content = item.label == null
-        ? icon
-        : Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                height: bar.style.iconSize + 6,
-                child: Center(child: icon),
-              ),
-              Text(
-                item.label!,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 10.5,
-                  height: 1.2,
-                  fontWeight: mobile && selected
-                      ? FontWeight.w700
-                      : FontWeight.w500,
-                ).merge(bar.style.labelStyle).copyWith(color: color),
-              ),
-            ],
+    Widget contentFor(Color foreground) {
+      final icon =
+          item.iconBuilder?.call(foreground) ??
+          IconTheme.merge(
+            data: IconThemeData(color: foreground, size: bar.style.iconSize),
+            child: item.icon!,
           );
-    final itemSurface = SizedBox(
-      height: style.capsuleHeight,
-      child: Center(
-        child: mobile
-            ? content
-            : FittedBox(fit: BoxFit.scaleDown, child: content),
-      ),
-    );
+      final content = item.label == null
+          ? icon
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  height: bar.style.iconSize + 6,
+                  child: Center(child: icon),
+                ),
+                Text(
+                  item.label!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    height: 1.2,
+                    fontWeight: mobile && selected
+                        ? FontWeight.w700
+                        : FontWeight.w500,
+                  ).merge(bar.style.labelStyle).copyWith(color: foreground),
+                ),
+              ],
+            );
+      return SizedBox(
+        height: style.capsuleHeight,
+        child: Center(
+          child: mobile
+              ? content
+              : FittedBox(fit: BoxFit.scaleDown, child: content),
+        ),
+      );
+    }
+
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final itemSurface = mobile && !reducedMotion && !highContrast
+        ? TweenAnimationBuilder<Color?>(
+            tween: ColorTween(end: color),
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeOutCubic,
+            builder: (context, foreground, _) => contentFor(foreground!),
+          )
+        : contentFor(color);
     return mobile
         ? Tooltip(
             message: item.semanticLabel ?? item.label ?? '',
@@ -913,40 +1044,6 @@ class _FlatNavBar extends StatelessWidget {
             ),
         ],
       ),
-    );
-  }
-}
-
-/// 移动端底栏选中片的拖动拉伸：拖动时横向拉宽到 1.06，松开约 420ms 回弹。
-///
-/// [animate] 为 false（减少动态效果）时不挂任何动画层，与改动前的静态选中片
-/// 完全一致，避免为一个恒定值保留 TweenAnimationBuilder。
-class _StretchingSelection extends StatelessWidget {
-  const _StretchingSelection({
-    required this.stretching,
-    required this.animate,
-    required this.child,
-  });
-
-  final bool stretching;
-  final bool animate;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    if (!animate) return child;
-    return TweenAnimationBuilder<double>(
-      tween: Tween<double>(end: stretching ? 1.06 : 1.0),
-      duration: Duration(milliseconds: stretching ? 110 : 420),
-      curve: stretching ? Curves.easeOutCubic : Curves.easeOutBack,
-      child: child,
-      builder: (context, stretch, child) => stretch == 1.0
-          ? child!
-          : Transform(
-              alignment: Alignment.center,
-              transform: Matrix4.diagonal3Values(stretch, 1, 1),
-              child: child,
-            ),
     );
   }
 }

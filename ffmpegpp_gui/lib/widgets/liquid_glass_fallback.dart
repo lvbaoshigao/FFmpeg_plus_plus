@@ -646,6 +646,8 @@ class MobileGlassSurface extends StatefulWidget {
     required this.opacity,
     required this.liquid,
     this.accent,
+    this.translucent = false,
+    this.backdropLens,
     required this.child,
   });
 
@@ -654,6 +656,12 @@ class MobileGlassSurface extends StatefulWidget {
   final double opacity;
   final bool liquid;
   final Color? accent;
+
+  /// Clear navigation glass with one delicate rim; high contrast stays opaque.
+  final bool translucent;
+
+  /// Optional live optical layer painted before the translucent foreground.
+  final Widget? backdropLens;
   final Widget child;
 
   @override
@@ -673,6 +681,8 @@ class _MobileGlassSurfaceState extends State<MobileGlassSurface> {
     widget.tuning.tintScale,
     widget.opacity,
     widget.liquid,
+    widget.translucent,
+    widget.backdropLens,
     widget.accent?.toARGB32(),
     widget.child,
     Theme.of(context).brightness,
@@ -700,6 +710,40 @@ class _MobileGlassSurfaceState extends State<MobileGlassSurface> {
         : Color.lerp(accentNeutral, widget.accent, 0.14)!;
     final op = widget.opacity.clamp(0.0, 1.0);
     final t = widget.tuning.tintScale.clamp(0.0, 1.8);
+
+    if (widget.translucent && !highContrast) {
+      // A cool reflected wash lets the actual scene supply the glass colour.
+      // This path owns its optical edge once, without the shared double rim.
+      final wash = widget.accent == null
+          ? const Color(0xFFEAF2FF)
+          : Color.lerp(const Color(0xFFEAF2FF), widget.accent, 0.06)!;
+      final density = op * (0.75 + t * 0.18);
+      _cached = LiquidGlassBackdrop(
+        borderRadius: widget.borderRadius,
+        sigma: mobileGlassSigma(widget.tuning.blur * 0.5),
+        tuning: widget.tuning,
+        opacity: op,
+        subtleRim: true,
+        backdropLens: widget.backdropLens,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: widget.borderRadius,
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                wash.withValues(alpha: (dark ? 0.14 : 0.22) * density),
+                wash.withValues(alpha: (dark ? 0.025 : 0.045) * density),
+                wash.withValues(alpha: (dark ? 0.07 : 0.12) * density),
+              ],
+              stops: const [0, 0.52, 1],
+            ),
+          ),
+          child: CustomPaint(child: widget.child),
+        ),
+      );
+      return _cached!;
+    }
 
     // Accessibility contrast must not depend on the user's transparency. The
     // liquid gradient can otherwise become fully clear with opacity/clarity at
@@ -802,6 +846,7 @@ class _MobileGlassRimPainter extends CustomPainter {
     required this.lighting,
     required this.tuning,
     required this.opacity,
+    this.subtle = false,
   });
 
   final BorderRadius borderRadius;
@@ -810,12 +855,63 @@ class _MobileGlassRimPainter extends CustomPainter {
   final bool lighting;
   final GlassTuning tuning;
   final double opacity;
+  final bool subtle;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.shortestSide < 8) return;
     final rect = Offset.zero & size;
     final shape = borderRadius.toRRect(rect).scaleRadii();
+    if (subtle && !highContrast) {
+      final shine = (tuning.highlight * tuning.edge * opacity).clamp(0.0, 1.0);
+      final angle =
+          -3 * math.pi / 4 + tuning.lightPos.clamp(0.0, 1.0) * math.pi;
+      final light = Alignment(math.cos(angle), math.sin(angle));
+      final rim = LinearGradient(
+        begin: light,
+        end: Alignment(-light.x, -light.y),
+        colors: [
+          Colors.white.withValues(alpha: 0.30 * shine),
+          Colors.white.withValues(alpha: 0.045 * shine),
+          Colors.white.withValues(alpha: 0),
+          const Color(0xFFE2EDFF).withValues(alpha: 0.14 * shine),
+        ],
+        stops: const [0, 0.20, 0.64, 1],
+      ).createShader(rect);
+      canvas.drawRRect(
+        shape.deflate(0.35),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.65
+          ..shader = rim,
+      );
+      rim.dispose();
+      if (lighting && shine > 0.001) {
+        // Short, feathered reflections imply thickness without a second outline.
+        final reflection = Path()
+          ..moveTo(size.width * 0.16, 2.3)
+          ..cubicTo(
+            size.width * 0.33,
+            0.9,
+            size.width * 0.53,
+            2.8,
+            size.width * 0.74,
+            1.8,
+          );
+        canvas.save();
+        canvas.clipRRect(shape);
+        canvas.drawPath(
+          reflection,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.6
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5)
+            ..color = Colors.white.withValues(alpha: 0.16 * shine),
+        );
+        canvas.restore();
+      }
+      return;
+    }
     final dark = brightness == Brightness.dark;
     final width = highContrast ? 1.5 : 1.0;
     final ink = dark ? Colors.white : Colors.black;
@@ -857,16 +953,30 @@ class _MobileGlassRimPainter extends CustomPainter {
       old.highContrast != highContrast ||
       old.lighting != lighting ||
       old.tuning != tuning ||
-      old.opacity != opacity;
+      old.opacity != opacity ||
+      old.subtle != subtle;
 }
 
 /// Selection on a mobile glass track uses one paint-only inset. The track
 /// already samples the backdrop, so the moving indicator never filters it again.
 class MobileGlassSelection extends StatelessWidget {
-  const MobileGlassSelection({super.key, required this.radius, this.style});
+  const MobileGlassSelection({
+    super.key,
+    required this.radius,
+    this.style,
+    this.translucent = false,
+    this.activation = 0,
+  });
 
   final double radius;
   final String? style;
+
+  /// Floating navigation can show the already-filtered background through its
+  /// selection. Other mobile controls retain their existing solid material.
+  final bool translucent;
+
+  /// Let the clear pressure lens show through the resting selection wash.
+  final double activation;
 
   @override
   Widget build(BuildContext context) {
@@ -889,6 +999,10 @@ class MobileGlassSelection extends StatelessWidget {
             _ => neutral.withValues(alpha: 0.90),
           };
     final outlined = style == 'outline';
+    final glass = translucent && !highContrast;
+    final strength =
+        (outlined ? 0.55 : (style == 'blur' ? 1.1 : 1.0)) *
+        (1 - 0.50 * activation.clamp(0.0, 1.0));
     final border = Border.all(
       color: scheme.onSurface.withValues(
         alpha: highContrast ? 1 : (outlined ? 0.65 : 0.24),
@@ -898,9 +1012,26 @@ class MobileGlassSelection extends StatelessWidget {
     return IgnorePointer(
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: color,
+          color: glass ? null : color,
           borderRadius: BorderRadius.circular(radius),
-          border: border,
+          border: glass ? null : border,
+          gradient: glass
+              ? LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Colors.white.withValues(
+                      alpha: (dark ? 0.18 : 0.30) * strength,
+                    ),
+                    Colors.white.withValues(
+                      alpha: (dark ? 0.06 : 0.12) * strength,
+                    ),
+                    const Color(0xFFEDF4FF)
+                        .withValues(alpha: (dark ? 0.12 : 0.22) * strength),
+                  ],
+                  stops: const [0, 0.6, 1],
+                )
+              : null,
         ),
         child: const SizedBox.expand(),
       ),
@@ -950,6 +1081,12 @@ class LiquidGlassBackdrop extends StatelessWidget {
   /// 移动端模糊 σ 上限（默认 8；悬浮药丸 / 底栏传 [kMobileFloatingGlassMaxSigma]）。
   final double mobileMaxSigma;
 
+  /// Navigation supplies its own clear wash and needs only one faint optical edge.
+  final bool subtleRim;
+
+  /// Kept outside the foreground opacity/saveLayer so it samples the live scene.
+  final Widget? backdropLens;
+
   const LiquidGlassBackdrop({
     super.key,
     required this.borderRadius,
@@ -958,6 +1095,8 @@ class LiquidGlassBackdrop extends StatelessWidget {
     this.opacity = 1.0,
     this.shadow,
     this.mobileMaxSigma = 8.0,
+    this.subtleRim = false,
+    this.backdropLens,
     required this.child,
   });
 
@@ -1098,12 +1237,24 @@ class LiquidGlassBackdrop extends StatelessWidget {
         lighting: !reduced,
         tuning: tuning,
         opacity: opacity,
+        subtle: subtleRim,
       ),
       child: content,
     );
     // Only the painted foreground enters an opacity layer. The live filter
     // keeps sampling the parent scene, including while the pill fades away.
     surface = Opacity(opacity: fade, child: surface);
+    final lens = backdropLens;
+    if (lens != null && !reduced && fade == 1) {
+      surface = Stack(
+        children: [
+          Positioned.fill(
+            child: IgnorePointer(child: ExcludeSemantics(child: lens)),
+          ),
+          surface,
+        ],
+      );
+    }
     surface = ClipRRect(
       borderRadius: borderRadius,
       child: resolvedSigma == 0

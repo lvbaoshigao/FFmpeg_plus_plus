@@ -97,3 +97,12 @@ foreach ($f in @("liquid_glass_geometry_blended","liquid_glass_arbitrary",
 2. 若上游已自行修复 SkSL 兼容性，直接删掉本目录并移除 `pubspec.yaml` 里的
    `dependency_overrides` 条目；
 3. 若未修复，按上表逐条重放补丁，并跑一遍上面的本地验证。
+
+## 凸透镜边缘的 GLES 采样方向修补
+
+导航凸透镜复用了现有几何边缘折射。最终合成 shader 已在 GLES 下翻转
+背景纹理的 UV 原点，但几何纹理解码出的位移仍处于屏幕 Y 向下坐标。
+现在在转换为采样 UV 时同步翻转位移的 Y 分量，普通采样与 RGB 色散采样
+共用同一个转换；光照继续使用原始几何方向，Metal / Vulkan / Skia 不变。
+修改文件为 `lib/assets/shaders/liquid_glass_final_render.frag`。
+可用 SDK 编译器验证目标语法；实际 GLES / Metal / Vulkan 画质仍需设备验证。

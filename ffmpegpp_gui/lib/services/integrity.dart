@@ -62,8 +62,7 @@ class IntegrityCheck {
           _setFailure('资源缺失: ${entry.key}');  // [FIX M-6]
           return false;
         }
-        final bytes = await file.readAsBytes();
-        final actual = md5.convert(bytes).toString();
+        final actual = (await md5.bind(file.openRead()).first).toString();
         if (actual != entry.value) {
           _setFailure('资源被篡改: ${entry.key}');  // [FIX M-6]
           return false;
@@ -129,7 +128,7 @@ class IntegrityCheck {
         // 有可信清单时做严格哈希比对
         final expected = manifest[found.uri.pathSegments.last];
         if (expected != null) {
-          final actual = sha256.convert(await found.readAsBytes()).toString();
+          final actual = (await sha256.bind(found.openRead()).first).toString();
           if (actual != expected) {
             _setFailure('关键组件哈希不匹配: $name');  // [FIX M-6] 仅在真正失败时写入
             return false;

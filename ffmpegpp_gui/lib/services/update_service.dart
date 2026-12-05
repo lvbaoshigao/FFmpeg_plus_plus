@@ -573,7 +573,7 @@ Future<DownloadResult> _downloadUpdateWithResult(
     // 哈希校验：提供期望值时必须一致，否则视为被篡改/损坏（供应链/中间人）
     if (expectedSha256 != null && expectedSha256.trim().isNotEmpty) {
       final expected = expectedSha256.trim().toLowerCase();
-      final actual = sha256.convert(await file.readAsBytes()).toString();
+      final actual = (await sha256.bind(file.openRead()).first).toString();
       if (actual != expected) {
         throw Exception('安装包校验失败：SHA-256 不匹配（期望 $expected，实际 $actual）');
       }

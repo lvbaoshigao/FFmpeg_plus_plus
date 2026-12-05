@@ -1,7 +1,6 @@
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
-import 'package:liquid_glass_renderer/liquid_glass_renderer.dart' as lgr;
 import 'package:material_ui/material_ui.dart';
 
 import 'droplet_track.dart';
@@ -268,52 +267,34 @@ class _LiquidGlassTabBarState extends State<LiquidGlassTabBar> {
     );
   }
 
-  /// The glass droplet, drawn ABOVE the items — only while interacting.
+  /// Surface reflection only. Shared backdrop optics paint before both icon rows.
   Widget _lens(BuildContext context, double glass) {
     if (glass == 0) return const SizedBox.shrink();
     final dark = Theme.of(context).brightness == Brightness.dark;
-
-    final lensBase = _style.lensTint ?? Colors.white;
-    return lgr.LiquidGlass.withOwnLayer(
-      // The renderer clamps the radius to half the height → an exact stadium.
-      shape: const lgr.LiquidRoundedSuperellipse(borderRadius: 999),
-      settings: lgr.LiquidGlassSettings(
-        // A clear lens; the resting fill below fades out at the same rate.
-        // A themed lensTint replaces the clear white and keeps its alpha.
-        glassColor: lensBase.withValues(
-          alpha: lerpDouble(0, (dark ? 0.05 : 0.18) * lensBase.a, glass)!,
+    final tint = _style.lensTint ?? Colors.white;
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: tint.withValues(
+          alpha: tint.a * lerpDouble(0, dark ? 0.025 : 0.04, glass)!,
         ),
-        thickness: lerpDouble(0, 20, glass)!,
-        // No blur: the lens sits on top of the icon.
-        blur: 0,
-        chromaticAberration: lerpDouble(0, 0.15, glass)!,
-        lightIntensity: lerpDouble(0.1, 0.9, glass)!,
-        refractiveIndex: lerpDouble(1.18, 1.32, glass)!,
-        saturation: lerpDouble(1.0, 1.1, glass)!,
-      ),
-      // A thin rim sharpens the shader's soft edge. In light mode a gray rim
-      // and an outside-only shadow keep the droplet visible on white pages.
-      child: DecoratedBox(
-        decoration: ShapeDecoration(
-          shape: StadiumBorder(
-            side: BorderSide(
-              color: dark
-                  ? Colors.white.withValues(alpha: lerpDouble(0, 0.13, glass)!)
-                  : Colors.black.withValues(alpha: lerpDouble(0, 0.08, glass)!),
-            ),
+        shape: StadiumBorder(
+          side: BorderSide(
+            color: dark
+                ? Colors.white.withValues(alpha: lerpDouble(0, 0.13, glass)!)
+                : Colors.black.withValues(alpha: lerpDouble(0, 0.08, glass)!),
           ),
-          shadows: [
-            if (!dark)
-              BoxShadow(
-                color: Colors.black.withValues(
-                  alpha: lerpDouble(0, 0.14, glass)!,
-                ),
-                blurRadius: 10,
-                offset: const Offset(0, 2),
-                blurStyle: BlurStyle.outer,
-              ),
-          ],
         ),
+        shadows: [
+          if (!dark)
+            BoxShadow(
+              color: Colors.black.withValues(
+                alpha: lerpDouble(0, 0.14, glass)!,
+              ),
+              blurRadius: 10,
+              offset: const Offset(0, 2),
+              blurStyle: BlurStyle.outer,
+            ),
+        ],
       ),
     );
   }

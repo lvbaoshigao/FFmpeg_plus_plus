@@ -667,7 +667,7 @@ class _AppShellState extends State<AppShell>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final state = context.read<AppState>();
-      state.onTaskFinished = _onTaskFinished;
+      state.onTaskFinished = _taskFinishedCallback;
       if (!_mobile) {
         _checkPostUpdate();
         _autoCheckUpdate();
@@ -687,6 +687,8 @@ class _AppShellState extends State<AppShell>
 
   /// dispose 时用引用移除监听（dispose 里不能再走 context.lookup）。
   AppState? _listenedState;
+  late final void Function(String, TaskStatus) _taskFinishedCallback =
+      _onTaskFinished;
   bool _lastNoPreload = false;
 
   /// 上一次已知的导航索引（用于识别「外部调用 selectNav」并同步 PageView）。
@@ -915,6 +917,9 @@ class _AppShellState extends State<AppShell>
     if (!_mobile) windowManager.removeListener(this);
     _listenedState?.removeListener(_onNoPreloadChanged);
     _listenedState?.removeListener(_onNavChanged);
+    if (identical(_listenedState?.onTaskFinished, _taskFinishedCallback)) {
+      _listenedState?.onTaskFinished = null;
+    }
     super.dispose();
   }
 
