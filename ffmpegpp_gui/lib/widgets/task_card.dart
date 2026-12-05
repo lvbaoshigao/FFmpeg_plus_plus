@@ -128,15 +128,24 @@ const double kQueueFsSection = 13;
 /// 统一成一个常量，靠 _SectionTitle 的字号层级而不是间距差来表达分组关系。
 const double kQueuePanelGap = 12;
 
-/// 任务卡片：双进度条 + 可展开的节点微型画布
+/// 任务卡片：任务摘要与控制；详情可内联、弹层显示或交由独立面板显示。
 class TaskCard extends StatelessWidget {
   final TaskInfo task;
   final bool? detailsInSheet;
-  const TaskCard({super.key, required this.task, this.detailsInSheet});
+  final bool selected;
+  final ValueChanged<String>? onSelected;
+  const TaskCard({
+    super.key,
+    required this.task,
+    this.detailsInSheet,
+    this.selected = false,
+    this.onSelected,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final sheet = detailsInSheet ?? isMobilePlatform;
+    // A dedicated details pane owns desktop selection; queue rows never expand inline.
+    final sheet = onSelected == null && (detailsInSheet ?? isMobilePlatform);
     final scheme = Theme.of(context).colorScheme;
     // 不订阅整个 AppState（context.watch）：进度心跳/日志/探测等 notify 会
     // 让每张卡片高频重建。这里只 select 真正影响渲染的两个稳定值（语言、
@@ -173,7 +182,9 @@ class TaskCard extends StatelessWidget {
           AppControl(
             overlay: true,
             borderRadius: BorderRadius.circular(12),
-            onTap: () => sheet
+            onTap: onSelected != null
+                ? () => onSelected!(task.id)
+                : sheet
                 ? showTaskDetailsSheet(context, task.id)
                 : context.read<AppState>().toggleTaskExpanded(task.id),
             // 长按删除：终态任务（已完成/失败/已取消）可从列表移除记录，
@@ -183,9 +194,8 @@ class TaskCard extends StatelessWidget {
               padding: const EdgeInsets.all(12),
               child: Column(
                 children: [
-                  // 头部：缩略图 + 「文件名 / 状态」两行左列 + 右侧操作按钮 + 展开箭头。
-                  // 原版状态文字（11px）夹在操作按钮和展开箭头中间，窄屏下标题行
-                  // 非常拥挤；现在状态连同剩余时间下沉为文件名下的小字行。
+                  // 头部：缩略图、文件名/状态、操作按钮，以及当前详情模式的指示图标。
+                  // 状态与剩余时间放在文件名下方，避免与操作按钮挤在同一行。
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
@@ -355,13 +365,19 @@ class TaskCard extends StatelessWidget {
                           ),
                         ),
                       AppIcon(
-                        sheet
+                        onSelected != null
+                            ? selected
+                                  ? Icons.check_circle
+                                  : Icons.chevron_right
+                            : sheet
                             ? Icons.open_in_new
                             : task.expanded
                             ? Icons.expand_less
                             : Icons.expand_more,
                         size: 20,
-                        color: scheme.outline,
+                        color: onSelected != null && selected
+                            ? scheme.primary
+                            : scheme.outline,
                       ),
                     ],
                   ),
@@ -458,7 +474,7 @@ class TaskCard extends StatelessWidget {
               ),
             ),
           ),
-          if (!sheet)
+          if (!sheet && onSelected == null)
             AnimatedCrossFade(
               firstChild: const SizedBox(width: double.infinity),
               secondChild: _expanded(context, s, scheme),
