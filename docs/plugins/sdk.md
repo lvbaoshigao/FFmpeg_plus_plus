@@ -36,29 +36,22 @@ Media Toolkit 的清单声明设置、默认颜色、分类、连接限制和可
 | 下载 | 与当前 SDK 的关系 |
 | --- | --- |
 | [Audio Gain](/examples/plugin-demo.fppplugin) 与 [Video Flip](/examples/video-flip.fppplugin) | 包内清单仍与对应 SDK 示例一致；本次没有重编译或证明字节级可复现 |
-| [Media Toolkit](/examples/media-toolkit.fppplugin) 与[公开 fixture](/examples/plugin-fixtures/media-toolkit-selftest.json) | 保留三种基础媒体操作；缺少当前清单的设置、必需能力与新增节点元数据，不演示这些扩展 |
+| [Media Toolkit](/examples/media-toolkit.fppplugin) | 保留三种基础媒体操作；缺少当前清单的设置、必需能力与新增节点元数据，不演示这些扩展 |
 | [主题/AI 数据包](/examples/plugin-theme-ai.fppplugin) | 保留玻璃主题和 AI 目录；未包含当前源码新增的背景透明度与移动主题字段，也未携带壁纸 |
 
-公开 Media Toolkit fixture 与 SDK 同为 57 组用例，其中节点元数据用例已与当前清单不同。请使用上方命令在本地生成与当前 SDK 匹配的一组清单、WASM、包和 fixture；不要只更新 JSON 预期而沿用旧模块，也不要把历史包写成“由当前 SDK 生成”。
+请使用上方命令在本地生成与当前 SDK 匹配的一组清单、WASM、包和 fixture；不要只更新 JSON 预期而沿用旧模块，也不要把历史包写成“由当前 SDK 生成”。
 
 ## 资产镜像与导出
 
-以下只用于**仓库维护者**，下载的 SDK 不含仓库测试与同步工具。在**仓库根目录**执行：
+以下只用于**仓库维护者**，下载的 SDK 不含资产同步工具。在**仓库根目录**执行：
 
 ```sh
 python3 plugin_sdk/tools/sync_assets.py --check
-python3 -B -m unittest discover -s plugin_sdk/tests -p 'test_*.py' -v
 ```
 
 SDK 源文件是唯一编辑源。维护 headers、Schema、examples 或 tools 后，先更新同步工具的源文件列表，再在仓库根目录运行 `python3 plugin_sdk/tools/sync_assets.py` 并重新执行只读 `--check`。该同步同时维护 Flutter 资产与公开 Schema，不能只手工改镜像文件。同步不会重编译站点已有示例包。
 
-Flutter 的 `PluginSdk.createArchive()` 从资产索引逐字节生成 ZIP，扁平资产名里的双下划线会恢复为原目录路径。安装 Flutter 并把 `flutter` 加入 PATH 后，从**仓库的 `ffmpegpp_gui/` 目录**验证实际导出：
-
-```sh
-flutter test --no-pub --reporter expanded ../plugin_sdk/tests/sdk_export_test.dart
-```
-
-这条命令使用已解析的依赖；首次运行先按项目开发说明准备依赖。Flutter 安装路径由开发环境决定。
+Flutter 的 `PluginSdk.createArchive()` 从资产索引逐字节生成 ZIP，扁平资产名里的双下划线会恢复为原目录路径。在应用插件页使用“导出插件开发 SDK”，解压后确认头文件、Schema、构建工具及示例源文件齐全，再从导出目录执行本页的示例构建命令，核对实际导出的 SDK。
 
 ## 发布前检查
 

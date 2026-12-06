@@ -15,7 +15,7 @@
 | FPPX 容器版本 | V3 单独使用显式版本字段；V2 仍按其旧文件头读取，不能从软件版本推算格式版本 |
 | MCP/插件协议与 SDK API | 本轮不因应用版本递增而更改；最低应用版本约束和历史样例保留其原有含义 |
 
-当前开发代码新增 FPPX V3：完整图和快速参数采用 CBOR 类型化二进制编码，新版导出显式选择 V3，legacy/V2 读取保留。未知可选格式信息触发只读，需要保留原文件；未知必需能力拒绝导入。完成范围及最终回归记录见 [V3 规范](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/server_cpp/docs/fppx-v3-format.md) 与 [审计状态记录](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/server_cpp/docs/fppx-next-format-audit-plan.md)。
+当前开发代码新增 FPPX V3：完整图和快速参数采用 CBOR 类型化二进制编码，新版导出显式选择 V3，legacy/V2 读取保留。未知可选格式信息触发只读，需要保留原文件；未知必需能力拒绝导入。格式范围及功能验证说明见 [V3 规范](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/server_cpp/docs/fppx-v3-format.md)。
 
 ## 标签版与开发工作区
 

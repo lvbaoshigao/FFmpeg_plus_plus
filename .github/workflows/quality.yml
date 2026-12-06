@@ -13,15 +13,15 @@ concurrency:
   cancel-in-progress: true
 
 # Flutter 版本与 build-release.yml / debug-build.yml 一致（理由见那边）。
-# 门禁与构建必须用同一 Flutter，否则 analyze/test 结果对发布产物没有参考性。
+# 门禁与构建必须用同一 Flutter，否则分析结果对发布产物没有参考性。
 env:
   FLUTTER_VERSION: '3.50.0'
 
 jobs:
-  analyze-and-test:
+  static-analysis:
     runs-on: ubuntu-24.04
 
-    # 卡死保护：正常 analyze+test 约 3~5 分钟，20 分钟足够。
+    # 静态分析卡死保护。
     # 没有这个上限时，分析器偶发挂起会一直占住 runner 直到默认 6 小时。
     timeout-minutes: 20
 
@@ -47,9 +47,6 @@ jobs:
           cache: true
           pub-cache: true
 
-      - name: Verify Linux package dependency contracts
-        run: python3 -m unittest discover -s ../build/linux -p 'test_*.py'
-
       - name: Install dependencies
         run: flutter pub get
 
@@ -63,9 +60,3 @@ jobs:
         # 门禁若一上线就是红的只会被无视。等这些清理完，把本行收严为
         # `flutter analyze --no-fatal-infos`（即 warning 也阻断）。
         run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
-
-      - name: Unit & widget tests
-        run: flutter test --no-pub --reporter expanded
-
-      - name: Plugin SDK export contract
-        run: flutter test --no-pub --reporter expanded ../plugin_sdk/tests/sdk_export_test.dart

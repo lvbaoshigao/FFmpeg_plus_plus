@@ -510,7 +510,10 @@ Future<DownloadResult> _downloadUpdateWithResult(
   // 直接拼进路径会写到 update/ 之外；这里做净化并退回一个固定名字。
   final rawName = uri.pathSegments.isEmpty ? '' : uri.pathSegments.last;
   final fileName = _safeDownloadName(rawName);
-  final savePath = '${dir.path}$_s$fileName';
+  // Each result must keep the exact bytes it verified, even when a retry or
+  // concurrent download has the same filename. Cleanup owns only this directory.
+  final downloadDirectory = dir.createTempSync('download-');
+  final savePath = '${downloadDirectory.path}$_s$fileName';
 
   final warnings = <String>[];
   var verified = false;
@@ -596,9 +599,9 @@ Future<DownloadResult> _downloadUpdateWithResult(
         await sink.close();
       } catch (_) {}
     }
-    if (file.existsSync()) {
+    if (downloadDirectory.existsSync()) {
       try {
-        file.deleteSync();
+        downloadDirectory.deleteSync(recursive: true);
       } catch (_) {}
     }
     rethrow;

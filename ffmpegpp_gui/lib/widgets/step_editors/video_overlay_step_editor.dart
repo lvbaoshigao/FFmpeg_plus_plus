@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../services/file_picker_gate.dart';
+import '../toast.dart';
 import 'editor_kit.dart';
 
 /// 画面叠加：把一张图片（水印 / Logo）叠到画面指定位置。
@@ -34,13 +36,25 @@ class _VideoOverlayStepEditorState extends State<VideoOverlayStepEditor> with St
   }
 
   Future<void> _pickOverlay() async {
-    final picked = await FilePicker.pickFile(
-      type: FileType.custom,
-      allowedExtensions: ['png', 'jpg', 'jpeg', 'bmp', 'webp', 'gif'],
-    );
-    if (picked?.path == null) return;
-    if (!mounted) return;
-    update('overlay_path', picked!.path!);
+    final params = p;
+    try {
+      final picked = await FilePickerGate.run<PlatformFile?>(
+        () => FilePicker.pickFile(
+          type: FileType.custom,
+          allowedExtensions: ['png', 'jpg', 'jpeg', 'bmp', 'webp', 'gif'],
+        ),
+      );
+      if (!mounted || !identical(params, p) || picked?.path == null) return;
+      update('overlay_path', picked!.path!);
+    } catch (_) {
+      if (mounted && identical(params, p)) {
+        showToast(
+          context,
+          zh ? '无法打开文件选择器，请重试' : 'Could not open file picker. Please retry.',
+          type: ToastType.error,
+        );
+      }
+    }
   }
 
   @override

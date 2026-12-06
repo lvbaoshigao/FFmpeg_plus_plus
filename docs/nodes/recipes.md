@@ -88,6 +88,6 @@
 
 ## 源码核对
 
-实例使用的节点类型见[当前目录](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/models/node_picker_options.dart)，跨媒体端口见[输入类型](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/models/models.dart)，可视化和图片链有[回归测试](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/test/node_picker_test.dart)，条件末步例外见[执行器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/graph_executor.dart)。各字段初值见对应[视频](video.md)、[音频](audio.md)、[图片与通用](image-common.md)参考。
+实例使用的节点类型见[当前目录](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/models/node_picker_options.dart)，跨媒体端口见[输入类型](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/models/models.dart)，条件末步例外见[执行器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/graph_executor.dart)。各字段初值见对应[视频](video.md)、[音频](audio.md)、[图片与通用](image-common.md)参考。
 
 [上一节：保存与交换](saving.md) · [返回本章目录](index.md)

@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart'
+    show MissingPluginException, PlatformException;
 import 'package:flutter_ai_sdk/flutter_ai_sdk.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
@@ -124,14 +126,34 @@ final class AiChatAttachments {
 
   static Future<void> discard(AiChatAttachment attachment) async {
     if (!attachment.managed) return;
-    final base = await getApplicationSupportDirectory();
-    final root =
-        '${base.path}${Platform.pathSeparator}ai_attachments${Platform.pathSeparator}';
-    if (!attachment.path.startsWith(root)) return;
     try {
-      await File(attachment.path).delete();
+      final base = await getApplicationSupportDirectory();
+      final root = Directory(
+        '${base.path}${Platform.pathSeparator}ai_attachments',
+      );
+      // Restored attachment metadata is untrusted. Resolve both paths before
+      // checking containment so traversal and linked ancestors cannot escape.
+      if (await FileSystemEntity.type(root.path, followLinks: false) !=
+          FileSystemEntityType.directory) {
+        return;
+      }
+      final rootPath = await root.resolveSymbolicLinks();
+      final filePath = await File(attachment.path).resolveSymbolicLinks();
+      String comparable(String path) =>
+          Platform.isWindows ? path.toLowerCase() : path;
+      if (!comparable(filePath)
+          .startsWith('${comparable(rootPath)}${Platform.pathSeparator}')) {
+        return;
+      }
+      await File(filePath).delete();
     } on FileSystemException {
-      /* Already removed. */
+      /* Already removed or unavailable. */
+    } on PlatformException {
+      /* The platform could not resolve application storage. */
+    } on MissingPluginException {
+      /* The directory plugin is unavailable during cleanup. */
+    } on MissingPlatformDirectoryException {
+      /* The platform did not provide an application storage path. */
     }
   }
 
@@ -225,8 +247,7 @@ final class AiChatAttachments {
       if (block['type'] == 'text') {
         return TextContent(block['text'] as String);
       }
-      final url =
-          (block['image_url'] as Map<String, dynamic>)['url'] as String;
+      final url = (block['image_url'] as Map<String, dynamic>)['url'] as String;
       final match = RegExp(r'^data:(.+?);base64,(.+)$').firstMatch(url);
       if (match != null) {
         return ImageContent.fromBase64(

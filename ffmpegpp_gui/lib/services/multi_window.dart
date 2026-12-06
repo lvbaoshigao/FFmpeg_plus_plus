@@ -227,6 +227,12 @@ class MultiWindowService {
   // Failed close requests retain the ID so editor shutdown can retry them.
   static final Set<String> _pendingDesktopCloses = {};
   static final Map<DetachedPanel, _LinuxPanelProcess> _linuxPanels = {};
+  static final _linuxOpenGenerations = <DetachedPanel, int>{};
+
+  static void _invalidateLinuxOpen(DetachedPanel panel) {
+    _linuxOpenGenerations[panel] = (_linuxOpenGenerations[panel] ?? 0) + 1;
+  }
+
   // Closing entries still own late starts and failed reaps after a quick reopen.
   static final Set<_LinuxPanelProcess> _linuxOwnedPanels = {};
   static ServerSocket? _linuxServer;
@@ -273,6 +279,7 @@ class MultiWindowService {
     _openWindows.clear();
     for (final panel in DetachedPanel.values) {
       _invalidateDesktopOpen(panel);
+      _invalidateLinuxOpen(panel);
     }
     _pendingDesktopCloses.clear();
     _pendingDesktopParks.clear();
@@ -676,6 +683,8 @@ class MultiWindowService {
   }) async {
     if (!supported) return;
     if (_isLinuxForPanelLifecycle) {
+      // Opening can still be awaiting its first IPC listener, before an entry exists.
+      _invalidateLinuxOpen(panel);
       final entries = _linuxOwnedPanels
           .where((entry) => entry.panel == panel)
           .toList();
@@ -738,6 +747,9 @@ class MultiWindowService {
       }
     }
     if (_isLinuxForPanelLifecycle) {
+      for (final panel in DetachedPanel.values) {
+        _invalidateLinuxOpen(panel);
+      }
       try {
         await Future.wait(
           List<_LinuxPanelProcess>.of(_linuxOwnedPanels).map(
@@ -966,14 +978,18 @@ class MultiWindowService {
     required double height,
   }) async {
     final hostGeneration = _linuxHostGeneration;
+    final panelGeneration = _linuxOpenGenerations[panel] ?? 0;
+    bool openIsCurrent() =>
+        hostGeneration == _linuxHostGeneration &&
+        panelGeneration == (_linuxOpenGenerations[panel] ?? 0);
     _LinuxPanelProcess? openingEntry;
     bool current(_LinuxPanelProcess entry) =>
-        hostGeneration == _linuxHostGeneration &&
+        openIsCurrent() &&
         !entry.expectedExit &&
         identical(_linuxPanels[panel], entry);
     try {
       await _ensureLinuxHost();
-      if (hostGeneration != _linuxHostGeneration) return null;
+      if (!openIsCurrent()) return null;
       final existing = _linuxPanels[panel];
       if (existing != null && !existing.expectedExit) {
         openingEntry = existing;

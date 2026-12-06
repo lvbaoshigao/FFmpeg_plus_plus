@@ -292,14 +292,21 @@ class AiGraphEditBatch {
   }
 
   static void validateParams(PipelineNode node) {
-    void number(String key, {double? min, double? max, bool positive = false}) {
+    void number(
+      String key, {
+      double? min,
+      double? max,
+      bool positive = false,
+      bool integer = false,
+    }) {
       final value = node.params[key];
       if (value == null) return;
       if (value is! num ||
           !value.isFinite ||
           (min != null && value < min) ||
           (max != null && value > max) ||
-          (positive && value <= 0)) {
+          (positive && value <= 0) ||
+          (integer && value != value.truncateToDouble())) {
         throw FormatException('Invalid numeric parameter $key: $value');
       }
     }
@@ -329,6 +336,33 @@ class AiGraphEditBatch {
       if (custom != null && custom is! bool) {
         throw const FormatException('custom_speed must be a boolean.');
       }
+    }
+    // These bounds are part of the graph assistant's documented contract.
+    // Reject invalid edits before execution can clamp or replace their values.
+    switch (node.type) {
+      case PipelineStepType.videoFrameRate:
+        number('fps', min: 1, max: 240);
+      case PipelineStepType.videoDeinterlace:
+        number('mode', min: 0, max: 1, integer: true);
+        number('parity', min: -1, max: 1, integer: true);
+      case PipelineStepType.audioVolume:
+        number('volume_db', min: -30, max: 30);
+      case PipelineStepType.audioNormalize:
+        number('target_i', min: -70, max: -5);
+        number('target_tp', min: -9, max: 0);
+        number('target_lra', min: 1, max: 50);
+      case PipelineStepType.audioNoiseGate:
+        number('threshold_db', min: -80, max: 0);
+        number('ratio', min: 1, max: 20);
+      case PipelineStepType.audioDenoise:
+        number('noise_reduction', min: 0.01, max: 97);
+        number('noise_floor', min: -80, max: -20);
+      case PipelineStepType.audioEqualizer:
+        for (final key in const ['bass_db', 'mid_db', 'treble_db']) {
+          number(key, min: -12, max: 12);
+        }
+      default:
+        break;
     }
     for (final key in const ['subtitle_file', 'overlay_input', 'output_dir']) {
       final path = node.params[key];

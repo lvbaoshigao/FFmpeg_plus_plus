@@ -34,27 +34,23 @@
 
 确定性的编译或配置错误不会因重复重试而消失。应先修复配置，再重新执行失败步骤。
 
-## 轻量检查命令
+## 源码与产物检查
 
-仓库提供构建辅助脚本测试，可在不编译整个应用的情况下运行：
-
-```sh
-python3 build/android/test_build_helpers.py BuildHelpers
-```
-
-```powershell
-pwsh -NoProfile -File ./build/windows/test_build_backend.ps1
-```
-
-原生 FPPX 编解码测试为可选目标，可在单独的 CMake 构建目录开启：
+在 GUI 目录解析依赖并静态分析源码：
 
 ```sh
-cmake -S server_cpp -B server_cpp/build_tests -DFFMPEGPP_BUILD_TESTS=ON
-cmake --build server_cpp/build_tests
-ctest --test-dir server_cpp/build_tests --output-on-failure
+cd ffmpegpp_gui
+flutter pub get
+flutter analyze
 ```
 
-这些测试仅覆盖各自范围，不能替代 GUI、真实媒体和目标设备验证。正式发布前还应确认架构、签名、安装包内容、FFmpeg 能力和实际安装结果。
+完成 [Linux 构建](linux.md)后，可在仓库根目录检查现有 x64 bundle 的后端、架构与依赖：
+
+```sh
+python3 build/linux/check_bundle.py --bundle ffmpegpp_gui/build/linux/x64/release/bundle --arch x64
+```
+
+Windows 和 Android 的实际构建步骤分别见 [Windows 构建](windows.md)和 [Android 构建](android.md)。静态分析与产物检查不能替代 GUI、真实媒体和目标设备验证。正式发布前还应确认架构、签名、安装包内容、FFmpeg 能力和实际安装结果。
 
 ## 提交问题时应提供的信息
 

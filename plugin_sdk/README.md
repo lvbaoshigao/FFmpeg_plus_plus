@@ -162,15 +162,9 @@ Package limits: ZIP 16 MiB; total expanded data 32 MiB; each file/module 8 MiB; 
 
 Host I/O limits: 128 KiB content per request before Base64 encoding, 2 MiB per whole invocation, at most 16 uniquely identified requests. Private plugin data is limited to 16 MiB and 256 files. All guest restarts and I/O share one wall-clock time_ms budget. file.read returns {content_base64,bytes}; file.write returns {bytes}; http.get returns {status,content_base64,content_type}. HTTP redirects are not followed and ambient application credentials are not sent. Permission/path errors return host_response.ok=false; timeout, budget exhaustion and cancellation terminate the whole invocation.
 
-Treat plugin data as untrusted. Keep credentials out of packages, declare only necessary capabilities, and handle host I/O rejection. Use the application runtime tests in addition to the Node smoke test before publishing.
+Treat plugin data as untrusted. Keep credentials out of packages, declare only necessary capabilities, and handle host I/O rejection. Validate the package in the actual application runtime as well as with the bundled Node validator before publishing.
 
-## SDK source tests and embedded assets
-
-From the repository root, run the Python tests:
-
-~~~sh
-python3 -m unittest discover -s plugin_sdk/tests -p 'test_*.py' -v
-~~~
+## Embedded SDK assets
 
 After changing reviewed SDK sources, update the source list in `tools/sync_assets.py` when needed, then regenerate and verify the Flutter assets from the repository root:
 
@@ -181,6 +175,6 @@ python3 plugin_sdk/tools/sync_assets.py --check
 
 The synchronizer copies the listed files byte for byte, flattens `/` to `__` for Flutter asset names, and generates `ffmpegpp_gui/assets/plugin_sdk/files.json` with the original SDK paths for ZIP export. Include new headers, example source files, build configurations and self-test suites in the list before synchronization. Edit the SDK sources rather than their generated asset copies.
 
-From `ffmpegpp_gui`, verify the actual ZIP export with `flutter test --no-pub --reporter expanded ../plugin_sdk/tests/sdk_export_test.dart`. A downloaded SDK omits repository-only tests and asset synchronization tools; its bundled examples still compile and run their Node self-tests.
+The application exports the indexed assets as a ZIP from its plugin page. A downloaded SDK omits repository maintenance tools; its bundled examples still compile and run their Node validators.
 
 The SDK sources use the repository's MIT license; see LICENSE.

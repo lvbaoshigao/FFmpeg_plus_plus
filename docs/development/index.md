@@ -60,15 +60,13 @@ WASM 在原生后端进程内的受限运行时中执行，媒体处理则由宿
 cd ffmpegpp_gui
 flutter pub get
 flutter analyze
-flutter test
 ```
 
-原生检查在仓库根目录执行：
+原生共享库构建在仓库根目录执行；Windows 工具链初始化见 [Windows 构建](../build/windows.md)：
 
 ```sh
-cmake -S server_cpp -B server_cpp/build_tests -DFFMPEGPP_BUILD_TESTS=ON
-cmake --build server_cpp/build_tests --parallel
-ctest --test-dir server_cpp/build_tests --output-on-failure
+cmake -S server_cpp -B server_cpp/build -DCMAKE_BUILD_TYPE=Release
+cmake --build server_cpp/build --target ffmpegpp --config Release --parallel
 ```
 
-真实 FFmpeg、FFI、插件及目标平台用例可能需要额外环境；跳过用例须记录原因，纯模型测试不能代替实机验收。插件 SDK 另有[构建与验证流程](../plugins/sdk.md)。文档维护与站点检查见[本地预览](../deployment/local.md)。
+构建后在目标平台实际验证后端连接、短媒体处理和插件启用；涉及 FPPX 时还应检查导入、导出及再次导入。记录工具链、产物版本与未验证范围，构建通过不能代替实机验收。插件 SDK 另有[构建与验证流程](../plugins/sdk.md)。文档维护与站点检查见[本地预览](../deployment/local.md)。

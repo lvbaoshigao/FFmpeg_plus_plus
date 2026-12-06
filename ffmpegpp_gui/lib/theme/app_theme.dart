@@ -46,6 +46,7 @@ class AppTheme {
       fontWeight,
       predictiveBack: predictiveBack,
       glassEffect: glassEffect,
+      useThemeColor: useThemeColor,
     );
   }
 
@@ -72,6 +73,7 @@ class AppTheme {
       fontWeight,
       predictiveBack: predictiveBack,
       glassEffect: glassEffect,
+      useThemeColor: useThemeColor,
     );
   }
 
@@ -134,8 +136,12 @@ class AppTheme {
     int fontWeight, {
     bool predictiveBack = true,
     String glassEffect = 'liquid',
+    bool useThemeColor = true,
   }) {
     scheme = AppDesignTokens.applySurfaces(scheme);
+    final menuSurface = useThemeColor
+        ? AppDesignTokens.menuSurface(scheme)
+        : AppDesignTokens.content(scheme.brightness);
     final isDark = scheme.brightness == Brightness.dark;
     final minimumControl = isMobilePlatform
         ? AppDesignTokens.minimumTouchTarget
@@ -477,14 +483,13 @@ class AppTheme {
               side: BorderSide(color: scheme.outlineVariant.withAlpha(70)),
             ),
           ),
-          surfaceTintColor: WidgetStatePropertyAll(scheme.surface),
+          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
           elevation: const WidgetStatePropertyAll(10),
           padding: const WidgetStatePropertyAll(
             EdgeInsets.symmetric(vertical: 8),
           ),
-          // 与 OptionMenuBar / AppDropdown 的浮层同色：统一用 surface，
-          // 不再混用 surfaceContainerHighest（深色下会偏亮、和自定义面板不一致）。
-          backgroundColor: WidgetStatePropertyAll(scheme.surface),
+          // Match the shared theme menu instead of the neutral page surface.
+          backgroundColor: WidgetStatePropertyAll(menuSurface),
           shadowColor: WidgetStatePropertyAll(
             Colors.black.withAlpha(isDark ? 80 : 30),
           ),
@@ -501,7 +506,7 @@ class AppTheme {
       // 凡是显式传了 constraints 的按钮都必须带上 maxWidth，否则会覆盖掉
       // 默认的 280 上限，菜单就会按最长条目无限撑宽（见各页面注释）。
       popupMenuTheme: PopupMenuThemeData(
-        color: AppDesignTokens.contentHigh(scheme.brightness),
+        color: menuSurface,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         elevation: 10,

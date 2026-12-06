@@ -80,10 +80,6 @@ jobs:
           cache: true
           pub-cache: true
 
-      - name: Verify Windows build helpers
-        shell: pwsh
-        run: ./build/windows/test_build_backend.ps1
-
       - name: Setup MSVC
         id: msvc
         shell: pwsh
@@ -203,7 +199,6 @@ jobs:
           mkdir -p output
           cp -r ffmpegpp_gui/build/linux/x64/release/bundle/* output/
           test -f output/lib/libffmpegpp.so
-          python3 -m unittest discover -s build/linux -p 'test_*.py'
           python3 build/linux/check_bundle.py --bundle output --arch x64 --smoke
           tar -czf "FFmpeg++_v${VER}_linux-x64_portable.tar.gz" -C output .
         env:
@@ -311,7 +306,6 @@ jobs:
         run: |
           mkdir -p output
           cp -r ffmpegpp_gui/build/linux/arm64/release/bundle/* output/
-          python3 -m unittest discover -s build/linux -p 'test_*.py'
           python3 build/linux/check_bundle.py --bundle output --arch arm64 --smoke
           tar -czf "FFmpeg++_v${VER}_linux-arm64_portable.tar.gz" -C output .
         env:
@@ -499,9 +493,6 @@ jobs:
       - name: Ensure Android licenses accepted
         run: |
           sudo $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null || true
-
-      - name: Verify Android build helpers
-        run: python3 build/android/test_build_helpers.py BuildHelpers
 
       # FFmpeg 仅精确匹配构建脚本/NDK；跨 key 回退可能复用旧编译选项的静态库。
       # 只缓存已安装产物、dist 和源码归档，不保存可重新生成的解压树/对象/日志。

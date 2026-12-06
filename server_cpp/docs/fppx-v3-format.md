@@ -1,6 +1,6 @@
 # FPPX V3 二进制格式规范
 
-状态：2026-12-03，实现与本轮约定范围内的定向集成回归已完成。本页按当前 [格式常量](../src/fppx3_format.h)、[编解码](../src/fppx3.cpp)、[CBOR 预检](../src/fppx3_cbor.cpp) 与 [结构校验](../src/fppx_validate.cpp) 核对；验证记录及 GUI 测试边界见第 9 节与[交付审计记录](fppx-next-format-audit-plan.md)。软件版本声明不代表已发布安装包。
+状态：2026-12-03 的 V3 格式实现。本页按当前 [格式常量](../src/fppx3_format.h)、[编解码](../src/fppx3.cpp)、[CBOR 预检](../src/fppx3_cbor.cpp) 与 [结构校验](../src/fppx_validate.cpp) 核对；构建与功能验证入口见第 9 节。软件版本声明不代表已发布安装包。
 
 ## 1. 软件版本与文件版本
 
@@ -184,18 +184,20 @@ CBOR 解析前按编码长度的 4 倍及每个值/映射键 512 字节预先计
 
 旧软件不能假定能读 V3。V2 已经丢失的连接 ID、未知模块或额外字段无法通过升级恢复。本轮不提供自动 V3→V2 无损降级；不增加子图、多路合流、资源打包、参数 schema 生成器或 revision 冲突协议。
 
-## 9. 验证记录
+## 9. 构建与功能验证
 
-源码布局、加密/认证顺序、CBOR 值域、V2/V3 只读诊断、全部写出器保护、预算与提交路径已逐项静态核对。编解码分块已冻结接口/布局/预算，并回报以下 Release 构建及回归：
+从仓库根目录构建编解码所在的生产共享库；以下配置关闭插件运行时，仅用于检查编解码构建：
 
 ```sh
-cmake -S server_cpp -B build/fppx3-codec -DFFMPEGPP_BUILD_TESTS=ON -DFFMPEGPP_ENABLE_PLUGINS=OFF -DCMAKE_BUILD_TYPE=Release
-ctest --test-dir build/fppx3-codec -R '^fppx3_test$' --output-on-failure
-ctest --test-dir build/fppx3-codec -R '^(fppx_test|fppx_import_memory_test|plugin_graph_validation_test)$' --parallel 2 --output-on-failure
+cmake -S server_cpp -B server_cpp/build-fppx3 -DFFMPEGPP_ENABLE_PLUGINS=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build server_cpp/build-fppx3 --target ffmpegpp --config Release --parallel
 ```
 
-四个目标 fppx3_test、fppx_test、fppx_import_memory_test、plugin_graph_validation_test 编译通过；V3 目标 1/1 通过（20.15 秒），兼容批次含样例 fixture 共 4/4 通过（10.57 秒），其中导入预算 108 项检查、插件图元数据 22 项。以上由编解码分块执行并回报，配置关闭插件运行时，不等同真实插件/目标平台验收。
+构建后通过本页第 6 节的原生 API 或应用中的配置导入导出功能检查：
 
-独立 C++ QA 已从干净配置与构建开始，均退出 0。最终 `cmake --build build/fppx3-codec --target fppx3_adversarial_test -j2` 退出 0；`ctest --test-dir build/fppx3-codec -R '^fppx3_adversarial_test$' --output-on-failure` 为 1/1 通过（2.03 秒），直接运行报告 69 项通过、0 失败。覆盖类型化 CBOR/值域限制、required/optional 模块和能力、整 body 加密、坏 wire、V2 golden 与未知模块/属性只读迁移，以及 params/type_id/gateType。冻结后核心无修改，独立检查未发现核心缺陷。
+1. 分别导入 legacy、V2 和 V3 文件，再导出 V3 并重新导入，比较完整图、快速参数、介绍及额外字段的语义。
+2. 对 AES-128/AES-256 文件核对正确口令往返、错误口令与损坏文件的拒绝行为。
+3. 核对未知 optional 信息的只读诊断、未知 required 信息的拒绝，以及只读内容不能被有损写回。
+4. 核对预算超限、取消和提交失败时的错误与旧目标保留；这些格式检查与真实媒体执行分别进行。
 
-本轮 GUI/API 新增定向回归共 23 项有成功执行证据：格式 5、持久化 3、更新追踪 2、崩溃报告服务 8、崩溃报告页面 5。首次组合 runner 因 persistence 测试 fixture 的 helper 声明顺序编译问题退出 1（其余四个文件 20 项通过）；修复测试 fixture 后 persistence 单独 3/3、exit 0。详细命令和 analyzer 结果见[交付审计记录第 8 节](fppx-next-format-audit-plan.md)。格式测试使用 BackendClient native API stub；持久化用例执行真实页面与草稿文件 I/O，但保存回调和库/应用状态由 test double 控制；不构成 GUI↔C++ 进程 E2E。最终 39 文件静态分析退出 1，0 error、0 warning、9 style/info（5 条 HEAD 已有，4 条为任务范围非阻断提示）；不声称 analyzer exit 0 或零诊断。未重建或发布任何目标平台安装包，C++/Flutter 测试通过也不替代平台安装器验收。
+记录实际使用的后端版本、构建配置和验证范围。启用真实插件时须使用包含插件运行时的后端；构建或格式往返通过不能替代 GUI、媒体处理与各平台安装器验收。

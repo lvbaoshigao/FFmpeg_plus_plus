@@ -1,10 +1,12 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../services/file_picker_gate.dart';
 import '../../theme/app_control_style.dart';
 import '../app_alert_dialog.dart';
 import '../app_slider.dart';
 import '../font_picker.dart';
+import '../toast.dart';
 import 'editor_kit.dart';
 
 class SubtitleStepEditor extends ParamsStepEditor {
@@ -53,17 +55,30 @@ class _SubtitleStepEditorState extends State<SubtitleStepEditor>
   }
 
   Future<void> _pickSubtitleFile() async {
-    final picked = await FilePicker.pickFile(
-      type: FileType.custom,
-      allowedExtensions: ['srt', 'ass', 'ssa', 'sub', 'vtt'],
-    );
-    if (picked?.path == null) return;
-    if (!mounted) return;
-    update('subtitle_file', picked!.path!);
+    final params = p;
+    try {
+      final picked = await FilePickerGate.run<PlatformFile?>(
+        () => FilePicker.pickFile(
+          type: FileType.custom,
+          allowedExtensions: ['srt', 'ass', 'ssa', 'sub', 'vtt'],
+        ),
+      );
+      if (!mounted || !identical(params, p) || picked?.path == null) return;
+      update('subtitle_file', picked!.path!);
+    } catch (_) {
+      if (mounted && identical(params, p)) {
+        showToast(
+          context,
+          zh ? '无法打开文件选择器，请重试' : 'Could not open file picker. Please retry.',
+          type: ToastType.error,
+        );
+      }
+    }
   }
 
   void _pickColor(String key) {
-    final current = _hexToColor(p[key] as String? ?? '#FFFFFF');
+    final params = p;
+    final current = _hexToColor(params[key] as String? ?? '#FFFFFF');
     showDialog(
       context: context,
       animationStyle: MediaQuery.disableAnimationsOf(context)
@@ -73,6 +88,7 @@ class _SubtitleStepEditorState extends State<SubtitleStepEditor>
         initialColor: current,
         isZh: widget.isZh,
         onPicked: (color) {
+          if (!mounted || !identical(params, p)) return;
           update(key, _colorToHex(color));
         },
       ),

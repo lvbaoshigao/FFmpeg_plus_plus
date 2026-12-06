@@ -36,20 +36,6 @@ the source list. The build tool automatically discovers `selftest.json`; use
 `--test-cases` for an explicit suite. The suite covers all three nodes, typed
 parameter failures, unknown IDs, host capability failures and old media fields.
 
-Repository-only regression tests run from the repository root (they are not
-included in an exported SDK):
-
-```sh
-python3 -m unittest plugin_sdk.tests.test_media_toolkit -v
-```
-
-The resulting fixtures can also be replayed by the native WAMR regression runner:
-
-```sh
-FFMPEGPP_PLUGIN_RUNTIME_TEST=/path/to/plugin_runtime_test \
-  python3 -m unittest plugin_sdk.tests.test_media_toolkit -v
-```
-
 ## Source responsibilities
 
 - `plugin.cpp` uses the bounded JSON and FFmpeg SDK helpers for envelope/type

@@ -1613,8 +1613,9 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> addContainerFromFolder(String dirPath) async {
+    if (_disposed) return;
     final dir = Directory(dirPath);
-    if (!await dir.exists()) return;
+    if (!await dir.exists() || _disposed) return;
     final exts = {
       ...kImageExts,
       'mp4',
@@ -1634,11 +1635,12 @@ class AppState extends ChangeNotifier {
     // 异步遍历：大目录（数千文件）下 listSync() 会同步阻塞 UI isolate。
     final files = <String>[];
     await for (final f in dir.list()) {
+      if (_disposed) return;
       if (f is! File) continue;
       final ext = f.path.split('.').last.toLowerCase();
       if (exts.contains(ext)) files.add(f.path);
     }
-    if (files.isEmpty) return;
+    if (_disposed || files.isEmpty) return;
     files.sort();
     final name = dirPath.split('/').last.split('\\').last;
     await addContainer(name, files);
@@ -2104,8 +2106,10 @@ class AppState extends ChangeNotifier {
     final hasCompression = plans.any(
       (plan) => plan.steps.any((step) => step.action == 'media_compress'),
     );
+    // Removed entries retain their output ownership until their run settles.
     final reservedOutputs = hasCompression
         ? _tasks
+              .followedBy(_runInputs.values)
               .expand(
                 (task) =>
                     _pipelineOutputPaths(task.pipelineCalls, task.outputPath),
@@ -2172,7 +2176,7 @@ class AppState extends ChangeNotifier {
       if (visualizesAudio && !hasCompression) {
         final reserved = AudioVisualization.uniqueOutput(
           effectiveOutput,
-          _tasks.map((task) => task.outputPath),
+          _tasks.followedBy(_runInputs.values).map((task) => task.outputPath),
         );
         final last = calls.lastWhere((call) => call.action != '_cleanup');
         if (last.params['output'] is String) {
@@ -5735,7 +5739,7 @@ class AppState extends ChangeNotifier {
           }
           _activeMcpRequests++;
           unawaited(
-            _handleMcpRequest(req)
+            _handleMcpRequest(req, generation)
                 .whenComplete(() => _activeMcpRequests--)
                 .catchError(
                   (Object error) => _closeFailedMcpResponse(req, error),
@@ -5830,7 +5834,10 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> _handleMcpRequest(HttpRequest req) async {
+  bool _isCurrentMcpRequest(int generation) =>
+      !_disposed && generation == _mcpServerGeneration && _mcpServer != null;
+
+  Future<void> _handleMcpRequest(HttpRequest req, int generation) async {
     final span = diagnosticTrace.begin(
       'mcp.request',
       details: {
@@ -5844,7 +5851,7 @@ class AppState extends ChangeNotifier {
       },
     );
     try {
-      await _handleMcpRequestBody(req, span);
+      await _handleMcpRequestBody(req, span, generation);
       span?.finish(
         success: req.response.statusCode < 400,
         details: {'httpStatus': req.response.statusCode},
@@ -5858,7 +5865,12 @@ class AppState extends ChangeNotifier {
   Future<void> _handleMcpRequestBody(
     HttpRequest req,
     DiagnosticSpan? span,
+    int generation,
   ) async {
+    if (!_isCurrentMcpRequest(generation)) {
+      await req.response.close();
+      return;
+    }
     addLog('[MCP] ${req.method} ${req.uri.path}', category: 'info');
     if (req.method != 'POST') {
       req.response
@@ -5924,6 +5936,11 @@ class AppState extends ChangeNotifier {
         }
         all.add(chunk);
       }
+      // The body may finish after stop/dispose or a newer server starts.
+      if (!_isCurrentMcpRequest(generation)) {
+        await req.response.close();
+        return;
+      }
       if (tooBig) {
         req.response
           ..statusCode = HttpStatus.badRequest
@@ -5971,6 +5988,11 @@ class AppState extends ChangeNotifier {
         }
         final responses = <Map<String, dynamic>>[];
         for (final item in decoded) {
+          // A preceding async tool must not release the rest of an old batch.
+          if (!_isCurrentMcpRequest(generation)) {
+            await req.response.close();
+            return;
+          }
           if (item is Map<String, dynamic>) {
             final r = await _handleMcpJsonRpcItem(item);
             if (r != null) responses.add(r);

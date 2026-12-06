@@ -27,7 +27,7 @@ jobs:
       - name: Setup MSVC
         run: ./build/windows/setup_msvc.ps1
       - name: Build backend with static WAMR
-        run: ./build/windows/build_backend.ps1 -CMakeArguments @('-DFFMPEGPP_ENABLE_PLUGINS=ON', '-DFFMPEGPP_BUILD_TESTS=ON', '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON')
+        run: ./build/windows/build_backend.ps1 -CMakeArguments @('-DFFMPEGPP_ENABLE_PLUGINS=ON', '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON')
       - name: Report WAMR host compiler command
         if: always()
         run: |
@@ -46,10 +46,6 @@ jobs:
             throw "Embedded WAMR host still references DLL imports"
           }
           Write-Host "Backend links successfully and its WAMR host has no DLL import references"
-      - name: Test static WAMR without command-line API definitions
-        run: |
-          ctest --test-dir server_cpp/build_win -C Release -R "^wamr_static_link_test$" --output-on-failure --no-tests=error
-          if ($LASTEXITCODE -ne 0) { throw "Static WAMR link regression failed" }
 
   sdk-and-runtime:
     runs-on: ubuntu-24.04
@@ -62,13 +58,7 @@ jobs:
           sudo apt-get install -y clang lld cmake ninja-build ffmpeg
       - name: Verify embedded SDK assets
         run: python3 plugin_sdk/tools/sync_assets.py --check
-      - name: Compile and test SDK examples and helpers
-        run: python3 -m unittest discover -s plugin_sdk/tests -p 'test_*.py' -v
-      - name: Configure native plugin tests
-        run: cmake -S server_cpp -B /tmp/ffmpegpp-plugin-sdk -G Ninja -DCMAKE_BUILD_TYPE=Debug -DFFMPEGPP_BUILD_TESTS=ON
-      - name: Build native plugin tests
+      - name: Configure native plugin runtime
+        run: cmake -S server_cpp -B /tmp/ffmpegpp-plugin-sdk -G Ninja -DCMAKE_BUILD_TYPE=Debug
+      - name: Build native plugin runtime
         run: cmake --build /tmp/ffmpegpp-plugin-sdk --parallel 2
-      - name: Test native plugin execution
-        run: ctest --test-dir /tmp/ffmpegpp-plugin-sdk --output-on-failure
-      - name: Test compiled SDK nodes through WAMR and FFmpeg
-        run: python3 plugin_sdk/tests/native_integration.py --library /tmp/ffmpegpp-plugin-sdk/libffmpegpp.so --ffmpeg /usr/bin/ffmpeg

@@ -1749,12 +1749,19 @@ ai.BaseProvider createRobustAiProvider(
 /// 配对不拆开；若设置 inputTokenLimit，则每次发送前按完整回合丢弃旧历史，
 /// 当前工具整轮放不下时显式停止。避免 SDK 每追加一条消息就全量重估的 O(n²) 开销。
 class UntrimmedAiContext extends ai.ContextManager {
-  UntrimmedAiContext({super.systemPrompt, this.inputTokenLimit})
-    : super(maxTokens: 0x3fffffff, reservedTokens: 0);
+  UntrimmedAiContext({
+    super.systemPrompt,
+    this.inputTokenLimit,
+    this.systemPromptBuilder,
+  }) : super(maxTokens: 0x3fffffff, reservedTokens: 0);
 
   /// Applied before every network round, including tool and continuation rounds.
   /// Never split the current turn's assistant calls from their real results.
   final int? inputTokenLimit;
+
+  /// Read once per request to refresh canvas state before pairing and budgeting.
+  /// Replaces system messages in the request only; stored history is untouched.
+  final String Function()? systemPromptBuilder;
 
   @override
   void addMessage(ai.Message message) => conversation.addMessage(message);
@@ -1763,7 +1770,16 @@ class UntrimmedAiContext extends ai.ContextManager {
   /// 之后每一次发送都失败（对话「断掉」）。
   @override
   List<ai.Message> getMessagesForRequest() {
-    final messages = repairToolMessageSequence(conversation.allMessages);
+    final stored = conversation.allMessages;
+    final buildPrompt = systemPromptBuilder;
+    final messages = repairToolMessageSequence(
+      buildPrompt == null
+          ? stored
+          : [
+              ai.Message.system(buildPrompt()),
+              ...stored.where((m) => m.role != ai.MessageRole.system),
+            ],
+    );
     final limit = inputTokenLimit;
     if (limit == null) return messages;
     final system = messages

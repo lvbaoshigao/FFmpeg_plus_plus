@@ -31,7 +31,6 @@ Validation from `ffmpegpp_gui/`:
 ```text
 flutter pub get --offline
 flutter analyze --no-pub
-flutter test --no-pub
 flutter build windows --release --no-pub
 ```
 

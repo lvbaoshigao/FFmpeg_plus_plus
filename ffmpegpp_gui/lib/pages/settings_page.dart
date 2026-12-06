@@ -27,6 +27,7 @@ import '../services/cache_cleanup.dart';
 import '../services/diagnostic_trace.dart';
 import '../services/directory_picker.dart';
 import '../services/ffmpeg_installer.dart';
+import '../services/file_picker_gate.dart';
 import '../services/progress_feature_availability.dart';
 // 高刷新率开关的即时生效（Android 专用，见 services/refresh_rate.dart）
 import '../services/refresh_rate.dart';
@@ -44,6 +45,7 @@ import '../theme/settings_typography.dart';
 import '../widgets/adaptive_top_bar.dart';
 import '../widgets/app_alert_dialog.dart';
 import '../widgets/app_card.dart';
+import '../widgets/app_search_field.dart';
 import '../widgets/app_slider.dart';
 import '../widgets/cache_cleanup_dialog.dart';
 import '../widgets/ffmpeg_status_panel.dart';
@@ -1443,68 +1445,74 @@ class _SettingsPageState extends State<SettingsPage> {
           backgroundColor: Colors.transparent,
           body: Column(
             children: [
-              AdaptiveTopBar(
-                expandedBuilder: (_) => GlassTopBar(
-                  title: Text(s.settingsTitle),
-                  center: _searchField(scheme, s),
-                ),
-                compactBuilder: (_) => _buildMobileTopBar(s, scheme),
+              // Desktop retains one responsive input tree across window sizes.
+              // GlassTopBar reflows the search below the title when necessary.
+              GlassTopBar(
+                title: Text(s.settingsTitle),
+                center: _searchField(scheme, s),
               ),
               Expanded(
                 // Keep the detail subtree in the same slot when resizing.
-                child: Flex(
-                  direction: MediaQuery.sizeOf(context).width < 700
-                      ? Axis.vertical
-                      : Axis.horizontal,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (MediaQuery.sizeOf(context).width < 700)
-                      _buildCompactSectionNav(
-                        hitsBySection,
-                        searching,
-                        scheme,
-                        state,
-                      )
-                    else
-                      _buildSectionNav(hitsBySection, searching, scheme, state),
-                    Expanded(
-                      // Animate only the live pane; never retain an outgoing
-                      // glass surface or a second set of card GlobalKeys.
-                      child: TweenAnimationBuilder<double>(
-                        key: ValueKey(
-                          'settings_detail_${searching ? 'search' : selectedSec.id}',
+                child: LayoutBuilder(
+                  builder: (context, constraints) => Flex(
+                    direction: constraints.maxWidth < 700
+                        ? Axis.vertical
+                        : Axis.horizontal,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (constraints.maxWidth < 700)
+                        _buildCompactSectionNav(
+                          hitsBySection,
+                          searching,
+                          scheme,
+                          state,
+                        )
+                      else
+                        _buildSectionNav(
+                          hitsBySection,
+                          searching,
+                          scheme,
+                          state,
                         ),
-                        tween: Tween(
-                          begin: MediaQuery.disableAnimationsOf(context)
-                              ? 1
-                              : 0,
-                          end: 1,
-                        ),
-                        duration: _sectionTransitionDuration,
-                        curve: Curves.easeOutCubic,
-                        builder: (context, progress, child) =>
-                            Transform.translate(
-                              offset: Offset(0, 6 * (1 - progress)),
-                              child: child,
-                            ),
-                        child: searching
-                            ? (hitsBySection.isEmpty
-                                  ? _emptyState(scheme, s)
-                                  : _buildSearchResults(
-                                      hitsBySection,
-                                      context,
-                                      state,
-                                      scheme,
-                                    ))
-                            : _buildSectionPane(
-                                selectedSec,
-                                context,
-                                state,
-                                scheme,
+                      Expanded(
+                        // Animate only the live pane; never retain an outgoing
+                        // glass surface or a second set of card GlobalKeys.
+                        child: TweenAnimationBuilder<double>(
+                          key: ValueKey(
+                            'settings_detail_${searching ? 'search' : selectedSec.id}',
+                          ),
+                          tween: Tween(
+                            begin: MediaQuery.disableAnimationsOf(context)
+                                ? 1
+                                : 0,
+                            end: 1,
+                          ),
+                          duration: _sectionTransitionDuration,
+                          curve: Curves.easeOutCubic,
+                          builder: (context, progress, child) =>
+                              Transform.translate(
+                                offset: Offset(0, 6 * (1 - progress)),
+                                child: child,
                               ),
+                          child: searching
+                              ? (hitsBySection.isEmpty
+                                    ? _emptyState(scheme, s)
+                                    : _buildSearchResults(
+                                        hitsBySection,
+                                        context,
+                                        state,
+                                        scheme,
+                                      ))
+                              : _buildSectionPane(
+                                  selectedSec,
+                                  context,
+                                  state,
+                                  scheme,
+                                ),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -2248,71 +2256,17 @@ class _SettingsPageState extends State<SettingsPage> {
     child: LayoutBuilder(
       builder: (ctx, cons) => ConstrainedBox(
         constraints: BoxConstraints(
-          maxWidth: math.min(320.0, cons.maxWidth * 0.75),
+          maxWidth: math.min(320.0, cons.maxWidth),
           minHeight: AppDesignTokens.minimumTouchTarget,
         ),
-        child: TextField(
-          key: const ValueKey('settings_search_field'),
+        child: AppSearchField(
+          fieldKey: const ValueKey('settings_search_field'),
           controller: _searchCtrl,
           focusNode: _searchFocus,
-          style: TextStyle(fontSize: 13, color: scheme.onSurface),
-          textInputAction: TextInputAction.search,
-          onTapOutside: (_) => _searchFocus.unfocus(),
-          textAlignVertical: TextAlignVertical.center,
+          hint: s.setSearchHint,
+          clearLabel: s.setClearSearch,
           onChanged: (v) => setState(() => _query = v),
-          decoration: InputDecoration(
-            hintText: s.setSearchHint,
-            hintStyle: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
-            isDense: true,
-            visualDensity: VisualDensity.standard,
-            filled: true,
-            fillColor: AppDesignTokens.input(scheme.brightness),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: AppDesignTokens.spacing12,
-              vertical: AppDesignTokens.spacing8,
-            ),
-            prefixIcon: Icon(
-              Icons.search,
-              size: 17,
-              color: scheme.onSurfaceVariant,
-            ),
-            prefixIconConstraints: const BoxConstraints(
-              minWidth: AppDesignTokens.minimumTouchTarget,
-              minHeight: AppDesignTokens.minimumTouchTarget,
-            ),
-            suffixIcon: _query.isEmpty
-                ? null
-                : IconButton(
-                    icon: Icon(Icons.close, size: 15, color: scheme.outline),
-                    tooltip: s.setClearSearch,
-                    onPressed: _clearSearch,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(
-                      minWidth: AppDesignTokens.minimumTouchTarget,
-                      minHeight: AppDesignTokens.minimumTouchTarget,
-                    ),
-                    visualDensity: VisualDensity.standard,
-                  ),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(19),
-              borderSide: BorderSide(
-                color: scheme.outlineVariant.withAlpha(70),
-              ),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(19),
-              borderSide: BorderSide(
-                color: scheme.outlineVariant.withAlpha(70),
-              ),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(19),
-              borderSide: BorderSide(
-                color: scheme.primary.withAlpha(160),
-                width: 1.4,
-              ),
-            ),
-          ),
+          onClear: _clearSearch,
         ),
       ),
     ),
@@ -2502,7 +2456,7 @@ class _SettingsSubPageShell extends StatelessWidget {
                   top:
                       (compact
                           ? ImmersiveTopBar.insetOf(context)
-                          : GlassTopBar.defaultExtent) +
+                          : GlassTopBar.extentOf(context)) +
                       4,
                   bottom: 48,
                 ),
@@ -4462,15 +4416,17 @@ Future<void> _pickBackground(BuildContext ctx, AppState state) async {
   final logical = view.physicalSize / dpr;
   final maxW = (logical.width * dpr).ceil();
   final maxH = (logical.height * dpr).ceil();
-  final file = await FilePicker.pickFile(
-    type: FileType.custom,
-    allowedExtensions: ['jpg', 'jpeg', 'png', 'bmp', 'webp'],
-  );
-  if (file == null) return;
-  // v13 起 path 由 uri.scheme 推导：只有 file:// 才给真实路径，
-  // content:// 这类 SAF URI 天然为 null，不必再比较字符串前缀。
-  final path = file.path;
   try {
+    final file = await FilePickerGate.run<PlatformFile?>(
+      () => FilePicker.pickFile(
+        type: FileType.custom,
+        allowedExtensions: ['jpg', 'jpeg', 'png', 'bmp', 'webp'],
+      ),
+    );
+    if (file == null || !ctx.mounted) return;
+    // v13 起 path 由 uri.scheme 推导：只有 file:// 才给真实路径，
+    // content:// 这类 SAF URI 天然为 null，不必再比较字符串前缀。
+    final path = file.path;
     final previousPath = state.config.backgroundImage;
     final String? saved;
     if (path == null) {
@@ -5037,8 +4993,20 @@ Widget _buildOutput(BuildContext ctx, AppState state) {
       cfg.defaultOutputDir,
       (v) => state.updateConfig((c) => c..defaultOutputDir = v),
       () async {
-        final d = await pickLocalDirectory();
-        if (d != null) state.updateConfig((c) => c..defaultOutputDir = d);
+        try {
+          final d = await pickLocalDirectory();
+          if (d != null && ctx.mounted) {
+            state.updateConfig((c) => c..defaultOutputDir = d);
+          }
+        } catch (_) {
+          if (ctx.mounted) {
+            showToast(
+              ctx,
+              s.isZh ? '无法选择目录，请重试' : 'Could not select directory. Please retry.',
+              type: ToastType.error,
+            );
+          }
+        }
       },
     ),
     const SizedBox(height: 8),
@@ -5048,8 +5016,20 @@ Widget _buildOutput(BuildContext ctx, AppState state) {
       cfg.intermediateDir,
       (v) => state.updateConfig((c) => c..intermediateDir = v),
       () async {
-        final d = await pickLocalDirectory();
-        if (d != null) state.updateConfig((c) => c..intermediateDir = d);
+        try {
+          final d = await pickLocalDirectory();
+          if (d != null && ctx.mounted) {
+            state.updateConfig((c) => c..intermediateDir = d);
+          }
+        } catch (_) {
+          if (ctx.mounted) {
+            showToast(
+              ctx,
+              s.isZh ? '无法选择目录，请重试' : 'Could not select directory. Please retry.',
+              type: ToastType.error,
+            );
+          }
+        }
       },
     ),
     Padding(
@@ -5997,8 +5977,20 @@ Widget _buildDebug(BuildContext ctx, AppState state) {
         cfg.logSavePath,
         (v) => state.updateConfig((c) => c..logSavePath = v),
         () async {
-          final d = await pickLocalDirectory();
-          if (d != null) state.updateConfig((c) => c..logSavePath = d);
+          try {
+            final d = await pickLocalDirectory();
+            if (d != null && ctx.mounted) {
+              state.updateConfig((c) => c..logSavePath = d);
+            }
+          } catch (_) {
+            if (ctx.mounted) {
+              showToast(
+                ctx,
+                s.isZh ? '无法选择目录，请重试' : 'Could not select directory. Please retry.',
+                type: ToastType.error,
+              );
+            }
+          }
         },
       ),
     Align(
@@ -7025,11 +7017,25 @@ Future<void> _pickFont(BuildContext ctx, AppState state) async {
   // Android：SAF/content:// URI 常常拿不到真实磁盘路径（path 为 null），
   // 必须同时取内存字节兜底 —— 之前只认 path，HyperOS/MIUI 上会出现
   // 「选了字体却毫无反应」的静默失败。
-  final picked = await FilePicker.pickFile(
-    type: FileType.custom,
-    allowedExtensions: ['ttf', 'otf'],
-  );
-  if (picked == null) return;
+  final PlatformFile? picked;
+  try {
+    picked = await FilePickerGate.run<PlatformFile?>(
+      () => FilePicker.pickFile(
+        type: FileType.custom,
+        allowedExtensions: ['ttf', 'otf'],
+      ),
+    );
+  } catch (error) {
+    if (ctx.mounted) {
+      showToast(
+        ctx,
+        isZh ? '字体加载失败: $error' : 'Font load failed: $error',
+        type: ToastType.error,
+      );
+    }
+    return;
+  }
+  if (picked == null || !ctx.mounted) return;
   final fileName = picked.name;
   if (!fileName.toLowerCase().endsWith('.ttf') &&
       !fileName.toLowerCase().endsWith('.otf')) {
@@ -7076,6 +7082,7 @@ Future<void> _pickFont(BuildContext ctx, AppState state) async {
     final fontLoader = FontLoader(fontName);
     fontLoader.addFont(Future.value(ByteData.sublistView(bytes)));
     await fontLoader.load();
+    if (!ctx.mounted) return;
     state.updateConfig((c) => c..fontFamily = fontName);
     if (ctx.mounted) {
       showToast(
@@ -7813,10 +7820,12 @@ class _FfmpegCardState extends State<_FfmpegCard> {
     final isZh = state.config.language == 'zh';
     setState(() => _checking = true);
     try {
-      final picked = await FilePicker.pickFile(
-        type: Platform.isWindows ? FileType.custom : FileType.any,
-        allowedExtensions: Platform.isWindows ? ['exe'] : null,
-        dialogTitle: isZh ? '选择 ffmpeg' : 'Select ffmpeg',
+      final picked = await FilePickerGate.run<PlatformFile?>(
+        () => FilePicker.pickFile(
+          type: Platform.isWindows ? FileType.custom : FileType.any,
+          allowedExtensions: Platform.isWindows ? ['exe'] : null,
+          dialogTitle: isZh ? '选择 ffmpeg' : 'Select ffmpeg',
+        ),
       );
       if (!mounted) return;
       final exePath = picked?.path;

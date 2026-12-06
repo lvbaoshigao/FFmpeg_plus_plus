@@ -10,6 +10,7 @@ import '../plugins/plugin_manager.dart';
 import '../plugins/plugin_manifest.dart';
 import '../plugins/plugin_sdk.dart';
 import '../providers/app_state.dart';
+import '../services/file_picker_gate.dart';
 import '../services/wallpaper/wallpaper_import.dart';
 import '../widgets/adaptive_top_bar.dart';
 import '../widgets/app_alert_dialog.dart';
@@ -353,11 +354,13 @@ class _PluginsPageState extends State<PluginsPage> {
   Future<void> _exportSdk() => _run(() async {
     final bytes = await PluginSdk.createArchive();
     if (!mounted) return;
-    final saved = await FilePicker.saveFile(
-      dialogTitle: _zh ? '导出插件开发 SDK' : 'Export plugin SDK',
-      fileName: PluginSdk.archiveFileName,
-      mimeType: 'application/zip',
-      bytes: bytes,
+    final saved = await FilePickerGate.run<Uri?>(
+      () => FilePicker.saveFile(
+        dialogTitle: _zh ? '导出插件开发 SDK' : 'Export plugin SDK',
+        fileName: PluginSdk.archiveFileName,
+        mimeType: 'application/zip',
+        bytes: bytes,
+      ),
     );
     if (saved != null && mounted) {
       showToast(
@@ -370,9 +373,11 @@ class _PluginsPageState extends State<PluginsPage> {
 
   Future<void> _install() => _run(() async {
     final manager = _readyManager;
-    final picked = await FilePicker.pickFile(
-      type: FileType.any,
-      dialogTitle: _zh ? '选择插件包' : 'Choose plugin package',
+    final picked = await FilePickerGate.run<PlatformFile?>(
+      () => FilePicker.pickFile(
+        type: FileType.any,
+        dialogTitle: _zh ? '选择插件包' : 'Choose plugin package',
+      ),
     );
     if (picked == null || !mounted) return;
     if (!picked.name.toLowerCase().endsWith('.fppplugin')) {
@@ -1042,6 +1047,8 @@ class _PluginsPageState extends State<PluginsPage> {
     return AppCard(
       key: ValueKey('plugin_node_card_${plugin.manifest.id}_${node.id}'),
       style: cardStyle,
+      // Node rows already sit inside a plugin card or dialog material.
+      surfaceStyle: GlassSurfaceStyle.solid,
       radius: 14,
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -1096,7 +1103,7 @@ class _PluginsPageState extends State<PluginsPage> {
           ),
           if (description.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(left: 30, top: 4),
+              padding: const EdgeInsetsDirectional.only(start: 30, top: 4),
               child: Text(
                 description,
                 maxLines: 2,
@@ -1797,34 +1804,41 @@ class _PluginsPageState extends State<PluginsPage> {
   Widget _pageTitle(bool zh, PluginManager? manager) {
     final plugins = manager?.plugins ?? const <InstalledPlugin>[];
     final enabled = plugins.where((plugin) => plugin.enabled).length;
-    return Row(
-      key: const ValueKey('plugin_page_title'),
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Flexible(
-          child: Text(
-            zh ? '插件' : 'Plugins',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-        if (manager != null) ...[
-          const SizedBox(width: 7),
-          _titleStat(
-            id: 'installed',
-            icon: Icons.extension_outlined,
-            label: zh ? '已安装' : 'Installed',
-            count: plugins.length,
-          ),
-          const SizedBox(width: 4),
-          _titleStat(
-            id: 'enabled',
-            icon: Icons.check_circle_outline,
-            label: zh ? '已启用' : 'Enabled',
-            count: enabled,
-          ),
-        ],
-      ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+        final showCounts =
+            !constraints.hasBoundedWidth || constraints.maxWidth >= 180 * scale;
+        return Row(
+          key: const ValueKey('plugin_page_title'),
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                zh ? '插件' : 'Plugins',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            if (manager != null && showCounts) ...[
+              const SizedBox(width: 7),
+              _titleStat(
+                id: 'installed',
+                icon: Icons.extension_outlined,
+                label: zh ? '已安装' : 'Installed',
+                count: plugins.length,
+              ),
+              const SizedBox(width: 4),
+              _titleStat(
+                id: 'enabled',
+                icon: Icons.check_circle_outline,
+                label: zh ? '已启用' : 'Enabled',
+                count: enabled,
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
 

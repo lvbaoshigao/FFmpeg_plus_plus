@@ -107,31 +107,18 @@ Apple 平台约定用于 iOS/macOS；Android、Windows 和 Linux 采用同样的
 
 ## 验证
 
-新增 `apple_*_standard_test.dart`、`apple_app_integration_test.dart` 和 `glass_navigation_standard_test.dart` 覆盖实体表面继承、对比度、默认导航、320px/2倍及2.6倍文字、44px目标、输入禁用与最终提交、键盘选择、弹层、减少动态和主题切换保留输入。`apple_ui_preview_test.dart` 使用真实 AppShell 和内存示例素材渲染浅深色预览（示例素材仅测试数据，不写入用户项目）。
+在实际 AppShell 中核对实体表面继承、对比度、默认导航、320px 宽度下的 2 倍及 2.6 倍文字、44px 目标、输入禁用与最终提交、键盘选择、弹层、减少动态和主题切换保留输入。
 
-建议限并发执行，避免多个 Flutter compiler 生成大临时文件耗尽磁盘：
+在 GUI 目录执行静态分析，并按目标平台构建界面；下面以 Linux 调试构建为例：
 
 ```bash
 cd ffmpegpp_gui
-dart analyze lib test
-flutter test --no-pub --concurrency=2
-flutter test --no-pub --concurrency=2 test/apple_ui_preview_test.dart
+flutter pub get
+flutter analyze
 flutter build linux --no-pub --debug
 ```
 
-截图与 Flutter widget 测试不替代 iOS/Android 真机的折射性能、VoiceOver/TalkBack、屏幕键盘及 Reduce Transparency 验收；桌面标准质量不宣称具备 Impeller premium 的任意底层内容折射。
+构建后运行应用，检查浅深色模式、菜单模糊和光照参数、实体正文与浮动导航的材质。设置搜索应分别使用中英文查询，在 320dp、2 倍文字下确认标题完整换行、触控范围、焦点恢复与配置保存；切换主题或减少动态后，输入草稿应保留。
 
-### 2026-12-06 续接验收
-
-本轮完成统一界面的剩余回归修复，保留上一轮 273 个测试文件的分批执行记录，并对其中 33 个曾失败文件完成修复后复测。原始批次日志与后续通过记录分开保留；这是分阶段验收结果。
-
-- 菜单显式模糊和光照参数传到实际玻璃渲染器，实体正文与浮动功能层继续使用各自材质。
-- 设置搜索分区标题在 320dp、2 倍文字下完整换行；测试同时检查中英文查询后的布局异常、文字截断、触控范围和配置保存。
-- 实体颜色及渐变按真实的 8 位通道转换做精确比较；搜索交互测试在结束检查前释放读屏语义句柄，保留焦点恢复、草稿和几何断言。
-- 共享界面验收：17 个文件、181 个用例通过，包含可访问性、键盘、导航、弹层与预览生成。
-- 标题完整换行后的补测：4 个文件、21 个用例通过；33 个曾失败文件均已有通过记录，无未解决项。
-- `dart analyze lib test`：退出 0，0 错误、0 警告，保留 27 项 info 提示。
-- `flutter build linux --no-pub --debug`：最终源码构建退出 0。
-
-完整批次、复测与最终验收的对应关系见[本地验收汇总](../../ffmpegpp_gui/build/apple-ui-validation/continued-validation-summary.json)。已重新生成并检查[移动端浅深色预览](../../ffmpegpp_gui/preview/apple-ui/mobile-light-dark.png)与[桌面端预览](../../ffmpegpp_gui/preview/apple-ui/desktop-light.png)。真机验收范围仍按上文执行。
+构建与桌面检查不替代 iOS/Android 真机的折射性能、VoiceOver/TalkBack、屏幕键盘及 Reduce Transparency 验收；桌面标准质量不宣称具备 Impeller premium 的任意底层内容折射。
 

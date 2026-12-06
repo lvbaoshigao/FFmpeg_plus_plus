@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../services/crash_report_service.dart';
+import '../services/file_picker_gate.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_design_tokens.dart';
 
@@ -55,12 +56,12 @@ class _CrashReportPageState extends State<CrashReportPage> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      final saved = await FilePicker.saveFile(
+      final saved = await FilePickerGate.run<Uri?>(() => FilePicker.saveFile(
         dialogTitle: '保存崩溃报告',
         fileName: 'ffmpegpp-crash-report.txt',
         mimeType: 'text/plain',
         bytes: Uint8List.fromList(utf8.encode(widget.report.text)),
-      );
+      ));
       if (saved == null) return;
       if (mounted) setState(() => _feedback = '报告已保存');
     } catch (_) {

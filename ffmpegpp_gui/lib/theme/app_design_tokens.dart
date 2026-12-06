@@ -58,6 +58,50 @@ abstract final class AppDesignTokens {
         : const Color(0xFFD1D1D6);
   }
 
+  /// A restrained theme tint for text-heavy menu surfaces. Primary-container
+  /// tones retain readable on-surface and status colors in both appearances.
+  static Color menuSurface(ColorScheme scheme) =>
+      Color.lerp(content(scheme.brightness), scheme.primaryContainer, 0.16)!;
+
+  /// Keep wallpaper-tinted reading surfaces in the active appearance's range.
+  static Color glassReadingBase(ColorScheme scheme, Color tint) =>
+      Color.lerp(content(scheme.brightness), tint.withAlpha(255), 0.12)!;
+
+  /// Minimum density for body and secondary labels, including a modest sheen.
+  /// Black and white bound the luminance of any wallpaper behind the material.
+  static int glassReadingAlpha(ColorScheme scheme, Color base) {
+    double contrast(Color a, Color b) {
+      final x = a.computeLuminance();
+      final y = b.computeLuminance();
+      return x > y ? (x + 0.05) / (y + 0.05) : (y + 0.05) / (x + 0.05);
+    }
+
+    bool readable(int alpha) {
+      for (final backdrop in [Colors.black, Colors.white]) {
+        final surface = Color.alphaBlend(base.withAlpha(alpha), backdrop);
+        final reflected = scheme.brightness == Brightness.dark
+            ? Color.alphaBlend(Colors.white.withAlpha(12), surface)
+            : surface;
+        for (final ink in [scheme.onSurface, scheme.onSurfaceVariant]) {
+          if (contrast(ink, reflected) < 4.6) return false;
+        }
+      }
+      return true;
+    }
+
+    var low = 0;
+    var high = 255;
+    while (low < high) {
+      final middle = (low + high) ~/ 2;
+      if (readable(middle)) {
+        high = middle;
+      } else {
+        low = middle + 1;
+      }
+    }
+    return low;
+  }
+
   /// Replaces content roles only; accent, semantic/status and Monet colors stay.
   static ColorScheme applySurfaces(ColorScheme scheme) {
     final brightness = scheme.brightness;

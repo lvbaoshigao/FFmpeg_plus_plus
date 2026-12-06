@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../services/file_picker_gate.dart';
+import '../toast.dart';
 import 'editor_kit.dart';
 
 class AudioMetadataStepEditor extends ParamsStepEditor {
@@ -19,25 +21,49 @@ class _AudioMetadataStepEditorState extends State<AudioMetadataStepEditor> with 
   }
 
   Future<void> _pickCover() async {
-    final picked = await FilePicker.pickFile(
-      type: FileType.custom,
-      allowedExtensions: ['jpg', 'jpeg', 'png', 'bmp', 'webp'],
-    );
-    if (picked?.path == null) return;
-    if (!mounted) return;
-    update('cover_path', picked!.path!);
-    update('remove_cover', false);
+    final params = p;
+    try {
+      final picked = await FilePickerGate.run<PlatformFile?>(
+        () => FilePicker.pickFile(
+          type: FileType.custom,
+          allowedExtensions: ['jpg', 'jpeg', 'png', 'bmp', 'webp'],
+        ),
+      );
+      if (!mounted || !identical(params, p) || picked?.path == null) return;
+      update('cover_path', picked!.path!);
+      update('remove_cover', false);
+    } catch (_) {
+      if (mounted && identical(params, p)) {
+        showToast(
+          context,
+          zh ? '无法打开文件选择器，请重试' : 'Could not open file picker. Please retry.',
+          type: ToastType.error,
+        );
+      }
+    }
   }
 
   Future<void> _pickLyrics() async {
-    final picked = await FilePicker.pickFile(
-      type: FileType.custom,
-      allowedExtensions: ['lrc', 'txt', 'srt'],
-    );
-    if (picked?.path == null) return;
-    if (!mounted) return;
-    update('lyrics_path', picked!.path!);
-    update('remove_lyrics', false);
+    final params = p;
+    try {
+      final picked = await FilePickerGate.run<PlatformFile?>(
+        () => FilePicker.pickFile(
+          type: FileType.custom,
+          allowedExtensions: ['lrc', 'txt', 'srt'],
+        ),
+      );
+      if (!mounted || !identical(params, p) || picked?.path == null) return;
+      update('lyrics_path', picked!.path!);
+      update('remove_lyrics', false);
+    } catch (_) {
+      if (mounted && identical(params, p)) {
+        showToast(
+          context,
+          zh ? '无法打开文件选择器，请重试' : 'Could not open file picker. Please retry.',
+          type: ToastType.error,
+        );
+      }
+    }
   }
 
   @override

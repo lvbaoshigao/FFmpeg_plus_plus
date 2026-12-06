@@ -31,6 +31,7 @@ import '../services/ai_graph_edit.dart';
 import '../services/ai_prompt.dart';
 import '../services/ai_stream_client.dart';
 import '../services/diagnostic_trace.dart';
+import '../services/file_picker_gate.dart';
 import '../services/fppx2_service.dart';
 import '../services/graph_executor.dart';
 // 独立面板系统窗口（desktop_multi_window，另一个 Flutter 引擎）：
@@ -573,8 +574,9 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     return state != null && state.mounted ? state : null;
   }
 
-  final GlobalKey<_AiPanelViewState> _aiPanelKey =
-      GlobalKey<_AiPanelViewState>(debugLabel: 'editor-ai-session');
+  final GlobalKey<_AiPanelViewState> _aiPanelKey = GlobalKey<_AiPanelViewState>(
+    debugLabel: 'editor-ai-session',
+  );
   final OverlayPortalController _mobileAiPortal = OverlayPortalController(
     debugLabel: 'editor-mobile-ai',
   );
@@ -692,34 +694,52 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     if (errors.isNotEmpty) throw FormatException(errors.join('\n'));
     if (graph.extraFields.containsKey('_fppx3_read_only') &&
         graph.extraFields['_fppx3_read_only'] != false) {
-      throw const FormatException('This document contains unsupported extensions and is read-only');
+      throw const FormatException(
+        'This document contains unsupported extensions and is read-only',
+      );
     }
     final savedJson = jsonEncode(graph.toJson());
     final generation = ++_sizeTick; // Supersede draft reads already in flight.
     _autosaveTimer?.cancel();
-    setState(() { _saveInProgress = true; _autosaveIndicator = false; });
+    setState(() {
+      _saveInProgress = true;
+      _autosaveIndicator = false;
+    });
     try {
       await widget.onSave(graph);
       if (!mounted) return;
       // An asynchronous editor operation may have completed while saving.
       // Keep that newer work and its draft instead of clearing or closing it.
-      var unchanged = generation == _sizeTick &&
+      var unchanged =
+          generation == _sizeTick &&
           savedJson == jsonEncode(_currentGraph().toJson());
       if (unchanged) await _clearDraft();
       if (!mounted) return;
-      unchanged = generation == _sizeTick && savedJson == jsonEncode(_currentGraph().toJson());
+      unchanged =
+          generation == _sizeTick &&
+          savedJson == jsonEncode(_currentGraph().toJson());
       _persistedGraphJson = savedJson;
       _appState.setCurrentPipeline(_currentGraph());
       if (close && unchanged) Navigator.pop(context);
     } catch (error) {
-      if (mounted && _autosaveKey.isNotEmpty && _appState.config.autosaveEnabled) {
-        try { await PipelineAutosave.save(_autosaveKey, _snapshot().toJson()); }
-        catch (draftError) { _appState.addLog('[自动保存] 草稿保存失败: $draftError', category: 'error'); }
+      if (mounted &&
+          _autosaveKey.isNotEmpty &&
+          _appState.config.autosaveEnabled) {
+        try {
+          await PipelineAutosave.save(_autosaveKey, _snapshot().toJson());
+        } catch (draftError) {
+          _appState.addLog('[自动保存] 草稿保存失败: $draftError', category: 'error');
+        }
       }
       if (mounted) {
         final zh = AppStrings.of(_appState.config.language).isZh;
-        showToast(context, zh ? '保存失败，编辑和草稿已保留：$error' :
-            'Save failed; edits and draft were kept: $error', type: ToastType.error);
+        showToast(
+          context,
+          zh
+              ? '保存失败，编辑和草稿已保留：$error'
+              : 'Save failed; edits and draft were kept: $error',
+          type: ToastType.error,
+        );
       }
       rethrow;
     } finally {
@@ -774,7 +794,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       try {
         await PipelineAutosave.save(_autosaveKey, snapshot);
       } catch (error) {
-        if (mounted) _appState.addLog('[自动保存] 草稿保存失败: $error', category: 'error');
+        if (mounted)
+          _appState.addLog('[自动保存] 草稿保存失败: $error', category: 'error');
         return;
       }
       if (!mounted || _saveInProgress || generation != _sizeTick) return;
@@ -817,7 +838,10 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   /// 若存在草稿，则用草稿覆盖当前图并提示「已恢复未保存的草稿」。
   void _setupAutosave(bool isConfigMode) {
     if (isConfigMode) {
-      final id = widget.documentId ?? _graphDocument.extraFields['documentId'] ?? widget.video.id;
+      final id =
+          widget.documentId ??
+          _graphDocument.extraFields['documentId'] ??
+          widget.video.id;
       _autosaveKey = 'document:$id';
       unawaited(_tryRestoreDraft());
       return;
@@ -858,20 +882,28 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       if (GraphExecutor.validateDocument(restored).isNotEmpty) return;
       setState(() {
         _graphDocument = restored;
-        _nodes..clear()..addAll(restored.nodes);
-        _connections..clear()..addAll(restored.connections);
-        _logicBlocks..clear()..addAll(restored.logicBlocks);
+        _nodes
+          ..clear()
+          ..addAll(restored.nodes);
+        _connections
+          ..clear()
+          ..addAll(restored.connections);
+        _logicBlocks
+          ..clear()
+          ..addAll(restored.logicBlocks);
       });
       _sizeTick++;
       _appState.setCurrentPipeline(_currentGraph());
       if (fromLegacy) {
-        try { await PipelineAutosave.save(_autosaveKey, draft); }
-        catch (error) { _appState.addLog('[草稿恢复] 草稿迁移失败: $error', category: 'error'); }
+        try {
+          await PipelineAutosave.save(_autosaveKey, draft);
+        } catch (error) {
+          _appState.addLog('[草稿恢复] 草稿迁移失败: $error', category: 'error');
+        }
       }
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('检测到未保存的草稿，已自动恢复')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('检测到未保存的草稿，已自动恢复')));
     } catch (error) {
       if (mounted) _appState.addLog('[草稿恢复] 无法读取草稿: $error', category: 'error');
     }
@@ -902,9 +934,14 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     final isConfigMode = widget.video.filepath.isEmpty;
     _graphDocument = g.deepCopy();
     if (isConfigMode) {
-      _graphDocument.extraFields.putIfAbsent('documentId', () => widget.documentId ?? widget.video.id);
+      _graphDocument.extraFields.putIfAbsent(
+        'documentId',
+        () => widget.documentId ?? widget.video.id,
+      );
     }
-    if (g.nodes.isNotEmpty || g.connections.isNotEmpty || g.logicBlocks.isNotEmpty) {
+    if (g.nodes.isNotEmpty ||
+        g.connections.isNotEmpty ||
+        g.logicBlocks.isNotEmpty) {
       final copied = _graphDocument;
       _nodes.addAll(copied.nodes);
       _connections.addAll(copied.connections);
@@ -1030,7 +1067,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       _deleteNode(nodeId);
       _commitChange();
     };
-    _appState.mcpOnConnect = (fromId, toId) => _aiOps.connectNodes(fromId, toId);
+    _appState.mcpOnConnect = (fromId, toId) =>
+        _aiOps.connectNodes(fromId, toId);
     _appState.mcpOnDisconnect = (connId) {
       final idx = _connections.indexWhere((c) => c.id == connId);
       if (idx < 0) return false;
@@ -1574,9 +1612,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       final from = idMap[c.fromNodeId];
       final to = idMap[c.toNodeId];
       if (from == null || to == null) continue;
-      newConns.add(
-        c.copy(id: _uuid.v4(), fromNodeId: from, toNodeId: to),
-      );
+      newConns.add(c.copy(id: _uuid.v4(), fromNodeId: from, toNodeId: to));
     }
 
     setState(() {
@@ -1781,12 +1817,18 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     if (fromIdx < 0 || toIdx < 0) return;
     final fromNode = _nodes[fromIdx];
     final toNode = _nodes[toIdx];
-    if (_connections.any((c) => c.fromNodeId == fromId && c.toNodeId == toId && c.kind == kind)) {
+    if (_connections.any(
+      (c) => c.fromNodeId == fromId && c.toNodeId == toId && c.kind == kind,
+    )) {
       return;
     }
     final zh = context.read<AppState>().config.language == 'zh';
     final policyError = AiGraphEditBatch.connectionError(
-      _nodes, _connections, fromId, toId, kind: kind,
+      _nodes,
+      _connections,
+      fromId,
+      toId,
+      kind: kind,
     );
     if (policyError != null) {
       showToast(context, policyError, type: ToastType.error);
@@ -2324,113 +2366,124 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         '${widget.video.filename.replaceAll(RegExp(r'\.[^.]+$'), '')}_config.fppx';
     Directory? tmpDirectory;
     try {
-    tmpDirectory = await Directory.systemTemp.createTemp('fppx_export_');
-    final tmpPath = '${tmpDirectory.path}${Platform.pathSeparator}document.fppx';
+      tmpDirectory = await Directory.systemTemp.createTemp('fppx_export_');
+      final tmpPath =
+          '${tmpDirectory.path}${Platform.pathSeparator}document.fppx';
 
-    // 写盘由 C++ 端完成（写前完整校验；失败不落盘并带回 errors）
-    const exportFormat = _writeFormat;
-    final exportRes = await FppxService(appState.backend).exportGraph(
-      graph,
-      tmpPath,
-      description: desc,
-      newFormat: true,
-      encrypted: opts.encrypted,
-      password: opts.password,
-      encryptAlgo: opts.encryptAlgo,
-    );
-    if (!mounted) return;
-    if (!exportRes.success) {
-      showDialog(
-        context: context,
-        animationStyle: MediaQuery.disableAnimationsOf(context)
-            ? AnimationStyle.noAnimation
-            : null,
-        builder: (ctx) => AppAlertDialog(
-          title: Row(
-            children: [
-              Icon(Icons.error_outline, size: 20, color: scheme.error),
-              const SizedBox(width: 8),
-              Text(
-                zh ? '无法导出' : 'Cannot Export',
-                style: TextStyle(color: scheme.onSurface),
-              ),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              ...exportRes.errors.map(
-                (e) => Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '• ',
-                        style: TextStyle(
-                          color: scheme.error,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      Expanded(
-                        child: Text(
-                          e,
+      // 写盘由 C++ 端完成（写前完整校验；失败不落盘并带回 errors）
+      const exportFormat = _writeFormat;
+      final exportRes = await FppxService(appState.backend).exportGraph(
+        graph,
+        tmpPath,
+        description: desc,
+        newFormat: true,
+        encrypted: opts.encrypted,
+        password: opts.password,
+        encryptAlgo: opts.encryptAlgo,
+      );
+      if (!mounted) return;
+      if (!exportRes.success) {
+        showDialog(
+          context: context,
+          animationStyle: MediaQuery.disableAnimationsOf(context)
+              ? AnimationStyle.noAnimation
+              : null,
+          builder: (ctx) => AppAlertDialog(
+            title: Row(
+              children: [
+                Icon(Icons.error_outline, size: 20, color: scheme.error),
+                const SizedBox(width: 8),
+                Text(
+                  zh ? '无法导出' : 'Cannot Export',
+                  style: TextStyle(color: scheme.onSurface),
+                ),
+              ],
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ...exportRes.errors.map(
+                  (e) => Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '• ',
                           style: TextStyle(
-                            color: scheme.onSurfaceVariant,
-                            fontSize: 13,
+                            color: scheme.error,
+                            fontWeight: FontWeight.bold,
                           ),
                         ),
-                      ),
-                    ],
+                        Expanded(
+                          child: Text(
+                            e,
+                            style: TextStyle(
+                              color: scheme.onSurfaceVariant,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
+              ],
+            ),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(zh ? '知道了' : 'OK'),
               ),
             ],
           ),
-          actions: [
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: Text(zh ? '知道了' : 'OK'),
-            ),
-          ],
+        );
+        return;
+      }
+      for (final w in exportRes.warnings) {
+        appState.addLog('[导出] $w', category: 'info');
+      }
+
+      final exportBytes = await File(tmpPath).readAsBytes();
+      if (!mounted) return;
+      final saved = await FilePickerGate.run<Uri?>(
+        () => FilePicker.saveFile(
+          dialogTitle: zh ? '保存配置文件' : 'Save Config File',
+          fileName: exportName,
+          mimeType: 'application/octet-stream',
+          bytes: exportBytes,
         ),
       );
-      return;
-    }
-    for (final w in exportRes.warnings) {
-      appState.addLog('[导出] $w', category: 'info');
-    }
+      if (saved == null) return; // 用户取消
+      final result = saved.scheme == 'file'
+          ? saved.toFilePath()
+          : saved.toString();
 
-    final exportBytes = await File(tmpPath).readAsBytes();
-    final saved = await FilePicker.saveFile(
-      dialogTitle: zh ? '保存配置文件' : 'Save Config File',
-      fileName: exportName,
-      mimeType: 'application/octet-stream',
-      bytes: exportBytes,
-    );
-    if (saved == null) return; // 用户取消
-    final result = saved.scheme == 'file'
-        ? saved.toFilePath()
-        : saved.toString();
-
-    if (mounted) {
-      setState(() {
-        _lastExportedFppxSize = exportBytes.length;
-        _lastExportedGraphJson = jsonEncode(graph.toJson());
-        _lastExportedFormat = exportFormat;
-      });
-      showToast(
-        context,
-        zh ? '已导出: $result' : 'Exported: $result',
-        type: ToastType.success,
-      );
-    }
+      if (mounted) {
+        setState(() {
+          _lastExportedFppxSize = exportBytes.length;
+          _lastExportedGraphJson = jsonEncode(graph.toJson());
+          _lastExportedFormat = exportFormat;
+        });
+        showToast(
+          context,
+          zh ? '已导出: $result' : 'Exported: $result',
+          type: ToastType.success,
+        );
+      }
     } catch (error) {
-      if (mounted) showToast(context, zh ? '导出失败: $error' : 'Export failed: $error', type: ToastType.error);
+      if (mounted)
+        showToast(
+          context,
+          zh ? '导出失败: $error' : 'Export failed: $error',
+          type: ToastType.error,
+        );
     } finally {
       if (tmpDirectory != null) {
-        try { await tmpDirectory.delete(recursive: true); } catch (_) {}
+        try {
+          await tmpDirectory.delete(recursive: true);
+        } catch (_) {}
       }
     }
   }
@@ -2464,10 +2517,24 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     final scheme = Theme.of(context).colorScheme;
     // Android 上 fppx 无 MIME 映射，FileType.custom 会失效（文件选择器不显示
     // 任何文件）。与项目页/配置库一致：FileType.any + Dart 侧校验扩展名。
-    final picked = await FilePicker.pickFile(
-      dialogTitle: zh ? '选择配置文件' : 'Select Config File',
-      type: FileType.any,
-    );
+    final PlatformFile? picked;
+    try {
+      picked = await FilePickerGate.run<PlatformFile?>(
+        () => FilePicker.pickFile(
+          dialogTitle: zh ? '选择配置文件' : 'Select Config File',
+          type: FileType.any,
+        ),
+      );
+    } catch (error) {
+      if (mounted) {
+        showToast(
+          context,
+          zh ? '加载失败: $error' : 'Load failed: $error',
+          type: ToastType.error,
+        );
+      }
+      return;
+    }
     if (picked?.path == null) return;
     if (!mounted) return;
     final path = picked!.path!;
@@ -2567,9 +2634,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       if (imported.mode == FppxService.modeQuick) {
         showToast(
           context,
-          zh
-              ? '这是快速模式配置，请在配置库导入（会存为快捷配置）'
-              : 'This is a quick-mode config; import it from the config library',
+          zh ? '这是快速模式配置，请在配置库导入（会存为快捷配置）' : 'This is a quick-mode config; import it from the config library',
           type: ToastType.warning,
         );
         return;
@@ -2599,7 +2664,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       _ensureEditable();
       setState(() {
         _graphDocument = graph.deepCopy();
-        if (widget.documentId != null) _graphDocument.extraFields['documentId'] = widget.documentId;
+        if (widget.documentId != null)
+          _graphDocument.extraFields['documentId'] = widget.documentId;
         _nodes.clear();
         _nodes.addAll(graph.nodes);
         _connections.clear();
@@ -2634,8 +2700,11 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   }) async {
     if (imported.isReadOnlyDocument) {
       final zh = AppStrings.of(_appState.config.language).isZh;
-      showToast(context, zh ? '含未支持的扩展，仅可读取，无法安全重新保存。原文件已保留。' :
-          'Unsupported extensions make this file read-only; it cannot be safely resaved. The original file was kept.', type: ToastType.error);
+      showToast(
+        context,
+        zh ? '含未支持的扩展，仅可读取，无法安全重新保存。原文件已保留。' : 'Unsupported extensions make this file read-only; it cannot be safely resaved. The original file was kept.',
+        type: ToastType.error,
+      );
       return false;
     }
     if (imported.isNewFormat) return true;
@@ -2689,7 +2758,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       _ensureEditable();
       setState(() {
         _graphDocument = graph.deepCopy();
-        if (widget.documentId != null) _graphDocument.extraFields['documentId'] = widget.documentId;
+        if (widget.documentId != null)
+          _graphDocument.extraFields['documentId'] = widget.documentId;
         _nodes.clear();
         _nodes.addAll(graph.nodes);
         _connections.clear();
@@ -2722,7 +2792,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       _closeMobileAi();
       return false;
     }
-    if (_persistedGraphJson == jsonEncode(_currentGraph().toJson())) return true;
+    if (_persistedGraphJson == jsonEncode(_currentGraph().toJson()))
+      return true;
     final scheme = Theme.of(context).colorScheme;
     final s = AppStrings.of(context.read<AppState>().config.language);
     final result = await showDialog<bool>(
@@ -2782,8 +2853,15 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       ),
     );
     if (result == true) {
-      try { await _clearDraft(); } catch (error) {
-        if (mounted) showToast(context, 'Could not clear draft: $error', type: ToastType.error);
+      try {
+        await _clearDraft();
+      } catch (error) {
+        if (mounted)
+          showToast(
+            context,
+            'Could not clear draft: $error',
+            type: ToastType.error,
+          );
         return false;
       }
     }
@@ -3779,10 +3857,17 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   Map<String, dynamic> _pluginDesignContext(PipelineNode node) =>
       PluginFileContext.design(
         source: widget.containerInfo == null ? widget.video : null,
-        inputIsSource: _connections.any((connection) =>
-          connection.kind == 'data' && connection.toNodeId == node.id &&
-          _nodes.any((candidate) => candidate.id == connection.fromNodeId &&
-            candidate.type == PipelineStepType.start && !candidate.isGate)),
+        inputIsSource: _connections.any(
+          (connection) =>
+              connection.kind == 'data' &&
+              connection.toNodeId == node.id &&
+              _nodes.any(
+                (candidate) =>
+                    candidate.id == connection.fromNodeId &&
+                    candidate.type == PipelineStepType.start &&
+                    !candidate.isGate,
+              ),
+        ),
       ).toJson();
 
   Widget _buildStepEditor(PipelineNode node, bool isZh) {
@@ -3811,7 +3896,9 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     switch (node.type) {
       case PipelineStepType.plugin:
         editor = PluginStepEditor(
-          node: node, isZh: isZh, onChanged: onChanged,
+          node: node,
+          isZh: isZh,
+          onChanged: onChanged,
           fileContext: _pluginDesignContext(node),
         );
         break;
@@ -3887,9 +3974,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                   width: double.infinity,
                   height: 100,
                   decoration: BoxDecoration(
-                    color: Theme.of(
-                      context,
-                    ).colorScheme.surfaceContainerHighest.withAlpha(80),
+                    color: Theme.of(context).colorScheme.surfaceContainerHighest
+                        .withAlpha(80),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Icon(
@@ -4423,7 +4509,10 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   }
 
   Widget _buildNodeCustomSection(
-    PipelineNode node, bool isZh, ColorScheme cs, VoidCallback onChanged,
+    PipelineNode node,
+    bool isZh,
+    ColorScheme cs,
+    VoidCallback onChanged,
   ) => NodeCustomizationFooter(node: node, isZh: isZh, onChanged: onChanged);
 
   // ── Build ──
@@ -4477,15 +4566,15 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
             child: AbsorbPointer(
               absorbing: _saveInProgress,
               child: Scaffold(
-              backgroundColor: Colors.transparent,
-              body: Column(
-                children: [
-                  if (Platform.isWindows && !isMobilePlatform)
-                    _buildWindowsTopBar(scheme, s),
-                  Expanded(child: _buildBody(scheme, s)),
-                ],
+                backgroundColor: Colors.transparent,
+                body: Column(
+                  children: [
+                    if (Platform.isWindows && !isMobilePlatform)
+                      _buildWindowsTopBar(scheme, s),
+                    Expanded(child: _buildBody(scheme, s)),
+                  ],
+                ),
               ),
-            ),
             ),
           ),
         ),
@@ -4690,9 +4779,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
-                                      s.isZh
-                                          ? '请在画布上拖拽框选要包含的元素，松手完成'
-                                          : 'Drag a box on the canvas to select elements, then release',
+                                      s.isZh ? '请在画布上拖拽框选要包含的元素，松手完成' : 'Drag a box on the canvas to select elements, then release',
                                       style: TextStyle(
                                         fontSize: 12,
                                         color: context.sem.danger,
@@ -4752,10 +4839,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
 
   /// The canvas keeps its own grid and node colors on a solid content surface.
   /// Only the floating tool rail and temporary sheets use glass above it.
-  Widget _canvasSurface(Widget child) => GlassPanel(
-    radius: AppDesignTokens.controlRadius,
-    child: child,
-  );
+  Widget _canvasSurface(Widget child) =>
+      GlassPanel(radius: AppDesignTokens.controlRadius, child: child);
 
   // ── 画布 ──
 
@@ -6436,9 +6521,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       // 空描述 + 空真值表。真值表由 _buildTimeTriggerEditor 负责展示。
       LogicGateType.timeTrigger => (
         zh ? '时间触发器' : 'Time Trigger',
-        zh
-            ? '系统时间命中设定区间时输出 1，否则输出 0'
-            : 'Outputs 1 while the system clock is inside the configured window',
+        zh ? '系统时间命中设定区间时输出 1，否则输出 0' : 'Outputs 1 while the system clock is inside the configured window',
         const [],
       ),
       LogicGateType.random => (
@@ -8897,9 +8980,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 16),
         child: Text(
-          s.isZh
-              ? '暂无已启用且匹配的插件节点，请先在插件页安装并启用。'
-              : 'No matching enabled plugin nodes. Install and enable a plugin first.',
+          s.isZh ? '暂无已启用且匹配的插件节点，请先在插件页安装并启用。' : 'No matching enabled plugin nodes. Install and enable a plugin first.',
         ),
       );
     }
@@ -8936,8 +9017,11 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                   tag:
                       "${entry.definition.inputTypes.join('/')} → ${entry.definition.outputType}",
                   icon: const TablerIcon(TablerGlyph.layersIntersect),
-                  accent: nodeAccentColor(PipelineStepType.plugin, scheme,
-                    defaultColor: entry.definition.defaultColor),
+                  accent: nodeAccentColor(
+                    PipelineStepType.plugin,
+                    scheme,
+                    defaultColor: entry.definition.defaultColor,
+                  ),
                   scheme: scheme,
                   favorite: state.config.favoriteNodeTypes.contains(
                     keyFor(entry.pluginId, entry.definition.id),
@@ -9006,7 +9090,9 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     final showLogic = _toolboxCategory == NodePickerCategory.control;
     final logicTypes =
         [
-          for (final type in LogicBlockType.values.where((type) => type != LogicBlockType.unknown))
+          for (final type in LogicBlockType.values.where(
+            (type) => type != LogicBlockType.unknown,
+          ))
             if (query.isEmpty ||
                 '${logicBlockTypeLabel(type, true)} ${logicBlockTypeLabel(type, false)} ${type.name}'
                     .toLowerCase()
@@ -9246,9 +9332,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
           ? Duration.zero
           : const Duration(milliseconds: 150),
       width: double.infinity,
-      constraints: BoxConstraints(
-        minHeight: isMobilePlatform ? 44 : 28,
-      ),
+      constraints: BoxConstraints(minHeight: isMobilePlatform ? 44 : 28),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         color: selected
@@ -9547,9 +9631,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       duration: MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
           : const Duration(milliseconds: 150),
-      constraints: BoxConstraints(
-        minHeight: isMobilePlatform ? 44 : 28,
-      ),
+      constraints: BoxConstraints(minHeight: isMobilePlatform ? 44 : 28),
       padding: EdgeInsets.symmetric(
         horizontal: isMobilePlatform ? 8 : 10,
         vertical: isMobilePlatform ? 5 : 5,
@@ -10152,13 +10234,14 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       }
     }
 
-    final favs = _typesFromNames(
-      _appState.config.favoriteNodeTypes,
-    ).where(vis).toList();
+    final favs = _typesFromNames(_appState.config.favoriteNodeTypes)
+        .where(vis)
+        .toList();
     // 已经置顶在「收藏」里的不再重复出现在「最近使用」里（与主窗口同规则）
-    final recents = _typesFromNames(
-      _appState.config.recentNodeTypes,
-    ).where((t) => !favs.contains(t)).where(vis).toList();
+    final recents = _typesFromNames(_appState.config.recentNodeTypes)
+        .where((t) => !favs.contains(t))
+        .where(vis)
+        .toList();
     addAll(favs, 'fav');
     addAll(recents, 'recent');
     addAll(const [PipelineStepType.start, PipelineStepType.output], 'io');
@@ -10176,7 +10259,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
           'tag':
               "${entry.definition.inputTypes.join('/')} → ${entry.definition.outputType}",
           'group': 'plugin',
-          if (entry.definition.defaultColor != null) 'defaultColor': entry.definition.defaultColor,
+          if (entry.definition.defaultColor != null)
+            'defaultColor': entry.definition.defaultColor,
         });
       }
     }
@@ -10232,14 +10316,21 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       case 'plugin.editorMetadata':
         {
           final nodeId = args['nodeId'];
-          final node = _nodes.where((candidate) => candidate.id == nodeId).firstOrNull;
+          final node = _nodes
+              .where((candidate) => candidate.id == nodeId)
+              .firstOrNull;
           final manager = _appState.plugins;
-          if (!_appState.config.pluginsEnabled || manager == null || node == null ||
-              node.type != PipelineStepType.plugin || node.pluginUnavailableReason != null) {
+          if (!_appState.config.pluginsEnabled ||
+              manager == null ||
+              node == null ||
+              node.type != PipelineStepType.plugin ||
+              node.pluginUnavailableReason != null) {
             return <String, dynamic>{};
           }
           return manager.invoke(node.pluginId, 'Node_editor_add', {
-            'api_version': 1, 'plugin_id': node.pluginId, 'node_id': node.pluginNodeId,
+            'api_version': 1,
+            'plugin_id': node.pluginId,
+            'node_id': node.pluginNodeId,
             'file_context': _pluginDesignContext(node),
           });
         }
@@ -10590,9 +10681,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                     color: scheme.scrim.withAlpha(76),
                     dismissible: true,
                     onDismiss: _closeMobileAi,
-                    semanticsLabel: MaterialLocalizations.of(
-                      context,
-                    ).modalBarrierDismissLabel,
+                    semanticsLabel: MaterialLocalizations.of(context)
+                        .modalBarrierDismissLabel,
                   ),
                 ),
                 Align(
@@ -11711,9 +11801,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                           ),
                           MobileGlassPillAction(
                             icon: Icons.close,
-                            tooltip: MaterialLocalizations.of(
-                              context,
-                            ).closeButtonTooltip,
+                            tooltip: MaterialLocalizations.of(context)
+                                .closeButtonTooltip,
                             color: scheme.onSurfaceVariant,
                             onTap: () =>
                                 setState(() => _mobileToolboxOpen = false),
@@ -11733,9 +11822,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                             const SizedBox(width: 4),
                             Expanded(
                               child: Text(
-                                s.isZh
-                                    ? '点击节点即添加到画布中心；循环/选择循环需在画布框选元素'
-                                    : 'Tap a node to add it at canvas center; loops require box-selecting elements',
+                                s.isZh ? '点击节点即添加到画布中心；循环/选择循环需在画布框选元素' : 'Tap a node to add it at canvas center; loops require box-selecting elements',
                                 style: TextStyle(
                                   fontSize: 12,
                                   color: scheme.onSurfaceVariant,
@@ -12838,6 +12925,21 @@ class AiPanelView extends StatefulWidget {
 
 enum _AiMobileSidebarPage { conversation, history, tools }
 
+/// Let the platform IME handle Enter while it is composing a candidate.
+class _AiComposerActivator extends SingleActivator {
+  _AiComposerActivator(this.controller, {super.shift})
+    : super(LogicalKeyboardKey.enter, includeRepeats: false);
+
+  final TextEditingController controller;
+
+  @override
+  bool accepts(KeyEvent event, HardwareKeyboard state) {
+    final composing = controller.value.composing;
+    return (!composing.isValid || composing.isCollapsed) &&
+        super.accepts(event, state);
+  }
+}
+
 // ══════════════════════════════════════════════════════════════════════════
 // AI 对话机制：可离线单测的纯逻辑
 // ══════════════════════════════════════════════════════════════════════════
@@ -13260,12 +13362,10 @@ final _aiModelMenuWidths =
 
 // The overlay clamps this preferred width to the window; long names wrap.
 double _aiModelMenuWidth(BuildContext context, Iterable<String> labels) {
-  final style = Theme.of(
-    context,
-  ).textTheme.bodyMedium?.copyWith(fontSize: 12.5, fontWeight: FontWeight.w600);
-  final scale = AppTextScale.systemScaleOf(
-    context,
-  ).clamp(AppTextScale.minScale, AppTextScale.maxScale);
+  final style = Theme.of(context).textTheme.bodyMedium
+      ?.copyWith(fontSize: 12.5, fontWeight: FontWeight.w600);
+  final scale = AppTextScale.systemScaleOf(context)
+      .clamp(AppTextScale.minScale, AppTextScale.maxScale);
   final direction = Directionality.of(context);
   final names = labels.toList(growable: false);
   final key = (style, scale, direction, names.join('\u0000'));
@@ -13560,7 +13660,10 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     if (_pickingAttachments || _loading) return;
     setState(() => _pickingAttachments = true);
     try {
-      final picked = await FilePicker.pickFiles();
+      final picked = await FilePickerGate.run<List<PlatformFile>>(
+        () => FilePicker.pickFiles(),
+      );
+      if (picked == null || !mounted) return;
       for (final file in picked) {
         if (_attachments.length >= AiChatAttachments.maxCount) break;
         final attachment = await AiChatAttachments.prepare(file);
@@ -13644,7 +13747,39 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     final request = _activeRequest;
     if (request == null) return;
     request.requestStop();
-    if (mounted) setState(() => _loading = false);
+    if (mounted) {
+      final questionIndex = request.pendingQuestionIndex;
+      if (questionIndex != null &&
+          questionIndex < _messages.length &&
+          (_messages[questionIndex].blocks?.any(
+                (block) => block['type'] == 'tool_question',
+              ) ??
+              false)) {
+        setState(() => _messages.removeAt(questionIndex));
+      }
+      _recordRunStatus('stopped');
+      setState(() => _loading = false);
+    }
+  }
+
+  /// Persist the outcome with the response so restored history stays truthful.
+  void _recordRunStatus(String status) {
+    if (!mounted || _messages.isEmpty || _messages.last.role != 'assistant') {
+      return;
+    }
+    final last = _messages.last;
+    setState(() {
+      _messages[_messages.length - 1] = (
+        role: last.role,
+        content: last.content,
+        inputTokens: last.inputTokens,
+        outputTokens: last.outputTokens,
+        blocks: [
+          ...?last.blocks?.where((block) => block['type'] != 'run_status'),
+          {'type': 'run_status', 'status': status},
+        ],
+      );
+    });
   }
 
   /// 停止 / 出错后清理尾部空 assistant 占位气泡。
@@ -14146,7 +14281,9 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
         ..reset()
         ..start();
       _lastToolResultIsError = false;
-      if (call.name != 'pipeline_tool' || !_toolActions.contains(tool)) {
+      if (call.name != 'pipeline_tool' ||
+          !_toolActions.contains(tool) ||
+          arguments is! List) {
         blocked++;
         _addToolResult(
           'blocked',
@@ -14337,6 +14474,18 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                 );
               } else {
                 await run(() {
+                  // Reuse atomic draft checks after confirmation, including
+                  // media compatibility with the latest canvas connections.
+                  AiGraphEditBatch.prepare(
+                    nodes: widget.existingNodes,
+                    connections: widget.existingConnections,
+                    operations: [
+                      {
+                        'action': 'modify_node',
+                        'arguments': [parts[1], params],
+                      },
+                    ],
+                  );
                   final ok = widget.onModifyNodeParams(parts[1], params);
                   _addToolResult(
                     'modify_node',
@@ -14361,15 +14510,37 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                   final y = paramIndex == 4 && parts.length >= 4
                       ? double.tryParse(parts[3]) ?? 200
                       : 200.0;
-                  final nodeId = widget.onAddNode(parts[1], x, y);
-                  if (parts.length > paramIndex) {
-                    final params = _parseToolParams(
-                      nodeId,
-                      parts.sublist(paramIndex).join(','),
-                      nodeType: PipelineStepType.values.asNameMap()[parts[1]],
+                  final type = PipelineStepType.values.asNameMap()[parts[1]];
+                  if (type == null ||
+                      type == PipelineStepType.unknown ||
+                      type == PipelineStepType.plugin) {
+                    throw FormatException(
+                      'Unknown or unsupported node type: ${parts[1]}. Use get_node_types.',
                     );
-                    if (params.isEmpty ||
-                        !widget.onModifyNodeParams(nodeId, params)) {
+                  }
+                  if (!x.isFinite || !y.isFinite) {
+                    throw const FormatException(
+                      'Coordinates must be finite numbers.',
+                    );
+                  }
+                  final params = parts.length > paramIndex
+                      ? _parseToolParams(
+                          '',
+                          parts.sublist(paramIndex).join(','),
+                          nodeType: type,
+                        )
+                      : <String, dynamic>{};
+                  if (parts.length > paramIndex && params.isEmpty) {
+                    throw const FormatException(
+                      'Parameters must be a non-empty JSON object; no node was created.',
+                    );
+                  }
+                  AiGraphEditBatch.validateParams(
+                    PipelineNode(id: 'draft', type: type, params: params),
+                  );
+                  final nodeId = widget.onAddNode(parts[1], x, y);
+                  if (params.isNotEmpty) {
+                    if (!widget.onModifyNodeParams(nodeId, params)) {
                       _addToolResult(
                         'add_node',
                         'Error: created node $nodeId, but could not apply its parameters.',
@@ -14419,9 +14590,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                 final ok = widget.onConnectNodes(parts[1], parts[2]);
                 _addToolResult(
                   'connect_nodes',
-                  ok
-                      ? 'Connected ${parts[1]} → ${parts[2]}'
-                      : 'Error: connection rejected; inspect the endpoints and their media/control ports.',
+                  ok ? 'Connected ${parts[1]} → ${parts[2]}' : 'Error: connection rejected; inspect the endpoints and their media/control ports.',
                 );
               });
             }
@@ -14483,14 +14652,16 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                         .where((e) => e.isNotEmpty)
                         .toList()
                   : null;
-              final picked = await FilePicker.pickFile(
-                type: exts == null || exts.isEmpty
-                    ? FileType.any
-                    : FileType.custom,
-                allowedExtensions: exts,
-                dialogTitle: purpose.isEmpty
-                    ? (widget.strings.isZh ? '请选择一个文件' : 'Pick a file')
-                    : purpose,
+              final picked = await FilePickerGate.run<PlatformFile?>(
+                () => FilePicker.pickFile(
+                  type: exts == null || exts.isEmpty
+                      ? FileType.any
+                      : FileType.custom,
+                  allowedExtensions: exts,
+                  dialogTitle: purpose.isEmpty
+                      ? (widget.strings.isZh ? '请选择一个文件' : 'Pick a file')
+                      : purpose,
+                ),
               );
               if (!mounted ||
                   owner?.stopRequested == true ||
@@ -14825,7 +14996,15 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     Object? existing, {
     bool inferText = false,
   }) {
-    if (raw == null || raw is Map || raw is List) return raw;
+    if (raw == null || raw is Map || raw is List || raw is bool) return raw;
+    if (raw is num) {
+      // Codec fields such as avProcess.fps and sample_rate are strings, while
+      // videoFrameRate.fps and gate integer options have numeric defaults.
+      return existing is! num &&
+              (existing is String || _stringParamKeys.contains(key))
+          ? raw.toString()
+          : raw;
+    }
     // Native JSON strings carry a deliberate type. Inference belongs to the
     // legacy text protocol, except where an existing/default value is numeric.
     if (raw is String && !inferText && existing == null) return raw;
@@ -14835,7 +15014,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
   /// Restore the types consumed by the editor, while retaining string enums.
   static Object _coerceToolParam(String key, String raw, Object? existing) {
     if (existing is int) {
-      return int.tryParse(raw) ?? double.tryParse(raw)?.round() ?? raw;
+      return num.tryParse(raw) ?? raw;
     }
     if (existing is double) return double.tryParse(raw) ?? raw;
     if (existing is num) return num.tryParse(raw) ?? raw;
@@ -15117,6 +15296,17 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     super.dispose();
   }
 
+  void _setFollowLatest(bool follow) {
+    if (_followLatest == follow || !mounted) return;
+    setState(() => _followLatest = follow);
+  }
+
+  void _jumpToLatest() {
+    _userScrolling = false;
+    _setFollowLatest(true);
+    _scrollToBottom();
+  }
+
   void _scrollToBottom() {
     // Response updates and keyboard resizing share one post-layout scroll.
     if (!mounted || !_followLatest || _scrollScheduled) return;
@@ -15129,7 +15319,9 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
           _userScrolling) {
         return;
       }
-      _scrollCtrl.jumpTo(_scrollCtrl.position.maxScrollExtent);
+      if (_scrollCtrl.position.extentAfter > 0.5) {
+        _scrollCtrl.jumpTo(_scrollCtrl.position.maxScrollExtent);
+      }
     });
   }
 
@@ -15162,8 +15354,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
 
   ai.Tool _pipelineToolDefinition() => ai.Tool(
     name: 'pipeline_tool',
-    description:
-        'Perform one pipeline editor action. Supply the action name and its ordered string arguments.',
+    description: 'Inspect or edit the current FFmpeg++ canvas. Use list_nodes and list_connections to inspect, edit_graph for an atomic multi-step edit, and error_check to verify. Returns actual IDs and tool results; errors describe what to correct. This tool does not execute media jobs or shell commands.',
     parameters: ai.ToolParameters(
       properties: {
         'action': ai.ToolProperty.enumeration(
@@ -15174,8 +15365,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
         ),
         'arguments': ai.ToolProperty.array(
           items: ai.ToolProperty.string(),
-          description:
-              'Ordered arguments for the selected action. For modify_node and set_gate_params use [nodeId, JSON-encoded parameter object]. Preserve JSON value types. Use an empty array when none are required.',
+          description: 'Ordered arguments for the selected action. For modify_node and set_gate_params use [nodeId, JSON-encoded parameter object]. Preserve JSON value types. Use an empty array when none are required.',
         ),
       },
       required: const ['action', 'arguments'],
@@ -15191,6 +15381,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     required int contextWindow,
     required double temperature,
     required String systemPrompt,
+    String Function()? systemPromptBuilder,
     double? topP,
     Map<String, String>? customHeaders,
     String? proxyUrl,
@@ -15241,6 +15432,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
       // 请求侧预算已由 requestHistoryIndices 按完整回合裁剪，这里不再二次裁剪。
       contextManager: UntrimmedAiContext(
         systemPrompt: systemPrompt,
+        systemPromptBuilder: systemPromptBuilder,
         inputTokenLimit:
             contextWindow -
             maxTokens -
@@ -15253,6 +15445,8 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
   }
 
   Future<void> _send() async {
+    final composing = _ctrl.value.composing;
+    if (composing.isValid && !composing.isCollapsed) return;
     final text = _ctrl.text.trim();
     final pending = _activeRequest?.pendingAnswer;
     if (text.isNotEmpty &&
@@ -15344,15 +15538,13 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
       );
       return;
     }
-    final canvasJson = jsonEncode({
-      'nodes': widget.existingNodes.map((n) => n.toJson()).toList(),
-      'connections': widget.existingConnections.map((c) => c.toJson()).toList(),
-    });
     final customPrompt = cfg.aiSystemPrompt;
     final basePrompt = customPrompt.isNotEmpty
         ? '$customPrompt\n\n$_systemPrompt'
         : _systemPrompt;
-    final fullPrompt = '$basePrompt\n\nCurrent canvas state:\n$canvasJson';
+    String currentPrompt() =>
+        '$basePrompt\n\nCurrent canvas state:\n${jsonEncode({'nodes': widget.existingNodes.map((node) => node.toJson()).toList(), 'connections': widget.existingConnections.map((edge) => edge.toJson()).toList()})}';
+    final fullPrompt = currentPrompt();
     final vision =
         modelEntry?.capabilities.contains(AiModelCapability.vision) ?? false;
     final contextWindow =
@@ -15416,9 +15608,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
       // 本轮输入 + 系统提示本身就超窗：这才是真正无法发送的情况。
       showToast(
         context,
-        widget.strings.isZh
-            ? '当前提示词和附件已超过模型上下文可用空间，请缩短内容或移除附件。'
-            : 'The prompt and attachments exceed the available model context. Shorten the message or remove attachments.',
+        widget.strings.isZh ? '当前提示词和附件已超过模型上下文可用空间，请缩短内容或移除附件。' : 'The prompt and attachments exceed the available model context. Shorten the message or remove attachments.',
         type: ToastType.warning,
       );
       return;
@@ -15588,6 +15778,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
           temperature: effTemp,
           topP: effTopP,
           systemPrompt: fullPrompt,
+          systemPromptBuilder: currentPrompt,
           customHeaders: profile?.customHeaders,
           proxyUrl: profile?.proxyUrl,
         );
@@ -15656,6 +15847,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
         temperature: effTemp,
         topP: effTopP,
         systemPrompt: fullPrompt,
+        systemPromptBuilder: currentPrompt,
         customHeaders: profile?.customHeaders,
         proxyUrl: profile?.proxyUrl,
       );
@@ -15963,6 +16155,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
               temperature: effTemp,
               topP: effTopP,
               systemPrompt: fullPrompt,
+              systemPromptBuilder: currentPrompt,
               customHeaders: profile?.customHeaders,
               proxyUrl: profile?.proxyUrl,
             );
@@ -15997,7 +16190,6 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
 
         // 工具轮：本轮正文 + tool_use 已写进当前气泡；工具结果各自成为
         // 独立 UI 消息（blocks 带 toolCallId），下一轮回答换新气泡。
-        final messageCountBeforeTools = _messages.length;
         if (!toolBudget.consume(toolCalls.length)) {
           for (final call in toolCalls) {
             _activeToolCallId = call.id;
@@ -16025,16 +16217,11 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
         }
         final toolResults = await _handleToolCalls(toolCalls);
         if (request.stopRequested) {
-          // 停止 / 重发竞态：工具可能含确认弹窗 / 文件选择，await 期间用户
-          // 完全可能按了停止并立刻重发。此时迟到的工具结果不能追加到对话
-          // 尾部（新请求的消息已经排在后面）；仅当仍是同一请求时，把本次
-          // 工具执行产生的 UI 消息回滚掉，保证画面收敛、不出现错序气泡。
-          if (_isCurrentRequest(request) &&
-              _messages.length > messageCountBeforeTools) {
-            setState(() {
-              _messages.removeRange(messageCountBeforeTools, _messages.length);
-            });
-          }
+          // Already completed tool results are evidence of real canvas edits.
+          // Keep them on Stop; request ownership already suppresses late results
+          // and _stopGeneration removes only the unanswered question. Just mark
+          // the same request, so an immediate new request remains independent.
+          if (_isCurrentRequest(request)) _recordRunStatus('stopped');
           break;
         }
         for (final result in toolResults) {
@@ -16141,7 +16328,9 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
           content: _aiFailureNote(e, widget.strings),
           inputTokens: null,
           outputTokens: null,
-          blocks: null,
+          blocks: const [
+            {'type': 'run_status', 'status': 'failed'},
+          ],
         ));
         _loading = false;
         _continuing = false;
@@ -16402,24 +16591,25 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
         : _buildCollapsed(scheme, panelStyle);
   }
 
-  Widget _buildCollapsed(ColorScheme scheme, String style) => GlassPanel.floating(
-    radius: AppDesignTokens.controlRadius,
-    style: style,
-    child: Tooltip(
-      message: widget.strings.isZh ? '展开 AI 助手' : 'Show AI assistant',
-      child: TextButton.icon(
-        key: const ValueKey('ai-expand-chat'),
-        onPressed: () => setState(() => _expanded = true),
-        style: TextButton.styleFrom(
-          foregroundColor: scheme.onSurface,
-          minimumSize: const Size(88, AppDesignTokens.minimumTouchTarget),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+  Widget _buildCollapsed(ColorScheme scheme, String style) =>
+      GlassPanel.floating(
+        radius: AppDesignTokens.controlRadius,
+        style: style,
+        child: Tooltip(
+          message: widget.strings.isZh ? '展开 AI 助手' : 'Show AI assistant',
+          child: TextButton.icon(
+            key: const ValueKey('ai-expand-chat'),
+            onPressed: () => setState(() => _expanded = true),
+            style: TextButton.styleFrom(
+              foregroundColor: scheme.onSurface,
+              minimumSize: const Size(88, AppDesignTokens.minimumTouchTarget),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            ),
+            icon: const Icon(Icons.chat_bubble_outline, size: 18),
+            label: const Text('AI'),
+          ),
         ),
-        icon: const Icon(Icons.chat_bubble_outline, size: 18),
-        label: const Text('AI'),
-      ),
-    ),
-  );
+      );
 
   Widget _buildExpanded(
     ColorScheme scheme,
@@ -16507,9 +16697,9 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
   /// 只是「透壁纸的玻璃」换成了「实心卡片」。
   Widget _chatPanelSurface(ColorScheme scheme, Widget content) {
     final dark = scheme.brightness == Brightness.dark;
-    final gray = context.select<AppState, String>(
-      (state) => state.config.menuStyle,
-    ) == 'gray';
+    final gray =
+        context.select<AppState, String>((state) => state.config.menuStyle) ==
+        'gray';
     const radius = 16.0;
     final br = BorderRadius.circular(radius);
     return DecoratedBox(
@@ -17057,9 +17247,8 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                       final resultOnly =
                           blocks.isNotEmpty &&
                           blocks.every((b) => b['type'] == 'tool_result');
-                      final calls = RegExp(
-                        r'\[TOOL_CALL:([^\]]+)\]',
-                      ).allMatches(current.content);
+                      final calls = RegExp(r'\[TOOL_CALL:([^\]]+)\]')
+                          .allMatches(current.content);
                       for (final call in calls) {
                         final parts = call.group(1)!.split('|');
                         process.add(
@@ -17094,9 +17283,41 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                       }
                     }
                     final active = _loading && end == _messages.length;
+                    final blocks = [
+                      for (var j = i; j < end; j++) ...?_messages[j].blocks,
+                    ];
+                    final outcome = blocks
+                        .where((block) => block['type'] == 'run_status')
+                        .lastOrNull?['status'];
+                    final failures = blocks
+                        .where(
+                          (block) =>
+                              block['type'] == 'tool_result' &&
+                              block['isError'] == true,
+                        )
+                        .length;
+                    final summary = active
+                        ? (_activeRequest?.pendingAnswer != null
+                              ? (s.isZh ? '等待你的回答' : 'Waiting for your answer')
+                              : (_continuing
+                                    ? (s.isZh
+                                          ? '正在继续回答'
+                                          : 'Continuing response')
+                                    : (s.isZh ? '正在处理' : 'Working')))
+                        : outcome == 'stopped'
+                        ? (s.isZh
+                              ? '已停止 · 已完成的修改保留'
+                              : 'Stopped · completed edits preserved')
+                        : outcome == 'failed' || failures > 0
+                        ? (s.isZh
+                              ? '需要检查 · 查看处理记录'
+                              : 'Needs attention · review steps')
+                        : (s.isZh
+                              ? '已完成 · ${process.length} 步'
+                              : 'Completed · ${process.length} ${process.length == 1 ? 'step' : 'steps'}');
                     // 没有思考/工具过程的普通回答不套「处理记录 0 项」的空壳，
                     // 保持历史消息、错误消息和寒暄回复的原生气泡。
-                    if (process.isEmpty && !active) {
+                    if (process.isEmpty && !active && outcome == null) {
                       if (end == i + 1) {
                         return RepaintBoundary(
                           key: ValueKey('ai-msg-$i'),
@@ -17122,11 +17343,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                           active: active,
                           // AI 界面玻璃固定中性灰（防「串色」），不随全局 cardStyle。
                           style: cardStyle,
-                          summary: active
-                              ? (s.isZh ? '正在处理' : 'Working')
-                              : (s.isZh
-                                    ? '已完成 · ${process.length} 步'
-                                    : 'Completed · ${process.length} steps'),
+                          summary: summary,
                           process: process.isEmpty
                               ? Text(
                                   s.isZh
@@ -17171,22 +17388,41 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                         notification.dragDetails != null) {
                       // 手指一按下就停止跟随，整个拖动 / 甩动期间都不自动滚动。
                       _userScrolling = true;
-                      _followLatest = false;
+                      _setFollowLatest(false);
                     } else if (notification is UserScrollNotification) {
                       if (notification.direction != ScrollDirection.idle) {
                         _userScrolling = true;
-                        _followLatest = false;
+                        _setFollowLatest(false);
                       }
                     } else if (notification is ScrollEndNotification) {
                       // 停稳后：停在底部附近才恢复跟随最新输出。
                       _userScrolling = false;
-                      _followLatest = notification.metrics.extentAfter < 40;
+                      _setFollowLatest(notification.metrics.extentAfter < 40);
                     }
                     return false;
                   },
                   child: Stack(
                     children: [
                       Positioned.fill(child: messageArea),
+                      if (!_followLatest && _messages.isNotEmpty)
+                        PositionedDirectional(
+                          bottom: 8,
+                          end: 12,
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: math.max(0, constraints.maxWidth - 24),
+                            ),
+                            child: FilledButton.tonalIcon(
+                              key: const ValueKey('ai-jump-to-latest'),
+                              onPressed: _jumpToLatest,
+                              style: FilledButton.styleFrom(
+                                minimumSize: const Size(44, 44),
+                              ),
+                              icon: const Icon(Icons.arrow_downward, size: 18),
+                              label: Text(s.isZh ? '回到最新' : 'Back to latest'),
+                            ),
+                          ),
+                        ),
                       // 移动端侧栏已经提升到 _buildExpanded 的全高覆盖层
                       //（能盖住 header 与输入框）；这里只保留桌面端在消息区内部
                       // 的历史侧栏，桌面布局逐像素不变。
@@ -17359,6 +17595,20 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
   }
 
   /// 空对话时的引导：说明文字 + 几个可一键发送的示例提示（点击直接发起请求）。
+  void _insertComposerNewline() {
+    final value = _ctrl.value;
+    final start = value.selection.isValid
+        ? value.selection.start
+        : value.text.length;
+    final end = value.selection.isValid
+        ? value.selection.end
+        : value.text.length;
+    _ctrl.value = TextEditingValue(
+      text: value.text.replaceRange(start, end, '\n'),
+      selection: TextSelection.collapsed(offset: start + 1),
+    );
+  }
+
   Widget _buildComposer(
     ColorScheme scheme,
     AppStrings strings, {
@@ -17369,8 +17619,9 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     final side = mobile ? 44.0 : 36.0;
     final accent = AppAccentSurface.of(context);
     final editingStyle = Theme.of(context).textTheme.bodyMedium;
-    final field = TextField(
+    final textField = TextField(
       key: const ValueKey('ai-chat-input'),
+      keyboardType: TextInputType.multiline,
       controller: _ctrl,
       focusNode: _composerFocus,
       minLines: 1,
@@ -17379,10 +17630,6 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
           ? TextInputAction.newline
           : TextInputAction.send,
       onSubmitted: mobile && !compact ? null : (_) => unawaited(_send()),
-      onTap: () {
-        _followLatest = true;
-        _scrollToBottom();
-      },
       style: editingStyle?.copyWith(height: 1.4, color: scheme.onSurface),
       decoration: InputDecoration(
         filled: false,
@@ -17398,6 +17645,19 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
         enabledBorder: InputBorder.none,
         focusedBorder: InputBorder.none,
       ),
+    );
+    final field = Semantics(
+      label: zh ? '向 AI 助手发送消息' : 'Message to AI assistant',
+      child: mobile
+          ? textField
+          : CallbackShortcuts(
+              bindings: {
+                _AiComposerActivator(_ctrl): () => unawaited(_send()),
+                _AiComposerActivator(_ctrl, shift: true):
+                    _insertComposerNewline,
+              },
+              child: textField,
+            ),
     );
     final attach = SizedBox.square(
       dimension: side,
@@ -17592,15 +17852,17 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                   children: [
                     Icon(Icons.memory, size: 12, color: scheme.primary),
                     const SizedBox(width: 5),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 220),
-                      child: Text(
-                        modelLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: isMobilePlatform ? 11.5 : 11,
-                          color: scheme.onSurfaceVariant,
+                    Flexible(
+                      child: Tooltip(
+                        message: modelLabel,
+                        child: Text(
+                          modelLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: isMobilePlatform ? 11.5 : 11,
+                            color: scheme.onSurfaceVariant,
+                          ),
                         ),
                       ),
                     ),
@@ -17633,8 +17895,6 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                             Expanded(
                               child: Text(
                                 h,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   height: 1.35,
@@ -19209,7 +19469,8 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
       for (final block
           in _messages[j].blocks ?? const <Map<String, dynamic>>[]) {
         final type = block['type'] as String? ?? 'text';
-        if (type == 'text' || type == 'attachment') continue;
+        if (type == 'text' || type == 'attachment' || type == 'run_status')
+          continue;
         flat.add(block);
       }
     }
@@ -19241,6 +19502,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
             use: block,
             result: resultIdx == null ? null : flat[resultIdx],
             scheme: scheme,
+            active: _loading && end == _messages.length,
           ),
         );
         continue;
@@ -19296,12 +19558,14 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     Map<String, dynamic>? use,
     Map<String, dynamic>? result,
     required ColorScheme scheme,
+    bool active = false,
   }) {
     final s = widget.strings;
     final name = (use?['name'] ?? result?['name'] ?? 'tool').toString();
     final args = use?['input'];
     final resultText = result?['content']?.toString() ?? '';
-    final running = result == null && _loading;
+    final running = result == null && active;
+    final incomplete = result == null && !running;
     final failed =
         result != null &&
         (resultText.startsWith('Error:') ||
@@ -19310,6 +19574,8 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     final durationMs = (result?['durationMs'] as num?)?.toInt();
     final status = running
         ? (s.isZh ? '执行中' : 'Running')
+        : incomplete
+        ? (s.isZh ? '未完成' : 'Not completed')
         : (failed ? (s.isZh ? '失败' : 'Failed') : (s.isZh ? '完成' : 'Done'));
     final accent = running
         ? scheme.primary
@@ -19331,7 +19597,9 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
               ),
             )
           : Icon(
-              failed ? Icons.close_rounded : Icons.check_rounded,
+              incomplete
+                  ? Icons.remove_rounded
+                  : (failed ? Icons.close_rounded : Icons.check_rounded),
               size: 13,
               color: accent,
             ),
@@ -19465,7 +19733,7 @@ class _ProcessTileState extends State<_ProcessTile> {
                   onTap: () => setState(() => _expanded = !_expanded),
                   child: Container(
                     constraints: BoxConstraints(
-                      minHeight: isMobilePlatform ? 32 : 28,
+                      minHeight: AppDesignTokens.minimumTouchTarget,
                     ),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 8,
@@ -19712,9 +19980,7 @@ class _ExportConfigDialogState extends State<_ExportConfigDialog> {
                                 ),
                               ),
                               Text(
-                                zh
-                                    ? 'V3 加密整个文档（含介绍和元数据）'
-                                    : 'V3 encrypts the whole document, including description and metadata',
+                                zh ? 'V3 加密整个文档（含介绍和元数据）' : 'V3 encrypts the whole document, including description and metadata',
                                 style: TextStyle(
                                   fontSize: 11,
                                   color: scheme.outline,
@@ -19795,9 +20061,7 @@ class _ExportConfigDialogState extends State<_ExportConfigDialog> {
                           const SizedBox(width: 4),
                           Expanded(
                             child: Text(
-                              zh
-                                  ? '口令一旦丢失，文件将无法恢复'
-                                  : 'If the password is lost, the file cannot be recovered',
+                              zh ? '口令一旦丢失，文件将无法恢复' : 'If the password is lost, the file cannot be recovered',
                               style: TextStyle(
                                 fontSize: 11,
                                 color: context.sem.warning,

@@ -13,11 +13,9 @@ import 'liquid_glass_fallback.dart';
 export 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show GlassSurfaceStyle;
 
-/// Shared content panel. Content is explicitly opaque by default.
-///
-/// Use [GlassPanel.floating] only for navigation, tools or overlays. The floating
-/// constructor retains the configured liquid / blur / theme / gray choices,
-/// without allowing content-card preferences to disable navigation glass.
+/// Shared panel that follows the configured liquid / blur / theme / gray style.
+/// Pass a solid [surfaceStyle] for an opaque reading surface. Floating panels
+/// use their own style, independently of the content-card no-glass preference.
 class GlassPanel extends StatelessWidget {
   final Widget child;
   final double radius;
@@ -26,6 +24,7 @@ class GlassPanel extends StatelessWidget {
   final int? tintAlpha;
   final String? style;
   final glass.GlassSurfaceStyle surfaceStyle;
+  final bool _floating;
 
   const GlassPanel({
     super.key,
@@ -35,8 +34,8 @@ class GlassPanel extends StatelessWidget {
     this.padding,
     this.tintAlpha,
     this.style,
-    this.surfaceStyle = glass.GlassSurfaceStyle.solid,
-  });
+    this.surfaceStyle = glass.GlassSurfaceStyle.glass,
+  }) : _floating = false;
 
   const GlassPanel.floating({
     super.key,
@@ -46,7 +45,8 @@ class GlassPanel extends StatelessWidget {
     this.padding,
     this.tintAlpha,
     this.style,
-  }) : surfaceStyle = glass.GlassSurfaceStyle.glass;
+  }) : surfaceStyle = glass.GlassSurfaceStyle.glass,
+       _floating = true;
 
   @override
   Widget build(BuildContext context) => withConfigurableBorder(
@@ -81,9 +81,20 @@ class GlassPanel extends StatelessWidget {
     final tone = context.select<AppState, double>(
       (state) => state.config.themeTone,
     );
-    final effect = SurfaceStyle.normalize(style ?? globalEffect);
+    final contentGlass = context.select<AppState, String>(
+      (state) => state.config.settingsGlassMode,
+    );
+    final configuredEffect = SurfaceStyle.normalize(style ?? globalEffect);
+    final effect =
+        !_floating &&
+            contentGlass == 'frosted' &&
+            configuredEffect == SurfaceStyle.liquid
+        ? SurfaceStyle.blur
+        : configuredEffect;
     final opaqueFallback = highContrast || accessibility.reduceTransparency;
-    final floating = surfaceStyle == glass.GlassSurfaceStyle.glass;
+    final glassRequested =
+        surfaceStyle == glass.GlassSurfaceStyle.glass &&
+        (_floating || contentGlass != 'solid');
     final glassEffect =
         effect == SurfaceStyle.liquid || effect == SurfaceStyle.blur;
     final neutral = MobileVisualTheme.of(context).enabled
@@ -92,9 +103,12 @@ class GlassPanel extends StatelessWidget {
     final accent = useThemeColor ? harmonizedAccent(scheme, tone) : neutral;
     final shape = glass.LiquidRoundedSuperellipse(borderRadius: radius);
     final br = BorderRadius.circular(radius);
-    final content = Material(type: MaterialType.transparency, child: child);
+    final content = glass.InheritedGlassSurfaceStyle(
+      surfaceStyle: glass.GlassSurfaceStyle.solid,
+      child: Material(type: MaterialType.transparency, child: child),
+    );
 
-    if (!floating || !glassEffect || opaqueFallback) {
+    if (!glassRequested || !glassEffect || opaqueFallback) {
       final themed = !opaqueFallback && effect == SurfaceStyle.theme;
       final base = themed
           ? accent
@@ -163,16 +177,18 @@ class GlassPanel extends StatelessWidget {
         : glass.LiquidGlassSettings.ios27Light;
     final inherited = glass.GlassThemeData.of(context).settingsFor(context);
     final base = inherited?.applyTo(preset) ?? preset;
-    final tint = follow && useThemeColor
+    final rawTint = follow && useThemeColor
         ? themedGlassBase(scheme, tone, true, second: themeColor2)
-        : base.glassColor;
+        : AppDesignTokens.content(brightness);
+    final readingTint = AppDesignTokens.glassReadingBase(scheme, rawTint);
+    final readingAlpha = AppDesignTokens.glassReadingAlpha(scheme, readingTint);
     final alpha =
         ((tintAlpha ?? (base.glassColor.a * 255)) * opacity * tuning.tintScale)
             .round()
             .clamp(0, 255);
     final settings = base.copyWith(
       blur: sigma,
-      glassColor: tint.withAlpha(alpha),
+      glassColor: rawTint.withAlpha(alpha),
       lightIntensity: base.lightIntensity * tuning.highlight,
       lightAngle: base.lightAngle + tuning.lightPos * 3.141592653589793,
       rimLight: base.rimLight * tuning.edge,
@@ -188,7 +204,12 @@ class GlassPanel extends StatelessWidget {
           ? glass.GlassQuality.minimal
           : glass.GlassQuality.premium,
       clipBehavior: Clip.antiAlias,
-      child: content,
+      // The vendor renderer ignores GlassContainer.color for glass surfaces.
+      // Paint a real reading film beneath labels instead of an opaque input.
+      child: ColoredBox(
+        color: readingTint.withAlpha(alpha.clamp(readingAlpha, 255)),
+        child: content,
+      ),
     );
   }
 }
@@ -204,6 +225,18 @@ class GlassTopBar extends StatelessWidget {
 
   /// Standard bar height including the 12px top and 4px bottom margins.
   static const double defaultExtent = 12 + defaultHeight + 4;
+
+  static double rowHeightOf(
+    BuildContext context, {
+    double minimum = defaultHeight,
+  }) {
+    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    final textHeight = 20 * scale + 20;
+    return minimum > textHeight ? minimum : textHeight;
+  }
+
+  /// Clearance for an immersive title bar without a center input.
+  static double extentOf(BuildContext context) => 12 + rowHeightOf(context) + 4;
 
   final Widget title;
   final List<Widget> actions;
@@ -227,42 +260,57 @@ class GlassTopBar extends StatelessWidget {
       (s) => s.config.menuStyle,
     );
     final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
-    final titleMinWidth = 88 * textScale.clamp(1.0, 1.5);
+    final rowHeight = rowHeightOf(context, minimum: height);
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-      // Keep the usual geometry, but let centered input grow with its text.
-      child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: height),
-        child: SizedBox(
-          height: center == null ? height : null,
-          child: GlassPanel.floating(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final stacked =
+              center != null &&
+              constraints.maxWidth < 640 * textScale.clamp(1.0, 1.5);
+          final sideWidth = constraints.maxWidth / 4;
+          final titleMinWidth = 88 * textScale.clamp(1.0, 1.5);
+          final actionWidth = center != null && !stacked
+              ? sideWidth - 4
+              : constraints.maxWidth - 16 - titleMinWidth;
+          return GlassPanel.floating(
             radius: 18,
             style: menuStyle,
+            // Keep both children mounted in the same positions in the tree.
+            // Only their insets change at the breakpoint, preserving input
+            // focus, selection and query text while resizing the window.
             child: Stack(
               children: [
-                Positioned.fill(
-                  child: LayoutBuilder(
-                    builder: (context, constraints) => Row(
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 12, end: 4),
+                  child: SizedBox(
+                    height: rowHeight,
+                    child: Row(
                       children: [
-                        const SizedBox(width: 12),
                         Expanded(
-                          child: DefaultTextStyle.merge(
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                              color: scheme.onSurface,
+                          child: Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: SizedBox(
+                              width: center != null && !stacked
+                                  ? sideWidth - 12
+                                  : null,
+                              child: DefaultTextStyle.merge(
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                  color: scheme.onSurface,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                child: title,
+                              ),
                             ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            child: title,
                           ),
                         ),
                         if (actions.isNotEmpty)
                           ConstrainedBox(
                             constraints: BoxConstraints(
-                              maxWidth:
-                                  (constraints.maxWidth - 16 - titleMinWidth)
-                                      .clamp(0.0, double.infinity),
+                              maxWidth: actionWidth.clamp(0.0, double.infinity),
                             ),
                             child: SingleChildScrollView(
                               scrollDirection: Axis.horizontal,
@@ -272,21 +320,28 @@ class GlassTopBar extends StatelessWidget {
                               ),
                             ),
                           ),
-                        const SizedBox(width: 4),
                       ],
                     ),
                   ),
                 ),
                 if (center != null)
-                  Align(
-                    alignment: Alignment.center,
-                    heightFactor: 1,
-                    child: center,
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      stacked ? 8 : sideWidth,
+                      stacked ? rowHeight + 4 : 6,
+                      stacked ? 8 : sideWidth,
+                      stacked ? 8 : 6,
+                    ),
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      heightFactor: 1,
+                      child: center,
+                    ),
                   ),
               ],
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }

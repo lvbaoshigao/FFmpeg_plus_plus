@@ -109,121 +109,24 @@ were added. The supported vendor renderer generates small geometry masks; those
 are not scene captures. Skia retains one active matrix-filter lens and no added
 blur pass.
 
-## Verification results — 2026-12-05
-
-| Check | Result |
-| --- | --- |
-| Relevant regression run, 18 test files | 168 passed |
-| AppShell motion/screenshot and desktop dialog preview tests | 2 passed |
-| Complete convex surface pixel cases | 3 passed; light/dark and DPR 1/2 |
-| Reference before/held comparison | 1 passed; real production optical components over Hello/grid |
-| Modified optical shader | Compiled for SkSL, GLES, GLES3, Vulkan and Metal; all exit 0 |
-| Changed Dart files, including the shared lens and related tests | No analyzer issues |
-| Full Flutter analysis with --no-fatal-infos | Exit 0; zero errors, zero warnings, 166 pre-existing informational lints |
-| Native Linux debug build | Both the review AppShell target and the normal application target built successfully; normal target restored |
-| Native rendering | Actual 390×844 Flutter window on Xvfb using the software renderer; screenshots and a 10-second screen recording |
-
-Default fatal-info analysis remains nonzero because of the repository's existing
-informational lints. No new analyzer issues remain in changed Dart files.
-
-The 23 focused interaction/pixel cases cover pressure ramp, localized magnification,
-fractional drag preview matching release, natural settling, rapid reversal,
-interception, cancellation/repress, semantics, reduced motion, high contrast,
-disposal during active contact, cached icon builders, secondary page content and
-draft preservation, hosted icon halos, and paused hosted release velocity.
-
-Three native pixel cases isolate the production optical layer from blur, tint
-and reflection. They verify an asymmetric background marker enlarges and moves
-away from the focal point, foreground geometry stays fixed, pixels outside the
-lens stay unchanged, and release exactly restores the scene. These run at DPR 1,
-a translated nested origin, and DPR 2. A separate hosted pixel test rejects
-inactive-color halos around selected content. Three additional complete-surface
-cases retain the actual sigma-8 blur, wash and pressure selection, then measure
-1.22–1.34× marker enlargement using relative contrast. They repaint only the live
-background while the same held lens remains mounted: an 8px scene movement must
-produce about 10.24px optical movement. Foreground geometry and pixels outside
-the aperture stay fixed; release restores the complete resting scene.
-
-Verified main destinations are Projects, Queue, Configs, Settings and Plugins.
-The refreshed native pointer sequence exercised all five destinations and the
-configuration library's secondary selector.
-The configuration library was checked in both handed placements by widget tests;
-native hold/release switched Nodes to Quick and changed the page content.
-AI provider details were tested for new-provider unsaved drafts on mobile and
-existing-provider Models on narrow desktop. Existing tests also cover page
-synchronization, plugin state, labels, keyboard activation, cached wallpaper,
-safe areas, large text, landscape geometry and queue interactions.
-
-The first resumed test attempt exhausted the data volume's temporary space.
-A repeat using TMPDIR=/tmp and concurrency 1 completed successfully. This was a
-test-environment storage issue. The run also caught and fixed late pointer events
-accessing disposed controllers, a preview/commit mismatch, hosted icon ghosting,
-and stale release velocity after a paused drag.
-
-## Reproduction and evidence
+## Runtime checks
 
 Run from ffmpegpp_gui:
 
 ```sh
+flutter pub get --offline
 flutter analyze --no-pub --no-fatal-infos
-flutter test --no-pub --concurrency=1 \
-  test/liquid_glass_interaction_test.dart \
-  test/liquid_glass_hosted_interaction_test.dart \
-  test/liquid_glass_lens_pixels_test.dart \
-  test/liquid_glass_convex_surface_test.dart \
-  test/liquid_glass_secondary_interaction_test.dart \
-  test/liquid_glass_capsule_nav_test.dart \
-  test/liquid_glass_capsule_material_test.dart \
-  test/liquid_tab_bar_theme_test.dart \
-  test/mobile_nav_labels_test.dart test/mobile_nav_drag_test.dart \
-  test/navigation_highlight_test.dart test/plugin_navigation_test.dart \
-  test/wallpaper_navigation_reuse_test.dart test/mobile_glass_redesign_test.dart \
-  test/mobile_glass_readability_test.dart test/mobile_glass_surface_redesign_test.dart \
-  test/selection_highlight_test.dart test/queue_interactions_test.dart \
-  test/widgets_disable_animations_test.dart
+flutter run -d linux
 ```
 
-The [convex reference comparison](../preview/liquid-glass-convex-comparison.png)
-shows the same Hello/grid scene at rest and held. It uses the production
-MobileGlassSurface / GlassNavLens with a clear blur-2 preset for legibility. The
-normal sigma-8 profile is verified separately by the three full-surface cases.
-Regenerate it with `flutter test --no-pub --dart-define=CAPTURE_LIQUID_GLASS_REFERENCE=true test/liquid_glass_convex_surface_test.dart`.
+In the running application, check hold, drag, release and rapid switching across
+Projects, Queue, Configs, Settings and Plugins. Repeat with narrow windows, large
+text, both themes, RTL and reduced motion. Check the configuration library's
+secondary selector and keyboard activation as well as pointer input.
 
-To regenerate the deterministic AppShell raster sequence:
-
-```sh
-flutter test --no-pub --dart-define=CAPTURE_LIQUID_GLASS_MOTION=true \
-  test/mobile_glass_preview_test.dart
-ffmpeg -y -framerate 25 -i preview/liquid-glass-motion-frames/frame_%03d.png \
-  -filter_complex '[0:v]split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a' \
-  -loop 0 preview/liquid-glass-interaction.gif
-```
-
-The test records 84 frames at 25 fps: hold, drag, release and rapid switching.
-Assertions require a live pressure lens and that the preview reaches the expected
-destination before release. [AppShell motion GIF](../preview/liquid-glass-interaction.gif)
-is a Flutter test raster sequence. [Native window recording](../preview/liquid-glass-native-verification.mp4)
-is a 10-second capture of the running Linux Flutter application with the same
-AppShell and pages, using a temporary entry point for mobile geometry. The
-refreshed native run showed a plain background, so it verifies input and settling;
-background optical detail is established by the complete-surface pixel tests,
-Hello/grid comparison and AppShell test raster. The recording does not contain
-a separate navigation implementation.
-
-Native captures: [rest](../preview/liquid-glass-native-rest.png),
-[hold](../preview/liquid-glass-native-hold.png),
-[drag](../preview/liquid-glass-native-drag.png),
-[Config Library](../preview/liquid-glass-native-config.png),
-[secondary hold](../preview/liquid-glass-native-secondary-hold.png), and
-[Quick after release](../preview/liquid-glass-native-secondary-quick.png).
-
-There is no attached Android/iOS device or available emulator. Mobile Impeller
-output, shader warmup, hardware GPU cost, 60/120 Hz frame budgets and long-running
-battery/memory behavior remain to be measured on hardware. The Linux screen
-recording and deterministic tests are not a mobile performance benchmark.
-The optional vendor track also retains its pre-existing LTR coordinate assumption
-and lack of primary-pointer ownership for simultaneous touches; those input rules
-were not redesigned in this enhancement.
+Measure mobile Impeller output, shader warmup, GPU cost, frame timing and sustained
+memory behavior on the target Android/iOS hardware. Desktop rendering alone does
+not establish those device properties.
 
 ## Files changed
 
@@ -239,17 +142,4 @@ were not redesigned in this enhancement.
   [final optical shader](../third_party/liquid_glass_renderer/lib/assets/shaders/liquid_glass_final_render.frag);
   geometry lighting retains its original direction. Details and backend compilation
   commands are in the [renderer vendor notes](../third_party/liquid_glass_renderer/VENDOR.md).
-- Focused tests: [interaction](../test/liquid_glass_interaction_test.dart),
-  [hosted interaction](../test/liquid_glass_hosted_interaction_test.dart),
-  [backdrop pixels](../test/liquid_glass_lens_pixels_test.dart),
-  [complete convex surface](../test/liquid_glass_convex_surface_test.dart),
-  [secondary pages](../test/liquid_glass_secondary_interaction_test.dart),
-  [navigation contract](../test/liquid_glass_capsule_nav_test.dart),
-  [glass material pixels](../test/liquid_glass_capsule_material_test.dart),
-  [hosted theme](../test/liquid_tab_bar_theme_test.dart), and
-  [AppShell captures](../test/mobile_glass_preview_test.dart).
-- The resumed worktree also retains the earlier four-line [task-card callback fix](../lib/widgets/task_card.dart)
-  required to compile the existing UI; no additional task-card changes were made
-  during this continuation.
-- Screenshots, the raster GIF, PNG motion frames and the native recording are in
-  the preview directory, with primary artifacts linked above.
+

@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../providers/app_state.dart';
 
 import '../services/ffmpeg_installer.dart';
+import '../services/file_picker_gate.dart';
 import '../services/shell_open.dart';
 import '../theme/app_semantic_colors.dart';
 import '../theme/app_theme.dart';
@@ -126,33 +127,42 @@ class _FfmpegInstallDialogState extends State<FfmpegInstallDialog> {
   Future<void> _openBrowser(String url) => ShellOpen.url(url);
 
   Future<void> _pickFile(bool isFFmpeg) async {
-    final picked = await FilePicker.pickFile(
-      type: FileType.custom,
-      allowedExtensions: ['zip'],
-      dialogTitle: isFFmpeg ? '选择下载好的 ffmpeg.zip' : '选择下载好的 ffprobe.zip',
-    );
-    if (picked?.path == null) return;
-    final path = picked!.path!;
-    final size = await File(path).length(); // 异步，避免阻塞 UI
-    if (!mounted) return;
-    if (size < 1000000) {
-      setState(
-        () =>
-            _status = '文件太小 (${(size / 1024).toStringAsFixed(0)}KB)，请确认是否下载完整',
+    try {
+      final picked = await FilePickerGate.run<PlatformFile?>(
+        () => FilePicker.pickFile(
+          type: FileType.custom,
+          allowedExtensions: ['zip'],
+          dialogTitle: isFFmpeg ? '选择下载好的 ffmpeg.zip' : '选择下载好的 ffprobe.zip',
+        ),
       );
-      return;
-    }
-    setState(() {
-      if (isFFmpeg) {
-        _ffmpegZipPath = path;
-        _status =
-            'ffmpeg.zip 已选择 (${(size / 1024 / 1024).toStringAsFixed(1)}MB)';
-      } else {
-        _ffprobeZipPath = path;
-        _status =
-            'ffprobe.zip 已选择 (${(size / 1024 / 1024).toStringAsFixed(1)}MB)';
+      if (picked?.path == null || !mounted || _step != 'lanzou') return;
+      final path = picked!.path!;
+      final size = await File(path).length(); // 异步，避免阻塞 UI
+      if (!mounted || _step != 'lanzou') return;
+      if (size < 1000000) {
+        setState(
+          () => _status =
+              '文件太小 (${(size / 1024).toStringAsFixed(0)}KB)，请确认是否下载完整',
+        );
+        return;
       }
-    });
+      setState(() {
+        if (isFFmpeg) {
+          _ffmpegZipPath = path;
+          _status =
+              'ffmpeg.zip 已选择 (${(size / 1024 / 1024).toStringAsFixed(1)}MB)';
+        } else {
+          _ffprobeZipPath = path;
+          _status =
+              'ffprobe.zip 已选择 (${(size / 1024 / 1024).toStringAsFixed(1)}MB)';
+        }
+      });
+    } catch (error) {
+      _log('读取安装文件失败: $error');
+      if (mounted && _step == 'lanzou') {
+        setState(() => _status = '无法读取所选文件，请重新选择。');
+      }
+    }
   }
 
   Future<void> _doImport() async {

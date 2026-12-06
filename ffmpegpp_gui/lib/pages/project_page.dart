@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
@@ -12,7 +10,9 @@ import '../models/models.dart';
 import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
 import '../services/directory_picker.dart';
+import '../services/file_picker_gate.dart';
 import '../services/fppx2_service.dart';
+import '../services/picked_media_files.dart';
 import '../services/quick_config_pipeline.dart';
 import '../theme/app_design_tokens.dart';
 import '../theme/app_semantic_colors.dart';
@@ -391,7 +391,9 @@ class ProjectPageState extends State<ProjectPage> {
         backgroundColor: scheme.primary,
         minimumSize: const Size(0, AppDesignTokens.minimumTouchTarget),
         padding: EdgeInsets.symmetric(
-          horizontal: compact ? AppDesignTokens.spacing12 : AppDesignTokens.spacing16,
+          horizontal: compact
+              ? AppDesignTokens.spacing12
+              : AppDesignTokens.spacing16,
           vertical: AppDesignTokens.spacing12,
         ),
         shape: RoundedRectangleBorder(
@@ -743,9 +745,8 @@ class ProjectPageState extends State<ProjectPage> {
                   Text(
                     s.noVideos,
                     textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: Theme.of(context).textTheme.titleLarge
+                        ?.copyWith(fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 8),
                   Text(
@@ -764,9 +765,8 @@ class ProjectPageState extends State<ProjectPage> {
                     Text(
                       s.dragDropHint,
                       textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(color: scheme.onSurfaceVariant),
                     ),
                   ],
                   if (!isMobilePlatform) ...[
@@ -804,8 +804,12 @@ class ProjectPageState extends State<ProjectPage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(s.noMatch, textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: clr)),
+              Text(
+                s.noMatch,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyLarge
+                    ?.copyWith(color: clr),
+              ),
               const SizedBox(height: AppDesignTokens.spacing12),
               TextButton.icon(
                 key: const ValueKey('project_clear_search'),
@@ -976,9 +980,14 @@ class ProjectPageState extends State<ProjectPage> {
     final selectLabel = s.isZh ? '选择项目' : 'Select item';
     return Semantics(
       selected: _selectionMode ? isSelected : null,
-      customSemanticsActions: {CustomSemanticsAction(label: selectLabel): onLongPress},
+      customSemanticsActions: {
+        CustomSemanticsAction(label: selectLabel): onLongPress,
+      },
       child: CallbackShortcuts(
-        bindings: {const SingleActivator(LogicalKeyboardKey.space, shift: true): onLongPress},
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.space, shift: true):
+              onLongPress,
+        },
         child: Material(
           type: MaterialType.transparency,
           child: InkWell(
@@ -987,11 +996,14 @@ class ProjectPageState extends State<ProjectPage> {
             borderRadius: BorderRadius.circular(AppDesignTokens.cardRadius),
             child: AnimatedContainer(
               duration: MediaQuery.disableAnimationsOf(context)
-                  ? Duration.zero : const Duration(milliseconds: 160),
+                  ? Duration.zero
+                  : const Duration(milliseconds: 160),
               curve: Curves.easeOut,
               padding: const EdgeInsets.all(2),
               decoration: BoxDecoration(
-                color: isSelected ? scheme.primaryContainer.withAlpha(80) : Colors.transparent,
+                color: isSelected
+                    ? scheme.primaryContainer.withAlpha(80)
+                    : Colors.transparent,
                 borderRadius: BorderRadius.circular(AppDesignTokens.cardRadius),
                 border: Border.all(
                   color: isSelected ? scheme.primary : Colors.transparent,
@@ -1009,11 +1021,20 @@ class ProjectPageState extends State<ProjectPage> {
   Future<void> _importConfig(AppState state, AppStrings s) async {
     final zh = s.isZh;
     // Android 上 fppx 无 MIME 映射，FileType.custom 会失效。
-    final picked = await FilePicker.pickFile(
-      type: FileType.any,
-      dialogTitle: zh ? '选择配置文件' : 'Select Config File',
-    );
-    if (picked?.path == null) return;
+    final route = ModalRoute.of(context);
+    final PlatformFile? picked;
+    try {
+      picked = await FilePickerGate.run<PlatformFile?>(
+        () => FilePicker.pickFile(
+          type: FileType.any,
+          dialogTitle: zh ? '选择配置文件' : 'Select Config File',
+        ),
+      );
+    } catch (error) {
+      _showImportError(state, error);
+      return;
+    }
+    if (!mounted || !(route?.isCurrent ?? true) || picked?.path == null) return;
     final name = picked!.name;
     if (!name.endsWith('.fppx')) {
       if (mounted) {
@@ -1105,9 +1126,7 @@ class ProjectPageState extends State<ProjectPage> {
     if (imported.readOnly) {
       showToast(
         context,
-        zh
-            ? '此配置需要当前版本不支持的功能，无法应用；原文件已保留。'
-            : 'This configuration is read-only and cannot be applied. The original file was kept.',
+        zh ? '此配置需要当前版本不支持的功能，无法应用；原文件已保留。' : 'This configuration is read-only and cannot be applied. The original file was kept.',
         type: ToastType.error,
       );
       return;
@@ -1314,9 +1333,7 @@ class ProjectPageState extends State<ProjectPage> {
                     if (fppx.showLegacyNote) ...[
                       const SizedBox(height: 8),
                       Text(
-                        zh
-                            ? '旧版配置暂不支持直接应用到视频，仅可查看信息。'
-                            : 'Legacy configs cannot be applied to videos directly.',
+                        zh ? '旧版配置暂不支持直接应用到视频，仅可查看信息。' : 'Legacy configs cannot be applied to videos directly.',
                         style: TextStyle(fontSize: 12, color: scheme.outline),
                       ),
                     ],
@@ -1554,62 +1571,61 @@ class ProjectPageState extends State<ProjectPage> {
     );
   }
 
-  Future<void> _pick(AppState state) => state.withMediaImport(() async {
-    // v13 起 withReadStream / withData 已被移除，改为拿到 PlatformFile 后
-    // 按需调用 readAsByteStream() / readAsBytes()。
-    //
-    // 判定依据也从「path 是否以 content:// 开头」换成更可靠的 `path == null`：
-    // v13 的 PlatformFile.path 由 uri.scheme 推导（只有 file:// 才给真实路径），
-    // SAF 的 content:// URI 天然为 null，不必再靠字符串前缀猜。
-    final r = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: _exts,
+  void _showImportError(AppState state, Object error) {
+    if (!mounted) return;
+    state.addLog('Import failed: $error', category: 'error');
+    final s = AppStrings.of(state.config.language);
+    showToast(
+      context,
+      s.isZh ? '导入失败: $error' : 'Import failed: $error',
+      type: ToastType.error,
     );
-    await importPickedFiles(state, r);
-  });
+  }
+
+  Future<void> _pick(AppState state) async {
+    final route = ModalRoute.of(context);
+    try {
+      await FilePickerGate.run<void>(
+        () => state.withMediaImport(() async {
+          final files = await FilePicker.pickFiles(
+            type: FileType.custom,
+            allowedExtensions: _exts,
+          );
+          if (!mounted || !(route?.isCurrent ?? true)) return;
+          await importPickedFiles(
+            state,
+            files,
+            isCurrent: () => route?.isCurrent ?? true,
+          );
+        }),
+      );
+    } catch (error) {
+      _showImportError(state, error);
+    }
+  }
 
   /// Processes picker results without substituting previously cached content.
   @visibleForTesting
   Future<void> importPickedFiles(
     AppState state,
-    List<PlatformFile> files,
-  ) => state.withMediaImport(() async {
+    List<PlatformFile> files, {
+    bool Function()? isCurrent,
+  }) => state.withMediaImport(() async {
     if (files.isEmpty) return;
-    final paths = <String>[];
-    for (final f in files) {
-      final ext = f.name.contains('.')
-          ? f.name.substring(f.name.lastIndexOf('.'))
-          : '';
-      final stem = f.name.contains('.')
-          ? f.name.substring(0, f.name.lastIndexOf('.'))
-          : f.name;
-
-      // 非 file:// 来源（Android SAF 的 content://、iOS 的 UIDocumentPicker 等）
-      // 走流式拷贝：IOSink.addStream 自带 back-pressure（sink 缓冲满时暂停 source），
-      // 每个 chunk 直接写到 file descriptor，**不会**把整个文件读进 Dart 堆，
-      // 避免 >100MB 文件直接 OOM 闪退（即便 1GB 也只占 ~64KB 中间缓冲）。
-      if (f.path == null) {
-        try {
-          final destPath =
-              '${Directory.systemTemp.path}/ffmpegpp_import_${stem}_${DateTime.now().millisecondsSinceEpoch}$ext';
-          final sink = File(destPath).openWrite();
-          try {
-            await sink.addStream(f.readAsByteStream());
-          } finally {
-            await sink.close();
-          }
-          paths.add(destPath);
-        } catch (_) {
-          // 流式失败无处可退：content:// URI 在 fork 出的 ffprobe 子进程里读不到，
-          // 详见 AndroidPlatformBridge 的 ensureReadableImport 兜底逻辑。
-        }
-      } else {
-        // Names and lengths do not identify content. Always retain the file
-        // selected this time; it may also be an external original, not a cache.
-        paths.add(f.path!);
-      }
+    final prepared = await PickedMediaFiles.prepare(files);
+    if (!mounted || !(isCurrent?.call() ?? true)) {
+      await prepared.discardCopies();
+      return;
     }
-    if (paths.isNotEmpty) await state.addVideos(paths);
+    if (prepared.failures.isNotEmpty) {
+      _showImportError(
+        state,
+        prepared.failures
+            .map((failure) => '${failure.name}: ${failure.error}')
+            .join('; '),
+      );
+    }
+    if (prepared.paths.isNotEmpty) await state.addVideos(prepared.paths);
   });
 
   /// 为当前文件直接打开串行向导，并从已保存的节点链恢复配置。
@@ -1645,9 +1661,7 @@ class ProjectPageState extends State<ProjectPage> {
               zh ? '此流程需要节点编辑器' : 'Open this workflow in the node editor',
             ),
             content: Text(
-              zh
-                  ? '现有流程含有分支、逻辑或不支持串行编辑的节点。请使用节点编辑器继续编辑。'
-                  : 'This workflow contains branches, logic, or nodes that require the node editor.',
+              zh ? '现有流程含有分支、逻辑或不支持串行编辑的节点。请使用节点编辑器继续编辑。' : 'This workflow contains branches, logic, or nodes that require the node editor.',
             ),
             actions: [
               TextButton(
@@ -1764,6 +1778,7 @@ class ProjectPageState extends State<ProjectPage> {
     // 创建/重命名容器共用：弹出命名框
     Future<void> promptCreate(String defaultName, {bool empty = false}) async {
       if (!mounted || !context.mounted) return;
+      final route = ModalRoute.of(context);
       var rawName = defaultName;
       final name = await showDialog<String>(
         context: context,
@@ -1800,21 +1815,46 @@ class ProjectPageState extends State<ProjectPage> {
           ],
         ),
       );
-      if (!mounted || !context.mounted || name == null || name.isEmpty) return;
+      if (!mounted ||
+          !context.mounted ||
+          !(route?.isCurrent ?? true) ||
+          name == null ||
+          name.isEmpty)
+        return;
       if (empty) {
         state.addEmptyContainer(name);
       } else {
-        final r = await FilePicker.pickFiles(
-          type: FileType.custom,
-          allowedExtensions: _exts,
-        );
-        if (!mounted || !context.mounted) return;
-        if (r.isNotEmpty) {
-          final paths = r
-              .where((f) => f.path != null)
-              .map((f) => f.path!)
-              .toList();
-          if (paths.isNotEmpty) state.addContainer(name, paths);
+        try {
+          await FilePickerGate.run<void>(
+            () => state.withMediaImport(() async {
+              final files = await FilePicker.pickFiles(
+                type: FileType.custom,
+                allowedExtensions: _exts,
+              );
+              if (!mounted ||
+                  !context.mounted ||
+                  !(route?.isCurrent ?? true) ||
+                  files.isEmpty)
+                return;
+              final prepared = await PickedMediaFiles.prepare(files);
+              if (!mounted || !context.mounted || !(route?.isCurrent ?? true)) {
+                await prepared.discardCopies();
+                return;
+              }
+              if (prepared.failures.isNotEmpty) {
+                _showImportError(
+                  state,
+                  prepared.failures
+                      .map((failure) => '${failure.name}: ${failure.error}')
+                      .join('; '),
+                );
+              }
+              if (prepared.paths.isNotEmpty)
+                await state.addContainer(name, prepared.paths);
+            }),
+          );
+        } catch (error) {
+          _showImportError(state, error);
         }
       }
     }
@@ -1902,15 +1942,25 @@ class ProjectPageState extends State<ProjectPage> {
                       ),
                       title: Text(s.containerFromFolder),
                       subtitle: Text(
-                        zh
-                            ? '选择一个文件夹，其中的媒体文件将作为容器内容'
-                            : 'Select a folder, media files inside become container items',
+                        zh ? '选择一个文件夹，其中的媒体文件将作为容器内容' : 'Select a folder, media files inside become container items',
                         style: const TextStyle(fontSize: 12),
                       ),
                       onTap: () async {
                         Navigator.pop(ctx);
-                        final dir = await pickLocalDirectory();
-                        if (dir != null) state.addContainerFromFolder(dir);
+                        final route = ModalRoute.of(context);
+                        try {
+                          await state.withMediaImport(() async {
+                            final dir = await pickLocalDirectory();
+                            if (!mounted ||
+                                !context.mounted ||
+                                !(route?.isCurrent ?? true) ||
+                                dir == null)
+                              return;
+                            await state.addContainerFromFolder(dir);
+                          });
+                        } catch (error) {
+                          _showImportError(state, error);
+                        }
                       },
                     ),
                     ListTile(

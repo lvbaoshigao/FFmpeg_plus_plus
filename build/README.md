@@ -18,8 +18,7 @@ build/
 │   └── patch_pubcache.sh   # 按实际 package_config 幂等修补旧插件
 └── windows/                # GitHub Actions 与本地 PowerShell 构建入口
     ├── setup_msvc.ps1     # 当前 MSVC/SDK 环境与缓存指纹
-    ├── build_backend.ps1  # 验证工具链缓存；配置失败立即停止
-    └── test_build_backend.ps1 # 无编译器依赖的构建脚本契约测试
+    └── build_backend.ps1  # 验证工具链缓存；配置失败立即停止
 ```
 
 ## 快速开始
@@ -40,6 +39,10 @@ build/android/build_ffmpeg.sh
 build/android/build_apk.sh
 ```
 
+Android APK 的版本取自 `ffmpegpp_gui/pubspec.yaml` 的 `version`。例如 `6.0.0-beta3+2` 对应
+`versionName=6.0.0-beta3`、`versionCode=2`。打包脚本每次都会同步到 `android/local.properties`，
+覆盖旧版本并在日志中打印；发布新 APK 时应递增 `+` 后的构建号，以支持覆盖升级。
+
 ## GitHub Actions（全部手动触发）
 
 检查、构建和文档部署均仅保留 `workflow_dispatch`，push / pull request 不会自动启动工作流。
@@ -47,8 +50,8 @@ build/android/build_apk.sh
 
 | 工作流 | 用途 |
 |--------|------|
-| Quality Gate | Flutter 分析、单元与组件测试、Linux 包依赖契约、SDK 导出契约 |
-| Plugin SDK and Runtime | SDK 示例与资源同步检查、Linux 插件集成测试、Windows 静态 WAMR 回归 |
+| Quality Gate | Flutter 静态分析 |
+| Plugin SDK and Runtime | SDK 资源同步检查、Linux 与 Windows 插件运行时构建 |
 | Debug Build (Manual) | 按 target 构建单个平台；ref 可指定源码分支/tag，留空使用所选分支的本次提交 |
 | Build & Release | 全平台编译 → 独立打包 → 创建草稿 Release |
 | Deploy FFmpeg++ documentation | 检查示例、构建帮助站并部署 GitHub Pages |
@@ -90,12 +93,6 @@ mimalloc 源码；这不是音频功能的必需依赖。x64 发布在 Ubuntu 22
 该 ABI 基线；ARM64 使用 Ubuntu 24.04 构建和 ABI 基线。不能用新版系统编译的
 二进制替代较旧的基线产物。两架构均检查最终包中后端的加载、依赖和 FFI 启动。
 
-依赖声明回归检查：
-
-```sh
-python3 -m unittest discover -s build/linux -p 'test_*.py'
-```
-
 ## 目录与路径配置
 
 | 变量 | 默认值 | 说明 |
@@ -129,20 +126,6 @@ python3 -m unittest discover -s build/linux -p 'test_*.py'
 | Android APK | `ffmpegpp_gui/build/app/outputs/flutter-apk/app-release.apk`（arm64-v8a，内置 ffmpeg/ffprobe/后端） |
 | Linux 桌面 | `ffmpegpp_gui/build/linux/x64/release/bundle/` |
 | Windows 桌面 | `ffmpegpp_gui/build/windows/x64/runner/Release/` |
-
-## 构建脚本验证（不编译应用）
-
-```sh
-python3 build/android/test_build_helpers.py BuildHelpers
-```
-
-```powershell
-pwsh -NoProfile -File ./build/windows/test_build_backend.ps1
-```
-
-可选的 Gradle 复合构建验证仅运行临时工程的仓库检查任务。设置 `JAVA_HOME` 和
-`FFMPEGPP_TEST_GRADLE` 后运行 `python3 build/android/test_build_helpers.py GradleRepositories`，
-可检查主构建和 included build 在不同仓库模式下均优先使用镜像并保留插件门户。
 
 ## 注意事项
 

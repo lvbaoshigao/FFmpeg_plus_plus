@@ -44,11 +44,10 @@ npm --prefix docs run docs:preview
 | build、development | 工具链、平台构建、模块分工和原生接口 | 构建成功不等于真实设备验收 |
 | reference | 版本与迁移、问题、快捷键和术语 | 版本结论需有标签树或发行证据 |
 | deployment | 文档写作、检查与站点部署 | 与应用构建、软件发布分别说明 |
-| maintenance | 已入库的历史维护记录 | 保留当时测试条件，不作为当前发布承诺 |
 
 当前手册覆盖开发工作区，版本基线与待核实信息集中在[版本与迁移](../reference/versions.md)。GitHub 的 main 源码链接便于定位当前文件，行号可能随改动变化；历史结论使用提交或标签链接。未提交实现尚无可公开定位的提交，发布时需补上对应证据。
 
-本机生成的 `reports/**`、阶段性 `maintenance/plugin-memory-implementation-2026-11-30.md` 不进入公开站点构建，原文件仍保留用于本机追溯。依赖、缓存、字节码和生成锁文件明细不作为正文阅读对象；锁文件仍检查依赖版本与清单一致。
+日志、实验采样和本机验证产物不进入源码或公开站点。依赖、缓存、字节码和生成目录不作为正文阅读对象；提交锁文件时仍需检查依赖版本与清单一致。
 
 ## 新增一页的顺序
 
@@ -75,12 +74,12 @@ npm --prefix docs run docs:preview
 
 ```sh
 npm --prefix docs run docs:check-examples
-python3 -B -m unittest discover -s plugin_sdk/tests -p 'test_public_graph.py' -v
+python3 plugin_sdk/tools/sync_assets.py --check
 npm --prefix docs run docs:build
 git diff --check -- docs
 ```
 
-这些检查分别验证图示例的基本结构、公开 Schema 镜像与引用/插件承载约定、站点死链和渲染、补丁空白。VitePress 构建不能证明标题锚点、下载示例语义或第三方链接长期有效；还须核对页面交叉引用和下载目标。全库审查应逐份记录阅读进度，不能用通过构建替代阅读全文。
+这些检查分别验证图示例的基本结构、SDK 与公开 Schema 镜像的一致性、站点死链和渲染、补丁空白。VitePress 构建不能证明标题锚点、下载示例语义或第三方链接长期有效；还须核对页面交叉引用和下载目标。全库审查应逐份记录阅读进度，不能用通过构建替代阅读全文。
 
 基础示例应另做旧版 pack/unpack 往返，比较恢复 JSON 与源文件；已有 .fppx 也要解包比对。涉及新版文件接口时，用实际平台的后端验证导入及新版再导出/导入，并记录库版本和验证范围。插件 fixture、WASM 和插件包应核对清单元数据；SDK 改动后按[SDK 验证](../plugins/sdk.md)重建，不将历史下载包当作当前源码产物。
 

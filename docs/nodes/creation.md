@@ -54,6 +54,6 @@
 
 ## 源码核对
 
-搜索与排序见[选择器逻辑](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/models/node_picker_options.dart)；创建与收藏手势见[工具项实现](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart)；可用类型过滤见[媒体类型闭包](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart)；预览与插入计数有[回归测试](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/test/node_picker_test.dart)。
+搜索与排序见[选择器逻辑](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/models/node_picker_options.dart)；创建与收藏手势见[工具项实现](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart)；可用类型过滤见[媒体类型闭包](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart)。预览与插入计数应按本页操作在实际编辑器中核对。
 
 [上一节：界面入门](index.md) · [下一节：编辑参数](editing.md)

@@ -915,6 +915,12 @@ ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_s
         parentDeathAction.sa_handler = parentDeathKillProcessGroup;
         sigemptyset(&parentDeathAction.sa_mask);
         if (sigaction(SIGTERM, &parentDeathAction, nullptr) != 0) _exit(127);
+        // fork inherits the calling thread's signal mask. The supervisor must
+        // receive its parent-death signal even if the host blocks SIGTERM.
+        sigset_t parentDeathSignal;
+        sigemptyset(&parentDeathSignal);
+        sigaddset(&parentDeathSignal, SIGTERM);
+        if (sigprocmask(SIG_UNBLOCK, &parentDeathSignal, nullptr) != 0) _exit(127);
 #endif
         close(stdout_pipe[0]);
         close(stderr_pipe[0]);
@@ -1060,6 +1066,12 @@ ProcessResult Subprocess::runWithProgress(
         parentDeathAction.sa_handler = parentDeathKillProcessGroup;
         sigemptyset(&parentDeathAction.sa_mask);
         if (sigaction(SIGTERM, &parentDeathAction, nullptr) != 0) _exit(127);
+        // fork inherits the calling thread's signal mask. The supervisor must
+        // receive its parent-death signal even if the host blocks SIGTERM.
+        sigset_t parentDeathSignal;
+        sigemptyset(&parentDeathSignal);
+        sigaddset(&parentDeathSignal, SIGTERM);
+        if (sigprocmask(SIG_UNBLOCK, &parentDeathSignal, nullptr) != 0) _exit(127);
 #endif
         close(stdout_pipe[0]);
         close(stderr_pipe[0]);

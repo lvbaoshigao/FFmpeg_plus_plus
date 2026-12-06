@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import '../../services/directory_picker.dart';
+import '../toast.dart';
 import 'editor_kit.dart';
 
 class OutputStepEditor extends ParamsStepEditor {
@@ -89,13 +90,22 @@ class _OutputStepEditorState extends State<OutputStepEditor> with StepEditorStat
   }
 
   Future<void> _browseDir() async {
-    final result = await pickLocalDirectory();
-    if (result != null) {
-      if (!mounted) return;
+    final params = p;
+    try {
+      final result = await pickLocalDirectory();
+      if (!mounted || !identical(params, p) || result == null) return;
       _dirCtrl.text = result;
       p['output_dir'] = result;
       setState(() {});
       widget.onChanged();
+    } catch (_) {
+      if (mounted && identical(params, p)) {
+        showToast(
+          context,
+          zh ? '无法打开文件选择器，请重试' : 'Could not open file picker. Please retry.',
+          type: ToastType.error,
+        );
+      }
     }
   }
 

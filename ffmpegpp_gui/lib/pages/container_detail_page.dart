@@ -8,6 +8,8 @@ import '../app.dart';
 import '../models/models.dart';
 import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
+import '../services/file_picker_gate.dart';
+import '../services/picked_media_files.dart';
 import '../services/saved_config_application.dart';
 import '../services/thumbnail_service.dart';
 import '../theme/app_design_tokens.dart';
@@ -25,6 +27,7 @@ import '../widgets/option_menu_bar.dart';
 import '../widgets/wallpaper_background.dart';
 // Linux 客户端修饰（CSD）：统一使用全应用唯一的 window_chrome.dart 实现。
 import '../widgets/window_chrome.dart';
+import '../widgets/toast.dart';
 import 'pipeline_editor_page.dart';
 
 class ContainerDetailPage extends StatefulWidget {
@@ -37,6 +40,13 @@ class ContainerDetailPage extends StatefulWidget {
 class _ContainerDetailPageState extends State<ContainerDetailPage> {
   int? _editingIndex;
   final _indexCtrl = TextEditingController();
+  int _importGeneration = 0;
+
+  @override
+  void didUpdateWidget(ContainerDetailPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.containerId != widget.containerId) _importGeneration++;
+  }
 
   // 最大化图标状态 / 窗口拖动 / 最小化 / 关闭全部由 widgets/window_chrome.dart
   // 的 WindowChrome 自己维护，本页不再需要 WindowListener 与 _isMaximized。
@@ -73,9 +83,8 @@ class _ContainerDetailPageState extends State<ContainerDetailPage> {
                     title: Row(
                       children: [
                         IconButton(
-                          tooltip: MaterialLocalizations.of(
-                            context,
-                          ).backButtonTooltip,
+                          tooltip: MaterialLocalizations.of(context)
+                              .backButtonTooltip,
                           icon: const Icon(Icons.arrow_back),
                           onPressed: () => Navigator.of(context).maybePop(),
                         ),
@@ -125,7 +134,8 @@ class _ContainerDetailPageState extends State<ContainerDetailPage> {
                       ? '容器为空，点击 + 添加文件'
                       : 'Empty container, tap + to add files',
                   textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+                  style: Theme.of(context).textTheme.bodyMedium
+                      ?.copyWith(color: scheme.onSurfaceVariant),
                 ),
               ],
             ),
@@ -201,7 +211,8 @@ class _ContainerDetailPageState extends State<ContainerDetailPage> {
           ),
           Text(
             '  (${container.fileCount})',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: scheme.onSurfaceVariant),
           ),
         ],
       ),
@@ -257,9 +268,8 @@ class _ContainerDetailPageState extends State<ContainerDetailPage> {
                   title: Row(
                     children: [
                       IconButton(
-                        tooltip: MaterialLocalizations.of(
-                          context,
-                        ).backButtonTooltip,
+                        tooltip: MaterialLocalizations.of(context)
+                            .backButtonTooltip,
                         icon: const Icon(Icons.arrow_back, size: 20),
                         onPressed: () => Navigator.of(context).maybePop(),
                       ),
@@ -314,6 +324,7 @@ class _ContainerDetailPageState extends State<ContainerDetailPage> {
       }
       setState(() => _editingIndex = null);
     }
+
     final indexControl = isEditing
         ? SizedBox(
             width: 128,
@@ -328,7 +339,10 @@ class _ContainerDetailPageState extends State<ContainerDetailPage> {
                 labelText: s.isZh ? '序号' : 'Order',
                 border: const OutlineInputBorder(),
                 suffixIcon: IconButton(
-                  constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                  constraints: const BoxConstraints(
+                    minWidth: 44,
+                    minHeight: 44,
+                  ),
                   visualDensity: VisualDensity.standard,
                   tooltip: s.isZh ? '应用序号' : 'Apply order',
                   onPressed: () => submitIndex(_indexCtrl.text),
@@ -348,121 +362,118 @@ class _ContainerDetailPageState extends State<ContainerDetailPage> {
                 padding: const EdgeInsets.all(8),
                 foregroundColor: scheme.onPrimaryContainer,
                 backgroundColor: scheme.primaryContainer,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
               ),
-              child: Text('${item.index}', style: Theme.of(context).textTheme.titleMedium),
+              child: Text(
+                '${item.index}',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
             ),
           );
     final thumbnail = ClipRRect(
       borderRadius: BorderRadius.circular(8),
       child: _Thumb(
-        key: ValueKey((video.filepath, video.fileMediaType, state.config.ffmpegPath)),
+        key: ValueKey((
+          video.filepath,
+          video.fileMediaType,
+          state.config.ffmpegPath,
+        )),
         filepath: video.filepath,
         isAudio: video.fileMediaType == MediaType.audio,
         ffmpeg: state.config.ffmpegPath,
       ),
     );
-    final moreAction =
-          Builder(
-            builder: (buttonContext) => IconButton(
-              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-              visualDensity: VisualDensity.standard,
-              icon: const Icon(Icons.more_vert),
-              tooltip: s.isZh ? '更多' : 'More',
-              onPressed: () {
-                final box = buttonContext.findRenderObject() as RenderBox;
-                final origin = box.localToGlobal(Offset.zero);
-                showAnimatedMenu<String>(
-                  context: buttonContext,
-                  position: Offset(origin.dx, origin.dy + box.size.height),
-                  width: 240,
-                  items: [
-                    AnimatedMenuEntry<String>(
-                      value: 'apply',
-                      child: Text(
-                        s.isZh
-                            ? '应用到文件（不覆盖容器流程）'
-                            : 'Apply to file (does not change container pipeline)',
-                      ),
-                    ),
-                    AnimatedMenuEntry<String>(
-                      value: item.index > 1 ? 'up' : null,
-                      child: Text(s.isZh ? '上移' : 'Move up'),
-                    ),
-                    AnimatedMenuEntry<String>(
-                      value: item.index < container.items.length
-                          ? 'down'
-                          : null,
-                      child: Text(s.isZh ? '下移' : 'Move down'),
-                    ),
-                    AnimatedMenuEntry<String>(
-                      value: 'index',
-                      child: Text(s.isZh ? '编辑序号' : 'Edit order'),
-                    ),
-                    AnimatedMenuEntry<String>(
-                      value: 'remove',
-                      child: Text(s.remove),
-                    ),
-                  ],
-                ).then((action) {
-                  if (!buttonContext.mounted || action == null) return;
-                  switch (action) {
-                    case 'apply':
-                      showApplySavedConfig(
-                        buttonContext,
-                        state,
-                        video,
-                        fileOnlyInContainer: true,
-                      );
-                    case 'up':
-                      if (item.index > 1) {
-                        _swapItems(
-                          state,
-                          container,
-                          item.index,
-                          item.index - 1,
-                        );
-                      }
-                    case 'down':
-                      if (item.index < container.items.length) {
-                        _swapItems(
-                          state,
-                          container,
-                          item.index,
-                          item.index + 1,
-                        );
-                      }
-                    case 'index':
-                      beginIndexEdit();
-                    case 'remove':
-                      state.removeFileFromContainer(container.id, item.fileId);
-                  }
-                });
-              },
-            ),
-          );
+    final moreAction = Builder(
+      builder: (buttonContext) => IconButton(
+        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+        visualDensity: VisualDensity.standard,
+        icon: const Icon(Icons.more_vert),
+        tooltip: s.isZh ? '更多' : 'More',
+        onPressed: () {
+          final box = buttonContext.findRenderObject() as RenderBox;
+          final origin = box.localToGlobal(Offset.zero);
+          showAnimatedMenu<String>(
+            context: buttonContext,
+            position: Offset(origin.dx, origin.dy + box.size.height),
+            width: 240,
+            items: [
+              AnimatedMenuEntry<String>(
+                value: 'apply',
+                child: Text(
+                  s.isZh
+                      ? '应用到文件（不覆盖容器流程）'
+                      : 'Apply to file (does not change container pipeline)',
+                ),
+              ),
+              AnimatedMenuEntry<String>(
+                value: item.index > 1 ? 'up' : null,
+                child: Text(s.isZh ? '上移' : 'Move up'),
+              ),
+              AnimatedMenuEntry<String>(
+                value: item.index < container.items.length ? 'down' : null,
+                child: Text(s.isZh ? '下移' : 'Move down'),
+              ),
+              AnimatedMenuEntry<String>(
+                value: 'index',
+                child: Text(s.isZh ? '编辑序号' : 'Edit order'),
+              ),
+              AnimatedMenuEntry<String>(value: 'remove', child: Text(s.remove)),
+            ],
+          ).then((action) {
+            if (!buttonContext.mounted || action == null) return;
+            switch (action) {
+              case 'apply':
+                showApplySavedConfig(
+                  buttonContext,
+                  state,
+                  video,
+                  fileOnlyInContainer: true,
+                );
+              case 'up':
+                if (item.index > 1) {
+                  _swapItems(state, container, item.index, item.index - 1);
+                }
+              case 'down':
+                if (item.index < container.items.length) {
+                  _swapItems(state, container, item.index, item.index + 1);
+                }
+              case 'index':
+                beginIndexEdit();
+              case 'remove':
+                state.removeFileFromContainer(container.id, item.fileId);
+            }
+          });
+        },
+      ),
+    );
     final row = Padding(
       padding: const EdgeInsets.all(AppDesignTokens.spacing12),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final compact = constraints.maxWidth < 480 ||
+          final compact =
+              constraints.maxWidth < 480 ||
               MediaQuery.textScalerOf(context).scale(14) > 21;
           final information = Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(video.filename,
+              Text(
+                video.filename,
                 maxLines: compact ? 3 : 2,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w600, color: clr)),
+                style: Theme.of(context).textTheme.titleSmall
+                    ?.copyWith(fontWeight: FontWeight.w600, color: clr),
+              ),
               const SizedBox(height: AppDesignTokens.spacing4),
               Text(
                 video.parsed
                     ? '${video.resolution != "N/A" ? "${video.resolution}  •  " : ""}${video.durationStr}  •  ${formatFileSize(video.sizeMb)}'
                     : s.probing,
                 maxLines: compact ? null : 2,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: scheme.onSurfaceVariant),
               ),
             ],
           );
@@ -470,21 +481,30 @@ class _ContainerDetailPageState extends State<ContainerDetailPage> {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(children: [indexControl, const SizedBox(width: 8), thumbnail,
-                  const Spacer(), moreAction]),
+                Row(
+                  children: [
+                    indexControl,
+                    const SizedBox(width: 8),
+                    thumbnail,
+                    const Spacer(),
+                    moreAction,
+                  ],
+                ),
                 const SizedBox(height: AppDesignTokens.spacing12),
                 information,
               ],
             );
           }
-          return Row(children: [
-            indexControl,
-            const SizedBox(width: AppDesignTokens.spacing12),
-            thumbnail,
-            const SizedBox(width: AppDesignTokens.spacing12),
-            Expanded(child: information),
-            moreAction,
-          ]);
+          return Row(
+            children: [
+              indexControl,
+              const SizedBox(width: AppDesignTokens.spacing12),
+              thumbnail,
+              const SizedBox(width: AppDesignTokens.spacing12),
+              Expanded(child: information),
+              moreAction,
+            ],
+          );
         },
       ),
     );
@@ -573,7 +593,9 @@ class _ContainerDetailPageState extends State<ContainerDetailPage> {
           ),
           onSave: (graph) {
             if (!state.containers.any((item) => item.id == container.id)) {
-              throw StateError('Cannot save pipeline: the container was removed.');
+              throw StateError(
+                'Cannot save pipeline: the container was removed.',
+              );
             }
             state.updateContainerPipeline(container.id, graph);
           },
@@ -585,37 +607,76 @@ class _ContainerDetailPageState extends State<ContainerDetailPage> {
   Widget _withWallpaper(BuildContext context, Widget child) =>
       withWallpaper(context, child);
 
-  Future<void> _addFiles(AppState state) async {
-    final r = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: [
-        'mp4',
-        'mkv',
-        'mov',
-        'avi',
-        'webm',
-        'flv',
-        'wmv',
-        'ts',
-        'mpg',
-        'mpeg',
-        'm4v',
-        '3gp',
-        ...kAudioExts,
-        'png',
-        'jpg',
-        'jpeg',
-        'bmp',
-        'webp',
-        'tiff',
-        'tif',
-      ],
+  void _showImportError(AppState state, Object error) {
+    if (!mounted) return;
+    state.addLog('Import failed: $error', category: 'error');
+    final s = AppStrings.of(state.config.language);
+    showToast(
+      context,
+      s.isZh ? '导入失败: $error' : 'Import failed: $error',
+      type: ToastType.error,
     );
-    if (r.isNotEmpty) {
-      final paths = r.where((f) => f.path != null).map((f) => f.path!).toList();
-      if (paths.isNotEmpty) {
-        state.addFilesToContainer(widget.containerId, paths);
-      }
+  }
+
+  Future<void> _addFiles(AppState state) async {
+    final containerId = widget.containerId;
+    final generation = _importGeneration;
+    final route = ModalRoute.of(context);
+    bool isCurrent() =>
+        mounted &&
+        generation == _importGeneration &&
+        widget.containerId == containerId &&
+        (route?.isCurrent ?? true) &&
+        state.containers.any((container) => container.id == containerId);
+    try {
+      await FilePickerGate.run<void>(
+        () => state.withMediaImport(() async {
+          final files = await FilePicker.pickFiles(
+            type: FileType.custom,
+            allowedExtensions: [
+              'mp4',
+              'mkv',
+              'mov',
+              'avi',
+              'webm',
+              'flv',
+              'wmv',
+              'ts',
+              'mpg',
+              'mpeg',
+              'm4v',
+              '3gp',
+              ...kAudioExts,
+              'png',
+              'jpg',
+              'jpeg',
+              'bmp',
+              'webp',
+              'tiff',
+              'tif',
+            ],
+          );
+          if (!isCurrent() || files.isEmpty) return;
+          final prepared = await PickedMediaFiles.prepare(files);
+          if (!isCurrent()) {
+            await prepared.discardCopies();
+            return;
+          }
+          if (prepared.failures.isNotEmpty) {
+            _showImportError(
+              state,
+              prepared.failures
+                  .map((failure) => '${failure.name}: ${failure.error}')
+                  .join('; '),
+            );
+          }
+          if (prepared.paths.isNotEmpty) {
+            await state.addFilesToContainer(containerId, prepared.paths);
+          }
+        }),
+      );
+    } catch (error) {
+      if (isCurrent()) _showImportError(state, error);
     }
   }
 }

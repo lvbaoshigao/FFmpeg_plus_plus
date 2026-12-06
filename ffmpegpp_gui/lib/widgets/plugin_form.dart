@@ -203,10 +203,26 @@ class _PluginFormState extends State<PluginForm> {
       );
     }
     if (field.type == 'select') {
+      final selectedValue = field.options.contains(value)
+          ? value as String
+          : field.options.first;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
+          ExcludeSemantics(
+            child: Padding(
+              padding: const EdgeInsetsDirectional.only(start: 2),
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
           ExcludeFocus(
             excluding: !widget.enabled,
             child: IgnorePointer(
@@ -215,10 +231,14 @@ class _PluginFormState extends State<PluginForm> {
                 opacity: widget.enabled ? 1 : 0.5,
                 child: OptionMenuBar<String>(
                   key: ValueKey('plugin_field_${field.key}'),
-                  label: label,
-                  value: field.options.contains(value)
-                      ? value as String
-                      : field.options.first,
+                  enabled: widget.enabled,
+                  semanticLabel: label,
+                  // Ellipsis with maxLines=null truncates the first wide line.
+                  // A character-count bound lets every selected value wrap fully.
+                  triggerMaxLines: selectedValue.isEmpty
+                      ? 1
+                      : selectedValue.runes.length,
+                  value: selectedValue,
                   items: [
                     for (final option in field.options)
                       OptionItem(option, option),

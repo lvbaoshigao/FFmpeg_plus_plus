@@ -42,13 +42,11 @@ Files touched: `lib/src/style.dart`, `lib/src/glass_surface.dart`,
 cd ffmpegpp_gui
 flutter pub get --offline
 flutter analyze third_party/liquid_glass_tab_bar/lib lib/widgets/liquid_glass_mobile_nav.dart
-flutter test test/mobile_glass_redesign_test.dart test/mobile_nav_drag_test.dart
 ```
 
-`mobile liquid indicator keeps the hosted droplet bar` must still find
-`LiquidGlassTabBar` (the droplet interaction is unchanged); tests in
-`test/liquid_tab_bar_theme_test.dart` assert the themed colors are passed
-when the app opts in.
+In the running app, verify that the mobile liquid indicator still uses
+`LiquidGlassTabBar`, retains its droplet interaction and applies the configured
+theme colors when the app opts in.
 
 ## Local visual-motion patch
 

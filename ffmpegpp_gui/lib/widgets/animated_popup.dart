@@ -395,28 +395,16 @@ class _AnimatedMenuBody<T> extends StatelessWidget {
         : IntrinsicWidth(stepWidth: 1, child: list);
     // 右键 / 更多菜单与下拉浮层共用同一套材质（设置 → 下拉菜单外观）：
     // 选「液态 / 毛玻璃」时为着色玻璃菜单，「主题 / 灰色」仍是实色。
-    // 仅移动端：桌面端右键菜单保持原来的主题实色面板。
+    // All platforms share the saved dropdown appearance and accessibility
+    // fallback; desktop context menus must not silently force an opaque branch.
+    final configuredAppearance = context.select<AppState?, String>(
+      (s) => s?.config.dropdownAppearance ?? 'theme',
+    );
     final appearance =
-        !isMobilePlatform ||
-            MediaQuery.highContrastOf(context) ||
+        MediaQuery.highContrastOf(context) ||
             GlassAccessibilityData.of(context).reduceTransparency
         ? 'theme'
-        : context.select<AppState?, String>(
-            (s) => s?.config.dropdownAppearance ?? 'theme',
-          );
-    if (!isMobilePlatform || appearance == 'theme') {
-      // 主题档 / 桌面端保持旧外观（主题 popupMenuTheme 的颜色与阴影）。
-      return ConstrainedBox(
-        constraints: constraints,
-        child: Material(
-          color: (popupTheme.color ?? scheme.surface).withAlpha(255),
-          elevation: popupTheme.elevation ?? 8,
-          borderRadius: radius,
-          clipBehavior: Clip.antiAlias,
-          child: body,
-        ),
-      );
-    }
+        : configuredAppearance;
     final tuning = glassTuningOf(context);
     final gpu = gpuGlassEnabledOf(context);
     final routeAnimation = ModalRoute.of(context)?.animation;

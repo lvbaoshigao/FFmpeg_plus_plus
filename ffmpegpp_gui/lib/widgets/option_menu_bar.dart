@@ -131,165 +131,182 @@ Widget optionMenuPanel({
   // 展开 / 收起动画进行中传 false：动画帧里不跑实时背景模糊 / shader，
   // 只画着色底（缩放 + 每帧重采样背景是下拉菜单掉帧的主因）；落定后恢复。
   bool liveGlass = true,
-}) {
-  final dark = scheme.brightness == Brightness.dark;
-  final mobile = isMobilePlatform;
-  final highContrast = MediaQuery.highContrastOf(context);
-  final effectsReduced =
-      MediaQuery.disableAnimationsOf(context) ||
-      (mobile && mobileGlassEffectsReducedOf(context));
-  final liquid = appearance == 'liquid';
-  final frosted = appearance == 'frosted';
-  final highlight = appearance == 'highlight';
-  final glass = liquid || frosted || highlight;
-  final neutral = neutralGray(scheme.surface);
-  // Tinted Glass Menu：浅色用盐雾白 #EFF5F2（暖白 / 灰绿），深色用中性烟灰；
-  // 主题色只留给选中标记，菜单文字始终是墨色 / onSurface。
-  // 移动端浅色使用微暖的中性白；桌面端保留去饱和的主题表面色。
-  final menuTint = AppDesignTokens.content(scheme.brightness);
-  // 菜单与浮层圆角 22–28；纯色 / 高对比保持调用方给的圆角。
-  // 与列表行高亮圆角同一来源，见 [_effectiveMenuRadius]。
-  final menuRadius = _effectiveMenuRadius(context, appearance, radius);
-  final baseSigma = liquid
-      ? tunedGlassSigma(mobile ? 10 : 6, tuning)
-      : tunedGlassSigma(frosted ? 8 : (highlight ? 4 : 0), tuning);
-  final sigma = highContrast || effectsReduced || !liveGlass
-      ? 0.0
-      : mobile
-      ? mobileGlassSigma(baseSigma)
-      : baseSigma;
-  final useLiquidGlass =
-      liveGlass && liquid && !highContrast && !effectsReduced;
-  // Each appearance can still request denser glass. The shared text scrim below
-  // prevents clarity tuning from exposing legible background text through menus.
-  final baseFill = mobile
-      ? (liquid
-            ? menuTint.withAlpha(tunedGlassAlpha(dark ? 196 : 219, tuning))
-            : frosted
-            ? menuTint.withAlpha(tunedGlassAlpha(dark ? 216 : 228, tuning))
-            : highlight
-            ? menuTint.withAlpha(tunedGlassAlpha(dark ? 176 : 190, tuning))
-            : appearance == 'gray'
-            ? neutral
-            : scheme.surface)
-      : liquid
-      ? neutral.withAlpha(tunedGlassAlpha(dark ? 108 : 128, tuning))
-      : frosted
-      ? Color.lerp(
-          neutral,
-          harmonizedAccent(scheme, 0.7),
-          0.12,
-        )!.withAlpha(tunedGlassAlpha(dark ? 216 : 228, tuning))
-      : highlight
-      ? neutral.withAlpha(tunedGlassAlpha(dark ? 176 : 190, tuning))
-      : appearance == 'gray'
-      ? neutral
-      : scheme.surface;
-  // Menus carry small labels, secondary text and destructive actions. Keep a
-  // readable neutral scrim even at maximum clarity and while blur is suspended
-  // for the opening/closing animation. Light menus need more density to retain
-  // contrast for semantic colors against a dark backdrop.
-  // Frosted glass remains denser than liquid glass after applying the shared
-  // readability floor, retaining a visible material distinction.
-  // Include the selected row's ink overlay and 8-bit raster rounding in the
-  // light scrim budget; a 0.94 floor can dip below 4.5:1 for destructive text.
-  final minimumDensity = frosted ? (dark ? 0.90 : 0.98) : (dark ? 0.86 : 0.96);
-  final fill = glass
-      ? baseFill.withValues(
-          alpha: highContrast || effectsReduced
-              ? 1
-              : math.max(baseFill.a, minimumDensity),
-        )
-      : baseFill;
-  final r = BorderRadius.circular(menuRadius);
-  final light = tuning.highlight.clamp(0.0, 1.6);
-  final position = tuning.lightPos.clamp(0.0, 1.0);
-  final lightAngle = -3 * math.pi / 4 + position * math.pi;
-  final begin = Alignment(math.cos(lightAngle), math.sin(lightAngle));
-  final end = Alignment(-begin.x, -begin.y);
-  // Keep reflected light below the small-label contrast budget. In high
-  // contrast mode only the structural rim remains.
-  final sheen = !highContrast && !mobile && (liquid || highlight)
-      ? LinearGradient(
-          begin: begin,
-          end: end,
-          colors: [
-            Colors.white.withValues(
-              alpha: ((highlight ? 0.22 : 0.14) * light).clamp(
-                0.0,
-                dark ? 0.10 : 0.36,
-              ),
-            ),
-            Colors.white.withValues(alpha: 0.015 * light),
-            Colors.transparent,
-            Colors.white.withValues(alpha: 0.04 * light),
-          ],
-          stops: const [0, 0.24, 0.72, 1],
-        )
-      : null;
-  // Material must paint the readability scrim itself: vendor 1.17.3 ignores
-  // GlassContainer.color in glass mode. Keep the official lens behind this
-  // real tint/ink host instead of relying on an unpainted container parameter.
-  Widget panel = Material(
-    color: fill,
-    child: DecoratedBox(
-      decoration: BoxDecoration(gradient: sheen),
-      child: CustomPaint(
-        foregroundPainter: _MenuRimPainter(
-          radius: menuRadius,
-          topGlint: mobile,
-          glass: glass,
-          highContrast: highContrast,
-          color: highContrast
-              ? scheme.onSurface
-              : (glass ? Colors.white : scheme.outlineVariant),
-          strength: highContrast
-              ? 1
-              : (glass ? tuning.edge.clamp(0.0, 2.0) : 1),
-          begin: begin,
-          end: end,
-        ),
-        child: child,
+}) => Builder(
+  builder: (context) {
+    final dark = scheme.brightness == Brightness.dark;
+    final mobile = isMobilePlatform;
+    final accessibility = lg.GlassAccessibilityData.of(context);
+    final highContrast = MediaQuery.highContrastOf(context);
+    final opaqueFallback = highContrast || accessibility.reduceTransparency;
+    final effectsReduced =
+        MediaQuery.disableAnimationsOf(context) ||
+        accessibility.reduceMotion ||
+        opaqueFallback ||
+        (mobile && mobileGlassEffectsReducedOf(context));
+    final palette = context.select<AppState?, ({bool follow, bool themed})>(
+      (state) => (
+        follow: state?.config.glassFollowTheme ?? false,
+        themed: state?.config.useThemeColor ?? true,
       ),
-    ),
-  );
-  if (useLiquidGlass) {
-    panel = lg.GlassContainer(
-      shape: lg.LiquidRoundedSuperellipse(borderRadius: menuRadius),
-      color: fill,
-      // Both settings.blur and sigma use logical-pixel Gaussian sigma.
-      // Apply the user's optics to this one official layer, including menus
-      // built with explicit tuning outside an AppState provider.
-      settings: appNavigationGlassSettingsOf(
-        context,
-        tuning: tuning,
-      ).copyWith(blur: sigma),
-      useOwnLayer: true,
-      child: panel,
     );
-  } else if (sigma > 0) {
-    panel = BackdropFilter(filter: cachedGlassBlur(sigma), child: panel);
-  }
-  return DecoratedBox(
-    decoration: BoxDecoration(
-      borderRadius: r,
-      boxShadow: [
-        // Transient panel：0 16px 40px rgba(19,37,41,0.18)；深色场景加深。
-        BoxShadow(
-          color: glass && mobile
-              ? (dark
-                    ? Colors.black.withValues(alpha: 0.32)
-                    : const Color(0xFF132529).withValues(alpha: 0.18))
-              : Colors.black.withValues(alpha: dark ? 0.20 : 0.10),
-          blurRadius: glass ? (mobile ? 40 : 24) : 16,
-          spreadRadius: glass && mobile ? -6 : -4,
-          offset: Offset(0, glass && mobile ? 16 : 8),
+    final liquid = appearance == 'liquid';
+    final frosted = appearance == 'frosted';
+    final highlight = appearance == 'highlight';
+    final glass = liquid || frosted || highlight;
+    final neutral = neutralGray(scheme.surface);
+    // Tinted Glass Menu：浅色用盐雾白 #EFF5F2（暖白 / 灰绿），深色用中性烟灰；
+    // 主题色只留给选中标记，菜单文字始终是墨色 / onSurface。
+    // 移动端浅色使用微暖的中性白；桌面端保留去饱和的主题表面色。
+    final menuTint = palette.themed && palette.follow
+        ? AppDesignTokens.menuSurface(scheme)
+        : AppDesignTokens.content(scheme.brightness);
+    final themeTint = palette.themed
+        ? AppDesignTokens.menuSurface(scheme)
+        : AppDesignTokens.content(scheme.brightness);
+    // 菜单与浮层圆角 22–28；纯色 / 高对比保持调用方给的圆角。
+    // 与列表行高亮圆角同一来源，见 [_effectiveMenuRadius]。
+    final menuRadius = _effectiveMenuRadius(context, appearance, radius);
+    final baseSigma = liquid
+        ? tunedGlassSigma(mobile ? 10 : 6, tuning)
+        : tunedGlassSigma(frosted ? 8 : (highlight ? 4 : 0), tuning);
+    final sigma = highContrast || effectsReduced || !liveGlass
+        ? 0.0
+        : mobile
+        ? mobileGlassSigma(baseSigma)
+        : baseSigma;
+    final useLiquidGlass =
+        liveGlass && liquid && !highContrast && !effectsReduced;
+    // Each appearance can still request denser glass. The shared text scrim below
+    // prevents clarity tuning from exposing legible background text through menus.
+    final baseFill = mobile
+        ? (liquid
+              ? menuTint.withAlpha(tunedGlassAlpha(dark ? 196 : 219, tuning))
+              : frosted
+              ? menuTint.withAlpha(tunedGlassAlpha(dark ? 216 : 228, tuning))
+              : highlight
+              ? menuTint.withAlpha(tunedGlassAlpha(dark ? 176 : 190, tuning))
+              : appearance == 'gray'
+              ? neutral
+              : themeTint)
+        : liquid
+        ? menuTint.withAlpha(tunedGlassAlpha(dark ? 108 : 128, tuning))
+        : frosted
+        ? menuTint.withAlpha(tunedGlassAlpha(dark ? 216 : 228, tuning))
+        : highlight
+        ? menuTint.withAlpha(tunedGlassAlpha(dark ? 176 : 190, tuning))
+        : appearance == 'gray'
+        ? neutral
+        : themeTint;
+    // Menus carry small labels, secondary text and destructive actions. Keep a
+    // readable neutral scrim even at maximum clarity and while blur is suspended
+    // for the opening/closing animation. Light menus need more density to retain
+    // contrast for semantic colors against a dark backdrop.
+    // Frosted glass remains denser than liquid glass after applying the shared
+    // readability floor, retaining a visible material distinction.
+    // Include the selected row's ink overlay and 8-bit raster rounding in the
+    // light scrim budget; a 0.94 floor can dip below 4.5:1 for destructive text.
+    final minimumDensity = frosted
+        ? (dark ? 0.90 : 0.98)
+        : (dark ? (highlight ? 0.90 : 0.86) : 0.96);
+    final fill = opaqueFallback
+        ? AppDesignTokens.content(scheme.brightness)
+        : glass
+        ? baseFill.withValues(
+            alpha: highContrast || effectsReduced
+                ? 1
+                : math.max(baseFill.a, minimumDensity),
+          )
+        : baseFill;
+    final r = BorderRadius.circular(menuRadius);
+    final light = tuning.highlight.clamp(0.0, 1.6);
+    final position = tuning.lightPos.clamp(0.0, 1.0);
+    final lightAngle = -3 * math.pi / 4 + position * math.pi;
+    final begin = Alignment(math.cos(lightAngle), math.sin(lightAngle));
+    final end = Alignment(-begin.x, -begin.y);
+    // Keep reflected light below the small-label contrast budget. In high
+    // contrast mode only the structural rim remains.
+    final sheen = !effectsReduced && !mobile && (liquid || highlight)
+        ? LinearGradient(
+            begin: begin,
+            end: end,
+            colors: [
+              Colors.white.withValues(
+                alpha: ((highlight ? 0.22 : 0.14) * light).clamp(
+                  0.0,
+                  dark ? 0.06 : 0.36,
+                ),
+              ),
+              Colors.white.withValues(alpha: 0.015 * light),
+              Colors.transparent,
+              Colors.white.withValues(alpha: 0.04 * light),
+            ],
+            stops: const [0, 0.24, 0.72, 1],
+          )
+        : null;
+    // Material must paint the readability scrim itself: vendor 1.17.3 ignores
+    // GlassContainer.color in glass mode. Keep the official lens behind this
+    // real tint/ink host instead of relying on an unpainted container parameter.
+    Widget panel = Material(
+      color: fill,
+      child: DecoratedBox(
+        decoration: BoxDecoration(gradient: sheen),
+        child: CustomPaint(
+          foregroundPainter: _MenuRimPainter(
+            radius: menuRadius,
+            topGlint: mobile,
+            glass: glass,
+            highContrast: highContrast,
+            color: highContrast
+                ? scheme.onSurface
+                : (glass ? Colors.white : scheme.outlineVariant),
+            strength: highContrast
+                ? 1
+                : (glass ? tuning.edge.clamp(0.0, 2.0) : 1),
+            begin: begin,
+            end: end,
+          ),
+          child: child,
         ),
-      ],
-    ),
-    child: ClipRRect(borderRadius: r, child: panel),
-  );
-}
+      ),
+    );
+    if (useLiquidGlass) {
+      panel = lg.GlassContainer(
+        shape: lg.LiquidRoundedSuperellipse(borderRadius: menuRadius),
+        color: fill,
+        // Both settings.blur and sigma use logical-pixel Gaussian sigma.
+        // Apply the user's optics to this one official layer, including menus
+        // built with explicit tuning outside an AppState provider.
+        settings: appNavigationGlassSettingsOf(
+          context,
+          tuning: tuning,
+        ).copyWith(blur: sigma),
+        useOwnLayer: true,
+        child: panel,
+      );
+    } else if (sigma > 0) {
+      panel = BackdropFilter(filter: cachedGlassBlur(sigma), child: panel);
+    }
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: r,
+        boxShadow: [
+          // Transient panel：0 16px 40px rgba(19,37,41,0.18)；深色场景加深。
+          BoxShadow(
+            color: glass && mobile
+                ? (dark
+                      ? Colors.black.withValues(alpha: 0.32)
+                      : const Color(0xFF132529).withValues(alpha: 0.18))
+                : Colors.black.withValues(alpha: dark ? 0.20 : 0.10),
+            blurRadius: glass ? (mobile ? 40 : 24) : 16,
+            spreadRadius: glass && mobile ? -6 : -4,
+            offset: Offset(0, glass && mobile ? 16 : 8),
+          ),
+        ],
+      ),
+      child: ClipRRect(borderRadius: r, child: panel),
+    );
+  },
+);
 
 /// The reflected edge is directional, rather than an opaque black/color frame.
 class _MenuRimPainter extends CustomPainter {
@@ -1051,7 +1068,9 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _reduceMotion = MediaQuery.disableAnimationsOf(context);
+    _reduceMotion =
+        MediaQuery.disableAnimationsOf(context) ||
+        lg.GlassAccessibilityData.of(context).reduceMotion;
     if (_reduceMotion) {
       _ovCtrl.value = _expanded ? 1 : 0;
       if (!_expanded && _portal.isShowing) _finishClose();
@@ -2073,7 +2092,9 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _reduceMotion = MediaQuery.disableAnimationsOf(context);
+    _reduceMotion =
+        MediaQuery.disableAnimationsOf(context) ||
+        lg.GlassAccessibilityData.of(context).reduceMotion;
     if (_reduceMotion) {
       _ctrl.value = _expanded ? 1 : 0;
       if (!_expanded && _portal.isShowing) _finishClose();

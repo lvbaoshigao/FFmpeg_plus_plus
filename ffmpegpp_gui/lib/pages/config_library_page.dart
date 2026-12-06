@@ -13,6 +13,7 @@ import '../models/models.dart';
 import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
 import '../services/config_service.dart';
+import '../services/file_picker_gate.dart';
 import '../services/fppx2_service.dart';
 import '../services/quick_config_json_codec.dart';
 import '../services/quick_config_pipeline.dart';
@@ -371,12 +372,12 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
         encryptAlgo: opts.algo,
       );
       if (!mounted) return;
-      final saved = await FilePicker.saveFile(
+      final saved = await FilePickerGate.run<Uri?>(() => FilePicker.saveFile(
         dialogTitle: zh ? '保存快捷配置 JSON' : 'Save Quick Config JSON',
         fileName: '${config.name}.json',
         mimeType: 'application/json',
         bytes: Uint8List.fromList(utf8.encode(encoded)),
-      );
+      ));
       if (saved == null || !mounted) return;
       showToast(
         context,
@@ -401,11 +402,21 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
     final scheme = Theme.of(context).colorScheme;
     // Android 上 fppx 无 MIME 映射，FileType.custom 会失效（文件选择器不显示任何文件）。
     // 改用 FileType.any 并在 Dart 侧校验扩展名。
-    final picked = await FilePicker.pickFile(
-      type: FileType.any,
-      dialogTitle: zh ? '导入配置' : 'Import Config',
-    );
-    if (picked == null) return;
+    final PlatformFile? picked;
+    try {
+      picked = await FilePickerGate.run<PlatformFile?>(() => FilePicker.pickFile(
+        type: FileType.any,
+        dialogTitle: zh ? '导入配置' : 'Import Config',
+      ));
+    } catch (_) {
+      if (mounted) {
+        _showImportErrors(zh ? '导入失败' : 'Import Failed', [
+          zh ? '无法打开文件选择器，请重试' : 'Could not open file picker. Please retry.',
+        ]);
+      }
+      return;
+    }
+    if (picked == null || !mounted) return;
     final name = picked.name;
     if (name.toLowerCase().endsWith('.json')) {
       if (mounted) await _importQuickConfigJson(picked, zh: zh);
@@ -944,12 +955,14 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
         );
         return;
       }
-      final saved = await FilePicker.saveFile(
+      final exportBytes = await File(tmpPath).readAsBytes();
+      if (!mounted) return;
+      final saved = await FilePickerGate.run<Uri?>(() => FilePicker.saveFile(
         dialogTitle: zh ? '保存配置' : 'Save Config',
         fileName: '${entry.name}.fppx',
         mimeType: 'application/octet-stream',
-        bytes: await File(tmpPath).readAsBytes(),
-      );
+        bytes: exportBytes,
+      ));
       if (saved == null) return; // 用户取消
       result = saved.scheme == 'file' ? saved.toFilePath() : saved.toString();
     } catch (e) {
@@ -1232,12 +1245,14 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
         );
         return;
       }
-      final saved = await FilePicker.saveFile(
+      final exportBytes = await File(tmpPath).readAsBytes();
+      if (!mounted) return;
+      final saved = await FilePickerGate.run<Uri?>(() => FilePicker.saveFile(
         dialogTitle: zh ? '保存配置' : 'Save Config',
         fileName: '${cfg.name}.fppx',
         mimeType: 'application/octet-stream',
-        bytes: await File(tmpPath).readAsBytes(),
-      );
+        bytes: exportBytes,
+      ));
       if (saved == null) return; // 用户取消
       result = saved.scheme == 'file' ? saved.toFilePath() : saved.toString();
     } catch (e) {

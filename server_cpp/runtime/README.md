@@ -35,22 +35,23 @@ native-host bug, allocator failure or process crash can still affect the app.
 This is not OS process isolation. Host file/network permissions are separately
 brokered by Dart and are never granted by importing WASI.
 
-Linux x86_64 is exercised by plugin_runtime_test, including the actual compiled
-SDK example. Windows/macOS/Android build wiring is present but needs release
-platform verification. The app currently has no iOS runner; the fixed upstream
-source does include an iOS interpreter example using its Darwin platform port,
-but this application does not yet claim validated iOS support.
+Windows/macOS/Android build wiring is present but needs release platform
+verification. The app currently has no iOS runner; the fixed upstream source
+does include an iOS interpreter example using its Darwin platform port, but
+this application does not yet claim validated iOS support.
 
-Build and run native regressions:
+Build the backend with the embedded runtime from the repository root:
 
-    cmake -S server_cpp -B /tmp/ffmpegpp-plugin-tests -DFFMPEGPP_BUILD_TESTS=ON
-    cmake --build /tmp/ffmpegpp-plugin-tests
-    ctest --test-dir /tmp/ffmpegpp-plugin-tests --output-on-failure
+    cmake -S server_cpp -B server_cpp/build-runtime -DFFMPEGPP_ENABLE_PLUGINS=ON -DCMAKE_BUILD_TYPE=Release
+    cmake --build server_cpp/build-runtime --target ffmpegpp --config Release --parallel
 
 AddressSanitizer builds must run with ASAN_OPTIONS=detect_stack_use_after_return=0
 because WAMR native-stack boundary detection expects real stack addresses. The
 remaining ASan checks and leak detection can stay enabled.
 
-The plugin test reads docs/public/examples/plugin-demo.wasm and
-plugin-fixtures/selftest.json from the source tree; SDK source/build instructions
-are in plugin_sdk and docs/plugins. No external runtime executable is needed.
+Load the resulting library in the application and confirm that plugin_capabilities
+reports the runtime as available. Build an SDK example, import and enable its
+package, then run a short media task through its node and inspect the output.
+SDK source/build instructions are in [plugin_sdk](../../plugin_sdk/README.md) and
+[docs/plugins](../../docs/plugins/getting-started.md). No external runtime
+executable is needed.

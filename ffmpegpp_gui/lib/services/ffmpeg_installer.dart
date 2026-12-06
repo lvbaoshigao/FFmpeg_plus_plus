@@ -4,7 +4,11 @@ import 'package:archive/archive.dart';
 import 'diagnostic_trace.dart';
 
 class FfmpegInstaller {
-  static String get _appDir => Directory(Platform.resolvedExecutable).parent.path;
+  // Keep installer tests inside an isolated directory, away from SDK binaries.
+  static Directory? directoryOverride;
+
+  static String get _appDir =>
+      directoryOverride?.path ?? Directory(Platform.resolvedExecutable).parent.path;
   static String get ffmpegPath => Platform.isWindows
       ? '$_appDir${Platform.pathSeparator}ffmpeg.exe'
       : '$_appDir${Platform.pathSeparator}ffmpeg';
@@ -197,8 +201,12 @@ class FfmpegInstaller {
         final ext = Platform.isWindows ? '.exe' : '';
         File(ffmpegPath).copySync('$backupDir${Platform.pathSeparator}ffmpeg$ext');
         File(ffprobePath).copySync('$backupDir${Platform.pathSeparator}ffprobe$ext');
-      } catch (_) {
-        backupDir = null;  // 备份失败则放弃保护，回退到原有逻辑
+      } catch (error) {
+        // Never replace a working installation without a complete backup.
+        try {
+          Directory(backupDir).deleteSync(recursive: true);
+        } catch (_) {}
+        throw Exception('无法备份已安装的 FFmpeg，已取消安装: $error');
       }
     }
 
@@ -233,7 +241,12 @@ class FfmpegInstaller {
           final ext = Platform.isWindows ? '.exe' : '';
           File('$backupDir${Platform.pathSeparator}ffmpeg$ext').copySync(ffmpegPath);
           File('$backupDir${Platform.pathSeparator}ffprobe$ext').copySync(ffprobePath);
-        } catch (_) {}
+        } catch (restoreError) {
+          // Preserve the only complete copy if restoring the installation fails.
+          throw Exception(
+            'FFmpeg 安装失败: $e\n恢复失败，备份已保留在 $backupDir: $restoreError',
+          );
+        }
       } else {
         uninstall();
       }

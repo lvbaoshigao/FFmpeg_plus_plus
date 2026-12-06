@@ -42,7 +42,7 @@ py -3 tools/build_plugin.py --clang "C:/tools/wasi-sdk/bin/clang.exe" --self-tes
 python3 plugin_sdk/tools/build_plugin.py --output plugin_sdk/dist/audio-gain.fppplugin --emit-wasm plugin_sdk/dist/audio-gain.wasm --self-test --fixtures plugin_sdk/dist/selftest.json
 ~~~
 
-也可直接下载保留的 [Audio Gain 插件包](/examples/plugin-demo.fppplugin)、[WASM 模块](/examples/plugin-demo.wasm) 和 [16 组自测请求/响应](/examples/plugin-fixtures/selftest.json)。包内清单与当前 Audio Gain 示例一致；本次核对没有重新编译或证明字节级复现。Node 自测验证 ABI 和示例逻辑；应用内采用原生 WASM 沙箱，还需要通过应用运行时测试。其他下载与当前 SDK 的差异见 [SDK 文档](./sdk.md#历史下载产物)。
+也可直接下载保留的 [Audio Gain 插件包](/examples/plugin-demo.fppplugin)和 [WASM 模块](/examples/plugin-demo.wasm)。包内清单与当前 Audio Gain 示例一致；本次核对没有重新编译或证明字节级复现。Node 自测验证 ABI 和示例逻辑；应用内采用原生 WASM 沙箱，还需在应用中导入插件并处理真实媒体。其他下载与当前 SDK 的差异见 [SDK 文档](./sdk.md#历史下载产物)。
 
 ## 3. 导入并启用
 
@@ -92,7 +92,7 @@ SDK 允许将插件自己的 C/C++ 业务代码编译为 freestanding WASM；它
 python3 tools/build_plugin.py --example examples/media-toolkit --output dist/media-toolkit.fppplugin --emit-wasm dist/media-toolkit.wasm --self-test --fixtures dist/media-toolkit-selftest.json
 ~~~
 
-保留的 [Media Toolkit 插件包](/examples/media-toolkit.fppplugin)、[WASM 模块](/examples/media-toolkit.wasm) 与 [57 组自测请求/响应](/examples/plugin-fixtures/media-toolkit-selftest.json) 展示基础三节点处理。它们缺少当前 SDK 的设置、能力要求与新增节点元数据，不适合作为扩展协议 fixture；当前 SDK 的节点元数据用例已不同。需要验证扩展时，从当前 SDK 编译。在**仓库根目录**使用：
+保留的 [Media Toolkit 插件包](/examples/media-toolkit.fppplugin)和 [WASM 模块](/examples/media-toolkit.wasm)展示基础三节点处理。它们缺少当前 SDK 的设置、能力要求与新增节点元数据，不适合验证扩展协议。需要验证扩展时，从当前 SDK 编译。在**仓库根目录**使用：
 
 ~~~sh
 python3 plugin_sdk/tools/build_plugin.py --example plugin_sdk/examples/media-toolkit --output plugin_sdk/dist/media-toolkit.fppplugin --emit-wasm plugin_sdk/dist/media-toolkit.wasm --self-test --fixtures plugin_sdk/dist/media-toolkit-selftest.json
