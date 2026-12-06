@@ -9,6 +9,8 @@ import 'package:provider/provider.dart';
 import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
 import '../theme/app_control_style.dart';
+import '../theme/app_surface_style.dart';
+import 'app_menu_transition.dart';
 import 'liquid_glass_fallback.dart';
 import 'option_menu_bar.dart' show optionMenuPanel;
 
@@ -33,13 +35,8 @@ const BoxConstraints kPopupMenuConstraintsMobile = BoxConstraints(
 BoxConstraints popupConstraints() =>
     isMobilePlatform ? kPopupMenuConstraintsMobile : kPopupMenuConstraints;
 
-/// 带淡入 + 轻微缩放动画的弹出菜单。
-///
-/// `showMenu` 自带的过渡在本项目的玻璃主题下几乎看不出来（用户反馈「部分菜单
-/// 选项展开无动画」）。这里用一条自定义 `PopupRoute` 接管：
-/// - 150ms 淡入 + 0.96→1.0 缩放，锚点在菜单靠近点击位置的角上；
-/// - 关闭 120ms 反向播放；
-/// - 统一圆角、宽度约束与主题背景，和 DropdownMenu 的观感保持一致。
+/// An anchored action menu sharing popup selection geometry and spring motion.
+/// The glass backdrop stays live while the menu reveals or reverses.
 ///
 /// 用法与 `showMenu` 基本一致：给 `position`（相对屏幕的点击位置）和 `items`，
 /// 返回被选中项的值；点击遮罩返回 null。
@@ -147,28 +144,13 @@ class _AnimatedMenuRoute<T> extends PopupRoute<T> {
   @override
   final String barrierLabel;
 
-  /// 缓动曲线缓存。
-  ///
-  /// buildTransitions 在过渡期间每帧都会跑：每帧新建 CurvedAnimation 会让它
-  /// 向 animation 注册的监听一路累积（自己从不注销），一次开/关就残留几十个
-  /// 孤儿监听。这里建一次、复用到 route 销毁。
-  CurvedAnimation? _fade;
-  CurvedAnimation? _scale;
-
-  @override
-  void dispose() {
-    _fade?.dispose();
-    _scale?.dispose();
-    super.dispose();
-  }
-
   @override
   Duration get transitionDuration =>
-      _animationsDisabled ? Duration.zero : const Duration(milliseconds: 200);
+      _animationsDisabled ? Duration.zero : AppMenuMotion.openDuration;
 
   @override
   Duration get reverseTransitionDuration =>
-      _animationsDisabled ? Duration.zero : const Duration(milliseconds: 140);
+      _animationsDisabled ? Duration.zero : AppMenuMotion.closeDuration;
 
   @override
   bool get barrierDismissible => true;
@@ -195,37 +177,44 @@ class _AnimatedMenuRoute<T> extends PopupRoute<T> {
       math.max(media.padding.right, media.viewInsets.right),
       math.max(media.padding.bottom, media.viewInsets.bottom),
     );
+    final layout = _MenuLayoutDelegate(
+      position: position,
+      screenSize: screenSize,
+      avoidInsets: avoidInsets,
+    );
     return CustomSingleChildLayout(
-      delegate: _MenuLayoutDelegate(
-        position: position,
-        screenSize: screenSize,
-        avoidInsets: avoidInsets,
-      ),
-      child: capturedThemes.wrap(
-        Semantics(
-          scopesRoute: true,
-          explicitChildNodes: true,
-          child: FocusScope(
-            child: FocusTraversalGroup(
-              policy: WidgetOrderTraversalPolicy(),
-              child: Shortcuts(
-                shortcuts: const <ShortcutActivator, Intent>{
-                  SingleActivator(LogicalKeyboardKey.arrowDown):
-                      NextFocusIntent(),
-                  SingleActivator(LogicalKeyboardKey.arrowUp):
-                      PreviousFocusIntent(),
-                  SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
-                },
-                child: Actions(
-                  actions: <Type, Action<Intent>>{
-                    DismissIntent: CallbackAction<DismissIntent>(
-                      onInvoke: (_) {
-                        Navigator.of(context).maybePop();
-                        return null;
-                      },
-                    ),
+      delegate: layout,
+      child: AppMenuTransition(
+        animation: animation,
+        reduceMotion: _animationsDisabled,
+        alignment: Alignment.topLeft,
+        alignmentForSize: layout.anchorAlignment,
+        child: capturedThemes.wrap(
+          Semantics(
+            scopesRoute: true,
+            explicitChildNodes: true,
+            child: FocusScope(
+              child: FocusTraversalGroup(
+                policy: WidgetOrderTraversalPolicy(),
+                child: Shortcuts(
+                  shortcuts: const <ShortcutActivator, Intent>{
+                    SingleActivator(LogicalKeyboardKey.arrowDown):
+                        NextFocusIntent(),
+                    SingleActivator(LogicalKeyboardKey.arrowUp):
+                        PreviousFocusIntent(),
+                    SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
                   },
-                  child: menu,
+                  child: Actions(
+                    actions: <Type, Action<Intent>>{
+                      DismissIntent: CallbackAction<DismissIntent>(
+                        onInvoke: (_) {
+                          Navigator.of(context).maybePop();
+                          return null;
+                        },
+                      ),
+                    },
+                    child: menu,
+                  ),
                 ),
               ),
             ),
@@ -256,32 +245,7 @@ class _AnimatedMenuRoute<T> extends PopupRoute<T> {
       }
       return child;
     }
-    final curved = _fade ??= CurvedAnimation(
-      parent: animation,
-      curve: Curves.easeOut,
-      reverseCurve: Curves.easeIn,
-    );
-    // 锚点：菜单从靠近点击处的那个角「长出来」，比整体居中缩放更自然。
-    final alignX = position.dx > screenSize.width / 2 ? 1.0 : -1.0;
-    final alignY = position.dy > screenSize.height / 2 ? 1.0 : -1.0;
-    // 用户要求：下拉菜单要「缩放展开」而不是老式瞬时弹出。
-    // 0.96 → 0.86 让缩放可感知，easeOutBack 带一点过冲，与 OptionMenuBar /
-    // ScaleMenuButton 的浮层动画保持同一语言（同一时长、同一曲线、同一锚点规则）。
-    // reverseCurve 必须给：收起时若沿用 easeOutBack，头几帧 scale 会先涨到
-    // ~1.006 再缩，肉眼能看到「先弹一下再收」。
-    final scale = _scale ??= CurvedAnimation(
-      parent: animation,
-      curve: Curves.easeOutBack,
-      reverseCurve: Curves.easeInCubic,
-    );
-    return FadeTransition(
-      opacity: curved,
-      child: ScaleTransition(
-        scale: Tween<double>(begin: 0.86, end: 1.0).animate(scale),
-        alignment: Alignment(alignX, alignY),
-        child: child,
-      ),
-    );
+    return child;
   }
 }
 
@@ -329,6 +293,15 @@ class _MenuLayoutDelegate extends SingleChildLayoutDelegate {
     if (x > right) x -= childSize.width;
     if (y > bottom) y -= childSize.height;
     return Offset(x.clamp(left, right), y.clamp(top, bottom));
+  }
+
+  Alignment anchorAlignment(Size childSize) {
+    if (childSize.isEmpty) return Alignment.topLeft;
+    final origin = getPositionForChild(screenSize, childSize);
+    return Alignment(
+      (2 * (position.dx - origin.dx) / childSize.width - 1).clamp(-1.0, 1.0),
+      (2 * (position.dy - origin.dy) / childSize.height - 1).clamp(-1.0, 1.0),
+    );
   }
 
   @override
@@ -397,8 +370,9 @@ class _AnimatedMenuBody<T> extends StatelessWidget {
     // 选「液态 / 毛玻璃」时为着色玻璃菜单，「主题 / 灰色」仍是实色。
     // All platforms share the saved dropdown appearance and accessibility
     // fallback; desktop context menus must not silently force an opaque branch.
+    final fallbackAppearance = AppSurfaceTheme.of(context).menuAppearance;
     final configuredAppearance = context.select<AppState?, String>(
-      (s) => s?.config.dropdownAppearance ?? 'theme',
+      (s) => s?.config.dropdownAppearance ?? fallbackAppearance,
     );
     final appearance =
         MediaQuery.highContrastOf(context) ||
@@ -407,72 +381,19 @@ class _AnimatedMenuBody<T> extends StatelessWidget {
         : configuredAppearance;
     final tuning = glassTuningOf(context);
     final gpu = gpuGlassEnabledOf(context);
-    final routeAnimation = ModalRoute.of(context)?.animation;
-    Widget panelFor(bool live) => optionMenuPanel(
-      context: context,
-      scheme: scheme,
-      appearance: appearance,
-      tuning: tuning,
-      radius: radius.topLeft.x,
-      gpuGlass: gpu,
-      liveGlass: live,
-      child: body,
-    );
     return ConstrainedBox(
       constraints: constraints,
-      // 缩放 / 淡入动画期间不跑实时背景模糊（淡入的 BackdropFilter 既掉帧又会闪黑），
-      // 动画落定后再开启。
-      child: routeAnimation == null
-          ? panelFor(true)
-          : _SettledGlass(animation: routeAnimation, builder: panelFor),
+      child: optionMenuPanel(
+        context: context,
+        scheme: scheme,
+        appearance: appearance,
+        tuning: tuning,
+        radius: radius.topLeft.x,
+        gpuGlass: gpu,
+        child: body,
+      ),
     );
   }
-}
-
-/// 路由动画完全展开（completed）时才返回 live = true。
-class _SettledGlass extends StatefulWidget {
-  const _SettledGlass({required this.animation, required this.builder});
-
-  final Animation<double> animation;
-  final Widget Function(bool live) builder;
-
-  @override
-  State<_SettledGlass> createState() => _SettledGlassState();
-}
-
-class _SettledGlassState extends State<_SettledGlass> {
-  late bool _live;
-
-  @override
-  void initState() {
-    super.initState();
-    _live = widget.animation.status == AnimationStatus.completed;
-    widget.animation.addStatusListener(_onStatus);
-  }
-
-  @override
-  void didUpdateWidget(covariant _SettledGlass oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.animation != widget.animation) {
-      oldWidget.animation.removeStatusListener(_onStatus);
-      widget.animation.addStatusListener(_onStatus);
-      _live = widget.animation.status == AnimationStatus.completed;
-    }
-  }
-
-  void _onStatus(AnimationStatus status) {
-    final live = status == AnimationStatus.completed;
-    if (live != _live && mounted) setState(() => _live = live);
-  }
-
-  @override
-  void dispose() {
-    widget.animation.removeStatusListener(_onStatus);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => widget.builder(_live);
 }
 
 class _MenuRow<T> extends StatelessWidget {
@@ -489,9 +410,7 @@ class _MenuRow<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final row = ConstrainedBox(
-      constraints: BoxConstraints(
-        minHeight: math.max(item.height, isMobilePlatform ? 44 : 28),
-      ),
+      constraints: BoxConstraints(minHeight: math.max(item.height, 44)),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
         child: Align(
@@ -502,8 +421,11 @@ class _MenuRow<T> extends StatelessWidget {
     );
     if (!item.enabled) return row;
     return AppControl(
+      key: ValueKey('app-menu-action-${item.value}'),
       autofocus: autofocus,
-      borderRadius: BorderRadius.circular(8),
+      appearance: AppControlAppearance.flat,
+      overlay: true,
+      borderRadius: BorderRadius.zero,
       onTap: () {
         if (item.onTap != null) {
           item.onTap!();

@@ -14,6 +14,9 @@ import 'app_design_tokens.dart';
 import 'app_page_transitions.dart';
 import 'app_press_feedback.dart';
 import 'app_semantic_colors.dart';
+import 'app_surface_style.dart';
+import 'app_theme_presets.dart';
+import 'mobile_visual_theme.dart';
 
 class AppTheme {
   static const int defaultSeedColor = 0xFF5E6AD2;
@@ -32,6 +35,7 @@ class AppTheme {
     bool useThemeColor = true,
     bool predictiveBack = true,
     String glassEffect = 'liquid',
+    AppThemePreset? themePreset,
   }) {
     final scheme = _colorScheme(
       brightness: Brightness.dark,
@@ -39,15 +43,17 @@ class AppTheme {
       dynamicSeed: dynamicSeed,
       useThemeColor: useThemeColor,
     );
-    return _build(
+    final theme = _build(
       scheme,
       fontFamily,
       fontSize,
       fontWeight,
       predictiveBack: predictiveBack,
-      glassEffect: glassEffect,
+      glassEffect: themePreset?.glassEffect ?? glassEffect,
       useThemeColor: useThemeColor,
     );
+    return MobileVisualTheme(enabled: themePreset == AppThemePreset.miuix)
+        .applyTo(theme);
   }
 
   static ThemeData light({
@@ -59,6 +65,7 @@ class AppTheme {
     bool useThemeColor = true,
     bool predictiveBack = true,
     String glassEffect = 'liquid',
+    AppThemePreset? themePreset,
   }) {
     final scheme = _colorScheme(
       brightness: Brightness.light,
@@ -66,15 +73,17 @@ class AppTheme {
       dynamicSeed: dynamicSeed,
       useThemeColor: useThemeColor,
     );
-    return _build(
+    final theme = _build(
       scheme,
       fontFamily,
       fontSize,
       fontWeight,
       predictiveBack: predictiveBack,
-      glassEffect: glassEffect,
+      glassEffect: themePreset?.glassEffect ?? glassEffect,
       useThemeColor: useThemeColor,
     );
+    return MobileVisualTheme(enabled: themePreset == AppThemePreset.miuix)
+        .applyTo(theme);
   }
 
   static ColorScheme _colorScheme({
@@ -139,14 +148,13 @@ class AppTheme {
     bool useThemeColor = true,
   }) {
     scheme = AppDesignTokens.applySurfaces(scheme);
-    final menuSurface = useThemeColor
+    final menuSurface =
+        useThemeColor && AppSurfaceTheme.normalize(glassEffect) == 'theme'
         ? AppDesignTokens.menuSurface(scheme)
         : AppDesignTokens.content(scheme.brightness);
     final isDark = scheme.brightness == Brightness.dark;
-    final minimumControl = isMobilePlatform
-        ? AppDesignTokens.minimumTouchTarget
-        : 32.0;
-    final controlSize = WidgetStatePropertyAll(
+    const minimumControl = AppDesignTokens.minimumTouchTarget;
+    const controlSize = WidgetStatePropertyAll(
       Size(minimumControl, minimumControl),
     );
     final targetSize = isMobilePlatform
@@ -225,6 +233,61 @@ class AppTheme {
       ),
     );
 
+    final inputTheme = InputDecorationTheme(
+      filled: true,
+      fillColor: AppDesignTokens.input(scheme.brightness),
+      constraints: const BoxConstraints(minHeight: minimumControl),
+      hintStyle: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
+      labelStyle: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
+      floatingLabelStyle: TextStyle(
+        color: scheme.primary,
+        fontWeight: FontWeight.w500,
+      ),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
+        borderSide: BorderSide(color: scheme.outlineVariant, width: 1),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
+        borderSide: BorderSide(
+          color: scheme.outlineVariant.withAlpha(160),
+          width: 1,
+        ),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
+        borderSide: BorderSide(color: scheme.primary, width: 2),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
+        borderSide: BorderSide(color: scheme.error, width: 1),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
+        borderSide: BorderSide(color: scheme.error, width: 2),
+      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      isDense: !isMobilePlatform,
+    );
+    final menuStyle = MenuStyle(
+      backgroundColor: WidgetStatePropertyAll(menuSurface),
+      surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+      elevation: const WidgetStatePropertyAll(8),
+      padding: const WidgetStatePropertyAll(
+        EdgeInsets.symmetric(vertical: AppDesignTokens.spacing8),
+      ),
+      shape: WidgetStatePropertyAll(
+        RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppDesignTokens.menuRadius),
+          side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.5)),
+        ),
+      ),
+      shadowColor: WidgetStatePropertyAll(
+        Colors.black.withAlpha(isDark ? 60 : 24),
+      ),
+      maximumSize: const WidgetStatePropertyAll(Size(320, 320)),
+    );
+
     return ThemeData(
       useMaterial3: true,
       adaptations: const [AppSwitchThemeAdaptation()],
@@ -238,7 +301,7 @@ class AppTheme {
       highlightColor: Colors.transparent,
       hoverColor: scheme.onSurface.withValues(alpha: 0.045),
       focusColor: scheme.primary.withValues(alpha: 0.14),
-      // 转场：Android 用自写的位移式转场（见 theme/app_page_transitions.dart）。
+      // Apple 平台使用原生 Cupertino；其他平台共用横向进入与旧页视差。
       //
       // 之前用 framework 的 PredictiveBackPageTransitionsBuilder，它非手势时委托
       // FadeForwards：旧页上垫一层 ColoredBox(ColorScheme.surface)、旧页前 25% 就
@@ -256,8 +319,12 @@ class AppTheme {
           ),
           TargetPlatform.iOS: const CupertinoPageTransitionsBuilder(),
           TargetPlatform.macOS: const CupertinoPageTransitionsBuilder(),
-          TargetPlatform.windows: const ZoomPageTransitionsBuilder(),
-          TargetPlatform.linux: const ZoomPageTransitionsBuilder(),
+          TargetPlatform.windows: const AppPageTransitionsBuilder(
+            predictiveBack: false,
+          ),
+          TargetPlatform.linux: const AppPageTransitionsBuilder(
+            predictiveBack: false,
+          ),
         },
       ),
       fontFamilyFallback: fallback,
@@ -339,45 +406,7 @@ class AppTheme {
           borderRadius: BorderRadius.circular(AppDesignTokens.cardRadius),
         ),
       ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: AppDesignTokens.input(scheme.brightness),
-        constraints: BoxConstraints(minHeight: minimumControl),
-        hintStyle: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
-        labelStyle: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
-        floatingLabelStyle: TextStyle(
-          color: scheme.primary,
-          fontWeight: FontWeight.w500,
-        ),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
-          borderSide: BorderSide(color: scheme.outlineVariant, width: 1),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
-          borderSide: BorderSide(
-            color: scheme.outlineVariant.withAlpha(160),
-            width: 1,
-          ),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
-          borderSide: BorderSide(color: scheme.primary, width: 2),
-        ),
-        errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
-          borderSide: BorderSide(color: scheme.error, width: 1),
-        ),
-        focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
-          borderSide: BorderSide(color: scheme.error, width: 2),
-        ),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 12,
-          vertical: 12,
-        ),
-        isDense: !isMobilePlatform,
-      ),
+      inputDecorationTheme: inputTheme,
       // Keep action hierarchy visible: text/icons are quiet, outlined actions
       // have a single edge, and primary actions use a restrained accent face.
       textButtonTheme: TextButtonThemeData(
@@ -445,59 +474,28 @@ class AppTheme {
         thickness: 0.5,
         color: AppDesignTokens.separator(scheme.brightness),
       ),
-      // DropdownMenu / 下拉菜单：大圆角 + 玻璃质感 + 阴影（避免深色下纯黑）
+      // Native menus share the same geometry, ink and readable opaque fallback
+      // as transient glass menus. ThemeData cannot install a backdrop renderer.
+      menuTheme: MenuThemeData(style: menuStyle),
+      menuButtonTheme: MenuButtonThemeData(
+        style:
+            AppControlStyle.buttonStyle(
+              scheme,
+              appearance: AppControlAppearance.flat,
+            ).copyWith(
+              minimumSize: controlSize,
+              tapTargetSize: targetSize,
+              foregroundColor: WidgetStateProperty.resolveWith(
+                (states) => states.contains(WidgetState.disabled)
+                    ? scheme.onSurface.withValues(alpha: 0.38)
+                    : scheme.onSurface,
+              ),
+            ),
+      ),
       dropdownMenuTheme: DropdownMenuThemeData(
-        // 触发框：与全局输入框一致的主题化圆角填充样式
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: AppDesignTokens.input(scheme.brightness),
-          constraints: BoxConstraints(minHeight: minimumControl),
-          isDense: true,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 12,
-            vertical: 10,
-          ),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
-            borderSide: BorderSide(color: scheme.outlineVariant, width: 1),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
-            borderSide: BorderSide(
-              color: scheme.outlineVariant.withAlpha(160),
-              width: 1,
-            ),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
-            borderSide: BorderSide(color: scheme.primary, width: 1.5),
-          ),
-        ),
-        // 下拉/菜单统一外观：与 OptionMenuBar / AppDropdown 的浮层同款
-        // （圆角 14、elevation 10、surface 背景），避免系统 DropdownMenu 与
-        // 自定义面板出现两种圆角/阴影。
-        menuStyle: MenuStyle(
-          shape: WidgetStatePropertyAll(
-            RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: BorderSide(color: scheme.outlineVariant.withAlpha(70)),
-            ),
-          ),
-          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
-          elevation: const WidgetStatePropertyAll(10),
-          padding: const WidgetStatePropertyAll(
-            EdgeInsets.symmetric(vertical: 8),
-          ),
-          // Match the shared theme menu instead of the neutral page surface.
-          backgroundColor: WidgetStatePropertyAll(menuSurface),
-          shadowColor: WidgetStatePropertyAll(
-            Colors.black.withAlpha(isDark ? 80 : 30),
-          ),
-          // 展开面板宽高上限：DropdownMenu 未显式给 width 时会按最长条目
-          // （含 leadingIcon）撑开，桌面端表现为「菜单栏过大 / 宽度极大」。
-          // 这里兜底约束，个别下拉再用自身 width/menuHeight 精确控制。
-          maximumSize: const WidgetStatePropertyAll(Size(320, 320)),
-        ),
+        inputDecorationTheme: inputTheme,
+        textStyle: appliedTt.bodyMedium,
+        menuStyle: menuStyle,
       ),
       // 所有弹出菜单（PopupMenuButton / 右键菜单等）统一圆角矩形。
       // 注意：PopupMenuThemeData 不支持 constraints（该参数只存在于
@@ -508,8 +506,11 @@ class AppTheme {
       popupMenuTheme: PopupMenuThemeData(
         color: menuSurface,
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        elevation: 10,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppDesignTokens.menuRadius),
+          side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.5)),
+        ),
+        elevation: 8,
       ),
       // Shared modal surfaces follow the app's rounded panels. Theme-only
       // styling preserves route focus, semantics, motion, and per-dialog sizing.
@@ -639,7 +640,10 @@ class AppTheme {
       // 注入到主题层后，所有 `scheme.sem.xxx` 与
       // `Theme.of(context).extension<AppSemantic>()` 都拿到同一份实例，
       // 其内部按完整 ColorScheme 做进程级缓存，主题未变时直接复用。
-      extensions: <ThemeExtension<dynamic>>[AppSemantic.ofScheme(scheme)],
+      extensions: <ThemeExtension<dynamic>>[
+        AppSemantic.ofScheme(scheme),
+        AppSurfaceTheme(effect: glassEffect),
+      ],
     );
   }
 

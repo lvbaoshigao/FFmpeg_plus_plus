@@ -16,6 +16,7 @@ class AppSearchField extends StatelessWidget {
     required this.clearLabel,
     required this.onChanged,
     required this.onClear,
+    this.inline = false,
   });
 
   final Key? fieldKey;
@@ -25,6 +26,9 @@ class AppSearchField extends StatelessWidget {
   final String clearLabel;
   final ValueChanged<String> onChanged;
   final VoidCallback onClear;
+
+  /// The containing toolbar already owns the search material.
+  final bool inline;
 
   @override
   Widget build(BuildContext context) {
@@ -52,7 +56,7 @@ class AppSearchField extends StatelessWidget {
           hintStyle: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
           isDense: true,
           visualDensity: VisualDensity.standard,
-          filled: true,
+          filled: !inline,
           fillColor: opaque
               ? AppDesignTokens.input(scheme.brightness)
               : scheme.onSurface.withValues(alpha: 0.045),
@@ -67,6 +71,12 @@ class AppSearchField extends StatelessWidget {
             color: scheme.onSurfaceVariant,
           ),
           prefixIconConstraints: const BoxConstraints(
+            minWidth: 44,
+            minHeight: 44,
+          ),
+          // InputDecorator otherwise reserves its own 48px suffix minimum,
+          // even when the IconButton itself is explicitly 44px.
+          suffixIconConstraints: const BoxConstraints(
             minWidth: 44,
             minHeight: 44,
           ),
@@ -86,9 +96,14 @@ class AppSearchField extends StatelessWidget {
                     minHeight: 44,
                   ),
                   visualDensity: VisualDensity.standard,
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size(44, 44),
+                    maximumSize: const Size(44, 44),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
                 ),
-          border: border,
-          enabledBorder: border,
+          border: inline ? InputBorder.none : border,
+          enabledBorder: inline ? InputBorder.none : border,
           focusedBorder: border.copyWith(
             borderSide: BorderSide(color: scheme.primary, width: 1.5),
           ),

@@ -1,3 +1,5 @@
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoPageTransitionsBuilder;
 import 'package:material_ui/material_ui.dart';
 
 import 'app_motion_binding.dart';
@@ -32,7 +34,14 @@ class AppMotion extends StatelessWidget {
                   builders: {
                     for (final platform in TargetPlatform.values)
                       platform: _NoMotionPageTransitionsBuilder(
-                        theme.pageTransitionsTheme.builders[platform],
+                        theme.pageTransitionsTheme.builders[platform] ??
+                            switch (platform) {
+                              TargetPlatform.iOS || TargetPlatform.macOS =>
+                                const CupertinoPageTransitionsBuilder(),
+                              _ => const AppPageTransitionsBuilder(
+                                predictiveBack: false,
+                              ),
+                            },
                       ),
                   },
                 ),
@@ -69,19 +78,33 @@ class AppMotion extends StatelessWidget {
   }
 }
 
-// Keep the app's predictive-back observer while its transition widgets honor
-// MediaQuery.disableAnimations. Returning the page directly loses navigation
-// events along with the visual effect.
-class _NoMotionPageTransitionsBuilder extends AppPageTransitionsBuilder {
-  _NoMotionPageTransitionsBuilder(PageTransitionsBuilder? original)
-    : super(
-        predictiveBack:
-            original is AppPageTransitionsBuilder && original.predictiveBack,
-      );
+// Keep each platform's navigation machinery mounted, including Cupertino's
+// edge recognizer and Android's predictive-back observer. Only the visual
+// animations are pinned to rest; the route's real controller still receives
+// gestures and drives navigation, cancellation, and ownership cleanup.
+class _NoMotionPageTransitionsBuilder extends PageTransitionsBuilder {
+  const _NoMotionPageTransitionsBuilder(this.original);
+
+  final PageTransitionsBuilder original;
 
   @override
   Duration get transitionDuration => Duration.zero;
 
   @override
   Duration get reverseTransitionDuration => Duration.zero;
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) => original.buildTransitions(
+    route,
+    context,
+    kAlwaysCompleteAnimation,
+    kAlwaysDismissedAnimation,
+    child,
+  );
 }

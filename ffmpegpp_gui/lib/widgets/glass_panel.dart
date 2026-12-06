@@ -13,9 +13,9 @@ import 'liquid_glass_fallback.dart';
 export 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show GlassSurfaceStyle;
 
-/// Shared panel that follows the configured liquid / blur / theme / gray style.
-/// Pass a solid [surfaceStyle] for an opaque reading surface. Floating panels
-/// use their own style, independently of the content-card no-glass preference.
+/// Opaque content panel by default. The floating constructor follows the saved
+/// liquid / blur / theme / gray style independently of content-card preferences.
+/// Explicit glass remains available for compatibility previews.
 class GlassPanel extends StatelessWidget {
   final Widget child;
   final double radius;
@@ -34,7 +34,7 @@ class GlassPanel extends StatelessWidget {
     this.padding,
     this.tintAlpha,
     this.style,
-    this.surfaceStyle = glass.GlassSurfaceStyle.glass,
+    this.surfaceStyle = glass.GlassSurfaceStyle.solid,
   }) : _floating = false;
 
   const GlassPanel.floating({
@@ -48,11 +48,14 @@ class GlassPanel extends StatelessWidget {
   }) : surfaceStyle = glass.GlassSurfaceStyle.glass,
        _floating = true;
 
+  double _radiusOf(BuildContext context) =>
+      _floating ? radius : MobileVisualTheme.of(context).cardRadius(radius);
+
   @override
   Widget build(BuildContext context) => withConfigurableBorder(
     context,
     _buildPanel(context),
-    radius: BorderRadius.circular(radius),
+    radius: BorderRadius.circular(_radiusOf(context)),
   );
 
   Widget _buildPanel(BuildContext context) {
@@ -91,7 +94,11 @@ class GlassPanel extends StatelessWidget {
             configuredEffect == SurfaceStyle.liquid
         ? SurfaceStyle.blur
         : configuredEffect;
-    final opaqueFallback = highContrast || accessibility.reduceTransparency;
+    final opaqueFallback =
+        highContrast ||
+        accessibility.reduceTransparency ||
+        accessibility.reduceMotion ||
+        MediaQuery.disableAnimationsOf(context);
     final glassRequested =
         surfaceStyle == glass.GlassSurfaceStyle.glass &&
         (_floating || contentGlass != 'solid');
@@ -101,8 +108,9 @@ class GlassPanel extends StatelessWidget {
         ? AppNeutralSurface.card(brightness)
         : AppDesignTokens.content(brightness);
     final accent = useThemeColor ? harmonizedAccent(scheme, tone) : neutral;
-    final shape = glass.LiquidRoundedSuperellipse(borderRadius: radius);
-    final br = BorderRadius.circular(radius);
+    final panelRadius = _radiusOf(context);
+    final shape = glass.LiquidRoundedSuperellipse(borderRadius: panelRadius);
+    final br = BorderRadius.circular(panelRadius);
     final content = glass.InheritedGlassSurfaceStyle(
       surfaceStyle: glass.GlassSurfaceStyle.solid,
       child: Material(type: MaterialType.transparency, child: child),
@@ -110,11 +118,7 @@ class GlassPanel extends StatelessWidget {
 
     if (!glassRequested || !glassEffect || opaqueFallback) {
       final themed = !opaqueFallback && effect == SurfaceStyle.theme;
-      final base = themed
-          ? accent
-          : effect == SurfaceStyle.gray && !opaqueFallback
-          ? AppNeutralSurface.card(brightness)
-          : neutral;
+      final base = themed ? accent : neutral;
       final colors = themed && useThemeColor && themeColor2 >= 0
           ? harmonizedAccentGradient(scheme, [
               Color(themeColor),

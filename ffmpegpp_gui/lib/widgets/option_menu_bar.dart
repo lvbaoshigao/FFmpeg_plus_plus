@@ -11,9 +11,12 @@ import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_design_tokens.dart';
+import '../theme/app_neutral_surface.dart';
+import '../theme/app_surface_style.dart';
 import '../theme/app_text_scale.dart';
 import '../theme/mobile_visual_theme.dart';
 import 'app_icon.dart';
+import 'app_menu_transition.dart';
 import 'liquid_glass_fallback.dart';
 import 'mobile_bottom_nav.dart' show appNavigationGlassSettingsOf;
 
@@ -31,18 +34,7 @@ void _invokeMenuCallback(BuildContext context, VoidCallback? callback) {
   }
 }
 
-/// 统一的「菜单栏选项」控件 —— 融合两处参考样式：
-/// * 触发按钮：设置→任务卡片下拉菜单的外观（圆角描边、紧凑高度、展开/收起动画）；
-/// * 行内选中段：使用全局选中材质；浮层列表保留轻底色与尾部对勾。
-///
-/// 两种形态（同一组件，按 [expandable] 切换）：
-/// * expandable: false —— 行内分段药丸（替代 SegmentedButton），适合 2~4 个短选项；
-/// * expandable: true  —— 一个按钮，点开在 Overlay 上展开选项列表
-///   （替代 DropdownMenu / RadioListTile 单选组），选中后播完收起动画再回调。
-///
-/// 浮层动效（用户要求「缩放展开」而不是老式下拉）：
-/// 面板从锚点角 0.97 → 1.0 缩放，200ms easeOutCubic，收起 160ms 反向
-/// （无回弹过冲）。条目为现代菜单行：尾部对勾 + 微弱底色，不做药丸填充。
+/// An option shared by popup selection menus, action menus and inline segments.
 class OptionItem<T> {
   final T value;
   final String label;
@@ -96,190 +88,102 @@ final _searchSeparators = RegExp(r'[\s\-_./:（）()]');
 String _normalizeForSearch(String value) =>
     value.toLowerCase().replaceAll(_searchSeparators, '');
 
-/// 菜单面板的**有效**圆角：面板本身与列表里的选中/高亮行必须共用它，
-/// 否则「菜单 20~22、行高亮 8」两套圆角在玻璃档下会明显不一致。
-///
-/// 移动端玻璃档会把圆角抬到至少 22（液态 / 毛玻璃 / 高光三档，且非高对比）；
-/// 其余情况（桌面端、主题 / 灰色实色、高对比）保持调用方给的 base。
+/// All menu materials share one continuous outer contour.
 double _effectiveMenuRadius(
   BuildContext context,
   String appearance,
   double base,
 ) {
-  final glass =
-      appearance == 'liquid' ||
-      appearance == 'frosted' ||
-      appearance == 'highlight';
-  return isMobilePlatform && glass && !MediaQuery.highContrastOf(context)
-      ? math.max(base, 22.0)
-      : base;
+  return math.max(base, 20.0);
 }
 
 /// 浮层面板的公共外观。OptionMenuBar 与 ScaleMenuButton 共用，
 /// 保证「所有下拉/弹出菜单」视觉统一。
 ///
 /// 菜单用中性材质承托文字，主题色仅用于状态标记。
-/// 液态档保留透射、方向性边缘光；毛玻璃偏哑光，高光档有柔和镜面。
+/// Liquid preserves edge optics; frosted uses a matte backdrop.
 Widget optionMenuPanel({
   required BuildContext context,
   required ColorScheme scheme,
   required Widget child,
   required String appearance,
-  double radius = 14,
+  double radius = AppDesignTokens.menuRadius,
   GlassTuning tuning = const GlassTuning(),
   bool gpuGlass = false,
-  // 展开 / 收起动画进行中传 false：动画帧里不跑实时背景模糊 / shader，
-  // 只画着色底（缩放 + 每帧重采样背景是下拉菜单掉帧的主因）；落定后恢复。
   bool liveGlass = true,
 }) => Builder(
   builder: (context) {
     final dark = scheme.brightness == Brightness.dark;
-    final mobile = isMobilePlatform;
     final accessibility = lg.GlassAccessibilityData.of(context);
     final highContrast = MediaQuery.highContrastOf(context);
     final opaqueFallback = highContrast || accessibility.reduceTransparency;
     final effectsReduced =
+        opaqueFallback ||
         MediaQuery.disableAnimationsOf(context) ||
         accessibility.reduceMotion ||
-        opaqueFallback ||
-        (mobile && mobileGlassEffectsReducedOf(context));
+        (isMobilePlatform && mobileGlassEffectsReducedOf(context));
     final palette = context.select<AppState?, ({bool follow, bool themed})>(
       (state) => (
         follow: state?.config.glassFollowTheme ?? false,
         themed: state?.config.useThemeColor ?? true,
       ),
     );
-    final liquid = appearance == 'liquid';
-    final frosted = appearance == 'frosted';
-    final highlight = appearance == 'highlight';
-    final glass = liquid || frosted || highlight;
-    final neutral = neutralGray(scheme.surface);
-    // Tinted Glass Menu：浅色用盐雾白 #EFF5F2（暖白 / 灰绿），深色用中性烟灰；
-    // 主题色只留给选中标记，菜单文字始终是墨色 / onSurface。
-    // 移动端浅色使用微暖的中性白；桌面端保留去饱和的主题表面色。
-    final menuTint = palette.themed && palette.follow
-        ? AppDesignTokens.menuSurface(scheme)
+    final style = AppSurfaceTheme.normalize(appearance);
+    final liquid = style == 'liquid';
+    final frosted = style == 'blur';
+    final glassRequested = liquid || frosted;
+    final neutral = MobileVisualTheme.of(context).enabled || style == 'gray'
+        ? AppNeutralSurface.cardHigh(scheme.brightness)
         : AppDesignTokens.content(scheme.brightness);
-    final themeTint = palette.themed
-        ? AppDesignTokens.menuSurface(scheme)
-        : AppDesignTokens.content(scheme.brightness);
-    // 菜单与浮层圆角 22–28；纯色 / 高对比保持调用方给的圆角。
-    // 与列表行高亮圆角同一来源，见 [_effectiveMenuRadius]。
+    final tint = glassRequested && palette.themed && palette.follow
+        ? Color.lerp(neutral, AppDesignTokens.menuSurface(scheme), 0.08)!
+        : neutral;
+    // A neutral regular material keeps context visible. Bound opacity by the
+    // actual label contrast over both backdrop extremes, not by a near-solid film.
+    final density = frosted ? (dark ? 0.84 : 0.86) : (dark ? 0.76 : 0.74);
+    final fill = glassRequested && !effectsReduced
+        ? _readableMenuFill(
+            tint,
+            scheme.onSurfaceVariant,
+            density * tuning.tintScale,
+          )
+        : tint.withAlpha(255);
     final menuRadius = _effectiveMenuRadius(context, appearance, radius);
-    final baseSigma = liquid
-        ? tunedGlassSigma(mobile ? 10 : 6, tuning)
-        : tunedGlassSigma(frosted ? 8 : (highlight ? 4 : 0), tuning);
-    final sigma = highContrast || effectsReduced || !liveGlass
-        ? 0.0
-        : mobile
-        ? mobileGlassSigma(baseSigma)
-        : baseSigma;
-    final useLiquidGlass =
-        liveGlass && liquid && !highContrast && !effectsReduced;
-    // Each appearance can still request denser glass. The shared text scrim below
-    // prevents clarity tuning from exposing legible background text through menus.
-    final baseFill = mobile
-        ? (liquid
-              ? menuTint.withAlpha(tunedGlassAlpha(dark ? 196 : 219, tuning))
-              : frosted
-              ? menuTint.withAlpha(tunedGlassAlpha(dark ? 216 : 228, tuning))
-              : highlight
-              ? menuTint.withAlpha(tunedGlassAlpha(dark ? 176 : 190, tuning))
-              : appearance == 'gray'
-              ? neutral
-              : themeTint)
-        : liquid
-        ? menuTint.withAlpha(tunedGlassAlpha(dark ? 108 : 128, tuning))
-        : frosted
-        ? menuTint.withAlpha(tunedGlassAlpha(dark ? 216 : 228, tuning))
-        : highlight
-        ? menuTint.withAlpha(tunedGlassAlpha(dark ? 176 : 190, tuning))
-        : appearance == 'gray'
-        ? neutral
-        : themeTint;
-    // Menus carry small labels, secondary text and destructive actions. Keep a
-    // readable neutral scrim even at maximum clarity and while blur is suspended
-    // for the opening/closing animation. Light menus need more density to retain
-    // contrast for semantic colors against a dark backdrop.
-    // Frosted glass remains denser than liquid glass after applying the shared
-    // readability floor, retaining a visible material distinction.
-    // Include the selected row's ink overlay and 8-bit raster rounding in the
-    // light scrim budget; a 0.94 floor can dip below 4.5:1 for destructive text.
-    final minimumDensity = frosted
-        ? (dark ? 0.90 : 0.98)
-        : (dark ? (highlight ? 0.90 : 0.86) : 0.96);
-    final fill = opaqueFallback
-        ? AppDesignTokens.content(scheme.brightness)
-        : glass
-        ? baseFill.withValues(
-            alpha: highContrast || effectsReduced
-                ? 1
-                : math.max(baseFill.a, minimumDensity),
-          )
-        : baseFill;
-    final r = BorderRadius.circular(menuRadius);
-    final light = tuning.highlight.clamp(0.0, 1.6);
-    final position = tuning.lightPos.clamp(0.0, 1.0);
-    final lightAngle = -3 * math.pi / 4 + position * math.pi;
-    final begin = Alignment(math.cos(lightAngle), math.sin(lightAngle));
-    final end = Alignment(-begin.x, -begin.y);
-    // Keep reflected light below the small-label contrast budget. In high
-    // contrast mode only the structural rim remains.
-    final sheen = !effectsReduced && !mobile && (liquid || highlight)
-        ? LinearGradient(
-            begin: begin,
-            end: end,
-            colors: [
-              Colors.white.withValues(
-                alpha: ((highlight ? 0.22 : 0.14) * light).clamp(
-                  0.0,
-                  dark ? 0.06 : 0.36,
-                ),
-              ),
-              Colors.white.withValues(alpha: 0.015 * light),
-              Colors.transparent,
-              Colors.white.withValues(alpha: 0.04 * light),
-            ],
-            stops: const [0, 0.24, 0.72, 1],
-          )
-        : null;
-    // Material must paint the readability scrim itself: vendor 1.17.3 ignores
-    // GlassContainer.color in glass mode. Keep the official lens behind this
-    // real tint/ink host instead of relying on an unpainted container parameter.
+    final corners = BorderRadius.circular(menuRadius);
     Widget panel = Material(
       color: fill,
       child: DecoratedBox(
-        decoration: BoxDecoration(gradient: sheen),
-        child: CustomPaint(
-          foregroundPainter: _MenuRimPainter(
-            radius: menuRadius,
-            topGlint: mobile,
-            glass: glass,
-            highContrast: highContrast,
-            color: highContrast
-                ? scheme.onSurface
-                : (glass ? Colors.white : scheme.outlineVariant),
-            strength: highContrast
-                ? 1
-                : (glass ? tuning.edge.clamp(0.0, 2.0) : 1),
-            begin: begin,
-            end: end,
+        position: DecorationPosition.foreground,
+        decoration: ShapeDecoration(
+          shape: RoundedSuperellipseBorder(
+            borderRadius: corners,
+            side: BorderSide(
+              color: highContrast
+                  ? AppDesignTokens.separator(
+                      scheme.brightness,
+                      highContrast: true,
+                    )
+                  : scheme.outlineVariant.withValues(alpha: 0.5),
+              width: highContrast ? 1.5 : 0.6,
+            ),
           ),
-          child: child,
         ),
+        child: child,
       ),
     );
-    if (useLiquidGlass) {
+    final sigma = glassRequested && !effectsReduced && liveGlass
+        ? tunedGlassSigma(frosted ? 18 : 12, tuning)
+        : 0.0;
+    if (liquid && liveGlass && !effectsReduced) {
       panel = lg.GlassContainer(
         shape: lg.LiquidRoundedSuperellipse(borderRadius: menuRadius),
-        color: fill,
-        // Both settings.blur and sigma use logical-pixel Gaussian sigma.
-        // Apply the user's optics to this one official layer, including menus
-        // built with explicit tuning outside an AppState provider.
-        settings: appNavigationGlassSettingsOf(
-          context,
-          tuning: tuning,
-        ).copyWith(blur: sigma),
+        settings: appNavigationGlassSettingsOf(context, tuning: tuning)
+            .copyWith(
+              blur: sigma,
+              glassColor: Colors.transparent,
+              frostOpacity: 0,
+            ),
+        quality: lg.GlassQuality.standard,
         useOwnLayer: true,
         child: panel,
       );
@@ -287,125 +191,57 @@ Widget optionMenuPanel({
       panel = BackdropFilter(filter: cachedGlassBlur(sigma), child: panel);
     }
     return DecoratedBox(
+      key: const ValueKey('app-menu-panel'),
       decoration: BoxDecoration(
-        borderRadius: r,
+        borderRadius: corners,
         boxShadow: [
-          // Transient panel：0 16px 40px rgba(19,37,41,0.18)；深色场景加深。
           BoxShadow(
-            color: glass && mobile
-                ? (dark
-                      ? Colors.black.withValues(alpha: 0.32)
-                      : const Color(0xFF132529).withValues(alpha: 0.18))
-                : Colors.black.withValues(alpha: dark ? 0.20 : 0.10),
-            blurRadius: glass ? (mobile ? 40 : 24) : 16,
-            spreadRadius: glass && mobile ? -6 : -4,
-            offset: Offset(0, glass && mobile ? 16 : 8),
+            color: Colors.black.withValues(alpha: dark ? 0.20 : 0.10),
+            blurRadius: 24,
+            spreadRadius: -4,
+            offset: const Offset(0, 8),
           ),
         ],
       ),
-      child: ClipRRect(borderRadius: r, child: panel),
+      child: ClipRSuperellipse(borderRadius: corners, child: panel),
     );
   },
 );
 
-/// The reflected edge is directional, rather than an opaque black/color frame.
-class _MenuRimPainter extends CustomPainter {
-  const _MenuRimPainter({
-    required this.radius,
-    required this.glass,
-    this.topGlint = false,
-    required this.highContrast,
-    required this.color,
-    required this.strength,
-    required this.begin,
-    required this.end,
-  });
-  final double radius;
-  final bool glass;
-
-  /// 移动端：只在顶部留一条细高光；桌面端保持原来的方向性整圈边缘光。
-  final bool topGlint;
-  final bool highContrast;
-  final Color color;
-  final double strength;
-  final Alignment begin;
-  final Alignment end;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty || strength <= 0) return;
-    final rect = (Offset.zero & size).deflate(0.5);
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = highContrast ? 1.5 : (glass ? 0.85 : 0.6);
-    if (highContrast) {
-      paint.color = color;
-    } else if (glass && !topGlint) {
-      paint.shader = LinearGradient(
-        begin: begin,
-        end: end,
-        colors: [
-          color.withValues(alpha: (0.48 * strength).clamp(0.0, 0.9)),
-          color.withValues(alpha: 0.035 * strength),
-          color.withValues(alpha: 0.24 * strength),
-        ],
-        stops: const [0, 0.48, 1],
-      ).createShader(rect);
-    } else if (glass) {
-      // 顶部一条细高光（inset 0 1px 0 rgba(255,255,255,0.78)），沿圆角淡出；
-      // 两侧与底部只留极淡的结构边，避免整圈发光框。
-      final fade = size.height <= 0
-          ? 0.2
-          : (radius / size.height).clamp(0.08, 0.45);
-      paint.shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [
-          color.withValues(alpha: (0.78 * strength).clamp(0.0, 0.9)),
-          color.withValues(alpha: 0.10 * strength),
-          color.withValues(alpha: 0.06 * strength),
-        ],
-        stops: [0, fade, 1],
-      ).createShader(rect);
-    } else {
-      paint.color = color.withValues(alpha: 0.32);
-    }
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(rect, Radius.circular(math.max(0, radius - 0.5))),
-      paint,
-    );
+// Keep AA label contrast over both extreme backdrop luminances.
+Color _readableMenuFill(Color tint, Color label, double opacity) {
+  double contrast(Color a, Color b) {
+    final x = a.computeLuminance();
+    final y = b.computeLuminance();
+    return (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05);
   }
 
-  @override
-  bool shouldRepaint(_MenuRimPainter old) =>
-      old.radius != radius ||
-      old.glass != glass ||
-      old.topGlint != topGlint ||
-      old.highContrast != highContrast ||
-      old.color != color ||
-      old.strength != strength ||
-      old.begin != begin ||
-      old.end != end;
+  var alpha = opacity.clamp(0.0, 1.0);
+  while (alpha < 1) {
+    final film = tint.withValues(alpha: alpha);
+    if (contrast(label, Color.alphaBlend(film, Colors.white)) >= 4.5 &&
+        contrast(label, Color.alphaBlend(film, Colors.black)) >= 4.5) {
+      return film;
+    }
+    alpha = math.min(1.0, alpha + 0.01);
+  }
+  return tint.withAlpha(255);
 }
 
 TextStyle _menuSubtitleStyle(BuildContext context) => TextStyle(
-  fontSize: isMobilePlatform ? 11 : 10,
+  fontSize: isMobilePlatform ? 12 : 11.5,
   height: 1.3,
   color: Theme.of(context).colorScheme.onSurfaceVariant,
 );
 
 TextStyle _menuGroupStyle(BuildContext context) => TextStyle(
-  fontSize: isMobilePlatform ? 11 : 10.5,
+  fontSize: isMobilePlatform ? 12 : 11.5,
   height: 1.3,
   fontWeight: FontWeight.w600,
   color: Theme.of(context).colorScheme.onSurfaceVariant,
 );
 
-/// 展开列表行（菜单模式条目）—— 设置页左侧主菜单条目的同款动画。
-///
-/// [highlighted] 只在键盘导航时生效（鼠标用户看到的样式与以前完全一致）。
-/// [OptionItem.icon] 为 null 时**不占位**：旧实现用 Icons.circle_outlined 兜底，
-/// 导致「模型选择框左边一直有个圆圈」（用户反馈），这里彻底去掉兜底图标。
+/// Selection state occupies the leading slot; action symbols stay at the end.
 Widget _optionRow<T>({
   required BuildContext context,
   required OptionItem<T> item,
@@ -413,103 +249,103 @@ Widget _optionRow<T>({
   required bool highlighted,
   required VoidCallback onTap,
   required double menuRadius,
+  bool selectionMenu = true,
   int? labelMaxLines = 2,
 }) {
   final scheme = Theme.of(context).colorScheme;
-  final accent = item.danger ? scheme.error : scheme.primary;
+  final reduced =
+      MediaQuery.disableAnimationsOf(context) ||
+      lg.GlassAccessibilityData.of(context).reduceMotion;
   return Semantics(
-    selected: selected,
+    key: ValueKey('app-menu-choice-${item.value}'),
+    selected: selectionMenu ? selected : null,
+    inMutuallyExclusiveGroup: selectionMenu,
     button: true,
-    // 左右 margin 由调用方（列表项）加在控件外面：底色与共享表面轮廓一致。
-    child: AppControl(
-      appearance: AppControlAppearance.flat,
-      overlay: true,
-      // 行高亮圆角与菜单面板圆角同一来源（_effectiveMenuRadius）。
-      borderRadius: BorderRadius.circular(menuRadius),
-      selected: selected,
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-        decoration: BoxDecoration(
-          // 现代菜单行范式（Notion / Ant / Headless）：整行微底色，不做药丸。
-          // 选中靠尾部对勾 + 极淡主题色染，悬停/键盘高亮用中性微底色。
-          borderRadius: BorderRadius.circular(menuRadius),
-          color: selected
-              ? scheme.onSurface.withAlpha(14)
-              : (highlighted
-                    ? scheme.onSurface.withAlpha(12)
-                    : Colors.transparent),
-        ),
-        child: Row(
-          children: [
-            if (item.leading != null) ...[
-              SizedBox(
-                width: 20,
-                height: 20,
-                child: Center(child: item.leading!),
-              ),
-              const SizedBox(width: 10),
-            ] else if (item.icon != null) ...[
-              SizedBox(
-                width: 20,
-                height: 20,
-                child: AppIcon(
-                  item.icon,
-                  size: 16,
-                  color: item.danger ? scheme.error : scheme.onSurfaceVariant,
+    label: [item.label, ?item.subtitle].join('\n'),
+    onTap: onTap,
+    child: ExcludeSemantics(
+      child: AppControl(
+        appearance: AppControlAppearance.flat,
+        overlay: true,
+        borderRadius: BorderRadius.zero,
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 44),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          color: highlighted ? scheme.onSurface.withValues(alpha: 0.08) : null,
+          child: Row(
+            children: [
+              if (selectionMenu) ...[
+                SizedBox(
+                  width: 20,
+                  child: AnimatedSwitcher(
+                    duration: reduced
+                        ? Duration.zero
+                        : AppMenuMotion.selectionDuration,
+                    transitionBuilder: (child, animation) => ScaleTransition(
+                      scale: animation.drive(Tween(begin: 0.6, end: 1.0)),
+                      child: FadeTransition(opacity: animation, child: child),
+                    ),
+                    child: selected
+                        ? AppIcon(
+                            Icons.check_rounded,
+                            key: ValueKey('app-menu-check-${item.value}'),
+                            size: 18,
+                            color: scheme.onSurface,
+                          )
+                        : const SizedBox(width: 18, height: 18),
+                  ),
+                ),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.label,
+                      maxLines: labelMaxLines,
+                      softWrap: true,
+                      overflow: labelMaxLines == null
+                          ? TextOverflow.visible
+                          : TextOverflow.ellipsis,
+                      style: _menuLabelStyle(context, item, selected),
+                    ),
+                    if (item.subtitle != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        item.subtitle!,
+                        softWrap: true,
+                        style: _menuSubtitleStyle(context),
+                      ),
+                    ],
+                  ],
                 ),
               ),
-              const SizedBox(width: 10),
-            ],
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    item.label,
-                    maxLines: labelMaxLines,
-                    softWrap: true,
-                    overflow: labelMaxLines == null
-                        ? TextOverflow.visible
-                        : TextOverflow.ellipsis,
-                    style: _menuLabelStyle(context, item, selected),
+              if (item.leading != null || item.icon != null) ...[
+                const SizedBox(width: 20),
+                ExcludeSemantics(
+                  child: SizedBox(
+                    key: ValueKey('app-menu-icon-${item.value}'),
+                    width: 20,
+                    height: 20,
+                    child: Center(
+                      child:
+                          item.leading ??
+                          AppIcon(
+                            item.icon,
+                            size: 18,
+                            color: item.danger
+                                ? scheme.error
+                                : scheme.onSurface,
+                          ),
+                    ),
                   ),
-                  if (item.subtitle != null) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      item.subtitle!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: _menuSubtitleStyle(context),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(width: 10),
-            // Reserve the checkmark width so all labels wrap consistently.
-            AnimatedSwitcher(
-              key: ValueKey(MediaQuery.disableAnimationsOf(context)),
-              duration: MediaQuery.disableAnimationsOf(context)
-                  ? Duration.zero
-                  : const Duration(milliseconds: 180),
-              transitionBuilder: (child, anim) =>
-                  FadeTransition(opacity: anim, child: child),
-              child: selected
-                  ? AppIcon(
-                      Icons.check_rounded,
-                      key: const ValueKey('check'),
-                      size: 16,
-                      color: accent,
-                    )
-                  : const SizedBox(
-                      width: 16,
-                      height: 16,
-                      key: ValueKey('none'),
-                    ),
-            ),
-          ],
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     ),
@@ -548,6 +384,7 @@ class _MenuOptionList<T> extends StatefulWidget {
     required this.menuRadius,
     this.selectedIndex = -1,
     this.highlightedIndex,
+    this.selectionMenu = true,
     this.labelMaxLines = 2,
     this.emptyLabel = '',
   });
@@ -556,6 +393,7 @@ class _MenuOptionList<T> extends StatefulWidget {
   final double menuRadius;
   final int selectedIndex;
   final int? highlightedIndex;
+  final bool selectionMenu;
   final int? labelMaxLines;
   final String emptyLabel;
 
@@ -638,27 +476,27 @@ class _MenuOptionListState<T> extends State<_MenuOptionList<T>> {
     return height;
   }
 
+  int? get _labelMaxLines => MediaQuery.textScalerOf(context).scale(14) > 19
+      ? null
+      : widget.labelMaxLines;
+
   double _groupHeight(int index) => !_startsGroup(index)
       ? 0
-      : 12 +
+      : (index > 0 ? 20 : 12) +
             _textHeight(
               widget.items[index].groupLabel!,
               _menuGroupStyle(context),
-              _width - 24,
-              1,
+              _width - 32,
+              null,
             );
 
   double _height(int index) => _heights.putIfAbsent(index, () {
     final item = widget.items[index];
     final hasIcon = item.icon != null || item.leading != null;
-    final available = _width - 54 - (hasIcon ? 30 : 0);
+    final available =
+        _width - 32 - (widget.selectionMenu ? 30 : 0) - (hasIcon ? 40 : 0);
     final style = _menuLabelStyle(context, item, index == widget.selectedIndex);
-    var textHeight = _textHeight(
-      item.label,
-      style,
-      available,
-      widget.labelMaxLines,
-    );
+    var textHeight = _textHeight(item.label, style, available, _labelMaxLines);
     if (item.subtitle != null) {
       textHeight +=
           2 +
@@ -666,13 +504,10 @@ class _MenuOptionListState<T> extends State<_MenuOptionList<T>> {
             item.subtitle!,
             _menuSubtitleStyle(context),
             available,
-            1,
+            null,
           );
     }
-    // 移动端菜单行至少 44px 可触高度（规范 menu rows ≥ 44px）。
-    final minRow = isMobilePlatform ? 44.0 : 38.0;
-    return _groupHeight(index) +
-        math.max(minRow, textHeight + 16).ceilToDouble();
+    return _groupHeight(index) + math.max(44.0, textHeight + 20).ceilToDouble();
   });
 
   void reveal(int index) {
@@ -682,7 +517,7 @@ class _MenuOptionListState<T> extends State<_MenuOptionList<T>> {
         _width <= 0) {
       return;
     }
-    var top = 4.0;
+    var top = 6.0;
     for (var i = 0; i < index; i++) {
       top += _height(i);
     }
@@ -740,7 +575,7 @@ class _MenuOptionListState<T> extends State<_MenuOptionList<T>> {
         controller: _scroll,
         shrinkWrap: true,
         primary: false,
-        padding: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.symmetric(vertical: 6),
         scrollCacheExtent: const ScrollCacheExtent.pixels(80),
         itemCount: empty ? 1 : widget.items.length,
         // Extents are text-aware; a long identifier never gets a fixed row height.
@@ -764,24 +599,47 @@ class _MenuOptionListState<T> extends State<_MenuOptionList<T>> {
                 if (_startsGroup(i))
                   SizedBox(
                     height: _groupHeight(i),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: Text(
-                          item.groupLabel!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: _menuGroupStyle(context),
+                    child: Column(
+                      children: [
+                        if (i > 0)
+                          Divider(
+                            height: 8,
+                            thickness: 0.5,
+                            color: Theme.of(context).colorScheme.onSurface
+                                .withValues(alpha: 0.12),
+                          ),
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            child: Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: Semantics(
+                                header: true,
+                                child: Text(
+                                  item.groupLabel!,
+                                  softWrap: true,
+                                  style: _menuGroupStyle(context),
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
+                      ],
                     ),
                   ),
                 Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 1,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      border:
+                          i < widget.items.length - 1 && !_startsGroup(i + 1)
+                          ? Border(
+                              bottom: BorderSide(
+                                width: 0.5,
+                                color: Theme.of(context).colorScheme.onSurface
+                                    .withValues(alpha: 0.07),
+                              ),
+                            )
+                          : null,
                     ),
                     child: _optionRow<T>(
                       context: context,
@@ -789,7 +647,8 @@ class _MenuOptionListState<T> extends State<_MenuOptionList<T>> {
                       selected: i == widget.selectedIndex,
                       highlighted: i == widget.highlightedIndex,
                       menuRadius: widget.menuRadius,
-                      labelMaxLines: widget.labelMaxLines,
+                      selectionMenu: widget.selectionMenu,
+                      labelMaxLines: _labelMaxLines,
                       onTap: () => widget.onPick(item),
                     ),
                   ),
@@ -810,8 +669,8 @@ TextStyle _menuLabelStyle<T>(
 ) {
   final scheme = Theme.of(context).colorScheme;
   return TextStyle(
-    fontSize: 12.5,
-    height: 1.35,
+    fontSize: isMobilePlatform ? 14 : 13,
+    height: 1.3,
     fontWeight: selected
         ? FontWeight.w600
         : (item.fontWeight ??
@@ -871,9 +730,9 @@ class _MenuWidthCache<T> {
     var width = 64.0;
     for (var i = 0; i < items.length; i++) {
       final item = items[i];
-      // Row margins + padding + checkmark gap/slot; leading content is 20 + 10.
+      // Selection slot + horizontal padding; optional symbols occupy the end.
       final chrome =
-          54.0 + (item.icon != null || item.leading != null ? 30 : 0);
+          62.0 + (item.icon != null || item.leading != null ? 40 : 0);
       width = math.max(
         width,
         chrome +
@@ -915,6 +774,24 @@ class _MenuWidthCache<T> {
         12,
   );
   return (left, right);
+}
+
+// Used only to choose a side; the lazy list measures exact wrapped row extents.
+double _preferredMenuHeight<T>(
+  BuildContext context,
+  List<OptionItem<T>> items,
+) {
+  final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+  var height = 12.0;
+  String? group;
+  for (final item in items) {
+    height += (item.subtitle == null ? 44 : 64) * scale;
+    if (item.groupLabel != null && group != item.groupLabel) {
+      height += 28 * scale;
+    }
+    group = item.groupLabel;
+  }
+  return math.min(320 * scale.clamp(1.0, 1.8), height);
 }
 
 class OptionMenuBar<T> extends StatefulWidget {
@@ -1006,6 +883,8 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
   /// Measure the actual trigger, not the wider settings slot around it.
   final GlobalKey _triggerKey = GlobalKey();
   final FocusNode _triggerFocus = FocusNode(debugLabel: 'Option menu trigger');
+  final _panelFocus = FocusNode(debugLabel: 'Option menu choices');
+  final _searchFocus = FocusNode(debugLabel: 'Option menu search');
   bool _glassPointerDown = false;
   bool _glassHasReported = false;
   T? _glassReportedValue;
@@ -1027,7 +906,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
 
   final _listKey = GlobalKey<_MenuOptionListState<T>>();
 
-  /// 浮层从锚点方向缩放，200ms；文字不做额外的离屏透明度动画。
+  /// A stable controller owns reversible menu motion.
   ///
   /// 必须是 late final + 在 initState 里赋值：若写成 late final ... =
   /// AnimationController(...) 的惰性初始化，从未展开过的实例会在 dispose
@@ -1036,17 +915,13 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
   /// 会直接抛断言。
   late final AnimationController _ovCtrl;
 
-  /// Keep one curve for this state; transforms animate without rebuilding rows.
-  late final CurvedAnimation _ovCurve;
-  late final Animation<double> _ovScale;
-
   // Selection can rebuild or replace the trigger. Commit it only after the
   // overlay has finished reversing and no longer depends on that trigger.
   VoidCallback? _afterClose;
   int _selectionSerial = 0;
 
-  static const Duration _overlayOpenDuration = Duration(milliseconds: 200);
-  static const Duration _overlayCloseDuration = Duration(milliseconds: 160);
+  static const Duration _overlayOpenDuration = AppMenuMotion.openDuration;
+  static const Duration _overlayCloseDuration = AppMenuMotion.closeDuration;
 
   @override
   void initState() {
@@ -1056,12 +931,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
       duration: _overlayOpenDuration,
       reverseDuration: _overlayCloseDuration,
     );
-    _ovCurve = CurvedAnimation(
-      parent: _ovCtrl,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
-    );
-    _ovScale = Tween<double>(begin: 0.97, end: 1.0).animate(_ovCurve);
+
     _ovCtrl.addListener(_onOverlayTick);
   }
 
@@ -1077,15 +947,9 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
     }
   }
 
-  /// 动画落定（完全展开）才开启实时玻璃，见 optionMenuPanel(liveGlass:)。
-  final ValueNotifier<bool> _ovSettled = ValueNotifier<bool>(false);
-
-  /// 落定时玻璃层结构会变（加 / 去 BackdropFilter）：用 GlobalKey 把内容整体
-  /// 搬过去，列表滚动位置与搜索框焦点不丢。
-  final GlobalKey _ovContentKey = GlobalKey();
+  OptionItem<T>? _pendingSelection;
 
   void _onOverlayTick() {
-    _ovSettled.value = _ovCtrl.value == 1;
     // Flutter can report reverse for one extra tick after the value reaches 0.
     // Commit on the final visual frame instead of leaving an invisible overlay.
     if (_ovCtrl.value == 0 && !_expanded) _finishClose();
@@ -1093,9 +957,13 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
 
   void _finishClose() {
     _invokeMenuCallback(context, () {
-      if (!mounted || _expanded || _ovCtrl.value != 0) return;
+      if (!mounted || _expanded || _ovCtrl.value != 0 || !_portal.isShowing) {
+        return;
+      }
       if (_portal.isShowing) _portal.hide();
       _resetSearch();
+      _pendingSelection = null;
+      _triggerFocus.requestFocus();
       final afterClose = _afterClose;
       _afterClose = null;
       afterClose?.call();
@@ -1121,10 +989,10 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
 
   @override
   void dispose() {
-    _ovCurve.dispose();
     _ovCtrl.dispose();
-    _ovSettled.dispose();
     _searchCtrl.dispose();
+    _panelFocus.dispose();
+    _searchFocus.dispose();
     _triggerFocus.dispose();
     super.dispose();
   }
@@ -1163,7 +1031,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
     }
     final items = _visibleItems;
     // 打开时不做键盘高亮（用户反馈「点击性质的选择框默认框住第一个」）：
-    // 选中态已由对勾 + 微底色表达，预置高亮会「框住」一行造成误选错觉。
+    // 选中态由对勾表达，预置高亮会「框住」一行造成误选错觉。
     // ↑/↓ 首次按下时才显示高亮（落在当前选中项上，见 _moveHighlight）。
     setState(() {
       _expanded = true;
@@ -1177,7 +1045,9 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
     // 选中项可能在滚动区之外：等浮层首帧布局完成后把它滚进可视区，
     // 否则长列表里看不到「现在选的是什么」。
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _ensureSelectedVisible(items);
+      if (!mounted || !_expanded) return;
+      (widget.searchable ? _searchFocus : _panelFocus).requestFocus();
+      _ensureSelectedVisible(items);
     });
   }
 
@@ -1327,10 +1197,15 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
     Future<void>.microtask(() => _glassHasReported = false);
   }
 
-  bool _selected(OptionItem<T> it) => it.value == widget.value;
+  bool _selected(OptionItem<T> it) =>
+      it.value == (_pendingSelection?.value ?? widget.value);
 
   void _pick(OptionItem<T> it) {
-    if (!widget.enabled || _afterClose != null) return;
+    if (!widget.enabled ||
+        _afterClose != null ||
+        (widget.expandable && !_expanded)) {
+      return;
+    }
     if (_selected(it)) {
       if (widget.expandable) _close();
       return;
@@ -1339,6 +1214,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
       widget.onChanged(it.value);
       return;
     }
+    setState(() => _pendingSelection = it);
     final onChanged = widget.onChanged;
     final serial = ++_selectionSerial;
     _afterClose = () {
@@ -1354,8 +1230,9 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
     // 旧写法 `context.watch<AppState?>()` 是全量订阅：选中一项 -> onChanged ->
     // updateConfig -> notifyListeners，触发器与已经在场的浮层会一起重建，
     // 玻璃表面跟着重新采样 —— 视觉上就是「点一下闪一下」。
+    final defaultAppearance = AppSurfaceTheme.of(context).menuAppearance;
     _dropdownAppearance = context.select<AppState?, String>(
-      (s) => s?.config.dropdownAppearance ?? 'theme',
+      (s) => s?.config.dropdownAppearance ?? defaultAppearance,
     );
     // 「字体大小的调整不要应用于选项文字」（用户要求）：下拉按钮与分段药丸的宽度
     // 是固定的（设置页 _kMenuWidth = 116），字号一大框内文字就只剩省略号，
@@ -1367,16 +1244,16 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
   Widget _buildControl(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final current = widget.items.where(_selected).firstOrNull;
-    final triggerColor = AppDesignTokens.input(scheme.brightness);
+    final triggerColor =
+        Theme.of(context).inputDecorationTheme.fillColor ??
+        AppDesignTokens.input(scheme.brightness);
     final enabled = widget.enabled && widget.items.isNotEmpty;
     final foreground = enabled
         ? scheme.onSurface
         : scheme.onSurface.withValues(alpha: 0.38);
     final minimumHeight = math.max(
       widget.triggerHeight,
-      isMobilePlatform
-          ? AppDesignTokens.minimumTouchTarget
-          : AppDesignTokens.minimumPointerTarget,
+      AppDesignTokens.minimumTouchTarget,
     );
     final trigger = BoxDecoration(
       color: triggerColor,
@@ -1419,10 +1296,12 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
                 child: Material(
                   color: Colors.transparent,
                   child: AppControl(
-                    appearance: AppControlAppearance.surface,
+                    key: const ValueKey('app-menu-trigger'),
+                    appearance: AppControlAppearance.flat,
                     borderRadius: BorderRadius.circular(12),
-                    selected: _expanded,
-                    color: triggerColor,
+                    color: Colors.transparent,
+                    pressMotion: true,
+                    pressedScale: 0.97,
                     focusNode: _triggerFocus,
                     onFocusChange: (_) {
                       if (mounted) setState(() {});
@@ -1455,7 +1334,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
                             AppIcon(
                               widget.leadingIcon,
                               size: 15,
-                              color: scheme.primary,
+                              color: foreground,
                             ),
                             const SizedBox(width: 7),
                           ],
@@ -1486,9 +1365,9 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
                                   : widget.triggerMaxLines,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 12,
+                                fontSize: 14,
                                 fontWeight:
-                                    current?.fontWeight ?? FontWeight.w500,
+                                    current?.fontWeight ?? FontWeight.w400,
                                 color: enabled
                                     ? current?.textColor ?? foreground
                                     : foreground,
@@ -1496,20 +1375,13 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
                             ),
                           ),
                           const SizedBox(width: 4),
-                          // 展开时箭头旋转 180°，与设置页二级菜单同一动画语言
-                          AnimatedRotation(
-                            key: ValueKey(
-                              MediaQuery.disableAnimationsOf(context),
-                            ),
-                            turns: _expanded ? 0.5 : 0,
-                            duration: MediaQuery.disableAnimationsOf(context)
-                                ? Duration.zero
-                                : const Duration(milliseconds: 180),
-                            child: AppIcon(
-                              Icons.expand_more,
-                              size: 16,
-                              color: scheme.outline,
-                            ),
+                          AppIcon(
+                            Icons.unfold_more_rounded,
+                            key: const ValueKey('app-menu-chevrons'),
+                            size: 16,
+                            color: enabled
+                                ? scheme.onSurfaceVariant
+                                : foreground,
                           ),
                         ],
                       ),
@@ -1661,9 +1533,10 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
       widget.items,
       selectedIndex: _selectedIndex(widget.items),
     );
+    final anchorWidth = math.min(_triggerBox?.size.width ?? 0, 220.0);
     final desired = math.max(
-      _triggerBox?.size.width ?? 0,
-      math.max(widget.searchable ? 200.0 : 64.0, contentWidth),
+      anchorWidth,
+      math.max(widget.searchable ? 240.0 : 168.0, contentWidth),
     );
     return math.min(desired, math.min(360.0, maxWidth));
   }
@@ -1681,7 +1554,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
   }
 
   /// 浮层选项列表：挂在 Overlay 上，因此**不会**撑高宿主卡片。
-  /// 高度上限 320 可滚动；点面板外（全屏透明遮罩）/ Esc / 选中某项都会关闭。
+  /// 短菜单随文字自然增长；长菜单滚动。点面板外 / Esc / 选中某项关闭。
   Widget _buildOverlay(BuildContext overlayContext) {
     final visual = MobileVisualTheme.of(overlayContext);
     final scheme = visual.applyTo(Theme.of(overlayContext)).colorScheme;
@@ -1704,8 +1577,15 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
     final belowStart = (triggerBottom + 4).clamp(safeTop, safeBottom);
     final above = aboveEnd - safeTop;
     final below = safeBottom - belowStart;
-    final openUp = below < 320 && above > below;
-    final maxHeight = math.min(320.0, openUp ? above : below);
+    final textScale = MediaQuery.textScalerOf(overlayContext).scale(14) / 14;
+    final preferredHeight = _preferredMenuHeight(overlayContext, widget.items);
+    final openUp = below < preferredHeight && above > below;
+    final maxHeight = math.min(
+      widget.items.length <= 8
+          ? double.infinity
+          : 320.0 * textScale.clamp(1.0, 1.8),
+      openUp ? above : below,
+    );
     final panelDy = openUp ? aboveEnd - triggerTop : belowStart - triggerBottom;
     final items = _visibleItems;
     // Keep one search field in the same element position when the IME opens.
@@ -1737,40 +1617,29 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
     );
     final tuning = glassTuningOf(overlayContext);
     final gpu = gpuGlassEnabledOf(overlayContext);
-    final panel = ValueListenableBuilder<bool>(
-      valueListenable: _ovSettled,
-      builder: (context, settled, content) {
-        final panel = optionMenuPanel(
-          context: overlayContext,
-          scheme: scheme,
-          appearance: appearance,
-          tuning: tuning,
-          radius: visual.menuRadius,
-          gpuGlass: gpu,
-          liveGlass: settled,
-          child: content!,
-        );
-        return settled ? panel : RepaintBoundary(child: panel);
-      },
-      child: RepaintBoundary(
-        key: _ovContentKey,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: maxHeight),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (widget.searchable)
-                SizedBox(
-                  height: searchHeight,
-                  child: ClipRect(
-                    child: SingleChildScrollView(
-                      child: _buildSearchField(overlayContext, scheme),
-                    ),
+    final panel = optionMenuPanel(
+      context: overlayContext,
+      scheme: scheme,
+      appearance: appearance,
+      tuning: tuning,
+      radius: visual.menuRadius,
+      gpuGlass: gpu,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (widget.searchable)
+              SizedBox(
+                height: searchHeight,
+                child: ClipRect(
+                  child: SingleChildScrollView(
+                    child: _buildSearchField(overlayContext, scheme),
                   ),
                 ),
-              Flexible(child: list),
-            ],
-          ),
+              ),
+            Flexible(child: list),
+          ],
         ),
       ),
     );
@@ -1783,12 +1652,22 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
         overlayContext,
         Stack(
           children: [
-            // 全屏透明遮罩：点浮层以外任意位置关闭。用 opaque 命中，
-            // 避免误触到底层控件（与系统下拉菜单的行为一致）。
+            // The barrier also handles a second tap on the original anchor,
+            // allowing a closing menu to reopen without falling through the page.
             Positioned.fill(
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: _close,
+                onTapUp: (details) {
+                  final box = _triggerBox;
+                  final rect = box == null
+                      ? Rect.zero
+                      : box.localToGlobal(Offset.zero) & box.size;
+                  if (rect.contains(details.globalPosition)) {
+                    _toggle();
+                  } else {
+                    _close();
+                  }
+                },
                 child: const SizedBox.expand(),
               ),
             ),
@@ -1807,14 +1686,15 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
                   width: _panelWidth(overlayContext),
                   child: Focus(
                     // 搜索模式下焦点归搜索框，这里只负责 Esc / 方向键兜底
+                    focusNode: _panelFocus,
                     canRequestFocus: !widget.searchable,
                     autofocus: !widget.searchable,
                     // PC 键盘：↑/↓ 移动高亮、Enter/Space 选中、Esc 关闭
                     onKeyEvent: _onPanelKey,
                     // Transform a stable panel; no opacity layer around its filter.
-                    child: ScaleTransition(
-                      // 锚点与弹出方向一致：向下弹从左上角放大，向上弹从左下角放大
-                      scale: _ovScale,
+                    child: AppMenuTransition(
+                      animation: _ovCtrl,
+                      reduceMotion: _reduceMotion,
                       alignment: openUp ? bottomStart : topStart,
                       child: panel,
                     ),
@@ -1838,6 +1718,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
       padding: const EdgeInsets.fromLTRB(8, 8, 8, 2),
       child: TextField(
         controller: _searchCtrl,
+        focusNode: _searchFocus,
         autofocus: true,
         style: const TextStyle(fontSize: 12.5),
         decoration: InputDecoration(
@@ -2010,8 +1891,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
 ///
 /// 为什么不用 PopupMenuButton：系统菜单是「瞬间弹出 + 直角 + 阴影」，在玻璃主题
 /// 里显得古老（用户反馈「单个模型右边的更多选项展开样式仍旧过于古老」）。
-/// 这里复用 OptionMenuBar 的浮层面板外观：同一套圆角、选中药丸、180ms
-/// 缩放展开动画、danger 色，并且**不受** App 字体缩放影响。
+/// Shares the popup selection menu material, anchored reveal and danger color.
 ///
 /// 用法示例（伪代码）：
 ///   ScaleMenuButton（泛型 T）(
@@ -2065,9 +1945,8 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
   int? _highlightIndex;
   late final AnimationController _ctrl;
 
-  /// A single curve transforms the stable menu without rebuilding its rows.
-  late final CurvedAnimation _mountCurve;
-  late final Animation<double> _mountScale;
+  final _triggerFocus = FocusNode(debugLabel: 'Action menu trigger');
+  final _panelFocus = FocusNode(debugLabel: 'Action menu choices');
 
   VoidCallback? _afterClose;
   int _selectionSerial = 0;
@@ -2077,15 +1956,10 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
     super.initState();
     _ctrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 200),
-      reverseDuration: const Duration(milliseconds: 160),
+      duration: AppMenuMotion.openDuration,
+      reverseDuration: AppMenuMotion.closeDuration,
     );
-    _mountCurve = CurvedAnimation(
-      parent: _ctrl,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
-    );
-    _mountScale = Tween<double>(begin: 0.97, end: 1.0).animate(_mountCurve);
+
     _ctrl.addListener(_onMountTick);
   }
 
@@ -2101,19 +1975,17 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
     }
   }
 
-  /// 动画落定才开启实时玻璃（同 OptionMenuBar）。
-  final ValueNotifier<bool> _settled = ValueNotifier<bool>(false);
-  final GlobalKey _contentKey = GlobalKey();
-
   void _onMountTick() {
-    _settled.value = _ctrl.value == 1;
     if (_ctrl.value == 0 && !_expanded) _finishClose();
   }
 
   void _finishClose() {
     _invokeMenuCallback(context, () {
-      if (!mounted || _expanded || _ctrl.value != 0) return;
+      if (!mounted || _expanded || _ctrl.value != 0 || !_portal.isShowing) {
+        return;
+      }
       if (_portal.isShowing) _portal.hide();
+      _triggerFocus.requestFocus();
       final afterClose = _afterClose;
       _afterClose = null;
       afterClose?.call();
@@ -2121,7 +1993,8 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
   }
 
   void _select(OptionItem<T> item) {
-    if (_afterClose != null) return;
+    // The portal stays mounted while closing; cancellation ends interaction now.
+    if (!_expanded || _afterClose != null) return;
     final onSelected = widget.onSelected;
     final serial = ++_selectionSerial;
     _afterClose = () {
@@ -2140,9 +2013,9 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
 
   @override
   void dispose() {
-    _mountCurve.dispose();
     _ctrl.dispose();
-    _settled.dispose();
+    _panelFocus.dispose();
+    _triggerFocus.dispose();
     super.dispose();
   }
 
@@ -2160,6 +2033,9 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
     } else {
       _ctrl.forward();
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _expanded) _panelFocus.requestFocus();
+    });
   }
 
   /// PC 键盘：Esc 关闭、↑/↓ 移动高亮、Enter/Space 选中。
@@ -2233,7 +2109,8 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
             child: AppControl(
               appearance: AppControlAppearance.flat,
               borderRadius: BorderRadius.circular(widget.size / 2),
-              selected: _expanded,
+              focusNode: _triggerFocus,
+              pressMotion: true,
               onTap: widget.items.isEmpty ? null : (_expanded ? _close : _open),
               canRequestFocus: widget.items.isNotEmpty,
               child: Padding(
@@ -2302,47 +2179,43 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
     final belowStart = (triggerBottom + 4).clamp(safeTop, safeBottom);
     final above = aboveEnd - safeTop;
     final below = safeBottom - belowStart;
-    final openUp = below < 320 && above > below;
-    final maxHeight = math.min(320.0, openUp ? above : below);
+    final textScale = MediaQuery.textScalerOf(overlayContext).scale(14) / 14;
+    final preferredHeight = _preferredMenuHeight(overlayContext, widget.items);
+    final openUp = below < preferredHeight && above > below;
+    final maxHeight = math.min(
+      widget.items.length <= 8
+          ? double.infinity
+          : 320.0 * textScale.clamp(1.0, 1.8),
+      openUp ? above : below,
+    );
     final panelDy = openUp ? aboveEnd - triggerTop : belowStart - triggerBottom;
     final tuning = glassTuningOf(overlayContext);
+    final defaultAppearance = AppSurfaceTheme.of(overlayContext).menuAppearance;
     final appearance = MediaQuery.highContrastOf(overlayContext)
         ? 'theme'
         : overlayContext.select<AppState?, String>(
-            (s) => s?.config.dropdownAppearance ?? 'theme',
+            (s) => s?.config.dropdownAppearance ?? defaultAppearance,
           );
     final gpu = gpuGlassEnabledOf(overlayContext);
-    final panel = ValueListenableBuilder<bool>(
-      valueListenable: _settled,
-      builder: (context, settled, content) {
-        final panel = optionMenuPanel(
-          context: overlayContext,
-          scheme: scheme,
-          tuning: tuning,
-          radius: visual.menuRadius,
-          appearance: appearance,
-          gpuGlass: gpu,
-          liveGlass: settled,
-          child: content!,
-        );
-        return settled ? panel : RepaintBoundary(child: panel);
-      },
-      child: RepaintBoundary(
-        key: _contentKey,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: maxHeight),
-          child: Builder(
-            builder: (context) => _MenuOptionList<T>(
-              items: widget.items,
-              menuRadius: _effectiveMenuRadius(
-                overlayContext,
-                appearance,
-                visual.menuRadius,
-              ),
-              highlightedIndex: _highlightIndex,
-              onPick: _select,
-            ),
+    final panel = optionMenuPanel(
+      context: overlayContext,
+      scheme: scheme,
+      tuning: tuning,
+      radius: visual.menuRadius,
+      appearance: appearance,
+      gpuGlass: gpu,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: _MenuOptionList<T>(
+          items: widget.items,
+          selectionMenu: false,
+          menuRadius: _effectiveMenuRadius(
+            overlayContext,
+            appearance,
+            visual.menuRadius,
           ),
+          highlightedIndex: _highlightIndex,
+          onPick: _select,
         ),
       ),
     );
@@ -2354,7 +2227,17 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
             Positioned.fill(
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: _close,
+                onTapUp: (details) {
+                  final box = context.findRenderObject();
+                  final rect = box is RenderBox && box.hasSize
+                      ? box.localToGlobal(Offset.zero) & box.size
+                      : Rect.zero;
+                  if (rect.contains(details.globalPosition)) {
+                    _expanded ? _close() : _open();
+                  } else {
+                    _close();
+                  }
+                },
                 child: const SizedBox.expand(),
               ),
             ),
@@ -2368,12 +2251,13 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
                 alignment: openUp ? bottomEnd : topEnd,
                 child: SizedBox(
                   width: width,
-                  // 玻璃本体不做 opacity 动画（同 OptionMenuBar）：只缩放，
-                  // 内容保持稳定，避免每帧重建或离屏透明度层。
-                  child: ScaleTransition(
-                    scale: _mountScale,
+                  // Glass stays live beneath the shared anchored reveal.
+                  child: AppMenuTransition(
+                    animation: _ctrl,
+                    reduceMotion: _reduceMotion,
                     alignment: openUp ? bottomEnd : topEnd,
                     child: Focus(
+                      focusNode: _panelFocus,
                       autofocus: true,
                       onKeyEvent: _onPanelKey,
                       child: panel,

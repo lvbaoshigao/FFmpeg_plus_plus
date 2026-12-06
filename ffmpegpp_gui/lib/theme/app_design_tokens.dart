@@ -15,6 +15,7 @@ abstract final class AppDesignTokens {
 
   static const double cardRadius = 26;
   static const double controlRadius = 12;
+  static const double menuRadius = 20;
   static const double minimumTouchTarget = 44;
   static const double minimumPointerTarget = 28;
 

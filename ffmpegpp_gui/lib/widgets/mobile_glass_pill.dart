@@ -6,6 +6,7 @@ import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_design_tokens.dart';
+import '../theme/app_interaction_motion.dart';
 import '../theme/app_neutral_surface.dart';
 import '../theme/app_press_feedback.dart';
 import '../theme/mobile_ui.dart';
@@ -25,7 +26,7 @@ import 'mobile_bottom_nav.dart' show appNavigationGlassSettingsOf;
 /// 供顶栏标题药丸、顶栏操作长药丸、搜索框药丸等复用。
 ///
 /// [pressable] 为 true 时（用于「内部无可点击元素」的药丸，如左上角标题药丸），
-/// 按下显示轻薄的轮廓内高光，松手柔和消退；玻璃与内容都不变形。
+/// 按下短促收缩并显示轮廓内高光，松手弹簧释放；内部 action 独立反馈。
 class MobileGlassPill extends StatefulWidget {
   final Widget child;
   final double radius;
@@ -34,8 +35,7 @@ class MobileGlassPill extends StatefulWidget {
   final bool pressable;
   final VoidCallback? onTap;
 
-  /// 固定药丸总高度（内容垂直居中）。顶栏里左右药丸高度不同（标题药丸因
-  /// 字体行高约 38px、操作药丸约 44~50px）会造成视觉不一致；传 44 统一。
+  /// Minimum pill height. Content may grow with the system text size.
   final double? height;
 
   /// Optional surface override for panels that reuse this renderer.
@@ -64,8 +64,8 @@ class MobileGlassPill extends StatefulWidget {
 /// 药丸内紧凑圆形图标按钮 —— **全应用移动端顶栏动作按钮的唯一实现**。
 /// 与主界面（项目页）"搜索/导入/容器/+"按钮逐像素一致。
 ///
-/// [size] controls the visible disk. The mobile touch area is at least 44
-/// logical pixels where constraints allow and includes the padding.
+/// [size] controls the visible disk. The action target is at least 44 logical
+/// pixels where constraints allow and includes the padding.
 class MobileGlassPillAction extends StatelessWidget {
   final IconData icon;
   final String tooltip;
@@ -131,14 +131,18 @@ class MobileGlassPillAction extends StatelessWidget {
       padding: pad,
       child: DecoratedBox(decoration: decoration, child: glyph),
     );
-    if (mobile) {
-      face = ConstrainedBox(
-        constraints: BoxConstraints(minWidth: minTarget, minHeight: minTarget),
-        child: Align(widthFactor: 1, heightFactor: 1, child: face),
-      );
-    }
+    final target = minTarget.clamp(
+      AppDesignTokens.minimumTouchTarget,
+      double.infinity,
+    );
+    face = ConstrainedBox(
+      constraints: BoxConstraints(minWidth: target, minHeight: target),
+      child: Align(widthFactor: 1, heightFactor: 1, child: face),
+    );
     final action = AppControl(
       onTap: onTap,
+      pressMotion: true,
+      pressedScale: 0.94,
       borderRadius: BorderRadius.circular(mobile ? 22 : size / 2),
       child: face,
     );
@@ -289,9 +293,9 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
   }
 
   Widget _pressSurface(Widget child) {
-    final reduced = MediaQuery.disableAnimationsOf(context);
-    // 液态玻璃的按压压缩 / 回弹只作用于移动端；桌面端保持原来的纯光效反馈。
-    final mobile = isMobilePlatform;
+    final reduced =
+        AppInteractionMotion.reduceMotionOf(context) ||
+        glass.GlassAccessibilityData.of(context).reduceMotion;
     final scheme = Theme.of(context).colorScheme;
     final color = MediaQuery.highContrastOf(context)
         ? scheme.onSurface.withValues(alpha: 0.16)
@@ -299,55 +303,26 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
     return ValueListenableBuilder<bool>(
       valueListenable: _pressed,
       child: child,
-      builder: (context, pressed, child) => TweenAnimationBuilder<double>(
+      builder: (context, pressed, child) => AppPressMotion(
         key: const ValueKey('pill_press_feedback'),
-        tween: Tween(end: pressed ? 1 : 0),
-        // 液态玻璃按压：约 110ms 轻压到 0.96，松开约 420ms 弹性回到原位。
-        duration: reduced
-            ? Duration.zero
-            : Duration(
-                milliseconds: mobile
-                    ? (pressed ? 110 : 420)
-                    : (pressed ? 70 : 125),
-              ),
-        curve: mobile && !pressed ? Curves.easeOutBack : Curves.easeOutCubic,
-        child: child,
-        builder: (context, amount, child) {
-          final pressSurface = widget.pressable
-              ? AppControlSurface(
-                  pressed: pressed && MobileGlassFade.opacityOf(context) >= 1,
-                  overlay: true,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(widget.radius),
-                  ),
-                  child: child!,
-                )
-              : child!;
-          final painted = CustomPaint(
-            foregroundPainter: _PillPressPainter(
-              amount: amount.clamp(0.0, 1.0),
-              radius: widget.radius,
-              color: color.withValues(
-                alpha: color.a * MobileGlassFade.opacityOf(context),
-              ),
+        pressed: pressed,
+        reduceMotion: reduced,
+        pressedScale: isMobilePlatform ? 0.96 : 0.985,
+        surfaceBuilder: (context, amount, child) => CustomPaint(
+          foregroundPainter: _PillPressPainter(
+            amount: amount,
+            radius: widget.radius,
+            color: color.withValues(
+              alpha: color.a * MobileGlassFade.opacityOf(context),
             ),
-            child: pressSurface,
-          );
-          if (!mobile) return painted;
-          // Keep this ancestor when motion preferences change so the pill and
-          // its stateful contents remain mounted. Reduced motion uses identity.
-          // easeOutBack 会略微越过 0：缩放随之轻微回弹到 >1 再落定。
-          return Transform.scale(
-            key: const ValueKey('pill_press_scale'),
-            scale: reduced ? 1 : 1.0 - 0.04 * amount,
-            child: painted,
-          );
-        },
+          ),
+          child: child,
+        ),
+        child: child!,
       ),
     );
   }
 
-  /// Subscribe only to material settings, not task progress or log updates.
   static _PillGlassKey _keyOf(AppState s) {
     final cfg = s.config;
     return _PillGlassKey(
@@ -388,8 +363,13 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
       padding: padding,
       child: height == null
           ? persistentContent
-          : SizedBox(
-              height: (height - padding.vertical).clamp(0.0, double.infinity),
+          : ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: (height - padding.vertical).clamp(
+                  0.0,
+                  double.infinity,
+                ),
+              ),
               child: Center(widthFactor: 1, child: persistentContent),
             ),
     );
@@ -422,7 +402,11 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
     // example a route-local motion preference). Respect either source.
     final reduceMotion =
         accessibility.reduceMotion || MediaQuery.disableAnimationsOf(context);
-    if (solid || accessibility.reduceTransparency || reduceMotion) {
+    final highContrast = MediaQuery.highContrastOf(context);
+    if (solid ||
+        accessibility.reduceTransparency ||
+        highContrast ||
+        reduceMotion) {
       final neutral = contentSolid
           ? AppDesignTokens.content(scheme.brightness)
           : AppNeutralSurface.card(scheme.brightness);
@@ -430,7 +414,8 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
           !contentSolid &&
               style == SurfaceStyle.theme &&
               key.useThemeColor &&
-              !accessibility.reduceTransparency
+              !accessibility.reduceTransparency &&
+              !highContrast
           ? Color.lerp(neutral, harmonizedAccent(scheme, key.tone), 0.16)!
           : neutral;
       content = glass.GlassContainer.card(
@@ -440,7 +425,7 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
         padding: EdgeInsets.zero,
         child: content,
       );
-      if (accessibility.reduceTransparency) {
+      if (accessibility.reduceTransparency || highContrast) {
         content = DecoratedBox(
           position: DecorationPosition.foreground,
           decoration: BoxDecoration(
@@ -454,9 +439,7 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
       }
     } else if (style == SurfaceStyle.blur) {
       final dark = scheme.brightness == Brightness.dark;
-      final neutral = dark
-          ? AppNeutralSurface.darkBackground
-          : const Color(0xFFFAFAFA);
+      final neutral = AppDesignTokens.contentHigh(scheme.brightness);
       final tint = key.follow && key.useThemeColor
           ? Color.lerp(
               neutral,
@@ -470,7 +453,7 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
           (0.85 + key.tuning.tintScale.clamp(0.0, 1.8) * 0.12);
       // Small toolbar labels must retain 4.5:1 contrast even when opposite-
       // brightness wallpaper is beneath them, including at zero blur/opacity.
-      final alpha = density.clamp(dark ? 0.72 : 0.68, dark ? 0.92 : 0.90);
+      final alpha = density.clamp(dark ? 0.86 : 0.96, dark ? 0.96 : 0.98);
       Widget backdrop = DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: corners,
@@ -521,9 +504,23 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
     );
   }
 
+  // A glass action's existing surface owns its tactile response. Do not add
+  // another gesture/semantic button, or shrink only the glyph inside its shell.
+  bool _containsOnlyActions(Widget child) {
+    if (child is MobileGlassPillAction) return child.onTap != null;
+    if (child is! Row || child.children.isEmpty) return false;
+    return child.children.any(
+          (child) => child is MobileGlassPillAction && child.onTap != null,
+        ) &&
+        child.children.every(
+          (child) => child is MobileGlassPillAction || child is SizedBox,
+        );
+  }
+
   Widget _finish(Widget result) {
     final activate = widget.onTap;
-    if (widget.pressable || activate != null) {
+    final actionSurface = _containsOnlyActions(widget.child);
+    if (widget.pressable || activate != null || actionSurface) {
       if (_showFocus && activate != null) {
         result = DecoratedBox(
           position: DecorationPosition.foreground,
@@ -539,7 +536,7 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
         );
       }
       result = _pressSurface(result);
-      if (activate != null && isMobilePlatform) {
+      if (activate != null) {
         result = ConstrainedBox(
           constraints: const BoxConstraints(
             minWidth: MobileUi.pillHeight,

@@ -595,7 +595,7 @@ class _DetachedPanelAppState extends State<DetachedPanelApp>
         fontSize: cfg.fontSize,
         fontWeight: cfg.fontWeightValue,
         predictiveBack: false,
-        glassEffect: cfg.glassEffect,
+        themePreset: cfg.themePreset,
       ),
       darkTheme: AppTheme.dark(
         seedColor: cfg.themeColor,
@@ -604,7 +604,7 @@ class _DetachedPanelAppState extends State<DetachedPanelApp>
         fontSize: cfg.fontSize,
         fontWeight: cfg.fontWeightValue,
         predictiveBack: false,
-        glassEffect: cfg.glassEffect,
+        themePreset: cfg.themePreset,
       ),
       themeMode: cfg.darkMode ? ThemeMode.dark : ThemeMode.light,
       builder: (context, child) {
@@ -774,8 +774,10 @@ class _DetachedNodeToolboxState extends State<DetachedNodeToolbox> {
       final scheme = Theme.of(context).colorScheme;
       final categories = [
         for (final category in NodePickerCategory.values)
-          if ((category != NodePickerCategory.container || store.props['containerName'] != null) &&
-              (category != NodePickerCategory.plugin || store.config.pluginsEnabled))
+          if ((category != NodePickerCategory.container ||
+                  store.props['containerName'] != null) &&
+              (category != NodePickerCategory.plugin ||
+                  store.config.pluginsEnabled))
             category,
       ];
       final sourceCategory = switch (store.video['fileMediaType']) {
@@ -801,14 +803,27 @@ class _DetachedNodeToolboxState extends State<DetachedNodeToolbox> {
         usageCounts: store.config.nodeUsageCount,
       );
       final pluginEntries = [
-        if (category == NodePickerCategory.plugin && store.config.pluginsEnabled)
+        if (category == NodePickerCategory.plugin &&
+            store.config.pluginsEnabled)
           for (final entry in store.toolbox)
-            if (entry['kind'] == 'plugin' && entry['id'] is String &&
-                (query.isEmpty || '${entry['label']} ${entry['id']}'.toLowerCase().contains(query))) entry,
+            if (entry['kind'] == 'plugin' &&
+                entry['id'] is String &&
+                (query.isEmpty ||
+                    '${entry['label']} ${entry['id']}'.toLowerCase().contains(
+                      query,
+                    )))
+              entry,
       ];
-      pluginEntries.sort((a, b) => compareNodePickerEntries(
-        '${a['label']}', '${b['label']}', keyA: '${a['id']}', keyB: '${b['id']}',
-        sort: _sort, usageCounts: store.config.nodeUsageCount));
+      pluginEntries.sort(
+        (a, b) => compareNodePickerEntries(
+          '${a['label']}',
+          '${b['label']}',
+          keyA: '${a['id']}',
+          keyB: '${b['id']}',
+          sort: _sort,
+          usageCounts: store.config.nodeUsageCount,
+        ),
+      );
       final gatesByName = LogicGateType.values.asNameMap();
       final gates =
           <LogicGateType>{
@@ -912,17 +927,29 @@ class _DetachedNodeToolboxState extends State<DetachedNodeToolbox> {
                 style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
               ),
             ),
-          if (pluginEntries.isNotEmpty) _arrange([
-            for (final entry in pluginEntries) _toolboxItem(
-              key: ValueKey('detached-plugin-${entry['id']}'),
-              label: '${entry['label']}', tag: '${entry['tag'] ?? ''}',
-              icon: Icon(Icons.extension_outlined, size: 13, color: scheme.secondary),
-              accent: nodeAccentColor(PipelineStepType.plugin, scheme,
-                defaultColor: entry['defaultColor'] as String?),
-              scheme: scheme, isZh: s.isZh, listLayout: listLayout,
-              onTap: () => unawaited(store.addNode(entry['id'] as String)),
-            ),
-          ], listLayout),
+          if (pluginEntries.isNotEmpty)
+            _arrange([
+              for (final entry in pluginEntries)
+                _toolboxItem(
+                  key: ValueKey('detached-plugin-${entry['id']}'),
+                  label: '${entry['label']}',
+                  tag: '${entry['tag'] ?? ''}',
+                  icon: Icon(
+                    Icons.extension_outlined,
+                    size: 13,
+                    color: scheme.secondary,
+                  ),
+                  accent: nodeAccentColor(
+                    PipelineStepType.plugin,
+                    scheme,
+                    defaultColor: entry['defaultColor'] as String?,
+                  ),
+                  scheme: scheme,
+                  isZh: s.isZh,
+                  listLayout: listLayout,
+                  onTap: () => unawaited(store.addNode(entry['id'] as String)),
+                ),
+            ], listLayout),
           if (pinned.isNotEmpty) ...[
             Text(
               s.isZh ? '收藏' : 'Favourites',
@@ -1335,13 +1362,23 @@ Widget buildDetachedNodeEditor(PanelWindowStore store, PipelineNode node) {
         mainAxisSize: MainAxisSize.min,
         children: [
           PluginStepEditor(
-            key: ValueKey(node.id), node: node, isZh: isZh, onChanged: onChanged,
-            hostEditable: store.config.pluginsEnabled && store.props['pluginEditable'] == true,
+            key: ValueKey(node.id),
+            node: node,
+            isZh: isZh,
+            onChanged: onChanged,
+            hostEditable:
+                store.config.pluginsEnabled &&
+                store.props['pluginEditable'] == true,
             fileContext: store.props['fileContext'] is Map
-                ? Map<String, dynamic>.from(store.props['fileContext'] as Map) : null,
+                ? Map<String, dynamic>.from(store.props['fileContext'] as Map)
+                : null,
             loadEditor: () async {
-              final response = await store.send('plugin.editorMetadata', {'nodeId': node.id});
-              return response is Map ? Map<String, dynamic>.from(response) : <String, dynamic>{};
+              final response = await store.send('plugin.editorMetadata', {
+                'nodeId': node.id,
+              });
+              return response is Map
+                  ? Map<String, dynamic>.from(response)
+                  : <String, dynamic>{};
             },
           ),
           NodeCustomizationFooter(node: node, isZh: isZh, onChanged: onChanged),
@@ -1411,9 +1448,8 @@ Widget buildDetachedNodeEditor(PanelWindowStore store, PipelineNode node) {
                 height: 100,
                 width: double.infinity,
                 decoration: BoxDecoration(
-                  color: Theme.of(
-                    context,
-                  ).colorScheme.surfaceContainerHighest.withAlpha(80),
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest
+                      .withAlpha(80),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Icon(

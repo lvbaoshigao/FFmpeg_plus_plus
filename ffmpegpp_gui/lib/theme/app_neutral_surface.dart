@@ -5,7 +5,7 @@ abstract final class AppNeutralSurface {
   static const darkBackground = Color(0xFF1A1A1A);
   static const lightBackground = Color(0xFFF2F2F2);
   static const darkCard = Color(0xFF2B2B2B);
-  static const lightCard = Color(0xFFE4E4E4);
+  static const lightCard = Color(0xFFFFFFFF);
 
   /// 比 [card] 再高一档的容器色（对话框 / 最高层容器）。
   ///
@@ -13,7 +13,10 @@ abstract final class AppNeutralSurface {
   /// 同一个中性值，对话框就会和卡片完全同色 —— 暗色下只剩一圈 0.6px 描边可辨
   /// （「浮层糊在卡片里」）。这两档必须拉开。
   static const darkCardHigh = Color(0xFF333333);
-  static const lightCardHigh = Color(0xFFDCDCDC);
+  static const lightCardHigh = Color(0xFFF7F7F7);
+
+  static const darkInput = Color(0xFF383838);
+  static const lightInput = Color(0xFFEFEFEF);
 
   /// Secondary control fill on dark modal surfaces (cancel / neutral pills).
   ///
@@ -26,6 +29,9 @@ abstract final class AppNeutralSurface {
 
   static Color card(Brightness brightness) =>
       brightness == Brightness.dark ? darkCard : lightCard;
+
+  static Color input(Brightness brightness) =>
+      brightness == Brightness.dark ? darkInput : lightInput;
 
   static Color cardHigh(Brightness brightness) =>
       brightness == Brightness.dark ? darkCardHigh : lightCardHigh;

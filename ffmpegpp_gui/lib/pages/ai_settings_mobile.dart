@@ -20,6 +20,7 @@ import '../widgets/app_alert_dialog.dart';
 import '../widgets/app_animated_size.dart';
 import '../widgets/app_card.dart';
 import '../widgets/app_icon.dart';
+import '../widgets/app_search_field.dart';
 import '../widgets/app_slider.dart';
 import '../widgets/brand_logo.dart';
 import '../widgets/glass_panel.dart';
@@ -27,7 +28,6 @@ import '../widgets/liquid_glass_mobile_nav.dart';
 import '../widgets/liquid_modality_pills.dart';
 import '../widgets/masonry_grid.dart';
 import '../widgets/mobile_glass_pill.dart';
-import '../widgets/mobile_nav_scope.dart' show mobileNavClearanceOf;
 import '../widgets/mobile_top_bar.dart';
 import '../widgets/mobile_ui.dart';
 import '../widgets/model_editor_sheet.dart';
@@ -95,7 +95,7 @@ _ProviderLook _providerLook(AiProfile p, ColorScheme scheme) {
 }
 
 bool _useMobileAiLayout(BuildContext context) =>
-    isMobilePlatform || MediaQuery.sizeOf(context).width < 700;
+    MediaQuery.sizeOf(context).width < 700;
 
 /// 提供商下所有模型 id（去重，含当前选中的 [AiProfile.model]）。
 List<String> _allModelIds(AiProfile p) {
@@ -163,13 +163,12 @@ List<String> _chipModels(AiProfile p, String query) {
 /// - 提供商卡片列表 + 添加提供商（全部走 AppCard，跟随全局卡片玻璃）；
 /// - MCP 服务 / 权限 / 高级设置（搜索态下自动收起，专注结果）。
 Widget aiSettingsContent(BuildContext ctx, AppState state) {
-  if (!_useMobileAiLayout(ctx)) {
-    return Consumer<AppState>(
-      builder: (context, state, _) => _DesktopAiSettingsOverview(state: state),
-    );
-  }
-  return Consumer<AppState>(
-    builder: (context, state, _) => _MobileAiSettingsOverview(state: state),
+  return LayoutBuilder(
+    builder: (context, constraints) => Consumer<AppState>(
+      builder: (context, state, _) => constraints.maxWidth >= 700
+          ? _DesktopAiSettingsOverview(state: state)
+          : _MobileAiSettingsOverview(state: state),
+    ),
   );
 }
 
@@ -700,102 +699,73 @@ class _MobileAiSettingsOverview extends StatelessWidget {
     final cfg = state.config;
     final s = AppStrings.of(cfg.language);
     final scheme = Theme.of(context).colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // 只保留 AI 总开关一张卡；MCP 开关在下方唯一的 MCP 卡头里，不在
-        // 这里重复出现。
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
-          child: _AiServiceOptionsCard(
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _AiSectionCard(
+            cardStyle: cfg.cardStyle,
+            horizontalInset: 0,
+            icon: Icons.auto_awesome_outlined,
+            title: s.isZh ? 'AI 助手' : 'AI assistant',
+            children: [
+              _AiToggleRow(
+                key: const ValueKey('ai_enabled_toggle'),
+                label: s.isZh ? '启用 AI 助手' : 'Enable AI assistant',
+                desc: s.isZh
+                    ? '在画布中对话、生成与调用工具'
+                    : 'Chat, generate graphs and use tools on the canvas',
+                value: cfg.aiEnabled,
+                onChanged: (value) =>
+                    state.updateConfig((config) => config..aiEnabled = value),
+              ),
+              const Divider(height: 1),
+              _AiNavRow(
+                icon: Icons.hub_outlined,
+                label: s.aiProviders,
+                value: cfg.aiProfiles.isEmpty
+                    ? s.aiNoProviders
+                    : s.aiModelCount(
+                        cfg.aiProfiles.fold<int>(
+                          0,
+                          (sum, profile) => sum + _modelCount(profile),
+                        ),
+                      ),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    allowSnapshotting: false,
+                    builder: (_) => MobileAiProvidersPage(state: state),
+                  ),
+                ),
+              ),
+              const Divider(height: 1),
+              _AiNavRow(
+                icon: Icons.tune,
+                label: s.aiAdvanced,
+                value: s.isZh
+                    ? '生成、会话与提示词'
+                    : 'Generation, conversations and prompts',
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    allowSnapshotting: false,
+                    builder: (_) => const MobileAiAdvancedPage(),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          _PermissionsSection(cfg: cfg, s: s, state: state, flush: true),
+          const SizedBox(height: 16),
+          _McpSection(
             cfg: cfg,
             s: s,
             state: state,
             scheme: scheme,
             flush: true,
           ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: _AiProviderEntry(cfg: cfg, state: state, s: s, scheme: scheme),
-        ),
-        const SizedBox(height: 16),
-        // _AiSectionCard already applies the shared 12px horizontal inset.
-        // Do not wrap these in another Padding: that made MCP/permissions/
-        // advanced cards narrower than the provider entry above.
-        _McpSection(cfg: cfg, s: s, state: state, scheme: scheme),
-        const SizedBox(height: 12),
-        _PermissionsSection(cfg: cfg, s: s, state: state),
-        const SizedBox(height: 12),
-        _AdvancedSection(cfg: cfg, s: s, scheme: scheme),
-        const SizedBox(height: 24),
-      ],
-    );
-  }
-}
-
-/// 一级页的「提供商」入口；列表、搜索、添加全部在二级页。
-class _AiProviderEntry extends StatelessWidget {
-  final AppConfig cfg;
-  final AppState state;
-  final AppStrings s;
-  final ColorScheme scheme;
-
-  const _AiProviderEntry({
-    required this.cfg,
-    required this.state,
-    required this.s,
-    required this.scheme,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final active = cfg.aiProfiles
-        .where((p) => p.id == cfg.activeAiProfileId)
-        .firstOrNull;
-    final look = active == null
-        ? _ProviderLook(Icons.auto_awesome_outlined, scheme.primary)
-        : _providerLook(active, scheme);
-    return AppCard(
-      style: cfg.cardStyle,
-      child: ListTile(
-        contentPadding: const EdgeInsets.fromLTRB(14, 2, 8, 2),
-        leading: Container(
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(
-            color: look.color.withAlpha(28),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: AppIcon(look.icon, size: 19, color: look.color),
-        ),
-        title: Text(
-          s.aiProviders,
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-            color: scheme.onSurface,
-          ),
-        ),
-        subtitle: Text(
-          active == null
-              ? s.aiNoProviders
-              : '${active.name} · ${s.aiModelCount(_modelCount(active))}',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: SettingsTypography.description.copyWith(
-            color: scheme.onSurfaceVariant,
-          ),
-        ),
-        trailing: AppIcon(Icons.chevron_right, size: 20, color: scheme.outline),
-        onTap: () {
-          Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              allowSnapshotting: false,
-              builder: (_) => MobileAiProvidersPage(state: state),
-            ),
-          );
-        },
+        ],
       ),
     );
   }
@@ -2714,62 +2684,76 @@ class _McpSection extends StatelessWidget {
                 error: state.mcpError,
                 onCopy: () => _copy(context, url),
               ),
-              const SizedBox(height: 14),
-              _AiLabeledField(
-                label: s.mcpPort,
-                child: _AiField(
-                  value: cfg.mcpPort.toString(),
-                  scheme: scheme,
-                  keyboardType: TextInputType.number,
-                  onCommit: (v) {
-                    final port = int.tryParse(v);
-                    if (port != null && port > 0 && port < 65536) {
-                      state.updateConfig((c) => c..mcpPort = port);
-                    }
-                  },
-                ),
-              ),
-              _AiLabeledField(
-                label: s.mcpBindHost,
-                hint: s.mcpApplyHint,
-                child: _AiField(
-                  value: cfg.mcpHost,
-                  scheme: scheme,
-                  hint: '127.0.0.1',
-                  onCommit: (v) {
-                    final h = v.trim();
-                    if (h.isEmpty ||
-                        RegExp(r'^[A-Za-z0-9.:_-]+$').hasMatch(h)) {
-                      state.updateConfig((c) => c..mcpHost = h);
-                    }
-                  },
-                ),
-              ),
-              Align(
-                alignment: Alignment.centerRight,
-                child: FilledButton.tonalIcon(
-                  style: AppControlSize.comfortable.buttonStyle(filled: true),
-                  icon: AppIcon(
-                    Icons.refresh,
-                    size: AppControlSize.comfortable.iconSize,
+              const SizedBox(height: 8),
+              _AiDisclosure(
+                key: const ValueKey('mcp_connection_advanced'),
+                title: s.isZh ? '连接与认证' : 'Connection and authentication',
+                subtitle: s.isZh
+                    ? '端口、监听地址与访问令牌'
+                    : 'Port, bind address and access token',
+                children: [
+                  _AiLabeledField(
+                    label: s.mcpPort,
+                    child: _AiField(
+                      value: cfg.mcpPort.toString(),
+                      scheme: scheme,
+                      keyboardType: TextInputType.number,
+                      onCommit: (v) {
+                        final port = int.tryParse(v);
+                        if (port != null && port > 0 && port < 65536) {
+                          state.updateConfig((c) => c..mcpPort = port);
+                        }
+                      },
+                    ),
                   ),
-                  label: Text(s.mcpApply, style: const TextStyle(fontSize: 12)),
-                  onPressed: () async {
-                    state.mcpError = null;
-                    await state.stopMcpServer();
-                    await state.startMcpServer();
-                  },
-                ),
+                  _AiLabeledField(
+                    label: s.mcpBindHost,
+                    hint: s.mcpApplyHint,
+                    child: _AiField(
+                      value: cfg.mcpHost,
+                      scheme: scheme,
+                      hint: '127.0.0.1',
+                      onCommit: (v) {
+                        final h = v.trim();
+                        if (h.isEmpty ||
+                            RegExp(r'^[A-Za-z0-9.:_-]+$').hasMatch(h)) {
+                          state.updateConfig((c) => c..mcpHost = h);
+                        }
+                      },
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: FilledButton.tonalIcon(
+                      style: AppControlSize.comfortable.buttonStyle(
+                        filled: true,
+                      ),
+                      icon: AppIcon(
+                        Icons.refresh,
+                        size: AppControlSize.comfortable.iconSize,
+                      ),
+                      label: Text(
+                        s.mcpApply,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      onPressed: () async {
+                        state.mcpError = null;
+                        await state.stopMcpServer();
+                        await state.startMcpServer();
+                      },
+                    ),
+                  ),
+                  if (running && state.mcpToken != null) ...[
+                    const SizedBox(height: 14),
+                    _McpTokenCard(
+                      token: state.mcpToken!,
+                      s: s,
+                      scheme: scheme,
+                      onCopy: () => _copy(context, state.mcpToken!),
+                    ),
+                  ],
+                ],
               ),
-              if (running && state.mcpToken != null) ...[
-                const SizedBox(height: 14),
-                _McpTokenCard(
-                  token: state.mcpToken!,
-                  s: s,
-                  scheme: scheme,
-                  onCopy: () => _copy(context, state.mcpToken!),
-                ),
-              ],
               const SizedBox(height: 6),
               _AiSwitchTile(
                 icon: Icons.edit_outlined,
@@ -2840,27 +2824,20 @@ class _McpStatusRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  text,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    height: 1.3,
-                    color: color,
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    text,
+                    style: Theme.of(context).textTheme.bodyMedium
+                        ?.copyWith(fontWeight: FontWeight.w600, color: color),
                   ),
                 ),
-                const SizedBox(height: 2),
-                Text(
+                const SizedBox(height: 4),
+                SelectableText(
                   url,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    height: 1.3,
-                    color: scheme.onSurfaceVariant,
-                  ),
+                  textDirection: TextDirection.ltr,
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: scheme.onSurfaceVariant),
                 ),
               ],
             ),
@@ -2992,6 +2969,7 @@ class _AiToggleRow extends StatelessWidget {
   final ValueChanged<bool>? onChanged;
 
   const _AiToggleRow({
+    super.key,
     this.icon,
     required this.label,
     this.desc,
@@ -3069,7 +3047,10 @@ class _AiToggleRow extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         labelRow,
-                        Align(alignment: Alignment.centerRight, child: control),
+                        Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: control,
+                        ),
                       ],
                     );
                   }
@@ -3097,7 +3078,7 @@ class _AiDivider extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.only(left: 44),
+      padding: const EdgeInsetsDirectional.only(start: 44),
       child: Divider(
         height: 1,
         thickness: 0.5,
@@ -3313,9 +3294,9 @@ class _MobileAiProviderDetailPageState
   /// 「获取模型列表」进行中。
   bool _fetchingModels = false;
 
-  /// 模型搜索：右上角搜索图标切换，输入即过滤列表。
-  bool _showModelSearch = false;
+  /// Search stays in the bottom dock; edits only filter the local draft.
   final TextEditingController _modelSearchCtrl = TextEditingController();
+  final FocusNode _modelSearchFocus = FocusNode();
 
   /// 「获取账户余额」进行中。
   bool _fetchingBalance = false;
@@ -3332,7 +3313,6 @@ class _MobileAiProviderDetailPageState
       _forcedNew = false;
       _draft = AiProfile();
       _tab = widget.initialTab;
-      _showModelSearch = false;
       _modelSearchCtrl.clear();
       _selectedPreset = 'openai';
     }
@@ -3341,6 +3321,7 @@ class _MobileAiProviderDetailPageState
   @override
   void dispose() {
     _modelSearchCtrl.dispose();
+    _modelSearchFocus.dispose();
     super.dispose();
   }
 
@@ -3506,21 +3487,9 @@ class _MobileAiProviderDetailPageState
         : (_draft.name.trim().isEmpty
               ? s.aiProviderDetail
               : _draft.name.trim());
-    // 底部动作按钮簇的左右侧必须用 select 订阅：只 read 配置的话，在设置里切换
-    // 「底部动作按钮位置」后返回本页不会重建，按钮仍停在旧的一侧。
-    final bottomActionSide = context.select<AppState, String>(
-      (st) => st.config.mobileBottomActionSide,
-    );
 
-    // 移动端沉浸式骨架：药丸顶栏浮在内容上（条目可滑到顶栏底下，滚动体
-    // 顶部留白见 _buildBasicTab / _buildModelsTab 的 insetOf）；底部「基本/
-    // 模型」切换栏照旧贴底（AppLiquidTabBar 自带 bottomGap + 安全区）。
-    // 桌面端保持原 Column + _DesktopProviderHeader 布局。
-    //
-    // ⚠️ 沉浸分支不套 SafeArea：MobileSubPageTopBar 自己处理状态栏
-    // （safeTop + barInsetTop），insetOf 与顶栏读同一个 padding.top，两边
-    // 口径一致；若把沉浸分支放进 SafeArea 再从外面取 insetOf，会多算一条
-    // 状态栏（见 ImmersiveTopBar.insetOf 注释）。
+    // Content measures the dock and tab navigation as footers. The immersive
+    // toolbar still owns its top inset on mobile platforms.
     final header = _DesktopProviderHeader(
       title: title,
       subtitle: _isNew
@@ -3539,19 +3508,6 @@ class _MobileAiProviderDetailPageState
             color: scheme.error,
             onTap: _delete,
           ),
-        // 分组：删除（破坏性，单独一颗）| 搜索模型（作用于列表）| 保存。
-        const MobileActionGroupBreak(),
-        if (_tab == 1)
-          MobileGlassPillAction(
-            key: const ValueKey('provider_model_search'),
-            icon: Icons.search,
-            tooltip: s.isZh ? '搜索模型' : 'Search models',
-            color: scheme.onSurface,
-            onTap: () => setState(() {
-              _showModelSearch = !_showModelSearch;
-              if (!_showModelSearch) _modelSearchCtrl.clear();
-            }),
-          ),
         const MobileActionGroupBreak(),
         MobileGlassPillAction(
           icon: Icons.check_rounded,
@@ -3562,16 +3518,6 @@ class _MobileAiProviderDetailPageState
       ],
       inlineActionLimit: 3,
       actions: [
-        if (_tab == 1)
-          IconButton(
-            key: const ValueKey('provider_model_search'),
-            tooltip: s.isZh ? '搜索模型' : 'Search models',
-            onPressed: () => setState(() {
-              _showModelSearch = !_showModelSearch;
-              if (!_showModelSearch) _modelSearchCtrl.clear();
-            }),
-            icon: const AppIcon(Icons.search),
-          ),
         if (!_isNew)
           IconButton(
             key: const ValueKey('provider_delete'),
@@ -3590,28 +3536,10 @@ class _MobileAiProviderDetailPageState
     );
     final Widget body;
     if (useMobileLayout) {
-      final mobileContent = Stack(
+      final mobileContent = Column(
         children: [
-          Positioned.fill(
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: double.infinity),
-                child: _buildProviderTabContent(context, state, s, scheme),
-              ),
-            ),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: _buildBottomTabBar(
-              context,
-              state,
-              scheme,
-              s,
-              bottomActionSide,
-            ),
-          ),
+          Expanded(child: _buildProviderTabContent(context, state, s, scheme)),
+          _buildBottomTabBar(scheme, s),
         ],
       );
       body = isMobilePlatform
@@ -3852,163 +3780,30 @@ class _MobileAiProviderDetailPageState
     );
   }
 
-  /// 底部区域 = 「模型页动作按钮簇」+「基本 / 模型菜单栏」。
-  ///
-  /// 用户 2026-10 的明确要求（与主界面统一）：
-  /// * 菜单栏必须是**同一个模块**（liquid_glass_tab_bar → [AppLiquidTabBar]）
-  ///   与**同一套尺寸**（[kAppLiquidTabBarStyle]：胶囊 52 / 内缩 4 / 左右 14 /
-  ///   底部 8 / 图标 22），不自绘底栏；
-  /// * 「从云端获取模型 / 添加自定义模型」两颗按钮保留，做成 **44×44 正圆**，
-  ///   两个按钮**同侧**、整簇按 [AppConfig.mobileBottomActionSide] 靠左或靠右；
-  /// * 菜单栏和按钮**分开摆放**：按钮簇在菜单栏上方、留 10px 间距，
-  ///   仅「模型」tab 出现（与旧行为一致），用 AnimatedSize/AnimatedOpacity 出现消失。
-  ///
-  /// 底部安全区由 [AppLiquidTabBar] 自己承担（内部 bottomGap + MediaQuery
-  /// padding），本页外层 SafeArea 因此必须 bottom:false，避免双倍留白。
-  Widget _buildBottomTabBar(
-    BuildContext context,
-    AppState state,
-    ColorScheme scheme,
-    AppStrings s,
-    String bottomActionSide,
-  ) {
-    final bool alignLeft = bottomActionSide == 'left';
-    final bool showActions = _tab == 1;
-    final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
-    final Duration motion = reduceMotion
-        ? Duration.zero
-        : const Duration(milliseconds: 240);
-    // 动作按钮簇占位高度：44 圆钮 + 10 与菜单栏的分隔。收起时 AnimatedSize
-    // 把它压成 0，菜单栏随之上移，内容区多出让给列表的空间。
-    //
-    // 取 56 而不是 54：MobileGlassPill 的玻璃描边会给子项留 0.7px 内边距，
-    // 行高必须 ≥ 44 + 2×0.7 才能让 44×44 的动作按钮拿到完整高度（否则会被
-    // 压成 42.6 高，圆钮变成扁椭圆）。
-    const double clusterHeight = 56;
-
-    Widget round({
-      required Key key,
-      required IconData icon,
-      required String tooltip,
-      required VoidCallback? onTap,
-      Color? color,
-    }) {
-      // MobileGlassPill(radius:22) 包 44×44 的 action → 正圆玻璃按钮，
-      // 与顶栏的圆形返回/保存按钮同一套材质与命中尺寸。
-      return MobileGlassPill(
-        radius: 22,
-        padding: EdgeInsets.zero,
-        child: MobileGlassPillAction(
-          key: key,
-          icon: icon,
-          tooltip: tooltip,
-          color: color ?? scheme.onSurface,
-          size: 44,
-          iconSize: 20,
-          padding: EdgeInsets.zero,
-          onTap: onTap,
-        ),
-      );
-    }
-
-    // 两个按钮同侧成簇：水平内边距 14 与菜单栏的 horizontalMargin 对齐，
-    // 让「按钮簇边缘」与「菜单栏胶囊边缘」在同一条竖线上。
-    final Widget actions = Padding(
-      padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-      child: Row(
-        mainAxisAlignment: alignLeft
-            ? MainAxisAlignment.start
-            : MainAxisAlignment.end,
-        children: [
-          round(
-            key: const ValueKey('provider_models_fetch_round'),
-            icon: _fetchingModels
-                ? Icons.cloud_sync_outlined
-                : Icons.cloud_download_outlined,
-            tooltip: s.isZh ? '从云端获取模型列表' : 'Fetch models',
-            onTap: _fetchingModels
-                ? null
-                : () => _fetchModels(context, state, s),
+  /// Navigation owns its height below the content and model dock.
+  Widget _buildBottomTabBar(ColorScheme scheme, AppStrings s) =>
+      AppLiquidTabBar(
+        key: const ValueKey('ai_provider_top_tabs'),
+        currentIndex: _tab,
+        selectedColor: scheme.primary,
+        unselectedColor: scheme.onSurfaceVariant,
+        onTap: (index) {
+          if (_tab != index) {
+            _modelSearchFocus.unfocus();
+            setState(() => _tab = index);
+          }
+        },
+        items: [
+          LiquidGlassTabItem(
+            icon: const AppIcon(Icons.tune_rounded),
+            label: s.aiBasic,
           ),
-          const SizedBox(width: 10),
-          round(
-            key: const ValueKey('provider_models_add_round'),
-            icon: Icons.add,
-            tooltip: s.isZh ? '添加自定义模型' : 'Add custom model',
-            color: scheme.primary,
-            onTap: () => _openModelSheet(context, s),
+          LiquidGlassTabItem(
+            icon: const AppIcon(Icons.widgets_outlined),
+            label: s.aiModelsTab,
           ),
-          // 「清空模型」并入同一簇：用户要求它与上面两颗**同款式（圆形按钮）**，
-          // 并从列表顶部的大卡挪到下方。没有模型时整个按钮不出现。
-          if (_draft.models.isNotEmpty) ...[
-            const SizedBox(width: 10),
-            round(
-              key: const ValueKey('provider_models_clear_round'),
-              icon: Icons.delete_sweep_outlined,
-              tooltip: s.isZh ? '清空模型列表' : 'Clear models',
-              color: scheme.error,
-              onTap: () => _clearModels(s),
-            ),
-          ],
         ],
-      ),
-    );
-
-    final actionCluster = SizedBox(
-      height: showActions ? clusterHeight : 0,
-      child: ClipRect(
-        child: OverflowBox(
-          alignment: alignLeft ? Alignment.centerLeft : Alignment.centerRight,
-          minHeight: clusterHeight,
-          maxHeight: clusterHeight,
-          child: ExcludeFocus(
-            excluding: !showActions,
-            child: ExcludeSemantics(
-              excluding: !showActions,
-              child: IgnorePointer(ignoring: !showActions, child: actions),
-            ),
-          ),
-        ),
-      ),
-    );
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        // Keep the live backdrop outside opacity layers. Reduced motion also
-        // skips AnimatedSize, whose zero-duration layout can invalidate itself.
-        if (reduceMotion)
-          actionCluster
-        else
-          AnimatedSize(
-            duration: motion,
-            curve: Curves.easeOutCubic,
-            alignment: alignLeft ? Alignment.bottomLeft : Alignment.bottomRight,
-            child: actionCluster,
-          ),
-        // 菜单栏：与主界面底部导航完全同模块同尺寸；自带底部安全区与
-        // bottomGap，外层不要再套 SafeArea / Padding bottom（双倍留白）。
-        AppLiquidTabBar(
-          key: const ValueKey('ai_provider_top_tabs'),
-          currentIndex: _tab,
-          selectedColor: scheme.primary,
-          unselectedColor: scheme.onSurfaceVariant,
-          onTap: (index) {
-            if (_tab != index) setState(() => _tab = index);
-          },
-          items: [
-            LiquidGlassTabItem(
-              icon: const AppIcon(Icons.tune_rounded),
-              label: s.aiBasic,
-            ),
-            LiquidGlassTabItem(
-              icon: const AppIcon(Icons.widgets_outlined),
-              label: s.aiModelsTab,
-            ),
-          ],
-        ),
-      ],
-    );
-  }
+      );
 
   // ── Tab 1：基本 ──
 
@@ -4040,8 +3835,8 @@ class _MobileAiProviderDetailPageState
               top:
                   (isMobilePlatform ? ImmersiveTopBar.insetOf(context) : 0) +
                   12,
-              // 底栏高度跟随系统字号与安全区；末尾留白按当前分栏实际高度计算。
-              bottom: mobileNavClearanceOf(context) + 12,
+              // The tab bar owns its measured footer space.
+              bottom: 12,
             ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -4209,7 +4004,11 @@ class _MobileAiProviderDetailPageState
             cardStyle: cfg.cardStyle,
             horizontalInset: desktop ? 0 : 12,
             icon: Icons.tune,
-            title: s.aiManagement,
+            title: s.isZh ? '高级管理' : 'Advanced management',
+            subtitle: s.isZh
+                ? '分组、多 Key、余额、代理与自定义请求'
+                : 'Groups, multiple keys, balance, proxy and request headers',
+            collapsible: true,
             children: [
               _AiNavRow(
                 icon: Icons.label_outline,
@@ -4415,130 +4214,253 @@ class _MobileAiProviderDetailPageState
   ) {
     final cfg = state.config;
     final desktop = !_useMobileAiLayout(context);
+    final query = _normSearch(_modelSearchCtrl.text.trim());
     final models = _draft.models;
-    final isZh = s.isZh;
-    final hasModels = models.isNotEmpty;
-    final query = _modelSearchCtrl.text.trim().toLowerCase();
     final visibleModels = query.isEmpty
         ? models
         : models
-              .where((m) {
-                final label = m.label.toLowerCase();
-                return label.contains(query) ||
-                    m.id.toLowerCase().contains(query);
-              })
+              .where(
+                (entry) =>
+                    _normSearch(entry.label).contains(query) ||
+                    _normSearch(entry.id).contains(query),
+              )
               .toList(growable: false);
-    // 头部（标题 + 可选搜索） + 每个模型一行。
-    // 模型可能上百条（例如从 OpenRouter 拉取）：仍用 builder 惰性构建，
-    // 每帧只为视口内的行创建 widget。
-    // 0 = header / 1..N = 过滤后的模型行。
-    //
-    // 增 / 删 / 清空三个入口**不在这里**：它们是页面底栏那簇 44×44 圆形玻璃按钮
-    // （见 _buildBottomTabBar），与「基本 / 模型」切换栏同处底部，样式完全一致。
-    final itemCount = visibleModels.length + 1;
-    return ListView.builder(
-      key: const ValueKey('ai_provider_models'),
-      // 开窗卡所在列表必须关（见 app_card 的 _WallpaperWindowPainter）
-      addRepaintBoundaries: false,
-      // PC 端左右 16：与基本信息页 / 左栏留白对齐，不再是手机版 12。
-      // 模型行本身就是通栏 AppCard（没有自带左右外边距），所以移动端这里
-      // 直接给 12；基本页的卡片自带 horizontalInset，那边给 0。两边最终宽度
-      // 都是「屏宽 − 24」，与设置页一致。
-      // 移动端顶部再加沉浸顶栏高度（insetOf）：条目可滑到药丸底下。
-      padding: desktop
-          ? const EdgeInsets.fromLTRB(16, 8, 16, 24)
-          : EdgeInsets.fromLTRB(
-              12,
+    final noResults = query.isNotEmpty && visibleModels.isEmpty;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: ListView.builder(
+            key: const ValueKey('ai_provider_models'),
+            addRepaintBoundaries: false,
+            addAutomaticKeepAlives: false,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: EdgeInsets.fromLTRB(
+              desktop ? 16 : 12,
               (isMobilePlatform ? ImmersiveTopBar.insetOf(context) : 0) + 12,
+              desktop ? 16 : 12,
               12,
-              // 分栏净空按字号 / 安全区动态变化，另为模型动作簇留出空间。
-              mobileNavClearanceOf(context) + 56 + 12,
             ),
-      itemCount: itemCount,
-      addAutomaticKeepAlives: false,
-      itemBuilder: (_, index) {
-        if (index == 0) {
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SettingsSectionHeading(
-                  title: isZh ? '模型' : 'Models',
-                  icon: Icons.widgets_outlined,
-                ),
-                if (!hasModels)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(2, 0, 2, 4),
-                    child: Text(
-                      isZh ? '还没有模型。用下方的圆形按钮添加，或从云端获取。' : 'No models yet. Add one below, or fetch from the cloud.',
-                      style: SettingsTypography.description.copyWith(
-                        color: scheme.onSurfaceVariant,
+            itemCount: visibleModels.length + 1,
+            itemBuilder: (context, index) {
+              if (index == 0) {
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SettingsSectionHeading(
+                        title: s.aiModelsTab,
+                        icon: Icons.widgets_outlined,
                       ),
-                    ),
-                  ),
-                // 搜索框改成独立小卡：原来的「统计 + 云端获取」大卡已按用户要求删除，
-                // 搜索能力不能跟着消失，所以单独留一条。
-                if (_showModelSearch)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: AppCard(
-                      style: cfg.cardStyle,
-                      radius: 16,
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
-                        child: TextField(
-                          key: const ValueKey('provider_model_search_field'),
-                          controller: _modelSearchCtrl,
-                          autofocus: true,
-                          onChanged: (_) => setState(() {}),
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: scheme.onSurface,
-                          ),
-                          decoration: InputDecoration(
-                            isDense: true,
-                            hintText: isZh
-                                ? '搜索模型名称或 ID'
-                                : 'Search model or ID',
-                            prefixIcon: const AppIcon(Icons.search, size: 18),
-                            suffixIcon: _modelSearchCtrl.text.isEmpty
-                                ? null
-                                : IconButton(
-                                    tooltip: isZh ? '清空' : 'Clear',
-                                    icon: const AppIcon(Icons.close, size: 16),
-                                    onPressed: () =>
-                                        setState(_modelSearchCtrl.clear),
-                                  ),
-                            border: InputBorder.none,
-                            enabledBorder: InputBorder.none,
-                            focusedBorder: InputBorder.none,
-                          ),
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          _fetchingModels
+                              ? (s.isZh ? '正在获取模型…' : 'Fetching models…')
+                              : noResults
+                              ? (s.isZh
+                                    ? '没有匹配的模型。清空搜索或换个关键词。'
+                                    : 'No matching models. Clear search or try another term.')
+                              : models.isEmpty
+                              ? (s.isZh
+                                    ? '还没有模型。添加自定义模型，或从云端获取。'
+                                    : 'No models yet. Add a custom model or fetch from the cloud.')
+                              : s.aiModelCount(visibleModels.length),
+                          key: noResults
+                              ? const ValueKey('provider_models_no_results')
+                              : null,
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(color: scheme.onSurfaceVariant),
                         ),
                       ),
-                    ),
+                    ],
                   ),
-              ],
+                );
+              }
+              final entry = visibleModels[index - 1];
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: _AiModelRow(
+                  cardStyle: cfg.cardStyle,
+                  entry: entry,
+                  isActive: entry.id == _draft.model,
+                  isZh: s.isZh,
+                  onOpen: () => _openModelSheet(context, s, entry: entry),
+                  onUse: () => _mutateDraft((d) => d..model = entry.id),
+                  onDelete: () => _removeModel(s, entry),
+                ),
+              );
+            },
+          ),
+        ),
+        SafeArea(
+          top: false,
+          bottom: desktop,
+          minimum: EdgeInsets.fromLTRB(
+            desktop ? 16 : 12,
+            8,
+            desktop ? 16 : 12,
+            8,
+          ),
+          child: _buildModelsDock(context, state, s, scheme),
+        ),
+      ],
+    );
+  }
+
+  /// Search consumes the remaining width beside compact actions. The footer is
+  /// measured by the Column, so text scaling and the keyboard cannot cover rows.
+  Widget _buildModelsDock(
+    BuildContext context,
+    AppState state,
+    AppStrings s,
+    ColorScheme scheme,
+  ) {
+    final pillStyle = state.config.pillStyle;
+    final side = context.select<AppState, String>(
+      (state) => state.config.mobileBottomActionSide,
+    );
+    Widget action({
+      required String key,
+      required IconData icon,
+      required String label,
+      required VoidCallback? onTap,
+      Color? color,
+    }) => MobileGlassPill(
+      style: pillStyle,
+      radius: 999,
+      padding: EdgeInsets.zero,
+      child: MobileGlassPillAction(
+        key: ValueKey(key),
+        icon: icon,
+        tooltip: label,
+        color: color ?? scheme.onSurface,
+        size: 48,
+        iconSize: 22,
+        padding: EdgeInsets.zero,
+        onTap: onTap,
+      ),
+    );
+    final search = Expanded(
+      child: MobileGlassPill(
+        style: pillStyle,
+        radius: 999,
+        padding: const EdgeInsets.all(4),
+        child: AppSearchField(
+          inline: true,
+          fieldKey: const ValueKey('provider_model_search_field'),
+          controller: _modelSearchCtrl,
+          focusNode: _modelSearchFocus,
+          hint: s.isZh ? '搜索模型' : 'Search models',
+          clearLabel: s.isZh ? '清空搜索' : 'Clear search',
+          onChanged: (_) => setState(() {}),
+          onClear: () => setState(_modelSearchCtrl.clear),
+        ),
+      ),
+    );
+    final add = action(
+      key: 'provider_models_add_round',
+      icon: Icons.add,
+      label: s.isZh ? '添加自定义模型' : 'Add custom model',
+      onTap: () => _openModelSheet(context, s),
+      color: scheme.primary,
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Keep room to read and edit search on compact windows and at large text.
+        // Secondary actions remain reachable in the adjacent shared action menu.
+        final compact =
+            constraints.maxWidth < 480 ||
+            (MediaQuery.textScalerOf(context).scale(13) > 19.5 &&
+                constraints.maxWidth < 640);
+        final menuItems = <OptionItem<String>>[
+          if (!_fetchingModels)
+            OptionItem(
+              'fetch',
+              s.isZh ? '从云端获取模型列表' : 'Fetch models',
+              icon: Icons.cloud_download_outlined,
             ),
-          );
-        }
-        if (index <= visibleModels.length) {
-          final int i = index - 1;
-          final AiModelEntry entry = visibleModels[i];
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: _AiModelRow(
-              cardStyle: cfg.cardStyle,
-              entry: entry,
-              isActive: entry.id == _draft.model,
-              isZh: isZh,
-              onOpen: () => _openModelSheet(context, s, entry: entry),
-              onUse: () => _mutateDraft((d) => d..model = entry.id),
-              onDelete: () => _removeModel(s, entry),
+          if (_draft.models.isNotEmpty)
+            OptionItem(
+              'clear',
+              s.isZh ? '清空模型列表' : 'Clear models',
+              icon: Icons.delete_sweep_outlined,
+              danger: true,
             ),
-          );
-        }
-        return const SizedBox.shrink();
+        ];
+        final actions = Row(
+          mainAxisSize: MainAxisSize.min,
+          children: compact
+              ? [
+                  MobileGlassPill(
+                    style: pillStyle,
+                    radius: 999,
+                    padding: EdgeInsets.zero,
+                    child: menuItems.isEmpty
+                        ? SizedBox.square(
+                            dimension: 48,
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: CircularProgressIndicator(
+                                semanticsLabel: s.isZh
+                                    ? '正在获取模型…'
+                                    : 'Fetching models…',
+                              ),
+                            ),
+                          )
+                        : ScaleMenuButton<String>(
+                            key: const ValueKey('provider_models_more'),
+                            icon: Icons.more_horiz,
+                            tooltip: s.isZh ? '更多模型操作' : 'More model actions',
+                            size: 48,
+                            iconSize: 22,
+                            items: menuItems,
+                            onSelected: (value) {
+                              if (value == 'fetch') {
+                                _fetchModels(context, state, s);
+                              } else if (value == 'clear') {
+                                _clearModels(s);
+                              }
+                            },
+                          ),
+                  ),
+                  const SizedBox(width: 8),
+                  add,
+                ]
+              : [
+                  action(
+                    key: 'provider_models_fetch_round',
+                    icon: _fetchingModels
+                        ? Icons.cloud_sync_outlined
+                        : Icons.cloud_download_outlined,
+                    label: _fetchingModels
+                        ? (s.isZh ? '正在获取模型…' : 'Fetching models…')
+                        : (s.isZh ? '从云端获取模型列表' : 'Fetch models'),
+                    onTap: _fetchingModels
+                        ? null
+                        : () => _fetchModels(context, state, s),
+                  ),
+                  const SizedBox(width: 8),
+                  action(
+                    key: 'provider_models_clear_round',
+                    icon: Icons.delete_sweep_outlined,
+                    label: s.isZh ? '清空模型列表' : 'Clear models',
+                    onTap: _draft.models.isEmpty ? null : () => _clearModels(s),
+                    color: scheme.error,
+                  ),
+                  const SizedBox(width: 8),
+                  add,
+                ],
+        );
+        return FocusTraversalGroup(
+          child: Row(
+            key: const ValueKey('provider_models_dock'),
+            children: side == 'left'
+                ? [actions, const SizedBox(width: 8), search]
+                : [search, const SizedBox(width: 8), actions],
+          ),
+        );
       },
     );
   }
@@ -4823,51 +4745,77 @@ class _AiNavRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 44),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 7),
-          child: Row(
-            children: [
-              if (icon != null) ...[
-                Container(
-                  width: 30,
-                  height: 30,
-                  decoration: BoxDecoration(
-                    color: scheme.primary.withAlpha(isDark ? 22 : 14),
-                    borderRadius: BorderRadius.circular(9),
-                  ),
-                  child: AppIcon(icon, size: 15, color: scheme.primary),
-                ),
-                const SizedBox(width: 10),
-              ],
-              Expanded(
-                child: Text(
-                  label,
-                  style: TextStyle(fontSize: 13, color: scheme.onSurface),
-                ),
-              ),
-              if (value.isNotEmpty)
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 150),
-                  child: Text(
-                    value,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.right,
-                    style: SettingsTypography.description.copyWith(
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Semantics(
+      button: true,
+      enabled: onTap != null,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Row(
+              children: [
+                if (icon != null) ...[
+                  ExcludeSemantics(
+                    child: AppIcon(
+                      icon,
+                      size: 20,
                       color: scheme.onSurfaceVariant,
                     ),
                   ),
+                  const SizedBox(width: 12),
+                ],
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final labelWidget = Text(
+                        label,
+                        style: theme.textTheme.bodyMedium,
+                      );
+                      if (value.isEmpty) return labelWidget;
+                      final detail = Text(
+                        value,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      );
+                      if (constraints.maxWidth < 420 ||
+                          MediaQuery.textScalerOf(context).scale(13) > 18) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            labelWidget,
+                            const SizedBox(height: 4),
+                            detail,
+                          ],
+                        );
+                      }
+                      return Row(
+                        children: [
+                          Expanded(child: labelWidget),
+                          const SizedBox(width: 16),
+                          Flexible(child: detail),
+                        ],
+                      );
+                    },
+                  ),
                 ),
-              const SizedBox(width: 2),
-              AppIcon(Icons.chevron_right, size: 18, color: scheme.outline),
-            ],
+                const SizedBox(width: 8),
+                ExcludeSemantics(
+                  child: AppIcon(
+                    Directionality.of(context) == TextDirection.rtl
+                        ? Icons.chevron_left
+                        : Icons.chevron_right,
+                    size: 20,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -5297,15 +5245,6 @@ class MobileAiAdvancedPage extends StatelessWidget {
         ),
       );
 
-  /// 页内分区标题（分组头）：复用设置主界面的 [SettingsSectionHeading]，只补一层
-  /// 12px 横向内边距，让标题外缘与卡片外缘对齐（卡片自身也内缩 12，见
-  /// [_AiSectionCard.horizontalInset]）。分组头的内边距本身是 4/8，因此标题文字会比
-  /// 卡片内文字再左移 12px —— 这正是设置主界面的既定层级，不另造一套。
-  Widget _group(String title, IconData icon) => Padding(
-    padding: const EdgeInsets.fromLTRB(12, 2, 12, 2),
-    child: SettingsSectionHeading(title: title, icon: icon),
-  );
-
   @override
   Widget build(BuildContext context) {
     // 壁纸 + 窗口 chrome 放在 Consumer **外面**：旧写法把 withWallpaper 放在
@@ -5351,16 +5290,11 @@ class MobileAiAdvancedPage extends StatelessWidget {
                         )
                       : const EdgeInsets.fromLTRB(16, 12, 16, 24),
                   children: [
-                    _group(
-                      s.isZh ? '提供商与模型' : 'Provider and model',
-                      Icons.hub_outlined,
-                    ),
                     _AiSectionCard(
                       cardStyle: cfg.cardStyle,
+                      horizontalInset: 0,
                       icon: Icons.tune,
-                      title: s.isZh
-                          ? 'API 与生成参数'
-                          : 'API and generation parameters',
+                      title: s.isZh ? '提供商与模型' : 'Provider and model',
                       subtitle: s.isZh
                           ? '此页偏好即时保存；API 地址、模型、上下文和输出预算在提供商详情中单独保存'
                           : 'Preferences here save immediately; API, model, context and output limits are saved in provider details',
@@ -5401,24 +5335,11 @@ class MobileAiAdvancedPage extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 18),
-                    // 整页按「生成 / 会话 / 提示词」三个关注点分组。
-                    //
-                    // 旧版本是四张同权重的卡直接平铺：图生成模式 + 思考过程
-                    // 挤一张、自动命名 + 标题提示词挤一张、会话模式 + 跳过项
-                    // 挤一张，全页既没有分区标题，也没有「哪些项互相关联」的
-                    // 暗示 —— 读过去就是一堆开关、下拉、输入框混在一起。
-                    // 现在：
-                    //  * 顶部加分区标题（与设置主界面同一套 SettingsSectionHeading）；
-                    //  * 「会话模式」卡里混着的 5 个跳过项 chip 拆成独立卡 ——
-                    //    它只影响询问模式，和「模式本身」不是同一件事；
-                    //  * 卡标题不再重复卡内下拉的 label（旧版卡标题和下拉文字
-                    //    都是「会话模式」，同一句话连着出现两次）。
-                    _group(
-                      s.isZh ? '生成' : 'Generation',
-                      Icons.auto_fix_high_outlined,
-                    ),
+                    // Generation, conversation behavior and prompts each keep
+                    // related controls together; rare overrides are disclosed.
                     _AiSectionCard(
                       cardStyle: cfg.cardStyle,
+                      horizontalInset: 0,
                       icon: Icons.auto_fix_high_outlined,
                       title: s.isZh ? '图生成' : 'Graph Generation',
                       subtitle: s.isZh
@@ -5452,13 +5373,10 @@ class MobileAiAdvancedPage extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 18),
-                    _group(
-                      s.isZh ? '会话' : 'Conversation',
-                      Icons.forum_outlined,
-                    ),
                     // ── 会话命名 ──
                     _AiSectionCard(
                       cardStyle: cfg.cardStyle,
+                      horizontalInset: 0,
                       icon: Icons.label_outline,
                       title: s.isZh ? '会话命名' : 'Conversation Title',
                       subtitle: s.isZh ? '首轮对话后额外请求当前模型生成标题；标题提示词不影响图编辑规则' : 'An extra request to the current model names a new chat; its prompt does not change graph editing rules',
@@ -5513,6 +5431,7 @@ class MobileAiAdvancedPage extends StatelessWidget {
                     // 注释。抬到卡头字幕位（subtitle），与其它卡的说明同一层。
                     _AiSectionCard(
                       cardStyle: cfg.cardStyle,
+                      horizontalInset: 0,
                       icon: Icons.forum_outlined,
                       title: s.aiApproveModeLabel,
                       subtitle: s.isZh
@@ -5529,59 +5448,59 @@ class MobileAiAdvancedPage extends StatelessWidget {
                           onSelected: (v) =>
                               state.updateConfig((c) => c..aiApproveMode = v),
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    // ── 跳过询问（原「会话模式」卡里的 chip 组） ──
-                    _AiSectionCard(
-                      cardStyle: cfg.cardStyle,
-                      icon: Icons.playlist_add_check_circle_outlined,
-                      title: s.aiAskSkipLabel,
-                      subtitle: s.isZh
-                          ? (cfg.aiApproveMode == 'ask'
-                                ? '勾选的操作跳过确认，但仍受权限限制'
-                                : '自动模式无需确认；保留的勾选项会在切回询问模式后生效')
-                          : (cfg.aiApproveMode == 'ask'
-                                ? 'Checked actions skip confirmation and still require permission'
-                                : 'Auto mode needs no confirmation; saved choices apply when you return to Ask mode'),
-                      children: [
-                        Wrap(
-                          key: const ValueKey('ai_skip_confirmation'),
-                          spacing: 6,
-                          runSpacing: 6,
+                        const Divider(height: 24),
+                        _AiDisclosure(
+                          key: const ValueKey('ai_ask_skip_advanced'),
+                          title: s.aiAskSkipLabel,
+                          subtitle: s.isZh
+                              ? (cfg.aiApproveMode == 'ask'
+                                    ? '勾选的操作跳过确认，但仍受权限限制'
+                                    : '自动模式无需确认；保留的勾选项会在切回询问模式后生效')
+                              : (cfg.aiApproveMode == 'ask'
+                                    ? 'Checked actions skip confirmation and still require permission'
+                                    : 'Auto mode needs no confirmation; saved choices apply when you return to Ask mode'),
                           children: [
-                            for (final key in _askSkipKeys)
-                              _AiToggleChip(
-                                label: _askSkipLabel(key, s.isZh),
-                                selected: cfg.aiAskSkipTools.contains(key),
-                                scheme: scheme,
-                                isDark: isDark,
-                                onTap: cfg.aiApproveMode != 'ask'
-                                    ? null
-                                    : () {
-                                        state.updateConfig((c) {
-                                          final set = c.aiAskSkipTools.toSet();
-                                          if (set.contains(key)) {
-                                            set.remove(key);
-                                          } else {
-                                            set.add(key);
-                                          }
-                                          c.aiAskSkipTools = set.toList();
-                                          return c;
-                                        });
-                                      },
-                              ),
+                            Wrap(
+                              key: const ValueKey('ai_skip_confirmation'),
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                for (final key in _askSkipKeys)
+                                  _AiToggleChip(
+                                    label: _askSkipLabel(key, s.isZh),
+                                    selected: cfg.aiAskSkipTools.contains(key),
+                                    scheme: scheme,
+                                    isDark: isDark,
+                                    onTap: cfg.aiApproveMode != 'ask'
+                                        ? null
+                                        : () {
+                                            state.updateConfig((c) {
+                                              final set = c.aiAskSkipTools
+                                                  .toSet();
+                                              if (set.contains(key)) {
+                                                set.remove(key);
+                                              } else {
+                                                set.add(key);
+                                              }
+                                              c.aiAskSkipTools = set.toList();
+                                              return c;
+                                            });
+                                          },
+                                  ),
+                              ],
+                            ),
                           ],
                         ),
                       ],
                     ),
                     const SizedBox(height: 18),
-                    _group(s.isZh ? '提示词' : 'Prompt', Icons.article_outlined),
                     // ── 自定义系统提示词 ──
                     _AiSectionCard(
                       cardStyle: cfg.cardStyle,
+                      horizontalInset: 0,
                       icon: Icons.article_outlined,
                       title: s.aiCustomPrompt,
+                      collapsible: true,
                       subtitle: s.isZh
                           ? '置于内置规则之前，适合补充语言、偏好和工作约定；留空使用内置规则。不会授予工具权限，也不会更换 API 或模型'
                           : 'Prepended to built-in rules for language, preferences and workflow. Empty uses built-in rules; this cannot grant tools or change the API/model',
@@ -5655,6 +5574,44 @@ class MobileAiAdvancedPage extends StatelessWidget {
 /// 统一各二级/三级页面的分层结构：一张卡只承载一个主题的设置项，避免
 /// 「一张卡塞十几项」导致的滑动疲劳。几何规格与设置页 _glass、提供商卡片
 /// 逐项对齐：圆角 20 / 左右留白 12 / 内边距 16 / 外置分组标题。
+class _AiDisclosure extends StatelessWidget {
+  const _AiDisclosure({
+    super.key,
+    required this.title,
+    this.subtitle,
+    required this.children,
+  });
+
+  final String title;
+  final String? subtitle;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ExpansionTile(
+      maintainState: true,
+      tilePadding: const EdgeInsets.symmetric(vertical: 4),
+      childrenPadding: const EdgeInsets.only(top: 8, bottom: 8),
+      expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+      shape: const Border(),
+      collapsedShape: const Border(),
+      iconColor: theme.colorScheme.onSurfaceVariant,
+      collapsedIconColor: theme.colorScheme.onSurfaceVariant,
+      title: Text(title, style: theme.textTheme.titleSmall),
+      subtitle: subtitle == null
+          ? null
+          : Text(
+              subtitle!,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+      children: children,
+    );
+  }
+}
+
 class _AiSectionCard extends StatelessWidget {
   final String cardStyle;
   final IconData icon;
@@ -5669,6 +5626,7 @@ class _AiSectionCard extends StatelessWidget {
   /// 整卡点按（如「高级」入口）。
   final VoidCallback? onTap;
   final bool optionHeader;
+  final bool collapsible;
   final List<Widget> children;
 
   /// 卡片左右外边距。移动端分组卡固定 12（与二级页内容缩进一致）；
@@ -5683,12 +5641,30 @@ class _AiSectionCard extends StatelessWidget {
     this.trailing,
     this.onTap,
     this.optionHeader = false,
+    this.collapsible = false,
     this.children = const <Widget>[],
     this.horizontalInset = 12,
   });
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    if (collapsible) {
+      return Padding(
+        padding: EdgeInsets.symmetric(horizontal: horizontalInset),
+        child: AppCard(
+          style: cardStyle,
+          radius: AppDesignTokens.cardRadius,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: _AiDisclosure(
+              title: title,
+              subtitle: subtitle,
+              children: children,
+            ),
+          ),
+        ),
+      );
+    }
     // Navigation and whole-card switches are options, not group headings.
     final isOption = optionHeader || onTap != null || trailing is Switch;
     final header = Row(
@@ -5743,7 +5719,7 @@ class _AiSectionCard extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (isOption) header,
                   if (!isOption && subtitle != null)
@@ -5813,6 +5789,7 @@ class _AiDropdown extends StatelessWidget {
         menuWidth: _panelWidth,
         searchable: _searchable,
         triggerMaxLines: 2,
+        wrapTriggerText: true,
         itemLabelMaxLines: null,
         searchHint: _searchable
             ? (AppStrings.of(context.read<AppState>().config.language).isZh

@@ -1,16 +1,18 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'app_control_style.dart';
+import 'app_design_tokens.dart';
 import 'app_neutral_surface.dart';
 import 'app_semantic_colors.dart';
 
-/// Flutter-native, Miuix-inspired roles, not a pixel replica or Compose port.
+/// Shared Miuix preset roles, applied to every platform by AppTheme.
 /// Reference: https://github.com/Xocio/ZeroUI/blob/main/kit/src/main/java/com/zeroui/kit/theme/ZeroTokens.kt
 /// Neutral surfaces are this app's choice; accent, fonts and materials stay independent.
 @immutable
 class MobileVisualTheme extends ThemeExtension<MobileVisualTheme> {
   const MobileVisualTheme({this.enabled = false});
   final bool enabled;
-  double get menuRadius => enabled ? 20 : 12;
+  double get menuRadius => AppDesignTokens.menuRadius;
   double bubbleRadius(double fallback) => enabled ? 20 : fallback;
 
   /// 卡片 / 面板圆角。
@@ -31,6 +33,7 @@ class MobileVisualTheme extends ThemeExtension<MobileVisualTheme> {
     final page = AppNeutralSurface.background(scheme.brightness);
     final card = AppNeutralSurface.card(scheme.brightness);
     final cardHigh = AppNeutralSurface.cardHigh(scheme.brightness);
+    final input = AppNeutralSurface.input(scheme.brightness);
     // Dialogs use the neutral "card high" role in both brightnesses; a warm
     // charcoal here tinted every Miuix dialog yellow in dark mode.
     final modalSurface = cardHigh.withValues(
@@ -39,25 +42,95 @@ class MobileVisualTheme extends ThemeExtension<MobileVisualTheme> {
     final neutralScheme = scheme.copyWith(
       surface: page,
       surfaceContainer: card,
-      surfaceContainerLow: page,
+      surfaceContainerLowest: page,
+      surfaceContainerLow: card,
       // High / Highest 必须分两档：对话框取 High、输入框填充取 Highest，
       // 同色会让浮层与卡片糊成一片（暗色下只剩描边可辨）。
-      surfaceContainerHigh: card,
-      surfaceContainerHighest: cardHigh,
+      surfaceContainerHigh: cardHigh,
+      surfaceContainerHighest: input,
     );
+    ButtonStyle remap(
+      ButtonStyle? original, {
+      bool emphasized = false,
+      bool icon = false,
+      bool outlined = false,
+      AppControlAppearance appearance = AppControlAppearance.surface,
+    }) => (original ?? const ButtonStyle()).merge(
+      AppControlStyle.buttonStyle(
+        neutralScheme,
+        emphasized: emphasized,
+        icon: icon,
+        outlined: outlined,
+        appearance: appearance,
+      ),
+    );
+    final menuColor = WidgetStatePropertyAll(cardHigh);
     return base.copyWith(
       colorScheme: neutralScheme,
       scaffoldBackgroundColor: page,
       cardTheme: base.cardTheme.copyWith(
         color: card,
         surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(
+            cardRadius(AppDesignTokens.cardRadius),
+          ),
+        ),
       ),
       inputDecorationTheme: base.inputDecorationTheme.copyWith(
-        fillColor: cardHigh,
+        fillColor: input,
       ),
       dropdownMenuTheme: base.dropdownMenuTheme.copyWith(
         inputDecorationTheme: base.dropdownMenuTheme.inputDecorationTheme
-            ?.copyWith(fillColor: cardHigh),
+            ?.copyWith(fillColor: input),
+        menuStyle: (base.dropdownMenuTheme.menuStyle ?? const MenuStyle())
+            .copyWith(backgroundColor: menuColor),
+      ),
+      // Native controls resolve their style from the final neutral scheme.
+      // Updating ColorScheme alone leaves old closures baked into ButtonStyle.
+      textButtonTheme: TextButtonThemeData(
+        style: remap(
+          base.textButtonTheme.style,
+          appearance: AppControlAppearance.flat,
+        ),
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: remap(
+          base.iconButtonTheme.style,
+          icon: true,
+          appearance: AppControlAppearance.flat,
+        ),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: remap(base.elevatedButtonTheme.style),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: remap(base.filledButtonTheme.style, emphasized: true),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: remap(base.outlinedButtonTheme.style, outlined: true),
+      ),
+      chipTheme: base.chipTheme.copyWith(
+        color: WidgetStateProperty.resolveWith(
+          (states) => AppControlStyle.surface(
+            neutralScheme,
+            selected: states.contains(WidgetState.selected),
+          ),
+        ),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: remap(base.segmentedButtonTheme.style, outlined: true).copyWith(
+          backgroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? AppControlStyle.surface(neutralScheme, selected: true)
+                : Colors.transparent,
+          ),
+        ),
+      ),
+      menuTheme: MenuThemeData(
+        style: (base.menuTheme.style ?? const MenuStyle()).copyWith(
+          backgroundColor: menuColor,
+        ),
       ),
       // 下面这几个主题的底色是**在 AppTheme 构建时**用 fromSeed 的 scheme
       // 烘死的，只改 colorScheme 不会让它们跟着变（典型症状：Miuix 下卡片已经
@@ -92,8 +165,3 @@ class MobileVisualTheme extends ThemeExtension<MobileVisualTheme> {
   MobileVisualTheme lerp(covariant MobileVisualTheme? other, double t) =>
       other == null || t < 0.5 ? this : other;
 }
-
-MobileVisualTheme resolveMobileVisualTheme(
-  String configured, {
-  required bool isMobile,
-}) => MobileVisualTheme(enabled: isMobile && configured == 'miuix');

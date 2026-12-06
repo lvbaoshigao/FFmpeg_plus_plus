@@ -658,6 +658,7 @@ class _SheetModalities extends StatelessWidget {
             if (constraints.maxWidth >= 280 && textScale <= 1.2) {
               return MobileGlassPill(
                 style: pillStyle,
+                surfaceStyle: GlassSurfaceStyle.solid,
                 radius: 28,
                 padding: const EdgeInsets.all(4),
                 child: LiquidModalityPills(

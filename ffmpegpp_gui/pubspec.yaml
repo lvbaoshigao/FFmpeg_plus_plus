@@ -75,6 +75,8 @@ dependency_overrides:
     path: third_party/liquid_glass_tab_bar
 
 dev_dependencies:
+  flutter_test:
+    sdk: flutter
   flutter_lints: ^6.0.0
 
 flutter:

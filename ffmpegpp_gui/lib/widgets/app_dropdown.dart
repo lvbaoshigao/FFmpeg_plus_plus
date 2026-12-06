@@ -5,10 +5,10 @@ import 'option_menu_bar.dart';
 /// 全应用统一下拉选择框。
 ///
 /// 背景：项目里同时存在 DropdownButtonFormField（系统直角菜单 + 瞬时弹出）
-/// 与 OptionMenuBar（圆角 14 浮层 + 200ms 缩放展开）两套下拉。样式统一的
+/// 与 OptionMenuBar 两套下拉。样式统一的
 /// 正确做法不是逐个改调用点，而是让所有下拉都收敛到这一个组件：
 ///
-/// * 触发钮：与工具栏/设置页一致的胶囊按钮（label 在左、当前值在右、箭头旋转）；
+/// * 触发钮：当前值与上下箭头，可随系统大字增长；
 /// * 浮层：复用 OptionMenuBar 的 Overlay 面板（圆角 / 阴影 / 缩放动画 / 键盘导航）；
 /// * 语义色：支持 AppDropdownItem.textColor / fontWeight（如硬编编码器高亮）；
 /// * 条目多时自动开启搜索（> 8 项），短选项列表不加搜索框。
@@ -51,7 +51,7 @@ class AppDropdown<T> extends StatelessWidget {
     this.items = const [],
     this.groups = const [],
     this.onChanged,
-    this.height = 36,
+    this.height = 44,
     this.expand = true,
     this.labelColor,
     this.menuWidth,
@@ -68,7 +68,7 @@ class AppDropdown<T> extends StatelessWidget {
   final List<AppDropdownGroup<T>> groups;
   final ValueChanged<T>? onChanged;
 
-  /// 触发钮高度（默认 36；紧凑工具栏可传 30~34，表单可传 40~44）。
+  /// Minimum trigger height. Shared controls retain at least a 44px hit region.
   final double height;
 
   /// Fill the available form width by default; false fits compact toolbar values.
@@ -125,7 +125,7 @@ class AppDropdown<T> extends StatelessWidget {
       children: [
         if (label != null && label!.isNotEmpty) ...[
           Padding(
-            padding: const EdgeInsets.only(left: 2),
+            padding: const EdgeInsetsDirectional.only(start: 2),
             child: Text(
               label!,
               softWrap: true,

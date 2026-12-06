@@ -573,10 +573,12 @@ class AppState extends ChangeNotifier {
       _autoDetectLocalFfmpeg();
     }
     if (_disposed) return false;
-    unawaited(recheckEnv().catchError((Object error) {
-      addLog('环境检测失败: $error', category: 'error');
-      return <String, dynamic>{'success': false};
-    }));
+    unawaited(
+      recheckEnv().catchError((Object error) {
+        addLog('环境检测失败: $error', category: 'error');
+        return <String, dynamic>{'success': false};
+      }),
+    );
     if (config.mcpEnabled) startMcpServer();
     return true;
   }
@@ -1166,10 +1168,13 @@ class AppState extends ChangeNotifier {
       bool isReferenced(String path) {
         final key = _outputPathKey(path);
         return _videos.any((v) => _outputPathKey(v.filepath) == key) ||
-            [..._tasks, ..._runInputs.values].any((task) =>
-                _outputPathKey(task.inputPath) == key ||
-                _outputPathKey(task.outputPath) == key);
+            [..._tasks, ..._runInputs.values].any(
+              (task) =>
+                  _outputPathKey(task.inputPath) == key ||
+                  _outputPathKey(task.outputPath) == key,
+            );
       }
+
       final now = DateTime.now();
 
       Future<void> purge(
@@ -1205,7 +1210,9 @@ class AppState extends ChangeNotifier {
               final len = await ent.length();
               // References can change while stat/length is pending. Removed
               // queue entries still protect files until their run has settled.
-              if (_disposed || importingMedia || isReferenced(ent.path) ||
+              if (_disposed ||
+                  importingMedia ||
+                  isReferenced(ent.path) ||
                   !((await ent.lastModified()).isBefore(now))) {
                 retained++;
                 continue;
@@ -1226,11 +1233,16 @@ class AppState extends ChangeNotifier {
         }
       }
 
-      final cacheDir = (_importCacheDirectoryForTest ?? Directory.systemTemp).path;
+      final cacheDir =
+          (_importCacheDirectoryForTest ?? Directory.systemTemp).path;
       // 本应用流式导入产生的副本（含默认输出到输入目录的产物）
       await purge(cacheDir, (n) => n.startsWith('ffmpegpp_import_'));
       // file_picker 的 SAF 缓存目录
-      await purge('$cacheDir${Platform.pathSeparator}file_picker', (n) => true, recursive: true);
+      await purge(
+        '$cacheDir${Platform.pathSeparator}file_picker',
+        (n) => true,
+        recursive: true,
+      );
       // 任务卡片缩略图（可重建）
       await purge(
         cacheDir,
@@ -2703,9 +2715,12 @@ class AppState extends ChangeNotifier {
             if (call.useVars) {
               // 变量替换放在最前面：output / output_dir / input 的统一按替换后的
               // 值做路径映射，避免「output 含 {i}、下游 input 也含 {i}」时匹配不上
-              loopParams =
-                  _substituteIterationVars(loopParams, seq, li, total)
-                      as Map<String, dynamic>;
+              loopParams = _substituteIterationVars(
+                loopParams,
+                seq,
+                li,
+                total,
+              ) as Map<String, dynamic>;
             }
             // 链式累积：本轮首条 call 的输入换成上一轮的最终产物
             if (call.accumulate && gi == 0 && carryInput != null) {
@@ -2781,12 +2796,11 @@ class AppState extends ChangeNotifier {
             action: call.action,
             params: call.useVars && call.blockId != null
                 ? _substituteIterationVars(
-                        call.params,
-                        call.loopIndexBase,
-                        0,
-                        1,
-                      )
-                      as Map<String, dynamic>
+                    call.params,
+                    call.loopIndexBase,
+                    0,
+                    1,
+                  ) as Map<String, dynamic>
                 : Map<String, dynamic>.from(call.params),
             producerId: call.producerId == null ? null : '${call.producerId}@0',
             dependencyIds: [
@@ -2862,9 +2876,9 @@ class AppState extends ChangeNotifier {
           final output = call.params[field];
           if (output is String) {
             staged.putIfAbsent(output, () {
-              final extension = File(
-                output,
-              ).uri.pathSegments.last.split('.').last;
+              final extension = File(output).uri.pathSegments.last
+                  .split('.')
+                  .last;
               return '${workspace.path}/step_${staged.length}.$extension';
             });
           }
@@ -3500,9 +3514,7 @@ class AppState extends ChangeNotifier {
     // 编码器缺失（如旧构建缺 libwebp）给出可操作的提示
     if (errMsg.contains('Encoder not found')) {
       final zh = config.language == 'zh';
-      errMsg += zh
-          ? '；当前内置 FFmpeg 缺少该格式的编码器，请更新应用或改用 PNG/JPEG'
-          : '; the bundled FFmpeg lacks this encoder — update the app or use PNG/JPEG';
+      errMsg += zh ? '；当前内置 FFmpeg 缺少该格式的编码器，请更新应用或改用 PNG/JPEG' : '; the bundled FFmpeg lacks this encoder — update the app or use PNG/JPEG';
     }
     addLog('$label失败: $errMsg', category: 'error');
     return {
@@ -3527,7 +3539,12 @@ class AppState extends ChangeNotifier {
     final label = waveform ? '音频波形图' : '音频频谱图';
     try {
       final probe = await run.run(_ffprobeBin, [
-        '-v', 'error', '-show_streams', '-show_format', '-of', 'json',
+        '-v',
+        'error',
+        '-show_streams',
+        '-show_format',
+        '-of',
+        'json',
         params['input'] as String,
       ]);
       run.throwIfCancelled();
@@ -3561,7 +3578,8 @@ class AppState extends ChangeNotifier {
       args,
       label,
       callIndex: callIndex,
-      wallTimeLimit: taskProcessWallTimeLimitForTest ?? const Duration(seconds: 600),
+      wallTimeLimit:
+          taskProcessWallTimeLimitForTest ?? const Duration(seconds: 600),
       outputByteLimit: taskProcessOutputByteLimitForTest ?? 512 * 1024 * 1024,
     );
     if (response['success'] == true) response['_actual_output'] = output;
@@ -4521,20 +4539,16 @@ class AppState extends ChangeNotifier {
         // colorize method
         switch (channel) {
           case 'r':
-            vf =
-                'colorchannelmixer=rr=1:rg=0:rb=0:gr=0:gg=0:gb=0:br=0:bg=0:bb=0';
+            vf = 'colorchannelmixer=rr=1:rg=0:rb=0:gr=0:gg=0:gb=0:br=0:bg=0:bb=0';
             break;
           case 'g':
-            vf =
-                'colorchannelmixer=rr=0:rg=0:rb=0:gr=0:gg=1:gb=0:br=0:bg=0:bb=0';
+            vf = 'colorchannelmixer=rr=0:rg=0:rb=0:gr=0:gg=1:gb=0:br=0:bg=0:bb=0';
             break;
           case 'b':
-            vf =
-                'colorchannelmixer=rr=0:rg=0:rb=0:gr=0:gg=0:gb=0:br=0:bg=0:bb=1';
+            vf = 'colorchannelmixer=rr=0:rg=0:rb=0:gr=0:gg=0:gb=0:br=0:bg=0:bb=1';
             break;
           default:
-            vf =
-                'colorchannelmixer=rr=1:rg=0:rb=0:gr=0:gg=0:gb=0:br=0:bg=0:bb=0';
+            vf = 'colorchannelmixer=rr=1:rg=0:rb=0:gr=0:gg=0:gb=0:br=0:bg=0:bb=0';
         }
       }
       final args = <String>['-y', '-i', input, '-vf', vf, output];
@@ -5146,14 +5160,12 @@ class AppState extends ChangeNotifier {
     for (var iteration = 0; iteration < total; iteration++) {
       var actual = output;
       if (head.useVars && (total > 1 || head.blockId != null)) {
-        actual =
-            _substituteIterationVars(
-                  output,
-                  head.loopIndexBase + iteration * head.loopIndexStep,
-                  iteration,
-                  total,
-                )
-                as String;
+        actual = _substituteIterationVars(
+          output,
+          head.loopIndexBase + iteration * head.loopIndexStep,
+          iteration,
+          total,
+        ) as String;
       }
       if (iteration != total - 1 && !usesVars) {
         actual = _loopPath(actual, iteration + 1);
@@ -5285,7 +5297,8 @@ class AppState extends ChangeNotifier {
     }
     final runBefore = _taskRuns[taskId];
     final signaled = await _signalTaskProcesses(taskId, pause: pause);
-    if (_disposed || !identical(runBefore, _taskRuns[taskId]) ||
+    if (_disposed ||
+        !identical(runBefore, _taskRuns[taskId]) ||
         (runBefore?.isCancelled ?? false)) {
       return false;
     }
@@ -5493,13 +5506,31 @@ class AppState extends ChangeNotifier {
     _safeNotify();
   }
 
+  /// Selects and persists one complete appearance before reporting success.
+  Future<void> setThemePreset(AppThemePreset preset) async {
+    if (_disposed) return;
+    await updateConfigAndFlush(preset.applyTo);
+  }
+
   Future<void> updateConfig(AppConfig Function(AppConfig) f) async {
     if (_disposed) return;
     var pluginsChanged = false;
     Future<void>? pluginSuspension;
     await configService.update((current) {
       final pluginsWereEnabled = current.pluginsEnabled;
+      final wasGlassAutoTuned = current.glassAutoTuned;
       final updated = f(current);
+      // The startup software-GPU fallback predates presets. Keep that one-time
+      // downgrade as a complete opaque appearance instead of a mixed theme.
+      if (!wasGlassAutoTuned &&
+          updated.glassAutoTuned &&
+          updated.glassEffect == 'none') {
+        updated.themePreset = AppThemePreset.miuix;
+      } else {
+        // Old plugins/callers may still write individual compatibility fields.
+        // They cannot leave a material override outside the selected preset.
+        updated.themePreset.applyTo(updated);
+      }
       if (pluginsWereEnabled != updated.pluginsEnabled) {
         pluginsChanged = true;
         _pluginConfigurationGeneration++;
@@ -5547,7 +5578,7 @@ class AppState extends ChangeNotifier {
     _safeNotify();
   }
 
-  /// Persists a security-sensitive import immediately and reports disk failures.
+  /// Persists a settings change immediately and reports disk failures.
   Future<void> updateConfigAndFlush(
     AppConfig Function(AppConfig) transform,
   ) async {
@@ -6208,8 +6239,7 @@ class AppState extends ChangeNotifier {
             'id': id,
             'error': {
               'code': -32000,
-              'message':
-                  'MCP file system access is disabled — enable "Allow file access" in Settings → AI',
+              'message': 'MCP file system access is disabled — enable "Allow file access" in Settings → AI',
             },
           };
         }
@@ -6404,8 +6434,7 @@ class AppState extends ChangeNotifier {
     },
     {
       'name': 'list_nodes',
-      'description':
-          'List all nodes in the current pipeline with their IDs, types, params and positions',
+      'description': 'List all nodes in the current pipeline with their IDs, types, params and positions',
       'inputSchema': {'type': 'object', 'properties': {}},
     },
     {
@@ -6420,8 +6449,7 @@ class AppState extends ChangeNotifier {
     },
     {
       'name': 'probe_video',
-      'description':
-          'Probe a video file and return its metadata (codec, resolution, duration, etc.)',
+      'description': 'Probe a video file and return its metadata (codec, resolution, duration, etc.)',
       'inputSchema': {
         'type': 'object',
         'properties': {
@@ -6442,8 +6470,7 @@ class AppState extends ChangeNotifier {
     },
     {
       'name': 'list_containers',
-      'description':
-          'List all media containers with id, name, file count and pipeline node count (read-only)',
+      'description': 'List all media containers with id, name, file count and pipeline node count (read-only)',
       'inputSchema': {'type': 'object', 'properties': {}},
     },
     {
@@ -6468,15 +6495,13 @@ class AppState extends ChangeNotifier {
     },
     {
       'name': 'add_gate',
-      'description':
-          'Add a logic gate node (and/or/not/nand/nor/const1/const0/time_trigger) to the canvas. Returns new node ID.',
+      'description': 'Add a logic gate node (and/or/not/nand/nor/const1/const0/time_trigger) to the canvas. Returns new node ID.',
       'inputSchema': {
         'type': 'object',
         'properties': {
           'type': {
             'type': 'string',
-            'description':
-                'Gate type: and, or, not, nand, nor, const1, const0, time_trigger',
+            'description': 'Gate type: and, or, not, nand, nor, const1, const0, time_trigger',
           },
           'x': {'type': 'number', 'description': 'X position (default 200)'},
           'y': {'type': 'number', 'description': 'Y position (default 200)'},
@@ -6486,8 +6511,7 @@ class AppState extends ChangeNotifier {
     },
     {
       'name': 'set_gate_params',
-      'description':
-          'Set logic gate parameters (e.g. tt_date/tt_start/tt_end for time_trigger)',
+      'description': 'Set logic gate parameters (e.g. tt_date/tt_start/tt_end for time_trigger)',
       'inputSchema': {
         'type': 'object',
         'properties': {
@@ -6504,8 +6528,7 @@ class AppState extends ChangeNotifier {
     },
     {
       'name': 'get_graph_stats',
-      'description':
-          'Get canvas statistics: node count, gate count, connection count (read-only)',
+      'description': 'Get canvas statistics: node count, gate count, connection count (read-only)',
       'inputSchema': {'type': 'object', 'properties': {}},
     },
     {

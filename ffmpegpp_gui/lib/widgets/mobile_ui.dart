@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../platform/app_platform.dart';
 import '../theme/app_control_style.dart';
+import '../theme/app_interaction_motion.dart';
 import '../theme/mobile_ui.dart';
 import 'app_icon.dart';
 import 'liquid_glass_fallback.dart' show MobileGlassFade;
@@ -30,10 +31,12 @@ class _MobileBarFade extends ImplicitlyAnimatedWidget {
     required this.opacity,
     required super.duration,
     required this.child,
+    this.foreground = false,
   }) : super(curve: Curves.easeOutCubic);
 
   final double opacity;
   final Widget child;
+  final bool foreground;
 
   @override
   AnimatedWidgetBaseState<_MobileBarFade> createState() =>
@@ -45,13 +48,11 @@ class _MobileBarFadeState extends AnimatedWidgetBaseState<_MobileBarFade> {
 
   @override
   void forEachTween(TweenVisitor<dynamic> visitor) {
-    _opacity =
-        visitor(
-              _opacity,
-              widget.opacity,
-              (value) => Tween<double>(begin: value as double),
-            )
-            as Tween<double>?;
+    _opacity = visitor(
+      _opacity,
+      widget.opacity,
+      (value) => Tween<double>(begin: value as double),
+    ) as Tween<double>?;
   }
 
   @override
@@ -63,18 +64,25 @@ class _MobileBarFadeState extends AnimatedWidgetBaseState<_MobileBarFade> {
   }
 
   @override
-  Widget build(BuildContext context) => MobileGlassFade(
-    key: const ValueKey('mobile_top_bar_normal_fade'),
-    opacity: _opacity!.evaluate(animation),
-    child: widget.child,
-  );
+  Widget build(BuildContext context) {
+    final opacity = _opacity!.evaluate(animation);
+    // A field and glyphs are foreground content. Only actual glass surfaces
+    // consume MobileGlassFade; they must stay outside opacity saveLayers.
+    return widget.foreground
+        ? Opacity(opacity: opacity, child: widget.child)
+        : MobileGlassFade(
+            key: const ValueKey('mobile_top_bar_normal_fade'),
+            opacity: opacity,
+            child: widget.child,
+          );
+  }
 }
 
 /// ═══════════════════════════════════════════════════════════════════════════
 /// 主 Tab 页统一顶栏 —— 主界面（项目页）顶栏的唯一实现。
 ///
 /// 搜索圆钮保持 44 × 44；展开时同一玻璃表面向左延展并移动到顶栏中央，
-/// 标题与其它操作渐隐。搜索内容只在展开时挂载，避免隐藏输入框抢走焦点。
+/// 标题与其它操作渐隐。首次展开后保留输入实例，隐藏时排除焦点与语义。
 ///
 /// [searchChild] 为 null 时不启用搜索层（如配置库、队列页）。
 /// ═══════════════════════════════════════════════════════════════════════════
@@ -109,26 +117,65 @@ class MobilePillTopBar extends StatefulWidget {
 }
 
 class _MobilePillTopBarState extends State<MobilePillTopBar> {
-  static const Duration _duration = Duration(milliseconds: 220);
   static const double _searchPadding = 12;
-
-  bool _keepSearchSurface = false;
+  bool _searchActivated = false;
   FocusNode? _previousFocus;
+  final _normalBarKey = GlobalKey();
+  final _stackKey = GlobalKey();
+  bool _originCapturePending = false;
+  double _searchOriginEnd = 0;
+  double _searchOriginWidth = MobileUi.pillHeight;
 
-  @override
-  void initState() {
-    super.initState();
-    _keepSearchSurface = _searchOpen;
+  // Measure only the settled normal bar after layout, never on animation ticks.
+  // This also covers a search action inside the project's multi-action group.
+  void _captureSearchOriginAfterLayout() {
+    if (_originCapturePending) return;
+    _originCapturePending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _originCapturePending = false;
+      if (!mounted || _searchOpen) return;
+      final stack = _stackKey.currentContext?.findRenderObject();
+      if (stack is! RenderBox || !stack.hasSize) return;
+      var found = false;
+      void visit(Element element) {
+        if (found) return;
+        final action = element.widget;
+        if (action is MobileGlassPillAction && action.icon == Icons.search) {
+          final box = element.findRenderObject();
+          if (box is RenderBox && box.hasSize && box.size.width > 0) {
+            final rect = MatrixUtils.transformRect(
+              box.getTransformTo(stack),
+              Offset.zero & box.size,
+            );
+            _searchOriginWidth = rect.width;
+            _searchOriginEnd = Directionality.of(context) == TextDirection.ltr
+                ? stack.size.width - rect.right
+                : rect.left;
+            found = true;
+            return;
+          }
+        }
+        element.visitChildren(visit);
+      }
+
+      _normalBarKey.currentContext?.visitChildElements(visit);
+    });
   }
 
   bool get _searchOpen => widget.searchChild != null && widget.searching;
 
   @override
-  void didUpdateWidget(covariant MobilePillTopBar oldWidget) {
+  void initState() {
+    super.initState();
+    _searchActivated = _searchOpen;
+  }
+
+  @override
+  void didUpdateWidget(MobilePillTopBar oldWidget) {
     super.didUpdateWidget(oldWidget);
     final wasOpen = oldWidget.searchChild != null && oldWidget.searching;
     if (_searchOpen && !wasOpen) {
-      _keepSearchSurface = true;
+      _searchActivated = true;
       _previousFocus = FocusManager.instance.primaryFocus;
     } else if (!_searchOpen && wasOpen) {
       final previous = _previousFocus;
@@ -136,28 +183,13 @@ class _MobilePillTopBarState extends State<MobilePillTopBar> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted &&
             !_searchOpen &&
-            previous != null &&
-            previous.context != null &&
-            previous.canRequestFocus) {
+            previous?.context != null &&
+            previous!.canRequestFocus) {
           previous.requestFocus();
         }
       });
     }
-    if (widget.searchChild == null) {
-      _keepSearchSurface = false;
-    }
-  }
-
-  void _finishSearchTransition() {
-    if (_searchOpen || !_keepSearchSurface) {
-      return;
-    }
-    // A zero-duration transition can finish while LayoutBuilder is updating.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !_searchOpen && _keepSearchSurface) {
-        setState(() => _keepSearchSurface = false);
-      }
-    });
+    if (widget.searchChild == null) _searchActivated = false;
   }
 
   @override
@@ -166,9 +198,10 @@ class _MobilePillTopBarState extends State<MobilePillTopBar> {
     final safe = MediaQuery.paddingOf(context);
     final search = widget.searchChild;
     final searchOpen = _searchOpen;
-    final duration = MediaQuery.disableAnimationsOf(context)
+    final reduced = AppInteractionMotion.reduceMotionOf(context);
+    final duration = reduced
         ? Duration.zero
-        : _duration;
+        : AppInteractionMotion.stateDuration;
     final singleAction = widget.actions.length == 1
         ? widget.actions.single
         : null;
@@ -176,18 +209,11 @@ class _MobilePillTopBarState extends State<MobilePillTopBar> {
         search != null &&
         singleAction is MobileGlassPillAction &&
         singleAction.icon == Icons.search;
-
-    final titleContent = DefaultTextStyle.merge(
-      style: MobileUi.titleStyle(context),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      child: widget.title,
-    );
-    final barPadding = EdgeInsets.only(
-      right: standaloneSearch ? MobileUi.pillHeight + MobileUi.pillGap : 0,
-    );
     final normal = Padding(
-      padding: barPadding,
+      key: _normalBarKey,
+      padding: EdgeInsetsDirectional.only(
+        end: standaloneSearch ? MobileUi.pillHeight + MobileUi.pillGap : 0,
+      ),
       child: SizedBox(
         height: height,
         child: MobilePillBarLayout(
@@ -198,7 +224,12 @@ class _MobilePillTopBarState extends State<MobilePillTopBar> {
               horizontal: MobileUi.titlePillPadH,
             ),
             pressable: true,
-            child: titleContent,
+            child: DefaultTextStyle.merge(
+              style: MobileUi.titleStyle(context),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              child: widget.title,
+            ),
           ),
           actions: standaloneSearch ? const [] : widget.actions,
           forceCollapsed: searchOpen,
@@ -206,7 +237,6 @@ class _MobilePillTopBarState extends State<MobilePillTopBar> {
         ),
       ),
     );
-
     return Padding(
       padding: EdgeInsets.fromLTRB(
         safe.left + MobileUi.barInsetH,
@@ -218,15 +248,14 @@ class _MobilePillTopBarState extends State<MobilePillTopBar> {
           ? normal
           : LayoutBuilder(
               builder: (context, constraints) {
-                final screenWidth = math.max(
-                  0.0,
-                  MediaQuery.sizeOf(context).width -
-                      safe.horizontal -
-                      MobileUi.barInsetH * 2,
-                );
                 final availableWidth = math.min(
                   constraints.maxWidth,
-                  screenWidth,
+                  math.max(
+                    0.0,
+                    MediaQuery.sizeOf(context).width -
+                        safe.horizontal -
+                        MobileUi.barInsetH * 2,
+                  ),
                 );
                 final contentWidth = search is MobileSearchPill
                     ? search.width
@@ -238,9 +267,94 @@ class _MobilePillTopBarState extends State<MobilePillTopBar> {
                     contentWidth + _searchPadding * 2,
                   ),
                 );
+                if (!searchOpen && !standaloneSearch) {
+                  _captureSearchOriginAfterLayout();
+                }
                 final collapsedWidth = math.min(
-                  MobileUi.pillHeight,
+                  standaloneSearch ? MobileUi.pillHeight : _searchOriginWidth,
                   availableWidth,
+                );
+                final collapsedEnd = standaloneSearch
+                    ? 0.0
+                    : _searchOriginEnd.clamp(
+                        0.0,
+                        availableWidth - collapsedWidth,
+                      );
+                // Cache this subtree while geometry ticks. Neither the field nor its
+                // material is replaced on close, resize, or interrupted transitions.
+                final searchSurface = MobileGlassPill(
+                  key: const ValueKey('mobile_search_surface'),
+                  radius: height / 2,
+                  height: height,
+                  padding: EdgeInsets.zero,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ExcludeFocus(
+                        excluding: searchOpen,
+                        child: ExcludeSemantics(
+                          excluding: searchOpen,
+                          child: IgnorePointer(
+                            ignoring: searchOpen,
+                            child: _MobileBarFade(
+                              key: const ValueKey(
+                                'mobile_search_collapsed_icon',
+                              ),
+                              foreground: true,
+                              opacity: searchOpen ? 0 : 1,
+                              duration: duration,
+                              child: Center(
+                                child: standaloneSearch
+                                    ? singleAction
+                                    : AppIcon(
+                                        Icons.search,
+                                        size: MobileUi.actionIconSize,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurface,
+                                      ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      ExcludeFocus(
+                        excluding: !searchOpen,
+                        child: ExcludeSemantics(
+                          excluding: !searchOpen,
+                          child: IgnorePointer(
+                            ignoring: !searchOpen,
+                            child: ClipRect(
+                              child: OverflowBox(
+                                alignment: AlignmentDirectional.centerEnd,
+                                minWidth: expandedWidth,
+                                maxWidth: expandedWidth,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: _searchPadding,
+                                  ),
+                                  child: _MobileBarFade(
+                                    key: const ValueKey(
+                                      'mobile_search_content',
+                                    ),
+                                    foreground: true,
+                                    opacity: searchOpen ? 1 : 0,
+                                    duration: duration,
+                                    child: _MobileSearchActivity(
+                                      active: searchOpen,
+                                      child: _searchActivated
+                                          ? search
+                                          : const SizedBox.shrink(),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 );
                 return Align(
                   alignment: Alignment.topCenter,
@@ -248,6 +362,7 @@ class _MobilePillTopBarState extends State<MobilePillTopBar> {
                   child: SizedBox(
                     width: availableWidth,
                     child: Stack(
+                      key: _stackKey,
                       clipBehavior: Clip.none,
                       children: [
                         ExcludeFocus(
@@ -265,98 +380,33 @@ class _MobilePillTopBarState extends State<MobilePillTopBar> {
                             ),
                           ),
                         ),
-                        AnimatedPositioned(
-                          key: const ValueKey('mobile_search_position'),
-                          duration: duration,
-                          curve: Curves.easeOutCubic,
-                          top: 0,
-                          right: searchOpen
-                              ? (availableWidth - expandedWidth) / 2
-                              : 0,
-                          width: searchOpen ? expandedWidth : collapsedWidth,
-                          height: height,
-                          onEnd: _finishSearchTransition,
-                          child: Offstage(
-                            offstage:
-                                !standaloneSearch &&
-                                !searchOpen &&
-                                (duration == Duration.zero ||
-                                    !_keepSearchSurface),
-                            child: MobileGlassPill(
-                              key: const ValueKey('mobile_search_surface'),
-                              radius: height / 2,
+                        AppInteractionTransition(
+                          value: searchOpen ? 1 : 0,
+                          spring: AppInteractionMotion.searchSpring,
+                          child: searchSurface,
+                          builder: (context, value, child) {
+                            final progress = value.clamp(0.0, 1.0);
+                            return PositionedDirectional(
+                              key: const ValueKey('mobile_search_position'),
+                              top: 0,
+                              end:
+                                  collapsedEnd +
+                                  ((availableWidth - expandedWidth) / 2 -
+                                          collapsedEnd) *
+                                      progress,
+                              width:
+                                  collapsedWidth +
+                                  (expandedWidth - collapsedWidth) * progress,
                               height: height,
-                              padding: EdgeInsets.zero,
-                              // Keep glass outside opacity layers so its backdrop stays live.
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  ExcludeFocus(
-                                    excluding: searchOpen,
-                                    child: ExcludeSemantics(
-                                      excluding: searchOpen,
-                                      child: IgnorePointer(
-                                        ignoring: searchOpen,
-                                        child: AnimatedOpacity(
-                                          key: const ValueKey(
-                                            'mobile_search_collapsed_icon',
-                                          ),
-                                          opacity: searchOpen ? 0 : 1,
-                                          duration: duration,
-                                          child: Center(
-                                            child: standaloneSearch
-                                                ? MergeSemantics(
-                                                    key: const ValueKey(
-                                                      'mobile_search_action_semantics',
-                                                    ),
-                                                    child: Semantics(
-                                                      button: true,
-                                                      child: singleAction,
-                                                    ),
-                                                  )
-                                                : AppIcon(
-                                                    Icons.search,
-                                                    size:
-                                                        MobileUi.actionIconSize,
-                                                    color: Theme.of(
-                                                      context,
-                                                    ).colorScheme.onSurface,
-                                                  ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  IgnorePointer(
-                                    ignoring: !searchOpen,
-                                    child: ClipRect(
-                                      child: OverflowBox(
-                                        alignment: Alignment.centerRight,
-                                        minWidth: expandedWidth,
-                                        maxWidth: expandedWidth,
-                                        child: Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: _searchPadding,
-                                          ),
-                                          child: AnimatedOpacity(
-                                            key: const ValueKey(
-                                              'mobile_search_content',
-                                            ),
-                                            opacity: searchOpen ? 1 : 0,
-                                            duration: duration,
-                                            curve: Curves.easeOutCubic,
-                                            child: searchOpen
-                                                ? search
-                                                : const SizedBox.shrink(),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
+                              child: Offstage(
+                                offstage:
+                                    !standaloneSearch &&
+                                    !searchOpen &&
+                                    progress <= 0.0001,
+                                child: child!,
                               ),
-                            ),
-                          ),
+                            );
+                          },
                         ),
                       ],
                     ),
@@ -366,6 +416,15 @@ class _MobilePillTopBarState extends State<MobilePillTopBar> {
             ),
     );
   }
+}
+
+class _MobileSearchActivity extends InheritedWidget {
+  const _MobileSearchActivity({required this.active, required super.child});
+  final bool active;
+
+  @override
+  bool updateShouldNotify(_MobileSearchActivity oldWidget) =>
+      active != oldWidget.active;
 }
 
 /// ═══════════════════════════════════════════════════════════════════════════
@@ -401,16 +460,24 @@ class _MobileSearchPillState extends State<MobileSearchPill> {
   final _localFocus = FocusNode(debugLabel: 'Mobile search');
   FocusNode get _fieldFocus => widget.focusNode ?? _localFocus;
 
+  bool _active = false;
+
   @override
-  void initState() {
-    super.initState();
-    // FocusScope.autofocus leaves an already focused control active. Opening
-    // search explicitly moves focus to the newly mounted field.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _fieldFocus.requestFocus();
-      }
-    });
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final active =
+        context
+            .dependOnInheritedWidgetOfExactType<_MobileSearchActivity>()
+            ?.active ??
+        true;
+    if (active && !_active) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _active && _fieldFocus.canRequestFocus) {
+          _fieldFocus.requestFocus();
+        }
+      });
+    }
+    _active = active;
   }
 
   @override
@@ -457,7 +524,11 @@ class _MobileSearchPillState extends State<MobileSearchPill> {
                 focusNode: _fieldFocus,
                 style: TextStyle(fontSize: 14, color: scheme.onSurface),
                 cursorColor: scheme.onSurfaceVariant,
+                textAlignVertical: TextAlignVertical.center,
                 decoration: InputDecoration(
+                  // The pill owns its height. Inheriting a form field minimum
+                  // here moves collapsed text away from the row center.
+                  constraints: const BoxConstraints(minHeight: 0),
                   hintText: widget.hint,
                   hintStyle: TextStyle(
                     color: scheme.onSurfaceVariant,
@@ -517,15 +588,13 @@ class MobilePillTab {
 /// * 配置库「节点编辑器 / 快捷配置」自绘 Container + AnimatedPositioned；
 /// * 日志页用 Material [FilterChip]（与应用药丸语言完全脱节）。
 ///
-/// 等宽排布，选中项由 240ms easeOutCubic 的圆角指示器承载；外壳跟随
+/// 等宽排布，选中项由可中断弹簧胶囊承载，文字同步过渡；外壳跟随
 /// 「顶部药丸样式」（pillStyle 四值）。
 /// ═══════════════════════════════════════════════════════════════════════════
 class MobileSegmentedPills extends StatelessWidget {
   final List<MobilePillTab> tabs;
   final int selectedIndex;
   final ValueChanged<int> onSelected;
-
-  /// 外壳圆角（默认 24，配 4px 内边距）
   final double radius;
   final EdgeInsetsGeometry margin;
 
@@ -545,49 +614,48 @@ class MobileSegmentedPills extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     if (tabs.isEmpty) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
     final index = selectedIndex.clamp(0, tabs.length - 1);
-
-    return Container(
-      margin: margin,
+    final controlHeight = isMobilePlatform
+        ? math.max(44.0, MediaQuery.textScalerOf(context).scale(32))
+        : 32.0;
+    return Padding(
+      padding: margin,
       child: MobileGlassPill(
         radius: radius,
         padding: const EdgeInsets.all(4),
         child: LayoutBuilder(
-          builder: (ctx, cons) {
-            final w = cons.maxWidth;
-            final itemW = w / tabs.length;
-            final controlHeight = isMobilePlatform
-                ? math.max(44.0, MediaQuery.textScalerOf(context).scale(32))
-                : 32.0;
-            // Keep mobile targets at least 44dp and grow with large system text.
+          builder: (context, constraints) {
+            final itemWidth = constraints.maxWidth / tabs.length;
             return SizedBox(
               height: controlHeight,
-              // 关键：Stack 默认 alignment 是 topStart，非定位的 Row 只拿 loose 约束、
-              // 按自身内容高度（约 18px）贴在 32px 盒子顶部 —— 文字中心因此比指示器
-              // 中心高约 7px，下方留白大于上方，看起来就是「选项文字偏上」。
-              // 显式 center 让内容行与 32px 高的指示器同心。
               child: Stack(
                 alignment: Alignment.center,
                 children: [
-                  // 滑动指示器：随选中项在等宽分区之间平滑移动
-                  AnimatedPositioned(
-                    curve: Curves.easeOutCubic,
-                    duration: MediaQuery.disableAnimationsOf(context)
-                        ? Duration.zero
-                        : const Duration(milliseconds: 240),
-                    top: 0,
-                    bottom: 0,
-                    left: index * itemW,
-                    width: itemW,
-                    child: AppControlSurface(
-                      selected: true,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(20),
+                  AppInteractionTransition(
+                    value: index.toDouble(),
+                    spring: AppInteractionMotion.selectionSpring,
+                    child: IgnorePointer(
+                      child: AppControlSurface(
+                        key: const ValueKey('mobile_segmented_indicator'),
+                        selected: true,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: const SizedBox.expand(),
                       ),
-                      child: const SizedBox.expand(),
                     ),
+                    builder: (context, position, child) =>
+                        PositionedDirectional(
+                          top: 0,
+                          bottom: 0,
+                          start:
+                              position.clamp(0.0, tabs.length - 1.0) *
+                              itemWidth,
+                          width: itemWidth,
+                          child: child!,
+                        ),
                   ),
                   Row(
                     children: [
@@ -603,64 +671,75 @@ class MobileSegmentedPills extends StatelessWidget {
                                 : '${tabs[i].label}, ${tabs[i].badge}',
                             onTap: () => onSelected(i),
                             excludeSemantics: true,
-                            child: Material(
-                              type: MaterialType.transparency,
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(20),
-                                onTap: () => onSelected(i),
-                                child: SizedBox(
-                                  height: controlHeight,
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                    ),
-                                    child: Row(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: [
-                                        if (tabs[i].icon != null) ...[
-                                          AppIcon(
-                                            tabs[i].icon,
-                                            size: 15,
-                                            color: i == index
-                                                ? scheme.primary
-                                                : scheme.outline,
-                                          ),
-                                          const SizedBox(width: 6),
-                                        ],
-                                        Flexible(
-                                          child: Text(
-                                            tabs[i].label,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w600,
-                                              color: i == index
-                                                  ? scheme.primary
-                                                  : scheme.outline,
+                            child: AppControl(
+                              onTap: () => onSelected(i),
+                              pressMotion: true,
+                              pressedScale: 0.97,
+                              excludeFromSemantics: true,
+                              borderRadius: BorderRadius.circular(20),
+                              child: SizedBox(
+                                height: controlHeight,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                  child: AppInteractionTransition(
+                                    value: i == index ? 1 : 0,
+                                    duration:
+                                        AppInteractionMotion.stateDuration,
+                                    builder: (context, value, child) {
+                                      final selected = value.clamp(0.0, 1.0);
+                                      final foreground = Color.lerp(
+                                        scheme.onSurfaceVariant,
+                                        scheme.primary,
+                                        selected,
+                                      )!;
+                                      return Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          if (tabs[i].icon != null) ...[
+                                            AppIcon(
+                                              tabs[i].icon,
+                                              size: 15,
+                                              color: foreground,
+                                            ),
+                                            const SizedBox(width: 6),
+                                          ],
+                                          Flexible(
+                                            child: Text(
+                                              tabs[i].label,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.lerp(
+                                                  FontWeight.w500,
+                                                  FontWeight.w600,
+                                                  selected,
+                                                ),
+                                                color: foreground,
+                                              ),
                                             ),
                                           ),
-                                        ),
-                                        if (tabs[i].badge != null) ...[
-                                          const SizedBox(width: 5),
-                                          Text(
-                                            tabs[i].badge!,
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w600,
-                                              color: i == index
-                                                  ? scheme.primary.withAlpha(
-                                                      200,
-                                                    )
-                                                  : scheme.outline.withAlpha(
-                                                      140,
-                                                    ),
+                                          if (tabs[i].badge != null) ...[
+                                            const SizedBox(width: 5),
+                                            Flexible(
+                                              child: Text(
+                                                tabs[i].badge!,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: foreground,
+                                                ),
+                                              ),
                                             ),
-                                          ),
+                                          ],
                                         ],
-                                      ],
-                                    ),
+                                      );
+                                    },
                                   ),
                                 ),
                               ),

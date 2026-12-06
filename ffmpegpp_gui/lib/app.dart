@@ -31,7 +31,6 @@ import 'theme/app_semantic_colors.dart';
 import 'theme/app_strings.dart';
 import 'theme/app_text_scale.dart';
 import 'theme/app_theme.dart';
-import 'theme/mobile_visual_theme.dart';
 import 'widgets/app_alert_dialog.dart';
 import 'widgets/crash_report_host.dart';
 import 'widgets/desktop_resize_scope.dart';
@@ -253,8 +252,7 @@ class _FfmpegppAppState extends State<FfmpegppApp> with WidgetsBindingObserver {
         initialized: s.initialized,
         useDynamicColor: isAndroidPlatform && s.config.useDynamicColor,
         predictiveBack: isAndroidPlatform && s.config.predictiveBack,
-        glassEffect: s.config.glassEffect,
-        mobileTheme: s.config.mobileTheme,
+        themePreset: s.config.themePreset,
         monetSeed: _monetSeed,
       ),
       builder: (context, k, _) {
@@ -262,17 +260,6 @@ class _FfmpegppAppState extends State<FfmpegppApp> with WidgetsBindingObserver {
         final dynamicSeed = k.useDynamicColor
             ? (k.monetSeed ?? k.themeColor)
             : null;
-        final mobileVisual = resolveMobileVisualTheme(
-          k.mobileTheme,
-          isMobile: isMobilePlatform,
-        );
-        // 必须走 applyTo，而不是「只把扩展塞进 extensions」：applyTo 才会把
-        // surface / surfaceContainer* 换成中性灰，并同步 dialog / popupMenu /
-        // bottomSheet 的底色。旧写法只在 extensions 里挂了一个 enabled 标记，
-        // 主题层没有任何可见变化 —— 这就是「切到 ZeroUI 大部分界面纹丝不动」
-        // 的根因（全站只有 AI 面板、移动 AI 弹层、下拉浮层自己调了 applyTo）。
-        ThemeData withMobileVisual(ThemeData base) =>
-            mobileVisual.enabled ? mobileVisual.applyTo(base) : base;
         return MaterialApp(
           key: const ValueKey('app'),
           title: 'FFmpeg++',
@@ -288,29 +275,25 @@ class _FfmpegppAppState extends State<FfmpegppApp> with WidgetsBindingObserver {
             GlobalWidgetsLocalizations.delegate,
             GlobalCupertinoLocalizations.delegate,
           ],
-          theme: withMobileVisual(
-            AppTheme.light(
-              seedColor: k.themeColor,
-              useThemeColor: k.useThemeColor,
-              fontFamily: k.fontFamily,
-              fontSize: k.fontSize,
-              fontWeight: k.fontWeight,
-              dynamicSeed: dynamicSeed,
-              predictiveBack: k.predictiveBack,
-              glassEffect: k.glassEffect,
-            ),
+          theme: AppTheme.light(
+            seedColor: k.themeColor,
+            useThemeColor: k.useThemeColor,
+            fontFamily: k.fontFamily,
+            fontSize: k.fontSize,
+            fontWeight: k.fontWeight,
+            dynamicSeed: dynamicSeed,
+            predictiveBack: k.predictiveBack,
+            themePreset: k.themePreset,
           ),
-          darkTheme: withMobileVisual(
-            AppTheme.dark(
-              seedColor: k.themeColor,
-              useThemeColor: k.useThemeColor,
-              fontFamily: k.fontFamily,
-              fontSize: k.fontSize,
-              fontWeight: k.fontWeight,
-              dynamicSeed: dynamicSeed,
-              predictiveBack: k.predictiveBack,
-              glassEffect: k.glassEffect,
-            ),
+          darkTheme: AppTheme.dark(
+            seedColor: k.themeColor,
+            useThemeColor: k.useThemeColor,
+            fontFamily: k.fontFamily,
+            fontSize: k.fontSize,
+            fontWeight: k.fontWeight,
+            dynamicSeed: dynamicSeed,
+            predictiveBack: k.predictiveBack,
+            themePreset: k.themePreset,
           ),
           themeMode: k.darkMode ? ThemeMode.dark : ThemeMode.light,
           // 禁用 Android 12+ 的「拉伸过滚动」效果：它在 Impeller 下用
@@ -400,8 +383,7 @@ class _ThemeKey {
   final bool initialized;
   final bool useDynamicColor;
   final bool predictiveBack;
-  final String glassEffect;
-  final String mobileTheme;
+  final AppThemePreset themePreset;
   final int? monetSeed;
   const _ThemeKey({
     required this.lang,
@@ -415,8 +397,7 @@ class _ThemeKey {
     required this.initialized,
     required this.useDynamicColor,
     required this.predictiveBack,
-    required this.glassEffect,
-    required this.mobileTheme,
+    required this.themePreset,
     required this.monetSeed,
   });
 
@@ -434,8 +415,7 @@ class _ThemeKey {
       other.initialized == initialized &&
       other.useDynamicColor == useDynamicColor &&
       other.predictiveBack == predictiveBack &&
-      other.glassEffect == glassEffect &&
-      other.mobileTheme == mobileTheme &&
+      other.themePreset == themePreset &&
       other.monetSeed == monetSeed;
 
   @override
@@ -451,8 +431,7 @@ class _ThemeKey {
     initialized,
     useDynamicColor,
     predictiveBack,
-    glassEffect,
-    mobileTheme,
+    themePreset,
     monetSeed,
   );
 }

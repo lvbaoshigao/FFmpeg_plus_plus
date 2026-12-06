@@ -11,6 +11,7 @@ import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
 import '../theme/app_design_tokens.dart';
 import '../theme/app_neutral_surface.dart';
+import '../theme/app_surface_style.dart';
 import '../theme/mobile_visual_theme.dart';
 import 'desktop_resize_scope.dart';
 import 'liquid_glass_fallback.dart';
@@ -32,7 +33,7 @@ class SurfaceStyle {
   static const List<String> all = [theme, liquid, blur, gray];
 
   /// Maps the persisted legacy `none` value to its opaque theme-colored surface.
-  static String normalize(String style) => style == 'none' ? theme : style;
+  static String normalize(String style) => AppSurfaceTheme.normalize(style);
 }
 
 /// Compatibility frosted material for a floating functional panel.
@@ -219,17 +220,16 @@ class _CardGlassKey {
 
 /// 应用统一卡片容器 —— 接管「设置 / 项目 / 处理队列 / 配置库」的卡片样式。
 ///
-/// Resolves the saved liquid / blur / theme / gray appearance by default.
-/// Explicit solid surfaces, the no-glass preference and accessibility settings
-/// retain an opaque fallback. Nested inputs use a solid scope so they do not
-/// add another refractive layer inside a glass card. No preference is rewritten.
+/// Content uses an opaque reading surface by default. Saved theme / gray colors
+/// still apply, while optical compatibility demos can explicitly opt into glass.
+/// Nested inputs inherit solid material and never add a second refractive layer.
 class AppCard extends StatefulWidget {
   final Widget child;
 
   /// 表面样式（SurfaceStyle 四值之一）
   final String style;
 
-  /// Set solid explicitly for content that needs a fixed reading surface.
+  /// Solid is the content default; glass requires an explicit compatibility opt-in.
   final glass.GlassSurfaceStyle surfaceStyle;
   final double radius;
   final EdgeInsetsGeometry? padding;
@@ -247,7 +247,7 @@ class AppCard extends StatefulWidget {
     required this.child,
     required this.style,
     this.radius = AppDesignTokens.cardRadius,
-    this.surfaceStyle = glass.GlassSurfaceStyle.glass,
+    this.surfaceStyle = glass.GlassSurfaceStyle.solid,
     this.padding,
     this.margin,
     this.onTap,
@@ -324,7 +324,11 @@ class _AppCardState extends State<AppCard> {
         style == SurfaceStyle.liquid || style == SurfaceStyle.blur;
     final highContrast = MediaQuery.highContrastOf(context);
     final accessibility = glass.GlassAccessibilityData.of(context);
-    final opaqueFallback = highContrast || accessibility.reduceTransparency;
+    final opaqueFallback =
+        highContrast ||
+        accessibility.reduceTransparency ||
+        accessibility.reduceMotion ||
+        MediaQuery.disableAnimationsOf(context);
     final bool solidStyle =
         widget.surfaceStyle == glass.GlassSurfaceStyle.solid ||
         !glassStyle ||
@@ -345,11 +349,7 @@ class _AppCardState extends State<AppCard> {
     final neutralContent = MobileVisualTheme.of(context).enabled
         ? AppNeutralSurface.card(scheme.brightness)
         : AppDesignTokens.content(scheme.brightness);
-    final Color solidBase = opaqueFallback
-        ? neutralContent
-        : style == SurfaceStyle.gray
-        ? AppNeutralSurface.card(scheme.brightness)
-        : style == SurfaceStyle.theme
+    final Color solidBase = !opaqueFallback && style == SurfaceStyle.theme
         ? accent
         : neutralContent;
     // Gradients belong only to explicit theme cards or opt-in tinted glass.

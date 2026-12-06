@@ -3,6 +3,8 @@ import 'package:flutter/services.dart'
 import 'package:material_ui/material_ui.dart';
 
 import 'app_accent_surface.dart';
+import 'app_design_tokens.dart';
+import 'app_interaction_motion.dart';
 import 'app_press_feedback.dart';
 
 /// Filled controls have a quiet face; navigation and menu rows stay transparent.
@@ -70,7 +72,11 @@ abstract final class AppControlStyle {
       shape: WidgetStatePropertyAll(
         icon
             ? const CircleBorder()
-            : RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            : RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(
+                  AppDesignTokens.controlRadius,
+                ),
+              ),
       ),
       overlayColor: AppPressFeedback.overlayColor(scheme),
       // Material owns the fill and border. Only the keyboard focus ring is
@@ -104,29 +110,44 @@ abstract final class AppControlStyle {
     BuildContext context,
     Set<WidgetState> states,
     Widget? child,
-  ) => _nativeBackground(states, child, AppControlAppearance.surface);
+  ) => _nativeBackground(context, states, child, AppControlAppearance.surface);
 
   static Widget flatBackgroundBuilder(
     BuildContext context,
     Set<WidgetState> states,
     Widget? child,
-  ) => _nativeBackground(states, child, AppControlAppearance.flat);
+  ) => _nativeBackground(context, states, child, AppControlAppearance.flat);
 
   static Widget _nativeBackground(
+    BuildContext context,
     Set<WidgetState> states,
     Widget? child,
     AppControlAppearance appearance,
-  ) => AppControlSurface(
-    inheritMaterial: true,
-    overlay: true,
-    appearance: appearance,
-    pressed: states.contains(WidgetState.pressed),
-    selected: states.contains(WidgetState.selected),
-    hovered: states.contains(WidgetState.hovered),
-    focused: states.contains(WidgetState.focused),
-    enabled: !states.contains(WidgetState.disabled),
-    child: child ?? const SizedBox.shrink(),
-  );
+  ) {
+    final surface = AppControlSurface(
+      inheritMaterial: true,
+      overlay: true,
+      appearance: appearance,
+      pressed: states.contains(WidgetState.pressed),
+      selected: states.contains(WidgetState.selected),
+      hovered: states.contains(WidgetState.hovered),
+      focused: states.contains(WidgetState.focused),
+      enabled: !states.contains(WidgetState.disabled),
+      child: child ?? const SizedBox.shrink(),
+    );
+    // Native menu rows use ink and focus feedback; only their trigger is tactile.
+    if (context.findAncestorWidgetOfExactType<MenuItemButton>() != null ||
+        context.findAncestorWidgetOfExactType<SubmenuButton>() != null) {
+      return surface;
+    }
+    // The native Material and its hit target stay owned by the button. Its
+    // backgroundBuilder animates the label, preserving semantic color overrides.
+    return AppPressMotion(
+      pressed: states.contains(WidgetState.pressed),
+      enabled: !states.contains(WidgetState.disabled),
+      child: surface,
+    );
+  }
 }
 
 /// Paint-only surface: no padding, hit target, semantics or layout changes.
@@ -177,7 +198,7 @@ class AppControlSurface extends StatelessWidget {
     // Native ink owns hover/press animation. Quiet controls have no surface
     // painter at all, and existing glass/material faces are never painted twice.
     // Keep the wrapper stable so focus changes cannot remount a stateful child.
-    return CustomPaint(
+    return _ControlFocusPaint(
       painter: paintsFace
           ? _ControlSurfacePainter(
               fill: fill,
@@ -211,6 +232,70 @@ class AppControlSurface extends StatelessWidget {
       child: child,
     );
   }
+}
+
+/// Keeps focus visible for keyboard input without turning a touched button into
+/// a field-like outlined control. Only the currently focused painter listens.
+class _ControlFocusPaint extends StatefulWidget {
+  const _ControlFocusPaint({
+    required this.child,
+    this.painter,
+    this.foregroundPainter,
+  });
+
+  final Widget child;
+  final CustomPainter? painter;
+  final CustomPainter? foregroundPainter;
+
+  @override
+  State<_ControlFocusPaint> createState() => _ControlFocusPaintState();
+}
+
+class _ControlFocusPaintState extends State<_ControlFocusPaint> {
+  bool _listening = false;
+
+  void _highlightChanged(FocusHighlightMode mode) => setState(() {});
+
+  void _syncListener() {
+    final listen = widget.foregroundPainter != null;
+    if (_listening == listen) return;
+    _listening = listen;
+    if (listen) {
+      FocusManager.instance.addHighlightModeListener(_highlightChanged);
+    } else {
+      FocusManager.instance.removeHighlightModeListener(_highlightChanged);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _syncListener();
+  }
+
+  @override
+  void didUpdateWidget(_ControlFocusPaint oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncListener();
+  }
+
+  @override
+  void dispose() {
+    if (_listening) {
+      FocusManager.instance.removeHighlightModeListener(_highlightChanged);
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    painter: widget.painter,
+    foregroundPainter:
+        FocusManager.instance.highlightMode == FocusHighlightMode.traditional
+        ? widget.foregroundPainter
+        : null,
+    child: widget.child,
+  );
 }
 
 /// Preserves native segment gestures while supplying keyboard focus feedback.
@@ -327,6 +412,8 @@ class AppControl extends StatefulWidget {
     this.canRequestFocus = true,
     this.enableFeedback = true,
     this.overlayColor,
+    this.pressMotion,
+    this.pressedScale = 0.96,
   });
 
   final Widget child;
@@ -349,6 +436,10 @@ class AppControl extends StatefulWidget {
   final bool canRequestFocus;
   final bool enableFeedback;
   final WidgetStateProperty<Color?>? overlayColor;
+
+  /// Defaults to filled controls. Flat rows retain their native highlight.
+  final bool? pressMotion;
+  final double pressedScale;
 
   @override
   State<AppControl> createState() => _AppControlState();
@@ -402,18 +493,31 @@ class _AppControlState extends State<AppControl> {
               widget.overlayColor ?? AppPressFeedback.overlayColor(scheme),
           child: ValueListenableBuilder<Set<WidgetState>>(
             valueListenable: _states,
-            builder: (context, states, child) => AppControlSurface(
-              shape: shape is OutlinedBorder ? shape : const StadiumBorder(),
-              color: widget.color,
-              overlay: widget.overlay,
-              appearance: widget.appearance,
-              selected: widget.selected,
-              enabled: enabled,
-              pressed: states.contains(WidgetState.pressed),
-              hovered: states.contains(WidgetState.hovered),
-              focused: states.contains(WidgetState.focused),
-              child: child!,
-            ),
+            builder: (context, states, child) {
+              final surface = AppControlSurface(
+                shape: shape is OutlinedBorder ? shape : const StadiumBorder(),
+                color: widget.color,
+                overlay: widget.overlay,
+                appearance: widget.appearance,
+                selected: widget.selected,
+                enabled: enabled,
+                pressed: states.contains(WidgetState.pressed),
+                hovered: states.contains(WidgetState.hovered),
+                focused: states.contains(WidgetState.focused),
+                child: child!,
+              );
+              final motion =
+                  widget.pressMotion ??
+                  widget.appearance == AppControlAppearance.surface;
+              return motion
+                  ? AppPressMotion(
+                      pressed: states.contains(WidgetState.pressed),
+                      enabled: enabled,
+                      pressedScale: widget.pressedScale,
+                      child: surface,
+                    )
+                  : surface;
+            },
             child: widget.child,
           ),
         ),

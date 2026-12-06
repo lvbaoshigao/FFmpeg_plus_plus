@@ -61,7 +61,6 @@ import '../widgets/mobile_top_bar.dart';
 import '../widgets/mobile_ui.dart';
 import '../widgets/option_menu_bar.dart';
 import '../widgets/selection_highlight.dart';
-import '../widgets/theme_color_picker.dart';
 import '../widgets/toast.dart';
 import '../widgets/wallpaper_background.dart';
 // Linux CSD（自绘窗口修饰）：二级 / 三级全屏路由页统一套 WindowChrome，
@@ -619,24 +618,29 @@ class _SettingsPageState extends State<SettingsPage> {
           title: (s) => s.cardTheme,
           icon: Icons.brightness_6_outlined,
           keywords: [
-            '深色',
-            '暗色',
-            '浅色',
+            '主题',
+            '外观',
+            '预设',
+            '液态玻璃',
+            '柔和磨砂',
+            '简洁实心',
+            'miuix',
+            'liquid',
+            'frosted',
+            'solid',
+            'preset',
+            'theme',
             'dark',
             'light',
-            'mode',
-            '模式',
-            '主题色',
-            '强调色',
-            '颜色',
-            'accent',
-            'color',
-            'theme',
-            '动态取色',
-            'monet',
-            'dynamic',
-            '渐变',
-            'gradient',
+            '深色',
+            '浅色',
+            '菜单',
+            '下拉菜单',
+            '药丸',
+            '按钮',
+            'dropdown',
+            'pill',
+            'button',
           ],
           build: _buildTheme,
         ),
@@ -678,78 +682,32 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
         _CardDef(
           id: 'surfaceStyle',
-          title: (s) => s.isZh ? '界面材质与动效' : 'Surfaces & effects',
+          title: (s) => s.isZh ? '动态效果' : 'Motion',
           icon: Icons.style_outlined,
           keywords: [
-            '样式',
-            'style',
-            '预设',
-            'preset',
-            '材质',
-            'material',
-            '表面',
-            'surface',
-            '卡片',
-            'card',
-            '弹窗',
-            'popup',
-            '面板',
-            'panel',
-            '下拉菜单',
-            'dropdown',
-            '液态玻璃',
-            'liquid',
-            '毛玻璃',
-            'frosted',
-            '玻璃细节',
-            'glass details',
-            '模糊度',
-            'blur',
-            '通透度',
-            'clarity',
-            '高光',
-            'highlight',
-            '光斑',
-            '边缘光',
-            'edge light',
-            '灰色',
-            'gray',
-            '边框',
-            '描边',
-            'border',
-            'outline',
-            '跟随主题色',
-            'theme tint',
             '动效',
             '动画',
+            '动态效果',
             '关闭所有动画效果',
             '关闭动画',
-            'Disable all animations',
+            'disable all animations',
             'animation',
             'motion',
             'reduce motion',
-            '特效',
-            'effects',
           ],
           build: _buildSurfaceStyleCard,
         ),
         _CardDef(
           id: 'navigationStyle',
-          title: (s) => s.isZh ? '导航与选中样式' : 'Navigation & selection',
+          title: (s) => s.isZh ? '导航布局' : 'Navigation layout',
           icon: Icons.view_sidebar_outlined,
           keywords: [
-            '菜单样式',
-            'menu style',
             '导航',
             'navigation',
             '侧边栏',
             'sidebar',
             '底部',
             'bottom',
-            '顶栏',
-            'top bar',
-            '药丸',
-            'pill',
             '位置',
             'placement',
             '自动收起',
@@ -760,18 +718,6 @@ class _SettingsPageState extends State<SettingsPage> {
             'hide navigation labels',
             'hide labels',
             'icons only',
-            '选中高亮',
-            '选中指示器',
-            '选中遮罩',
-            '选中框',
-            '导航遮罩',
-            'selection mask',
-            'selection indicator',
-            'selection highlight',
-            'theme accent',
-            'liquid glass',
-            'frosted glass',
-            'outline',
           ],
           build: _buildNavigationAppearance,
         ),
@@ -2705,77 +2651,6 @@ Widget _iosButton({
   ),
 );
 
-/// 主题色圆点
-Widget _dot(
-  BuildContext context,
-  ColorScheme sc,
-  bool sel,
-  Color c,
-  String tip,
-  VoidCallback onTap,
-) {
-  var pressed = false;
-  var hovered = false;
-  var focused = false;
-  return StatefulBuilder(
-    builder: (context, update) => Tooltip(
-      message: tip,
-      child: Semantics(
-        button: true,
-        selected: sel,
-        label: tip,
-        child: InkResponse(
-          onTap: onTap,
-          onHighlightChanged: (value) => update(() => pressed = value),
-          onHover: (value) => update(() => hovered = value),
-          onFocusChange: (value) => update(() => focused = value),
-          radius: 24,
-          child: SizedBox.square(
-            dimension: 48,
-            child: Center(
-              child: AppControlSurface(
-                overlay: true,
-                color: c,
-                shape: const CircleBorder(),
-                selected: sel,
-                pressed: pressed,
-                hovered: hovered,
-                focused: focused,
-                child: AnimatedContainer(
-                  duration: MediaQuery.disableAnimationsOf(context)
-                      ? Duration.zero
-                      : const Duration(milliseconds: 150),
-                  width: 28,
-                  height: 28,
-                  decoration: BoxDecoration(
-                    color: c,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: sel ? sc.onSurface : sc.outlineVariant,
-                      width: 3,
-                    ),
-                  ),
-                  child: sel
-                      ? Icon(
-                          Icons.check,
-                          size: 16,
-                          color: c.computeLuminance() > 0.45
-                              ? Colors.black
-                              : Colors.white,
-                        )
-                      : null,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
-/// 自定义取色入口按钮（内联于 _buildTheme，见其 Wrap 实现）
-
 class _SettingSlider extends StatefulWidget {
   final double value;
   final double min;
@@ -2794,7 +2669,6 @@ class _SettingSlider extends StatefulWidget {
   final bool liveCommit;
 
   const _SettingSlider({
-    super.key,
     required this.value,
     required this.min,
     required this.max,
@@ -2898,218 +2772,70 @@ class _SettingSliderState extends State<_SettingSlider> {
 // 各设置卡片
 // ═══════════════════════════════════════════
 
-const _presets = [
-  ('Linear Purple', 0xFF5E6AD2),
-  ('Ocean Blue', 0xFF3B82F6),
-  ('Emerald', 0xFF10B981),
-  ('Amber', 0xFFF59E0B),
-  ('Rose', 0xFFEF4444),
-  ('Cyan', 0xFF06B6D4),
-  ('Violet', 0xFF8B5CF6),
-];
-
-/// 主题卡：模式 / 主题色 / 背景 / 样式（卡片样式、底部菜单栏样式、
-/// 顶部药丸样式、节点编辑器）。桌面端内联在「外观」分区，移动端作为
-/// 一级菜单「主题」行的二级菜单内容。
-/// 「外观 → 主题」卡片：亮/暗模式 + 主题色（预设/自定义渐变/Android 动态取色）。
-///
-/// 拆分说明：此前「主题」一张卡把 模式 + 主题色 + 背景 + 表面样式 + 画布样式 +
-/// 逻辑门标准 全塞在一起（单卡 130+ 行控件，移动端要滑很久才找到一项）。现按
-/// 关注点拆为 主题 / 背景 / 表面样式 / 节点编辑器 四张卡，各自可被搜索命中。
+/// Appearance is chosen as a complete preset, including every floating control.
 Widget _buildTheme(BuildContext ctx, AppState state) {
   final cfg = state.config;
-  final s = AppStrings.of(cfg.language);
+  final zh = cfg.language == 'zh';
   final scheme = Theme.of(ctx).colorScheme;
-  final clr = scheme.onSurface;
-  // 动态取色开启时，自定义主题色（预设/取色器）不生效
-  final dynamicOn = isMobilePlatform && cfg.useDynamicColor;
-
-  // 二级页「按主题分开、不要集中在一个卡片内」（用户要求）：本页拆成两张卡 ——
-  // ① 模式（亮 / 暗）② 主题色（预设 / 自定义取色 / 动态取色 / 协调度）。
   return Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
+    spacing: 16,
     children: [
-      if (isMobilePlatform) ...[
-        _glass(ctx, state, s.isZh ? '移动端主题' : 'Mobile theme', [
-          Text(
-            s.isZh ? '全站中性表面 + 更大圆角（菜单 20 / 气泡 20）；主题色、字体与材质保持独立。' : 'Neutral surfaces and larger radii (menus 20 / bubbles 20) across the whole app; accent, fonts and materials stay independent.',
-            style: SettingsTypography.description.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 8),
-          OptionMenuBar<String>(
-            value: cfg.mobileTheme,
-            triggerHeight: 44,
+      _glass(ctx, state, zh ? '主题样式' : 'Theme style', [
+        Semantics(
+          label: zh ? '主题样式' : 'Theme style',
+          child: OptionMenuBar<AppThemePreset>(
+            key: const ValueKey('settings_theme_preset'),
+            value: cfg.themePreset,
+            expandable: true,
+            expand: true,
+            triggerHeight: 48,
+            triggerMaxLines: 2,
+            itemLabelMaxLines: null,
             items: [
-              OptionItem('follow', s.isZh ? '跟随现有主题' : 'Follow existing theme'),
-              const OptionItem('miuix', 'ZeroUI / Miuix-inspired'),
-            ],
-            onChanged: (value) =>
-                state.updateConfig((c) => c..mobileTheme = value),
-          ),
-        ]),
-        const SizedBox(height: 8),
-      ],
-      _glass(ctx, state, s.isZh ? '模式' : 'Appearance mode', [
-        // 亮 / 暗色切换
-        SwitchListTile(
-          dense: true,
-          contentPadding: EdgeInsets.zero,
-          title: Text(s.themeMode, style: TextStyle(color: clr)),
-          subtitle: Text(
-            state.darkMode ? s.darkMode : (s.isZh ? '浅色模式' : 'Light Mode'),
-            style: SettingsTypography.description.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
-          value: state.darkMode,
-          onChanged: (v) => state.toggleDarkMode(v),
-        ),
-      ]),
-      const SizedBox(height: 8),
-      _glass(ctx, state, s.isZh ? '主题色' : 'Accent color', [
-        SwitchListTile(
-          dense: true,
-          contentPadding: EdgeInsets.zero,
-          title: Text(
-            s.isZh ? '启用全局主题色' : 'Enable global accent color',
-            style: TextStyle(color: clr),
-          ),
-          subtitle: Text(
-            s.isZh ? '关闭后恢复默认强调色，已选颜色会保留' : 'Use default accent colors; your selected colors are preserved',
-            style: SettingsTypography.description.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
-          value: cfg.useThemeColor,
-          onChanged: (v) => state.updateConfig((c) => c..useThemeColor = v),
-        ),
-        // ── 主题色（预设 / 自定义 / 动态取色） ──
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                s.accentColor,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: clr, fontSize: 12),
-              ),
-            ),
-            if (dynamicOn) ...[
-              Icon(Icons.auto_awesome, size: 12, color: scheme.primary),
-              const SizedBox(width: 4),
-              Flexible(
-                child: Text(
-                  s.themeDynamicOn,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 10, color: scheme.primary),
+              for (final preset in AppThemePreset.values)
+                OptionItem(
+                  preset,
+                  preset.label(zh),
+                  subtitle: preset.description(zh),
+                  icon: switch (preset) {
+                    AppThemePreset.liquidGlass => Icons.water_drop_outlined,
+                    AppThemePreset.frosted => Icons.blur_on_outlined,
+                    AppThemePreset.miuix => Icons.view_agenda_outlined,
+                  },
                 ),
-              ),
             ],
-          ],
-        ),
-        // Android Monet 动态取色（跟随系统壁纸）；开启后自定义主题色不生效
-        if (isMobilePlatform)
-          SwitchListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            title: Text(
-              s.themeDynamicColor,
-              style: TextStyle(color: clr, fontSize: 12),
-            ),
-            subtitle: Text(
-              s.themeDynamicColorHint,
-              style: SettingsTypography.description.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-            value: cfg.useDynamicColor,
-            onChanged: (v) => state.updateConfig((c) => c..useDynamicColor = v),
-          ),
-        const SizedBox(height: 8),
-        // 预设色 + 自定义取色：动态取色开启时置灰禁用
-        Opacity(
-          opacity: dynamicOn ? 0.35 : 1.0,
-          child: IgnorePointer(
-            ignoring: dynamicOn,
-            child: SizedBox(
-              height: 48,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      padding: EdgeInsets.zero,
-                      itemCount: _presets.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 4),
-                      itemBuilder: (context, index) {
-                        final p = _presets[index];
-                        return SizedBox(
-                          width: 44,
-                          child: Center(
-                            child: _dot(
-                              ctx,
-                              scheme,
-                              cfg.themeColor == p.$2 && cfg.themeColor2 < 0,
-                              Color(p.$2),
-                              p.$1,
-                              () => state.updateConfig(
-                                (c) => c
-                                  ..themeColor = p.$2
-                                  ..themeColor2 = -1,
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Tooltip(
-                    message: s.isZh ? '自定义颜色 / 渐变' : 'Custom color / gradient',
-                    child: OutlinedButton(
-                      onPressed: () => _pickColor(ctx, state),
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(42, 42),
-                        maximumSize: const Size(42, 42),
-                        padding: EdgeInsets.zero,
-                        side: BorderSide(color: scheme.outlineVariant),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                      child: const Icon(Icons.add, size: 18),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            onChanged: (preset) async {
+              try {
+                await state.setThemePreset(preset);
+              } catch (_) {
+                if (ctx.mounted) {
+                  showToast(
+                    ctx,
+                    zh
+                        ? '主题未能保存，请检查可用存储空间。'
+                        : 'Could not save the theme. Check available storage.',
+                    type: ToastType.error,
+                  );
+                }
+              }
+            },
           ),
         ),
         const SizedBox(height: 8),
-        // ── 主题色协调度 ──
-        // 「跟随主题色」大面积铺底时若直接用 scheme.primary（暗色下是 tone 80 的
-        // 高亮色）非常刺眼 —— 用户反馈「选择主题色又很亮」。这里给一个 0~0.8 的
-        // 混合系数：0% = 原色（与改动前一致），越大越并入表面色。由
-        // liquid_glass_fallback.harmonizedAccent 统一应用到所有「跟随主题色」的
-        // 玻璃/实色表面（AppCard / MobileGlassPill / MobileNavRail / GlassPanel）。
-        _SettingSlider(
-          value: cfg.themeTone,
-          min: 0,
-          max: 0.8,
-          divisions: 16,
-          label: (v) =>
-              '${s.isZh ? '主题色协调度' : 'Accent harmony'}: ${(v * 100).round()}%',
-          labelStyle: TextStyle(color: clr, fontSize: 12),
-          onCommit: (v) => state.updateConfig((c) => c..themeTone = v),
-        ),
         Text(
-          s.isZh ? '仅作用于「跟随主题色」的卡片 / 底栏 / 药丸底色，0% 即原主题色' : 'Only affects accent-tinted cards, nav bar and pills; 0% = raw accent',
+          cfg.themePreset.description(zh),
           style: SettingsTypography.description.copyWith(
             color: scheme.onSurfaceVariant,
           ),
+        ),
+      ]),
+      _glass(ctx, state, zh ? '明暗外观' : 'Light and dark', [
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: Text(zh ? '深色外观' : 'Dark appearance'),
+          value: state.darkMode,
+          onChanged: state.toggleDarkMode,
         ),
       ]),
     ],
@@ -3124,242 +2850,13 @@ Widget _buildBackgroundCard(BuildContext ctx, AppState state) {
   ]);
 }
 
-/// General surface controls, per-component overrides and fine tuning.
-Widget _buildSurfaceStyleCard(BuildContext ctx, AppState state) {
-  final cfg = state.config;
-  final s = AppStrings.of(cfg.language);
-  final zh = s.isZh;
-  final scheme = Theme.of(ctx).colorScheme;
-  return Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    spacing: 8,
-    children: [
-      _glass(
-        ctx,
-        state,
-        zh ? '样式预设' : 'Style presets',
-        _buildStylePresets(ctx, state),
-      ),
-      _glass(ctx, state, zh ? '卡片与弹窗' : 'Cards and popups', [
-        _styleRow(
-          ctx,
-          icon: Icons.view_carousel_outlined,
-          label: s.cardStyleLabel,
-          scope: s.cardStyleScope,
-          value: cfg.cardStyle,
-          onSelected: (v) => state.updateConfig((c) => c..cardStyle = v),
-        ),
-        _optionRow(
-          ctx,
-          icon: Icons.dashboard_customize_outlined,
-          label: zh ? '设置卡片样式' : 'Settings card style',
-          scope: zh ? '覆盖设置页的卡片样式' : 'Overrides the card style in Settings',
-          value: cfg.settingsGlassMode,
-          items: [
-            OptionItem(
-              'follow',
-              zh ? '跟随卡片样式' : 'Follow card style',
-              icon: Icons.link,
-            ),
-            OptionItem(
-              'frosted',
-              zh ? '毛玻璃' : 'Frosted glass',
-              icon: Icons.blur_on_outlined,
-            ),
-            OptionItem(
-              'solid',
-              zh ? '主题色实心' : 'Solid theme color',
-              icon: Icons.format_color_fill,
-            ),
-          ],
-          onSelected: (v) =>
-              state.updateConfig((c) => c..settingsGlassMode = v),
-        ),
-        _optionRow(
-          ctx,
-          icon: Icons.blur_on_outlined,
-          label: zh ? '弹窗与面板样式' : 'Popup and panel style',
-          scope: zh
-              ? '应用于遵循全局样式的弹窗和面板'
-              : 'Applies to popups and panels using the global style',
-          value: switch (cfg.glassEffect) {
-            'blur' || 'none' => cfg.glassEffect,
-            _ => 'liquid',
-          },
-          items: [
-            OptionItem(
-              'liquid',
-              s.surfaceStyleLiquid,
-              icon: Icons.water_drop_outlined,
-            ),
-            OptionItem('blur', s.glassBlur, icon: Icons.blur_on_outlined),
-            OptionItem(
-              'none',
-              s.surfaceStyleTheme,
-              icon: Icons.format_color_fill,
-            ),
-          ],
-          onSelected: (v) => state.updateConfig((c) => c..glassEffect = v),
-        ),
-        _optionRow(
-          ctx,
-          icon: Icons.arrow_drop_down_circle_outlined,
-          label: zh ? '下拉菜单样式' : 'Dropdown style',
-          value: cfg.dropdownAppearance,
-          items: [
-            OptionItem(
-              'theme',
-              zh ? '跟随主题（不透明）' : 'Follow theme (opaque)',
-              icon: Icons.palette_outlined,
-            ),
-            OptionItem(
-              'liquid',
-              s.surfaceStyleLiquid,
-              icon: Icons.water_drop_outlined,
-            ),
-            OptionItem(
-              'frosted',
-              zh ? '主题色毛玻璃' : 'Theme-tinted frosted glass',
-              icon: Icons.blur_on_outlined,
-            ),
-            OptionItem(
-              'highlight',
-              zh ? '高光玻璃' : 'Highlight glass',
-              icon: Icons.auto_awesome_outlined,
-            ),
-            OptionItem(
-              'gray',
-              zh ? '极简灰（不透明）' : 'Minimal gray (opaque)',
-              icon: Icons.layers_outlined,
-            ),
-          ],
-          onSelected: (v) =>
-              state.updateConfig((c) => c..dropdownAppearance = v),
-        ),
-      ]),
-      _glass(ctx, state, zh ? '玻璃与边框' : 'Glass and borders', [
-        SwitchListTile(
-          dense: true,
-          contentPadding: EdgeInsets.zero,
-          title: Text(zh ? '玻璃使用主题色' : 'Tint glass with theme color'),
-          subtitle: Text(zh ? '关闭时使用表面灰' : 'Uses surface gray when off'),
-          value: cfg.glassFollowTheme,
-          onChanged: (v) => state.updateConfig((c) => c..glassFollowTheme = v),
-        ),
-        _SettingSlider(
-          key: const ValueKey('settings_surface_blur'),
-          value: cfg.glassBlur,
-          min: 0,
-          max: 30,
-          divisions: 30,
-          liveCommit: true,
-          label: (v) =>
-              '${zh ? '玻璃与表面模糊度' : 'Glass and surface blur'}: ${v.round()}',
-          labelStyle: TextStyle(color: scheme.onSurface, fontSize: 12),
-          onCommit: (v) => state.updateConfig((c) => c..glassBlur = v),
-        ),
-        Text(
-          zh ? '玻璃样式与模糊样式共用此强度。' : 'Shared by glass and blur styles.',
-          style: SettingsTypography.description.copyWith(
-            color: scheme.onSurfaceVariant,
-          ),
-        ),
-        const SizedBox(height: 6),
-        ..._buildBorderItems(ctx, state),
-        if (isMobilePlatform)
-          _subPageEntry(
-            ctx,
-            scheme,
-            scheme.onSurface,
-            icon: Icons.blur_on_outlined,
-            label: zh ? '玻璃细节' : 'Glass details',
-            scope: zh ? '通透度、高光与边缘光' : 'Clarity, highlights and edge light',
-            onTap: () => _pushSettingsSubPage(
-              ctx,
-              zh ? '玻璃细节' : 'Glass details',
-              _buildGlassDetailCard,
-            ),
-          )
-        else
-          ExpansionTile(
-            tilePadding: EdgeInsets.zero,
-            title: Text(zh ? '玻璃细节' : 'Glass details'),
-            subtitle: Text(
-              zh ? '通透度、高光与边缘光' : 'Clarity, highlights and edge light',
-            ),
-            children: _glassDetailItems(ctx, state),
-          ),
-      ]),
-      _glass(ctx, state, zh ? '动效' : 'Effects', _buildEffectItems(ctx, state)),
-    ],
-  );
-}
-
-List<Widget> _buildBorderItems(BuildContext ctx, AppState state) {
-  final cfg = state.config;
-  final scheme = Theme.of(ctx).colorScheme;
-  final clr = scheme.onSurface;
-  final zh = cfg.language == 'zh';
-  return [
-    SwitchListTile(
-      dense: true,
-      contentPadding: EdgeInsets.zero,
-      title: Text(zh ? '添加边框' : 'Add borders'),
-      subtitle: Text(
-        zh ? '为卡片和药丸添加实线边框' : 'Draw solid borders around cards and pills',
-      ),
-      value: cfg.borderEnabled,
-      onChanged: (v) => state.updateConfig((c) => c..borderEnabled = v),
-    ),
-    if (cfg.borderEnabled) ...[
-      Row(
-        children: [
-          Expanded(
-            child: Text(
-              zh ? '边框颜色' : 'Border color',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: clr, fontSize: 12),
-            ),
-          ),
-          const SizedBox(width: 8),
-          // 色块即按钮：复用主题色取色面板，仅显示纯色控件。
-          AppControl(
-            color: Color(cfg.borderColor),
-            borderRadius: BorderRadius.circular(8),
-            onTap: () => _pickBorderColor(ctx, state),
-            child: Container(
-              width: 44,
-              height: 26,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: scheme.outlineVariant.withAlpha(120)),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Text(
-            '#${(cfg.borderColor & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}',
-            style: SettingsTypography.description.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-      const SizedBox(height: 6),
-      _SettingSlider(
-        value: cfg.borderWidth,
-        min: 0.5,
-        max: 4.0,
-        divisions: 7,
-        label: (v) =>
-            '${zh ? '边框宽度' : 'Border width'}: ${v.toStringAsFixed(1)}',
-        labelStyle: TextStyle(color: clr, fontSize: 12),
-        onCommit: (v) => state.updateConfig((c) => c..borderWidth = v),
-      ),
-    ],
-  ];
-}
+/// Motion remains an accessibility preference, independent of appearance.
+Widget _buildSurfaceStyleCard(BuildContext ctx, AppState state) => _glass(
+  ctx,
+  state,
+  state.config.language == 'zh' ? '动态效果' : 'Motion',
+  _buildEffectItems(ctx, state),
+);
 
 /// Global motion preference, independent of the surface material.
 List<Widget> _buildEffectItems(BuildContext ctx, AppState state) {
@@ -3387,426 +2884,6 @@ List<Widget> _buildEffectItems(BuildContext ctx, AppState state) {
 // 样式预设
 // ═══════════════════════════════════════════════════════════════════
 
-/// 一套样式预设控制的全局材质参数。
-///
-/// 主题色与晨雾需要启用主题配色，其他方案保留用户此前的开关选择。
-/// 每个预设都完整指定导航选中遮罩，避免从液态玻璃切换后残留折射镜片。
-/// 壁纸、取色来源、显卡兼容选项和移动端独立主题均由各自的设置控制。
-@immutable
-final class _StyleValues {
-  final String cardStyle;
-  final String navStyle;
-  final bool mobileNavLiquidGlassEnabled;
-  final String? selectionIndicatorStyle;
-  final String pillStyle;
-  final String menuStyle;
-  final String dropdownAppearance;
-  final String canvasBg;
-  final String glassEffect;
-  final bool glassFollowTheme;
-  final bool? useThemeColor;
-  final double cardOpacity;
-  final double glassBlur;
-  final double glassClarity;
-  final double glassHighlight;
-  final double glassLightPos;
-  final double glassEdge;
-  final double themeTone;
-
-  const _StyleValues({
-    required this.cardStyle,
-    required this.navStyle,
-    required this.mobileNavLiquidGlassEnabled,
-    this.selectionIndicatorStyle,
-    required this.pillStyle,
-    required this.menuStyle,
-    required this.dropdownAppearance,
-    required this.canvasBg,
-    required this.glassEffect,
-    required this.glassFollowTheme,
-    this.useThemeColor,
-    required this.cardOpacity,
-    required this.glassBlur,
-    required this.glassClarity,
-    required this.glassHighlight,
-    required this.glassLightPos,
-    required this.glassEdge,
-    required this.themeTone,
-  });
-
-  AppConfig applyTo(AppConfig config) => config
-    ..cardStyle = cardStyle
-    ..navStyle = navStyle
-    ..mobileNavLiquidGlassEnabled = mobileNavLiquidGlassEnabled
-    ..selectionIndicatorStyle =
-        selectionIndicatorStyle ?? config.selectionIndicatorStyle
-    ..pillStyle = pillStyle
-    ..menuStyle = menuStyle
-    ..dropdownAppearance = dropdownAppearance
-    ..canvasBg = canvasBg
-    ..glassEffect = glassEffect
-    ..glassFollowTheme = glassFollowTheme
-    ..cardOpacity = cardOpacity
-    ..glassBlur = glassBlur
-    ..glassClarity = glassClarity
-    ..glassHighlight = glassHighlight
-    ..glassLightPos = glassLightPos
-    ..glassEdge = glassEdge
-    ..themeTone = themeTone
-    ..useThemeColor = useThemeColor ?? config.useThemeColor
-    // 旧版的实心与磨砂开关都从 settingsGlassMode 派生。
-    ..settingsGlassMode = 'follow'
-    ..borderEnabled = false;
-
-  bool matches(AppConfig config) =>
-      config.cardStyle == cardStyle &&
-      config.navStyle == navStyle &&
-      config.mobileNavLiquidGlassEnabled == mobileNavLiquidGlassEnabled &&
-      (selectionIndicatorStyle == null ||
-          config.selectionIndicatorStyle == selectionIndicatorStyle) &&
-      config.pillStyle == pillStyle &&
-      config.menuStyle == menuStyle &&
-      config.dropdownAppearance == dropdownAppearance &&
-      config.canvasBg == canvasBg &&
-      config.glassEffect == glassEffect &&
-      config.glassFollowTheme == glassFollowTheme &&
-      (useThemeColor == null || config.useThemeColor == useThemeColor) &&
-      _near(config.cardOpacity, cardOpacity) &&
-      _near(config.glassBlur, glassBlur) &&
-      _near(config.glassClarity, glassClarity) &&
-      _near(config.glassHighlight, glassHighlight) &&
-      _near(config.glassLightPos, glassLightPos) &&
-      _near(config.glassEdge, glassEdge) &&
-      _near(config.themeTone, themeTone) &&
-      config.settingsGlassMode == 'follow' &&
-      !config.borderEnabled;
-
-  // 容纳滑块刻度的浮点舍入误差。
-  bool _near(double actual, double expected) =>
-      (actual - expected).abs() < 0.000001;
-}
-
-@immutable
-final class _StylePreset {
-  const _StylePreset(
-    this.zhName,
-    this.enName,
-    this.zhDescription,
-    this.enDescription,
-    this.values,
-  );
-
-  final String zhName;
-  final String enName;
-  final String zhDescription;
-  final String enDescription;
-  final _StyleValues values;
-
-  String name(bool zh) => zh ? zhName : enName;
-  String description(bool zh) => zh ? zhDescription : enDescription;
-}
-
-const _stylePresets = [
-  _StylePreset(
-    '液态玻璃',
-    'Liquid glass',
-    '中性折射玻璃，带明显高光和亮边。',
-    'Neutral refractive glass with defined highlights and edges.',
-    _StyleValues(
-      cardStyle: SurfaceStyle.liquid,
-      navStyle: SurfaceStyle.liquid,
-      mobileNavLiquidGlassEnabled: true,
-      selectionIndicatorStyle: 'liquid',
-      pillStyle: SurfaceStyle.liquid,
-      menuStyle: SurfaceStyle.liquid,
-      dropdownAppearance: 'liquid',
-      canvasBg: 'global',
-      glassEffect: 'liquid',
-      glassFollowTheme: false,
-      cardOpacity: 0.70,
-      glassBlur: 16,
-      glassClarity: 0.45,
-      glassHighlight: 1.2,
-      glassLightPos: 0.0,
-      glassEdge: 1.3,
-      themeTone: 0.45,
-    ),
-  ),
-  _StylePreset(
-    '轻薄通透',
-    'Airy',
-    '底色更淡、模糊更少，保留细亮边。',
-    'Light tint, less blur, and a fine luminous edge.',
-    _StyleValues(
-      cardStyle: SurfaceStyle.liquid,
-      navStyle: SurfaceStyle.liquid,
-      mobileNavLiquidGlassEnabled: true,
-      selectionIndicatorStyle: 'liquid',
-      pillStyle: SurfaceStyle.liquid,
-      menuStyle: SurfaceStyle.liquid,
-      dropdownAppearance: 'highlight',
-      canvasBg: 'global',
-      glassEffect: 'liquid',
-      glassFollowTheme: false,
-      cardOpacity: 0.52,
-      glassBlur: 6,
-      glassClarity: 0.80,
-      glassHighlight: 0.5,
-      glassLightPos: 0.15,
-      glassEdge: 0.5,
-      themeTone: 0.45,
-    ),
-  ),
-  _StylePreset(
-    '主题色',
-    'Accent',
-    '不透明的主题色表面，保留已选主题配色。',
-    'Opaque surfaces in your selected theme colors.',
-    _StyleValues(
-      cardStyle: SurfaceStyle.theme,
-      navStyle: SurfaceStyle.theme,
-      mobileNavLiquidGlassEnabled: false,
-      selectionIndicatorStyle: 'theme',
-      pillStyle: SurfaceStyle.theme,
-      menuStyle: SurfaceStyle.theme,
-      dropdownAppearance: 'theme',
-      canvasBg: 'global',
-      glassEffect: 'none',
-      glassFollowTheme: true,
-      useThemeColor: true,
-      cardOpacity: 0.70,
-      glassBlur: 0,
-      glassClarity: 0.0,
-      glassHighlight: 0.0,
-      glassLightPos: 0.0,
-      glassEdge: 0.0,
-      themeTone: 0.55,
-    ),
-  ),
-  _StylePreset(
-    '扁平模糊',
-    'Flat blur',
-    '柔化背景的平面磨砂玻璃，没有折射和亮边。',
-    'Flat frosted glass softens the backdrop without refraction.',
-    _StyleValues(
-      cardStyle: SurfaceStyle.blur,
-      navStyle: SurfaceStyle.blur,
-      mobileNavLiquidGlassEnabled: false,
-      selectionIndicatorStyle: 'blur',
-      pillStyle: SurfaceStyle.blur,
-      menuStyle: SurfaceStyle.blur,
-      dropdownAppearance: 'frosted',
-      canvasBg: 'global',
-      glassEffect: 'blur',
-      glassFollowTheme: false,
-      cardOpacity: 0.82,
-      glassBlur: 10,
-      glassClarity: 0.55,
-      glassHighlight: 0.0,
-      glassLightPos: 0.0,
-      glassEdge: 0.0,
-      themeTone: 0.45,
-    ),
-  ),
-  _StylePreset(
-    '晨雾',
-    'Morning mist',
-    '淡主题色毛玻璃，浓雾般的模糊柔化背景。',
-    'Dense frosted glass with a soft tint from your theme.',
-    _StyleValues(
-      cardStyle: SurfaceStyle.blur,
-      navStyle: SurfaceStyle.blur,
-      mobileNavLiquidGlassEnabled: false,
-      selectionIndicatorStyle: 'blur',
-      pillStyle: SurfaceStyle.blur,
-      menuStyle: SurfaceStyle.blur,
-      dropdownAppearance: 'frosted',
-      canvasBg: 'global',
-      glassEffect: 'blur',
-      glassFollowTheme: true,
-      useThemeColor: true,
-      cardOpacity: 0.86,
-      glassBlur: 28,
-      glassClarity: 0.35,
-      glassHighlight: 0.0,
-      glassLightPos: 0.25,
-      glassEdge: 0.0,
-      themeTone: 0.75,
-    ),
-  ),
-  _StylePreset(
-    '极简灰',
-    'Minimal gray',
-    '中性灰卡片和导航，搭配不透明下拉菜单。',
-    'Neutral gray cards and navigation with opaque dropdowns.',
-    _StyleValues(
-      cardStyle: SurfaceStyle.gray,
-      navStyle: SurfaceStyle.gray,
-      mobileNavLiquidGlassEnabled: false,
-      selectionIndicatorStyle: 'outline',
-      pillStyle: SurfaceStyle.gray,
-      menuStyle: SurfaceStyle.gray,
-      dropdownAppearance: 'gray',
-      canvasBg: 'gray',
-      glassEffect: 'none',
-      glassFollowTheme: false,
-      cardOpacity: 0.70,
-      glassBlur: 0,
-      glassClarity: 0.0,
-      glassHighlight: 0.0,
-      glassLightPos: 0.0,
-      glassEdge: 0.0,
-      themeTone: 0.45,
-    ),
-  ),
-];
-
-/// 根据当前材质显示预设，手工修改后显示「自定义」。
-List<Widget> _buildStylePresets(BuildContext ctx, AppState state) {
-  final zh = state.config.language == 'zh';
-  return [
-    Selector<AppState, _StylePreset?>(
-      selector: (_, app) => _stylePresets
-          .where((preset) => preset.values.matches(app.config))
-          .firstOrNull,
-      builder: (context, current, _) {
-        final description =
-            current?.description(zh) ??
-            (zh
-                ? '当前材质与预设不同。选择预设可套用整套材质。'
-                : 'Current materials differ from the presets.');
-
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            OptionMenuBar<_StylePreset?>(
-              value: current,
-              leadingIcon: Icons.palette_outlined,
-              triggerHeight: 48,
-              items: [
-                if (current == null) OptionItem(null, zh ? '自定义' : 'Custom'),
-                for (final preset in _stylePresets)
-                  OptionItem(
-                    preset,
-                    preset.name(zh),
-                    subtitle: preset.description(zh),
-                  ),
-              ],
-              onChanged: (preset) {
-                if (preset != null) {
-                  state.updateConfig(preset.values.applyTo);
-                }
-              },
-            ),
-            const SizedBox(height: 6),
-            Text(
-              description,
-              style: SettingsTypography.description.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        );
-      },
-    ),
-  ];
-}
-
-Widget _buildGlassDetailCard(BuildContext ctx, AppState state) => _glass(
-  ctx,
-  state,
-  state.config.language == 'zh' ? '玻璃细节' : 'Glass details',
-  _glassDetailItems(ctx, state),
-);
-
-List<Widget> _glassDetailItems(BuildContext ctx, AppState state) {
-  final cfg = state.config;
-  final clr = Theme.of(ctx).colorScheme.onSurface;
-  final zh = cfg.language == 'zh';
-  return [
-    _SettingSlider(
-      value: cfg.glassClarity,
-      min: 0,
-      max: 1,
-      divisions: 20,
-      label: (v) => '${zh ? '通透度' : 'Clarity'}: ${(v * 100).round()}%',
-      labelStyle: TextStyle(color: clr, fontSize: 12),
-      onCommit: (v) => state.updateConfig((c) => c..glassClarity = v),
-    ),
-    _SettingSlider(
-      value: cfg.glassHighlight,
-      min: 0,
-      max: 1.6,
-      divisions: 16,
-      label: (v) => '${zh ? '高光强度' : 'Highlight'}: ${v.toStringAsFixed(1)}',
-      labelStyle: TextStyle(color: clr, fontSize: 12),
-      onCommit: (v) => state.updateConfig((c) => c..glassHighlight = v),
-    ),
-    _SettingSlider(
-      value: cfg.glassLightPos,
-      min: 0,
-      max: 1,
-      divisions: 20,
-      label: (v) =>
-          '${zh ? '高光位置' : 'Light position'}: ${zh ? (v <= 0.05
-                    ? '左上'
-                    : v >= 0.95
-                    ? '右下'
-                    : '${(v * 100).round()}%') : '${(v * 100).round()}%'}',
-      labelStyle: TextStyle(color: clr, fontSize: 12),
-      onCommit: (v) => state.updateConfig((c) => c..glassLightPos = v),
-    ),
-    _SettingSlider(
-      value: cfg.glassEdge,
-      min: 0,
-      max: 2,
-      divisions: 20,
-      label: (v) => '${zh ? '边缘光' : 'Edge light'}: ${v.toStringAsFixed(1)}',
-      labelStyle: TextStyle(color: clr, fontSize: 12),
-      onCommit: (v) => state.updateConfig((c) => c..glassEdge = v),
-    ),
-    const SizedBox(height: 4),
-    Align(
-      alignment: Alignment.centerRight,
-      child: TextButton.icon(
-        onPressed: () => state.updateConfig(
-          (c) => c
-            ..glassBlur = 16.0
-            ..glassClarity = 0.45
-            ..glassHighlight = 1.0
-            ..glassLightPos = 0.0
-            ..glassEdge = 1.0,
-        ),
-        icon: const Icon(Icons.restart_alt, size: 15),
-        label: Text(
-          zh ? '重置玻璃参数' : 'Reset glass parameters',
-          style: const TextStyle(fontSize: 12),
-        ),
-        style: TextButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          minimumSize: const Size(0, 30),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        ),
-      ),
-    ),
-  ];
-}
-
-/// 边框颜色选择：复用主题色面板，仅允许纯色。
-Future<void> _pickBorderColor(BuildContext ctx, AppState state) async {
-  final isZh = state.config.language == 'zh';
-  final res = await showThemeColorPicker(
-    ctx,
-    initial: Color(state.config.borderColor),
-    isZh: isZh,
-    useBottomSheet: isMobilePlatform,
-    allowGradient: false,
-    title: isZh ? '边框颜色' : 'Border color',
-  );
-  if (res == null) return;
-  state.updateConfig((c) => c..borderColor = res.c1);
-}
-
 /// 「外观 → 节点编辑器」卡片：画布背景 + 逻辑门符号标准。
 Widget _buildNodeEditorStyleCard(BuildContext ctx, AppState state) {
   final cfg = state.config;
@@ -3815,113 +2892,28 @@ Widget _buildNodeEditorStyleCard(BuildContext ctx, AppState state) {
   final clr = scheme.onSurface;
 
   return _glass(ctx, state, s.nodeEditorStyleLabel, [
-    // 元素布局：兼容已有的传统芯片布局；列表为另一种编辑器排布。
-    Row(
-      children: [
-        Expanded(
-          child: Text(
-            s.isZh ? '元素布局' : 'Element layout',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: clr, fontSize: 12),
-          ),
-        ),
-        SizedBox(
-          width: _kMenuWidth,
-          child: OptionMenuBar<String>(
-            expandable: true,
-            value: cfg.nodeEditorElementLayout,
-            items: [
-              OptionItem(
-                'traditional',
-                s.isZh ? '传统' : 'Traditional',
-                icon: Icons.view_module_outlined,
-              ),
-              OptionItem(
-                'list',
-                s.isZh ? '列表' : 'List',
-                icon: Icons.view_list_outlined,
-              ),
-            ],
-            onChanged: (value) => state.updateConfig(
-              (config) => config..nodeEditorElementLayout = value,
-            ),
-          ),
-        ),
+    _optionRow(
+      ctx,
+      icon: Icons.view_module_outlined,
+      label: s.isZh ? '元素布局' : 'Element layout',
+      value: cfg.nodeEditorElementLayout,
+      items: [
+        OptionItem('traditional', s.isZh ? '传统' : 'Traditional'),
+        OptionItem('list', s.isZh ? '列表' : 'List'),
       ],
+      onSelected: (value) => state.updateConfig(
+        (config) => config..nodeEditorElementLayout = value,
+      ),
     ),
-    const SizedBox(height: 10),
-    // 画布背景：下拉菜单样式（跟随全局 / 灰色 / 黑色 / 白色）
-    Row(
-      children: [
-        Expanded(
-          child: Text(
-            s.canvasBgLabel,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: clr, fontSize: 12),
-          ),
-        ),
-        SizedBox(
-          width: _kMenuWidth,
-          child: OptionMenuBar<String>(
-            expandable: true,
-            value: cfg.canvasBg,
-            items: [
-              OptionItem(
-                'global',
-                s.canvasFollowGlobal,
-                icon: Icons.public_outlined,
-              ),
-              OptionItem('gray', s.canvasGray, icon: Icons.grid_4x4),
-              OptionItem(
-                'black',
-                s.canvasBlack,
-                icon: Icons.dark_mode_outlined,
-              ),
-              OptionItem(
-                'white',
-                s.canvasWhite,
-                icon: Icons.light_mode_outlined,
-              ),
-            ],
-            onChanged: (v) => state.updateConfig((c) => c..canvasBg = v),
-          ),
-        ),
-      ],
+    _optionRow(
+      ctx,
+      icon: Icons.account_tree_outlined,
+      label: s.gateStdLabel,
+      value: cfg.gateStd,
+      items: const [OptionItem('ansi', 'ANSI/IEEE'), OptionItem('iec', 'IEC')],
+      onSelected: (value) =>
+          state.updateConfig((config) => config..gateStd = value),
     ),
-    const SizedBox(height: 10),
-    // 逻辑门符号标准：ANSI/IEEE 或 IEC
-    // 统一「左 = 图标+文字描述，右 = 调节选项」：标签在左、分段药丸在右，
-    // 不再让标签独占一行把控件挤到下一行。
-    Row(
-      children: [
-        Expanded(
-          child: Text(
-            s.gateStdLabel,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: clr, fontSize: 12),
-          ),
-        ),
-        SizedBox(
-          width: _kMenuWidth,
-          // 下拉菜单（expandable: true）：用户要求「逻辑门符号标准改为下拉菜单样式，
-          // 跟上面画布背景选项一样」—— 两个选项的短列表用行内分段药丸会让触控目标
-          // 只有 ~58px 宽，且与上方「画布背景」的控件形态不一致。
-          child: OptionMenuBar<String>(
-            expandable: true,
-            value: cfg.gateStd,
-            items: const [
-              OptionItem('ansi', 'ANSI/IEEE'),
-              OptionItem('iec', 'IEC'),
-            ],
-            onChanged: (v) => state.updateConfig((c) => c..gateStd = v),
-          ),
-        ),
-      ],
-    ),
-    const SizedBox(height: 6),
     // 小地图开关：右下角缩略图会压在画布上，画布本来就不大时可以关掉。
     SwitchListTile(
       dense: true,
@@ -4169,7 +3161,7 @@ Widget _buildNavigationAppearance(BuildContext ctx, AppState state) {
   final cfg = state.config;
   final s = AppStrings.of(cfg.language);
   final zh = s.isZh;
-  return _glass(ctx, state, zh ? '导航与选中样式' : 'Navigation & selection', [
+  return _glass(ctx, state, zh ? '导航布局' : 'Navigation layout', [
     if (isMobilePlatform) ...[
       _optionRow(
         ctx,
@@ -4208,70 +3200,7 @@ Widget _buildNavigationAppearance(BuildContext ctx, AppState state) {
         value: cfg.mobileNavHideLabels,
         onChanged: (v) => state.updateConfig((c) => c..mobileNavHideLabels = v),
       ),
-      SwitchListTile(
-        key: const ValueKey('settings-mobile-nav-liquid-glass-enabled'),
-        dense: true,
-        contentPadding: EdgeInsets.zero,
-        title: Text(zh ? '底部菜单应用液态玻璃' : 'Apply liquid glass to navigation'),
-        subtitle: Text(
-          zh ? '勾选后，底部菜单、侧边菜单与二级页面切换栏使用液态镜片；关闭时遵循各自的普通样式。' : 'When enabled, bottom and side navigation plus secondary tabs use the liquid lens; otherwise they follow their regular styles.',
-        ),
-        value: cfg.mobileNavLiquidGlassEnabled,
-        onChanged: (value) =>
-            state.updateConfig((c) => c..mobileNavLiquidGlassEnabled = value),
-      ),
-      _styleRow(
-        ctx,
-        icon: Icons.view_sidebar_outlined,
-        label: zh ? '侧边导航样式' : 'Side navigation style',
-        value: cfg.navStyle,
-        onSelected: (v) => state.updateConfig((c) => c..navStyle = v),
-      ),
-      _styleRow(
-        ctx,
-        icon: Icons.crop_landscape_outlined,
-        label: s.pillStyleLabel,
-        value: cfg.pillStyle,
-        onSelected: (v) => state.updateConfig((c) => c..pillStyle = v),
-      ),
-    ] else
-      _styleRow(
-        ctx,
-        icon: Icons.view_sidebar_outlined,
-        label: zh ? '侧栏与顶栏样式' : 'Sidebar and top bar style',
-        value: cfg.menuStyle,
-        onSelected: (v) => state.updateConfig((c) => c..menuStyle = v),
-      ),
-    _optionRow(
-      ctx,
-      menuKey: const ValueKey('settings_selection_indicator_style'),
-      icon: Icons.highlight_alt_outlined,
-      label: zh ? '选中遮罩' : 'Selection highlight',
-      scope: zh
-          ? '用于主导航、设置导航和分段选项的选中项'
-          : 'Marks the active item in navigation and segmented controls',
-      value: cfg.selectionIndicatorStyle,
-      items: [
-        OptionItem(
-          'theme',
-          zh ? '主题色' : 'Theme accent',
-          icon: Icons.palette_outlined,
-        ),
-        OptionItem(
-          'liquid',
-          s.surfaceStyleLiquid,
-          icon: Icons.water_drop_outlined,
-        ),
-        OptionItem(
-          'blur',
-          zh ? '毛玻璃' : 'Frosted glass',
-          icon: Icons.blur_on_outlined,
-        ),
-        OptionItem('outline', zh ? '描边' : 'Outline', icon: Icons.crop_square),
-      ],
-      onSelected: (v) =>
-          state.updateConfig((c) => c..selectionIndicatorStyle = v),
-    ),
+    ],
     if (isMobilePlatform) ...[
       SwitchListTile(
         dense: true,
@@ -4378,35 +3307,6 @@ Widget _optionRow(
         );
       },
     ),
-  );
-}
-
-Widget _styleRow(
-  BuildContext ctx, {
-  required IconData icon,
-  required String label,
-  String? scope,
-  required String value,
-  required ValueChanged<String> onSelected,
-}) {
-  final s = AppStrings.of(ctx.read<AppState>().config.language);
-  return _optionRow(
-    ctx,
-    icon: icon,
-    label: label,
-    scope: scope,
-    value: value,
-    items: [
-      OptionItem('theme', s.surfaceStyleTheme, icon: Icons.format_color_fill),
-      OptionItem(
-        'liquid',
-        s.surfaceStyleLiquid,
-        icon: Icons.water_drop_outlined,
-      ),
-      OptionItem('blur', s.glassBlur, icon: Icons.blur_on_outlined),
-      OptionItem('gray', s.surfaceStyleGray, icon: Icons.grid_4x4),
-    ],
-    onSelected: onSelected,
   );
 }
 
@@ -4612,63 +3512,30 @@ class _ThemeBackgroundSectionState extends State<_ThemeBackgroundSection> {
           ],
         ),
         const SizedBox(height: 10),
-        // ── ② 操作行 ──
-        Row(
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
           children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () => _pickBackground(context, state),
-                icon: Icon(
-                  hasBg ? Icons.swap_horiz : Icons.add_photo_alternate_outlined,
-                  size: 16,
-                ),
-                label: Text(
-                  hasBg ? s.bgReplace : s.bgChoose,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: scheme.primary,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 10,
-                  ),
-                  side: BorderSide(color: scheme.primary.withAlpha(90)),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  textStyle: const TextStyle(fontSize: 12),
-                ),
+            OutlinedButton.icon(
+              onPressed: () => _pickBackground(context, state),
+              icon: Icon(
+                hasBg ? Icons.swap_horiz : Icons.add_photo_alternate_outlined,
+                size: 18,
               ),
+              label: Text(hasBg ? s.bgReplace : s.bgChoose),
             ),
-            if (hasBg) ...[
-              const SizedBox(width: 8),
-              OutlinedButton.icon(
+            if (hasBg)
+              TextButton.icon(
                 onPressed: () =>
                     state.updateConfig((c) => c..backgroundImage = ''),
-                icon: const Icon(Icons.delete_outline, size: 16),
+                icon: const Icon(Icons.delete_outline, size: 18),
                 label: Text(s.remove),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: scheme.error,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 10,
-                  ),
-                  side: BorderSide(color: scheme.error.withAlpha(80)),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  textStyle: const TextStyle(fontSize: 12),
-                ),
+                style: TextButton.styleFrom(foregroundColor: scheme.error),
               ),
-            ],
           ],
         ),
         Divider(height: 20, color: scheme.outlineVariant.withAlpha(60)),
-        // ── ③ 两条不透明度滑块 ──
-        // 直接平铺展示（原为「折叠 → 展开」的二级菜单，用户反馈不必要的折叠：
-        // 这两个滑块是背景设置的核心项，展开后卡片还会被撑高。
-        // 现在卡片高度在一帧内就是最终高度，不再有展开/收起动画）。
+        // Wallpaper visibility is independent of the complete appearance preset.
         _SettingSlider(
           value: cfg.backgroundOpacity,
           min: 0.0,
@@ -4677,16 +3544,6 @@ class _ThemeBackgroundSectionState extends State<_ThemeBackgroundSection> {
           label: (v) => '${s.bgOpacity}: ${(v * 100).round()}%',
           labelStyle: TextStyle(color: clr, fontSize: 11),
           onCommit: (v) => state.updateConfig((c) => c..backgroundOpacity = v),
-        ),
-        const SizedBox(height: 2),
-        _SettingSlider(
-          value: cfg.cardOpacity,
-          min: 0.0,
-          max: 1.0,
-          divisions: 100,
-          label: (v) => '${s.cardOpacity}: ${(v * 100).round()}%',
-          labelStyle: TextStyle(color: clr, fontSize: 11),
-          onCommit: (v) => state.updateConfig((c) => c..cardOpacity = v),
         ),
       ],
     );
@@ -5002,7 +3859,9 @@ Widget _buildOutput(BuildContext ctx, AppState state) {
           if (ctx.mounted) {
             showToast(
               ctx,
-              s.isZh ? '无法选择目录，请重试' : 'Could not select directory. Please retry.',
+              s.isZh
+                  ? '无法选择目录，请重试'
+                  : 'Could not select directory. Please retry.',
               type: ToastType.error,
             );
           }
@@ -5025,7 +3884,9 @@ Widget _buildOutput(BuildContext ctx, AppState state) {
           if (ctx.mounted) {
             showToast(
               ctx,
-              s.isZh ? '无法选择目录，请重试' : 'Could not select directory. Please retry.',
+              s.isZh
+                  ? '无法选择目录，请重试'
+                  : 'Could not select directory. Please retry.',
               type: ToastType.error,
             );
           }
@@ -5986,7 +4847,9 @@ Widget _buildDebug(BuildContext ctx, AppState state) {
             if (ctx.mounted) {
               showToast(
                 ctx,
-                s.isZh ? '无法选择目录，请重试' : 'Could not select directory. Please retry.',
+                s.isZh
+                    ? '无法选择目录，请重试'
+                    : 'Could not select directory. Please retry.',
                 type: ToastType.error,
               );
             }
@@ -7515,25 +6378,6 @@ Future<void> _downloadAndInstall(
     progressNotifier.dispose();
     statusNotifier.dispose();
   }
-}
-
-Future<void> _pickColor(BuildContext ctx, AppState state) async {
-  final isZh = state.config.language == 'zh';
-  final res = await showThemeColorPicker(
-    ctx,
-    initial: Color(state.config.themeColor),
-    initial2: state.config.themeColor2 >= 0
-        ? Color(state.config.themeColor2)
-        : null,
-    isZh: isZh,
-    useBottomSheet: isMobilePlatform,
-  );
-  if (res == null) return;
-  state.updateConfig(
-    (c) => c
-      ..themeColor = res.c1
-      ..themeColor2 = res.c2 ?? -1,
-  );
 }
 
 void _showSponsor(BuildContext ctx, ColorScheme scheme, AppStrings s) {

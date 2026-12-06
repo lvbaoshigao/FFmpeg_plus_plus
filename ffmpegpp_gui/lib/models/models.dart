@@ -1,6 +1,8 @@
 import 'dart:io' show Platform;
 import 'dart:math' as math;
+
 import 'package:uuid/uuid.dart';
+
 import '../plugins/plugin_manifest.dart';
 import '../plugins/plugin_node_catalog.dart';
 import '../services/legacy_ai_key_decoder.dart';
@@ -1153,8 +1155,10 @@ class PipelineNode {
     final custom = params['node_color'];
     if (custom is int) return custom;
     if (type != PipelineStepType.plugin) return null;
-    final color = pluginDefinition?.defaultColor ?? pluginDisplayDefinition?.defaultColor;
-    if (color == null || !RegExp(r'^#[0-9A-Fa-f]{6}$').hasMatch(color)) return null;
+    final color =
+        pluginDefinition?.defaultColor ?? pluginDisplayDefinition?.defaultColor;
+    if (color == null || !RegExp(r'^#[0-9A-Fa-f]{6}$').hasMatch(color))
+      return null;
     return int.parse('FF${color.substring(1)}', radix: 16);
   }
 
@@ -2362,7 +2366,9 @@ class BackendCall {
   factory BackendCall.fromJson(Map<String, dynamic> json) => BackendCall(
     action: json['action'] as String? ?? '',
     producerId: json['producer_id'] as String?,
-    dependencyIds: (json['dependency_ids'] as List?)?.whereType<String>().toList() ?? const [],
+    dependencyIds:
+        (json['dependency_ids'] as List?)?.whereType<String>().toList() ??
+        const [],
     terminalOutput: json['terminal_output'] == true,
     params: (json['params'] as Map?)?.cast<String, dynamic>() ?? {},
     loopCount: (json['loop_count'] as num?)?.toInt() ?? 1,
@@ -2463,8 +2469,12 @@ class TaskInfo {
     inputPath: inputPath,
     outputPath: outputPath ?? this.outputPath,
     status: status ?? this.status,
-    outputOutcome: clearOutputResult ? TaskOutputOutcome.pending : (outputOutcome ?? this.outputOutcome),
-    outputReason: clearOutputResult ? null : (outputReason ?? this.outputReason),
+    outputOutcome: clearOutputResult
+        ? TaskOutputOutcome.pending
+        : (outputOutcome ?? this.outputOutcome),
+    outputReason: clearOutputResult
+        ? null
+        : (outputReason ?? this.outputReason),
     progress: progress ?? this.progress,
     elapsed: elapsed ?? this.elapsed,
     remaining: remaining ?? this.remaining,
@@ -2477,7 +2487,9 @@ class TaskInfo {
     logLines: logLines ?? this.logLines,
     config: config,
     expanded: expanded ?? this.expanded,
-    outputSize: clearOutputSize || clearOutputResult ? null : (outputSize ?? this.outputSize),
+    outputSize: clearOutputSize || clearOutputResult
+        ? null
+        : (outputSize ?? this.outputSize),
     duration: clearDuration ? null : (duration ?? this.duration),
     command: clearCommand ? null : (command ?? this.command),
     pipelineCalls: clearPipelineCalls
@@ -2540,7 +2552,8 @@ class TaskInfo {
     filename: json['filename'] as String? ?? '',
     inputPath: json['input_path'] as String? ?? '',
     outputPath: json['output_path'] as String? ?? '',
-    outputOutcome: TaskOutputOutcome.values.asNameMap()[json['output_outcome']] ??
+    outputOutcome:
+        TaskOutputOutcome.values.asNameMap()[json['output_outcome']] ??
         (json['status'] == TaskStatus.completed.index &&
                 (json['output_path'] as String? ?? '').isNotEmpty
             ? TaskOutputOutcome.produced
@@ -2890,6 +2903,110 @@ class AiProfile {
   );
 }
 
+/// A complete appearance choice. Display mode, accent, fonts and wallpaper remain
+/// separate preferences; legacy material fields are compatibility projections.
+enum AppThemePreset {
+  liquidGlass('liquidGlass', 'liquid', 'liquid'),
+  frosted('frosted', 'blur', 'frosted'),
+  miuix('miuix', 'none', 'gray');
+
+  const AppThemePreset(this.id, this.glassEffect, this.dropdownAppearance);
+
+  final String id;
+  final String glassEffect;
+  final String dropdownAppearance;
+
+  String label(bool isZh) => switch (this) {
+    liquidGlass => isZh ? '液态玻璃' : 'Liquid Glass',
+    frosted => isZh ? '磨砂玻璃' : 'Frosted Glass',
+    miuix => isZh ? '实心' : 'Solid',
+  };
+
+  String description(bool isZh) => switch (this) {
+    liquidGlass =>
+      isZh ? '半透明表面，带折射效果。' : 'Translucent surfaces with refraction.',
+    frosted => isZh ? '半透明表面，带背景模糊。' : 'Translucent surfaces with blur.',
+    miuix => isZh ? '不透明表面，无背景模糊。' : 'Opaque surfaces without blur.',
+  };
+
+  /// Resolves older independent choices once, then saves an explicit preset id.
+  /// A supported id always wins over stale compatibility fields.
+  static AppThemePreset fromJson(Map<String, dynamic> json) {
+    final id = json['theme_preset'];
+    for (final preset in values) {
+      if (preset.id == id) return preset;
+    }
+    if (json['mobile_theme'] == 'miuix' ||
+        json['mobile_visual_theme'] == 'miuix') {
+      return miuix;
+    }
+    for (final key in [
+      'glass_effect',
+      'menu_style',
+      'card_style',
+      'nav_style',
+    ]) {
+      switch (json[key]) {
+        case 'liquid' || 'glass':
+          return liquidGlass;
+        case 'blur' || 'frosted':
+          return frosted;
+        case 'none' || 'gray' || 'flat' || 'theme':
+          return miuix;
+      }
+    }
+    return liquidGlass;
+  }
+
+  /// Changes every material preference synchronously, before one provider notify
+  /// and one persistence operation. No renderer or platform plugin is involved.
+  AppConfig applyTo(AppConfig config) {
+    final surface = this == miuix ? 'gray' : glassEffect;
+    return config
+      .._themePreset = this
+      ..glassEffect = glassEffect
+      // Content stays opaque; glass belongs to floating functional surfaces.
+      ..cardStyle = 'gray'
+      ..cardOpacity = 1.0
+      ..menuStyle = surface
+      ..navStyle = surface
+      ..pillStyle = surface
+      ..mobileNavLiquidGlassEnabled = this == liquidGlass
+      ..selectionIndicatorStyle = this == miuix ? 'theme' : glassEffect
+      ..dropdownAppearance = dropdownAppearance
+      ..settingsGlassMode = 'solid'
+      ..canvasBg = 'global'
+      ..glassFollowTheme = false
+      ..glassBlur = switch (this) {
+        liquidGlass => 16.0,
+        frosted => 20.0,
+        miuix => 0.0,
+      }
+      ..glassClarity = switch (this) {
+        liquidGlass => 0.45,
+        frosted => 0.2,
+        miuix => 0.0,
+      }
+      ..glassHighlight = switch (this) {
+        liquidGlass => 1.0,
+        frosted => 0.35,
+        miuix => 0.0,
+      }
+      ..glassLightPos = 0.0
+      ..glassEdge = switch (this) {
+        liquidGlass => 1.0,
+        frosted => 0.5,
+        miuix => 0.0,
+      }
+      ..themeTone = 0.45
+      // Keep the existing desktop fallback for unsupported shader backends.
+      ..glassGpuOnDesktop = false
+      ..borderEnabled = false
+      ..borderColor = 0xFF9E9E9E
+      ..borderWidth = 1.0;
+  }
+}
+
 class AppConfig {
   String language,
       ffmpegPath,
@@ -2898,6 +3015,12 @@ class AppConfig {
       intermediateDir,
       fontFamily;
   bool darkMode;
+
+  /// The only user-selectable material appearance. Legacy fields below remain
+  /// readable by existing renderers and are normalized to this preset on update.
+  AppThemePreset _themePreset;
+  AppThemePreset get themePreset => _themePreset;
+  set themePreset(AppThemePreset value) => value.applyTo(this);
   int themeColor;
 
   /// Whether custom accent colors are used by the application theme.
@@ -2925,9 +3048,8 @@ class AppConfig {
   // 仅移动端「底部」形态生效；侧边导轨形态与桌面端不受影响。
   bool navAutoHide;
 
-  /// Whether the mobile bottom/rail and secondary tab bars may use the
-  /// interactive liquid lens. Defaults off; navStyle remains the surface
-  /// preference and falls back to blur when this switch is off.
+  /// Legacy permission projected from the complete liquid-glass preset.
+  /// Navigation widgets apply system accessibility and text-size fallbacks.
   bool mobileNavLiquidGlassEnabled;
   // 移动端顶部药丸样式：与 cardStyle 同四值
   String pillStyle;
@@ -2935,15 +3057,26 @@ class AppConfig {
   // 仅桌面端生效；移动端没有侧边栏/玻璃顶栏。
   String menuStyle;
 
-  /// Selection appearance independent of the menu and navigation surfaces.
+  /// Legacy selection material, projected from the complete theme preset.
   String selectionIndicatorStyle;
 
   /// 下拉菜单外观：'theme' 保留原有主题表面，'liquid' 液态玻璃，
   /// 'frosted' 主题色毛玻璃，'highlight' 高光玻璃，'gray' 不透明中性灰。
   String dropdownAppearance;
 
-  /// Independent mobile AI/menu design; does not mutate global materials.
-  String mobileTheme;
+  /// Legacy plugin/JSON compatibility. Miuix now belongs to the complete preset
+  /// and applies to every window, rather than being a separate mobile setting.
+  String get mobileTheme =>
+      themePreset == AppThemePreset.miuix ? 'miuix' : 'follow';
+
+  /// Older callers may select a complete preset, never an independent overlay.
+  set mobileTheme(String value) {
+    if (value == 'miuix') {
+      AppThemePreset.miuix.applyTo(this);
+    } else if (themePreset == AppThemePreset.miuix) {
+      AppThemePreset.liquidGlass.applyTo(this);
+    }
+  }
 
   /// 软件渲染自动降级已执行过一次的标记（由 main.dart 的 _autoTuneGlass 写入）。
   ///
@@ -2970,17 +3103,9 @@ class AppConfig {
   /// Disable interface motion without changing individual effect preferences.
   bool disableAnimations;
 
-  // ═══ 玻璃细节参数（设置 → 样式 → 玻璃细节）═══
-  //
-  // 用户要求：玻璃效果要能逐项调节（模糊度 / 通透度 / 高光强度与位置 / 边缘光），
-  // 而不是只给一个「有 / 无」的总开关。五项统一由 widgets/liquid_glass_fallback.dart
-  // 的 GlassTuning 打包，所有玻璃渲染路径（AppCard / MobileGlassPill /
-  // MobileNavRail / LiquidGlassBackdrop / GlassPanel）都读同一份，避免各画各的。
-  //
-  // 默认值刻意取「与引入本项之前的像素观感一致」：
-  // * glassBlur 16 = 各调用点此前的固定基准 σ（桌面端由 effectiveGlassSigma 钳到 8）；
-  // * glassClarity 0.45 → tint alpha ≈ 140（原卡片 130、药丸/底栏 178，取中间值统一）；
-  // * glassHighlight/glassLightPos/glassEdge 的默认值＝「不做任何改变」。
+  // Legacy renderer parameters, now assigned together by AppThemePreset.applyTo.
+  // Keep the existing GlassTuning consumers and serialized keys compatible;
+  // these values are no longer independent user settings.
   /// 玻璃高斯模糊 σ（0~30）。0 = 完全不模糊；液态玻璃（GPU）路径只额外模糊
   /// 超过基准 16 的那部分（见 widgets/liquid_glass_fallback.dart）。
   double glassBlur;
@@ -3007,7 +3132,7 @@ class AppConfig {
   /// 设置卡片（设置页卡片）的玻璃模式：
   /// 'follow' 跟随「卡片样式」/ 'frosted' 扁平毛玻璃 / 'solid' 主题色实心。
   /// 取代历史上互斥且语义重复的两个开关（settingsFrostedGlass / noCardGlass），
-  /// 旧配置在 [_migrateSettingsGlass] 里自动迁移进来。
+  /// 旧配置现由 [AppThemePreset.fromJson] 归并为完整预设。
   String settingsGlassMode;
 
   /// 逻辑门符号标准：'ansi' ANSI/IEEE 标准 / 'iec' IEC 标准
@@ -3082,8 +3207,7 @@ class AppConfig {
   int mcpPort;
   String mcpHost; // MCP 绑定地址（默认 127.0.0.1）
   bool mcpAllowWrite; // MCP 是否允许写操作（默认只读）
-  bool
-  mcpAllowFsAccess; // MCP 是否允许 list_directory/read_file_info/probe_video 访问文件系统（默认允许）
+  bool mcpAllowFsAccess; // MCP 是否允许 list_directory/read_file_info/probe_video 访问文件系统（默认允许）
   String aiProvider; // 'openai' or 'anthropic' or 'custom'
   String aiApiKey;
   String aiApiUrl;
@@ -3189,6 +3313,7 @@ class AppConfig {
     this.defaultOutputDir = '',
     this.intermediateDir = '',
     this.darkMode = true,
+    AppThemePreset? themePreset,
     this.themeColor = 0xFF5E6AD2,
     this.themeColor2 = -1,
     this.useThemeColor = true,
@@ -3208,7 +3333,7 @@ class AppConfig {
     this.menuStyle = 'liquid',
     this.selectionIndicatorStyle = 'theme',
     this.dropdownAppearance = 'theme',
-    this.mobileTheme = 'follow',
+    String mobileTheme = 'follow',
     this.glassAutoTuned = false,
     this.glassFollowTheme = false,
     this.disableAnimations = false,
@@ -3261,8 +3386,7 @@ class AppConfig {
     this.aiAllowAsk = false,
     this.aiShowThinking = true,
     this.aiAutoTitle = true,
-    this.aiTitlePrompt =
-        'You are a title generator. Reply with ONLY a short title (max 20 chars) summarizing the conversation topic. No quotes, no punctuation.',
+    this.aiTitlePrompt = 'You are a title generator. Reply with ONLY a short title (max 20 chars) summarizing the conversation topic. No quotes, no punctuation.',
     this.aiGraphMode = 'redo',
     this.aiSystemPrompt = '',
     this.aiTemperature = 0.3,
@@ -3283,38 +3407,27 @@ class AppConfig {
     this.borderEnabled = false,
     this.borderColor = 0xFF9E9E9E,
     this.borderWidth = 1.0,
-  }) : fontFamily = fontFamily ?? _defaultFontFamily,
+  }) : _themePreset =
+           themePreset ??
+           AppThemePreset.fromJson({
+             'mobile_theme': mobileTheme,
+             'glass_effect': glassEffect,
+             'menu_style': menuStyle,
+             'card_style': cardStyle,
+             'nav_style': navStyle,
+           }),
+       fontFamily = fontFamily ?? _defaultFontFamily,
        aiProfiles = aiProfiles ?? <AiProfile>[],
        nodeUsageCount = nodeUsageCount ?? {},
        favoriteNodeTypes = favoriteNodeTypes ?? <String>[],
        recentNodeTypes = recentNodeTypes ?? <String>[],
        keyBindings = Map<String, List<String>>.from(
          keyBindings ?? defaultKeyBindings,
-       )..remove('nav_command');
-
-  static bool? _softBool(dynamic v) => v is bool ? v : null;
-
-  /// 「设置卡片玻璃」兼容迁移：新值直接通过；老配置里互斥的两个布尔开关
-  /// （settings_frosted_glass / no_card_glass）折算成单一模式。
-  static String _migrateSettingsGlass(Map<String, dynamic> j) {
-    final raw = j['settings_glass_mode'];
-    if (raw is String && const ['follow', 'frosted', 'solid'].contains(raw)) {
-      return raw;
-    }
-    if (j['no_card_glass'] == true) return 'solid';
-    if (j['settings_frosted_glass'] == true) return 'frosted';
-    return 'follow';
+       )..remove('nav_command') {
+    this.themePreset.applyTo(this);
   }
 
-  /// 表面样式（卡片/底部菜单栏/顶部药丸）兼容迁移：
-  /// 旧版 cardStyle 的 'glass' → 'liquid'、'flat' → 'gray'；新四值直接通过；
-  /// 缺失/未知值回退 'liquid'（与旧默认 'glass' 观感一致）。
-  static String _migrateSurfaceStyle(String? v) => switch (v) {
-    'theme' || 'liquid' || 'blur' || 'gray' => v!,
-    'glass' => 'liquid',
-    'flat' => 'gray',
-    _ => 'liquid',
-  };
+  static bool? _softBool(dynamic v) => v is bool ? v : null;
 
   static String _normalizeSelectionIndicatorStyle(Object? value) =>
       switch (value) {
@@ -3381,6 +3494,7 @@ class AppConfig {
     defaultOutputDir: json['default_output_dir'] as String? ?? '',
     intermediateDir: json['intermediate_dir'] as String? ?? '',
     darkMode: json['dark_mode'] as bool? ?? true,
+    themePreset: AppThemePreset.fromJson(json),
     themeColor: _asInt(json['theme_color'], 0xFF5E6AD2), // [FIX M-7]
     themeColor2: _asInt(json['theme_color2'], -1), // [FIX M-7]
     useThemeColor: json['use_theme_color'] as bool? ?? true,
@@ -3400,40 +3514,8 @@ class AppConfig {
       0.8,
     ), // [FIX H-14] 透明度钳制 0~1
     disableAnimations: json['disable_animations'] as bool? ?? false,
-    glassEffect: json['glass_effect'] as String? ?? 'liquid',
-    cardStyle: _migrateSurfaceStyle(json['card_style'] as String?),
-    navStyle: _migrateSurfaceStyle(json['nav_style'] as String?),
     navAutoHide: json['nav_auto_hide'] as bool? ?? false,
-    mobileNavLiquidGlassEnabled:
-        _softBool(json['mobile_nav_liquid_glass_enabled']) ?? false,
-    pillStyle: _migrateSurfaceStyle(json['pill_style'] as String?),
-    menuStyle: _migrateSurfaceStyle(json['menu_style'] as String? ?? 'liquid'),
-    selectionIndicatorStyle: _normalizeSelectionIndicatorStyle(
-      json['selection_indicator_style'],
-    ),
-    mobileTheme: json['mobile_theme'] == 'miuix' ? 'miuix' : 'follow',
-    dropdownAppearance: () {
-      final value = json['dropdown_appearance'];
-      return const [
-            'theme',
-            'liquid',
-            'frosted',
-            'highlight',
-            'gray',
-          ].contains(value)
-          ? value as String
-          : 'theme';
-    }(),
     glassAutoTuned: json['glass_auto_tuned'] as bool? ?? false,
-    glassFollowTheme: json['glass_follow_theme'] as bool? ?? false,
-    settingsGlassMode: _migrateSettingsGlass(json),
-    // 玻璃细节参数：均可调，默认值＝引入本项之前的观感（见字段注释）
-    glassBlur: _clampDouble(json['glass_blur'], 0.0, 30.0, 16.0),
-    glassClarity: _clampDouble(json['glass_clarity'], 0.0, 1.0, 0.45),
-    glassHighlight: _clampDouble(json['glass_highlight'], 0.0, 1.6, 1.0),
-    glassLightPos: _clampDouble(json['glass_light_pos'], 0.0, 1.0, 0.0),
-    glassEdge: _clampDouble(json['glass_edge'], 0.0, 2.0, 1.0),
-    themeTone: _clampDouble(json['theme_tone'], 0.0, 0.8, 0.45),
     gateStd: json['gate_std'] as String? ?? 'ansi',
     nodeMiniMap: json['node_mini_map'] as bool? ?? true,
     nodeEditorElementLayout: () {
@@ -3445,13 +3527,6 @@ class AppConfig {
     nodeSnap: json['node_snap'] as bool? ?? true,
     favoriteNodeTypes: _safeStringList(json['favorite_node_types']),
     recentNodeTypes: _safeStringList(json['recent_node_types']),
-    cardOpacity: _clampDouble(
-      json['card_opacity'],
-      0.0,
-      1.0,
-      0.7,
-    ), // [FIX H-14] 透明度钳制 0~1
-    canvasBg: json['canvas_bg'] as String? ?? 'global',
     pluginsEnabled: _softBool(json['plugins_enabled']) ?? false,
     debugMode: json['debug_mode'] as bool? ?? false,
     veryVerboseLogs: _softBool(json['very_verbose_logs']) ?? false,
@@ -3518,9 +3593,7 @@ class AppConfig {
     aiAllowAsk: json['ai_allow_ask'] as bool? ?? false,
     aiShowThinking: json['ai_show_thinking'] as bool? ?? true,
     aiAutoTitle: json['ai_auto_title'] as bool? ?? true,
-    aiTitlePrompt:
-        json['ai_title_prompt'] as String? ??
-        'You are a title generator. Reply with ONLY a short title (max 20 chars) summarizing the conversation topic. No quotes, no punctuation.',
+    aiTitlePrompt: json['ai_title_prompt'] as String? ?? 'You are a title generator. Reply with ONLY a short title (max 20 chars) summarizing the conversation topic. No quotes, no punctuation.',
     aiGraphMode: json['ai_graph_mode'] as String? ?? 'redo',
     aiSystemPrompt: json['ai_system_prompt'] as String? ?? '',
     aiTemperature: (json['ai_temperature'] as num?)?.toDouble() ?? 0.3,
@@ -3539,7 +3612,6 @@ class AppConfig {
     useDynamicColor: json['use_dynamic_color'] as bool? ?? false,
     predictiveBack: json['predictive_back'] as bool? ?? true,
     noPreload: json['no_preload'] as bool? ?? false,
-    glassGpuOnDesktop: json['glass_gpu_on_desktop'] as bool? ?? false,
     // 移动端导航位置：非法/缺失值一律回退 'auto'（自动按横纵比判定），
     // 这样老配置文件升级后不需要迁移步骤。
     mobileNavPlacement: () {
@@ -3557,12 +3629,6 @@ class AppConfig {
       return v == 'left' ? 'left' : 'right';
     }(),
     highRefreshRate: json['high_refresh_rate'] as bool? ?? true,
-    borderEnabled: json['border_enabled'] as bool? ?? false,
-    borderColor: _asInt(json['border_color'], 0xFF9E9E9E), // [FIX M-7]
-    borderWidth: ((json['border_width'] as num?)?.toDouble() ?? 1.0).clamp(
-      0.5,
-      4.0,
-    ),
   );
 
   Map<String, dynamic> toJson() => {
@@ -3572,6 +3638,7 @@ class AppConfig {
     'default_output_dir': defaultOutputDir,
     'intermediate_dir': intermediateDir,
     'dark_mode': darkMode,
+    'theme_preset': themePreset.id,
     'theme_color': themeColor,
     'theme_color2': themeColor2,
     'use_theme_color': useThemeColor,
@@ -3594,7 +3661,7 @@ class AppConfig {
     'glass_auto_tuned': glassAutoTuned,
     'glass_follow_theme': glassFollowTheme,
     'settings_glass_mode': settingsGlassMode,
-    // 兼容旧读端：两个派生布尔继续写出（读取时由 _migrateSettingsGlass 折算）
+    // 兼容旧读端：两个派生布尔继续写出，完整预设仍是唯一选择。
     'settings_frosted_glass': settingsFrostedGlass,
     'no_card_glass': noCardGlass,
     'gate_std': gateStd,
