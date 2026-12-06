@@ -1,18 +1,19 @@
 import 'dart:math' as math;
 
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
 import '../plugins/plugin_file_context.dart';
+import '../plugins/plugin_node_catalog.dart';
 import '../providers/app_state.dart';
 import '../services/quick_config_pipeline.dart';
+import '../theme/app_design_tokens.dart';
 import '../theme/app_strings.dart';
 import '../widgets/app_alert_dialog.dart';
 import '../widgets/app_icon.dart';
 import '../widgets/app_slider.dart' show AppCircularProgressIndicator;
-import '../widgets/liquid_glass_fallback.dart'
-    show cachedGlassBlur, glassTuningOf, themedGlassBase, tunedGlassSigma;
 import '../widgets/node_icons.dart';
 import '../widgets/step_editors/audio_compressor_step_editor.dart';
 import '../widgets/step_editors/audio_convert_step_editor.dart';
@@ -272,6 +273,15 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
 
   @override
   Widget build(BuildContext context) {
+    // Refresh late plugin declarations without recreating the user's draft or
+    // editing step. A caller-provided language remains authoritative.
+    context.select<AppState, (bool, int, String)>(
+      (state) => (
+        state.config.pluginsEnabled,
+        PluginNodeCatalog.instance.revision,
+        widget.isZh == null ? state.config.language : '',
+      ),
+    );
     final media = MediaQuery.of(context);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
@@ -334,6 +344,11 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
             ),
           ),
           IconButton(
+            constraints: const BoxConstraints(
+              minWidth: AppDesignTokens.minimumTouchTarget,
+              minHeight: AppDesignTokens.minimumTouchTarget,
+            ),
+            visualDensity: VisualDensity.standard,
             key: const ValueKey('quick_close'),
             onPressed: _saving ? null : _requestClose,
             tooltip: _text('关闭', 'Close'),
@@ -367,7 +382,7 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
     );
     final footer = Container(
       decoration: BoxDecoration(
-        color: scheme.surface.withAlpha(24),
+        color: scheme.surfaceContainer,
         border: Border(
           top: BorderSide(color: scheme.outlineVariant.withAlpha(72)),
         ),
@@ -478,7 +493,7 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
           constraints: const BoxConstraints(maxWidth: 980),
           child: Theme(
             data: theme,
-            child: _QuickConfigDialogGlass(
+            child: _QuickConfigDialogSurface(
               child: SizedBox(
                 width: math.min(980.0, media.size.width - inset * 2),
                 height: dialogHeight,
@@ -517,21 +532,22 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
     );
   }
 
-  // The dialog owns the only backdrop; nested groups stay light and inexpensive.
+  // The floating dialog owns the only backdrop; dense editing groups stay opaque.
   Widget _surface({
     required Widget child,
     EdgeInsetsGeometry padding = const EdgeInsets.all(16),
   }) {
     final scheme = Theme.of(context).colorScheme;
-    final dark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       padding: padding,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(20),
-        color: MediaQuery.highContrastOf(context)
-            ? scheme.surfaceContainerHigh
-            : scheme.surface.withAlpha(dark ? 28 : 64),
-        border: Border.all(color: scheme.outlineVariant.withAlpha(64)),
+        borderRadius: BorderRadius.circular(AppDesignTokens.cardRadius),
+        color: scheme.surfaceContainer,
+        border: Border.all(
+          color: MediaQuery.highContrastOf(context)
+              ? scheme.outline
+              : scheme.outlineVariant,
+        ),
       ),
       child: child,
     );
@@ -807,7 +823,7 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
           Card(
             margin: const EdgeInsets.only(bottom: 8),
             elevation: 0,
-            color: Theme.of(context).colorScheme.surface.withAlpha(28),
+            color: Theme.of(context).colorScheme.surfaceContainerHigh,
             surfaceTintColor: Colors.transparent,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(14),
@@ -823,6 +839,8 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
               children: [
                 ListTile(
                   key: ValueKey('quick_node_${node.id}'),
+                  selected: node.id == _selectedId,
+                  selectedColor: Theme.of(context).colorScheme.onSurface,
                   leading: CircleAvatar(
                     radius: 16,
                     backgroundColor: Theme.of(context).colorScheme.primary
@@ -840,22 +858,32 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
                     maxLines: 1,
                     style: TextStyle(
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      fontSize: 12,
+                      fontSize: Theme.of(context).textTheme.bodySmall?.fontSize,
                     ),
                   ),
                   trailing: const AppIcon(Icons.chevron_right),
                   onTap: () => _openNode(node),
                 ),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
+                Wrap(
+                  alignment: WrapAlignment.end,
                   children: [
                     IconButton(
+                      constraints: const BoxConstraints(
+                        minWidth: AppDesignTokens.minimumTouchTarget,
+                        minHeight: AppDesignTokens.minimumTouchTarget,
+                      ),
+                      visualDensity: VisualDensity.standard,
                       key: ValueKey('quick_up_${node.id}'),
                       tooltip: _text('上移', 'Move up'),
                       onPressed: index == 0 ? null : () => _move(index, -1),
                       icon: const AppIcon(Icons.arrow_upward, size: 18),
                     ),
                     IconButton(
+                      constraints: const BoxConstraints(
+                        minWidth: AppDesignTokens.minimumTouchTarget,
+                        minHeight: AppDesignTokens.minimumTouchTarget,
+                      ),
+                      visualDensity: VisualDensity.standard,
                       key: ValueKey('quick_down_${node.id}'),
                       tooltip: _text('下移', 'Move down'),
                       onPressed: index == _nodes.length - 1
@@ -864,6 +892,11 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
                       icon: const AppIcon(Icons.arrow_downward, size: 18),
                     ),
                     IconButton(
+                      constraints: const BoxConstraints(
+                        minWidth: AppDesignTokens.minimumTouchTarget,
+                        minHeight: AppDesignTokens.minimumTouchTarget,
+                      ),
+                      visualDensity: VisualDensity.standard,
                       key: ValueKey('quick_remove_${node.id}'),
                       tooltip: _text('移除', 'Remove'),
                       onPressed: () => _remove(index),
@@ -897,6 +930,11 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
           child: Row(
             children: [
               IconButton(
+                constraints: const BoxConstraints(
+                  minWidth: AppDesignTokens.minimumTouchTarget,
+                  minHeight: AppDesignTokens.minimumTouchTarget,
+                ),
+                visualDensity: VisualDensity.standard,
                 tooltip: _text('上一个节点', 'Previous node'),
                 onPressed: index == 0
                     ? null
@@ -912,6 +950,11 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
                 ),
               ),
               IconButton(
+                constraints: const BoxConstraints(
+                  minWidth: AppDesignTokens.minimumTouchTarget,
+                  minHeight: AppDesignTokens.minimumTouchTarget,
+                ),
+                visualDensity: VisualDensity.standard,
                 tooltip: _text('下一个节点', 'Next node'),
                 onPressed: index == _nodes.length - 1
                     ? null
@@ -1319,86 +1362,35 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
   }
 }
 
-/// Keep the live backdrop behind the tint, outside the dialog's Material fill.
-/// Nested groups intentionally do not create filters or shader layers.
-class _QuickConfigDialogGlass extends StatelessWidget {
-  const _QuickConfigDialogGlass({required this.child});
+/// Dense configuration content uses the shared opaque modal role.
+/// Descendant controls inherit solid content rather than adding nested glass.
+class _QuickConfigDialogSurface extends StatelessWidget {
+  const _QuickConfigDialogSurface({required this.child});
 
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final media = MediaQuery.of(context);
-    final dark = theme.brightness == Brightness.dark;
-    final settings = context
-        .select<
-          AppState,
-          ({
-            String effect,
-            double opacity,
-            bool solid,
-            bool follow,
-            double tone,
-            int second,
-          })
-        >((state) {
-          final config = state.config;
-          return (
-            effect: config.glassEffect,
-            opacity: config.cardOpacity,
-            solid: config.noCardGlass,
-            follow: config.useThemeColor && config.glassFollowTheme,
-            tone: config.themeTone,
-            second: config.useThemeColor ? config.themeColor2 : -1,
-          );
-        });
-    final tuning = glassTuningOf(context);
-    final glass =
-        !settings.solid &&
-        (settings.effect == 'liquid' || settings.effect == 'blur');
-    final useBlur = glass && !media.highContrast && !media.disableAnimations;
-    final base = glass || settings.effect == 'theme'
-        ? themedGlassBase(
-            scheme,
-            settings.tone,
-            settings.follow || settings.effect == 'theme',
-            second: settings.second,
-          )
-        : scheme.surfaceContainerHigh;
-    final alpha = !glass || media.highContrast
-        ? 255
-        : media.disableAnimations
-        ? (dark ? 235 : 246)
-        : ((dark ? 220 : 240) *
-                  settings.opacity.clamp(0.0, 1.0) *
-                  tuning.tintScale)
-              .round()
-              .clamp(dark ? 210 : 232, dark ? 235 : 248);
-    final content = DecoratedBox(
-      key: const ValueKey('quick_dialog_glass'),
-      decoration: BoxDecoration(
-        color: base.withAlpha(alpha),
+    final scheme = Theme.of(context).colorScheme;
+    final highContrast = MediaQuery.highContrastOf(context);
+    return glass.InheritedGlassSurfaceStyle(
+      surfaceStyle: glass.GlassSurfaceStyle.solid,
+      child: ClipRRect(
         borderRadius: BorderRadius.circular(28),
-        border: Border.all(
-          color: media.highContrast
-              ? scheme.onSurface.withAlpha(160)
-              : scheme.outlineVariant.withAlpha(dark ? 100 : 140),
+        child: DecoratedBox(
+          key: const ValueKey('quick_dialog_surface'),
+          decoration: BoxDecoration(
+            color: AppDesignTokens.contentHigh(scheme.brightness),
+            borderRadius: BorderRadius.circular(28),
+            border: Border.all(
+              color: highContrast
+                  ? scheme.onSurface.withAlpha(160)
+                  : scheme.outlineVariant,
+            ),
+          ),
+          child: child,
         ),
       ),
-      child: child,
-    );
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(28),
-      child: useBlur
-          ? BackdropFilter(
-              filter: cachedGlassBlur(
-                tunedGlassSigma(12, tuning).clamp(0.0, 8.0),
-              ),
-              child: content,
-            )
-          : content,
     );
   }
 }

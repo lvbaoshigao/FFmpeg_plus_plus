@@ -80,7 +80,7 @@ class _LegacyPipelinePreviewPageState extends State<LegacyPipelinePreviewPage> {
             maxWidth: 560,
             maxHeight: MediaQuery.sizeOf(dialogContext).height * .88,
           ),
-          icon: AppIcon(Icons.auto_awesome, size: 22),
+          icon: const AppIcon(Icons.auto_awesome, size: 22),
           title: Text(zh ? '转换为新版' : 'Convert to new format'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -121,7 +121,7 @@ class _LegacyPipelinePreviewPageState extends State<LegacyPipelinePreviewPage> {
                   keepOriginal: keepOriginal,
                 ),
               ),
-              icon: AppIcon(Icons.auto_awesome, size: 18),
+              icon: const AppIcon(Icons.auto_awesome, size: 18),
               label: Text(zh ? '转换' : 'Convert'),
             ),
           ],
@@ -277,13 +277,13 @@ class _LegacyPipelinePreviewPageState extends State<LegacyPipelinePreviewPage> {
     ButtonStyle footerActionStyle(AppDialogActionRole role) =>
         AppDialogAction.styleOf(context, role).copyWith(
           // Footer actions live in a Wrap, not a full-width dialog column.
-          // Bound their intrinsic width/height so large text cannot consume the
-          // entire short preview viewport or hide the read-only lists.
+          // Bound width, not height: accessibility text must be able to wrap
+          // instead of being clipped inside a 52-point footer button.
           padding: const WidgetStatePropertyAll(
             EdgeInsets.symmetric(horizontal: 14, vertical: 6),
           ),
           minimumSize: const WidgetStatePropertyAll(Size(64, 44)),
-          maximumSize: const WidgetStatePropertyAll(Size(360, 52)),
+          maximumSize: const WidgetStatePropertyAll(Size(360, double.infinity)),
         );
 
     final topBar = AdaptiveTopBar(
@@ -585,11 +585,8 @@ class _LegacyTabSelector extends StatelessWidget {
       Icons.schema_outlined,
     ];
     final scheme = Theme.of(context).colorScheme;
-    final scale = MediaQuery.textScalerOf(context).scale(1);
-    final controlHeight = (AppControlSize.regular.height * scale).clamp(
-      32.0,
-      58.0,
-    );
+    final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
+    final controlHeight = (44 * scale).clamp(44.0, double.infinity);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/app_design_tokens.dart';
 import 'glass_panel.dart';
 
 /// Editor-only chrome. Keep the contents mounted while a window or section is
@@ -73,6 +74,150 @@ class _NodeEditorPanelFrameState extends State<NodeEditorPanelFrame> {
       },
     ),
   );
+}
+
+/// Search remains a solid input well even beside a floating editor toolbar.
+/// The field has no fixed height, so Dynamic Type can enlarge it without
+/// clipping the text; the clear action keeps its own labeled keyboard target.
+class NodeEditorSearchField extends StatelessWidget {
+  const NodeEditorSearchField({
+    super.key,
+    this.fieldKey,
+    required this.controller,
+    required this.label,
+    required this.hintText,
+    required this.clearLabel,
+    required this.onChanged,
+    required this.onClear,
+    this.dense = false,
+  });
+
+  final Key? fieldKey;
+  final TextEditingController controller;
+  final String label;
+  final String hintText;
+  final String clearLabel;
+  final ValueChanged<String> onChanged;
+  final VoidCallback onClear;
+  final bool dense;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final target = dense ? 32.0 : AppDesignTokens.minimumTouchTarget;
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
+      borderSide: BorderSide(
+        color: AppDesignTokens.separator(
+          scheme.brightness,
+          highContrast: MediaQuery.highContrastOf(context),
+        ),
+      ),
+    );
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: controller,
+      builder: (context, value, _) => TextField(
+        key: fieldKey,
+        controller: controller,
+        textInputAction: TextInputAction.search,
+        style: TextStyle(fontSize: dense ? 13 : 17, color: scheme.onSurface),
+        decoration: InputDecoration(
+          isDense: dense,
+          filled: true,
+          fillColor: AppDesignTokens.input(scheme.brightness),
+          labelText: label,
+          hintText: hintText,
+          hintStyle: TextStyle(color: scheme.onSurfaceVariant),
+          prefixIcon: Icon(
+            Icons.search,
+            size: dense ? 18 : 20,
+            color: scheme.onSurfaceVariant,
+          ),
+          prefixIconConstraints: BoxConstraints(
+            minWidth: target,
+            minHeight: target,
+          ),
+          suffixIcon: value.text.isEmpty
+              ? null
+              : IconButton(
+                  tooltip: clearLabel,
+                  onPressed: onClear,
+                  icon: const Icon(Icons.close, size: 18),
+                  style: IconButton.styleFrom(
+                    minimumSize: Size.square(target),
+                    padding: const EdgeInsets.all(6),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+          suffixIconConstraints: BoxConstraints(
+            minWidth: target,
+            minHeight: target,
+          ),
+          contentPadding: EdgeInsets.symmetric(
+            horizontal: AppDesignTokens.spacing12,
+            vertical: dense ? 10 : 14,
+          ),
+          border: border,
+          enabledBorder: border,
+          focusedBorder: border.copyWith(
+            borderSide: BorderSide(color: scheme.primary, width: 2),
+          ),
+        ),
+        onChanged: onChanged,
+      ),
+    );
+  }
+}
+
+/// A consistently sized editor action. Nullable [selected] distinguishes an
+/// ordinary action from a toggle, including its unselected accessibility state.
+class NodeEditorToolButton extends StatelessWidget {
+  const NodeEditorToolButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+    this.selected,
+    this.color,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+  final bool? selected;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final activeColor = color ?? scheme.primary;
+    return Semantics(
+      toggled: selected,
+      child: IconButton(
+        tooltip: label,
+        onPressed: onPressed,
+        icon: Icon(icon, size: 20),
+        style: IconButton.styleFrom(
+          foregroundColor: selected == true
+              ? activeColor
+              : scheme.onSurfaceVariant,
+          backgroundColor: selected == true
+              ? activeColor.withAlpha(24)
+              : Colors.transparent,
+          minimumSize: const Size.square(AppDesignTokens.minimumTouchTarget),
+          maximumSize: const Size.square(AppDesignTokens.minimumTouchTarget),
+          padding: const EdgeInsets.all(10),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
+          ),
+          side: selected == true
+              ? BorderSide(color: activeColor.withAlpha(70))
+              : BorderSide.none,
+        ),
+      ),
+    );
+  }
 }
 
 /// Narrow windows and large text can scroll wide parameter forms instead of
@@ -214,7 +359,7 @@ class _NodeEditorResizeHandleState extends State<NodeEditorResizeHandle> {
   }
 }
 
-/// A single glass surface keeps the rail light and follows the application's
+/// A single floating glass surface keeps the rail light and follows the application's
 /// liquid / blur / solid preferences without changing shared theme tokens.
 class NodeEditorToolRail extends StatelessWidget {
   const NodeEditorToolRail({super.key, required this.children});
@@ -235,7 +380,7 @@ class NodeEditorToolRail extends StatelessWidget {
           ),
         ],
       ),
-      child: GlassPanel(
+      child: GlassPanel.floating(
         radius: 26,
         blur: 12,
         padding: const EdgeInsets.all(6),

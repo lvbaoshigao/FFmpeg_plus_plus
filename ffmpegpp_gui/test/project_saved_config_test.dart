@@ -2,6 +2,7 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:ffmpegpp_gui/models/models.dart';
 import 'package:ffmpegpp_gui/pages/project_page.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
+import 'package:ffmpegpp_gui/theme/app_design_tokens.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/widgets/container_card.dart';
 import 'package:ffmpegpp_gui/widgets/glass_panel.dart';
@@ -66,7 +67,7 @@ Future<void> _unmountProject(WidgetTester tester, AppState state) async {
 void main() {
   group('ProjectPage', () {
     testWidgets(
-      'should use a labeled active-style Add Files button on desktop',
+      'should use a labeled filled Add Files action without nested glass on desktop',
       (tester) async {
         tester.view.physicalSize = const Size(1200, 800);
         tester.view.devicePixelRatio = 1;
@@ -75,18 +76,26 @@ void main() {
         await tester.pumpWidget(_projectHarness(state));
         await tester.pumpAndSettle();
         final add = find.byKey(const ValueKey('project_add_files'));
-        final button = tester.widget<OutlinedButton>(add);
+        final button = tester.widget<FilledButton>(add);
+        final scheme = Theme.of(tester.element(add)).colorScheme;
         expect(button.onPressed, isNotNull);
-        expect(button.style!.backgroundColor!.resolve({}), Colors.transparent);
-        expect(tester.getSize(add).height, greaterThanOrEqualTo(48));
+        expect(button.style!.backgroundColor!.resolve({}), scheme.primary);
+        expect(button.style!.foregroundColor!.resolve({}), scheme.onPrimary);
+        expect(
+          tester.getSize(add).height,
+          greaterThanOrEqualTo(AppDesignTokens.minimumTouchTarget),
+        );
         expect(
           find.descendant(of: add, matching: find.text('Add File')),
           findsOneWidget,
         );
-        expect(find.byType(FilledButton), findsNothing);
-        final surface = find
-            .ancestor(of: add, matching: find.byType(GlassPanel))
-            .first;
+        // The toolbar owns the only floating panel. The action adds no second
+        // glass surface, but menu appearance settings still style the toolbar.
+        final surface = find.ancestor(
+          of: add,
+          matching: find.byType(GlassPanel),
+        );
+        expect(surface, findsOneWidget);
         expect(tester.widget<GlassPanel>(surface).style, 'gray');
         state.updateConfig((config) => config..menuStyle = 'theme');
         await tester.pumpAndSettle();

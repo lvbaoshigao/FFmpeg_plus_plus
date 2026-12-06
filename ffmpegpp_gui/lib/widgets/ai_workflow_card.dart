@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/app_design_tokens.dart';
 import 'app_card.dart';
 import 'app_slider.dart';
 
@@ -42,13 +43,16 @@ class _AiWorkflowCardState extends State<AiWorkflowCard> {
         children: [
           Semantics(
             expanded: expanded,
+            button: !widget.active,
             child: InkWell(
               onTap: widget.active
                   ? null
                   : () => setState(() => _expanded = !_expanded),
               borderRadius: BorderRadius.circular(8),
               child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 44),
+                constraints: const BoxConstraints(
+                  minHeight: AppDesignTokens.minimumTouchTarget,
+                ),
                 child: Row(
                   children: [
                     if (widget.active)
@@ -62,13 +66,15 @@ class _AiWorkflowCardState extends State<AiWorkflowCard> {
                     Expanded(
                       child: Text(
                         widget.summary,
-                        style: Theme.of(context).textTheme.labelMedium,
+                        style: Theme.of(context).textTheme.bodyMedium
+                            ?.copyWith(fontWeight: FontWeight.w600),
                       ),
                     ),
-                    Icon(
-                      expanded ? Icons.expand_less : Icons.expand_more,
-                      size: 18,
-                    ),
+                    if (!widget.active)
+                      Icon(
+                        expanded ? Icons.expand_less : Icons.expand_more,
+                        size: 18,
+                      ),
                   ],
                 ),
               ),

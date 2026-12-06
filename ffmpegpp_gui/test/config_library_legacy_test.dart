@@ -242,7 +242,11 @@ void main() {
     final state = await _mount(tester, entries: [original],
         loadFailure: const FileSystemException('unreadable library'));
     expect(find.byKey(const ValueKey('config-library-load-error')), findsOneWidget);
-    await tester.tap(find.byTooltip('New Config'));
+    final create = find.byWidgetPredicate(
+      (widget) => widget is Tooltip && widget.message == 'New Config',
+    ).hitTestable();
+    expect(create, findsOneWidget);
+    await tester.tap(create);
     await tester.pumpAndSettle();
     expect(state.storage.saves, 0);
     expect(state.storage.entries, [original]);

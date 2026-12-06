@@ -4,12 +4,13 @@ import 'dart:ui' as ui;
 import 'package:ffmpegpp_gui/app.dart';
 import 'package:ffmpegpp_gui/platform/app_platform.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
+import 'package:ffmpegpp_gui/theme/app_glass_theme.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/widgets/app_alert_dialog.dart';
-import 'package:ffmpegpp_gui/widgets/liquid_glass_mobile_nav.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -230,6 +231,7 @@ void main() {
           child: MaterialApp(
             debugShowCheckedModeBanner: false,
             theme: AppTheme.dark(fontFamily: previewFont ?? ''),
+            builder: (context, child) => AppGlassTheme(child: child!),
             home: const AppShell(mobile: true),
           ),
         ),
@@ -239,19 +241,23 @@ void main() {
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
     expect(find.byType(AppShell), findsOneWidget);
     expect(find.text('Projects'), findsWidgets);
-    expect(find.text('Queue'), findsOneWidget);
+    // The library draws inactive and active content layers for its lens, while
+    // exposing exactly one accessible destination for each logical tab.
+    final queue = find.bySemanticsLabel('Queue');
+    expect(queue, findsOneWidget);
+    expect(queue.hitTestable(), findsOneWidget);
+    expect(find.text('Queue'), findsWidgets);
+    expect(find.byType(glass.GlassTabBar), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     final renderBoundary =
         captureKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
 
     Future<Uint8List> capture({Rect? region}) async {
-      final image = await tester.runAsync(
-        () => renderBoundary.toImage(pixelRatio: _pixelRatio),
-      );
-      ui.Image output = image!;
+      final image = renderBoundary.toImageSync(pixelRatio: _pixelRatio);
+      ui.Image output = image;
       if (region != null) {
-        output = (await tester.runAsync(() async {
+        output = (() {
           final recorder = ui.PictureRecorder();
           final canvas = Canvas(recorder);
           final width = (region.width * _pixelRatio).ceil();
@@ -269,11 +275,11 @@ void main() {
           );
           final picture = recorder.endRecording();
           try {
-            return await picture.toImage(width, height);
+            return picture.toImageSync(width, height);
           } finally {
             picture.dispose();
           }
-        }))!;
+        })();
       }
       final data = await tester.runAsync(
         () => output.toByteData(format: ui.ImageByteFormat.png),
@@ -328,31 +334,64 @@ void main() {
         }
       }
 
-      Finder tab(int i) => find.descendant(
-        of: find.byType(LiquidGlassMobileNav),
-        matching: find.byKey(ValueKey('app-tab-$i')),
+      Finder tab(int i) => find.bySemanticsLabel(
+        tester
+            .widget<glass.GlassTabBar>(find.byType(glass.GlassTabBar))
+            .tabs[i]
+            .semanticLabel!,
       );
-      final selection = find.descendant(
-        of: find.byType(LiquidGlassMobileNav),
-        matching: find.byKey(const ValueKey('app-tab-selection')),
+      final selection = find.byWidgetPredicate(
+        (widget) =>
+            widget is glass.AnimatedGlassIndicator &&
+            widget.paintBackground &&
+            !widget.paintGlass,
       );
+      final lens = find.byWidgetPredicate(
+        (widget) =>
+            widget is glass.AnimatedGlassIndicator &&
+            widget.paintGlass &&
+            !widget.paintBackground,
+      );
+      Rect selectionRect() {
+        final box = tester.renderObject<RenderBox>(
+          find
+              .descendant(of: selection, matching: find.byType(Transform))
+              .first,
+        );
+        return MatrixUtils.transformRect(
+          box.getTransformTo(null),
+          Offset.zero & box.size,
+        );
+      }
+
       await record(6);
-      final gesture = await tester.startGesture(tester.getCenter(tab(0)));
-      await record(16);
-      expect(find.byType(RawMagnifier), findsOneWidget);
       final start = tester.getCenter(tab(0));
       final finish = tester.getCenter(tab(2));
+      final gesture = await tester.startGesture(start);
+      await gesture.moveBy(const Offset(20, 0));
+      await record(16);
+      expect(find.byType(RawMagnifier), findsNothing);
+      expect(
+        tester.widget<glass.AnimatedGlassIndicator>(lens).thickness,
+        greaterThan(0),
+      );
       for (var step = 1; step <= 16; step++) {
         await gesture.moveTo(Offset.lerp(start, finish, step / 16)!);
         await record();
       }
       await record(4);
       expect(
-        tester.getCenter(selection).dx,
+        selectionRect().center.dx,
         closeTo(tester.getCenter(tab(2)).dx, 3),
       );
       await gesture.up();
       await record(18);
+      expect(
+        tester
+            .widget<glass.GlassTabBar>(find.byType(glass.GlassTabBar))
+            .selectedIndex,
+        2,
+      );
       await tester.tap(tab(1));
       await record(2);
       await tester.tap(tab(3));
@@ -474,11 +513,11 @@ void main() {
       final boundary =
           captureKey.currentContext!.findRenderObject()!
               as RenderRepaintBoundary;
-      final image = await tester.runAsync(() => boundary.toImage());
+      final image = boundary.toImageSync();
       final data = await tester.runAsync(
-        () => image!.toByteData(format: ui.ImageByteFormat.png),
+        () => image.toByteData(format: ui.ImageByteFormat.png),
       );
-      image!.dispose();
+      image.dispose();
       await tester.runAsync(() async {
         final output = Directory('preview');
         await output.create(recursive: true);

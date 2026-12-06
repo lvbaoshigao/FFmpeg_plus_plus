@@ -559,7 +559,13 @@ void main() {
       expect(recoloredScheme.primary, isNot(lightScheme.primary));
       expect(
         AppControlStyle.surface(recoloredScheme),
-        isNot(AppControlStyle.surface(lightScheme)),
+        AppControlStyle.surface(lightScheme),
+        reason: 'content surface roles stay stable when the accent changes',
+      );
+      expect(
+        AppControlStyle.surface(recoloredScheme, selected: true),
+        isNot(AppControlStyle.surface(lightScheme, selected: true)),
+        reason: 'selected controls still follow the chosen accent',
       );
 
       const overrideShape = RoundedRectangleBorder(

@@ -18,6 +18,7 @@ import '../providers/app_state.dart';
 import '../services/crash_report_service.dart';
 import '../services/multi_window.dart';
 import '../theme/app_control_style.dart';
+import '../theme/app_glass_theme.dart';
 import '../theme/app_motion.dart';
 import '../theme/app_press_feedback.dart';
 import '../theme/app_strings.dart';
@@ -626,7 +627,7 @@ class _DetachedPanelAppState extends State<DetachedPanelApp>
                     value: _store.app,
                     child: AppMotion(
                       disabled: cfg.disableAnimations,
-                      child: AppPressTheme(child: child!),
+                      child: AppGlassTheme(child: AppPressTheme(child: child!)),
                     ),
                   ),
                 ),

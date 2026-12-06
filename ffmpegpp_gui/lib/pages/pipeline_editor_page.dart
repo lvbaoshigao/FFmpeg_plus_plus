@@ -43,6 +43,7 @@ import '../services/thumbnail_service.dart';
 import '../theme/app_accent_surface.dart';
 import '../theme/app_control_size.dart';
 import '../theme/app_control_style.dart';
+import '../theme/app_design_tokens.dart';
 import '../theme/app_neutral_surface.dart';
 import '../theme/app_semantic_colors.dart';
 import '../theme/app_strings.dart';
@@ -59,11 +60,9 @@ import '../widgets/app_dropdown.dart';
 import '../widgets/app_slider.dart';
 // 模型 / 供应商品牌 logo（本地 SVG 单色着色）：模型选择器每行左侧的图标
 import '../widgets/brand_logo.dart';
-import '../widgets/desktop_resize_scope.dart';
 import '../widgets/fppx_password.dart';
 import '../widgets/gate_symbol_painter.dart';
 import '../widgets/glass_panel.dart';
-import '../widgets/liquid_glass_fallback.dart';
 import '../widgets/mobile_glass_pill.dart';
 import '../widgets/mobile_top_bar.dart';
 import '../widgets/mobile_ui.dart';
@@ -4751,39 +4750,11 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   Widget _withWallpaper(BuildContext context, Widget child) =>
       withWallpaper(context, child, transparentAppBar: true);
 
-  /// 编辑器玻璃面板（左右侧面板等）。
-  ///
-  /// 「玻璃细节」必须贯彻到这里：此前是固定 σ6 + 裸 cardOpacity（没用
-  /// effectiveGlassSigma / tintScale），于是编辑器面板完全不响应设置里的
-  /// 「模糊度 / 通透度」滑块，Windows 上也不做 σ 上限钳制。σ 与 tint alpha
-  /// 改走 [tunedGlassSigma] / [tunedGlassAlpha] —— 6 与 255×op 是本面板的
-  /// 历史基准，默认参数下逐像素不变（见 liquid_glass_fallback 的换算说明）。
-  Widget _glassWrap(Widget child, ColorScheme scheme) => Builder(
-    builder: (context) {
-      if (isMobilePlatform) {
-        return GlassPanel(radius: 12, blur: 6, child: child);
-      }
-      final op = context.select<AppState, double>((s) => s.config.cardOpacity);
-      final tuning = glassTuningOf(context);
-      final double sigma = tunedGlassSigma(6, tuning);
-      final ca = tunedGlassAlpha((op * 255).round(), tuning);
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: BackdropFilter(
-          enabled: sigma > 0 && !DesktopResizeScope.isResizingOf(context),
-          // σ 走进程级缓存（见 cachedGlassBlur 说明）。
-          filter: cachedGlassBlur(sigma),
-          child: Container(
-            decoration: BoxDecoration(
-              color: scheme.surface.withAlpha(ca),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: scheme.outlineVariant.withAlpha(60)),
-            ),
-            child: child,
-          ),
-        ),
-      );
-    },
+  /// The canvas keeps its own grid and node colors on a solid content surface.
+  /// Only the floating tool rail and temporary sheets use glass above it.
+  Widget _canvasSurface(Widget child) => GlassPanel(
+    radius: AppDesignTokens.controlRadius,
+    child: child,
   );
 
   // ── 画布 ──
@@ -6103,7 +6074,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       ],
     );
 
-    return _glassWrap(inner, scheme);
+    return _canvasSurface(inner);
   }
 
   // ── 节点 Widget ──
@@ -8856,72 +8827,18 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         const SizedBox(height: 8),
         Padding(
           padding: EdgeInsets.only(bottom: dense ? 6 : 8),
-          child: TextField(
-            key: const ValueKey('node-picker-query'),
+          child: NodeEditorSearchField(
+            fieldKey: const ValueKey('node-picker-query'),
             controller: _toolboxSearchCtrl,
-            style: TextStyle(
-              fontSize: dense ? 11.5 : 13,
-              color: scheme.onSurface,
-            ),
-            decoration: InputDecoration(
-              isDense: true,
-              filled: true,
-              fillColor: scheme.surfaceContainerHighest.withAlpha(90),
-              hintText: s.isZh ? '在此类型中筛选…' : 'Filter this category…',
-              hintStyle: TextStyle(
-                fontSize: dense ? 11 : 12.5,
-                color: scheme.outline,
-              ),
-              prefixIcon: Icon(
-                Icons.search,
-                size: dense ? 14 : 16,
-                color: scheme.outline,
-              ),
-              // 图标槽位与行高对齐，避免「有眼睛/清除按钮的输入框比同行高几像素」
-              prefixIconConstraints: BoxConstraints(
-                minWidth: dense ? 28 : 32,
-                minHeight: dense ? 28 : 32,
-              ),
-              suffixIcon: _toolboxQuery.isEmpty
-                  ? null
-                  : AppControl(
-                      customBorder: const CircleBorder(),
-                      onTap: () {
-                        _toolboxSearchCtrl.clear();
-                        _updateToolbox(() => _toolboxQuery = '');
-                      },
-                      child: Icon(
-                        Icons.close,
-                        size: dense ? 14 : 16,
-                        color: scheme.outline,
-                      ),
-                    ),
-              suffixIconConstraints: BoxConstraints(
-                minWidth: dense ? 28 : 32,
-                minHeight: dense ? 28 : 32,
-              ),
-              contentPadding: EdgeInsets.symmetric(
-                horizontal: dense ? 4 : 6,
-                vertical: dense ? 7 : 8,
-              ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
-                borderSide: BorderSide(
-                  color: scheme.outlineVariant.withAlpha(110),
-                ),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
-                borderSide: BorderSide(
-                  color: scheme.outlineVariant.withAlpha(110),
-                ),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
-                borderSide: BorderSide(color: scheme.primary.withAlpha(160)),
-              ),
-            ),
-            onChanged: (v) => _updateToolbox(() => _toolboxQuery = v),
+            dense: dense,
+            label: s.isZh ? '搜索节点' : 'Search nodes',
+            hintText: s.isZh ? '在此类型中筛选…' : 'Filter this category…',
+            clearLabel: s.isZh ? '清除搜索' : 'Clear search',
+            onClear: () {
+              _toolboxSearchCtrl.clear();
+              _updateToolbox(() => _toolboxQuery = '');
+            },
+            onChanged: (value) => _updateToolbox(() => _toolboxQuery = value),
           ),
         ),
       ],
@@ -9270,7 +9187,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
               Text(
                 s.isZh ? dummy.label : dummy.labelEn,
                 style: TextStyle(
-                  fontSize: isMobilePlatform ? 9 : 11,
+                  fontSize: isMobilePlatform ? 13 : 11,
                   color: scheme.onSurface,
                   decoration: TextDecoration.none,
                 ),
@@ -9329,6 +9246,9 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
           ? Duration.zero
           : const Duration(milliseconds: 150),
       width: double.infinity,
+      constraints: BoxConstraints(
+        minHeight: isMobilePlatform ? 44 : 28,
+      ),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         color: selected
@@ -9356,10 +9276,9 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
           Expanded(
             child: Text(
               label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+              softWrap: true,
               style: TextStyle(
-                fontSize: isMobilePlatform ? 11 : 12,
+                fontSize: isMobilePlatform ? 15 : 13,
                 color: scheme.onSurface.withAlpha(alpha),
                 fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
               ),
@@ -9370,8 +9289,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
             Text(
               tag,
               style: TextStyle(
-                fontSize: 9,
-                color: scheme.outline.withAlpha(alpha),
+                fontSize: 11,
+                color: scheme.onSurfaceVariant.withAlpha(alpha),
               ),
             ),
           ],
@@ -9553,7 +9472,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
           child: Text(
             sym,
             style: TextStyle(
-              fontSize: isMobilePlatform ? 10 : 11,
+              fontSize: isMobilePlatform ? 13 : 11,
               fontWeight: FontWeight.w700,
               color: scheme.onTertiaryContainer,
               decoration: TextDecoration.none,
@@ -9581,6 +9500,10 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       message: name,
       waitDuration: const Duration(milliseconds: 500),
       child: Container(
+        constraints: BoxConstraints(
+          minWidth: isMobilePlatform ? 44 : 28,
+          minHeight: isMobilePlatform ? 44 : 28,
+        ),
         padding: EdgeInsets.symmetric(
           horizontal: isMobilePlatform ? 6 : 7,
           vertical: isMobilePlatform ? 3 : 3,
@@ -9594,8 +9517,9 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         ),
         child: Text(
           sym,
+          textAlign: TextAlign.center,
           style: TextStyle(
-            fontSize: isMobilePlatform ? 9 : 10,
+            fontSize: isMobilePlatform ? 13 : 11,
             fontWeight: FontWeight.w700,
             color: fade(scheme.onTertiaryContainer),
           ),
@@ -9623,6 +9547,9 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       duration: MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
           : const Duration(milliseconds: 150),
+      constraints: BoxConstraints(
+        minHeight: isMobilePlatform ? 44 : 28,
+      ),
       padding: EdgeInsets.symmetric(
         horizontal: isMobilePlatform ? 8 : 10,
         vertical: isMobilePlatform ? 5 : 5,
@@ -9662,11 +9589,14 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
             color: fade(scheme.onSurface),
           ),
           SizedBox(width: isMobilePlatform ? 3 : 4),
-          Text(
-            s.isZh ? dummy.label : dummy.labelEn,
-            style: TextStyle(
-              fontSize: isMobilePlatform ? 9 : 12,
-              color: fade(scheme.onSurface),
+          Flexible(
+            child: Text(
+              s.isZh ? dummy.label : dummy.labelEn,
+              softWrap: true,
+              style: TextStyle(
+                fontSize: isMobilePlatform ? 13 : 12,
+                color: fade(scheme.onSurface),
+              ),
             ),
           ),
           if (tag.isNotEmpty) ...[
@@ -9674,8 +9604,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
             Text(
               tag,
               style: TextStyle(
-                fontSize: isMobilePlatform ? 5 : 9,
-                color: fade(scheme.outline),
+                fontSize: 11,
+                color: fade(scheme.onSurfaceVariant),
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -10893,37 +10823,13 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     ColorScheme scheme,
     VoidCallback onTap, {
     Color? color,
-    bool selected = false,
-  }) => Semantics(
-    toggled: selected ? true : null,
-    child: Tooltip(
-      message: tooltip,
-      waitDuration: const Duration(milliseconds: 250),
-      child: IconButton(
-        onPressed: onTap,
-        icon: Icon(icon, size: 20),
-        style: IconButton.styleFrom(
-          foregroundColor: selected
-              ? (color ?? scheme.primary)
-              : scheme.onSurfaceVariant,
-          backgroundColor: selected
-              ? (color ?? scheme.primary).withAlpha(24)
-              : Colors.transparent,
-          hoverColor: scheme.primary.withAlpha(20),
-          highlightColor: scheme.primary.withAlpha(30),
-          minimumSize: const Size.square(44),
-          maximumSize: const Size.square(44),
-          padding: const EdgeInsets.all(10),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-          ),
-          side: selected
-              ? BorderSide(color: (color ?? scheme.primary).withAlpha(45))
-              : BorderSide.none,
-        ),
-      ),
-    ),
+    bool? selected,
+  }) => NodeEditorToolButton(
+    icon: icon,
+    label: tooltip,
+    onPressed: onTap,
+    color: color,
+    selected: selected,
   );
 
   // ── 底栏 ──
@@ -11760,7 +11666,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                 maxHeight: MediaQuery.of(context).size.height * 0.7,
               ),
               margin: const EdgeInsets.all(16),
-              child: GlassPanel(
+              child: GlassPanel.floating(
                 radius: 24,
                 padding: const EdgeInsets.all(12),
                 child: Material(
@@ -11776,15 +11682,16 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                             color: scheme.primary,
                           ),
                           const SizedBox(width: 6),
-                          Text(
-                            s.isZh ? '添加节点' : 'Add Node',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: scheme.onSurface,
+                          Expanded(
+                            child: Text(
+                              s.isZh ? '添加节点' : 'Add Node',
+                              style: TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w600,
+                                color: scheme.onSurface,
+                              ),
                             ),
                           ),
-                          const Spacer(),
                           // 「显示可用」：与桌面端「元素」面板同一个开关，移动端也能用
                           MobileGlassPillAction(
                             icon: _showOnlyAvailable
@@ -11830,8 +11737,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                                     ? '点击节点即添加到画布中心；循环/选择循环需在画布框选元素'
                                     : 'Tap a node to add it at canvas center; loops require box-selecting elements',
                                 style: TextStyle(
-                                  fontSize: 9.5,
-                                  color: scheme.outline,
+                                  fontSize: 12,
+                                  color: scheme.onSurfaceVariant,
                                 ),
                               ),
                             ),
@@ -16495,23 +16402,21 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
         : _buildCollapsed(scheme, panelStyle);
   }
 
-  Widget _buildCollapsed(ColorScheme scheme, String style) => GlassPanel(
-    radius: 14,
-    blur: 12,
+  Widget _buildCollapsed(ColorScheme scheme, String style) => GlassPanel.floating(
+    radius: AppDesignTokens.controlRadius,
     style: style,
-    child: AppControl(
-      borderRadius: BorderRadius.circular(14),
-      onTap: () => setState(() => _expanded = true),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.chat_bubble_outline, size: 18, color: scheme.onSurface),
-            const SizedBox(width: 6),
-            Text('AI', style: TextStyle(color: scheme.onSurface)),
-          ],
+    child: Tooltip(
+      message: widget.strings.isZh ? '展开 AI 助手' : 'Show AI assistant',
+      child: TextButton.icon(
+        key: const ValueKey('ai-expand-chat'),
+        onPressed: () => setState(() => _expanded = true),
+        style: TextButton.styleFrom(
+          foregroundColor: scheme.onSurface,
+          minimumSize: const Size(88, AppDesignTokens.minimumTouchTarget),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         ),
+        icon: const Icon(Icons.chat_bubble_outline, size: 18),
+        label: const Text('AI'),
       ),
     ),
   );
@@ -16574,7 +16479,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     if (mobile) {
       return ColoredBox(
         key: const ValueKey('ai-mobile-chat-surface'),
-        color: scheme.surface,
+        color: AppDesignTokens.content(scheme.brightness),
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -16602,18 +16507,24 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
   /// 只是「透壁纸的玻璃」换成了「实心卡片」。
   Widget _chatPanelSurface(ColorScheme scheme, Widget content) {
     final dark = scheme.brightness == Brightness.dark;
+    final gray = context.select<AppState, String>(
+      (state) => state.config.menuStyle,
+    ) == 'gray';
     const radius = 16.0;
     final br = BorderRadius.circular(radius);
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: br,
-        color: dark
-            ? AppNeutralSurface.darkCardHigh
-            : AppNeutralSurface.lightCardHigh,
+        color: gray
+            ? (dark
+                  ? AppNeutralSurface.darkCardHigh
+                  : AppNeutralSurface.lightCardHigh)
+            : AppDesignTokens.content(scheme.brightness),
         border: Border.all(
-          color: dark
-              ? Colors.white.withValues(alpha: 0.10)
-              : scheme.outlineVariant.withValues(alpha: 0.55),
+          color: AppDesignTokens.separator(
+            scheme.brightness,
+            highContrast: MediaQuery.highContrastOf(context),
+          ),
           width: 1,
         ),
         boxShadow: [
@@ -18586,8 +18497,8 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
               Text(
                 '${_toolTemplates.length}',
                 style: TextStyle(
-                  fontSize: isMobilePlatform ? 10 : 9,
-                  color: scheme.outline,
+                  fontSize: isMobilePlatform ? 12 : 11,
+                  color: scheme.onSurfaceVariant,
                 ),
               ),
             ],
@@ -18598,15 +18509,17 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
         Padding(
           padding: const EdgeInsets.all(10),
           child: Text(
-            // 移动端补一句「长按禁用」：这是个隐藏手势，不写出来没人会发现
+            // Explicit controls make enabling and disabling discoverable without gestures.
             isMobilePlatform
                 ? (s.isZh
-                      ? '点击插入 · 长按禁用'
-                      : 'Tap to insert · long-press to disable')
-                : (s.isZh ? '点击工具插入到输入框' : 'Tap a tool to insert'),
+                      ? '点击插入 · 右侧按钮启用或禁用'
+                      : 'Tap to insert · use the button to enable or disable')
+                : (s.isZh
+                      ? '点击插入 · 右侧按钮启用或禁用'
+                      : 'Select to insert · use the button to enable or disable'),
             style: TextStyle(
-              fontSize: isMobilePlatform ? 10 : 9,
-              color: scheme.outline,
+              fontSize: isMobilePlatform ? 12 : 11,
+              color: scheme.onSurfaceVariant,
             ),
             textAlign: TextAlign.center,
           ),
@@ -18650,10 +18563,8 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
         : (needsWrite ? cfg.aiWriteAccess : true);
     final isDisabled = _disabledTools.contains(t.name);
     // 提示文案要跟着输入方式走：移动端没有右键
-    final String enableHint = isMobilePlatform
-        ? (s.isZh ? '长按可启用' : 'long-press to enable')
-        : (s.isZh ? '右键可启用' : 'right-click to enable');
-    final double rowFont = isMobilePlatform ? 12 : 11;
+    final enableHint = s.isZh ? '使用右侧按钮启用' : 'use the button to enable';
+    final double rowFont = isMobilePlatform ? 15 : 13;
     return Tooltip(
       message:
           (isDisabled
@@ -18694,6 +18605,11 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                 }
               },
         child: Container(
+          constraints: BoxConstraints(
+            minHeight: isMobilePlatform
+                ? AppDesignTokens.minimumTouchTarget
+                : AppDesignTokens.minimumPointerTarget,
+          ),
           padding: EdgeInsets.symmetric(
             horizontal: isMobilePlatform ? 12 : 10,
             vertical: isMobilePlatform ? 8 : 7,
@@ -18720,12 +18636,11 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                   Expanded(
                     child: Text(
                       t.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      softWrap: true,
                       style: TextStyle(
                         fontSize: rowFont,
                         color: isDisabled
-                            ? scheme.outline.withAlpha(90)
+                            ? scheme.onSurfaceVariant
                             : scheme.onSurface,
                         fontWeight: FontWeight.w500,
                         decoration: isDisabled
@@ -18734,23 +18649,36 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                       ),
                     ),
                   ),
-                  if (isDisabled)
-                    Icon(
-                      Icons.block,
-                      size: isMobilePlatform ? 12 : 10,
-                      color: scheme.error.withAlpha(160),
-                    )
-                  else if (!permitted)
+                  if (!permitted)
                     Tooltip(
                       message: s.isZh
                           ? 'AI 自动执行需要权限 (设置→AI)'
                           : 'Needs permission (Settings→AI)',
                       child: Icon(
                         Icons.lock_outline,
-                        size: isMobilePlatform ? 12 : 10,
-                        color: scheme.outline.withAlpha(70),
+                        size: isMobilePlatform ? 16 : 14,
+                        color: scheme.onSurfaceVariant,
                       ),
                     ),
+                  IconButton(
+                    key: ValueKey('ai-tool-toggle-${t.name}'),
+                    tooltip: isDisabled
+                        ? '${s.isZh ? '启用工具' : 'Enable tool'}: ${t.name}'
+                        : '${s.isZh ? '禁用工具' : 'Disable tool'}: ${t.name}',
+                    onPressed: () => _toggleToolEnabled(t.name, s),
+                    icon: Icon(
+                      isDisabled
+                          ? Icons.add_circle_outline
+                          : Icons.do_not_disturb_on_outlined,
+                      size: 18,
+                    ),
+                    style: IconButton.styleFrom(
+                      minimumSize: Size.square(isMobilePlatform ? 44 : 28),
+                      padding: const EdgeInsets.all(4),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      foregroundColor: scheme.onSurfaceVariant,
+                    ),
+                  ),
                 ],
               ),
               // 移动端第二行：简短说明。旧版只有名称，用户反馈「文字显示不全/
@@ -18764,11 +18692,9 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 10.5,
+                      fontSize: 13,
                       height: 1.35,
-                      color: isDisabled
-                          ? scheme.outline.withAlpha(90)
-                          : scheme.onSurfaceVariant,
+                      color: scheme.onSurfaceVariant,
                     ),
                   ),
                 ),

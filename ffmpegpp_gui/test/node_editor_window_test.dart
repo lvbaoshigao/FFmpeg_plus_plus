@@ -10,6 +10,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+// Match material_ui's own Tooltip, including explicitly labeled actions whose
+// tooltip is excluded from semantics and cannot be found by the SDK finder.
+Finder _tooltip(String message) => find.byWidgetPredicate(
+  (widget) => widget is Tooltip && widget.message == message,
+  description: 'material_ui Tooltip with message $message',
+);
+
 Future<void> _mount(
   WidgetTester tester,
   Size size, {
@@ -121,7 +128,7 @@ void main() {
           ]) {
             final action = find.descendant(
               of: section,
-              matching: find.byTooltip(tooltip),
+              matching: _tooltip(tooltip),
             );
             expect(tester.getSize(action), const Size.square(28));
             expect(action.hitTestable(), findsOneWidget);
@@ -207,18 +214,18 @@ void main() {
       await tester.pump();
       final beforeProperties = tester.getSize(properties).height;
       await tester.tap(
-        find.descendant(of: elements, matching: find.byTooltip('Minimize')),
+        find.descendant(of: elements, matching: _tooltip('Minimize')),
       );
       await tester.pump();
       expect(tester.getSize(properties).height, greaterThan(beforeProperties));
       expect(tester.getSize(elements).height, 32);
       expect(queryElement.mounted, isTrue);
       await tester.tap(
-        find.descendant(of: elements, matching: find.byTooltip('Expand')),
+        find.descendant(of: elements, matching: _tooltip('Expand')),
       );
       await tester.pump();
       await tester.tap(
-        find.descendant(of: elements, matching: find.byTooltip('Float out')),
+        find.descendant(of: elements, matching: _tooltip('Float out')),
       );
       await tester.pump();
       expect(frame.evaluate().single, same(frameElement));
@@ -246,45 +253,45 @@ void main() {
       await tester.pump();
       expect(tester.getSize(frame).width, greaterThan(beforeWidth));
       await tester.tap(
-        find.descendant(of: elements, matching: find.byTooltip('Minimize')),
+        find.descendant(of: elements, matching: _tooltip('Minimize')),
       );
       await tester.pump();
       expect(tester.getSize(frame).height, 32);
       await tester.tap(
-        find.descendant(of: elements, matching: find.byTooltip('Expand')),
+        find.descendant(of: elements, matching: _tooltip('Expand')),
       );
       await tester.pump();
       expect(queryElement.mounted, isTrue);
       await tester.tap(
-        find.descendant(of: elements, matching: find.byTooltip('Hide')),
+        find.descendant(of: elements, matching: _tooltip('Hide')),
       );
       await tester.pump();
       expect(frameElement.mounted, isTrue);
       expect(propertyFrame.evaluate().single, same(propertyElement));
       expect(
-        find.descendant(of: properties, matching: find.byTooltip('Float out')),
+        find.descendant(of: properties, matching: _tooltip('Float out')),
         findsOneWidget,
       );
-      await tester.tap(find.byTooltip('Show elements').last);
+      await tester.tap(_tooltip('Show elements').last);
       await tester.pump();
       expect(frame.evaluate().single, same(frameElement));
       expect(tester.widget<TextField>(query).controller!.text, 'crop');
       await tester.tap(
-        find.descendant(of: elements, matching: find.byTooltip('Dock back')),
+        find.descendant(of: elements, matching: _tooltip('Dock back')),
       );
       await tester.pump();
       expect(frame.evaluate().single, same(frameElement));
       await tester.tap(
-        find.descendant(of: properties, matching: find.byTooltip('Float out')),
+        find.descendant(of: properties, matching: _tooltip('Float out')),
       );
       await tester.pump();
       final floatingProperties = tester.getRect(propertyFrame);
       await tester.tap(
-        find.descendant(of: elements, matching: find.byTooltip('Hide')),
+        find.descendant(of: elements, matching: _tooltip('Hide')),
       );
       await tester.pump();
       expect(tester.getRect(propertyFrame), floatingProperties);
-      await tester.tap(find.byTooltip('Show elements').last);
+      await tester.tap(_tooltip('Show elements').last);
       await tester.pump();
       expect(tester.getRect(propertyFrame), floatingProperties);
       expect(propertyFrame.evaluate().single, same(propertyElement));
@@ -306,7 +313,7 @@ void main() {
           ),
         );
         await tester.tap(
-          find.descendant(of: floating, matching: find.byTooltip('Float out')),
+          find.descendant(of: floating, matching: _tooltip('Float out')),
         );
         await tester.pump();
         final before = tester.getRect(floating);
@@ -339,7 +346,7 @@ void main() {
         await _mount(tester, const Size(1400, 900));
         final floating = find.byKey(ValueKey('editor-$panel-section'));
         await tester.tap(
-          find.descendant(of: floating, matching: find.byTooltip('Float out')),
+          find.descendant(of: floating, matching: _tooltip('Float out')),
         );
         await tester.pump();
         // Leave room for growth without hitting the viewport's right clamp.
@@ -402,12 +409,12 @@ void main() {
       expect(tester.getSize(elements).width, greaterThan(beforeWidth));
       expect(tester.getSize(properties).width, tester.getSize(elements).width);
       await tester.tap(
-        find.descendant(of: elements, matching: find.byTooltip('Hide')),
+        find.descendant(of: elements, matching: _tooltip('Hide')),
       );
       await tester.pump();
-      await tester.tap(find.byTooltip('Show elements').last);
+      await tester.tap(_tooltip('Show elements').last);
       await tester.pump();
-      final hideLogic = find.byTooltip('Hide logic');
+      final hideLogic = _tooltip('Hide logic');
       await tester.ensureVisible(hideLogic);
       await tester.tap(hideLogic);
       await tester.pump();
@@ -490,7 +497,7 @@ void main() {
           greaterThanOrEqualTo(tester.getRect(zoom).right + 8),
         );
         expect(tester.getRect(info).right, lessThanOrEqualTo(safeBounds.right));
-        final more = find.byTooltip('More actions');
+        final more = _tooltip('More actions');
         await tester.ensureVisible(more);
         await tester.pump();
         expect(more.hitTestable(), findsOneWidget);
@@ -514,7 +521,7 @@ void main() {
         }
 
         expectSafePanel();
-        await tester.tap(find.byTooltip('Float out'));
+        await tester.tap(_tooltip('Float out'));
         await tester.pump();
         await tester.dragFrom(
           tester.getTopLeft(frame) + const Offset(70, 24),
@@ -553,10 +560,7 @@ void main() {
         'Float out',
         'Collapse (restore from the top bar)',
       ]) {
-        final action = find.descendant(
-          of: frame,
-          matching: find.byTooltip(tooltip),
-        );
+        final action = find.descendant(of: frame, matching: _tooltip(tooltip));
         expect(tester.getSize(action), const Size.square(44));
         expect(action.hitTestable(), findsOneWidget);
       }
@@ -566,18 +570,18 @@ void main() {
       );
       await tester.pump();
       expect(tester.getSize(frame).width, lessThan(width));
-      await tester.tap(find.byTooltip('Float out'));
+      await tester.tap(_tooltip('Float out'));
       await tester.pump();
       expect(frame.evaluate().single, same(element));
-      await tester.tap(find.byTooltip('Minimize'));
+      await tester.tap(_tooltip('Minimize'));
       await tester.pump();
       expect(tester.getSize(frame).height, 48);
-      await tester.tap(find.byTooltip('Expand'));
+      await tester.tap(_tooltip('Expand'));
       await tester.pump();
-      await tester.tap(find.byTooltip('Collapse (restore from the top bar)'));
+      await tester.tap(_tooltip('Collapse (restore from the top bar)'));
       await tester.pump();
       expect(element.mounted, isTrue);
-      await tester.tap(find.byTooltip('Show properties'));
+      await tester.tap(_tooltip('Show properties'));
       await tester.pump();
       expect(frame.evaluate().single, same(element));
       expect(tester.takeException(), isNull);

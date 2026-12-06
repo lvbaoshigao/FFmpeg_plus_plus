@@ -1,4 +1,5 @@
 import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'app_alert_dialog.dart';
@@ -320,6 +321,7 @@ class FontPicker extends StatelessWidget {
       onTap: () => _openPicker(context),
       borderRadius: BorderRadius.circular(10),
       child: Container(
+        constraints: const BoxConstraints(minHeight: 44),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
           // 与全局主题化输入框/下拉框一致：圆角 10 + 填充底色
@@ -347,9 +349,11 @@ class FontPicker extends StatelessWidget {
             Icon(Icons.arrow_drop_down, size: 20, color: scheme.outline),
             if (showImport && onImport != null) ...[
               const SizedBox(width: 4),
-              GestureDetector(
-                onTap: onImport,
-                child: Icon(Icons.file_open, size: 18, color: scheme.primary),
+              IconButton(
+                tooltip: language == 'zh' ? '导入字体' : 'Import font',
+                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                onPressed: onImport,
+                icon: Icon(Icons.file_open, size: 18, color: scheme.primary),
               ),
             ],
           ],
@@ -553,6 +557,7 @@ class _FontPickerDialogState extends State<_FontPickerDialog> {
                           suffixIcon: _filter.isEmpty
                               ? null
                               : IconButton(
+                                  tooltip: isZh ? '清除搜索' : 'Clear search',
                                   icon: Icon(
                                     Icons.close,
                                     size: 16,
@@ -681,75 +686,82 @@ class _FontPickerDialogState extends State<_FontPickerDialog> {
                                     setState(() => _hoverFamily = null);
                                   }
                                 },
-                                child: Material(
-                                  color: Colors.transparent,
-                                  borderRadius: BorderRadius.circular(8),
-                                  clipBehavior: Clip.antiAlias,
-                                  child: InkWell(
-                                    onTap: () => widget.onSelected(family),
+                                child: Semantics(
+                                  button: true,
+                                  selected: isSelected,
+                                  child: Material(
+                                    color: Colors.transparent,
                                     borderRadius: BorderRadius.circular(8),
-                                    // 右键：放大预览
-                                    onSecondaryTap: () => _showFontPreview(
-                                      context,
-                                      label,
-                                      family,
-                                    ),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
+                                    clipBehavior: Clip.antiAlias,
+                                    child: InkWell(
+                                      onTap: () => widget.onSelected(family),
+                                      borderRadius: BorderRadius.circular(8),
+                                      // 右键：放大预览
+                                      onSecondaryTap: () => _showFontPreview(
+                                        context,
+                                        label,
+                                        family,
                                       ),
-                                      decoration: BoxDecoration(
-                                        color: isSelected
-                                            ? scheme.primary.withAlpha(30)
-                                            : (isHover
-                                                  ? scheme
-                                                        .surfaceContainerHighest
-                                                        .withAlpha(120)
-                                                  : null),
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              label,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontSize: 13,
-                                                // 列表项不加载字体（避免打开瞬间卡顿）；仅选中项用字体样式预览
-                                                fontFamily:
-                                                    isSelected &&
-                                                        family.isNotEmpty
-                                                    ? family
-                                                    : null,
-                                                color: scheme.onSurface,
-                                                fontWeight: isSelected
-                                                    ? FontWeight.w600
-                                                    : FontWeight.normal,
-                                              ),
-                                            ),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: isSelected
+                                              ? scheme.primary.withAlpha(30)
+                                              : (isHover
+                                                    ? scheme
+                                                          .surfaceContainerHighest
+                                                          .withAlpha(120)
+                                                    : null),
+                                          borderRadius: BorderRadius.circular(
+                                            8,
                                           ),
-                                          if (family.isNotEmpty &&
-                                              family != label)
-                                            Flexible(
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            Expanded(
                                               child: Text(
-                                                family,
+                                                label,
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: TextStyle(
-                                                  fontSize: 10,
-                                                  color: scheme.outline,
+                                                  fontSize: 13,
+                                                  // 列表项不加载字体（避免打开瞬间卡顿）；仅选中项用字体样式预览
+                                                  fontFamily:
+                                                      isSelected &&
+                                                          family.isNotEmpty
+                                                      ? family
+                                                      : null,
+                                                  color: scheme.onSurface,
+                                                  fontWeight: isSelected
+                                                      ? FontWeight.w600
+                                                      : FontWeight.normal,
                                                 ),
                                               ),
                                             ),
-                                          if (isSelected)
-                                            Icon(
-                                              Icons.check_circle,
-                                              size: 16,
-                                              color: scheme.primary,
-                                            ),
-                                        ],
+                                            if (family.isNotEmpty &&
+                                                family != label)
+                                              Flexible(
+                                                child: Text(
+                                                  family,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 10,
+                                                    color: scheme.outline,
+                                                  ),
+                                                ),
+                                              ),
+                                            if (isSelected)
+                                              Icon(
+                                                Icons.check_circle,
+                                                size: 16,
+                                                color: scheme.primary,
+                                              ),
+                                          ],
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -801,7 +813,10 @@ class _FontPickerDialogState extends State<_FontPickerDialog> {
                       const SizedBox(height: 6),
                       Text(
                         isZh ? '右键字体可放大预览' : 'Right-click a font to preview',
-                        style: TextStyle(fontSize: 10, color: scheme.outline),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: scheme.onSurfaceVariant,
+                        ),
                       ),
                     ],
                   ),

@@ -9,6 +9,7 @@ import '../pages/pipeline_editor_page.dart';
 import '../providers/app_state.dart';
 import '../services/saved_config_application.dart';
 import '../services/thumbnail_service.dart';
+import '../theme/app_design_tokens.dart';
 import '../theme/app_strings.dart';
 import 'animated_popup.dart';
 import 'app_card.dart';
@@ -40,11 +41,14 @@ class VideoCard extends StatelessWidget {
     );
     return AppCard(
       style: cardStyle,
-      radius: 12,
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(10),
+      radius: AppDesignTokens.cardRadius,
+      margin: const EdgeInsets.only(bottom: AppDesignTokens.spacing8),
+      padding: const EdgeInsets.all(AppDesignTokens.spacing12),
       child: LayoutBuilder(
         builder: (context, constraints) {
+          final compact =
+              constraints.maxWidth < 520 ||
+              MediaQuery.textScalerOf(context).scale(14) > 21;
           final information = Row(
             children: [
               Container(
@@ -84,34 +88,46 @@ class VideoCard extends StatelessWidget {
                     if (probeError != null)
                       Text(
                         probeError,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12, color: scheme.error),
+                        maxLines: compact ? null : 2,
+                        overflow: compact
+                            ? TextOverflow.visible
+                            : TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.error,
+                        ),
                       )
                     else if (video.parsed)
                       Text(
                         '${video.resolution}  •  ${video.durationStr}  •  ${formatFileSize(video.sizeMb)}  •  ${video.codec}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
+                        maxLines: compact ? null : 2,
+                        overflow: compact
+                            ? TextOverflow.visible
+                            : TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
                           color: scheme.onSurfaceVariant,
                         ),
                       )
                     else
                       Text(
                         s.probing,
-                        style: TextStyle(fontSize: 12, color: scheme.outline),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
                       ),
                   ],
                 ),
               ),
             ],
           );
-          final actions = Row(
-            mainAxisSize: MainAxisSize.min,
+          final actions = Wrap(
+            alignment: WrapAlignment.end,
             children: [
               IconButton(
+                constraints: const BoxConstraints(
+                  minWidth: AppDesignTokens.minimumTouchTarget,
+                  minHeight: AppDesignTokens.minimumTouchTarget,
+                ),
+                visualDensity: VisualDensity.standard,
                 icon: AppIcon(Icons.edit_outlined, size: 20, color: clr),
                 tooltip: s.edit,
                 onPressed: video.parsed
@@ -127,6 +143,11 @@ class VideoCard extends StatelessWidget {
                     : null,
               ),
               IconButton(
+                constraints: const BoxConstraints(
+                  minWidth: AppDesignTokens.minimumTouchTarget,
+                  minHeight: AppDesignTokens.minimumTouchTarget,
+                ),
+                visualDensity: VisualDensity.standard,
                 icon: AppIcon(
                   Icons.play_arrow,
                   size: 20,
@@ -139,6 +160,11 @@ class VideoCard extends StatelessWidget {
               ),
               Builder(
                 builder: (buttonContext) => IconButton(
+                  constraints: const BoxConstraints(
+                    minWidth: AppDesignTokens.minimumTouchTarget,
+                    minHeight: AppDesignTokens.minimumTouchTarget,
+                  ),
+                  visualDensity: VisualDensity.standard,
                   tooltip: s.isZh ? '更多' : 'More',
                   icon: AppIcon(Icons.more_vert, size: 20, color: clr),
                   onPressed: () {
@@ -155,8 +181,12 @@ class VideoCard extends StatelessWidget {
                             children: [
                               const AppIcon(Icons.tune, size: 16),
                               const SizedBox(width: 8),
-                              Text(
-                                s.isZh ? '应用配置库' : 'Apply saved configuration',
+                              Expanded(
+                                child: Text(
+                                  s.isZh
+                                      ? '应用配置库'
+                                      : 'Apply saved configuration',
+                                ),
                               ),
                             ],
                           ),
@@ -176,13 +206,18 @@ class VideoCard extends StatelessWidget {
                 ),
               ),
               IconButton(
+                constraints: const BoxConstraints(
+                  minWidth: AppDesignTokens.minimumTouchTarget,
+                  minHeight: AppDesignTokens.minimumTouchTarget,
+                ),
+                visualDensity: VisualDensity.standard,
                 icon: AppIcon(Icons.close, size: 18, color: clr),
                 tooltip: s.remove,
                 onPressed: () => context.read<AppState>().removeVideo(video.id),
               ),
             ],
           );
-          if (constraints.maxWidth < 520) {
+          if (compact) {
             return Column(
               mainAxisSize: MainAxisSize.min,
               children: [

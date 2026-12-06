@@ -12,6 +12,7 @@ import 'package:ffmpegpp_gui/services/quick_config_storage.dart';
 import 'package:ffmpegpp_gui/services/system_monitor.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/widgets/glass_panel.dart';
+import 'package:ffmpegpp_gui/widgets/mobile_glass_pill.dart';
 import 'package:ffmpegpp_gui/widgets/mobile_top_bar.dart';
 import 'package:ffmpegpp_gui/widgets/mobile_ui.dart';
 import 'package:ffmpegpp_gui/widgets/sidebar.dart';
@@ -106,6 +107,13 @@ Future<void> _show(
   await _layout(tester);
 }
 
+// material_ui owns Tooltip; framework find.byTooltip cannot match its
+// excluded-from-semantics tooltips through RawTooltip.
+Finder _tooltip(String message) => find.byWidgetPredicate(
+  (widget) => widget is Tooltip && widget.message == message,
+  description: 'material_ui Tooltip with message $message',
+);
+
 Finder get _pillBar => find.byWidgetPredicate(
   (widget) => widget is MobilePillTopBar || widget is MobileSubPageTopBar,
   description: 'a shared pill top bar',
@@ -195,6 +203,56 @@ void main() {
     return geometry;
   }
 
+  testWidgets('single circular actions retain 44pt targets across platforms', (
+    tester,
+  ) async {
+    final geometry = geometryFor(tester);
+    var activated = 0;
+    var returned = 0;
+    for (final mobile in [false, true]) {
+      debugIsMobilePlatformOverride = mobile;
+      for (final scale in [1.0, 2.0]) {
+        geometry.value = (width: 599, textScale: scale);
+        await tester.pumpWidget(
+          _harness(
+            state,
+            geometry,
+            MobileSubPageTopBar(
+              title: const Text('Workflow editor'),
+              onBack: () => returned++,
+              actions: [
+                MobileGlassPillAction(
+                  key: const ValueKey('single-toolbar-action'),
+                  icon: Icons.play_arrow,
+                  tooltip: 'Run workflow',
+                  color: Colors.white,
+                  onTap: () => activated++,
+                ),
+              ],
+            ),
+          ),
+        );
+        await _layout(tester);
+        final reason = 'mobile=$mobile, textScale=$scale';
+        final action = find.byKey(const ValueKey('single-toolbar-action'));
+        expect(action.hitTestable(), findsOneWidget, reason: reason);
+        final rect = tester.getRect(action);
+        expect(rect.size, const Size(44, 44), reason: reason);
+        final before = activated;
+        // The minimum target stays active out to the edge, without shrinking
+        // the artwork or relying on clipping a wider child.
+        await tester.tapAt(Offset(rect.left + 2, rect.center.dy));
+        expect(activated, before + 1, reason: reason);
+        final back = _tooltip('Back').hitTestable();
+        expect(back, findsOneWidget, reason: reason);
+        final beforeBack = returned;
+        await tester.tap(back);
+        expect(returned, beforeBack + 1, reason: reason);
+        expect(tester.takeException(), isNull, reason: reason);
+      }
+    }
+  });
+
   for (final page in _pages) {
     testWidgets(
       '${page.name} shares the local width and text scale breakpoint',
@@ -273,10 +331,10 @@ void main() {
     );
     final projectState = tester.state(find.byType(ProjectPage));
     _expectMode(tester, compact: true, reason: '780 - 190 = 590dp');
-    await tester.tap(find.byTooltip('Collapse sidebar'));
+    await tester.tap(_tooltip('Collapse sidebar'));
     await _layout(tester);
     _expectMode(tester, compact: false, reason: '780 - 72 = 708dp');
-    await tester.tap(find.byTooltip('Expand sidebar'));
+    await tester.tap(_tooltip('Expand sidebar'));
     await _layout(tester);
     _expectMode(tester, compact: true, reason: 'expanded sidebar again');
     expect(tester.state(find.byType(ProjectPage)), same(projectState));
@@ -288,7 +346,7 @@ void main() {
     final geometry = geometryFor(tester, width: 900);
     await _show(tester, state, geometry, const ProjectPage());
     final projectState = tester.state(find.byType(ProjectPage));
-    await tester.tap(find.byTooltip('Search'));
+    await tester.tap(_tooltip('Search'));
     await _layout(tester);
     await tester.enterText(find.byType(TextField), 'retained video query');
     for (final width in [599.0, 900.0, 599.0]) {
@@ -316,7 +374,7 @@ void main() {
       geometry.value = (width: width, textScale: 1);
       await _layout(tester);
       _expectMode(tester, compact: width < 600, reason: 'log route at $width');
-      expect(find.byTooltip('Back').hitTestable(), findsOneWidget);
+      expect(_tooltip('Back').hitTestable(), findsOneWidget);
       expect(tester.state(find.byType(LogPage)), same(logState));
       expect(
         find.byType(WindowChromeBar),
@@ -337,7 +395,7 @@ void main() {
         );
       }
     }
-    await tester.tap(find.byTooltip('Back'));
+    await tester.tap(_tooltip('Back'));
     await _layout(tester);
     expect(find.byType(LogPage), findsNothing);
     expect(find.text('Open logs').hitTestable(), findsOneWidget);

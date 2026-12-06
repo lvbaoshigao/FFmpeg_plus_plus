@@ -35,17 +35,17 @@ on:
         default: ''
         type: string
 
+permissions:
+  contents: read
+
 env:
   VER: ${{ inputs.version }}
   # 锁定 Flutter 版本，与 build-release.yml 保持一致（理由见那边）。
   FLUTTER_VERSION: '3.50.0'
 
-# 调试构建按「目标平台」分组：同一平台重复触发时取消上一次。
-# 调试包只用于验证「当前代码能否编过」，旧的那次结果没有意义，
-# 让它继续跑只会白占 runner（Android 一次 20~40 分钟）。
-# Android 的 ffmpeg 缓存 save 发生在编译成功后，被取消也不会写坏缓存。
+# 同一平台、同一源码分支重复触发时取消上一次；不同 ref 的构建互不取消。
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.target }}
+  group: ${{ github.workflow }}-${{ inputs.target }}-${{ inputs.ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -55,6 +55,7 @@ jobs:
   debug-windows:
     if: inputs.target == 'windows'
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
         with:
@@ -114,7 +115,7 @@ jobs:
         run: |
           cd ffmpegpp_gui
           flutter pub get
-          flutter build windows --release
+          flutter build windows --release --no-pub
 
       - name: Copy backend DLL to bundle
         run: |
@@ -140,7 +141,7 @@ jobs:
           Copy-Item "make\ChineseSimplified.isl" "$langDir\ChineseSimplified.isl" -Force
           Copy-Item "make\ChineseTraditional.isl" "$langDir\ChineseTraditional.isl" -Force
           New-Item -ItemType Directory -Force -Path build
-          tar -xzf "FFmpeg++_v$($env:VER)_windows-x64_portable.tar.gz" -C build
+          Copy-Item -Path "ffmpegpp_gui/build/windows/x64/runner/Release/*" -Destination build -Recurse -Force
           & $iscc "/DMyAppVersion=$env:VER" make\setup.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
         shell: pwsh
@@ -150,6 +151,8 @@ jobs:
       - name: Upload Windows debug artifacts
         uses: actions/upload-artifact@v6
         with:
+          compression-level: 0
+          retention-days: 7
           name: windows-x64
           path: |
             FFmpeg++_v*_windows-x64_portable.tar.gz
@@ -164,6 +167,7 @@ jobs:
   debug-linux-x64:
     if: inputs.target == 'linux-x64'
     runs-on: ubuntu-22.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
         with:
@@ -192,7 +196,7 @@ jobs:
         run: |
           cd ffmpegpp_gui
           flutter pub get
-          flutter build linux --release
+          flutter build linux --release --no-pub
 
       - name: Assemble portable bundle
         run: |
@@ -207,9 +211,7 @@ jobs:
 
       - name: Build .deb package
         run: |
-          mkdir -p deb/opt/ffmpegpp
-          tar -xzf "FFmpeg++_v${VER}_linux-x64_portable.tar.gz" -C deb/opt/ffmpegpp
-          python3 build/linux/build_deb.py --bundle deb/opt/ffmpegpp --version "${VER}" --arch x64 --output "ffmpegpp_${VER}_amd64.deb" --icon make/FFmpeg++.png
+          python3 build/linux/build_deb.py --bundle output --version "${VER}" --arch x64 --output "ffmpegpp_${VER}_amd64.deb" --icon make/FFmpeg++.png
           dpkg-deb --info "ffmpegpp_${VER}_amd64.deb" | grep -E '^( Depends| Recommends):'
           rm -rf package-check && dpkg-deb --extract "ffmpegpp_${VER}_amd64.deb" package-check
           python3 build/linux/check_bundle.py --bundle package-check/opt/ffmpegpp --arch x64 --smoke
@@ -220,6 +222,8 @@ jobs:
       - name: Upload Linux x64 debug artifacts
         uses: actions/upload-artifact@v6
         with:
+          compression-level: 0
+          retention-days: 7
           name: linux-x64
           path: |
             FFmpeg++_v*_linux-x64_portable.tar.gz
@@ -232,6 +236,7 @@ jobs:
   debug-linux-arm64:
     if: inputs.target == 'linux-arm64'
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
         with:
@@ -300,7 +305,7 @@ jobs:
         run: |
           cd ffmpegpp_gui
           flutter pub get
-          flutter build linux --release
+          flutter build linux --release --no-pub
 
       - name: Assemble portable bundle
         run: |
@@ -314,9 +319,7 @@ jobs:
 
       - name: Build .deb package
         run: |
-          mkdir -p deb/opt/ffmpegpp
-          tar -xzf "FFmpeg++_v${VER}_linux-arm64_portable.tar.gz" -C deb/opt/ffmpegpp
-          python3 build/linux/build_deb.py --bundle deb/opt/ffmpegpp --version "${VER}" --arch arm64 --output "ffmpegpp_${VER}_arm64.deb" --icon make/FFmpeg++.png
+          python3 build/linux/build_deb.py --bundle output --version "${VER}" --arch arm64 --output "ffmpegpp_${VER}_arm64.deb" --icon make/FFmpeg++.png
           dpkg-deb --info "ffmpegpp_${VER}_arm64.deb" | grep -E '^( Depends| Recommends):'
           rm -rf package-check && dpkg-deb --extract "ffmpegpp_${VER}_arm64.deb" package-check
           python3 build/linux/check_bundle.py --bundle package-check/opt/ffmpegpp --arch arm64 --smoke
@@ -327,6 +330,8 @@ jobs:
       - name: Upload Linux ARM64 debug artifacts
         uses: actions/upload-artifact@v6
         with:
+          compression-level: 0
+          retention-days: 7
           name: linux-arm64
           path: |
             FFmpeg++_v*_linux-arm64_portable.tar.gz
@@ -339,6 +344,7 @@ jobs:
   debug-macos:
     if: inputs.target == 'macos'
     runs-on: macos-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
         with:
@@ -352,29 +358,48 @@ jobs:
           cache: true
           pub-cache: true
 
-      # key 不含源码哈希：稳定命中，源码改动由 CMake 依赖图做增量重编
+      # CMake 缓存包含绝对工具链路径，只在 Xcode/SDK/源码根完全一致时恢复。
+      - name: Identify macOS toolchain
+        id: macos-toolchain
+        run: |
+          set -euo pipefail
+          fingerprint_file="${RUNNER_TEMP}/ffmpegpp-macos-toolchain.txt"
+          {
+            xcode-select -p
+            xcodebuild -version
+            xcrun --find clang
+            xcrun clang --version
+            xcrun --find clang++
+            xcrun clang++ --version
+            xcrun --sdk macosx --show-sdk-path
+            xcrun --sdk macosx --show-sdk-version
+            cmake --version
+            printf '%s\n' "$GITHUB_WORKSPACE" 'Unix Makefiles' 'Release' 'x86_64;arm64'
+          } > "$fingerprint_file"
+          shasum -a 256 "$fingerprint_file" | awk '{print "fingerprint=" $1}' >> "$GITHUB_OUTPUT"
+
       - name: Cache C++ backend build
         uses: actions/cache@v5
         with:
           path: server_cpp/build_macos
-          key: ${{ runner.os }}-${{ runner.arch }}-cpp-v2-${{ hashFiles('server_cpp/CMakeLists.txt') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-cpp-v2-
-            ${{ runner.os }}-${{ runner.arch }}-cpp-v1-
+          key: ${{ runner.os }}-${{ runner.arch }}-cpp-v3-${{ steps.macos-toolchain.outputs.fingerprint }}-${{ hashFiles('server_cpp/CMakeLists.txt', 'server_cpp/runtime/CMakeLists.txt') }}
 
       - name: Build C++ backend (libffmpegpp.dylib)
         run: |
           cd server_cpp
           mkdir -p build_macos
           cd build_macos
-          cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"
+          cmake .. -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" \
+            -DCMAKE_C_COMPILER="$(xcrun --find clang)" \
+            -DCMAKE_CXX_COMPILER="$(xcrun --find clang++)" \
+            -DCMAKE_OSX_SYSROOT="$(xcrun --sdk macosx --show-sdk-path)"
           make -j$(sysctl -n hw.ncpu)
 
       - name: Build Flutter GUI
         run: |
           cd ffmpegpp_gui
           flutter pub get
-          flutter build macos --release
+          flutter build macos --release --no-pub
 
       - name: Assemble .app bundle
         run: |
@@ -409,7 +434,7 @@ jobs:
       - name: Create DMG
         run: |
           mkdir -p dmg_staging
-          tar -xzf "FFmpeg++_v${VER}_macOS_portable.tar.gz" -C dmg_staging
+          ditto ffmpegpp_gui/build/macos/Build/Products/Release/ffmpegpp_gui.app dmg_staging/ffmpegpp_gui.app
           ln -s /Applications dmg_staging/Applications
           hdiutil create -volname "FFmpeg++" -srcfolder dmg_staging -ov -format UDZO "FFmpeg++_v${VER}_macOS.dmg"
         env:
@@ -418,6 +443,8 @@ jobs:
       - name: Upload macOS debug artifacts
         uses: actions/upload-artifact@v6
         with:
+          compression-level: 0
+          retention-days: 7
           name: macos
           path: |
             FFmpeg++_v*_macOS_portable.tar.gz
@@ -432,6 +459,7 @@ jobs:
   debug-android:
     if: inputs.target == 'android'
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
         with:
@@ -475,24 +503,29 @@ jobs:
       - name: Verify Android build helpers
         run: python3 build/android/test_build_helpers.py BuildHelpers
 
-      # 缓存交叉编译产物。key 只含 ffmpeg 的构建输入（脚本 + env.sh），
-      # 不含 server_cpp 源码 —— libffmpegpp.so 的增量由脚本内的 SRC_HASH stamp
-      # 自行判断（见 build_ffmpeg.sh §7），CI 层再掺源码 hash 只会让每次改动
-      # 都产生一份新缓存，挤爆 10GB 额度且精确 key 永不命中。
-      # cache 的 save-always 输入已被 GitHub 弃用（行为也不符合预期），
-      # 改为官方推荐的 restore/save 分离写法：ffmpeg 编译成功后立即保存，
-      # 即使后续 APK 打包失败，下次重跑也不必从零编译 ffmpeg。
+      # FFmpeg 仅精确匹配构建脚本/NDK；跨 key 回退可能复用旧编译选项的静态库。
+      # 只缓存已安装产物、dist 和源码归档，不保存可重新生成的解压树/对象/日志。
       - name: Restore FFmpeg cross-compile cache
+        id: ffmpeg-cache
         uses: actions/cache/restore@v5
         with:
           path: |
-            ${{ runner.temp }}/android-build
+            ${{ runner.temp }}/android-build/dist/libffmpeg.so
+            ${{ runner.temp }}/android-build/dist/libffprobe.so
+            ${{ runner.temp }}/android-build/src/*.tar.gz
             ${{ env.ANDROID_SDK_ROOT }}/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/local
-          key: ${{ runner.os }}-${{ runner.arch }}-ffmpeg-ndk26.1-v3-${{ hashFiles('build/android/build_ffmpeg.sh', 'build/android/env.sh') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-ffmpeg-ndk26.1-v3-
-            ${{ runner.os }}-${{ runner.arch }}-ffmpeg-ndk26.1-v2-
-            ${{ runner.os }}-${{ runner.arch }}-ffmpeg-ndk26.1-v1-
+          key: ${{ runner.os }}-${{ runner.arch }}-ffmpeg-ndk26.1.10909125-v4-${{ hashFiles('build/android/build_ffmpeg.sh', 'build/android/env.sh') }}
+
+      # 后端按源码单独缓存，避免每次改后端都复制整份 FFmpeg 缓存，
+      # 也避免不可变的 FFmpeg key 让新后端无法写回、后续运行反复重编。
+      - name: Restore Android backend cache
+        id: android-backend-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ${{ runner.temp }}/android-build/dist/libffmpegpp.so
+            ${{ runner.temp }}/android-build/dist/libffmpegpp.so.hash
+          key: ${{ runner.os }}-${{ runner.arch }}-android-backend-ndk26.1.10909125-v1-${{ hashFiles('build/android/build_ffmpeg.sh', 'build/android/env.sh', 'server_cpp/CMakeLists.txt', 'server_cpp/src/**', 'server_cpp/include/**', 'server_cpp/runtime/**') }}
 
       - name: Cache Gradle dependencies
         uses: actions/cache@v5
@@ -517,14 +550,26 @@ jobs:
           PUB_CACHE: ${{ env.PUB_CACHE }}
           NDK_HOME: ${{ env.NDK_HOME }}
 
-      # ffmpeg 编译成功即保存缓存（默认 if: success()），后续步骤失败不丢缓存
+      # 原生构建成功后立即保存；精确命中时跳过 save，APK 打包失败也能复用。
       - name: Save FFmpeg cross-compile cache
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
           path: |
-            ${{ runner.temp }}/android-build
+            ${{ runner.temp }}/android-build/dist/libffmpeg.so
+            ${{ runner.temp }}/android-build/dist/libffprobe.so
+            ${{ runner.temp }}/android-build/src/*.tar.gz
             ${{ env.ANDROID_SDK_ROOT }}/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/local
-          key: ${{ runner.os }}-${{ runner.arch }}-ffmpeg-ndk26.1-v3-${{ hashFiles('build/android/build_ffmpeg.sh', 'build/android/env.sh') }}
+          key: ${{ steps.ffmpeg-cache.outputs.cache-primary-key }}
+
+      - name: Save Android backend cache
+        if: steps.android-backend-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ${{ runner.temp }}/android-build/dist/libffmpegpp.so
+            ${{ runner.temp }}/android-build/dist/libffmpegpp.so.hash
+          key: ${{ steps.android-backend-cache.outputs.cache-primary-key }}
 
       # build_apk.sh owns pub resolution and local.properties generation for
       # both release and debug builds; do not resolve dependencies twice.
@@ -545,6 +590,8 @@ jobs:
       - name: Upload Android APK
         uses: actions/upload-artifact@v6
         with:
+          compression-level: 0
+          retention-days: 7
           name: android-arm64
           path: |
             ffmpegpp_gui/build/app/outputs/flutter-apk/app-release.apk

@@ -1,5 +1,6 @@
 import 'package:ffmpegpp_gui/theme/app_control_style.dart';
 import 'package:ffmpegpp_gui/theme/mobile_visual_theme.dart';
+import 'package:ffmpegpp_gui/widgets/app_dropdown.dart';
 import 'package:ffmpegpp_gui/widgets/option_menu_bar.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -1002,6 +1003,40 @@ void main() {
 
     expect(picked, isEmpty, reason: '空格属于搜索词，不能触发选中');
     expect(find.byType(TextField), findsOneWidget, reason: '菜单不应被空格收起');
+  });
+
+  testWidgets('自动搜索下拉直接回车保留当前项，方向键仍可更改', (tester) async {
+    final picked = <int>[];
+    await tester.pumpWidget(
+      _host(
+        SizedBox(
+          width: 200,
+          child: AppDropdown<int>(
+            value: 8,
+            items: [for (var i = 0; i < 10; i++) AppDropdownItem(i, 'Item $i')],
+            onChanged: picked.add,
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Item 8'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(picked, isEmpty, reason: '空搜索没有导航时应保留当前值且不重复上报');
+    expect(find.byType(TextField), findsNothing);
+    expect(find.text('Item 8'), findsOneWidget);
+
+    await tester.tap(find.text('Item 8'));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(picked, [9], reason: '显式方向键高亮仍应覆盖当前项');
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('搜索过滤后回车只选中过滤结果里的那一项', (tester) async {

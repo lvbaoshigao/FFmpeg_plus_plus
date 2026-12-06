@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
 import '../services/shell_open.dart';
+import '../theme/app_design_tokens.dart';
 import '../theme/app_strings.dart';
 import '../widgets/adaptive_top_bar.dart';
 import '../widgets/app_card.dart';
@@ -124,7 +125,8 @@ class CreditsPage extends StatelessWidget {
           children: [
             Text(
               s.aboutReferencesIntro,
-              style: TextStyle(fontSize: 13, color: scheme.outline),
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(color: scheme.onSurfaceVariant),
             ),
             for (final project in _projects) ...[
               const SizedBox(height: 14),
@@ -201,60 +203,81 @@ class CreditsPage extends StatelessWidget {
     // 不再本页手写 BoxDecoration（此前与项目页/设置页的卡片语言不一致）。
     return AppCard(
       style: context.select<AppState, String>((s) => s.config.cardStyle),
-      radius: 14,
-      padding: const EdgeInsets.all(14),
+      radius: AppDesignTokens.cardRadius,
+      padding: const EdgeInsets.all(AppDesignTokens.spacing16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Icon(Icons.category_outlined, size: 20, color: scheme.primary),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  name,
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    color: scheme.onSurface,
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final heading = Row(
+                children: [
+                  Icon(
+                    Icons.category_outlined,
+                    size: 20,
+                    color: scheme.primary,
                   ),
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      name,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                ],
+              );
+              final badge = Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: scheme.tertiaryContainer.withAlpha(140),
-                  borderRadius: BorderRadius.circular(20),
+                  color: scheme.tertiaryContainer,
+                  borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
                   license,
                   style: TextStyle(
-                    fontSize: 10,
+                    fontSize: 11,
                     fontWeight: FontWeight.w600,
                     color: scheme.onTertiaryContainer,
                   ),
                 ),
-              ),
-            ],
+              );
+              final stacked =
+                  constraints.maxWidth < 400 ||
+                  MediaQuery.textScalerOf(context).scale(14) > 18;
+              return stacked
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        heading,
+                        const SizedBox(height: AppDesignTokens.spacing8),
+                        badge,
+                      ],
+                    )
+                  : Row(
+                      children: [
+                        Expanded(child: heading),
+                        const SizedBox(width: AppDesignTokens.spacing12),
+                        badge,
+                      ],
+                    );
+            },
           ),
           const SizedBox(height: 8),
           Text(
             desc,
-            style: TextStyle(
-              fontSize: 12,
-              color: scheme.onSurfaceVariant,
-              height: 1.4,
-            ),
+            style: Theme.of(context).textTheme.bodyMedium
+                ?.copyWith(color: scheme.onSurfaceVariant, height: 1.4),
           ),
           const SizedBox(height: 12),
           Row(
             children: [
-              Icon(Icons.link, size: 14, color: scheme.outline),
+              Icon(Icons.link, size: 16, color: scheme.onSurfaceVariant),
               const SizedBox(width: 6),
               Expanded(
                 child: SelectableText(
                   url,
-                  style: TextStyle(fontSize: 12, color: scheme.primary),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: scheme.primary),
                 ),
               ),
             ],

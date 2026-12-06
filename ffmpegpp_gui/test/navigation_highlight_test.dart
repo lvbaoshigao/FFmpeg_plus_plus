@@ -2,6 +2,7 @@ import 'dart:ui' show PointerDeviceKind, Tristate;
 
 import 'package:ffmpegpp_gui/platform/app_platform.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
+import 'package:ffmpegpp_gui/theme/app_glass_theme.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/theme/mobile_ui.dart';
 import 'package:ffmpegpp_gui/widgets/liquid_glass_lens_navbar.dart';
@@ -13,6 +14,7 @@ import 'package:ffmpegpp_gui/widgets/tabler_icon.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_tab_bar/liquid_glass_tab_bar.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -55,7 +57,7 @@ Future<void> _mount(
             textScaler: TextScaler.linear(textScale),
             padding: padding,
           ),
-          child: child!,
+          child: AppGlassTheme(child: child!),
         ),
         home: Scaffold(body: child),
       ),
@@ -424,7 +426,20 @@ void main() {
       textScale: 2,
       padding: const EdgeInsets.only(bottom: 34),
     );
-    expect(clearance, closeTo(117.2, 0.01));
+    // At 2x text the default labels get two lines instead of being compressed.
+    final expectedCapsuleHeight =
+        kAppLiquidTabBarStyle.iconSize + 6 + 11 * 2 * 1.2 * 2 + 8;
+    expect(
+      clearance,
+      closeTo(
+        34 +
+            MobileUi.navBottomGap +
+            expectedCapsuleHeight +
+            kAppLiquidTabBarStyle.capsuleInset * 2 +
+            6,
+        0.01,
+      ),
+    );
     expect(clearance, closeTo(barClearance, 0.01));
     scroll.jumpTo(scroll.position.maxScrollExtent);
     await tester.pump();
@@ -432,6 +447,7 @@ void main() {
       find.byKey(const ValueKey('clearance-row-19')),
     );
     final nav = tester.getRect(find.byType(LiquidGlassMobileNav));
+    expect(nav.height, closeTo(clearance, 0.01));
     expect(lastRow.bottom, lessThanOrEqualTo(nav.top + 0.01));
     expect(tester.takeException(), isNull);
   });
@@ -652,50 +668,124 @@ void main() {
       );
     }
 
-    testWidgets('should keep exact hosted geometry and explicit icon colors', (
-      tester,
-    ) async {
-      final state = _state('outline');
-      const style = LiquidGlassTabBarStyle(
-        capsuleHeight: 48,
-        capsuleInset: 5,
-        capsuleOverhang: 7,
-        horizontalMargin: 18,
-        bottomGap: 11,
-        iconSize: 20,
+    for (final indicatorStyle in ['theme', 'liquid', 'blur', 'outline']) {
+      testWidgets(
+        'keeps custom geometry and explicit icon colors in $indicatorStyle',
+        (tester) async {
+          final state = _state(indicatorStyle, shell: 'liquid');
+          const style = LiquidGlassTabBarStyle(
+            capsuleHeight: 48,
+            capsuleInset: 5,
+            capsuleOverhang: 7,
+            horizontalMargin: 18,
+            bottomGap: 11,
+            iconSize: 20,
+          );
+          await _mount(
+            tester,
+            state,
+            Align(
+              alignment: Alignment.bottomCenter,
+              child: AppLiquidTabBar(
+                currentIndex: 0,
+                onTap: (_) {},
+                style: style,
+                selectedColor: Colors.amber,
+                unselectedColor: Colors.cyan,
+                items: _items,
+              ),
+            ),
+            padding: const EdgeInsets.only(bottom: 20),
+            textScale: 2,
+          );
+          // Two-line labels at 2x retain their size; the 48px minimum grows.
+          final expectedCapsuleHeight =
+              style.iconSize + 6 + 11 * 2 * 1.2 * 2 + 8;
+          final expectedBarHeight =
+              expectedCapsuleHeight + style.capsuleInset * 2;
+          final expectedHostHeight =
+              expectedBarHeight + 6 + 20 + style.bottomGap!;
+          final context = tester.element(find.byType(AppLiquidTabBar));
+          expect(
+            AppLiquidTabBar.resolveStyle(context, style).capsuleHeight,
+            closeTo(expectedCapsuleHeight, 0.01),
+          );
+          expect(
+            tester.getSize(find.byType(AppLiquidTabBar)).height,
+            closeTo(expectedHostHeight, 0.01),
+          );
+          expect(
+            AppLiquidTabBar.clearanceOf(context, style),
+            closeTo(expectedHostHeight, 0.01),
+          );
+          expect(find.byType(LiquidGlassTabBar), findsNothing);
+          final mask = find.byKey(const ValueKey('app-tab-selection'));
+          if (indicatorStyle == 'theme' || indicatorStyle == 'liquid') {
+            final library = find.byType(glass.GlassTabBar);
+            expect(library, findsOneWidget);
+            expect(mask, findsNothing);
+            expect(find.byType(NavGlassShell), findsNothing);
+            final bar = tester.widget<glass.GlassTabBar>(library);
+            expect(bar.barHeight, closeTo(expectedBarHeight, 0.01));
+            expect(bar.tabPadding, EdgeInsets.all(style.capsuleInset));
+            expect(bar.indicatorExpansion, EdgeInsets.zero);
+            expect(bar.indicatorBorderRadius, expectedCapsuleHeight / 2);
+            expect(bar.iconSize, style.iconSize);
+            expect(bar.selectedIconColor, Colors.amber);
+            expect(bar.unselectedIconColor, Colors.cyan);
+            expect(bar.selectedLabelColor, Colors.amber);
+            expect(bar.unselectedLabelColor, Colors.cyan);
+            final barRect = tester.getRect(library);
+            expect(barRect.left, style.horizontalMargin);
+            expect(barRect.width, 400 - style.horizontalMargin * 2);
+            expect(barRect.height, closeTo(expectedBarHeight, 0.01));
+            expect(barRect.bottom, 800 - 20 - style.bottomGap!);
+            expect(
+              tester.widget<Text>(find.text('Projects').first).maxLines,
+              2,
+            );
+          } else {
+            expect(find.byType(glass.GlassTabBar), findsNothing);
+            expect(
+              tester.getSize(mask).height,
+              closeTo(expectedCapsuleHeight, 0.01),
+            );
+            expect(
+              tester.getSize(mask).width,
+              closeTo(
+                (400 -
+                            style.horizontalMargin * 2 -
+                            (style.capsuleInset + style.capsuleOverhang) * 2) /
+                        _items.length +
+                    style.capsuleOverhang * 2,
+                0.01,
+              ),
+            );
+          }
+          final icons = find.descendant(
+            of: find.byType(AppLiquidTabBar),
+            matching: find.byType(TablerIcon),
+          );
+          expect(
+            tester
+                .elementList(icons)
+                .map((element) => IconTheme.of(element).color),
+            containsAll([Colors.cyan, Colors.amber]),
+          );
+          if (indicatorStyle == 'blur' || indicatorStyle == 'outline') {
+            expect(
+              IconTheme.of(tester.element(icons.first)).color,
+              Colors.cyan,
+            );
+            expect(
+              IconTheme.of(tester.element(icons.last)).color,
+              Colors.amber,
+            );
+          }
+          expect(tester.takeException(), isNull);
+        },
       );
-      await _mount(
-        tester,
-        state,
-        Align(
-          alignment: Alignment.bottomCenter,
-          child: AppLiquidTabBar(
-            currentIndex: 0,
-            onTap: (_) {},
-            style: style,
-            selectedColor: Colors.amber,
-            unselectedColor: Colors.cyan,
-            items: _items,
-          ),
-        ),
-        padding: const EdgeInsets.only(bottom: 20),
-        textScale: 2,
-      );
-      expect(tester.getSize(find.byType(AppLiquidTabBar)).height, 95);
-      final mask = find.byKey(const ValueKey('app-tab-selection'));
-      expect(tester.getSize(mask).height, 48);
-      expect(
-        tester.getSize(mask).width,
-        closeTo((400 - 36 - 24) / 3 + 14, 0.01),
-      );
-      final icons = find.descendant(
-        of: find.byType(AppLiquidTabBar),
-        matching: find.byType(TablerIcon),
-      );
-      expect(IconTheme.of(tester.element(icons.first)).color, Colors.cyan);
-      expect(IconTheme.of(tester.element(icons.last)).color, Colors.amber);
-      expect(tester.takeException(), isNull);
-    });
+    }
 
     testWidgets(
       'should keep semantic and keyboard activation in high contrast',
@@ -748,7 +838,7 @@ void main() {
       },
     );
 
-    testWidgets('should retain the hosted bar only for regular liquid mode', (
+    testWidgets('uses one library bar for regular liquid navigation', (
       tester,
     ) async {
       final state = _state('liquid', shell: 'liquid', liquidOptIn: true);
@@ -761,12 +851,14 @@ void main() {
         ),
         reducedMotion: false,
       );
-      expect(find.byType(LiquidGlassTabBar), findsOneWidget);
+      expect(find.byType(glass.GlassTabBar), findsOneWidget);
+      expect(find.byType(LiquidGlassTabBar), findsNothing);
+      expect(find.byType(NavGlassShell), findsNothing);
       expect(find.byKey(const ValueKey('app-tab-selection')), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('hosted lens requires explicit liquid navigation opt-in', (
+    testWidgets('library bar stays mounted when legacy liquid opt-in changes', (
       tester,
     ) async {
       final state = _state('liquid', shell: 'liquid');
@@ -779,13 +871,22 @@ void main() {
         ),
         reducedMotion: false,
       );
+      final library = find.byType(glass.GlassTabBar);
+      expect(library, findsOneWidget);
+      final originalElement = tester.element(library);
+      final originalState = tester.state(library);
       expect(find.byType(LiquidGlassTabBar), findsNothing);
-      expect(find.byKey(const ValueKey('app-tab-selection')), findsOneWidget);
+      expect(find.byType(NavGlassShell), findsNothing);
+      expect(find.byKey(const ValueKey('app-tab-selection')), findsNothing);
       await state.updateConfig(
         (config) => config..mobileNavLiquidGlassEnabled = true,
       );
       await tester.pumpAndSettle();
-      expect(find.byType(LiquidGlassTabBar), findsOneWidget);
+      expect(library, findsOneWidget);
+      expect(tester.element(library), same(originalElement));
+      expect(tester.state(library), same(originalState));
+      expect(find.byType(LiquidGlassTabBar), findsNothing);
+      expect(find.byType(NavGlassShell), findsNothing);
       expect(find.byKey(const ValueKey('app-tab-selection')), findsNothing);
       expect(tester.takeException(), isNull);
     });

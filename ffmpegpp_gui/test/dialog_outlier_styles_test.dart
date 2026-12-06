@@ -5,11 +5,13 @@ import 'package:ffmpegpp_gui/pages/quick_config_page.dart';
 import 'package:ffmpegpp_gui/platform/app_platform.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/services/quick_config_pipeline.dart';
+import 'package:ffmpegpp_gui/theme/app_design_tokens.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/widgets/font_picker.dart';
 import 'package:ffmpegpp_gui/widgets/step_editors/image_crop_dialog.dart';
 import 'package:ffmpegpp_gui/widgets/step_editors/video_crop_step_editor.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -63,7 +65,7 @@ void _expectThemedSurface(Material material) {
 }
 
 void _expectQuickShell(Material material) {
-  // The wizard owns one readable glass surface inside a transparent shell.
+  // The wizard owns one opaque content surface inside a transparent shell.
   // Ordinary nested dialogs still inherit the original application theme.
   expect(
     material.shape,
@@ -128,7 +130,7 @@ void main() {
   });
 
   for (final size in [const Size(390, 844), const Size(1440, 900)]) {
-    testWidgets('quick config keeps its glass shell and safe insets at $size', (
+    testWidgets('quick config keeps solid content and safe insets at $size', (
       tester,
     ) async {
       final app = AppState();
@@ -171,7 +173,7 @@ void main() {
   }
 
   testWidgets(
-    'quick config follows glass and solid theme changes without losing edits',
+    'quick config keeps opaque content across theme changes without losing edits',
     (tester) async {
       final app = AppState();
       addTearDown(app.dispose);
@@ -207,15 +209,17 @@ void main() {
         ),
       );
       final themes = [
-        (AppTheme.dark(), 'liquid', true),
-        (AppTheme.light(), 'liquid', true),
-        (AppTheme.dark(glassEffect: 'blur'), 'blur', true),
-        (AppTheme.light(glassEffect: 'none'), 'none', false),
-        (customTheme, 'none', false),
-        (ThemeData(), 'none', false),
+        (AppTheme.dark(), 'liquid'),
+        (AppTheme.light(), 'liquid'),
+        (AppTheme.dark(glassEffect: 'blur'), 'blur'),
+        (AppTheme.light(glassEffect: 'none'), 'none'),
+        (customTheme, 'none'),
+        (ThemeData(), 'none'),
       ];
       State? wizardState;
-      for (final (theme, effect, blurred) in themes) {
+      Element? editorElement;
+      FocusNode? editorFocus;
+      for (final (theme, effect) in themes) {
         app.config.glassEffect = effect;
         await _pumpHost(tester, page, theme: theme);
         await tester.pumpAndSettle();
@@ -229,31 +233,44 @@ void main() {
         final surface =
             tester
                     .widget<DecoratedBox>(
-                      find.byKey(const ValueKey('quick_dialog_glass')),
+                      find.byKey(const ValueKey('quick_dialog_surface')),
                     )
                     .decoration
                 as BoxDecoration;
-        expect(surface.color!.a, blurred ? lessThan(1) : 1);
-        final backdrop = find.ancestor(
-          of: find.byKey(const ValueKey('quick_dialog_glass')),
-          matching: find.byType(BackdropFilter),
+        expect(surface.color, AppDesignTokens.contentHigh(theme.brightness));
+        expect(surface.color!.a, 1);
+        expect(
+          find.descendant(
+            of: find.byType(QuickConfigPage),
+            matching: find.byType(BackdropFilter),
+          ),
+          findsNothing,
         );
-        expect(backdrop, blurred ? findsOneWidget : findsNothing);
-        if (blurred) {
-          expect(
-            find.ancestor(of: backdrop, matching: find.byType(ClipRRect)),
-            findsOneWidget,
-            reason: 'Clip the only backdrop to the wizard outline.',
-          );
-        }
+        expect(
+          glass.InheritedGlassSurfaceStyle.maybeOf(
+            tester.element(find.byKey(const ValueKey('quick_close'))),
+          ),
+          glass.GlassSurfaceStyle.solid,
+        );
         if (wizardState == null) {
           await tester.tap(find.byKey(ValueKey('quick_node_${node.id}')));
           await tester.pumpAndSettle();
           await tester.tap(find.widgetWithText(ChoiceChip, '-10 dB'));
           await tester.pumpAndSettle();
           wizardState = tester.state(find.byType(QuickConfigPage));
+          editorElement = tester.element(
+            find.byKey(ValueKey('quick_editor_${node.id}')),
+          );
+          editorFocus = Focus.of(tester.element(find.text('-10 dB')));
+          editorFocus.requestFocus();
+          await tester.pump();
         }
         expect(tester.state(find.byType(QuickConfigPage)), same(wizardState));
+        expect(
+          tester.element(find.byKey(ValueKey('quick_editor_${node.id}'))),
+          same(editorElement),
+        );
+        expect(FocusManager.instance.primaryFocus, same(editorFocus));
         expect(
           tester
               .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '-10 dB'))

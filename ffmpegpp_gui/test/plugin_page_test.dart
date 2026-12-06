@@ -337,6 +337,15 @@ Widget _host(_PageState state, {double scale = 1, ThemeData? theme}) =>
       ),
     );
 
+Future<void> _tapToolbarAction(WidgetTester tester, String label) async {
+  final action = find.byWidgetPredicate(
+    (widget) => widget is MobileGlassPillAction && widget.tooltip == label,
+  );
+  expect(action.hitTestable(), findsOneWidget);
+  expect(tester.widget<MobileGlassPillAction>(action).onTap, isNotNull);
+  await tester.tap(action);
+}
+
 Future<void> _menu(WidgetTester tester, String label) async {
   await tester.tap(find.byTooltip('Plugin actions'));
   await tester.pumpAndSettle();
@@ -872,7 +881,7 @@ void main() {
     FilePickerPlatform.instance = _Picker();
     addTearDown(() => FilePickerPlatform.instance = previous);
     await tester.pumpWidget(_host(state));
-    await tester.tap(find.byTooltip('Import plugin'));
+    await _tapToolbarAction(tester, 'Import plugin');
     await tester.pumpAndSettle();
     expect(manager.calls, ['inspect']);
     expect(find.text('Install plugin preview'), findsOneWidget);
@@ -895,7 +904,7 @@ void main() {
     FilePickerPlatform.instance = picker;
     addTearDown(() => FilePickerPlatform.instance = previous);
     await tester.pumpWidget(_host(state));
-    await tester.tap(find.byTooltip('New plugin · Export SDK'));
+    await _tapToolbarAction(tester, 'New plugin · Export SDK');
     await tester.pumpAndSettle();
     expect(picker.saved.isCompleted, isTrue);
     await tester.pumpAndSettle();

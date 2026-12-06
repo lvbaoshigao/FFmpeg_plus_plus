@@ -1,10 +1,12 @@
 import 'package:ffmpegpp_gui/platform/app_platform.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
+import 'package:ffmpegpp_gui/theme/app_design_tokens.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/widgets/app_card.dart';
 import 'package:ffmpegpp_gui/widgets/glass_panel.dart';
 import 'package:ffmpegpp_gui/widgets/liquid_glass_fallback.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -32,13 +34,30 @@ Widget _host(
 );
 
 BoxDecoration _surfaceFor(WidgetTester tester, String label) {
-  final containers = tester.widgetList<Container>(
-    find.ancestor(of: find.text(label), matching: find.byType(Container)),
+  final target = find.text(label);
+  final face = tester.widget<glass.GlassContainer>(
+    find
+        .ancestor(of: target, matching: find.byType(glass.GlassContainer))
+        .first,
   );
-  return containers
+  final decoration = tester
+      .widgetList<Container>(
+        find.ancestor(of: target, matching: find.byType(Container)),
+      )
       .map((container) => container.decoration)
       .whereType<BoxDecoration>()
       .firstWhere((decoration) => decoration.borderRadius != null);
+  expect(
+    glass.InheritedGlassSurfaceStyle.maybeOf(tester.element(target)),
+    glass.GlassSurfaceStyle.solid,
+  );
+  return BoxDecoration(
+    color: decoration.gradient == null ? face.color : null,
+    gradient: decoration.gradient,
+    borderRadius: decoration.borderRadius,
+    border: decoration.border,
+    boxShadow: decoration.boxShadow,
+  );
 }
 
 void main() {
@@ -70,7 +89,7 @@ void main() {
     debugIsMobilePlatformOverride = previousMobileOverride;
   });
 
-  test('smoke tint keeps matched strength and only a slight theme tint', () {
+  test('smoke tint keeps readable density and only a slight theme tint', () {
     final light = MobileSmokeGlassSurface.tint(
       brightness: Brightness.light,
       opacity: 0.7,
@@ -94,8 +113,8 @@ void main() {
       highContrast: true,
     );
 
-    expect(light.a, dark.a);
-    expect(light.a, greaterThanOrEqualTo(219 / 255));
+    expect(light.a, greaterThanOrEqualTo(0.92));
+    expect(dark.a, greaterThanOrEqualTo(219 / 255));
     expect(light.a, lessThan(1));
     expect(highContrast.a, 1);
     for (final shift in [16, 8, 0]) {
@@ -106,8 +125,9 @@ void main() {
   });
 
   testWidgets(
-    'mobile liquid cards render translucent glass while blur panels keep matte smoke',
+    'mobile liquid and blur content default to one opaque solid surface',
     (tester) async {
+      final preferences = state.config.toJson();
       await tester.pumpWidget(
         _host(
           state,
@@ -129,41 +149,23 @@ void main() {
           ),
         ),
       );
-
-      final appCard = _surfaceFor(tester, 'App card');
-      final glassPanel = _surfaceFor(tester, 'Glass panel');
-      expect(appCard.gradient, isNotNull);
-      expect(
-        appCard.gradient!.colors.any((color) => color.a < 1),
-        isTrue,
-      );
-      expect(find.byType(MobileSmokeGlassSurface), findsOneWidget);
-      expect(glassPanel.color, isNotNull);
-      expect(glassPanel.gradient, isNull);
-      expect(glassPanel.boxShadow ?? const <BoxShadow>[], isEmpty);
-      expect(glassPanel.border, isA<Border>());
-      expect((glassPanel.border! as Border).top.width, lessThanOrEqualTo(0.9));
-
-      final filters = tester
-          .widgetList<BackdropFilter>(find.byType(BackdropFilter))
-          .toList();
-      expect(filters, hasLength(2));
-      expect(
-        filters.any(
-          (filter) => identical(filter.filter, cachedGlassBlur(8)),
-        ),
-        isTrue,
-      );
-      expect(
-        filters.any(
-          (filter) => identical(filter.filter, cachedGlassBlur(10)),
-        ),
-        isTrue,
-      );
+      for (final label in ['App card', 'Glass panel']) {
+        final surface = _surfaceFor(tester, label);
+        expect(surface.color, AppDesignTokens.content(Brightness.light));
+        expect(surface.color!.a, 1);
+        expect(surface.gradient, isNull);
+        expect(surface.boxShadow ?? const <BoxShadow>[], isEmpty);
+        expect(surface.borderRadius, BorderRadius.circular(18));
+      }
+      expect(find.byType(MobileSmokeGlassSurface), findsNothing);
+      expect(find.byType(glass.AdaptiveGlass), findsNothing);
+      expect(find.byType(BackdropFilter), findsNothing);
+      expect(state.config.toJson(), preferences);
+      expect(tester.takeException(), isNull);
     },
   );
 
-  testWidgets('dark-theme mobile cards render glass and smoke surfaces', (
+  testWidgets('dark-theme mobile content uses the same opaque reading role', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -178,20 +180,16 @@ void main() {
         dark: true,
       ),
     );
-
-    final appCard = _surfaceFor(tester, 'Dark app card');
-    final panel = _surfaceFor(tester, 'Dark panel');
-    expect(appCard.gradient, isNotNull);
-    expect(
-      appCard.gradient!.colors.any((color) => color.a < 1),
-      isTrue,
-    );
-    expect(find.byType(MobileSmokeGlassSurface), findsOneWidget);
-    expect(panel.color, isNotNull);
-    expect(panel.color!.a, greaterThanOrEqualTo(219 / 255));
-    expect(panel.color!.a, lessThan(1));
-    expect(panel.gradient, isNull);
-    expect(panel.boxShadow ?? const <BoxShadow>[], isEmpty);
+    for (final label in ['Dark app card', 'Dark panel']) {
+      final surface = _surfaceFor(tester, label);
+      expect(surface.color, AppDesignTokens.content(Brightness.dark));
+      expect(surface.color!.a, 1);
+      expect(surface.gradient, isNull);
+      expect(surface.boxShadow ?? const <BoxShadow>[], isEmpty);
+    }
+    expect(find.byType(MobileSmokeGlassSurface), findsNothing);
+    expect(find.byType(glass.AdaptiveGlass), findsNothing);
+    expect(find.byType(BackdropFilter), findsNothing);
   });
 
   testWidgets('mobile glass skips backdrop work at zero blur', (tester) async {
@@ -279,31 +277,80 @@ void main() {
 
     expect(find.byType(BackdropFilter), findsNothing);
     final noGlass = _surfaceFor(tester, 'No glass');
-    expect(noGlass.color, isNull);
-    expect(noGlass.gradient, isNotNull);
-    expect(noGlass.gradient!.colors.every((color) => color.a == 1), isTrue);
-    expect(_surfaceFor(tester, 'No glass panel').color, isNull);
-    expect(_surfaceFor(tester, 'No glass panel').gradient, isNotNull);
+    expect(noGlass.color, AppDesignTokens.content(Brightness.light));
+    expect(noGlass.gradient, isNull);
+    final panel = _surfaceFor(tester, 'No glass panel');
+    expect(panel.color, noGlass.color);
+    expect(panel.gradient, isNull);
     expect(_surfaceFor(tester, 'Theme style').gradient, isNotNull);
     expect(_surfaceFor(tester, 'Gray style').color!.a, 1);
     expect(_surfaceFor(tester, 'Gray style').gradient, isNull);
     expect(find.text('Legacy none card'), findsOneWidget);
+    expect(_surfaceFor(tester, 'Legacy none card').gradient, isNotNull);
+    expect(
+      _surfaceFor(
+        tester,
+        'Theme style',
+      ).gradient!.colors.every((c) => c.a == 1),
+      isTrue,
+    );
     expect(find.byType(MobileSmokeGlassSurface), findsNothing);
   });
 
   testWidgets(
     'legacy none surface style resolves to an opaque mobile surface',
     (tester) async {
-      await tester.pumpWidget(
-        _host(
-          state,
-          const GlassPanel(style: 'none', child: Text('Legacy none')),
-        ),
-      );
+      for (final second in [-1, 0xFFFF8A00]) {
+        state.config.themeColor2 = second;
+        final preferences = state.config.toJson();
+        await tester.pumpWidget(
+          _host(
+            state,
+            Column(
+              key: ValueKey(second),
+              children: const [
+                GlassPanel(style: 'none', child: Text('Legacy none')),
+                GlassPanel(style: 'theme', child: Text('Theme equivalent')),
+              ],
+            ),
+          ),
+        );
 
-      expect(find.text('Legacy none'), findsOneWidget);
-      expect(find.byType(BackdropFilter), findsNothing);
-      expect(find.byType(MobileGlassSurface), findsNothing);
+        expect(find.text('Legacy none'), findsOneWidget);
+        expect(find.byType(BackdropFilter), findsNothing);
+        expect(find.byType(MobileGlassSurface), findsNothing);
+        final legacy = _surfaceFor(tester, 'Legacy none');
+        final equivalent = _surfaceFor(tester, 'Theme equivalent');
+        expect(legacy.color, equivalent.color);
+        expect(legacy.gradient, equivalent.gradient);
+        final scheme = Theme.of(tester.element(find.text('Legacy none')))
+            .colorScheme;
+        if (second < 0) {
+          expect(legacy.gradient, isNull);
+          expect(
+            legacy.color,
+            // The opaque solid face stores 8-bit channels via withAlpha(255).
+            harmonizedAccent(scheme, state.config.themeTone).withAlpha(255),
+          );
+          expect(legacy.color!.a, 1);
+        } else {
+          expect(legacy.color, isNull);
+          expect(
+            legacy.gradient!.colors,
+            harmonizedAccentGradient(
+              scheme,
+              [Color(state.config.themeColor), Color(second)],
+              state.config.themeTone,
+            ).map((color) => color.withAlpha(255)).toList(),
+          );
+          expect(
+            legacy.gradient!.colors.every((color) => color.a == 1),
+            isTrue,
+          );
+        }
+        expect(state.config.toJson(), preferences);
+        expect(tester.takeException(), isNull);
+      }
     },
   );
 }

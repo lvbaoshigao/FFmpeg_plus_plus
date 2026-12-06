@@ -12,9 +12,8 @@ Widget harness(AppState state, Widget child, {double scale = 1}) =>
       value: state,
       child: MaterialApp(
         builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(
-            context,
-          ).copyWith(textScaler: TextScaler.linear(scale)),
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(scale)),
           child: child!,
         ),
         home: Scaffold(body: child),
@@ -144,7 +143,11 @@ void main() {
       final readDescription = tester.widget<Text>(
         find.text('Allow AI to read files and directories'),
       );
-      expect(readDescription.style?.fontSize, 10.5);
+      expect(
+        readDescription.style?.fontSize,
+        SettingsTypography.description.fontSize,
+      );
+      expect(readDescription.style!.fontSize!, greaterThanOrEqualTo(11));
       final switches = tester.widgetList<Switch>(find.byType(Switch));
       expect(switches.length, greaterThanOrEqualTo(4));
       final descriptions = tester

@@ -441,7 +441,6 @@ class _LogPageState extends State<LogPage> {
     bool zh, {
     required double topInset,
   }) {
-    final dark = scheme.brightness == Brightness.dark;
     final bottom = MediaQuery.paddingOf(context).bottom + 16;
     return ListView.builder(
       padding: EdgeInsets.fromLTRB(
@@ -455,9 +454,9 @@ class _LogPageState extends State<LogPage> {
         final entry = entries[index];
         final selected = _selected.contains(entry);
         final categoryColor = _categoryColor(entry.category, scheme);
-        final surface = dark
-            ? const Color(0xFF1A1A1A).withValues(alpha: selected ? 0.86 : 0.72)
-            : const Color(0xFFFAFAFA).withValues(alpha: selected ? 0.92 : 0.80);
+        final surface = selected
+            ? scheme.surfaceContainerHigh
+            : scheme.surfaceContainerLow;
         return Padding(
           key: ObjectKey(entry),
           padding: const EdgeInsets.only(bottom: 6),
@@ -503,7 +502,7 @@ class _LogPageState extends State<LogPage> {
                             child: Text(
                               _categoryLabel(entry.category, zh),
                               style: TextStyle(
-                                fontSize: 10.5,
+                                fontSize: 11,
                                 fontWeight: FontWeight.w600,
                                 color: categoryColor,
                               ),
@@ -574,82 +573,115 @@ class _LogPageState extends State<LogPage> {
           return Padding(
             key: ObjectKey(entry),
             padding: const EdgeInsets.only(bottom: 2),
-            child: GestureDetector(
-              onTap: () => setState(() {
-                if (!_selected.add(entry)) _selected.remove(entry);
-              }),
-              onLongPress: () => _copyEntries([entry], zh),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: selected
-                      ? scheme.primaryContainer.withAlpha(100)
-                      : scheme.surface.withAlpha(75),
-                  borderRadius: BorderRadius.circular(4),
-                  border: Border.all(
-                    color: selected
-                        ? scheme.primary.withAlpha(100)
-                        : scheme.outlineVariant.withAlpha(30),
-                  ),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 5,
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 8,
-                    children: [
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: categoryColor.withAlpha(30),
-                          borderRadius: BorderRadius.circular(3),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 4,
-                            vertical: 1,
-                          ),
-                          child: Text(
-                            _categoryLabel(entry.category, zh),
-                            style: TextStyle(
-                              fontSize: 9,
-                              fontWeight: FontWeight.w600,
-                              color: categoryColor,
-                            ),
-                          ),
-                        ),
-                      ),
-                      Text(
-                        _timestamp(entry.timestamp),
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontFamily: AppTheme.monoFont,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                      Expanded(
-                        child: SelectableText(
-                          entry.message,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontFamily: AppTheme.monoFont,
-                            color: entry.category == 'error'
-                                ? scheme.error
-                                : scheme.onSurface,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+            child: _desktopLogRow(entry, selected, categoryColor, scheme, zh),
           );
         },
       ),
     ),
   );
+
+  Widget _desktopLogRow(
+    LogEntry entry,
+    bool selected,
+    Color categoryColor,
+    ColorScheme scheme,
+    bool zh,
+  ) {
+    final surface = selected
+        ? scheme.surfaceContainerHigh
+        : scheme.surfaceContainerLow;
+    final category = DecoratedBox(
+      decoration: BoxDecoration(
+        color: categoryColor.withAlpha(30),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        child: Text(
+          _categoryLabel(entry.category, zh),
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: categoryColor,
+          ),
+        ),
+      ),
+    );
+    final time = Text(
+      _timestamp(entry.timestamp),
+      style: TextStyle(
+        fontSize: 11,
+        fontFamily: AppTheme.monoFont,
+        color: scheme.onSurfaceVariant,
+      ),
+    );
+    final message = SelectableText(
+      entry.message,
+      style: TextStyle(
+        fontSize: 12,
+        height: 1.4,
+        fontFamily: AppTheme.monoFont,
+        color: entry.category == 'error' ? scheme.error : scheme.onSurface,
+      ),
+    );
+    final check = ExcludeSemantics(
+      child: AppIcon(Icons.check_circle, size: 16, color: scheme.onSurface),
+    );
+    // AppControl supplies native focus, Enter/Space activation and the same
+    // selected semantics as touch rows, without removing text selection/copy.
+    return AppControl(
+      selected: selected,
+      overlay: true,
+      borderRadius: BorderRadius.circular(8),
+      onTap: () => setState(() {
+        if (!_selected.add(entry)) _selected.remove(entry);
+      }),
+      onLongPress: () => _copyEntries([entry], zh),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 44),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: surface,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: selected ? scheme.outline : scheme.outlineVariant,
+            width: selected ? 1.2 : 0.7,
+          ),
+        ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
+            if (constraints.maxWidth / scale < 560) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [category, time, if (selected) check],
+                  ),
+                  const SizedBox(height: 6),
+                  message,
+                ],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 8,
+              children: [
+                category,
+                time,
+                Expanded(child: message),
+                if (selected) check,
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
 
   String _formatEntry(LogEntry entry) =>
       '[${_timestamp(entry.timestamp)}] [${entry.category.toUpperCase()}] ${entry.message}';

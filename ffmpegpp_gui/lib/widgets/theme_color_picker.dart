@@ -199,9 +199,7 @@ class _ThemeColorPickerState extends State<ThemeColorPicker> {
     final surface =
         theme.dialogTheme.backgroundColor ?? scheme.surfaceContainerHigh;
     return Material(
-      color: MediaQuery.highContrastOf(context)
-          ? surface.withAlpha(255)
-          : surface,
+      color: surface.withAlpha(255),
       shape:
           theme.dialogTheme.shape ??
           RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
@@ -246,7 +244,11 @@ class _ThemeColorPickerState extends State<ThemeColorPicker> {
                     ),
                     IconButton(
                       key: const ValueKey('theme-color-close'),
-                      tooltip: _t('关闭', 'Close'),
+                      tooltip: _t('取消', 'Cancel'),
+                      constraints: const BoxConstraints(
+                        minWidth: 44,
+                        minHeight: 44,
+                      ),
                       onPressed: () => Navigator.pop(context),
                       icon: const Icon(Icons.close),
                     ),
@@ -278,10 +280,7 @@ class _ThemeColorPickerState extends State<ThemeColorPicker> {
                             const SizedBox(height: 14),
                             _endpoints(),
                           ],
-                          if (wide) ...[
-                            const SizedBox(height: 18),
-                            _presets(),
-                          ],
+                          if (wide) ...[const SizedBox(height: 18), _presets()],
                         ],
                       ),
                     );
@@ -353,9 +352,7 @@ class _ThemeColorPickerState extends State<ThemeColorPicker> {
               decoration: BoxDecoration(
                 color: scheme.surface.withAlpha(242),
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: scheme.outlineVariant.withAlpha(150),
-                ),
+                border: Border.all(color: scheme.outlineVariant.withAlpha(150)),
               ),
               child: Text(
                 'Aa',
@@ -638,9 +635,12 @@ class _ThemeColorPickerState extends State<ThemeColorPicker> {
         ? Colors.white
         : Colors.black;
     return Semantics(
+      button: true,
       selected: selected,
+      label: label,
       child: Tooltip(
         message: label,
+        excludeFromSemantics: true,
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
           onTap: () {

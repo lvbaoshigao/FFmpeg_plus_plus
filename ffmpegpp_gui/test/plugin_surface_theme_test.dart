@@ -13,6 +13,7 @@ import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/widgets/app_card.dart';
 import 'package:ffmpegpp_gui/widgets/plugin_form.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -209,9 +210,26 @@ void main() {
           find.byKey(const ValueKey('plugin_org.example.surface')),
         );
         expect(card.style, style);
+        expect(card.surfaceStyle, GlassSurfaceStyle.solid);
         final panel = tester.widget<Container>(
           find.byKey(const ValueKey('plugin_summary_panel')),
         );
+        final panelContext = tester.element(
+          find.byKey(const ValueKey('plugin_summary_panel')),
+        );
+        expect(
+          glass.InheritedGlassSurfaceStyle.maybeOf(panelContext),
+          glass.GlassSurfaceStyle.solid,
+        );
+        final parentSurface = tester.widget<glass.GlassContainer>(
+          find
+              .ancestor(
+                of: find.byKey(const ValueKey('plugin_summary_panel')),
+                matching: find.byType(glass.GlassContainer),
+              )
+              .first,
+        );
+        expect(parentSurface.color!.a, 1);
         final decoration = panel.decoration! as BoxDecoration;
         expect(decoration.color!.a, lessThan(0.1));
         expect(decoration.border, isNotNull);

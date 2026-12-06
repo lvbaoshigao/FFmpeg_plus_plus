@@ -17,6 +17,7 @@ import '../services/fppx2_service.dart';
 import '../services/quick_config_json_codec.dart';
 import '../services/quick_config_pipeline.dart';
 import '../services/quick_config_storage.dart';
+import '../theme/app_design_tokens.dart';
 import '../theme/app_semantic_colors.dart';
 import '../theme/app_strings.dart';
 import '../widgets/adaptive_top_bar.dart';
@@ -1385,195 +1386,194 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
     );
   }
 
-  Widget _buildEmptyState(ColorScheme scheme, bool zh) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 48, bottom: 16),
-      child: Center(
+  Widget _buildEmptyState(ColorScheme scheme, bool zh) => _libraryEmptyState(
+    scheme: scheme,
+    icon: Icons.folder_open_outlined,
+    title: zh ? '还没有配置' : 'No configs yet',
+    message: zh ? '创建节点编辑器配置模板，或导入 .fppx / .json 文件。'
+        : 'Create a node editor template, or import a .fppx / .json file.',
+    actions: [
+      FilledButton.icon(
+        onPressed: _newConfig,
+        icon: const AppIcon(Icons.add, size: 20),
+        label: Text(zh ? '新建配置' : 'New Config'),
+      ),
+      TextButton.icon(
+        onPressed: _importFppx,
+        icon: const AppIcon(Icons.file_download_outlined, size: 20),
+        label: Text(zh ? '导入配置' : 'Import Config'),
+      ),
+    ],
+  );
+
+  Widget _buildQuickEmptyState(ColorScheme scheme, bool zh) => _libraryEmptyState(
+    scheme: scheme,
+    icon: Icons.bolt_outlined,
+    title: zh ? '还没有快捷配置' : 'No quick configs yet',
+    message: zh ? '在项目中选择文件，点击编辑即可配置串行处理流程'
+        : 'Select a project file and edit its serial workflow',
+  );
+
+  Widget _libraryEmptyState({
+    required ColorScheme scheme,
+    required IconData icon,
+    required String title,
+    required String message,
+    List<Widget> actions = const [],
+  }) => Padding(
+    padding: const EdgeInsets.fromLTRB(24, 48, 24, 24),
+    child: Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            AppIcon(
-              Icons.folder_open_outlined,
-              size: 48,
-              color: scheme.outline.withAlpha(80),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              zh ? '还没有配置' : 'No configs yet',
-              style: TextStyle(color: scheme.outline, fontSize: 14),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              zh
-                  ? '点击「新建」创建节点编辑器配置模板'
-                  : 'Click "New" to create a node editor config',
-              style: TextStyle(
-                color: scheme.outline.withAlpha(120),
-                fontSize: 12,
-              ),
-            ),
-            const SizedBox(height: 6),
-            // 原先这里有一颗裸 `OutlinedButton.icon`（Material 描边按钮），与整页的
-            // 玻璃药丸 + 纯文字指路风格明显割裂（用户反馈「配置库的导入 ffpx 按钮比较
-            // 与其他 UI 割裂」）。导入入口本就是顶栏那颗玻璃药丸，这里改成与
-            // _buildQuickEmptyState 完全同款的文案指路，不再单开一个异类按钮。
-            Text(
-              zh
-                  ? '或点上栏「⬇」导入 .fppx / .json 文件'
-                  : 'Or use ⬇ in the top bar to import .fppx / .json',
-              style: TextStyle(
-                color: scheme.outline.withAlpha(120),
-                fontSize: 12,
-              ),
-            ),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: _newConfig,
-              icon: const AppIcon(Icons.add, size: 18),
-              label: Text(zh ? '新建配置' : 'New Config'),
-            ),
+            AppIcon(icon, size: 48, color: scheme.onSurfaceVariant),
+            const SizedBox(height: AppDesignTokens.spacing16),
+            Text(title, textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(color: scheme.onSurface)),
+            const SizedBox(height: AppDesignTokens.spacing8),
+            Text(message, textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
+            if (actions.isNotEmpty) ...[
+              const SizedBox(height: AppDesignTokens.spacing16),
+              Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 8, children: actions),
+            ],
           ],
         ),
       ),
-    );
-  }
+    ),
+  );
 
-  Widget _buildQuickEmptyState(ColorScheme scheme, bool zh) {
+  Widget _configCardContent({
+    required IconData icon,
+    required String title,
+    required List<String> metadata,
+    required ColorScheme scheme,
+    required List<Widget> actions,
+    String description = '',
+  }) {
+    final textTheme = Theme.of(context).textTheme;
     return Padding(
-      padding: const EdgeInsets.only(top: 48, bottom: 16),
-      child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AppIcon(
-              Icons.bolt_outlined,
-              size: 48,
-              color: scheme.outline.withAlpha(80),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              zh ? '还没有快捷配置' : 'No quick configs yet',
-              style: TextStyle(color: scheme.outline, fontSize: 14),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              zh
-                  ? '在项目中选择文件，点击编辑即可配置串行处理流程'
-                  : 'Select a project file and edit its serial workflow',
-              style: TextStyle(
-                color: scheme.outline.withAlpha(120),
-                fontSize: 12,
+      padding: const EdgeInsets.all(AppDesignTokens.spacing16),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact = constraints.maxWidth < 560 ||
+              MediaQuery.textScalerOf(context).scale(14) > 21;
+          final information = Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
+                ),
+                child: SizedBox.square(
+                  dimension: AppDesignTokens.minimumTouchTarget,
+                  child: AppIcon(icon, size: 22, color: scheme.onSurfaceVariant),
+                ),
               ),
-            ),
-          ],
-        ),
+              const SizedBox(width: AppDesignTokens.spacing12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: compact ? 3 : 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: AppDesignTokens.spacing4),
+                    Wrap(
+                      spacing: AppDesignTokens.spacing12,
+                      runSpacing: AppDesignTokens.spacing4,
+                      children: [
+                        for (final value in metadata)
+                          Text(value, style: textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          )),
+                      ],
+                    ),
+                    if (description.isNotEmpty) ...[
+                      const SizedBox(height: AppDesignTokens.spacing4),
+                      Text(
+                        description,
+                        maxLines: compact ? null : 2,
+                        overflow: compact ? TextOverflow.visible : TextOverflow.ellipsis,
+                        style: textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          );
+          if (compact) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                information,
+                const SizedBox(height: AppDesignTokens.spacing8),
+                Wrap(alignment: WrapAlignment.end, children: actions),
+              ],
+            );
+          }
+          return Row(children: [
+            Expanded(child: information),
+            const SizedBox(width: AppDesignTokens.spacing8),
+            ...actions,
+          ]);
+        },
       ),
     );
   }
 
   Widget _buildQuickConfigCard(QuickConfig cfg, ColorScheme scheme, bool zh) {
-    final content = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      // 左侧图标/文字与右侧操作按钮显式居中对齐（Row 默认即 center，写明意图）：
-      // 配合标题的「单行省略」，大字号下文字不会换成两行把图标与按钮顶偏。
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: scheme.primaryContainer,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: AppIcon(
-              _quickTypeIcon(cfg.fileType),
-              size: 20,
-              color: scheme.onPrimaryContainer,
-            ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // 名称单行省略：字号调大时不再折成两行，卡片高度与图标中心线保持稳定
-                Text(
-                  cfg.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 14,
-                    color: scheme.onSurface,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                // 元信息行：Row 内文本不换行，只能溢出（debug 下黄黑条纹）。
-                // 用 FittedBox 等比缩小而不是省略，三段信息在任何字号下都完整可见。
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Row(
-                    children: [
-                      AppIcon(
-                        _quickTypeIcon(cfg.fileType),
-                        size: 11,
-                        color: scheme.outline.withAlpha(100),
-                      ),
-                      const SizedBox(width: 3),
-                      Text(
-                        cfg.fileType.label(zh),
-                        style: TextStyle(fontSize: 11, color: scheme.outline),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        '${cfg.nodes?.length ?? cfg.items.length} ${zh ? '项' : 'items'}',
-                        style: TextStyle(fontSize: 11, color: scheme.outline),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          IconButton(
-            icon: AppIcon(Icons.edit_outlined, size: 18, color: scheme.outline),
-            tooltip: zh ? '编辑' : 'Edit',
-            onPressed: () => _openQuickEditor(cfg),
-          ),
-          IconButton(
-            icon: AppIcon(
-              Icons.file_upload_outlined,
-              size: 18,
-              color: scheme.outline,
-            ),
-            tooltip: zh
-                ? '导出快捷配置 (JSON / FPPX)'
-                : 'Export quick config (JSON / FPPX)',
-            onPressed: () => _exportQuickConfig(cfg),
-          ),
-          IconButton(
-            icon: AppIcon(
-              Icons.delete_outline,
-              size: 18,
-              color: scheme.outline,
-            ),
-            tooltip: zh ? '删除' : 'Delete',
-            onPressed: () => _deleteQuickConfig(cfg),
-          ),
-        ],
-      ),
+    final content = _configCardContent(
+      icon: _quickTypeIcon(cfg.fileType),
+      title: cfg.name,
+      metadata: [
+        cfg.fileType.label(zh),
+        '${cfg.nodes?.length ?? cfg.items.length} ${zh ? '项' : 'items'}',
+      ],
+      scheme: scheme,
+      actions: [
+        IconButton(
+          constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+          visualDensity: VisualDensity.standard,
+          icon: AppIcon(Icons.edit_outlined, size: 20, color: scheme.onSurfaceVariant),
+          tooltip: zh ? '编辑' : 'Edit',
+          onPressed: () => _openQuickEditor(cfg),
+        ),
+        IconButton(
+          constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+          visualDensity: VisualDensity.standard,
+          icon: AppIcon(Icons.file_upload_outlined, size: 20, color: scheme.onSurfaceVariant),
+          tooltip: zh ? '导出快捷配置 (JSON / FPPX)' : 'Export quick config (JSON / FPPX)',
+          onPressed: () => _exportQuickConfig(cfg),
+        ),
+        IconButton(
+          constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+          visualDensity: VisualDensity.standard,
+          icon: AppIcon(Icons.delete_outline, size: 20, color: scheme.error),
+          tooltip: zh ? '删除' : 'Delete',
+          onPressed: () => _deleteQuickConfig(cfg),
+        ),
+      ],
     );
-
-    // 卡片样式由「主题→样式→卡片样式」（AppConfig.cardStyle）接管
     return Selector<AppState, String>(
       selector: (_, state) => state.config.cardStyle,
       child: content,
       builder: (_, cardStyle, child) => AppCard(
         style: cardStyle,
-        radius: 16,
-        margin: const EdgeInsets.only(bottom: 8),
+        radius: AppDesignTokens.cardRadius,
+        margin: const EdgeInsets.only(bottom: AppDesignTokens.spacing8),
         child: child!,
       ),
     );
@@ -1770,7 +1770,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
 
   /// 紧凑态第二行的文字按钮：导入 / 新建节点配置。
   /// 与项目页 `_buildMobileActions` 同一套 TextButton 规格（高 48、水平 12），
-  /// 主 CTA 复用项目页「添加文件」那颗玻璃主按钮的外观。
+  /// 主 CTA 与项目页「添加文件」使用同一实体按钮层级。
   List<Widget> _buildCompactDesktopActions(ColorScheme scheme, bool zh) {
     final secondaryStyle = TextButton.styleFrom(
       foregroundColor: scheme.onSurface,
@@ -1794,42 +1794,25 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
     ];
   }
 
-  /// 主 CTA：玻璃面板 + 透明描边按钮（项目页「添加文件」的唯一实现风格）。
-  /// 浮层样式跟随「顶部药丸样式」（pillStyle），与它所处的顶栏一致。
+  /// A single primary action; the toolbar already owns its floating material.
   Widget _compactPrimaryButton({
     required Key key,
     required IconData icon,
     required String label,
     required VoidCallback onTap,
   }) {
-    const radius = 16.0;
-    return Builder(
-      builder: (context) {
-        final scheme = Theme.of(context).colorScheme;
-        final pillStyle = context.select<AppState, String>(
-          (s) => s.config.pillStyle,
-        );
-        return GlassPanel(
-          radius: radius,
-          style: pillStyle,
-          child: OutlinedButton.icon(
-            key: key,
-            onPressed: onTap,
-            style: OutlinedButton.styleFrom(
-              foregroundColor: scheme.onSurface,
-              backgroundColor: Colors.transparent,
-              side: BorderSide.none,
-              shape: const RoundedRectangleBorder(
-                borderRadius: BorderRadius.all(Radius.circular(radius)),
-              ),
-              minimumSize: const Size(0, 44),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            ),
-            icon: AppIcon(icon, size: 20),
-            label: Text(label, textAlign: TextAlign.center),
-          ),
-        );
-      },
+    return FilledButton.icon(
+      key: key,
+      onPressed: onTap,
+      style: FilledButton.styleFrom(
+        minimumSize: const Size(0, AppDesignTokens.minimumTouchTarget),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
+        ),
+      ),
+      icon: AppIcon(icon, size: 20),
+      label: Text(label, textAlign: TextAlign.center),
     );
   }
 
@@ -2002,110 +1985,22 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
     final nodeCount = entry.graph.nodes.length;
     final connCount = entry.graph.connections.length;
 
-    final content = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      // 同快捷配置卡片：显式居中对齐 + 单行省略，避免大字号下标签折行把图标顶偏
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: scheme.primaryContainer,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: AppIcon(
-              Icons.account_tree,
-              size: 20,
-              color: scheme.onPrimaryContainer,
-            ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  entry.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 14,
-                    color: scheme.onSurface,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                // 同快捷配置卡片：FittedBox 等比缩小，节点数/连线数/时间在大字号下
-                // 既不会换行也不会溢出卡片，三段信息都保留。
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Row(
-                    children: [
-                      AppIcon(
-                        Icons.circle,
-                        size: 6,
-                        color: scheme.outline.withAlpha(100),
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        '$nodeCount ${zh ? '节点' : 'nodes'}',
-                        style: TextStyle(fontSize: 11, color: scheme.outline),
-                      ),
-                      const SizedBox(width: 8),
-                      AppIcon(
-                        Icons.circle,
-                        size: 6,
-                        color: scheme.outline.withAlpha(100),
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        '$connCount ${zh ? '连线' : 'links'}',
-                        style: TextStyle(fontSize: 11, color: scheme.outline),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        entry.isEditable
-                            ? (zh ? '新版' : 'New format')
-                            : (zh ? '旧版 · 只读' : 'Legacy · Read-only'),
-                        style: TextStyle(fontSize: 11, color: scheme.outline),
-                      ),
-                      const SizedBox(width: 8),
-                      AppIcon(
-                        Icons.access_time,
-                        size: 11,
-                        color: scheme.outline.withAlpha(100),
-                      ),
-                      const SizedBox(width: 3),
-                      Text(
-                        _formatTime(entry.updatedAt, zh),
-                        style: TextStyle(fontSize: 11, color: scheme.outline),
-                      ),
-                    ],
-                  ),
-                ),
-                if (entry.description.isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    entry.description,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: scheme.outline.withAlpha(150),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          // 统一为 ScaleMenuButton：与其它下拉菜单同一套浮层外观/缩放展开动画，
-          // 危险项（删除）走 danger 的 error 色，不再有 PopupMenuDivider 的直角分隔线。
+    final content = _configCardContent(
+      icon: Icons.account_tree,
+      title: entry.name,
+      metadata: [
+        '$nodeCount ${zh ? '节点' : 'nodes'}',
+        '$connCount ${zh ? '连线' : 'links'}',
+        entry.isEditable ? (zh ? '新版' : 'New format') : (zh ? '旧版 · 只读' : 'Legacy · Read-only'),
+        _formatTime(entry.updatedAt, zh),
+      ],
+      description: entry.description,
+      scheme: scheme,
+      actions: [
           ScaleMenuButton<String>(
             icon: Icons.more_vert,
-            iconSize: 18,
+            iconSize: 20,
+            size: AppDesignTokens.minimumTouchTarget,
             tooltip: zh ? '更多操作' : 'More',
             items: [
               OptionItem(
@@ -2162,8 +2057,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
               }
             },
           ),
-        ],
-      ),
+      ],
     );
 
     // 卡片样式由「主题→样式→卡片样式」（AppConfig.cardStyle）接管
@@ -2172,8 +2066,8 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
       child: content,
       builder: (_, cardStyle, child) => AppCard(
         style: cardStyle,
-        radius: 16,
-        margin: const EdgeInsets.only(bottom: 8),
+        radius: AppDesignTokens.cardRadius,
+        margin: const EdgeInsets.only(bottom: AppDesignTokens.spacing8),
         onTap: () => _openEditor(entry),
         child: child!,
       ),

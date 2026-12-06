@@ -1,5 +1,7 @@
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
+import 'package:liquid_glass_widgets/theme/glass_theme_helpers.dart'
+    show GlassThemeHelpers;
 import 'package:material_ui/material_ui.dart';
-import 'package:oc_liquid_glass/oc_liquid_glass.dart';
 import 'package:provider/provider.dart';
 
 import '../platform/app_platform.dart';
@@ -41,7 +43,7 @@ List<int> mobileNavOrder({required bool pluginsEnabled}) => pluginsEnabled
 // ═══════════════════════════════════════════════════════════════
 
 /// 玻璃样式配置指纹。仅当这个值变化时才允许重建
-/// OCLiquidGlassGroup/OCLiquidGlass 节点，避免无关 notify 引起的 shader 重置。
+/// 库的 glass 节点，避免无关 notify 引起的额外构建。
 @immutable
 class NavGlassPal {
   /// 侧边导轨样式（navStyle 四值：theme/liquid/blur/gray）
@@ -101,14 +103,8 @@ class NavGlassPal {
 NavGlassPal navGlassPalOf(BuildContext context) =>
     context.select<AppState, NavGlassPal>((s) {
       final c = s.config;
-      // The explicit opt-in owns the liquid path. A stale navStyle=liquid is
-      // rendered as blur until the user enables mobile liquid navigation.
-      final effectiveStyle =
-          c.navStyle == SurfaceStyle.liquid && !c.mobileNavLiquidGlassEnabled
-          ? SurfaceStyle.blur
-          : c.navStyle;
       return NavGlassPal(
-        style: effectiveStyle,
+        style: c.navStyle,
         op: c.cardOpacity,
         primary: c.themeColor,
         useThemeColor: c.useThemeColor,
@@ -125,6 +121,51 @@ NavGlassPal navGlassPalOf(BuildContext context) =>
       );
     });
 
+/// Keep the library's iOS optical preset and map existing user tuning onto it.
+/// The neutral platter is never painted in the app's primary color. Opting in
+/// to theme-following glass adds only a restrained accent, not a second film.
+glass.LiquidGlassSettings appNavigationGlassSettingsOf(
+  BuildContext context, {
+  GlassTuning tuning = const GlassTuning(),
+  double opacity = 0.7,
+  Color? accent,
+}) {
+  final base = GlassThemeHelpers.resolveSettings(context);
+  final highContrast = MediaQuery.highContrastOf(context);
+  final tint = accent == null || highContrast
+      ? base.glassColor
+      : Color.lerp(base.glassColor, accent.withValues(alpha: 0.18), 0.14)!;
+  final density = (opacity.clamp(0.0, 1.0) / 0.7 * tuning.tintScale).clamp(
+    0.0,
+    1.6,
+  );
+  return base.copyWith(
+    glassColor: tint.withValues(alpha: (tint.a * density).clamp(0.0, 1.0)),
+    blur: base.blur * (tuning.blur / 16).clamp(0.0, 2.0),
+    frostOpacity: (base.frostOpacity * density).clamp(0.0, 1.0),
+    lightIntensity: base.lightIntensity * tuning.highlight.clamp(0.0, 1.6),
+    lightAngle: base.lightAngle + tuning.lightPos * 3.141592653589793,
+    rimLight: base.rimLight * tuning.edge.clamp(0.0, 2.0),
+  );
+}
+
+/// No sampling, shader animation, or transparency in accessibility static mode.
+glass.LiquidGlassSettings appNavigationStaticGlassSettingsOf(
+  BuildContext context,
+) => glass.LiquidGlassSettings(
+  glassColor: AppNeutralSurface.background(Theme.of(context).brightness),
+  blur: 0,
+  thickness: 0,
+  chromaticAberration: 0,
+  lightIntensity: 0,
+  fresnelStrength: 0,
+  refractiveIndex: 1,
+  saturation: 1,
+  glowIntensity: 0,
+  shadowElevation: 0,
+  bodyMode: glass.GlassBodyMode.clear,
+);
+
 /// 由 navStyle + 透明度 + 主题派生的即时视觉值。
 class NavGlassLook {
   final String style;
@@ -132,7 +173,7 @@ class NavGlassLook {
   /// theme/gray 为纯色实心（不透明）
   final bool solid;
 
-  /// 容器染色（liquid 模式作为 OCLiquidGlass 的 color，其余作 Container 底色）
+  /// 容器染色（liquid 由库材质设置管理，其余作 Container 底色）
   final Color tint;
   final Color borderColor;
   final double borderWidth;
@@ -243,15 +284,8 @@ double mobileNavMaskExtent(double itemExtent) {
   return v < 8 ? 8 : v;
 }
 
-/// OCLiquidGlass 静态 settings：dark/light 差异化由 tint/shadow 承担，
-/// 这样所有 build 都使用同一份 const 实例，避免每次新建 settings 触发
-/// shader uniform 重置（移动端表现为液态玻璃"来回跳跃"闪烁）。
-// 液态玻璃 settings 统一用 liquid_glass_fallback.kLiquidGlassSettings（全应用唯一一份
-// const 基准实例，与顶部药丸 / 卡片同源，避免多份重复常量漂移）：实例恒定，就不会因为
-// build 重新下发 shader uniform（这是液态玻璃「来回跳跃」闪烁的根因）。
-
 /// navStyle 感知的玻璃外壳：把 [child] 按「菜单栏样式」四值套上外皮——
-/// theme/gray 直出、blur 高斯模糊、liquid GPU 液态玻璃（无 Impeller 时回退）。
+/// theme/gray 直出、blur 高斯模糊、liquid 官方库材质（自动跨平台回退）。
 /// 侧边导轨与子页面切换栏共用。
 /// 竖排导轨（左 / 右菜单栏）胶囊的**宽度**。
 ///
@@ -267,7 +301,7 @@ class NavGlassShell extends StatelessWidget {
   /// 胶囊圆角（一般 = 栏高一半）
   final double radius;
 
-  /// OCLiquidGlass 的 key 前缀：同屏多实例（如主导航 + 弹层内切换栏）时防 key 冲突
+  /// 玻璃节点的 key 前缀：同屏多实例时防 key 冲突
   final String keyPrefix;
 
   /// 菜单栏摆放位置：决定外壳四周「让出哪一边的安全区」。子页面切换栏
@@ -340,19 +374,57 @@ class NavGlassShell extends StatelessWidget {
       radius: BorderRadius.circular(radius),
     );
 
+    final accessibility = glass.GlassAccessibilityData.of(context);
+    if (!look.solid &&
+        (accessibility.reduceTransparency || accessibility.reduceMotion)) {
+      return Padding(
+        padding: shellPad,
+        child: glass.GlassContainer.card(
+          surfaceStyle: glass.GlassSurfaceStyle.solid,
+          shape: glass.LiquidRoundedRectangle(borderRadius: radius),
+          color: AppNeutralSurface.background(scheme.brightness),
+          padding: EdgeInsets.zero,
+          child: borderedChild,
+        ),
+      );
+    }
+
     // theme/gray：纯色药丸（无玻璃光效）
     if (look.solid) {
       return Padding(padding: shellPad, child: borderedChild);
     }
 
-    if (isMobilePlatform) {
+    if (look.style == SurfaceStyle.liquid) {
+      return Padding(
+        padding: shellPad,
+        child: glass.GlassContainer(
+          key: ValueKey('navigation-glass-$keyPrefix'),
+          useOwnLayer: true,
+          quality: glass.GlassQuality.premium,
+          shape: glass.LiquidRoundedRectangle(borderRadius: radius),
+          settings: appNavigationGlassSettingsOf(
+            context,
+            tuning: tuning,
+            opacity: op,
+            accent: pal.follow && pal.useThemeColor
+                ? themedGlassBase(scheme, pal.tone, true, second: pal.second)
+                : null,
+          ),
+          child: borderedChild,
+        ),
+      );
+    }
+
+    // Preserve the established readable mobile frosted material, including
+    // its 14px cap, zero-sigma fast path and opposing-wallpaper contrast floor.
+    if (look.style == SurfaceStyle.blur && isMobilePlatform) {
       return Padding(
         padding: shellPad,
         child: MobileGlassSurface(
           borderRadius: BorderRadius.circular(radius),
           tuning: tuning,
           opacity: op,
-          liquid: look.style != SurfaceStyle.blur,
+          liquid: false,
           accent: pal.follow && pal.useThemeColor
               ? themedGlassBase(scheme, pal.tone, true, second: pal.second)
               : null,
@@ -387,56 +459,7 @@ class NavGlassShell extends StatelessWidget {
       );
     }
 
-    // liquid：oc_liquid_glass 液态玻璃（GPU fragment shader）。
-    // 走 shader 的条件 = 引擎支持（Impeller）且（移动端 || 设置里显式开启 PC GPU
-    // 玻璃）—— 桌面默认关闭：shader backdrop 的纹理取向/坐标空间在桌面后端不一致
-    // （用户反馈「PC 玻璃背景倒置且不是壁纸」）；无 Impeller（Windows 默认 Skia）
-    // 时也走这里 → 回退为高斯模糊 + 倒角高光，避免 shader backdrop 被整体跳过、
-    // 底部导航玻璃整块消失。
-    if (!gpuGlassEnabledOf(context)) {
-      return Padding(
-        padding: shellPad,
-        // BackdropFilter 外层不包 RepaintBoundary（Skia 缓存导致玻璃与背景脱节）
-        child: LiquidGlassBackdrop(
-          borderRadius: BorderRadius.circular(radius),
-          // σ 由「玻璃细节 → 模糊度」控制（Windows 上已由 effectiveGlassSigma 钳制）
-          sigma: shellSigma,
-          opacity: op,
-          shadow: BoxShadow(
-            color: Colors.black.withAlpha(isDark ? 70 : 26),
-            blurRadius: 22,
-            offset: const Offset(0, 6),
-          ),
-          child: borderedChild,
-        ),
-      );
-    }
-
-    // 关键修复（沿用主底部导航的防闪烁策略）：
-    // 1) settings 用 kLiquidGlassSettings（全应用唯一 const 实例），避免每次
-    //    build 新建 settings 触发 shader uniform 重置；
-    // 2) OCLiquidGlassGroup 用 ValueKey(NavGlassPal)，仅玻璃配置变化才重建节点；
-    // 3) OCLiquidGlass 独立 key（带 keyPrefix 防多实例冲突）；
-    // Keep the live backdrop in the parent scene instead of a cached boundary.
-    return OCLiquidGlassGroup(
-      key: ValueKey<NavGlassPal>(pal),
-      // 参数化 settings（带实例缓存，参数不变即复用同一实例，避免 uniform 重置）
-      settings: liquidGlassSettingsFor(tuning),
-      child: Padding(
-        padding: shellPad,
-        child: OCLiquidGlass(
-          key: ValueKey<String>('${pal.hashCode}_${keyPrefix}_inner'),
-          borderRadius: radius,
-          color: look.tint,
-          shadow: BoxShadow(
-            color: Colors.black.withAlpha(isDark ? 70 : 26),
-            blurRadius: 22,
-            offset: const Offset(0, 6),
-          ),
-          child: borderedChild,
-        ),
-      ),
-    );
+    return Padding(padding: shellPad, child: borderedChild);
   }
 }
 
@@ -528,17 +551,6 @@ class _MobileNavRailState extends State<MobileNavRail> {
   void _onPageSideChanged() => _pageTick.value++;
 
   @override
-  void initState() {
-    super.initState();
-    // 首次进入主界面即预加载 oc_liquid_glass 的 fragment shader，
-    // 避免底部导航第一次渲染时的异步加载闪烁。
-    // 与 main.dart 的 shader 预热走同一条门控：shaderGlassSupported 为 false 时
-    // 玻璃渲染永远走不到 shader 分支（gpuGlassEnabledOf 已 gate），但这次调用
-    // 仍会真的加载并编译一份用不到的 SkSL 运行时效应 —— 白占内存，直接跳过。
-    if (shaderGlassSupported) OCLiquidGlassGroup.precacheShader();
-  }
-
-  @override
   void dispose() {
     _dragX.dispose();
     _pagePosition?.isScrollingNotifier.removeListener(_onPageSideChanged);
@@ -579,7 +591,7 @@ class _MobileNavRailState extends State<MobileNavRail> {
     final itemIdx = selectedItem < 0 ? 0 : selectedItem;
 
     final itemContentHeight =
-        27 + 1 + MediaQuery.textScalerOf(context).scale(9) * 1.1 + 8;
+        27 + 1 + MediaQuery.textScalerOf(context).scale(11) * 1.1 + 8;
     final barHeight = (itemContentHeight + 8).clamp(60.0, double.infinity);
     final radius = barHeight / 2;
     final indicatorStyle = context.select<AppState, String>(
@@ -1248,7 +1260,7 @@ class _NavItemState extends State<_NavItem> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 9,
+                      fontSize: 11,
                       fontWeight: widget.selected
                           ? FontWeight.w600
                           : FontWeight.w500,

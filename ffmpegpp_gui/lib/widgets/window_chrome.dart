@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 import 'package:material_ui/material_ui.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -7,6 +8,7 @@ import '../platform/app_platform.dart';
 import '../theme/app_control_style.dart';
 import 'desktop_resize_scope.dart';
 import 'liquid_glass_fallback.dart';
+import 'mobile_bottom_nav.dart' show appNavigationGlassSettingsOf;
 
 /// ════════════════════════════════════════════════════════════════════
 /// Linux 客户端修饰（CSD）统一实现
@@ -54,6 +56,7 @@ class LinuxWindowFrame extends StatefulWidget {
 class _LinuxWindowFrameState extends State<LinuxWindowFrame>
     with WindowListener {
   bool _maximized = false;
+  int _maximizedRevision = 0;
 
   @override
   void initState() {
@@ -65,9 +68,14 @@ class _LinuxWindowFrameState extends State<LinuxWindowFrame>
   }
 
   Future<void> _refreshMaximized() async {
+    final revision = _maximizedRevision;
     try {
       final maximized = await windowManager.isMaximized();
-      if (mounted && maximized != _maximized) {
+      // A native event received while the query was pending is newer than its
+      // reply, even when the event did not change our initial false value.
+      if (mounted &&
+          revision == _maximizedRevision &&
+          maximized != _maximized) {
         setState(() => _maximized = maximized);
       }
     } catch (_) {
@@ -77,11 +85,13 @@ class _LinuxWindowFrameState extends State<LinuxWindowFrame>
 
   @override
   void onWindowMaximize() {
+    _maximizedRevision++;
     if (mounted && !_maximized) setState(() => _maximized = true);
   }
 
   @override
   void onWindowUnmaximize() {
+    _maximizedRevision++;
     if (mounted && _maximized) setState(() => _maximized = false);
   }
 
@@ -97,6 +107,10 @@ class _LinuxWindowFrameState extends State<LinuxWindowFrame>
     final radius = _maximized ? 0.0 : kLinuxWindowCornerRadius;
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
+      // Clip the composed window once. Per-draw anti-aliasing accumulates edge
+      // coverage as route backgrounds/backdrop layers overlap during navigation.
+      // A square maximized window does not need an offscreen composition layer.
+      clipBehavior: _maximized ? Clip.hardEdge : Clip.antiAliasWithSaveLayer,
       child: widget.child,
     );
   }
@@ -207,6 +221,7 @@ class WindowChromeBar extends StatefulWidget {
 
 class _WindowChromeBarState extends State<WindowChromeBar> with WindowListener {
   bool _maximized = false;
+  int _maximizedRevision = 0;
 
   @override
   void initState() {
@@ -218,9 +233,12 @@ class _WindowChromeBarState extends State<WindowChromeBar> with WindowListener {
   }
 
   Future<void> _refreshMaximized() async {
+    final revision = _maximizedRevision;
     try {
       final value = await windowManager.isMaximized();
-      if (mounted) setState(() => _maximized = value);
+      if (mounted && revision == _maximizedRevision && value != _maximized) {
+        setState(() => _maximized = value);
+      }
     } catch (_) {
       // 窗口管理器尚未就绪（例如首帧）：保持默认图标即可，下次事件会再同步。
     }
@@ -228,11 +246,13 @@ class _WindowChromeBarState extends State<WindowChromeBar> with WindowListener {
 
   @override
   void onWindowMaximize() {
+    _maximizedRevision++;
     if (mounted) setState(() => _maximized = true);
   }
 
   @override
   void onWindowUnmaximize() {
+    _maximizedRevision++;
     if (mounted) setState(() => _maximized = false);
   }
 
@@ -257,31 +277,14 @@ class _WindowChromeBarState extends State<WindowChromeBar> with WindowListener {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    // 与旧版主窗口标题栏同一支玻璃画笔：σ18 / alpha 160|180 是历史基准，
-    // 默认「玻璃细节」参数下逐像素一致。σ 走进程级缓存，避免每帧新建
-    // 持有 native handle 的 ImageFilter。
     final tuning = glassTuningOf(context);
-    final double sigma = tunedGlassSigma(18, tuning);
 
     final bar = Container(
       height: kWindowChromeHeight,
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            scheme.surface.withAlpha(
-              tunedGlassAlpha(isDark ? 160 : 180, tuning),
-            ),
-            scheme.surface.withAlpha(
-              tunedGlassAlpha(isDark ? 120 : 140, tuning),
-            ),
-          ],
-        ),
         border: Border(
           bottom: BorderSide(
-            color: scheme.outlineVariant.withAlpha(isDark ? 60 : 80),
+            color: scheme.onSurface.withValues(alpha: 0.12),
             width: 0.5,
           ),
         ),
@@ -373,12 +376,14 @@ class _WindowChromeBarState extends State<WindowChromeBar> with WindowListener {
 
     // 玻璃观感：标题栏透出下层页面 / 壁纸。非 Linux（独立窗口在
     // Windows/macOS 上仍显示应用内动作栏）也保持同一材质。
-    return ClipRect(
-      child: BackdropFilter(
-        enabled: !DesktopResizeScope.isResizingOf(context) && sigma > 0,
-        filter: cachedGlassBlur(sigma),
-        child: bar,
-      ),
+    return glass.GlassContainer(
+      useOwnLayer: true,
+      shape: const glass.LiquidRoundedRectangle(borderRadius: 0),
+      quality: DesktopResizeScope.isResizingOf(context)
+          ? glass.GlassQuality.minimal
+          : glass.GlassQuality.standard,
+      settings: appNavigationGlassSettingsOf(context, tuning: tuning),
+      child: bar,
     );
   }
 }

@@ -150,7 +150,7 @@ class _TaskFloatLayerState extends State<TaskFloatLayer> {
                           runSpacing: 8,
                           children: [
                             for (final id in dockIds)
-                              GlassPanel(
+                              GlassPanel.floating(
                                 radius: 28,
                                 child: SizedBox.square(
                                   dimension: 52,
@@ -173,7 +173,7 @@ class _TaskFloatLayerState extends State<TaskFloatLayer> {
                                 ),
                               ),
                             if (overflowCount > 0)
-                              GlassPanel(
+                              GlassPanel.floating(
                                 radius: 28,
                                 child: SizedBox.square(
                                   dimension: 52,

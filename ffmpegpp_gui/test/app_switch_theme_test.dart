@@ -21,7 +21,7 @@ void main() {
 
   for (final brightness in Brightness.values) {
     for (final seed in [Colors.blue, Colors.deepOrange]) {
-      test('theme resolves lighting and states for $brightness / $seed', () {
+      test('theme resolves solid faces and states for $brightness / $seed', () {
         final scheme = ColorScheme.fromSeed(
           seedColor: seed,
           brightness: brightness,
@@ -45,16 +45,21 @@ void main() {
         expect(track.resolve(disabledOn), isNot(track.resolve(disabled)));
         expect(thumb.icon, Icons.circle);
         expect(thumb.size, theme.thumbIcon!.resolve(on)!.size);
-        expect(thumb.color!.computeLuminance(), greaterThan(0.60));
-        expect(thumb.shadows, hasLength(2));
-        expect(thumb.shadows![0].offset.dx, greaterThan(0));
-        expect(thumb.shadows![0].offset.dy, greaterThan(0));
-        expect(thumb.shadows![1].offset.dx, lessThan(0));
-        expect(thumb.shadows![1].offset.dy, lessThan(0));
-        expect(
-          disabledThumb.shadows![0].color.a,
-          lessThan(thumb.shadows![0].color.a),
-        );
+        // The solid control no longer depends on embossed shadow decoration.
+        // Verify the actual state face instead of requiring a particular shadow.
+        expect(thumb.shadows ?? const <Shadow>[], isEmpty);
+        expect(disabledThumb.shadows ?? const <Shadow>[], isEmpty);
+        expect(thumb.color!.a, 1);
+        expect(disabledThumb.color!.a, 1);
+        for (final state in [off, on]) {
+          final face = theme.thumbIcon!.resolve(state)!.color!;
+          expect(theme.thumbColor!.resolve(state), face);
+          expect(
+            _contrast(face, track.resolve(state)!),
+            greaterThanOrEqualTo(3),
+            reason: 'the thumb must remain visible on either track state',
+          );
+        }
         expect(disabledThumb.color, isNot(thumb.color));
         expect(
           theme.trackOutlineWidth!.resolve({WidgetState.focused})!,
@@ -62,7 +67,15 @@ void main() {
         );
         expect(
           theme.trackOutlineColor!.resolve({WidgetState.focused}),
-          scheme.primary,
+          scheme.onSurface,
+        );
+        expect(
+          _contrast(
+            theme.trackOutlineColor!.resolve({WidgetState.focused})!,
+            scheme.surface,
+          ),
+          greaterThanOrEqualTo(3),
+          reason: 'keyboard focus remains visible against the surrounding form',
         );
         for (final state in [
           WidgetState.focused,
@@ -75,8 +88,9 @@ void main() {
             Colors.transparent,
           );
         }
-        // A theme-only change must keep the surrounding app's density/targets.
-        expect(theme.materialTapTargetSize, isNull);
+        // The shared default protects touch targets while explicit per-widget
+        // overrides still remain native Flutter behavior.
+        expect(theme.materialTapTargetSize, MaterialTapTargetSize.padded);
         expect(theme.padding, isNull);
         expect(theme.mouseCursor, isNull);
       });
@@ -382,6 +396,12 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+}
+
+double _contrast(Color foreground, Color background) {
+  final a = foreground.computeLuminance();
+  final b = background.computeLuminance();
+  return a > b ? (a + 0.05) / (b + 0.05) : (b + 0.05) / (a + 0.05);
 }
 
 ColorScheme _scheme(Brightness brightness) =>

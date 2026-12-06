@@ -1,23 +1,11 @@
 name: Plugin SDK and Runtime
 
+# 检查按需运行：Actions → Plugin SDK and Runtime → Run workflow。
 on:
-  push:
-    paths:
-      - 'plugin_sdk/**'
-      - 'server_cpp/**'
-      - 'build/windows/**'
-      - 'ffmpegpp_gui/assets/plugin_sdk/**'
-      - 'docs/public/examples/**'
-      - '.github/workflows/plugin-sdk.yml'
-  pull_request:
-    paths:
-      - 'plugin_sdk/**'
-      - 'server_cpp/**'
-      - 'build/windows/**'
-      - 'ffmpegpp_gui/assets/plugin_sdk/**'
-      - 'docs/public/examples/**'
-      - '.github/workflows/plugin-sdk.yml'
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: plugin-sdk-${{ github.ref }}

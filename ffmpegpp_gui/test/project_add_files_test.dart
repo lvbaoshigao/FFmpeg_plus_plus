@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:ffmpegpp_gui/pages/project_page.dart';
 import 'package:ffmpegpp_gui/platform/app_platform.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
+import 'package:ffmpegpp_gui/theme/app_design_tokens.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/widgets/glass_panel.dart';
 import 'package:ffmpegpp_gui/widgets/mobile_glass_pill.dart';
@@ -193,34 +194,59 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  for (final (width, expectedStyle) in [(1200.0, 'gray'), (320.0, 'theme')]) {
-    testWidgets('Add File has matching 16dp corners at desktop width $width', (
+  for (final width in [1200.0, 320.0]) {
+    testWidgets('Add File uses a shared filled action at desktop width $width', (
       tester,
     ) async {
-      await _pumpProject(
+      final previousPicker = FilePickerPlatform.instance;
+      final picker = _CancelingPicker();
+      FilePickerPlatform.instance = picker;
+      addTearDown(() => FilePickerPlatform.instance = previousPicker);
+      final state = await _pumpProject(
         tester,
         mobile: false,
         size: Size(width, 800),
         textScale: width < 600 ? 2 : 1,
       );
-
       final add = find.byKey(_addKey);
+      final button = tester.widget<FilledButton>(add);
+      final scheme = Theme.of(tester.element(add)).colorScheme;
       expect(add.hitTestable(), findsOneWidget);
       expect(
         find.descendant(of: add, matching: find.text('Add File')),
         findsOneWidget,
       );
-      final surface = find
-          .ancestor(of: add, matching: find.byType(GlassPanel))
-          .first;
-      final panel = tester.widget<GlassPanel>(surface);
-      expect(panel.style, expectedStyle);
-      expect(panel.radius, 16);
+      expect(
+        tester.getSize(add).height,
+        greaterThanOrEqualTo(AppDesignTokens.minimumTouchTarget),
+      );
+      expect(button.style!.backgroundColor!.resolve({}), scheme.primary);
+      expect(button.style!.foregroundColor!.resolve({}), scheme.onPrimary);
+      final surfaces = find.ancestor(
+        of: add,
+        matching: find.byType(GlassPanel),
+      );
+      // A regular toolbar has one panel; compact actions sit below it. Neither
+      // variant introduces an extra glass layer just for the primary action.
+      expect(surfaces, width >= 600 ? findsOneWidget : findsNothing);
+      if (width >= 600) {
+        expect(tester.widget<GlassPanel>(surfaces).style, 'gray');
+      }
       final material = tester.widget<Material>(
         find.descendant(of: add, matching: find.byType(Material)).first,
       );
       final shape = material.shape! as RoundedRectangleBorder;
-      expect(shape.borderRadius, BorderRadius.circular(16));
+      expect(
+        shape.borderRadius,
+        BorderRadius.circular(AppDesignTokens.controlRadius),
+      );
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      expect(picker.calls, 1);
+      expect(picker.requestedType, FileType.custom);
+      expect(picker.requestedExtensions, containsAll(['mp4', 'mp3', 'png']));
+      expect(state.videos, isEmpty);
+      expect(tester.takeException(), isNull);
     });
   }
 

@@ -301,35 +301,35 @@ void main() {
 
   for (final brightness in Brightness.values) {
     testWidgets(
-      'icon and label accent transition completes at 300ms in $brightness',
+      'icon and label neutral foreground transition completes at 300ms in $brightness',
       (tester) async {
         await mount(tester, brightness: brightness);
         final scheme = Theme.of(tester.element(find.byType(AppLiquidTabBar)))
             .colorScheme;
         final muted = _iconColor(tester, 1);
-        expect(muted, isNot(scheme.primary));
-        _expectForeground(tester, 0, scheme.primary);
+        expect(muted, isNot(scheme.onSurface));
+        _expectForeground(tester, 0, scheme.onSurface);
         _expectForeground(tester, 1, muted);
         final bounds = tester.getRect(_tab(1));
 
         selected.value = 1;
         await tester.pump();
         _expectSelected(tester, 1, 4);
-        _expectForeground(tester, 0, scheme.primary);
+        _expectForeground(tester, 0, scheme.onSurface);
         _expectForeground(tester, 1, muted);
         await tester.pump(const Duration(milliseconds: 150));
         final outgoing = _iconColor(tester, 0);
         final incoming = _iconColor(tester, 1);
-        expect(outgoing, isNot(scheme.primary));
+        expect(outgoing, isNot(scheme.onSurface));
         expect(outgoing, isNot(muted));
         expect(incoming, isNot(muted));
-        expect(incoming, isNot(scheme.primary));
+        expect(incoming, isNot(scheme.onSurface));
         _expectForeground(tester, 0, outgoing);
         _expectForeground(tester, 1, incoming);
 
         await tester.pump(const Duration(milliseconds: 150));
         _expectForeground(tester, 0, muted);
-        _expectForeground(tester, 1, scheme.primary);
+        _expectForeground(tester, 1, scheme.onSurface);
         expect(tester.getRect(_tab(1)), bounds);
         expect(selections, isEmpty);
         // Foreground remains 300ms; physical selection motion settles independently.
@@ -381,7 +381,7 @@ void main() {
     );
 
     testWidgets(
-      'reduced motion applies accent and selection immediately in $brightness',
+      'reduced motion applies neutral foreground and selection immediately in $brightness',
       (tester) async {
         await mount(tester, brightness: brightness, reducedMotion: true);
         final scheme = Theme.of(tester.element(find.byType(AppLiquidTabBar)))
@@ -392,7 +392,7 @@ void main() {
         await tester.pump();
         _expectSelected(tester, 3, 4);
         _expectForeground(tester, 0, muted);
-        _expectForeground(tester, 3, scheme.primary);
+        _expectForeground(tester, 3, scheme.onSurface);
         expect(
           tester.getCenter(_selection).dx,
           closeTo(tester.getCenter(_tab(3)).dx, 0.01),
@@ -405,7 +405,7 @@ void main() {
         await tester.pump();
         expect(selections, [0]);
         _expectSelected(tester, 0, 4);
-        _expectForeground(tester, 0, scheme.primary);
+        _expectForeground(tester, 0, scheme.onSurface);
         expect(tester.takeException(), isNull);
       },
     );

@@ -47,6 +47,18 @@ class MobileVisualTheme extends ThemeExtension<MobileVisualTheme> {
     );
     return base.copyWith(
       colorScheme: neutralScheme,
+      scaffoldBackgroundColor: page,
+      cardTheme: base.cardTheme.copyWith(
+        color: card,
+        surfaceTintColor: Colors.transparent,
+      ),
+      inputDecorationTheme: base.inputDecorationTheme.copyWith(
+        fillColor: cardHigh,
+      ),
+      dropdownMenuTheme: base.dropdownMenuTheme.copyWith(
+        inputDecorationTheme: base.dropdownMenuTheme.inputDecorationTheme
+            ?.copyWith(fillColor: cardHigh),
+      ),
       // 下面这几个主题的底色是**在 AppTheme 构建时**用 fromSeed 的 scheme
       // 烘死的，只改 colorScheme 不会让它们跟着变（典型症状：Miuix 下卡片已经
       // 是中性灰，对话框/弹出菜单却还是带主题色调的旧色）。

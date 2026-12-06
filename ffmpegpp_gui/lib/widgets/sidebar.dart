@@ -115,7 +115,7 @@ class _SidebarState extends State<Sidebar> {
         children: [
           // Solid menu surfaces may cache their background. Keep the live
           // selection backdrop outside that boundary so it samples fresh pixels.
-          GlassPanel(
+          GlassPanel.floating(
             radius: 20,
             style: menuStyle,
             blur: 12,

@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:liquid_glass_tab_bar/liquid_glass_tab_bar.dart';
+import 'package:liquid_glass_tab_bar/liquid_glass_tab_bar.dart'
+    show LiquidGlassTabItem, LiquidGlassTabBarStyle;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -15,6 +17,8 @@ import 'liquid_glass_nav_motion.dart';
 import 'mobile_bottom_nav.dart'
     show
         NavGlassShell,
+        appNavigationGlassSettingsOf,
+        appNavigationStaticGlassSettingsOf,
         navGlassPalOf,
         navGlassLook,
         mobileNavOrder,
@@ -34,8 +38,8 @@ export 'package:liquid_glass_tab_bar/liquid_glass_tab_bar.dart'
 /// （如 AI 提供商详情页的「基本 / 模型」）都走这一份样式：
 /// capsuleHeight 52 / inset 4 / 左右边距 24 / 底部 8 / 图标 22。
 ///
-/// 所有页面共享公开条目与几何配置。液态遮罩使用 hosted TabBar，其余遮罩
-/// 在本包装器中复用导航玻璃外壳，避免各页面重复实现。
+/// 保留既有条目和几何配置 API；默认液态实现统一使用库的 GlassTabBar.bottom，
+/// 由同一组件绘制中性胶囊和选中镜片，非默认纯色 / blur 外观继续兼容。
 class AppLiquidTabBar extends StatelessWidget {
   const AppLiquidTabBar({
     super.key,
@@ -79,7 +83,7 @@ class AppLiquidTabBar extends StatelessWidget {
           context,
           capsuleHeight: effective.capsuleHeight,
           capsuleInset: effective.capsuleInset,
-          bottomGap: LiquidGlassTabBar.bottomGapOf(context, effective),
+          bottomGap: effective.bottomGap ?? MobileUi.navBottomGap,
           topPadding: _tabBarTopPadding,
         ) -
         safeBottom;
@@ -99,7 +103,7 @@ class AppLiquidTabBar extends StatelessWidget {
       context,
       capsuleHeight: effective.capsuleHeight,
       capsuleInset: effective.capsuleInset,
-      bottomGap: LiquidGlassTabBar.bottomGapOf(context, effective),
+      bottomGap: effective.bottomGap ?? MobileUi.navBottomGap,
       topPadding: _tabBarTopPadding,
     );
   }
@@ -109,50 +113,32 @@ class AppLiquidTabBar extends StatelessWidget {
     if (items.isEmpty) {
       return const SizedBox.shrink();
     }
-    final theme = Theme.of(context);
     final indicatorStyle = context.select<AppState?, String>(
       (state) => state?.config.selectionIndicatorStyle ?? 'theme',
     );
     final navStyle = context.select<AppState?, String>(
-      (state) => state?.config.navStyle ?? 'theme',
+      (state) => state?.config.navStyle ?? 'liquid',
     );
     final liquidOptIn = context.select<AppState?, bool>(
       (state) => state?.config.mobileNavLiquidGlassEnabled ?? false,
     );
-    final effectiveStyle = _themedStyleOf(context, style);
-    final effectiveIndicatorStyle = LiquidGlassLensNavBar.selectionStyleOf(
-      optIn: liquidOptIn,
-      navStyle: navStyle,
-      indicatorStyle: indicatorStyle,
-    );
-    // 真实折射镜片必须同时由独立开关、导航栏样式和选中遮罩启用。
-    // 大字号/无障碍或关闭开关时都回退为静态导航和中性选中片。
-    if (LiquidGlassLensNavBar.enabledOf(
-      context,
-      optIn: liquidOptIn,
-      navStyle: navStyle,
-      indicatorStyle: indicatorStyle,
-    )) {
-      return _FloatingTabBarFrame(
-        horizontalMargin: style.horizontalMargin,
-        child: LiquidGlassTabBar(
-          currentIndex: currentIndex,
-          onTap: onTap,
-          onTapIntercept: onTapIntercept,
-          selectedColor: selectedColor ?? theme.colorScheme.primary,
-          unselectedColor:
-              unselectedColor ?? theme.colorScheme.onSurfaceVariant,
-          style: effectiveStyle,
-          items: items,
-        ),
-      );
-    }
     return _FloatingTabBarFrame(
       horizontalMargin: style.horizontalMargin,
-      child: _StyledAppTabBar(
-        bar: this,
-        indicatorStyle: effectiveIndicatorStyle,
-      ),
+      // The library owns the platter AND its single interactive lens. Never
+      // wrap GlassTabBar in another glass surface or the old OC shader.
+      child:
+          navStyle == 'liquid' &&
+              indicatorStyle != 'outline' &&
+              indicatorStyle != 'blur'
+          ? _LibraryAppTabBar(bar: this)
+          : _StyledAppTabBar(
+              bar: this,
+              indicatorStyle: LiquidGlassLensNavBar.selectionStyleOf(
+                optIn: liquidOptIn,
+                navStyle: navStyle,
+                indicatorStyle: indicatorStyle,
+              ),
+            ),
     );
   }
 }
@@ -191,62 +177,201 @@ LiquidGlassTabBarStyle _tabStyleOf(
   BuildContext context,
   LiquidGlassTabBarStyle style,
 ) {
-  final labelSize = style.labelStyle?.fontSize ?? 10.5;
+  final labelSize = math.max(11.0, style.labelStyle?.fontSize ?? 11);
+  final labelLines = _tabLabelLinesOf(context);
   final labelHeight =
       MediaQuery.textScalerOf(context).scale(labelSize) *
-      (style.labelStyle?.height ?? 1.2);
+      (style.labelStyle?.height ?? 1.2) *
+      labelLines;
   final contentHeight = style.iconSize + 6 + labelHeight + 8;
-  final mobileCapsuleHeight = contentHeight.clamp(
-    isMobilePlatform && style.capsuleHeight < 48 ? 48.0 : style.capsuleHeight,
-    double.infinity,
-  );
   return LiquidGlassTabBarStyle(
-    capsuleHeight: isMobilePlatform ? mobileCapsuleHeight : style.capsuleHeight,
+    capsuleHeight: math.max(math.max(48, style.capsuleHeight), contentHeight),
     capsuleInset: style.capsuleInset,
     capsuleOverhang: style.capsuleOverhang,
     horizontalMargin: style.horizontalMargin,
     bottomGap: style.bottomGap,
     iconSize: style.iconSize,
-    labelStyle: style.labelStyle,
+    labelStyle: style.labelStyle?.copyWith(fontSize: labelSize),
+    barTint: style.barTint,
+    capsuleTint: style.capsuleTint,
+    lensTint: style.lensTint,
   );
 }
 
-/// Keep the hosted lens on the same pale, low-density glass palette.
-/// Theme-following glass can still add a small accent tint; dark mode never
-/// adds a black film over the background.
-LiquidGlassTabBarStyle _themedStyleOf(
-  BuildContext context,
-  LiquidGlassTabBarStyle style,
-) {
-  final base = _tabStyleOf(context, style);
-  final hasAppState = context.select<AppState?, bool>((s) => s != null);
-  if (!hasAppState) return base;
-  final scheme = Theme.of(context).colorScheme;
-  final dark = Theme.of(context).brightness == Brightness.dark;
-  final highContrast = MediaQuery.highContrastOf(context);
-  final pal = navGlassPalOf(context);
-  // Reflected light stays pale in dark mode; a dark tint obscures the scene.
-  const neutral = Color(0xFFFAFAFA);
-  const accentNeutral = Color(0xFFF8FAFA);
-  final accent = !highContrast && pal.follow && pal.useThemeColor
-      ? themedGlassBase(scheme, pal.tone, true, second: pal.second)
-      : null;
-  final baseTint = accent == null
-      ? neutral
-      : Color.lerp(accentNeutral, accent, 0.14)!;
-  final op = pal.op.clamp(0.0, 1.0);
-  return LiquidGlassTabBarStyle(
-    capsuleHeight: base.capsuleHeight,
-    capsuleInset: base.capsuleInset,
-    capsuleOverhang: base.capsuleOverhang,
-    horizontalMargin: base.horizontalMargin,
-    bottomGap: base.bottomGap,
-    iconSize: base.iconSize,
-    labelStyle: base.labelStyle,
-    barTint: baseTint.withValues(alpha: (dark ? 0.10 : 0.18) * op),
-    capsuleTint: baseTint.withValues(alpha: dark ? 0.10 : 0.20),
-    lensTint: baseTint,
-  );
+int _tabLabelLinesOf(BuildContext context) =>
+    MediaQuery.textScalerOf(context).scale(11) > 11 * 1.3 ? 2 : 1;
+
+/// Adapter for the stable application item API. Bounded item contents avoid
+/// GlassTabBar's intrinsic FittedBox shrinking Dynamic Type labels on 320px
+/// screens. Larger text gets two lines and a taller platter, not smaller type.
+class _LibraryAppTabBar extends StatelessWidget {
+  const _LibraryAppTabBar({required this.bar});
+
+  final AppLiquidTabBar bar;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = _tabStyleOf(context, bar.style);
+    final scheme = Theme.of(context).colorScheme;
+    final hasState = context.select<AppState?, bool>((state) => state != null);
+    final pal = hasState ? navGlassPalOf(context) : null;
+    final accessibility = glass.GlassAccessibilityData.of(context);
+    final highContrast = MediaQuery.highContrastOf(context);
+    final staticNavigation =
+        accessibility.reduceMotion || accessibility.reduceTransparency;
+    final selected = highContrast
+        ? scheme.onSurface
+        : bar.selectedColor ?? scheme.onSurface;
+    final unselected = highContrast
+        ? scheme.onSurface
+        : bar.unselectedColor ?? scheme.onSurfaceVariant;
+    final settings = staticNavigation
+        ? appNavigationStaticGlassSettingsOf(context)
+        : appNavigationGlassSettingsOf(
+            context,
+            tuning: pal?.tuning ?? const GlassTuning(),
+            opacity: pal?.op ?? 0.7,
+            accent:
+                pal != null && pal.follow && pal.useThemeColor && !highContrast
+                ? themedGlassBase(scheme, pal.tone, true, second: pal.second)
+                : null,
+          );
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        style.horizontalMargin,
+        _tabBarTopPadding,
+        style.horizontalMargin,
+        MediaQuery.paddingOf(context).bottom +
+            (style.bottomGap ?? MobileUi.navBottomGap),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final itemWidth = math.max(
+            1.0,
+            (constraints.maxWidth - style.capsuleInset * 2) / bar.items.length -
+                4,
+          );
+          Widget content(LiquidGlassTabItem item, {bool active = false}) =>
+              _LibraryTabContent(
+                item: item,
+                icon:
+                    item.iconBuilder?.call(active ? selected : unselected) ??
+                    item.icon!,
+                width: itemWidth,
+                style: style,
+              );
+          final libraryBar = glass.GlassTabBar.bottom(
+            key: const ValueKey('app-library-glass-tab-bar'),
+            selectedIndex: bar.currentIndex,
+            onTabSelected: (index) {
+              if (!(bar.onTapIntercept?.call(index) ?? false)) bar.onTap(index);
+            },
+            horizontalPadding: 0,
+            verticalPadding: 0,
+            barHeight: style.barHeight,
+            barBorderRadius: style.barHeight / 2,
+            tabPadding: EdgeInsets.all(style.capsuleInset),
+            indicatorExpansion: EdgeInsets.zero,
+            indicatorBorderRadius: style.capsuleHeight / 2,
+            quality: staticNavigation ? glass.GlassQuality.minimal : null,
+            backgroundQuality: staticNavigation
+                ? glass.GlassQuality.minimal
+                : null,
+            settings: style.barTint == null || staticNavigation
+                ? settings
+                : settings.copyWith(glassColor: style.barTint),
+            indicatorColor: style.capsuleTint,
+            indicatorSettings: staticNavigation
+                ? settings
+                : style.lensTint == null
+                ? null
+                : glass.LiquidGlassSettings.ios27Indicator.copyWith(
+                    glassColor: style.lensTint,
+                  ),
+            selectedIconColor: selected,
+            unselectedIconColor: unselected,
+            selectedLabelColor: selected,
+            unselectedLabelColor: unselected,
+            iconSize: style.iconSize,
+            // Resting lenses remain present when motion is reduced; only
+            // magnification and spring interaction are removed.
+            magnification: staticNavigation ? 1 : 1.06,
+            interactionBehavior: staticNavigation
+                ? glass.GlassInteractionBehavior.none
+                : glass.GlassInteractionBehavior.full,
+            tabs: [
+              for (final item in bar.items)
+                glass.GlassTab(
+                  semanticLabel: item.semanticLabel ?? item.label,
+                  icon: content(item),
+                  activeIcon: content(item, active: true),
+                ),
+            ],
+          );
+          return hasState
+              ? withConfigurableBorder(
+                  context,
+                  libraryBar,
+                  radius: BorderRadius.circular(style.barHeight / 2),
+                )
+              : libraryBar;
+        },
+      ),
+    );
+  }
+}
+
+class _LibraryTabContent extends StatelessWidget {
+  const _LibraryTabContent({
+    required this.item,
+    required this.icon,
+    required this.width,
+    required this.style,
+  });
+
+  final LiquidGlassTabItem item;
+  // Build custom SVG/icon widgets once per parent palette/selection build, not
+  // for every pressure/refraction animation frame inside the library lens.
+  final Widget icon;
+  final double width;
+  final LiquidGlassTabBarStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final color =
+        IconTheme.of(context).color ?? Theme.of(context).colorScheme.onSurface;
+    return Tooltip(
+      message: item.semanticLabel ?? item.label ?? '',
+      triggerMode: TooltipTriggerMode.manual,
+      child: SizedBox(
+        width: width,
+        height: style.capsuleHeight,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            IconTheme.merge(
+              data: IconThemeData(size: style.iconSize, color: color),
+              child: icon,
+            ),
+            if (item.label != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                item.label!,
+                maxLines: _tabLabelLinesOf(context),
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 11,
+                  height: 1.2,
+                  fontWeight: FontWeight.w600,
+                ).merge(style.labelStyle).copyWith(color: color),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 /// Keeps the shared tab geometry and supports taps, drags, long presses,
@@ -335,7 +460,7 @@ class _StyledAppTabBarState extends State<_StyledAppTabBar>
       _tabBarTopPadding,
       style.horizontalMargin,
       MediaQuery.paddingOf(context).bottom +
-          LiquidGlassTabBar.bottomGapOf(context, style),
+          (style.bottomGap ?? MobileUi.navBottomGap),
     );
     final radius = style.barHeight / 2;
     final mobile = isMobilePlatform;
@@ -739,7 +864,7 @@ class _StyledAppTabBarState extends State<_StyledAppTabBar>
         ? scheme.onSurface
         : selected
         ? bar.selectedColor ??
-              (highContrast ? scheme.onSurface : scheme.primary)
+              (highContrast || mobile ? scheme.onSurface : scheme.primary)
         : bar.unselectedColor ??
               (mobile
                   ? Color.lerp(scheme.onSurface, scheme.onSurfaceVariant, 0.40)!
@@ -762,11 +887,11 @@ class _StyledAppTabBarState extends State<_StyledAppTabBar>
                 ),
                 Text(
                   item.label!,
-                  maxLines: 1,
+                  maxLines: _tabLabelLinesOf(context),
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    fontSize: 10.5,
+                    fontSize: 11,
                     height: 1.2,
                     fontWeight: mobile && selected
                         ? FontWeight.w700

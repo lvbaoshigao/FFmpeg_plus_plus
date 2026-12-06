@@ -181,7 +181,16 @@ Future<void> _tapDrawerHandle(WidgetTester tester) async {
 
 Future<void> _open(WidgetTester tester, {bool mobile = false}) async {
   if (mobile) {
-    await tester.tap(find.byTooltip('AI Assistant'));
+    // Mobile pill tooltips exclude their own semantics; use the accessible
+    // action label instead of Flutter's built-in Tooltip type finder.
+    final opener = find.byWidgetPredicate(
+      (widget) =>
+          widget is Semantics && widget.properties.label == 'AI Assistant',
+    );
+    expect(opener.hitTestable(), findsOneWidget);
+    expect(tester.getSize(opener).width, greaterThanOrEqualTo(44));
+    expect(tester.getSize(opener).height, greaterThanOrEqualTo(44));
+    await tester.tap(opener);
   } else {
     await _tapDrawerHandle(tester);
   }

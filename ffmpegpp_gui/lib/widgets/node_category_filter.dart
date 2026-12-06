@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../models/node_picker_options.dart';
+import '../platform/app_platform.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_neutral_surface.dart';
 
@@ -58,8 +59,6 @@ class NodeCategoryFilter extends StatelessWidget {
                         nodePickerCategoryLabel(category, isZh: isZh),
                         textAlign: TextAlign.center,
                         softWrap: true,
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                     selected: value == category,
@@ -100,7 +99,10 @@ class NodeCategoryFilter extends StatelessWidget {
                             : states.contains(WidgetState.selected)
                             ? scheme.primary.withValues(alpha: 0.6)
                             : scheme.outline.withValues(alpha: 0.32),
-                        width: focused || highContrast ? 1.5 : 1,
+                        // Ink includes the border in its layout padding. Keep
+                        // the width stable as selection and focus move between
+                        // categories so their neighbours never reflow.
+                        width: 1.5,
                       );
                     }),
                     shape: AppControlStyle.chipShape(scheme),
@@ -110,7 +112,7 @@ class NodeCategoryFilter extends StatelessWidget {
                     ),
                     labelPadding: EdgeInsets.zero,
                     visualDensity: VisualDensity.standard,
-                    materialTapTargetSize: dense
+                    materialTapTargetSize: dense && !isMobilePlatform
                         ? MaterialTapTargetSize.shrinkWrap
                         : MaterialTapTargetSize.padded,
                     elevation: 0,

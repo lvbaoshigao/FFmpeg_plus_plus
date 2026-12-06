@@ -146,34 +146,7 @@ class _QueuePageState extends State<QueuePage> with WidgetsBindingObserver {
                         top: MobileUi.pageTopPadding(context),
                       ),
                       child: tasks.isEmpty
-                          ? Center(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  AppIcon(
-                                    Icons.inbox_outlined,
-                                    size: 64,
-                                    color: scheme.outline,
-                                  ),
-                                  const SizedBox(height: 16),
-                                  Text(
-                                    s.emptyQueue,
-                                    style: TextStyle(
-                                      fontSize: 16,
-                                      color: scheme.outline,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    s.emptyQueueHint,
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      color: scheme.outline,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            )
+                          ? _emptyQueue(scheme, s)
                           : ListView.builder(
                               // 开窗卡所在列表必须关（见 app_card 的
                               // _WallpaperWindowPainter）
@@ -202,34 +175,7 @@ class _QueuePageState extends State<QueuePage> with WidgetsBindingObserver {
                         ),
                         Expanded(
                           child: tasks.isEmpty
-                              ? Center(
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      AppIcon(
-                                        Icons.inbox_outlined,
-                                        size: 64,
-                                        color: scheme.outline,
-                                      ),
-                                      const SizedBox(height: 16),
-                                      Text(
-                                        s.emptyQueue,
-                                        style: TextStyle(
-                                          fontSize: 16,
-                                          color: scheme.outline,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 8),
-                                      Text(
-                                        s.emptyQueueHint,
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          color: scheme.outline,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                )
+                              ? _emptyQueue(scheme, s)
                               : LayoutBuilder(
                                   builder: (context, constraints) {
                                     final showDetailsPane =
@@ -375,6 +321,57 @@ class _QueuePageState extends State<QueuePage> with WidgetsBindingObserver {
     }
     return card;
   }
+
+  Widget _emptyQueue(ColorScheme scheme, AppStrings s) => LayoutBuilder(
+    builder: (context, constraints) => SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          minHeight: (constraints.maxHeight - 48).clamp(0, double.infinity),
+          minWidth: (constraints.maxWidth - 48).clamp(0, double.infinity),
+        ),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ExcludeSemantics(
+                child: AppIcon(
+                  Icons.inbox_outlined,
+                  size: 56,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Semantics(
+                header: true,
+                child: Text(
+                  s.emptyQueue,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                s.emptyQueueHint,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(color: scheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 20),
+              OutlinedButton.icon(
+                onPressed: () => context.read<AppState>().selectNav(0),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(44, 44),
+                ),
+                icon: const AppIcon(Icons.video_library_outlined, size: 18),
+                label: Text(s.isZh ? '前往项目' : 'Go to Projects'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 
   void _selectTask(String id) {
     if (_selectedTaskId.value == id) return;
@@ -728,6 +725,7 @@ class _MonitorWidgetState extends State<_MonitorWidget> {
           m.cpuPercent < 0 ? '--' : '${m.cpuPercent.toStringAsFixed(0)}%',
           m.cpuPercent < 0 ? 0 : m.cpuPercent / 100,
           sc,
+          label: 'CPU',
         ),
         const SizedBox(width: 8),
         _mini(
@@ -735,6 +733,9 @@ class _MonitorWidgetState extends State<_MonitorWidget> {
           m.ramUsedGb < 0 ? '--' : '${m.ramUsedGb.toStringAsFixed(1)}G',
           m.ramPercent < 0 ? 0 : m.ramPercent / 100,
           sc,
+          label: context.read<AppState>().config.language == 'zh'
+              ? '内存'
+              : 'Memory',
         ),
         // GPU：始终显示（修复：Android 上部分机型拿不到占用率时整块不渲染，
         // 用户以为队列界面缺少 GPU 信息；现在统一显示，读不到时为 "--"，
@@ -749,6 +750,7 @@ class _MonitorWidgetState extends State<_MonitorWidget> {
             m.gpuPercent < 0 ? '--' : '${m.gpuPercent.toStringAsFixed(0)}%',
             m.gpuPercent < 0 ? 0 : m.gpuPercent / 100,
             sc,
+            label: 'GPU',
           ),
         ),
       ],
@@ -760,8 +762,9 @@ class _MonitorWidgetState extends State<_MonitorWidget> {
     IconData icon,
     String value,
     double progress,
-    ColorScheme scheme,
-  ) {
+    ColorScheme scheme, {
+    required String label,
+  }) {
     // 占用率三档：>80% 危险、>50% 警告、否则正常。原先写死 Colors.red /
     // Colors.orange，不随主题色变化（且这两个 tone 50 原色在深色底上过亮）。
     final color = progress > 0.8
@@ -769,27 +772,32 @@ class _MonitorWidgetState extends State<_MonitorWidget> {
         : progress > 0.5
         ? scheme.sem.warning
         : scheme.sem.info;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-      decoration: BoxDecoration(
-        color: color.withAlpha(14),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          AppIcon(icon, size: 12, color: color),
-          const SizedBox(width: 3),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 10,
-              color: scheme.onSurface,
-              fontFamily: AppTheme.monoFont,
-              fontWeight: FontWeight.w600,
+    return Semantics(
+      label: label,
+      value: value,
+      excludeSemantics: true,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        decoration: BoxDecoration(
+          color: color.withAlpha(14),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AppIcon(icon, size: 12, color: color),
+            const SizedBox(width: 3),
+            Text(
+              value,
+              style: TextStyle(
+                fontSize: 10,
+                color: scheme.onSurface,
+                fontFamily: AppTheme.monoFont,
+                fontWeight: FontWeight.w600,
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

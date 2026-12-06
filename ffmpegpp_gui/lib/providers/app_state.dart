@@ -54,6 +54,9 @@ class AppState extends ChangeNotifier {
   PluginManager? _plugins;
   Directory? _pluginRoot;
   Future<void>? _pluginInitialization;
+  Future<void>? _pluginRuntimeConfiguration;
+  bool _pluginBackendReady = false;
+  int _pluginConfigurationGeneration = 0;
   PluginManager? get plugins => _plugins;
   PluginExecutionCapabilities _pluginExecutionCapabilities =
       const PluginExecutionCapabilities();
@@ -254,11 +257,9 @@ class AppState extends ChangeNotifier {
         _tasks.any((t) => t.status == TaskStatus.processing),
       );
     }
-    // 小米「超级岛」进度卡：同上，队列空闲时销掉岛上的进度通知。
+    // 小米「超级岛」保留结构化场景；暂停/等待仍是活卡，全部终态才销卡。
     if (config.islandProgress) {
-      IslandProgress.syncQueueIdle(
-        _tasks.any((t) => t.status == TaskStatus.processing),
-      );
+      IslandProgress.syncTasks(_tasks);
     }
     notifyListeners();
   }
@@ -338,18 +339,9 @@ class AppState extends ChangeNotifier {
           }
         }
       }
-      // 小米「超级岛」进度卡：同上，按各自开关独立生效（设置项按能力条件
-      // 显隐，理论上不会同时开启，两条链路互不影响）。
+      // 单张岛卡优先显示仍在处理的任务，完整传递速度/ETA/队列信息。
       if (config.islandProgress) {
-        for (final taskId in pending.keys) {
-          final i = _tasks.indexWhere((t) => t.id == taskId);
-          if (i >= 0 && _tasks[i].status == TaskStatus.processing) {
-            IslandProgress.reportProgress(
-              _tasks[i].filename,
-              _tasks[i].progress,
-            );
-          }
-        }
+        IslandProgress.syncTasks(_tasks);
       }
     }
   }
@@ -567,7 +559,11 @@ class AppState extends ChangeNotifier {
       }
       return false; // 收尾（_initialized / notify）由 init 的 finally 负责
     }
-    await _configurePluginRuntimeRoot();
+    _pluginBackendReady = true;
+    _pluginConfigurationGeneration++;
+    // Registry IO and guest metadata must not delay the application shell. One
+    // coordinator joins registry loading and configures the already-ready host.
+    unawaited(_configurePluginRuntimeRoot());
     if (_disposed) return false;
     // L-10：此处 env 尚未确知，recheckEnv() 会在结果确定后置真值并通知；
     // 不再抢先置 false 并 notify，避免启动瞬间 UI 闪一下「环境异常」。
@@ -843,20 +839,68 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  Future<void> _configurePluginRuntimeRoot() async {
+  /// Registry loading, native root configuration and activation share one job.
+  /// Reconcile again if a setting changes while an older response is in flight;
+  /// an obsolete failure must never disable a newer activation.
+  Future<void> _configurePluginRuntimeRoot() {
+    if (_disposed) return Future<void>.value();
+    final pending = _pluginRuntimeConfiguration;
+    if (pending != null) return pending;
+    final future = () async {
+      try {
+        var generation = _pluginConfigurationGeneration;
+        while (!_disposed) {
+          await _applyPluginRuntimeConfiguration(generation);
+          if (generation == _pluginConfigurationGeneration) return;
+          generation = _pluginConfigurationGeneration;
+        }
+      } finally {
+        _pluginRuntimeConfiguration = null;
+      }
+    }();
+    _pluginRuntimeConfiguration = future;
+    return future;
+  }
+
+  bool _pluginConfigurationIsCurrent(int generation) =>
+      !_disposed &&
+      generation == _pluginConfigurationGeneration &&
+      config.pluginsEnabled;
+
+  Future<void> _disablePluginRuntime() async {
     _pluginExecutionCapabilities = const PluginExecutionCapabilities();
+    final manager = _plugins;
+    if (_disposed || manager == null) return;
+    try {
+      // setFeatureEnabled revokes catalog entries and invocation generations
+      // synchronously, before its queued mutation has to wait for guest IO.
+      await manager.setFeatureEnabled(false);
+    } catch (error) {
+      if (!_disposed) {
+        addLog('无法关闭插件运行时: $error', category: 'warning');
+      }
+    }
+  }
+
+  Future<void> _applyPluginRuntimeConfiguration(int generation) async {
+    if (!_pluginConfigurationIsCurrent(generation)) {
+      if (!_disposed && !config.pluginsEnabled) await _disablePluginRuntime();
+      return;
+    }
+    await _initializePlugins();
+    if (!_pluginConfigurationIsCurrent(generation)) return;
+    final manager = _plugins;
     final root = _pluginRoot;
-    if (root == null || !pythonProcess.isRunning) {
-      await _plugins?.setFeatureEnabled(false);
+    if (manager == null || root == null) return;
+    if (!_pluginBackendReady || !pythonProcess.isRunning) {
+      await _disablePluginRuntime();
       return;
     }
     try {
-      // Probe capability before configuring the root. Older Android APKs may
-      // still contain a backend predating the plugin ABI; do not report that as
-      // a filesystem/directory failure or send unsupported actions to it.
+      // Older backends may predate the plugin ABI. Probe only after ready and
+      // before sending configuration or validating saved executable metadata.
       final capabilities = await backend.pluginCapabilities();
-      _pluginExecutionCapabilities =
-          PluginExecutionCapabilities.fromBackendResponse(capabilities);
+      if (!_pluginConfigurationIsCurrent(generation)) return;
       final supported =
           capabilities['success'] == true &&
           capabilities['data']?['available'] == true;
@@ -865,30 +909,39 @@ class AppState extends ChangeNotifier {
           '当前原生后端不支持 WebAssembly 插件执行；请更新包含插件运行时的应用版本。',
           category: 'warning',
         );
-        await _plugins?.setFeatureEnabled(false);
+        await _disablePluginRuntime();
         return;
       }
 
       final response = await backend.configurePluginRoot(root.path);
+      if (!_pluginConfigurationIsCurrent(generation)) return;
       if (response['success'] != true) {
         addLog(
           '插件运行时拒绝插件根目录: ${response['error'] ?? 'unknown error'}',
           category: 'warning',
         );
-        await _plugins?.setFeatureEnabled(false);
+        await _disablePluginRuntime();
         return;
       }
-      await _plugins?.setFeatureEnabled(config.pluginsEnabled);
+      _pluginExecutionCapabilities =
+          PluginExecutionCapabilities.fromBackendResponse(capabilities);
+      await manager.setFeatureEnabled(true);
     } catch (error) {
-      addLog('无法初始化插件运行时: $error', category: 'warning');
-      await _plugins?.setFeatureEnabled(false);
+      if (_pluginConfigurationIsCurrent(generation)) {
+        addLog('无法初始化插件运行时: $error', category: 'warning');
+        await _disablePluginRuntime();
+      }
+    } finally {
+      _safeNotify();
     }
   }
 
   Future<void> _initializePlugins() {
+    if (_disposed || _plugins != null) return Future<void>.value();
     final pending = _pluginInitialization;
     if (pending != null) return pending;
     final future = () async {
+      PluginManager? manager;
       try {
         final support = await getApplicationSupportDirectory();
         if (_disposed) return;
@@ -897,8 +950,7 @@ class AppState extends ChangeNotifier {
         );
         await root.create(recursive: true);
         if (_disposed) return;
-        _pluginRoot = root;
-        final manager = PluginManager(
+        manager = PluginManager(
           root: root,
           runtime: CallbackPluginRuntime((
             modulePath,
@@ -935,18 +987,17 @@ class AppState extends ChangeNotifier {
           appVersion: '6.0.0-beta3',
           localeProvider: () => config.language,
         );
-        _plugins = manager;
         await manager.initialize();
-        if (_disposed) {
-          manager.dispose();
-          if (identical(_plugins, manager)) _plugins = null;
-          return;
-        }
-        if (pythonProcess.isRunning) await _configurePluginRuntimeRoot();
+        if (_disposed) return;
+        _pluginRoot = root;
+        _plugins = manager;
+        manager.addListener(_safeNotify);
+        manager = null; // Ownership transfers only after successful loading.
         _safeNotify();
       } catch (error) {
-        addLog('插件系统初始化失败: $error', category: 'error');
+        if (!_disposed) addLog('插件系统初始化失败: $error', category: 'error');
       } finally {
+        manager?.dispose();
         _pluginInitialization = null;
       }
     }();
@@ -3231,6 +3282,8 @@ class AppState extends ChangeNotifier {
         _tasks[fiDone] = _tasks[fiDone].copyWith(
           callProgresses: newCallProgresses,
         );
+        // 最后一步已完成，但发布/统计产物尚未结束：真实收尾态。
+        if (config.islandProgress) IslandProgress.syncTasks(_tasks);
         notifyListeners();
       }
       addLog('步骤 ${ci + 1} 完成', category: 'info');
@@ -5437,9 +5490,19 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> updateConfig(AppConfig Function(AppConfig) f) async {
-    final pluginsWereEnabled = config.pluginsEnabled;
+    if (_disposed) return;
+    var pluginsChanged = false;
+    Future<void>? pluginSuspension;
     await configService.update((current) {
+      final pluginsWereEnabled = current.pluginsEnabled;
       final updated = f(current);
+      if (pluginsWereEnabled != updated.pluginsEnabled) {
+        pluginsChanged = true;
+        _pluginConfigurationGeneration++;
+        if (!updated.pluginsEnabled) {
+          pluginSuspension = _disablePluginRuntime();
+        }
+      }
       final wasEnabled = diagnosticTrace.enabled;
       if (wasEnabled && !updated.veryVerboseLogs) {
         diagnosticTrace.record('diagnostics.disabled');
@@ -5468,12 +5531,15 @@ class AppState extends ChangeNotifier {
       }
       return updated;
     });
+    await pluginSuspension;
     if (_disposed) return;
     _invalidateBinCache(); // ffmpeg/ffprobe 路径可能已变更
-    if (pluginsWereEnabled != config.pluginsEnabled) {
-      if (_plugins == null) await _initializePlugins();
-      await _configurePluginRuntimeRoot();
+    if (config.islandProgress) {
+      IslandProgress.syncTasks(_tasks);
+    } else {
+      IslandProgress.syncQueueIdle(false);
     }
+    if (pluginsChanged) await _configurePluginRuntimeRoot();
     _safeNotify();
   }
 
@@ -7069,7 +7135,11 @@ class AppState extends ChangeNotifier {
       run.cancel();
     }
     _disposed = true; // [FIX S-6] 之后所有 _safeNotify 直接短路
+    IslandProgress.syncQueueIdle(false);
     diagnosticTrace.dispose();
+    _pluginBackendReady = false;
+    _pluginConfigurationGeneration++;
+    _plugins?.removeListener(_safeNotify);
     _plugins?.dispose();
     _plugins = null;
     _taskPersistTimer?.cancel();

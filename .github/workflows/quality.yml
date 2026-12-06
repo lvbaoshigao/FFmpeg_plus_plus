@@ -1,29 +1,13 @@
 name: Quality Gate
 
+# 检查按需运行：Actions → Quality Gate → Run workflow。
 on:
-  push:
-    branches:
-      - '**'
-    paths:
-      - 'ffmpegpp_gui/**'
-      - 'plugin_sdk/**'
-      - 'build/linux/**'
-      - '.github/workflows/build-release.yml'
-      - '.github/workflows/debug-build.yml'
-      - '.github/workflows/quality.yml'
-  pull_request:
-    paths:
-      - 'ffmpegpp_gui/**'
-      - 'plugin_sdk/**'
-      - 'build/linux/**'
-      - '.github/workflows/build-release.yml'
-      - '.github/workflows/debug-build.yml'
-      # PR 改的如果就是这个 workflow 本身，也要跑一次验证语法/行为
-      - '.github/workflows/quality.yml'
   workflow_dispatch:
 
-# 同一分支连续 push 时取消上一次：旧的排队只会白占 runner，
-# 而且被更新的提交取代后结果本来就不再需要（最后一次才有效）。
+permissions:
+  contents: read
+
+# 同一分支重复手动运行时，仅保留最新一次检查。
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -78,10 +62,10 @@ jobs:
         # info / warning 暂只报告不阻断：仓库当前还有 WIP 遗留的未引用声明，
         # 门禁若一上线就是红的只会被无视。等这些清理完，把本行收严为
         # `flutter analyze --no-fatal-infos`（即 warning 也阻断）。
-        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+        run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
 
       - name: Unit & widget tests
-        run: flutter test --reporter expanded
+        run: flutter test --no-pub --reporter expanded
 
       - name: Plugin SDK export contract
         run: flutter test --no-pub --reporter expanded ../plugin_sdk/tests/sdk_export_test.dart

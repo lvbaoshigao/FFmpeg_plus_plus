@@ -1,7 +1,7 @@
 import 'package:ffmpegpp_gui/models/models.dart';
 import 'package:ffmpegpp_gui/theme/app_accent_surface.dart';
 import 'package:ffmpegpp_gui/theme/app_control_style.dart';
-import 'package:ffmpegpp_gui/theme/app_neutral_surface.dart';
+import 'package:ffmpegpp_gui/theme/app_design_tokens.dart';
 import 'package:ffmpegpp_gui/theme/app_semantic_colors.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/theme/mobile_visual_theme.dart';
@@ -92,74 +92,100 @@ void main() {
         },
       );
 
-      test('keeps surfaces neutral and foreground pairs readable', () {
-        for (final effect in ['none', 'blur', 'liquid']) {
-          final theme = _theme(
-            brightness,
-            seedColor: 0xFFFF0088,
-            dynamicSeed: 0xFF009967,
-            useThemeColor: false,
-            glassEffect: effect,
-          );
-          final s = theme.colorScheme;
-          for (final color in [
-            s.surface,
-            s.surfaceDim,
-            s.surfaceBright,
-            s.surfaceContainerLowest,
-            s.surfaceContainerLow,
-            s.surfaceContainer,
-            s.surfaceContainerHigh,
-            s.surfaceContainerHighest,
-            s.onSurface,
-            s.onSurfaceVariant,
-            s.outline,
-            s.outlineVariant,
-            s.inverseSurface,
-            s.onInverseSurface,
-            s.surfaceTint,
-            theme.scaffoldBackgroundColor,
-            theme.dialogTheme.backgroundColor!,
-          ]) {
-            _expectNeutral(color);
-          }
-          expect(
-            theme.scaffoldBackgroundColor,
-            AppNeutralSurface.background(brightness),
-          );
-          for (final (foreground, background) in [
-            (s.onPrimary, s.primary),
-            (s.onPrimaryContainer, s.primaryContainer),
-            (s.onSecondary, s.secondary),
-            (s.onSecondaryContainer, s.secondaryContainer),
-            (s.onTertiary, s.tertiary),
-            (s.onTertiaryContainer, s.tertiaryContainer),
-            (s.onSurface, s.surface),
-            (s.onSurfaceVariant, s.surfaceContainerHighest),
-          ]) {
+      test(
+        'keeps seed-independent surface roles and readable foreground pairs',
+        () {
+          for (final effect in ['none', 'blur', 'liquid']) {
+            final theme = _theme(
+              brightness,
+              seedColor: 0xFFFF0088,
+              dynamicSeed: 0xFF009967,
+              useThemeColor: false,
+              glassEffect: effect,
+            );
+            final s = theme.colorScheme;
+            // Shared content roles have a deliberate cool tint. They stay
+            // independent of user/Monet seeds instead of requiring equal RGB.
+            for (final (actual, expected) in [
+              (s.surface, AppDesignTokens.page(brightness)),
+              (s.surfaceDim, AppDesignTokens.page(brightness)),
+              (s.surfaceBright, AppDesignTokens.contentHigh(brightness)),
+              (s.surfaceContainerLowest, AppDesignTokens.page(brightness)),
+              (s.surfaceContainerLow, AppDesignTokens.content(brightness)),
+              (s.surfaceContainer, AppDesignTokens.content(brightness)),
+              (s.surfaceContainerHigh, AppDesignTokens.contentHigh(brightness)),
+              (s.surfaceContainerHighest, AppDesignTokens.input(brightness)),
+              (s.onSurface, AppDesignTokens.primaryText(brightness)),
+              (s.onSurfaceVariant, AppDesignTokens.secondaryText(brightness)),
+              (
+                s.outline,
+                AppDesignTokens.separator(brightness, highContrast: true),
+              ),
+              (s.outlineVariant, AppDesignTokens.separator(brightness)),
+              (theme.scaffoldBackgroundColor, AppDesignTokens.page(brightness)),
+              (
+                theme.dialogTheme.backgroundColor!,
+                AppDesignTokens.contentHigh(brightness),
+              ),
+            ]) {
+              expect(actual, expected);
+              expect(actual.a, 1);
+            }
+            // Unreplaced monochrome inverse/tint roles remain strictly neutral.
+            for (final color in [
+              s.inverseSurface,
+              s.onInverseSurface,
+              s.surfaceTint,
+            ]) {
+              _expectNeutral(color);
+            }
+            for (final surface in [
+              AppDesignTokens.page(brightness),
+              AppDesignTokens.content(brightness),
+              AppDesignTokens.contentHigh(brightness),
+              AppDesignTokens.input(brightness),
+            ]) {
+              for (final foreground in [s.onSurface, s.onSurfaceVariant]) {
+                expect(
+                  _contrast(foreground, surface),
+                  greaterThanOrEqualTo(4.5),
+                );
+              }
+            }
+            for (final (foreground, background) in [
+              (s.onPrimary, s.primary),
+              (s.onPrimaryContainer, s.primaryContainer),
+              (s.onSecondary, s.secondary),
+              (s.onSecondaryContainer, s.secondaryContainer),
+              (s.onTertiary, s.tertiary),
+              (s.onTertiaryContainer, s.tertiaryContainer),
+              (s.onSurface, s.surface),
+              (s.onSurfaceVariant, s.surfaceContainerHighest),
+            ]) {
+              expect(
+                _contrast(foreground, background),
+                greaterThanOrEqualTo(4.5),
+              );
+            }
+            final accent = AppAccentSurface.fromScheme(s);
             expect(
-              _contrast(foreground, background),
+              _contrast(accent.foreground, accent.fill),
               greaterThanOrEqualTo(4.5),
             );
+            expect(accent.fill, isNot(s.primary));
+            expect(theme.sliderTheme.activeTrackColor, s.primary);
+            expect(theme.progressIndicatorTheme.color, s.primary);
+            expect(
+              theme.radioTheme.fillColor!.resolve({WidgetState.selected}),
+              s.primary,
+            );
+            expect(
+              theme.inputDecorationTheme.focusedBorder!.borderSide.color,
+              s.primary,
+            );
           }
-          final accent = AppAccentSurface.fromScheme(s);
-          expect(
-            _contrast(accent.foreground, accent.fill),
-            greaterThanOrEqualTo(4.5),
-          );
-          expect(accent.fill, isNot(s.primary));
-          expect(theme.sliderTheme.activeTrackColor, s.primary);
-          expect(theme.progressIndicatorTheme.color, s.primary);
-          expect(
-            theme.radioTheme.fillColor!.resolve({WidgetState.selected}),
-            s.primary,
-          );
-          expect(
-            theme.inputDecorationTheme.focusedBorder!.borderSide.color,
-            s.primary,
-          );
-        }
-      });
+        },
+      );
 
       test(
         'semantic colors follow their scheme when default accents are shared',
@@ -204,9 +230,8 @@ void main() {
             fallback.colorScheme.primary,
             _theme(brightness).colorScheme.primary,
           );
-          final mobile = const MobileVisualTheme(
-            enabled: true,
-          ).applyTo(fallback);
+          final mobile = const MobileVisualTheme(enabled: true)
+              .applyTo(fallback);
           expect(_accents(mobile.colorScheme), _accents(fallback.colorScheme));
           _expectNeutral(mobile.colorScheme.surface);
           _expectNeutral(mobile.colorScheme.surfaceContainerHighest);

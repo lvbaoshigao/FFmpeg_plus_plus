@@ -195,7 +195,15 @@ class _FfmpegInstallDialogState extends State<FfmpegInstallDialog> {
         children: [
           Icon(_titleIcon, size: 22, color: _titleColor(scheme)),
           const SizedBox(width: 8),
-          Text(_title, style: TextStyle(fontSize: 16, color: scheme.onSurface)),
+          Expanded(
+            child: Text(
+              _title,
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w600,
+                color: scheme.onSurface,
+              ),
+            ),
+          ),
         ],
       ),
       content: SizedBox(width: 480, child: _buildContent(scheme)),
@@ -292,7 +300,7 @@ class _FfmpegInstallDialogState extends State<FfmpegInstallDialog> {
     VoidCallback onTap,
   ) {
     return Material(
-      color: scheme.surfaceContainerHighest.withAlpha(80),
+      color: scheme.surfaceContainerHighest,
       borderRadius: BorderRadius.circular(10),
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
@@ -315,7 +323,10 @@ class _FfmpegInstallDialogState extends State<FfmpegInstallDialog> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(
                           title,
@@ -325,7 +336,6 @@ class _FfmpegInstallDialogState extends State<FfmpegInstallDialog> {
                             color: scheme.onSurface,
                           ),
                         ),
-                        const SizedBox(width: 6),
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 6,
@@ -338,7 +348,7 @@ class _FfmpegInstallDialogState extends State<FfmpegInstallDialog> {
                           child: Text(
                             tag,
                             style: TextStyle(
-                              fontSize: 9,
+                              fontSize: 11,
                               fontWeight: FontWeight.w600,
                               color: scheme.primary,
                             ),
@@ -349,7 +359,10 @@ class _FfmpegInstallDialogState extends State<FfmpegInstallDialog> {
                     const SizedBox(height: 4),
                     Text(
                       desc,
-                      style: TextStyle(fontSize: 11, color: scheme.outline),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                      ),
                     ),
                   ],
                 ),
@@ -645,14 +658,23 @@ class _FfmpegInstallDialogState extends State<FfmpegInstallDialog> {
         // 统一进度条（圆角/高度/配色与全局滑杆一致）
         AppProgressBar(value: _progress),
         const SizedBox(height: 8),
+        Text(
+          '关闭此窗口后，安装会在后台继续。',
+          style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+        ),
+        const SizedBox(height: 8),
         Row(
           children: [
             Expanded(
-              child: Text(
-                _status,
-                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  _status,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
               ),
             ),
             Text(
@@ -797,7 +819,7 @@ class _FfmpegInstallDialogState extends State<FfmpegInstallDialog> {
         Container(
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
-            color: scheme.errorContainer.withAlpha(60),
+            color: scheme.errorContainer,
             borderRadius: BorderRadius.circular(8),
           ),
           child: Text(
@@ -826,10 +848,10 @@ class _FfmpegInstallDialogState extends State<FfmpegInstallDialog> {
     ],
     'winget' || 'importing' || 'pkgmgr' => [
       AppDialogAction(
-        role: AppDialogActionRole.cancel,
+        role: AppDialogActionRole.neutral,
         child: TextButton(
           onPressed: () => Navigator.pop(context, false),
-          child: const Text('取消'),
+          child: const Text('后台继续'),
         ),
       ),
     ],

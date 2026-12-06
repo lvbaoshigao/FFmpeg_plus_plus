@@ -1,20 +1,23 @@
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 import 'package:material_ui/material_ui.dart';
-import 'package:oc_liquid_glass/oc_liquid_glass.dart';
 import 'package:provider/provider.dart';
+
 import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
 import '../theme/app_control_style.dart';
+import '../theme/app_design_tokens.dart';
 import '../theme/app_neutral_surface.dart';
 import '../theme/app_press_feedback.dart';
 import '../theme/mobile_ui.dart';
 import 'app_card.dart' show SurfaceStyle;
 import 'app_icon.dart';
 import 'liquid_glass_fallback.dart';
+import 'mobile_bottom_nav.dart' show appNavigationGlassSettingsOf;
 
 /// 移动端「药丸」容器 —— 顶部菜单栏样式（AppConfig.pillStyle）由它接管。
 ///
 /// 四种样式：
-/// - liquid：oc_liquid_glass 液态玻璃（GPU fragment shader）
+/// - liquid：liquid_glass_widgets 中性 regular 导航玻璃（自动跨平台回退）
 /// - blur：扁平高斯模糊（BackdropFilter）
 /// - theme：跟随主题色（纯色药丸）
 /// - gray：灰色（纯色药丸）
@@ -38,6 +41,9 @@ class MobileGlassPill extends StatefulWidget {
   /// Optional surface override for panels that reuse this renderer.
   final String? style;
 
+  /// Use solid for pills embedded in scrolling content; glass is navigation only.
+  final glass.GlassSurfaceStyle surfaceStyle;
+
   const MobileGlassPill({
     super.key,
     required this.child,
@@ -48,6 +54,7 @@ class MobileGlassPill extends StatefulWidget {
     this.onTap,
     this.height,
     this.style,
+    this.surfaceStyle = glass.GlassSurfaceStyle.glass,
   });
 
   @override
@@ -137,9 +144,13 @@ class MobileGlassPillAction extends StatelessWidget {
     );
     return Tooltip(
       message: tooltip,
-      child: mobile
-          ? Semantics(button: true, enabled: onTap != null, child: action)
-          : action,
+      excludeFromSemantics: true,
+      child: Semantics(
+        label: tooltip,
+        button: true,
+        enabled: onTap != null,
+        child: action,
+      ),
     );
   }
 }
@@ -181,53 +192,6 @@ class _PillPressPainter extends CustomPainter {
       oldDelegate.amount != amount ||
       oldDelegate.color != color ||
       oldDelegate.radius != radius;
-}
-
-/// Directional edge light only: never wash a gradient across labels or icons.
-class _MobileGlassRimPainter extends CustomPainter {
-  const _MobileGlassRimPainter({
-    required this.radius,
-    required this.opacity,
-    required this.tuning,
-  });
-  final double radius;
-  final double opacity;
-  final GlassTuning tuning;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.shortestSide < 8 || tuning.edge <= 0 || opacity <= 0) return;
-    final rect = Offset.zero & size;
-    final shape = RRect.fromRectAndRadius(
-      rect.deflate(0.6),
-      Radius.circular(radius),
-    ).scaleRadii();
-    final strength = (opacity * tuning.edge).clamp(0.0, 1.0);
-    final angle = tuning.lightPos.clamp(0.0, 1.0);
-    final light = Alignment(-1 + 2 * angle, -1);
-    canvas.drawRRect(
-      shape,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.0
-        ..shader = LinearGradient(
-          begin: light,
-          end: Alignment(-light.x, -light.y),
-          colors: [
-            Colors.white.withValues(alpha: 0.56 * strength),
-            Colors.white.withValues(alpha: 0.06 * strength),
-            Colors.white.withValues(alpha: 0.28 * strength),
-          ],
-          stops: const [0, 0.55, 1],
-        ).createShader(rect),
-    );
-  }
-
-  @override
-  bool shouldRepaint(_MobileGlassRimPainter oldDelegate) =>
-      oldDelegate.radius != radius ||
-      oldDelegate.opacity != opacity ||
-      oldDelegate.tuning != tuning;
 }
 
 /// 药丸样式渲染相关的配置指纹，只有它变化时玻璃节点才重建。
@@ -290,6 +254,9 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
   Offset? _origin;
   final _pressed = ValueNotifier(false);
   bool _showFocus = false;
+  final GlobalKey _contentKey = GlobalKey(
+    debugLabel: 'navigation-pill-content',
+  );
 
   void _setPressed(bool value) => _pressed.value = value;
 
@@ -348,7 +315,7 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
         builder: (context, amount, child) {
           final pressSurface = widget.pressable
               ? AppControlSurface(
-                  pressed: pressed,
+                  pressed: pressed && MobileGlassFade.opacityOf(context) >= 1,
                   overlay: true,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(widget.radius),
@@ -380,19 +347,7 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
     );
   }
 
-  // 仅当这些字段变化时才重建 OCLiquidGlass 节点；
-  // 关键修复：原代码用 context.watch<AppState>() 订阅整个 AppState，
-  // 进度/日志/任务等高频 notify 会反复重建 OCLiquidGlassGroup + OCLiquidGlass，
-  // 导致 GPU shader uniform 重新初始化 → 视觉上"液态玻璃来回跳跃"。
-  // 改用 Selector 精细订阅 + 稳定 key 后，shader 内部状态得以保留。
-  // 液态玻璃 settings 统一用 liquid_glass_fallback.kLiquidGlassSettings（全应用
-  // 唯一一份 const 基准实例，与底部导航 / 卡片同源，避免多份重复常量漂移）：
-  // 实例恒定，就不会因为 build 重新下发 shader uniform（这是移动端
-  //「玻璃来回跳跃」闪烁的根因）。
-
-  /// 把玻璃渲染所需的所有字段打包成一个值。
-  /// 只有这些字段变化时 Selector 才会重新构建 builder，避免 OCLiquidGlass
-  /// 被无关的 notifyListeners()（日志/进度/任务状态等）反复销毁重建。
+  /// Subscribe only to material settings, not task progress or log updates.
   static _PillGlassKey _keyOf(AppState s) {
     final cfg = s.config;
     return _PillGlassKey(
@@ -416,236 +371,154 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final key = context.select<AppState, _PillGlassKey>(_keyOf);
-    final fade = MobileGlassFade.opacityOf(context);
-    // 模糊 σ 来自「设置 → 样式 → 玻璃细节 → 模糊度」（默认 16，与改动前一致），
-    // 桌面端由 effectiveGlassSigma 钳到 ≤8；是否走 shader 由
-    // gpuGlassEnabledOf 统一判定（PC 端默认关闭）。
-    final GlassTuning tuning = key.tuning;
-    final double pillSigma = effectiveGlassSigma(tuning.blur);
-    final double tScale = tuning.tintScale;
     final style = SurfaceStyle.normalize(widget.style ?? key.style);
-    if (isMobilePlatform) return _buildMobile(scheme, key, style);
-    final op = key.op.clamp(0.0, 1.0);
-    // 玻璃样式（liquid/blur）的 tint 与底部导航栏对齐：* 255 无截断，
-    // 让玻璃质感与底部栏一致；纯色样式（theme/gray）强制完全不透明（255）
-    // ——纯色语义即实心，不再跟随 cardOpacity（此前 ~88% 保底仍透底）。
-    final solid = style == SurfaceStyle.theme || style == SurfaceStyle.gray;
-    final highContrast = MediaQuery.highContrastOf(context);
-    final liquid = style == SurfaceStyle.liquid;
-    // Floating glass transmits the content, rather than painting a gray card.
-    // Keep the existing opaque styles and a stronger accessibility scrim.
-    final tintWeight = liquid && isMobilePlatform
-        ? (highContrast ? (isDark ? 210 : 230) : (isDark ? 72 : 88))
-        : (isDark ? 100 : 128);
-    final baseAlpha = solid
-        ? 255
-        : ((op * tintWeight) * tScale).round().clamp(0, 255);
-    final baseColor = style == SurfaceStyle.theme
-        // Neutral mode retains a monochrome solid surface.
-        ? (key.useThemeColor
-              ? harmonizedAccent(scheme, key.tone)
-              : AppNeutralSurface.card(scheme.brightness))
-        : style == SurfaceStyle.gray
-        // 灰色：去饱和，避免 fromSeed 的种子色偏（「灰色夹杂主题色」）
-        ? AppNeutralSurface.card(scheme.brightness)
-        // 「玻璃底色遵循主题色」：玻璃样式（liquid/blur）的 tint 用主题色
-        : themedGlassBase(
-            scheme,
-            key.tone,
-            key.follow && key.useThemeColor,
-            second: key.useThemeColor ? key.second : -1,
-          );
-    final tint = baseColor.withAlpha(baseAlpha);
-
-    // 关键修复：liquid 模式下 OCLiquidGlass 自身已经接收 color=tint 作为
-    // 玻璃的 tint（GPU shader 内部叠加）；如果 inner Container 再额外叠一层
-    // color=tint，相当于「主题色 + 主题色」双重染色，
-    // 切换页面瞬间会出现「一大片主题色块」闪烁。
-    // liquid 模式 inner 用透明，只保留边框；blur/theme/gray 模式保留 tint。
-    // 边框（=「边缘光」）随玻璃细节缩放：基准 1.0 时与改动前逐像素一致。
-    final edgeBlur = edgeBorder(80 / 255, 0.5, tuning.edge);
-    final edgeWhite = edgeBorder(isDark ? 0.12 : 0.18, 0.7, tuning.edge);
-    final gpuGlass = gpuGlassEnabledOf(context);
-    Widget inner = Container(
-      padding: widget.padding,
-      decoration: BoxDecoration(
-        color: style == SurfaceStyle.liquid && gpuGlass
-            ? Colors.transparent
-            : tint,
-        // 光照交给玻璃引擎处理，避免内容上再叠一层独立的斜向亮暗带。
-        borderRadius: BorderRadius.circular(widget.radius),
-        border: Border.all(
-          color: style == SurfaceStyle.blur
-              ? scheme.outlineVariant.withAlpha(
-                  (edgeBlur.alpha * 255).round().clamp(0, 255),
-                )
-              : Colors.white.withValues(alpha: edgeWhite.alpha),
-          width: style == SurfaceStyle.blur ? edgeBlur.width : edgeWhite.width,
-        ),
-      ),
-      // 固定总高度：把内容区压到 height - padding.vertical 并垂直居中，
-      // 统一顶栏左右药丸的高度（否则标题药丸 ~38px、操作药丸 ~50px 参差不齐）。
-      //
-      // 关键修复（配置库/队列右上角操作药丸被拉得过长）：Center（Align）在
-      // 收到「有限宽度」约束时会撑满最大宽度——队列页、配置库页顶栏右侧的
-      // 操作药丸都包在 Flexible → Align 里，Flexible 给出的 loose-finite 宽度
-      // 让 Center 一路膨胀到整行剩余宽度，玻璃底板于是远长于内部图标。
-      // widthFactor: 1.0 让宽度始终收缩为子元素宽度，只保留垂直居中。
-      child: widget.height == null
-          ? widget.child
-          : SizedBox(
-              height:
-                  (widget.height! -
-                          widget.padding
-                              .resolve(Directionality.of(context))
-                              .vertical)
-                      .clamp(0.0, double.infinity),
-              child: Center(widthFactor: 1.0, child: widget.child),
-            ),
-    );
-
-    if (liquid && gpuGlass) {
-      inner = CustomPaint(
-        foregroundPainter: _MobileGlassRimPainter(
-          radius: widget.radius,
-          opacity: op,
-          tuning: tuning,
-        ),
-        child: inner,
-      );
-    }
-
-    Widget pill;
-    if (solid) {
-      pill = Opacity(opacity: fade, child: inner);
-    } else if (style == SurfaceStyle.blur) {
-      // BackdropFilter 外层不包 RepaintBoundary（Skia 缓存导致玻璃与背景脱节）
-      pill = ClipRRect(
-        borderRadius: BorderRadius.circular(widget.radius),
-        child: BackdropFilter(
-          enabled: pillSigma > 0 && fade > 0,
-          filter: cachedGlassBlur(pillSigma * fade),
-          child: Opacity(
-            opacity: fade,
-            child: CustomPaint(
-              // 高光 / 边缘光与液态玻璃回退共用同一支画笔
-              painter: LiquidGlassPainter(
-                borderRadius: BorderRadius.circular(widget.radius),
-                opacity: op,
-                highlight: tuning.highlight,
-                lightPos: tuning.lightPos,
-                edge: tuning.edge,
-              ),
-              child: inner,
-            ),
-          ),
-        ),
-      );
-    } else if (gpuGlass) {
-      // liquid：液态玻璃 shader（Impeller 可用时）
-      // 关闭高光带（lightband）与压低镜面高光：高光带按固定像素偏移绘制，
-      // 在较「高」的内容（如设置项卡片）上会变成一条横向"分界线"，
-      // 视觉上把内容截成两段 —— 这里去掉它，仅保留折射 + 柔和高光。
-      //
-      // 关键修复：
-      // 1) settings 用 kLiquidGlassSettings（全应用唯一 const 基准实例，dark
-      //    差异化交给 tint + shadow），避免每次 build 新建 OCLiquidGlassSettings
-      //    触发 shader uniform 重置；
-      // 2) 给 OCLiquidGlassGroup 加 ValueKey(key)，仅当玻璃配置
-      //    变化时才真的销毁/重建液态玻璃节点；普通 AppState notify（进度、
-      //    日志、任务状态等）会让 key 不变，Element 复用，shader 内部状态稳定；
-      // 3) OCLiquidGlass 使用独立 key（避免与父级 OCLiquidGlassGroup 重复）；
-      // Do not isolate the backdrop in a RepaintBoundary: content must remain
-      // live as it scrolls behind this floating control.
-      final glassKey = ValueKey<_PillGlassKey>(key);
-      final innerKey = ValueKey<String>('${key.hashCode}_inner');
-      pill = OCLiquidGlassGroup(
-        key: glassKey,
-        // 参数化 settings（带实例缓存，参数不变即复用同一实例）
-        settings: liquidGlassSettingsFor(tuning, soft: true),
-        child: OCLiquidGlass(
-          key: innerKey,
-          borderRadius: widget.radius,
-          color: tint,
-          shadow: BoxShadow(
-            color: Colors.black.withAlpha(isDark ? 60 : 22),
-            blurRadius: 16,
-            offset: const Offset(0, 5),
-          ),
-          child: inner,
-        ),
-      );
-    } else {
-      // liquid 但无 Impeller（Windows 桌面端默认 Skia）：shader backdrop 会被
-      // _RenderLiquidGlassGroup 整体跳过 → 玻璃完全不可见（此前配置库页签药丸
-      // 就是这样「没渲染」的）。回退为高斯模糊 + 液态玻璃倒角高光，保证可见。
-      // BackdropFilter 外层不包 RepaintBoundary（Skia 缓存导致玻璃与背景脱节）
-      pill = LiquidGlassBackdrop(
-        borderRadius: BorderRadius.circular(widget.radius),
-        // σ = 14（固定基准值，桌面端已由 effectiveGlassSigma 钳到 ≤8）
-        sigma: pillSigma,
-        opacity: op,
-        shadow: BoxShadow(
-          color: Colors.black.withAlpha(isDark ? 60 : 22),
-          blurRadius: 16,
-          offset: const Offset(0, 5),
-        ),
-        child: inner,
-      );
-    }
-
-    // 「样式 → 添加边框」：开启时在药丸表面之上叠一层同圆角描边（关闭时原样
-    // 返回 pill，零额外层级）。放在点击/外边距包装之内：描边严格贴合药丸本体
-    //（而不是含 margin 的外框），按压仅影响前景光层。
-    final result = withConfigurableBorder(
-      context,
-      pill,
-      radius: BorderRadius.circular(widget.radius),
-    );
-
-    return _finish(result);
-  }
-
-  Widget _buildMobile(ColorScheme scheme, _PillGlassKey key, String style) {
     final corners = BorderRadius.circular(widget.radius);
-    final height = widget.height;
     final padding = widget.padding.resolve(Directionality.of(context));
-    Widget surface = Padding(
+    final height = widget.height;
+    final fade = MobileGlassFade.opacityOf(context);
+    Widget finishSurface(Widget surface) => _finish(surface);
+    // Fade only foreground content through Opacity. A backdrop/glass layer must
+    // remain in the parent scene, outside any fractional-opacity saveLayer.
+    final persistentContent = Opacity(
+      opacity: fade,
+      child: KeyedSubtree(key: _contentKey, child: widget.child),
+    );
+    Widget content = Padding(
       padding: padding,
       child: height == null
-          ? widget.child
+          ? persistentContent
           : SizedBox(
               height: (height - padding.vertical).clamp(0.0, double.infinity),
-              child: Center(widthFactor: 1, child: widget.child),
+              child: Center(widthFactor: 1, child: persistentContent),
             ),
     );
-    final solid = style == SurfaceStyle.theme || style == SurfaceStyle.gray;
-    if (solid) {
-      final tint = style == SurfaceStyle.theme && key.useThemeColor
-          ? harmonizedAccent(scheme, key.tone)
+    // At zero visibility remove all sampling surfaces, not just their paint.
+    // The persistent content key keeps text drafts and focus alive while the
+    // material switches between normal, accessibility, inherited-solid and fade.
+    if (fade <= 0) return finishSurface(content);
+    final inheritedSolid =
+        glass.InheritedGlassSurfaceStyle.maybeOf(context) ==
+        glass.GlassSurfaceStyle.solid;
+    final contentSolid =
+        inheritedSolid || widget.surfaceStyle == glass.GlassSurfaceStyle.solid;
+    // A pill placed inside an existing glass panel is just a layout group.
+    // Creating another backdrop here would both degrade refraction and multiply
+    // captures for every action in that panel (README: no glass-on-glass).
+    final insideGlass =
+        context
+            .dependOnInheritedWidgetOfExactType<glass.InheritedLiquidGlass>()
+            ?.avoidsRefraction ??
+        false;
+    if (insideGlass && !contentSolid) {
+      return finishSurface(content);
+    }
+    final solid =
+        contentSolid ||
+        style == SurfaceStyle.theme ||
+        style == SurfaceStyle.gray;
+    final accessibility = glass.GlassAccessibilityData.of(context);
+    // A nested MediaQuery can tighten the root glass accessibility scope (for
+    // example a route-local motion preference). Respect either source.
+    final reduceMotion =
+        accessibility.reduceMotion || MediaQuery.disableAnimationsOf(context);
+    if (solid || accessibility.reduceTransparency || reduceMotion) {
+      final neutral = contentSolid
+          ? AppDesignTokens.content(scheme.brightness)
           : AppNeutralSurface.card(scheme.brightness);
-      surface = Opacity(
-        opacity: MobileGlassFade.opacityOf(context),
-        child: DecoratedBox(
-          decoration: BoxDecoration(color: tint, borderRadius: corners),
-          child: surface,
-        ),
+      final tint =
+          !contentSolid &&
+              style == SurfaceStyle.theme &&
+              key.useThemeColor &&
+              !accessibility.reduceTransparency
+          ? Color.lerp(neutral, harmonizedAccent(scheme, key.tone), 0.16)!
+          : neutral;
+      content = glass.GlassContainer.card(
+        surfaceStyle: glass.GlassSurfaceStyle.solid,
+        color: tint.withValues(alpha: tint.a * fade),
+        shape: glass.LiquidRoundedRectangle(borderRadius: widget.radius),
+        padding: EdgeInsets.zero,
+        child: content,
       );
+      if (accessibility.reduceTransparency) {
+        content = DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            borderRadius: corners,
+            border: Border.all(
+              color: scheme.onSurface.withValues(alpha: 0.4 * fade),
+            ),
+          ),
+          child: content,
+        );
+      }
+    } else if (style == SurfaceStyle.blur) {
+      final dark = scheme.brightness == Brightness.dark;
+      final neutral = dark
+          ? AppNeutralSurface.darkBackground
+          : const Color(0xFFFAFAFA);
+      final tint = key.follow && key.useThemeColor
+          ? Color.lerp(
+              neutral,
+              themedGlassBase(scheme, key.tone, true, second: key.second),
+              0.14,
+            )!
+          : neutral;
+      final density =
+          (dark ? 0.80 : 0.74) *
+          key.op.clamp(0.0, 1.0) *
+          (0.85 + key.tuning.tintScale.clamp(0.0, 1.8) * 0.12);
+      // Small toolbar labels must retain 4.5:1 contrast even when opposite-
+      // brightness wallpaper is beneath them, including at zero blur/opacity.
+      final alpha = density.clamp(dark ? 0.72 : 0.68, dark ? 0.92 : 0.90);
+      Widget backdrop = DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: corners,
+          color: tint.withValues(alpha: alpha * fade),
+          border: Border.all(
+            color: scheme.onSurface.withValues(alpha: 0.12 * fade),
+          ),
+        ),
+        child: content,
+      );
+      final sigma =
+          (isMobilePlatform
+              ? mobileGlassSigma(
+                  key.tuning.blur,
+                  max: kMobileFloatingGlassMaxSigma,
+                )
+              : effectiveGlassSigma(key.tuning.blur)) *
+          fade;
+      // A zero sigma must not allocate a backdrop render layer at all.
+      if (sigma > 0) {
+        backdrop = BackdropFilter(
+          filter: cachedGlassBlur(sigma),
+          child: backdrop,
+        );
+      }
+      content = ClipRRect(borderRadius: corners, child: backdrop);
     } else {
-      surface = MobileGlassSurface(
-        borderRadius: corners,
-        tuning: key.tuning,
-        opacity: key.op,
-        liquid: style != SurfaceStyle.blur,
-        accent: key.follow && key.useThemeColor
-            ? themedGlassBase(scheme, key.tone, true, second: key.second)
-            : null,
-        child: surface,
+      content = glass.GlassContainer(
+        key: const ValueKey('navigation-pill-glass'),
+        useOwnLayer: true,
+        // Static toolbar platters stay inexpensive; lifted tab lenses retain
+        // premium optics in GlassTabBar itself.
+        quality: glass.GlassQuality.standard,
+        shape: glass.LiquidRoundedRectangle(borderRadius: widget.radius),
+        settings: appNavigationGlassSettingsOf(
+          context,
+          tuning: key.tuning,
+          opacity: key.op,
+          accent: key.follow && key.useThemeColor
+              ? themedGlassBase(scheme, key.tone, true, second: key.second)
+              : null,
+        ).copyWith(visibility: fade),
+        child: content,
       );
     }
-    return _finish(withConfigurableBorder(context, surface, radius: corners));
+    return finishSurface(
+      withConfigurableBorder(context, content, radius: corners),
+    );
   }
 
   Widget _finish(Widget result) {
@@ -657,7 +530,8 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(widget.radius),
             border: Border.all(
-              color: Theme.of(context).colorScheme.onSurface,
+              color: Theme.of(context).colorScheme.onSurface
+                  .withValues(alpha: MobileGlassFade.opacityOf(context)),
               width: 2,
             ),
           ),

@@ -12,7 +12,6 @@ import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
 import '../services/image_memory_budget.dart';
 import '../services/static_file_image.dart';
-import '../theme/app_neutral_surface.dart';
 import 'desktop_resize_scope.dart';
 // effectiveGlassSigma / glassTuningOf：开窗预模糊的 σ 必须与 AppCard 开窗
 // painter 用的完全一致，否则玻璃里的清晰度会与「模糊度」设置脱节。
@@ -46,7 +45,9 @@ final class WallpaperBackground extends StatelessWidget {
       (state) => (state.config.backgroundImage, state.config.backgroundOpacity),
     );
     final theme = Theme.of(context);
-    final base = AppNeutralSurface.background(theme.brightness);
+    // Read the semantic page role, not the scaffold fill: this widget makes
+    // descendant scaffolds transparent so nested routes can share wallpaper.
+    final base = theme.colorScheme.surface;
     final alpha = ((1.0 - opacity.clamp(0.0, 1.0)) * 220).round().clamp(
       20,
       240,

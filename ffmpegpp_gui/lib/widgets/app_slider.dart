@@ -2,198 +2,60 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:provider/provider.dart';
 
-import '../platform/app_platform.dart';
-import '../providers/app_state.dart';
-// cachedGlassBlur：轨道玻璃的 σ 走进程级实例缓存（避免设置页里几十个滑块
-// 各自在每帧 build 时新建一份持有 native handle 的 ImageFilter）；
-// effectiveGlassSigma：桌面端的 σ 上限钳制。
-import 'desktop_resize_scope.dart';
-import 'liquid_glass_fallback.dart'
-    show
-        cachedGlassBlur,
-        effectiveGlassSigma,
-        mobileGlassEffectsReducedOf,
-        mobileGlassSigma,
-        neutralGray;
+import '../theme/app_control_style.dart';
+import '../theme/app_design_tokens.dart';
+import 'liquid_glass_fallback.dart' show neutralGray;
 import 'polygon_morph_loader.dart';
 
-// ═══════════════════════════════════════════
-// 统一滑块 / 进度条（全应用唯一来源）
-// ═══════════════════════════════════════════
-//
-// 为什么要有这个文件：
-// 之前各页面直接 new `Slider` / `RangeSlider` / `LinearProgressIndicator`，于是同一个
-// 应用里出现了三种轨道高度、两套配色（有的页面自己拼 `SliderThemeData`，有的用
-// framework 默认），甚至同一个屏幕里上下两个滑动条高度都不一样。这里把
-// 「轨道 + 填充 + 拖动反馈 + 数值动画」固化成唯一实现，各页面只传数据
-// （value/min/max/onChanged），不再各自拼主题。
-//
-// ★ 统一规格（2026-09-14 改版 —— 用户提供参考图：粗胶囊 + 实心填充 + 玻璃留空，
-//   并明确要求「此改动包括滑动条和进度条」）：
-// - 轨道：高 [kAppTrackHeight] 的**胶囊**（两端全圆角，圆角 = 高度 / 2），
-//   左右各留 [_kTrackInsetX]；未填充与已填充段同高（不再有 M3 的
-//   `additionalActiveTrackHeight = 2`，否则两段对不齐）；
-// - 已填充段（= 参考图里的黑色部分）= **主题色实心胶囊**，宽度 = 当前值比例 ×
-//   轨道宽。`AppSlider.color` 仍可覆盖它（字幕编辑器的色相/饱和度/亮度条）；
-// - 清晰的甜甜圈环是 thumb，颜色取全局黑白灰主题，不随自定义轨道色变化；
-//   交互命中区域保持至少 44 dp，不再绘制额外按下光晕；
-// - 未填充段（= 参考图里的白色部分）= **高斯模糊玻璃**
-//   （[AppTrackGlass]：BackdropFilter + 极淡底色 + 细描边，形状同为胶囊）。
-//   玻璃必须由 widget 层绘制 —— CustomPainter 的 canvas 无法创建 backdrop
-//   滤镜层，所以 trackShape 只画填充段，未填充段的颜色传透明
-//   （见 [_appSliderTheme] 的 `glassTrack`）。
-//
-// 为什么用 SliderTheme 包住 framework 的 Slider，而不是从头自绘：
-// framework 的 Slider/RangeSlider 已经处理好了命中区域、拖拽与键盘交互、divisions
-// 吸附、数值气泡（label）、RTL 镜像、Semantics 无障碍、拖动去抖等细节；自绘必须
-// 重新实现这些且极易引入行为回归。这里只替换「轨道形状 / thumb 形状 / 配色」
-// 这几处纯外观插槽，其余行为完全沿用 framework。
-//
-// 唯一自绘的是 [AppProgressBar]：CustomPainter 统一掌控圆角轨道、环形进度尾部
-// 和不确定态的简洁运动，避免 SDK 版本或主题差异改变进度条的形状与节奏。
+// Native Slider/RangeSlider retain keyboard actions, discrete snapping, value
+// bubbles, RTL and final-value callbacks. Vendor 1.17.3 GlassSlider commits its
+// controlled widget.value on drag end and lacks native arrow-key actions, so
+// substituting it would break editors that only persist their final value.
+// Tracks are opaque input wells; content controls never sample the wallpaper.
 
-/// 统一轨道高度 —— **胶囊**（两端全圆角）。
-///
-/// 滑动条与进度条共用：用户要求「滑动条和进度条」统一成参考图那种粗胶囊。
-/// 想整体调粗细只改这一个值（`AppProgressBar.height` 与各进度条的 height 都取它）。
+/// Shared capsule height for sliders and measured progress.
 const double kAppTrackHeight = 16;
 
-/// [AppSlider.compact] 模式的轨道高度（密集表单）。
+/// Dense editor track; the hit region remains at least 44 logical pixels.
 const double kAppCompactTrackHeight = 11;
-
-/// 胶囊左右各留出的空隙；两侧额外空间容纳 thumb 和对称视觉边距。
 const double _kTrackInsetX = 2;
-
-/// 留空段玻璃的高斯模糊 σ。轨道只有十几 px 高，小 σ 足够且便宜。
-const double _kTrackGlassSigma = 9;
-
-/// overlay 保持 44 dp 高，以保留标准滑块命中高度和纵向拖动区域。
-/// thumb 本身则由 [_DonutThumbShape] / [_DonutRangeThumbShape] 绘制。
 const Size _kSliderPlaceholder = Size(18, 44);
-
-/// 数值变化动画时长。取 180ms：比 framework 自己的 75ms 离散吸附动画略长，
-/// 肉眼能看出「滑过去」但不会显得拖沓。
 const Duration _kValueAnimationDuration = Duration(milliseconds: 180);
-
-/// overlay 透明度：Material 默认 0.12 → 31/255。
-/// 现在 overlay 形状什么都不画（见 [_InvisibleOverlayShape]），此值仅为保持
-/// 主题字段完整、避免其它调用点拿到 null。
 const int _kOverlayAlpha = 31;
-
 const double _kDonutThumbRadius = 8.5;
 const double _kDonutThumbStrokeWidth = 3;
-
-/// 进度条不确定态简洁进度段穿过轨道的周期。
 const int _kIndeterminateDurationMs = 1800;
 
-// ═══════════════════════════════════════════
-// 表面配置指纹（玻璃样式）
-// ═══════════════════════════════════════════
-
-/// 轨道渲染所需的配置指纹：只订阅影响渲染的字段，
-/// 进度 / 日志等高频 notify 不会重建滑块（与 AppCard 的 `_CardGlassKey` 同一思路）。
-@immutable
-class _TrackCfg {
-  /// 「样式 → 不使用卡片玻璃效果」：不做高斯模糊，退回半透明底色（低配省电档）。
-  final bool noGlass;
-
-  /// 「样式 → 玻璃底色遵循主题色」：玻璃底色改用主题色而不是白/灰。
-  final bool follow;
-
-  const _TrackCfg({required this.noGlass, required this.follow});
-
-  @override
-  bool operator ==(Object other) =>
-      other is _TrackCfg && other.noGlass == noGlass && other.follow == follow;
-
-  @override
-  int get hashCode => Object.hash(noGlass, follow);
-}
-
-_TrackCfg _trackCfgOf(BuildContext context) =>
-    context.select<AppState, _TrackCfg>(
-      (s) => _TrackCfg(
-        noGlass: s.config.noCardGlass,
-        follow: s.config.glassFollowTheme,
-      ),
-    );
-
-// ═══════════════════════════════════════════
-// 留空段的玻璃底（滑块 / 进度条 / 分段进度条共用）
-// ═══════════════════════════════════════════
-
-/// 轨道「未填充段」的玻璃底 —— 全应用唯一实现。
+/// Opaque, neutral track shared by sliders and progress bars.
 ///
-/// * 默认：高斯模糊（BackdropFilter，取样的是卡片/页面**真实**的背景）
-///   + 极淡的白色底 + 细描边 → 参考图里那段「留白」；
-/// * `noGlass`（设置 → 样式 → 不使用卡片玻璃效果）：跳过模糊，只用半透明底色，
-///   给低配设备留一个省电档；
-/// * `follow`（玻璃底色遵循主题色）：底色改用主题色淡染，与卡片/药丸一致。
-///
-/// 形状恒为胶囊（圆角 = 高度 / 2），与填充段同高，因此填充段压上去之后
-/// 看到的是一条完整的胶囊。
+/// The historical public name is retained for API compatibility. Card glass and
+/// tint preferences still affect floating surfaces; input tracks stay solid so
+/// their contrast is independent of wallpaper, motion and transparency settings.
 class AppTrackGlass extends StatelessWidget {
   const AppTrackGlass({super.key, required this.height, this.radius});
 
-  /// 轨道高度（= 胶囊直径）。
   final double height;
-
-  /// 覆盖圆角（默认两端全圆角）。分段进度条等多段场景可传入自定义圆角。
   final BorderRadius? radius;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cfg = _trackCfgOf(context);
-    final br = radius ?? BorderRadius.circular(height / 2);
-
-    // 底色：默认极淡的白（浅色主题下是磨砂白、深色主题下是磨砂黑），
-    // 开启「遵循主题色」时用主题色淡染。
-    final Color base = cfg.follow ? scheme.primary : Colors.white;
-    final Color tint = cfg.noGlass
-        ? scheme.surfaceContainerHighest.withAlpha(isDark ? 200 : 220)
-        : base.withAlpha(cfg.follow ? (isDark ? 34 : 46) : (isDark ? 28 : 104));
-
-    final bool mobile = isMobilePlatform;
-    final bool reduced = mobile && mobileGlassEffectsReducedOf(context);
-    final double sigma = mobile
-        ? mobileGlassSigma(_kTrackGlassSigma)
-        : effectiveGlassSigma(_kTrackGlassSigma);
-    final Color outline = MediaQuery.highContrastOf(context)
-        ? scheme.onSurface
-        : (cfg.noGlass
-              ? scheme.outlineVariant.withAlpha(isDark ? 60 : 80)
-              : Colors.white.withAlpha(isDark ? 46 : 150));
-    final Widget fill = DecoratedBox(
-      decoration: BoxDecoration(
-        color: tint,
-        borderRadius: br,
-        border: Border.all(
-          color: outline,
-          width: MediaQuery.highContrastOf(context) ? 1.5 : 0.7,
-        ),
-      ),
-    );
-
-    if (cfg.noGlass || reduced || sigma <= 0) {
-      // 省电档：不建 BackdropFilter，也就没有离屏纹理与额外 saveLayer。
-      return SizedBox(height: height, width: double.infinity, child: fill);
-    }
+    final highContrast = MediaQuery.highContrastOf(context);
     return SizedBox(
       height: height,
       width: double.infinity,
-      // ClipRRect 同时起到两个作用：把胶囊外的模糊裁掉 + 限定 BackdropFilter
-      // 的取样范围（不裁剪的 backdrop 滤镜会按整块离屏分配）。
-      child: ClipRRect(
-        borderRadius: br,
-        child: BackdropFilter(
-          enabled: !DesktopResizeScope.isResizingOf(context),
-          // 轨道 σ 恒定，走缓存 → 设置页里几十个滑块不再各自新建 filter。
-          filter: cachedGlassBlur(effectiveGlassSigma(_kTrackGlassSigma)),
-          child: fill,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: AppDesignTokens.input(scheme.brightness),
+          borderRadius: radius ?? BorderRadius.circular(height / 2),
+          border: Border.all(
+            color: AppDesignTokens.separator(
+              scheme.brightness,
+              highContrast: highContrast,
+            ),
+            width: highContrast ? 1.5 : 0.75,
+          ),
         ),
       ),
     );
@@ -364,8 +226,7 @@ void _paintCapsuleTrack(
   final Radius radius = Radius.circular(trackRect.height / 2);
 
   // ── 未填充段 ──
-  // glass = true 时不画：留空段由 AppTrackGlass 提供（含真实高斯模糊），
-  // 这里再画一层会把玻璃盖住。
+  // The separate opaque AppTrackGlass well supplies the unfilled segment.
   if (!glass) {
     canvas.drawRRect(
       RRect.fromRectAndRadius(trackRect, radius),
@@ -563,10 +424,8 @@ class _CapsuleRangeTrackShape extends RangeSliderTrackShape
 /// 地方」与「仍用原生 Slider 的地方」外观完全一致 ——
 /// 全应用只有这一处滑块规格定义（见文件头注释）。
 ///
-/// 注意 `glassTrack`：原生 Slider 没有地方放 [AppTrackGlass]（那需要一层 widget），
-/// 所以默认 false —— 此时未填充段用一块近似毛玻璃的**半透明白**实心填充兜底，
-/// 观感与玻璃几乎一致；`AppSlider` / `AppRangeSlider` 传 true，留空段改由真正的
-/// 高斯模糊层负责。
+/// The legacy glassTrack flag delegates the inactive track to the separate
+/// opaque [AppTrackGlass] widget; both paths now use the same input surface.
 SliderThemeData appSliderThemeFor(
   ColorScheme scheme, {
   bool compact = false,
@@ -592,17 +451,15 @@ SliderThemeData _appSliderTheme({
   required bool glassTrack,
   required Color thumbHoleColor,
 }) {
-  final bool isDark = scheme.brightness == Brightness.dark;
-  // 细描边用白色系：玻璃底与填充都是浅/主题色，一道浅色描边能把边界勾出来。
-  final Color borderColor = Colors.white.withAlpha(isDark ? 46 : 150);
+  // Neutral boundaries remain visible in either appearance.
+  final Color borderColor = AppDesignTokens.separator(scheme.brightness);
   return SliderThemeData(
     trackHeight: trackHeight,
     activeTrackColor: accent,
-    // 玻璃模式下必须是**透明**：未填充段由 AppTrackGlass 画（含真实模糊），
-    // 这里再填一块实色就把玻璃盖住了。
+    // Avoid painting the separate track well twice.
     inactiveTrackColor: glassTrack
         ? Colors.transparent
-        : Colors.white.withAlpha(isDark ? 28 : 104),
+        : AppDesignTokens.input(scheme.brightness),
     thumbColor: neutralGray(scheme.onSurface),
     overlayColor: accent.withAlpha(_kOverlayAlpha),
     // A compact donut thumb makes the active edge explicit without a glow.
@@ -767,59 +624,64 @@ class _AppSliderState extends State<AppSlider>
       _shown = _clamp(widget.value);
     }
 
-    return SliderTheme(
-      data: _appSliderTheme(
-        scheme: scheme,
-        accent: accent,
-        trackHeight: trackHeight,
-        glassTrack: true,
-        thumbHoleColor: neutralGray(scheme.surface),
+    return AppControlGroup(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
       ),
-      child: Stack(
-        children: [
-          // 轨道留空段的玻璃（在最底层：Slider 只画填充段，压在上面）。
-          Positioned.fill(
-            child: IgnorePointer(
-              child: Align(
-                alignment: Alignment.center,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: _kTrackInsetX,
+      child: SliderTheme(
+        data: _appSliderTheme(
+          scheme: scheme,
+          accent: accent,
+          trackHeight: trackHeight,
+          glassTrack: true,
+          thumbHoleColor: neutralGray(scheme.surface),
+        ),
+        child: Stack(
+          children: [
+            // 轨道留空段的玻璃（在最底层：Slider 只画填充段，压在上面）。
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Align(
+                  alignment: Alignment.center,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: _kTrackInsetX,
+                    ),
+                    child: AppTrackGlass(height: trackHeight),
                   ),
-                  child: AppTrackGlass(height: trackHeight),
                 ),
               ),
             ),
-          ),
-          Slider(
-            value: _clamp(_dragValue ?? _shown),
-            min: widget.min,
-            max: widget.max,
-            divisions: widget.divisions,
-            label: widget.label,
-            onChangeStart: (_) {
-              _valueController.stop();
-            },
-            onChanged: widget.onChanged == null
-                ? null
-                : (double value) {
-                    setState(() {
-                      _dragValue = value;
-                      _shown = _clamp(value);
-                    });
-                    // 拖动期间停掉数值动画，保证完全跟手。
-                    _valueController.stop();
-                    widget.onChanged!(value);
-                  },
-            onChangeEnd: (double value) {
-              setState(() {
-                _dragValue = null;
-                _shown = _clamp(value);
-              });
-              widget.onChangeEnd?.call(value);
-            },
-          ),
-        ],
+            Slider(
+              value: _clamp(_dragValue ?? _shown),
+              min: widget.min,
+              max: widget.max,
+              divisions: widget.divisions,
+              label: widget.label,
+              onChangeStart: (_) {
+                _valueController.stop();
+              },
+              onChanged: widget.onChanged == null
+                  ? null
+                  : (double value) {
+                      setState(() {
+                        _dragValue = value;
+                        _shown = _clamp(value);
+                      });
+                      // 拖动期间停掉数值动画，保证完全跟手。
+                      _valueController.stop();
+                      widget.onChanged!(value);
+                    },
+              onChangeEnd: (double value) {
+                setState(() {
+                  _dragValue = null;
+                  _shown = _clamp(value);
+                });
+                widget.onChangeEnd?.call(value);
+              },
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -830,7 +692,7 @@ class _AppSliderState extends State<AppSlider>
 // ═══════════════════════════════════════════
 
 /// 统一的双滑块（区间）组件，外观与 [AppSlider] 一致：两个 thumb 之间是主题色
-/// 实心胶囊，两端未选中的部分是玻璃。
+/// 实心胶囊，两端未选中的部分使用中性实体表面。
 ///
 /// 除外观外完全等同于 framework 的 [RangeSlider]（含 minThumbSeparation、
 /// divisions 吸附、labels 气泡），因此调用方只需把 `RangeSlider(` 换成
@@ -904,54 +766,59 @@ class _AppRangeSliderState extends State<AppRangeSlider> {
         : kAppTrackHeight;
     final RangeValues shown = _dragValues ?? widget.values;
 
-    return SliderTheme(
-      data: _appSliderTheme(
-        scheme: scheme,
-        accent: accent,
-        trackHeight: trackHeight,
-        glassTrack: true,
-        thumbHoleColor: neutralGray(scheme.surface),
+    return AppControlGroup(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
       ),
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: IgnorePointer(
-              child: Align(
-                alignment: Alignment.center,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: _kTrackInsetX,
+      child: SliderTheme(
+        data: _appSliderTheme(
+          scheme: scheme,
+          accent: accent,
+          trackHeight: trackHeight,
+          glassTrack: true,
+          thumbHoleColor: neutralGray(scheme.surface),
+        ),
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Align(
+                  alignment: Alignment.center,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: _kTrackInsetX,
+                    ),
+                    child: AppTrackGlass(height: trackHeight),
                   ),
-                  child: AppTrackGlass(height: trackHeight),
                 ),
               ),
             ),
-          ),
-          RangeSlider(
-            values: shown,
-            min: widget.min,
-            max: widget.max,
-            divisions: widget.divisions,
-            labels: widget.labels,
-            onChangeStart: (_) {
-              _dragging = true;
-            },
-            onChanged: widget.onChanged == null
-                ? null
-                : (RangeValues values) {
-                    setState(() => _dragValues = values);
-                    widget.onChanged!(values);
-                  },
-            onChangeEnd: (RangeValues values) {
-              setState(() {
-                _dragging = false;
-                // 保留最后值，等上层写回后再由 didUpdateWidget 交还控制权。
-                _dragValues = values;
-              });
-              widget.onChangeEnd?.call(values);
-            },
-          ),
-        ],
+            RangeSlider(
+              values: shown,
+              min: widget.min,
+              max: widget.max,
+              divisions: widget.divisions,
+              labels: widget.labels,
+              onChangeStart: (_) {
+                _dragging = true;
+              },
+              onChanged: widget.onChanged == null
+                  ? null
+                  : (RangeValues values) {
+                      setState(() => _dragValues = values);
+                      widget.onChanged!(values);
+                    },
+              onChangeEnd: (RangeValues values) {
+                setState(() {
+                  _dragging = false;
+                  // 保留最后值，等上层写回后再由 didUpdateWidget 交还控制权。
+                  _dragValues = values;
+                });
+                widget.onChangeEnd?.call(values);
+              },
+            ),
+          ],
+        ),
       ),
     );
   }

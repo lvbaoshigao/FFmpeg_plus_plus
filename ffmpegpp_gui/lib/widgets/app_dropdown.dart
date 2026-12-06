@@ -128,10 +128,9 @@ class AppDropdown<T> extends StatelessWidget {
             padding: const EdgeInsets.only(left: 2),
             child: Text(
               label!,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+              softWrap: true,
               style: TextStyle(
-                fontSize: 11.5,
+                fontSize: 13,
                 color: labelColor ?? scheme.onSurfaceVariant,
               ),
             ),
@@ -140,11 +139,13 @@ class AppDropdown<T> extends StatelessWidget {
         ],
         OptionMenuBar<T>(
           value: safeValue,
+          semanticLabel: label,
           items: menuItems,
           onChanged: (v) => onChanged?.call(v),
           enabled: onChanged != null,
           triggerHeight: height,
           expand: expand,
+          wrapTriggerText: expand,
           searchable: searchable ?? menuItems.length > 8,
           searchHint: searchHint,
           emptyLabel: emptyLabel,

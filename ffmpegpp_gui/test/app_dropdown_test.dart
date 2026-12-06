@@ -3,8 +3,13 @@ import 'dart:ui' as ui show Tristate;
 
 import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/widgets/app_dropdown.dart';
+import 'package:ffmpegpp_gui/widgets/option_menu_bar.dart';
 import 'package:ffmpegpp_gui/widgets/step_editors/editor_kit.dart';
+import 'package:flutter/semantics.dart' show SemanticsAction;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassContainer;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -43,12 +48,24 @@ void main() {
     tester,
   ) async {
     final semantics = tester.ensureSemantics();
+    final nextFocus = FocusNode();
+    addTearDown(nextFocus.dispose);
     try {
       await tester.pumpWidget(
         _wrap(
-          const AppDropdown<int>(
-            value: 1,
-            items: [AppDropdownItem(1, '1'), AppDropdownItem(2, '2')],
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const AppDropdown<int>(
+                value: 1,
+                items: [AppDropdownItem(1, '1'), AppDropdownItem(2, '2')],
+              ),
+              TextButton(
+                focusNode: nextFocus,
+                onPressed: () {},
+                child: const Text('After dropdown'),
+              ),
+            ],
           ),
         ),
       );
@@ -58,8 +75,15 @@ void main() {
       final ink = tester.widget<InkWell>(trigger);
       expect(ink.onTap, isNull);
       expect(ink.canRequestFocus, isFalse);
-      final node = tester.getSemantics(trigger);
+      // Visual ink is intentionally excluded so the field is announced once.
+      // Assert the public accessible node, not an excluded implementation child.
+      final node = tester.getSemantics(find.byType(OptionMenuBar<int>));
       expect(node.flagsCollection.isEnabled, ui.Tristate.isFalse);
+      expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isFalse);
+      expect(node.label, '1');
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(nextFocus.hasFocus, isTrue);
       await tester.tap(find.text('1'));
       await tester.pumpAndSettle();
       expect(find.text('2'), findsNothing);
@@ -270,6 +294,10 @@ void main() {
       of: option,
       matching: find.byType(BackdropFilter),
     );
+    final panelGlass = find.ancestor(
+      of: option,
+      matching: find.byType(GlassContainer),
+    );
 
     Future<Color> openPanel(String appearance) async {
       // Unmount the previous trigger to dismiss its OverlayPortal.
@@ -311,14 +339,20 @@ void main() {
 
     expect(await openPanel('theme'), cs.surface);
     expect(panelBackdrop, findsNothing);
+    expect(panelGlass, findsNothing);
 
     final liquid = await openPanel('liquid');
-    expect(panelBackdrop, findsOneWidget);
-    expect(liquid.a, inExclusiveRange(0, 1));
+    // Official glass owns its shader/fallback; the actual child Material paints
+    // a readable scrim (GlassContainer.color alone is not painted in 1.17.3).
+    expect(panelGlass, findsOneWidget);
+    expect(tester.widget<GlassContainer>(panelGlass).useOwnLayer, isTrue);
+    expect(tester.widget<GlassContainer>(panelGlass).color, liquid);
+    expect(liquid.a, inInclusiveRange(0.94, 1));
     final liquidSaturation = HSLColor.fromColor(liquid).saturation;
     expect(liquidSaturation, closeTo(0, 0.01));
 
     final frosted = await openPanel('frosted');
+    expect(panelGlass, findsNothing);
     expect(panelBackdrop, findsOneWidget);
     expect(frosted.a, inExclusiveRange(liquid.a, 1));
     expect(

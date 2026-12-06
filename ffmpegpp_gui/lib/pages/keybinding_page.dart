@@ -2,8 +2,10 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
 import '../theme/app_control_style.dart';
+import '../theme/app_design_tokens.dart';
 import '../widgets/app_alert_dialog.dart';
 
 Future<void> showKeybindingDialog(BuildContext context, {required bool isZh}) {
@@ -133,9 +135,11 @@ class _KeybindingDialogState extends State<_KeybindingDialog> {
         children: [
           Icon(Icons.keyboard, size: 20, color: scheme.primary),
           const SizedBox(width: 8),
-          Text(
-            isZh ? '快捷键配置' : 'Keyboard Shortcuts',
-            style: TextStyle(fontSize: 16, color: scheme.onSurface),
+          Expanded(
+            child: Text(
+              isZh ? '快捷键配置' : 'Keyboard Shortcuts',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
           ),
         ],
       ),
@@ -165,9 +169,7 @@ class _KeybindingDialogState extends State<_KeybindingDialog> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          isZh
-                              ? '存在快捷键冲突，请修改重复的快捷键'
-                              : 'Shortcut conflicts detected, please fix duplicates',
+                          isZh ? '存在快捷键冲突，请修改重复的快捷键' : 'Shortcut conflicts detected, please fix duplicates',
                           style: TextStyle(
                             fontSize: 12,
                             color: scheme.error,
@@ -413,12 +415,14 @@ class _KeybindingDialogState extends State<_KeybindingDialog> {
         children: [
           Icon(icon, size: 18, color: scheme.primary),
           const SizedBox(width: 8),
-          Text(
-            title,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: scheme.onSurface,
+          Expanded(
+            child: Text(
+              title,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: scheme.onSurface,
+              ),
             ),
           ),
         ],
@@ -436,8 +440,10 @@ class _KeybindingDialogState extends State<_KeybindingDialog> {
   }) {
     final hasConflict = conflicts.contains(actionId);
     return ListTile(
-      dense: true,
-      visualDensity: VisualDensity.compact,
+      dense: !isMobilePlatform,
+      visualDensity: isMobilePlatform
+          ? VisualDensity.standard
+          : VisualDensity.compact,
       contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0),
       title: Text(
         label,
@@ -453,7 +459,7 @@ class _KeybindingDialogState extends State<_KeybindingDialog> {
             : _formatBinding(keys),
         style: TextStyle(
           fontSize: 11,
-          color: hasConflict ? scheme.error : scheme.outline,
+          color: hasConflict ? scheme.error : scheme.onSurfaceVariant,
         ),
       ),
       trailing: Row(
@@ -464,20 +470,38 @@ class _KeybindingDialogState extends State<_KeybindingDialog> {
               icon: Icon(Icons.close, size: 14, color: scheme.outline),
               tooltip: isZh ? '清空' : 'Clear',
               onPressed: () => _clearBinding(actionId),
-              visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+              visualDensity: isMobilePlatform
+                  ? VisualDensity.standard
+                  : VisualDensity.compact,
+              constraints: BoxConstraints(
+                minWidth: isMobilePlatform
+                    ? AppDesignTokens.minimumTouchTarget
+                    : AppDesignTokens.minimumPointerTarget,
+                minHeight: isMobilePlatform
+                    ? AppDesignTokens.minimumTouchTarget
+                    : AppDesignTokens.minimumPointerTarget,
+              ),
               padding: EdgeInsets.zero,
             ),
           IconButton(
             icon: Icon(
               Icons.edit,
               size: 14,
-              color: hasConflict ? scheme.error : scheme.outline,
+              color: hasConflict ? scheme.error : scheme.onSurfaceVariant,
             ),
             tooltip: isZh ? '编辑' : 'Edit',
             onPressed: () => _editBinding(actionId, label),
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            visualDensity: isMobilePlatform
+                ? VisualDensity.standard
+                : VisualDensity.compact,
+            constraints: BoxConstraints(
+              minWidth: isMobilePlatform
+                  ? AppDesignTokens.minimumTouchTarget
+                  : AppDesignTokens.minimumPointerTarget,
+              minHeight: isMobilePlatform
+                  ? AppDesignTokens.minimumTouchTarget
+                  : AppDesignTokens.minimumPointerTarget,
+            ),
             padding: EdgeInsets.zero,
           ),
         ],
@@ -566,7 +590,8 @@ class _KeyCaptureDialogState extends State<_KeyCaptureDialog> {
         key == LogicalKeyboardKey.shiftRight) {
       return 'Shift';
     }
-    if (key == LogicalKeyboardKey.altLeft || key == LogicalKeyboardKey.altRight) {
+    if (key == LogicalKeyboardKey.altLeft ||
+        key == LogicalKeyboardKey.altRight) {
       return 'Alt';
     }
     if (key == LogicalKeyboardKey.metaLeft ||

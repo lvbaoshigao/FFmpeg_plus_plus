@@ -1,6 +1,7 @@
 import 'package:ffmpegpp_gui/models/models.dart';
 import 'package:ffmpegpp_gui/pages/pipeline_editor_page.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
+import 'package:ffmpegpp_gui/theme/app_design_tokens.dart';
 import 'package:ffmpegpp_gui/theme/app_neutral_surface.dart';
 import 'package:ffmpegpp_gui/theme/app_strings.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
@@ -71,6 +72,16 @@ Future<void> _pumpPanel(
   await tester.pump(const Duration(milliseconds: 20));
 }
 
+void _expectReadableSurface(Color surface, ColorScheme scheme) {
+  expect(surface.a, 1);
+  for (final foreground in [scheme.onSurface, scheme.onSurfaceVariant]) {
+    final a = foreground.computeLuminance();
+    final b = surface.computeLuminance();
+    final contrast = a > b ? (a + 0.05) / (b + 0.05) : (b + 0.05) / (a + 0.05);
+    expect(contrast, greaterThanOrEqualTo(4.5));
+  }
+}
+
 /// 冲掉 ConfigService 的 400ms 防抖，避免测试结束时报 pending timer。
 Future<void> _teardownPanel(WidgetTester tester) async {
   await tester.pumpWidget(const SizedBox.shrink());
@@ -109,16 +120,13 @@ void main() {
       await _teardownPanel(tester);
     });
 
-    testWidgets('chat surface stays neutral in dark glass themes', (
+    testWidgets('chat keeps opaque content roles in dark glass themes', (
       tester,
     ) async {
-      for (final effect in ['liquid', 'blur', 'none']) {
-        await _pumpPanel(
-          tester,
-          _testPanel(),
-          theme: AppTheme.dark(glassEffect: effect),
-          disposeState: false,
-        );
+      for (final effect in ['liquid', 'blur', 'none', 'gray']) {
+        final state = AppState()..config.menuStyle = effect;
+        final theme = AppTheme.dark(glassEffect: effect);
+        await _pumpPanel(tester, _testPanel(), appState: state, theme: theme);
         await tester.pumpAndSettle();
         final box = tester
             .widgetList<DecoratedBox>(
@@ -135,11 +143,18 @@ void main() {
                   decoration.borderRadius == BorderRadius.circular(16),
             );
         final color = box.color!;
-        // 与 Miuix/玻璃对话面同一约定：暗色实体面必须严格中性（R == G == B），
-        // 否则整块面板会带黄/褐色偏。
-        expect(color.r, color.g);
-        expect(color.g, color.b);
-        expect(color, AppNeutralSurface.darkCardHigh);
+        _expectReadableSurface(color, theme.colorScheme);
+        if (effect == 'gray') {
+          // The explicit gray preference still uses a strictly neutral fill.
+          expect(color.r, color.g);
+          expect(color.g, color.b);
+          expect(color, AppNeutralSurface.darkCardHigh);
+        } else {
+          // Glass preferences keep the shared opaque content role, including
+          // its subtle cool tint, rather than reverting to legacy gray RGB.
+          expect(color, AppDesignTokens.content(Brightness.dark));
+          expect(color, theme.colorScheme.surfaceContainer);
+        }
         await _teardownPanel(tester);
       }
     });
@@ -1200,12 +1215,15 @@ void main() {
       expect(scheme, mobileTheme.colorScheme);
       final surface = find.byKey(const ValueKey('ai-mobile-chat-surface'));
       final composer = find.byKey(const ValueKey('ai-chat-composer'));
-      expect(tester.widget<ColoredBox>(surface).color, scheme.surface);
+      final initialSurface = tester.widget<ColoredBox>(surface).color;
+      expect(initialSurface, AppDesignTokens.content(scheme.brightness));
+      _expectReadableSurface(initialSurface, scheme);
       expect(
         tester.widget<Material>(composer).color,
         scheme.surfaceContainerHigh,
       );
-      expect(tester.widget<Material>(composer).color, isNot(scheme.surface));
+      expect(tester.widget<Material>(composer).color, isNot(initialSurface));
+      _expectReadableSurface(tester.widget<Material>(composer).color!, scheme);
       final markdown = find.byType(MarkdownBody).first;
       expect(
         tester.widget<MarkdownBody>(markdown).styleSheet?.p?.fontFamily,
@@ -1232,13 +1250,20 @@ void main() {
         tester.widget<MarkdownBody>(markdown).styleSheet?.p?.fontFamily,
         'Workspace Dark',
       );
+      final updatedSurface = tester.widget<ColoredBox>(surface).color;
       expect(
-        tester.widget<ColoredBox>(surface).color,
-        updated.colorScheme.surface,
+        updatedSurface,
+        AppDesignTokens.content(updated.colorScheme.brightness),
       );
+      _expectReadableSurface(updatedSurface, updated.colorScheme);
       expect(
         tester.widget<Material>(composer).color,
         updated.colorScheme.surfaceContainerHigh,
+      );
+      expect(tester.widget<Material>(composer).color, isNot(updatedSurface));
+      _expectReadableSurface(
+        tester.widget<Material>(composer).color!,
+        updated.colorScheme,
       );
       api!.importMessages([]);
       await _teardownPanel(tester);

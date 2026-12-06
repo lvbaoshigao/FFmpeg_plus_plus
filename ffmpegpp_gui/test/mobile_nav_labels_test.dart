@@ -7,8 +7,8 @@ import 'package:ffmpegpp_gui/widgets/liquid_glass_mobile_nav.dart';
 import 'package:ffmpegpp_gui/widgets/mobile_bottom_nav.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:liquid_glass_tab_bar/liquid_glass_tab_bar.dart'
-    show LiquidGlassTabBar;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassTabBar;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -19,9 +19,8 @@ Widget _host(AppState state, Widget child, {double textScale = 1}) =>
       create: (_) => state,
       child: MaterialApp(
         builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(
-            context,
-          ).copyWith(textScaler: TextScaler.linear(textScale)),
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(textScale)),
           child: child!,
         ),
         home: Scaffold(
@@ -171,10 +170,10 @@ void main() {
               expect(_navTooltip(label), findsWidgets);
               expect(find.bySemanticsLabel(label), findsWidgets);
             }
-            if (navStyle == 'liquid' && indicatorStyle == 'liquid') {
-              expect(find.byType(LiquidGlassTabBar), findsOneWidget);
+            if (navStyle == 'liquid') {
+              expect(find.byType(GlassTabBar), findsOneWidget);
             } else {
-              expect(find.byType(LiquidGlassTabBar), findsNothing);
+              expect(find.byType(GlassTabBar), findsNothing);
             }
 
             await tester.tap(_navTooltip('Queue').first);
@@ -241,7 +240,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.byType(LiquidGlassTabBar), findsNothing);
+        expect(find.byType(GlassTabBar), findsNothing);
         expect(find.text('Settings'), findsNothing);
         tester.semantics.tap(find.semantics.byLabel('Settings'));
         await tester.pumpAndSettle();

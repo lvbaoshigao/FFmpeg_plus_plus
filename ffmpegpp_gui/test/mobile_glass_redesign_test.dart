@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_tab_bar/liquid_glass_tab_bar.dart'
     show LiquidGlassTabBar;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -180,14 +181,26 @@ void main() {
           icon: Icons.search,
           tooltip: 'Search',
           color: null,
+          size: 34,
           onTap: () => taps++,
         ),
       ),
     );
-    final target = tester.getRect(find.byTooltip('Search'));
+    final action = find.byWidgetPredicate(
+      (widget) => widget is Semantics && widget.properties.label == 'Search',
+    );
+    expect(action.hitTestable(), findsOneWidget);
+    final target = tester.getRect(action);
     expect(target.width, greaterThanOrEqualTo(44));
     expect(target.height, greaterThanOrEqualTo(44));
-    await tester.tapAt(target.centerLeft + const Offset(2, 0));
+    final visibleDisk = Rect.fromCenter(
+      center: target.center,
+      width: 34,
+      height: 34,
+    );
+    final outsideDisk = target.centerLeft + const Offset(2, 0);
+    expect(visibleDisk.contains(outsideDisk), isFalse);
+    await tester.tapAt(outsideDisk);
     expect(taps, 1);
   });
 
@@ -217,7 +230,7 @@ void main() {
     expect(taps, 1);
   });
 
-  testWidgets('mobile liquid indicator keeps the hosted droplet bar', (
+  testWidgets('mobile liquid indicator uses the official single-lens tab bar', (
     tester,
   ) async {
     state.config
@@ -240,8 +253,21 @@ void main() {
         ),
       ),
     );
-    expect(find.byType(LiquidGlassTabBar), findsOneWidget);
+    expect(find.byType(glass.GlassTabBar), findsOneWidget);
+    expect(find.byType(LiquidGlassTabBar), findsNothing);
+    expect(find.byType(LiquidGlassBackdrop), findsNothing);
     expect(find.byKey(const ValueKey('app-tab-selection')), findsNothing);
+    expect(
+      tester
+          .widgetList<glass.AnimatedGlassIndicator>(
+            find.byType(glass.AnimatedGlassIndicator),
+          )
+          .where(
+            (indicator) =>
+                !indicator.isBackgroundIndicator && indicator.paintGlass,
+          ),
+      hasLength(1),
+    );
   });
 
   testWidgets(
@@ -278,10 +304,23 @@ void main() {
         ),
       );
       expect(find.byType(LiquidGlassTabBar), findsNothing);
-      expect(find.byType(BackdropFilter), findsOneWidget);
-      expect(find.text('Queue'), findsOneWidget);
+      expect(find.byType(glass.GlassTabBar), findsOneWidget);
+      expect(find.byType(MobileGlassSurface), findsNothing);
+      expect(find.byType(LiquidGlassBackdrop), findsNothing);
+      expect(find.text('Queue'), findsWidgets);
+      expect(
+        tester
+            .widgetList<glass.AnimatedGlassIndicator>(
+              find.byType(glass.AnimatedGlassIndicator),
+            )
+            .where(
+              (indicator) =>
+                  !indicator.isBackgroundIndicator && indicator.paintGlass,
+            ),
+        hasLength(1),
+      );
       final queue = find.bySemanticsLabel('Queue');
-      final target = tester.getRect(find.byKey(const ValueKey('app-tab-1')));
+      final target = tester.getRect(queue);
       expect(target.width, greaterThanOrEqualTo(48));
       expect(target.height, greaterThanOrEqualTo(48));
       await tester.tapAt(target.topLeft + const Offset(4, 4));
@@ -364,23 +403,19 @@ void main() {
           ),
         ),
       );
-      final surface = tester.widget<LiquidGlassBackdrop>(
-        find.byType(LiquidGlassBackdrop),
-      );
+      final surfaceFinder = find.byKey(const ValueKey('navigation-pill-glass'));
+      final surface = tester.element(surfaceFinder);
+      final surfaceWidget = tester.widget<glass.GlassContainer>(surfaceFinder);
       final gesture = await tester.startGesture(
         tester.getCenter(find.byType(MobileGlassPill)),
       );
       await tester.pump(const Duration(milliseconds: 80));
-      expect(
-        tester.widget<LiquidGlassBackdrop>(find.byType(LiquidGlassBackdrop)),
-        same(surface),
-      );
+      expect(tester.element(surfaceFinder), same(surface));
+      expect(tester.widget(surfaceFinder), same(surfaceWidget));
       state.addLog('Background progress');
       await tester.pump();
-      expect(
-        tester.widget<LiquidGlassBackdrop>(find.byType(LiquidGlassBackdrop)),
-        same(surface),
-      );
+      expect(tester.element(surfaceFinder), same(surface));
+      expect(tester.widget(surfaceFinder), same(surfaceWidget));
       await gesture.up();
       await tester.pumpAndSettle();
     },

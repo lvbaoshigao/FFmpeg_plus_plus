@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/crash_report_service.dart';
 import '../theme/app_control_style.dart';
+import '../theme/app_design_tokens.dart';
 
 /// Neutral recovery surface for one captured crash report.
 class CrashReportPage extends StatefulWidget {
@@ -126,7 +127,9 @@ class _CrashReportPageState extends State<CrashReportPage> {
               child: Container(
                 decoration: BoxDecoration(
                   color: scheme.surfaceContainerHigh,
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(
+                    AppDesignTokens.cardRadius,
+                  ),
                   border: Border.all(
                     color: scheme.outlineVariant.withValues(alpha: 0.7),
                   ),
@@ -233,7 +236,10 @@ class _CrashReportPageState extends State<CrashReportPage> {
                               ),
                             ),
                             if (_feedback != null)
-                              Text(_feedback!, style: labelStyle),
+                              Semantics(
+                                liveRegion: true,
+                                child: Text(_feedback!, style: labelStyle),
+                              ),
                             const SizedBox(height: 8),
                             Wrap(
                               alignment: WrapAlignment.end,

@@ -8,8 +8,16 @@ import 'package:ffmpegpp_gui/widgets/glass_panel.dart';
 import 'package:ffmpegpp_gui/widgets/liquid_glass_mobile_nav.dart';
 import 'package:ffmpegpp_gui/widgets/mobile_glass_pill.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+
+// Match material_ui's own Tooltip, including explicitly labeled actions whose
+// tooltip is excluded from semantics and cannot be found by the SDK finder.
+Finder _tooltip(String message) => find.byWidgetPredicate(
+  (widget) => widget is Tooltip && widget.message == message,
+  description: 'material_ui Tooltip with message $message',
+);
 
 Widget _host(AppState state, Widget child, {bool reduced = false}) =>
     ChangeNotifierProvider<AppState>.value(
@@ -17,9 +25,8 @@ Widget _host(AppState state, Widget child, {bool reduced = false}) =>
       child: MaterialApp(
         theme: AppTheme.dark(),
         builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(
-            context,
-          ).copyWith(disableAnimations: reduced, highContrast: reduced),
+          data: MediaQuery.of(context)
+              .copyWith(disableAnimations: reduced, highContrast: reduced),
           child: child!,
         ),
         home: child,
@@ -105,7 +112,7 @@ void main() {
         );
       }
     }
-    final zoom = find.byTooltip('Zoom in');
+    final zoom = _tooltip('Zoom in');
     final viewer = tester.widget<InteractiveViewer>(
       find.byType(InteractiveViewer),
     );
@@ -117,8 +124,8 @@ void main() {
       greaterThan(before),
     );
     // 三颗药丸在 390dp 宽屏内一行放下，无需横向滚动。
-    final back = tester.getRect(find.byTooltip('Back'));
-    final more = tester.getRect(find.byTooltip('More actions'));
+    final back = tester.getRect(_tooltip('Back'));
+    final more = tester.getRect(_tooltip('More actions'));
     expect(back.left, greaterThanOrEqualTo(0));
     expect(more.right, lessThanOrEqualTo(390));
     await tester.pumpWidget(const SizedBox.shrink());
@@ -129,7 +136,7 @@ void main() {
     tester,
   ) async {
     await openEditor(tester, reduced: true);
-    final toolbox = find.byTooltip('Toolbox');
+    final toolbox = _tooltip('Toolbox');
     await tester.ensureVisible(toolbox);
     await tester.tap(toolbox);
     await tester.pump();
@@ -139,6 +146,12 @@ void main() {
       matching: find.byType(GlassPanel),
     );
     expect(surface, findsOneWidget);
+    expect(
+      glass.InheritedGlassSurfaceStyle.maybeOf(
+        tester.element(find.text('Add Node')),
+      ),
+      glass.GlassSurfaceStyle.solid,
+    );
     expect(
       find.descendant(of: surface, matching: find.byType(BackdropFilter)),
       findsNothing,
@@ -162,12 +175,12 @@ void main() {
     await tester.tap(node);
     await tester.pump();
     final panel = find.ancestor(
-      of: find.byTooltip('Collapse (restore from the top bar)'),
+      of: _tooltip('Collapse (restore from the top bar)'),
       matching: find.byType(GlassPanel),
     );
     expect(panel, findsOneWidget);
     final toolbar = find.ancestor(
-      of: find.byTooltip('Back'),
+      of: _tooltip('Back'),
       matching: find.byType(MobileGlassPill),
     );
     expect(

@@ -161,9 +161,7 @@ class _CacheCleanupDialogState extends State<CacheCleanupDialog> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            zh
-                ? '选择要清理的内容。清理缓存会保留导入的图片与字体。'
-                : 'Choose what to remove. Cache cleanup keeps your imported images and fonts.',
+            zh ? '选择要清理的内容。清理缓存会保留导入的图片与字体。' : 'Choose what to remove. Cache cleanup keeps your imported images and fonts.',
             style: TextStyle(color: scheme.onSurfaceVariant),
           ),
           const SizedBox(height: 16),
@@ -171,9 +169,7 @@ class _CacheCleanupDialogState extends State<CacheCleanupDialog> {
             key: const ValueKey('cache-cleanup-caches'),
             icon: Icons.cleaning_services_outlined,
             title: zh ? '清理缓存' : 'Clear cache',
-            description: zh
-                ? '缩略图、帧预览、闲置的媒体导入副本和图片内存缓存。仍被项目或队列引用的文件会保留。'
-                : 'Thumbnails, frame previews, unused media import copies and image memory cache. Files used by projects or the queue are kept.',
+            description: zh ? '缩略图、帧预览、闲置的媒体导入副本和图片内存缓存。仍被项目或队列引用的文件会保留。' : 'Thumbnails, frame previews, unused media import copies and image memory cache. Files used by projects or the queue are kept.',
             onTap: () => _run(CacheCleanupScope.caches),
           ),
           const SizedBox(height: 10),
@@ -189,10 +185,13 @@ class _CacheCleanupDialogState extends State<CacheCleanupDialog> {
         ],
       );
       actions = [
-        TextButton(
-          key: const ValueKey('cache-cleanup-cancel'),
-          onPressed: () => Navigator.pop(context),
-          child: Text(zh ? '取消' : 'Cancel'),
+        AppDialogAction(
+          role: AppDialogActionRole.cancel,
+          child: TextButton(
+            key: const ValueKey('cache-cleanup-cancel'),
+            onPressed: () => Navigator.pop(context),
+            child: Text(zh ? '取消' : 'Cancel'),
+          ),
         ),
       ];
     }
@@ -204,7 +203,9 @@ class _CacheCleanupDialogState extends State<CacheCleanupDialog> {
         constraints: const BoxConstraints(maxWidth: 460),
         insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
         title: Text(title),
-        content: content,
+        content: result == null
+            ? content
+            : Semantics(liveRegion: true, child: content),
         actions: actions,
       ),
     );
@@ -230,7 +231,7 @@ class _CleanupChoice extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     return Material(
-      color: scheme.surfaceContainerHighest.withAlpha(110),
+      color: scheme.surfaceContainerHighest,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
         side: BorderSide(color: scheme.outlineVariant.withAlpha(120)),

@@ -8,7 +8,7 @@ abstract final class SettingsTypography {
     height: 1.4,
   );
 
-  static const description = TextStyle(fontSize: 10.5, height: 1.4);
+  static const description = TextStyle(fontSize: 11, height: 1.4);
 }
 
 /// A group heading outside its card, with optional contextual actions.

@@ -1,3 +1,8 @@
+import 'dart:math' as math;
+
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassAccessibilityData;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -65,7 +70,9 @@ Future<T?> showAnimatedMenu<T>({
         to: Navigator.of(context).context,
       ),
       barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-      reduceMotion: MediaQuery.disableAnimationsOf(context),
+      reduceMotion:
+          MediaQuery.disableAnimationsOf(context) ||
+          GlassAccessibilityData.of(context).reduceMotion,
     ),
   );
 }
@@ -131,7 +138,8 @@ class _AnimatedMenuRoute<T> extends PopupRoute<T> {
     final routeContext = navigator?.context;
     return routeContext == null
         ? reduceMotion
-        : MediaQuery.disableAnimationsOf(routeContext);
+        : MediaQuery.disableAnimationsOf(routeContext) ||
+              GlassAccessibilityData.of(routeContext).reduceMotion;
   }
 
   bool _settleScheduled = false;
@@ -180,9 +188,50 @@ class _AnimatedMenuRoute<T> extends PopupRoute<T> {
       width: width,
       onSelected: (v) => Navigator.of(context).pop(v),
     );
+    final media = MediaQuery.of(context);
+    final avoidInsets = EdgeInsets.fromLTRB(
+      math.max(media.padding.left, media.viewInsets.left),
+      math.max(media.padding.top, media.viewInsets.top),
+      math.max(media.padding.right, media.viewInsets.right),
+      math.max(media.padding.bottom, media.viewInsets.bottom),
+    );
     return CustomSingleChildLayout(
-      delegate: _MenuLayoutDelegate(position: position, screenSize: screenSize),
-      child: capturedThemes.wrap(menu),
+      delegate: _MenuLayoutDelegate(
+        position: position,
+        screenSize: screenSize,
+        avoidInsets: avoidInsets,
+      ),
+      child: capturedThemes.wrap(
+        Semantics(
+          scopesRoute: true,
+          explicitChildNodes: true,
+          child: FocusScope(
+            child: FocusTraversalGroup(
+              policy: WidgetOrderTraversalPolicy(),
+              child: Shortcuts(
+                shortcuts: const <ShortcutActivator, Intent>{
+                  SingleActivator(LogicalKeyboardKey.arrowDown):
+                      NextFocusIntent(),
+                  SingleActivator(LogicalKeyboardKey.arrowUp):
+                      PreviousFocusIntent(),
+                  SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
+                },
+                child: Actions(
+                  actions: <Type, Action<Intent>>{
+                    DismissIntent: CallbackAction<DismissIntent>(
+                      onInvoke: (_) {
+                        Navigator.of(context).maybePop();
+                        return null;
+                      },
+                    ),
+                  },
+                  child: menu,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -193,7 +242,8 @@ class _AnimatedMenuRoute<T> extends PopupRoute<T> {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    if (MediaQuery.disableAnimationsOf(context)) {
+    if (MediaQuery.disableAnimationsOf(context) ||
+        GlassAccessibilityData.of(context).reduceMotion) {
       if (controller?.isAnimating == true && !_settleScheduled) {
         _settleScheduled = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -237,10 +287,15 @@ class _AnimatedMenuRoute<T> extends PopupRoute<T> {
 
 /// 菜单定位：优先在点击点右下展开，空间不足时翻转到左/上，并留 8px 边距。
 class _MenuLayoutDelegate extends SingleChildLayoutDelegate {
-  _MenuLayoutDelegate({required this.position, required this.screenSize});
+  _MenuLayoutDelegate({
+    required this.position,
+    required this.screenSize,
+    required this.avoidInsets,
+  });
 
   final Offset position;
   final Size screenSize;
+  final EdgeInsets avoidInsets;
 
   static const double _margin = 8;
 
@@ -248,31 +303,39 @@ class _MenuLayoutDelegate extends SingleChildLayoutDelegate {
   BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
     return BoxConstraints.loose(
       Size(
-        constraints.maxWidth - _margin * 2,
-        constraints.maxHeight - _margin * 2,
+        math.max(
+          0,
+          constraints.maxWidth - avoidInsets.horizontal - _margin * 2,
+        ),
+        math.max(0, constraints.maxHeight - avoidInsets.vertical - _margin * 2),
       ),
     );
   }
 
   @override
   Offset getPositionForChild(Size size, Size childSize) {
+    final left = avoidInsets.left + _margin;
+    final top = avoidInsets.top + _margin;
+    final right = math.max(
+      left,
+      size.width - avoidInsets.right - _margin - childSize.width,
+    );
+    final bottom = math.max(
+      top,
+      size.height - avoidInsets.bottom - _margin - childSize.height,
+    );
     var x = position.dx;
     var y = position.dy;
-    if (x + childSize.width > size.width - _margin) {
-      x = (position.dx - childSize.width).clamp(_margin, size.width - _margin);
-    }
-    if (y + childSize.height > size.height - _margin) {
-      y = (position.dy - childSize.height).clamp(
-        _margin,
-        size.height - _margin,
-      );
-    }
-    return Offset(x, y);
+    if (x > right) x -= childSize.width;
+    if (y > bottom) y -= childSize.height;
+    return Offset(x.clamp(left, right), y.clamp(top, bottom));
   }
 
   @override
   bool shouldRelayout(_MenuLayoutDelegate old) =>
-      old.position != position || old.screenSize != screenSize;
+      old.position != position ||
+      old.screenSize != screenSize ||
+      old.avoidInsets != avoidInsets;
 }
 
 class _AnimatedMenuBody<T> extends StatelessWidget {
@@ -303,6 +366,7 @@ class _AnimatedMenuBody<T> extends StatelessWidget {
       radius = themeShape.borderRadius as BorderRadius;
     }
     // 条目列表先单独构造：下面按 width 决定是否再套一层 IntrinsicWidth。
+    final focusEntry = items.where((entry) => entry.enabled).firstOrNull;
     final list = SingleChildScrollView(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Column(
@@ -317,7 +381,11 @@ class _AnimatedMenuBody<T> extends StatelessWidget {
                 color: scheme.outlineVariant.withAlpha(90),
               )
             else
-              _MenuRow<T>(item: item, onSelected: onSelected),
+              _MenuRow<T>(
+                item: item,
+                onSelected: onSelected,
+                autofocus: identical(item, focusEntry),
+              ),
         ],
       ),
     );
@@ -328,7 +396,10 @@ class _AnimatedMenuBody<T> extends StatelessWidget {
     // 右键 / 更多菜单与下拉浮层共用同一套材质（设置 → 下拉菜单外观）：
     // 选「液态 / 毛玻璃」时为着色玻璃菜单，「主题 / 灰色」仍是实色。
     // 仅移动端：桌面端右键菜单保持原来的主题实色面板。
-    final appearance = !isMobilePlatform || MediaQuery.highContrastOf(context)
+    final appearance =
+        !isMobilePlatform ||
+            MediaQuery.highContrastOf(context) ||
+            GlassAccessibilityData.of(context).reduceTransparency
         ? 'theme'
         : context.select<AppState?, String>(
             (s) => s?.config.dropdownAppearance ?? 'theme',
@@ -338,7 +409,7 @@ class _AnimatedMenuBody<T> extends StatelessWidget {
       return ConstrainedBox(
         constraints: constraints,
         child: Material(
-          color: popupTheme.color ?? scheme.surface,
+          color: (popupTheme.color ?? scheme.surface).withAlpha(255),
           elevation: popupTheme.elevation ?? 8,
           borderRadius: radius,
           clipBehavior: Clip.antiAlias,
@@ -417,22 +488,34 @@ class _SettledGlassState extends State<_SettledGlass> {
 }
 
 class _MenuRow<T> extends StatelessWidget {
-  const _MenuRow({required this.item, required this.onSelected});
+  const _MenuRow({
+    required this.item,
+    required this.onSelected,
+    required this.autofocus,
+  });
 
   final AnimatedMenuEntry<T> item;
   final ValueChanged<T?> onSelected;
+  final bool autofocus;
 
   @override
   Widget build(BuildContext context) {
     final row = ConstrainedBox(
-      constraints: BoxConstraints(minHeight: item.height),
+      constraints: BoxConstraints(
+        minHeight: math.max(item.height, isMobilePlatform ? 44 : 28),
+      ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        child: Align(alignment: Alignment.centerLeft, child: item.child),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        child: Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: item.child,
+        ),
       ),
     );
     if (!item.enabled) return row;
     return AppControl(
+      autofocus: autofocus,
+      borderRadius: BorderRadius.circular(8),
       onTap: () {
         if (item.onTap != null) {
           item.onTap!();

@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -12,6 +14,7 @@ import '../providers/app_state.dart';
 import '../services/directory_picker.dart';
 import '../services/fppx2_service.dart';
 import '../services/quick_config_pipeline.dart';
+import '../theme/app_design_tokens.dart';
 import '../theme/app_semantic_colors.dart';
 import '../theme/app_strings.dart';
 import '../widgets/adaptive_top_bar.dart';
@@ -179,7 +182,7 @@ class ProjectPageState extends State<ProjectPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final clr = theme.colorScheme.outline;
+    final clr = theme.colorScheme.onSurfaceVariant;
     final scheme = theme.colorScheme;
 
     // 只在媒体库相关状态变化时重建（视频/容器数量、探测状态、语言），
@@ -254,20 +257,21 @@ class ProjectPageState extends State<ProjectPage> {
                                 color: scheme.onSurface,
                               ),
                               decoration: InputDecoration(
+                                labelText: s.searchVideos,
                                 hintText: s.searchVideos,
                                 hintStyle: TextStyle(
-                                  color: scheme.outline,
+                                  color: scheme.onSurfaceVariant,
                                   fontSize: 14,
                                 ),
                                 border: InputBorder.none,
                                 prefixIcon: AppIcon(
                                   Icons.search,
                                   size: 18,
-                                  color: scheme.outline,
+                                  color: scheme.onSurfaceVariant,
                                 ),
                                 prefixIconConstraints: const BoxConstraints(
-                                  minWidth: 36,
-                                  minHeight: 36,
+                                  minWidth: AppDesignTokens.minimumTouchTarget,
+                                  minHeight: AppDesignTokens.minimumTouchTarget,
                                 ),
                               ),
                               onChanged: (v) =>
@@ -379,26 +383,23 @@ class ProjectPageState extends State<ProjectPage> {
     Key key = const ValueKey('project_add_files'),
     bool compact = false,
   }) {
-    const radius = 16.0;
-    return GlassPanel(
-      radius: radius,
-      style: compact ? state.config.pillStyle : state.config.menuStyle,
-      child: OutlinedButton.icon(
-        key: key,
-        onPressed: () => _pick(state),
-        style: OutlinedButton.styleFrom(
-          foregroundColor: scheme.onSurface,
-          backgroundColor: Colors.transparent,
-          side: BorderSide.none,
-          shape: const RoundedRectangleBorder(
-            borderRadius: BorderRadius.all(Radius.circular(radius)),
-          ),
-          minimumSize: const Size(0, 48),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+    return FilledButton.icon(
+      key: key,
+      onPressed: () => _pick(state),
+      style: FilledButton.styleFrom(
+        foregroundColor: scheme.onPrimary,
+        backgroundColor: scheme.primary,
+        minimumSize: const Size(0, AppDesignTokens.minimumTouchTarget),
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? AppDesignTokens.spacing12 : AppDesignTokens.spacing16,
+          vertical: AppDesignTokens.spacing12,
         ),
-        icon: const AppIcon(Icons.add, size: 20),
-        label: Text(s.addVideo, textAlign: TextAlign.center),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
+        ),
       ),
+      icon: const AppIcon(Icons.add, size: 20),
+      label: Text(s.addVideo, textAlign: TextAlign.center),
     );
   }
 
@@ -764,7 +765,7 @@ class ProjectPageState extends State<ProjectPage> {
                       s.dragDropHint,
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: clr.withAlpha(170),
+                        color: scheme.onSurfaceVariant,
                       ),
                     ),
                   ],
@@ -798,7 +799,26 @@ class ProjectPageState extends State<ProjectPage> {
 
     if (totalCount == 0 && query.isNotEmpty) {
       return Center(
-        child: Text(s.noMatch, style: TextStyle(fontSize: 14, color: clr)),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(AppDesignTokens.spacing24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(s.noMatch, textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: clr)),
+              const SizedBox(height: AppDesignTokens.spacing12),
+              TextButton.icon(
+                key: const ValueKey('project_clear_search'),
+                onPressed: () => setState(() {
+                  _searchQuery = '';
+                  _searchController.clear();
+                }),
+                icon: const AppIcon(Icons.search_off),
+                label: Text(s.isZh ? '清除搜索' : 'Clear Search'),
+              ),
+            ],
+          ),
+        ),
       );
     }
 
@@ -952,27 +972,36 @@ class ProjectPageState extends State<ProjectPage> {
     required VoidCallback onLongPress,
     required VoidCallback onTap,
   }) {
-    return GestureDetector(
-      onLongPress: onLongPress,
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: AnimatedContainer(
-        duration: MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : const Duration(milliseconds: 160),
-        curve: Curves.easeOut,
-        padding: const EdgeInsets.all(2),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? scheme.primaryContainer.withAlpha(80)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: isSelected ? scheme.primary : Colors.transparent,
-            width: 2,
+    final s = AppStrings.of(context.read<AppState>().config.language);
+    final selectLabel = s.isZh ? '选择项目' : 'Select item';
+    return Semantics(
+      selected: _selectionMode ? isSelected : null,
+      customSemanticsActions: {CustomSemanticsAction(label: selectLabel): onLongPress},
+      child: CallbackShortcuts(
+        bindings: {const SingleActivator(LogicalKeyboardKey.space, shift: true): onLongPress},
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onLongPress: onLongPress,
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(AppDesignTokens.cardRadius),
+            child: AnimatedContainer(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero : const Duration(milliseconds: 160),
+              curve: Curves.easeOut,
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                color: isSelected ? scheme.primaryContainer.withAlpha(80) : Colors.transparent,
+                borderRadius: BorderRadius.circular(AppDesignTokens.cardRadius),
+                border: Border.all(
+                  color: isSelected ? scheme.primary : Colors.transparent,
+                  width: 2,
+                ),
+              ),
+              child: child,
+            ),
           ),
         ),
-        child: child,
       ),
     );
   }
@@ -1805,7 +1834,7 @@ class ProjectPageState extends State<ProjectPage> {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
           child: SingleChildScrollView(
-            child: GlassPanel(
+            child: GlassPanel.floating(
               radius: 22,
               blur: 16,
               // Ink must paint above the glass decoration, not behind it.

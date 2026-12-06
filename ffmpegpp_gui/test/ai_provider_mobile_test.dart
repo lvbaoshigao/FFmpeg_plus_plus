@@ -11,6 +11,7 @@ import 'package:ffmpegpp_gui/models/models.dart';
 import 'package:ffmpegpp_gui/pages/ai_settings_mobile.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/theme/app_control_size.dart';
+import 'package:ffmpegpp_gui/theme/app_design_tokens.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/widgets/brand_logo.dart';
 import 'package:ffmpegpp_gui/widgets/liquid_glass_mobile_nav.dart';
@@ -30,6 +31,18 @@ Widget _harness(AppState state, Widget child) =>
         home: Scaffold(body: child),
       ),
     );
+
+double _contrastRatio(Color foreground, Color background) {
+  final foregroundLuminance = foreground.computeLuminance();
+  final backgroundLuminance = background.computeLuminance();
+  final lighter = foregroundLuminance > backgroundLuminance
+      ? foregroundLuminance
+      : backgroundLuminance;
+  final darker = foregroundLuminance < backgroundLuminance
+      ? foregroundLuminance
+      : backgroundLuminance;
+  return (lighter + 0.05) / (darker + 0.05);
+}
 
 /// 消化 ConfigService.update 的 400ms 防抖保存 Timer，
 /// 避免测试收尾报「Pending timers」。
@@ -120,12 +133,22 @@ void main() {
           FocusManager.instance.primaryFocus?.unfocus();
           await tester.pumpAndSettle();
           final fields = find.byType(TextField);
-          final inputColor = tester
-              .widget<TextField>(fields.first)
-              .style!
-              .color!;
-          expect(inputColor.r, closeTo(inputColor.g, 1 / 255));
-          expect(inputColor.g, closeTo(inputColor.b, 1 / 255));
+          final input = tester.widget<TextField>(fields.first);
+          final inputColor = input.style!.color!;
+          final inputFill = input.decoration!.fillColor!;
+          final inputScheme = Theme.of(
+            tester.element(fields.first),
+          ).colorScheme;
+          expect(
+            inputColor,
+            AppDesignTokens.primaryText(inputScheme.brightness),
+          );
+          expect(inputColor, inputScheme.onSurface);
+          expect(inputFill, AppDesignTokens.input(inputScheme.brightness));
+          expect(
+            _contrastRatio(inputColor, inputFill),
+            greaterThanOrEqualTo(4.5),
+          );
           final nameHeight = tester.getSize(fields.at(0)).height;
           final keyHeight = tester.getSize(fields.at(1)).height;
           expect(nameHeight, greaterThanOrEqualTo(AppControlSize.large.height));

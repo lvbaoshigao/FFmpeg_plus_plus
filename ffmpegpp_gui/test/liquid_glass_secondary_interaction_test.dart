@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show Tristate;
 
 import 'package:ffmpegpp_gui/models/models.dart';
 import 'package:ffmpegpp_gui/pages/ai_settings_mobile.dart';
@@ -7,9 +8,11 @@ import 'package:ffmpegpp_gui/platform/app_platform.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/services/config_service.dart';
 import 'package:ffmpegpp_gui/services/quick_config_storage.dart';
+import 'package:ffmpegpp_gui/theme/app_glass_theme.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/widgets/liquid_glass_mobile_nav.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -61,16 +64,48 @@ class _SecondaryState extends AppState {
 
 Finder get _bar => find.byType(AppLiquidTabBar);
 
-Finder _tab(int index) =>
-    find.descendant(of: _bar, matching: find.byKey(ValueKey('app-tab-$index')));
+Finder _tab(int index) {
+  final item = (_bar.evaluate().single.widget as AppLiquidTabBar).items[index];
+  return find.descendant(
+    of: _bar,
+    matching: find.bySemanticsLabel(item.semanticLabel ?? item.label!),
+  );
+}
 
-Finder get _selection => find.descendant(
+Finder get _libraryBar => find.descendant(
   of: _bar,
-  matching: find.byKey(const ValueKey('app-tab-selection')),
+  matching: find.byKey(const ValueKey('app-library-glass-tab-bar')),
 );
 
-Finder get _lens =>
-    find.descendant(of: _bar, matching: find.byType(RawMagnifier));
+Finder get _indicator => find.descendant(
+  of: _libraryBar,
+  matching: find.byWidgetPredicate(
+    (widget) => widget is glass.AnimatedGlassIndicator && widget.paintGlass,
+  ),
+);
+
+Rect _paintedTabRect(WidgetTester tester, int index) {
+  final box = tester.renderObject<RenderBox>(_tab(index));
+  return MatrixUtils.transformRect(
+    box.getTransformTo(null),
+    Offset.zero & box.size,
+  );
+}
+
+void _expectSelected(WidgetTester tester, int index) {
+  final count = tester.widget<AppLiquidTabBar>(_bar).items.length;
+  for (var tab = 0; tab < count; tab++) {
+    expect(_tab(tab), findsOneWidget);
+    expect(
+      tester
+          .getSemantics(_tab(tab))
+          .getSemanticsData()
+          .flagsCollection
+          .isSelected,
+      tab == index ? Tristate.isTrue : Tristate.isFalse,
+    );
+  }
+}
 
 Finder get _basic => find.byKey(const ValueKey('ai_provider_config'));
 Finder get _models => find.byKey(const ValueKey('ai_provider_models'));
@@ -122,7 +157,7 @@ Future<_SecondaryState> _mount(
               highContrast: false,
               textScaler: TextScaler.noScaling,
             ),
-            child: child!,
+            child: AppGlassTheme(child: child!),
           ),
           home: Scaffold(body: child),
         ),
@@ -137,8 +172,11 @@ Future<_SecondaryState> _mount(
   });
   await tester.pumpAndSettle();
   expect(_bar, findsOneWidget);
-  expect(_selection, findsOneWidget);
-  expect(_lens, findsNothing);
+  expect(_libraryBar, findsOneWidget);
+  expect(_indicator, findsOneWidget);
+  expect(tester.widget<glass.AnimatedGlassIndicator>(_indicator).thickness, 0);
+  expect(find.byType(RawMagnifier), findsNothing);
+  _expectSelected(tester, tester.widget<AppLiquidTabBar>(_bar).currentIndex);
   expect(tester.takeException(), isNull);
   return state;
 }
@@ -152,29 +190,27 @@ Future<void> _holdAndRelease(
 }) async {
   expect(tester.widget<AppLiquidTabBar>(_bar).currentIndex, from);
   final originalBar = tester.getRect(_bar);
-  final restingSelection = tester.getSize(_selection);
+  final restingTab = _paintedTabRect(tester, to);
   final gesture = await tester.startGesture(tester.getCenter(_tab(to)));
   try {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 40));
-    expect(_lens, findsOneWidget);
-    final earlyScale = tester.widget<RawMagnifier>(_lens).magnificationScale;
-    expect(earlyScale, greaterThan(1));
+    final early = tester.widget<glass.AnimatedGlassIndicator>(_indicator);
+    expect(early.thickness, greaterThan(0));
 
     await tester.pump(const Duration(milliseconds: 120));
-    final heldLens = tester.widget<RawMagnifier>(_lens);
-    expect(heldLens.magnificationScale, greaterThan(earlyScale + 0.005));
-    expect(heldLens.magnificationScale, lessThanOrEqualTo(1.30));
-    expect(
-      tester.getSize(_selection).width,
-      greaterThan(restingSelection.width),
-    );
-    expect(
-      tester.getSize(_selection).height,
-      greaterThan(restingSelection.height),
-    );
+    final held = tester.widget<glass.AnimatedGlassIndicator>(_indicator);
+    expect(held.thickness, greaterThan(early.thickness));
+    expect(held.thickness, lessThanOrEqualTo(1.1));
+    final paintedTab = _paintedTabRect(tester, to);
+    expect(paintedTab.width, greaterThan(restingTab.width));
+    expect(paintedTab.height, greaterThan(restingTab.height));
+    expect(paintedTab.width / restingTab.width, lessThan(1.10));
     expect(tester.getRect(_bar), originalBar);
-    expect(tester.widget<AppLiquidTabBar>(_bar).currentIndex, from);
+    // The official bar accepts a standard tap on down; release only settles
+    // its lens. The application page and its local draft remain mounted.
+    expect(tester.widget<AppLiquidTabBar>(_bar).currentIndex, to);
+    _expectSelected(tester, to);
     whileHeld();
   } finally {
     // 160ms exercises pointer pressure without crossing the long-press timeout.
@@ -182,24 +218,95 @@ Future<void> _holdAndRelease(
   }
   await tester.pumpAndSettle();
   expect(tester.widget<AppLiquidTabBar>(_bar).currentIndex, to);
-  expect(_lens, findsNothing);
+  expect(
+    tester.widget<glass.AnimatedGlassIndicator>(_indicator).thickness,
+    closeTo(0, 0.001),
+  );
+  expect(find.byType(RawMagnifier), findsNothing);
+  _expectSelected(tester, to);
   expect(tester.getRect(_bar), originalBar);
-  expect(
-    tester.getSize(_selection).width,
-    closeTo(restingSelection.width, 0.1),
-  );
-  expect(
-    tester.getSize(_selection).height,
-    closeTo(restingSelection.height, 0.1),
-  );
+  final releasedTab = _paintedTabRect(tester, to);
+  expect(releasedTab.width, closeTo(restingTab.width, 0.1));
+  expect(releasedTab.height, closeTo(restingTab.height, 0.1));
   afterRelease();
   expect(tester.takeException(), isNull);
 }
 
 void main() {
+  testWidgets(
+    'secondary tabs submit once on press and reconcile intercepted selections',
+    (tester) async {
+      var selected = 0;
+      var intercept = false;
+      final requests = <int>[];
+      final interceptions = <int>[];
+      late StateSetter refresh;
+      await _mount(
+        tester,
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          child: StatefulBuilder(
+            builder: (context, setState) {
+              refresh = setState;
+              return AppLiquidTabBar(
+                items: const [
+                  LiquidGlassTabItem(icon: Icon(Icons.tune), label: 'Basic'),
+                  LiquidGlassTabItem(
+                    icon: Icon(Icons.widgets),
+                    label: 'Models',
+                  ),
+                ],
+                currentIndex: selected,
+                onTap: (index) {
+                  requests.add(index);
+                  setState(() => selected = index);
+                },
+                onTapIntercept: (index) {
+                  interceptions.add(index);
+                  return intercept && index == 1;
+                },
+              );
+            },
+          ),
+        ),
+      );
+      await _holdAndRelease(
+        tester,
+        from: 0,
+        to: 1,
+        whileHeld: () => expect(requests, [1]),
+        afterRelease: () => expect(requests, [1]),
+      );
+      await _holdAndRelease(
+        tester,
+        from: 1,
+        to: 0,
+        whileHeld: () => expect(requests, [1, 0]),
+        afterRelease: () => expect(requests, [1, 0]),
+      );
+      refresh(() => intercept = true);
+      await tester.pump();
+      final gesture = await tester.startGesture(tester.getCenter(_tab(1)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 160));
+      expect(requests, [1, 0]);
+      _expectSelected(tester, 0);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(requests, [1, 0]);
+      expect(interceptions, [1, 0, 1]);
+      _expectSelected(tester, 0);
+      expect(
+        tester.widget<glass.AnimatedGlassIndicator>(_indicator).alignment,
+        Alignment.centerLeft,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   for (final side in ['left', 'right']) {
     testWidgets(
-      'compact config tabs grow on hold and switch content on release, $side handed',
+      'compact config tabs lift on hold and switch content on press, $side handed',
       (tester) async {
         final state = await _mount(
           tester,
@@ -221,8 +328,11 @@ void main() {
         } else {
           expect(rect.right, closeTo(390 - margin, 0.1));
         }
-        expect(find.text('Nodes'), findsOneWidget);
-        expect(find.text('Quick'), findsOneWidget);
+        expect(find.text('Nodes'), findsWidgets);
+        expect(find.text('Quick'), findsWidgets);
+        expect(find.bySemanticsLabel('Nodes'), findsOneWidget);
+        expect(find.bySemanticsLabel('Quick'), findsOneWidget);
+        expect(tester.getSize(_tab(0)).height, greaterThanOrEqualTo(44));
         expect(find.text('No configs yet'), findsOneWidget);
 
         await _holdAndRelease(
@@ -230,8 +340,8 @@ void main() {
           from: 0,
           to: 1,
           whileHeld: () {
-            expect(find.text('No configs yet'), findsOneWidget);
-            expect(find.text('No quick configs yet'), findsNothing);
+            expect(find.text('No quick configs yet'), findsOneWidget);
+            expect(find.text('No configs yet'), findsNothing);
           },
           afterRelease: () {
             expect(find.text('No quick configs yet'), findsOneWidget);
@@ -242,8 +352,7 @@ void main() {
           tester,
           from: 1,
           to: 0,
-          whileHeld: () =>
-              expect(find.text('No quick configs yet'), findsOneWidget),
+          whileHeld: () => expect(find.text('No configs yet'), findsOneWidget),
           afterRelease: () =>
               expect(find.text('No configs yet'), findsOneWidget),
         );
@@ -276,7 +385,7 @@ void main() {
         tester,
         from: 0,
         to: 1,
-        whileHeld: () => expect(_basic, findsOneWidget),
+        whileHeld: () => expect(_models, findsOneWidget),
         afterRelease: () {
           expect(_models, findsOneWidget);
           expect(_basic, findsNothing);
@@ -298,7 +407,7 @@ void main() {
         tester,
         from: 1,
         to: 0,
-        whileHeld: () => expect(_models, findsOneWidget),
+        whileHeld: () => expect(_basic, findsOneWidget),
         afterRelease: () {
           expect(_basic, findsOneWidget);
           expect(_models, findsNothing);
@@ -351,7 +460,7 @@ void main() {
         tester,
         from: 1,
         to: 0,
-        whileHeld: () => expect(_models, findsOneWidget),
+        whileHeld: () => expect(_basic, findsOneWidget),
         afterRelease: () => expect(_basic, findsOneWidget),
       );
       await tester.ensureVisible(_nameField);
@@ -362,7 +471,7 @@ void main() {
         tester,
         from: 0,
         to: 1,
-        whileHeld: () => expect(_basic, findsOneWidget),
+        whileHeld: () => expect(_models, findsOneWidget),
         afterRelease: () {
           expect(_models, findsOneWidget);
           expect(
@@ -381,7 +490,7 @@ void main() {
         tester,
         from: 1,
         to: 0,
-        whileHeld: () => expect(_models, findsOneWidget),
+        whileHeld: () => expect(_basic, findsOneWidget),
         afterRelease: () => expect(
           tester.widget<TextField>(_nameField).controller!.text,
           'Desktop draft',

@@ -1,4 +1,5 @@
 import 'package:ffmpegpp_gui/theme/app_accent_surface.dart';
+import 'package:ffmpegpp_gui/theme/app_design_tokens.dart';
 import 'package:ffmpegpp_gui/theme/app_neutral_surface.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/widgets/app_alert_dialog.dart';
@@ -13,6 +14,14 @@ Finder _dialogSurface() => find.descendant(
   ),
 );
 
+double _contrast(Color foreground, Color background) {
+  final first = foreground.computeLuminance();
+  final second = background.computeLuminance();
+  return first > second
+      ? (first + 0.05) / (second + 0.05)
+      : (second + 0.05) / (first + 0.05);
+}
+
 void main() {
   group('AppTheme dialog visuals', () {
     test(
@@ -24,7 +33,11 @@ void main() {
           final radius = shape.borderRadius.resolve(TextDirection.ltr).topLeft;
 
           expect(radius, const Radius.circular(28));
-          expect(dialog.backgroundColor!.a, greaterThan(0.9));
+          expect(
+            dialog.backgroundColor,
+            AppDesignTokens.contentHigh(theme.brightness),
+          );
+          expect(dialog.backgroundColor!.a, 1);
           expect(dialog.surfaceTintColor, Colors.transparent);
           expect(dialog.titleTextStyle!.fontSize, greaterThanOrEqualTo(18));
           expect(
@@ -84,20 +97,33 @@ void main() {
       },
     );
 
-    test('dark glass modal chrome stays neutral without a warm cast', () {
-      for (final effect in ['liquid', 'blur']) {
-        final theme = AppTheme.dark(glassEffect: effect);
-        final surface = theme.dialogTheme.backgroundColor!;
-        expect(surface.r, surface.g);
-        expect(surface.g, surface.b);
-        expect(surface.a, lessThan(1));
-        final rim =
-            (theme.dialogTheme.shape! as RoundedRectangleBorder).side.color;
-        expect(rim.r, rim.g);
-        expect(rim.g, rim.b);
-        expect(theme.datePickerTheme.backgroundColor, surface);
-        expect(theme.timePickerTheme.backgroundColor, surface);
-        expect(theme.bottomSheetTheme.backgroundColor, surface);
+    test('modal content uses opaque semantic roles in both appearances', () {
+      for (final brightness in Brightness.values) {
+        for (final effect in ['liquid', 'blur', 'none']) {
+          final theme = brightness == Brightness.dark
+              ? AppTheme.dark(glassEffect: effect)
+              : AppTheme.light(glassEffect: effect);
+          final surface = theme.dialogTheme.backgroundColor!;
+          expect(surface, AppDesignTokens.contentHigh(brightness));
+          expect(surface.a, 1);
+          final rim =
+              (theme.dialogTheme.shape! as RoundedRectangleBorder).side.color;
+          expect(
+            rim,
+            brightness == Brightness.dark
+                ? Colors.white.withAlpha(36)
+                : theme.colorScheme.outlineVariant.withAlpha(145),
+          );
+          expect(theme.datePickerTheme.backgroundColor, surface);
+          expect(theme.timePickerTheme.backgroundColor, surface);
+          expect(theme.bottomSheetTheme.backgroundColor, surface);
+          for (final textColor in [
+            theme.dialogTheme.titleTextStyle!.color!,
+            theme.dialogTheme.contentTextStyle!.color!,
+          ]) {
+            expect(_contrast(textColor, surface), greaterThanOrEqualTo(4.5));
+          }
+        }
       }
       const control = AppNeutralSurface.darkControl;
       expect(control.r, control.g);
@@ -151,6 +177,17 @@ void main() {
         expect(
           find.text('Material platform: ${platform.name}'),
           findsOneWidget,
+        );
+        final material = tester.widget<Material>(_dialogSurface());
+        expect(material.color, AppDesignTokens.contentHigh(Brightness.dark));
+        expect(
+          find.descendant(
+            of: find.byType(AppAlertDialog),
+            matching: find.byWidgetPredicate(
+              (widget) => widget is BackdropFilter && widget.enabled,
+            ),
+          ),
+          findsNothing,
         );
         final dialog = tester.getRect(_dialogSurface());
         if (size.width <= 500) {
@@ -464,6 +501,17 @@ void main() {
           matching: find.byType(BackdropFilter),
         ),
         findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<BackdropFilter>(
+              find.descendant(
+                of: find.byType(AlertDialog),
+                matching: find.byType(BackdropFilter),
+              ),
+            )
+            .enabled,
+        isFalse,
       );
       await tester.ensureVisible(find.text('继续保存'));
       await tester.pumpAndSettle();

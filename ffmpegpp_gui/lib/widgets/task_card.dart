@@ -181,6 +181,7 @@ class TaskCard extends StatelessWidget {
         children: [
           AppControl(
             overlay: true,
+            selected: selected,
             borderRadius: BorderRadius.circular(12),
             onTap: onSelected != null
                 ? () => onSelected!(task.id)
@@ -196,190 +197,230 @@ class TaskCard extends StatelessWidget {
                 children: [
                   // 头部：缩略图、文件名/状态、操作按钮，以及当前详情模式的指示图标。
                   // 状态与剩余时间放在文件名下方，避免与操作按钮挤在同一行。
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      // 缩略图
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(6),
-                        child: _ThumbWidget(
-                          filepath: task.inputPath,
-                          ffmpeg: ffmpeg,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              task.filename,
-                              style: TextStyle(
-                                fontWeight: FontWeight.w600,
-                                color: clr,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final textScale =
+                          MediaQuery.textScalerOf(context).scale(14) / 14;
+                      // Keep the filename and status readable before exposing
+                      // task controls on a second, wrapping row.
+                      final separateActions =
+                          constraints.maxWidth / textScale < 560;
+                      final actions = <Widget>[
+                        if (task.status == TaskStatus.pending)
+                          IconButton(
+                            icon: AppIcon(
+                              Icons.play_circle_filled,
+                              color: scheme.primary,
+                              size: 22,
                             ),
-                            const SizedBox(height: 3),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 4,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                AppIcon(
-                                  _statusIcon,
-                                  size: 13,
-                                  color: _statusColor(scheme),
+                            tooltip: s.startProcessing,
+                            onPressed: () => context
+                                .read<AppState>()
+                                .processSingleTask(task.id),
+                          ),
+                        // 运行中的任务：暂停 + 停止。两个都是紧凑文字按钮，
+                        // 窄卡片或大字号时单独换行，避免挤掉文件名和状态。
+                        // 暂停走真实的进程冻结（见 AppState.pauseTask）：如果当前
+                        // 没有可冻结的进程，按钮会给出失败提示而不是假装暂停。
+                        if (task.status == TaskStatus.processing)
+                          TextButton.icon(
+                            icon: const AppIcon(Icons.pause, size: 14),
+                            label: Text(
+                              s.isZh ? '暂停' : 'Pause',
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                            onPressed: () => _togglePause(context),
+                            style: TextButton.styleFrom(
+                              foregroundColor: scheme.sem.info,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
+                              minimumSize: const Size(44, 44),
+                            ),
+                          ),
+                        if (task.status == TaskStatus.paused)
+                          TextButton.icon(
+                            icon: const AppIcon(Icons.play_arrow, size: 14),
+                            label: Text(
+                              s.isZh ? '继续' : 'Resume',
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                            onPressed: () => _togglePause(context),
+                            style: TextButton.styleFrom(
+                              foregroundColor: scheme.sem.success,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
+                              minimumSize: const Size(44, 44),
+                            ),
+                          ),
+                        if (task.status == TaskStatus.processing ||
+                            task.status == TaskStatus.paused)
+                          TextButton.icon(
+                            icon: const AppIcon(Icons.stop, size: 14),
+                            label: Text(
+                              s.isZh ? '停止' : 'Stop',
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                            onPressed: () =>
+                                context.read<AppState>().cancelTask(task.id),
+                            style: TextButton.styleFrom(
+                              foregroundColor: scheme.error,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
+                              minimumSize: const Size(44, 44),
+                            ),
+                          ),
+                        if (task.status == TaskStatus.completed &&
+                            task.outputOutcome != TaskOutputOutcome.none &&
+                            task.outputPath.isNotEmpty) ...[
+                          IconButton(
+                            icon: const AppIcon(Icons.folder_open, size: 18),
+                            tooltip: s.qOpenFolder,
+                            onPressed: () => ShellOpen.reveal(task.outputPath),
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 48,
+                              minHeight: 48,
+                            ),
+                          ),
+                          IconButton(
+                            icon: const AppIcon(
+                              Icons.play_circle_outline,
+                              size: 18,
+                            ),
+                            tooltip: s.qOpenFile,
+                            onPressed: () => ShellOpen.path(task.outputPath),
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 48,
+                              minHeight: 48,
+                            ),
+                          ),
+                        ],
+                        if (task.status == TaskStatus.cancelled ||
+                            task.status == TaskStatus.failed)
+                          IconButton(
+                            icon: AppIcon(
+                              Icons.delete_outline,
+                              size: 18,
+                              color: scheme.error,
+                            ),
+                            tooltip: s.isZh ? '移除任务' : 'Remove task',
+                            onPressed: () =>
+                                context.read<AppState>().removeTask(task.id),
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 48,
+                              minHeight: 48,
+                            ),
+                          ),
+                      ];
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              // 缩略图
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(6),
+                                child: _ThumbWidget(
+                                  filepath: task.inputPath,
+                                  ffmpeg: ffmpeg,
                                 ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  statusLabel(),
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: _statusColor(scheme),
-                                  ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      task.filename,
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                        color: clr,
+                                      ),
+                                      maxLines: separateActions ? 2 : 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 4,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: [
+                                        AppIcon(
+                                          _statusIcon,
+                                          size: 13,
+                                          color: _statusColor(scheme),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          statusLabel(),
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: _statusColor(scheme),
+                                          ),
+                                        ),
+                                        if (task.elapsed.isNotEmpty)
+                                          _chip(
+                                            Icons.timer_outlined,
+                                            '${s.qElapsed}: ${task.elapsed}',
+                                            scheme,
+                                          ),
+                                        // 只有后端提供真实剩余时间时才显示；图片等无进度
+                                        // 任务的默认 N/A/旧步骤值不占位，也不制造虚假预估。
+                                        if (TaskProgressDisplay.showsRemaining(
+                                          task,
+                                        )) ...[
+                                          const SizedBox(width: 8),
+                                          _chip(
+                                            Icons.timer_outlined,
+                                            '${s.remaining}: ${_dashIfNa(task.remaining, s.isZh)}',
+                                            scheme,
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ],
                                 ),
-                                if (task.elapsed.isNotEmpty)
-                                  _chip(
-                                    Icons.timer_outlined,
-                                    '${s.qElapsed}: ${task.elapsed}',
-                                    scheme,
-                                  ),
-                                // 只有后端提供真实剩余时间时才显示；图片等无进度
-                                // 任务的默认 N/A/旧步骤值不占位，也不制造虚假预估。
-                                if (TaskProgressDisplay.showsRemaining(
-                                  task,
-                                )) ...[
-                                  const SizedBox(width: 8),
-                                  _chip(
-                                    Icons.timer_outlined,
-                                    '${s.remaining}: ${_dashIfNa(task.remaining, s.isZh)}',
-                                    scheme,
-                                  ),
-                                ],
-                              ],
+                              ),
+                              if (!separateActions) ...actions,
+                              AppIcon(
+                                onSelected != null
+                                    ? selected
+                                          ? Icons.check_circle
+                                          : Icons.chevron_right
+                                    : sheet
+                                    ? Icons.open_in_new
+                                    : task.expanded
+                                    ? Icons.expand_less
+                                    : Icons.expand_more,
+                                size: 20,
+                                color: onSelected != null && selected
+                                    ? scheme.primary
+                                    : scheme.outline,
+                              ),
+                            ],
+                          ),
+                          if (separateActions && actions.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Align(
+                              alignment: AlignmentDirectional.centerEnd,
+                              child: Wrap(
+                                key: ValueKey('task-actions-${task.id}'),
+                                spacing: 4,
+                                runSpacing: 4,
+                                children: actions,
+                              ),
                             ),
                           ],
-                        ),
-                      ),
-                      if (task.status == TaskStatus.pending)
-                        IconButton(
-                          icon: AppIcon(
-                            Icons.play_circle_filled,
-                            color: scheme.primary,
-                            size: 22,
-                          ),
-                          tooltip: s.startProcessing,
-                          onPressed: () => context
-                              .read<AppState>()
-                              .processSingleTask(task.id),
-                        ),
-                      // 运行中的任务：暂停 + 停止。两个都是紧凑文字按钮，
-                      // 移动端卡片宽度有限，放在状态行右侧（不会挤掉文件名）。
-                      // 暂停走真实的进程冻结（见 AppState.pauseTask）：如果当前
-                      // 没有可冻结的进程，按钮会给出失败提示而不是假装暂停。
-                      if (task.status == TaskStatus.processing)
-                        TextButton.icon(
-                          icon: const AppIcon(Icons.pause, size: 14),
-                          label: Text(
-                            s.isZh ? '暂停' : 'Pause',
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                          onPressed: () => _togglePause(context),
-                          style: TextButton.styleFrom(
-                            foregroundColor: scheme.sem.info,
-                            padding: const EdgeInsets.symmetric(horizontal: 6),
-                          ),
-                        ),
-                      if (task.status == TaskStatus.paused)
-                        TextButton.icon(
-                          icon: const AppIcon(Icons.play_arrow, size: 14),
-                          label: Text(
-                            s.isZh ? '继续' : 'Resume',
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                          onPressed: () => _togglePause(context),
-                          style: TextButton.styleFrom(
-                            foregroundColor: scheme.sem.success,
-                            padding: const EdgeInsets.symmetric(horizontal: 6),
-                          ),
-                        ),
-                      if (task.status == TaskStatus.processing ||
-                          task.status == TaskStatus.paused)
-                        TextButton.icon(
-                          icon: const AppIcon(Icons.stop, size: 14),
-                          label: Text(
-                            s.isZh ? '停止' : 'Stop',
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                          onPressed: () =>
-                              context.read<AppState>().cancelTask(task.id),
-                          style: TextButton.styleFrom(
-                            foregroundColor: scheme.error,
-                            padding: const EdgeInsets.symmetric(horizontal: 6),
-                          ),
-                        ),
-                      if (task.status == TaskStatus.completed &&
-                          task.outputOutcome != TaskOutputOutcome.none &&
-                          task.outputPath.isNotEmpty) ...[
-                        IconButton(
-                          icon: const AppIcon(Icons.folder_open, size: 18),
-                          tooltip: s.qOpenFolder,
-                          onPressed: () => ShellOpen.reveal(task.outputPath),
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 48,
-                            minHeight: 48,
-                          ),
-                        ),
-                        IconButton(
-                          icon: const AppIcon(
-                            Icons.play_circle_outline,
-                            size: 18,
-                          ),
-                          tooltip: s.qOpenFile,
-                          onPressed: () => ShellOpen.path(task.outputPath),
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 48,
-                            minHeight: 48,
-                          ),
-                        ),
-                      ],
-                      if (task.status == TaskStatus.cancelled ||
-                          task.status == TaskStatus.failed)
-                        IconButton(
-                          icon: AppIcon(
-                            Icons.delete_outline,
-                            size: 18,
-                            color: scheme.error,
-                          ),
-                          tooltip: s.isZh ? '移除任务' : 'Remove task',
-                          onPressed: () =>
-                              context.read<AppState>().removeTask(task.id),
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 48,
-                            minHeight: 48,
-                          ),
-                        ),
-                      AppIcon(
-                        onSelected != null
-                            ? selected
-                                  ? Icons.check_circle
-                                  : Icons.chevron_right
-                            : sheet
-                            ? Icons.open_in_new
-                            : task.expanded
-                            ? Icons.expand_less
-                            : Icons.expand_more,
-                        size: 20,
-                        color: onSelected != null && selected
-                            ? scheme.primary
-                            : scheme.outline,
-                      ),
-                    ],
+                        ],
+                      );
+                    },
                   ),
                   // 无当前步骤进度时只表达处理中；暂停静态，完成固定满条。
                   if (task.status == TaskStatus.processing ||
@@ -995,12 +1036,16 @@ class TaskCard extends StatelessWidget {
     children: [
       AppIcon(icon, size: 12, color: scheme.outline),
       const SizedBox(width: 3),
-      Text(
-        text,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        // 11：这个 chip 总是紧挨着 11px 的状态文字/数值出现，10 会明显小一号
-        style: TextStyle(fontSize: kQueueFsLabel, color: scheme.outline),
+      Flexible(
+        child: Text(
+          text,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: kQueueFsLabel,
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
       ),
     ],
   );
@@ -1676,9 +1721,8 @@ class _StatsGrid extends StatelessWidget {
                     vertical: 9,
                   ),
                   decoration: BoxDecoration(
-                    color: AppNeutralSurface.card(
-                      scheme.brightness,
-                    ).withAlpha(40),
+                    color: AppNeutralSurface.card(scheme.brightness)
+                        .withAlpha(40),
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(
                       color: scheme.outlineVariant.withAlpha(70),

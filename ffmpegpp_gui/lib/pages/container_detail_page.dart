@@ -10,6 +10,7 @@ import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
 import '../services/saved_config_application.dart';
 import '../services/thumbnail_service.dart';
+import '../theme/app_design_tokens.dart';
 import '../theme/app_strings.dart';
 import '../widgets/adaptive_top_bar.dart';
 import '../widgets/animated_popup.dart';
@@ -116,14 +117,15 @@ class _ContainerDetailPageState extends State<ContainerDetailPage> {
                 Icon(
                   Icons.folder_open,
                   size: 48,
-                  color: scheme.outline.withAlpha(80),
+                  color: scheme.onSurfaceVariant,
                 ),
                 const SizedBox(height: 8),
                 Text(
                   s.isZh
                       ? '容器为空，点击 + 添加文件'
                       : 'Empty container, tap + to add files',
-                  style: TextStyle(color: scheme.outline, fontSize: 13),
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
                 ),
               ],
             ),
@@ -199,7 +201,7 @@ class _ContainerDetailPageState extends State<ContainerDetailPage> {
           ),
           Text(
             '  (${container.fileCount})',
-            style: TextStyle(fontSize: 12, color: scheme.outline),
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
           ),
         ],
       ),
@@ -234,7 +236,7 @@ class _ContainerDetailPageState extends State<ContainerDetailPage> {
         ScaleMenuButton<ContainerSortMode>(
           icon: Icons.sort,
           iconSize: 19,
-          size: 34,
+          size: AppDesignTokens.minimumTouchTarget,
           tooltip: s.isZh ? '排序' : 'Sort',
           items: [
             OptionItem(ContainerSortMode.name, s.containerSortName),
@@ -301,128 +303,70 @@ class _ContainerDetailPageState extends State<ContainerDetailPage> {
     final clr = scheme.onSurface;
     final isEditing = _editingIndex == item.index;
 
-    final row = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      child: Row(
-        children: [
-          // 编号
-          GestureDetector(
-            onDoubleTap: () => setState(() {
-              _editingIndex = item.index;
-              _indexCtrl.text = '${item.index}';
-            }),
-            child: isEditing
-                ? SizedBox(
-                    width: 40,
-                    child: TextField(
-                      controller: _indexCtrl,
-                      autofocus: true,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: scheme.primary,
-                      ),
-                      decoration: const InputDecoration(
-                        isDense: true,
-                        contentPadding: EdgeInsets.symmetric(vertical: 6),
-                        border: OutlineInputBorder(),
-                      ),
-                      onSubmitted: (v) {
-                        final newIdx = int.tryParse(v);
-                        if (newIdx != null &&
-                            newIdx > 0 &&
-                            newIdx <= container.items.length) {
-                          state.updateContainerItemIndex(
-                            container.id,
-                            item.fileId,
-                            newIdx,
-                          );
-                        }
-                        setState(() => _editingIndex = null);
-                      },
-                    ),
-                  )
-                : Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      color: scheme.primaryContainer.withAlpha(80),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    // 固定 36×36 容器内的单行序号：字号调大时等比缩小而不是换行/溢出
-                    child: Center(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          '${item.index}',
-                          maxLines: 1,
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: scheme.primary,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-          ),
-          const SizedBox(width: 8),
-          // 缩略图
-          ClipRRect(
-            borderRadius: BorderRadius.circular(4),
-            child: _Thumb(
-              key: ValueKey((
-                video.filepath,
-                video.fileMediaType,
-                state.config.ffmpegPath,
-              )),
-              filepath: video.filepath,
-              isAudio: video.fileMediaType == MediaType.audio,
-              ffmpeg: state.config.ffmpegPath,
-            ),
-          ),
-          const SizedBox(width: 8),
-          // 文件信息
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  video.filename,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 13,
-                    color: clr,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+    void beginIndexEdit() => setState(() {
+      _editingIndex = item.index;
+      _indexCtrl.text = '${item.index}';
+    });
+    void submitIndex(String value) {
+      final index = int.tryParse(value);
+      if (index != null && index > 0 && index <= container.items.length) {
+        state.updateContainerItemIndex(container.id, item.fileId, index);
+      }
+      setState(() => _editingIndex = null);
+    }
+    final indexControl = isEditing
+        ? SizedBox(
+            width: 128,
+            child: TextField(
+              key: ValueKey('container_index_editor_${item.fileId}'),
+              controller: _indexCtrl,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              textInputAction: TextInputAction.done,
+              textAlign: TextAlign.center,
+              decoration: InputDecoration(
+                labelText: s.isZh ? '序号' : 'Order',
+                border: const OutlineInputBorder(),
+                suffixIcon: IconButton(
+                  constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                  visualDensity: VisualDensity.standard,
+                  tooltip: s.isZh ? '应用序号' : 'Apply order',
+                  onPressed: () => submitIndex(_indexCtrl.text),
+                  icon: const Icon(Icons.check, size: 20),
                 ),
-                // 分辨率/时长/大小信息行单行省略：大字号下折成两行会把卡片撑高，
-                // 并让右侧操作按钮与文件名首行错位
-                if (video.parsed)
-                  Text(
-                    '${video.resolution != "N/A" ? "${video.resolution}  •  " : ""}${video.durationStr}  •  ${formatFileSize(video.sizeMb)}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  )
-                else
-                  Text(
-                    s.probing,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 11, color: scheme.outline),
-                  ),
-              ],
+              ),
+              onSubmitted: submitIndex,
             ),
-          ),
+          )
+        : Tooltip(
+            message: s.isZh ? '编辑序号' : 'Edit order',
+            child: TextButton(
+              key: ValueKey('container_index_${item.fileId}'),
+              onPressed: beginIndexEdit,
+              style: TextButton.styleFrom(
+                minimumSize: const Size(44, 44),
+                padding: const EdgeInsets.all(8),
+                foregroundColor: scheme.onPrimaryContainer,
+                backgroundColor: scheme.primaryContainer,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              child: Text('${item.index}', style: Theme.of(context).textTheme.titleMedium),
+            ),
+          );
+    final thumbnail = ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: _Thumb(
+        key: ValueKey((video.filepath, video.fileMediaType, state.config.ffmpegPath)),
+        filepath: video.filepath,
+        isAudio: video.fileMediaType == MediaType.audio,
+        ffmpeg: state.config.ffmpegPath,
+      ),
+    );
+    final moreAction =
           Builder(
             builder: (buttonContext) => IconButton(
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              visualDensity: VisualDensity.standard,
               icon: const Icon(Icons.more_vert),
               tooltip: s.isZh ? '更多' : 'More',
               onPressed: () {
@@ -450,6 +394,10 @@ class _ContainerDetailPageState extends State<ContainerDetailPage> {
                           ? 'down'
                           : null,
                       child: Text(s.isZh ? '下移' : 'Move down'),
+                    ),
+                    AnimatedMenuEntry<String>(
+                      value: 'index',
+                      child: Text(s.isZh ? '编辑序号' : 'Edit order'),
                     ),
                     AnimatedMenuEntry<String>(
                       value: 'remove',
@@ -484,28 +432,68 @@ class _ContainerDetailPageState extends State<ContainerDetailPage> {
                           item.index + 1,
                         );
                       }
+                    case 'index':
+                      beginIndexEdit();
                     case 'remove':
                       state.removeFileFromContainer(container.id, item.fileId);
                   }
                 });
               },
             ),
-          ),
-        ],
+          );
+    final row = Padding(
+      padding: const EdgeInsets.all(AppDesignTokens.spacing12),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact = constraints.maxWidth < 480 ||
+              MediaQuery.textScalerOf(context).scale(14) > 21;
+          final information = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(video.filename,
+                maxLines: compact ? 3 : 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w600, color: clr)),
+              const SizedBox(height: AppDesignTokens.spacing4),
+              Text(
+                video.parsed
+                    ? '${video.resolution != "N/A" ? "${video.resolution}  •  " : ""}${video.durationStr}  •  ${formatFileSize(video.sizeMb)}'
+                    : s.probing,
+                maxLines: compact ? null : 2,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+              ),
+            ],
+          );
+          if (compact) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(children: [indexControl, const SizedBox(width: 8), thumbnail,
+                  const Spacer(), moreAction]),
+                const SizedBox(height: AppDesignTokens.spacing12),
+                information,
+              ],
+            );
+          }
+          return Row(children: [
+            indexControl,
+            const SizedBox(width: AppDesignTokens.spacing12),
+            thumbnail,
+            const SizedBox(width: AppDesignTokens.spacing12),
+            Expanded(child: information),
+            moreAction,
+          ]);
+        },
       ),
     );
-
-    // 卡片统一走 AppCard：移动端跟随「卡片样式」（liquid/blur/theme/gray），
-    // 与项目页/设置页/配置库的卡片语言一致；桌面端保持原有 Card 外观不变。
-    if (isMobilePlatform) {
-      return AppCard(
-        style: state.config.cardStyle,
-        radius: 12,
-        margin: const EdgeInsets.only(bottom: 6),
-        child: row,
-      );
-    }
-    return Card(margin: const EdgeInsets.only(bottom: 6), child: row);
+    return AppCard(
+      style: state.config.cardStyle,
+      radius: AppDesignTokens.cardRadius,
+      margin: const EdgeInsets.only(bottom: AppDesignTokens.spacing8),
+      child: row,
+    );
   }
 
   void _swapItems(AppState state, FileContainer container, int idxA, int idxB) {

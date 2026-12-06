@@ -336,8 +336,8 @@ object HyperOsIsland {
                 .addExtras(picsBundle(context))
 
             if (isIslandAvailable(context)) {
-                builder.extras.putString(
-                    "miui.focus.param",
+                addIslandPayload(
+                    builder,
                     islandJson(
                         business = "ffmpegpp_task_done",
                         frontTitle = if (success) "已完成" else "处理失败",
@@ -345,11 +345,12 @@ object HyperOsIsland {
                         content = body,
                         iconKey = PIC_KEY,
                         updatable = false,
-                        dismissIsland = true,
-                        islandTimeoutSec = 60,
+                        dismissIsland = false,
+                        islandTimeoutSec = 12,
                         timeoutMin = 5,
                         // 完成类通知：首次出现直接展开（一眼看到结果），之后不再抢焦点。
                         firstFloat = true,
+                        presentation = XiaomiIslandPresentation.fromCompletion(title, body, success),
                     )
                 )
             }
@@ -369,7 +370,17 @@ object HyperOsIsland {
      *
      * @return true 表示通知已交给系统（不代表一定显示在岛上——权限关闭时退化）。
      */
-    fun postProgress(context: Context, filename: String, progress: Int): Boolean {
+    fun postProgress(
+        context: Context,
+        filename: String,
+        progress: Int,
+        scene: String? = null,
+        title: String? = null,
+        primaryText: String? = null,
+        secondaryText: String? = null,
+        indeterminate: Boolean = false,
+        queueCount: Int = 0,
+    ): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
         if (!canPost(context)) return false
         return try {
@@ -377,53 +388,64 @@ object HyperOsIsland {
             val nm =
                 context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-            val pct = progress.coerceIn(0, 100)
-            val content = "转码进度 $pct%"
+            val presentation = XiaomiIslandPresentation.fromProgress(
+                filename, progress, scene, title, primaryText, secondaryText,
+                indeterminate, queueCount,
+            )
+            val pct = presentation.progress
             val builder = Notification.Builder(context, PROGRESS_CHANNEL_ID)
-                .setContentTitle(filename)
-                .setContentText(content)
+                .setContentTitle(presentation.title)
+                .setContentText(presentation.notificationText)
                 .setSmallIcon(smallIcon(context))
                 .setOnlyAlertOnce(true)
                 // ongoing：进度卡不该被一划就没（旧实现没设，划掉后要等下一次心跳
                 // 才重建；进程被冻结时那张卡就永远回不来了）。
-                .setOngoing(true)
-                .setProgress(100, pct, false)
+                .setOngoing(!presentation.isTerminal)
+                .setAutoCancel(presentation.isTerminal)
+                .setShowWhen(false)
                 .setContentIntent(contentIntent(context))
                 .addExtras(picsBundle(context))
+            if (!presentation.isTerminal && pct != null) {
+                builder.setProgress(100, pct, false)
+            } else if (presentation.scene == XiaomiIslandScene.PROCESSING) {
+                // Only running work animates; paused/queued cards must not imply activity.
+                builder.setProgress(100, 0, true)
+            }
 
             // Android 16 Live Update（实时更新 / 推广通知）：ColorOS 16+、HyperOS 3 等
             // 会把合规的推广 ongoing 通知显示到流体云 / 状态栏胶囊。无需 OPPO 私有
             // IntelligentIntent 配置，作为私有通道未配置时的标准兜底。
             // 要求：ongoing + contentTitle + 非 colorized + 无自定义 RemoteViews +
             // 渠道重要性不能是 MIN + 清单声明 POST_PROMOTED_NOTIFICATIONS。
-            if (Build.VERSION.SDK_INT >= 36) {
+            if (Build.VERSION.SDK_INT >= 36 && !presentation.isTerminal) {
                 builder.extras.putBoolean("android.requestPromotedOngoing", true)
                 try {
                     Notification.Builder::class.java
                         .getMethod("setShortCriticalText", String::class.java)
-                        .invoke(builder, "$pct%")
+                        .invoke(builder, pct?.let { "$it%" } ?: presentation.summaryLabel)
                 } catch (_: Exception) {}
             }
 
             if (isIslandAvailable(context)) {
-                builder.extras.putString(
-                    "miui.focus.param",
+                addIslandPayload(
+                    builder,
                     islandJson(
                         business = "ffmpegpp_island_progress",
-                        frontTitle = "转码中",
-                        title = "$pct%",
-                        content = filename,
+                        frontTitle = presentation.summaryLabel,
+                        title = presentation.primaryText,
+                        content = presentation.title,
                         iconKey = PIC_KEY,
                         // 更新类通知必须 updatable，否则系统按「一次性通知」处理，
                         // 后续同 id 的更新会被丢弃或重新弹一次。
-                        updatable = true,
-                        dismissIsland = false,
+                        updatable = !presentation.isTerminal,
+                        dismissIsland = presentation.isTerminal,
                         islandTimeoutSec = 600,
                         timeoutMin = 30,
                         // ⚠️ 进度卡**不能**首次展开：旧实现设成 true，配合
                         // updatable 的持续更新，岛会一直停在展开态挡住状态栏。
                         firstFloat = false,
                         progress = pct,
+                        presentation = presentation,
                     )
                 )
             }
@@ -449,6 +471,13 @@ object HyperOsIsland {
 
     // ────────────────────────────── 岛 JSON ──────────────────────────────
 
+    /** Oversize focus payloads must degrade to the ordinary notification, not lose it entirely. */
+    private fun addIslandPayload(builder: Notification.Builder, payload: String) {
+        if (XiaomiIslandPayload.isWithinBudget(payload)) {
+            builder.extras.putString("miui.focus.param", payload)
+        }
+    }
+
     /**
      * miui.focus.param JSON: expanded progress plus big/small island components.
      * Kept Android-independent in [XiaomiIslandPayload] for JVM regression tests.
@@ -465,8 +494,9 @@ object HyperOsIsland {
         timeoutMin: Int,
         firstFloat: Boolean,
         progress: Int? = null,
+        presentation: XiaomiIslandPresentation? = null,
     ): String = XiaomiIslandPayload.build(
         business, frontTitle, title, content, iconKey, updatable, dismissIsland,
-        islandTimeoutSec, timeoutMin, firstFloat, progress,
+        islandTimeoutSec, timeoutMin, firstFloat, progress, presentation,
     )
 }

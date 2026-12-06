@@ -11,6 +11,7 @@ import '../services/ai_prompt.dart';
 import '../services/ai_settings_validation.dart';
 import '../theme/app_control_size.dart';
 import '../theme/app_control_style.dart';
+import '../theme/app_design_tokens.dart';
 import '../theme/app_semantic_colors.dart';
 import '../theme/app_strings.dart';
 import '../theme/settings_typography.dart';
@@ -1252,7 +1253,7 @@ class _MobileAiSettingsViewState extends State<_MobileAiSettingsView> {
             // 顶部预留沉浸顶栏高度（无沉浸布局时为 0），条目可滑到药丸底下。
             padding: EdgeInsets.only(
               top: widget.topInset,
-              bottom: 84 + safeBottom,
+              bottom: _aiSearchBarExtent(context) + 32 + safeBottom,
             ),
             children: content,
           ),
@@ -1288,6 +1289,12 @@ class _MobileAiSettingsViewState extends State<_MobileAiSettingsView> {
 
 /// 搜索胶囊：直接使用顶部药丸渲染器（AppConfig.pillStyle），与顶栏、
 /// 提供商详情的「基本/模型」切换保持同一套玻璃语言。
+double _aiSearchBarExtent(BuildContext context) =>
+    (MediaQuery.textScalerOf(context).scale(15) * 1.4 + 16).clamp(
+      52.0,
+      double.infinity,
+    );
+
 class _AiSearchBar extends StatelessWidget {
   final String pillStyle;
   final TextEditingController controller;
@@ -1317,13 +1324,12 @@ class _AiSearchBar extends StatelessWidget {
   Widget build(BuildContext context) {
     return MobileGlassPill(
       style: pillStyle,
-      radius: 26,
-      height: 52,
+      radius: _aiSearchBarExtent(context) / 2,
       padding: EdgeInsets.zero,
-      child: SizedBox(
-        height: 52,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: _aiSearchBarExtent(context)),
         child: Padding(
-          padding: const EdgeInsets.only(left: 16, right: 6),
+          padding: const EdgeInsets.fromLTRB(16, 4, 6, 4),
           child: Row(
             children: [
               AppIcon(
@@ -1354,7 +1360,7 @@ class _AiSearchBar extends StatelessWidget {
                     hintText: s.aiProvidersSearchHint,
                     hintStyle: TextStyle(
                       fontSize: 14,
-                      color: scheme.onSurfaceVariant.withAlpha(190),
+                      color: scheme.onSurfaceVariant,
                     ),
                   ),
                   onChanged: onChanged,
@@ -2195,38 +2201,45 @@ class _AiToggleChip extends StatelessWidget {
         .withValues(alpha: onTap == null ? 0.5 : 1);
     return Material(
       color: Colors.transparent,
-      child: AppControl(
+      child: Semantics(
         selected: selected,
-        borderRadius: BorderRadius.circular(9),
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: MediaQuery.disableAnimationsOf(context)
-              ? Duration.zero
-              : const Duration(milliseconds: 160),
-          curve: Curves.easeOut,
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(9),
-            border: Border.all(
-              color: selected
-                  ? scheme.primary.withAlpha(95)
-                  : scheme.outlineVariant.withAlpha(60),
-              width: 0.6,
+        button: true,
+        enabled: onTap != null,
+        child: AppControl(
+          selected: selected,
+          borderRadius: BorderRadius.circular(9),
+          onTap: onTap,
+          child: AnimatedContainer(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 160),
+            curve: Curves.easeOut,
+            constraints: const BoxConstraints(
+              minWidth: AppDesignTokens.minimumTouchTarget,
+              minHeight: AppDesignTokens.minimumTouchTarget,
             ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 10.5,
-                  height: 1.15,
-                  fontWeight: FontWeight.w500,
-                  color: color,
-                ),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(9),
+              border: Border.all(
+                color: selected
+                    ? scheme.primary.withAlpha(95)
+                    : scheme.outlineVariant.withAlpha(60),
+                width: 0.6,
               ),
-            ],
+            ),
+            // The surrounding Wrap bounds the chip width. Let the label take
+            // that constraint so long translations can grow onto another line.
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 11,
+                height: 1.15,
+                fontWeight: FontWeight.w500,
+                color: color,
+              ),
+            ),
           ),
         ),
       ),
@@ -2629,9 +2642,7 @@ class _AdvancedSection extends StatelessWidget {
       icon: Icons.tune,
       title: s.aiAdvanced,
       horizontalInset: flush ? 0 : 12,
-      subtitle: s.isZh
-          ? '图生成模式 / 思考 / 自动命名 / 会话模式 / 系统提示词'
-          : 'Graph mode, thinking display, conversation, prompts and model parameters',
+      subtitle: s.isZh ? '图生成模式 / 思考 / 自动命名 / 会话模式 / 系统提示词' : 'Graph mode, thinking display, conversation, prompts and model parameters',
       trailing: AppIcon(Icons.chevron_right, size: 20, color: scheme.outline),
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute<void>(
@@ -2858,8 +2869,11 @@ class _McpStatusRow extends StatelessWidget {
             tooltip: s.qCopy,
             icon: AppIcon(Icons.copy_rounded, size: 15, color: scheme.outline),
             padding: EdgeInsets.zero,
-            constraints: const BoxConstraints.tightFor(width: 34, height: 34),
-            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(
+              minWidth: AppDesignTokens.minimumTouchTarget,
+              minHeight: AppDesignTokens.minimumTouchTarget,
+            ),
+            visualDensity: VisualDensity.standard,
             onPressed: onCopy,
           ),
         ],
@@ -2930,8 +2944,11 @@ class _McpTokenCard extends StatelessWidget {
             tooltip: s.qCopy,
             icon: AppIcon(Icons.copy_rounded, size: 15, color: scheme.primary),
             padding: EdgeInsets.zero,
-            constraints: const BoxConstraints.tightFor(width: 34, height: 34),
-            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(
+              minWidth: AppDesignTokens.minimumTouchTarget,
+              minHeight: AppDesignTokens.minimumTouchTarget,
+            ),
+            visualDensity: VisualDensity.standard,
             onPressed: onCopy,
           ),
         ],
@@ -2956,57 +2973,117 @@ class _AiSwitchTile extends StatelessWidget {
   });
 
   @override
+  Widget build(BuildContext context) => _AiToggleRow(
+    icon: icon,
+    label: title,
+    desc: desc,
+    value: value,
+    onChanged: onChanged,
+  );
+}
+
+/// A labeled toggle and its value form one screen-reader and keyboard stop.
+/// Large text gets a separate trailing row instead of squeezing the description.
+class _AiToggleRow extends StatelessWidget {
+  final IconData? icon;
+  final String label;
+  final String? desc;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+
+  const _AiToggleRow({
+    this.icon,
+    required this.label,
+    this.desc,
+    required this.value,
+    required this.onChanged,
+  });
+
+  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: () => onChanged(!value),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Row(
-          children: [
-            Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                color: scheme.primary.withAlpha(isDark ? 24 : 16),
-                borderRadius: BorderRadius.circular(10),
+    final labelRow = Row(
+      children: [
+        if (icon != null) ...[
+          Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              color: AppDesignTokens.input(scheme.brightness),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: AppIcon(icon, size: 16, color: scheme.onSurfaceVariant),
+          ),
+          const SizedBox(width: 10),
+        ],
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: TextStyle(fontSize: 13, color: scheme.onSurface),
               ),
-              child: AppIcon(icon, size: 17, color: scheme.primary),
+              if (desc != null) ...[
+                const SizedBox(height: AppDesignTokens.spacing4),
+                Text(
+                  desc!,
+                  style: SettingsTypography.description.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+    final control = ExcludeFocus(
+      child: Switch(
+        value: value,
+        onChanged: onChanged,
+        materialTapTargetSize: MaterialTapTargetSize.padded,
+      ),
+    );
+    return MergeSemantics(
+      child: Semantics(
+        enabled: onChanged != null,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
+          onTap: onChanged == null ? null : () => onChanged!(!value),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minHeight: AppDesignTokens.minimumTouchTarget,
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: scheme.onSurface,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    desc,
-                    style: TextStyle(
-                      fontSize: SettingsTypography.description.fontSize,
-                      height: 1.4,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                vertical: AppDesignTokens.spacing8,
+              ),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final stacked =
+                      constraints.maxWidth < 400 &&
+                      MediaQuery.textScalerOf(context).scale(13) > 19.5;
+                  if (stacked) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        labelRow,
+                        Align(alignment: Alignment.centerRight, child: control),
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(child: labelRow),
+                      const SizedBox(width: AppDesignTokens.spacing8),
+                      control,
+                    ],
+                  );
+                },
               ),
             ),
-            const SizedBox(width: 8),
-            Switch(
-              value: value,
-              onChanged: onChanged,
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -3134,7 +3211,7 @@ class _AiLabeledField extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 7),
-          child,
+          Semantics(label: label, child: child),
           if (hint != null) ...[
             const SizedBox(height: 4),
             Text(
@@ -3335,15 +3412,21 @@ class _MobileAiProviderDetailPageState
         }
         return c;
       });
-      if (!mounted) return;
+      if (!context.mounted) return;
       showToast(context, s.aiProviderSaved, type: ToastType.success);
       setState(() => _closing = true);
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && ModalRoute.of(context)?.isCurrent == true) Navigator.of(context).pop();
+        if (context.mounted && ModalRoute.of(context)?.isCurrent == true) {
+          Navigator.of(context).pop();
+        }
       });
     } catch (_) {
-      if (!mounted) return;
-      showToast(context, s.isZh ? '保存提供商失败，请重试' : 'Could not save provider. Please try again.', type: ToastType.error);
+      if (!context.mounted) return;
+      showToast(
+        context,
+        s.isZh ? '保存提供商失败，请重试' : 'Could not save provider. Please try again.',
+        type: ToastType.error,
+      );
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -4388,9 +4471,7 @@ class _MobileAiProviderDetailPageState
                   Padding(
                     padding: const EdgeInsets.fromLTRB(2, 0, 2, 4),
                     child: Text(
-                      isZh
-                          ? '还没有模型。用下方的圆形按钮添加，或从云端获取。'
-                          : 'No models yet. Add one below, or fetch from the cloud.',
+                      isZh ? '还没有模型。用下方的圆形按钮添加，或从云端获取。' : 'No models yet. Add one below, or fetch from the cloud.',
                       style: SettingsTypography.description.copyWith(
                         color: scheme.onSurfaceVariant,
                       ),
@@ -4811,64 +4892,13 @@ class _AiSwitchRow extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: onChanged == null ? null : () => onChanged!(!value),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 44),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 7),
-          child: Row(
-            children: [
-              if (icon != null) ...[
-                Container(
-                  width: 30,
-                  height: 30,
-                  decoration: BoxDecoration(
-                    color: scheme.primary.withAlpha(isDark ? 22 : 14),
-                    borderRadius: BorderRadius.circular(9),
-                  ),
-                  child: AppIcon(icon, size: 15, color: scheme.primary),
-                ),
-                const SizedBox(width: 10),
-              ],
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      label,
-                      style: TextStyle(fontSize: 13, color: scheme.onSurface),
-                    ),
-                    if (desc != null) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        desc!,
-                        style: SettingsTypography.description.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Switch(
-                value: value,
-                onChanged: onChanged,
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => _AiToggleRow(
+    icon: icon,
+    label: label,
+    desc: desc,
+    value: value,
+    onChanged: onChanged,
+  );
 }
 
 /// 模态 → (显示名, 图标)。模型行摘要与底部编辑面板共用。
@@ -5153,17 +5183,20 @@ class _MobileMultiKeyPageState extends State<MobileMultiKeyPage> {
                 child: Row(
                   children: [
                     Expanded(
-                      child: _AiField(
-                        // 绑定索引与内容，删除中间项时不会串位
-                        key: ValueKey('mk_${i}_${_keys[i].hashCode}'),
-                        value: _keys[i],
-                        scheme: scheme,
-                        obscure: true,
-                        hint: 'sk-...',
-                        onCommit: (v) {
-                          _keys[i] = v;
-                          _commit();
-                        },
+                      child: Semantics(
+                        label: 'API Key ${i + 1}',
+                        child: _AiField(
+                          // 绑定索引与内容，删除中间项时不会串位
+                          key: ValueKey('mk_${i}_${_keys[i].hashCode}'),
+                          value: _keys[i],
+                          scheme: scheme,
+                          obscure: true,
+                          hint: 'sk-...',
+                          onCommit: (v) {
+                            _keys[i] = v;
+                            _commit();
+                          },
+                        ),
                       ),
                     ),
                     IconButton(
@@ -5221,52 +5254,48 @@ class _MobileMultiKeyPageState extends State<MobileMultiKeyPage> {
 class MobileAiAdvancedPage extends StatelessWidget {
   const MobileAiAdvancedPage({super.key});
 
-  Future<void> _showBuiltinPrompt(
-    BuildContext context,
-    AppStrings s,
-  ) => showDialog<void>(
-    context: context,
-    animationStyle: MediaQuery.disableAnimationsOf(context)
-        ? AnimationStyle.noAnimation
-        : null,
-    builder: (dialogContext) => AppAlertDialog(
-      title: Text(
-        s.isZh ? '内置系统提示词（只读）' : 'Built-in system prompt (read only)',
-      ),
-      content: SizedBox(
-        width: 720,
-        height: MediaQuery.sizeOf(context).height * 0.6,
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                s.isZh
-                    ? '发送时还会加入自定义提示词、当前画布和本会话启用的工具。此处查看不会修改自定义内容。'
-                    : 'Each request also includes your custom prompt, current canvas and enabled tools. Viewing this does not modify your prompt.',
-              ),
-              const SizedBox(height: 12),
-              SelectableText(
-                graphAssistantSystemPrompt.replaceAll(
-                  '__TOOLS__',
-                  s.isZh
-                      ? '（由当前会话提供）'
-                      : '(provided by the current conversation)',
-                ),
-                style: const TextStyle(fontSize: 12, height: 1.4),
-              ),
-            ],
+  Future<void> _showBuiltinPrompt(BuildContext context, AppStrings s) =>
+      showDialog<void>(
+        context: context,
+        animationStyle: MediaQuery.disableAnimationsOf(context)
+            ? AnimationStyle.noAnimation
+            : null,
+        builder: (dialogContext) => AppAlertDialog(
+          title: Text(
+            s.isZh ? '内置系统提示词（只读）' : 'Built-in system prompt (read only)',
           ),
+          content: SizedBox(
+            width: 720,
+            height: MediaQuery.sizeOf(context).height * 0.6,
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    s.isZh ? '发送时还会加入自定义提示词、当前画布和本会话启用的工具。此处查看不会修改自定义内容。' : 'Each request also includes your custom prompt, current canvas and enabled tools. Viewing this does not modify your prompt.',
+                  ),
+                  const SizedBox(height: 12),
+                  SelectableText(
+                    graphAssistantSystemPrompt.replaceAll(
+                      '__TOOLS__',
+                      s.isZh
+                          ? '（由当前会话提供）'
+                          : '(provided by the current conversation)',
+                    ),
+                    style: const TextStyle(fontSize: 12, height: 1.4),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(s.isZh ? '关闭' : 'Close'),
+            ),
+          ],
         ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(dialogContext),
-          child: Text(s.isZh ? '关闭' : 'Close'),
-        ),
-      ],
-    ),
-  );
+      );
 
   /// 页内分区标题（分组头）：复用设置主界面的 [SettingsSectionHeading]，只补一层
   /// 12px 横向内边距，让标题外缘与卡片外缘对齐（卡片自身也内缩 12，见
@@ -5432,9 +5461,7 @@ class MobileAiAdvancedPage extends StatelessWidget {
                       cardStyle: cfg.cardStyle,
                       icon: Icons.label_outline,
                       title: s.isZh ? '会话命名' : 'Conversation Title',
-                      subtitle: s.isZh
-                          ? '首轮对话后额外请求当前模型生成标题；标题提示词不影响图编辑规则'
-                          : 'An extra request to the current model names a new chat; its prompt does not change graph editing rules',
+                      subtitle: s.isZh ? '首轮对话后额外请求当前模型生成标题；标题提示词不影响图编辑规则' : 'An extra request to the current model names a new chat; its prompt does not change graph editing rules',
                       children: [
                         _AiSwitchTile(
                           icon: Icons.title,
@@ -5519,6 +5546,7 @@ class MobileAiAdvancedPage extends StatelessWidget {
                                 : 'Auto mode needs no confirmation; saved choices apply when you return to Ask mode'),
                       children: [
                         Wrap(
+                          key: const ValueKey('ai_skip_confirmation'),
                           spacing: 6,
                           runSpacing: 6,
                           children: [
@@ -5710,7 +5738,7 @@ class _AiSectionCard extends StatelessWidget {
             ),
           AppCard(
             style: cardStyle,
-            radius: 20,
+            radius: AppDesignTokens.cardRadius,
             onTap: onTap,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
@@ -5784,7 +5812,13 @@ class _AiDropdown extends StatelessWidget {
         onChanged: onSelected,
         menuWidth: _panelWidth,
         searchable: _searchable,
-        searchHint: _searchable ? '搜索' : null,
+        triggerMaxLines: 2,
+        itemLabelMaxLines: null,
+        searchHint: _searchable
+            ? (AppStrings.of(context.read<AppState>().config.language).isZh
+                  ? '搜索'
+                  : 'Search')
+            : null,
       ),
     );
   }
@@ -5812,11 +5846,17 @@ class _AiDropdownRow extends StatelessWidget {
         // 只在「真的很窄」时退回标签在上：320 宽设备的卡片内容约 240，仍可左右排。
         // 之前 300 的阈值 + 双倍内缩会让正常手机上的「请求格式」也变成上下排布
         //（用户要求该栏固定左文字右下拉）。
-        final compact = constraints.maxWidth < 240;
-        final dropdown = _AiDropdown(
-          value: value,
-          entries: entries,
-          onSelected: onSelected,
+        final textSize = MediaQuery.textScalerOf(context).scale(13);
+        final compact =
+            constraints.maxWidth < 240 ||
+            (textSize > 19.5 && constraints.maxWidth < textSize * 9 + 176);
+        final dropdown = Semantics(
+          label: label,
+          child: _AiDropdown(
+            value: value,
+            entries: entries,
+            onSelected: onSelected,
+          ),
         );
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
@@ -5944,9 +5984,13 @@ class _AiFieldState extends State<_AiField> {
   @override
   Widget build(BuildContext context) {
     final scheme = widget.scheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final clr = scheme.onSurface;
     final size = widget.size;
+    final s = AppStrings.of(context.read<AppState>().config.language);
+    final separator = AppDesignTokens.separator(
+      scheme.brightness,
+      highContrast: MediaQuery.highContrastOf(context),
+    );
     final Widget field = TextField(
       controller: _ctrl,
       focusNode: _focus,
@@ -5956,6 +6000,9 @@ class _AiFieldState extends State<_AiField> {
       minLines: widget.minLines,
       maxLines: widget.maxLines,
       obscureText: widget.obscure && !_visible,
+      autocorrect: !widget.obscure,
+      enableSuggestions: !widget.obscure,
+      enableIMEPersonalizedLearning: !widget.obscure,
       style: TextStyle(fontSize: 13.5, height: 1.2, color: clr),
       cursorColor: scheme.primary,
       textAlignVertical: TextAlignVertical.center,
@@ -5964,26 +6011,19 @@ class _AiFieldState extends State<_AiField> {
         hintText: widget.hint,
         errorText: widget.validator?.call(_ctrl.text),
         errorMaxLines: 3,
-        hintStyle: TextStyle(
-          fontSize: 12.5,
-          color: scheme.onSurfaceVariant.withAlpha(170),
-        ),
+        hintStyle: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
         filled: true,
-        fillColor: scheme.surfaceContainerHighest.withAlpha(isDark ? 76 : 100),
+        fillColor: AppDesignTokens.input(scheme.brightness),
         contentPadding: size.fieldPadding,
         // 压平桌面端的 -8px 密度偏移，否则同一份 contentPadding 在两端高度不同
         visualDensity: AppControlSize.fieldDensity,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(
-            color: scheme.outlineVariant.withAlpha(isDark ? 64 : 95),
-          ),
+          borderSide: BorderSide(color: separator),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(
-            color: scheme.outlineVariant.withAlpha(isDark ? 64 : 95),
-          ),
+          borderSide: BorderSide(color: separator),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
@@ -6000,6 +6040,10 @@ class _AiFieldState extends State<_AiField> {
         ),
         suffixIcon: widget.obscure
             ? IconButton(
+                tooltip: _visible
+                    ? (s.isZh ? '隐藏密钥' : 'Hide API key')
+                    : (s.isZh ? '显示密钥' : 'Show API key'),
+                visualDensity: VisualDensity.standard,
                 icon: AppIcon(
                   _visible
                       ? Icons.visibility_outlined

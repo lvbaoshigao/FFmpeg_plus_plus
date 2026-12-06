@@ -256,8 +256,18 @@ void main() {
     await tester.tap(find.text('Connections (1)'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    await tester.tap(find.byTooltip('Back'));
+    final back = find
+        .descendant(
+          of: find.byType(LegacyPipelinePreviewPage),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is Tooltip && widget.message == 'Back',
+          ),
+        )
+        .hitTestable();
+    expect(back, findsOneWidget);
+    await tester.tap(back);
     await tester.pumpAndSettle();
     expect(result?.convert, isFalse);
+    expect(tester.takeException(), isNull);
   });
 }

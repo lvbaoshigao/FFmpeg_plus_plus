@@ -1,6 +1,7 @@
 import 'package:ffmpegpp_gui/models/models.dart';
 import 'package:ffmpegpp_gui/platform/app_platform.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
+import 'package:ffmpegpp_gui/theme/app_design_tokens.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/widgets/mobile_glass_pill.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -23,10 +24,15 @@ void main() {
       expect(s.primary, defaults.colorScheme.primary);
       expect(s.secondary, defaults.colorScheme.secondary);
       expect(s.tertiary, defaults.colorScheme.tertiary);
-      for (final color in [s.surface, s.surfaceContainerHighest, s.outline]) {
-        expect(color.r, closeTo(color.g, 1 / 255));
-        expect(color.g, closeTo(color.b, 1 / 255));
-      }
+      // Neutral semantic roles may have the system's slight cool cast. Their
+      // identity must stay independent of a disabled custom / Monet accent.
+      expect(s.surface, AppDesignTokens.page(s.brightness));
+      expect(s.surfaceContainerHighest, AppDesignTokens.input(s.brightness));
+      expect(
+        s.outline,
+        AppDesignTokens.separator(s.brightness, highContrast: true),
+      );
+      expect(s.surface, defaults.colorScheme.surface);
     }
     final config = AppConfig()..useThemeColor = false;
     expect(AppConfig.fromJson(config.toJson()).useThemeColor, isFalse);

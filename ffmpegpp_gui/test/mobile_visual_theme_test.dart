@@ -100,9 +100,7 @@ void main() {
       'miuix',
       isMobile: true,
     ).applyTo(base);
-    final expected = AppNeutralSurface.cardHigh(
-      Brightness.light,
-    ).withAlpha(246);
+    final expected = AppNeutralSurface.cardHigh(Brightness.light);
 
     expect(themed.dialogTheme.backgroundColor, expected);
     expect(themed.datePickerTheme.backgroundColor, expected);

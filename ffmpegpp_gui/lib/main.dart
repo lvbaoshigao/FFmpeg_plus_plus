@@ -21,6 +21,7 @@ import 'services/multi_window.dart';
 // 高刷新率（Android 专用）：在支持 90/120/144Hz 的屏幕上按设置请求最高刷新率
 import 'services/refresh_rate.dart';
 import 'services/static_file_image.dart';
+import 'theme/app_glass_theme.dart';
 import 'theme/app_motion_binding.dart';
 // shaderGlassSupported：玻璃 shader 是否被当前后端支持（Skia/Windows 为 false）。
 // 用于门控下面的 shader 预加载，避免在永远走不到 shader 分支的平台上白编译。
@@ -95,7 +96,9 @@ Future<void> _runMain(List<String> arguments) async {
   PaintingBinding.instance.imageCache
     ..maximumSizeBytes = 12 << 20
     ..maximumSize = 64;
-  // Each detached engine must preload too, before its early-return branch.
+  // Each detached engine needs the same official glass shaders before its
+  // early-return branch; the legacy desktop adapter shares the warmed cache.
+  await initializeAppGlass();
   await initializeDesktopGlass();
 
   // ── 本进程是不是「独立面板窗口」？──

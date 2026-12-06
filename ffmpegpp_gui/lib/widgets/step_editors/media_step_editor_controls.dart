@@ -27,18 +27,18 @@ class EditorFieldPair extends StatelessWidget {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
       final largeText = MediaQuery.textScalerOf(context).scale(14) > 18;
-      if (constraints.maxWidth < 400 || largeText) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [first, const SizedBox(height: 16), second],
-        );
-      }
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      final stacked = constraints.maxWidth < 400 || largeText;
+      final fieldWidth = stacked
+          ? constraints.maxWidth
+          : (constraints.maxWidth - 12) / 2;
+      // Keep the same widget ancestry across resize/text-size changes so
+      // focused controllers, invalid drafts and validation state survive.
+      return Wrap(
+        spacing: 12,
+        runSpacing: 16,
         children: [
-          Expanded(child: first),
-          const SizedBox(width: 12),
-          Expanded(child: second),
+          SizedBox(width: fieldWidth, child: first),
+          SizedBox(width: fieldWidth, child: second),
         ],
       );
     },
@@ -175,12 +175,12 @@ class _EditorNumberFieldState extends State<EditorNumberField> {
               vertical: 14,
             ),
             helperText: widget.helper,
-            helperMaxLines: 4,
+            helperMaxLines: 8,
             helperStyle: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
             errorText: _error,
-            errorMaxLines: 4,
+            errorMaxLines: 8,
             errorStyle: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.error,
             ),

@@ -164,13 +164,20 @@ Future<void> _pumpPage(
   await _pumpFeedback(tester);
 }
 
+Finder _importButton() => find.byWidgetPredicate(
+  (widget) =>
+      widget is MobileGlassPillAction && widget.tooltip == 'Import plugin',
+);
+
 MobileGlassPillAction _importAction(WidgetTester tester) =>
-    tester.widget<MobileGlassPillAction>(
-      find.ancestor(
-        of: find.byTooltip('Import plugin'),
-        matching: find.byType(MobileGlassPillAction),
-      ),
-    );
+    tester.widget<MobileGlassPillAction>(_importButton());
+
+Future<void> _tapImport(WidgetTester tester) async {
+  final button = _importButton().hitTestable();
+  expect(button, findsOneWidget);
+  expect(_importAction(tester).onTap, isNotNull);
+  await tester.tap(button);
+}
 
 // A pending operation has an intentional repeating loader. Advance UI
 // transitions without waiting for that animation to stop.
@@ -216,7 +223,7 @@ void main() {
         mobile: false,
         reduceMotion: true,
       );
-      await tester.tap(find.byTooltip('Import plugin'));
+      await _tapImport(tester);
       await _pumpFeedback(tester);
       await tester.pumpAndSettle();
       _expectBusy(tester, reduceMotion: true);
@@ -235,7 +242,7 @@ void main() {
         final picker = _Picker();
         await _pumpPage(tester, manager, picker, mobile: mobile);
         final retry = _importAction(tester).onTap!;
-        await tester.tap(find.byTooltip('Import plugin'));
+        await _tapImport(tester);
         // A second callback before the toolbar rebuilds must also be ignored.
         retry();
         await _pumpFeedback(tester);
@@ -279,7 +286,7 @@ void main() {
       final manager = _Manager();
       final picker = _Picker()..picked.complete(_PickedPackage());
       await _pumpPage(tester, manager, picker, mobile: true);
-      await tester.tap(find.byTooltip('Import plugin'));
+      await _tapImport(tester);
       await _pumpFeedback(tester);
       _expectBusy(tester);
       if (stage == 'installation') {
@@ -318,7 +325,7 @@ void main() {
     final manager = _Manager();
     final picker = _Picker();
     await _pumpPage(tester, manager, picker, mobile: true);
-    await tester.tap(find.byTooltip('Import plugin'));
+    await _tapImport(tester);
     await _pumpFeedback(tester);
     _expectBusy(tester);
     picker.picked.complete(null);

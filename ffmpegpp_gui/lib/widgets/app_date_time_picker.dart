@@ -1,5 +1,37 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/app_design_tokens.dart';
+
+// Dense calendar and clock content needs an opaque, predictable text surface.
+// Preserve the native locale, entry modes, keyboard paths and validation.
+Widget _pickerSurface(BuildContext context, Widget child) {
+  final theme = Theme.of(context);
+  final highContrast = MediaQuery.highContrastOf(context);
+  final shape = RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(AppDesignTokens.cardRadius),
+    side: highContrast
+        ? BorderSide(color: theme.colorScheme.onSurface, width: 1.5)
+        : BorderSide.none,
+  );
+  final surface = AppDesignTokens.content(theme.brightness);
+  return Theme(
+    data: theme.copyWith(
+      datePickerTheme: theme.datePickerTheme.copyWith(
+        backgroundColor: surface,
+        surfaceTintColor: Colors.transparent,
+        headerBackgroundColor: surface,
+        headerForegroundColor: theme.colorScheme.onSurface,
+        shape: shape,
+      ),
+      timePickerTheme: theme.timePickerTheme.copyWith(
+        backgroundColor: surface,
+        shape: shape,
+      ),
+    ),
+    child: child,
+  );
+}
+
 /// Date picker with the same defaults as [showDatePicker], plus the app's
 /// reduced-motion route behavior.
 Future<DateTime?> showAppDatePicker({
@@ -14,6 +46,7 @@ Future<DateTime?> showAppDatePicker({
       initialDate: initialDate,
       firstDate: firstDate,
       lastDate: lastDate,
+      builder: (context, child) => _pickerSurface(context, child!),
     );
   }
 
@@ -35,7 +68,7 @@ Future<DateTime?> showAppDatePicker({
   return showDialog<DateTime>(
     context: context,
     animationStyle: AnimationStyle.noAnimation,
-    builder: (_) => dialog,
+    builder: (context) => _pickerSurface(context, dialog),
   );
 }
 
@@ -51,15 +84,19 @@ Future<TimeOfDay?> showAppTimePicker({
       context: context,
       initialTime: initialTime,
       initialEntryMode: initialEntryMode,
+      builder: (context, child) => _pickerSurface(context, child!),
     );
   }
 
   return showDialog<TimeOfDay>(
     context: context,
     animationStyle: AnimationStyle.noAnimation,
-    builder: (_) => TimePickerDialog(
-      initialTime: initialTime,
-      initialEntryMode: initialEntryMode,
+    builder: (context) => _pickerSurface(
+      context,
+      TimePickerDialog(
+        initialTime: initialTime,
+        initialEntryMode: initialEntryMode,
+      ),
     ),
   );
 }

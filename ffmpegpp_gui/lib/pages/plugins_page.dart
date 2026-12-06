@@ -1654,12 +1654,9 @@ class _PluginsPageState extends State<PluginsPage> {
     );
   }
 
-  Widget _actionLabel(String label) => Text(
-    label,
-    maxLines: 1,
-    softWrap: false,
-    overflow: TextOverflow.ellipsis,
-  );
+  // Contribution names can be long; never hide an action's purpose at large
+  // accessibility text sizes. Wrap and let the existing button grow vertically.
+  Widget _actionLabel(String label) => Text(label, textAlign: TextAlign.center);
 
   Widget _metadataBadge({
     required IconData icon,

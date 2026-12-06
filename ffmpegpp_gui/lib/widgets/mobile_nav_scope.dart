@@ -31,9 +31,12 @@ double mobileNavBottomClearanceOf(
 /// Computes the actual bottom-nav clearance for the shared default tab bar.
 double mobileNavClearanceOf(BuildContext context) {
   if (!isMobilePlatform) return kMobileNavClearance;
-  final labelHeight = MediaQuery.textScalerOf(context).scale(10.5) * 1.2;
-  final capsuleHeight =
-      (22 + 6 + labelHeight + 8).clamp(52.0, double.infinity).toDouble();
+  final scaledLabel = MediaQuery.textScalerOf(context).scale(11);
+  final labelLines = scaledLabel > 11 * 1.3 ? 2 : 1;
+  final labelHeight = scaledLabel * 1.2 * labelLines;
+  final capsuleHeight = (22 + 6 + labelHeight + 8)
+      .clamp(52.0, double.infinity)
+      .toDouble();
   return mobileNavBottomClearanceOf(context, capsuleHeight: capsuleHeight);
 }
 

@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassAccessibilityData;
 import 'package:material_ui/material_ui.dart';
 
 import '../platform/app_platform.dart';
@@ -27,12 +29,17 @@ void showToast(
   entry = OverlayEntry(
     builder: (ctx) {
       final scheme = Theme.of(ctx).colorScheme;
-      final isDark = scheme.brightness == Brightness.dark;
-      final highContrast = MediaQuery.highContrastOf(ctx);
-      final radius = BorderRadius.circular(100);
-      final effectsReduced = mobileGlassEffectsReducedOf(ctx);
+      final media = MediaQuery.of(ctx);
+      final highContrast = media.highContrast;
+      final accessibility = GlassAccessibilityData.of(ctx);
+      final radius = BorderRadius.circular(20);
+      final effectsReduced =
+          mobileGlassEffectsReducedOf(ctx) ||
+          accessibility.reduceMotion ||
+          accessibility.reduceTransparency ||
+          highContrast;
       final sigma = mobile ? mobileGlassSigma(8) : 8.0;
-      final top = mobile ? MediaQuery.paddingOf(ctx).top + 8 : 48.0;
+      final top = mobile ? media.padding.top + 8 : media.padding.top + 48;
       final sem = scheme.sem;
       final (icon, color) = switch (type) {
         ToastType.success => (Icons.check_circle_rounded, sem.success),
@@ -42,42 +49,52 @@ void showToast(
       };
 
       Widget surface = Container(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+        key: const ValueKey('app-toast-surface'),
+        padding: const EdgeInsets.fromLTRB(16, 8, 6, 8),
         decoration: BoxDecoration(
           borderRadius: radius,
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              scheme.surface.withAlpha(isDark ? 200 : 225),
-              scheme.surface.withAlpha(isDark ? 165 : 190),
-            ],
+          color: scheme.surfaceContainerHigh.withAlpha(
+            effectsReduced ? 255 : 242,
           ),
           border: Border.all(
-            color: highContrast
-                ? scheme.onSurface
-                : Colors.white.withAlpha(isDark ? 40 : 140),
+            color: highContrast ? scheme.onSurface : scheme.outlineVariant,
             width: highContrast ? 1.5 : 0.7,
           ),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 18, color: color),
-            const SizedBox(width: 10),
-            Flexible(
-              child: Text(
-                message,
-                style: TextStyle(
-                  fontSize: 13,
-                  color: scheme.onSurface,
-                  fontWeight: FontWeight.w500,
+        child: Semantics(
+          liveRegion: true,
+          container: true,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ExcludeSemantics(child: Icon(icon, size: 20, color: color)),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Text(
+                  message,
+                  key: const ValueKey('app-toast-message'),
+                  style: TextStyle(
+                    fontSize: mobile ? 17 : 13,
+                    color: scheme.onSurface,
+                    fontWeight: FontWeight.w500,
+                  ),
+                  softWrap: true,
                 ),
-                overflow: TextOverflow.ellipsis,
-                maxLines: 2,
               ),
-            ),
-          ],
+              const SizedBox(width: 4),
+              IconButton(
+                key: const ValueKey('app-toast-dismiss'),
+                tooltip: MaterialLocalizations.of(ctx).closeButtonTooltip,
+                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                onPressed: dismiss,
+                icon: Icon(
+                  Icons.close_rounded,
+                  size: 18,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
         ),
       );
       surface = ClipRRect(
@@ -94,7 +111,16 @@ void showToast(
       final toast = Material(
         color: Colors.transparent,
         child: Container(
-          constraints: const BoxConstraints(maxWidth: 420),
+          constraints: BoxConstraints(
+            maxWidth: 420,
+            maxHeight:
+                (media.size.height -
+                        top -
+                        media.viewInsets.bottom -
+                        media.padding.bottom -
+                        16)
+                    .clamp(0.0, double.infinity),
+          ),
           decoration: BoxDecoration(
             borderRadius: radius,
             boxShadow: [
@@ -105,15 +131,19 @@ void showToast(
               ),
             ],
           ),
-          child: surface,
+          child: SingleChildScrollView(child: surface),
         ),
       );
       return Positioned(
         top: top,
-        left: 0,
-        right: 0,
+        left: media.padding.left + 16,
+        right: media.padding.right + 16,
         child: Center(
-          child: _ToastMotion(onDismiss: dismiss, child: toast),
+          child: _ToastMotion(
+            onDismiss: dismiss,
+            duration: Duration(seconds: message.runes.length > 60 ? 6 : 4),
+            child: toast,
+          ),
         ),
       );
     },
@@ -125,9 +155,14 @@ void showToast(
 /// Own the ticker and timeout in the overlay subtree so preference changes and
 /// navigator teardown stop motion immediately, including desktop toasts.
 class _ToastMotion extends StatefulWidget {
-  const _ToastMotion({required this.onDismiss, required this.child});
+  const _ToastMotion({
+    required this.onDismiss,
+    required this.duration,
+    required this.child,
+  });
 
   final VoidCallback onDismiss;
+  final Duration duration;
   final Widget child;
 
   @override
@@ -138,7 +173,7 @@ class _ToastMotionState extends State<_ToastMotion>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   late final CurvedAnimation _animation;
-  late final Timer _timeout;
+  Timer? _timeout;
   bool _reduceMotion = false;
   bool _started = false;
   bool _closing = false;
@@ -155,13 +190,22 @@ class _ToastMotionState extends State<_ToastMotion>
       curve: Curves.easeOut,
       reverseCurve: Curves.easeIn,
     );
-    _timeout = Timer(const Duration(seconds: 2), _close);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _reduceMotion = MediaQuery.disableAnimationsOf(context);
+    _reduceMotion =
+        MediaQuery.disableAnimationsOf(context) ||
+        GlassAccessibilityData.of(context).reduceMotion;
+    // Screen-reader users dismiss explicitly, so an announcement cannot vanish
+    // before they finish reading it. The close button remains keyboard reachable.
+    if (MediaQuery.accessibleNavigationOf(context)) {
+      _timeout?.cancel();
+      _timeout = null;
+    } else if (!_closing) {
+      _timeout ??= Timer(widget.duration, _close);
+    }
     if (_reduceMotion) {
       _controller.value = _closing ? 0 : 1;
       if (_closing) {
@@ -189,7 +233,7 @@ class _ToastMotionState extends State<_ToastMotion>
 
   @override
   void dispose() {
-    _timeout.cancel();
+    _timeout?.cancel();
     _animation.dispose();
     _controller.dispose();
     super.dispose();

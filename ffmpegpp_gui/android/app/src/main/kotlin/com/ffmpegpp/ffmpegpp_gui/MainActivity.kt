@@ -92,7 +92,15 @@ class MainActivity : FlutterActivity() {
                         val filename = call.argument<String>("filename") ?: ""
                         val progress = (call.argument<Number>("progress") ?: 0).toInt()
                         result.success(
-                            HyperOsIsland.postProgress(applicationContext, filename, progress)
+                            HyperOsIsland.postProgress(
+                                applicationContext, filename, progress,
+                                scene = call.argument<String>("scene"),
+                                title = call.argument<String>("title"),
+                                primaryText = call.argument<String>("primaryText"),
+                                secondaryText = call.argument<String>("secondaryText"),
+                                indeterminate = call.argument<Boolean>("indeterminate") ?: false,
+                                queueCount = (call.argument<Number>("queueCount") ?: 0).toInt(),
+                            )
                         )
                     }
                     "islandEnd" ->

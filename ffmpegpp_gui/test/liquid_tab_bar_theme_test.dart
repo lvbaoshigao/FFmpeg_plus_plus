@@ -2,14 +2,19 @@ import 'package:ffmpegpp_gui/platform/app_platform.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/widgets/liquid_glass_mobile_nav.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:liquid_glass_tab_bar/liquid_glass_tab_bar.dart'
-    show LiquidGlassTabBar;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 Widget _host(AppState? state, Widget child, {ThemeData? theme}) {
   final app = MaterialApp(
     theme: theme,
+    builder: (context, navigator) => glass.GlassTheme(
+      data: glass.GlassThemeData.ios27(
+        brightness: Theme.of(context).brightness,
+      ),
+      child: glass.GlassAccessibilityScope(child: navigator!),
+    ),
     home: Scaffold(body: Center(child: child)),
   );
   return state == null
@@ -37,45 +42,82 @@ void main() {
   });
 
   AppLiquidTabBar bar() => AppLiquidTabBar(
-        currentIndex: 0,
-        onTap: (_) {},
-        items: const [
-          LiquidGlassTabItem(icon: Icon(Icons.folder), label: 'Projects'),
-          LiquidGlassTabItem(icon: Icon(Icons.list), label: 'Queue'),
-        ],
-      );
+    currentIndex: 0,
+    onTap: (_) {},
+    items: const [
+      LiquidGlassTabItem(icon: Icon(Icons.folder), label: 'Projects'),
+      LiquidGlassTabItem(icon: Icon(Icons.list), label: 'Queue'),
+    ],
+  );
 
-  testWidgets('liquid mask follows the neutral app glass palette', (tester) async {
+  testWidgets('liquid bar uses the neutral iOS 27 optical preset', (
+    tester,
+  ) async {
     await tester.pumpWidget(_host(state, SizedBox(width: 320, child: bar())));
-    final hosted = tester.widget<LiquidGlassTabBar>(find.byType(LiquidGlassTabBar));
-    // 默认不跟随主题色：底色为应用中性玻璃 #FAFAFA（亮色），而非上游 iOS 白。
-    const neutral = Color(0xFFFAFAFA);
-    expect(hosted.style.barTint, isNotNull);
-    expect(hosted.style.barTint!.toARGB32() & 0xFFFFFF, neutral.toARGB32() & 0xFFFFFF);
-    expect(hosted.style.capsuleTint, isNotNull);
-    expect(hosted.style.capsuleTint!.toARGB32() & 0xFFFFFF, neutral.toARGB32() & 0xFFFFFF);
-    expect(hosted.style.lensTint, isNotNull);
-    expect(hosted.style.lensTint!.toARGB32() & 0xFFFFFF, neutral.toARGB32() & 0xFFFFFF);
-    expect(hosted.style.barTint!.a, inExclusiveRange(0, 0.20));
-  });
-
-  testWidgets('liquid mask tints with the theme seed when glass follows theme', (tester) async {
-    state.config.glassFollowTheme = true;
-    final theme = ThemeData(
-      colorScheme: ColorScheme.fromSeed(seedColor: Colors.purple),
+    final native = tester.widget<glass.GlassTabBar>(
+      find.byType(glass.GlassTabBar),
     );
-    await tester.pumpWidget(_host(state, SizedBox(width: 320, child: bar()), theme: theme));
-    final hosted = tester.widget<LiquidGlassTabBar>(find.byType(LiquidGlassTabBar));
-    expect(hosted.style.barTint, isNotNull);
-    // 跟随主题色后，栏玻璃不再是中性 #FAFAFA，而是混入主题强调色。
-    expect(hosted.style.barTint!.toARGB32() & 0xFFFFFF, isNot(const Color(0xFFFAFAFA).toARGB32() & 0xFFFFFF));
-    expect(hosted.style.capsuleTint!.toARGB32() & 0xFFFFFF, isNot(const Color(0xFFFAFAFA).toARGB32() & 0xFFFFFF));
+    final tint = native.settings!.glassColor;
+    // The library owns its calibrated neutral regular material, not the old
+    // hosted bar's hardcoded FAFAFA film or an app-accent background.
+    expect(tint.r, closeTo(tint.g, 0.001));
+    expect(tint.g, closeTo(tint.b, 0.001));
+    expect(tint.a, inExclusiveRange(0, 1));
+    expect(
+      native.settings!.thickness,
+      glass.LiquidGlassSettings.ios27Light.thickness,
+    );
+    expect(native.settings!.frost, glass.LiquidGlassSettings.ios27Light.frost);
+    final scheme = Theme.of(tester.element(find.byType(AppLiquidTabBar)))
+        .colorScheme;
+    expect(native.selectedIconColor, scheme.onSurface);
+    expect(native.selectedLabelColor, scheme.onSurface);
+    expect(find.text('Projects'), findsWidgets);
+    expect(find.text('Queue'), findsWidgets);
   });
 
-  testWidgets('without AppState the bar falls back to the static themed track', (tester) async {
-    await tester.pumpWidget(_host(null, SizedBox(width: 320, child: bar())));
-    // 没有配置时遮罩默认主题色，走静态选中片而不是托管水滴栏。
-    expect(find.byType(LiquidGlassTabBar), findsNothing);
-    expect(find.byKey(const ValueKey('app-tab-selection')), findsOneWidget);
-  });
+  testWidgets(
+    'theme-following glass adds a restrained tint but keeps neutral labels',
+    (tester) async {
+      state.config
+        ..glassFollowTheme = true
+        ..useThemeColor = true;
+      final theme = ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: Colors.purple),
+      );
+      await tester.pumpWidget(
+        _host(state, SizedBox(width: 320, child: bar()), theme: theme),
+      );
+      final native = tester.widget<glass.GlassTabBar>(
+        find.byType(glass.GlassTabBar),
+      );
+      final tint = native.settings!.glassColor;
+      expect(
+        (tint.r - tint.g).abs() + (tint.g - tint.b).abs(),
+        greaterThan(0.001),
+      );
+      // Tint is optional and slight; it must not recolor every tab or replace the
+      // regular optical preset with an opaque saturated theme-colored platter.
+      expect(tint.a, inExclusiveRange(0, 1));
+      expect(
+        native.settings!.frost,
+        glass.LiquidGlassSettings.ios27Light.frost,
+      );
+      expect(native.selectedIconColor, theme.colorScheme.onSurface);
+      expect(native.selectedLabelColor, theme.colorScheme.onSurface);
+    },
+  );
+
+  testWidgets(
+    'without AppState the shared bar keeps its library default and named tabs',
+    (tester) async {
+      await tester.pumpWidget(_host(null, SizedBox(width: 320, child: bar())));
+      expect(find.byType(glass.GlassTabBar), findsOneWidget);
+      expect(find.bySemanticsLabel('Projects'), findsOneWidget);
+      expect(find.bySemanticsLabel('Queue'), findsOneWidget);
+      expect(find.text('Projects'), findsWidgets);
+      expect(find.text('Queue'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

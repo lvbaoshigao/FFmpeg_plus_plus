@@ -144,17 +144,35 @@ class AndroidPlatformBridge {
 
   /// 创建/刷新小米「超级岛」进度通知（设置项「允许将进度展示在超级岛上」）。
   ///
-  /// 调用方负责节流（见 `services/island_progress.dart`：≥1s + ≥2% 合并）；
-  /// 发送失败（系统太旧 / 通知被拒）返回 false，静默放弃，绝不影响任务本身。
+  /// 调用方负责合并每秒内的进度变化，任务/场景切换立即刷新。新增展示字段
+  /// 均可选，旧调用和旧原生仍可只使用 filename/progress。发送失败静默返回。
   static Future<bool?> islandProgress({
     required String filename,
     required int progress,
+    String? taskId,
+    String? scene,
+    String? title,
+    String? primaryText,
+    String? secondaryText,
+    bool? indeterminate,
+    String? speed,
+    String? remaining,
+    int? queueCount,
   }) async {
     if (!isAndroidPlatform) return null;
     try {
       return await _channel.invokeMethod<bool>('islandProgress', {
         'filename': filename,
         'progress': progress,
+        'taskId': ?taskId,
+        'scene': ?scene,
+        'title': ?title,
+        'primaryText': ?primaryText,
+        'secondaryText': ?secondaryText,
+        'indeterminate': ?indeterminate,
+        'speed': ?speed,
+        'remaining': ?remaining,
+        'queueCount': ?queueCount,
       });
     } catch (_) {
       return null;

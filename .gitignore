@@ -15,6 +15,9 @@
 
 # ---- 编辑器 / 智能体本地状态目录 ----
 # 曾误提交 .zcode/plans/ 与 .workbuddy/memory/，故一并拦截
+# 本地 AI 智能体资源（skills / worktrees），不纳入版本控制
+.agents/
+skills-lock.json
 .vscode/
 .claude/
 .idea/

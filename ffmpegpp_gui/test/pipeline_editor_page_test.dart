@@ -1,10 +1,13 @@
 import 'package:ffmpegpp_gui/models/models.dart';
 import 'package:ffmpegpp_gui/pages/pipeline_editor_page.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
+import 'package:ffmpegpp_gui/theme/app_design_tokens.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
+import 'package:ffmpegpp_gui/widgets/glass_panel.dart';
 import 'package:ffmpegpp_gui/widgets/window_chrome.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -31,7 +34,7 @@ void main() {
     });
 
     testWidgets(
-      'should open without provider errors and rebuild glass when preferences change',
+      'opens without provider errors and keeps canvas solid as glass preferences change',
       (tester) async {
         tester.view.physicalSize = const Size(1600, 1000);
         tester.view.devicePixelRatio = 1;
@@ -62,44 +65,54 @@ void main() {
         expect(find.byType(PipelineEditorPage), findsOneWidget);
         expect(find.byType(InteractiveViewer), findsOneWidget);
 
-        // Identify the editor's glass wrapper by its public rendered structure,
-        // rather than depending on the private State or mocking its widgets.
-        final glass = find.byWidgetPredicate((widget) {
-          if (widget is! BackdropFilter || widget.child is! Container) {
-            return false;
-          }
-          final decoration = (widget.child! as Container).decoration;
-          return decoration is BoxDecoration &&
-              decoration.borderRadius == BorderRadius.circular(12) &&
-              decoration.border is Border;
-        });
-        expect(glass, findsWidgets);
-        final glassElement = glass.evaluate().first;
-        final before = glassElement.widget as BackdropFilter;
-        final beforeColor =
-            ((before.child! as Container).decoration! as BoxDecoration).color!;
-        expect(beforeColor.a, closeTo(179 / 255, 0.0001));
+        // Canvas content remains opaque when floating glass preferences change.
+        // Inspect the public surface and keep the actual editor/canvas mounted.
+        final viewer = find.byType(InteractiveViewer);
+        final pageState = tester.state(find.byType(PipelineEditorPage));
+        final viewerState = tester.state(viewer);
+        final canvas = find
+            .ancestor(of: viewer, matching: find.byType(GlassPanel))
+            .first;
+        final canvasElement = tester.element(canvas);
+        final surface = find
+            .ancestor(of: viewer, matching: find.byType(glass.GlassContainer))
+            .first;
+        void expectSolidCanvas() {
+          expect(
+            tester.widget<GlassPanel>(canvas).surfaceStyle,
+            glass.GlassSurfaceStyle.solid,
+          );
+          expect(
+            glass.InheritedGlassSurfaceStyle.maybeOf(tester.element(viewer)),
+            glass.GlassSurfaceStyle.solid,
+          );
+          final fill = tester.widget<glass.GlassContainer>(surface).color!;
+          expect(fill, AppDesignTokens.content(Brightness.dark));
+          expect(fill.a, 1);
+          expect(
+            find.descendant(of: canvas, matching: find.byType(BackdropFilter)),
+            findsNothing,
+          );
+          expect(tester.element(canvas), same(canvasElement));
+          expect(tester.state(viewer), same(viewerState));
+          expect(
+            tester.state(find.byType(PipelineEditorPage)),
+            same(pageState),
+          );
+          expect(tester.takeException(), isNull);
+        }
 
+        expectSolidCanvas();
         // Notify through the real provider without rebuilding the test host.
         state.config.cardOpacity = 0.25;
         state.notifyListeners();
         await tester.pump();
-        expect(tester.takeException(), isNull);
-        final afterOpacity = glassElement.widget as BackdropFilter;
-        final afterColor =
-            ((afterOpacity.child! as Container).decoration! as BoxDecoration)
-                .color!;
-        expect(afterColor.a, closeTo(64 / 255, 0.0001));
-        expect(afterColor, isNot(beforeColor));
+        expectSolidCanvas();
 
         state.config.glassBlur = 24;
         state.notifyListeners();
         await tester.pump();
-        expect(tester.takeException(), isNull);
-        expect(
-          (glassElement.widget as BackdropFilter).filter,
-          isNot(before.filter),
-        );
+        expectSolidCanvas();
 
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();

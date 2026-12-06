@@ -6,6 +6,7 @@ import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/widgets/app_alert_dialog.dart';
 import 'package:ffmpegpp_gui/widgets/step_editors/audio_volume_step_editor.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -15,6 +16,7 @@ Future<ThemeData> _open(
   String effect = 'liquid',
   bool highContrast = false,
   bool reducedMotion = false,
+  bool reducedTransparency = false,
   bool solid = false,
   bool followTheme = false,
   Size size = const Size(1200, 900),
@@ -52,7 +54,10 @@ Future<ThemeData> _open(
             textScaler: TextScaler.linear(textScale),
             viewInsets: EdgeInsets.only(bottom: keyboardInset),
           ),
-          child: child!,
+          child: glass.GlassAccessibilityScope(
+            reduceTransparency: reducedTransparency,
+            child: child!,
+          ),
         ),
         home: Scaffold(
           body: Builder(
@@ -88,10 +93,10 @@ Future<ThemeData> _open(
   return theme;
 }
 
-BoxDecoration _glass(WidgetTester tester) =>
+BoxDecoration _surface(WidgetTester tester) =>
     tester
             .widget<DecoratedBox>(
-              find.byKey(const ValueKey('quick_dialog_glass')),
+              find.byKey(const ValueKey('quick_dialog_surface')),
             )
             .decoration
         as BoxDecoration;
@@ -114,7 +119,7 @@ double _contrast(Color foreground, Color background) {
 void main() {
   for (final brightness in Brightness.values) {
     for (final effect in ['liquid', 'blur']) {
-      testWidgets('$brightness $effect uses one readable glass backdrop', (
+      testWidgets('$brightness $effect keeps dense dialog content opaque', (
         tester,
       ) async {
         final theme = await _open(
@@ -123,9 +128,10 @@ void main() {
           effect: effect,
         );
         expect(find.byType(AppModalSurface), findsOneWidget);
-        expect(find.byType(BackdropFilter), findsOneWidget);
-        final fill = _glass(tester).color!;
-        expect(fill.a, lessThan(1));
+        expect(find.byType(BackdropFilter), findsNothing);
+        final fill = _surface(tester).color!;
+        expect(fill.a, 1);
+        expect(fill, theme.dialogTheme.backgroundColor);
         for (final backdrop in [Colors.white, Colors.black]) {
           expect(
             _contrast(
@@ -152,6 +158,14 @@ void main() {
           editorTheme.dialogTheme.backgroundColor,
           theme.dialogTheme.backgroundColor,
         );
+        expect(
+          glass.InheritedGlassSurfaceStyle.maybeOf(
+            tester.element(
+              find.byKey(const ValueKey('quick_pick_audioVolume')),
+            ),
+          ),
+          glass.GlassSurfaceStyle.solid,
+        );
         final add = tester.widget<OutlinedButton>(
           find.byKey(const ValueKey('quick_pick_audioVolume')),
         );
@@ -162,9 +176,18 @@ void main() {
       });
     }
 
+    testWidgets('$brightness respects reduce transparency on its own', (
+      tester,
+    ) async {
+      await _open(tester, brightness: brightness, reducedTransparency: true);
+      expect(find.byType(BackdropFilter), findsNothing);
+      expect(_surface(tester).color!.a, 1);
+      expect(tester.takeException(), isNull);
+    });
+
     for (final highContrast in [false, true]) {
       testWidgets(
-        '$brightness accessible glass skips live filtering ($highContrast)',
+        '$brightness accessible content skips live filtering ($highContrast)',
         (tester) async {
           await _open(
             tester,
@@ -173,7 +196,7 @@ void main() {
             reducedMotion: !highContrast,
           );
           expect(find.byType(BackdropFilter), findsNothing);
-          expect(_glass(tester).color!.a, highContrast ? 1 : greaterThan(0.9));
+          expect(_surface(tester).color!.a, 1);
           expect(find.byKey(const ValueKey('quick_close')), findsOneWidget);
           expect(tester.takeException(), isNull);
         },
@@ -187,7 +210,7 @@ void main() {
     ) async {
       await _open(tester, effect: effect);
       expect(find.byType(BackdropFilter), findsNothing);
-      expect(_glass(tester).color!.a, 1);
+      expect(_surface(tester).color!.a, 1);
       expect(tester.takeException(), isNull);
     });
   }
@@ -195,15 +218,16 @@ void main() {
   testWidgets('the glass opt-out stays solid', (tester) async {
     await _open(tester, solid: true);
     expect(find.byType(BackdropFilter), findsNothing);
-    expect(_glass(tester).color!.a, 1);
+    expect(_surface(tester).color!.a, 1);
   });
 
-  testWidgets('theme-following glass keeps readable tinted chrome', (
+  testWidgets('theme-following configuration keeps opaque readable content', (
     tester,
   ) async {
     final theme = await _open(tester, followTheme: true);
-    final fill = _glass(tester).color!;
-    expect(fill.r == fill.g && fill.g == fill.b, isFalse);
+    final fill = _surface(tester).color!;
+    expect(fill, theme.dialogTheme.backgroundColor);
+    expect(fill.a, 1);
     expect(
       _contrast(
         theme.colorScheme.onSurface,

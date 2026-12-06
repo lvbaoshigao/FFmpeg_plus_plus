@@ -1,6 +1,7 @@
 import 'package:ffmpegpp_gui/models/models.dart';
 import 'package:ffmpegpp_gui/pages/settings_page.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
+import 'package:ffmpegpp_gui/theme/app_design_tokens.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/theme/mobile_visual_theme.dart';
 import 'package:ffmpegpp_gui/widgets/app_card.dart';
@@ -307,21 +308,47 @@ void main() {
       },
     );
 
-    test('should derive glass tint from active seed and brightness', () {
+    test('should keep glass neutral unless theme-following is enabled', () {
       final blue = AppTheme.dark(seedColor: 0xff315cc0).colorScheme;
       final green = AppTheme.dark(seedColor: 0xff348460).colorScheme;
       final light = AppTheme.light(seedColor: 0xff348460).colorScheme;
+      for (final scheme in [blue, green, light]) {
+        expect(scheme.surface, AppDesignTokens.page(scheme.brightness));
+        final neutral = Color.alphaBlend(
+          Colors.white.withValues(alpha: 8 / 255),
+          neutralGray(AppDesignTokens.page(scheme.brightness)),
+        );
+        expect(themedGlassBase(scheme, .45, false), neutral);
+        expect(
+          themedGlassBase(scheme, .45, true),
+          isNot(neutral),
+          reason: 'The explicit theme-following preference retains its tint.',
+        );
+        for (final followTheme in [false, true]) {
+          expect(
+            _contrastRatio(
+              scheme.onSurface,
+              themedGlassBase(scheme, .45, followTheme),
+            ),
+            greaterThanOrEqualTo(4.5),
+          );
+        }
+      }
       expect(
         themedGlassBase(blue, .45, false),
-        isNot(themedGlassBase(green, .45, false)),
+        themedGlassBase(green, .45, false),
       );
       expect(
-        themedGlassBase(green, .45, true),
-        isNot(themedGlassBase(green, .45, false)),
+        themedGlassBase(blue, .45, true),
+        isNot(themedGlassBase(green, .45, true)),
       );
       expect(
         themedGlassBase(light, .45, true).computeLuminance(),
         greaterThan(themedGlassBase(green, .45, true).computeLuminance()),
+      );
+      expect(
+        themedGlassBase(light, .45, false).computeLuminance(),
+        greaterThan(themedGlassBase(green, .45, false).computeLuminance()),
       );
     });
 

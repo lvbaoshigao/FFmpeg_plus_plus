@@ -6,6 +6,7 @@ import 'package:ffmpegpp_gui/platform/app_platform.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/services/config_service.dart';
 import 'package:ffmpegpp_gui/services/quick_config_storage.dart';
+import 'package:ffmpegpp_gui/theme/app_design_tokens.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/widgets/app_card.dart';
 import 'package:ffmpegpp_gui/widgets/app_slider.dart'
@@ -14,6 +15,7 @@ import 'package:ffmpegpp_gui/widgets/liquid_glass_fallback.dart';
 import 'package:ffmpegpp_gui/widgets/liquid_glass_mobile_nav.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -82,42 +84,39 @@ void main() {
         tintScale: const GlassTuning(clarity: 0.95).tintScale,
       ),
     ]) {
-      test(
-        'smoke $brightness ${settings.name} preserves body text contrast',
-        () {
-          final scheme = brightness == Brightness.dark
-              ? AppTheme.dark().colorScheme
-              : AppTheme.light().colorScheme;
-          final tint = MobileSmokeGlassSurface.tint(
-            brightness: brightness,
-            opacity: settings.opacity,
-            tintScale: settings.tintScale,
-            themeAccent: Colors.purple,
-          );
-          expect(
-            tint.a,
-            lessThan(1),
-            reason: 'Smoke still transmits the backdrop',
-          );
-          for (final backdrop in [Colors.black, Colors.white]) {
-            final composite = Color.alphaBlend(tint, backdrop);
-            for (final foreground in [
-              scheme.onSurface,
-              scheme.onSurfaceVariant,
-            ]) {
-              expect(
-                _contrast(foreground, composite),
-                greaterThanOrEqualTo(4.5),
-                reason:
-                    'Small card labels need contrast even on opposing wallpaper',
-              );
-            }
+      test('smoke $brightness ${settings.name} preserves body text contrast', () {
+        final scheme = brightness == Brightness.dark
+            ? AppTheme.dark().colorScheme
+            : AppTheme.light().colorScheme;
+        final tint = MobileSmokeGlassSurface.tint(
+          brightness: brightness,
+          opacity: settings.opacity,
+          tintScale: settings.tintScale,
+          themeAccent: Colors.purple,
+        );
+        expect(
+          tint.a,
+          lessThan(1),
+          reason: 'Smoke still transmits the backdrop',
+        );
+        for (final backdrop in [Colors.black, Colors.white]) {
+          final composite = Color.alphaBlend(tint, backdrop);
+          for (final foreground in [
+            scheme.onSurface,
+            scheme.onSurfaceVariant,
+          ]) {
+            expect(
+              _contrast(foreground, composite),
+              greaterThanOrEqualTo(4.5),
+              reason:
+                  'Small card labels need contrast even on opposing wallpaper',
+            );
           }
-        },
-      );
+        }
+      });
     }
 
-    testWidgets('high contrast $brightness smoke is opaque at zero opacity', (
+    testWidgets('high contrast $brightness content is opaque at zero opacity', (
       tester,
     ) async {
       state.config.cardOpacity = 0;
@@ -132,17 +131,21 @@ void main() {
           highContrast: true,
         ),
       );
-      final decoration = tester
-          .widgetList<Container>(
-            find.descendant(
-              of: find.byType(MobileSmokeGlassSurface),
-              matching: find.byType(Container),
-            ),
-          )
-          .map((container) => container.decoration)
-          .whereType<BoxDecoration>()
-          .single;
-      expect(decoration.color!.a, 1);
+      final card = tester.widget<glass.GlassContainer>(
+        find.descendant(
+          of: find.byType(AppCard),
+          matching: find.byType(glass.GlassContainer),
+        ),
+      );
+      expect(card.color, AppDesignTokens.content(brightness));
+      expect(card.color!.a, 1);
+      expect(
+        glass.InheritedGlassSurfaceStyle.maybeOf(
+          tester.element(find.text('Readable card')),
+        ),
+        glass.GlassSurfaceStyle.solid,
+      );
+      expect(find.byType(glass.AdaptiveGlass), findsNothing);
       expect(find.byType(BackdropFilter), findsNothing);
     });
   }
@@ -288,18 +291,27 @@ void main() {
       final selector = find.byType(AppLiquidTabBar);
       expect(selector, findsOneWidget);
       final surface = tester.getRect(
-        find.descendant(
-          of: selector,
-          matching: find.byType(MobileGlassSurface),
-        ),
+        find.descendant(of: selector, matching: find.byType(glass.GlassTabBar)),
       );
       for (final label in ['Nodes', 'Quick']) {
-        final text = tester.getRect(find.text(label));
-        expect(text.top, greaterThanOrEqualTo(surface.top));
-        expect(text.bottom, lessThanOrEqualTo(surface.bottom));
-        expect(text.height, greaterThanOrEqualTo(31));
+        // The library paints base and selected content separately. Every
+        // mounted label copy must retain the same readable geometry.
+        final copies = find.text(label).evaluate();
+        expect(copies, isNotEmpty);
+        for (final element in copies) {
+          final text = tester.getRect(
+            find.byElementPredicate(
+              (candidate) => identical(candidate, element),
+            ),
+          );
+          expect(text.top, greaterThanOrEqualTo(surface.top));
+          expect(text.bottom, lessThanOrEqualTo(surface.bottom));
+          expect(text.height, greaterThanOrEqualTo(31));
+        }
       }
-      final first = tester.getRect(find.byKey(const ValueKey('app-tab-0')));
+      final first = tester.getRect(
+        find.descendant(of: selector, matching: find.bySemanticsLabel('Nodes')),
+      );
       expect(first.height, greaterThanOrEqualTo(48));
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());

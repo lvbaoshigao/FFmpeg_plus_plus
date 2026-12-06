@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:ffmpegpp_gui/platform/app_platform.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
+import 'package:ffmpegpp_gui/theme/app_glass_theme.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/widgets/liquid_glass_fallback.dart';
 import 'package:ffmpegpp_gui/widgets/mobile_glass_pill.dart';
@@ -25,7 +26,7 @@ Widget _host(
       highContrast: highContrast,
       disableAnimations: disableAnimations,
     ),
-    child: child!,
+    child: AppGlassTheme(child: child!),
   ),
   home: Scaffold(
     body: Center(child: Builder(builder: builder)),
@@ -213,11 +214,13 @@ void main() {
               greaterThanOrEqualTo(4.5),
             );
             if (disableAnimations) {
+              expect(_menuFill(tester).a, 1);
               expect(
                 tester
                     .widgetList<BackdropFilter>(find.byType(BackdropFilter))
                     .where((filter) => filter.enabled),
-                mobile ? isEmpty : isNotEmpty,
+                isEmpty,
+                reason: 'Reduced motion removes sampling on both platforms',
               );
             }
           }
@@ -278,11 +281,15 @@ void main() {
                 return [
                   for (final y in [18, 60, 102])
                     for (final x in [24, 120, 216])
-                      Color.fromARGB(
-                        255,
-                        bytes.getUint8((y * image.width + x) * 4),
-                        bytes.getUint8((y * image.width + x) * 4 + 1),
-                        bytes.getUint8((y * image.width + x) * 4 + 2),
+                      (
+                        x: x,
+                        y: y,
+                        color: Color.fromARGB(
+                          255,
+                          bytes.getUint8((y * image.width + x) * 4),
+                          bytes.getUint8((y * image.width + x) * 4 + 1),
+                          bytes.getUint8((y * image.width + x) * 4 + 2),
+                        ),
                       ),
                 ];
               } finally {
@@ -292,7 +299,7 @@ void main() {
             for (final sample in samples!) {
               final selected = Color.alphaBlend(
                 scheme.onSurface.withAlpha(14),
-                sample,
+                sample.color,
               );
               for (final foreground in [
                 scheme.onSurfaceVariant,
@@ -301,11 +308,17 @@ void main() {
                 expect(
                   _contrast(foreground, selected),
                   greaterThanOrEqualTo(4.5),
+                  reason:
+                      '$foreground over selected face $selected '
+                      '(base ${sample.color}) at (${sample.x}, ${sample.y})',
                 );
               }
               expect(
                 _contrast(scheme.primary, selected),
                 greaterThanOrEqualTo(3),
+                reason:
+                    'Checkmark ${scheme.primary} over selected face $selected '
+                    'at (${sample.x}, ${sample.y})',
               );
             }
             expect(tester.takeException(), isNull);

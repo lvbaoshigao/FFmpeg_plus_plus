@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassAccessibilityData;
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_accent_surface.dart';
@@ -258,6 +260,7 @@ class AppAlertDialog extends StatelessWidget {
     final theme = Theme.of(context);
     final media = MediaQuery.of(context);
     final dialogTheme = DialogTheme.of(context);
+    final accessibility = GlassAccessibilityData.of(context);
     final direction = Directionality.of(context);
     final dialogInsets =
         insetPadding ??
@@ -285,10 +288,18 @@ class AppAlertDialog extends StatelessWidget {
         const RoundedRectangleBorder(
           borderRadius: BorderRadius.all(Radius.circular(28)),
         );
-    final surface =
+    final baseSurface =
         backgroundColor ??
         dialogTheme.backgroundColor ??
         theme.colorScheme.surfaceContainerHigh;
+    // Dense modal text uses an opaque surface by default. An explicit caller
+    // background can opt into translucency, with a solid accessibility fallback.
+    final surface =
+        backgroundColor == null ||
+            media.highContrast ||
+            accessibility.reduceTransparency
+        ? baseSurface.withAlpha(255)
+        : baseSurface;
     final resolvedTitleStyle =
         titleTextStyle ??
         dialogTheme.titleTextStyle ??
@@ -337,6 +348,7 @@ class AppAlertDialog extends StatelessWidget {
                 style: resolvedTitleStyle,
                 textAlign: icon == null ? TextAlign.start : TextAlign.center,
                 child: Semantics(
+                  header: true,
                   namesRoute:
                       semanticLabel == null &&
                       theme.platform != TargetPlatform.iOS,
@@ -405,7 +417,12 @@ class AppAlertDialog extends StatelessWidget {
     // cannot leave the actions or title outside the available dialog height.
     Widget body = BackdropFilter(
       filter: cachedGlassBlur(8),
-      enabled: !media.highContrast && !media.disableAnimations && surface.a < 1,
+      enabled:
+          !media.highContrast &&
+          !accessibility.reduceTransparency &&
+          !accessibility.reduceMotion &&
+          !media.disableAnimations &&
+          surface.a < 1,
       child: SingleChildScrollView(child: chrome),
     );
     body = ClipPath(
@@ -420,9 +437,7 @@ class AppAlertDialog extends StatelessWidget {
       child: AlertDialog(
         content: body,
         contentPadding: EdgeInsets.zero,
-        backgroundColor: media.highContrast
-            ? surface.withAlpha(255)
-            : backgroundColor,
+        backgroundColor: surface,
         elevation: elevation,
         shadowColor: shadowColor,
         surfaceTintColor: surfaceTintColor,
@@ -515,8 +530,13 @@ class AppModalSurface extends StatelessWidget {
         theme.colorScheme.surfaceContainerHigh;
     return _DialogKeyboardInsets(
       child: Dialog(
-        backgroundColor: media.highContrast ? surface.withAlpha(255) : null,
-        insetAnimationDuration: media.disableAnimations
+        // An explicitly clear host lets a custom child own its entire surface
+        // (for example an editor with its own backdrop and opaque fallback).
+        // Do not turn transparent black into an opaque black sampling layer.
+        backgroundColor: surface.a == 0 ? surface : surface.withAlpha(255),
+        insetAnimationDuration:
+            media.disableAnimations ||
+                GlassAccessibilityData.of(context).reduceMotion
             ? Duration.zero
             : const Duration(milliseconds: 100),
         insetPadding: insetPadding,
@@ -539,16 +559,19 @@ class _DialogKeyboardInsets extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
+    final reduceMotion =
+        media.disableAnimations ||
+        GlassAccessibilityData.of(context).reduceMotion;
     return TweenAnimationBuilder<EdgeInsets>(
       tween: EdgeInsetsTween(end: media.viewInsets),
-      duration: media.disableAnimations
+      duration: reduceMotion
           ? Duration.zero
           : const Duration(milliseconds: 100),
       curve: Curves.decelerate,
       builder: (context, insets, child) => Padding(
         // A running implicit animation need not restart when only its duration
         // changes. Bypass its current value as well when motion is disabled.
-        padding: media.disableAnimations ? media.viewInsets : insets,
+        padding: reduceMotion ? media.viewInsets : insets,
         child: child,
       ),
       child: MediaQuery(

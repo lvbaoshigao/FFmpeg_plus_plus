@@ -57,13 +57,16 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        // The label's inner Row is separate from the trailing switch. Locate
+        // their shared accessible setting instead of depending on that layout.
         final row = find
             .ancestor(
               of: find.text('Responses API'),
-              matching: find.byType(Row),
+              matching: find.byType(MergeSemantics),
             )
             .first;
         final toggle = find.descendant(of: row, matching: find.byType(Switch));
+        expect(toggle, findsOneWidget);
         expect(
           find.textContaining('current chat engine does not support Responses'),
           findsOneWidget,
@@ -72,7 +75,8 @@ void main() {
         expect(control.value, enabled);
         if (enabled) {
           expect(control.onChanged, isNotNull);
-          control.onChanged!(false);
+          await tester.ensureVisible(row);
+          await tester.tap(find.text('Responses API'));
           await tester.pump();
           expect(tester.widget<Switch>(toggle).value, isFalse);
           expect(tester.widget<Switch>(toggle).onChanged, isNull);
@@ -279,11 +283,20 @@ void main() {
           find.byKey(const ValueKey('model_row_renamed-model')),
           findsOneWidget,
         );
-        await tester.tap(
-          width < 600 ? find.byTooltip('Save') : find.text('Save'),
-        );
+        // The compact shared action owns a material_ui Tooltip with its own
+        // explicit semantic label; the SDK Tooltip finder cannot match it.
+        final save = width < 600
+            ? find
+                  .byWidgetPredicate(
+                    (widget) => widget is Tooltip && widget.message == 'Save',
+                  )
+                  .hitTestable()
+            : find.widgetWithText(FilledButton, 'Save').hitTestable();
+        expect(save, findsOneWidget);
+        await tester.tap(save);
         await tester.pumpAndSettle();
         final saved = state.config.aiProfiles.single;
+        expect(saved.id, profile.id);
         expect(saved.models.first.toJson(), first.toJson());
         expect(saved.models.map((model) => model.id), [
           'first-model',

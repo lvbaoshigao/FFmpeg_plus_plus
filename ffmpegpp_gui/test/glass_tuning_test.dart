@@ -1,12 +1,15 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:ffmpegpp_gui/platform/app_platform.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
+import 'package:ffmpegpp_gui/theme/app_glass_theme.dart';
 import 'package:ffmpegpp_gui/widgets/liquid_glass_fallback.dart';
 import 'package:ffmpegpp_gui/widgets/liquid_modality_pills.dart';
 import 'package:ffmpegpp_gui/widgets/option_menu_bar.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -16,6 +19,7 @@ class _State extends AppState {
 
 Widget _host(Widget child, [_State? state]) {
   final app = MaterialApp(
+    builder: (context, child) => AppGlassTheme(child: child!),
     home: Scaffold(body: Center(child: child)),
   );
   return state == null
@@ -39,6 +43,34 @@ LiquidGlassPainter _painter(WidgetTester tester) => tester
     .map((widget) => widget.painter)
     .whereType<LiquidGlassPainter>()
     .first;
+
+glass.LiquidGlassSettings _menuSettings(WidgetTester tester) {
+  final container = find.byType(glass.GlassContainer);
+  expect(container, findsOneWidget);
+  final widget = tester.widget<glass.GlassContainer>(container);
+  expect(widget.useOwnLayer, isTrue);
+  expect(widget.settings, isNotNull);
+  final renderer = tester.widget<glass.AdaptiveGlass>(
+    find
+        .descendant(of: container, matching: find.byType(glass.AdaptiveGlass))
+        .first,
+  );
+  expect(renderer.settings, widget.settings);
+  return widget.settings!;
+}
+
+LinearGradient _menuSheen(WidgetTester tester) => tester
+    .widgetList<DecoratedBox>(
+      find.descendant(
+        of: find.byType(glass.GlassContainer),
+        matching: find.byType(DecoratedBox),
+      ),
+    )
+    .map((widget) => widget.decoration)
+    .whereType<BoxDecoration>()
+    .map((decoration) => decoration.gradient)
+    .whereType<LinearGradient>()
+    .single;
 
 void main() {
   group('liquidGlassSettingsFor', () {
@@ -127,23 +159,43 @@ void main() {
       lightPos: 0.6,
       edge: 0,
     );
-    await tester.pumpWidget(
+    Future<void> show(GlassTuning value) => tester.pumpWidget(
       _host(
         Builder(
           builder: (context) => optionMenuPanel(
             context: context,
             scheme: scheme,
             appearance: 'liquid',
-            tuning: tuning,
+            tuning: value,
             child: const SizedBox(width: 120, height: 44),
           ),
         ),
       ),
     );
+    await show(const GlassTuning());
+    final initial = _menuSettings(tester);
+    final initialSheen = _menuSheen(tester);
+    expect(initial.blur, 6);
+    expect(initial.lightIntensity, 0);
+    expect(initial.rimLight, greaterThan(0));
+    expect(initial.frostOpacity, greaterThan(0));
+    await show(tuning);
+    final tuned = _menuSettings(tester);
+    expect(tuned.blur, 0.75);
+    // iOS 27's filled surface keeps its interior specular light disabled;
+    // the visible highlight is the menu's directional sheen below.
+    expect(tuned.lightIntensity, initial.lightIntensity);
+    expect(
+      tuned.lightAngle,
+      closeTo(initial.lightAngle + 0.6 * math.pi, 0.00001),
+    );
+    expect(tuned.rimLight, 0);
+    expect(tuned.frostOpacity, 0);
+    final sheen = _menuSheen(tester);
+    expect(sheen.colors.first.a, closeTo(0.14 * 0.3, 0.00001));
+    expect(sheen.begin, isNot(initialSheen.begin));
+    expect(find.byType(LiquidGlassBackdrop), findsNothing);
     expect(tester.takeException(), isNull);
-    expect(_painter(tester).highlight, 0.3);
-    expect(_painter(tester).lightPos, 0.6);
-    expect(find.byType(BackdropFilter), findsOneWidget);
   });
 
   group('optionMenuPanel', () {
@@ -209,7 +261,7 @@ void main() {
         expect(tunedTint.a, inExclusiveRange(0, initialTint.a));
         expect(
           tunedTint.a,
-          greaterThanOrEqualTo(appearance == 'frosted' ? 0.98 : 0.94),
+          greaterThanOrEqualTo(appearance == 'frosted' ? 0.98 : 0.96),
         );
         expect(tunedTint.withValues(alpha: initialTint.a), initialTint);
         expect(
@@ -310,8 +362,7 @@ void main() {
                 expect(
                   contrast(ink, row),
                   greaterThanOrEqualTo(4.5),
-                  reason:
-                      'Extreme clarity must preserve normal and selected labels',
+                  reason: 'Extreme clarity must preserve normal and selected labels',
                 );
               }
               expect(contrast(scheme.primary, row), greaterThanOrEqualTo(3));
@@ -348,13 +399,12 @@ void main() {
           scale ? find.byIcon(Icons.more_vert) : find.text('One'),
         );
         await tester.pumpAndSettle();
-        final backdrop = find.byType(LiquidGlassBackdrop);
-        final filter = find.byType(BackdropFilter);
-        expect(tester.widget<LiquidGlassBackdrop>(backdrop).sigma, 6);
-        expect(
-          tester.widget<BackdropFilter>(filter).filter,
-          same(cachedGlassBlur(6)),
-        );
+        final initial = _menuSettings(tester);
+        final initialSheen = _menuSheen(tester);
+        expect(initial.blur, 6);
+        expect(initial.lightIntensity, 0);
+        expect(initial.rimLight, greaterThan(0));
+        expect(initial.frostOpacity, greaterThan(0));
         state.config
           ..glassBlur = 3
           ..glassClarity = 1
@@ -363,26 +413,32 @@ void main() {
           ..glassEdge = 0;
         state.changed();
         await tester.pumpAndSettle();
-        expect(tester.widget<LiquidGlassBackdrop>(backdrop).sigma, 1.125);
+        final tuned = _menuSettings(tester);
+        expect(tuned.blur, 1.125);
+        expect(tuned.lightIntensity, initial.lightIntensity);
         expect(
-          tester.widget<BackdropFilter>(filter).filter,
-          same(cachedGlassBlur(1.125)),
+          tuned.lightAngle,
+          closeTo(initial.lightAngle + 0.8 * math.pi, 0.00001),
         );
-        final painter = _painter(tester);
-        expect(painter.highlight, 0.2);
-        expect(painter.lightPos, 0.8);
-        expect(painter.edge, 0);
+        expect(tuned.rimLight, 0);
+        expect(tuned.frostOpacity, 0);
+        final sheen = _menuSheen(tester);
+        expect(sheen.colors.first.a, closeTo(0.14 * 0.2, 0.00001));
+        expect(sheen.begin, isNot(initialSheen.begin));
+        expect(sheen.end, isNot(initialSheen.end));
         final materials = tester.widgetList<Material>(
           find.descendant(
-            of: find.byType(LiquidGlassBackdrop),
+            of: find.byType(glass.GlassContainer),
             matching: find.byType(Material),
           ),
         );
         expect(
           materials.first.color!.a,
-          allOf(greaterThanOrEqualTo(0.94), lessThan(1)),
+          allOf(greaterThanOrEqualTo(0.96), lessThan(1)),
           reason: 'Maximum clarity keeps the menu readable and translucent',
         );
+        expect(find.byType(LiquidGlassBackdrop), findsNothing);
+        expect(tester.takeException(), isNull);
       },
     );
   }

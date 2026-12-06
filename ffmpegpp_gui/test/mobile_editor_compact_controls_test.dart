@@ -9,6 +9,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+// Match material_ui's own Tooltip, including explicitly labeled actions whose
+// tooltip is excluded from semantics and cannot be found by the SDK finder.
+Finder _tooltip(String message) => find.byWidgetPredicate(
+  (widget) => widget is Tooltip && widget.message == message,
+  description: 'material_ui Tooltip with message $message',
+);
+
 void main() {
   const controlsKey = ValueKey('editor-mobile-zoom-controls');
   const surfaceKey = ValueKey('editor-mobile-zoom-surface');
@@ -128,9 +135,7 @@ void main() {
         expect(target.width, greaterThanOrEqualTo(44));
         expect(target.height, greaterThanOrEqualTo(44));
       }
-      final zoomIn = find.byTooltip(
-        scenario.language == 'zh' ? '放大' : 'Zoom in',
-      );
+      final zoomIn = _tooltip(scenario.language == 'zh' ? '放大' : 'Zoom in');
       final targetBounds = tester.getRect(zoomIn);
       // Hit above the painted plate, inside the separate full-size target.
       final hit = Offset(

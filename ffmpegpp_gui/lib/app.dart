@@ -23,8 +23,8 @@ import 'services/android_platform.dart';
 import 'services/image_memory_budget.dart';
 import 'services/static_file_image.dart';
 import 'services/update_service.dart' as updater;
+import 'theme/app_glass_theme.dart';
 import 'theme/app_motion.dart';
-import 'theme/app_neutral_surface.dart';
 import 'theme/app_page_transitions.dart';
 import 'theme/app_press_feedback.dart';
 import 'theme/app_semantic_colors.dart';
@@ -354,9 +354,7 @@ class _FfmpegppAppState extends State<FfmpegppApp> with WidgetsBindingObserver {
             // 取色用 Theme.of —— MaterialApp 内部专门用 Builder 包了 builder，
             // 保证此处 context 能解析到上面设置的 theme（见 _materialBuilder）。
             // 该图层只在「无路由绘制」时可见，有路由时被完全覆盖，不影响任何观感。
-            final Color baseSurface = AppNeutralSurface.background(
-              Theme.of(context).brightness,
-            );
+            final Color baseSurface = Theme.of(context).colorScheme.surface;
             return DesktopResizeScope(
               child: LinuxWindowFrame(
                 child: AppTextScale(
@@ -366,10 +364,12 @@ class _FfmpegppAppState extends State<FfmpegppApp> with WidgetsBindingObserver {
                     data: mq.copyWith(textScaler: TextScaler.linear(scale)),
                     child: AppMotion(
                       disabled: k.disableAnimations,
-                      child: AppPressTheme(
-                        child: ColoredBox(
-                          color: baseSurface,
-                          child: CrashReportHost(child: child!),
+                      child: AppGlassTheme(
+                        child: AppPressTheme(
+                          child: ColoredBox(
+                            color: baseSurface,
+                            child: CrashReportHost(child: child!),
+                          ),
                         ),
                       ),
                     ),
@@ -498,9 +498,7 @@ class _SplashScreenState extends State<_SplashScreen> {
     final scheme = Theme.of(context).colorScheme;
     final isZh = Localizations.localeOf(context).languageCode == 'zh';
     return Scaffold(
-      backgroundColor: AppNeutralSurface.background(
-        Theme.of(context).brightness,
-      ),
+      backgroundColor: scheme.surface,
       body: !_showLoading
           ? null
           : Center(

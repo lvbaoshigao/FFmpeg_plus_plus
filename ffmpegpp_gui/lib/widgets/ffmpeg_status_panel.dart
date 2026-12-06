@@ -63,7 +63,7 @@ class FfmpegStatusPanel extends StatelessWidget {
               ? '自动安装，或选择本机已有的 FFmpeg'
               : 'Install FFmpeg or choose an existing executable');
     final actionStyle = ButtonStyle(
-      minimumSize: const WidgetStatePropertyAll(Size(0, 40)),
+      minimumSize: const WidgetStatePropertyAll(Size(44, 44)),
       padding: const WidgetStatePropertyAll(
         EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       ),

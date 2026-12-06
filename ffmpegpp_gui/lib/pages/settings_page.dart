@@ -37,6 +37,7 @@ import '../services/wallpaper/wallpaper_import.dart';
 // 控件高度档位令牌：MCP 卡的输入框/按钮、AI 配置详情页的按钮统一按档位取高度，
 // 不再用 `SizedBox(height: 30)` 压高度（会与主题 v12 内边距打架）
 import '../theme/app_control_style.dart';
+import '../theme/app_design_tokens.dart';
 import '../theme/app_strings.dart';
 import '../theme/app_text_scale.dart';
 import '../theme/settings_typography.dart';
@@ -219,11 +220,12 @@ Text _highlightedSearchText(
   TextStyle style,
   Color highlightColor, {
   Key? key,
+  int? maxLines = 1,
 }) => Text.rich(
   _searchLabelSpan(text, search, style, highlightColor),
   key: key,
-  maxLines: 1,
-  overflow: TextOverflow.ellipsis,
+  maxLines: maxLines,
+  overflow: maxLines == null ? TextOverflow.clip : TextOverflow.ellipsis,
 );
 
 class _CardDef {
@@ -572,8 +574,10 @@ class _SettingsPageState extends State<SettingsPage> {
 
   // The InkWells and selection share this font-based extent, including at
   // large text scales. Search badges and collapse never change row geometry.
-  double get _sectionNavRowHeight =>
-      math.max(40, MediaQuery.textScalerOf(context).scale(12.5) * 1.4 + 18);
+  double get _sectionNavRowHeight => math.max(
+    AppDesignTokens.minimumTouchTarget,
+    MediaQuery.textScalerOf(context).scale(12.5) * 1.4 + 18,
+  );
 
   // Desktop, mobile and search share this order: general preferences first,
   // feature-specific options next, then diagnostics, maintenance and About.
@@ -1536,8 +1540,8 @@ class _SettingsPageState extends State<SettingsPage> {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                GlassPanel(
-                  radius: 20,
+                GlassPanel.floating(
+                  radius: AppDesignTokens.cardRadius,
                   blur: 12,
                   style: state.config.menuStyle,
                   child: const SizedBox.expand(),
@@ -1711,7 +1715,7 @@ class _SettingsPageState extends State<SettingsPage> {
       button: true,
       label: collapsed ? title : null,
       child: Tooltip(
-        message: collapsed ? title : '',
+        message: title,
         excludeFromSemantics: true,
         child: InkWell(
           key: ValueKey('settings_section_${sec.id}'),
@@ -1894,17 +1898,21 @@ class _SettingsPageState extends State<SettingsPage> {
                     children: [
                       Icon(sec.icon, size: 14, color: scheme.primary),
                       const SizedBox(width: 7),
-                      _highlightedSearchText(
-                        sec.title(
-                          AppStrings.of(ctx.read<AppState>().config.language),
+                      Flexible(
+                        child: _highlightedSearchText(
+                          sec.title(
+                            AppStrings.of(ctx.read<AppState>().config.language),
+                          ),
+                          _searchQuery,
+                          const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.9,
+                          ),
+                          scheme.primary,
+                          key: ValueKey('settings-search-section-${sec.id}'),
+                          maxLines: null,
                         ),
-                        _searchQuery,
-                        const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.9,
-                        ),
-                        scheme.primary,
                       ),
                       const SizedBox(width: 8),
                       Text(
@@ -2236,28 +2244,41 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Widget _searchField(ColorScheme scheme, AppStrings s) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 8),
+    padding: const EdgeInsets.symmetric(horizontal: AppDesignTokens.spacing8),
     child: LayoutBuilder(
-      builder: (ctx, cons) => SizedBox(
-        width: math.min(260.0, cons.maxWidth * 0.62),
-        height: 38,
+      builder: (ctx, cons) => ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: math.min(320.0, cons.maxWidth * 0.75),
+          minHeight: AppDesignTokens.minimumTouchTarget,
+        ),
         child: TextField(
+          key: const ValueKey('settings_search_field'),
           controller: _searchCtrl,
           focusNode: _searchFocus,
           style: TextStyle(fontSize: 13, color: scheme.onSurface),
+          textInputAction: TextInputAction.search,
+          onTapOutside: (_) => _searchFocus.unfocus(),
           textAlignVertical: TextAlignVertical.center,
           onChanged: (v) => setState(() => _query = v),
           decoration: InputDecoration(
             hintText: s.setSearchHint,
-            hintStyle: TextStyle(fontSize: 13, color: scheme.outline),
+            hintStyle: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
             isDense: true,
+            visualDensity: VisualDensity.standard,
             filled: true,
-            fillColor: scheme.surfaceContainerHighest.withAlpha(90),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-            prefixIcon: Icon(Icons.search, size: 17, color: scheme.outline),
+            fillColor: AppDesignTokens.input(scheme.brightness),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: AppDesignTokens.spacing12,
+              vertical: AppDesignTokens.spacing8,
+            ),
+            prefixIcon: Icon(
+              Icons.search,
+              size: 17,
+              color: scheme.onSurfaceVariant,
+            ),
             prefixIconConstraints: const BoxConstraints(
-              minWidth: 34,
-              minHeight: 34,
+              minWidth: AppDesignTokens.minimumTouchTarget,
+              minHeight: AppDesignTokens.minimumTouchTarget,
             ),
             suffixIcon: _query.isEmpty
                 ? null
@@ -2267,9 +2288,10 @@ class _SettingsPageState extends State<SettingsPage> {
                     onPressed: _clearSearch,
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(
-                      minWidth: 30,
-                      minHeight: 30,
+                      minWidth: AppDesignTokens.minimumTouchTarget,
+                      minHeight: AppDesignTokens.minimumTouchTarget,
                     ),
+                    visualDensity: VisualDensity.standard,
                   ),
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(19),
@@ -2371,7 +2393,7 @@ Widget _cardShell(
   BuildContext ctx,
   AppState state,
   Widget child, {
-  double radius = 18,
+  double radius = AppDesignTokens.cardRadius,
 }) {
   return AppCard(
     style: state.config.cardStyle,
@@ -2520,7 +2542,6 @@ Widget _glass(
               children: children,
             ),
           ),
-          radius: 20,
         ),
       ],
     ),
@@ -2541,39 +2562,44 @@ Widget _subPageEntry(
   required String scope,
   required VoidCallback onTap,
 }) {
-  return InkWell(
-    borderRadius: BorderRadius.circular(10),
-    onTap: onTap,
-    child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        children: [
-          Icon(icon, size: 15, color: scheme.primary),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+  return MergeSemantics(
+    child: Semantics(
+      button: true,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: AppDesignTokens.minimumTouchTarget,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              vertical: AppDesignTokens.spacing8,
+            ),
+            child: Row(
               children: [
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: clr, fontSize: 12),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  scope,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: SettingsTypography.description.copyWith(
-                    color: scheme.onSurfaceVariant,
+                Icon(icon, size: 15, color: scheme.primary),
+                const SizedBox(width: AppDesignTokens.spacing8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(label, style: TextStyle(color: clr, fontSize: 13)),
+                      const SizedBox(height: AppDesignTokens.spacing4),
+                      Text(
+                        scope,
+                        style: SettingsTypography.description.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
+                Icon(Icons.chevron_right, size: 18, color: scheme.outline),
               ],
             ),
           ),
-          Icon(Icons.chevron_right, size: 18, color: scheme.outline),
-        ],
+        ),
       ),
     ),
   );
@@ -2589,33 +2615,41 @@ Widget _pf(
 ) {
   final scheme = Theme.of(ctx).colorScheme;
   final clr = scheme.onSurface;
+  final s = AppStrings.of(ctx.read<AppState>().config.language);
   return Padding(
-    padding: const EdgeInsets.only(bottom: 8),
+    padding: const EdgeInsets.only(bottom: AppDesignTokens.spacing8),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: TextStyle(fontSize: 12, color: clr)),
+        Text(label, style: TextStyle(fontSize: 13, color: clr)),
         const SizedBox(height: 4),
         Row(
           children: [
             Expanded(
-              child: _PathField(
-                value: value,
-                label: '',
-                scheme: scheme,
-                onChange: onChange,
+              child: Semantics(
+                label: label,
+                child: _PathField(
+                  value: value,
+                  label: '',
+                  scheme: scheme,
+                  onChange: onChange,
+                ),
               ),
             ),
             const SizedBox(width: 6),
-            OutlinedButton(
-              onPressed: onBrowse,
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
+            Tooltip(
+              message: '${s.isZh ? '浏览' : 'Browse'}: $label',
+              child: OutlinedButton(
+                onPressed: onBrowse,
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.square(
+                    AppDesignTokens.minimumTouchTarget,
+                  ),
+                  padding: const EdgeInsets.all(AppDesignTokens.spacing12),
+                  visualDensity: VisualDensity.standard,
                 ),
+                child: const Icon(Icons.folder_open, size: 16),
               ),
-              child: const Icon(Icons.folder_open, size: 16),
             ),
           ],
         ),
@@ -2632,8 +2666,8 @@ Widget _link(String label, String url) => TextButton.icon(
   label: Text(label, style: const TextStyle(fontSize: 11)),
   style: TextButton.styleFrom(
     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-    minimumSize: const Size(0, 28),
-    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    minimumSize: const Size(0, AppDesignTokens.minimumTouchTarget),
+    tapTargetSize: MaterialTapTargetSize.padded,
     // 这里原本写死 `foregroundColor: Color(0xFF5E6AD2)`（= 默认种子色）。
     // 后果：换主题色后这些链接仍是紫蓝色（浅色主题下比主题 primary 更亮更艳），
     // 与旁边所有主题化控件不协调。删掉后走 TextButton 的默认
@@ -4361,7 +4395,7 @@ Widget _optionRow(
       value: value,
       items: items,
       expand: false,
-      triggerHeight: 36,
+      triggerHeight: AppDesignTokens.minimumTouchTarget,
       triggerMaxLines: 2,
       itemLabelMaxLines: null,
       onChanged: onSelected,
@@ -8041,8 +8075,15 @@ class _PathFieldState extends State<_PathField> {
   @override
   Widget build(BuildContext context) => TextField(
     controller: _ctrl,
-    style: const TextStyle(fontSize: 12),
+    autocorrect: false,
+    enableSuggestions: false,
+    style: const TextStyle(fontSize: 13),
     decoration: InputDecoration(
+      constraints: const BoxConstraints(
+        minHeight: AppDesignTokens.minimumTouchTarget,
+      ),
+      filled: true,
+      fillColor: AppDesignTokens.input(widget.scheme.brightness),
       labelText: widget.label.isEmpty ? null : widget.label,
       isDense: true,
       border: const OutlineInputBorder(),

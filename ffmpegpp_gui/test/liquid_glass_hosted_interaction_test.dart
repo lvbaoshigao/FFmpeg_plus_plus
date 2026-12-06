@@ -2,10 +2,12 @@ import 'dart:ui' as ui;
 
 import 'package:ffmpegpp_gui/platform/app_platform.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
+import 'package:ffmpegpp_gui/theme/app_glass_theme.dart';
 import 'package:ffmpegpp_gui/widgets/liquid_glass_mobile_nav.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_tab_bar/src/droplet_track.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -125,7 +127,7 @@ void main() {
   });
 
   testWidgets(
-    'opted-in shared hosted bar preserves intercept and survives removal during hold',
+    'opted-in shared native bar preserves intercept and survives removal during hold',
     (tester) async {
       final previous = debugIsMobilePlatformOverride;
       debugIsMobilePlatformOverride = true;
@@ -145,6 +147,7 @@ void main() {
         ChangeNotifierProvider<AppState>.value(
           value: state,
           child: MaterialApp(
+            builder: (context, child) => AppGlassTheme(child: child!),
             home: Scaffold(
               body: Align(
                 alignment: Alignment.bottomCenter,
@@ -169,25 +172,48 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      Finder item(String name) => find
-          .descendant(of: find.byType(DropletTrack), matching: find.text(name))
-          .first;
+      Finder item(String name) => find.bySemanticsLabel(name);
+      final bar = find.byKey(const ValueKey('app-library-glass-tab-bar'));
+      final lens = find.byWidgetPredicate(
+        (widget) =>
+            widget is glass.AnimatedGlassIndicator &&
+            widget.paintGlass &&
+            !widget.paintBackground,
+      );
+      expect(tester.widget(bar), isA<glass.GlassTabBar>());
+      expect(find.byType(DropletTrack), findsNothing);
       final press = await tester.startGesture(tester.getCenter(item('Action')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 64));
-      expect(find.byType(RawMagnifier), findsOneWidget);
+      expect(find.byType(RawMagnifier), findsNothing);
+      expect(
+        tester.widget<glass.AnimatedGlassIndicator>(lens).thickness,
+        greaterThan(0),
+      );
       expect(callbacks, isEmpty);
       await press.up();
       await tester.pumpAndSettle();
       expect(intercepted, [1]);
       expect(callbacks, isEmpty);
+      expect(tester.widget<glass.GlassTabBar>(bar).selectedIndex, 0);
+      expect(
+        tester.getSemantics(item('Projects')).flagsCollection.isSelected,
+        ui.Tristate.isTrue,
+      );
+      expect(
+        tester.getSemantics(item('Action')).flagsCollection.isSelected,
+        ui.Tristate.isFalse,
+      );
       final sameIndex = await tester.startGesture(
         tester.getCenter(item('Projects')),
       );
       await tester.pumpAndSettle();
+      // The official bar confirms on down, and release must not report twice.
+      expect(callbacks, [0]);
       await sameIndex.up();
       await tester.pumpAndSettle();
       expect(callbacks, [0]);
+      expect(intercepted, [1, 0]);
       final removed = await tester.startGesture(
         tester.getCenter(item('Action')),
       );
@@ -198,7 +224,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.pump(const Duration(seconds: 1));
       expect(callbacks, [0]);
+      expect(intercepted, [1, 0]);
       expect(tester.binding.transientCallbackCount, 0);
+      expect(tester.binding.hasScheduledFrame, isFalse);
       expect(tester.takeException(), isNull);
     },
   );

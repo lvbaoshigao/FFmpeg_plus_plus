@@ -253,7 +253,9 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
             constraints: BoxConstraints(maxHeight: availableHeight * 0.96),
             child: Material(
               key: const ValueKey('model_editor_sheet'),
-              color: sheetTheme.backgroundColor ?? scheme.surface,
+              color: (sheetTheme.backgroundColor ?? scheme.surface).withAlpha(
+                255,
+              ),
               surfaceTintColor: sheetTheme.surfaceTintColor,
               shape:
                   sheetTheme.shape ??
@@ -335,7 +337,8 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
                   DecoratedBox(
                     key: const ValueKey('model_sheet_footer'),
                     decoration: BoxDecoration(
-                      color: sheetTheme.backgroundColor ?? scheme.surface,
+                      color: (sheetTheme.backgroundColor ?? scheme.surface)
+                          .withAlpha(255),
                       border: Border(
                         top: BorderSide(color: scheme.outlineVariant),
                       ),
@@ -347,26 +350,39 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
                         20,
                         12 + MediaQuery.paddingOf(context).bottom,
                       ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: TextButton(
-                              key: const ValueKey('model_sheet_cancel'),
-                              style: cancelActionStyle,
-                              onPressed: () => Navigator.of(context).maybePop(),
-                              child: Text(widget.isZh ? '取消' : 'Cancel'),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: FilledButton(
-                              key: const ValueKey('model_sheet_done'),
-                              style: primaryActionStyle,
-                              onPressed: _done,
-                              child: Text(widget.isZh ? '完成' : 'Done'),
-                            ),
-                          ),
-                        ],
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final cancel = TextButton(
+                            key: const ValueKey('model_sheet_cancel'),
+                            style: cancelActionStyle,
+                            onPressed: () => Navigator.of(context).maybePop(),
+                            child: Text(widget.isZh ? '取消' : 'Cancel'),
+                          );
+                          final done = FilledButton(
+                            key: const ValueKey('model_sheet_done'),
+                            style: primaryActionStyle,
+                            onPressed: _done,
+                            child: Text(widget.isZh ? '完成' : 'Done'),
+                          );
+                          if (constraints.maxWidth <
+                              240 * MediaQuery.textScalerOf(context).scale(1)) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                done,
+                                const SizedBox(height: 8),
+                                cancel,
+                              ],
+                            );
+                          }
+                          return Row(
+                            children: [
+                              Expanded(child: cancel),
+                              const SizedBox(width: 12),
+                              Expanded(child: done),
+                            ],
+                          );
+                        },
                       ),
                     ),
                   ),
@@ -401,9 +417,7 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
         controller: _id,
         focusNode: _idFocus,
         hint: 'gpt-6',
-        helper: widget.isZh
-            ? '必填，与供应商提供的标识一致；同一提供商内不可重复。'
-            : 'Required. Use the provider’s exact identifier; it must be unique here.',
+        helper: widget.isZh ? '必填，与供应商提供的标识一致；同一提供商内不可重复。' : 'Required. Use the provider’s exact identifier; it must be unique here.',
         error: _idError,
         onChanged: (_) {
           if (_idError != null) {
@@ -425,9 +439,7 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
   Widget _buildCapabilities() => _SheetSection(
     cardStyle: widget.cardStyle,
     title: widget.isZh ? '模型能力' : 'Capabilities',
-    subtitle: widget.isZh
-        ? '选择支持的输入与输出类型；每项至少保留一种。'
-        : 'Choose the supported input and output types. Keep at least one of each.',
+    subtitle: widget.isZh ? '选择支持的输入与输出类型；每项至少保留一种。' : 'Choose the supported input and output types. Keep at least one of each.',
     children: [
       _SheetModalities(
         keyPrefix: 'model_sheet_input',
@@ -454,12 +466,9 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
       ),
       const SizedBox(height: 12),
       Text(
-        widget.isZh
-            ? '点击切换，长按拖动排序。图像输入会同时启用视觉能力。'
-            : 'Tap to toggle; hold and drag to reorder. Image input also enables vision.',
-        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        ),
+        widget.isZh ? '点击切换，长按拖动排序。图像输入会同时启用视觉能力。' : 'Tap to toggle; hold and drag to reorder. Image input also enables vision.',
+        style: Theme.of(context).textTheme.bodySmall
+            ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
       ),
     ],
   );
@@ -473,9 +482,7 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
     return _SheetSection(
       cardStyle: widget.cardStyle,
       title: widget.isZh ? '高级参数' : 'Advanced parameters',
-      subtitle: widget.isZh
-          ? '仅对该模型生效。留空或恢复默认，即继承提供商设置。'
-          : 'Applies to this model only. Leave fields empty or reset to inherit provider defaults.',
+      subtitle: widget.isZh ? '仅对该模型生效。留空或恢复默认，即继承提供商设置。' : 'Applies to this model only. Leave fields empty or reset to inherit provider defaults.',
       children: [
         _SheetTextField(
           key: const ValueKey('model_sheet_context'),
@@ -530,12 +537,9 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
           scheme: scheme,
         ),
         Text(
-          widget.isZh
-              ? '上下文还需容纳系统提示词、画布、附件和历史。能力与模态标记仅描述模型支持情况，不会赋予模型新的能力。'
-              : 'Context also holds system instructions, canvas, attachments and history. Capability and modality labels describe model support; they cannot add capabilities.',
-          style: Theme.of(
-            context,
-          ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+          widget.isZh ? '上下文还需容纳系统提示词、画布、附件和历史。能力与模态标记仅描述模型支持情况，不会赋予模型新的能力。' : 'Context also holds system instructions, canvas, attachments and history. Capability and modality labels describe model support; they cannot add capabilities.',
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: scheme.onSurfaceVariant),
         ),
         const SizedBox(height: 8),
         Align(
@@ -584,9 +588,8 @@ class _SheetSection extends StatelessWidget {
               header: true,
               child: Text(
                 title,
-                style: Theme.of(
-                  context,
-                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                style: Theme.of(context).textTheme.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w600),
               ),
             ),
           ),
@@ -601,9 +604,8 @@ class _SheetSection extends StatelessWidget {
                   if (subtitle != null) ...[
                     Text(
                       subtitle!,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(color: scheme.onSurfaceVariant),
                     ),
                     const SizedBox(height: 20),
                   ],

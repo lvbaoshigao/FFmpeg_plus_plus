@@ -125,13 +125,20 @@ Future<void> _layout(WidgetTester tester) async {
   await tester.pump();
 }
 
+// material_ui owns Tooltip; framework find.byTooltip cannot match its
+// excluded-from-semantics tooltips through RawTooltip.
+Finder _tooltip(String message) => find.byWidgetPredicate(
+  (widget) => widget is Tooltip && widget.message == message,
+  description: 'material_ui Tooltip with message $message',
+);
+
 Finder _header(bool compact) =>
     find.byType(compact ? MobileSubPageTopBar : GlassTopBar);
 
 Finder _returnAction(bool compact, {bool expandedClose = false}) => find
     .descendant(
       of: _header(compact),
-      matching: find.byTooltip(!compact && expandedClose ? 'Close' : 'Back'),
+      matching: _tooltip(!compact && expandedClose ? 'Close' : 'Back'),
     )
     .hitTestable();
 
@@ -528,7 +535,7 @@ void main() {
             greaterThanOrEqualTo(tester.getBottomLeft(pill).dy),
           );
         } else {
-          expect(find.byTooltip('Undo'), findsOneWidget);
+          expect(_tooltip('Undo'), findsOneWidget);
         }
         expect(tester.takeException(), isNull);
       }
@@ -538,7 +545,7 @@ void main() {
         await _layout(tester);
         await tester.tap(
           find
-              .descendant(of: canvasBar(), matching: find.byTooltip('Back'))
+              .descendant(of: canvasBar(), matching: _tooltip('Back'))
               .hitTestable(),
         );
         await _layout(tester);

@@ -4,12 +4,13 @@ import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoPageTransitionsBuilder;
 import 'package:material_ui/material_ui.dart';
 
+import '../platform/app_platform.dart';
 import '../widgets/app_slider.dart' show appSliderThemeFor;
 import '../widgets/app_switch.dart'
     show appSwitchThemeFor, AppSwitchThemeAdaptation;
 import 'app_accent_surface.dart';
 import 'app_control_style.dart';
-import 'app_neutral_surface.dart';
+import 'app_design_tokens.dart';
 import 'app_page_transitions.dart';
 import 'app_press_feedback.dart';
 import 'app_semantic_colors.dart';
@@ -134,28 +135,41 @@ class AppTheme {
     bool predictiveBack = true,
     String glassEffect = 'liquid',
   }) {
+    scheme = AppDesignTokens.applySurfaces(scheme);
     final isDark = scheme.brightness == Brightness.dark;
+    final minimumControl = isMobilePlatform
+        ? AppDesignTokens.minimumTouchTarget
+        : 32.0;
+    final controlSize = WidgetStatePropertyAll(
+      Size(minimumControl, minimumControl),
+    );
+    final targetSize = isMobilePlatform
+        ? MaterialTapTargetSize.padded
+        : MaterialTapTargetSize.shrinkWrap;
     // 字号缩放统一交给 app.dart 里的 MediaQuery.textScaler（TextScaler.linear(fontSize/14)），
     // 这里不能再 `sz * scale`，否则字号会被乘两次（默认 17 号会渲染成约 20.6px）。
     final w = _fw(fontWeight);
     final base = ThemeData.fallback().textTheme;
-    TextStyle s(TextStyle? b, double sz) => (b ?? const TextStyle()).copyWith(
-      fontSize: sz,
-      fontWeight: w,
-      height: 1.45,
-      color: scheme.onSurface,
-    );
+    TextStyle s(TextStyle? b, double sz, {bool heading = false}) =>
+        (b ?? const TextStyle()).copyWith(
+          fontSize: sz,
+          fontWeight: heading && w.value < FontWeight.w600.value
+              ? FontWeight.w600
+              : w,
+          height: heading ? 1.25 : 1.4,
+          color: scheme.onSurface,
+        );
 
     final tt = base.copyWith(
-      displayLarge: s(base.displayLarge, 57),
-      displayMedium: s(base.displayMedium, 45),
-      displaySmall: s(base.displaySmall, 36),
-      headlineLarge: s(base.headlineLarge, 32),
-      headlineMedium: s(base.headlineMedium, 28),
-      headlineSmall: s(base.headlineSmall, 24),
-      titleLarge: s(base.titleLarge, 22),
-      titleMedium: s(base.titleMedium, 16),
-      titleSmall: s(base.titleSmall, 14),
+      displayLarge: s(base.displayLarge, 57, heading: true),
+      displayMedium: s(base.displayMedium, 45, heading: true),
+      displaySmall: s(base.displaySmall, 36, heading: true),
+      headlineLarge: s(base.headlineLarge, 32, heading: true),
+      headlineMedium: s(base.headlineMedium, 28, heading: true),
+      headlineSmall: s(base.headlineSmall, 24, heading: true),
+      titleLarge: s(base.titleLarge, 22, heading: true),
+      titleMedium: s(base.titleMedium, 16, heading: true),
+      titleSmall: s(base.titleSmall, 14, heading: true),
       bodyLarge: s(base.bodyLarge, 16),
       bodyMedium: s(base.bodyMedium, 14),
       bodySmall: s(base.bodySmall, 12),
@@ -188,15 +202,10 @@ class AppTheme {
         ? tt.apply(fontFamily: fontFamily, fontFamilyFallback: fallback)
         : tt.apply(fontFamilyFallback: fallback);
 
-    // Shared modal roles: charcoal translucent glass, a quiet rim, and paired
-    // action pills. The dark glass must stay strictly neutral (R == G == B):
-    // the earlier warm charcoal (0x35322C) and tan rim (0x81755B) read as a
-    // yellow cast once the blurred backdrop showed through the surface.
-    final modalSurface = glassEffect == 'none'
-        ? scheme.surfaceContainerHigh
-        : isDark
-        ? AppNeutralSurface.darkCardHigh.withAlpha(235)
-        : scheme.surfaceContainerHigh.withAlpha(246);
+    // Dense modals have an opaque, readable background in the theme itself.
+    // An overlay that owns its glass may explicitly request transparency; the
+    // default must agree with the concrete Dialog / sheet Material surface.
+    final modalSurface = AppDesignTokens.contentHigh(scheme.brightness);
     // 选择器确认按钮的「主题色克制着色」（与对话框主行动同源）。
     final pickerAccent = AppAccentSurface.fromScheme(scheme);
     const modalRadius = Radius.circular(28);
@@ -214,6 +223,8 @@ class AppTheme {
       useMaterial3: true,
       adaptations: const [AppSwitchThemeAdaptation()],
       colorScheme: scheme,
+      visualDensity: VisualDensity.standard,
+      materialTapTargetSize: targetSize,
       // The context-aware AppPressTheme wrapper adds reduced-motion/high-contrast
       // variants; this OS-aware base also covers isolated widgets and previews.
       splashFactory: AppPressFeedback.splashFactory,
@@ -306,24 +317,26 @@ class AppTheme {
       ),
       listTileTheme: ListTileThemeData(
         horizontalTitleGap: 12,
-        minVerticalPadding: 10,
+        minVerticalPadding: AppDesignTokens.spacing12,
         titleTextStyle: appliedTt.bodyMedium,
         subtitleTextStyle: appliedTt.bodySmall?.copyWith(
           color: scheme.onSurfaceVariant,
         ),
       ),
-      scaffoldBackgroundColor: AppNeutralSurface.background(scheme.brightness),
+      scaffoldBackgroundColor: AppDesignTokens.page(scheme.brightness),
       cardTheme: CardThemeData(
         elevation: 0,
-        color: scheme.surface.withAlpha(180),
+        color: AppDesignTokens.content(scheme.brightness),
+        surfaceTintColor: Colors.transparent,
+        margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: scheme.outlineVariant.withAlpha(40)),
+          borderRadius: BorderRadius.circular(AppDesignTokens.cardRadius),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: scheme.surfaceContainerHighest.withAlpha(80),
+        fillColor: AppDesignTokens.input(scheme.brightness),
+        constraints: BoxConstraints(minHeight: minimumControl),
         hintStyle: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
         labelStyle: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
         floatingLabelStyle: TextStyle(
@@ -331,33 +344,33 @@ class AppTheme {
           fontWeight: FontWeight.w500,
         ),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
           borderSide: BorderSide(color: scheme.outlineVariant, width: 1),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
           borderSide: BorderSide(
             color: scheme.outlineVariant.withAlpha(160),
             width: 1,
           ),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
           borderSide: BorderSide(color: scheme.primary, width: 2),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
           borderSide: BorderSide(color: scheme.error, width: 1),
         ),
         focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
           borderSide: BorderSide(color: scheme.error, width: 2),
         ),
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 12,
           vertical: 12,
         ),
-        isDense: true,
+        isDense: !isMobilePlatform,
       ),
       // Keep action hierarchy visible: text/icons are quiet, outlined actions
       // have a single edge, and primary actions use a restrained accent face.
@@ -365,17 +378,19 @@ class AppTheme {
         style: AppControlStyle.buttonStyle(
           scheme,
           appearance: AppControlAppearance.flat,
-        ),
+        ).copyWith(minimumSize: controlSize, tapTargetSize: targetSize),
       ),
       iconButtonTheme: IconButtonThemeData(
         style: AppControlStyle.buttonStyle(
           scheme,
           icon: true,
           appearance: AppControlAppearance.flat,
-        ),
+        ).copyWith(minimumSize: controlSize, tapTargetSize: targetSize),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: AppControlStyle.buttonStyle(scheme).copyWith(
+          minimumSize: controlSize,
+          tapTargetSize: targetSize,
           padding: const WidgetStatePropertyAll(
             EdgeInsets.symmetric(horizontal: 20, vertical: 12),
           ),
@@ -383,6 +398,8 @@ class AppTheme {
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: AppControlStyle.buttonStyle(scheme, emphasized: true).copyWith(
+          minimumSize: controlSize,
+          tapTargetSize: targetSize,
           padding: const WidgetStatePropertyAll(
             EdgeInsets.symmetric(horizontal: 20, vertical: 12),
           ),
@@ -390,6 +407,8 @@ class AppTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: AppControlStyle.buttonStyle(scheme, outlined: true).copyWith(
+          minimumSize: controlSize,
+          tapTargetSize: targetSize,
           padding: const WidgetStatePropertyAll(
             EdgeInsets.symmetric(horizontal: 20, vertical: 12),
           ),
@@ -415,31 +434,36 @@ class AppTheme {
         stopIndicatorRadius: 0,
         circularTrackColor: scheme.surfaceContainerHighest,
       ),
-      dividerTheme: const DividerThemeData(space: 1, thickness: 1),
+      dividerTheme: DividerThemeData(
+        space: 1,
+        thickness: 0.5,
+        color: AppDesignTokens.separator(scheme.brightness),
+      ),
       // DropdownMenu / 下拉菜单：大圆角 + 玻璃质感 + 阴影（避免深色下纯黑）
       dropdownMenuTheme: DropdownMenuThemeData(
         // 触发框：与全局输入框一致的主题化圆角填充样式
         inputDecorationTheme: InputDecorationTheme(
           filled: true,
-          fillColor: scheme.surfaceContainerHighest.withAlpha(90),
+          fillColor: AppDesignTokens.input(scheme.brightness),
+          constraints: BoxConstraints(minHeight: minimumControl),
           isDense: true,
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 12,
             vertical: 10,
           ),
           border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
             borderSide: BorderSide(color: scheme.outlineVariant, width: 1),
           ),
           enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
             borderSide: BorderSide(
               color: scheme.outlineVariant.withAlpha(160),
               width: 1,
             ),
           ),
           focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
             borderSide: BorderSide(color: scheme.primary, width: 1.5),
           ),
         ),
@@ -477,7 +501,8 @@ class AppTheme {
       // 凡是显式传了 constraints 的按钮都必须带上 maxWidth，否则会覆盖掉
       // 默认的 280 上限，菜单就会按最长条目无限撑宽（见各页面注释）。
       popupMenuTheme: PopupMenuThemeData(
-        color: scheme.surface,
+        color: AppDesignTokens.contentHigh(scheme.brightness),
+        surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         elevation: 10,
       ),

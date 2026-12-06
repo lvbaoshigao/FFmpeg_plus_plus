@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../theme/app_control_size.dart';
+import '../../theme/app_design_tokens.dart';
 import '../app_dropdown.dart';
 import '../app_slider.dart';
 
@@ -169,7 +170,13 @@ class StepEditorScaffold extends StatelessWidget {
 /// 使用主题次要文字色与 bodySmall，提高帮助文字可读性。
 /// [color]/[background]/[borderColor] 供特殊变体使用（如 logic_block 的红色警示框）。
 class EditorInfoBox extends StatelessWidget {
-  const EditorInfoBox(this.text, {super.key, this.color, this.background, this.borderColor});
+  const EditorInfoBox(
+    this.text, {
+    super.key,
+    this.color,
+    this.background,
+    this.borderColor,
+  });
 
   final String text;
   final Color? color;
@@ -183,15 +190,26 @@ class EditorInfoBox extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: background ?? cs.surfaceContainerHighest.withAlpha(60),
-        borderRadius: BorderRadius.circular(8),
-        border: borderColor == null ? null : Border.all(color: borderColor!),
+        color: background ?? AppDesignTokens.input(cs.brightness),
+        borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
+        border: borderColor != null || MediaQuery.highContrastOf(context)
+            ? Border.all(color: borderColor ?? cs.onSurface)
+            : null,
       ),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Icon(Icons.info_outline, size: 18, color: fg),
-        const SizedBox(width: 8),
-        Expanded(child: Text(text, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: fg, height: 1.4))),
-      ]),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.info_outline, size: 18, color: fg),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: fg, height: 1.4),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -231,10 +249,8 @@ class EditorDropdown extends StatelessWidget {
       value: value,
       height: dense ? 36 : 44,
       labelColor: labelColor,
-      items: [
-        for (final (v, text) in items) AppDropdownItem<String>(v, text),
-      ],
-      onChanged: (v) => onChanged?.call(v),
+      items: [for (final (v, text) in items) AppDropdownItem<String>(v, text)],
+      onChanged: onChanged,
     );
   }
 }
@@ -268,30 +284,44 @@ class NumberRangeFields extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(children: [
-      Expanded(child: TextFormField(
-        initialValue: minText,
-        decoration: editorDenseField(minLabel),
-        keyboardType: TextInputType.number,
-        onChanged: (v) { final d = integer ? int.tryParse(v) : double.tryParse(v); if (d != null) onMinChanged(d); },
-      )),
-      const SizedBox(width: 8),
-      Expanded(child: TextFormField(
-        initialValue: maxText,
-        decoration: editorDenseField(maxLabel),
-        keyboardType: TextInputType.number,
-        onChanged: (v) { final d = integer ? int.tryParse(v) : double.tryParse(v); if (d != null) onMaxChanged(d); },
-      )),
-    ]);
+    Widget field(String label, String text, ValueChanged<num> onChanged) =>
+        TextFormField(
+          initialValue: text,
+          decoration: editorDenseField(label),
+          keyboardType: TextInputType.numberWithOptions(
+            decimal: !integer,
+            signed: true,
+          ),
+          textInputAction: TextInputAction.next,
+          onChanged: (raw) {
+            final value = integer ? int.tryParse(raw) : double.tryParse(raw);
+            if (value != null && value.isFinite) onChanged(value);
+          },
+        );
+    final first = field(minLabel, minText, onMinChanged);
+    final second = field(maxLabel, maxText, onMaxChanged);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final largeText = MediaQuery.textScalerOf(context).scale(14) > 18;
+        final stacked = constraints.maxWidth < 360 || largeText;
+        final fieldWidth = stacked
+            ? constraints.maxWidth
+            : (constraints.maxWidth - 12) / 2;
+        return Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            SizedBox(width: fieldWidth, child: first),
+            SizedBox(width: fieldWidth, child: second),
+          ],
+        );
+      },
+    );
   }
 }
 
-/// 「标签: 值」文本 + 滑杆行（原 13 个编辑器重复的模式）。
-///
-/// 左侧文本 fontSize [fontSize]（默认 13）/ onSurface，右侧 Expanded([AppSlider])。
-/// 滑杆一律用 [AppSlider]（全应用统一样式），不要再改回裸 `Slider`。
-/// [text] 为完整文本（含当前值，如 `'亮度: 0.30'`），由调用方拼接。
-/// [adaptive] 仅按需启用窄屏上下排列，默认保留现有节点的单行布局。
+/// A value label and native slider that adapt to text size and available width.
+/// [adaptive] additionally stacks at compact widths; long labels always reflow.
 class LabeledSlider extends StatelessWidget {
   const LabeledSlider({
     super.key,
@@ -322,7 +352,7 @@ class LabeledSlider extends StatelessWidget {
       fontSize: fontSize,
       color: Theme.of(context).colorScheme.onSurface,
     );
-    final label = Text(text, style: style);
+    final label = ExcludeSemantics(child: Text(text, style: style));
     final slider = Semantics(
       label: text,
       child: AppSlider(
@@ -334,46 +364,60 @@ class LabeledSlider extends StatelessWidget {
         onChanged: onChanged,
       ),
     );
-    if (!adaptive) {
-      return Row(children: [label, Expanded(child: slider)]);
-    }
     return LayoutBuilder(
       builder: (context, constraints) {
         final painter = TextPainter(
-          text: TextSpan(text: text, style: style),
+          text: TextSpan(
+            text: text,
+            style: DefaultTextStyle.of(context).style.merge(style),
+          ),
           textDirection: Directionality.of(context),
           textScaler: MediaQuery.textScalerOf(context),
         )..layout();
-        final stacked = constraints.maxWidth < 360 ||
-            painter.width > constraints.maxWidth * 0.5;
+        final labelWidth = painter.width;
+        final stacked =
+            (adaptive && constraints.maxWidth < 360) ||
+            labelWidth > constraints.maxWidth * 0.5 ||
+            labelWidth + 132 > constraints.maxWidth;
         painter.dispose();
-        if (stacked) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [label, slider],
-          );
-        }
-        return Row(children: [label, Expanded(child: slider)]);
+        // Stable ancestry keeps an in-flight slider edit during resize.
+        return Wrap(
+          spacing: stacked ? 0 : 12,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            SizedBox(
+              width: stacked ? constraints.maxWidth : labelWidth,
+              child: label,
+            ),
+            SizedBox(
+              width: stacked
+                  ? constraints.maxWidth
+                  : constraints.maxWidth - labelWidth - 12,
+              child: slider,
+            ),
+          ],
+        );
       },
     );
   }
 }
 
-/// 统一的高密度输入框装饰（isDense + 圆角 10 边框 + contentPadding h12 v10）。
-///
-/// 三件事必须与主题 / [AppControlSize] 同源，否则同一页的输入框会参差：
-/// * `borderRadius: 10` —— 与 `app_theme.dart` 的 `inputDecorationTheme` 一致
-///   （这里原本写 8，导致属性面板圆角比设置页小一档，肉眼可辨）；
-/// * `visualDensity: fieldDensity` —— 桌面端 ThemeData 默认 compact(-2,-2)，
-///   `InputDecorator` 会把 -8 直接加进高度，不压平的话本装饰在桌面端比移动端矮 8px；
-/// * `contentPadding` h12 v10 —— 与移动端档位一致（桌面主题是 v12，这里统一走 v10
-///   以保持编辑器密集表单的行高）。
-InputDecoration editorDenseField(String label, {String? hint, String? suffixText}) => InputDecoration(
+/// Shared editor geometry; height grows naturally with text and validation.
+InputDecoration editorDenseField(
+  String label, {
+  String? hint,
+  String? suffixText,
+}) => InputDecoration(
   labelText: label,
   isDense: true,
   hintText: hint,
   suffixText: suffixText,
-  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+  border: OutlineInputBorder(
+    borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
+  ),
+  constraints: const BoxConstraints(
+    minHeight: AppDesignTokens.minimumTouchTarget,
+  ),
+  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
   visualDensity: AppControlSize.fieldDensity,
 );

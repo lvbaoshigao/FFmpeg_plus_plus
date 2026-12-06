@@ -15,6 +15,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+// Match material_ui's own Tooltip, including explicitly labeled actions whose
+// tooltip is excluded from semantics and cannot be found by the SDK finder.
+Finder _tooltip(String message) => find.byWidgetPredicate(
+  (widget) => widget is Tooltip && widget.message == message,
+  description: 'material_ui Tooltip with message $message',
+);
+
 Widget _harness(
   AppState state,
   Widget child, {
@@ -112,13 +119,25 @@ void main() {
             ),
             findsNothing,
           );
-          final surface = find
-              .ancestor(of: add, matching: find.byType(GlassPanel))
-              .first;
-          expect(tester.widget<GlassPanel>(surface).style, 'gray');
+          final addElement = tester.element(add);
+          void expectPrimaryAction() {
+            final scheme = Theme.of(tester.element(add)).colorScheme;
+            final button = tester.widget<FilledButton>(add);
+            final fill = button.style!.backgroundColor!.resolve({})!;
+            expect(fill, scheme.primary);
+            expect(fill.a, 1);
+            expect(
+              find.ancestor(of: add, matching: find.byType(GlassPanel)),
+              findsNothing,
+              reason: 'Labeled content actions do not add a glass panel',
+            );
+            expect(tester.element(add), same(addElement));
+          }
+
+          expectPrimaryAction();
           state.updateConfig((config) => config..pillStyle = 'theme');
           await tester.pumpAndSettle();
-          expect(tester.widget<GlassPanel>(surface).style, 'theme');
+          expectPrimaryAction();
           expect(tester.takeException(), isNull);
 
           await tester.tap(find.byKey(const ValueKey('project_import_config')));
@@ -146,119 +165,123 @@ void main() {
         tester.view.physicalSize = const Size(412, 915);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
-        final previousFocus = FocusNode(debugLabel: 'Previous control');
-        final searchFocus = FocusNode(debugLabel: 'Search input');
-        final controller = TextEditingController();
-        addTearDown(previousFocus.dispose);
-        addTearDown(searchFocus.dispose);
-        addTearDown(controller.dispose);
-        final state = _state();
-        var searching = false;
-        var closed = 0;
-        await tester.pumpWidget(
-          _harness(
-            state,
-            StatefulBuilder(
-              builder: (context, setState) => Focus(
-                focusNode: previousFocus,
-                child: MobilePillTopBar(
-                  title: const Text('Settings'),
-                  actions: [
-                    MobileGlassPillAction(
-                      icon: Icons.search,
-                      tooltip: 'search',
-                      color: Colors.white,
-                      onTap: () => setState(() => searching = true),
+        final semantics = tester.ensureSemantics();
+        try {
+          final previousFocus = FocusNode(debugLabel: 'Previous control');
+          final searchFocus = FocusNode(debugLabel: 'Search input');
+          final controller = TextEditingController();
+          addTearDown(previousFocus.dispose);
+          addTearDown(searchFocus.dispose);
+          addTearDown(controller.dispose);
+          final state = _state();
+          var searching = false;
+          var closed = 0;
+          await tester.pumpWidget(
+            _harness(
+              state,
+              StatefulBuilder(
+                builder: (context, setState) => Focus(
+                  focusNode: previousFocus,
+                  child: MobilePillTopBar(
+                    title: const Text('Settings'),
+                    actions: [
+                      MobileGlassPillAction(
+                        icon: Icons.search,
+                        tooltip: 'search',
+                        color: Colors.white,
+                        onTap: () => setState(() => searching = true),
+                      ),
+                    ],
+                    searching: searching,
+                    searchChild: MobileSearchPill(
+                      controller: controller,
+                      focusNode: searchFocus,
+                      hint: 'Search settings',
+                      onClose: () => setState(() {
+                        searching = false;
+                        closed++;
+                      }),
                     ),
-                  ],
-                  searching: searching,
-                  searchChild: MobileSearchPill(
-                    controller: controller,
-                    focusNode: searchFocus,
-                    hint: 'Search settings',
-                    onClose: () => setState(() {
-                      searching = false;
-                      closed++;
-                    }),
                   ),
                 ),
               ),
             ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        previousFocus.requestFocus();
-        await tester.pump();
-        final surface = find.byKey(const ValueKey('mobile_search_surface'));
-        final surfaceElement = tester.element(surface);
-        final titleElement = tester.element(find.text('Settings'));
-        final collapsed = tester.getRect(surface);
-        expect(collapsed.size, const Size(44, 44));
-        expect(tester.widget<MobileGlassPill>(surface).radius, 22);
-        expect(find.byType(TextField), findsNothing);
-        expect(
-          tester.getSemantics(
-            find.byKey(const ValueKey('mobile_search_action_semantics')),
-          ),
-          isSemantics(tooltip: 'search', isButton: true, hasTapAction: true),
-        );
+          );
+          await tester.pumpAndSettle();
+          previousFocus.requestFocus();
+          await tester.pump();
+          final surface = find.byKey(const ValueKey('mobile_search_surface'));
+          final surfaceElement = tester.element(surface);
+          final titleElement = tester.element(find.text('Settings'));
+          final collapsed = tester.getRect(surface);
+          expect(collapsed.size, const Size(44, 44));
+          expect(tester.widget<MobileGlassPill>(surface).radius, 22);
+          expect(find.byType(TextField), findsNothing);
+          expect(
+            // Verify the exposed named action, not the MergeSemantics wrapper.
+            tester.getSemantics(find.bySemanticsLabel('search')),
+            isSemantics(label: 'search', isButton: true, hasTapAction: true),
+          );
 
-        await tester.tap(find.byTooltip('search'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 80));
-        final growing = tester.getRect(surface);
-        expect(growing.left, lessThan(collapsed.left));
-        expect(growing.width, greaterThan(collapsed.width));
-        expect(growing.width, lessThan(MobileUi.searchPillWidth + 24));
-        expect(growing.height, MobileUi.pillHeight);
-        final titleFade = find.byKey(
-          const ValueKey('mobile_top_bar_normal_fade'),
-        );
-        expect(
-          tester.widget<MobileGlassFade>(titleFade).opacity,
-          allOf(greaterThan(0), lessThan(1)),
-        );
-        // Keep the original pills mounted while their foreground fades.
-        expect(
-          find.descendant(
-            of: titleFade,
-            matching: find.byType(MobileGlassPill),
-          ),
-          findsOneWidget,
-        );
-        expect(tester.element(find.text('Settings')), same(titleElement));
-        await tester.pumpAndSettle();
+          await tester.tap(_tooltip('search'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 80));
+          final growing = tester.getRect(surface);
+          expect(growing.left, lessThan(collapsed.left));
+          expect(growing.width, greaterThan(collapsed.width));
+          expect(growing.width, lessThan(MobileUi.searchPillWidth + 24));
+          expect(growing.height, MobileUi.pillHeight);
+          final titleFade = find.byKey(
+            const ValueKey('mobile_top_bar_normal_fade'),
+          );
+          expect(
+            tester.widget<MobileGlassFade>(titleFade).opacity,
+            allOf(greaterThan(0), lessThan(1)),
+          );
+          // Keep the original pills mounted while their foreground fades.
+          expect(
+            find.descendant(
+              of: titleFade,
+              matching: find.byType(MobileGlassPill),
+            ),
+            findsOneWidget,
+          );
+          expect(tester.element(find.text('Settings')), same(titleElement));
+          await tester.pumpAndSettle();
 
-        final expanded = tester.getRect(surface);
-        expect(expanded.width, MobileUi.searchPillWidth + 24);
-        expect(expanded.height, MobileUi.pillHeight);
-        expect(expanded.center.dx, closeTo(206, 0.01));
-        expect(expanded.center.dy, collapsed.center.dy);
-        expect(tester.element(surface), same(surfaceElement));
-        expect(searchFocus.hasPrimaryFocus, isTrue);
-        // Inspect the exposed semantics tree; excluded render objects can retain
-        // a cached debugSemantics node while their widgets remain mounted.
-        expect(find.semantics.byLabel('Settings'), findsNothing);
-        await tester.enterText(find.byType(TextField), 'video');
-        expect(controller.text, 'video');
-        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-        await tester.pumpAndSettle();
-        expect(closed, 1);
-        expect(find.byType(TextField), findsNothing);
-        expect(tester.getRect(surface), collapsed);
-        expect(previousFocus.hasPrimaryFocus, isTrue);
+          final expanded = tester.getRect(surface);
+          expect(expanded.width, MobileUi.searchPillWidth + 24);
+          expect(expanded.height, MobileUi.pillHeight);
+          expect(expanded.center.dx, closeTo(206, 0.01));
+          expect(expanded.center.dy, collapsed.center.dy);
+          expect(tester.element(surface), same(surfaceElement));
+          expect(searchFocus.hasPrimaryFocus, isTrue);
+          // Inspect the exposed semantics tree; excluded render objects can retain
+          // a cached debugSemantics node while their widgets remain mounted.
+          expect(find.semantics.byLabel('Settings'), findsNothing);
+          await tester.enterText(find.byType(TextField), 'video');
+          expect(controller.text, 'video');
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
+          expect(closed, 1);
+          expect(find.byType(TextField), findsNothing);
+          expect(tester.getRect(surface), collapsed);
+          expect(previousFocus.hasPrimaryFocus, isTrue);
 
-        await tester.tap(find.byTooltip('search'));
-        await tester.pumpAndSettle();
-        expect(controller.text, 'video');
-        await tester.tap(find.byIcon(Icons.close));
-        await tester.pumpAndSettle();
-        expect(closed, 2);
-        expect(searchFocus.hasFocus, isFalse);
-        expect(tester.getRect(surface).size, const Size(44, 44));
-        expect(tester.takeException(), isNull);
-        await _flush(tester);
-        await tester.pumpWidget(const SizedBox.shrink());
+          await tester.tap(_tooltip('search'));
+          await tester.pumpAndSettle();
+          expect(controller.text, 'video');
+          await tester.tap(find.byIcon(Icons.close));
+          await tester.pumpAndSettle();
+          expect(closed, 2);
+          expect(searchFocus.hasFocus, isFalse);
+          expect(tester.getRect(surface).size, const Size(44, 44));
+          expect(tester.takeException(), isNull);
+          await _flush(tester);
+          await tester.pumpWidget(const SizedBox.shrink());
+        } finally {
+          semantics.dispose();
+        }
       },
     );
 
@@ -455,7 +478,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('日志'), findsOneWidget);
-    expect(find.byIcon(Icons.arrow_back), findsOneWidget);
+    final back = _tooltip('Back').hitTestable();
+    expect(back, findsOneWidget);
+    expect(find.byIcon(Icons.chevron_left), findsOneWidget);
     expect(find.byIcon(Icons.copy), findsOneWidget);
     final actionPill = find
         .ancestor(
@@ -466,11 +491,11 @@ void main() {
     expect(tester.getSize(actionPill), const Size(44, 44));
 
     // 标题药丸在返回按钮右侧（标题在左，与主界面一致）
-    final backX = tester.getCenter(find.byIcon(Icons.arrow_back)).dx;
+    final backX = tester.getCenter(back).dx;
     final titleX = tester.getCenter(find.text('日志')).dx;
     expect(titleX, greaterThan(backX));
 
-    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.tap(back);
     await tester.pump();
     expect(backed, 1);
     await _flush(tester);
@@ -514,10 +539,10 @@ void main() {
     expect(MobileUi.pillRadius, 22);
     expect(MobileUi.titlePillPadH, 14);
     expect(MobileUi.actionsPillPadH, 6);
-    expect(MobileUi.actionButtonSize, 34);
-    expect(MobileUi.actionIconSize, 19);
-    expect(MobileUi.pagePaddingH, 8);
-    expect(MobileUi.subPagePaddingH, 12);
+    expect(MobileUi.actionButtonSize, 44);
+    expect(MobileUi.actionIconSize, 20);
+    expect(MobileUi.pagePaddingH, 16);
+    expect(MobileUi.subPagePaddingH, 16);
     expect(MobileUi.mainListPadding().left, MobileUi.pagePaddingH);
     expect(MobileUi.subListPadding().left, MobileUi.subPagePaddingH);
   });

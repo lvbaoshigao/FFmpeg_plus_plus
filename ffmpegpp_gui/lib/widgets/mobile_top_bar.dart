@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 // Esc 收起溢出操作（桌面端键盘可达）；只取需要的两个名字，避免整包 services 泄漏到本文件。
 import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassBackdropGroup;
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_control_style.dart';
@@ -96,9 +98,12 @@ double _estimateActionWidth(Widget widget) {
   final action = _unwrapAction(widget);
   if (action is MobileGlassPillAction) {
     // 默认水平内边距移动端 1 / 桌面端 2，这里统一按 2 计，误差 ≤ 2px/项。
-    return action.size + (action.padding?.horizontal ?? 2);
+    return math.max(
+      action.minTarget,
+      action.size + (action.padding?.horizontal ?? 2),
+    );
   }
-  if (action is PopupMenuButton) return MobileUi.actionButtonSize;
+  if (action is PopupMenuButton) return MobileUi.pillHeight;
   return MobileUi.pillHeight;
 }
 
@@ -313,7 +318,26 @@ class _MobilePillBarLayoutState extends State<MobilePillBarLayout>
     final height = circular
         ? MobileUi.pillHeight
         : MobileUi.pillHeightOf(context);
-    final row = Row(mainAxisSize: MainAxisSize.min, children: actions);
+    final row = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final action in actions)
+          ConstrainedBox(
+            // A Row gives non-flex children unbounded width. Keep a single
+            // circular action inside its 44pt host, including its own padding.
+            constraints: circular
+                ? const BoxConstraints.tightFor(
+                    width: MobileUi.pillHeight,
+                    height: MobileUi.pillHeight,
+                  )
+                : const BoxConstraints(
+                    minWidth: MobileUi.pillHeight,
+                    minHeight: MobileUi.pillHeight,
+                  ),
+            child: action,
+          ),
+      ],
+    );
     return SizedBox(
       width: circular ? MobileUi.pillHeight : null,
       height: height,
@@ -441,9 +465,15 @@ class _MobilePillBarLayoutState extends State<MobilePillBarLayout>
                 ).animate(_progress),
                 child: FadeTransition(
                   opacity: ReverseAnimation(_progress),
-                  child: IgnorePointer(
-                    ignoring: _expanded,
-                    child: _leadingHalf(),
+                  child: ExcludeFocus(
+                    excluding: _expanded,
+                    child: ExcludeSemantics(
+                      excluding: _expanded,
+                      child: IgnorePointer(
+                        ignoring: _expanded,
+                        child: _leadingHalf(),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -456,9 +486,15 @@ class _MobilePillBarLayoutState extends State<MobilePillBarLayout>
                 ).animate(_progress),
                 child: Align(
                   alignment: Alignment.centerRight,
-                  child: IgnorePointer(
-                    ignoring: !_expanded,
-                    child: _actionsPill(widget.actions),
+                  child: ExcludeFocus(
+                    excluding: !_expanded,
+                    child: ExcludeSemantics(
+                      excluding: !_expanded,
+                      child: IgnorePointer(
+                        ignoring: !_expanded,
+                        child: _actionsPill(widget.actions),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -487,20 +523,18 @@ class _MobilePillBarLayoutState extends State<MobilePillBarLayout>
     return MobileGlassPill(
       radius: MobileUi.pillRadius,
       height: MobileUi.pillHeight,
-      padding: const EdgeInsets.symmetric(
-        horizontal: (MobileUi.pillHeight - MobileUi.actionButtonSize) / 2,
-      ),
+      padding: EdgeInsets.zero,
       child: Tooltip(
         message: _expanded
             ? (zh ? '收起' : 'Collapse')
             : (zh ? '更多操作' : 'More actions'),
         child: AppControl(
           onTap: _toggle,
-          borderRadius: BorderRadius.circular(MobileUi.actionButtonSize / 2),
+          borderRadius: BorderRadius.circular(MobileUi.pillHeight / 2),
           selected: _expanded,
           child: SizedBox(
-            width: MobileUi.actionButtonSize,
-            height: MobileUi.actionButtonSize,
+            width: MobileUi.pillHeight,
+            height: MobileUi.pillHeight,
             child: AnimatedSwitcher(
               key: ValueKey(_reduceMotion),
               duration: _reduceMotion ? Duration.zero : _overflowDuration,
@@ -545,7 +579,11 @@ class _MobilePillBarLayoutState extends State<MobilePillBarLayout>
             focusNode: _focusNode,
             skipTraversal: true,
             onKeyEvent: _onKey,
-            child: overflow ? _overflowRow() : _plainRow(constraints.maxWidth),
+            child: GlassBackdropGroup(
+              child: overflow
+                  ? _overflowRow()
+                  : _plainRow(constraints.maxWidth),
+            ),
           ),
         );
       },
@@ -609,7 +647,7 @@ class MobileSubPageTopBar extends StatelessWidget {
             radius: MobileUi.pillRadius,
             padding: EdgeInsets.zero,
             child: MobileGlassPillAction(
-              icon: Icons.arrow_back,
+              icon: Icons.chevron_left,
               tooltip: MaterialLocalizations.of(context).backButtonTooltip,
               color: scheme.onSurface,
               size: MobileUi.pillHeight,

@@ -40,6 +40,36 @@ build/android/build_ffmpeg.sh
 build/android/build_apk.sh
 ```
 
+## GitHub Actions（全部手动触发）
+
+检查、构建和文档部署均仅保留 `workflow_dispatch`，push / pull request 不会自动启动工作流。
+工作流提交到默认分支后，在仓库 **Actions → 选择工作流 → Run workflow** 中选择分支并运行。
+
+| 工作流 | 用途 |
+|--------|------|
+| Quality Gate | Flutter 分析、单元与组件测试、Linux 包依赖契约、SDK 导出契约 |
+| Plugin SDK and Runtime | SDK 示例与资源同步检查、Linux 插件集成测试、Windows 静态 WAMR 回归 |
+| Debug Build (Manual) | 按 target 构建单个平台；ref 可指定源码分支/tag，留空使用所选分支的本次提交 |
+| Build & Release | 全平台编译 → 独立打包 → 创建草稿 Release |
+| Deploy FFmpeg++ documentation | 检查示例、构建帮助站并部署 GitHub Pages |
+
+调试构建只取消同一平台、同一源码 ref 的上一次运行，不同分支可并行。发布构建保持串行，
+开始编译前会拒绝指向其他提交的同名标签；新发布标签明确绑定本次构建的提交。
+发布的编译/打包 job 继续分离，打包失败时可通过 **Re-run failed jobs** 复用编译产物。
+调试 artifacts 保留 **7 天**，发布流程 artifacts 保留 **14 天**；Release 附件不受此保留期影响。
+所有安装包和 tar.gz 已压缩，上传 artifacts 时不再重复压缩；缺少产物会直接报错。
+
+CI 缓存约定：
+
+- Flutter SDK 与 pub 依赖沿用版本锁定及分离缓存；显式 pub get 后的桌面编译/检查使用 --no-pub。
+- Android FFmpeg 缓存严格匹配 NDK 和构建脚本，只保存安装前缀、FFmpeg/FFprobe 产物及源码归档，
+  不保存解压树、对象目录和日志，也不跨构建脚本版本回退缓存。
+- Android 后端按源码单独缓存动态库与源码摘要，后端改动无需复制整份 FFmpeg 缓存；
+  原生构建成功即按需保存，精确命中时跳过保存，APK 打包失败后也可复用。
+- macOS CMake 缓存绑定 Xcode、Clang、SDK、CMake、源码根与目标架构指纹；Windows 保留 MSVC/SDK 指纹保护。
+- 本次缓存结构调整后 Android/macOS 首次运行需重新填充缓存。桌面编译限时 45–60 分钟，
+  Android 为 90 分钟，打包为 20 分钟，发布上传为 15 分钟。
+
 ## Android 发布签名
 
 Release workflow 要求 repository secrets：`ANDROID_KEYSTORE_BASE64`（正式 JKS/keystore 的单行 Base64）、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS` 和 `ANDROID_KEY_PASSWORD`。可在 Linux 用 `base64 -w0 <keystore>` 生成 Base64 值；四项任何一项缺失都会在 Android SDK/NDK 安装和构建前硬失败，不会生成/发布 debug 签名 APK。CI 临时解码到 `RUNNER_TEMP/ffmpegpp-release.jks`，只生成被 `.gitignore` 忽略的 `ffmpegpp_gui/android/key.properties`；成功或失败都会清理两者。签名输入使用 Java Properties 转义写入，不输出密钥内容。

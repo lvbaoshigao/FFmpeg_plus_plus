@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
+import '../theme/app_design_tokens.dart';
 import '../theme/app_strings.dart';
 import '../widgets/adaptive_top_bar.dart';
 import '../widgets/app_card.dart';
@@ -97,8 +98,8 @@ class AdsPage extends StatelessWidget {
                 separatorBuilder: (_, _) => const SizedBox(height: 10),
                 itemBuilder: (ctx, i) => AppCard(
                   style: cardStyle,
-                  radius: 14,
-                  padding: const EdgeInsets.all(14),
+                  radius: AppDesignTokens.cardRadius,
+                  padding: const EdgeInsets.all(AppDesignTokens.spacing16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -114,7 +115,7 @@ class AdsPage extends StatelessWidget {
                       Text(
                         kAds[i].body,
                         style: TextStyle(
-                          fontSize: 12,
+                          fontSize: 14,
                           color: scheme.onSurfaceVariant,
                           height: 1.4,
                         ),
@@ -125,7 +126,7 @@ class AdsPage extends StatelessWidget {
                           kAds[i].url,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 11, color: scheme.primary),
+                          style: TextStyle(fontSize: 13, color: scheme.primary),
                         ),
                       ],
                     ],
@@ -187,38 +188,34 @@ class AdsPage extends StatelessWidget {
       (st) => st.config.cardStyle,
     );
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: isMobilePlatform
             ? MobileUi.subListPadding(top: 8, bottom: 24)
             : const EdgeInsets.fromLTRB(16, 8, 16, 24),
         child: AppCard(
           style: cardStyle,
-          radius: 18,
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 34),
+          radius: AppDesignTokens.cardRadius,
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
                 Icons.inbox_outlined,
-                size: 46,
-                color: scheme.outline.withAlpha(140),
+                size: 44,
+                color: scheme.onSurfaceVariant,
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: AppDesignTokens.spacing16),
               Text(
                 s.isZh ? '哦先生目前并没有放广告' : 'Nothing here yet',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                  color: scheme.onSurface,
-                ),
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.titleMedium,
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: AppDesignTokens.spacing8),
               Text(
                 s.isZh ? '暂时没有广告内容' : 'No ads available for now',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12, color: scheme.outline),
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(color: scheme.onSurfaceVariant),
               ),
             ],
           ),

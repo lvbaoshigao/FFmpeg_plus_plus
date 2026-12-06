@@ -3,12 +3,14 @@ import 'dart:ui' as ui;
 
 import 'package:ffmpegpp_gui/platform/app_platform.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
+import 'package:ffmpegpp_gui/theme/app_design_tokens.dart';
 import 'package:ffmpegpp_gui/widgets/ai_workflow_card.dart';
 import 'package:ffmpegpp_gui/widgets/app_card.dart';
 import 'package:ffmpegpp_gui/widgets/wallpaper_background.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -133,6 +135,7 @@ Widget _host({
       : const AppCard(
           key: _glassKey,
           style: SurfaceStyle.blur,
+          surfaceStyle: GlassSurfaceStyle.glass,
           radius: 0,
           child: SizedBox(height: 1600),
         );
@@ -292,45 +295,81 @@ void main() {
   });
 
   for (final dpr in [1.0, 1.25, 3.0]) {
-    testWidgets(
-      'long AI glass samples the viewport across repaint layers at DPR $dpr',
-      (tester) async {
-        tester.view.devicePixelRatio = dpr;
-        tester.view.physicalSize = _viewportSize * dpr;
-        addTearDown(tester.view.reset);
-        final source = (await tester.runAsync(_wallpaper))!;
-        addTearDown(source.dispose);
-        final provider = _WallpaperProvider(source);
-        final state = AppState()
-          ..config.cardOpacity = 0
-          ..config.glassBlur = 0;
-        addTearDown(state.dispose);
-        final controller = ScrollController();
-        addTearDown(controller.dispose);
-        await tester.pumpWidget(
-          _host(
-            state: state,
-            provider: provider,
-            controller: controller,
-            workflow: true,
-          ),
-        );
-        await tester.pump();
-        for (final offset in [0.0, 230.0, 610.0, 1050.0]) {
-          controller.jumpTo(offset);
-          await tester.pump(); // Assert the first frame, without a repair pump.
-          await _expectWallpaperAt(tester, provider, _viewportSize, const [
-            Offset(130, 130),
-            Offset(220, 280),
-            Offset(160, 440),
-          ]);
-        }
-        expect(tester.binding.hasScheduledFrame, isFalse);
-        expect(tester.takeException(), isNull);
-        await tester.pumpWidget(const SizedBox());
-        await tester.pump();
-      },
-    );
+    for (final workflow in [false, true]) {
+      testWidgets(
+        workflow
+            ? 'long AI content stays opaque across repaint layers at DPR $dpr'
+            : 'opt-in long glass samples the viewport across repaint layers at DPR $dpr',
+        (tester) async {
+          tester.view.devicePixelRatio = dpr;
+          tester.view.physicalSize = _viewportSize * dpr;
+          addTearDown(tester.view.reset);
+          final source = (await tester.runAsync(_wallpaper))!;
+          addTearDown(source.dispose);
+          final provider = _WallpaperProvider(source);
+          final state = AppState()
+            ..config.cardOpacity = 0
+            ..config.glassBlur = 0;
+          addTearDown(state.dispose);
+          final controller = ScrollController();
+          addTearDown(controller.dispose);
+          await tester.pumpWidget(
+            _host(
+              state: state,
+              provider: provider,
+              controller: controller,
+              workflow: workflow,
+            ),
+          );
+          await tester.pump();
+          if (workflow) {
+            final context = tester.element(find.text('Completed'));
+            expect(
+              glass.InheritedGlassSurfaceStyle.maybeOf(context),
+              glass.GlassSurfaceStyle.solid,
+            );
+            expect(find.byType(BackdropFilter), findsNothing);
+            expect(find.byType(glass.AdaptiveGlass), findsNothing);
+          }
+          for (final offset in [0.0, 230.0, 610.0, 1050.0]) {
+            controller.jumpTo(offset);
+            await tester.pump(); // Check the first frame without a repair pump.
+            const samples = [
+              Offset(130, 130),
+              Offset(220, 280),
+              Offset(160, 440),
+            ];
+            if (workflow) {
+              final rendered = await _capture(tester);
+              for (final point in samples) {
+                _expectNear(
+                  rendered.at(point),
+                  AppDesignTokens.content(Brightness.dark),
+                  'Opaque AI content stays readable at $point after scroll $offset',
+                );
+              }
+            } else {
+              await _expectWallpaperAt(
+                tester,
+                provider,
+                _viewportSize,
+                samples,
+              );
+            }
+          }
+          if (workflow) {
+            // toImage runs outside the fake clock; the background wallpaper
+            // cache can notify once meanwhile. All first-frame pixel assertions
+            // above have already passed. Drain that frame, then require idle.
+            await tester.pump();
+          }
+          expect(tester.binding.hasScheduledFrame, isFalse);
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox());
+          await tester.pump();
+        },
+      );
+    }
   }
 
   testWidgets(

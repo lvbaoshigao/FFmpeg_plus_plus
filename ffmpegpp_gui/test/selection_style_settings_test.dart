@@ -7,6 +7,7 @@ import 'package:ffmpegpp_gui/services/config_service.dart';
 import 'package:ffmpegpp_gui/widgets/glass_panel.dart';
 import 'package:ffmpegpp_gui/widgets/option_menu_bar.dart';
 import 'package:ffmpegpp_gui/widgets/selection_highlight.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -178,17 +179,51 @@ void main() {
         size: const Size(320, 720),
         textScale: 2,
       );
-      await tester.tap(find.byTooltip('Search settings...'));
+      final searchAction = find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            widget.properties.label == 'Search settings...',
+      );
+      expect(searchAction.hitTestable(), findsOneWidget);
+      expect(tester.getSize(searchAction).width, greaterThanOrEqualTo(44));
+      expect(tester.getSize(searchAction).height, greaterThanOrEqualTo(44));
+      await tester.tap(searchAction);
       await tester.pumpAndSettle();
       final search = find.byType(TextField).first;
+      void expectFullSectionHeading() {
+        final heading = find.byKey(
+          const ValueKey('settings-search-section-appearance'),
+        );
+        expect(heading, findsOneWidget);
+        expect(
+          tester.renderObject<RenderParagraph>(heading).didExceedMaxLines,
+          isFalse,
+        );
+        final bounds = tester.getRect(heading);
+        expect(bounds.left, greaterThanOrEqualTo(0));
+        expect(bounds.right, lessThanOrEqualTo(320));
+      }
+
       await tester.enterText(search, '选中遮罩');
       await tester.pumpAndSettle();
       expect(control, findsOneWidget);
+      expect(
+        tester.takeException(),
+        isNull,
+        reason: 'localized search heading',
+      );
+      expectFullSectionHeading();
       await tester.enterText(search, 'selection mask');
       await tester.pumpAndSettle();
       expect(control, findsOneWidget);
+      expect(tester.takeException(), isNull, reason: 'English search heading');
+      expectFullSectionHeading();
       await tester.ensureVisible(control);
-      expect(tester.getSize(control).height, greaterThanOrEqualTo(44));
+      expect(control.hitTestable(), findsOneWidget);
+      final bounds = tester.getRect(control);
+      expect(bounds.height, greaterThanOrEqualTo(44));
+      expect(bounds.left, greaterThanOrEqualTo(0));
+      expect(bounds.right, lessThanOrEqualTo(320));
       await tester.tap(control);
       await tester.pumpAndSettle();
       final frostedGlass = find.text('Frosted glass').hitTestable();
@@ -196,6 +231,9 @@ void main() {
       await tester.tap(frostedGlass);
       await tester.pumpAndSettle();
       expect(tester.widget<OptionMenuBar<String>>(control).value, 'blur');
+      expect(state.config.selectionIndicatorStyle, 'blur');
+      expect(state.config.menuStyle, 'gray');
+      expect(state.config.navStyle, 'blur');
       expect(tester.takeException(), isNull);
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pumpWidget(const SizedBox());
