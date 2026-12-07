@@ -824,20 +824,32 @@ class _WallpaperWindowScopeState extends State<WallpaperWindowScope> {
   /// 并顺带调度重建。在 build 中调用，因此也顺带注册了对「玻璃细节」与
   /// MediaQuery 的依赖 —— σ / DPR / 屏幕变化时会重新走一遍。
   ///
-  /// σ 必须与 AppCard 开窗 painter 用的完全一致：
-  /// `effectiveGlassSigma(glassTuningOf(context).blur)`（见 app_card.dart）。
+  /// The cache and AppCard windows share the platform sigma: mobile cards use
+  /// kMobileCardGlassMaxSigma, while desktop cards use effectiveGlassSigma.
   void _requestBlur() {
-    // Mobile cards sample their local backdrop and never use this desktop cache.
-    if (isMobilePlatform || DesktopResizeScope.isResizingOf(context)) {
-      return;
-    }
+    if (DesktopResizeScope.isResizingOf(context)) return;
     final src = _window.value?.image;
     if (src == null) return;
+    final mobile = isMobilePlatform;
+    if (mobile) {
+      final usesWindow = context.select<AppState?, bool>(
+        (state) =>
+            state == null ||
+            (state.config.cardStyle == 'liquid' &&
+                state.config.settingsGlassMode == 'follow'),
+      );
+      if (!usesWindow || MediaQuery.highContrastOf(context)) return;
+    }
+    final blur = glassTuningOf(context).blur;
+    final sigma = mobile
+        ? mobileGlassSigma(blur, max: kMobileCardGlassMaxSigma)
+        : effectiveGlassSigma(blur);
+    if (mobile && sigma <= 0) return;
     WallpaperBlurCache.request(
       src: src,
       screen: widget.screenSize,
       dpr: MediaQuery.devicePixelRatioOf(context),
-      sigma: effectiveGlassSigma(glassTuningOf(context).blur),
+      sigma: sigma,
     );
   }
 

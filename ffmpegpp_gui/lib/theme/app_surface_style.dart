@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Shared material vocabulary. Content stays opaque; this preference only
-/// chooses the material for floating navigation, pills and transient menus.
+/// Shared material vocabulary for cards, panels, floating navigation and menus.
+/// Dense input wells may opt out; accessibility can require an opaque fallback.
 @immutable
 class AppSurfaceTheme extends ThemeExtension<AppSurfaceTheme> {
   const AppSurfaceTheme({this.effect = 'none'});

@@ -4792,7 +4792,9 @@ Widget _buildDebug(BuildContext ctx, AppState state) {
         style: TextStyle(color: clr, fontSize: 13),
       ),
       subtitle: Text(
-        s.isZh ? '在日志页记录底层操作，仅建议调试时开启。' : 'Records low-level operations in Logs. Enable only while debugging.',
+        s.isZh
+            ? '记录操作耗时、导入、生命周期、内存和 FFmpeg 调试信息，仅建议调试时开启。'
+            : 'Records operation timings, imports, lifecycle, memory and FFmpeg diagnostics. Enable only while debugging.',
       ),
       value: cfg.veryVerboseLogs,
       onChanged: (value) => _setVeryVerboseLogs(ctx, state, s, value),

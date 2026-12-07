@@ -7,6 +7,7 @@ import '../plugins/plugin_manifest.dart';
 import '../plugins/plugin_node_catalog.dart';
 import '../services/legacy_ai_key_decoder.dart';
 
+export 'log_entry.dart';
 export 'quick_config.dart';
 
 const _uuid = Uuid();
@@ -3734,22 +3735,6 @@ class AppConfig {
     'border_color': borderColor,
     'border_width': borderWidth,
   };
-}
-
-// ═══════════════════════════════════════════
-// 日志条目
-// ═══════════════════════════════════════════
-
-class LogEntry {
-  final DateTime timestamp;
-  final String message;
-  final String category; // 'info', 'ffmpeg', 'progress', 'error', 'general'
-
-  LogEntry({
-    required this.timestamp,
-    required this.message,
-    this.category = 'general',
-  });
 }
 
 // ═══════════════════════════════════════════

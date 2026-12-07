@@ -7,13 +7,18 @@ import 'package:provider/provider.dart';
 import '../models/models.dart';
 import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
+import '../services/log_view.dart';
 import '../theme/app_accent_surface.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_semantic_colors.dart';
 import '../theme/app_theme.dart';
 import '../widgets/adaptive_top_bar.dart';
+import '../widgets/animated_popup.dart';
 import '../widgets/app_icon.dart';
+import '../widgets/app_search_field.dart';
 import '../widgets/glass_panel.dart';
+import '../widgets/log_filter_group.dart';
+import '../widgets/log_record_card.dart';
 import '../widgets/mobile_glass_pill.dart';
 import '../widgets/mobile_top_bar.dart';
 import '../widgets/mobile_ui.dart';
@@ -34,11 +39,14 @@ class LogPage extends StatefulWidget {
 class _LogPageState extends State<LogPage> {
   static const _filters = [
     'all',
+    'error',
+    'warn',
     'info',
     'ffmpeg',
     'progress',
-    'error',
     'trace',
+    'audit',
+    'general',
   ];
   static const _filterTextStyle = TextStyle(
     fontSize: 12,
@@ -51,27 +59,52 @@ class _LogPageState extends State<LogPage> {
         _filterTextStyle,
       );
 
-  // Measure the same text used by the filters. Large system fonts can grow the
-  // surface without adding oversized padding at the default text scale.
-  static ({double surface, double target}) _filterHeights(
-    BuildContext context,
-  ) {
+  final Set<LogEntry> _selected = {};
+  final _searchController = TextEditingController();
+  final _searchFocus = FocusNode();
+  final _scrollController = ScrollController();
+  String _filter = 'all';
+  bool _searching = false;
+  bool _mergeRepeated = true;
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    _searchFocus.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  double _searchBarExtent(BuildContext context) {
     final painter = TextPainter(
-      text: TextSpan(text: 'Ag 日志', style: _filterStyleOf(context)),
+      text: TextSpan(
+        text: 'Ag 日志',
+        style: (Theme.of(context).textTheme.bodyLarge ?? const TextStyle())
+            .copyWith(fontSize: 13, height: 1.5),
+      ),
       textDirection: Directionality.of(context),
       textScaler: MediaQuery.textScalerOf(context),
       maxLines: 1,
     )..layout();
-    final surface = math.max(32.0, painter.height + 12);
+    final extent = math.max(48.0, painter.height + 24) + 16;
     painter.dispose();
-    return (surface: surface, target: math.max(44.0, surface));
+    return extent;
   }
 
-  static double _filterBarExtent(BuildContext context) =>
-      _filterHeights(context).target + 8;
-
-  final Set<LogEntry> _selected = {};
-  String _filter = 'all';
+  void _toggleSearch() {
+    setState(() {
+      _searching = !_searching;
+      if (!_searching) {
+        _searchController.clear();
+        _searchFocus.unfocus();
+      }
+    });
+    if (_searching) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _searching) _searchFocus.requestFocus();
+      });
+    }
+  }
 
   String _filterLabel(String filter, bool zh) =>
       filter == 'all' ? (zh ? '全部' : 'All') : _categoryLabel(filter, zh);
@@ -89,48 +122,65 @@ class _LogPageState extends State<LogPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Selector<AppState, (int, String, String)>(
-      selector: (_, state) =>
-          (state.logVersion, state.config.language, state.config.cardStyle),
+    return Selector<AppState, (int, String, String, bool)>(
+      selector: (_, state) => (
+        state.logVersion,
+        state.config.language,
+        state.config.cardStyle,
+        state.config.veryVerboseLogs,
+      ),
       builder: (context, key, _) {
-        final (_, language, cardStyle) = key;
+        final (_, language, cardStyle, verbose) = key;
         final entries = context.read<AppState>().logEntries;
         final scheme = Theme.of(context).colorScheme;
         final zh = language == 'zh';
-        final filtered = _filter == 'all'
-            ? entries
-            : entries.where((entry) => entry.category == _filter).toList();
-        // The bounded log can evict old rows while users are selecting them.
-        // Track entries by identity so eviction never selects a different row.
-        final selection = _selected.isEmpty
-            ? const <LogEntry>[]
-            : filtered.where(_selected.contains).toList(growable: false);
+        // Group before filtering so hidden events never join unrelated runs.
+        final groups = <LogEntryGroup>[
+          for (final group in groupLogEntries(entries, merge: _mergeRepeated))
+            if ((_filter == 'all' || group.latest.category == _filter) &&
+                group.entries.any(
+                  (e) => logEntryMatches(e, _searchController.text),
+                ))
+              LogEntryGroup(
+                group.entries.where(
+                  (e) => logEntryMatches(e, _searchController.text),
+                ),
+              ),
+        ];
+        final filtered = groups.expand((group) => group.entries).toList();
+        final selection = filtered.where(_selected.contains).toList();
+        // Eviction must never transfer selection to a different log record.
         _selected.retainAll(selection);
-
-        final toolbar = _toolbar(scheme, filtered, selection, zh);
-        final filters = _filterBar(scheme, zh);
-        // 空态也要让出同一份「顶栏 + 筛选条」的高度，否则矮屏 / 大字号下
-        // 提示语会落在悬浮栏后面（原先只有非空列表预留了 topInset）。
+        final toolbar = _toolbar(
+          scheme,
+          filtered,
+          selection,
+          groups.length,
+          zh,
+        );
+        final filters = isMobilePlatform ? null : _filterBar(scheme, zh);
         final topInset = isMobilePlatform
-            ? ImmersiveTopBar.insetOf(context) + _filterBarExtent(context)
+            ? ImmersiveTopBar.insetOf(context) +
+                  (_searching ? _searchBarExtent(context) : 0)
             : 0.0;
-        final Widget list = filtered.isEmpty
-            ? _emptyState(scheme, zh, topInset: topInset)
-            : _buildList(filtered, scheme, cardStyle, zh, topInset: topInset);
+        final list = groups.isEmpty
+            ? _emptyState(scheme, zh, verbose: verbose, topInset: topInset)
+            : _buildList(groups, scheme, cardStyle, zh, topInset: topInset);
         final content = Scaffold(
           backgroundColor: Colors.transparent,
           body: isMobilePlatform
               ? ImmersiveTopBar(
                   bar: Column(
                     mainAxisSize: MainAxisSize.min,
-                    children: [toolbar, filters],
+                    children: [toolbar, if (_searching) _searchBar(zh)],
                   ),
                   child: list,
                 )
               : Column(
                   children: [
                     toolbar,
-                    filters,
+                    if (_searching) _searchBar(zh),
+                    ?filters,
                     Expanded(child: list),
                   ],
                 ),
@@ -141,9 +191,42 @@ class _LogPageState extends State<LogPage> {
     );
   }
 
-  Widget _emptyState(ColorScheme scheme, bool zh, {required double topInset}) {
-    final message = _filter == 'trace'
-        ? (zh ? '暂无探针日志' : 'No trace entries yet')
+  Widget _searchBar(bool zh) => SizedBox(
+    height: _searchBarExtent(context),
+    child: Padding(
+      padding: EdgeInsets.fromLTRB(
+        MediaQuery.paddingOf(context).left + 16,
+        8,
+        MediaQuery.paddingOf(context).right + 16,
+        8,
+      ),
+      child: Center(
+        child: AppSearchField(
+          fieldKey: const ValueKey('log-search'),
+          controller: _searchController,
+          focusNode: _searchFocus,
+          hint: zh ? '搜索日志内容或来源' : 'Search message or source',
+          clearLabel: zh ? '清除搜索' : 'Clear search',
+          onChanged: (_) => setState(() {}),
+          onClear: () => setState(_searchController.clear),
+        ),
+      ),
+    ),
+  );
+
+  Widget _emptyState(
+    ColorScheme scheme,
+    bool zh, {
+    required bool verbose,
+    required double topInset,
+  }) {
+    final query = _searchController.text.trim();
+    final message = query.isNotEmpty
+        ? (zh ? '没有匹配的日志' : 'No matching logs')
+        : _filter == 'trace' && !verbose
+        ? (zh
+              ? '在设置中开启“非常详细的日志”后，诊断信息会显示在这里'
+              : 'Enable Very verbose logs in Settings to see diagnostics here')
         : (zh ? '暂无日志' : 'No logs yet');
     return LayoutBuilder(
       builder: (context, constraints) => SingleChildScrollView(
@@ -153,10 +236,14 @@ class _LogPageState extends State<LogPage> {
             minHeight: math.max(0, constraints.maxHeight - topInset),
             minWidth: constraints.maxWidth,
           ),
-          child: Center(
-            child: Text(
-              message,
-              style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Center(
+              child: Text(
+                message,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
+              ),
             ),
           ),
         ),
@@ -168,85 +255,126 @@ class _LogPageState extends State<LogPage> {
     ColorScheme scheme,
     List<LogEntry> filtered,
     List<LogEntry> selection,
+    int groupCount,
     bool zh,
   ) {
-    final title = Row(
-      mainAxisSize: MainAxisSize.min,
-      spacing: 8,
-      children: [
-        Flexible(
-          child: Text(
-            zh ? '日志' : 'Logs',
+    final title = isMobilePlatform
+        ? Text(
+            selection.isNotEmpty
+                ? (zh
+                      ? '已选 ${selection.length} 条'
+                      : '${selection.length} selected')
+                : _filter == 'all'
+                ? (zh ? '日志' : 'Logs')
+                : '${zh ? '日志' : 'Logs'} · ${_filterLabel(_filter, zh)}',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              color: scheme.onSurface,
-            ),
-          ),
+          )
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 8,
+            children: [
+              Flexible(
+                child: Text(
+                  zh ? '日志' : 'Logs',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onSurface,
+                  ),
+                ),
+              ),
+              Flexible(
+                child: Text(
+                  selection.isNotEmpty
+                      ? (zh
+                            ? '已选 ${selection.length} 条'
+                            : '${selection.length} selected')
+                      : _mergeRepeated && groupCount != filtered.length
+                      ? (zh
+                            ? '$groupCount 组 · ${filtered.length} 条'
+                            : '$groupCount / ${filtered.length}')
+                      : '${filtered.length} ${zh ? '条' : 'entries'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          );
+    final actions = <({IconData icon, String label, VoidCallback? run})>[
+      (
+        icon: Icons.search,
+        label: _searching
+            ? (zh ? '关闭搜索' : 'Close search')
+            : (zh ? '搜索日志' : 'Search logs'),
+        run: _toggleSearch,
+      ),
+      (
+        icon: _mergeRepeated ? Icons.unfold_more : Icons.compress,
+        label: _mergeRepeated
+            ? (zh ? '显示逐条日志' : 'Show individual logs')
+            : (zh ? '合并重复日志' : 'Merge repeated logs'),
+        run: () => setState(() => _mergeRepeated = !_mergeRepeated),
+      ),
+      if (selection.isNotEmpty) ...[
+        (
+          icon: Icons.copy,
+          label: zh ? '复制选中' : 'Copy selected',
+          run: () => _copyEntries(selection, zh),
         ),
-        Flexible(
-          child: Text(
-            '${filtered.length} ${zh ? '条' : 'entries'}',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-          ),
+        (
+          icon: Icons.deselect,
+          label: zh ? '取消选择' : 'Clear selection',
+          run: () => setState(_selected.clear),
         ),
-        if (selection.isNotEmpty)
-          Flexible(
-            child: Text(
-              '${zh ? '已选' : 'Selected'} ${selection.length}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11, color: scheme.primary),
-            ),
-          ),
       ],
-    );
-    final actions =
-        <({IconData icon, String label, Color color, VoidCallback run})>[
-          if (selection.isNotEmpty)
-            (
-              icon: Icons.copy,
-              label: zh ? '复制选中' : 'Copy selected',
-              color: scheme.onSurface,
-              run: () => _copyEntries(selection, zh),
-            ),
-          (
-            icon: Icons.copy_all,
-            label: zh ? '复制全部' : 'Copy all',
-            color: scheme.onSurface,
-            run: () => _copyEntries(filtered, zh),
-          ),
-          (
-            icon: Icons.delete_outline,
-            label: zh ? '清空' : 'Clear',
-            color: scheme.error,
-            run: () {
-              setState(_selected.clear);
-              context.read<AppState>().clearLogs();
-            },
-          ),
-        ];
+      (
+        icon: Icons.copy_all,
+        label: _filter != 'all' || _searchController.text.trim().isNotEmpty
+            ? (zh ? '复制筛选结果' : 'Copy filtered logs')
+            : (zh ? '复制全部' : 'Copy all'),
+        run: filtered.isEmpty ? null : () => _copyEntries(filtered, zh),
+      ),
+      (
+        icon: Icons.vertical_align_bottom,
+        label: zh ? '跳到最新日志' : 'Jump to latest',
+        run: filtered.isEmpty ? null : _jumpToLatest,
+      ),
+      (
+        icon: Icons.delete_outline,
+        label: zh ? '清空全部日志' : 'Clear all logs',
+        run: context.read<AppState>().logEntries.isEmpty
+            ? null
+            : () {
+                setState(_selected.clear);
+                context.read<AppState>().clearLogs();
+              },
+      ),
+    ];
     return AdaptiveTopBar(
       compactBuilder: (_) {
-        final pillActions = [
-          for (final action in actions)
-            MobileGlassPillAction(
-              icon: action.icon,
-              tooltip: action.label,
-              color: action.color,
-              onTap: action.run,
-            ),
-        ];
+        // Filters expand inside the anchored menu, sharing its material and
+        // scroll area with the other actions.
+        final menu = Builder(
+          builder: (triggerContext) => IconButton(
+            key: const ValueKey('log-actions'),
+            tooltip: zh ? '日志操作' : 'Log actions',
+            icon: AppIcon(Icons.more_horiz, color: scheme.onSurface),
+            onPressed: () => _showLogMenu(triggerContext, actions, zh),
+          ),
+        );
         if (widget.embedded && !isMobilePlatform) {
-          return MobilePillTopBar(title: title, actions: pillActions);
+          return MobilePillTopBar(title: title, actions: [menu]);
         }
         return MobileSubPageTopBar(
           title: title,
-          actions: pillActions,
+          actions: [menu],
           onBack: () => Navigator.of(context).maybePop(),
         );
       },
@@ -271,14 +399,41 @@ class _LogPageState extends State<LogPage> {
     );
   }
 
-  void _copyEntries(List<LogEntry> entries, bool zh) {
-    Clipboard.setData(
-      ClipboardData(text: entries.map(_formatEntry).join('\n')),
-    );
-    showToast(
-      context,
-      zh ? '已复制 ${entries.length} 条' : 'Copied ${entries.length} entries',
-    );
+  void _jumpToLatest() {
+    if (!_scrollController.hasClients) return;
+    final end = _scrollController.position.maxScrollExtent;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _scrollController.jumpTo(end);
+    } else {
+      _scrollController.animateTo(
+        end,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  Future<void> _copyEntries(List<LogEntry> entries, bool zh) async {
+    try {
+      await Clipboard.setData(
+        ClipboardData(text: entries.map(formatLogEntry).join('\n')),
+      );
+      if (!mounted) return;
+      showToast(
+        context,
+        zh
+            ? '已复制 ${entries.length} 条原始日志'
+            : 'Copied ${entries.length} original entries',
+      );
+    } catch (_) {
+      if (mounted) {
+        showToast(
+          context,
+          zh ? '复制失败，请重试' : 'Copy failed. Please retry.',
+          type: ToastType.error,
+        );
+      }
+    }
   }
 
   void _selectFilter(String category) => setState(() {
@@ -286,78 +441,93 @@ class _LogPageState extends State<LogPage> {
     _selected.clear();
   });
 
-  Widget _filterBar(ColorScheme scheme, bool zh) {
-    if (isMobilePlatform) {
-      final heights = _filterHeights(context);
-      return SingleChildScrollView(
-        key: const ValueKey('log-mobile-filters'),
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(
-          horizontal: MobileUi.subPagePaddingH,
-          vertical: 4,
-        ),
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            Positioned(
-              left: 0,
-              right: 0,
-              child: IgnorePointer(
-                child: MobileGlassPill(
-                  key: const ValueKey('log-mobile-filter-surface'),
-                  height: heights.surface,
-                  radius: heights.surface / 2,
-                  padding: EdgeInsets.zero,
-                  child: const SizedBox.shrink(),
+  Future<void> _showLogMenu(
+    BuildContext triggerContext,
+    List<({IconData icon, String label, VoidCallback? run})> actions,
+    bool zh,
+  ) async {
+    _searchFocus.unfocus();
+    final box = triggerContext.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    final rect = box.localToGlobal(Offset.zero) & box.size;
+    final media = MediaQuery.of(context);
+    final entries = context.read<AppState>().logEntries;
+    final counts = <String, int>{'all': entries.length};
+    for (final entry in entries) {
+      counts.update(entry.category, (value) => value + 1, ifAbsent: () => 1);
+    }
+    final width = math.min(
+      280.0,
+      media.size.width - media.padding.horizontal - 16,
+    );
+    final bottom =
+        media.size.height -
+        math.max(media.padding.bottom, media.viewInsets.bottom) -
+        8;
+    final selected = await showAnimatedMenu<VoidCallback>(
+      context: context,
+      sourceRect: rect,
+      position: Offset(
+        Directionality.of(context) == TextDirection.rtl
+            ? rect.left
+            : rect.right,
+        rect.bottom + 4,
+      ),
+      width: width,
+      constraints: BoxConstraints(
+        maxWidth: width,
+        maxHeight: math.max(48, bottom - rect.bottom - 4),
+      ),
+      items: [
+        AnimatedMenuEntry(
+          height: 0,
+          child: LogFilterGroup(
+            zh: zh,
+            selected: _filter,
+            options: [
+              for (final filter in _filters)
+                (
+                  category: filter,
+                  label: _filterLabel(filter, zh),
+                  count: counts[filter] ?? 0,
                 ),
-              ),
-            ),
-            Row(
-              mainAxisSize: MainAxisSize.min,
+            ],
+            onSelected: (menuContext, filter) =>
+                Navigator.of(menuContext)
+                    .pop<VoidCallback>(() => _selectFilter(filter)),
+          ),
+        ),
+        const AnimatedMenuEntry.divider(),
+        // Each menu item retains its own callback while live logs rebuild the
+        // underlying page and may evict the current selection.
+        for (final action in actions)
+          AnimatedMenuEntry(
+            height: 48,
+            value: action.run,
+            child: Row(
               children: [
-                for (final filter in _filters)
-                  Semantics(
-                    button: true,
-                    selected: _filter == filter,
-                    child: Material(
-                      type: MaterialType.transparency,
-                      child: AppControl(
-                        selected: _filter == filter,
-                        key: ValueKey('log-mobile-filter-$filter'),
-                        borderRadius: BorderRadius.circular(heights.target / 2),
-                        onTap: () => _selectFilter(filter),
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(
-                            minWidth: 44,
-                            minHeight: heights.target,
-                          ),
-                          child: Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                ),
-                                child: Text(
-                                  _filterLabel(filter, zh),
-                                  maxLines: 1,
-                                  softWrap: false,
-                                  style: _filterStyleOf(context)
-                                      .copyWith(color: scheme.onSurface),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
+                ExcludeSemantics(child: AppIcon(action.icon, size: 18)),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    action.label,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: action.run == null
+                          ? Theme.of(context).disabledColor
+                          : Theme.of(context).colorScheme.onSurface,
                     ),
                   ),
+                ),
               ],
             ),
-          ],
-        ),
-      );
-    }
+          ),
+      ],
+    );
+    if (mounted) selected?.call();
+  }
+
+  Widget _filterBar(ColorScheme scheme, bool zh) {
     final accent = AppAccentSurface.fromScheme(scheme);
     final highContrast = MediaQuery.highContrastOf(context);
     return Padding(
@@ -421,199 +591,106 @@ class _LogPageState extends State<LogPage> {
   }
 
   Widget _buildList(
-    List<LogEntry> entries,
+    List<LogEntryGroup> groups,
     ColorScheme scheme,
     String cardStyle,
-    bool zh, {
-    required double topInset,
-  }) => isMobilePlatform
-      ? _buildMobileList(entries, scheme, zh, topInset: topInset)
-      : _buildDesktopList(entries, scheme, cardStyle, zh, topInset: topInset);
-
-  /// 移动端日志列表：每条一张独立的小卡片，两行排版 ——
-  /// 第一行「分类 · 时间」，第二行消息占满整宽（原先三列挤在一行，
-  /// 手机上消息只剩一半宽度、长路径被拆成很多行）。
-  /// 不再把整个列表包进一块铺满全屏、顶到顶栏后面的玻璃面板；
-  /// 选中态用中性描边，不混入主题色。
-  Widget _buildMobileList(
-    List<LogEntry> entries,
-    ColorScheme scheme,
     bool zh, {
     required double topInset,
   }) {
-    final bottom = MediaQuery.paddingOf(context).bottom + 16;
-    return ListView.builder(
+    final mobile = isMobilePlatform;
+    final safe = MediaQuery.paddingOf(context);
+    final list = ListView.builder(
+      key: const ValueKey('log-list'),
+      controller: _scrollController,
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: EdgeInsets.fromLTRB(
-        MobileUi.subPagePaddingH,
+        (mobile ? MobileUi.subPagePaddingH : 12) + safe.left,
         topInset + 4,
-        MobileUi.subPagePaddingH,
-        bottom,
+        (mobile ? MobileUi.subPagePaddingH : 12) + safe.right,
+        safe.bottom + 16,
       ),
-      itemCount: entries.length,
+      itemCount: groups.length,
       itemBuilder: (_, index) {
-        final entry = entries[index];
-        final selected = _selected.contains(entry);
-        final categoryColor = _categoryColor(entry.category, scheme);
-        final surface = selected
-            ? scheme.surfaceContainerHigh
-            : scheme.surfaceContainerLow;
+        final group = groups[index];
+        final selected = group.entries.every(_selected.contains);
         return Padding(
-          key: ObjectKey(entry),
-          padding: const EdgeInsets.only(bottom: 6),
-          child: Material(
-            color: surface,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-              side: BorderSide(
-                color: scheme.onSurface.withValues(
-                  alpha: selected ? 0.45 : 0.08,
+          key: ObjectKey(group.first),
+          padding: const EdgeInsets.only(bottom: 8),
+          child: !mobile
+              ? _desktopLogRow(group, selected, scheme, zh)
+              : LogRecordCard(
+                  style: cardStyle,
+                  group: group,
+                  categoryLabel: _categoryLabel(group.latest.category, zh),
+                  categoryColor: _categoryColor(group.latest.category, scheme),
+                  selected: selected,
+                  compact: mobile,
+                  zh: zh,
+                  onSelect: () => setState(() {
+                    if (selected) {
+                      _selected.removeAll(group.entries);
+                    } else {
+                      _selected.addAll(group.entries);
+                    }
+                  }),
+                  onDetails: () => _showDetails(group, zh),
+                  onCopy: () => _copyEntries(group.entries, zh),
                 ),
-                width: selected ? 1.2 : 0.7,
-              ),
-            ),
-            clipBehavior: Clip.none,
-            child: AppControl(
-              color: surface,
-              selected: selected,
-              borderRadius: BorderRadius.circular(12),
-              onTap: () => setState(() {
-                if (!_selected.add(entry)) _selected.remove(entry);
-              }),
-              onLongPress: () => _copyEntries([entry], zh),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 9),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
-                      spacing: 8,
-                      children: [
-                        DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: categoryColor.withAlpha(36),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            child: Text(
-                              _categoryLabel(entry.category, zh),
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: categoryColor,
-                              ),
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          child: Text(
-                            _timestamp(entry.timestamp),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontFamily: AppTheme.monoFont,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                        if (selected)
-                          AppIcon(
-                            Icons.check_circle,
-                            size: 16,
-                            color: scheme.onSurface,
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 5),
-                    Text(
-                      entry.message,
-                      style: TextStyle(
-                        fontSize: 12,
-                        height: 1.4,
-                        fontFamily: AppTheme.monoFont,
-                        color: entry.category == 'error'
-                            ? scheme.error
-                            : scheme.onSurface,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
         );
       },
     );
+    if (mobile) return list;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: GlassPanel(
+        style: cardStyle,
+        radius: 16,
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+        child: list,
+      ),
+    );
   }
 
-  Widget _buildDesktopList(
-    List<LogEntry> entries,
-    ColorScheme scheme,
-    String cardStyle,
-    bool zh, {
-    required double topInset,
-  }) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 12),
-    child: GlassPanel(
-      style: cardStyle,
-      radius: 16,
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-      child: ListView.builder(
-        padding: EdgeInsets.fromLTRB(12, topInset + 4, 12, 4),
-        itemCount: entries.length,
-        itemBuilder: (_, index) {
-          final entry = entries[index];
-          final selected = _selected.contains(entry);
-          final categoryColor = _categoryColor(entry.category, scheme);
-          return Padding(
-            key: ObjectKey(entry),
-            padding: const EdgeInsets.only(bottom: 2),
-            child: _desktopLogRow(entry, selected, categoryColor, scheme, zh),
-          );
-        },
-      ),
-    ),
-  );
-
   Widget _desktopLogRow(
-    LogEntry entry,
+    LogEntryGroup group,
     bool selected,
-    Color categoryColor,
     ColorScheme scheme,
     bool zh,
   ) {
-    final surface = selected
-        ? scheme.surfaceContainerHigh
-        : scheme.surfaceContainerLow;
-    final category = DecoratedBox(
-      decoration: BoxDecoration(
-        color: categoryColor.withAlpha(30),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-        child: Text(
-          _categoryLabel(entry.category, zh),
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w600,
-            color: categoryColor,
+    final entry = group.latest;
+    final color = _categoryColor(entry.category, scheme);
+    final metadata = Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.1),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            child: Text(
+              _categoryLabel(entry.category, zh),
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
+            ),
           ),
         ),
-      ),
-    );
-    final time = Text(
-      _timestamp(entry.timestamp),
-      style: TextStyle(
-        fontSize: 11,
-        fontFamily: AppTheme.monoFont,
-        color: scheme.onSurfaceVariant,
-      ),
+        Text(
+          logTimestamp(entry.timestamp),
+          style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+        ),
+        if (group.count > 1)
+          Text(
+            zh ? '${group.count} 条合并' : '${group.count} grouped',
+            style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+          ),
+      ],
     );
     final message = SelectableText(
       entry.message,
@@ -624,72 +701,160 @@ class _LogPageState extends State<LogPage> {
         color: entry.category == 'error' ? scheme.error : scheme.onSurface,
       ),
     );
-    final check = ExcludeSemantics(
-      child: AppIcon(Icons.check_circle, size: 16, color: scheme.onSurface),
-    );
-    // AppControl supplies native focus, Enter/Space activation and the same
-    // selected semantics as touch rows, without removing text selection/copy.
+    void toggle() => setState(() {
+      if (selected) {
+        _selected.removeAll(group.entries);
+      } else {
+        _selected.addAll(group.entries);
+      }
+    });
     return AppControl(
       selected: selected,
       overlay: true,
+      onTap: toggle,
+      onLongPress: () => _copyEntries(group.entries, zh),
       borderRadius: BorderRadius.circular(8),
-      onTap: () => setState(() {
-        if (!_selected.add(entry)) _selected.remove(entry);
-      }),
-      onLongPress: () => _copyEntries([entry], zh),
       child: Container(
-        constraints: const BoxConstraints(minHeight: 44),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        padding: const EdgeInsetsDirectional.fromSTEB(10, 4, 4, 4),
         decoration: BoxDecoration(
-          color: surface,
+          color: selected
+              ? scheme.surfaceContainerHigh
+              : scheme.surfaceContainerLow,
           borderRadius: BorderRadius.circular(8),
           border: Border.all(
             color: selected ? scheme.outline : scheme.outlineVariant,
             width: selected ? 1.2 : 0.7,
           ),
         ),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
-            if (constraints.maxWidth / scale < 560) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [category, time, if (selected) check],
-                  ),
-                  const SizedBox(height: 6),
-                  message,
-                ],
-              );
-            }
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 8,
-              children: [
-                category,
-                time,
-                Expanded(child: message),
-                if (selected) check,
-              ],
-            );
-          },
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final scale =
+                        MediaQuery.textScalerOf(context).scale(12) / 12;
+                    if (constraints.maxWidth / scale < 560) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          metadata,
+                          const SizedBox(height: 6),
+                          message,
+                        ],
+                      );
+                    }
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Flexible(flex: 0, child: metadata),
+                        const SizedBox(width: 12),
+                        Expanded(child: message),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
+            IconButton(
+              tooltip: zh ? '查看完整日志' : 'View full log',
+              onPressed: () => _showDetails(group, zh),
+              icon: const AppIcon(Icons.open_in_new, size: 18),
+            ),
+            IconButton(
+              tooltip: selected
+                  ? (zh ? '取消选择日志' : 'Deselect log')
+                  : (zh ? '选择日志' : 'Select log'),
+              onPressed: toggle,
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              visualDensity: VisualDensity.standard,
+              icon: Icon(
+                selected ? Icons.check_circle : Icons.radio_button_unchecked,
+                size: 18,
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
 
-  String _formatEntry(LogEntry entry) =>
-      '[${_timestamp(entry.timestamp)}] [${entry.category.toUpperCase()}] ${entry.message}';
-
-  String _timestamp(DateTime time) {
-    String twoDigits(int value) => value.toString().padLeft(2, '0');
-    final millis = time.millisecond.toString().padLeft(3, '0');
-    return '${twoDigits(time.hour)}:${twoDigits(time.minute)}:${twoDigits(time.second)}.$millis';
+  void _showDetails(LogEntryGroup group, bool zh) {
+    _searchFocus.unfocus();
+    showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      constraints: const BoxConstraints(maxWidth: 800),
+      backgroundColor: Colors.transparent,
+      sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
+          ? AnimationStyle.noAnimation
+          : null,
+      builder: (sheetContext) => FractionallySizedBox(
+        heightFactor: 0.85,
+        child: GlassPanel(
+          key: const ValueKey('log-details-surface'),
+          radius: 24,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 8, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        zh
+                            ? '日志详情 · ${group.count} 条'
+                            : 'Log details · ${group.count}',
+                        style: Theme.of(sheetContext).textTheme.titleMedium,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: zh ? '复制原始日志' : 'Copy original logs',
+                      onPressed: () => _copyEntries(group.entries, zh),
+                      icon: const AppIcon(Icons.copy),
+                    ),
+                    IconButton(
+                      tooltip: zh ? '关闭详情' : 'Close details',
+                      onPressed: () => Navigator.pop(sheetContext),
+                      icon: const AppIcon(Icons.close),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: ListView.separated(
+                  key: const ValueKey('log-details-list'),
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    16,
+                    16,
+                    MediaQuery.paddingOf(sheetContext).bottom + 16,
+                  ),
+                  itemCount: group.count,
+                  separatorBuilder: (_, _) => const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: Divider(height: 1),
+                  ),
+                  itemBuilder: (_, index) => SelectableText(
+                    formatLogEntry(group.entries[index]),
+                    style: TextStyle(
+                      fontFamily: AppTheme.monoFont,
+                      fontSize: 13,
+                      height: 1.5,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Color _categoryColor(String category, ColorScheme scheme) =>
@@ -698,6 +863,8 @@ class _LogPageState extends State<LogPage> {
         'progress' => scheme.sem.success,
         'ffmpeg' => scheme.tertiary,
         'error' => scheme.sem.danger,
+        'warn' => scheme.sem.warning,
+        'audit' => scheme.tertiary,
         'trace' => scheme.onSecondaryContainer,
         _ => scheme.sem.neutral,
       };

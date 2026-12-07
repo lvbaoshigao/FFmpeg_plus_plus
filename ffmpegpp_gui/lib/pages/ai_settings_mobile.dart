@@ -1409,7 +1409,6 @@ class _AiProviderListCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return AppCard(
       style: cardStyle,
-      surfaceStyle: GlassSurfaceStyle.solid,
       radius: 20,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -4970,7 +4969,6 @@ class _AiModelRow extends StatelessWidget {
     return AppCard(
       key: ValueKey('model_row_${entry.id}'),
       style: cardStyle,
-      surfaceStyle: GlassSurfaceStyle.solid,
       radius: 16,
       onTap: onOpen,
       child: Padding(
@@ -5715,7 +5713,6 @@ class _AiSectionCard extends StatelessWidget {
         padding: EdgeInsets.symmetric(horizontal: horizontalInset),
         child: AppCard(
           style: cardStyle,
-          surfaceStyle: GlassSurfaceStyle.solid,
           radius: AppDesignTokens.cardRadius,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -5777,7 +5774,6 @@ class _AiSectionCard extends StatelessWidget {
             ),
           AppCard(
             style: cardStyle,
-            surfaceStyle: GlassSurfaceStyle.solid,
             radius: AppDesignTokens.cardRadius,
             onTap: onTap,
             child: Padding(

@@ -20,6 +20,7 @@ import 'app_alert_dialog.dart';
 import 'app_card.dart';
 import 'app_icon.dart';
 import 'app_slider.dart';
+import 'glass_panel.dart';
 import 'polygon_morph_loader.dart';
 import 'toast.dart';
 
@@ -1082,50 +1083,56 @@ Future<void> showTaskDetailsSheet(BuildContext context, String taskId) {
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    showDragHandle: true,
+    showDragHandle: false,
+    backgroundColor: Colors.transparent,
     sheetAnimationStyle: reducedMotion ? AnimationStyle.noAnimation : null,
     builder: (_) => ChangeNotifierProvider<AppState>.value(
       value: state,
       child: FractionallySizedBox(
         heightFactor: 0.9,
-        child: Selector<AppState, (int, String)>(
-          selector: (_, state) => (state.tasksVersion, state.config.language),
-          builder: (context, _, _) {
-            final tasks = context.read<AppState>().tasks;
-            final task = tasks.where((task) => task.id == taskId).firstOrNull;
-            final zh = context.read<AppState>().config.language == 'zh';
-            return Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          task?.filename ?? (zh ? '任务已移除' : 'Task removed'),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.titleMedium,
+        child: GlassPanel(
+          key: const ValueKey('task-details-surface'),
+          radius: 24,
+          child: Selector<AppState, (int, String)>(
+            selector: (_, state) => (state.tasksVersion, state.config.language),
+            builder: (context, _, _) {
+              final tasks = context.read<AppState>().tasks;
+              final task = tasks.where((task) => task.id == taskId).firstOrNull;
+              final zh = context.read<AppState>().config.language == 'zh';
+              return Column(
+                children: [
+                  const GlassSheetDragHandle(),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            task?.filename ?? (zh ? '任务已移除' : 'Task removed'),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
                         ),
-                      ),
-                      IconButton(
-                        tooltip: zh ? '关闭详情' : 'Close details',
-                        onPressed: () => Navigator.pop(context),
-                        icon: const AppIcon(Icons.close),
-                      ),
-                    ],
-                  ),
-                ),
-                if (task != null)
-                  Expanded(
-                    child: SingleChildScrollView(
-                      key: ValueKey('task-details-${task.id}'),
-                      child: TaskDetails(task: task),
+                        IconButton(
+                          tooltip: zh ? '关闭详情' : 'Close details',
+                          onPressed: () => Navigator.pop(context),
+                          icon: const AppIcon(Icons.close),
+                        ),
+                      ],
                     ),
                   ),
-              ],
-            );
-          },
+                  if (task != null)
+                    Expanded(
+                      child: SingleChildScrollView(
+                        key: ValueKey('task-details-${task.id}'),
+                        child: TaskDetails(task: task),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
         ),
       ),
     ),

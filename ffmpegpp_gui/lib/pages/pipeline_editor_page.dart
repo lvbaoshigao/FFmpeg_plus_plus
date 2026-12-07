@@ -4964,66 +4964,70 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
             message: s.isZh
                 ? '点击或拖动定位视口'
                 : 'Click or drag to move the viewport',
-            child: Container(
-              width: _kMiniMapW,
-              height: _kMiniMapH,
-              foregroundDecoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: scheme.outlineVariant),
-              ),
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainerLow,
-                borderRadius: BorderRadius.circular(10),
-                boxShadow: [
-                  BoxShadow(
-                    color: scheme.shadow.withAlpha(36),
-                    blurRadius: 10,
-                    offset: const Offset(0, 2),
+            child: GlassPanel.floating(
+              key: const ValueKey('editor-minimap-surface'),
+              radius: 10,
+              child: Container(
+                width: _kMiniMapW,
+                height: _kMiniMapH,
+                foregroundDecoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: scheme.outlineVariant),
+                ),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(10),
+                  boxShadow: [
+                    BoxShadow(
+                      color: scheme.shadow.withAlpha(36),
+                      blurRadius: 10,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: CustomPaint(
+                  painter: _MiniMapPainter(
+                    proj: proj,
+                    viewRect: () => _visibleCanvasRect(viewSize),
+                    nodeRects: [
+                      for (final n in _nodes)
+                        Rect.fromLTWH(
+                          n.x + (_dragDeltas.value?[n.id]?.dx ?? 0),
+                          n.y + (_dragDeltas.value?[n.id]?.dy ?? 0),
+                          _totalNodeWidth(n),
+                          _nodeHeight(n),
+                        ),
+                    ],
+                    nodeColors: [
+                      for (final n in _nodes)
+                        _nodeColor(
+                          n.type,
+                          scheme,
+                          customColor: n.displayNodeColor,
+                        ),
+                    ],
+                    connectionStarts: connectionStarts,
+                    connectionEnds: connectionEnds,
+                    connectionControl: connectionControl,
+                    connectionColor: scheme.onSurfaceVariant.withAlpha(120),
+                    controlColor: context.sem.info.withAlpha(150),
+                    selectedNodes: [
+                      for (final n in _nodes) _selectedNodeIds.contains(n.id),
+                    ],
+                    selectedBlocks: [
+                      for (final b in _logicBlocks)
+                        b.id == _selectedLogicBlockId,
+                    ],
+                    selectionColor: scheme.onSurface,
+                    selectionHalo: scheme.surface,
+                    blockRects: [
+                      for (final b in _logicBlocks)
+                        Rect.fromLTWH(b.x, b.y, b.width, b.height),
+                    ],
+                    blockColor: context.sem.danger.withAlpha(150),
+                    viewColor: scheme.primary,
+                    repaint: _transformCtrl,
                   ),
-                ],
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: CustomPaint(
-                painter: _MiniMapPainter(
-                  proj: proj,
-                  viewRect: () => _visibleCanvasRect(viewSize),
-                  nodeRects: [
-                    for (final n in _nodes)
-                      Rect.fromLTWH(
-                        n.x + (_dragDeltas.value?[n.id]?.dx ?? 0),
-                        n.y + (_dragDeltas.value?[n.id]?.dy ?? 0),
-                        _totalNodeWidth(n),
-                        _nodeHeight(n),
-                      ),
-                  ],
-                  nodeColors: [
-                    for (final n in _nodes)
-                      _nodeColor(
-                        n.type,
-                        scheme,
-                        customColor: n.displayNodeColor,
-                      ),
-                  ],
-                  connectionStarts: connectionStarts,
-                  connectionEnds: connectionEnds,
-                  connectionControl: connectionControl,
-                  connectionColor: scheme.onSurfaceVariant.withAlpha(120),
-                  controlColor: context.sem.info.withAlpha(150),
-                  selectedNodes: [
-                    for (final n in _nodes) _selectedNodeIds.contains(n.id),
-                  ],
-                  selectedBlocks: [
-                    for (final b in _logicBlocks) b.id == _selectedLogicBlockId,
-                  ],
-                  selectionColor: scheme.onSurface,
-                  selectionHalo: scheme.surface,
-                  blockRects: [
-                    for (final b in _logicBlocks)
-                      Rect.fromLTWH(b.x, b.y, b.width, b.height),
-                  ],
-                  blockColor: context.sem.danger.withAlpha(150),
-                  viewColor: scheme.primary,
-                  repaint: _transformCtrl,
                 ),
               ),
             ),
@@ -11749,12 +11753,16 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
           ? AnimationStyle.noAnimation
           : null,
       useSafeArea: true,
-      showDragHandle: true,
-      builder: (ctx) => Padding(
+      showDragHandle: false,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => GlassPanel(
+        key: const ValueKey('file-info-surface'),
+        radius: 24,
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            const GlassSheetDragHandle(),
             for (final (label, value) in rows)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 6),
@@ -16521,9 +16529,10 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
       },
     );
     if (mobile) {
-      return ColoredBox(
+      return GlassPanel(
         key: const ValueKey('ai-mobile-chat-surface'),
-        color: AppDesignTokens.page(scheme.brightness),
+        style: panelStyle,
+        radius: 0,
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -16536,27 +16545,17 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
         ),
       );
     }
-    // 对话面板**不再用玻璃透出壁纸**（用户反馈：聊天框直接拿壁纸当背景，
-    // 壁纸的亮块/花纹从气泡与文字底下透出来 → 正文糊、对比度不足）。
-    // 改为应用自己的不透明「对话表面」：中性卡底 + 一条细描边 + 柔和外阴影，
-    // 让消息区成为可读的实体面板，壁纸只出现在面板之外。
-    // 保留 panelStyle 参数：调用方与折叠态（GlassPanel）仍需要它，
-    // 玻璃观感留给折叠药丸，展开后的对话区必须是实心底。
-    return _chatPanelSurface(scheme, content);
+    // The shared reading material keeps labels legible while honoring the preset.
+    return _chatPanelSurface(scheme, content, panelStyle);
   }
 
-  /// 展开态 AI 对话面板的实体表面（不透明，不透壁纸）。
-  ///
-  /// 圆角 16 与原先的 GlassPanel 一致，因此面板在画布上的位置/尺寸不变，
-  /// 只是「透壁纸的玻璃」换成了「实心卡片」。
-  Widget _chatPanelSurface(ColorScheme scheme, Widget content) {
+  Widget _chatPanelSurface(ColorScheme scheme, Widget content, String style) {
     final dark = scheme.brightness == Brightness.dark;
     const radius = 16.0;
     final br = BorderRadius.circular(radius);
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: br,
-        color: AppDesignTokens.page(scheme.brightness),
         border: Border.all(
           color: AppDesignTokens.separator(
             scheme.brightness,
@@ -16572,7 +16571,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
           ),
         ],
       ),
-      child: ClipRRect(borderRadius: br, child: content),
+      child: GlassPanel(radius: radius, style: style, child: content),
     );
   }
 
@@ -17191,8 +17190,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                         AiWorkflowCard(
                           key: ValueKey('workflow-$i'),
                           active: active,
-                          // Reading content follows the shared opaque surface.
-                          style: 'gray',
+                          style: cardStyle,
                           summary: summary,
                           process: process.isEmpty
                               ? Text(

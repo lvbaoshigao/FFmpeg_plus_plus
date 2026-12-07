@@ -142,9 +142,18 @@ class AppState extends ChangeNotifier {
   /// Nested imports keep cleanup protection until the outermost operation ends.
   Future<T> withMediaImport<T>(Future<T> Function() operation) async {
     _mediaImportCount++;
+    final span = diagnosticTrace.begin(
+      'media.import',
+      details: {'activeCount': _mediaImportCount, 'libraryCount': _videos.length},
+    );
     _safeNotify();
     try {
-      return await operation();
+      final result = await operation();
+      span?.finish(success: true, details: {'libraryCount': _videos.length});
+      return result;
+    } catch (error) {
+      span?.finish(success: false, error: error);
+      rethrow;
     } finally {
       _mediaImportCount--;
       _safeNotify();
@@ -368,7 +377,11 @@ class AppState extends ChangeNotifier {
   // UnmodifiableListView 是零拷贝视图（List.unmodifiable 每次都会构造新列表），
   // 避免每次 build 读取都分配一个包装列表；调用方只读，不缓存引用。
   List<LogEntry> get logEntries => UnmodifiableListView(_logEntries);
-  void addLog(String message, {String category = 'general'}) {
+  void addLog(
+    String message, {
+    String category = 'general',
+    String? source,
+  }) {
     if (_disposed) return;
     // M-12：统一 category 大小写并归并 warn/warning 两种拼写（项目内混用），
     // 否则关键失败日志（'warn'）因不在白名单被静默丢弃。
@@ -381,6 +394,7 @@ class AppState extends ChangeNotifier {
       return;
     }
     if (!config.debugMode &&
+        !config.veryVerboseLogs &&
         cat != 'error' &&
         cat != 'progress' &&
         cat != 'warn' &&
@@ -396,28 +410,35 @@ class AppState extends ChangeNotifier {
             message.length - _maxLogMessageChars + marker.length,
           );
     }
+    if (source != null && source.length > 128) source = source.substring(0, 128);
+    if (source?.isEmpty == true) source = null;
     _logEntries.add(
-      LogEntry(timestamp: DateTime.now(), message: message, category: cat),
+      LogEntry(
+        timestamp: DateTime.now(),
+        message: message,
+        category: cat,
+        source: source,
+      ),
     );
-    _logChars += message.length;
+    _logChars += message.length + (source?.length ?? 0);
     _logVersion++;
     var removeCount = 0;
     while (_logEntries.length - removeCount > _maxLogEntries ||
         _logChars > _maxLogChars) {
-      _logChars -= _logEntries[removeCount++].message.length;
+      final removed = _logEntries[removeCount++];
+      _logChars -= removed.message.length + (removed.source?.length ?? 0);
     }
     if (removeCount > 0) _logEntries.removeRange(0, removeCount);
     // L-11：progress 类日志不写盘（高频、纯进度，无价值且会让日志文件无界膨胀）
     if (config.saveLogs && config.logSavePath.isNotEmpty && cat != 'progress') {
-      _writeLogToFile(message, cat);
+      _writeLogToFile(message, cat, source: source);
     }
     // Progress logs need near-real-time UI updates, but ffmpeg 进度行每秒
     // 数次（本地任务 stderr 每行都进这里）。逐条 notify 会让整棵订阅树
     // （项目页/设置页的 Consumer）以 4~10Hz 全量重建。改为 400ms 合批：
     // 日志页观感上仍是实时的，重建频率降到 2.5Hz 封顶。
     if (cat == 'progress') {
-      _progressLogNotifyTimer?.cancel();
-      _progressLogNotifyTimer = Timer(const Duration(milliseconds: 400), () {
+      _progressLogNotifyTimer ??= Timer(const Duration(milliseconds: 400), () {
         _progressLogNotifyTimer = null;
         _safeNotify(); // [FIX S-6] dispose 后短路
       });
@@ -434,6 +455,9 @@ class AppState extends ChangeNotifier {
   }
 
   void clearLogs() {
+    if (_disposed) return;
+    _progressLogNotifyTimer?.cancel();
+    _progressLogNotifyTimer = null;
     _logEntries.clear();
     _logChars = 0;
     _logVersion++;
@@ -442,12 +466,13 @@ class AppState extends ChangeNotifier {
 
   final _logWriter = BoundedLogWriter();
 
-  void _writeLogToFile(String message, String category) {
+  void _writeLogToFile(String message, String category, {String? source}) {
     final date = DateTime.now();
     final path =
         '${config.logSavePath}${Platform.pathSeparator}ffmpegpp_${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}.log';
     final ts = date.toIso8601String().substring(11, 23);
-    _logWriter.append(path, '[$ts][$category] $message\n');
+    final origin = source == null ? '' : '[$source]';
+    _logWriter.append(path, '[$ts][$category]$origin $message\n');
   }
 
   AppConfig get config => configService.config;
@@ -779,22 +804,39 @@ class AppState extends ChangeNotifier {
   void _setupLogListeners() {
     if (_logListenersSetUp) return;
     _logListenersSetUp = true;
-    double lastProgressLog = -1;
+    // Correlate progress per task; one concurrent job must not suppress another.
+    final lastProgressLog = <String?, double>{};
     // stdout messages (typed: progress, audit, error, etc.)
     _responseLogSubscription = pythonProcess.responses.listen((obj) {
       final t = obj['type'] as String? ?? '';
       if (t == 'progress') {
         final p = (obj['progress'] as num?)?.toDouble() ?? 0;
         final speed = obj['speed'] as String? ?? '';
-        // 只在进度变化 >=5% 或转码完成时记录，避免刷屏
-        if (p > 0 && (p - lastProgressLog >= 5 || p >= 100)) {
-          lastProgressLog = p;
-          addLog('进度: ${p.toStringAsFixed(0)}% $speed', category: 'progress');
+        if (!p.isFinite) return;
+        final taskId = obj['task_id'];
+        final source = taskId is String && taskId.isNotEmpty ? taskId : null;
+        final previous = lastProgressLog[source];
+        if (p <= 0) {
+          lastProgressLog.remove(source);
+        } else if (previous == null ||
+            p < previous ||
+            p - previous >= 5 ||
+            p >= 100 && previous < 100) {
+          if (lastProgressLog.length >= 128 &&
+              !lastProgressLog.containsKey(source)) {
+            lastProgressLog.remove(lastProgressLog.keys.first);
+          }
+          lastProgressLog[source] = p;
+          addLog(
+            '进度: ${p.toStringAsFixed(0)}% $speed',
+            category: 'progress',
+            source: source,
+          );
         }
-        if (p == 0) lastProgressLog = 0;
       } else if (t == 'audit') {
-        final warnings = (obj['warnings'] as List?)?.join('; ') ?? '';
-        addLog('审计: $warnings', category: 'error');
+        // BackendClient.auditStream records each warning once with its severity.
+      } else if (t == 'error') {
+        addLog('${obj['error'] ?? obj['message'] ?? t}', category: 'error');
       } else if (t != 'ready') {
         addLog('$t: $obj', category: 'info');
       }
@@ -807,13 +849,14 @@ class AppState extends ChangeNotifier {
         addLog(line, category: 'error');
         return;
       }
-      // Skip ffmpeg header lines
-      if (line.startsWith('ffmpeg version') ||
-          line.startsWith('  built with') ||
-          line.startsWith('  configuration:') ||
-          line.startsWith('  libav') ||
-          line.startsWith('  libsw') ||
-          line.trim().isEmpty) {
+      if (line.trim().isEmpty) return;
+      // Build/codec metadata is useful for diagnostics, but noisy by default.
+      if (!config.veryVerboseLogs &&
+          (line.startsWith('ffmpeg version') ||
+              line.startsWith('  built with') ||
+              line.startsWith('  configuration:') ||
+              line.startsWith('  libav') ||
+              line.startsWith('  libsw'))) {
         return;
       }
       // Simplify progress lines
@@ -4057,6 +4100,24 @@ class AppState extends ChangeNotifier {
     Future<String> Function(String temporaryOutput)? publishOutput,
   }) async {
     var pendingLine = '';
+    DateTime? lastDiagnosticProgress;
+    void consumeLine(String line) {
+      if (config.veryVerboseLogs && line.trim().isNotEmpty) {
+        final progress = _ffmpegTimeRe.hasMatch(line);
+        final now = DateTime.now();
+        if (!progress ||
+            lastDiagnosticProgress == null ||
+            now.difference(lastDiagnosticProgress!) >= const Duration(seconds: 1)) {
+          if (progress) lastDiagnosticProgress = now;
+          addLog(
+            line,
+            category: progress ? 'progress' : 'ffmpeg',
+            source: '$taskId:${callIndex ?? 0}',
+          );
+        }
+      }
+      _parseFfmpegProgressLine(run, taskId, line, totalDuration, callIndex);
+    }
     void consume(String chunk) {
       if (!_ownsRun(taskId, run)) return;
       final text = pendingLine + chunk;
@@ -4067,7 +4128,7 @@ class AppState extends ChangeNotifier {
         pendingLine = pendingLine.substring(pendingLine.length - 65536);
       }
       for (final line in lines) {
-        _parseFfmpegProgressLine(run, taskId, line, totalDuration, callIndex);
+        consumeLine(line);
       }
     }
 
@@ -4109,13 +4170,7 @@ class AppState extends ChangeNotifier {
       }
       run.throwIfCancelled();
       if (pendingLine.isNotEmpty) {
-        _parseFfmpegProgressLine(
-          run,
-          taskId,
-          pendingLine,
-          totalDuration,
-          callIndex,
-        );
+        consumeLine(pendingLine);
       }
       final output = args.last;
       if (result.exitCode == 0 && File(output).existsSync()) {

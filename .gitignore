@@ -65,11 +65,15 @@ __pycache__/
 
 # ---- 工具误产出的临时文件（曾误提交 wb_an_a1/a2.txt）----
 wb_an_*
+# 本地内存排查脚本和探针，不随应用源码提交。
+/ffmpegpp_gui/tool/memory_*
 
 # ---- 生成的审计报告、验证证据与实验临时产物，不作为源码输入 ----
 /docs/reports/
 /ffmpegpp_gui/docs/reports/
 /ffmpegpp_gui/docs/ui-review/
+# 界面验证截图、临时报告和测试产物不纳入源码。
+/ffmpegpp_gui/docs/verification/
 /ffmpegpp_gui/test/shared_style_matrix.png
 
 # ---- 死代码审计排除：文档/更改说明与扫描报告，不是源码输入 ----

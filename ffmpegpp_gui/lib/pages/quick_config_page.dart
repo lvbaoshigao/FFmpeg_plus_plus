@@ -1,6 +1,5 @@
 import 'dart:math' as math;
 
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -12,6 +11,7 @@ import '../services/quick_config_pipeline.dart';
 import '../theme/app_design_tokens.dart';
 import '../theme/app_strings.dart';
 import '../widgets/app_alert_dialog.dart';
+import '../widgets/app_card.dart';
 import '../widgets/app_icon.dart';
 import '../widgets/app_slider.dart' show AppCircularProgressIndicator;
 import '../widgets/node_icons.dart';
@@ -1362,8 +1362,8 @@ class _QuickConfigPageState extends State<QuickConfigPage> {
   }
 }
 
-/// Dense configuration content uses the shared opaque modal role.
-/// Descendant controls inherit solid content rather than adding nested glass.
+/// The dialog follows the selected card material; its editing groups and inputs
+/// keep their solid wells without covering the entire glass shell.
 class _QuickConfigDialogSurface extends StatelessWidget {
   const _QuickConfigDialogSurface({required this.child});
 
@@ -1371,26 +1371,14 @@ class _QuickConfigDialogSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final highContrast = MediaQuery.highContrastOf(context);
-    return glass.InheritedGlassSurfaceStyle(
-      surfaceStyle: glass.GlassSurfaceStyle.solid,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(28),
-        child: DecoratedBox(
-          key: const ValueKey('quick_dialog_surface'),
-          decoration: BoxDecoration(
-            color: AppDesignTokens.contentHigh(scheme.brightness),
-            borderRadius: BorderRadius.circular(28),
-            border: Border.all(
-              color: highContrast
-                  ? scheme.onSurface.withAlpha(160)
-                  : scheme.outlineVariant,
-            ),
-          ),
-          child: child,
-        ),
-      ),
+    final style = context.select<AppState, String>(
+      (state) => state.config.cardStyle,
+    );
+    return AppCard(
+      key: const ValueKey('quick_dialog_surface'),
+      style: style,
+      radius: 28,
+      child: child,
     );
   }
 }

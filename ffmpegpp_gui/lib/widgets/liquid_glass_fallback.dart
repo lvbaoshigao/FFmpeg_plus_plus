@@ -136,6 +136,9 @@ double mobileGlassSigma(double value, {double max = 8.0}) {
   return value.clamp(0.0, max);
 }
 
+/// Mobile card windows and their shared wallpaper cache must use the same sigma.
+const double kMobileCardGlassMaxSigma = 10.0;
+
 /// 悬浮药丸 / 底栏的磨砂上限：需要 σ≈12 才有柔和雾面（卡片等仍用默认 8）。
 const double kMobileFloatingGlassMaxSigma = 14.0;
 

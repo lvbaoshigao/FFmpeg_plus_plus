@@ -263,20 +263,10 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
           padding: EdgeInsets.only(bottom: keyboardInset),
           child: ConstrainedBox(
             constraints: BoxConstraints(maxHeight: availableHeight * 0.96),
-            child: Material(
+            child: AppCard(
               key: const ValueKey('model_editor_sheet'),
-              color: (sheetTheme.backgroundColor ?? scheme.surface).withAlpha(
-                255,
-              ),
-              surfaceTintColor: sheetTheme.surfaceTintColor,
-              shape:
-                  sheetTheme.shape ??
-                  const RoundedRectangleBorder(
-                    borderRadius: BorderRadius.vertical(
-                      top: Radius.circular(24),
-                    ),
-                  ),
-              clipBehavior: Clip.antiAlias,
+              style: widget.cardStyle,
+              radius: 24,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -342,8 +332,6 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
                   DecoratedBox(
                     key: const ValueKey('model_sheet_footer'),
                     decoration: BoxDecoration(
-                      color: (sheetTheme.backgroundColor ?? scheme.surface)
-                          .withAlpha(255),
                       border: Border(
                         top: BorderSide(color: scheme.outlineVariant),
                       ),
@@ -660,7 +648,6 @@ class _SheetSection extends StatelessWidget {
           ),
           AppCard(
             style: cardStyle,
-            surfaceStyle: GlassSurfaceStyle.solid,
             radius: 20,
             child: Padding(
               padding: const EdgeInsets.all(16),

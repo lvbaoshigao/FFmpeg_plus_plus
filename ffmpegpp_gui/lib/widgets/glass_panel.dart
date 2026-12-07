@@ -203,6 +203,29 @@ class GlassPanel extends StatelessWidget {
   }
 }
 
+/// A sheet handle painted inside its readable material instead of on the scrim.
+/// The owning BottomSheet retains its normal drag-to-dismiss gesture.
+class GlassSheetDragHandle extends StatelessWidget {
+  const GlassSheetDragHandle({super.key});
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: SizedBox(
+      height: 48,
+      child: Center(
+        child: Container(
+          width: 36,
+          height: 4,
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 /// 浮动液态玻璃顶栏（**仅桌面端**）—— 每个页面顶部的标题+操作按钮容器。
 ///
 /// 移动端请用 mobile_ui.dart 的 `MobilePillTopBar`（主 Tab）或

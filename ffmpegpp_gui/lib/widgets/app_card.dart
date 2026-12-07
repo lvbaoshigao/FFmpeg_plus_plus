@@ -36,10 +36,9 @@ class SurfaceStyle {
   static String normalize(String style) => AppSurfaceTheme.normalize(style);
 }
 
-/// Compatibility frosted material for a floating functional panel.
-///
-/// Content cards use explicit solid surfaces instead. This opt-in material has
-/// no moving highlights, gradients or shadows and respects reduced effects.
+/// Matte Gaussian material shared by frosted cards and functional panels.
+/// The reading wash uses the active label colors to preserve contrast while
+/// transmitting the blurred backdrop; accessibility can make it opaque.
 class MobileSmokeGlassSurface extends StatelessWidget {
   final Widget child;
   final BorderRadius borderRadius;
@@ -74,6 +73,7 @@ class MobileSmokeGlassSurface extends StatelessWidget {
     required double tintScale,
     Color? themeAccent,
     bool highContrast = false,
+    ColorScheme? colorScheme,
   }) {
     final neutral = brightness == Brightness.dark
         ? const Color(0xFF303234)
@@ -83,21 +83,26 @@ class MobileSmokeGlassSurface extends StatelessWidget {
         : Color.lerp(neutral, themeAccent.withAlpha(255), 0.045)!;
     final safeOpacity = opacity.isFinite ? opacity.clamp(0.0, 1.0) : 0.0;
     final safeScale = tintScale.isFinite ? tintScale.clamp(0.0, 4.0) : 0.0;
-    // Floating text-heavy panels need a brightness-specific density floor.
-    // A light fill that transmits too much black wallpaper loses AA contrast
-    // for secondary labels. Opacity and clarity still vary above that floor.
-    final alpha = highContrast
-        ? 1.0
-        : brightness == Brightness.light
-        ? (0.94 + (safeOpacity - 0.7) * 0.08 + (safeScale - 1) * 0.04).clamp(
-            0.92,
-            0.98,
-          )
-        : (0.88 + (safeOpacity - 0.7) * 0.12 + (safeScale - 1) * 0.07).clamp(
-            0.86,
-            0.96,
-          );
-    return base.withValues(alpha: alpha);
+    // Use the actual label colors to keep text readable over any wallpaper.
+    // A fixed 98% light fill hid almost all of the Gaussian blur underneath.
+    final scheme =
+        colorScheme ??
+        AppDesignTokens.applySurfaces(
+          ColorScheme.fromSeed(
+            seedColor: const Color(0xFF5E6AD2),
+            brightness: brightness,
+          ),
+        );
+    final minimumAlpha = AppDesignTokens.glassReadingAlpha(scheme, base);
+    final preferred =
+        (255 *
+                (brightness == Brightness.light ? 0.56 : 0.46) *
+                safeOpacity *
+                safeScale)
+            .round();
+    return base.withAlpha(
+      highContrast ? 255 : preferred.clamp(minimumAlpha, 255),
+    );
   }
 
   @override
@@ -114,6 +119,7 @@ class MobileSmokeGlassSurface extends StatelessWidget {
       tintScale: tintScale,
       themeAccent: themeAccent,
       highContrast: highContrast,
+      colorScheme: Theme.of(context).colorScheme,
     );
     final edgeStrength = edge.isFinite ? edge.clamp(0.0, 2.0) : 0.0;
     final borderAlpha = highContrast ? 0.48 : (0.12 * edgeStrength);
@@ -434,7 +440,7 @@ class _AppCardState extends State<AppCard> {
         core = MobileSmokeGlassSurface(
           borderRadius: br,
           padding: padding,
-          sigma: mobileGlassSigma(tuning.blur, max: 10.0),
+          sigma: mobileGlassSigma(tuning.blur, max: kMobileCardGlassMaxSigma),
           opacity: op,
           tintScale: tScale,
           edge: tuning.edge,
@@ -442,9 +448,12 @@ class _AppCardState extends State<AppCard> {
           child: inner,
         );
       } else if (liquidCard) {
-        // Mobile liquid cards: translucent glass tint + highlights with capped
-        // live blur (no per-card GPU shader group) for smoother scrolling.
-        final blur = mobileGlassSigma(tuning.blur, max: 10.0);
+        // Static wallpaper uses a shared blur plus a narrow refractive rim.
+        // Without it, supported backends refract the live scene via the shader.
+        final blur = mobileGlassSigma(
+          tuning.blur,
+          max: kMobileCardGlassMaxSigma,
+        );
         final alphaTop =
             (readingAlpha((isDark ? 74.0 : 96.0) * op * tScale) + 10).clamp(
               0,
@@ -488,20 +497,32 @@ class _AppCardState extends State<AppCard> {
           valueListenable: win ?? _noWindow,
           child: painted,
           builder: (ctx, w, painted) {
-            final pre = w?.blurred;
-            if (w != null && pre != null && blur > 0) {
+            if (w != null) {
               return ClipRRect(
                 borderRadius: br,
                 child: _WallpaperWindow(
                   painter: _WallpaperWindowPainter(
                     image: w.image,
-                    blurred: pre,
+                    blurred: blur > 0 ? w.blurred : null,
                     screen: w.screen,
                     overlay: w.overlayColor,
                     sigma: blur,
                     borderRadius: br,
+                    refraction: accessibility.reduceMotion ? 0 : op,
                   ),
                   child: painted,
+                ),
+              );
+            }
+            // With no static wallpaper, Impeller can refract the live scene.
+            // The old early mobile branch made the shared GPU branch unreachable.
+            if (gpuGlass && !accessibility.reduceMotion) {
+              return OCLiquidGlassGroup(
+                settings: liquidGlassSettingsFor(tuning),
+                child: OCLiquidGlass(
+                  borderRadius: radius,
+                  color: Colors.transparent,
+                  child: ClipRRect(borderRadius: br, child: painted!),
                 ),
               );
             }
@@ -521,7 +542,7 @@ class _AppCardState extends State<AppCard> {
         core = MobileSmokeGlassSurface(
           borderRadius: br,
           padding: padding,
-          sigma: mobileGlassSigma(tuning.blur, max: 10.0),
+          sigma: mobileGlassSigma(tuning.blur, max: kMobileCardGlassMaxSigma),
           opacity: op,
           tintScale: tScale,
           edge: tuning.edge,

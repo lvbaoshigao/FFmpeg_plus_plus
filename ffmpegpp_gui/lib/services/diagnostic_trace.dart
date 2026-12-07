@@ -26,7 +26,11 @@ class DiagnosticTrace {
   }
 
   /// Returns null without allocating a stopwatch while diagnostics are off.
-  DiagnosticSpan? begin(String operation, {Map<String, Object?>? details}) {
+  DiagnosticSpan? begin(
+    String operation, {
+    Map<String, Object?>? details,
+    bool emitStart = true,
+  }) {
     if (!enabled) return null;
     final span = DiagnosticSpan._(
       this,
@@ -34,7 +38,9 @@ class DiagnosticTrace {
       ++_nextId,
       _generation,
     );
-    span.record('${span._operation}.start', details: details);
+    // High-frequency batches can report a single result while retaining the
+    // same generation guard and timing as paired operations.
+    if (emitStart) span.record('${span._operation}.start', details: details);
     return span;
   }
 

@@ -187,7 +187,7 @@ class NativeProcessManager {
           _receivedMessages = 0;
           _receiveMicros = 0;
         }
-        _receiveSpan ??= _begin('ffi.receive');
+        _receiveSpan ??= _trace?.begin('ffi.receive', emitStart: false);
         _receivedMessages += count;
         _receiveMicros += elapsed.elapsedMicroseconds;
         _receiveTraceTimer ??= Timer(
@@ -225,11 +225,10 @@ class NativeProcessManager {
     final span = _receiveSpan;
     _receiveSpan = null;
     if (!_disposed && _receivedMessages > 0) {
-      span?.record('ffi.responses', details: {
+      span?.finish(success: true, details: {
         'itemCount': _receivedMessages,
         'receiveMs': _receiveMicros ~/ 1000,
       });
-      span?.finish(success: true, details: {'itemCount': _receivedMessages});
     }
     _receivedMessages = 0;
     _receiveMicros = 0;

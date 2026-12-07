@@ -168,11 +168,14 @@ class _SwipeGatePagePhysics extends PageScrollPhysics {
 class _FfmpegppAppState extends State<FfmpegppApp> with WidgetsBindingObserver {
   /// Android Monet 动态取色的种子色（从系统壁纸读取；null = 不可用）
   int? _monetSeed;
+  AppLifecycleState? _lifecycleState;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
+    final binding = WidgetsBinding.instance;
+    _lifecycleState = binding.lifecycleState;
+    binding.addObserver(this);
     _loadMonetSeed();
     // 启动时申请必要媒体权限（读取视频/音频/图片），首帧后再请求，
     // 确保 Activity 已 resumed，权限对话框能正常弹出。
@@ -180,8 +183,8 @@ class _FfmpegppAppState extends State<FfmpegppApp> with WidgetsBindingObserver {
       (_) => _requestMediaPermissions(),
     );
     // ── 内存自检 ──
-    // 每 60 秒把进程 RSS 与图片缓存占用记一条日志（debug 模式开启时可见，
-    // 关闭 debug 模式则在读取 RSS 和格式化消息前返回）。用途是**区分**两种
+    // 每 60 秒采样一次；debug 模式保留普通日志，非常详细模式增加结构化诊断。
+    // 两个开关都关闭时，在读取 RSS 和格式化消息前返回。用途是**区分**两种
     // 完全不同的情况：
     //  - 常态化高水位（玻璃离屏纹理 / 引擎 / .so）：数字大但来回切换页面、
     //    反复进出编辑器时基本不涨 → 属渲染开销，只能用「少用玻璃」来换；
@@ -191,14 +194,31 @@ class _FfmpegppAppState extends State<FfmpegppApp> with WidgetsBindingObserver {
     _memProbe = Timer.periodic(const Duration(seconds: 60), (_) {
       if (!mounted) return;
       final state = context.read<AppState>();
-      if (!state.config.debugMode) return;
+      final debugLogs = state.config.debugMode;
+      final verboseLogs =
+          state.config.veryVerboseLogs && state.diagnosticTrace.enabled;
+      if (!debugLogs && !verboseLogs) return;
+      final rssBytes = ProcessInfo.currentRss;
       final cache = PaintingBinding.instance.imageCache;
-      state.addLog(
-        '[内存] RSS ${(ProcessInfo.currentRss / 1048576).toStringAsFixed(1)}MB · '
-        '图片缓存 ${(cache.currentSizeBytes / 1048576).toStringAsFixed(1)}MB/'
-        '${cache.currentSize}张（存活 ${cache.liveImageCount}）',
-        category: 'info',
-      );
+      if (verboseLogs) {
+        state.diagnosticTrace.record(
+          'runtime.memory',
+          details: {
+            'rssBytes': rssBytes,
+            'imageCacheBytes': cache.currentSizeBytes,
+            'imageCacheCount': cache.currentSize,
+            'liveImages': cache.liveImageCount,
+          },
+        );
+      }
+      if (debugLogs) {
+        state.addLog(
+          '[内存] RSS ${(rssBytes / 1048576).toStringAsFixed(1)}MB · '
+          '图片缓存 ${(cache.currentSizeBytes / 1048576).toStringAsFixed(1)}MB/'
+          '${cache.currentSize}张（存活 ${cache.liveImageCount}）',
+          category: 'info',
+        );
+      }
     });
   }
 
@@ -211,13 +231,53 @@ class _FfmpegppAppState extends State<FfmpegppApp> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState lifecycle) {
+    if (!mounted || lifecycle == _lifecycleState) return;
+    final previous = _lifecycleState;
+    _lifecycleState = lifecycle;
+    final state = context.read<AppState>();
+    if (!state.config.veryVerboseLogs || !state.diagnosticTrace.enabled) return;
+    final tasks = state.tasks;
+    state.diagnosticTrace.record(
+      'app.lifecycle',
+      details: {
+        'state': lifecycle.name,
+        'previousState': previous?.name ?? 'unknown',
+        'queueDepth': tasks.length,
+        // Paused tasks retain their execution slots.
+        'activeCount': tasks
+            .where(
+              (task) =>
+                  task.status == TaskStatus.processing ||
+                  task.status == TaskStatus.paused,
+            )
+            .length,
+      },
+    );
+  }
+
   /// Android onTrimMemory(level≥40) → Flutter memoryPressure：
   /// 系统内存吃紧时立刻释放图片缓存（壁纸/缩略图）与壁纸预模糊图，
   /// 把内存还给系统，降低被杀后台的概率。UI 侧图片会按需重新解码。
   @override
   void didHaveMemoryPressure() {
-    PaintingBinding.instance.imageCache.clear();
-    PaintingBinding.instance.imageCache.clearLiveImages();
+    final cache = PaintingBinding.instance.imageCache;
+    if (mounted) {
+      final state = context.read<AppState>();
+      if (state.config.veryVerboseLogs && state.diagnosticTrace.enabled) {
+        state.diagnosticTrace.record(
+          'runtime.memory_pressure',
+          details: {
+            'imageCacheBytes': cache.currentSizeBytes,
+            'imageCacheCount': cache.currentSize,
+            'liveImages': cache.liveImageCount,
+          },
+        );
+      }
+    }
+    cache.clear();
+    cache.clearLiveImages();
     WallpaperBlurCache.release();
   }
 

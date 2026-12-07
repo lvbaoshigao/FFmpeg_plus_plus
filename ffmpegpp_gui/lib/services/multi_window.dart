@@ -1379,6 +1379,7 @@ class MirrorAppState extends AppState {
                 ),
                 message: (item['msg'] as String?) ?? '',
                 category: (item['cat'] as String?) ?? 'general',
+                source: item['source'] as String?,
               ),
         ];
       }
@@ -1404,10 +1405,19 @@ class MirrorAppState extends AppState {
   }
 
   @override
-  void addLog(String message, {String category = 'general'}) {
+  void addLog(
+    String message, {
+    String category = 'general',
+    String? source,
+  }) {
     final next = <LogEntry>[
       ..._logs,
-      LogEntry(timestamp: DateTime.now(), message: message, category: category),
+      LogEntry(
+        timestamp: DateTime.now(),
+        message: message,
+        category: category,
+        source: source,
+      ),
     ];
     _logs = next.length > _maxLogs
         ? next.sublist(next.length - _maxLogs)
