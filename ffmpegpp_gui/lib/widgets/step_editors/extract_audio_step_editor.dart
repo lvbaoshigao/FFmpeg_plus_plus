@@ -278,7 +278,7 @@ class _ExtractAudioStepEditorState extends State<ExtractAudioStepEditor>
               update('extract_mode', v.first);
               unawaited(_stopPreview());
             },
-            style: const ButtonStyle(visualDensity: VisualDensity.compact),
+            style: ButtonStyle(visualDensity: editorControlDensity),
           ),
         ),
         const SizedBox(height: 8),

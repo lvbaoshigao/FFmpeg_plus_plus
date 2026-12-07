@@ -19,6 +19,7 @@ struct PluginFFmpegBufferUsage {
     bool audio_reverse = false;
     bool audio_visualization = false;
     std::uint32_t audio_visualization_count = 0;
+    std::uint64_t visualization_canvas_bytes = 0;
     bool unbounded_transform_chain = false;
 };
 struct PluginFFmpegPlan {

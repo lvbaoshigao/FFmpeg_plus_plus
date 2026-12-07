@@ -220,24 +220,122 @@ class NodeEditorToolButton extends StatelessWidget {
   }
 }
 
-/// Narrow windows and large text can scroll wide parameter forms instead of
-/// clipping their fields. Vertical scrolling remains each section's responsibility.
+/// Desktop panels can scroll legacy wide forms. Mobile forms use [fitWidth] to
+/// reflow fields vertically inside the visible panel.
 class NodeEditorPanelViewport extends StatelessWidget {
-  const NodeEditorPanelViewport({super.key, required this.child});
+  const NodeEditorPanelViewport({
+    super.key,
+    required this.child,
+    this.fitWidth = false,
+  });
 
   final Widget child;
 
+  /// Mobile forms reflow inside the visible panel; desktop canvases can retain
+  /// a horizontally scrollable minimum width for legacy dense editors.
+  final bool fitWidth;
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) => SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: SizedBox(
-        width: math.max(
-          320 * math.max(1.0, MediaQuery.textScalerOf(context).scale(14) / 14),
-          constraints.maxWidth,
+    builder: (context, constraints) => fitWidth
+        ? SizedBox(
+            width: constraints.maxWidth,
+            height: constraints.maxHeight,
+            child: child,
+          )
+        : SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(
+              width: math.max(
+                320 *
+                    math.max(
+                      1.0,
+                      MediaQuery.textScalerOf(context).scale(14) / 14,
+                    ),
+                constraints.maxWidth,
+              ),
+              height: constraints.maxHeight,
+              child: child,
+            ),
+          ),
+  );
+}
+
+/// A keyboard-safe mobile node picker. The header keeps its dismissal action
+/// visible while all explanatory text, search controls and results scroll.
+class NodeEditorMobileSheet extends StatelessWidget {
+  const NodeEditorMobileSheet({
+    super.key,
+    required this.header,
+    required this.child,
+    required this.onDismiss,
+  });
+
+  final Widget header;
+  final Widget child;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onTap: onDismiss,
+    child: ColoredBox(
+      color: Colors.black.withAlpha(96),
+      child: SafeArea(
+        minimum: const EdgeInsets.all(12),
+        child: LayoutBuilder(
+          builder: (context, constraints) => Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: 420,
+                maxHeight: constraints.maxHeight,
+              ),
+              child: GestureDetector(
+                onTap: () {},
+                child: GlassPanel.floating(
+                  radius: AppDesignTokens.cardRadius,
+                  padding: EdgeInsets.zero,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+                          child: header,
+                        ),
+                        Flexible(
+                          child: ClipRRect(
+                            borderRadius: const BorderRadius.vertical(
+                              bottom: Radius.circular(
+                                AppDesignTokens.cardRadius,
+                              ),
+                            ),
+                            child: ColoredBox(
+                              color: AppDesignTokens.content(
+                                Theme.of(context).brightness,
+                              ),
+                              child: SingleChildScrollView(
+                                key: const ValueKey(
+                                  'node-mobile-picker-scroll',
+                                ),
+                                keyboardDismissBehavior:
+                                    ScrollViewKeyboardDismissBehavior.onDrag,
+                                padding: const EdgeInsets.all(12),
+                                child: child,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
-        height: constraints.maxHeight,
-        child: child,
       ),
     ),
   );

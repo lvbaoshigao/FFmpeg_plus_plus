@@ -4,7 +4,34 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:http/http.dart' as http;
 
+import 'bounded_data.dart';
 import 'diagnostic_trace.dart';
+
+Future<http.Response> _requestMetadata(
+  Uri uri, {
+  Map<String, String>? headers,
+  Duration timeout = const Duration(seconds: 15),
+  int maxBytes = 2 * 1024 * 1024,
+}) async {
+  final client = http.Client();
+  try {
+    return await (() async {
+      final request = http.Request('GET', uri);
+      if (headers != null) request.headers.addAll(headers);
+      final response = await client.send(request);
+      final bytes = await readBoundedStream(
+        response.stream.timeout(timeout), maxBytes: maxBytes,
+      );
+      return http.Response.bytes(bytes, response.statusCode,
+        headers: response.headers, request: response.request,
+        isRedirect: response.isRedirect, persistentConnection: response.persistentConnection,
+        reasonPhrase: response.reasonPhrase);
+    })().timeout(timeout);
+  } finally {
+    // Timeout on a Future does not cancel IO. This request owns the transport.
+    client.close();
+  }
+}
 
 const _currentVersion = '6.0.0-beta3';
 
@@ -256,9 +283,8 @@ Future<UpdateResult> _checkLanzou() async {
     if (url == null) {
       return UpdateResult(error: '该平台暂未提供更新包', source: UpdateSource.lanzou);
     }
-    final resp = await http
-        .get(Uri.parse(url))
-        .timeout(const Duration(seconds: 10));
+    final resp = await _requestMetadata(Uri.parse(url),
+      timeout: const Duration(seconds: 10));
     final match = RegExp(
       r'<span id="filename">([^<]+)</span>',
     ).firstMatch(resp.body);
@@ -285,14 +311,10 @@ Future<UpdateResult> _checkLanzou() async {
 
 Future<UpdateResult> _checkGithub() async {
   try {
-    final resp = await http
-        .get(
-          Uri.parse(
-            'https://api.github.com/repos/$_githubRepo/releases/latest',
-          ),
-          headers: {'Accept': 'application/vnd.github.v3+json'},
-        )
-        .timeout(const Duration(seconds: 15));
+    final resp = await _requestMetadata(
+      Uri.parse('https://api.github.com/repos/$_githubRepo/releases/latest'),
+      headers: {'Accept': 'application/vnd.github.v3+json'},
+    );
     if (resp.statusCode != 200) {
       return UpdateResult(
         error: 'http_${resp.statusCode}',
@@ -347,7 +369,7 @@ Future<String?> _fetchSha256(String url) async {
   try {
     final uri = Uri.parse(url);
     if (uri.scheme != 'https') return null;
-    final resp = await http.get(uri).timeout(const Duration(seconds: 15));
+    final resp = await _requestMetadata(uri, maxBytes: 64 * 1024);
     if (resp.statusCode != 200) return null;
     final m = RegExp(r'\b([0-9a-fA-F]{64})\b').firstMatch(resp.body);
     return m?.group(1)?.toLowerCase();
@@ -517,15 +539,15 @@ Future<DownloadResult> _downloadUpdateWithResult(
 
   final warnings = <String>[];
   var verified = false;
-  final client = HttpClient();
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
   final file = File(savePath);
   IOSink? sink;
   var received = 0;
   try {
-    final request = await client.getUrl(uri);
+    final request = await client.getUrl(uri).timeout(const Duration(seconds: 20));
     request.followRedirects = true;
     request.maxRedirects = 10;
-    final response = await request.close();
+    final response = await request.close().timeout(const Duration(seconds: 30));
     span?.record(
       'update.download.response',
       details: {
@@ -538,7 +560,6 @@ Future<DownloadResult> _downloadUpdateWithResult(
     // 原先不看状态码：404/403 返回的 HTML 错误页会被当成安装包存下来，
     // 然后 installAndRestart 直接执行它。
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      await response.drain<void>();
       throw Exception('下载失败：HTTP ${response.statusCode}');
     }
 
@@ -550,8 +571,7 @@ Future<DownloadResult> _downloadUpdateWithResult(
     }
     sink = file.openWrite();
     var progressBucket = -1;
-    await for (final chunk in response) {
-      sink.add(chunk);
+    await sink.addStream(response.timeout(const Duration(seconds: 30)).map((chunk) {
       received += chunk.length;
       if (span?.enabled == true && total > 0) {
         final bucket = (received * 10 ~/ total).clamp(0, 10);
@@ -564,7 +584,8 @@ Future<DownloadResult> _downloadUpdateWithResult(
         }
       }
       onProgress?.call(received, total);
-    }
+      return chunk;
+    }));
     await sink.flush();
     await sink.close();
     sink = null;
@@ -606,7 +627,9 @@ Future<DownloadResult> _downloadUpdateWithResult(
     }
     rethrow;
   } finally {
-    client.close();
+    // Future timeouts do not cancel IO. This download owns the transport,
+    // including a request still waiting for headers or an unread error body.
+    client.close(force: true);
   }
   return DownloadResult(
     path: savePath,

@@ -618,6 +618,7 @@ class _AiStreamJob {
   Timer? _idleTimer;
   bool _finished = false;
   bool _receivedData = false;
+  bool _paused = false;
 
   Future<void> run() async {
     try {
@@ -750,8 +751,9 @@ class _AiStreamJob {
         .listen(
           (chunk) {
             if (done.isCompleted) return;
-            builder.add(chunk);
-            if (builder.length > 64 * 1024) finish();
+            final remaining = 64 * 1024 - builder.length;
+            builder.add(chunk.length > remaining ? chunk.sublist(0, remaining) : chunk);
+            if (builder.length >= 64 * 1024) finish();
           },
           // Preserve partial error messages on a truncated response or timeout.
           onError: (Object _, StackTrace _) => finish(),
@@ -759,6 +761,7 @@ class _AiStreamJob {
           cancelOnError: true,
         );
     _subscription = subscription;
+    if (_paused) subscription.pause();
     try {
       await done.future;
     } finally {
@@ -850,11 +853,12 @@ class _AiStreamJob {
           },
           cancelOnError: true,
         );
+    if (_paused) _subscription?.pause();
   }
 
   void _armIdleTimer() {
     _idleTimer?.cancel();
-    if (_finished) return;
+    if (_finished || _paused) return;
     final limit = _receivedData ? owner.idleTimeout : owner.firstByteTimeout;
     _idleTimer = Timer(limit, () {
       _fail(
@@ -872,11 +876,13 @@ class _AiStreamJob {
   }
 
   void pause() {
+    _paused = true;
     _idleTimer?.cancel();
     _subscription?.pause();
   }
 
   void resume() {
+    _paused = false;
     _subscription?.resume();
     if (_subscription != null && _errorBodyDone == null) _armIdleTimer();
   }

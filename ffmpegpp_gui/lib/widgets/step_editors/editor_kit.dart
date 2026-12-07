@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../platform/app_platform.dart';
 import '../../theme/app_control_size.dart';
 import '../../theme/app_design_tokens.dart';
 import '../app_dropdown.dart';
@@ -19,6 +20,12 @@ import '../app_slider.dart';
 /// - [editorDenseField]：统一的高密度 InputDecoration
 ///
 /// 默认值键序与 onChanged 触发时机保持不变；共享布局统一标题与帮助层级。
+
+/// Compact density produces 40px mobile chip targets. Comfortable density
+/// retains a 44px target while preserving the existing dense desktop forms.
+VisualDensity get editorControlDensity => isMobilePlatform
+    ? VisualDensity.comfortable
+    : VisualDensity.compact;
 
 /// 带参数表的步骤编辑器 widget 基类。
 ///

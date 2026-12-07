@@ -2965,8 +2965,8 @@ enum AppThemePreset {
     return config
       .._themePreset = this
       ..glassEffect = glassEffect
-      // Content stays opaque; glass belongs to floating functional surfaces.
-      ..cardStyle = 'gray'
+      // Cards must project the selected preset just like navigation and menus.
+      ..cardStyle = surface
       ..cardOpacity = 1.0
       ..menuStyle = surface
       ..navStyle = surface
@@ -2974,7 +2974,7 @@ enum AppThemePreset {
       ..mobileNavLiquidGlassEnabled = this == liquidGlass
       ..selectionIndicatorStyle = this == miuix ? 'theme' : glassEffect
       ..dropdownAppearance = dropdownAppearance
-      ..settingsGlassMode = 'solid'
+      ..settingsGlassMode = this == miuix ? 'solid' : 'follow'
       ..canvasBg = 'global'
       ..glassFollowTheme = false
       ..glassBlur = switch (this) {

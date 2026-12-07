@@ -375,8 +375,7 @@ class NavGlassShell extends StatelessWidget {
     );
 
     final accessibility = glass.GlassAccessibilityData.of(context);
-    if (!look.solid &&
-        (accessibility.reduceTransparency || accessibility.reduceMotion)) {
+    if (!look.solid && accessibility.reduceTransparency) {
       return Padding(
         padding: shellPad,
         child: glass.GlassContainer.card(

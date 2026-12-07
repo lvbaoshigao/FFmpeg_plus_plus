@@ -6,6 +6,196 @@ import '../models/models.dart';
 import 'graph_connection_policy.dart';
 import 'graph_executor.dart';
 
+/// A generated graph stays a proposal until the user approves it. Exact canvas
+/// IDs bind existing nodes; local IDs bind new nodes and are always remapped.
+/// Re-stage on approval so unrelated edits made while waiting are preserved.
+class AiGraphProposal {
+  AiGraphProposal._(this.graph, this.merge, this.appendOnly, this.existingIds);
+
+  final Map<String, dynamic> graph;
+  final bool merge;
+  final bool appendOnly;
+  final Set<String> existingIds;
+
+  factory AiGraphProposal.parse({
+    required Object? graph,
+    required List<PipelineNode> nodes,
+    required bool merge,
+    bool appendOnly = false,
+  }) {
+    if (graph is! Map ||
+        graph['nodes'] is! List ||
+        graph['connections'] is! List) {
+      throw const FormatException(
+        'A graph needs nodes and connections arrays.',
+      );
+    }
+    final payload = PipelineNode.deepCopyMap(Map<String, dynamic>.from(graph));
+    final ids = nodes.map((node) => node.id).toSet();
+    final bound = <String>{};
+    for (final item in payload['nodes'] as List) {
+      if (item is! Map) throw const FormatException('Invalid graph node.');
+      final explicit = item['existing_id'];
+      if (explicit != null &&
+          (!merge || appendOnly || !ids.contains(explicit))) {
+        throw FormatException('Existing node not found: $explicit');
+      }
+      if (merge && !appendOnly) {
+        if (explicit is String) bound.add(explicit);
+        if (ids.contains(item['id'])) bound.add(item['id'] as String);
+      }
+    }
+    if (merge && !appendOnly) {
+      for (final item in payload['connections'] as List) {
+        if (item is! Map) {
+          throw const FormatException('Invalid graph connection.');
+        }
+        for (final endpoint in [item['from'], item['to']]) {
+          if (ids.contains(endpoint)) bound.add(endpoint as String);
+        }
+      }
+    }
+    return AiGraphProposal._(payload, merge, appendOnly, bound);
+  }
+
+  AiGraphEditBatch stage({
+    required List<PipelineNode> nodes,
+    required List<PipelineConnection> connections,
+    String Function()? createId,
+    bool Function(String action)? isActionEnabled,
+  }) {
+    final live = {for (final node in nodes) node.id: node};
+    for (final id in existingIds) {
+      if (!live.containsKey(id)) {
+        throw FormatException(
+          'Node no longer exists: $id. Request a new proposal.',
+        );
+      }
+    }
+    final operations = <Map<String, dynamic>>[];
+    final ids = <String, String>{};
+    final positions = <String, (Object?, Object?)>{};
+    for (final raw in graph['nodes'] as List) {
+      if (raw is! Map ||
+          raw['id'] is! String ||
+          (raw['id'] as String).isEmpty) {
+        throw const FormatException('Graph IDs must be unique and non-empty.');
+      }
+      final localId = raw['id'] as String;
+      if (ids.containsKey(localId)) {
+        throw const FormatException('Graph IDs must be unique and non-empty.');
+      }
+      final targetId = raw['existing_id'] ?? localId;
+      final target = merge && !appendOnly && existingIds.contains(targetId)
+          ? live[targetId]
+          : null;
+      final typeName = raw['type'] ?? target?.type.name;
+      final type = PipelineStepType.values.asNameMap()[typeName];
+      if (type == null ||
+          type == PipelineStepType.unknown ||
+          type == PipelineStepType.plugin) {
+        throw FormatException('Unknown or unsupported node type: $typeName');
+      }
+      final params = raw['params'] ?? <String, dynamic>{};
+      if (params is! Map || params.keys.any((key) => key is! String)) {
+        throw const FormatException('Node parameters must be a JSON object.');
+      }
+      if (target != null) {
+        if (target.type != type ||
+            (raw['gateType'] != null && raw['gateType'] != target.gateType)) {
+          throw const FormatException(
+            'An existing ID cannot change node type. Use a new node.',
+          );
+        }
+        ids[localId] = target.id;
+        if (params.isNotEmpty) {
+          operations.add({
+            'action': target.isGate ? 'set_gate_params' : 'modify_node',
+            'arguments': [target.id, params],
+          });
+        }
+      } else {
+        final ref = 'generated${ids.length}';
+        ids[localId] = r'$' + ref;
+        operations.add({
+          'action': raw['gateType'] == null ? 'add_node' : 'add_gate',
+          'arguments': [
+            raw['gateType'] ?? typeName,
+            raw['x'],
+            raw['y'],
+            params,
+          ],
+          'ref': ref,
+        });
+      }
+      positions[localId] = (raw['x'], raw['y']);
+    }
+    if (ids.isEmpty) {
+      throw const FormatException('A generated graph needs at least one node.');
+    }
+    String endpoint(Object? raw) {
+      final id = ids[raw];
+      if (id != null) return id;
+      if (raw is String && merge && !appendOnly && existingIds.contains(raw)) {
+        return raw;
+      }
+      throw FormatException(
+        'A generated edge references an unknown node: $raw',
+      );
+    }
+
+    for (final raw in graph['connections'] as List) {
+      if (raw is! Map) throw const FormatException('Invalid graph connection.');
+      final from = endpoint(raw['from']);
+      final to = endpoint(raw['to']);
+      final kind = raw['kind'];
+      if (merge &&
+          connections.any(
+            (edge) =>
+                edge.fromNodeId == from &&
+                edge.toNodeId == to &&
+                (kind == null || edge.kind == kind),
+          )) {
+        continue;
+      }
+      operations.add({
+        'action': 'connect_nodes',
+        'arguments': [from, to, ?kind],
+      });
+    }
+    final draft = operations.isEmpty
+        ? AiGraphEditBatch._(
+            nodes.map((node) => node.deepCopy()).toList(),
+            connections.map((edge) => edge.deepCopy()).toList(),
+            {},
+            [],
+          )
+        : AiGraphEditBatch.prepare(
+            nodes: merge ? nodes : [],
+            connections: merge ? connections : [],
+            operations: operations,
+            createId: createId,
+            isActionEnabled: isActionEnabled,
+          );
+    for (final entry in positions.entries) {
+      var id = ids[entry.key]!;
+      if (id.startsWith(r'$')) id = draft.references[id.substring(1)]!;
+      final node = draft.nodes.firstWhere((node) => node.id == id);
+      double coordinate(Object? value, double fallback) {
+        if (value == null) return fallback;
+        if (value is! num || !value.isFinite) {
+          throw const FormatException('Coordinates must be finite numbers.');
+        }
+        return value.toDouble();
+      }
+
+      node.x = coordinate(entry.value.$1, node.x);
+      node.y = coordinate(entry.value.$2, node.y);
+    }
+    return draft;
+  }
+}
+
 /// A validated draft. The caller commits it once, after confirmation; failures
 /// never mutate live nodes, nested parameters, connections or the undo stack.
 class AiGraphEditBatch {
@@ -28,6 +218,7 @@ class AiGraphEditBatch {
     'modify_node',
     'set_gate_params',
     'rename_node',
+    'delete_node',
     'connect_nodes',
     'disconnect_nodes',
   };
@@ -182,6 +373,17 @@ class AiGraphEditBatch {
             }
             validateParams(target);
             result['node_id'] = target.id;
+          case 'delete_node':
+            if (args.length != 1) {
+              throw const FormatException('Expected [nodeId].');
+            }
+            final target = node(args[0]);
+            draft.nodes.remove(target);
+            draft.connections.removeWhere(
+              (edge) =>
+                  edge.fromNodeId == target.id || edge.toNodeId == target.id,
+            );
+            result['node_id'] = target.id;
           case 'connect_nodes':
             if (args.length < 2 || args.length > 3) {
               throw const FormatException(
@@ -275,6 +477,7 @@ class AiGraphEditBatch {
         .where(
           (e) =>
               !oldErrors.contains(e) &&
+              !e.contains('画布为空，请添加节点') &&
               !e.contains('缺少源文件节点') &&
               !e.contains('缺少输出节点') &&
               !e.contains('没有输入连线') &&

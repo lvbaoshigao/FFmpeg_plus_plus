@@ -110,7 +110,7 @@ class _AudioMetadataStepEditorState extends State<AudioMetadataStepEditor> with 
         const SizedBox(height: 4),
         Row(children: [
           Checkbox(value: removeCover, onChanged: (v) { update('remove_cover', v ?? false); if (v == true) update('cover_path', ''); },
-              visualDensity: VisualDensity.compact),
+              visualDensity: editorControlDensity),
           Expanded(child: Text(zh ? '删除现有封面' : 'Remove existing cover', style: TextStyle(fontSize: 12, color: cs.onSurface))),
         ]),
 
@@ -149,7 +149,7 @@ class _AudioMetadataStepEditorState extends State<AudioMetadataStepEditor> with 
         const SizedBox(height: 4),
         Row(children: [
           Checkbox(value: removeLyrics, onChanged: (v) { update('remove_lyrics', v ?? false); if (v == true) update('lyrics_path', ''); },
-              visualDensity: VisualDensity.compact),
+              visualDensity: editorControlDensity),
           Expanded(child: Text(zh ? '删除现有歌词' : 'Remove existing lyrics', style: TextStyle(fontSize: 12, color: cs.onSurface))),
         ]),
       ],

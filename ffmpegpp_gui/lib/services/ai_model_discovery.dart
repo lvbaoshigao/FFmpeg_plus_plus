@@ -6,6 +6,7 @@ import 'package:http/io_client.dart';
 
 import '../models/models.dart';
 import 'ai_settings_validation.dart';
+import 'bounded_data.dart';
 
 /// Uses a draft snapshot without changing AppConfig or selecting a model.
 Future<http.Response> requestAiModelList(
@@ -23,9 +24,17 @@ Future<http.Response> requestAiModelList(
     client = IOClient(transport);
   }
   try {
-    return await client
-        .get(aiModelListUri(profile), headers: aiModelListHeaders(profile))
-        .timeout(const Duration(seconds: 10));
+    final request = http.Request('GET', aiModelListUri(profile))
+      ..headers.addAll(aiModelListHeaders(profile));
+    final response = await client.send(request).timeout(const Duration(seconds: 10));
+    final bytes = await readBoundedStream(
+      response.stream.timeout(const Duration(seconds: 10)),
+      maxBytes: 2 * 1024 * 1024,
+    );
+    return http.Response.bytes(bytes, response.statusCode,
+      request: response.request, headers: response.headers,
+      isRedirect: response.isRedirect, persistentConnection: response.persistentConnection,
+      reasonPhrase: response.reasonPhrase);
   } finally {
     if (ownClient) client.close();
   }

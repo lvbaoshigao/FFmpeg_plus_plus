@@ -2,11 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../models/models.dart';
 import 'ai_credential_store.dart';
+import 'bounded_data.dart';
+import 'coalescing_write_queue.dart';
 import 'diagnostic_trace.dart';
 
 final _s = Platform.pathSeparator;
@@ -56,6 +59,9 @@ class ConfigService {
 
   String? _persistenceError;
 
+  static const _maxSettingsBytes = 4 * 1024 * 1024;
+  static const _maxLibraryBytes = 16 * 1024 * 1024;
+  static const _maxTaskHistoryBytes = 16 * 1024 * 1024;
   static const _filename = 'settings.json';
   static const _libraryFilename = 'config_library.json';
   static const _taskHistoryFilename = 'task_history.json';
@@ -88,7 +94,8 @@ class ConfigService {
 
   /// Also available if recovery backed up the source but replacement failed.
   File? get libraryRecoveryBackup => _libraryRecoveryBackup;
-  Future<void> _taskHistorySave = Future<void>.value();
+  final _taskHistoryWrites = CoalescingWriteQueue();
+  bool _taskHistoryLoadFailed = false;
   bool _dirty = false;
 
   /// 每次 [update] 自增，用于判断“本次写盘完成时是否又有新改动”，
@@ -106,7 +113,7 @@ class ConfigService {
       final file = File('$dir$_s$_filename');
       fileExists = await file.exists();
       if (fileExists) {
-        final decoded = jsonDecode(await file.readAsString());
+        final decoded = jsonDecode(await readBoundedText(file, maxBytes: _maxSettingsBytes));
         if (decoded is! Map<String, dynamic>) {
           throw const FormatException(
             'Settings file must contain a JSON object.',
@@ -262,7 +269,7 @@ class ConfigService {
       final file = File('$dir$_s$_filename');
       await _replaceFile(
         file,
-        const JsonEncoder.withIndent('  ').convert(snapshot.toJson()),
+        encodeBoundedJson(snapshot.toJson(), maxBytes: _maxSettingsBytes, indent: '  '),
       );
       _persistenceError = null;
       // 只有真正写成功、且期间没有新的修改，才清除脏标记。
@@ -296,7 +303,7 @@ class ConfigService {
   // Detach nested settings without decoding credentials a second time.
   AppConfig _snapshot(AppConfig source) {
     final copy = AppConfig.fromJson(
-      jsonDecode(jsonEncode(source.toJson())) as Map<String, dynamic>,
+      jsonDecode(encodeBoundedJson(source.toJson(), maxBytes: _maxSettingsBytes)) as Map<String, dynamic>,
     );
     copy.aiApiKey = source.aiApiKey;
     for (var index = 0; index < source.aiProfiles.length; index++) {
@@ -426,7 +433,7 @@ class ConfigService {
     try {
       // File.exists() can hide access errors as a missing file. Only an actual
       // ENOENT read is an empty library; directories and denied reads fail.
-      contents = await file.readAsString();
+      contents = await readBoundedText(file, maxBytes: _maxLibraryBytes);
     } catch (error) {
       if (!_isMissingFile(error)) rethrow;
     }
@@ -505,7 +512,7 @@ class ConfigService {
 
   static _LibrarySnapshot _freezeLibrary(List<Map<String, dynamic>> entries) {
     final snapshot = _parseLibrary(
-      const JsonEncoder.withIndent('  ').convert(entries),
+      encodeBoundedJson(entries, maxBytes: _maxLibraryBytes, indent: '  '),
     );
     if (snapshot.quarantinedIndices.isNotEmpty) {
       throw const FormatException('Cannot save an unsupported config entry.');
@@ -551,7 +558,7 @@ class ConfigService {
             current.records[index],
           );
         }
-        final contents = const JsonEncoder.withIndent('  ').convert(combined);
+        final contents = encodeBoundedJson(combined, maxBytes: _maxLibraryBytes, indent: '  ');
         await _replaceFile(file, contents);
         _acceptLibrary(file.path, _parseLibrary(contents));
       });
@@ -577,19 +584,19 @@ class ConfigService {
       try {
         final dir = await _configDir();
         final file = File('$dir$_s$_libraryFilename');
-        List<int>? original;
+        Digest? originalDigest;
         try {
-          original = await file.readAsBytes();
+          originalDigest = await sha256.bind(file.openRead()).first;
         } catch (error) {
           if (!_isMissingFile(error)) rethrow;
         }
         File? backup;
-        if (original != null) {
+        if (originalDigest != null) {
           final backupDir = await file.parent.createTemp('.library-recovery-');
           backup = File('${backupDir.path}${_s}config_library.json');
           try {
-            await backup.writeAsBytes(original, flush: true);
-            if (!listEquals(await backup.readAsBytes(), original)) {
+            await file.copy(backup.path);
+            if (await sha256.bind(backup.openRead()).first != originalDigest) {
               throw const FileSystemException(
                 'Incomplete library recovery backup',
               );
@@ -621,17 +628,20 @@ class ConfigService {
 
   Future<List<Map<String, dynamic>>> loadTaskHistory() async {
     final span = _trace?.begin('storage.task_history_load');
+    _taskHistoryLoadFailed = true;
     try {
       final dir = await _configDir();
       final file = File('$dir$_s$_taskHistoryFilename');
       if (!await file.exists()) {
+        _taskHistoryLoadFailed = false;
         span?.finish(
           success: true,
           details: {'reason': 'missing', 'itemCount': 0, 'skippedCount': 0},
         );
         return [];
       }
-      final list = jsonDecode(await file.readAsString()) as List<dynamic>;
+      final list = jsonDecode(await readBoundedText(file, maxBytes: _maxTaskHistoryBytes)) as List<dynamic>;
+      _taskHistoryLoadFailed = false;
       final entries = <Map<String, dynamic>>[];
       var skippedCount = 0;
       for (final entry in list) {
@@ -660,31 +670,41 @@ class ConfigService {
     }
   }
 
-  Future<void> saveTaskHistory(List<Map<String, dynamic>> entries) async {
+  Future<void> saveTaskHistory(List<Map<String, dynamic>> entries) {
+    // A rejected disk snapshot must never be mistaken for an empty history.
+    if (_taskHistoryLoadFailed) return Future<void>.value();
+    final itemCount = entries.length;
     final span = _trace?.begin(
       'storage.task_history_save',
-      details: {'itemCount': entries.length},
+      details: {'itemCount': itemCount},
     );
     try {
-      // Serialize invocation snapshots in order, including directory lookup.
-      // 紧凑 JSON（无缩进）：任务历史可能包含日志行，体积小一点是一点
-      final contents = jsonEncode(entries);
-      final save = _taskHistorySave.then((_) async {
+      // Keep caller graphs out of suspended async contexts. Only the current
+      // write and latest waiting encoded snapshot may retain their contents.
+      final contents = encodeBoundedJson(entries, maxBytes: _maxTaskHistoryBytes);
+      return _finishTaskHistoryWrite(_enqueueTaskHistory(contents), span, itemCount);
+    } catch (error) {
+      span?.finish(success: false, error: error,
+        details: {'reason': 'write_failed', 'itemCount': itemCount});
+      return Future<void>.value();
+    }
+  }
+
+  Future<void> _enqueueTaskHistory(String contents) =>
+      _taskHistoryWrites.enqueue(() async {
         final dir = await _configDir();
         await _replaceFile(File('$dir$_s$_taskHistoryFilename'), contents);
-      });
-      _taskHistorySave = save.then<void>(
-        (_) {},
-        onError: (Object _, StackTrace _) {},
-      );
-      await save;
-      span?.finish(success: true, details: {'itemCount': entries.length});
+      }, key: _taskHistoryFilename);
+
+  Future<void> _finishTaskHistoryWrite(
+    Future<void> write, DiagnosticSpan? span, int itemCount,
+  ) async {
+    try {
+      await write;
+      span?.finish(success: true, details: {'itemCount': itemCount});
     } catch (error) {
-      span?.finish(
-        success: false,
-        error: error,
-        details: {'reason': 'write_failed', 'itemCount': entries.length},
-      );
+      span?.finish(success: false, error: error,
+        details: {'reason': 'write_failed', 'itemCount': itemCount});
     }
   }
 

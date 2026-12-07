@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_design_tokens.dart';
+import 'polygon_morph_loader.dart';
 
 /// The shared, platform-independent interaction inside an AI workflow card.
 ///
@@ -36,7 +37,6 @@ class _AiWorkflowContentState extends State<AiWorkflowContent> {
   @override
   Widget build(BuildContext context) {
     final expanded = widget.active || _expanded;
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -62,14 +62,7 @@ class _AiWorkflowContentState extends State<AiWorkflowContent> {
                 children: [
                   ExcludeSemantics(
                     child: widget.active
-                        ? (reduceMotion
-                              ? const Icon(Icons.hourglass_empty, size: 18)
-                              : const SizedBox.square(
-                                  dimension: 14,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                ))
+                        ? const PolygonMorphLoader(size: 18)
                         : const Icon(Icons.account_tree_outlined, size: 18),
                   ),
                   const SizedBox(width: 8),

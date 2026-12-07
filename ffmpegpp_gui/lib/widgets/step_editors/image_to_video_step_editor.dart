@@ -69,7 +69,7 @@ class _ImageToVideoStepEditorState extends State<ImageToVideoStepEditor> with St
               label: Text('${preset.toInt()} fps', style: const TextStyle(fontSize: 11)),
               selected: (fps - preset).abs() < 0.5,
               onSelected: (_) => update('framerate', preset),
-              visualDensity: VisualDensity.compact,
+              visualDensity: editorControlDensity,
             ),
         ]),
 

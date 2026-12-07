@@ -9,8 +9,7 @@ import '../models/models.dart';
 import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
 import '../services/system_monitor.dart';
-// 控件高度档位令牌：顶栏几颗动作按钮统一按 regular 档取高度与图标尺寸
-import '../theme/app_control_size.dart';
+import '../theme/app_control_style.dart';
 import '../theme/app_semantic_colors.dart';
 import '../theme/app_strings.dart';
 import '../theme/app_theme.dart';
@@ -23,6 +22,21 @@ import '../widgets/mobile_glass_pill.dart';
 import '../widgets/mobile_nav_scope.dart';
 import '../widgets/mobile_ui.dart';
 import '../widgets/task_card.dart';
+
+ButtonStyle _queueActionStyle(ColorScheme scheme, {bool emphasized = false}) =>
+    AppControlStyle.buttonStyle(scheme, emphasized: emphasized).copyWith(
+      foregroundColor: emphasized
+          ? null
+          : WidgetStateProperty.resolveWith(
+              (states) => scheme.onSurface.withValues(
+                alpha: states.contains(WidgetState.disabled) ? 0.38 : 1,
+              ),
+            ),
+      minimumSize: const WidgetStatePropertyAll(Size(44, 44)),
+      padding: const WidgetStatePropertyAll(
+        EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      ),
+    );
 
 /// 队列页刷新依赖：任务列表版本号（已含节流）+ 界面语言。
 /// 不再用 Consumer 订阅整个 AppState——日志/探测/配置等无关 notify
@@ -358,11 +372,9 @@ class _QueuePageState extends State<QueuePage> with WidgetsBindingObserver {
                     ?.copyWith(color: scheme.onSurfaceVariant),
               ),
               const SizedBox(height: 20),
-              OutlinedButton.icon(
+              TextButton.icon(
                 onPressed: () => context.read<AppState>().selectNav(0),
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(44, 44),
-                ),
+                style: _queueActionStyle(scheme),
                 icon: const AppIcon(Icons.video_library_outlined, size: 18),
                 label: Text(s.isZh ? '前往项目' : 'Go to Projects'),
               ),
@@ -385,11 +397,10 @@ class _QueuePageState extends State<QueuePage> with WidgetsBindingObserver {
   /// 按钮文字统一单行省略：顶栏高度固定，字号调大时折行会把整条顶栏撑高
   /// （按钮本身宽度由内容决定，纯文本按钮最容易在窄窗口下折成两行）。
   ///
-  /// 四颗按钮统一走 [AppControlSize.regular]（高 32 / 图标 16 / 圆角 8）：
-  /// 改造前三颗是主题默认高度、图标 16 / 18 / 16 / 16 三种，「开始处理」还比
-  /// 旁边两颗高出一档，并排看像不是一个组的。
+  /// The shared control surface owns geometry, focus and press feedback.
   List<Widget> _buildActions(ColorScheme scheme, AppState state, AppStrings s) {
-    const size = AppControlSize.regular;
+    final quietStyle = _queueActionStyle(scheme);
+    final primaryStyle = _queueActionStyle(scheme, emphasized: true);
     // 有暂停任务时给出「继续全部」：暂停中的任务仍算 processing（占着并发槽位），
     // 若不提供入口，用户停掉全部卡片后只能逐张点开恢复。
     final pausedCount = state.tasks
@@ -398,8 +409,8 @@ class _QueuePageState extends State<QueuePage> with WidgetsBindingObserver {
     return [
       if (pausedCount > 0)
         FilledButton.icon(
-          style: size.buttonStyle(filled: true),
-          icon: AppIcon(Icons.play_arrow, size: size.iconSize),
+          style: primaryStyle,
+          icon: const AppIcon(Icons.play_arrow, size: 18),
           label: Text(
             s.isZh ? '继续全部 ($pausedCount)' : 'Resume all ($pausedCount)',
             maxLines: 1,
@@ -409,8 +420,8 @@ class _QueuePageState extends State<QueuePage> with WidgetsBindingObserver {
         ),
       if (state.processing)
         OutlinedButton.icon(
-          style: size.buttonStyle(),
-          icon: AppIcon(Icons.stop, size: size.iconSize),
+          style: quietStyle,
+          icon: const AppIcon(Icons.stop, size: 18),
           label: Text(
             s.cancelAll,
             maxLines: 1,
@@ -421,8 +432,8 @@ class _QueuePageState extends State<QueuePage> with WidgetsBindingObserver {
       else ...[
         if (state.tasks.any((t) => t.status == TaskStatus.pending))
           FilledButton.icon(
-            style: size.buttonStyle(filled: true),
-            icon: AppIcon(Icons.play_arrow, size: size.iconSize),
+            style: primaryStyle,
+            icon: const AppIcon(Icons.play_arrow, size: 18),
             label: Text(
               s.startProcessing,
               maxLines: 1,
@@ -437,11 +448,8 @@ class _QueuePageState extends State<QueuePage> with WidgetsBindingObserver {
               t.status == TaskStatus.cancelled,
         ))
           TextButton.icon(
-            style: size.buttonStyle(),
-            icon: AppIcon(
-              Icons.cleaning_services_outlined,
-              size: size.iconSize,
-            ),
+            style: quietStyle,
+            icon: const AppIcon(Icons.cleaning_services_outlined, size: 18),
             label: Text(
               s.clearCompleted,
               maxLines: 1,
@@ -451,8 +459,8 @@ class _QueuePageState extends State<QueuePage> with WidgetsBindingObserver {
           ),
         if (state.tasks.isNotEmpty)
           TextButton.icon(
-            style: size.buttonStyle(),
-            icon: AppIcon(Icons.delete_sweep, size: size.iconSize),
+            style: quietStyle,
+            icon: const AppIcon(Icons.delete_sweep, size: 18),
             label: Text(
               s.clearAll,
               maxLines: 1,

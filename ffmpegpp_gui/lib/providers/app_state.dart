@@ -18,6 +18,7 @@ import '../plugins/plugin_node_catalog.dart';
 import '../services/android_platform.dart';
 import '../services/audio_visualization.dart';
 import '../services/backend_client.dart';
+import '../services/bounded_data.dart';
 import '../services/bounded_log_writer.dart';
 import '../services/config_service.dart';
 import '../services/diagnostic_trace.dart';
@@ -27,6 +28,7 @@ import '../services/fluid_cloud_progress.dart';
 import '../services/graph_executor.dart';
 import '../services/island_progress.dart';
 import '../services/native_process.dart';
+import '../services/pipeline_memory_budget.dart';
 import '../services/task_process_runner.dart';
 
 class AppState extends ChangeNotifier {
@@ -2170,6 +2172,15 @@ class AppState extends ChangeNotifier {
           ),
         ];
       }
+      try {
+        PipelineMemoryBudget.validate(calls);
+      } on FormatException catch (error) {
+        addLog(
+          '任务 ${i + 1} 执行计划过大，已跳过: ${error.message}',
+          category: 'error',
+        );
+        continue;
+      }
       // 末步为帧提取(all/range)时，真实输出是帧目录而非文件路径，供完成态尺寸统计与"打开输出"
       var effectiveOutput = outputPath;
       for (final c in calls) {
@@ -2649,6 +2660,8 @@ class AppState extends ChangeNotifier {
     if (ti < 0) return;
     final task = _tasks[ti];
     final calls = task.pipelineCalls!;
+    // Restored tasks may bypass the graph builder, including legacy loop counts.
+    PipelineMemoryBudget.validate(calls);
     final realCalls = calls.where((c) => c.action != '_cleanup').toList();
     // Visualizer pipelines write only inside this task's private workspace.
     // Never delete a public path merely because it appeared in a loop plan.
@@ -5024,8 +5037,19 @@ class AppState extends ChangeNotifier {
 
     String? lyricsContent;
     if (lyricsPath.isNotEmpty) {
+      run.throwIfCancelled();
       try {
-        lyricsContent = await File(lyricsPath).readAsString();
+        lyricsContent = await readBoundedText(
+          File(lyricsPath),
+          // Lyrics become one FFmpeg argv value; leave space for the remaining
+          // arguments within the Windows command-line limit as well.
+          maxBytes: 16 * 1024,
+        );
+      } on BoundedDataLimitException {
+        return {
+          'success': false,
+          'error': 'Lyrics file exceeds the 16 KiB limit',
+        };
       } on TaskProcessCancelled {
         rethrow;
       } catch (_) {}
@@ -5139,6 +5163,13 @@ class AppState extends ChangeNotifier {
         calls?.where((call) => call.action != '_cleanup').toList() ??
         <BackendCall>[];
     if (real.isEmpty) return paths.toList();
+    // Invalid historical plans still reserve their fallback output, but must not
+    // expand millions of paths while another task is being added to the queue.
+    try {
+      PipelineMemoryBudget.validate(real);
+    } on FormatException {
+      return paths.toList();
+    }
     final tail = real.last;
     final output =
         tail.params['output'] as String? ??

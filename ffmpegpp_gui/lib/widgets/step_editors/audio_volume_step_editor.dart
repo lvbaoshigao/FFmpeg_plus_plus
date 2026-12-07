@@ -106,7 +106,7 @@ class _AudioVolumeStepEditorState extends State<AudioVolumeStepEditor>
                 ),
                 selected: (db - preset).abs() < 0.05,
                 onSelected: (_) => update('volume_db', preset),
-                visualDensity: VisualDensity.compact,
+                visualDensity: editorControlDensity,
               ),
           ],
         ),

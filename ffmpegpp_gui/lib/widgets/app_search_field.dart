@@ -1,7 +1,68 @@
+import 'package:flutter/widget_previews.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_design_tokens.dart';
+
+@Preview(
+  name: 'Model search · neutral inline',
+  group: 'AI settings',
+  size: Size(320, 120),
+  brightness: Brightness.light,
+)
+@Preview(
+  name: 'Model search · dark large text',
+  group: 'AI settings',
+  size: Size(320, 160),
+  brightness: Brightness.dark,
+  textScaleFactor: 2,
+)
+Widget modelSearchFieldPreview() => const _ModelSearchFieldPreview();
+
+class _ModelSearchFieldPreview extends StatefulWidget {
+  const _ModelSearchFieldPreview();
+
+  @override
+  State<_ModelSearchFieldPreview> createState() =>
+      _ModelSearchFieldPreviewState();
+}
+
+class _ModelSearchFieldPreviewState extends State<_ModelSearchFieldPreview> {
+  final _controller = TextEditingController();
+  final _focus = FocusNode();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: AppDesignTokens.page(Theme.brightnessOf(context)),
+    child: Center(
+      child: Padding(
+        padding: const EdgeInsets.all(AppDesignTokens.spacing16),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: AppDesignTokens.input(Theme.brightnessOf(context)),
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: AppSearchField(
+            controller: _controller,
+            focusNode: _focus,
+            hint: 'Search models',
+            clearLabel: 'Clear search',
+            inline: true,
+            onChanged: (_) {},
+            onClear: _controller.clear,
+          ),
+        ),
+      ),
+    ),
+  );
+}
 
 /// Search inside an existing toolbar material, without a second opaque well.
 /// This widget is platform independent so the production field can also run in
@@ -104,9 +165,16 @@ class AppSearchField extends StatelessWidget {
                 ),
           border: inline ? InputBorder.none : border,
           enabledBorder: inline ? InputBorder.none : border,
-          focusedBorder: border.copyWith(
-            borderSide: BorderSide(color: scheme.primary, width: 1.5),
-          ),
+          // The toolbar owns the material and outline for inline search. Keep
+          // focus inside that same neutral well instead of adding an accent box.
+          focusedBorder: inline
+              ? InputBorder.none
+              : border.copyWith(
+                  borderSide: BorderSide(
+                    color: scheme.onSurfaceVariant,
+                    width: 1.5,
+                  ),
+                ),
         ),
       ),
     );

@@ -12,7 +12,7 @@ mat2 rotate2d(float angle) {
 
 // Compute Y coordinate reversing it for OpenGL backend
 float computeY(float coordY, vec2 size) {
-    #ifdef IMPELLER_TARGET_OPENGLES
+    #if defined(IMPELLER_TARGET_OPENGLES) && !defined(IMPELLER_OPENGLES_UNFLIPPED_DEPRECATED)
         return 1.0 - (coordY / size.y);
     #else
         return coordY / size.y;

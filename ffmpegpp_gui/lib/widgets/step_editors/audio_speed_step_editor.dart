@@ -48,7 +48,7 @@ class _AudioSpeedStepEditorState extends State<AudioSpeedStepEditor> with StepEd
               label: Text('${preset}x', style: const TextStyle(fontSize: 11)),
               selected: (tempo - preset).abs() < 0.01,
               onSelected: (_) => update('atempo', preset),
-              visualDensity: VisualDensity.compact,
+              visualDensity: editorControlDensity,
             ),
         ]),
       ],

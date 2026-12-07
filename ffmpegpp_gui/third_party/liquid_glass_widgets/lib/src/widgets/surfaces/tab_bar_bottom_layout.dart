@@ -41,6 +41,7 @@ class TabBarBottomLayout extends StatefulWidget {
     required this.tabs,
     required this.selectedIndex,
     required this.onTabSelected,
+    this.pageController,
     super.key,
     this.extraButton,
     this.bottomAccessory,
@@ -99,6 +100,7 @@ class TabBarBottomLayout extends StatefulWidget {
 
   final List<GlassTab> tabs;
   final int selectedIndex;
+  final PageController? pageController;
   final ValueChanged<int> onTabSelected;
   final GlassTabBarExtraButton? extraButton;
   final Widget? bottomAccessory;
@@ -366,6 +368,7 @@ class _TabBarBottomLayoutState extends State<TabBarBottomLayout>
                         springDescription: widget.springDescription,
                         visible: widget.showIndicator,
                         tabIndex: selectedIndex,
+                        pageController: widget.pageController,
                         tabCount: tabs.length,
                         indicatorColor: widget.indicatorColor,
                         indicatorSettings: widget.indicatorSettings,

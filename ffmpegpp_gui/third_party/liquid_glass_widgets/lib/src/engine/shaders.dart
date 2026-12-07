@@ -8,20 +8,16 @@
 
 // ignore_for_file: public_member_api_docs
 
-import 'package:flutter/foundation.dart' show kIsWeb;
-
-import '../renderer/_env_web.dart'
-    if (dart.library.io) '../renderer/_env_io.dart';
-
-final String _shadersRoot =
-    !kIsWeb && isTestEnvironment ? '' : 'packages/liquid_glass_widgets/';
+// Host-app tests retain package-qualified assets, just like production.
+// Package-local test bundles are handled by the loader's missing-asset fallback.
+const String _shadersRoot = 'packages/liquid_glass_widgets/';
 
 abstract class ShaderKeys {
   const ShaderKeys._();
 
-  static final blendedGeometry =
+  static const blendedGeometry =
       '${_shadersRoot}shaders/liquid_glass_geometry_blended.frag';
 
-  static final liquidGlassRender =
+  static const liquidGlassRender =
       '${_shadersRoot}shaders/liquid_glass_render.frag';
 }

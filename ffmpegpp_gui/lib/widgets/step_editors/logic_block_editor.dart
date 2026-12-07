@@ -121,7 +121,7 @@ class _LogicBlockEditorState extends State<LogicBlockEditor> {
           for (final n in values)
             ActionChip(
               label: Text('$n', style: const TextStyle(fontSize: 11)),
-              visualDensity: VisualDensity.compact,
+              visualDensity: editorControlDensity,
               onPressed: () => _update(paramKey, n),
             ),
         ],
@@ -257,14 +257,14 @@ class _LogicBlockEditorState extends State<LogicBlockEditor> {
           label: Text(zh ? '固定次数' : 'Fixed'),
           labelStyle: const TextStyle(fontSize: 12),
           selected: !rangeMode,
-          visualDensity: VisualDensity.compact,
+          visualDensity: editorControlDensity,
           onSelected: (_) => _update('countMode', 'fixed'),
         ),
         ChoiceChip(
           label: Text(zh ? '区间' : 'Range'),
           labelStyle: const TextStyle(fontSize: 12),
           selected: rangeMode,
-          visualDensity: VisualDensity.compact,
+          visualDensity: editorControlDensity,
           onSelected: (_) => _update('countMode', 'range'),
         ),
       ]),

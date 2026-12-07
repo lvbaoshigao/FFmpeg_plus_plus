@@ -21,13 +21,13 @@ import 'option_menu_bar.dart' show optionMenuPanel;
 /// 拉到数百像素宽（用户反馈「PC 端菜单选项宽度极大」）。这里给出与主题
 /// popupMenuTheme 一致的显式约束，供各调用点直接复用。
 const BoxConstraints kPopupMenuConstraints = BoxConstraints(
-  minWidth: 168,
+  minWidth: 44,
   maxWidth: 280,
 );
 
 /// 移动端菜单更窄（屏幕宽度有限，过宽会遮住画布）。
 const BoxConstraints kPopupMenuConstraintsMobile = BoxConstraints(
-  minWidth: 132,
+  minWidth: 44,
   maxWidth: 200,
 );
 
@@ -52,12 +52,28 @@ Future<T?> showAnimatedMenu<T>({
   /// 固有尺寸测量，弹出前要先等一整趟测量 —— 表现为「点一下卡一下」。
   /// 调用点已知期望宽度时传进来即跳过该测量。
   double? width,
+
+  /// Actual trigger/icon bounds in global coordinates. When omitted, a compact
+  /// trigger context is measured, or the pointer position supplies a 24px seed.
+  Rect? sourceRect,
+  BuildContext? sourceContext,
 }) {
   final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
   final screen = overlay?.size ?? MediaQuery.sizeOf(context);
+  final measured = appMenuGlobalRectOf(sourceContext ?? context);
+  final source =
+      sourceRect ??
+      (sourceContext != null ||
+              (measured != null &&
+                  measured.width <= 144 &&
+                  measured.height <= 88)
+          ? measured
+          : null) ??
+      Rect.fromCenter(center: position, width: 24, height: 24);
   return Navigator.of(context).push(
     _AnimatedMenuRoute<T>(
       position: position,
+      sourceRect: source,
       screenSize: screen,
       items: items,
       constraints: constraints ?? popupConstraints(),
@@ -112,6 +128,7 @@ class AnimatedMenuEntry<T> {
 class _AnimatedMenuRoute<T> extends PopupRoute<T> {
   _AnimatedMenuRoute({
     required this.position,
+    required this.sourceRect,
     required this.screenSize,
     required this.items,
     required this.constraints,
@@ -122,6 +139,7 @@ class _AnimatedMenuRoute<T> extends PopupRoute<T> {
   });
 
   final Offset position;
+  final Rect sourceRect;
   final Size screenSize;
   final List<AnimatedMenuEntry<T>> items;
   final BoxConstraints constraints;
@@ -189,6 +207,8 @@ class _AnimatedMenuRoute<T> extends PopupRoute<T> {
         reduceMotion: _animationsDisabled,
         alignment: Alignment.topLeft,
         alignmentForSize: layout.anchorAlignment,
+        sourceRectForSize: (size) =>
+            sourceRect.shift(-layout.getPositionForChild(screenSize, size)),
         child: capturedThemes.wrap(
           Semantics(
             scopesRoute: true,

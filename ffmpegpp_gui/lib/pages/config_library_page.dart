@@ -1668,13 +1668,13 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
                             return Stack(
                               children: [
                                 Positioned.fill(
-                                  child: ListView(
-                                    addRepaintBoundaries: false,
+                                  child: _buildTabContent(
+                                    scheme,
+                                    zh,
                                     padding: listPadding.copyWith(
                                       bottom:
                                           selectorBottom + selectorHeight + 12,
                                     ),
-                                    children: _buildTabContent(scheme, zh),
                                   ),
                                 ),
                                 Positioned(
@@ -1724,17 +1724,15 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
                               ? const Center(
                                   child: AppCircularProgressIndicator(),
                                 )
-                              : ListView(
-                                  // 开窗卡所在列表必须关（见 app_card 的
-                                  // _WallpaperWindowPainter）
-                                  addRepaintBoundaries: false,
+                              : _buildTabContent(
+                                  scheme,
+                                  zh,
                                   padding: const EdgeInsets.fromLTRB(
                                     16,
                                     8,
                                     16,
                                     16,
                                   ),
-                                  children: _buildTabContent(scheme, zh),
                                 ),
                         ),
                       ],
@@ -1884,43 +1882,56 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
     );
   }
 
-  /// 当前标签页的内容列表（节点编辑器配置 or 快捷配置）。
-  List<Widget> _buildTabContent(ColorScheme scheme, bool zh) {
-    if (_tabIndex == 1) {
-      return [
-        if (_quickConfigs.isEmpty)
-          _buildQuickEmptyState(scheme, zh)
-        else
-          for (final q in _quickConfigs) _buildQuickConfigCard(q, scheme, zh),
-      ];
+  /// Build preset cards only when the viewport asks for them.
+  Widget _buildTabContent(
+    ColorScheme scheme,
+    bool zh, {
+    required EdgeInsets padding,
+  }) {
+    final quick = _tabIndex == 1;
+    final leading = <Widget>[];
+    var count = 0;
+    if (quick) {
+      count = _quickConfigs.length;
+      if (count == 0) leading.add(_buildQuickEmptyState(scheme, zh));
+    } else if (_libraryError != null) {
+      leading.add(ListTile(
+        key: const ValueKey('config-library-load-error'),
+        leading: Icon(Icons.error_outline, color: scheme.error),
+        title: Text(zh ? '配置库读取失败，修改已暂停' : 'Could not load the library; changes are paused'),
+        subtitle: Text('$_libraryError'),
+        trailing: TextButton(onPressed: _loadLibrary, child: Text(zh ? '重试' : 'Retry')),
+      ));
+    } else {
+      final quarantined = context.read<AppState>().configService.quarantinedLibraryEntryCount;
+      if (quarantined > 0) {
+        leading.add(ListTile(
+          leading: Icon(Icons.warning_amber, color: scheme.error),
+          title: Text(zh ? '$quarantined 条损坏配置已隔离保留' : '$quarantined damaged entries were retained separately'),
+        ));
+      }
+      if (_librarySaving) {
+        leading.add(ListTile(
+          leading: const Icon(Icons.save_outlined),
+          title: Text(zh ? '正在保存…' : 'Saving…'),
+        ));
+      }
+      count = _configs.length;
+      if (count == 0) leading.add(_buildEmptyState(scheme, zh));
     }
-    if (_libraryError != null) {
-      return [
-        ListTile(
-          key: const ValueKey('config-library-load-error'),
-          leading: Icon(Icons.error_outline, color: scheme.error),
-          title: Text(zh ? '配置库读取失败，修改已暂停' : 'Could not load the library; changes are paused'),
-          subtitle: Text('$_libraryError'),
-          trailing: TextButton(onPressed: _loadLibrary, child: Text(zh ? '重试' : 'Retry')),
-        ),
-      ];
-    }
-    final quarantined = context.read<AppState>().configService.quarantinedLibraryEntryCount;
-    return [
-      if (quarantined > 0) ListTile(
-        leading: Icon(Icons.warning_amber, color: scheme.error),
-        title: Text(zh ? '$quarantined 条损坏配置已隔离保留' : '$quarantined damaged entries were retained separately'),
-      ),
-      if (_librarySaving) ListTile(
-        leading: const Icon(Icons.save_outlined),
-        title: Text(zh ? '正在保存…' : 'Saving…'),
-      ),
-      if (_configs.isEmpty)
-        _buildEmptyState(scheme, zh)
-      else
-        for (var i = 0; i < _configs.length; i++)
-          _buildCard(_configs[i], i, scheme, zh),
-    ];
+    return ListView.builder(
+      // Wallpaper window cards must repaint while scrolling.
+      addRepaintBoundaries: false,
+      padding: padding,
+      itemCount: leading.length + count,
+      itemBuilder: (_, index) {
+        if (index < leading.length) return leading[index];
+        final item = index - leading.length;
+        return quick
+            ? _buildQuickConfigCard(_quickConfigs[item], scheme, zh)
+            : _buildCard(_configs[item], item, scheme, zh);
+      },
+    );
   }
 
   /// 顶栏操作按钮（桌面端与移动端共用）。

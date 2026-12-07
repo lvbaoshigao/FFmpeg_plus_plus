@@ -494,8 +494,6 @@ void _killOldProcesses() {
   }
 }
 
-final _importedFontLoader = ImportedFontLoader();
-
 /// Font registration is permanent for an engine, so only register chosen faces.
 void _watchConfiguredFont(AppState state) {
   String? previous;
@@ -524,7 +522,7 @@ Future<void> _loadConfiguredFont(String family) async {
       final executable = Directory(Platform.resolvedExecutable).parent;
       directories.add(Directory('${executable.path}${_sep}fonts'));
     }
-    await _importedFontLoader.ensureLoaded(family, directories);
+    await ImportedFontLoader.shared.ensureLoaded(family, directories);
   } catch (error) {
     _startupLog('Selected custom font unavailable: $error');
   }

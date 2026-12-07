@@ -5,7 +5,6 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/services.dart' show FontLoader, ByteData;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
@@ -28,6 +27,7 @@ import '../services/diagnostic_trace.dart';
 import '../services/directory_picker.dart';
 import '../services/ffmpeg_installer.dart';
 import '../services/file_picker_gate.dart';
+import '../services/imported_font_loader.dart';
 import '../services/progress_feature_availability.dart';
 // 高刷新率开关的即时生效（Android 专用，见 services/refresh_rate.dart）
 import '../services/refresh_rate.dart';
@@ -110,22 +110,6 @@ String _userDataDir() {
         '${Platform.environment['HOME'] ?? '/tmp'}$_s.local${_s}share';
     return '$base${_s}FFmpeg++';
   }
-}
-
-/// 复制文件到用户数据目录下的子文件夹，返回新路径（失败返回 null）
-Future<String?> _copyToAppDir(String srcPath, String subDir) async {
-  try {
-    final targetDir = Directory('${_userDataDir()}$_s$subDir');
-    if (!targetDir.existsSync()) targetDir.createSync(recursive: true);
-    final fileName = srcPath.split(RegExp(r'[\\/]')).last;
-    final destPath = '${targetDir.path}$_s$fileName';
-    final srcFile = File(srcPath);
-    if (srcFile.existsSync()) {
-      await srcFile.copy(destPath);
-      return destPath;
-    }
-  } catch (_) {}
-  return null;
 }
 
 /// All picker entry points use the same byte, format and decoded-pixel admission.
@@ -268,6 +252,9 @@ class _SectionDef {
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
+
+  @visibleForTesting
+  static Directory? fontDirectoryOverride;
 
   static void showUpdateDialogStatic(
     BuildContext ctx,
@@ -2355,67 +2342,66 @@ class _SettingsSubPageShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return withWallpaper(
-      context,
-      WindowChrome(
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          // Keep the list in the same slot when the bar changes shape.
-          body: AppTopBarLayout(
-            builder: (context, compact) => ImmersiveTopBar(
-              bar: compact
-                  ? MobileSubPageTopBar(
-                      title: Text(title),
-                      onBack: () => Navigator.of(context).maybePop(),
-                    )
-                  : GlassTopBar(
-                      title: Row(
-                        children: [
-                          BackButton(
-                            onPressed: () => Navigator.of(context).maybePop(),
-                          ),
-                          const SizedBox(width: 4),
-                          Expanded(
-                            child: Text(
-                              title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
+    final page = Scaffold(
+      backgroundColor: Colors.transparent,
+      // Keep the list in the same slot when the bar changes shape.
+      body: AppTopBarLayout(
+        builder: (context, compact) => ImmersiveTopBar(
+          bar: compact
+              ? MobileSubPageTopBar(
+                  title: Text(title),
+                  onBack: () => Navigator.of(context).maybePop(),
+                )
+              : GlassTopBar(
+                  title: Row(
+                    children: [
+                      BackButton(
+                        onPressed: () => Navigator.of(context).maybePop(),
                       ),
-                    ),
-              child: ListView(
-                // addRepaintBoundaries:false —— 见移动端主列表同款注释：
-                // 壁纸开窗 painter 必须每帧按当前变换重算，不能被子项缓存平移。
-                // 左右间距与设置主界面卡片对齐（主界面 = ListView + 分区卡内边距 14）。
-                // 此前为 0：MCP/AI 等二级页卡片通顶通底，比主界面卡片明显更宽。
-                addRepaintBoundaries: false,
-                // Cards in this page already own the shared 12px inset via
-                // _glass/_AiSectionCard. Do not add another 12px here: that
-                // made every secondary-page card narrower than the provider
-                // card on the MCP/AI page.
-                //
-                // top 用 ImmersiveTopBar.insetOf：预留顶栏（含状态栏）高度，
-                // 首屏第一张卡正好落在药丸下沿，往下滑就钻进去。
-                padding: EdgeInsets.only(
-                  top:
-                      (compact
-                          ? ImmersiveTopBar.insetOf(context)
-                          : GlassTopBar.extentOf(context)) +
-                      4,
-                  bottom: 48,
-                ),
-                children: [
-                  Consumer<AppState>(
-                    builder: (ctx, state, _) => contentBuilder(ctx, state),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+          child: ListView(
+            // addRepaintBoundaries:false —— 见移动端主列表同款注释：
+            // 壁纸开窗 painter 必须每帧按当前变换重算，不能被子项缓存平移。
+            // 左右间距与设置主界面卡片对齐（主界面 = ListView + 分区卡内边距 14）。
+            // 此前为 0：MCP/AI 等二级页卡片通顶通底，比主界面卡片明显更宽。
+            addRepaintBoundaries: false,
+            // Cards in this page already own the shared 12px inset via
+            // _glass/_AiSectionCard. Do not add another 12px here: that
+            // made every secondary-page card narrower than the provider
+            // card on the MCP/AI page.
+            //
+            // top 用 ImmersiveTopBar.insetOf：预留顶栏（含状态栏）高度，
+            // 首屏第一张卡正好落在药丸下沿，往下滑就钻进去。
+            padding: EdgeInsets.only(
+              top:
+                  (compact
+                      ? ImmersiveTopBar.insetOf(context)
+                      : GlassTopBar.extentOf(context)) +
+                  4,
+              bottom: 48,
             ),
+            children: [
+              Consumer<AppState>(
+                builder: (ctx, state, _) => contentBuilder(ctx, state),
+              ),
+            ],
           ),
         ),
       ),
+    );
+    return withWallpaper(
+      context,
+      isMobilePlatform ? page : WindowChrome(child: page),
     );
   }
 }
@@ -2744,12 +2730,7 @@ class _SettingSliderState extends State<_SettingSlider> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            widget.label(_current),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: widget.labelStyle,
-          ),
+          Text(widget.label(_current), style: widget.labelStyle),
           const SizedBox(height: 2),
           // 统一走 AppSlider（全应用唯一滑块实现）：胶囊轨道 + 主题色填充 +
           // 玻璃留空 + 拖动粒子。裸 Slider 拿不到玻璃底（那需要一层 widget），
@@ -2915,38 +2896,20 @@ Widget _buildNodeEditorStyleCard(BuildContext ctx, AppState state) {
           state.updateConfig((config) => config..gateStd = value),
     ),
     // 小地图开关：右下角缩略图会压在画布上，画布本来就不大时可以关掉。
-    SwitchListTile(
-      dense: true,
-      contentPadding: EdgeInsets.zero,
-      title: Text(
-        s.isZh ? '画布小地图' : 'Canvas mini map',
-        style: TextStyle(color: clr, fontSize: 12),
-      ),
-      subtitle: Text(
-        s.isZh ? '右下角显示全图缩略图与当前视口框，点击可跳转' : 'Show an overview with the current viewport in the bottom-right corner',
-        style: SettingsTypography.description.copyWith(
-          color: scheme.onSurfaceVariant,
-        ),
-      ),
+    _settingsSwitch(
+      ctx,
+      title: s.isZh ? '画布小地图' : 'Canvas mini map',
+      description: s.isZh ? '右下角显示全图缩略图与当前视口框，点击可跳转。' : 'Show an overview with the current viewport in the bottom-right corner.',
       value: cfg.nodeMiniMap,
       onChanged: (v) => state.updateConfig((c) => c..nodeMiniMap = v),
     ),
     // 网格吸附：拖动节点时对齐到 40px 网格。关掉后可做像素级摆放。
-    SwitchListTile(
-      dense: true,
-      contentPadding: EdgeInsets.zero,
-      title: Text(
-        s.isZh ? '拖动对齐网格' : 'Snap to grid',
-        style: TextStyle(color: clr, fontSize: 12),
-      ),
-      subtitle: Text(
-        s.isZh
-            ? '拖动节点时吸附到背景网格，方便对齐成一排'
-            : 'Snap dragged nodes onto the background grid',
-        style: SettingsTypography.description.copyWith(
-          color: scheme.onSurfaceVariant,
-        ),
-      ),
+    _settingsSwitch(
+      ctx,
+      title: s.isZh ? '拖动对齐网格' : 'Snap to grid',
+      description: s.isZh
+          ? '拖动节点时吸附到背景网格，方便对齐成一排。'
+          : 'Snap dragged nodes onto the background grid.',
       value: cfg.nodeSnap,
       onChanged: (v) => state.updateConfig((c) => c..nodeSnap = v),
     ),
@@ -2972,7 +2935,7 @@ Widget _buildNodeEditorStyleCard(BuildContext ctx, AppState state) {
               style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w600,
-                color: scheme.primary,
+                color: scheme.onSurfaceVariant,
                 letterSpacing: 0.2,
               ),
             ),
@@ -3236,73 +3199,95 @@ Widget _buildNavigationAppearance(BuildContext ctx, AppState state) {
 }
 
 /// A settings label and its menu stack when space is limited.
-Widget _optionRow(
+Widget _optionRow<T>(
   BuildContext ctx, {
   Key? menuKey,
   required IconData icon,
   required String label,
   String? scope,
-  required String value,
-  required List<OptionItem<String>> items,
-  required ValueChanged<String> onSelected,
+  required T value,
+  required List<OptionItem<T>> items,
+  required ValueChanged<T> onSelected,
 }) {
-  final scheme = Theme.of(ctx).colorScheme;
+  final theme = Theme.of(ctx);
+  final scheme = theme.colorScheme;
+  final media = MediaQuery.of(ctx);
+  final selected = items.where((item) => item.value == value).firstOrNull;
+  final painter = TextPainter(
+    text: TextSpan(
+      text: selected?.label ?? '',
+      style: theme.textTheme.bodyMedium?.copyWith(
+        fontSize: 13,
+        fontWeight: FontWeight.w500,
+      ),
+    ),
+    textDirection: Directionality.of(ctx),
+    locale: Localizations.maybeLocaleOf(ctx),
+    textScaler: TextScaler.linear(AppTextScale.systemScaleOf(ctx)),
+  )..layout();
+  final naturalWidth = math.max(44.0, painter.width.ceilToDouble() + 56);
+  painter.dispose();
   final heading = Row(
     children: [
-      Icon(icon, size: 15, color: scheme.primary),
+      Icon(icon, size: 15, color: scheme.onSurfaceVariant),
       const SizedBox(width: 8),
       Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              label,
-              style: TextStyle(color: scheme.onSurface, fontSize: 13),
-            ),
-            if (scope != null)
-              Text(
-                scope,
-                style: SettingsTypography.description.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-          ],
+        child: Text(
+          label,
+          style: TextStyle(color: scheme.onSurface, fontSize: 13),
         ),
       ),
     ],
   );
-  final menu = Semantics(
-    label: label,
-    child: OptionMenuBar<String>(
-      key: menuKey,
-      value: value,
-      items: items,
-      expand: false,
-      triggerHeight: AppDesignTokens.minimumTouchTarget,
-      triggerMaxLines: 2,
-      itemLabelMaxLines: null,
-      onChanged: onSelected,
-    ),
+  final menu = OptionMenuBar<T>(
+    key: menuKey,
+    semanticLabel: label,
+    wrapTriggerText: true,
+    value: value,
+    items: items,
+    expand: false,
+    triggerHeight: AppDesignTokens.minimumTouchTarget,
+    triggerMaxLines: 2,
+    itemLabelMaxLines: null,
+    onChanged: onSelected,
   );
   return Padding(
     padding: const EdgeInsets.only(bottom: 10),
     child: LayoutBuilder(
       builder: (context, constraints) {
-        final unit = MediaQuery.textScalerOf(context).scale(13);
-        final minLabelWidth = unit * 13;
-        final menuWidth = unit * 15;
-        if (constraints.maxWidth < menuWidth + minLabelWidth + 12) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 6,
-            children: [heading, menu],
-          );
-        }
-        return Row(
-          spacing: 12,
+        final width = math.min(naturalWidth, constraints.maxWidth);
+        final compactMenu = SizedBox(width: width, child: menu);
+        final fits =
+            width + media.textScaler.scale(13) * 4 + 35 <= constraints.maxWidth;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(child: heading),
-            SizedBox(width: menuWidth, child: menu),
+            if (fits)
+              Row(
+                spacing: 12,
+                children: [
+                  Expanded(child: heading),
+                  compactMenu,
+                ],
+              )
+            else ...[
+              heading,
+              const SizedBox(height: 6),
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: compactMenu,
+              ),
+            ],
+            if (scope != null)
+              Padding(
+                padding: const EdgeInsetsDirectional.only(start: 23, top: 4),
+                child: Text(
+                  scope,
+                  style: SettingsTypography.description.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
           ],
         );
       },
@@ -4054,152 +4039,73 @@ Widget _buildTasks(BuildContext ctx, AppState state) {
   final cfg = state.config;
   final s = AppStrings.of(cfg.language);
   final scheme = Theme.of(ctx).colorScheme;
-  final clr = scheme.onSurface;
-  // 二级页「按主题分开」：拆成 ① 并发与解析（性能）② 通知。
   return Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       _glass(ctx, state, s.isZh ? '并发与解析' : 'Concurrency & probing', [
-        // 左右布局：标签左、下拉右（固定宽度，不再整行拉满）
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                s.isZh ? '同时启用任务数' : 'Concurrent Tasks',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: clr, fontSize: 12),
-              ),
-            ),
-            withoutAppTextScale(
-              ctx,
-              SizedBox(
-                width: 104,
-                // 统一下拉样式：OptionMenuBar（圆角 14 浮层 + 200ms 缩放展开）
-                child: OptionMenuBar<int>(
-                  value: cfg.maxConcurrentTasks,
-                  expand: false,
-                  triggerHeight: 34,
-                  items: [
-                    for (var i = 1; i <= 8; i++) OptionItem(i, '$i'),
-                    OptionItem(
-                      0,
-                      s.isZh
-                          ? '自动（最多${isMobilePlatform ? 2 : 4}）'
-                          : 'Auto (max ${isMobilePlatform ? 2 : 4})',
-                    ),
-                  ],
-                  onChanged: (v) =>
-                      state.updateConfig((c) => c..maxConcurrentTasks = v),
-                ),
-              ),
+        _optionRow<int>(
+          ctx,
+          menuKey: const ValueKey('settings-concurrent-tasks'),
+          icon: Icons.playlist_play,
+          label: s.isZh ? '同时启用任务数' : 'Concurrent tasks',
+          scope: s.isZh ? '自动模式按设备限制并发；手动最多可设为 8 个任务。' : 'Auto limits concurrency for this device. Manual mode allows up to 8 tasks.',
+          value: cfg.maxConcurrentTasks,
+          items: [
+            for (var i = 1; i <= 8; i++) OptionItem(i, '$i'),
+            OptionItem(
+              0,
+              s.isZh
+                  ? '自动（最多${isMobilePlatform ? 2 : 4}）'
+                  : 'Auto (max ${isMobilePlatform ? 2 : 4})',
             ),
           ],
+          onSelected: (v) =>
+              state.updateConfig((c) => c..maxConcurrentTasks = v),
         ),
-        const SizedBox(height: 4),
-        Text(
-          s.isZh ? '自动模式按设备限制并发；手动档位最多可设为 8 个任务' : 'Auto mode caps concurrency by platform; manual mode allows up to 8 tasks',
-          style: SettingsTypography.description.copyWith(
-            color: scheme.onSurfaceVariant,
-          ),
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                s.isZh ? '解析线程数' : 'Probe Threads',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: clr, fontSize: 12),
-              ),
-            ),
-            withoutAppTextScale(
-              ctx,
-              SizedBox(
-                width: 104,
-                // 统一下拉样式：OptionMenuBar（圆角 14 浮层 + 200ms 缩放展开）
-                child: OptionMenuBar<int>(
-                  value: cfg.probeThreads,
-                  expand: false,
-                  triggerHeight: 34,
-                  items: [for (var i = 1; i <= 8; i++) OptionItem(i, '$i')],
-                  onChanged: (v) =>
-                      state.updateConfig((c) => c..probeThreads = v),
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        Text(
-          s.isZh
-              ? '添加文件时同时解析的线程数，增大可加快批量导入速度'
-              : 'Number of concurrent probe threads when importing files',
-          style: SettingsTypography.description.copyWith(
-            color: scheme.onSurfaceVariant,
-          ),
+        const SizedBox(height: AppDesignTokens.spacing8),
+        _optionRow<int>(
+          ctx,
+          menuKey: const ValueKey('settings-probe-threads'),
+          icon: Icons.manage_search_outlined,
+          label: s.isZh ? '解析线程数' : 'Probe threads',
+          scope: s.isZh ? '批量导入时同时解析的文件数，增大可加快导入。' : 'Files probed at the same time during import. More threads can speed up batches.',
+          value: cfg.probeThreads,
+          items: [for (var i = 1; i <= 8; i++) OptionItem(i, '$i')],
+          onSelected: (v) => state.updateConfig((c) => c..probeThreads = v),
         ),
       ]),
-      const SizedBox(height: 8),
+      const SizedBox(height: AppDesignTokens.spacing8),
       _glass(ctx, state, s.isZh ? '通知' : 'Notifications', [
-        SwitchListTile(
-          dense: true,
-          contentPadding: EdgeInsets.zero,
-          title: Text(
-            s.isZh ? '任务完成系统通知' : 'Task completion notification',
-            style: TextStyle(color: clr, fontSize: 13),
-          ),
-          subtitle: Text(
-            s.isZh
-                ? '每个任务完成时发送系统通知'
-                : 'Send system notification when each task finishes',
-            style: SettingsTypography.description.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
+        _settingsSwitch(
+          ctx,
+          title: s.isZh ? '任务完成系统通知' : 'Task completion notification',
+          description: s.isZh
+              ? '每个任务完成时发送系统通知。'
+              : 'Send a system notification when each task finishes.',
           value: cfg.enableSystemNotification,
           onChanged: (v) =>
               state.updateConfig((c) => c..enableSystemNotification = v),
         ),
-        // 通知健康状态（权限 / 系统开关）：解释「为什么没有通知」并给出补救入口。
-        _NotificationHealthTile(clr: clr, scheme: scheme, s: s),
-        // ColorOS 流体云：满足条件才显示（见 _buildFluidCloudProgressTile）。
-        _buildFluidCloudProgressTile(ctx, state, clr),
-        // 小米「超级岛」进度：能力不满足时禁用开关 + 说明原因，不再整体隐藏。
-        _IslandProgressTile(clr: clr, scheme: scheme, s: s, state: state),
-        // 「发送测试通知」：仅 Android。点击后按当前系统自动选路
-        // （澎湃 OS → 小米超级岛 / ColorOS → 流体云 / 其它 → 普通通知），
-        // 验证通知能否真正送达 —— MIUI/澎湃 OS 未进白名单时会静默丢弃。
+        _NotificationHealthTile(scheme: scheme, s: s),
+        _buildFluidCloudProgressTile(ctx, state),
+        _IslandProgressTile(s: s, state: state),
         if (isAndroidPlatform) ...[
-          const SizedBox(height: 4),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: OutlinedButton.icon(
+          Divider(height: 32, color: scheme.outlineVariant),
+          SizedBox(
+            width: double.infinity,
+            child: _settingsAction(
+              ctx,
+              key: const ValueKey('settings-test-notification'),
+              icon: Icons.notification_add_outlined,
+              label: s.isZh ? '发送测试通知' : 'Send test notification',
               onPressed: () => _sendTestNotification(ctx, s),
-              icon: const Icon(Icons.notification_add, size: 14),
-              label: Text(
-                s.isZh ? '发送测试通知' : 'Send test notification',
-                style: const TextStyle(fontSize: 12),
-              ),
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-              ),
             ),
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: AppDesignTokens.spacing12),
           Text(
             s.isZh
-                ? '按当前系统自动选路：澎湃 OS → 小米超级岛，ColorOS → 流体云，'
-                      '其它 → 普通通知。MIUI/澎湃 OS 需将本应用加入「通知」与'
-                      '「自启动」白名单（部分版本需 root），否则通知会被静默丢弃。'
-                : 'Routes automatically: HyperOS → Super Island, ColorOS → Fluid '
-                      'Cloud, others → plain notification. On MIUI/HyperOS the app '
-                      'must be in the notification & autostart whitelists (root may '
-                      'be required), otherwise notifications are silently dropped.',
+                ? '测试会按系统选择超级岛、流体云或普通通知。未收到时，请检查通知和自启动白名单；部分 MIUI / 澎湃 OS 版本可能需要 root 权限。'
+                : 'Tests use Super Island, Fluid Cloud or a standard notification. If nothing appears, check notification and autostart allowlists. Some MIUI / HyperOS versions may require root.',
             style: SettingsTypography.description.copyWith(
               color: scheme.onSurfaceVariant,
             ),
@@ -4209,6 +4115,112 @@ Widget _buildTasks(BuildContext ctx, AppState state) {
     ],
   );
 }
+
+/// Keep the switch alongside the title; supporting text gets the full row width.
+/// Unlike dense ListTile subtitles, the description is not squeezed by the switch.
+Widget _settingsSwitch(
+  BuildContext context, {
+  required String title,
+  required String description,
+  required bool value,
+  required ValueChanged<bool>? onChanged,
+}) {
+  final scheme = Theme.of(context).colorScheme;
+  return Padding(
+    padding: const EdgeInsets.symmetric(vertical: AppDesignTokens.spacing8),
+    child: MergeSemantics(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    color: onChanged == null
+                        ? scheme.onSurfaceVariant
+                        : scheme.onSurface,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppDesignTokens.spacing12),
+              Switch(value: value, onChanged: onChanged),
+            ],
+          ),
+          const SizedBox(height: AppDesignTokens.spacing4),
+          Text(
+            description,
+            style: SettingsTypography.description.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+ButtonStyle _settingsActionStyle(ColorScheme scheme, {bool danger = false}) =>
+    AppControlStyle.buttonStyle(scheme).copyWith(
+      foregroundColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.disabled)
+            ? scheme.onSurface.withValues(alpha: 0.38)
+            : danger
+            ? scheme.error
+            : scheme.onSurface,
+      ),
+      minimumSize: const WidgetStatePropertyAll(Size(44, 44)),
+      padding: const WidgetStatePropertyAll(
+        EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      ),
+      visualDensity: VisualDensity.standard,
+    );
+
+Widget _settingsAction(
+  BuildContext context, {
+  Key? key,
+  IconData? icon,
+  required String label,
+  required VoidCallback? onPressed,
+  bool danger = false,
+}) => TextButton(
+  key: key,
+  style: _settingsActionStyle(Theme.of(context).colorScheme, danger: danger),
+  onPressed: onPressed,
+  child: Row(
+    mainAxisSize: MainAxisSize.min,
+    mainAxisAlignment: MainAxisAlignment.center,
+    children: [
+      if (icon != null) ...[
+        Icon(icon, size: 18),
+        const SizedBox(width: AppDesignTokens.spacing8),
+      ],
+      Flexible(child: Text(label, textAlign: TextAlign.center)),
+    ],
+  ),
+);
+
+Widget _settingsActionGroup(BuildContext context, List<Widget> actions) =>
+    LayoutBuilder(
+      builder: (context, constraints) {
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        if (constraints.maxWidth / scale < 280) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: AppDesignTokens.spacing8,
+            children: actions,
+          );
+        }
+        return Wrap(
+          spacing: AppDesignTokens.spacing8,
+          runSpacing: AppDesignTokens.spacing8,
+          children: actions,
+        );
+      },
+    );
 
 /// 「通知」卡片 →「发送测试通知」：调原生按系统选路发送一条测试通知，
 /// 并把「走了哪条路」回显出来。返回值见 [AndroidPlatformBridge.testNotification]。
@@ -4282,14 +4294,9 @@ Future<Map<String, Object?>?>? _fluidCloudStatusFuture;
 ///  2. 端侧意图共享 Provider 可达（Android 11+ 包可见性 + 系统支持流体云）。
 /// 权限/系统开关层面是否真的能显示，运行时才知道 —— 创卡失败会静默退化，
 /// 不影响任务本身（见 services/fluid_cloud_progress.dart）。
-Widget _buildFluidCloudProgressTile(
-  BuildContext ctx,
-  AppState state,
-  Color clr,
-) {
+Widget _buildFluidCloudProgressTile(BuildContext ctx, AppState state) {
   final cfg = state.config;
   final s = AppStrings.of(cfg.language);
-  final scheme = Theme.of(ctx).colorScheme;
   final future = _fluidCloudStatusFuture ??=
       AndroidPlatformBridge.fluidCloudStatus();
   return FutureBuilder<Map<String, Object?>?>(
@@ -4301,25 +4308,16 @@ Widget _buildFluidCloudProgressTile(
         return const SizedBox.shrink();
       }
       final integrationConfigured = isFluidCloudIntegrationConfigured(st);
-      return SwitchListTile(
-        dense: true,
-        contentPadding: EdgeInsets.zero,
-        title: Text(
-          s.isZh ? '允许将进度展示在流体云上' : 'Show progress in Fluid Cloud',
-          style: TextStyle(color: clr, fontSize: 13),
-        ),
-        subtitle: Text(
-          integrationConfigured
-              ? (s.isZh
-                    ? '转码进行中时，进度以 ColorOS 流体云胶囊/卡片展示'
-                    : 'Show transcoding progress as a ColorOS Fluid Cloud capsule')
-              : (s.isZh
-                    ? '此版本尚未配置 ColorOS 正式接入标识，功能暂不可用'
-                    : 'Official ColorOS integration identifiers are not configured for this build.'),
-          style: SettingsTypography.description.copyWith(
-            color: scheme.onSurfaceVariant,
-          ),
-        ),
+      return _settingsSwitch(
+        context,
+        title: s.isZh ? '允许将进度展示在流体云上' : 'Show progress in Fluid Cloud',
+        description: integrationConfigured
+            ? (s.isZh
+                  ? '转码进行中时，进度以 ColorOS 流体云胶囊/卡片展示。'
+                  : 'Show transcoding progress as a ColorOS Fluid Cloud capsule.')
+            : (s.isZh
+                  ? '此版本尚未配置 ColorOS 正式接入标识，功能暂不可用。'
+                  : 'Official ColorOS integration identifiers are not configured for this build.'),
         value: integrationConfigured && cfg.fluidCloudProgress,
         onChanged: integrationConfigured
             ? (v) => state.updateConfig((c) => c..fluidCloudProgress = v)
@@ -4336,13 +4334,7 @@ Widget _buildFluidCloudProgressTile(
 /// 权限与系统总开关，并给出两个**唯一有效**的补救入口：当场请求权限、跳到系统
 /// 「应用通知」页；回到前台时会自动重新查询（否则改完权限回来界面还停在旧状态）。
 class _NotificationHealthTile extends StatefulWidget {
-  const _NotificationHealthTile({
-    required this.clr,
-    required this.scheme,
-    required this.s,
-  });
-
-  final Color clr;
+  const _NotificationHealthTile({required this.scheme, required this.s});
   final ColorScheme scheme;
   final AppStrings s;
 
@@ -4411,28 +4403,40 @@ class _NotificationHealthTileState extends State<_NotificationHealthTile>
     final enabled = st['notificationsEnabled'] == true;
 
     Widget statusRow(IconData icon, String label, String value, bool good) {
-      final color = good ? scheme.primary : scheme.error;
+      final color = good ? scheme.onSurface : scheme.error;
       return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 3),
+        padding: const EdgeInsets.symmetric(vertical: AppDesignTokens.spacing8),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(icon, size: 14, color: color),
-            const SizedBox(width: 6),
+            Icon(icon, size: 18, color: scheme.onSurfaceVariant),
+            const SizedBox(width: AppDesignTokens.spacing8),
             Expanded(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12, color: widget.clr),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    style: SettingsTypography.description.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: AppDesignTokens.spacing4),
+                  Text(
+                    value,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: color,
+                    ),
+                  ),
+                ],
               ),
             ),
-            Text(
-              value,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: color,
-              ),
+            Icon(
+              good ? Icons.check_circle_outline : Icons.error_outline,
+              size: 18,
+              color: color,
             ),
           ],
         ),
@@ -4440,10 +4444,11 @@ class _NotificationHealthTileState extends State<_NotificationHealthTile>
     }
 
     return Padding(
-      padding: const EdgeInsets.only(top: 2, bottom: 2),
+      padding: const EdgeInsets.only(top: AppDesignTokens.spacing8),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          Divider(height: 16, color: scheme.outlineVariant),
           statusRow(
             Icons.shield_outlined,
             s.isZh ? '通知权限（Android 13+）' : 'Notification permission (13+)',
@@ -4458,36 +4463,31 @@ class _NotificationHealthTileState extends State<_NotificationHealthTile>
             enabled ? (s.isZh ? '已开启' : 'On') : (s.isZh ? '已关闭' : 'Off'),
             enabled,
           ),
-          Wrap(
-            spacing: 4,
-            children: [
-              if (!granted)
-                TextButton(
-                  onPressed: _requesting ? null : _request,
-                  child: Text(
-                    _requesting
-                        ? (s.isZh ? '请求中…' : 'Requesting…')
-                        : (s.isZh ? '请求权限' : 'Grant permission'),
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                ),
-              TextButton(
-                onPressed: () =>
-                    AndroidPlatformBridge.openNotificationSettings(),
-                child: Text(
-                  s.isZh ? '去系统设置' : 'Open settings',
-                  style: const TextStyle(fontSize: 12),
-                ),
+          const SizedBox(height: AppDesignTokens.spacing8),
+          _settingsActionGroup(context, [
+            if (!granted)
+              _settingsAction(
+                context,
+                key: const ValueKey('settings-grant-notification'),
+                icon: Icons.shield_outlined,
+                onPressed: _requesting ? null : _request,
+                label: _requesting
+                    ? (s.isZh ? '请求中…' : 'Requesting…')
+                    : (s.isZh ? '请求权限' : 'Grant permission'),
               ),
-              TextButton(
-                onPressed: _refresh,
-                child: Text(
-                  s.isZh ? '重新检查' : 'Recheck',
-                  style: const TextStyle(fontSize: 12),
-                ),
-              ),
-            ],
-          ),
+            _settingsAction(
+              context,
+              icon: Icons.settings_outlined,
+              onPressed: () => AndroidPlatformBridge.openNotificationSettings(),
+              label: s.isZh ? '去系统设置' : 'Open settings',
+            ),
+            _settingsAction(
+              context,
+              icon: Icons.refresh,
+              onPressed: _refresh,
+              label: s.isZh ? '重新检查' : 'Recheck',
+            ),
+          ]),
         ],
       ),
     );
@@ -4500,15 +4500,7 @@ class _NotificationHealthTileState extends State<_NotificationHealthTile>
 /// 说明缺哪一项，并给「重新检测」。旧实现只要三项里任一不满足就
 /// `SizedBox.shrink()` —— 用户根本不知道有这个功能，也无从知道怎么开。
 class _IslandProgressTile extends StatefulWidget {
-  const _IslandProgressTile({
-    required this.clr,
-    required this.scheme,
-    required this.s,
-    required this.state,
-  });
-
-  final Color clr;
-  final ColorScheme scheme;
+  const _IslandProgressTile({required this.s, required this.state});
   final AppStrings s;
   final AppState state;
 
@@ -4546,7 +4538,6 @@ class _IslandProgressTileState extends State<_IslandProgressTile> {
     }
 
     final s = widget.s;
-    final scheme = widget.scheme;
     final status = st!;
     final supported = status['islandSupported'] == true;
     final protocol = (status['focusProtocolVersion'] as num?)?.toInt() ?? 0;
@@ -4568,52 +4559,34 @@ class _IslandProgressTileState extends State<_IslandProgressTile> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SwitchListTile(
-          dense: true,
-          contentPadding: EdgeInsets.zero,
-          title: Text(
-            s.isZh ? '允许将进度展示在超级岛上' : 'Show progress on Super Island',
-            style: TextStyle(color: widget.clr, fontSize: 13),
-          ),
-          subtitle: Text(
-            available
-                ? (s.isZh
-                      ? '转码进行中时，进度以小米超级岛焦点卡片展示'
-                      : 'Show transcoding progress as a Xiaomi Super Island card')
-                : reason,
-            style: SettingsTypography.description.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
+        _settingsSwitch(
+          context,
+          title: s.isZh ? '允许将进度展示在超级岛上' : 'Show progress on Super Island',
+          description: available
+              ? (s.isZh
+                    ? '转码进行中时，进度以小米超级岛焦点卡片展示。'
+                    : 'Show transcoding progress as a Xiaomi Super Island card.')
+              : reason,
           value: available && widget.state.config.islandProgress,
           onChanged: available
               ? (v) => widget.state.updateConfig((c) => c..islandProgress = v)
               : null,
         ),
         if (!available)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Wrap(
-              spacing: 4,
-              children: [
-                TextButton(
-                  onPressed: () =>
-                      AndroidPlatformBridge.openNotificationSettings(),
-                  child: Text(
-                    s.isZh ? '去系统设置' : 'Open settings',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                ),
-                TextButton(
-                  onPressed: _refresh,
-                  child: Text(
-                    s.isZh ? '重新检测' : 'Recheck',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                ),
-              ],
+          _settingsActionGroup(context, [
+            _settingsAction(
+              context,
+              icon: Icons.settings_outlined,
+              onPressed: () => AndroidPlatformBridge.openNotificationSettings(),
+              label: s.isZh ? '去系统设置' : 'Open settings',
             ),
-          ),
+            _settingsAction(
+              context,
+              icon: Icons.refresh,
+              onPressed: _refresh,
+              label: s.isZh ? '重新检测' : 'Recheck',
+            ),
+          ]),
       ],
     );
   }
@@ -4968,13 +4941,14 @@ class NodeUsageSettingsCard extends StatelessWidget {
         ),
       ),
       const SizedBox(height: 10),
-      Align(
-        alignment: Alignment.centerRight,
-        child: OutlinedButton.icon(
+      SizedBox(
+        width: double.infinity,
+        child: _settingsAction(
+          context,
           key: const ValueKey('reset-node-usage'),
           onPressed: hasData ? () => _resetNodeUsage(context, state, zh) : null,
-          icon: const Icon(Icons.restart_alt, size: 18),
-          label: Text(zh ? '重置使用次数' : 'Reset usage counts'),
+          icon: Icons.restart_alt,
+          label: zh ? '重置使用次数' : 'Reset usage counts',
         ),
       ),
     ]);
@@ -5005,11 +4979,16 @@ Future<void> _resetNodeUsage(
       ),
       actions: [
         TextButton(
+          style: _settingsActionStyle(Theme.of(dialogContext).colorScheme),
           key: const ValueKey('cancel-reset-node-usage'),
           onPressed: () => Navigator.pop(dialogContext, false),
           child: Text(zh ? '取消' : 'Cancel'),
         ),
-        FilledButton(
+        TextButton(
+          style: _settingsActionStyle(
+            Theme.of(dialogContext).colorScheme,
+            danger: true,
+          ),
           key: const ValueKey('confirm-reset-node-usage'),
           onPressed: () => Navigator.pop(dialogContext, true),
           child: Text(zh ? '重置' : 'Reset'),
@@ -5878,7 +5857,7 @@ void _showModelPicker(
 Future<void> _pickFont(BuildContext ctx, AppState state) async {
   final isZh = state.config.language == 'zh';
   // Android：SAF/content:// URI 常常拿不到真实磁盘路径（path 为 null），
-  // 必须同时取内存字节兜底 —— 之前只认 path，HyperOS/MIUI 上会出现
+  // 必须支持字节流读取 —— 之前只认 path，HyperOS/MIUI 上会出现
   // 「选了字体却毫无反应」的静默失败。
   final PlatformFile? picked;
   try {
@@ -5916,35 +5895,32 @@ Future<void> _pickFont(BuildContext ctx, AppState state) async {
   // 之前这里不 await，一旦它还没解析完就把字体写进了 systemTemp/FFmpeg++/fonts
   // （安卓上即应用缓存目录），而启动加载只认「应用文档目录/FFmpeg++/fonts」
   // → 表现为「导入的字体重启后不见了」（用户反馈的「导入后不显示」）。
-  await _ensureAndroidAppDir();
+  if (SettingsPage.fontDirectoryOverride == null) await _ensureAndroidAppDir();
   try {
-    // 1) 取得字体字节：优先磁盘路径，content:// 等非 file:// 用内存字节
+    if (!ctx.mounted) return;
     String? srcPath = picked.path;
     if (srcPath != null && !await File(srcPath).exists()) srcPath = null;
-    // v13：content:// 等来源的 path 恒为 null，只能走 readAsBytes()；
-    // 两者都可能抛异常（权限/IO），由外层 catch 统一报「字体加载失败」。
-    final Uint8List bytes = srcPath != null
-        ? await File(srcPath).readAsBytes()
-        : await picked.readAsBytes();
-    // 2) 先落盘到应用数据目录 fonts/（重启后由 main.dart 重新加载）
-    String? fontFilePath;
-    if (srcPath != null) {
-      fontFilePath = await _copyToAppDir(srcPath, 'fonts');
+    final source = srcPath == null ? null : File(srcPath);
+    final directory = SettingsPage.fontDirectoryOverride ??
+        Directory('${_userDataDir()}${_s}fonts');
+    final loaded = await ImportedFontLoader.shared.importFont(
+      fontName,
+      source: source?.openRead ?? picked.readAsByteStream,
+      destination: File('${directory.path}$_s$fileName'),
+      knownBytes: source == null ? picked.lengthSync() : await source.length(),
+    );
+    if (!loaded) {
+      if (ctx.mounted) {
+        showToast(
+          ctx,
+          isZh
+              ? '字体文件为空或过大，请选择较小的字体文件'
+              : 'The font file is empty or too large. Choose a smaller font file.',
+          type: ToastType.error,
+        );
+      }
+      return;
     }
-    if (fontFilePath == null) {
-      // 字节来源或复制失败：手动写入
-      final dir = Directory(
-        '${_userDataDir()}$_s'
-        'fonts',
-      );
-      if (!dir.existsSync()) dir.createSync(recursive: true);
-      fontFilePath = '${dir.path}$_s$fileName';
-      await File(fontFilePath).writeAsBytes(bytes, flush: true);
-    }
-    // 3) 注册进引擎并应用（FontLoader 注册的族名 = 文件名去扩展名）
-    final fontLoader = FontLoader(fontName);
-    fontLoader.addFont(Future.value(ByteData.sublistView(bytes)));
-    await fontLoader.load();
     if (!ctx.mounted) return;
     state.updateConfig((c) => c..fontFamily = fontName);
     if (ctx.mounted) {

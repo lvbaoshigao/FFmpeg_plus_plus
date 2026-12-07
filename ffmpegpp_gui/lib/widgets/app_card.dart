@@ -106,10 +106,7 @@ class MobileSmokeGlassSurface extends StatelessWidget {
     final accessibility = glass.GlassAccessibilityData.of(context);
     final highContrast =
         MediaQuery.highContrastOf(context) || accessibility.reduceTransparency;
-    final reduced =
-        mobileGlassEffectsReducedOf(context) ||
-        accessibility.reduceMotion ||
-        highContrast;
+    final reduced = mobileGlassEffectsReducedOf(context) || highContrast;
     final blur = reduced ? 0.0 : mobileGlassSigma(sigma);
     final tint = MobileSmokeGlassSurface.tint(
       brightness: brightness,
@@ -220,16 +217,16 @@ class _CardGlassKey {
 
 /// 应用统一卡片容器 —— 接管「设置 / 项目 / 处理队列 / 配置库」的卡片样式。
 ///
-/// Content uses an opaque reading surface by default. Saved theme / gray colors
-/// still apply, while optical compatibility demos can explicitly opt into glass.
-/// Nested inputs inherit solid material and never add a second refractive layer.
+/// Follows the configured liquid / blur / theme / gray material. Dense nested
+/// content can explicitly request a solid surface; accessibility still takes
+/// precedence. Inputs inherit solid material to avoid a second refractive layer.
 class AppCard extends StatefulWidget {
   final Widget child;
 
   /// 表面样式（SurfaceStyle 四值之一）
   final String style;
 
-  /// Solid is the content default; glass requires an explicit compatibility opt-in.
+  /// Allows the configured effect; solid explicitly opts out for nested content.
   final glass.GlassSurfaceStyle surfaceStyle;
   final double radius;
   final EdgeInsetsGeometry? padding;
@@ -247,7 +244,7 @@ class AppCard extends StatefulWidget {
     required this.child,
     required this.style,
     this.radius = AppDesignTokens.cardRadius,
-    this.surfaceStyle = glass.GlassSurfaceStyle.solid,
+    this.surfaceStyle = glass.GlassSurfaceStyle.glass,
     this.padding,
     this.margin,
     this.onTap,
@@ -324,11 +321,7 @@ class _AppCardState extends State<AppCard> {
         style == SurfaceStyle.liquid || style == SurfaceStyle.blur;
     final highContrast = MediaQuery.highContrastOf(context);
     final accessibility = glass.GlassAccessibilityData.of(context);
-    final opaqueFallback =
-        highContrast ||
-        accessibility.reduceTransparency ||
-        accessibility.reduceMotion ||
-        MediaQuery.disableAnimationsOf(context);
+    final opaqueFallback = highContrast || accessibility.reduceTransparency;
     final bool solidStyle =
         widget.surfaceStyle == glass.GlassSurfaceStyle.solid ||
         !glassStyle ||
@@ -361,7 +354,14 @@ class _AppCardState extends State<AppCard> {
         ? harmonizedAccentGradient(scheme, themeGrad, key.tone)
         : null;
     // 玻璃 tint 的基色（follow 时用协调主题色）。
-    final Color glassBase = AppDesignTokens.glassReadingBase(
+    final liquidMaterial = style == SurfaceStyle.liquid && !key.frosted;
+    final materialBase = liquidMaterial
+        ? AppDesignTokens.liquidGlassBase
+        : AppDesignTokens.glassReadingBase;
+    final materialAlpha = liquidMaterial
+        ? AppDesignTokens.liquidGlassAlpha
+        : AppDesignTokens.glassReadingAlpha;
+    final Color glassBase = materialBase(
       scheme,
       themedGlassBase(
         scheme,
@@ -370,14 +370,12 @@ class _AppCardState extends State<AppCard> {
         second: key.useThemeColor ? key.second : -1,
       ),
     );
-    final minimumAlpha = AppDesignTokens.glassReadingAlpha(scheme, glassBase);
+    final minimumAlpha = materialAlpha(scheme, glassBase);
     int readingAlpha(double preferred) =>
         preferred.round().clamp(minimumAlpha, 255);
     Color readingGradient(Color color, int alpha) {
-      final base = AppDesignTokens.glassReadingBase(scheme, color);
-      return base.withAlpha(
-        alpha.clamp(AppDesignTokens.glassReadingAlpha(scheme, base), 255),
-      );
+      final base = materialBase(scheme, color);
+      return base.withAlpha(alpha.clamp(materialAlpha(scheme, base), 255));
     }
 
     // 通透度 → 各处基准 alpha 的等比缩放（默认 1.0，即观感不变）。
@@ -428,12 +426,11 @@ class _AppCardState extends State<AppCard> {
     Widget core;
     if (isMobilePlatform && !solidStyle) {
       final padding = widget.onTap == null ? widget.padding : null;
-      final reducedEffects =
-          mobileGlassEffectsReducedOf(context) || accessibility.reduceMotion;
+      final reducedEffects = mobileGlassEffectsReducedOf(context);
       final highContrast = MediaQuery.highContrastOf(context);
       final liquidCard = style == SurfaceStyle.liquid && !key.frosted;
       if (liquidCard && (highContrast || reducedEffects)) {
-        // Accessibility/reduced-motion: keep cards readable and avoid blur work.
+        // Contrast/transparency preferences retain a readable static surface.
         core = MobileSmokeGlassSurface(
           borderRadius: br,
           padding: padding,
@@ -448,7 +445,11 @@ class _AppCardState extends State<AppCard> {
         // Mobile liquid cards: translucent glass tint + highlights with capped
         // live blur (no per-card GPU shader group) for smoother scrolling.
         final blur = mobileGlassSigma(tuning.blur, max: 10.0);
-        final alphaTop = readingAlpha((isDark ? 74.0 : 96.0) * op * tScale);
+        final alphaTop =
+            (readingAlpha((isDark ? 74.0 : 96.0) * op * tScale) + 10).clamp(
+              0,
+              255,
+            );
         final alphaBot = readingAlpha((isDark ? 38.0 : 56.0) * op * tScale);
         final top = glassBase.withAlpha(alphaTop);
         final bot = glassBase.withAlpha(alphaBot);
@@ -473,9 +474,9 @@ class _AppCardState extends State<AppCard> {
           foregroundPainter: LiquidGlassPainter(
             borderRadius: br,
             opacity: op,
-            highlight: tuning.highlight,
+            highlight: tuning.highlight * 0.12,
             lightPos: tuning.lightPos,
-            edge: tuning.edge,
+            edge: tuning.edge * 0.7,
           ),
           child: body,
         );
@@ -613,9 +614,9 @@ class _AppCardState extends State<AppCard> {
               tintGrad = null;
               // 与 OCLiquidGlass(shadow:) 同参数。
               shadow = BoxShadow(
-                color: Colors.black.withAlpha(isDark ? 80 : 34),
-                blurRadius: 24,
-                offset: const Offset(0, 8),
+                color: Colors.black.withAlpha(isDark ? 40 : 18),
+                blurRadius: 16,
+                offset: const Offset(0, 4),
               );
               border = Border.all(
                 color: Colors.white.withValues(alpha: edgeWhite.alpha),
@@ -646,9 +647,9 @@ class _AppCardState extends State<AppCard> {
               );
               // 与 LiquidGlassBackdrop(shadow:) 同参数。
               shadow = BoxShadow(
-                color: Colors.black.withAlpha(isDark ? 80 : 34),
-                blurRadius: 24,
-                offset: const Offset(0, 8),
+                color: Colors.black.withAlpha(isDark ? 40 : 18),
+                blurRadius: 16,
+                offset: const Offset(0, 4),
               );
               border = Border.all(
                 color: Colors.white.withValues(alpha: edgeLiquid.alpha),
@@ -673,14 +674,14 @@ class _AppCardState extends State<AppCard> {
                             : op,
                       ),
                 child: CustomPaint(
-                  painter: blurLike || resizing
+                  foregroundPainter: blurLike || resizing
                       ? null
                       : LiquidGlassPainter(
                           borderRadius: br,
                           opacity: op,
-                          highlight: tuning.highlight,
+                          highlight: tuning.highlight * 0.12,
                           lightPos: tuning.lightPos,
-                          edge: tuning.edge,
+                          edge: tuning.edge * 0.7,
                         ),
                   child: Container(
                     padding: widget.onTap == null ? widget.padding : null,
@@ -767,9 +768,9 @@ class _AppCardState extends State<AppCard> {
                   borderRadius: radius,
                   color: tint,
                   shadow: BoxShadow(
-                    color: Colors.black.withAlpha(isDark ? 80 : 34),
-                    blurRadius: 24,
-                    offset: const Offset(0, 8),
+                    color: Colors.black.withAlpha(isDark ? 40 : 18),
+                    blurRadius: 16,
+                    offset: const Offset(0, 4),
                   ),
                   child: Container(
                     padding: widget.onTap == null ? widget.padding : null,
@@ -799,10 +800,11 @@ class _AppCardState extends State<AppCard> {
               // σ 由「玻璃细节 → 模糊度」控制（桌面端由 effectiveGlassSigma 钳制）
               sigma: sigma,
               opacity: op,
+              subtleRim: true,
               shadow: BoxShadow(
-                color: Colors.black.withAlpha(isDark ? 80 : 34),
-                blurRadius: 24,
-                offset: const Offset(0, 8),
+                color: Colors.black.withAlpha(isDark ? 40 : 18),
+                blurRadius: 16,
+                offset: const Offset(0, 4),
               ),
               child: Container(
                 padding: widget.onTap == null ? widget.padding : null,

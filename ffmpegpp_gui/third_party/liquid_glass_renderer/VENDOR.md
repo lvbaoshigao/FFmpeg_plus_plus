@@ -102,7 +102,24 @@ foreach ($f in @("liquid_glass_geometry_blended","liquid_glass_arbitrary",
 
 导航凸透镜复用了现有几何边缘折射。最终合成 shader 已在 GLES 下翻转
 背景纹理的 UV 原点，但几何纹理解码出的位移仍处于屏幕 Y 向下坐标。
-现在在转换为采样 UV 时同步翻转位移的 Y 分量，普通采样与 RGB 色散采样
-共用同一个转换；光照继续使用原始几何方向，Metal / Vulkan / Skia 不变。
-修改文件为 `lib/assets/shaders/liquid_glass_final_render.frag`。
-可用 SDK 编译器验证目标语法；实际 GLES / Metal / Vulkan 画质仍需设备验证。
+旧版 GLES 现在在转换为采样 UV 时同步翻转位移的 Y 分量，普通采样与 RGB
+色散采样共用同一个转换；光照继续使用原始几何方向，Metal / Vulkan / Skia
+不变。修改文件为 `lib/assets/shaders/liquid_glass_final_render.frag`。
+
+Flutter 新版 Impeller 已统一 GLES 纹理的 Y 方向，编译器会同时定义
+`IMPELLER_TARGET_OPENGLES` 和 `IMPELLER_OPENGLES_UNFLIPPED_DEPRECATED`。
+因此所有旧 GLES 翻转条件都改为：
+
+```glsl
+#if defined(IMPELLER_TARGET_OPENGLES) && !defined(IMPELLER_OPENGLES_UNFLIPPED_DEPRECATED)
+```
+
+该条件同时覆盖背景 UV、几何纹理 UV 和采样位移的 Y 分量，避免新版 GLES
+重复翻转而产生背景倒置或几何遮罩错位；旧引擎缺少新宏时保留原有行为。
+同样更新 `shared.glsl` / `render.glsl` 的 `computeY`、`liquid_glass_filter.frag`、
+`liquid_glass_arbitrary.frag` 与几何 pass 中对应的旧条件，保持坐标约定一致。
+
+可用 SDK `impellerc` 对四个入口分别编译 SkSL、GLES、GLES3、Vulkan、Metal，
+并用预处理器检查旧 GLES（只有旧宏）、新 GLES（两个宏）与非 GLES（均无）
+分支。编译与分支检查不等于设备画质验证；实际 GLES / Metal / Vulkan 画质
+仍需在非对称背景和非对称几何上验证。

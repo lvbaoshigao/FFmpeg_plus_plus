@@ -599,7 +599,7 @@ class _AppSliderState extends State<AppSlider>
       return;
     }
     _valueTween = Tween<double>(begin: _shown, end: to).animate(
-      CurvedAnimation(parent: _valueController, curve: Curves.easeOutCubic),
+      _valueController.drive(CurveTween(curve: Curves.easeOutCubic)),
     );
     _valueController.forward(from: 0);
   }

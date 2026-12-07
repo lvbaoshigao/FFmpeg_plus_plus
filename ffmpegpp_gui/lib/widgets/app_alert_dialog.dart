@@ -413,17 +413,21 @@ class AppAlertDialog extends StatelessWidget {
         ],
       ),
     );
-    // Keep one scroll viewport around title, form, and footer so the keyboard
-    // cannot leave the actions or title outside the available dialog height.
+    // Keep one viewport around title, form, and footer. The film is painted
+    // AFTER its backdrop is sampled; putting it on AlertDialog Material below
+    // this filter would sample the film itself and produce a second foggy coat.
+    // Motion preferences affect only the keyboard/route transition, not optics.
     Widget body = BackdropFilter(
       filter: cachedGlassBlur(8),
       enabled:
           !media.highContrast &&
           !accessibility.reduceTransparency &&
-          !accessibility.reduceMotion &&
-          !media.disableAnimations &&
           surface.a < 1,
-      child: SingleChildScrollView(child: chrome),
+      child: ColoredBox(
+        key: const ValueKey('app-alert-surface'),
+        color: surface,
+        child: SingleChildScrollView(child: chrome),
+      ),
     );
     body = ClipPath(
       clipper: ShapeBorderClipper(
@@ -437,10 +441,10 @@ class AppAlertDialog extends StatelessWidget {
       child: AlertDialog(
         content: body,
         contentPadding: EdgeInsets.zero,
-        backgroundColor: surface,
+        backgroundColor: Colors.transparent,
         elevation: elevation,
         shadowColor: shadowColor,
-        surfaceTintColor: surfaceTintColor,
+        surfaceTintColor: surfaceTintColor ?? Colors.transparent,
         semanticLabel: semanticLabel,
         insetPadding: insetPadding,
         clipBehavior: clipBehavior,

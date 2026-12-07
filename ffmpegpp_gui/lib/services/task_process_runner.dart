@@ -196,61 +196,76 @@ class TaskProcessRun {
         return text.length > limit ? text.substring(text.length - limit) : text;
       }
 
-      Future<void> consume(Stream<List<int>> stream, bool errorStream) async {
-        try {
-          final counted = span == null ? stream : stream.map((bytes) {
-            if (errorStream) {
-              stderrBytes += bytes.length;
-            } else {
-              stdoutBytes += bytes.length;
+      final subscriptions = <StreamSubscription<String>>[];
+      Future<void> consume(Stream<List<int>> stream, bool errorStream) {
+        final done = Completer<void>();
+        final counted = span == null ? stream : stream.map((bytes) {
+          if (errorStream) {
+            stderrBytes += bytes.length;
+          } else {
+            stdoutBytes += bytes.length;
+          }
+          return bytes;
+        });
+        final subscription = counted.transform(
+          const Utf8Decoder(allowMalformed: true),
+        ).listen((chunk) {
+          if (errorStream) {
+            stderr = appendTail(stderr, chunk);
+            if (!_cancelled && failure == null && onStderr != null) {
+              try {
+                onStderr(chunk);
+              } catch (error, stack) {
+                recordFailure(error, stack, 'callback_failed');
+              }
             }
-            return bytes;
-          });
-          await for (final chunk in counted.transform(
-            const Utf8Decoder(allowMalformed: true),
-          )) {
-            if (errorStream) {
-              stderr = appendTail(stderr, chunk);
-              if (!_cancelled && failure == null && onStderr != null) {
-                try {
-                  onStderr(chunk);
-                } catch (error, stack) {
-                  recordFailure(error, stack, 'callback_failed');
-                }
-              }
+          } else if (failure == null) {
+            if (stdout.length + chunk.length > _runner.captureLimit) {
+              recordFailure(
+                StateError('Task process stdout exceeded captureLimit'),
+                StackTrace.current,
+                'stdout_overflow',
+              );
             } else {
-              if (failure == null) {
-                if (stdout.length + chunk.length > _runner.captureLimit) {
-                  recordFailure(
-                    StateError('Task process stdout exceeded captureLimit'),
-                    StackTrace.current,
-                    'stdout_overflow',
-                  );
-                } else {
-                  stdout += chunk;
-                }
-              }
+              stdout += chunk;
             }
           }
-        } catch (error, stack) {
+        }, onError: (Object error, StackTrace stack) {
           recordFailure(error, stack, errorStream ? 'stderr_read_failed' : 'stdout_read_failed');
-        }
+          if (!done.isCompleted) done.complete();
+        }, onDone: () {
+          if (!done.isCompleted) done.complete();
+        }, cancelOnError: true);
+        subscriptions.add(subscription);
+        return done.future;
       }
 
-      Future<void> waitExit() async {
+      try {
+        final pipes = Future.wait<void>([
+          consume(process.stdout, false),
+          consume(process.stderr, true),
+        ]);
         try {
           exitCode = await process.exitCode;
+          // The direct PID is gone; never signal a potentially reused PID while
+          // waiting for EOF from pipes inherited by a descendant.
+          _process = null;
+          _killTimer?.cancel();
+          _killTimer = null;
           span?.record('ffmpeg.process.exit', details: {'exitCode': exitCode});
         } catch (error, stack) {
           recordFailure(error, stack, 'exit_failed');
         }
+        try {
+          // A descendant may keep a pipe open after the owning process exits.
+          // Retain normal trailing output, but do not hold a task slot forever.
+          await pipes.timeout(const Duration(milliseconds: 250));
+        } on TimeoutException catch (error, stack) {
+          recordFailure(error, stack, 'pipe_drain_timeout');
+        }
+      } finally {
+        await Future.wait(subscriptions.map((subscription) => subscription.cancel()));
       }
-
-      await Future.wait<void>([
-        consume(process.stdout, false),
-        consume(process.stderr, true),
-        waitExit(),
-      ]);
       throwIfCancelled();
       if (failure != null) Error.throwWithStackTrace(failure!, failureStack!);
       success = exitCode == 0;

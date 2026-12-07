@@ -155,7 +155,7 @@ class _SpeedStepEditorState extends State<SpeedStepEditor> with StepEditorState<
           fontWeight: selected ? FontWeight.w600 : FontWeight.w400)),
       selected: selected,
       onSelected: (_) => update('speed', preset),
-      visualDensity: VisualDensity.compact,
+      visualDensity: editorControlDensity,
     );
   }
 
@@ -169,7 +169,7 @@ class _SpeedStepEditorState extends State<SpeedStepEditor> with StepEditorState<
         update('custom_speed_value', preset);
         _customCtrl.text = preset.toStringAsFixed(1);
       },
-      visualDensity: VisualDensity.compact,
+      visualDensity: editorControlDensity,
     );
   }
 }

@@ -118,7 +118,13 @@ class _AppPageTransitionState extends State<_AppPageTransition> {
         final exit =
             -direction *
             AppPageTransitionsBuilder._exitFraction *
-            _appNavigationFactor(widget.secondaryAnimation) *
+            // A predictive card reveals every edge of its parent. Moving that
+            // parent exposes the Navigator host (and shifts live glass sampling)
+            // along the opposite edge. Keep it full-bleed until drag, cancel, or
+            // commit has ended; ordinary push/pop retain their parallax.
+            (Navigator.of(context).userGestureInProgress
+                ? 0.0
+                : _appNavigationFactor(widget.secondaryAnimation)) *
             width;
         var dx =
             direction *

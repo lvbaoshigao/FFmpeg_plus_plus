@@ -258,78 +258,95 @@ class FfmpegInstaller {
   });
 
   static Future<void> _extractExeFromZip(String zipPath, String targetName, String destPath, DiagnosticSpan? span) async {
-    final bytes = await File(zipPath).readAsBytes();
-    span?.record('installer.decode.start', details: {'byteCount': bytes.length});
-    // 解压炸弹防护必须在 decodeBytes 之前完成：decodeBytes 会把所有条目一次性
-    // 解压到内存，事后再检查 file.size 已经太晚（M-8）。
-    // 这里先从中央目录汇总声明的大小，超阈值直接拒绝，不做全量解压。
-    final probe = ZipDecoder().decodeBytes(bytes, verify: false);
-    var declaredTotal = 0;
-    for (final f in probe) {
-      if (!f.isFile) continue;
-      declaredTotal += f.size;
-      if (f.size > 512 * 1024 * 1024) {
-        throw Exception('ZIP 条目过大 (${f.name}): ${(f.size / 1024 / 1024).toStringAsFixed(0)}MB');
+    const maxEntries = 4096;
+    const maxEntryBytes = 512 * 1024 * 1024;
+    const maxTotalBytes = 1024 * 1024 * 1024;
+    final input = InputFileStream(zipPath);
+    try {
+      span?.record('installer.decode.start', details: {'byteCount': input.length});
+      final directory = ZipDirectory();
+      ZipFileHeader? selected;
+      var entryCount = 0;
+      var declaredTotal = 0;
+      // Inspect only central-directory metadata. ZipDecoder also decompresses
+      // symlink targets while listing, before application limits can run.
+      for (final header in directory.headers(input, verify: true, files: false)) {
+        if (++entryCount > maxEntries || directory.totalCentralDirectoryEntries > maxEntries) {
+          throw Exception('ZIP 条目数量过多，最多允许 $maxEntries 个');
+        }
+        final name = header.filename;
+        final mode = (header.externalFileAttributes >> 16) & 0xf000;
+        if (mode == 0xa000) {
+          throw Exception('ZIP 不允许符号链接: $name');
+        }
+        if (header.compressionMethod != 0 && header.compressionMethod != 8) {
+          throw Exception('ZIP 不支持此压缩方法 (${header.compressionMethod}): $name');
+        }
+        if ((header.generalPurposeBitFlag & 1) != 0) {
+          throw Exception('ZIP 不支持加密条目: $name');
+        }
+        final size = header.uncompressedSize;
+        final compressed = header.compressedSize;
+        if (size < 0 || compressed < 0 || compressed > input.totalLength) {
+          throw Exception('ZIP 条目大小无效: $name');
+        }
+        if (size > maxEntryBytes) {
+          throw Exception('ZIP 条目过大 ($name): ${(size / 1024 / 1024).toStringAsFixed(0)}MB');
+        }
+        declaredTotal += size;
+        if (declaredTotal > maxTotalBytes) {
+          throw Exception('ZIP 解压后总大小过大: ${(declaredTotal / 1024 / 1024).toStringAsFixed(0)}MB');
+        }
+        if (size > 0 && (compressed == 0 || size / compressed > 200)) {
+          throw Exception('ZIP 条目压缩比异常 ($name)，疑似解压炸弹');
+        }
+        final isDirectory = name.endsWith('/') || name.endsWith(r'\') ||
+            mode == 0x4000 || (header.externalFileAttributes & 0x10) != 0;
+        if (!isDirectory && name.toLowerCase().endsWith(targetName.toLowerCase())) {
+          if (name.contains('..')) {
+            throw Exception('ZIP 条目包含不安全路径: $name');
+          }
+          selected ??= header;
+        }
       }
-      // 高压缩比是 zip bomb 的典型特征（ffmpeg 二进制压缩比约 3-4 倍）。
-      // [FIX L-4 / M-9] archive 4.x 的 ZipDecoder 产出的是 ArchiveFile，
-      // 它本身没有 compressedSize —— 压缩后的字节数在解码时被写进了
-      // `ArchiveFile.rawContent`（一个 ZipFile / FileContent），见 zip_decoder.dart 的
-      // `ArchiveFile.file(filename, zf.uncompressedSize, zf)`。
-      //
-      // 旧写法是 `if (f is ZipFile) compressed = f.compressedSize;`：
-      // ArchiveFile 与 ZipFile(extends FileContent) 之间**没有继承关系**，
-      // 该判断恒为假 —— 既永远做不了炸弹检测，类型提升也失效，
-      // 于是 compressedSize 报 undefined_getter。这是一条**编译错误**，
-      // 会让 `flutter build` 直接失败（不只是分析告警）。
-      // 现在改成判断 rawContent 的类型，既类型安全又确实能拿到压缩比。
-      int? compressed;
-      try {
-        final raw = f.rawContent;
-        if (raw is ZipFile) compressed = raw.compressedSize;
-      } catch (_) {
-        compressed = null;  // [FIX L-4] 读取异常：跳过炸弹检测，不中断解压
-      }
-      if (compressed != null && compressed > 0 && f.size / compressed > 200) {
-        throw Exception('ZIP 条目压缩比异常 (${f.name})，疑似解压炸弹');
-      }
-    }
-    span?.record('installer.decode', details: {'phase': 'probe', 'entryCount': probe.length, 'declaredBytes': declaredTotal});
-    const maxTotal = 1024 * 1024 * 1024; // 全部条目解压后合计上限 1GB
-    if (declaredTotal > maxTotal) {
-      throw Exception('ZIP 解压后总大小过大: ${(declaredTotal / 1024 / 1024).toStringAsFixed(0)}MB');
-    }
+      span?.record('installer.decode', details: {'phase': 'probe', 'entryCount': entryCount, 'declaredBytes': declaredTotal});
+      if (directory.filePosition < 0) throw Exception('ZIP 中央目录无效');
+      if (selected == null) throw Exception('ZIP 中未找到 $targetName');
 
-    final archive = ZipDecoder().decodeBytes(bytes);
-    span?.record('installer.decode', details: {'phase': 'extract', 'entryCount': archive.length});
-    for (final file in archive) {
-      if (file.isFile && file.name.toLowerCase().endsWith(targetName.toLowerCase())) {
-        // 安全检查：拒绝包含路径穿越的 ZIP 条目
-        if (file.name.contains('..')) {
-          throw Exception('ZIP 条目包含不安全路径: ${file.name}');
-        }
-        final content = file.content as List<int>;
-        // 二次防护：声明与实际不符时同样拒绝
-        if (content.length > 512 * 1024 * 1024) {
-          throw Exception('$targetName 解压后过大 (${content.length} 字节)，已拒绝');
-        }
-        span?.record('installer.extract', details: {'byteCount': content.length, 'entryCount': 1});
-        await File(destPath).writeAsBytes(content);
-        // POSIX 平台（macOS/Linux）：提取的二进制需要可执行权限，
-        // 否则运行 ffmpeg -version 会 Permission denied。
-        if (!Platform.isWindows) {
-          await Process.run('chmod', ['+x', destPath]);
-        }
-        // 提取后验证：文件大小应大于 1MB（合理的 ffmpeg 二进制下限）
-        final extractedSize = content.length;
-        if (extractedSize < 1024 * 1024) {
-          await File(destPath).delete();
-          throw Exception('$targetName 文件大小异常 ($extractedSize 字节)，已拒绝');
-        }
-        return;
+      input.setPosition(selected.localHeaderOffset);
+      final entry = ZipFile(selected)
+        ..read(input, verify: true)
+        ..verify = true
+        ..throwOnError = true;
+      // Local headers must not switch to encryption or a memory-heavy codec.
+      if ((entry.flags & 1) != 0 ||
+          (entry.compressionMethod != CompressionType.none &&
+              entry.compressionMethod != CompressionType.deflate) ||
+          entry.uncompressedSize != selected.uncompressedSize) {
+        throw Exception('ZIP 本地条目与已验证的大小、压缩方法不兼容');
       }
+      span?.record('installer.decode', details: {'phase': 'extract', 'entryCount': entryCount});
+      final output = OutputFileStream(destPath);
+      final int extractedSize;
+      try {
+        // archive bounds actual decoded bytes to the checked declared size;
+        // stream only this binary to disk, including CRC verification.
+        entry.decompress(output);
+        extractedSize = output.length;
+      } finally {
+        await output.close();
+      }
+      span?.record('installer.extract', details: {'byteCount': extractedSize, 'entryCount': 1});
+      if (extractedSize < 1024 * 1024) {
+        await File(destPath).delete();
+        throw Exception('$targetName 文件大小异常 ($extractedSize 字节)，已拒绝');
+      }
+      if (!Platform.isWindows) {
+        await Process.run('chmod', ['+x', destPath]);
+      }
+    } finally {
+      await input.close();
     }
-    throw Exception('ZIP 中未找到 $targetName');
   }
 
   /// 验证已安装的 ffmpeg/ffprobe 是否可正常运行

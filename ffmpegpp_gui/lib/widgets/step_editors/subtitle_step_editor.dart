@@ -252,32 +252,48 @@ class _SubtitleStepEditorState extends State<SubtitleStepEditor>
 
   Widget _colorRow(String label, String key, ColorScheme cs) {
     final hex = p[key] as String? ?? '#FFFFFF';
-    return Row(
+    return Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 12,
+      runSpacing: 8,
       children: [
         Text(label, style: TextStyle(fontSize: 13, color: cs.onSurface)),
-        const Spacer(),
-        Text(
-          hex,
-          style: TextStyle(
-            fontSize: 12,
-            color: cs.onSurfaceVariant,
-            fontFamily: 'monospace',
-          ),
-        ),
-        const SizedBox(width: 8),
-        AppControl(
-          color: _hexToColor(hex),
-          borderRadius: BorderRadius.circular(6),
-          onTap: () => _pickColor(key),
-          child: Container(
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: cs.outline),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              hex,
+              style: TextStyle(
+                fontSize: 12,
+                color: cs.onSurfaceVariant,
+                fontFamily: 'monospace',
+              ),
             ),
-            child: const Icon(Icons.colorize, size: 14, color: Colors.white54),
-          ),
+            const SizedBox(width: 8),
+            Semantics(
+              label: zh ? '选择$label' : 'Choose $label',
+              button: true,
+              child: AppControl(
+                color: _hexToColor(hex),
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => _pickColor(key),
+                child: Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: cs.outline),
+                  ),
+                  child: const Icon(
+                    Icons.colorize,
+                    size: 20,
+                    color: Colors.white54,
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ],
     );

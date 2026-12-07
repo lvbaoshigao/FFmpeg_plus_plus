@@ -4,13 +4,15 @@ import 'package:material_ui/material_ui.dart';
 import '../models/models.dart';
 import '../services/ai_settings_validation.dart';
 import '../theme/app_control_size.dart';
+import '../theme/app_design_tokens.dart';
 import 'app_alert_dialog.dart';
 import 'app_card.dart';
 import 'app_slider.dart';
 import 'liquid_modality_pills.dart';
 import 'mobile_glass_pill.dart';
+import 'mobile_top_bar.dart';
 
-/// Page2.1 的模型编辑底部面板（替代旧的全屏 MobileModelSettingsPage）。
+/// 模型编辑表单：紧凑屏使用沉浸式全屏，宽屏保留底部面板。
 ///
 /// 字段与 AiModelEntry 的新增字段一一对应：
 /// 显示名称 / ID / 是否启用 / 上下文 / 最大输出 / 温度 / Top_P /
@@ -25,6 +27,9 @@ import 'mobile_glass_pill.dart';
 class ModelEditorSheet extends StatefulWidget {
   final AiModelEntry entry;
   final bool isNew;
+
+  /// Full-screen mobile form; its Scaffold owns safe areas and keyboard height.
+  final bool immersive;
   final int defaultContextWindow;
   final int defaultMaxTokens;
   final double defaultTemperature;
@@ -37,6 +42,7 @@ class ModelEditorSheet extends StatefulWidget {
     super.key,
     required this.entry,
     required this.isNew,
+    this.immersive = false,
     required this.defaultContextWindow,
     required this.defaultMaxTokens,
     required this.defaultTemperature,
@@ -57,6 +63,8 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
   );
   late final TextEditingController _id = TextEditingController(text: _entry.id);
   final FocusNode _idFocus = FocusNode();
+  final FocusNode _contextFocus = FocusNode();
+  final FocusNode _maxTokensFocus = FocusNode();
   late final TextEditingController _context = TextEditingController(
     text: _entry.contextWindow?.toString() ?? '',
   );
@@ -123,6 +131,8 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
     _displayName.dispose();
     _id.dispose();
     _idFocus.dispose();
+    _contextFocus.dispose();
+    _maxTokensFocus.dispose();
     _context.dispose();
     _maxTokens.dispose();
     super.dispose();
@@ -191,6 +201,7 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
     }
     if (_contextError != null || _maxTokensError != null) {
       setState(() => _showParameterErrors = true);
+      (_contextError != null ? _contextFocus : _maxTokensFocus).requestFocus();
       return;
     }
     _entry
@@ -231,6 +242,7 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
     final title = widget.isNew
         ? (widget.isZh ? '添加自定义模型' : 'Add custom model')
         : (widget.isZh ? '编辑模型' : 'Edit model');
+    if (widget.immersive) return _buildImmersive(title, scheme);
     const actionMinimum = WidgetStatePropertyAll(Size(48, 48));
     final cancelActionStyle = AppDialogAction.styleOf(
       context,
@@ -324,14 +336,7 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
                       keyboardDismissBehavior:
                           ScrollViewKeyboardDismissBehavior.onDrag,
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _buildDetails(),
-                          _buildCapabilities(),
-                          _buildAdvanced(scheme),
-                        ],
-                      ),
+                      child: _buildFields(scheme),
                     ),
                   ),
                   DecoratedBox(
@@ -395,6 +400,60 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
     );
   }
 
+  EdgeInsets get _fieldScrollPadding => EdgeInsets.fromLTRB(
+    AppDesignTokens.spacing24,
+    widget.immersive
+        ? ImmersiveTopBar.insetOf(context) + AppDesignTokens.spacing24
+        : AppDesignTokens.spacing24,
+    AppDesignTokens.spacing24,
+    AppDesignTokens.spacing24,
+  );
+
+  Widget _buildFields(ColorScheme scheme) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [_buildDetails(), _buildCapabilities(), _buildAdvanced(scheme)],
+  );
+
+  void _cancel() {
+    FocusScope.of(context).unfocus();
+    Navigator.of(context).maybePop();
+  }
+
+  Widget _buildImmersive(String title, ColorScheme scheme) => Scaffold(
+    key: const ValueKey('model_editor_sheet'),
+    backgroundColor: Colors.transparent,
+    resizeToAvoidBottomInset: true,
+    body: ImmersiveTopBar(
+      bar: MobileSubPageTopBar(
+        title: Semantics(header: true, child: Text(title)),
+        onBack: _cancel,
+        actions: [
+          MobileGlassPillAction(
+            key: const ValueKey('model_sheet_done'),
+            icon: Icons.check_rounded,
+            tooltip: widget.isZh ? '完成' : 'Done',
+            color: scheme.primary,
+            onTap: _done,
+          ),
+        ],
+      ),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          key: const ValueKey('model_sheet_scroll'),
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: EdgeInsets.fromLTRB(
+            AppDesignTokens.spacing16,
+            ImmersiveTopBar.insetOf(context) + AppDesignTokens.spacing12,
+            AppDesignTokens.spacing16,
+            AppDesignTokens.spacing24,
+          ),
+          child: _buildFields(scheme),
+        ),
+      ),
+    ),
+  );
+
   Widget _buildDetails() => _SheetSection(
     cardStyle: widget.cardStyle,
     title: widget.isZh ? '模型信息' : 'Model details',
@@ -406,6 +465,7 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
         key: const ValueKey('model_sheet_display_name'),
         label: widget.isZh ? '显示名称' : 'Display name',
         controller: _displayName,
+        scrollPadding: _fieldScrollPadding,
         hint: widget.isZh ? '例如 GPT-6' : 'e.g. GPT-6',
         helper: widget.isZh
             ? '选填，留空时显示模型 ID'
@@ -415,6 +475,7 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
         key: const ValueKey('model_sheet_id'),
         label: widget.isZh ? '模型 ID' : 'Model ID',
         controller: _id,
+        scrollPadding: _fieldScrollPadding,
         focusNode: _idFocus,
         hint: 'gpt-6',
         helper: widget.isZh ? '必填，与供应商提供的标识一致；同一提供商内不可重复。' : 'Required. Use the provider’s exact identifier; it must be unique here.',
@@ -488,6 +549,8 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
           key: const ValueKey('model_sheet_context'),
           label: widget.isZh ? '上下文' : 'Context',
           controller: _context,
+          scrollPadding: _fieldScrollPadding,
+          focusNode: _contextFocus,
           keyboardType: TextInputType.number,
           error: _showParameterErrors ? _contextError : null,
           hint: widget.defaultContextWindow.toString(),
@@ -500,6 +563,8 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
           key: const ValueKey('model_sheet_max_tokens'),
           label: widget.isZh ? '最大输出' : 'Max output',
           controller: _maxTokens,
+          scrollPadding: _fieldScrollPadding,
+          focusNode: _maxTokensFocus,
           keyboardType: TextInputType.number,
           error: _showParameterErrors ? _maxTokensError : null,
           hint: widget.defaultMaxTokens.toString(),
@@ -595,6 +660,7 @@ class _SheetSection extends StatelessWidget {
           ),
           AppCard(
             style: cardStyle,
+            surfaceStyle: GlassSurfaceStyle.solid,
             radius: 20,
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -741,6 +807,7 @@ class _SheetTextField extends StatelessWidget {
   final TextInputType? keyboardType;
   final FocusNode? focusNode;
   final ValueChanged<String>? onChanged;
+  final EdgeInsets scrollPadding;
 
   const _SheetTextField({
     super.key,
@@ -752,6 +819,7 @@ class _SheetTextField extends StatelessWidget {
     this.keyboardType,
     this.focusNode,
     this.onChanged,
+    this.scrollPadding = const EdgeInsets.all(AppDesignTokens.spacing24),
   });
 
   @override
@@ -777,7 +845,7 @@ class _SheetTextField extends StatelessWidget {
               onChanged: onChanged,
               style: theme.textTheme.bodyLarge,
               textAlignVertical: TextAlignVertical.center,
-              scrollPadding: const EdgeInsets.all(24),
+              scrollPadding: scrollPadding,
               decoration: InputDecoration(
                 hintText: hint,
                 hintStyle: theme.textTheme.bodyMedium?.copyWith(

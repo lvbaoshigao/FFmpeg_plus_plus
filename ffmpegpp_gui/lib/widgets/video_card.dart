@@ -159,51 +159,63 @@ class VideoCard extends StatelessWidget {
                     : null,
               ),
               Builder(
-                builder: (buttonContext) => IconButton(
-                  constraints: const BoxConstraints(
-                    minWidth: AppDesignTokens.minimumTouchTarget,
-                    minHeight: AppDesignTokens.minimumTouchTarget,
-                  ),
-                  visualDensity: VisualDensity.standard,
-                  tooltip: s.isZh ? '更多' : 'More',
-                  icon: AppIcon(Icons.more_vert, size: 20, color: clr),
-                  onPressed: () {
-                    final box = buttonContext.findRenderObject() as RenderBox;
-                    final origin = box.localToGlobal(Offset.zero);
-                    showAnimatedMenu<String>(
-                      context: buttonContext,
-                      position: Offset(origin.dx, origin.dy + box.size.height),
-                      width: 200,
-                      items: [
-                        AnimatedMenuEntry<String>(
-                          value: 'apply_library',
-                          child: Row(
-                            children: [
-                              const AppIcon(Icons.tune, size: 16),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  s.isZh
-                                      ? '应用配置库'
-                                      : 'Apply saved configuration',
-                                ),
-                              ),
-                            ],
-                          ),
+                builder: (buttonContext) {
+                  BuildContext? iconContext;
+                  return IconButton(
+                    constraints: const BoxConstraints(
+                      minWidth: AppDesignTokens.minimumTouchTarget,
+                      minHeight: AppDesignTokens.minimumTouchTarget,
+                    ),
+                    visualDensity: VisualDensity.standard,
+                    tooltip: s.isZh ? '更多' : 'More',
+                    icon: Builder(
+                      builder: (context) {
+                        iconContext = context;
+                        return AppIcon(Icons.more_vert, size: 20, color: clr);
+                      },
+                    ),
+                    onPressed: () {
+                      final box = buttonContext.findRenderObject() as RenderBox;
+                      final origin = box.localToGlobal(Offset.zero);
+                      showAnimatedMenu<String>(
+                        context: buttonContext,
+                        position: Offset(
+                          origin.dx,
+                          origin.dy + box.size.height,
                         ),
-                      ],
-                    ).then((action) {
-                      if (action == 'apply_library' && buttonContext.mounted) {
-                        final state = buttonContext.read<AppState>();
-                        showApplySavedConfig(
-                          buttonContext,
-                          state,
-                          state.videoById(video.id) ?? video,
-                        );
-                      }
-                    });
-                  },
-                ),
+                        sourceContext: iconContext,
+                        items: [
+                          AnimatedMenuEntry<String>(
+                            value: 'apply_library',
+                            child: Row(
+                              children: [
+                                const AppIcon(Icons.tune, size: 16),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    s.isZh
+                                        ? '应用配置库'
+                                        : 'Apply saved configuration',
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ).then((action) {
+                        if (action == 'apply_library' &&
+                            buttonContext.mounted) {
+                          final state = buttonContext.read<AppState>();
+                          showApplySavedConfig(
+                            buttonContext,
+                            state,
+                            state.videoById(video.id) ?? video,
+                          );
+                        }
+                      });
+                    },
+                  );
+                },
               ),
               IconButton(
                 constraints: const BoxConstraints(

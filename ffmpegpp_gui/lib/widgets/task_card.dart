@@ -23,6 +23,50 @@ import 'app_slider.dart';
 import 'polygon_morph_loader.dart';
 import 'toast.dart';
 
+ButtonStyle _taskActionStyle(
+  ColorScheme scheme, {
+  bool emphasized = false,
+  bool danger = false,
+}) => AppControlStyle.buttonStyle(scheme, emphasized: emphasized).copyWith(
+  foregroundColor: emphasized
+      ? null
+      : WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.disabled)
+              ? scheme.onSurface.withValues(alpha: 0.38)
+              : danger
+              ? scheme.error
+              : scheme.onSurface,
+        ),
+  minimumSize: const WidgetStatePropertyAll(Size(44, 44)),
+  padding: const WidgetStatePropertyAll(
+    EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+  ),
+  visualDensity: VisualDensity.standard,
+);
+
+Widget _taskAction(
+  ColorScheme scheme, {
+  Key? key,
+  required IconData icon,
+  required String label,
+  required VoidCallback onPressed,
+  bool emphasized = false,
+  bool danger = false,
+}) => TextButton(
+  key: key,
+  style: _taskActionStyle(scheme, emphasized: emphasized, danger: danger),
+  onPressed: onPressed,
+  child: Row(
+    mainAxisSize: MainAxisSize.min,
+    mainAxisAlignment: MainAxisAlignment.center,
+    children: [
+      AppIcon(icon, size: 18),
+      const SizedBox(width: 8),
+      Flexible(child: Text(label, textAlign: TextAlign.center)),
+    ],
+  ),
+);
+
 /// 后端流水线步骤 action → 本地化名称。
 /// 详细进度（节点圆圈、tooltip）不再直接展示英文 action 名。
 String taskActionLabel(String action, bool zh) => switch (action) {
@@ -207,114 +251,65 @@ class TaskCard extends StatelessWidget {
                           constraints.maxWidth / textScale < 560;
                       final actions = <Widget>[
                         if (task.status == TaskStatus.pending)
-                          IconButton(
-                            icon: AppIcon(
-                              Icons.play_circle_filled,
-                              color: scheme.primary,
-                              size: 22,
-                            ),
-                            tooltip: s.startProcessing,
+                          _taskAction(
+                            scheme,
+                            key: ValueKey('start-task-${task.id}'),
+                            icon: Icons.play_arrow,
+                            label: s.startProcessing,
+                            emphasized: true,
                             onPressed: () => context
                                 .read<AppState>()
                                 .processSingleTask(task.id),
                           ),
-                        // 运行中的任务：暂停 + 停止。两个都是紧凑文字按钮，
-                        // 窄卡片或大字号时单独换行，避免挤掉文件名和状态。
-                        // 暂停走真实的进程冻结（见 AppState.pauseTask）：如果当前
-                        // 没有可冻结的进程，按钮会给出失败提示而不是假装暂停。
                         if (task.status == TaskStatus.processing)
-                          TextButton.icon(
-                            icon: const AppIcon(Icons.pause, size: 14),
-                            label: Text(
-                              s.isZh ? '暂停' : 'Pause',
-                              style: const TextStyle(fontSize: 11),
-                            ),
+                          _taskAction(
+                            scheme,
+                            icon: Icons.pause,
+                            label: s.isZh ? '暂停' : 'Pause',
                             onPressed: () => _togglePause(context),
-                            style: TextButton.styleFrom(
-                              foregroundColor: scheme.sem.info,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                              ),
-                              minimumSize: const Size(44, 44),
-                            ),
                           ),
                         if (task.status == TaskStatus.paused)
-                          TextButton.icon(
-                            icon: const AppIcon(Icons.play_arrow, size: 14),
-                            label: Text(
-                              s.isZh ? '继续' : 'Resume',
-                              style: const TextStyle(fontSize: 11),
-                            ),
+                          _taskAction(
+                            scheme,
+                            icon: Icons.play_arrow,
+                            label: s.isZh ? '继续' : 'Resume',
                             onPressed: () => _togglePause(context),
-                            style: TextButton.styleFrom(
-                              foregroundColor: scheme.sem.success,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                              ),
-                              minimumSize: const Size(44, 44),
-                            ),
                           ),
                         if (task.status == TaskStatus.processing ||
                             task.status == TaskStatus.paused)
-                          TextButton.icon(
-                            icon: const AppIcon(Icons.stop, size: 14),
-                            label: Text(
-                              s.isZh ? '停止' : 'Stop',
-                              style: const TextStyle(fontSize: 11),
-                            ),
+                          _taskAction(
+                            scheme,
+                            icon: Icons.stop,
+                            label: s.isZh ? '停止' : 'Stop',
+                            danger: true,
                             onPressed: () =>
                                 context.read<AppState>().cancelTask(task.id),
-                            style: TextButton.styleFrom(
-                              foregroundColor: scheme.error,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                              ),
-                              minimumSize: const Size(44, 44),
-                            ),
                           ),
                         if (task.status == TaskStatus.completed &&
                             task.outputOutcome != TaskOutputOutcome.none &&
                             task.outputPath.isNotEmpty) ...[
-                          IconButton(
-                            icon: const AppIcon(Icons.folder_open, size: 18),
-                            tooltip: s.qOpenFolder,
+                          _taskAction(
+                            scheme,
+                            icon: Icons.folder_open,
+                            label: s.qOpenFolder,
                             onPressed: () => ShellOpen.reveal(task.outputPath),
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(
-                              minWidth: 48,
-                              minHeight: 48,
-                            ),
                           ),
-                          IconButton(
-                            icon: const AppIcon(
-                              Icons.play_circle_outline,
-                              size: 18,
-                            ),
-                            tooltip: s.qOpenFile,
+                          _taskAction(
+                            scheme,
+                            icon: Icons.play_circle_outline,
+                            label: s.qOpenFile,
                             onPressed: () => ShellOpen.path(task.outputPath),
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(
-                              minWidth: 48,
-                              minHeight: 48,
-                            ),
                           ),
                         ],
                         if (task.status == TaskStatus.cancelled ||
                             task.status == TaskStatus.failed)
-                          IconButton(
-                            icon: AppIcon(
-                              Icons.delete_outline,
-                              size: 18,
-                              color: scheme.error,
-                            ),
-                            tooltip: s.isZh ? '移除任务' : 'Remove task',
+                          _taskAction(
+                            scheme,
+                            icon: Icons.delete_outline,
+                            label: s.isZh ? '移除任务' : 'Remove task',
+                            danger: true,
                             onPressed: () =>
                                 context.read<AppState>().removeTask(task.id),
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(
-                              minWidth: 48,
-                              minHeight: 48,
-                            ),
                           ),
                       ];
                       return Column(
@@ -582,11 +577,12 @@ class TaskCard extends StatelessWidget {
         ),
         actions: [
           TextButton(
+            style: _taskActionStyle(scheme),
             onPressed: () => Navigator.pop(dCtx),
             child: Text(s.cancel),
           ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: scheme.error),
+          TextButton(
+            style: _taskActionStyle(scheme, danger: true),
             onPressed: () {
               Navigator.pop(dCtx);
               context.read<AppState>().removeTask(task.id);
@@ -1622,8 +1618,14 @@ class _FileInfoPanel extends StatelessWidget {
   }) => IconButton(
     icon: AppIcon(icon, size: 16),
     tooltip: tooltip,
-    color: scheme.primary,
-    visualDensity: VisualDensity.compact,
+    style: AppControlStyle.buttonStyle(scheme, icon: true).copyWith(
+      foregroundColor: WidgetStateProperty.resolveWith(
+        (states) => scheme.onSurface.withValues(
+          alpha: states.contains(WidgetState.disabled) ? 0.38 : 1,
+        ),
+      ),
+    ),
+    visualDensity: VisualDensity.standard,
     padding: EdgeInsets.zero,
     constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
     onPressed: enabled ? onTap : null,
@@ -2060,13 +2062,7 @@ class _CopyButton extends StatelessWidget {
       context.select<AppState, String>((st) => st.config.language),
     );
     return TextButton.icon(
-      style: TextButton.styleFrom(
-        foregroundColor: scheme.primary,
-        visualDensity: VisualDensity.compact,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        minimumSize: Size.zero,
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      ),
+      style: _taskActionStyle(scheme),
       onPressed: () {
         Clipboard.setData(ClipboardData(text: text));
         showToast(context, s.qCopied, type: ToastType.success);

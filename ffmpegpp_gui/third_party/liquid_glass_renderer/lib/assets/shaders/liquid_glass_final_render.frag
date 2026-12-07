@@ -41,12 +41,13 @@ void main() {
     
     vec2 screenUV = vec2(fragCoord.x / uSize.x, fragCoord.y / uSize.y);        
         
-    #ifdef IMPELLER_TARGET_OPENGLES
+    // Newer Impeller GLES textures are already top-down; only legacy engines flip.
+    #if defined(IMPELLER_TARGET_OPENGLES) && !defined(IMPELLER_OPENGLES_UNFLIPPED_DEPRECATED)
         screenUV.y = 1.0 - screenUV.y;
     #endif
 
     vec2 geometryUV = (fragCoord - uGeometryOffset) / uGeometrySize;
-    #ifdef IMPELLER_TARGET_OPENGLES
+    #if defined(IMPELLER_TARGET_OPENGLES) && !defined(IMPELLER_OPENGLES_UNFLIPPED_DEPRECATED)
         geometryUV.y = 1.0 - geometryUV.y;
     #endif
 
@@ -67,7 +68,7 @@ void main() {
     
     vec2 invUSize = 1.0 / uSize;
     vec2 sampleOffset = displacement * invUSize;
-    #ifdef IMPELLER_TARGET_OPENGLES
+    #if defined(IMPELLER_TARGET_OPENGLES) && !defined(IMPELLER_OPENGLES_UNFLIPPED_DEPRECATED)
         // Geometry vectors use downwards screen Y; the sampled texture was
         // flipped above. Transform the vector as well as the sample origin.
         sampleOffset.y = -sampleOffset.y;

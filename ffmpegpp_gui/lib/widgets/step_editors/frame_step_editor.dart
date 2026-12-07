@@ -170,7 +170,7 @@ class _FrameStepEditorState extends State<FrameStepEditor> with StepEditorState<
               _notifyChanged();
               _generatePreview();
             },
-            style: const ButtonStyle(visualDensity: VisualDensity.compact),
+            style: ButtonStyle(visualDensity: editorControlDensity),
           ),
         ),
         const SizedBox(height: 8),
@@ -241,13 +241,11 @@ class _FrameStepEditorState extends State<FrameStepEditor> with StepEditorState<
         )),
       ]),
       const SizedBox(height: 8),
-      Row(children: [
+      Wrap(spacing: 8, runSpacing: 8, children: [
         FilledButton.tonalIcon(onPressed: () => _updateTime((time - 1 / 30).clamp(0, dur)),
           icon: const Icon(Icons.skip_previous, size: 16), label: Text(zh ? '上一帧' : 'Prev', style: const TextStyle(fontSize: 12))),
-        const SizedBox(width: 8),
         FilledButton.tonalIcon(onPressed: () => _updateTime((time + 1 / 30).clamp(0, dur)),
           icon: const Icon(Icons.skip_next, size: 16), label: Text(zh ? '下一帧' : 'Next', style: const TextStyle(fontSize: 12))),
-        const SizedBox(width: 8),
         FilledButton.tonalIcon(onPressed: _generatePreview,
           icon: const Icon(Icons.refresh, size: 16), label: Text(zh ? '刷新' : 'Refresh', style: const TextStyle(fontSize: 12))),
       ]),

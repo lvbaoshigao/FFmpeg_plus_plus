@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import '../models/quick_config.dart';
+import 'bounded_data.dart';
 
 /// 快捷配置 (Quick Config) 的本地存储服务。
 ///
@@ -10,6 +11,8 @@ import '../models/quick_config.dart';
 ///   `<dir>/quick_configs/<id>.fppq.json`
 class QuickConfigStorage {
   QuickConfigStorage._();
+
+  static const _maxConfigBytes = 16 * 1024 * 1024;
 
   static final String _sep = Platform.pathSeparator;
   static Future<void> _pending = Future<void>.value();
@@ -64,7 +67,7 @@ class QuickConfigStorage {
       await for (final entity in dir.list()) {
         if (entity is! File || !entity.path.endsWith('.fppq.json')) continue;
         try {
-          final json = jsonDecode(await entity.readAsString()) as Map<String, dynamic>;
+          final json = jsonDecode(await readBoundedText(entity, maxBytes: _maxConfigBytes)) as Map<String, dynamic>;
           // [FIX L-8] 以文件名为权威 id 来源：文件名去掉扩展名即 id。
           // 文件内容里的 id 若被篡改，统一以文件名为准，避免 save 写到别的文件
           // 产生孤儿文件 + 列表重复项；保证「加载 → 再保存」写回同一文件。
@@ -86,7 +89,7 @@ class QuickConfigStorage {
   /// 保存调用时的快照。写入或替换失败会向调用方抛出，旧文件不预先删除。
   static Future<void> save(QuickConfig cfg) async {
     final id = cfg.id;
-    final contents = const JsonEncoder.withIndent('  ').convert(cfg.toJson());
+    final contents = encodeBoundedJson(cfg.toJson(), maxBytes: _maxConfigBytes, indent: '  ');
     await _serialize(() async {
       final target = await _fileFor(id);
       final staging = await target.parent.createTemp('.quick-config-');
@@ -99,7 +102,7 @@ class QuickConfigStorage {
           await temporary.writeAsString(contents, flush: true);
         }
         // Never replace the destination with a truncated or altered write.
-        if (await temporary.readAsString() != contents) {
+        if (await readBoundedText(temporary, maxBytes: _maxConfigBytes) != contents) {
           throw const FileSystemException('Incomplete quick configuration write');
         }
         await temporary.rename(target.path);

@@ -97,7 +97,8 @@ float px(float v) { return v / R.y; }
 #define UV_PER_PX vec2(R.y / max(R.x, 1.0), 1.0)
 vec4 rawBg(vec2 uv) {
   vec2 sampleUv = clamp(uv, 0.0, 1.0);
-#ifdef IMPELLER_TARGET_OPENGLES
+// Newer Impeller GLES textures are already top-down; only legacy engines flip.
+#if defined(IMPELLER_TARGET_OPENGLES) && !defined(IMPELLER_OPENGLES_UNFLIPPED_DEPRECATED)
   sampleUv.y = 1.0 - sampleUv.y;
 #endif
   return texture(u_texture_input, sampleUv);

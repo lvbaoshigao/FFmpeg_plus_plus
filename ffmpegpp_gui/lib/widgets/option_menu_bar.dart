@@ -17,6 +17,7 @@ import '../theme/app_text_scale.dart';
 import '../theme/mobile_visual_theme.dart';
 import 'app_icon.dart';
 import 'app_menu_transition.dart';
+import 'app_menu_morph_surface.dart';
 import 'liquid_glass_fallback.dart';
 import 'mobile_bottom_nav.dart' show appNavigationGlassSettingsOf;
 
@@ -119,8 +120,6 @@ Widget optionMenuPanel({
     final opaqueFallback = highContrast || accessibility.reduceTransparency;
     final effectsReduced =
         opaqueFallback ||
-        MediaQuery.disableAnimationsOf(context) ||
-        accessibility.reduceMotion ||
         (isMobilePlatform && mobileGlassEffectsReducedOf(context));
     final palette = context.select<AppState?, ({bool follow, bool themed})>(
       (state) => (
@@ -150,46 +149,69 @@ Widget optionMenuPanel({
         : tint.withAlpha(255);
     final menuRadius = _effectiveMenuRadius(context, appearance, radius);
     final corners = BorderRadius.circular(menuRadius);
-    Widget panel = Material(
-      color: fill,
-      child: DecoratedBox(
-        position: DecorationPosition.foreground,
-        decoration: ShapeDecoration(
-          shape: RoundedSuperellipseBorder(
-            borderRadius: corners,
-            side: BorderSide(
-              color: highContrast
-                  ? AppDesignTokens.separator(
-                      scheme.brightness,
-                      highContrast: true,
-                    )
-                  : scheme.outlineVariant.withValues(alpha: 0.5),
-              width: highContrast ? 1.5 : 0.6,
-            ),
-          ),
-        ),
-        child: child,
-      ),
+    final border = BorderSide(
+      color: highContrast
+          ? AppDesignTokens.separator(scheme.brightness, highContrast: true)
+          : scheme.outlineVariant.withValues(alpha: 0.5),
+      width: highContrast ? 1.5 : 0.6,
+    );
+    final foreground = Opacity(
+      key: const ValueKey('app-menu-foreground'),
+      opacity: AppMenuRevealScope.contentOpacityOf(context),
+      child: child,
     );
     final sigma = glassRequested && !effectsReduced && liveGlass
         ? tunedGlassSigma(frosted ? 18 : 12, tuning)
         : 0.0;
-    if (liquid && liveGlass && !effectsReduced) {
-      panel = lg.GlassContainer(
-        shape: lg.LiquidRoundedSuperellipse(borderRadius: menuRadius),
-        settings: appNavigationGlassSettingsOf(context, tuning: tuning)
-            .copyWith(
-              blur: sigma,
-              glassColor: Colors.transparent,
-              frostOpacity: 0,
-            ),
-        quality: lg.GlassQuality.standard,
-        useOwnLayer: true,
-        child: panel,
+    Widget material(Widget content, {bool drawRim = true}) {
+      Widget result = Material(
+        color: fill,
+        child: drawRim
+            ? DecoratedBox(
+                position: DecorationPosition.foreground,
+                decoration: ShapeDecoration(
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: corners,
+                    side: border,
+                  ),
+                ),
+                child: content,
+              )
+            : content,
       );
-    } else if (sigma > 0) {
-      panel = BackdropFilter(filter: cachedGlassBlur(sigma), child: panel);
+      if (liquid && liveGlass && !effectsReduced) {
+        result = lg.GlassContainer(
+          shape: lg.LiquidRoundedSuperellipse(borderRadius: menuRadius),
+          settings: appNavigationGlassSettingsOf(context, tuning: tuning)
+              .copyWith(
+                blur: sigma,
+                glassColor: Colors.transparent,
+                frostOpacity: 0,
+              ),
+          quality: lg.GlassQuality.standard,
+          useOwnLayer: true,
+          child: result,
+        );
+      } else if (sigma > 0) {
+        result = BackdropFilter(filter: cachedGlassBlur(sigma), child: result);
+      }
+      return result;
     }
+
+    final motion = AppMenuRevealScope.maybeOf(context);
+    if (motion?.sourceRectForSize != null) {
+      return AppMenuMorphSurface(
+        key: const ValueKey('app-menu-panel'),
+        time: motion!.time,
+        sourceRectForSize: motion.sourceRectForSize!,
+        radius: menuRadius,
+        border: border,
+        shadowColor: Colors.black.withValues(alpha: dark ? 0.20 : 0.10),
+        surface: material(const SizedBox.expand(), drawRim: false),
+        child: Material(type: MaterialType.transparency, child: foreground),
+      );
+    }
+    final panel = material(foreground);
     return DecoratedBox(
       key: const ValueKey('app-menu-panel'),
       decoration: BoxDecoration(
@@ -686,12 +708,14 @@ class _MenuWidthCache<T> {
   Object? _environment;
   List<OptionItem<T>> _items = [];
   int _selectedIndex = -1;
+  bool _selectionMenu = true;
   double _width = 64;
 
   double measure(
     BuildContext context,
     List<OptionItem<T>> items, {
     int selectedIndex = -1,
+    bool selectionMenu = true,
   }) {
     final media = MediaQuery.of(context);
     final systemScale = AppTextScale.systemScaleOf(context)
@@ -711,6 +735,7 @@ class _MenuWidthCache<T> {
     final environment = (base, direction, locale, scaler, overrides);
     if (_environment == environment &&
         _selectedIndex == selectedIndex &&
+        _selectionMenu == selectionMenu &&
         _sameOptionItems(_items, items)) {
       return _width;
     }
@@ -732,7 +757,8 @@ class _MenuWidthCache<T> {
       final item = items[i];
       // Selection slot + horizontal padding; optional symbols occupy the end.
       final chrome =
-          62.0 + (item.icon != null || item.leading != null ? 40 : 0);
+          (selectionMenu ? 62.0 : 32.0) +
+          (item.icon != null || item.leading != null ? 40 : 0);
       width = math.max(
         width,
         chrome +
@@ -757,6 +783,7 @@ class _MenuWidthCache<T> {
     _environment = environment;
     _items = List.of(items);
     _selectedIndex = selectedIndex;
+    _selectionMenu = selectionMenu;
     return _width = width.ceilToDouble();
   }
 }
@@ -854,7 +881,7 @@ class OptionMenuBar<T> extends StatefulWidget {
     this.leadingIcon,
     this.leadingWidget,
     this.expandable = true,
-    this.expand = true,
+    this.expand = false,
     this.triggerHeight = 38,
     this.searchable = false,
     this.searchHint,
@@ -882,6 +909,8 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
 
   /// Measure the actual trigger, not the wider settings slot around it.
   final GlobalKey _triggerKey = GlobalKey();
+  final GlobalKey _sourceIconKey = GlobalKey();
+  Rect? _sourceRectInTrigger;
   final FocusNode _triggerFocus = FocusNode(debugLabel: 'Option menu trigger');
   final _panelFocus = FocusNode(debugLabel: 'Option menu choices');
   final _searchFocus = FocusNode(debugLabel: 'Option menu search');
@@ -1023,6 +1052,19 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
   /// 展开浮层（箭头旋转动画由 _expanded 驱动，浮层本身由 _ovCtrl 驱动）。
   void _open() {
     if (!widget.enabled || widget.items.isEmpty || _afterClose != null) return;
+    // Capture cross-tree geometry at the interaction boundary, never during
+    // RenderAppMenuMorphSurface.performLayout. Keep the source relative to the
+    // trigger so a linked overlay can follow later scroll/layout translations.
+    final triggerContext = _triggerKey.currentContext;
+    final triggerObject = triggerContext?.findRenderObject();
+    _sourceRectInTrigger =
+        appMenuRectInAncestorOf(
+          _sourceIconKey.currentContext,
+          triggerContext,
+        ) ??
+        (triggerObject is RenderBox && triggerObject.hasSize
+            ? Offset.zero & triggerObject.size
+            : null);
     final wasShowing = _portal.isShowing;
     _portal.show();
     if (!wasShowing) {
@@ -1375,13 +1417,16 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
                             ),
                           ),
                           const SizedBox(width: 4),
-                          AppIcon(
-                            Icons.unfold_more_rounded,
-                            key: const ValueKey('app-menu-chevrons'),
-                            size: 16,
-                            color: enabled
-                                ? scheme.onSurfaceVariant
-                                : foreground,
+                          KeyedSubtree(
+                            key: _sourceIconKey,
+                            child: AppIcon(
+                              Icons.unfold_more_rounded,
+                              key: const ValueKey('app-menu-chevrons'),
+                              size: 16,
+                              color: enabled
+                                  ? scheme.onSurfaceVariant
+                                  : foreground,
+                            ),
                           ),
                         ],
                       ),
@@ -1533,11 +1578,9 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
       widget.items,
       selectedIndex: _selectedIndex(widget.items),
     );
-    final anchorWidth = math.min(_triggerBox?.size.width ?? 0, 220.0);
-    final desired = math.max(
-      anchorWidth,
-      math.max(widget.searchable ? 240.0 : 168.0, contentWidth),
-    );
+    // Trigger width expresses its selected value, not the menu's content.
+    // A full-width form must not inflate a short list to a 220px platter.
+    final desired = math.max(widget.searchable ? 200.0 : 44.0, contentWidth);
     return math.min(desired, math.min(360.0, maxWidth));
   }
 
@@ -1564,6 +1607,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
     final bottomStart = rtl ? Alignment.bottomRight : Alignment.bottomLeft;
     final ro = _triggerBox;
     final hasBox = ro is RenderBox && ro.hasSize;
+    final triggerSize = hasBox ? ro.size : Size.zero;
     final triggerTop = hasBox ? ro.localToGlobal(Offset.zero).dy : 0.0;
     final triggerBottom = triggerTop + (hasBox ? ro.size.height : 0.0);
     final safeTop = media.padding.top + 8;
@@ -1587,6 +1631,15 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
       openUp ? above : below,
     );
     final panelDy = openUp ? aboveEnd - triggerTop : belowStart - triggerBottom;
+    final panelWidth = _panelWidth(overlayContext);
+    final panelDx = _panelDx(overlayContext, panelWidth);
+    final anchorX = hasBox
+        ? (rtl ? panelWidth - ro.size.width / 2 : ro.size.width / 2) - panelDx
+        : panelWidth / 2;
+    final motionAlignment = Alignment(
+      (2 * anchorX / panelWidth - 1).clamp(-1.0, 1.0),
+      openUp ? 1 : -1,
+    );
     final items = _visibleItems;
     // Keep one search field in the same element position when the IME opens.
     // A separate, bounded scroll area prevents tiny viewports from overflowing.
@@ -1676,14 +1729,11 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
               showWhenUnlinked: false,
               targetAnchor: openUp ? topStart : bottomStart,
               followerAnchor: openUp ? bottomStart : topStart,
-              offset: Offset(
-                _panelDx(overlayContext, _panelWidth(overlayContext)),
-                panelDy,
-              ),
+              offset: Offset(panelDx, panelDy),
               child: Align(
                 alignment: openUp ? bottomStart : topStart,
                 child: SizedBox(
-                  width: _panelWidth(overlayContext),
+                  width: panelWidth,
                   child: Focus(
                     // 搜索模式下焦点归搜索框，这里只负责 Esc / 方向键兜底
                     focusNode: _panelFocus,
@@ -1695,7 +1745,18 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
                     child: AppMenuTransition(
                       animation: _ovCtrl,
                       reduceMotion: _reduceMotion,
-                      alignment: openUp ? bottomStart : topStart,
+                      alignment: motionAlignment,
+                      sourceRectForSize: (size) {
+                        final source = _sourceRectInTrigger;
+                        if (source == null) return Rect.zero;
+                        final panelOffset = Offset(
+                          (rtl ? triggerSize.width - panelWidth : 0) + panelDx,
+                          openUp
+                              ? panelDy - size.height
+                              : triggerSize.height + panelDy,
+                        );
+                        return source.shift(-panelOffset);
+                      },
                       child: panel,
                     ),
                   ),
@@ -1935,6 +1996,9 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
   final OverlayPortalController _portal = OverlayPortalController();
   final LayerLink _link = LayerLink();
   final _menuWidthCache = _MenuWidthCache<T>();
+  final GlobalKey _triggerKey = GlobalKey();
+  final GlobalKey _sourceIconKey = GlobalKey();
+  Rect? _sourceRectInTrigger;
   bool _expanded = false;
   bool _reduceMotion = false;
 
@@ -2021,6 +2085,18 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
 
   void _open() {
     if (_afterClose != null || widget.items.isEmpty) return;
+    // Read the icon/trigger relationship while handling the tap, not from the
+    // render surface layout callback below.
+    final triggerContext = _triggerKey.currentContext;
+    final triggerObject = triggerContext?.findRenderObject();
+    _sourceRectInTrigger =
+        appMenuRectInAncestorOf(
+          _sourceIconKey.currentContext,
+          triggerContext,
+        ) ??
+        (triggerObject is RenderBox && triggerObject.hasSize
+            ? Offset.zero & triggerObject.size
+            : null);
     _portal.show();
     setState(() {
       _expanded = true;
@@ -2095,6 +2171,7 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
     return withoutAppTextScale(
       context,
       CompositedTransformTarget(
+        key: _triggerKey,
         link: _link,
         child: OverlayPortal(
           controller: _portal,
@@ -2121,6 +2198,7 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
                   child: Center(
                     child: AppIcon(
                       widget.icon,
+                      key: _sourceIconKey,
                       size: widget.iconSize,
                       color: _expanded
                           ? scheme.primary
@@ -2160,12 +2238,17 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
       widget.menuWidth ??
           math.min(
             360.0,
-            _menuWidthCache.measure(overlayContext, widget.items),
+            _menuWidthCache.measure(
+              overlayContext,
+              widget.items,
+              selectionMenu: false,
+            ),
           ),
       bounds.$2 - bounds.$1,
     );
     final ro = context.findRenderObject();
     final hasBox = ro is RenderBox && ro.hasSize;
+    final triggerSize = hasBox ? ro.size : Size.zero;
     final triggerTop = hasBox ? ro.localToGlobal(Offset.zero).dy : 0.0;
     final triggerBottom = triggerTop + (hasBox ? ro.size.height : 0.0);
     final safeTop = media.padding.top + 8;
@@ -2189,6 +2272,14 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
       openUp ? above : below,
     );
     final panelDy = openUp ? aboveEnd - triggerTop : belowStart - triggerBottom;
+    final panelDx = _panelDx(overlayContext, width);
+    final anchorX = hasBox
+        ? (rtl ? ro.size.width / 2 : width - ro.size.width / 2) - panelDx
+        : width / 2;
+    final motionAlignment = Alignment(
+      (2 * anchorX / width - 1).clamp(-1.0, 1.0),
+      openUp ? 1 : -1,
+    );
     final tuning = glassTuningOf(overlayContext);
     final defaultAppearance = AppSurfaceTheme.of(overlayContext).menuAppearance;
     final appearance = MediaQuery.highContrastOf(overlayContext)
@@ -2246,7 +2337,7 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
               showWhenUnlinked: false,
               targetAnchor: openUp ? topEnd : bottomEnd,
               followerAnchor: openUp ? bottomEnd : topEnd,
-              offset: Offset(_panelDx(overlayContext, width), panelDy),
+              offset: Offset(panelDx, panelDy),
               child: Align(
                 alignment: openUp ? bottomEnd : topEnd,
                 child: SizedBox(
@@ -2255,7 +2346,18 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
                   child: AppMenuTransition(
                     animation: _ctrl,
                     reduceMotion: _reduceMotion,
-                    alignment: openUp ? bottomEnd : topEnd,
+                    alignment: motionAlignment,
+                    sourceRectForSize: (size) {
+                      final source = _sourceRectInTrigger;
+                      if (source == null) return Rect.zero;
+                      final panelOffset = Offset(
+                        (rtl ? 0 : triggerSize.width - width) + panelDx,
+                        openUp
+                            ? panelDy - size.height
+                            : triggerSize.height + panelDy,
+                      );
+                      return source.shift(-panelOffset);
+                    },
                     child: Focus(
                       focusNode: _panelFocus,
                       autofocus: true,

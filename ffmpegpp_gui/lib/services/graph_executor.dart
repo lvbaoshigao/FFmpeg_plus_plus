@@ -519,6 +519,32 @@ class GraphExecutor {
 
     if (errors.isNotEmpty) return errors;
 
+    // A long chain followed by many outputs is valid, but each output plan
+    // copies the whole chain. Count those copies before constructing any plans.
+    // The validated data graph has at most one input per node, so reverse
+    // topological output counts give the aggregate size without retaining paths.
+    const maxPlanNodeReferences = 100000;
+    final downstreamOutputs = <String, int>{};
+    var planNodeReferences = 0;
+    for (final id in pending.reversed) {
+      final node = index.nodesById[id]!;
+      if (node.isGate) continue;
+      var outputs = node.type == PipelineStepType.output ? 1 : 0;
+      for (final edge in
+          index.dataOutgoing[id] ?? const <PipelineConnection>[]) {
+        outputs += downstreamOutputs[edge.toNodeId] ?? 0;
+      }
+      downstreamOutputs[id] = outputs;
+      if (node.type != PipelineStepType.start &&
+          node.type != PipelineStepType.output) {
+        planNodeReferences += outputs;
+        if (planNodeReferences > maxPlanNodeReferences) {
+          errors.add('执行计划过大，请减少输出分支或拆分节点图');
+          return errors;
+        }
+      }
+    }
+
     for (final start in startNodes) {
       final plans = <ExecutionPlan>[];
       for (final out in outputNodes) {

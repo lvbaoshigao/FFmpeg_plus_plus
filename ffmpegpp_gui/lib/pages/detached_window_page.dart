@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart'
     show GlobalCupertinoLocalizations;
-import 'package:flutter/services.dart' show ByteData, FontLoader;
 import 'package:flutter_localizations/flutter_localizations.dart'
     show GlobalWidgetsLocalizations;
 import 'package:flutter_svg/flutter_svg.dart';
@@ -15,7 +14,9 @@ import 'package:window_manager/window_manager.dart';
 import '../models/models.dart';
 import '../models/node_picker_options.dart';
 import '../providers/app_state.dart';
+import '../services/ai_graph_edit.dart';
 import '../services/crash_report_service.dart';
+import '../services/imported_font_loader.dart';
 import '../services/multi_window.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_glass_theme.dart';
@@ -117,8 +118,8 @@ class PanelWindowStore extends ChangeNotifier {
   bool get isZh => config.language == 'zh';
   AppStrings get strings => AppStrings.of(config.language);
 
-  List<PipelineNode> _nodes = const <PipelineNode>[];
-  List<PipelineConnection> _connections = const <PipelineConnection>[];
+  final List<PipelineNode> _nodes = <PipelineNode>[];
+  final List<PipelineConnection> _connections = <PipelineConnection>[];
 
   List<PipelineNode> get nodes => _nodes;
   List<PipelineConnection> get connections => _connections;
@@ -166,6 +167,68 @@ class PanelWindowStore extends ChangeNotifier {
     if (result != true) {
       throw StateError('Save failed: the host did not confirm persistence');
     }
+  }
+
+  /// A commit is complete only after the host confirms and its exact resulting
+  /// snapshot has hydrated the live lists. Push broadcasts are only a fallback.
+  Future<Map<String, dynamic>> commitGraph(Map<String, dynamic> request) async {
+    if (_disposed) throw StateError('Graph edit failed: panel is closed');
+    final response = await send(PanelMethod.graphApply, request);
+    if (_disposed) throw StateError('Graph edit failed: panel is closed');
+    if (response is! Map ||
+        response['applied'] != true ||
+        response['snapshot'] is! Map) {
+      throw StateError(
+        'Graph edit failed: the host did not confirm the change',
+      );
+    }
+    _hydrateCommittedGraph(response['snapshot']);
+    return Map<String, dynamic>.from(response)..remove('snapshot');
+  }
+
+  Future<Map<String, dynamic>> commitGraphOperations(Object? operations) =>
+      commitGraph({'operations': operations});
+
+  Future<void> commitGraphProposal(AiGraphProposal proposal) async {
+    await commitGraph({
+      'proposal': proposal.graph,
+      'merge': proposal.merge,
+      'appendOnly': proposal.appendOnly,
+      'existingIds': proposal.existingIds.toList(),
+    });
+  }
+
+  Future<void> commitGraphAction(String method) async {
+    if (_disposed) throw StateError('Graph action failed: panel is closed');
+    final result = await send(method, const {});
+    if (_disposed) throw StateError('Graph action failed: panel is closed');
+    if (result != true) {
+      throw StateError('Graph action was not confirmed by the host');
+    }
+    final snapshot = await send(PanelMethod.ready, {'panel': args.panel.id});
+    if (_disposed) throw StateError('Graph action failed: panel is closed');
+    _hydrateCommittedGraph(snapshot);
+  }
+
+  void _hydrateCommittedGraph(Object? snapshot) {
+    final graph = snapshot is Map ? snapshot['graph'] : null;
+    if (graph is! Map ||
+        graph['nodes'] is! List ||
+        graph['connections'] is! List) {
+      throw StateError(
+        'Graph edit failed: the host did not return the current canvas',
+      );
+    }
+    // Push snapshots tolerate older optional data. A commit receipt must decode
+    // every graph record before touching the mirror, never silently drop one.
+    try {
+      PipelineGraph.fromJson(Map<String, dynamic>.from(graph));
+    } catch (error) {
+      throw StateError(
+        'Graph edit failed: the host returned an invalid canvas: $error',
+      );
+    }
+    hydrate(Map<String, dynamic>.from(snapshot as Map));
   }
 
   /// 向主窗口报到并取首份快照。
@@ -256,8 +319,13 @@ class PanelWindowStore extends ChangeNotifier {
 
     final graph = snapshot['graph'];
     if (graph is Map) {
-      _nodes = _parseNodes(graph['nodes']);
-      _connections = _parseConnections(graph['connections']);
+      // Keep the lists passed to AiPanelView live even before its next frame.
+      _nodes
+        ..clear()
+        ..addAll(_parseNodes(graph['nodes']));
+      _connections
+        ..clear()
+        ..addAll(_parseConnections(graph['connections']));
     }
 
     final tb = snapshot['toolbox'];
@@ -397,42 +465,24 @@ class _DetachedPanelAppState extends State<DetachedPanelApp>
   /// 无限循环。
   bool _closingSelf = false;
   bool _handlingWindowClose = false;
-  final Set<String> _loadedFonts = <String>{};
+  String? _loadedFontFamily;
 
   Future<void> _loadConfiguredFont() async {
     final family = _store.config.fontFamily;
     final dir = _store.appDataDir;
-    if (family.isEmpty ||
-        dir == null ||
-        family.contains('/') ||
-        family.contains('\\')) {
+    if (!mounted || family.isEmpty || dir == null || family == _loadedFontFamily) {
       return;
     }
     final sep = Platform.pathSeparator;
-    for (final root in [
-      Directory('$dir${sep}fonts'),
-      Directory(
-        '${Directory(Platform.resolvedExecutable).parent.path}${sep}fonts',
-      ),
-    ]) {
-      if (!await root.exists()) continue;
-      await for (final entry in root.list()) {
-        if (entry is! File) continue;
-        final filename = entry.uri.pathSegments.last;
-        if (filename != '$family.ttf' && filename != '$family.otf') continue;
-        if (!_loadedFonts.add(entry.path)) return;
-        try {
-          final bytes = await entry.readAsBytes();
-          final loader = FontLoader(family);
-          loader.addFont(Future.value(ByteData.sublistView(bytes)));
-          await loader.load();
-          if (mounted) setState(() {});
-        } catch (_) {
-          _loadedFonts.remove(entry.path);
-        }
-        return;
+    try {
+      final loaded = await ImportedFontLoader.shared.ensureLoaded(family, [
+        Directory('$dir${sep}fonts'),
+        Directory('${Directory(Platform.resolvedExecutable).parent.path}${sep}fonts'),
+      ]);
+      if (loaded && mounted && family == _store.config.fontFamily) {
+        setState(() => _loadedFontFamily = family);
       }
-    }
+    } catch (_) {}
   }
 
   @override
@@ -1920,6 +1970,8 @@ class _AiWindow extends StatelessWidget {
                 startExpanded: true,
                 onApplyGraph: ops.apply,
                 onMergeGraph: ops.merge,
+                onCommitGraphOperations: store.commitGraphOperations,
+                onCommitGraphProposal: store.commitGraphProposal,
                 onModifyNodeParams: ops.modifyParams,
                 onClearAll: ops.clearAll,
                 onUndo: ops.undo,
@@ -2666,27 +2718,29 @@ class _RemoteAiOps {
 
   final PanelWindowStore store;
 
-  static Future<dynamic> _invoke(String method, Map<String, dynamic> args) =>
-      MultiWindowService.invokeHost(method, args);
+  Future<dynamic> _invoke(String method, Map<String, dynamic> args) =>
+      store.send(method, args);
 
-  void apply(List<PipelineNode> nodes, List<PipelineConnection> connections) {
-    unawaited(
-      _invoke(PanelMethod.graphApply, <String, dynamic>{
-        'nodes': [for (final n in nodes) n.toJson()],
-        'connections': [for (final c in connections) c.toJson()],
-        'merge': false,
-      }),
-    );
+  Future<void> apply(
+    List<PipelineNode> nodes,
+    List<PipelineConnection> connections,
+  ) async {
+    await store.commitGraph({
+      'nodes': [for (final node in nodes) node.toJson()],
+      'connections': [for (final edge in connections) edge.toJson()],
+      'merge': false,
+    });
   }
 
-  void merge(List<PipelineNode> nodes, List<PipelineConnection> connections) {
-    unawaited(
-      _invoke(PanelMethod.graphApply, <String, dynamic>{
-        'nodes': [for (final n in nodes) n.toJson()],
-        'connections': [for (final c in connections) c.toJson()],
-        'merge': true,
-      }),
-    );
+  Future<void> merge(
+    List<PipelineNode> nodes,
+    List<PipelineConnection> connections,
+  ) async {
+    await store.commitGraph({
+      'nodes': [for (final node in nodes) node.toJson()],
+      'connections': [for (final edge in connections) edge.toJson()],
+      'merge': true,
+    });
   }
 
   bool modifyParams(String nodeId, Map<String, dynamic> params) {
@@ -2699,11 +2753,11 @@ class _RemoteAiOps {
     return true;
   }
 
-  void clearAll() => unawaited(_invoke(PanelMethod.graphClearAll, const {}));
+  Future<void> clearAll() => store.commitGraphAction(PanelMethod.graphClearAll);
 
-  void undo() => unawaited(_invoke(PanelMethod.graphUndo, const {}));
+  Future<void> undo() => store.commitGraphAction(PanelMethod.graphUndo);
 
-  void redo() => unawaited(_invoke(PanelMethod.graphRedo, const {}));
+  Future<void> redo() => store.commitGraphAction(PanelMethod.graphRedo);
 
   Future<void> save() => store.saveGraph();
 

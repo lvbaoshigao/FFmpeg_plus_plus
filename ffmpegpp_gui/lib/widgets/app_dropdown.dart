@@ -52,7 +52,7 @@ class AppDropdown<T> extends StatelessWidget {
     this.groups = const [],
     this.onChanged,
     this.height = 44,
-    this.expand = true,
+    this.expand,
     this.labelColor,
     this.menuWidth,
     this.searchable,
@@ -71,11 +71,12 @@ class AppDropdown<T> extends StatelessWidget {
   /// Minimum trigger height. Shared controls retain at least a 44px hit region.
   final double height;
 
-  /// Fill the available form width by default; false fits compact toolbar values.
-  final bool expand;
+  /// Explicit true fills a form field; false hugs the selected value.
+  /// When omitted, a labeled form fills its width and an unlabeled control hugs.
+  final bool? expand;
   final Color? labelColor;
 
-  /// 浮层固定宽度（null = 按内容与触发钮测量，受视口约束）。
+  /// Explicit panel width; otherwise fit menu content within the viewport.
   final double? menuWidth;
 
   /// 是否显示搜索框；null = 条目数 > 8 时自动开启。
@@ -87,6 +88,7 @@ class AppDropdown<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final expands = expand ?? (label?.isNotEmpty ?? false);
     final menuItems = <OptionItem<T>>[
       for (final item in items)
         OptionItem<T>(
@@ -144,8 +146,8 @@ class AppDropdown<T> extends StatelessWidget {
           onChanged: (v) => onChanged?.call(v),
           enabled: onChanged != null,
           triggerHeight: height,
-          expand: expand,
-          wrapTriggerText: expand,
+          expand: expands,
+          wrapTriggerText: expands,
           searchable: searchable ?? menuItems.length > 8,
           searchHint: searchHint,
           emptyLabel: emptyLabel,

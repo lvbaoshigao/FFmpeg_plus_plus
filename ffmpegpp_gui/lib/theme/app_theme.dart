@@ -365,7 +365,9 @@ class AppTheme {
             selected: states.contains(WidgetState.selected),
           ),
         ),
-        labelStyle: TextStyle(
+        // Chip resolves this style directly instead of merging TextTheme. Keep
+        // the configured family, fallback glyphs and scale as well as its color.
+        labelStyle: appliedTt.labelLarge?.copyWith(
           color: WidgetStateColor.resolveWith(
             (states) => states.contains(WidgetState.disabled)
                 ? scheme.onSurface.withValues(alpha: 0.38)

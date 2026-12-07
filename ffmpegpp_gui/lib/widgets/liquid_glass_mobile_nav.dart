@@ -47,6 +47,7 @@ class AppLiquidTabBar extends StatelessWidget {
     required this.currentIndex,
     required this.onTap,
     this.onTapIntercept,
+    this.pageController,
     this.selectedColor,
     this.unselectedColor,
     this.style = kAppLiquidTabBarStyle,
@@ -55,6 +56,10 @@ class AppLiquidTabBar extends StatelessWidget {
 
   final List<LiquidGlassTabItem> items;
   final int currentIndex;
+
+  /// Optional source of continuous page progress. The caller owns its lifecycle.
+  /// Page order must match [items]; selection callbacks remain parent-owned.
+  final PageController? pageController;
   final ValueChanged<int> onTap;
 
   /// 返回 true 表示该次点击由调用方自行处理（如「动作」项），选中态不变。
@@ -173,6 +178,17 @@ class _FloatingTabBarFrame extends StatelessWidget {
 
 const double _tabBarTopPadding = 6;
 
+// PageController.page asserts while detached, before layout, or when shared
+// by several scrollables. Retain the accepted integer selection in those states.
+double? _pagePosition(PageController? controller, int itemCount) {
+  if (controller == null || controller.positions.length != 1) return null;
+  final position = controller.position;
+  if (!position.hasPixels || !position.hasContentDimensions) return null;
+  final page = controller.page;
+  if (page == null || !page.isFinite) return null;
+  return page.clamp(0.0, itemCount - 1.0);
+}
+
 LiquidGlassTabBarStyle _tabStyleOf(
   BuildContext context,
   LiquidGlassTabBarStyle style,
@@ -217,15 +233,16 @@ class _LibraryAppTabBar extends StatelessWidget {
     final pal = hasState ? navGlassPalOf(context) : null;
     final accessibility = glass.GlassAccessibilityData.of(context);
     final highContrast = MediaQuery.highContrastOf(context);
+    final opaqueNavigation = accessibility.reduceTransparency || highContrast;
     final staticNavigation =
-        accessibility.reduceMotion || accessibility.reduceTransparency;
+        accessibility.reduceMotion || MediaQuery.disableAnimationsOf(context);
     final selected = highContrast
         ? scheme.onSurface
         : bar.selectedColor ?? scheme.onSurface;
     final unselected = highContrast
         ? scheme.onSurface
         : bar.unselectedColor ?? scheme.onSurfaceVariant;
-    final settings = staticNavigation
+    final settings = opaqueNavigation
         ? appNavigationStaticGlassSettingsOf(context)
         : appNavigationGlassSettingsOf(
             context,
@@ -263,6 +280,7 @@ class _LibraryAppTabBar extends StatelessWidget {
           final libraryBar = glass.GlassTabBar.bottom(
             key: const ValueKey('app-library-glass-tab-bar'),
             selectedIndex: bar.currentIndex,
+            pageController: bar.pageController,
             onTabSelected: (index) {
               if (!(bar.onTapIntercept?.call(index) ?? false)) bar.onTap(index);
             },
@@ -273,15 +291,15 @@ class _LibraryAppTabBar extends StatelessWidget {
             tabPadding: EdgeInsets.all(style.capsuleInset),
             indicatorExpansion: EdgeInsets.zero,
             indicatorBorderRadius: style.capsuleHeight / 2,
-            quality: staticNavigation ? glass.GlassQuality.minimal : null,
-            backgroundQuality: staticNavigation
+            quality: opaqueNavigation ? glass.GlassQuality.minimal : null,
+            backgroundQuality: opaqueNavigation
                 ? glass.GlassQuality.minimal
                 : null,
-            settings: style.barTint == null || staticNavigation
+            settings: style.barTint == null || opaqueNavigation
                 ? settings
                 : settings.copyWith(glassColor: style.barTint),
             indicatorColor: style.capsuleTint,
-            indicatorSettings: staticNavigation
+            indicatorSettings: opaqueNavigation
                 ? settings
                 : style.lensTint == null
                 ? null
@@ -561,8 +579,13 @@ class _StyledAppTabBarState extends State<_StyledAppTabBar>
                   key: const ValueKey('app-tab-drag-surface'),
                   behavior: HitTestBehavior.opaque,
                   excludeFromSemantics: true,
-                  onHorizontalDragStart: (_) {
-                    _dragPosition.value = bar.currentIndex.toDouble();
+                  onHorizontalDragStart: (details) {
+                    // Gesture recognition can consume the initial movement.
+                    // When page-following, anchor to the actual finger rather
+                    // than adding later deltas to a stale selected/page slot.
+                    _dragPosition.value = bar.pageController == null
+                        ? bar.currentIndex.toDouble()
+                        : positionFor(details.localPosition.dx);
                     _motion.follow(_dragPosition.value!);
                   },
                   onHorizontalDragUpdate: (details) {
@@ -590,13 +613,27 @@ class _StyledAppTabBarState extends State<_StyledAppTabBar>
                     valueListenable: _dragPosition,
                     child: staticRows,
                     builder: (context, dragPosition, rows) => AnimatedBuilder(
-                      animation: _motion,
+                      animation: Listenable.merge([
+                        _motion,
+                        bar.pageController,
+                      ]),
                       child: rows,
                       builder: (context, staticRows) {
                         final rows = staticRows! as _StaticTabRows;
-                        final raw = reducedMotion
-                            ? dragPosition ?? bar.currentIndex.toDouble()
-                            : _motion.position;
+                        // Page progress is already animated by the scrollable.
+                        // Map it directly; a second spring would lag on reversal.
+                        final pagePosition = bar.pageController == null
+                            ? null
+                            : dragPosition ??
+                                  _pagePosition(
+                                    bar.pageController,
+                                    bar.items.length,
+                                  );
+                        final raw =
+                            pagePosition ??
+                            (reducedMotion
+                                ? dragPosition ?? bar.currentIndex.toDouble()
+                                : _motion.position);
                         // A small overshoot stays inside the existing capsule.
                         final overshoot = mobile ? 2.0 / slotWidth : 0.04;
                         final position = raw.clamp(
@@ -967,11 +1004,13 @@ class LiquidGlassMobileNav extends StatelessWidget {
     super.key,
     required this.selectedIndex,
     required this.onSelected,
+    this.pageController,
     this.hidden = false,
   });
 
   final int selectedIndex;
   final ValueChanged<int> onSelected;
+  final PageController? pageController;
   final bool hidden;
 
   @override
@@ -1002,6 +1041,7 @@ class LiquidGlassMobileNav extends StatelessWidget {
     if (isMobilePlatform || navStyle == 'liquid') {
       bar = AppLiquidTabBar(
         currentIndex: index < 0 ? 0 : index,
+        pageController: pageController,
         onTap: (tabIndex) => onSelected(pageOrder[tabIndex]),
         items: [
           for (final (glyph, label) in items)
@@ -1040,6 +1080,7 @@ class LiquidGlassMobileNav extends StatelessWidget {
             ),
             child: _FlatNavBar(
               selectedIndex: index < 0 ? 0 : index,
+              pageController: pageController,
               onTap: (tabIndex) => onSelected(pageOrder[tabIndex]),
               items: items,
               hideLabels: hideLabels,
@@ -1077,8 +1118,10 @@ class _FlatNavBar extends StatelessWidget {
     required this.onTap,
     required this.items,
     required this.hideLabels,
+    this.pageController,
   });
 
+  final PageController? pageController;
   final int selectedIndex;
   final ValueChanged<int> onTap;
   final List<(TablerGlyph, String)> items;
@@ -1090,84 +1133,102 @@ class _FlatNavBar extends StatelessWidget {
     final selectedColor = MediaQuery.highContrastOf(context)
         ? scheme.onSurface
         : scheme.primary;
-    return SizedBox(
-      height: 52,
-      child: Row(
-        children: [
-          for (var i = 0; i < items.length; i++)
-            Expanded(
-              child: Semantics(
-                key: ValueKey('flat-nav-item-$i'),
-                button: true,
-                selected: i == selectedIndex,
-                label: items[i].$2,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(26),
-                  onTap: () => onTap(i),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      if (i == selectedIndex)
-                        const Positioned.fill(
-                          left: 4,
-                          top: 4,
-                          right: 4,
-                          bottom: 4,
-                          child: SelectionHighlight(
-                            key: ValueKey('flat-nav-selection'),
-                            radius: 22,
-                          ),
-                        ),
-                      ExcludeSemantics(
-                        child: Tooltip(
-                          message: items[i].$2,
-                          triggerMode: TooltipTriggerMode.manual,
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              TablerIcon(
-                                items[i].$1,
-                                size: 22,
-                                color: i == selectedIndex
-                                    ? selectedColor
-                                    : scheme.onSurfaceVariant,
-                              ),
-                              if (!hideLabels) ...[
-                                const SizedBox(height: 2),
-                                Flexible(
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 2,
-                                    ),
-                                    child: Text(
-                                      items[i].$2,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        height: 1,
-                                        color: i == selectedIndex
-                                            ? selectedColor
-                                            : scheme.onSurfaceVariant,
-                                        fontWeight: i == selectedIndex
-                                            ? FontWeight.w600
-                                            : FontWeight.w400,
-                                      ),
+    final row = Row(
+      children: [
+        for (var i = 0; i < items.length; i++)
+          Expanded(
+            child: Semantics(
+              key: ValueKey('flat-nav-item-$i'),
+              button: true,
+              selected: i == selectedIndex,
+              label: items[i].$2,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(26),
+                onTap: () => onTap(i),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ExcludeSemantics(
+                      child: Tooltip(
+                        message: items[i].$2,
+                        triggerMode: TooltipTriggerMode.manual,
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            TablerIcon(
+                              items[i].$1,
+                              size: 22,
+                              color: i == selectedIndex
+                                  ? selectedColor
+                                  : scheme.onSurfaceVariant,
+                            ),
+                            if (!hideLabels) ...[
+                              const SizedBox(height: 2),
+                              Flexible(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 2,
+                                  ),
+                                  child: Text(
+                                    items[i].$2,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      height: 1,
+                                      color: i == selectedIndex
+                                          ? selectedColor
+                                          : scheme.onSurfaceVariant,
+                                      fontWeight: i == selectedIndex
+                                          ? FontWeight.w600
+                                          : FontWeight.w400,
                                     ),
                                   ),
                                 ),
-                              ],
+                              ),
                             ],
-                          ),
+                          ],
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),
-        ],
+          ),
+      ],
+    );
+    return SizedBox(
+      height: 52,
+      child: LayoutBuilder(
+        builder: (context, bounds) => AnimatedBuilder(
+          animation: Listenable.merge([pageController]),
+          child: row,
+          builder: (context, child) {
+            final position =
+                _pagePosition(pageController, items.length) ??
+                selectedIndex.toDouble();
+            final rtl = Directionality.of(context) == TextDirection.rtl;
+            final slot = rtl ? items.length - 1 - position : position;
+            final width = bounds.maxWidth / items.length;
+            return Stack(
+              children: [
+                Positioned(
+                  left: slot * width + 4,
+                  top: 4,
+                  width: math.max(0, width - 8),
+                  height: 44,
+                  child: const SelectionHighlight(
+                    key: ValueKey('flat-nav-selection'),
+                    radius: 22,
+                  ),
+                ),
+                child!,
+              ],
+            );
+          },
+        ),
       ),
     );
   }

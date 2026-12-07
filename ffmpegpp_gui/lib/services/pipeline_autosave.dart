@@ -1,10 +1,12 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
+
+import 'bounded_data.dart';
+import 'coalescing_write_queue.dart';
 
 /// 图编辑器的自动保存草稿服务。
 ///
@@ -15,7 +17,8 @@ class PipelineAutosave {
 
   static final String _sep = Platform.pathSeparator;
   static const _uuid = Uuid();
-  static final _pending = <String, Future<void>>{};
+  static const _maxDraftBytes = 16 * 1024 * 1024;
+  static final _writes = CoalescingWriteQueue();
 
   // Tests must await all operations before restoring these overrides.
   static Directory? directoryOverride;
@@ -40,21 +43,15 @@ class PipelineAutosave {
     Iterable<String> sourceIdentities,
   ) => jsonEncode(['container', name, sourceIdentities.toList()]);
 
-  static Future<T> _serialize<T>(String key, Future<T> Function() operation) {
-    final previous = _pending[key] ?? Future<void>.value();
-    final result = previous.then((_) => operation());
-    final tail = result.then<void>(
-      (_) {},
-      onError: (Object _, StackTrace _) {},
-    );
-    _pending[key] = tail;
-    unawaited(
-      tail.then((_) {
-        if (identical(_pending[key], tail)) _pending.remove(key);
-      }),
-    );
-    return result;
-  }
+  static Future<T> _serialize<T>(
+    String key,
+    Future<T> Function() operation, {
+    bool coalesce = false,
+  }) => _writes.enqueue(
+    operation,
+    // Reads and clearing must observe every save invoked before their barrier.
+    key: coalesce ? '${directoryOverride?.path ?? ''}|$key' : null,
+  );
 
   static Future<Directory> _draftDirectory() async =>
       directoryOverride ??
@@ -107,7 +104,7 @@ class PipelineAutosave {
   ) async {
     final List<int> bytes;
     try {
-      bytes = await file.readAsBytes();
+      bytes = await readBoundedBytes(file, maxBytes: _maxDraftBytes);
     } catch (error) {
       if (_isMissingFile(error)) return null;
       rethrow;
@@ -130,11 +127,11 @@ class PipelineAutosave {
   static Future<void> save(String key, Map<String, dynamic> graphJson) {
     final String contents;
     try {
-      contents = const JsonEncoder.withIndent('  ').convert({
+      contents = encodeBoundedJson({
         'key': key,
         'saved_at': DateTime.now().toIso8601String(),
         'graph': graphJson,
-      });
+      }, maxBytes: _maxDraftBytes, indent: '  ');
     } catch (error, stack) {
       return Future<void>.error(error, stack);
     }
@@ -155,7 +152,7 @@ class PipelineAutosave {
         } else {
           await temporary.writeAsString(contents, flush: true);
         }
-        if (await temporary.readAsString() != contents) {
+        if (await readBoundedText(temporary, maxBytes: _maxDraftBytes) != contents) {
           throw const FileSystemException('Incomplete pipeline draft write');
         }
         await temporary.rename(target.path);
@@ -166,7 +163,7 @@ class PipelineAutosave {
           } catch (_) {}
         }
       }
-    });
+    }, coalesce: true);
   }
 
   /// 仅读取原始 key 匹配的草稿；兼容旧版替换字符得到的文件名。
@@ -179,7 +176,7 @@ class PipelineAutosave {
         StackTrace? readStack;
         for (final file in [
           _draftFile(directory, key),
-          if (legacy != null) legacy,
+          ?legacy,
         ]) {
           try {
             final envelope = await _readEnvelope(file, key);

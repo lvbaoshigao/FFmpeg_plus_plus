@@ -553,6 +553,7 @@ class TabIndicator extends StatefulWidget {
     required this.childUnselected,
     required this.selectedTabBuilder,
     required this.tabIndex,
+    this.pageController,
     required this.tabCount,
     required this.onTabChanged,
     required this.visible,
@@ -582,6 +583,7 @@ class TabIndicator extends StatefulWidget {
   });
 
   final int tabIndex;
+  final PageController? pageController;
   final int tabCount;
   final bool visible;
   final Widget childUnselected;
@@ -692,6 +694,129 @@ class TabIndicatorState extends State<TabIndicator>
 
     final enablePlatterMotion = enableBarPlatterMotion;
 
+    Widget buildPosition(
+      BuildContext context,
+      double value,
+      double velocity,
+      Widget? child,
+    ) {
+      // tabXAlign is a PHYSICAL coordinate (−1 = physical left,
+      // +1 = physical right) — always. Use Alignment (not
+      // AlignmentDirectional) so that Flutter does not re-apply
+      // the RTL flip and land the pill on the mirror-image tab.
+      final alignment = Alignment(value, 0);
+
+      return SpringBuilder(
+        spring: GlassSpring.snappy(duration: const Duration(milliseconds: 300)),
+        // Keep thickness active while:
+        //  - tabIsDown (tap pressed, 420 ms window for spring travel), OR
+        //  - tabIsDragging (finger is physically moving — keep glass alive
+        //    even when passing back over the selected tab), OR
+        //  - the spring still has meaningful separation from target.
+        // Threshold 0.05 (was 0.10) catches the full deceleration tail.
+        value: widget.visible &&
+                (tabIsDown ||
+                    tabIsDragging ||
+                    (value - targetAlignment).abs() > 0.05)
+            ? 1.0
+            : 0.0,
+        builder: (context, thickness, child) {
+          // Lazy evaluation optimization: skip expensive calculations when hidden
+          if (thickness < 0.01 &&
+              !widget.visible &&
+              widget.maskingQuality == MaskingQuality.high) {
+            // Fast path: indicator is hidden, render simple layout
+            return Container(
+              height: widget.barHeight,
+              decoration: ShapeDecoration(shape: _barShape),
+              child: AdaptiveGlass.grouped(
+                quality: widget.backgroundQuality ?? widget.quality,
+                platformViewBackdrop: widget.platformViewBackdrop,
+                shape: _barShape,
+                child: Container(
+                  padding: widget.tabPadding,
+                  child: widget.childUnselected,
+                ),
+              ),
+            );
+          }
+
+          // Calculate jelly transform for the clipper (only when needed)
+          final jellyTransform = DraggableIndicatorPhysics.buildJellyTransform(
+            velocity: Offset(velocity, 0),
+            maxDistortion: 0.8,
+            velocityScale: 10,
+          );
+
+          // Switch rendering mode based on masking quality
+          switch (widget.maskingQuality) {
+            case MaskingQuality.off:
+              return _buildSimpleMode(
+                alignment: alignment,
+                // Same physical-coordinate reasoning as above:
+                // targetAlignment is a physical x-value.
+                targetAlignment: Alignment(targetAlignment, 0),
+                thickness: thickness,
+                velocity: velocity,
+                indicatorRadius: indicatorRadius,
+                indicatorColor: indicatorColor,
+              );
+
+            case MaskingQuality.high:
+              return _buildHighQualityMode(
+                alignment: alignment,
+                thickness: thickness,
+                velocity: velocity,
+                jellyTransform: jellyTransform,
+                indicatorRadius: indicatorRadius,
+                indicatorColor: indicatorColor,
+              );
+          }
+        },
+      ); // SpringBuilder (thickness)
+    }
+
+    Widget buildMotion() {
+      final controller = widget.pageController;
+      if (controller == null || tabIsDown || tabIsDragging) {
+        return VelocitySpringBuilder(
+          value: tabXAlign,
+          springWhenActive: GlassSpring.interactive(),
+          springWhenReleased: widget.springDescription ??
+              GlassSpring.snappy(duration: const Duration(milliseconds: 350)),
+          active: tabIsDragging,
+          builder: buildPosition,
+        );
+      }
+      // Scroll progress is already animated. Keep this listener below the
+      // tab contents so dragging pages never rebuilds the navigation adapter.
+      return AnimatedBuilder(
+        animation: controller,
+        builder: (context, _) {
+          double? page;
+          if (controller.positions.length == 1 &&
+              controller.position.hasPixels &&
+              controller.position.hasContentDimensions) {
+            page = controller.page;
+          }
+          final logicalPage = page != null && page.isFinite
+              ? page.clamp(0.0, widget.tabCount - 1.0)
+              : null;
+          final physicalPage = logicalPage == null
+              ? null
+              : Directionality.of(context) == TextDirection.rtl
+                  ? widget.tabCount - 1 - logicalPage
+                  : logicalPage;
+          final alignment = physicalPage == null || widget.tabCount <= 1
+              ? targetAlignment
+              : -1 + 2 * physicalPage / (widget.tabCount - 1);
+          return buildPosition(context, alignment, 0, null);
+        },
+      );
+    }
+
+
+
     // Outer platter physics calibrated against iOS 27 UITabBar (_UIFlexInteraction):
     // - Press scale (1.04×) with 320 ms snappy rise and 360 ms bouncy release.
     // - Position-damped in-bounds horizontal drift (~0.9–2.6 pt) via LiquidStretch,
@@ -734,97 +859,7 @@ class TabIndicatorState extends State<TabIndicator>
                     onBarTapDown, // DX1: makes jelly visible on desktop taps
                 onTapUp: onBarTapUp,
                 onTapCancel: onBarTapCancel,
-                child: VelocitySpringBuilder(
-                  value: tabXAlign,
-                  springWhenActive: GlassSpring.interactive(),
-                  springWhenReleased: widget.springDescription ??
-                      GlassSpring.snappy(
-                        duration: const Duration(milliseconds: 350),
-                      ),
-                  active: tabIsDragging,
-                  builder: (context, value, velocity, child) {
-                    // tabXAlign is a PHYSICAL coordinate (−1 = physical left,
-                    // +1 = physical right) — always. Use Alignment (not
-                    // AlignmentDirectional) so that Flutter does not re-apply
-                    // the RTL flip and land the pill on the mirror-image tab.
-                    final alignment = Alignment(value, 0);
-
-                    return SpringBuilder(
-                      spring: GlassSpring.snappy(
-                        duration: const Duration(milliseconds: 300),
-                      ),
-                      // Keep thickness active while:
-                      //  - tabIsDown (tap pressed, 420 ms window for spring travel), OR
-                      //  - tabIsDragging (finger is physically moving — keep glass alive
-                      //    even when passing back over the selected tab), OR
-                      //  - the spring still has meaningful separation from target.
-                      // Threshold 0.05 (was 0.10) catches the full deceleration tail.
-                      value: widget.visible &&
-                              (tabIsDown ||
-                                  tabIsDragging ||
-                                  (value - targetAlignment).abs() > 0.05)
-                          ? 1.0
-                          : 0.0,
-                      builder: (context, thickness, child) {
-                        // Lazy evaluation optimization: skip expensive calculations when hidden
-                        if (thickness < 0.01 &&
-                            !widget.visible &&
-                            widget.maskingQuality == MaskingQuality.high) {
-                          // Fast path: indicator is hidden, render simple layout
-                          return Container(
-                            height: widget.barHeight,
-                            decoration: ShapeDecoration(
-                              shape: _barShape,
-                            ),
-                            child: AdaptiveGlass.grouped(
-                              quality:
-                                  widget.backgroundQuality ?? widget.quality,
-                              platformViewBackdrop: widget.platformViewBackdrop,
-                              shape: _barShape,
-                              child: Container(
-                                padding: widget.tabPadding,
-                                child: widget.childUnselected,
-                              ),
-                            ),
-                          );
-                        }
-
-                        // Calculate jelly transform for the clipper (only when needed)
-                        final jellyTransform =
-                            DraggableIndicatorPhysics.buildJellyTransform(
-                          velocity: Offset(velocity, 0),
-                          maxDistortion: 0.8,
-                          velocityScale: 10,
-                        );
-
-                        // Switch rendering mode based on masking quality
-                        switch (widget.maskingQuality) {
-                          case MaskingQuality.off:
-                            return _buildSimpleMode(
-                              alignment: alignment,
-                              // Same physical-coordinate reasoning as above:
-                              // targetAlignment is a physical x-value.
-                              targetAlignment: Alignment(targetAlignment, 0),
-                              thickness: thickness,
-                              velocity: velocity,
-                              indicatorRadius: indicatorRadius,
-                              indicatorColor: indicatorColor,
-                            );
-
-                          case MaskingQuality.high:
-                            return _buildHighQualityMode(
-                              alignment: alignment,
-                              thickness: thickness,
-                              velocity: velocity,
-                              jellyTransform: jellyTransform,
-                              indicatorRadius: indicatorRadius,
-                              indicatorColor: indicatorColor,
-                            );
-                        }
-                      },
-                    ); // SpringBuilder (thickness)
-                  }, // VelocitySpringBuilder builder
-                ), // VelocitySpringBuilder
+                child: buildMotion(),
               ), // GestureDetector
             ), // Listener
           ), // LiquidStretch

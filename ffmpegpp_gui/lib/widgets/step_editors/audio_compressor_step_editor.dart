@@ -71,11 +71,17 @@ class _AudioCompressorStepEditorState extends State<AudioCompressorStepEditor> w
     return Padding(
       padding: const EdgeInsets.only(top: 8),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Text(label, style: TextStyle(fontSize: 12, color: cs.onSurface)),
-          const Spacer(),
-          Text(valueStr, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: cs.primary)),
-        ]),
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          runSpacing: 4,
+          children: [
+            Text(label, style: TextStyle(fontSize: 12, color: cs.onSurface)),
+            Text(valueStr, style: TextStyle(fontSize: 11,
+                fontWeight: FontWeight.w600, color: cs.onSurfaceVariant)),
+          ],
+        ),
         Row(children: [
           Expanded(child: AppSlider(value: value.clamp(min, max), min: min, max: max, divisions: divisions, onChanged: onChanged)),
         ]),

@@ -792,8 +792,8 @@ static int createCloexecPipe(int fds[2]) {
 // so descendants are killed even after the direct child has been reaped.
 class PosixChildResources {
 public:
-    PosixChildResources(pid_t pid, pid_t pgid, int stdoutFd, int stderrFd) noexcept
-        : pid_(pid), pgid_(pgid), stdoutFd_(stdoutFd), stderrFd_(stderrFd) {}
+    PosixChildResources(pid_t pid, pid_t pgid, int stdoutFd, int stderrFd, int statusFd) noexcept
+        : pid_(pid), pgid_(pgid), stdoutFd_(stdoutFd), stderrFd_(stderrFd), statusFd_(statusFd) {}
     PosixChildResources(const PosixChildResources&) = delete;
     PosixChildResources& operator=(const PosixChildResources&) = delete;
     ~PosixChildResources() noexcept {
@@ -814,21 +814,26 @@ public:
     void closePipes() noexcept {
         closeFd(stdoutFd_); stdoutFd_ = -1;
         closeFd(stderrFd_); stderrFd_ = -1;
+        closeFd(statusFd_); statusFd_ = -1;
     }
 private:
     pid_t pid_;
     const pid_t pgid_;
-    int stdoutFd_, stderrFd_;
+    int stdoutFd_, stderrFd_, statusFd_;
 };
 
 // WNOWAIT leaves the direct child as a zombie until its process group has been
 // signalled, preventing the numeric PGID from being reused before cleanup.
-static bool childExitedWithoutReaping(pid_t pid) noexcept {
+static bool childExitedWithoutReaping(pid_t pid, bool& ownershipLost) noexcept {
     siginfo_t info = {};
     int rc;
     do { rc = waitid(P_PID, static_cast<id_t>(pid), &info, WEXITED | WNOHANG | WNOWAIT); }
     while (rc < 0 && errno == EINTR);
-    return rc == 0 && info.si_pid == pid;
+    // An embedding host can ignore SIGCHLD, use SA_NOCLDWAIT, or reap children
+    // in its own handler. ECHILD is terminal, not a reason to retain this task
+    // forever. The PID/PGID may already have been reused: never signal it.
+    ownershipLost = rc < 0 && errno == ECHILD;
+    return ownershipLost || (rc == 0 && info.si_pid == pid);
 }
 
 static bool setNonblocking(int fd) {
@@ -845,28 +850,44 @@ static void parentDeathKillProcessGroup(int) noexcept {
     _exit(127);
 }
 
-// Preserve the worker's wait status through the supervisor. Exiting with
-// 128 + signal would conflate a real exit code with signal termination. Only
-// async-signal-safe operations are used after fork in the multithreaded host.
-[[noreturn]] static void exitWithWorkerStatus(pid_t worker) noexcept {
+// Report the worker's original wait status before killing this still-owned
+// group, including the supervisor. Cleanup cannot depend on the host retaining
+// a waitable supervisor: SIG_IGN / SA_NOCLDWAIT may auto-reap it immediately.
+// Only async-signal-safe operations are used after fork.
+[[noreturn]] static void exitWithWorkerStatus(pid_t worker, int statusFd) noexcept {
     int status = 0;
     pid_t waited;
     do { waited = waitpid(worker, &status, 0); } while (waited < 0 && errno == EINTR);
-    if (waited == worker && WIFEXITED(status)) _exit(WEXITSTATUS(status));
-    if (waited == worker && WIFSIGNALED(status)) {
-        const int signal = WTERMSIG(status);
-        struct sigaction action = {};
-        action.sa_handler = SIG_DFL;
-        sigemptyset(&action.sa_mask);
-        sigaction(signal, &action, nullptr);
-        sigset_t unblocked;
-        sigemptyset(&unblocked);
-        sigaddset(&unblocked, signal);
-        sigprocmask(SIG_UNBLOCK, &unblocked, nullptr);
-        kill(getpid(), signal);
-        _exit(128 + signal); // Fallback only if self-signalling failed.
+    if (waited != worker) status = 127 << 8;
+    const auto* data = reinterpret_cast<const char*>(&status);
+    size_t sent = 0;
+    while (sent < sizeof(status)) {
+        const auto n = write(statusFd, data + sent, sizeof(status) - sent);
+        if (n > 0) sent += static_cast<size_t>(n);
+        else if (n < 0 && errno == EINTR) continue;
+        else break;
     }
+    closeFd(statusFd);
+    kill(-getpid(), SIGKILL);
     _exit(127);
+}
+
+static int workerExitCode(int statusFd, int supervisorStatus) noexcept {
+    int status = 0;
+    auto* data = reinterpret_cast<char*>(&status);
+    size_t received = 0;
+    // This read end is nonblocking: another concurrent pre-exec child may still
+    // hold a copied writer when this supervisor exits without reporting status.
+    while (received < sizeof(status)) {
+        const auto n = read(statusFd, data + received, sizeof(status) - received);
+        if (n > 0) received += static_cast<size_t>(n);
+        else if (n < 0 && errno == EINTR) continue;
+        else break;
+    }
+    if (received != sizeof(status)) status = supervisorStatus;
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    if (WIFSIGNALED(status)) return -WTERMSIG(status);
+    return -1;
 }
 
 // A descendant may retain a pipe writer after the direct child exits.
@@ -882,7 +903,7 @@ ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_s
     argv.reserve(cmd.size() + 1);
     for (const auto& s : cmd) argv.push_back(const_cast<char*>(s.c_str()));
     argv.push_back(nullptr);
-    int stdout_pipe[2], stderr_pipe[2];
+    int stdout_pipe[2], stderr_pipe[2], status_pipe[2];
     if (createCloexecPipe(stdout_pipe) != 0) {
         result.exit_code = -1;
         return result;
@@ -895,16 +916,25 @@ ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_s
         return result;
     }
 
-    const pid_t parentPid = getpid();
-    pid_t pid = fork();
-    if (pid < 0) {
+    if (createCloexecPipe(status_pipe) != 0) {
         closeFd(stdout_pipe[0]); closeFd(stdout_pipe[1]);
         closeFd(stderr_pipe[0]); closeFd(stderr_pipe[1]);
         result.exit_code = -1;
         return result;
     }
 
+    const pid_t parentPid = getpid();
+    pid_t pid = fork();
+    if (pid < 0) {
+        closeFd(stdout_pipe[0]); closeFd(stdout_pipe[1]);
+        closeFd(stderr_pipe[0]); closeFd(stderr_pipe[1]);
+        closeFd(status_pipe[0]); closeFd(status_pipe[1]);
+        result.exit_code = -1;
+        return result;
+    }
+
     if (pid == 0) {
+        closeFd(status_pipe[0]);
         // Establish ownership before exec. Linux additionally kills the direct
         // child if the host disappears, with a parent-PID recheck for the fork /
         // prctl race.
@@ -935,30 +965,40 @@ ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_s
 
         // Keep a tiny supervisor as the process-group leader. If the host exits,
         // Linux delivers SIGTERM here and its handler kills every group member.
+        // The supervisor owns its worker even when the host auto-reaps children
+        // or installs a process-wide reaper. Do not inherit that disposition.
+        struct sigaction childExitAction = {};
+        childExitAction.sa_handler = SIG_DFL;
+        sigemptyset(&childExitAction.sa_mask);
+        if (sigaction(SIGCHLD, &childExitAction, nullptr) != 0) _exit(127);
         const pid_t worker = fork();
         if (worker < 0) _exit(127);
         if (worker == 0) {
+            closeFd(status_pipe[1]);
             execvp(argv[0], argv.data());
             _exit(127);
         }
-        exitWithWorkerStatus(worker);
+        exitWithWorkerStatus(worker, status_pipe[1]);
     }
 
     // 父进程
     close(stdout_pipe[1]);
     close(stderr_pipe[1]);
+    closeFd(status_pipe[1]);
 
-    PosixChildResources resources(pid, pid, stdout_pipe[0], stderr_pipe[0]);
+    PosixChildResources resources(pid, pid, stdout_pipe[0], stderr_pipe[0], status_pipe[0]);
     // The child calls setpgid before exec. The parent-side attempt closes the
     // scheduling race; EACCES means exec already happened, ESRCH means it exited.
     if (setpgid(pid, pid) != 0 && errno != EACCES && errno != ESRCH) {
         result.exit_code = -1;
         return result;
     }
-    if (!setNonblocking(stdout_pipe[0]) || !setNonblocking(stderr_pipe[0])) return result;
+    if (!setNonblocking(stdout_pipe[0]) || !setNonblocking(stderr_pipe[0]) ||
+        !setNonblocking(status_pipe[0])) return result;
 
     bool open[2] = {true, true};
     bool child_exited = false;
+    bool ownershipLost = false;
     const auto start = std::chrono::steady_clock::now();
     auto drainDeadline = start;
     while (true) {
@@ -971,16 +1011,14 @@ ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_s
                 result.exit_code = -1;
                 child_exited = true;
             } else {
-                if (childExitedWithoutReaping(pid)) {
+                if (childExitedWithoutReaping(pid, ownershipLost)) {
                     // Keep the zombie leader alive until after group kill, so this
                     // owned PGID cannot be recycled to an unrelated process.
-                    resources.terminateGroup();
+                    if (!ownershipLost) resources.terminateGroup();
                     int status = 0;
                     pid_t w;
                     do { w = waitpid(pid, &status, 0); } while (w < 0 && errno == EINTR);
-                    if (w == pid && WIFEXITED(status)) result.exit_code = WEXITSTATUS(status);
-                    else if (w == pid && WIFSIGNALED(status)) result.exit_code = -WTERMSIG(status);
-                    else result.exit_code = -1;
+                    result.exit_code = w == pid ? workerExitCode(status_pipe[0], status) : -1;
                     resources.reaped();
                     child_exited = true;
                 }
@@ -1030,7 +1068,7 @@ ProcessResult Subprocess::runWithProgress(
     argv.reserve(cmd.size() + 1);
     for (const auto& s : cmd) argv.push_back(const_cast<char*>(s.c_str()));
     argv.push_back(nullptr);
-    int stdout_pipe[2], stderr_pipe[2];
+    int stdout_pipe[2], stderr_pipe[2], status_pipe[2];
     // O_CLOEXEC：修复与 Subprocess::run 相同的 fd 泄漏问题 ——
     // ffmpeg 长转码期间并发的无关子进程（缩略图/探测）若继承这些管道写端，
     // 读取线程同样会在进程退出后永远等不到 EOF。
@@ -1046,16 +1084,25 @@ ProcessResult Subprocess::runWithProgress(
         return result;
     }
 
-    const pid_t parentPid = getpid();
-    pid_t pid = fork();
-    if (pid < 0) {
+    if (createCloexecPipe(status_pipe) != 0) {
         closeFd(stdout_pipe[0]); closeFd(stdout_pipe[1]);
         closeFd(stderr_pipe[0]); closeFd(stderr_pipe[1]);
         result.exit_code = -1;
         return result;
     }
 
+    const pid_t parentPid = getpid();
+    pid_t pid = fork();
+    if (pid < 0) {
+        closeFd(stdout_pipe[0]); closeFd(stdout_pipe[1]);
+        closeFd(stderr_pipe[0]); closeFd(stderr_pipe[1]);
+        closeFd(status_pipe[0]); closeFd(status_pipe[1]);
+        result.exit_code = -1;
+        return result;
+    }
+
     if (pid == 0) {
+        closeFd(status_pipe[0]);
         // Establish ownership before exec. Linux additionally kills the direct
         // child if the host disappears, with a parent-PID recheck for the fork /
         // prctl race.
@@ -1086,32 +1133,42 @@ ProcessResult Subprocess::runWithProgress(
 
         // Keep a tiny supervisor as the process-group leader. If the host exits,
         // Linux delivers SIGTERM here and its handler kills every group member.
+        // The supervisor owns its worker even when the host auto-reaps children
+        // or installs a process-wide reaper. Do not inherit that disposition.
+        struct sigaction childExitAction = {};
+        childExitAction.sa_handler = SIG_DFL;
+        sigemptyset(&childExitAction.sa_mask);
+        if (sigaction(SIGCHLD, &childExitAction, nullptr) != 0) _exit(127);
         const pid_t worker = fork();
         if (worker < 0) _exit(127);
         if (worker == 0) {
+            closeFd(status_pipe[1]);
             execvp(argv[0], argv.data());
             _exit(127);
         }
-        exitWithWorkerStatus(worker);
+        exitWithWorkerStatus(worker, status_pipe[1]);
     }
 
     // 父进程
     close(stdout_pipe[1]);
     close(stderr_pipe[1]);
+    closeFd(status_pipe[1]);
 
     // One nonblocking reader loop avoids two extra threads per task and lets
     // cancellation/exit bound the drain even when descendants retain pipe writers.
-    PosixChildResources resources(pid, pid, stdout_pipe[0], stderr_pipe[0]);
+    PosixChildResources resources(pid, pid, stdout_pipe[0], stderr_pipe[0], status_pipe[0]);
     // The child calls setpgid before exec. The parent-side attempt closes the
     // scheduling race; EACCES means exec already happened, ESRCH means it exited.
     if (setpgid(pid, pid) != 0 && errno != EACCES && errno != ESRCH) {
         result.exit_code = -1;
         return result;
     }
-    if (!setNonblocking(stdout_pipe[0]) || !setNonblocking(stderr_pipe[0])) return result;
+    if (!setNonblocking(stdout_pipe[0]) || !setNonblocking(stderr_pipe[0]) ||
+        !setNonblocking(status_pipe[0])) return result;
     std::string stderr_line;
     bool open[2] = {true, true};
     bool exited = false;
+    bool ownershipLost = false;
     bool truncated = false;
     // 当前子进程是否真的处于 SIGSTOP 停止态。用布尔量而不是记住 pid：
     // 原实现用 paused_pid/resumed_pid 两个 pid 标记，第二次「暂停」时
@@ -1157,14 +1214,12 @@ ProcessResult Subprocess::runWithProgress(
                     // 收到 SIGSTOP 后立刻再查一次 waitpid：若 ffmpeg 在暂停信号
                     // 到达前已退出，这里能及时收割，否则会永久空转在僵尸进程上。
                 }
-                if (childExitedWithoutReaping(pid)) {
-                    resources.terminateGroup();
+                if (childExitedWithoutReaping(pid, ownershipLost)) {
+                    if (!ownershipLost) resources.terminateGroup();
                     int status = 0;
                     pid_t w;
                     do { w = waitpid(pid, &status, 0); } while (w < 0 && errno == EINTR);
-                    if (w == pid && WIFEXITED(status)) result.exit_code = WEXITSTATUS(status);
-                    else if (w == pid && WIFSIGNALED(status)) result.exit_code = -WTERMSIG(status);
-                    else result.exit_code = -1;
+                    result.exit_code = w == pid ? workerExitCode(status_pipe[0], status) : -1;
                     resources.reaped();
                     exited = true;
                     drainDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
@@ -1179,14 +1234,12 @@ ProcessResult Subprocess::runWithProgress(
                     }
                     child_stopped = false;
                 }
-                if (childExitedWithoutReaping(pid)) {
-                    resources.terminateGroup();
+                if (childExitedWithoutReaping(pid, ownershipLost)) {
+                    if (!ownershipLost) resources.terminateGroup();
                     int status = 0;
                     pid_t w;
                     do { w = waitpid(pid, &status, 0); } while (w < 0 && errno == EINTR);
-                    if (w == pid && WIFEXITED(status)) result.exit_code = WEXITSTATUS(status);
-                    else if (w == pid && WIFSIGNALED(status)) result.exit_code = -WTERMSIG(status);
-                    else result.exit_code = -1;
+                    result.exit_code = w == pid ? workerExitCode(status_pipe[0], status) : -1;
                     resources.reaped();
                     exited = true;
                     drainDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);

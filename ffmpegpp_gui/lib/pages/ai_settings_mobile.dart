@@ -97,6 +97,11 @@ _ProviderLook _providerLook(AiProfile p, ColorScheme scheme) {
 bool _useMobileAiLayout(BuildContext context) =>
     MediaQuery.sizeOf(context).width < 700;
 
+// Desktop chrome must also respect the app's mobile platform abstraction so
+// mobile previews and tests use the same edge-to-edge viewport as real phones.
+Widget _aiSettingsChrome({required Widget child}) =>
+    isMobilePlatform ? child : WindowChrome(child: child);
+
 /// 提供商下所有模型 id（去重，含当前选中的 [AiProfile.model]）。
 List<String> _allModelIds(AiProfile p) {
   final ids = <String>[];
@@ -609,7 +614,7 @@ class MobileAiProvidersPage extends StatelessWidget {
             ),
     );
     // 壁纸 → WindowChrome（Linux 36px 玻璃 CSD）→ Scaffold；非 Linux no-op。
-    return withWallpaper(context, WindowChrome(child: page));
+    return withWallpaper(context, _aiSettingsChrome(child: page));
   }
 }
 
@@ -1404,6 +1409,7 @@ class _AiProviderListCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return AppCard(
       style: cardStyle,
+      surfaceStyle: GlassSurfaceStyle.solid,
       radius: 20,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1418,20 +1424,40 @@ class _AiProviderListCard extends StatelessWidget {
                   color: scheme.outlineVariant.withAlpha(60),
                 ),
               ),
-            _row(providers[i]),
+            _row(context, providers[i]),
           ],
         ],
       ),
     );
   }
 
-  Widget _row(AiProfile profile) {
+  Widget _row(BuildContext context, AiProfile profile) {
     final active = profile.id == activeId;
     final modelCount = _modelCount(profile);
     final countLabel = modelCount == 0
         ? s.aiNoModels
         : s.aiModelCount(modelCount);
     final chips = showChips ? chipsOf(profile) : const <String>[];
+    // At enlarged text the identity must keep priority over status badges.
+    // Reflow the badges instead of squeezing the name or scaling text down.
+    final largeText = MediaQuery.textScalerOf(context).scale(14.5) > 20;
+    final name = Text(
+      profile.name,
+      key: ValueKey('ai_provider_name_${profile.id}'),
+      maxLines: largeText ? null : 1,
+      overflow: largeText ? TextOverflow.visible : TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: 14.5,
+        height: 1.2,
+        fontWeight: FontWeight.w600,
+        color: scheme.onSurface,
+      ),
+    );
+    final status = _AiStatusPill(
+      enabled: profile.enabled,
+      s: s,
+      scheme: scheme,
+    );
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -1445,44 +1471,50 @@ class _AiProviderListCard extends StatelessWidget {
               Row(
                 children: [
                   Expanded(
-                    child: Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            profile.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 14.5,
-                              height: 1.2,
-                              fontWeight: FontWeight.w600,
-                              color: scheme.onSurface,
-                            ),
+                    child: largeText
+                        ? Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              name,
+                              const SizedBox(height: AppDesignTokens.spacing8),
+                              Wrap(
+                                spacing: AppDesignTokens.spacing8,
+                                runSpacing: AppDesignTokens.spacing4,
+                                children: [
+                                  if (active)
+                                    _CurrentBadge(
+                                      label: s.aiProviderCurrent,
+                                      scheme: scheme,
+                                    ),
+                                  status,
+                                ],
+                              ),
+                            ],
+                          )
+                        : Row(
+                            children: [
+                              Flexible(child: name),
+                              if (active) ...[
+                                const SizedBox(width: 6),
+                                _CurrentBadge(
+                                  label: s.aiProviderCurrent,
+                                  scheme: scheme,
+                                ),
+                              ],
+                            ],
                           ),
-                        ),
-                        if (active) ...[
-                          const SizedBox(width: 6),
-                          _CurrentBadge(
-                            label: s.aiProviderCurrent,
-                            scheme: scheme,
-                          ),
-                        ],
-                      ],
-                    ),
                   ),
-                  const SizedBox(width: 8),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 84),
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerRight,
-                      child: _AiStatusPill(
-                        enabled: profile.enabled,
-                        s: s,
-                        scheme: scheme,
+                  if (!largeText) ...[
+                    const SizedBox(width: 8),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 84),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: status,
                       ),
                     ),
-                  ),
+                  ],
                   AppIcon(Icons.chevron_right, size: 19, color: scheme.outline),
                 ],
               ),
@@ -1491,8 +1523,10 @@ class _AiProviderListCard extends StatelessWidget {
                 profile.group.isEmpty
                     ? countLabel
                     : '$countLabel  ·  ${profile.group}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+                maxLines: largeText ? null : 1,
+                overflow: largeText
+                    ? TextOverflow.visible
+                    : TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 11.5,
                   height: 1.3,
@@ -1588,11 +1622,6 @@ class _AiSearchPillState extends State<_AiSearchPill> {
     final align = widget.side == 'right'
         ? Alignment.centerRight
         : Alignment.centerLeft;
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    final duration = reduceMotion
-        ? Duration.zero
-        : const Duration(milliseconds: 260);
-
     // 收起态 = 一颗圆钮；展开态 = 完整搜索框 + 收起键。
     //
     // 两种状态都放在**同一个** AnimatedSize 里：直接 if/else 返回不同子树的话，
@@ -1610,9 +1639,12 @@ class _AiSearchPillState extends State<_AiSearchPill> {
           label: widget.s.aiProvidersSearchHint,
           child: AppControl(
             borderRadius: BorderRadius.circular(999),
+            pressMotion: true,
             onTap: () {
               setState(() => _expanded = true);
-              widget.focusNode.requestFocus();
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted && _expanded) widget.focusNode.requestFocus();
+              });
             },
             child: SizedBox(
               width: _searchPillCollapsedSize,
@@ -1647,34 +1679,36 @@ class _AiSearchPillState extends State<_AiSearchPill> {
         ),
         const SizedBox(width: 8),
         // 收起按钮：让用户能把展开的搜索框缩回圆形图标。
-        SizedBox(
-          width: _searchPillCollapsedSize,
+        MobileGlassPill(
+          style: widget.pillStyle,
+          radius: 999,
           height: _searchPillCollapsedSize,
-          child: IconButton(
+          padding: EdgeInsets.zero,
+          child: MobileGlassPillAction(
+            icon: Icons.keyboard_arrow_down_rounded,
             tooltip: widget.s.isZh ? '收起搜索' : 'Collapse search',
-            onPressed: _collapse,
+            color: widget.scheme.onSurfaceVariant,
+            size: _searchPillCollapsedSize,
+            iconSize: 22,
             padding: EdgeInsets.zero,
-            icon: AppIcon(
-              Icons.keyboard_arrow_down_rounded,
-              size: 22,
-              color: widget.scheme.onSurfaceVariant,
-            ),
+            onTap: _collapse,
           ),
         ),
       ],
     );
 
-    // Animate the bounds of one live surface instead of fading two glass trees.
-    final surface = Align(
+    // Align must sit outside the size transition: inside it would always fill
+    // the dock width, so only the few pixels of height would actually animate.
+    // AppAnimatedSize keeps the live input mounted when reduced motion changes.
+    return Align(
       alignment: align,
-      child: _expanded ? expanded : collapsed,
-    );
-    if (reduceMotion) return surface;
-    return AnimatedSize(
-      duration: duration,
-      curve: Curves.easeOutCubic,
-      alignment: align,
-      child: surface,
+      child: AppAnimatedSize(
+        key: const ValueKey('ai_search_transition'),
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+        alignment: align,
+        child: _expanded ? expanded : collapsed,
+      ),
     );
   }
 }
@@ -1708,6 +1742,7 @@ class _SearchActionButton extends StatelessWidget {
         child: AppControl(
           onTap: onTap,
           selected: active,
+          pressMotion: true,
           customBorder: const CircleBorder(),
           child: SizedBox(
             // 44×44：与移动端最小点按目标一致，而不是把 19px 图标
@@ -3510,6 +3545,7 @@ class _MobileAiProviderDetailPageState
           ),
         const MobileActionGroupBreak(),
         MobileGlassPillAction(
+          key: const ValueKey('provider_save'),
           icon: Icons.check_rounded,
           tooltip: s.save,
           color: scheme.primary,
@@ -3527,6 +3563,7 @@ class _MobileAiProviderDetailPageState
           ),
         const SizedBox(width: 8),
         FilledButton.icon(
+          key: const ValueKey('provider_save'),
           onPressed: _saving || _closing ? null : _save,
           icon: const AppIcon(Icons.save_outlined, size: 18),
           label: Text(s.save),
@@ -3590,7 +3627,7 @@ class _MobileAiProviderDetailPageState
     );
     // 壁纸 → WindowChrome（Linux 36px 玻璃 CSD）→ Scaffold：WindowChrome 必须
     // 嵌在 withWallpaper 的内层，标题栏玻璃才能采样到壁纸；非 Linux 平台 no-op。
-    return withWallpaper(context, WindowChrome(child: page));
+    return withWallpaper(context, _aiSettingsChrome(child: page));
   }
 
   Widget _buildProviderTabContent(
@@ -4118,7 +4155,7 @@ class _MobileAiProviderDetailPageState
     );
   }
 
-  /// 打开单个模型的底部编辑面板（替代旧的全屏二级页）。
+  /// 编辑单个模型：移动端全屏表单，宽屏保留底部面板。
   Future<void> _openModelSheet(
     BuildContext context,
     AppStrings s, {
@@ -4127,33 +4164,49 @@ class _MobileAiProviderDetailPageState
     final isNew = entry == null;
     final original = entry ?? AiModelEntry(id: '');
     final AppState state = context.read<AppState>();
-    final AiModelEntry? result = await showModalBottomSheet<AiModelEntry>(
-      context: context,
-      sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
-          ? AnimationStyle.noAnimation
-          : null,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: Colors.transparent,
-      barrierColor: Theme.of(context).colorScheme.scrim.withValues(alpha: 0.45),
-      builder: (_) => ChangeNotifierProvider<AppState>.value(
-        value: state,
-        child: ModelEditorSheet(
-          entry: original.copy(),
-          isNew: isNew,
-          defaultContextWindow: _draft.contextWindow,
-          defaultMaxTokens: _draft.maxTokens,
-          defaultTemperature: _draft.temperature,
-          isZh: s.isZh,
-          cardStyle: state.config.cardStyle,
-          pillStyle: state.config.pillStyle,
-          takenIds: _draft.models
-              .where((m) => isNew || m.id != original.id)
-              .map((m) => m.id)
-              .toSet(),
-        ),
+    final immersive = _useMobileAiLayout(context);
+    Widget editor() => ChangeNotifierProvider<AppState>.value(
+      value: state,
+      child: ModelEditorSheet(
+        entry: original.copy(),
+        isNew: isNew,
+        immersive: immersive,
+        defaultContextWindow: _draft.contextWindow,
+        defaultMaxTokens: _draft.maxTokens,
+        defaultTemperature: _draft.temperature,
+        isZh: s.isZh,
+        cardStyle: state.config.cardStyle,
+        pillStyle: state.config.pillStyle,
+        takenIds: _draft.models
+            .where((m) => isNew || m.id != original.id)
+            .map((m) => m.id)
+            .toSet(),
       ),
     );
+    // A long mobile form needs the whole viewport. Keeping it in a 96% modal
+    // sheet leaves a dim strip above the editor and makes two layers negotiate
+    // keyboard height. The full-screen route shares the existing wallpaper and
+    // page transition; Scaffold inside the editor owns keyboard avoidance once.
+    final AiModelEntry? result = immersive
+        ? await Navigator.of(context).push<AiModelEntry>(
+            MaterialPageRoute<AiModelEntry>(
+              allowSnapshotting: false,
+              fullscreenDialog: true,
+              builder: (routeContext) => withWallpaper(routeContext, editor()),
+            ),
+          )
+        : await showModalBottomSheet<AiModelEntry>(
+            context: context,
+            sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
+                ? AnimationStyle.noAnimation
+                : null,
+            isScrollControlled: true,
+            useSafeArea: true,
+            backgroundColor: Colors.transparent,
+            barrierColor: Theme.of(context).colorScheme.scrim
+                .withValues(alpha: 0.45),
+            builder: (_) => editor(),
+          );
     if (result == null || !mounted) return;
     final String oldId = original.id;
     _mutateDraft((d) {
@@ -4917,6 +4970,7 @@ class _AiModelRow extends StatelessWidget {
     return AppCard(
       key: ValueKey('model_row_${entry.id}'),
       style: cardStyle,
+      surfaceStyle: GlassSurfaceStyle.solid,
       radius: 16,
       onTap: onOpen,
       child: Padding(
@@ -5189,7 +5243,7 @@ class _MobileMultiKeyPageState extends State<MobileMultiKeyPage> {
             ),
     );
     // 壁纸 → WindowChrome（Linux 36px 玻璃 CSD）→ Scaffold；非 Linux no-op。
-    return withWallpaper(context, WindowChrome(child: page));
+    return withWallpaper(context, _aiSettingsChrome(child: page));
   }
 }
 
@@ -5254,7 +5308,7 @@ class MobileAiAdvancedPage extends StatelessWidget {
     // 现在点击只重建内容树，背景层实例保持不变。
     return withWallpaper(
       context,
-      WindowChrome(
+      _aiSettingsChrome(
         child: Consumer<AppState>(
           builder: (context, state, _) {
             final cfg = state.config;
@@ -5596,6 +5650,14 @@ class _AiDisclosure extends StatelessWidget {
       expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
       shape: const Border(),
       collapsedShape: const Border(),
+      backgroundColor: Colors.transparent,
+      collapsedBackgroundColor: Colors.transparent,
+      expansionAnimationStyle: MediaQuery.disableAnimationsOf(context)
+          ? AnimationStyle.noAnimation
+          : const AnimationStyle(
+              duration: Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+            ),
       iconColor: theme.colorScheme.onSurfaceVariant,
       collapsedIconColor: theme.colorScheme.onSurfaceVariant,
       title: Text(title, style: theme.textTheme.titleSmall),
@@ -5653,6 +5715,7 @@ class _AiSectionCard extends StatelessWidget {
         padding: EdgeInsets.symmetric(horizontal: horizontalInset),
         child: AppCard(
           style: cardStyle,
+          surfaceStyle: GlassSurfaceStyle.solid,
           radius: AppDesignTokens.cardRadius,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -5714,6 +5777,7 @@ class _AiSectionCard extends StatelessWidget {
             ),
           AppCard(
             style: cardStyle,
+            surfaceStyle: GlassSurfaceStyle.solid,
             radius: AppDesignTokens.cardRadius,
             onTap: onTap,
             child: Padding(

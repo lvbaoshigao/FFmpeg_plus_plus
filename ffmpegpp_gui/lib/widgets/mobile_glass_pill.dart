@@ -398,15 +398,9 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
         style == SurfaceStyle.theme ||
         style == SurfaceStyle.gray;
     final accessibility = glass.GlassAccessibilityData.of(context);
-    // A nested MediaQuery can tighten the root glass accessibility scope (for
-    // example a route-local motion preference). Respect either source.
-    final reduceMotion =
-        accessibility.reduceMotion || MediaQuery.disableAnimationsOf(context);
     final highContrast = MediaQuery.highContrastOf(context);
-    if (solid ||
-        accessibility.reduceTransparency ||
-        highContrast ||
-        reduceMotion) {
+    // Reduced motion stops tactile movement without replacing the material.
+    if (solid || accessibility.reduceTransparency || highContrast) {
       final neutral = contentSolid
           ? AppDesignTokens.content(scheme.brightness)
           : AppNeutralSurface.card(scheme.brightness);

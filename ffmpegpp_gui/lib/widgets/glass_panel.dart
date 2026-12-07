@@ -9,13 +9,14 @@ import '../theme/mobile_visual_theme.dart';
 import 'app_card.dart' show MobileSmokeGlassSurface, SurfaceStyle;
 import 'desktop_resize_scope.dart';
 import 'liquid_glass_fallback.dart';
+import 'reading_glass_surface.dart';
 
 export 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show GlassSurfaceStyle;
 
-/// Opaque content panel by default. The floating constructor follows the saved
-/// liquid / blur / theme / gray style independently of content-card preferences.
-/// Explicit glass remains available for compatibility previews.
+/// Follows the configured material unless a solid surface is explicitly needed.
+/// The floating constructor follows navigation material independently of the
+/// content-card glass preference. Both retain accessible opaque fallbacks.
 class GlassPanel extends StatelessWidget {
   final Widget child;
   final double radius;
@@ -34,7 +35,7 @@ class GlassPanel extends StatelessWidget {
     this.padding,
     this.tintAlpha,
     this.style,
-    this.surfaceStyle = glass.GlassSurfaceStyle.solid,
+    this.surfaceStyle = glass.GlassSurfaceStyle.glass,
   }) : _floating = false;
 
   const GlassPanel.floating({
@@ -94,11 +95,7 @@ class GlassPanel extends StatelessWidget {
             configuredEffect == SurfaceStyle.liquid
         ? SurfaceStyle.blur
         : configuredEffect;
-    final opaqueFallback =
-        highContrast ||
-        accessibility.reduceTransparency ||
-        accessibility.reduceMotion ||
-        MediaQuery.disableAnimationsOf(context);
+    final opaqueFallback = highContrast || accessibility.reduceTransparency;
     final glassRequested =
         surfaceStyle == glass.GlassSurfaceStyle.glass &&
         (_floating || contentGlass != 'solid');
@@ -166,7 +163,7 @@ class GlassPanel extends StatelessWidget {
       return MobileSmokeGlassSurface(
         borderRadius: br,
         padding: padding,
-        sigma: accessibility.reduceMotion ? 0 : sigma,
+        sigma: sigma,
         blurEnabled: !DesktopResizeScope.isResizingOf(context),
         opacity: opacity,
         tintScale: tuning.tintScale,
@@ -184,8 +181,6 @@ class GlassPanel extends StatelessWidget {
     final rawTint = follow && useThemeColor
         ? themedGlassBase(scheme, tone, true, second: themeColor2)
         : AppDesignTokens.content(brightness);
-    final readingTint = AppDesignTokens.glassReadingBase(scheme, rawTint);
-    final readingAlpha = AppDesignTokens.glassReadingAlpha(scheme, readingTint);
     final alpha =
         ((tintAlpha ?? (base.glassColor.a * 255)) * opacity * tuning.tintScale)
             .round()
@@ -198,22 +193,12 @@ class GlassPanel extends StatelessWidget {
       rimLight: base.rimLight * tuning.edge,
       rimShade: base.rimShade * tuning.edge,
     );
-    return glass.GlassContainer.card(
-      surfaceStyle: glass.GlassSurfaceStyle.glass,
-      shape: shape,
+    return ReadingGlassSurface(
+      radius: panelRadius,
       padding: padding ?? EdgeInsets.zero,
-      useOwnLayer: true,
       settings: settings,
-      quality: accessibility.reduceMotion
-          ? glass.GlassQuality.minimal
-          : glass.GlassQuality.premium,
-      clipBehavior: Clip.antiAlias,
-      // The vendor renderer ignores GlassContainer.color for glass surfaces.
-      // Paint a real reading film beneath labels instead of an opaque input.
-      child: ColoredBox(
-        color: readingTint.withAlpha(alpha.clamp(readingAlpha, 255)),
-        child: content,
-      ),
+      highlight: tuning.highlight,
+      child: content,
     );
   }
 }

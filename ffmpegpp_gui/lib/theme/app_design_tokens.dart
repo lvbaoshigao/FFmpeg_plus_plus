@@ -68,9 +68,30 @@ abstract final class AppDesignTokens {
   static Color glassReadingBase(ColorScheme scheme, Color tint) =>
       Color.lerp(content(scheme.brightness), tint.withAlpha(255), 0.12)!;
 
+  /// Clear liquid material is smoked near-black in dark mode, not the raised
+  /// gray content surface. The scene supplies its colour through the glass.
+  static Color liquidGlassBase(ColorScheme scheme, Color tint) {
+    final neutral = scheme.brightness == Brightness.dark
+        ? const Color(0xFF080A0D)
+        : const Color(0xFFFAFCFF);
+    return Color.lerp(neutral, tint.withAlpha(255), 0.035)!;
+  }
+
+  /// Liquid glass needs a thin reading wash, not a second opaque gray panel.
+  /// Reuse the contrast calculation with a restrained optical reflection budget.
+  static int liquidGlassAlpha(ColorScheme scheme, Color base) =>
+      _glassReadingAlpha(scheme, base, reflectionAlpha: 5);
+
   /// Minimum density for body and secondary labels, including a modest sheen.
   /// Black and white bound the luminance of any wallpaper behind the material.
-  static int glassReadingAlpha(ColorScheme scheme, Color base) {
+  static int glassReadingAlpha(ColorScheme scheme, Color base) =>
+      _glassReadingAlpha(scheme, base, reflectionAlpha: 12);
+
+  static int _glassReadingAlpha(
+    ColorScheme scheme,
+    Color base, {
+    required int reflectionAlpha,
+  }) {
     double contrast(Color a, Color b) {
       final x = a.computeLuminance();
       final y = b.computeLuminance();
@@ -81,7 +102,7 @@ abstract final class AppDesignTokens {
       for (final backdrop in [Colors.black, Colors.white]) {
         final surface = Color.alphaBlend(base.withAlpha(alpha), backdrop);
         final reflected = scheme.brightness == Brightness.dark
-            ? Color.alphaBlend(Colors.white.withAlpha(12), surface)
+            ? Color.alphaBlend(Colors.white.withAlpha(reflectionAlpha), surface)
             : surface;
         for (final ink in [scheme.onSurface, scheme.onSurfaceVariant]) {
           if (contrast(ink, reflected) < 4.6) return false;

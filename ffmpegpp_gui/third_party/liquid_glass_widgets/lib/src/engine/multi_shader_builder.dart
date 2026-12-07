@@ -10,8 +10,11 @@
 
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show kIsWeb, listEquals;
 import 'package:flutter/widgets.dart';
+
+import '../renderer/_env_web.dart'
+    if (dart.library.io) '../renderer/_env_io.dart';
 
 /// A callback used by [MultiShaderBuilder].
 typedef MultiShaderBuilderCallback = Widget Function(
@@ -107,6 +110,27 @@ class MultiShaderBuilder extends StatefulWidget {
     return _MultiShaderBuilderState();
   }
 
+  // FLUTTER_TEST identifies both host-app tests (package-qualified assets) and
+  // this package's own tests (root assets). Resolve the real package key first.
+  static Future<ui.FragmentProgram> _loadProgram(String assetKey) async {
+    try {
+      return await ui.FragmentProgram.fromAsset(assetKey);
+    } catch (error, stackTrace) {
+      const packagePrefix = 'packages/liquid_glass_widgets/';
+      if (kIsWeb || !isTestEnvironment || !assetKey.startsWith(packagePrefix)) {
+        rethrow;
+      }
+      try {
+        return await ui.FragmentProgram.fromAsset(
+          assetKey.substring(packagePrefix.length),
+        );
+      } catch (_) {
+        // A missing root fallback must not hide the original package error.
+        Error.throwWithStackTrace(error, stackTrace);
+      }
+    }
+  }
+
   /// Precache a [ui.FragmentProgram] based on its [assetKey].
   ///
   /// When this future has completed, any newly created [MultiShaderBuilder]s
@@ -116,7 +140,7 @@ class MultiShaderBuilder extends StatefulWidget {
     if (_MultiShaderBuilderState._shaderCache.containsKey(assetKey)) {
       return Future<void>.value();
     }
-    return ui.FragmentProgram.fromAsset(assetKey).then(
+    return _loadProgram(assetKey).then(
       (ui.FragmentProgram program) {
         _MultiShaderBuilderState._shaderCache[assetKey] = program;
       },
@@ -134,9 +158,7 @@ class MultiShaderBuilder extends StatefulWidget {
   /// that reference these assets will be guaranteed to immediately have access
   /// to the shaders.
   static Future<void> precacheShaders(List<String> assetKeys) {
-    return Future.wait(
-      assetKeys.map(precacheShader),
-    );
+    return Future.wait(assetKeys.map(precacheShader));
   }
 
   /// Returns the cached [ui.FragmentProgram] for [assetKey], or `null` if it
@@ -221,7 +243,7 @@ class _MultiShaderBuilderState extends State<MultiShaderBuilder> {
 
     // Load uncached shaders
     for (final assetKey in uncachedKeys) {
-      ui.FragmentProgram.fromAsset(assetKey).then(
+      MultiShaderBuilder._loadProgram(assetKey).then(
         (ui.FragmentProgram program) {
           _shaderCache[assetKey] = program;
           // A load that overlapped another for the same key (the keys changed
@@ -250,8 +272,9 @@ class _MultiShaderBuilderState extends State<MultiShaderBuilder> {
     // Check if all shaders requested by the current widget are loaded.
     // Checking key presence rather than map length prevents crashes if stale
     // shaders finished loading after assetKeys changed.
-    final allLoaded =
-        widget.assetKeys.every((key) => _shaders.containsKey(key));
+    final allLoaded = widget.assetKeys.every(
+      (key) => _shaders.containsKey(key),
+    );
     if (!allLoaded) {
       return widget.child ?? const SizedBox.shrink();
     }

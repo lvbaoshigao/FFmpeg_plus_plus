@@ -123,6 +123,7 @@ struct FilterLabels {
     bool buffers_audio = false;
     std::uint32_t audio_visualization_count = 0;
     bool expands_audio = false;
+    std::uint64_t visualization_canvas_bytes = 0;
 };
 // These filters preserve (or reduce) the number of samples, channels and sample
 // rate entering a later whole-audio visualizer. Fan-out is charged per visualizer.
@@ -138,6 +139,88 @@ std::string readLabel(const std::string& text, size_t& pos) {
     pos = end + 1;
     return label;
 }
+// Visualizers allocate a full video canvas independently of the buffered audio.
+// Keep fixed-size canvases (including downstream resizing) in the same admission
+// budget. Expressions cannot be estimated from the audio probe.
+std::uint64_t visualizationCanvasBytes(const std::vector<std::pair<std::string, std::string>>& nodes) {
+    constexpr std::uint64_t maxPixels = 2u * 1024 * 1024;
+    std::uint64_t largestCanvasPixels = 0, canvasCount = 0;
+    const auto dimension = [](const std::string& value) -> std::uint64_t {
+        if (value.empty() || value.size() > 5 || value.find_first_not_of("0123456789") != std::string::npos)
+            invalid("visualization canvas dimensions must be positive integer literals");
+        const auto n = std::stoull(value);
+        if (!n || n > 16384) invalid("visualization canvas dimension exceeds limit");
+        return n;
+    };
+    for (const auto& node : nodes) {
+        const auto& name = node.first;
+        const bool visualizer = kVisualizers.count(name) != 0;
+        const bool resize = name == "scale" || name == "pad" || name == "rotate";
+        if (visualizer || kVideoFilters.count(name)) ++canvasCount;
+        if (!visualizer && !resize) continue;
+        std::string size, w, h;
+        unsigned position = 0;
+        for (size_t start = 0; start < node.second.size();) {
+            auto end = node.second.find(':', start);
+            if (end == std::string::npos) end = node.second.size();
+            const auto field = node.second.substr(start, end - start);
+            const auto equal = field.find('=');
+            const auto key = equal == std::string::npos ? std::string() : field.substr(0, equal);
+            const auto value = equal == std::string::npos ? field : field.substr(equal + 1);
+            if (key.empty() && position > (name == "rotate" ? 2u : (visualizer ? 0u : 1u)))
+                invalid("visualization options after dimensions must use explicit names");
+            auto assign = [&](std::string& target) {
+                if (!target.empty()) invalid("duplicate visualization canvas size option");
+                target = value;
+            };
+            if (visualizer) {
+                if (key == "s" || key == "size" || (key.empty() && position == 0)) assign(size);
+            } else if (name == "rotate") {
+                if (key == "ow" || key == "out_w" || (key.empty() && position == 1)) assign(w);
+                if (key == "oh" || key == "out_h" || (key.empty() && position == 2)) assign(h);
+            } else {
+                if (key == "w" || key == "width" || (key.empty() && position == 0)) assign(w);
+                if (key == "h" || key == "height" || (key.empty() && position == 1)) assign(h);
+                if (name == "scale" && (key == "s" || key == "size")) assign(size);
+                if (name == "scale" && key == "force_original_aspect_ratio" &&
+                    value != "disable" && value != "0" && value != "decrease" && value != "1")
+                    invalid("visualization scale may not increase its bounded dimensions");
+                if (name == "pad" && key == "aspect" && value != "0" && value != "0/1")
+                    invalid("visualization pad aspect expansion cannot be bounded");
+            }
+            ++position;
+            start = end + 1;
+        }
+        if (visualizer || !size.empty()) {
+            if (!size.empty() && (!w.empty() || !h.empty())) invalid("duplicate visualization canvas size option");
+            if (size.empty()) size = name == "showwavespic" ? "600x240" : "4096x2048";
+            static const std::map<std::string, std::string> namedSizes = {
+                {"hd1080", "1920x1080"}, {"hd720", "1280x720"}, {"vga", "640x480"},
+                {"qvga", "320x240"}, {"svga", "800x600"}, {"xga", "1024x768"}, {"uxga", "1600x1200"}};
+            const auto named = namedSizes.find(size);
+            if (named != namedSizes.end()) size = named->second;
+            const auto separator = size.find('x');
+            if (separator == std::string::npos) invalid("visualization size must use bounded WIDTHxHEIGHT");
+            w = size.substr(0, separator); h = size.substr(separator + 1);
+        }
+        if (w.empty() != h.empty()) invalid("visualization resize needs both bounded dimensions");
+        if (!w.empty()) {
+            const auto pixels = dimension(w) * dimension(h);
+            if (pixels > maxPixels)
+                invalid("visualization canvas exceeds the 2097152 pixel admission limit");
+            largestCanvasPixels = std::max(largestCanvasPixels, pixels);
+        }
+    }
+    // Labels can reference any chain, including one written later. Charge every
+    // video stage at the largest bounded canvas in the entire graph instead of
+    // borrowing dimensions from the preceding textual node in another branch.
+    // RGBA/float planes, filter work frames and encoder input can coexist.
+    const auto bytes = largestCanvasPixels * canvasCount * 32;
+    if (bytes > kPluginFFmpegMaxBufferedMediaBytes)
+        invalid("visualization canvases exceed the 256 MiB admission budget");
+    return bytes;
+}
+
 FilterLabels checkFilters(const std::string& graph, const std::string& option) {
     if (graph.empty()) invalid("empty filter graph");
     // A deliberately small grammar. No quoting, escapes, instance identifiers or
@@ -147,6 +230,7 @@ FilterLabels checkFilters(const std::string& graph, const std::string& option) {
             invalid("filter graph quoting, escaping, whitespace and instances are not supported");
     }
     FilterLabels labels;
+    std::vector<std::pair<std::string, std::string>> canvasNodes;
     size_t start = 0, count = 0;
     bool chainStart = true;
     while (start < graph.size()) {
@@ -201,6 +285,7 @@ FilterLabels checkFilters(const std::string& graph, const std::string& option) {
                 fieldStart = fieldEnd + 1;
             }
         }
+        canvasNodes.emplace_back(name, options);
         // Resampling, tempo changes, mixing and channel-layout conversion can
         // expand the cached audio beyond the source probe. A sample-format-only
         // conversion is safe: visualization itself negotiates s16/float samples.
@@ -227,6 +312,11 @@ FilterLabels checkFilters(const std::string& graph, const std::string& option) {
         if (start == graph.size()) invalid("trailing filter separator");
     }
     for (const auto& label : labels.used) if (!labels.defined.count(label)) invalid("unknown filter input label");
+    if (labels.audio_visualization_count) {
+        if (graph.find("[0:v") != std::string::npos)
+            invalid("visualization canvas budget cannot include an unbounded source video branch");
+        labels.visualization_canvas_bytes = visualizationCanvasBytes(canvasNodes);
+    }
     return labels;
 }
 
@@ -313,7 +403,7 @@ std::uint64_t estimateBufferedMediaBytes(const std::string& input, const PluginF
     const double formatDuration = numericValue(format.value("duration", json()));
     const json streams = probe.info.value("streams", json::array());
     if (!streams.is_array()) invalid("cannot verify media stream metadata for buffered filter");
-    long double estimate = 0;
+    long double estimate = usage.visualization_canvas_bytes;
     bool foundVideo = false, foundAudio = false;
     for (const auto& stream : streams) {
         if (!stream.is_object()) continue;
@@ -418,6 +508,7 @@ PluginFFmpegBufferUsage pluginFFmpegBufferUsage(const std::vector<std::string>& 
                 if (filters.audio_visualization_count) {
                     usage.audio_visualization = true;
                     usage.audio_visualization_count += filters.audio_visualization_count;
+                    usage.visualization_canvas_bytes += filters.visualization_canvas_bytes;
                     if (filters.expands_audio) usage.unbounded_transform_chain = true;
                 }
             } catch (const std::exception&) {

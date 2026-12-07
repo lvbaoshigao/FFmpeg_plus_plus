@@ -194,6 +194,7 @@ class GlassTabBar extends StatefulWidget with GlassDynamicPreferredSize {
     Key? key,
     GlassTabBarExtraButton? extraButton,
     ScrollController? scrollController,
+    PageController? pageController,
     Widget? bottomAccessory,
     bool bottomAccessoryEnabled = true,
     double bottomAccessorySpacing = 6.0,
@@ -248,6 +249,7 @@ class GlassTabBar extends StatefulWidget with GlassDynamicPreferredSize {
   }) : this._(
           key: key,
           placement: _GlassTabBarPlacement.bottom,
+          pageController: pageController,
           tabs: tabs,
           selectedIndex: selectedIndex,
           onTabSelected: onTabSelected,
@@ -824,6 +826,7 @@ class GlassTabBar extends StatefulWidget with GlassDynamicPreferredSize {
       this.backgroundKey,
       this.maskingQuality = MaskingQuality.high,
       // Bottom / searchable shared
+      this.pageController,
       this.spacing = 8,
       this.horizontalPadding = 20,
       this.verticalPadding = 20,
@@ -903,6 +906,11 @@ class GlassTabBar extends StatefulWidget with GlassDynamicPreferredSize {
 
   /// Called when a tab is selected.
   final ValueChanged<int> onTabSelected;
+
+  /// Optional page progress for the bottom bar. The host retains ownership.
+  /// Logical page order must match [tabs]. Position follows the scrollable
+  /// directly, while pointer gestures inside the bar retain their own physics.
+  final PageController? pageController;
 
   /// Color of the pill indicator.
   final Color? indicatorColor;
@@ -1470,6 +1478,7 @@ class _GlassTabBarState extends State<GlassTabBar> {
       tabs: widget.tabs,
       selectedIndex: widget.selectedIndex,
       onTabSelected: widget.onTabSelected,
+      pageController: widget.pageController,
       extraButton: widget.extraButton,
       bottomAccessory: widget.bottomAccessory,
       bottomAccessoryEnabled: widget.bottomAccessoryEnabled,

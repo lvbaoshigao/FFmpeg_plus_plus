@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'preview/bounded_preview_process.dart';
+
 /// GPU 型号探测 + 软件渲染判定。
 ///
 /// 用途：启动时自动降级玻璃效果。BackdropFilter 高斯模糊依赖 GPU 光栅化，
@@ -10,13 +12,21 @@ import 'dart:io';
 /// 探测策略（全部一次性 + 缓存，失败静默）：
 ///  - Windows：优先 nvidia-smi（~50ms，无 NVIDIA 时直接失败），
 ///    失败再走一次 CIM 查询（1~3s，后台执行不阻塞启动）
-///  - Linux：glxinfo；若缺少诊断工具且没有可直连 GPU 设备，则按软件渲染处理
+///  - Linux：显式软件渲染器设置或 glxinfo；缺少诊断结果时保持未知，不自动降级
 ///  - macOS / 移动端：不探测（直接返回 null，保持现状）
 class GpuInfo {
   GpuInfo._();
 
   static String? _cachedName;
   static Future<String?>? _inflight;
+
+  static Future<ProcessResult> _runBounded(String executable, List<String> arguments) async {
+    final process = BoundedPreviewProcess(
+      timeout: const Duration(seconds: 5), maxOutputBytes: 64 * 1024);
+    final result = await process.run(executable, arguments);
+    return ProcessResult(process.pid ?? 0, result.succeeded ? 0 : -1,
+      result.stdout, result.stderr);
+  }
 
   /// GPU 型号名；探测不到返回 null
   static Future<String?> detectName() {
@@ -44,11 +54,14 @@ class GpuInfo {
     }
   }
 
-  /// Detects the Linux renderer, including headless hosts without glxinfo.
+  /// Detects the Linux renderer without inferring it from local device paths.
   ///
-  /// Runner images and remote sessions often omit glxinfo. If neither DRM nor
-  /// NVIDIA devices are exposed, Mesa cannot use a direct-rendering GPU and
-  /// falls back to a software renderer; report that to the glass auto-tuner.
+  /// The native renderer policy accounts for DRM, NVIDIA and WSLg devices and
+  /// preserves explicit renderer choices. Its confirmed software selection is
+  /// exposed through FLUTTER_LINUX_RENDERER. Missing diagnostics alone are not
+  /// evidence of software rendering: a display server may provide acceleration.
+  /// [hasGpuDevice] remains accepted for caller/test compatibility, but device
+  /// presence or absence does not establish which renderer the engine uses.
   static Future<String?> detectLinuxName({
     Future<ProcessResult> Function(String, List<String>)? runner,
     bool? hasGpuDevice,
@@ -60,7 +73,7 @@ class GpuInfo {
             .toLowerCase();
     if (renderer == 'software') return 'Flutter software renderer';
 
-    final run = runner ?? Process.run;
+    final run = runner ?? _runBounded;
     try {
       final glx = await run('glxinfo', ['-B']);
       if (glx.exitCode == 0) {
@@ -75,15 +88,8 @@ class GpuInfo {
         if (name.isNotEmpty) return name;
       }
     } catch (_) {
-      // glxinfo is optional; use platform/device signals below.
+      // glxinfo is optional; a missing/failed probe leaves the renderer unknown.
     }
-
-    // Some proprietary NVIDIA installations expose /dev/nvidia0 without DRM.
-    final hasGpu =
-        hasGpuDevice ??
-        (Directory('/dev/dri').existsSync() ||
-            File('/dev/nvidia0').existsSync());
-    if (!hasGpu) return 'Software renderer (no GPU device)';
     return null;
   }
 
@@ -93,7 +99,7 @@ class GpuInfo {
   static Future<String?> detectWindowsName({
     Future<ProcessResult> Function(String, List<String>)? runner,
   }) async {
-    final run = runner ?? Process.run;
+    final run = runner ?? _runBounded;
     try {
       final nvidia = await run('nvidia-smi', [
         '--query-gpu=name',

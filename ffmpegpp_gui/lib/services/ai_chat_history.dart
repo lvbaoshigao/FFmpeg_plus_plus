@@ -1,8 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
+
+import 'bounded_data.dart';
+import 'coalescing_write_queue.dart';
 
 /// AI 聊天历史记录持久化服务。
 ///
@@ -13,17 +17,18 @@ class AiChatHistory {
 
   static final String _sep = Platform.pathSeparator;
   static const _uuid = Uuid();
-  static Future<void> _pending = Future<void>.value();
+  static const maxSessionBytes = 16 * 1024 * 1024;
+  static final _writes = CoalescingWriteQueue();
 
   // Saves, deletion and clearing share invocation order. A failed operation must
   // not poison the queue; only the unfinished tail is retained.
   static Future<T> _serialize<T>(
-    Future<T> Function(Directory? directory) operation,
-  ) {
+    Future<T> Function(Directory? directory) operation, {
+    String? saveKey,
+  }) {
     final directory = directoryOverride;
-    final result = _pending.then((_) => operation(directory));
-    _pending = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
-    return result;
+    return _writes.enqueue(() => operation(directory),
+      key: saveKey == null ? null : '${directory?.path ?? ''}|$saveKey');
   }
 
   /// Tests inject an isolated history directory, including widget autosaves.
@@ -90,7 +95,7 @@ class AiChatHistory {
     final String text;
     try {
       // Freeze nested messages before either directory I/O or a preceding save.
-      text = const JsonEncoder.withIndent('  ').convert({
+      text = encodeBoundedJson({
         'title': title,
         'provider': provider,
         'model': model,
@@ -98,7 +103,7 @@ class AiChatHistory {
         'total_in': ?totalInputTokens,
         'total_out': ?totalOutputTokens,
         'messages': messages,
-      });
+      }, maxBytes: maxSessionBytes, indent: '  ');
     } catch (_) {
       return null;
     }
@@ -126,7 +131,7 @@ class AiChatHistory {
           } catch (_) {}
         }
       }
-    });
+    }, saveKey: filePath?.isNotEmpty == true ? filePath : null).catchError((Object _) => null);
   }
 
   /// 用 [tmp] 原子替换 [target]。
@@ -274,7 +279,7 @@ class AiChatHistory {
   static Future<Map<String, dynamic>?> loadSession(String filePath) async {
     try {
       final data =
-          jsonDecode(await File(filePath).readAsString())
+          jsonDecode(await readBoundedText(File(filePath), maxBytes: maxSessionBytes))
               as Map<String, dynamic>;
       data['_file'] = filePath;
       return data;

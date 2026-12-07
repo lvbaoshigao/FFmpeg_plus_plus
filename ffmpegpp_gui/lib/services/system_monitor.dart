@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'android_platform.dart';
 import 'gpu_info.dart';
+import 'preview/bounded_preview_process.dart';
 
 /// 实时系统监控：CPU / 内存 / GPU 使用率
 class SystemMonitor {
@@ -18,11 +19,19 @@ class SystemMonitor {
   double gpuPercent = 0;
 
   /// Creates a monitor. An alternate native reader allows deterministic sampling.
-  SystemMonitor({Future<Map<String, dynamic>?> Function()? readNativeStats})
-    : _readNativeStats = readNativeStats ??
-          (Platform.isAndroid ? AndroidPlatformBridge.systemStats : null);
+  SystemMonitor({
+    Future<Map<String, dynamic>?> Function()? readNativeStats,
+    BoundedPreviewProcess Function()? createProcess,
+  }) : _readNativeStats = readNativeStats ??
+          (Platform.isAndroid ? AndroidPlatformBridge.systemStats : null),
+       _createProcess = createProcess ?? (() => BoundedPreviewProcess(
+         timeout: const Duration(seconds: 5), maxOutputBytes: 64 * 1024));
 
   final Future<Map<String, dynamic>?> Function()? _readNativeStats;
+  final BoundedPreviewProcess Function() _createProcess;
+  final _probes = <BoundedPreviewProcess>{};
+  Future<Map<String, dynamic>?>? _nativeRead;
+  Future<Map<String, dynamic>?>? _nativeReadTimeout;
   final _warmUpTimers = <Timer>[];
   Timer? _timer;
   int _generation = 0;
@@ -73,6 +82,9 @@ class SystemMonitor {
       timer.cancel();
     }
     _warmUpTimers.clear();
+    for (final probe in _probes.toList()) {
+      unawaited(probe.cancel());
+    }
   }
 
   bool _isCurrent(int generation) =>
@@ -91,6 +103,10 @@ class SystemMonitor {
           _updateGpu(generation),
         ]);
       }
+    } catch (_) {
+      if (_isCurrent(generation)) {
+        cpuPercent = ramUsedGb = ramTotalGb = ramPercent = gpuPercent = -1;
+      }
     } finally {
       _busy = false;
     }
@@ -105,7 +121,24 @@ class SystemMonitor {
     int generation,
     Future<Map<String, dynamic>?> Function() readStats,
   ) async {
-    final stats = await readStats();
+    var pending = _nativeRead;
+    if (pending == null) {
+      pending = Future<Map<String, dynamic>?>.sync(readStats);
+      _nativeRead = pending;
+      _nativeReadTimeout = pending.timeout(const Duration(seconds: 5));
+      void clear() {
+        if (identical(_nativeRead, pending)) {
+          _nativeRead = null;
+          _nativeReadTimeout = null;
+        }
+      }
+      unawaited(pending.then<void>((_) => clear(),
+        onError: (Object _, StackTrace _) => clear()));
+    }
+    // A platform call cannot be cancelled. Reuse both the request and its
+    // timeout across samples/restarts: each new timeout would retain another
+    // listener on a platform future that may never complete.
+    final stats = await _nativeReadTimeout!;
     if (!_isCurrent(generation)) return;
     if (stats == null) {
       await _updateCpuRamLinux(generation);
@@ -139,6 +172,19 @@ class SystemMonitor {
       await _updateGpuMacOS(generation);
     } else {
       await _updateGpuLinux(generation);
+    }
+  }
+
+  Future<ProcessResult> _runProbe(String executable, List<String> arguments) async {
+    if (_timer == null) return ProcessResult(0, -1, '', '');
+    final probe = _createProcess();
+    _probes.add(probe);
+    try {
+      final result = await probe.run(executable, arguments);
+      return ProcessResult(probe.pid ?? 0, result.succeeded ? 0 : -1,
+        result.stdout, result.stderr);
+    } finally {
+      _probes.remove(probe);
     }
   }
 
@@ -240,7 +286,7 @@ class SystemMonitor {
       return;
     }
     try {
-      final result = await Process.run('nvidia-smi',
+      final result = await _runProbe('nvidia-smi',
           ['--query-gpu=utilization.gpu', '--format=csv,noheader,nounits']);
       if (!_isCurrent(generation)) return;
       if (result.exitCode == 0) {
@@ -328,7 +374,7 @@ class SystemMonitor {
   Future<void> _updateGpuLinux(int generation) async {
     try {
       // 尝试 nvidia-smi
-      final result = await Process.run('nvidia-smi', [
+      final result = await _runProbe('nvidia-smi', [
         '--query-gpu=utilization.gpu,name',
         '--format=csv,noheader,nounits',
       ]);
@@ -350,7 +396,7 @@ class SystemMonitor {
     // nvidia-smi 不可用时，尝试读取 sysfs
     if (_isCurrent(generation) && !_gpuNameCached) {
       try {
-        final result = await Process.run('lspci', []);
+        final result = await _runProbe('lspci', []);
         if (!_isCurrent(generation)) return;
         if (result.exitCode == 0) {
           for (final line in result.stdout.toString().split('\n')) {
@@ -403,7 +449,7 @@ class SystemMonitor {
 
   Future<void> _updateCpuRamMacOS(int generation) async {
     try {
-      final result = await Process.run('top', ['-l', '1', '-n', '0', '-s', '0']);
+      final result = await _runProbe('top', ['-l', '1', '-n', '0', '-s', '0']);
       if (!_isCurrent(generation)) return;
       if (result.exitCode == 0) {
         final output = result.stdout.toString();
@@ -425,7 +471,7 @@ class SystemMonitor {
   Future<void> _updateGpuMacOS(int generation) async {
     if (_gpuNameCached) return;
     try {
-      final result = await Process.run('system_profiler', ['SPDisplaysDataType']);
+      final result = await _runProbe('system_profiler', ['SPDisplaysDataType']);
       if (!_isCurrent(generation)) return;
       if (result.exitCode == 0) {
         final match = RegExp(r'Chipset Model:\s*(.+)').firstMatch(result.stdout.toString());

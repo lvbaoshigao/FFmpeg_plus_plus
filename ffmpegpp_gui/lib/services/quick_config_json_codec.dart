@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 
 import '../models/models.dart';
+import 'bounded_data.dart';
 import 'fppx2_service.dart';
 
 class QuickConfigJsonPasswordRequired extends FormatException {
@@ -23,6 +24,7 @@ class QuickConfigJsonCodec {
     Future<Directory> Function()? temporaryDirectory,
   }) : _temporaryDirectory = temporaryDirectory ?? getTemporaryDirectory;
 
+  static const _maxJsonBytes = 16 * 1024 * 1024;
   static const format = 'ffmpegpp.quick-config';
   static const _payloadKey = 'quick_config_json_v1';
   final FppxService _fppx;
@@ -68,10 +70,10 @@ class QuickConfigJsonCodec {
                 : result.error ?? 'Could not encrypt quick configuration',
           );
         }
-        return base64Encode(await file.readAsBytes());
+        return base64Encode(await readBoundedBytes(file, maxBytes: _maxJsonBytes));
       });
     }
-    return const JsonEncoder.withIndent('  ').convert(envelope);
+    return encodeBoundedJson(envelope, maxBytes: _maxJsonBytes, indent: '  ');
   }
 
   Future<QuickConfig> decode(
@@ -79,6 +81,7 @@ class QuickConfigJsonCodec {
     String password = '',
     String? id,
   }) async {
+    if (source.length > _maxJsonBytes) throw const BoundedDataLimitException();
     final decoded = jsonDecode(
       source.startsWith('\uFEFF') ? source.substring(1) : source,
     );

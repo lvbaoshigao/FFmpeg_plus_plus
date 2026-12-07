@@ -68,6 +68,7 @@ wb_an_*
 
 # ---- 生成的审计报告、验证证据与实验临时产物，不作为源码输入 ----
 /docs/reports/
+/ffmpegpp_gui/docs/reports/
 /ffmpegpp_gui/docs/ui-review/
 /ffmpegpp_gui/test/shared_style_matrix.png
 
@@ -119,14 +120,6 @@ test_*
 *.test.*
 *.spec.*
 *Test.kt
-# Keep the Flutter UI regression tests requested for maintained components.
-!/ffmpegpp_gui/test/
-!/ffmpegpp_gui/test/**/
-!/ffmpegpp_gui/test/**/*.dart
-# Local screenshot and frame-sampling harnesses depend on host fonts.
-/ffmpegpp_gui/test/visual_review_test.dart
-/ffmpegpp_gui/test/ios_visual_review_test.dart
-/ffmpegpp_gui/test/shared_style_visual_test.dart
 
 # These are shipped SDK validation sources, not repository test suites.
 !/plugin_sdk/tools/self_test.mjs

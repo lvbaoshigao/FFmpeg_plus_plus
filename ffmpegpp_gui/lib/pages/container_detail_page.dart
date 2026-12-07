@@ -386,67 +386,78 @@ class _ContainerDetailPageState extends State<ContainerDetailPage> {
       ),
     );
     final moreAction = Builder(
-      builder: (buttonContext) => IconButton(
-        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-        visualDensity: VisualDensity.standard,
-        icon: const Icon(Icons.more_vert),
-        tooltip: s.isZh ? '更多' : 'More',
-        onPressed: () {
-          final box = buttonContext.findRenderObject() as RenderBox;
-          final origin = box.localToGlobal(Offset.zero);
-          showAnimatedMenu<String>(
-            context: buttonContext,
-            position: Offset(origin.dx, origin.dy + box.size.height),
-            width: 240,
-            items: [
-              AnimatedMenuEntry<String>(
-                value: 'apply',
-                child: Text(
-                  s.isZh
-                      ? '应用到文件（不覆盖容器流程）'
-                      : 'Apply to file (does not change container pipeline)',
+      builder: (buttonContext) {
+        BuildContext? iconContext;
+        return IconButton(
+          constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+          visualDensity: VisualDensity.standard,
+          icon: Builder(
+            builder: (context) {
+              iconContext = context;
+              return const Icon(Icons.more_vert);
+            },
+          ),
+          tooltip: s.isZh ? '更多' : 'More',
+          onPressed: () {
+            final box = buttonContext.findRenderObject() as RenderBox;
+            final origin = box.localToGlobal(Offset.zero);
+            showAnimatedMenu<String>(
+              context: buttonContext,
+              position: Offset(origin.dx, origin.dy + box.size.height),
+              sourceContext: iconContext,
+              items: [
+                AnimatedMenuEntry<String>(
+                  value: 'apply',
+                  child: Text(
+                    s.isZh
+                        ? '应用到文件（不覆盖容器流程）'
+                        : 'Apply to file (does not change container pipeline)',
+                  ),
                 ),
-              ),
-              AnimatedMenuEntry<String>(
-                value: item.index > 1 ? 'up' : null,
-                child: Text(s.isZh ? '上移' : 'Move up'),
-              ),
-              AnimatedMenuEntry<String>(
-                value: item.index < container.items.length ? 'down' : null,
-                child: Text(s.isZh ? '下移' : 'Move down'),
-              ),
-              AnimatedMenuEntry<String>(
-                value: 'index',
-                child: Text(s.isZh ? '编辑序号' : 'Edit order'),
-              ),
-              AnimatedMenuEntry<String>(value: 'remove', child: Text(s.remove)),
-            ],
-          ).then((action) {
-            if (!buttonContext.mounted || action == null) return;
-            switch (action) {
-              case 'apply':
-                showApplySavedConfig(
-                  buttonContext,
-                  state,
-                  video,
-                  fileOnlyInContainer: true,
-                );
-              case 'up':
-                if (item.index > 1) {
-                  _swapItems(state, container, item.index, item.index - 1);
-                }
-              case 'down':
-                if (item.index < container.items.length) {
-                  _swapItems(state, container, item.index, item.index + 1);
-                }
-              case 'index':
-                beginIndexEdit();
-              case 'remove':
-                state.removeFileFromContainer(container.id, item.fileId);
-            }
-          });
-        },
-      ),
+                AnimatedMenuEntry<String>(
+                  value: item.index > 1 ? 'up' : null,
+                  child: Text(s.isZh ? '上移' : 'Move up'),
+                ),
+                AnimatedMenuEntry<String>(
+                  value: item.index < container.items.length ? 'down' : null,
+                  child: Text(s.isZh ? '下移' : 'Move down'),
+                ),
+                AnimatedMenuEntry<String>(
+                  value: 'index',
+                  child: Text(s.isZh ? '编辑序号' : 'Edit order'),
+                ),
+                AnimatedMenuEntry<String>(
+                  value: 'remove',
+                  child: Text(s.remove),
+                ),
+              ],
+            ).then((action) {
+              if (!buttonContext.mounted || action == null) return;
+              switch (action) {
+                case 'apply':
+                  showApplySavedConfig(
+                    buttonContext,
+                    state,
+                    video,
+                    fileOnlyInContainer: true,
+                  );
+                case 'up':
+                  if (item.index > 1) {
+                    _swapItems(state, container, item.index, item.index - 1);
+                  }
+                case 'down':
+                  if (item.index < container.items.length) {
+                    _swapItems(state, container, item.index, item.index + 1);
+                  }
+                case 'index':
+                  beginIndexEdit();
+                case 'remove':
+                  state.removeFileFromContainer(container.id, item.fileId);
+              }
+            });
+          },
+        );
+      },
     );
     final row = Padding(
       padding: const EdgeInsets.all(AppDesignTokens.spacing12),

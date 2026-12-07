@@ -66,18 +66,38 @@ class _CrashReportHostState extends State<CrashReportHost> {
     return Stack(
       fit: StackFit.expand,
       children: [
-        widget.child,
+        ExcludeFocus(
+          excluding: report != null,
+          child: ExcludeSemantics(
+            excluding: report != null,
+            child: widget.child,
+          ),
+        ),
         if (report != null) ...[
-          const ModalBarrier(color: Color(0x66000000), dismissible: false),
+          ModalBarrier(
+            color: Theme.of(context).colorScheme.scrim.withValues(
+              alpha: Theme.of(context).brightness == Brightness.dark
+                  ? 0.48
+                  : 0.28,
+            ),
+            dismissible: false,
+          ),
           Positioned.fill(
             child: Overlay(
               key: ValueKey(report.id),
               initialEntries: [
                 OverlayEntry(
-                  builder: (context) => CrashReportPage(
-                    report: report,
-                    service: _service,
-                    onDismiss: () => _service.dismiss(report.id),
+                  builder: (context) => BlockSemantics(
+                    // FocusScopeNode defaults to closed-loop traversal.
+                    // Keep keyboard and assistive navigation in recovery.
+                    child: FocusScope(
+                      autofocus: true,
+                      child: CrashReportPage(
+                        report: report,
+                        service: _service,
+                        onDismiss: () => _service.dismiss(report.id),
+                      ),
+                    ),
                   ),
                 ),
               ],

@@ -14,6 +14,7 @@ import '../../theme/app_control_style.dart';
 import '../../theme/app_semantic_colors.dart';
 import '../app_alert_dialog.dart';
 import '../app_slider.dart';
+import 'editor_kit.dart' show editorControlDensity;
 
 class VideoCropStepEditor extends StatefulWidget {
   final Map<String, dynamic> params;
@@ -288,7 +289,7 @@ class _VideoCropStepEditorState extends State<VideoCropStepEditor> {
                 widget.onChanged();
               }
             },
-            style: const ButtonStyle(visualDensity: VisualDensity.compact),
+            style: ButtonStyle(visualDensity: editorControlDensity),
           ),
         ),
         const SizedBox(height: 8),

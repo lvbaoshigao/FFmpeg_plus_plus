@@ -98,7 +98,6 @@ final class AiChatAttachments {
       if ((picked.lengthSync() ?? 0) > maxCopyBytes) {
         throw const FormatException('Pathless files must be at most 64 MiB.');
       }
-      final data = await _readBounded(picked.readAsByteStream(), maxCopyBytes);
       final base = supportDirectory ?? await getApplicationSupportDirectory();
       // UUID-only names prevent traversal from picker-supplied display names.
       final owned = Directory(
@@ -106,7 +105,26 @@ final class AiChatAttachments {
       );
       await owned.create(recursive: true);
       path = '${owned.path}${Platform.pathSeparator}${const Uuid().v4()}';
-      await File(path).writeAsBytes(data, flush: true);
+      final target = File(path);
+      try {
+        final output = await target.open(mode: FileMode.write);
+        try {
+          var copied = 0;
+          await for (final chunk in picked.readAsByteStream()) {
+            if (chunk.length > maxCopyBytes - copied) {
+              throw const FormatException('Attachment exceeds the size limit.');
+            }
+            await output.writeFrom(chunk);
+            copied += chunk.length;
+          }
+          await output.flush();
+        } finally {
+          await output.close();
+        }
+      } catch (_) {
+        try { await target.delete(); } catch (_) {}
+        rethrow;
+      }
       managed = true;
     }
     final file = File(path);
@@ -191,14 +209,15 @@ final class AiChatAttachments {
       ].join('\n\n'),
     });
     final available = budget ?? AiAttachmentBudget();
-    for (final attachment in attachments) {
-      if (!vision || !attachment.isImage || attachment.size > maxImageBytes) {
+    for (final attachment in attachments.take(maxCount)) {
+      final limit = available.remaining.clamp(0, maxImageBytes);
+      if (!vision || !attachment.isImage || limit == 0 || attachment.size > limit) {
         continue;
       }
       try {
         final data = await _readBounded(
           File(attachment.path).openRead(),
-          maxImageBytes,
+          limit,
         );
         final mime = imageMime(data);
         if (!mime.startsWith('image/') || data.length > available.remaining) {

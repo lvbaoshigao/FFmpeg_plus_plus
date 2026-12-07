@@ -112,7 +112,7 @@ class _SwipeGatePagePhysics extends PageScrollPhysics {
     this.gateFraction = 0.30,
   });
 
-  final double originPage;
+  final double Function() originPage;
   final double gateFraction;
 
   @override
@@ -134,21 +134,21 @@ class _SwipeGatePagePhysics extends PageScrollPhysics {
     }
     final tolerance = toleranceFor(position);
     final page = position.pixels / position.viewportDimension;
-    final dragged = page - originPage;
+    final origin = originPage();
+    final originIndex = origin.roundToDouble();
+    final dragged = page - origin;
     // 需要约 3.5 倍默认甩动速度才触发「甩动翻页」，避免轻划误翻
     final tol = tolerance.velocity * 3.5;
     double targetPage;
     if (velocity.abs() > tol) {
       // 明确甩动：按方向翻一页
-      targetPage = (velocity < 0 ? originPage - 1 : originPage + 1)
-          .roundToDouble();
+      targetPage = velocity < 0 ? originIndex - 1 : originIndex + 1;
     } else if (dragged.abs() >= gateFraction) {
       // 拖拽距离超过门限 → 翻页
-      targetPage = (dragged > 0 ? originPage + 1 : originPage - 1)
-          .roundToDouble();
+      targetPage = dragged > 0 ? originIndex + 1 : originIndex - 1;
     } else {
       // 不足门限 → 回弹到当前页
-      targetPage = originPage;
+      targetPage = originIndex;
     }
     final maxPage = (position.maxScrollExtent / position.viewportDimension)
         .clamp(0.0, 1e9);
@@ -581,6 +581,12 @@ class _AppShellState extends State<AppShell>
   /// 移动端 Tab 翻页控制器：PageView 跟随手指（半程滑动即显示「各半张页面」）。
   late final PageController _mobilePageController;
 
+  // Refreshed for each new drag, including a drag that interrupts a spring.
+  // Read by physics without rebuilding the shell on every scroll frame.
+  double _mobileSwipeOriginPage = 0;
+  int? _mobilePageTarget;
+  int _mobilePageTransition = 0;
+
   /// 底部菜单栏是否已被「滑动自动收起」隐藏（内容上滑收起、下滑展开）。
   /// 只在 config.navAutoHide 开启且菜单栏处于「底部」形态时为 true；
   /// 关闭开关 / 切到侧边导轨 / 下滑时复位（见 [_handleContentScroll]）。
@@ -593,6 +599,16 @@ class _AppShellState extends State<AppShell>
   bool _handleContentScroll(ScrollNotification n, bool enabled) {
     if (n.depth == 0 &&
         n.metrics is PageMetrics &&
+        n is ScrollStartNotification &&
+        n.dragDetails != null) {
+      final page = (n.metrics as PageMetrics).page;
+      if (page != null) _mobileSwipeOriginPage = page;
+      _mobilePageTarget = null;
+      _mobilePageTransition++;
+      return false;
+    }
+    if (n.depth == 0 &&
+        n.metrics is PageMetrics &&
         n.metrics.axis == Axis.horizontal &&
         n is ScrollEndNotification) {
       final page = n.metrics is PageMetrics
@@ -600,6 +616,11 @@ class _AppShellState extends State<AppShell>
           : null;
       if (page != null) {
         final index = page.round();
+        // Touching a moving page ends the ballistic activity in a hold. That
+        // fractional stop is not a committed destination: syncing it would
+        // start another page animation while the next drag is taking over.
+        if ((page - index).abs() > 0.0001) return false;
+        _mobileSwipeOriginPage = index.toDouble();
         final order = _mobileNavOrder;
         if (index >= 0 && index < order.length) {
           final target = order[index];
@@ -635,6 +656,7 @@ class _AppShellState extends State<AppShell>
           .indexOf(_effectiveNav(state))
           .clamp(0, order.length - 1),
     );
+    _mobileSwipeOriginPage = _mobilePageController.initialPage.toDouble();
     // 移动端没有窗口管理器，跳过窗口相关初始化。
     // 监听器只用于 onWindowClose（优雅关闭后端 / 子进程）；标题栏的
     // 最大化图标状态由 widgets/window_chrome.dart 自己维护。
@@ -729,8 +751,11 @@ class _AppShellState extends State<AppShell>
       final index = _mobileNavOrder.indexOf(_effectiveNav(state));
       if (index < 0) return;
       if (resetPosition) {
+        _mobileSwipeOriginPage = index.toDouble();
         _mobilePageController.jumpToPage(index);
-      } else if ((_mobilePageController.page?.round() ?? index) != index) {
+      } else if (((_mobilePageController.page ?? index.toDouble()) - index)
+              .abs() >
+          0.0001) {
         _showMobilePage(index);
       }
     });
@@ -1198,6 +1223,7 @@ class _AppShellState extends State<AppShell>
           ? LiquidGlassMobileNav(
               selectedIndex: nav,
               onSelected: _selectMobileNav,
+              pageController: _mobilePageController,
               hidden: navHidden,
             )
           : MobileNavRail(
@@ -1299,9 +1325,10 @@ class _AppShellState extends State<AppShell>
     final idx = order.indexOf(i);
     if (idx < 0) return;
     context.read<AppState>().selectNav(i);
-    if (idx >= 0 &&
-        _mobilePageController.hasClients &&
-        (_mobilePageController.page?.round() ?? idx) != idx) {
+    if (_mobilePageController.hasClients &&
+        (_mobilePageController.position.isScrollingNotifier.value ||
+            ((_mobilePageController.page ?? idx.toDouble()) - idx).abs() >
+                0.0001)) {
       _showMobilePage(idx);
     }
   }
@@ -1312,14 +1339,28 @@ class _AppShellState extends State<AppShell>
         index >= _mobileNavOrder.length) {
       return;
     }
+    if (_mobilePageTarget == index &&
+        _mobilePageController.position.isScrollingNotifier.value) {
+      return;
+    }
+    _mobileSwipeOriginPage = index.toDouble();
+    final transition = ++_mobilePageTransition;
     if (MediaQuery.disableAnimationsOf(context)) {
+      _mobilePageTarget = null;
       _mobilePageController.jumpToPage(index);
     } else {
-      _mobilePageController.animateToPage(
-        index,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeOutCubic,
-      );
+      _mobilePageTarget = index;
+      _mobilePageController
+          .animateToPage(
+            index,
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeOutCubic,
+          )
+          .whenComplete(() {
+            if (mounted && transition == _mobilePageTransition) {
+              _mobilePageTarget = null;
+            }
+          });
     }
   }
 
@@ -1327,11 +1368,13 @@ class _AppShellState extends State<AppShell>
   Widget _mobilePageView() {
     final nav = _effectiveNav(context.read<AppState>());
     final order = _mobileNavOrder;
-    final idx = order.indexOf(nav);
     return PageView.builder(
       controller: _mobilePageController,
+      // Our physics already snaps. The built-in PageScrollPhysics would take
+      // precedence and silently bypass the per-gesture distance gate.
+      pageSnapping: false,
       physics: _SwipeGatePagePhysics(
-        originPage: idx.toDouble(),
+        originPage: () => _mobileSwipeOriginPage,
         gateFraction: 0.42,
       ),
       onPageChanged: (_) {},

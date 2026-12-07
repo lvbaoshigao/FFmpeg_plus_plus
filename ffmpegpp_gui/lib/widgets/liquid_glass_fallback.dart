@@ -125,9 +125,9 @@ bool gpuGlassEnabledOf(BuildContext context) =>
     shaderGlassSupported &&
     !mobileGlassEffectsReducedOf(context);
 
-/// High contrast and reduced motion use the static mobile glass material.
+/// Only visibility/contrast preferences change the glass material. Motion
+/// preferences are handled by the interaction and transition controllers.
 bool mobileGlassEffectsReducedOf(BuildContext context) =>
-    MediaQuery.disableAnimationsOf(context) ||
     MediaQuery.highContrastOf(context);
 
 /// Keep the mobile Gaussian sampling footprint small even at maximum tuning.
@@ -1183,9 +1183,9 @@ class LiquidGlassBackdrop extends StatelessWidget {
                   painter: LiquidGlassPainter(
                     borderRadius: borderRadius,
                     opacity: opacity,
-                    highlight: tuning.highlight,
+                    highlight: tuning.highlight * (subtleRim ? 0.12 : 1),
                     lightPos: tuning.lightPos,
-                    edge: tuning.edge,
+                    edge: tuning.edge * (subtleRim ? 0.7 : 1),
                   ),
                   child: child,
                 ),
