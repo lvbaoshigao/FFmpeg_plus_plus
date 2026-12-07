@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:oc_liquid_glass/oc_liquid_glass.dart';
 import 'package:provider/provider.dart';
 
+import '../models/models.dart';
 import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
 import '../theme/app_design_tokens.dart';
@@ -161,6 +162,8 @@ class MobileSmokeGlassSurface extends StatelessWidget {
 @immutable
 class _CardGlassKey {
   final String style;
+  final CardMaterial material;
+  final bool reduceMotion;
   final double op;
   final int primary;
   final bool useThemeColor;
@@ -181,6 +184,8 @@ class _CardGlassKey {
 
   const _CardGlassKey({
     required this.style,
+    required this.material,
+    required this.reduceMotion,
     required this.op,
     required this.primary,
     required this.useThemeColor,
@@ -198,6 +203,8 @@ class _CardGlassKey {
   bool operator ==(Object other) =>
       other is _CardGlassKey &&
       other.style == style &&
+      other.material == material &&
+      other.reduceMotion == reduceMotion &&
       other.op == op &&
       other.primary == primary &&
       other.useThemeColor == useThemeColor &&
@@ -210,6 +217,8 @@ class _CardGlassKey {
   @override
   int get hashCode => Object.hash(
     style,
+    material,
+    reduceMotion,
     op,
     primary,
     useThemeColor,
@@ -223,13 +232,14 @@ class _CardGlassKey {
 
 /// 应用统一卡片容器 —— 接管「设置 / 项目 / 处理队列 / 配置库」的卡片样式。
 ///
-/// Follows the configured liquid / blur / theme / gray material. Dense nested
-/// content can explicitly request a solid surface; accessibility still takes
-/// precedence. Inputs inherit solid material to avoid a second refractive layer.
+/// Follows the independent CardMaterial preference, separately from the global
+/// navigation preset. Dense nested content can explicitly request solid; system
+/// accessibility takes precedence. Descendants inherit solid to avoid a second lens.
 class AppCard extends StatefulWidget {
   final Widget child;
 
-  /// 表面样式（SurfaceStyle 四值之一）
+  /// Legacy surface hint retained for existing callers. AppConfig.cardMaterial
+  /// selects the actual material; use surfaceStyle.solid for dense nested content.
   final String style;
 
   /// Allows the configured effect; solid explicitly opts out for nested content.
@@ -271,24 +281,27 @@ class _AppCardState extends State<AppCard> {
   // kLiquidGlassSettings（全应用唯一一份 const 基准实例，与底部导航/药丸同源）
   // —— 每次 build 新建实例会触发 shader uniform 重置（移动端表现为液态玻璃
   //「来回跳跃」闪烁），因此这里绝不能另写一份 settings。
-  static _CardGlassKey _keyOf(AppState s, String style) {
+  static _CardGlassKey _keyOf(AppState s) {
     final c = s.config;
+    final material = c.cardMaterial;
     return _CardGlassKey(
-      style: style,
+      style: material.surfaceStyle,
+      material: material,
+      reduceMotion: c.disableAnimations,
       op: c.cardOpacity,
-      primary: c.themeColor,
-      useThemeColor: c.useThemeColor,
-      second: c.themeColor2,
-      settingsGlass: c.settingsGlassMode,
-      follow: c.glassFollowTheme,
+      primary: material.isClear ? 0 : c.themeColor,
+      useThemeColor: !material.isClear && c.useThemeColor,
+      second: material.isClear ? -1 : c.themeColor2,
+      // Presets rewrite the old settings/tuning fields. Cards own their material.
+      settingsGlass: 'follow',
+      follow: material.followsTheme,
       tuning: GlassTuning(
-        blur: c.glassBlur,
-        clarity: c.glassClarity,
-        highlight: c.glassHighlight,
-        lightPos: c.glassLightPos,
-        edge: c.glassEdge,
+        blur: material.blurSigma,
+        clarity: material.isClear ? 0.9 : 0.45,
+        highlight: material.isLiquid ? 1 : 0,
+        edge: material.isLiquid ? 1 : 0.5,
       ),
-      tone: c.themeTone,
+      tone: material.isClear ? 0 : c.themeTone,
     );
   }
 
@@ -296,11 +309,11 @@ class _AppCardState extends State<AppCard> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final style = SurfaceStyle.normalize(widget.style);
-    // 仅订阅玻璃渲染相关字段，进度/日志等高频 notify 不会重建卡片。
-    final key = context.select<AppState, _CardGlassKey>(
-      (s) => _keyOf(s, style),
-    );
+    // widget.style is a legacy compatibility hint. The independent, persisted
+    // cardMaterial is authoritative; navigation and menus retain their styles.
+    final key = context.select<AppState, _CardGlassKey>(_keyOf);
+    final style = key.style;
+    final clearGlass = key.material.isClear;
     // 模糊 σ 与「是否走 shader」统一来自 liquid_glass_fallback（各调用点固定 σ +
     // 桌面端 ≤8 钳制；PC 端默认不走 shader，见 gpuGlassEnabledOf）。
     final op = key.op.clamp(0.0, 1.0);
@@ -328,20 +341,33 @@ class _AppCardState extends State<AppCard> {
     final highContrast = MediaQuery.highContrastOf(context);
     final accessibility = glass.GlassAccessibilityData.of(context);
     final opaqueFallback = highContrast || accessibility.reduceTransparency;
+    final reduceMotion =
+        key.reduceMotion ||
+        MediaQuery.disableAnimationsOf(context) ||
+        accessibility.reduceMotion;
+    final inheritedSolid =
+        glass.InheritedGlassSurfaceStyle.maybeOf(context) ==
+        glass.GlassSurfaceStyle.solid;
     final bool solidStyle =
+        inheritedSolid ||
         widget.surfaceStyle == glass.GlassSurfaceStyle.solid ||
         !glassStyle ||
         key.noGlass ||
         opaqueFallback;
     // GPU shader 判定无条件调用（内部是 context.select，不能写进 || 短路里，
     // 见 gpuGlassEnabledOf 注释）。
+    final gpuEnabled = gpuGlassEnabledOf(context);
     final bool gpuGlass =
-        style == SurfaceStyle.liquid && gpuGlassEnabledOf(context);
+        style == SurfaceStyle.liquid && gpuEnabled && !reduceMotion;
     // 「跟随主题色」的底色：直接铺 scheme.primary 在暗色主题下是 tone 80 的
     // 高亮色，非常刺眼（用户反馈「选择主题色又很亮」）。改为按 themeTone 与
     // 表面色混合后的协调色（默认 0.45）。
     final Color accent = key.useThemeColor
-        ? harmonizedAccent(scheme, key.tone)
+        ? Color.lerp(
+            AppDesignTokens.content(scheme.brightness),
+            scheme.primaryContainer,
+            0.62,
+          )!
         : AppNeutralSurface.card(scheme.brightness);
     // Opaque content remains neutral; only the explicit theme / gray choices
     // affect its color. Disabling content glass never adds an accent gradient.
@@ -357,32 +383,30 @@ class _AppCardState extends State<AppCard> {
             key.useThemeColor &&
             (style == SurfaceStyle.theme || (!solidStyle && key.follow)) &&
             themeGrad != null
-        ? harmonizedAccentGradient(scheme, themeGrad, key.tone)
+        ? harmonizedAccentGradient(
+            scheme,
+            themeGrad,
+            key.tone,
+          ).map((color) => Color.lerp(neutralContent, color, 0.36)!).toList()
         : null;
     // 玻璃 tint 的基色（follow 时用协调主题色）。
     final liquidMaterial = style == SurfaceStyle.liquid && !key.frosted;
-    final materialBase = liquidMaterial
-        ? AppDesignTokens.liquidGlassBase
-        : AppDesignTokens.glassReadingBase;
-    final materialAlpha = liquidMaterial
-        ? AppDesignTokens.liquidGlassAlpha
-        : AppDesignTokens.glassReadingAlpha;
-    final Color glassBase = materialBase(
-      scheme,
-      themedGlassBase(
-        scheme,
-        key.tone,
-        key.useThemeColor && key.follow,
-        second: key.useThemeColor ? key.second : -1,
-      ),
-    );
-    final minimumAlpha = materialAlpha(scheme, glassBase);
-    int readingAlpha(double preferred) =>
-        preferred.round().clamp(minimumAlpha, 255);
-    Color readingGradient(Color color, int alpha) {
-      final base = materialBase(scheme, color);
-      return base.withAlpha(alpha.clamp(materialAlpha(scheme, base), 255));
-    }
+    final Color glassBase = clearGlass
+        ? (isDark ? const Color(0xFFF2F5FF) : Colors.white)
+        : Color.lerp(neutralContent, accent, 0.72)!;
+    // Do not enforce worst-case black/white wallpaper contrast by making the
+    // entire material opaque. Text receives local edge protection; accessibility
+    // requests still use the opaque path above. The four materials remain distinct.
+    int readingAlpha(double preferred) => clearGlass
+        ? preferred.round().clamp(3, 22)
+        : liquidMaterial
+        ? preferred.round().clamp(44, 176)
+        : preferred.round().clamp(108, 196);
+    Color readingGradient(Color color, int alpha) => Color.lerp(
+      glassBase,
+      color,
+      0.24,
+    )!.withAlpha(readingAlpha(alpha.toDouble()));
 
     // 通透度 → 各处基准 alpha 的等比缩放（默认 1.0，即观感不变）。
     final double tScale = key.tuning.tintScale;
@@ -398,9 +422,31 @@ class _AppCardState extends State<AppCard> {
     // Flutter「ListTile background may be invisible」错误）。
     final content = glass.InheritedGlassSurfaceStyle(
       surfaceStyle: glass.GlassSurfaceStyle.solid,
-      child: widget.isolateContent
-          ? RepaintBoundary(child: widget.child)
-          : widget.child,
+      child: DefaultTextStyle.merge(
+        // Protect letter edges locally instead of obscuring all background detail.
+        style: TextStyle(
+          shadows: solidStyle
+              ? const []
+              : [
+                  Shadow(
+                    color: isDark
+                        ? const Color(0xB3000000)
+                        : const Color(0xCCFFFFFF),
+                    blurRadius: 3,
+                    offset: const Offset(0, 0.5),
+                  ),
+                  Shadow(
+                    color: isDark
+                        ? const Color(0x80000000)
+                        : const Color(0x99FFFFFF),
+                    blurRadius: 0.8,
+                  ),
+                ],
+        ),
+        child: widget.isolateContent
+            ? RepaintBoundary(child: widget.child)
+            : widget.child,
+      ),
     );
     final inner = Material(
       type: MaterialType.transparency,
@@ -503,12 +549,12 @@ class _AppCardState extends State<AppCard> {
                 child: _WallpaperWindow(
                   painter: _WallpaperWindowPainter(
                     image: w.image,
-                    blurred: blur > 0 ? w.blurred : null,
+                    blurred: w.blurSigma == blur && blur > 0 ? w.blurred : null,
                     screen: w.screen,
                     overlay: w.overlayColor,
                     sigma: blur,
                     borderRadius: br,
-                    refraction: accessibility.reduceMotion ? 0 : op,
+                    refraction: reduceMotion ? 0 : op,
                   ),
                   child: painted,
                 ),
@@ -516,7 +562,7 @@ class _AppCardState extends State<AppCard> {
             }
             // With no static wallpaper, Impeller can refract the live scene.
             // The old early mobile branch made the shared GPU branch unreachable.
-            if (gpuGlass && !accessibility.reduceMotion) {
+            if (gpuGlass) {
               return OCLiquidGlassGroup(
                 settings: liquidGlassSettingsFor(tuning),
                 child: OCLiquidGlass(
@@ -685,14 +731,12 @@ class _AppCardState extends State<AppCard> {
                     : _WallpaperWindowPainter(
                         image: w.image,
                         // Cache one blurred wallpaper for all glass cards.
-                        blurred: w.blurred,
+                        blurred: w.blurSigma == sigma ? w.blurred : null,
                         screen: w.screen,
                         overlay: w.overlayColor,
                         sigma: sigma,
                         borderRadius: br,
-                        refraction: blurLike || MediaQuery.highContrastOf(ctx)
-                            ? 0
-                            : op,
+                        refraction: blurLike || reduceMotion ? 0 : op,
                       ),
                 child: CustomPaint(
                   foregroundPainter: blurLike || resizing
@@ -821,7 +865,8 @@ class _AppCardState extends State<AppCard> {
               // σ 由「玻璃细节 → 模糊度」控制（桌面端由 effectiveGlassSigma 钳制）
               sigma: sigma,
               opacity: op,
-              subtleRim: true,
+              subtleRim: !clearGlass,
+              tuning: tuning,
               shadow: BoxShadow(
                 color: Colors.black.withAlpha(isDark ? 40 : 18),
                 blurRadius: 16,

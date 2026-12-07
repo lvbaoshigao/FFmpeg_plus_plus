@@ -1,12 +1,11 @@
 import 'dart:math' as math;
 
-import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Motion belongs to the transient menu, independently of page/control tokens.
 abstract final class AppMenuMotion {
-  static const openDuration = Duration(milliseconds: 300);
-  static const closeDuration = Duration(milliseconds: 200);
+  static const openDuration = Duration(milliseconds: 180);
+  static const closeDuration = Duration(milliseconds: 130);
   static const selectionDuration = Duration(milliseconds: 120);
   static const curve = _MenuSpringCurve();
 }
@@ -79,8 +78,8 @@ class AppMenuTransition extends AnimatedWidget {
   /// Routes resolve their touch anchor from the laid-out panel, including flips.
   final Alignment Function(Size size)? alignmentForSize;
 
-  /// Actual icon/trigger bounds relative to the final panel. Shared menu
-  /// surfaces grow from this rectangle, including when it is outside the panel.
+  /// Actual trigger bounds relative to the final panel, used only to choose the
+  /// reveal anchor. The material keeps its resting size throughout the reveal.
   final Rect? sourceRect;
   final Rect Function(Size targetSize)? sourceRectForSize;
 
@@ -98,8 +97,7 @@ class AppMenuTransition extends AnimatedWidget {
         sourceRectForSize ??
         (sourceRect == null ? null : (Size _) => sourceRect!);
     if (resolveSource != null) {
-      // The surface owns source-to-panel geometry. Do not clip it to the final
-      // panel or scale the trigger away from its measured screen coordinates.
+      // The material keeps its final sampling bounds while its edge reveals.
       return Transform(
         key: const ValueKey('app-menu-transform'),
         transform: Matrix4.identity(),
@@ -107,30 +105,28 @@ class AppMenuTransition extends AnimatedWidget {
           time: time,
           sourceRectForSize: resolveSource,
           contentOpacity: Curves.easeOut.transform(
-            ((time - 0.62) / 0.18).clamp(0.0, 1.0),
+            (time / 0.4).clamp(0.0, 1.0),
           ),
           child: child,
         ),
       );
     }
     final progress = AppMenuMotion.curve.transform(time);
-    final arrival = math.sin(math.pi * ((time - 0.5) / 0.5).clamp(0.0, 1.0));
     return Transform(
       key: const ValueKey('app-menu-transform'),
       alignment: resolvedAlignment,
       transform: Matrix4.diagonal3Values(
-        0.94 + 0.06 * progress + 0.012 * arrival,
-        0.90 + 0.10 * progress + 0.018 * arrival,
+        0.96 + 0.04 * progress,
+        0.96 + 0.04 * progress,
         1,
       ),
       child: ClipPath(
         key: const ValueKey('app-menu-reveal'),
         clipper: _MenuRevealClipper(time, progress, resolvedAlignment),
         child: AppMenuRevealScope(
-          // Keep complete labels out of the budding/neck phase. They appear only
-          // once the material has grown wide and tall enough to hold them.
+          // Labels arrive with the panel instead of following an empty shape.
           contentOpacity: Curves.easeOut.transform(
-            ((time - 0.62) / 0.18).clamp(0.0, 1.0),
+            (time / 0.4).clamp(0.0, 1.0),
           ),
           child: child,
         ),
@@ -188,77 +184,22 @@ class _MenuRevealClipper extends CustomClipper<Path> {
         ),
       );
     }
-    // One material is revealed as a seed, a connected lobe, then a separated
-    // platter. Only its contour changes: glyphs and backdrop remain live, with
-    // no Opacity/saveLayer and no independently tinted connecting overlay.
+    // A single rounded panel reveals in place; no detached seed or bridge.
     final horizontal = ((alignment.x + 1) / 2).clamp(0.0, 1.0);
-    // Keep the complete seed inside the resting panel's rounded material. A
-    // center on y=0 would be cut in half by the panel's own corner clipping.
-    final seedX = (size.width * horizontal)
-        .clamp(32.0, math.max(32.0, size.width - 32))
-        .toDouble();
-    final seedRadius = 14 * (1 - ((time - 0.42) / 0.14).clamp(0.0, 1.0));
-    final width = size.width * (0.18 + 0.82 * progress);
-    final top = 52 * math.sin(math.pi * (time / 0.62).clamp(0.0, 1.0));
-    final height = math.max(24.0, size.height * progress - top);
-    final rect = Rect.fromLTWH(
-      (size.width - width) * horizontal,
-      top,
-      width,
-      height,
-    );
-    final shadow = 32 * ((time - 0.65) / 0.35).clamp(0.0, 1.0);
-    final body = Path()
-      ..addRRect(
-        RRect.fromRectAndRadius(
-          rect.inflate(shadow),
-          Radius.circular(20 + shadow),
+    final vertical = ((alignment.y + 1) / 2).clamp(0.0, 1.0);
+    final width = size.width * (0.96 + 0.04 * progress);
+    final height = size.height * (0.92 + 0.08 * progress);
+    return Path()..addRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(
+          (size.width - width) * horizontal,
+          (size.height - height) * vertical,
+          width,
+          height,
         ),
-      );
-    var contour = body;
-    if (seedRadius > 0) {
-      final seed = Path()
-        ..addOval(
-          Rect.fromCircle(center: Offset(seedX, 20), radius: seedRadius),
-        );
-      contour = Path.combine(PathOperation.union, contour, seed);
-      if (time < 0.36) {
-        final neck = 12 * (1 - ((time - 0.16) / 0.20).clamp(0.0, 1.0));
-        final shoulder = math.min(width * 0.3, 26.0);
-        final join = Offset(seedX, rect.top + math.min(18.0, height / 2));
-        final waistY = (20 + seedRadius + join.dy) / 2;
-        final bridge = Path()
-          ..moveTo(seedX - seedRadius * 0.8, 20)
-          ..cubicTo(
-            seedX - seedRadius,
-            waistY,
-            seedX - neck,
-            waistY,
-            join.dx - shoulder,
-            join.dy,
-          )
-          ..lineTo(join.dx + shoulder, join.dy)
-          ..cubicTo(
-            seedX + neck,
-            waistY,
-            seedX + seedRadius,
-            waistY,
-            seedX + seedRadius * 0.8,
-            20,
-          )
-          ..close();
-        contour = Path.combine(PathOperation.union, contour, bridge);
-      }
-    }
-    if (alignment.y > 0) {
-      return contour.transform(
-        (Matrix4.identity()
-              ..translateByDouble(0.0, size.height, 0.0, 1.0)
-              ..scaleByDouble(1.0, -1.0, 1.0, 1.0))
-            .storage,
-      );
-    }
-    return contour;
+        const Radius.circular(20),
+      ),
+    );
   }
 
   @override

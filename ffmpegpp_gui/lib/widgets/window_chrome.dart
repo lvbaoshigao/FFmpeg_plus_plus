@@ -1,14 +1,13 @@
 import 'dart:async';
 
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../platform/app_platform.dart';
+import '../providers/app_state.dart';
 import '../theme/app_control_style.dart';
-import 'desktop_resize_scope.dart';
-import 'liquid_glass_fallback.dart';
-import 'mobile_bottom_nav.dart' show appNavigationGlassSettingsOf;
+import 'app_card.dart';
 
 /// ════════════════════════════════════════════════════════════════════
 /// Linux 客户端修饰（CSD）统一实现
@@ -206,7 +205,12 @@ class WindowChromeBar extends StatefulWidget {
     this.trailing = const <Widget>[],
     this.showWindowButtons = true,
     this.dragToMove = true,
+    this.inheritMaterial = false,
   });
+
+  /// A detached window owns one card material around its content and chrome.
+  /// In that scope the title bar only draws its separator and controls.
+  final bool inheritMaterial;
 
   final Widget? title;
   final VoidCallback? onBack;
@@ -277,15 +281,15 @@ class _WindowChromeBarState extends State<WindowChromeBar> with WindowListener {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final tuning = glassTuningOf(context);
+    final highContrast = MediaQuery.highContrastOf(context);
 
     final bar = Container(
       height: kWindowChromeHeight,
       decoration: BoxDecoration(
         border: Border(
           bottom: BorderSide(
-            color: scheme.onSurface.withValues(alpha: 0.12),
-            width: 0.5,
+            color: highContrast ? scheme.onSurface : scheme.outlineVariant,
+            width: highContrast ? 1 : 0.5,
           ),
         ),
       ),
@@ -374,15 +378,15 @@ class _WindowChromeBarState extends State<WindowChromeBar> with WindowListener {
       ),
     );
 
-    // 玻璃观感：标题栏透出下层页面 / 壁纸。非 Linux（独立窗口在
-    // Windows/macOS 上仍显示应用内动作栏）也保持同一材质。
-    return glass.GlassContainer(
-      useOwnLayer: true,
-      shape: const glass.LiquidRoundedRectangle(borderRadius: 0),
-      quality: DesktopResizeScope.isResizingOf(context)
-          ? glass.GlassQuality.minimal
-          : glass.GlassQuality.standard,
-      settings: appNavigationGlassSettingsOf(context, tuning: tuning),
+    if (widget.inheritMaterial) return bar;
+    // Use the same material contract as cards, including opacity, accessibility
+    // and the independent card-material preference. A window never adds a
+    // second solid title strip on top of its own reading surface.
+    final style = context.select<AppState, String>((s) => s.config.cardStyle);
+    return AppCard(
+      style: style,
+      radius: 0,
+      padding: EdgeInsets.zero,
       child: bar,
     );
   }

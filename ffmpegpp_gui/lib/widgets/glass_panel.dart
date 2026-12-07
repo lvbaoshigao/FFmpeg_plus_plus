@@ -6,7 +6,7 @@ import '../providers/app_state.dart';
 import '../theme/app_design_tokens.dart';
 import '../theme/app_neutral_surface.dart';
 import '../theme/mobile_visual_theme.dart';
-import 'app_card.dart' show MobileSmokeGlassSurface, SurfaceStyle;
+import 'app_card.dart' show AppCard, MobileSmokeGlassSurface, SurfaceStyle;
 import 'desktop_resize_scope.dart';
 import 'liquid_glass_fallback.dart';
 import 'reading_glass_surface.dart';
@@ -53,11 +53,25 @@ class GlassPanel extends StatelessWidget {
       _floating ? radius : MobileVisualTheme.of(context).cardRadius(radius);
 
   @override
-  Widget build(BuildContext context) => withConfigurableBorder(
-    context,
-    _buildPanel(context),
-    radius: BorderRadius.circular(_radiusOf(context)),
-  );
+  Widget build(BuildContext context) {
+    // Content panels share the independent card preference, including callers
+    // that still pass a legacy cardStyle projection. Only floating navigation
+    // follows the preset; surfaceStyle.solid remains the explicit dense opt-out.
+    if (!_floating) {
+      return AppCard(
+        style: SurfaceStyle.theme,
+        radius: radius,
+        surfaceStyle: surfaceStyle,
+        padding: padding,
+        child: child,
+      );
+    }
+    return withConfigurableBorder(
+      context,
+      _buildPanel(context),
+      radius: BorderRadius.circular(_radiusOf(context)),
+    );
+  }
 
   Widget _buildPanel(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -96,7 +110,11 @@ class GlassPanel extends StatelessWidget {
         ? SurfaceStyle.blur
         : configuredEffect;
     final opaqueFallback = highContrast || accessibility.reduceTransparency;
+    final inheritedSolid =
+        glass.InheritedGlassSurfaceStyle.maybeOf(context) ==
+        glass.GlassSurfaceStyle.solid;
     final glassRequested =
+        !inheritedSolid &&
         surfaceStyle == glass.GlassSurfaceStyle.glass &&
         (_floating || contentGlass != 'solid');
     final glassEffect =

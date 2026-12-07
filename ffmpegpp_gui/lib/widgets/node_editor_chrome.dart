@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_design_tokens.dart';
 import 'glass_panel.dart';
+import 'selection_highlight.dart';
 
 /// Editor-only chrome. Keep the contents mounted while a window or section is
 /// collapsed so drafts, scroll positions and focused editors survive restoring.
@@ -179,6 +180,9 @@ class NodeEditorToolButton extends StatelessWidget {
     required this.onPressed,
     this.selected,
     this.color,
+    this.dimension = AppDesignTokens.minimumTouchTarget,
+    this.iconSize = 20,
+    this.radius = 20,
   });
 
   final IconData icon;
@@ -186,34 +190,54 @@ class NodeEditorToolButton extends StatelessWidget {
   final VoidCallback? onPressed;
   final bool? selected;
   final Color? color;
+  final double dimension;
+  final double iconSize;
+  final double radius;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final activeColor = color ?? scheme.primary;
-    return Semantics(
-      toggled: selected,
-      child: IconButton(
-        tooltip: label,
-        onPressed: onPressed,
-        icon: Icon(icon, size: 20),
-        style: IconButton.styleFrom(
-          foregroundColor: selected == true
-              ? activeColor
-              : scheme.onSurfaceVariant,
-          backgroundColor: selected == true
-              ? activeColor.withAlpha(24)
-              : Colors.transparent,
-          minimumSize: const Size.square(AppDesignTokens.minimumTouchTarget),
-          maximumSize: const Size.square(AppDesignTokens.minimumTouchTarget),
-          padding: const EdgeInsets.all(10),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
+    return MergeSemantics(
+      child: Semantics(
+        toggled: selected,
+        child: SizedBox.square(
+          dimension: dimension,
+          child: Stack(
+            children: [
+              if (selected == true)
+                Positioned.fill(
+                  // The face leaves a 2px gutter inside the original hit target.
+                  // Its radius follows the inset of the surrounding tool rail.
+                  child: Padding(
+                    padding: const EdgeInsets.all(2),
+                    child: SelectionHighlight(radius: math.max(0, radius - 2)),
+                  ),
+                ),
+              IconButton(
+                tooltip: label,
+                onPressed: onPressed,
+                icon: Icon(icon, size: iconSize),
+                style: IconButton.styleFrom(
+                  foregroundColor: selected == true
+                      ? (color ?? scheme.onSurface)
+                      : scheme.onSurfaceVariant,
+                  backgroundColor: Colors.transparent,
+                  animationDuration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : null,
+                  minimumSize: Size.square(dimension),
+                  maximumSize: Size.square(dimension),
+                  padding: EdgeInsets.all(
+                    math.max(0, (dimension - iconSize) / 2),
+                  ),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(radius),
+                  ),
+                ),
+              ),
+            ],
           ),
-          side: selected == true
-              ? BorderSide(color: activeColor.withAlpha(70))
-              : BorderSide.none,
         ),
       ),
     );

@@ -66,6 +66,7 @@ class _LogPageState extends State<LogPage> {
   String _filter = 'all';
   bool _searching = false;
   bool _mergeRepeated = true;
+  bool _selectionMode = false;
 
   @override
   void dispose() {
@@ -134,7 +135,7 @@ class _LogPageState extends State<LogPage> {
         final entries = context.read<AppState>().logEntries;
         final scheme = Theme.of(context).colorScheme;
         final zh = language == 'zh';
-        // Group before filtering so hidden events never join unrelated runs.
+        // Group raw events before applying search and category filters.
         final groups = <LogEntryGroup>[
           for (final group in groupLogEntries(entries, merge: _mergeRepeated))
             if ((_filter == 'all' || group.latest.category == _filter) &&
@@ -147,7 +148,10 @@ class _LogPageState extends State<LogPage> {
                 ),
               ),
         ];
-        final filtered = groups.expand((group) => group.entries).toList();
+        // Interleaved groups follow their latest occurrence. Copy and selection
+        // still follow raw chronology, including records hidden inside a group.
+        final visible = groups.expand((group) => group.entries).toSet();
+        final filtered = entries.where(visible.contains).toList();
         final selection = filtered.where(_selected.contains).toList();
         // Eviction must never transfer selection to a different log record.
         _selected.retainAll(selection);
@@ -163,9 +167,24 @@ class _LogPageState extends State<LogPage> {
             ? ImmersiveTopBar.insetOf(context) +
                   (_searching ? _searchBarExtent(context) : 0)
             : 0.0;
-        final list = groups.isEmpty
+        final results = groups.isEmpty
             ? _emptyState(scheme, zh, verbose: verbose, topInset: topInset)
             : _buildList(groups, scheme, cardStyle, zh, topInset: topInset);
+        final list = MediaQuery.disableAnimationsOf(context)
+            ? results
+            : TweenAnimationBuilder<double>(
+                key: ValueKey('log-results-$_filter'),
+                tween: Tween(begin: 6, end: 0),
+                duration: const Duration(milliseconds: 160),
+                curve: Curves.easeOutCubic,
+                // Keep glass sampling in the scene; fading this subtree would
+                // introduce an offscreen buffer around its backdrop filters.
+                builder: (_, offset, child) => Transform.translate(
+                  offset: Offset(0, offset),
+                  child: child,
+                ),
+                child: results,
+              );
         final content = Scaffold(
           backgroundColor: Colors.transparent,
           body: isMobilePlatform
@@ -260,7 +279,7 @@ class _LogPageState extends State<LogPage> {
   ) {
     final title = isMobilePlatform
         ? Text(
-            selection.isNotEmpty
+            _selectionMode
                 ? (zh
                       ? '已选 ${selection.length} 条'
                       : '${selection.length} selected')
@@ -288,7 +307,7 @@ class _LogPageState extends State<LogPage> {
               ),
               Flexible(
                 child: Text(
-                  selection.isNotEmpty
+                  _selectionMode
                       ? (zh
                             ? '已选 ${selection.length} 条'
                             : '${selection.length} selected')
@@ -322,7 +341,17 @@ class _LogPageState extends State<LogPage> {
             : (zh ? '合并重复日志' : 'Merge repeated logs'),
         run: () => setState(() => _mergeRepeated = !_mergeRepeated),
       ),
-      if (selection.isNotEmpty) ...[
+      (
+        icon: _selectionMode ? Icons.close : Icons.checklist,
+        label: _selectionMode
+            ? (zh ? '退出选择模式' : 'Exit selection mode')
+            : (zh ? '选择日志' : 'Select logs'),
+        run: () => setState(() {
+          _selectionMode = !_selectionMode;
+          if (!_selectionMode) _selected.clear();
+        }),
+      ),
+      if (_selectionMode && selection.isNotEmpty) ...[
         (
           icon: Icons.copy,
           label: zh ? '复制选中' : 'Copy selected',
@@ -352,7 +381,10 @@ class _LogPageState extends State<LogPage> {
         run: context.read<AppState>().logEntries.isEmpty
             ? null
             : () {
-                setState(_selected.clear);
+                setState(() {
+                  _selected.clear();
+                  _selectionMode = false;
+                });
                 context.read<AppState>().clearLogs();
               },
       ),
@@ -528,7 +560,7 @@ class _LogPageState extends State<LogPage> {
   }
 
   Widget _filterBar(ColorScheme scheme, bool zh) {
-    final accent = AppAccentSurface.fromScheme(scheme);
+    final accent = AppAccentSurface.of(context);
     final highContrast = MediaQuery.highContrastOf(context);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -610,9 +642,17 @@ class _LogPageState extends State<LogPage> {
         safe.bottom + 16,
       ),
       itemCount: groups.length,
+      findChildIndexCallback: (key) {
+        if (key is! ObjectKey) return null;
+        final index = groups.indexWhere(
+          (group) => identical(group.first, key.value),
+        );
+        return index < 0 ? null : index;
+      },
       itemBuilder: (_, index) {
         final group = groups[index];
-        final selected = group.entries.every(_selected.contains);
+        final selected =
+            _selectionMode && group.entries.every(_selected.contains);
         return Padding(
           key: ObjectKey(group.first),
           padding: const EdgeInsets.only(bottom: 8),
@@ -624,31 +664,48 @@ class _LogPageState extends State<LogPage> {
                   categoryLabel: _categoryLabel(group.latest.category, zh),
                   categoryColor: _categoryColor(group.latest.category, scheme),
                   selected: selected,
+                  selectionMode: _selectionMode,
+                  partiallySelected:
+                      !selected && group.entries.any(_selected.contains),
                   compact: mobile,
                   zh: zh,
-                  onSelect: () => setState(() {
-                    if (selected) {
-                      _selected.removeAll(group.entries);
-                    } else {
-                      _selected.addAll(group.entries);
-                    }
-                  }),
+                  onSelect: () => _toggleGroupSelection(group),
                   onDetails: () => _showDetails(group, zh),
                   onCopy: () => _copyEntries(group.entries, zh),
                 ),
         );
       },
     );
-    if (mobile) return list;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: GlassPanel(
-        style: cardStyle,
-        radius: 16,
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-        child: list,
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1200),
+        child: mobile
+            ? list
+            : Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: GlassPanel(
+                  radius: 16,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 8,
+                  ),
+                  child: list,
+                ),
+              ),
       ),
     );
+  }
+
+  void _toggleGroupSelection(LogEntryGroup group) {
+    if (!_selectionMode) return;
+    setState(() {
+      if (group.entries.every(_selected.contains)) {
+        _selected.removeAll(group.entries);
+      } else {
+        _selected.addAll(group.entries);
+      }
+    });
   }
 
   Widget _desktopLogRow(
@@ -681,19 +738,33 @@ class _LogPageState extends State<LogPage> {
             ),
           ),
         ),
-        Text(
-          logTimestamp(entry.timestamp),
-          style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+        Tooltip(
+          message: group.count > 1
+              ? '${group.first.timestamp.toIso8601String()} – ${entry.timestamp.toIso8601String()}'
+              : entry.timestamp.toIso8601String(),
+          child: Text(
+            logTimestamp(entry.timestamp),
+            style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+          ),
         ),
         if (group.count > 1)
           Text(
             zh ? '${group.count} 条合并' : '${group.count} grouped',
             style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
           ),
+        if (entry.source != null)
+          Text(
+            entry.source!,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+          ),
       ],
     );
-    final message = SelectableText(
+    final message = Text(
       entry.message,
+      maxLines: 8,
+      overflow: TextOverflow.ellipsis,
       style: TextStyle(
         fontSize: 12,
         height: 1.4,
@@ -701,17 +772,13 @@ class _LogPageState extends State<LogPage> {
         color: entry.category == 'error' ? scheme.error : scheme.onSurface,
       ),
     );
-    void toggle() => setState(() {
-      if (selected) {
-        _selected.removeAll(group.entries);
-      } else {
-        _selected.addAll(group.entries);
-      }
-    });
     return AppControl(
       selected: selected,
       overlay: true,
-      onTap: toggle,
+      onTap: _selectionMode
+          ? () => _toggleGroupSelection(group)
+          : () => _showDetails(group, zh),
+      onSecondaryTap: () => _copyEntries(group.entries, zh),
       onLongPress: () => _copyEntries(group.entries, zh),
       borderRadius: BorderRadius.circular(8),
       child: Container(
@@ -736,7 +803,7 @@ class _LogPageState extends State<LogPage> {
                   builder: (context, constraints) {
                     final scale =
                         MediaQuery.textScalerOf(context).scale(12) / 12;
-                    if (constraints.maxWidth / scale < 560) {
+                    if (constraints.maxWidth / scale < 760) {
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         mainAxisSize: MainAxisSize.min,
@@ -750,31 +817,43 @@ class _LogPageState extends State<LogPage> {
                     return Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Flexible(flex: 0, child: metadata),
+                        Flexible(flex: 3, child: metadata),
                         const SizedBox(width: 12),
-                        Expanded(child: message),
+                        Expanded(flex: 7, child: message),
                       ],
                     );
                   },
                 ),
               ),
             ),
-            IconButton(
-              tooltip: zh ? '查看完整日志' : 'View full log',
-              onPressed: () => _showDetails(group, zh),
-              icon: const AppIcon(Icons.open_in_new, size: 18),
-            ),
-            IconButton(
-              tooltip: selected
-                  ? (zh ? '取消选择日志' : 'Deselect log')
-                  : (zh ? '选择日志' : 'Select log'),
-              onPressed: toggle,
-              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-              visualDensity: VisualDensity.standard,
-              icon: Icon(
-                selected ? Icons.check_circle : Icons.radio_button_unchecked,
-                size: 18,
-              ),
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: zh ? '查看完整日志' : 'View full log',
+                  onPressed: () => _showDetails(group, zh),
+                  icon: const AppIcon(Icons.open_in_new, size: 18),
+                ),
+                if (_selectionMode)
+                  Tooltip(
+                    message: selected
+                        ? (zh ? '取消选择日志' : 'Deselect log')
+                        : (zh ? '选择日志' : 'Select log'),
+                    child: SizedBox(
+                      width: 48,
+                      height: 48,
+                      child: Checkbox(
+                        value: selected
+                            ? true
+                            : group.entries.any(_selected.contains)
+                            ? null
+                            : false,
+                        tristate: true,
+                        onChanged: (_) => _toggleGroupSelection(group),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ],
         ),

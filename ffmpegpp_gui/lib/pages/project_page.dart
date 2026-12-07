@@ -387,8 +387,6 @@ class ProjectPageState extends State<ProjectPage> {
       key: key,
       onPressed: () => _pick(state),
       style: FilledButton.styleFrom(
-        foregroundColor: scheme.onPrimary,
-        backgroundColor: scheme.primary,
         minimumSize: const Size(0, AppDesignTokens.minimumTouchTarget),
         padding: EdgeInsets.symmetric(
           horizontal: compact

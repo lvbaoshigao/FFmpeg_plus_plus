@@ -2904,8 +2904,43 @@ class AiProfile {
   );
 }
 
-/// A complete appearance choice. Display mode, accent, fonts and wallpaper remain
-/// separate preferences; legacy material fields are compatibility projections.
+/// Content-card material is independent of navigation and the global preset.
+/// Persist names, never enum indices, so old settings remain stable.
+enum CardMaterial {
+  liquidGlass,
+  transparentLiquidGlass,
+  frosted,
+  solid;
+
+  static CardMaterial fromJson(Map<String, dynamic> json) {
+    final saved = json['card_material'];
+    for (final material in values) {
+      if (material.name == saved) return material;
+    }
+    // Migrate before AppThemePreset.applyTo normalizes compatibility fields.
+    if (json['settings_glass_mode'] == 'solid' ||
+        json['no_card_glass'] == true) {
+      return solid;
+    }
+    if (json['settings_glass_mode'] == 'frosted' ||
+        json['settings_frosted_glass'] == true) {
+      return frosted;
+    }
+    return switch (json['card_style']) {
+      'blur' || 'frosted' => frosted,
+      'theme' || 'gray' || 'none' || 'flat' => solid,
+      'liquid' || 'glass' => liquidGlass,
+      _ => switch (AppThemePreset.fromJson(json)) {
+        AppThemePreset.frosted => frosted,
+        AppThemePreset.miuix => solid,
+        AppThemePreset.liquidGlass => liquidGlass,
+      },
+    };
+  }
+}
+
+/// A complete navigation appearance. Card material, display mode, accent, fonts
+/// and wallpaper remain separate preferences; legacy fields are projections.
 enum AppThemePreset {
   liquidGlass('liquidGlass', 'liquid', 'liquid'),
   frosted('frosted', 'blur', 'frosted'),
@@ -2959,14 +2994,14 @@ enum AppThemePreset {
     return liquidGlass;
   }
 
-  /// Changes every material preference synchronously, before one provider notify
-  /// and one persistence operation. No renderer or platform plugin is involved.
+  /// Changes control/navigation materials synchronously before notification and
+  /// persistence. Independent cardMaterial is preserved; no renderer is involved.
   AppConfig applyTo(AppConfig config) {
     final surface = this == miuix ? 'gray' : glassEffect;
     return config
       .._themePreset = this
       ..glassEffect = glassEffect
-      // Cards must project the selected preset just like navigation and menus.
+      // Legacy projection only. Independent cardMaterial is deliberately untouched.
       ..cardStyle = surface
       ..cardOpacity = 1.0
       ..menuStyle = surface
@@ -3017,8 +3052,8 @@ class AppConfig {
       fontFamily;
   bool darkMode;
 
-  /// The only user-selectable material appearance. Legacy fields below remain
-  /// readable by existing renderers and are normalized to this preset on update.
+  /// Navigation/control appearance. Card material is an independent preference.
+  /// Legacy fields remain readable by existing non-card renderers.
   AppThemePreset _themePreset;
   AppThemePreset get themePreset => _themePreset;
   set themePreset(AppThemePreset value) => value.applyTo(this);
@@ -3043,6 +3078,9 @@ class AppConfig {
   // 卡片样式（接管 设置/项目/处理队列/配置库 的卡片）：
   // 'theme' 跟随主题色(纯色) / 'liquid' 液态玻璃 / 'blur' 模糊 / 'gray' 灰色(纯色)
   String cardStyle;
+
+  /// Independent card material; never rewritten by AppThemePreset.applyTo.
+  CardMaterial cardMaterial;
   // 移动端底部菜单栏样式：与 cardStyle 同四值
   String navStyle;
   // 滑动时自动收起底部菜单栏：内容上滑（元素向上移动）收起、下滑展开。
@@ -3327,6 +3365,7 @@ class AppConfig {
     this.canvasBg = 'global',
     this.glassEffect = 'liquid',
     this.cardStyle = 'liquid',
+    this.cardMaterial = CardMaterial.liquidGlass,
     this.navStyle = 'liquid',
     this.navAutoHide = false,
     this.mobileNavLiquidGlassEnabled = false,
@@ -3496,6 +3535,7 @@ class AppConfig {
     intermediateDir: json['intermediate_dir'] as String? ?? '',
     darkMode: json['dark_mode'] as bool? ?? true,
     themePreset: AppThemePreset.fromJson(json),
+    cardMaterial: CardMaterial.fromJson(json),
     themeColor: _asInt(json['theme_color'], 0xFF5E6AD2), // [FIX M-7]
     themeColor2: _asInt(json['theme_color2'], -1), // [FIX M-7]
     useThemeColor: json['use_theme_color'] as bool? ?? true,
@@ -3640,6 +3680,7 @@ class AppConfig {
     'intermediate_dir': intermediateDir,
     'dark_mode': darkMode,
     'theme_preset': themePreset.id,
+    'card_material': cardMaterial.name,
     'theme_color': themeColor,
     'theme_color2': themeColor2,
     'use_theme_color': useThemeColor,
@@ -3662,7 +3703,7 @@ class AppConfig {
     'glass_auto_tuned': glassAutoTuned,
     'glass_follow_theme': glassFollowTheme,
     'settings_glass_mode': settingsGlassMode,
-    // 兼容旧读端：两个派生布尔继续写出，完整预设仍是唯一选择。
+    // Compatibility projections for old readers; card_material stays independent.
     'settings_frosted_glass': settingsFrostedGlass,
     'no_card_glass': noCardGlass,
     'gate_std': gateStd,

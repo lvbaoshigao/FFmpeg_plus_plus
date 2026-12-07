@@ -8,10 +8,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../app.dart';
+import '../models/models.dart';
 import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
 import '../services/image_memory_budget.dart';
 import '../services/static_file_image.dart';
+import '../theme/app_surface_style.dart';
 import 'desktop_resize_scope.dart';
 // effectiveGlassSigma / glassTuningOf：开窗预模糊的 σ 必须与 AppCard 开窗
 // painter 用的完全一致，否则玻璃里的清晰度会与「模糊度」设置脱节。
@@ -280,6 +282,9 @@ class WallpaperWindow {
   /// 为 null（尚未生成 / 生成失败 / 无壁纸）时 painter 回退实时模糊老路径。
   final ui.Image? blurred;
 
+  /// Sigma of the published cache; a different card material must not reuse it.
+  final double? blurSigma;
+
   /// 屏幕逻辑尺寸（壁纸 cover 铺满的目标矩形）。
   final Size screen;
 
@@ -292,6 +297,7 @@ class WallpaperWindow {
     required this.screen,
     required this.overlayColor,
     this.blurred,
+    this.blurSigma,
   });
 }
 
@@ -322,12 +328,13 @@ class WallpaperBlurCache {
   static final _memoryObserver = _WallpaperMemoryObserver();
   static bool _observingMemory = false;
 
-  /// A stale blur is reusable only if the cover geometry remains identical.
-  /// Proportional resizing is safe; a changed aspect ratio uses the source until
-  /// its newly cropped blur is ready instead of stretching the old crop.
-  static ui.Image? currentFor(ui.Image src, Size screen) {
+  /// Reuse requires matching crop geometry and, when supplied, material sigma.
+  /// A clear material must not momentarily display a previous dense blur.
+  /// Proportional resizing can still reuse the same crop.
+  static ui.Image? currentFor(ui.Image src, Size screen, {double? sigma}) {
     final current = image.value;
-    if (current == null ||
+    if ((sigma != null && sigma != _sigma) ||
+        current == null ||
         _src == null ||
         !_src!.isCloneOf(src) ||
         screen.isEmpty ||
@@ -347,7 +354,7 @@ class WallpaperBlurCache {
     if (screen.isEmpty || !screen.width.isFinite || !screen.height.isFinite) {
       return null;
     }
-    final available = currentFor(src, screen);
+    final available = currentFor(src, screen, sigma: sigma);
     if (available != null &&
         _screen == screen &&
         _dpr == dpr &&
@@ -648,6 +655,8 @@ class _WallpaperWindowScopeState extends State<WallpaperWindowScope> {
   /// 走不到 _resolve，要等到用户下次打开任意二级页才会释放。
   static int _liveWithProvider = 0;
   bool _counted = false;
+  double? _blurSigma;
+  bool _publishScheduled = false;
 
   void _track(bool has) {
     if (has == _counted) return;
@@ -667,7 +676,19 @@ class _WallpaperWindowScopeState extends State<WallpaperWindowScope> {
   /// 重新发布给页内玻璃卡。由缓存变更触发，不在 build 期间，可安全改 notifier。
   void _onBlurredChanged() {
     if (_disposed) return;
-    _publish();
+    _schedulePublish();
+  }
+
+  /// Cache hits and sigma-only changes do not emit image notifications. Publish
+  /// their metadata after build, coalescing requests and reading the latest state.
+  void _schedulePublish() {
+    if (_disposed || _publishScheduled) return;
+    _publishScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _publishScheduled = false;
+      if (!_disposed && mounted) _publish();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   /// provider 的「壁纸源」：ResizeImage 只是**[FileImage] + 目标尺寸**的包装，
@@ -712,7 +733,12 @@ class _WallpaperWindowScopeState extends State<WallpaperWindowScope> {
     }
     _window.value = WallpaperWindow(
       image: cur.image,
-      blurred: WallpaperBlurCache.currentFor(cur.image, widget.screenSize),
+      blurred: WallpaperBlurCache.currentFor(
+        cur.image,
+        widget.screenSize,
+        sigma: _blurSigma,
+      ),
+      blurSigma: _blurSigma,
       screen: widget.screenSize,
       overlayColor: widget.overlayColor,
     );
@@ -758,7 +784,12 @@ class _WallpaperWindowScopeState extends State<WallpaperWindowScope> {
         _imageInfo = info;
         _window.value = WallpaperWindow(
           image: info.image,
-          blurred: WallpaperBlurCache.currentFor(info.image, widget.screenSize),
+          blurred: WallpaperBlurCache.currentFor(
+            info.image,
+            widget.screenSize,
+            sigma: _blurSigma,
+          ),
+          blurSigma: _blurSigma,
           screen: widget.screenSize,
           overlayColor: widget.overlayColor,
         );
@@ -810,47 +841,61 @@ class _WallpaperWindowScopeState extends State<WallpaperWindowScope> {
   void _publish() {
     final cur = _window.value;
     if (cur == null) return;
-    final img = WallpaperBlurCache.currentFor(cur.image, widget.screenSize);
-    if (identical(img, cur.blurred)) return; // 无变化，避免无谓重建
+    final img = WallpaperBlurCache.currentFor(
+      cur.image,
+      widget.screenSize,
+      sigma: _blurSigma,
+    );
+    if (identical(img, cur.blurred) &&
+        cur.blurSigma == _blurSigma &&
+        cur.screen == widget.screenSize &&
+        cur.overlayColor == widget.overlayColor) {
+      return;
+    }
     _window.value = WallpaperWindow(
       image: cur.image,
       blurred: img,
+      blurSigma: _blurSigma,
       screen: widget.screenSize,
       overlayColor: widget.overlayColor,
     );
   }
 
-  /// 按当前参数向共享缓存请求预模糊图（几何匹配才拿得到，σ 允许略旧），
-  /// 并顺带调度重建。在 build 中调用，因此也顺带注册了对「玻璃细节」与
-  /// MediaQuery 的依赖 —— σ / DPR / 屏幕变化时会重新走一遍。
+  /// Request a shared blur for the independent card material. Geometry and sigma
+  /// must both match; source pixels bridge a pending material/cache change.
+  /// Called in build to subscribe to card material and MediaQuery changes.
   ///
   /// The cache and AppCard windows share the platform sigma: mobile cards use
   /// kMobileCardGlassMaxSigma, while desktop cards use effectiveGlassSigma.
   void _requestBlur() {
+    final material = context.select<AppState?, CardMaterial>(
+      (state) => state?.config.cardMaterial ?? CardMaterial.liquidGlass,
+    );
+    final mobile = isMobilePlatform;
+    final sigma = mobile
+        ? mobileGlassSigma(material.blurSigma, max: kMobileCardGlassMaxSigma)
+        : effectiveGlassSigma(material.blurSigma);
+    if (_blurSigma != sigma) {
+      _blurSigma = sigma;
+      _schedulePublish();
+    }
     if (DesktopResizeScope.isResizingOf(context)) return;
     final src = _window.value?.image;
     if (src == null) return;
-    final mobile = isMobilePlatform;
-    if (mobile) {
-      final usesWindow = context.select<AppState?, bool>(
-        (state) =>
-            state == null ||
-            (state.config.cardStyle == 'liquid' &&
-                state.config.settingsGlassMode == 'follow'),
-      );
-      if (!usesWindow || MediaQuery.highContrastOf(context)) return;
+    if (material == CardMaterial.solid || MediaQuery.highContrastOf(context)) {
+      return;
     }
-    final blur = glassTuningOf(context).blur;
-    final sigma = mobile
-        ? mobileGlassSigma(blur, max: kMobileCardGlassMaxSigma)
-        : effectiveGlassSigma(blur);
-    if (mobile && sigma <= 0) return;
-    WallpaperBlurCache.request(
+    final available = WallpaperBlurCache.request(
       src: src,
       screen: widget.screenSize,
       dpr: MediaQuery.devicePixelRatioOf(context),
       sigma: sigma,
     );
+    // A warm hit can return the existing image without notifying listeners.
+    if (!identical(available, _window.value?.blurred) ||
+        _window.value?.blurSigma != sigma) {
+      _schedulePublish();
+    }
   }
 
   @override

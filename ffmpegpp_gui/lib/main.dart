@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app.dart';
+import 'models/models.dart' show CardMaterial;
 // 独立面板窗口（真·第二引擎）：main() 里检测到本进程是面板窗口时，
 // 直接跑这个子应用并早退，绝不创建 AppState / 后端。
 import 'pages/detached_window_page.dart';
@@ -287,8 +288,8 @@ Future<void> _runMain(List<String> arguments) async {
 ///
 /// 各字段的「无模糊」取值（兼容新旧两套样式体系共存期）：
 ///  - glassEffect（GlassPanel 系非卡片表面）：'liquid'/'blur' → 'none'
-///  - cardStyle（卡片）：→ 'flat'（旧消费者=纯色；加载时自动迁移为 'gray'，
-///    新 AppCard 也按纯色渲染）
+///  - cardMaterial（独立卡片材质）：→ solid（仅这次主动降级；手动切预设不覆盖）
+///  - cardStyle 保留旧消费者的纯色投影。
 ///  - navStyle/pillStyle（移动端菜单栏/药丸，新四值体系）：→ 'gray'
 ///  - menuStyle（桌面端左侧菜单栏/顶部菜单栏，新四值体系）：→ 'gray'
 Future<void> _autoTuneGlass(AppState state) async {
@@ -297,7 +298,7 @@ Future<void> _autoTuneGlass(AppState state) async {
     if (!GpuInfo.isSoftwareRendered(name)) return;
     final c = state.config;
     final needsGlass = c.glassEffect == 'liquid' || c.glassEffect == 'blur';
-    final needsCard = c.cardStyle != 'flat';
+    final needsCard = c.cardMaterial != CardMaterial.solid;
     final needsNav = c.navStyle == 'liquid' || c.navStyle == 'blur';
     final needsPill = c.pillStyle == 'liquid' || c.pillStyle == 'blur';
     final needsMenu = c.menuStyle == 'liquid' || c.menuStyle == 'blur';

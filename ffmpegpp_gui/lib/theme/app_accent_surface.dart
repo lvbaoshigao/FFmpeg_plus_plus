@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'app_neutral_surface.dart';
+import 'app_surface_style.dart';
 
 /// 「主题色克制着色」：强调按钮 / 强调块的一整套配色。
 ///
@@ -26,7 +27,7 @@ class AppAccentSurface {
     required this.border,
   });
 
-  /// 强调块的底色（主题色低透明度混入中性表面，恒为不透明）。
+  /// Emphasized fill; translucent on glass and opaque on solid surfaces.
   final Color fill;
 
   /// 落在 [fill] 上的前景色。
@@ -36,17 +37,34 @@ class AppAccentSurface {
   final Color border;
 
   static AppAccentSurface of(BuildContext context, {double strength = 1.0}) =>
-      fromScheme(Theme.of(context).colorScheme, strength: strength);
+      fromScheme(
+        Theme.of(context).colorScheme,
+        strength: strength,
+        glass: AppSurfaceTheme.of(context).style == 'liquid',
+      );
 
   static AppAccentSurface fromScheme(
     ColorScheme scheme, {
     double strength = 1.0,
+    bool glass = false,
   }) {
     final dark = scheme.brightness == Brightness.dark;
     final base = dark
         ? AppNeutralSurface.darkCardHigh
         : AppNeutralSurface.lightCardHigh;
     final t = strength.clamp(0.0, 1.6);
+    if (glass) {
+      // The surrounding glass owns the optics. A quiet translucent face keeps
+      // primary actions legible without adding a solid Monet tile on top.
+      return AppAccentSurface(
+        fill: Color.alphaBlend(
+          scheme.primary.withValues(alpha: 0.08 * t),
+          base,
+        ).withValues(alpha: dark ? 0.38 : 0.48),
+        foreground: scheme.onSurface,
+        border: scheme.onSurface.withValues(alpha: dark ? 0.24 : 0.18),
+      );
+    }
     final tintAlpha = ((dark ? 0.26 : 0.20) * t).clamp(0.0, 1.0);
     final borderAlpha = ((dark ? 0.42 : 0.34) * t).clamp(0.0, 1.0);
     return AppAccentSurface(

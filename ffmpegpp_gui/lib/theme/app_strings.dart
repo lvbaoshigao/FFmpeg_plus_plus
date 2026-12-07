@@ -160,8 +160,21 @@ class AppStrings {
   String get canvasGray => lang == 'zh' ? '灰色' : 'Gray';
   String get canvasBlack => lang == 'zh' ? '黑色' : 'Black';
   String get canvasWhite => lang == 'zh' ? '白色' : 'White';
-  // 设置页卡片样式（MIUI/KernelSU 风格 + 玻璃三选一）
+  // 卡片材质独立于全局主题预设。
   String get cardStyleLabel => lang == 'zh' ? '卡片样式' : 'Card Style';
+  String get cardMaterialLiquidGlass =>
+      isZh ? '跟随主题的液态玻璃' : 'Theme-tinted liquid glass';
+  String get cardMaterialTransparentLiquidGlass =>
+      isZh ? '透明的液态玻璃' : 'Transparent liquid glass';
+  String get cardMaterialFrosted =>
+      isZh ? '跟随主题色的高斯模糊' : 'Theme-tinted Gaussian blur';
+  String get cardMaterialSolid => isZh ? '跟随主题色' : 'Theme color';
+  String get cardMaterialIndependentHint => isZh
+      ? '仅改变卡片材质，独立于主题预设；切换主题样式后仍保留此选择。'
+      : 'Changes card material independently of the theme preset. Changing theme style keeps this choice.';
+  String get cardMaterialSaveFailed => isZh
+      ? '卡片样式未能保存，请检查可用存储空间。'
+      : 'Could not save the card style. Check available storage.';
   // 预测式返回（Android 14+）
   String get predictiveBack => lang == 'zh' ? '预测式返回' : 'Predictive back';
   String get predictiveBackHint => lang == 'zh' ? '侧滑返回时预览上一页（Android 14+，Android 16 原生手势）' : 'Preview the previous screen when swiping back (Android 14+ gesture)';

@@ -148,6 +148,7 @@ class AppTheme {
     bool useThemeColor = true,
   }) {
     scheme = AppDesignTokens.applySurfaces(scheme);
+    final glassControls = AppSurfaceTheme.normalize(glassEffect) == 'liquid';
     final menuSurface =
         useThemeColor && AppSurfaceTheme.normalize(glassEffect) == 'theme'
         ? AppDesignTokens.menuSurface(scheme)
@@ -352,10 +353,10 @@ class AppTheme {
       ),
       switchTheme: appSwitchThemeFor(scheme),
       chipTheme: ChipThemeData(
-        shape: AppControlStyle.chipShape(scheme),
+        shape: AppControlStyle.chipShape(scheme, glass: glassControls),
         side: WidgetStateBorderSide.resolveWith(
           (states) => WidgetStateProperty.resolveAs<OutlinedBorder>(
-            AppControlStyle.chipShape(scheme),
+            AppControlStyle.chipShape(scheme, glass: glassControls),
             states,
           ).side,
         ),
@@ -363,6 +364,7 @@ class AppTheme {
           (states) => AppControlStyle.surface(
             scheme,
             selected: states.contains(WidgetState.selected),
+            glass: glassControls,
           ),
         ),
         // Chip resolves this style directly instead of merging TextTheme. Keep
@@ -371,6 +373,8 @@ class AppTheme {
           color: WidgetStateColor.resolveWith(
             (states) => states.contains(WidgetState.disabled)
                 ? scheme.onSurface.withValues(alpha: 0.38)
+                : glassControls
+                ? scheme.onSurface
                 : scheme.primary,
           ),
         ),
@@ -379,16 +383,25 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(
-        style: AppControlStyle.buttonStyle(scheme, outlined: true).copyWith(
-          backgroundColor: WidgetStateProperty.resolveWith(
-            (states) => states.contains(WidgetState.selected)
-                ? AppControlStyle.surface(scheme, selected: true)
-                : Colors.transparent,
-          ),
-          padding: const WidgetStatePropertyAll(
-            EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          ),
-        ),
+        style:
+            AppControlStyle.buttonStyle(
+              scheme,
+              outlined: true,
+              glass: glassControls,
+            ).copyWith(
+              backgroundColor: WidgetStateProperty.resolveWith(
+                (states) => states.contains(WidgetState.selected)
+                    ? AppControlStyle.surface(
+                        scheme,
+                        selected: true,
+                        glass: glassControls,
+                      )
+                    : Colors.transparent,
+              ),
+              padding: const WidgetStatePropertyAll(
+                EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              ),
+            ),
       ),
       listTileTheme: ListTileThemeData(
         horizontalTitleGap: 12,
@@ -415,6 +428,7 @@ class AppTheme {
         style: AppControlStyle.buttonStyle(
           scheme,
           appearance: AppControlAppearance.flat,
+          glass: glassControls,
         ).copyWith(minimumSize: controlSize, tapTargetSize: targetSize),
       ),
       iconButtonTheme: IconButtonThemeData(
@@ -422,34 +436,46 @@ class AppTheme {
           scheme,
           icon: true,
           appearance: AppControlAppearance.flat,
+          glass: glassControls,
         ).copyWith(minimumSize: controlSize, tapTargetSize: targetSize),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
-        style: AppControlStyle.buttonStyle(scheme).copyWith(
-          minimumSize: controlSize,
-          tapTargetSize: targetSize,
-          padding: const WidgetStatePropertyAll(
-            EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          ),
-        ),
+        style: AppControlStyle.buttonStyle(scheme, glass: glassControls)
+            .copyWith(
+              minimumSize: controlSize,
+              tapTargetSize: targetSize,
+              padding: const WidgetStatePropertyAll(
+                EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              ),
+            ),
       ),
       filledButtonTheme: FilledButtonThemeData(
-        style: AppControlStyle.buttonStyle(scheme, emphasized: true).copyWith(
-          minimumSize: controlSize,
-          tapTargetSize: targetSize,
-          padding: const WidgetStatePropertyAll(
-            EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          ),
-        ),
+        style:
+            AppControlStyle.buttonStyle(
+              scheme,
+              emphasized: true,
+              glass: glassControls,
+            ).copyWith(
+              minimumSize: controlSize,
+              tapTargetSize: targetSize,
+              padding: const WidgetStatePropertyAll(
+                EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              ),
+            ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
-        style: AppControlStyle.buttonStyle(scheme, outlined: true).copyWith(
-          minimumSize: controlSize,
-          tapTargetSize: targetSize,
-          padding: const WidgetStatePropertyAll(
-            EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          ),
-        ),
+        style:
+            AppControlStyle.buttonStyle(
+              scheme,
+              outlined: true,
+              glass: glassControls,
+            ).copyWith(
+              minimumSize: controlSize,
+              tapTargetSize: targetSize,
+              padding: const WidgetStatePropertyAll(
+                EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              ),
+            ),
       ),
       // ── 统一的滑动条 / 进度条样式 ──
       // 用户要求：所有进度条（滑动条）样式统一 —— 两边大圆角的矩形轨道、内部可滑动、
@@ -484,6 +510,7 @@ class AppTheme {
             AppControlStyle.buttonStyle(
               scheme,
               appearance: AppControlAppearance.flat,
+              glass: glassControls,
             ).copyWith(
               minimumSize: controlSize,
               tapTargetSize: targetSize,

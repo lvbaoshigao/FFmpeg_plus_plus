@@ -1,3 +1,5 @@
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassAccessibilityData;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -33,11 +35,13 @@ final class SelectionHighlight extends StatelessWidget {
       _ => 'theme',
     };
     final corners = BorderRadius.circular(radius);
+    final accessibility = GlassAccessibilityData.of(context);
     final highContrast = MediaQuery.highContrastOf(context);
+    final opaque = highContrast || accessibility.reduceTransparency;
     final neutralInk = neutralGray(scheme.onSurface);
 
     Widget surface;
-    if (highContrast) {
+    if (opaque) {
       surface = DecoratedBox(
         decoration: BoxDecoration(
           color: neutralGray(scheme.surfaceContainerHighest),
@@ -50,14 +54,11 @@ final class SelectionHighlight extends StatelessWidget {
       surface = DecoratedBox(
         decoration: BoxDecoration(
           color: resolved == 'theme'
-              ? scheme.secondaryContainer.withAlpha(200)
+              ? neutralInk.withValues(alpha: 0.09)
               : null,
           borderRadius: corners,
           border: resolved == 'outline'
-              ? Border.all(
-                  color: neutralInk.withValues(alpha: 0.72),
-                  width: 1.5,
-                )
+              ? Border.all(color: neutralInk.withValues(alpha: 0.42), width: 1)
               : null,
         ),
         child: const SizedBox.expand(),
@@ -70,27 +71,28 @@ final class SelectionHighlight extends StatelessWidget {
           )
           .clamp(0.0, 1.0);
       final isDark = scheme.brightness == Brightness.dark;
-      final alpha = ((isDark ? 0.50 : 0.65) * opacity * tuning.tintScale).clamp(
+      final alpha = ((isDark ? 0.22 : 0.28) * opacity * tuning.tintScale).clamp(
         0.0,
-        0.92,
+        0.50,
       );
       final body = DecoratedBox(
         decoration: BoxDecoration(
-          color: neutralGray(
-            scheme.surfaceContainerHighest,
-          ).withValues(alpha: alpha),
+          color: neutralGray(scheme.surfaceContainerHighest)
+              .withValues(alpha: alpha),
           borderRadius: corners,
           // Selection remains visible even with all glass edge effects disabled.
           border: Border.all(
-            color: neutralInk.withValues(alpha: isDark ? 0.45 : 0.50),
-            width: 1.25,
+            color: neutralInk.withValues(alpha: isDark ? 0.20 : 0.16),
+            width: 0.65,
           ),
         ),
         child: const SizedBox.expand(),
       );
       final resizing = DesktopResizeScope.isResizingOf(context);
       final effectsReduced =
-          isMobilePlatform && mobileGlassEffectsReducedOf(context);
+          MediaQuery.disableAnimationsOf(context) ||
+          accessibility.reduceMotion ||
+          (isMobilePlatform && mobileGlassEffectsReducedOf(context));
       final sigma = isMobilePlatform
           ? mobileGlassSigma(tunedGlassSigma(8, tuning))
           : tunedGlassSigma(8, tuning);

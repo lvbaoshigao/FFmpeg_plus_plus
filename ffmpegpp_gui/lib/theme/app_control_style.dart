@@ -12,8 +12,17 @@ enum AppControlAppearance { surface, flat }
 
 /// Shared interaction and color tokens, with an explicit visual hierarchy.
 abstract final class AppControlStyle {
-  static Color surface(ColorScheme scheme, {bool selected = false}) {
-    if (selected) return AppAccentSurface.fromScheme(scheme).fill;
+  static Color surface(
+    ColorScheme scheme, {
+    bool selected = false,
+    bool glass = false,
+  }) {
+    if (selected) return AppAccentSurface.fromScheme(scheme, glass: glass).fill;
+    if (glass) {
+      return scheme.onSurface.withValues(
+        alpha: scheme.brightness == Brightness.dark ? 0.07 : 0.045,
+      );
+    }
     return scheme.surfaceContainerLow;
   }
 
@@ -22,10 +31,11 @@ abstract final class AppControlStyle {
     bool emphasized = false,
     bool icon = false,
     bool outlined = false,
+    bool glass = false,
     AppControlAppearance appearance = AppControlAppearance.surface,
   }) {
     final flat = appearance == AppControlAppearance.flat;
-    final accent = AppAccentSurface.fromScheme(scheme);
+    final accent = AppAccentSurface.fromScheme(scheme, glass: glass);
     return ButtonStyle(
       backgroundColor: icon && flat
           ? null
@@ -40,6 +50,7 @@ abstract final class AppControlStyle {
               return surface(
                 scheme,
                 selected: emphasized || states.contains(WidgetState.selected),
+                glass: glass,
               );
             }),
       foregroundColor: icon && flat
@@ -47,7 +58,7 @@ abstract final class AppControlStyle {
           : WidgetStateProperty.resolveWith(
               (states) => states.contains(WidgetState.disabled)
                   ? scheme.onSurface.withValues(alpha: 0.38)
-                  : emphasized
+                  : emphasized || glass
                   ? accent.foreground
                   : scheme.primary,
             ),
@@ -88,6 +99,7 @@ abstract final class AppControlStyle {
   static OutlinedBorder chipShape(
     ColorScheme scheme, {
     OutlinedBorder shape = const StadiumBorder(),
+    bool glass = false,
   }) => WidgetStateOutlinedBorder.resolveWith((states) {
     final disabled = states.contains(WidgetState.disabled);
     final focused = states.contains(WidgetState.focused);
@@ -99,7 +111,7 @@ abstract final class AppControlStyle {
             : focused
             ? scheme.primary
             : selected
-            ? AppAccentSurface.fromScheme(scheme).border
+            ? AppAccentSurface.fromScheme(scheme, glass: glass).border
             : scheme.outlineVariant.withValues(alpha: 0.65),
         width: focused ? 1.5 : 1,
       ),

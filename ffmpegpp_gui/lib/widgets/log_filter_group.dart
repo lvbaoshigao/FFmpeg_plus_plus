@@ -43,6 +43,71 @@ class _LogFilterGroupState extends State<LogFilterGroup> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    const duration = Duration(milliseconds: 180);
+    final options = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (_expanded) ...[
+          Divider(height: 1, color: scheme.outlineVariant),
+          Column(
+            key: const ValueKey('log-filter-options'),
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final option in widget.options)
+                Semantics(
+                  selected: widget.selected == option.category,
+                  inMutuallyExclusiveGroup: true,
+                  child: AppControl(
+                    key: ValueKey('log-filter-option-${option.category}'),
+                    onTap: () => widget.onSelected(context, option.category),
+                    borderRadius: BorderRadius.circular(8),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                option.label,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: scheme.onSurface,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Text(
+                              '${option.count}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            SizedBox(
+                              width: 18,
+                              child: widget.selected == option.category
+                                  ? const ExcludeSemantics(
+                                      child: AppIcon(Icons.check, size: 18),
+                                    )
+                                  : null,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
     return FocusTraversalGroup(
       policy: WidgetOrderTraversalPolicy(),
       child: DecoratedBox(
@@ -61,7 +126,10 @@ class _LogFilterGroupState extends State<LogFilterGroup> {
                 child: AppControl(
                   focusNode: _headerFocus,
                   borderRadius: BorderRadius.circular(12),
-                  onTap: () => setState(() => _expanded = !_expanded),
+                  onTap: () {
+                    setState(() => _expanded = !_expanded);
+                    if (!_expanded) _headerFocus.requestFocus();
+                  },
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 10,
@@ -86,10 +154,23 @@ class _LogFilterGroupState extends State<LogFilterGroup> {
                           ),
                           const SizedBox(width: 8),
                           ExcludeSemantics(
-                            child: AppIcon(
-                              _expanded ? Icons.expand_less : Icons.expand_more,
-                              size: 18,
-                            ),
+                            child: reducedMotion
+                                ? RotatedBox(
+                                    quarterTurns: _expanded ? 2 : 0,
+                                    child: const AppIcon(
+                                      Icons.expand_more,
+                                      size: 18,
+                                    ),
+                                  )
+                                : AnimatedRotation(
+                                    turns: _expanded ? 0.5 : 0,
+                                    duration: duration,
+                                    curve: Curves.easeOutCubic,
+                                    child: const AppIcon(
+                                      Icons.expand_more,
+                                      size: 18,
+                                    ),
+                                  ),
                           ),
                         ],
                       ),
@@ -98,65 +179,15 @@ class _LogFilterGroupState extends State<LogFilterGroup> {
                 ),
               ),
             ),
-            if (_expanded) ...[
-              Divider(height: 1, color: scheme.outlineVariant),
-              Column(
-                key: const ValueKey('log-filter-options'),
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final option in widget.options)
-                    Semantics(
-                      selected: widget.selected == option.category,
-                      inMutuallyExclusiveGroup: true,
-                      child: AppControl(
-                        key: ValueKey('log-filter-option-${option.category}'),
-                        onTap: () =>
-                            widget.onSelected(context, option.category),
-                        borderRadius: BorderRadius.circular(8),
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 48),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 10,
-                            ),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    option.label,
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      color: scheme.onSurface,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Text(
-                                  '${option.count}',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                SizedBox(
-                                  width: 18,
-                                  child: widget.selected == option.category
-                                      ? const ExcludeSemantics(
-                                          child: AppIcon(Icons.check, size: 18),
-                                        )
-                                      : null,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
+            if (reducedMotion)
+              options
+            else
+              AnimatedSize(
+                duration: duration,
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.topCenter,
+                child: options,
               ),
-            ],
           ],
         ),
       ),

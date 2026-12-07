@@ -901,8 +901,13 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         }
       }
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('检测到未保存的草稿，已自动恢复')));
+      showToast(
+        context,
+        _appState.config.language == 'zh'
+            ? '检测到未保存的草稿，已自动恢复'
+            : 'Unsaved draft detected and restored',
+        type: ToastType.info,
+      );
     } catch (error) {
       if (mounted) _appState.addLog('[草稿恢复] 无法读取草稿: $error', category: 'error');
     }
@@ -8162,9 +8167,16 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         margin: const EdgeInsets.symmetric(horizontal: 4),
         padding: EdgeInsets.only(left: compact ? 8 : 10),
         decoration: BoxDecoration(
-          color: scheme.primaryContainer.withAlpha(35),
-          borderRadius: BorderRadius.circular(compact ? 10 : 16),
-          border: Border.all(color: scheme.outlineVariant.withAlpha(70)),
+          // The surrounding panel owns the material. Its draggable header only
+          // separates controls from content, without another tinted capsule.
+          border: Border(
+            bottom: BorderSide(
+              color: MediaQuery.highContrastOf(context)
+                  ? scheme.onSurface
+                  : scheme.outlineVariant,
+              width: MediaQuery.highContrastOf(context) ? 1 : 0.5,
+            ),
+          ),
         ),
         child: Row(
           children: [
@@ -11163,26 +11175,15 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     bool? selected,
     Color? selectedColor,
   }) {
-    final activeColor = selectedColor ?? scheme.primary;
-    return SizedBox.square(
+    return NodeEditorToolButton(
+      icon: icon,
+      label: tooltip,
+      selected: selected,
+      color: selectedColor,
+      onPressed: onPressed,
       dimension: 34,
-      child: IconButton(
-        tooltip: tooltip,
-        icon: Icon(icon, size: 18),
-        isSelected: selected,
-        onPressed: onPressed,
-        style: IconButton.styleFrom(
-          padding: EdgeInsets.zero,
-          minimumSize: const Size.square(34),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          foregroundColor: selected == true
-              ? activeColor
-              : scheme.onSurfaceVariant,
-          disabledForegroundColor: scheme.onSurface.withAlpha(97),
-          backgroundColor: selected == true ? activeColor.withAlpha(30) : null,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
-        ),
-      ),
+      iconSize: 18,
+      radius: 8,
     );
   }
 
@@ -16486,12 +16487,15 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
             // Keep the 44dp dismiss target when the keyboard leaves little room.
             // Only secondary status content is omitted at this height.
             if (!widget.hideHeader || mobile)
-              GlassPanel.floating(
-                key: const ValueKey('ai-chat-toolbar-surface'),
-                radius: AppDesignTokens.controlRadius,
-                style: panelStyle,
-                child: _buildChatHeader(scheme, strings, compact: compactHeight),
-              ),
+              if (widget.standaloneWindow)
+                _buildChatHeader(scheme, strings, compact: compactHeight)
+              else
+                GlassPanel.floating(
+                  key: const ValueKey('ai-chat-toolbar-surface'),
+                  radius: AppDesignTokens.controlRadius,
+                  style: panelStyle,
+                  child: _buildChatHeader(scheme, strings, compact: compactHeight),
+                ),
             if (!compactHeight &&
                 (_loading ||
                     _totalInputTokens > 0 ||
@@ -16545,7 +16549,10 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
         ),
       );
     }
-    // The shared reading material keeps labels legible while honoring the preset.
+    // The system window already owns its card material. A nested reading panel
+    // would become opaque and cover the chosen window background.
+    if (widget.standaloneWindow) return content;
+    // Embedded chat keeps its own reading material.
     return _chatPanelSurface(scheme, content, panelStyle);
   }
 

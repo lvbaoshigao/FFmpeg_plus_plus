@@ -63,12 +63,6 @@ class _SidebarState extends State<Sidebar> {
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : _anim;
-    final selectionStyle = context.select<AppState, String>(
-      (state) => state.config.selectionIndicatorStyle,
-    );
-    final themedSelection =
-        !const {'liquid', 'blur', 'outline'}.contains(selectionStyle) &&
-        !MediaQuery.highContrastOf(context);
     final lang = context.select<AppState, String>((s) => s.config.language);
     final s = AppStrings.of(lang);
     // 菜单样式（跟随主题 / 液态玻璃 / 模糊 / 灰色）——设置→外观→菜单样式
@@ -147,9 +141,13 @@ class _SidebarState extends State<Sidebar> {
                         ValueListenableBuilder<double?>(
                           valueListenable: _maskDragTop,
                           child: const Padding(
-                            padding: EdgeInsets.symmetric(horizontal: 8),
+                            padding: EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
                             child: SelectionHighlight(
                               key: ValueKey('sidebar_selection'),
+                              radius: 10,
                             ),
                           ),
                           builder: (context, maskDragTop, highlight) =>
@@ -184,12 +182,7 @@ class _SidebarState extends State<Sidebar> {
                         Column(
                           children: [
                             for (var i = 0; i < items.length; i++)
-                              _navItem(
-                                scheme,
-                                clr,
-                                items[i],
-                                themedSelection: themedSelection,
-                              ),
+                              _navItem(scheme, clr, items[i]),
                           ],
                         ),
                         // 拖动层：覆盖整个导航区域，捕获垂直拖动（遮罩跟随鼠标）；
@@ -300,15 +293,14 @@ class _SidebarState extends State<Sidebar> {
   Widget _navItem(
     ColorScheme scheme,
     Color clr,
-    (int, TablerGlyph, String) item, {
-    required bool themedSelection,
-  }) {
+    (int, TablerGlyph, String) item,
+  ) {
     final destination = item.$1;
     final sel = destination == widget.selectedIndex;
     final icon = TablerIcon(
       item.$2,
       size: 20,
-      color: sel ? (themedSelection ? scheme.primary : scheme.onSurface) : clr,
+      color: sel ? scheme.onSurface : clr,
     );
     // 选中态只由滑动遮罩表达；图标/文字瞬时变色（无多余动画，避免卡顿与尺寸不一致）
     // 固定宽度内容（图标 + 固定间距 + 文字），所有项图标/文字首字对齐，
@@ -363,11 +355,7 @@ class _SidebarState extends State<Sidebar> {
                                     fontWeight: sel
                                         ? FontWeight.w600
                                         : FontWeight.w400,
-                                    color: sel
-                                        ? (themedSelection
-                                              ? scheme.onSecondaryContainer
-                                              : scheme.onSurface)
-                                        : clr,
+                                    color: sel ? scheme.onSurface : clr,
                                   ),
                                 ),
                               ),

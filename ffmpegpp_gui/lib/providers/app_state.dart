@@ -5598,6 +5598,16 @@ class AppState extends ChangeNotifier {
     await updateConfigAndFlush(preset.applyTo);
   }
 
+  /// Card material is a separate preference; changing it never reapplies a preset.
+  Future<void> setCardMaterial(CardMaterial value) async {
+    if (_disposed) return;
+    await configService.update((current) => current..cardMaterial = value);
+    _safeNotify();
+    await configService.flush();
+    final failure = configService.persistenceError;
+    if (failure != null) throw StateError(failure);
+  }
+
   Future<void> updateConfig(AppConfig Function(AppConfig) f) async {
     if (_disposed) return;
     var pluginsChanged = false;
@@ -5612,6 +5622,7 @@ class AppState extends ChangeNotifier {
           updated.glassAutoTuned &&
           updated.glassEffect == 'none') {
         updated.themePreset = AppThemePreset.miuix;
+        updated.cardMaterial = CardMaterial.solid;
       } else {
         // Old plugins/callers may still write individual compatibility fields.
         // They cannot leave a material override outside the selected preset.

@@ -445,81 +445,93 @@ class _SettingsPageState extends State<SettingsPage> {
     );
     return Padding(
       padding: const EdgeInsets.fromLTRB(2, 0, 2, 4),
-      child: Row(
-        children: [
-          Icon(sec.icon, size: 13, color: scheme.primary),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: _highlightedSearchText(
-                        sectionTitle,
-                        search,
-                        titleStyle,
-                        scheme.primary,
-                      ),
-                    ),
-                    Text(' · ', style: titleStyle),
-                    Flexible(
-                      child: _highlightedSearchText(
-                        cardTitle,
-                        search,
-                        titleStyle,
-                        scheme.primary,
-                        key: ValueKey('settings-search-result-${c.id}'),
-                      ),
-                    ),
-                  ],
-                ),
-                if (matchingKeywords.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text.rich(
-                      TextSpan(
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: scheme.onSurfaceVariant,
+      child: LayoutBuilder(
+        builder: (context, constraints) => Row(
+          children: [
+            Icon(sec.icon, size: 13, color: scheme.primary),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: _highlightedSearchText(
+                          sectionTitle,
+                          search,
+                          titleStyle,
+                          scheme.primary,
                         ),
-                        children: [
-                          for (var i = 0; i < matchingKeywords.length; i++) ...[
-                            if (i > 0) const TextSpan(text: ' · '),
-                            _searchLabelSpan(
-                              matchingKeywords[i],
-                              search,
-                              const TextStyle(),
-                              scheme.primary,
-                            ),
-                          ],
-                        ],
                       ),
-                      key: ValueKey('settings-search-evidence-${c.id}'),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                      Text(' · ', style: titleStyle),
+                      Flexible(
+                        child: _highlightedSearchText(
+                          cardTitle,
+                          search,
+                          titleStyle,
+                          scheme.primary,
+                          key: ValueKey('settings-search-result-${c.id}'),
+                        ),
+                      ),
+                    ],
                   ),
-              ],
+                  if (matchingKeywords.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text.rich(
+                        TextSpan(
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                          children: [
+                            for (var i = 0; i < matchingKeywords.length; i++) ...[
+                              if (i > 0) const TextSpan(text: ' · '),
+                              _searchLabelSpan(
+                                matchingKeywords[i],
+                                search,
+                                const TextStyle(),
+                                scheme.primary,
+                              ),
+                            ],
+                          ],
+                        ),
+                        key: ValueKey('settings-search-evidence-${c.id}'),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+              ),
             ),
-          ),
-          TextButton.icon(
-            onPressed: () => _jumpToCard(c.id),
-            icon: const Icon(Icons.my_location, size: 13),
-            label: Text(
-              s.isZh ? '定位' : 'Locate',
-              style: const TextStyle(fontSize: 11),
+            if (constraints.maxWidth <
+                300 * (MediaQuery.textScalerOf(context).scale(11) / 11).clamp(1.0, 1.5))
+              IconButton(
+                key: ValueKey('settings-search-locate-${c.id}'),
+                tooltip: s.isZh ? '定位' : 'Locate',
+                icon: const Icon(Icons.my_location, size: 16),
+                onPressed: () => _jumpToCard(c.id),
+              )
+            else
+              TextButton.icon(
+              key: ValueKey('settings-search-locate-${c.id}'),
+              onPressed: () => _jumpToCard(c.id),
+              icon: const Icon(Icons.my_location, size: 13),
+              label: Text(
+                s.isZh ? '定位' : 'Locate',
+                style: const TextStyle(fontSize: 11),
+              ),
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                minimumSize: const Size(0, 26),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.compact,
+              ),
             ),
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              minimumSize: const Size(0, 26),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              visualDensity: VisualDensity.compact,
-            ),
-          ),
         ],
+        ),
       ),
     );
   }
@@ -608,6 +620,15 @@ class _SettingsPageState extends State<SettingsPage> {
             '主题',
             '外观',
             '预设',
+            '卡片',
+            '卡片样式',
+            '材质',
+            '透明的液态玻璃',
+            '高斯模糊',
+            'card style',
+            'card material',
+            'transparent liquid glass',
+            'gaussian blur',
             '液态玻璃',
             '柔和磨砂',
             '简洁实心',
@@ -1175,6 +1196,8 @@ class _SettingsPageState extends State<SettingsPage> {
         state.config.language,
         state.darkMode,
         state.config.cardStyle,
+        state.config.cardMaterial,
+        state.config.themePreset,
         state.config.menuStyle,
         state.config.navStyle,
         state.config.selectionIndicatorStyle,
@@ -1378,12 +1401,7 @@ class _SettingsPageState extends State<SettingsPage> {
           backgroundColor: Colors.transparent,
           body: Column(
             children: [
-              // Desktop retains one responsive input tree across window sizes.
-              // GlassTopBar reflows the search below the title when necessary.
-              GlassTopBar(
-                title: Text(s.settingsTitle),
-                center: _searchField(scheme, s),
-              ),
+              _buildDesktopTopBar(s),
               Expanded(
                 // Keep the detail subtree in the same slot when resizing.
                 child: LayoutBuilder(
@@ -1406,6 +1424,7 @@ class _SettingsPageState extends State<SettingsPage> {
                           searching,
                           scheme,
                           state,
+                          availableWidth: constraints.maxWidth,
                         ),
                       Expanded(
                         // Animate only the live pane; never retain an outgoing
@@ -1459,17 +1478,50 @@ class _SettingsPageState extends State<SettingsPage> {
 
   /// 左侧主菜单：分区导航列表。
   /// 搜索时每项右侧显示该分区的命中数量徽标；点击即退出搜索并切换分区。
+  double _expandedSectionNavWidth(double availableWidth) {
+    final strings = AppStrings.of(context.read<AppState>().config.language);
+    final style = DefaultTextStyle.of(context).style;
+    var desired = 190.0;
+    for (final section in _sections) {
+      for (final word in section.title(strings).split(RegExp(r'\s+'))) {
+        final label = TextPainter(
+          text: TextSpan(children: [
+            TextSpan(
+              text: word,
+              style: style.merge(const TextStyle(
+                fontSize: 12.5, fontWeight: FontWeight.w600,
+              )),
+            ),
+            TextSpan(
+              text: '${section.cards.length}',
+              style: style.merge(const TextStyle(
+                fontSize: 10, fontWeight: FontWeight.w600,
+              )),
+            ),
+          ]),
+          textScaler: MediaQuery.textScalerOf(context),
+          textDirection: Directionality.of(context),
+        )..layout();
+        // Outer/list padding, row padding, icon gap and badge padding total 93px.
+        desired = math.max(desired, label.width.ceilToDouble() + 93);
+        label.dispose();
+      }
+    }
+    return math.min(desired, math.min(300.0, availableWidth * 0.35));
+  }
+
   Widget _buildSectionNav(
     List<(_SectionDef, List<_CardDef>)> hitsBySection,
     bool searching,
     ColorScheme scheme,
-    AppState state,
-  ) {
+    AppState state, {
+    required double availableWidth,
+  }) {
     final s = AppStrings.of(state.config.language);
     return AnimatedContainer(
       duration: _sectionTransitionDuration,
       curve: Curves.easeOutCubic,
-      width: _sectionNavCollapsed ? 64 : 190,
+      width: _sectionNavCollapsed ? 64 : _expandedSectionNavWidth(availableWidth),
       child: LayoutBuilder(
         builder: (context, constraints) {
           // Keep labels out of the intermediate, icon-only collapse widths.
@@ -1557,6 +1609,10 @@ class _SettingsPageState extends State<SettingsPage> {
                         searching,
                         scheme,
                         collapsed: collapsed,
+                        itemSizes: _sectionNavItemSizes(
+                          maxWidth: constraints.maxWidth - 16 - (collapsed ? 8 : 12),
+                          collapsed: collapsed,
+                        ),
                       ),
                     ],
                   ),
@@ -1569,33 +1625,101 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  List<Size> _sectionNavItemSizes({
+    required double maxWidth,
+    bool horizontal = false,
+    bool collapsed = false,
+  }) {
+    if (collapsed) {
+      return [for (final _ in _sections) Size(maxWidth, _sectionNavRowHeight)];
+    }
+    final strings = AppStrings.of(context.read<AppState>().config.language);
+    final textScaler = MediaQuery.textScalerOf(context);
+    final direction = Directionality.of(context);
+    final baseStyle = DefaultTextStyle.of(context).style;
+    final sizes = <Size>[];
+    for (final section in _sections) {
+      // Reserve the largest possible badge even outside search, so typing or
+      // selecting a section never changes the navigation's geometry.
+      final badge = TextPainter(
+        text: TextSpan(
+          text: '${section.cards.length}',
+          style: baseStyle.merge(
+            const TextStyle(
+              fontSize: 10, height: 1.4, fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        textScaler: textScaler,
+        textDirection: direction,
+      )..layout();
+      final badgeWidth = badge.width.ceilToDouble() + 14;
+      badge.dispose();
+      final label = TextPainter(
+        text: TextSpan(
+          text: section.title(strings),
+          style: baseStyle.merge(
+            const TextStyle(
+              fontSize: 12.5, height: 1.4, fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        textScaler: textScaler,
+        textDirection: direction,
+      )..layout();
+      // The existing padding, icon and gap consume 51px. Compact navigation
+      // may use a wider item for long translations, bounded by its viewport.
+      final width = horizontal
+          ? math.min(
+              maxWidth,
+              math.max(112.0, label.width.ceilToDouble() + 51 + badgeWidth),
+            )
+          : maxWidth;
+      label.layout(maxWidth: math.max(1, width - 51 - badgeWidth));
+      sizes.add(
+        Size(width, math.max(_sectionNavRowHeight, label.height.ceilToDouble() + 18)),
+      );
+      label.dispose();
+    }
+    if (!horizontal) return sizes;
+    final height = sizes.fold(
+      0.0, (height, size) => math.max(height, size.height),
+    );
+    return [for (final size in sizes) Size(size.width, height)];
+  }
+
   Widget _buildSectionNavItems(
     List<(_SectionDef, List<_CardDef>)> hitsBySection,
     bool searching,
     ColorScheme scheme, {
     bool collapsed = false,
     Axis direction = Axis.vertical,
+    required List<Size> itemSizes,
   }) {
     final counts = <String, int>{
       for (final (sec, cards) in hitsBySection) sec.id: cards.length,
     };
     final vertical = direction == Axis.vertical;
-    final rowHeight = _sectionNavRowHeight;
     final index = _sections.indexWhere((sec) => sec.id == _selectedSection);
+    final before = itemSizes.take(index);
+    final selectedTop = before.fold(0.0, (offset, size) => offset + size.height + 2);
+    final selectedStart = before.fold(
+      0.0, (offset, size) => offset + size.width + 6,
+    );
     final rows = [
-      for (final sec in _sections)
+      for (var i = 0; i < _sections.length; i++)
         Padding(
           padding: EdgeInsets.only(
             bottom: vertical ? 2 : 0,
             right: vertical ? 0 : 6,
           ),
           child: SizedBox(
-            height: rowHeight,
-            width: vertical ? null : 112,
+            height: itemSizes[i].height,
+            width: vertical ? null : itemSizes[i].width,
             child: _navItem(
-              sec,
+              _sections[i],
               searching,
-              counts[sec.id] ?? 0,
+              counts[_sections[i].id] ?? 0,
               scheme,
               collapsed: collapsed,
             ),
@@ -1607,14 +1731,16 @@ class _SettingsPageState extends State<SettingsPage> {
         AnimatedPositionedDirectional(
           // Font changes resize real hit targets immediately, so snap the
           // decoration to the new geometry rather than tweening stale bounds.
-          key: ValueKey(rowHeight),
+          key: ValueKey(
+            Object.hashAll(itemSizes.expand((size) => [size.width, size.height])),
+          ),
           duration: _sectionTransitionDuration,
           curve: Curves.easeOutCubic,
-          top: vertical ? index * (rowHeight + 2) : 0,
-          start: vertical ? 0 : index * 118.0,
+          top: vertical ? selectedTop : 0,
+          start: vertical ? 0 : selectedStart,
           end: vertical ? 0 : null,
-          width: vertical ? null : 112,
-          height: rowHeight,
+          width: vertical ? null : itemSizes[index].width,
+          height: itemSizes[index].height,
           child: const IgnorePointer(
             child: SelectionHighlight(
               key: ValueKey('settings_section_selection'),
@@ -1685,8 +1811,8 @@ class _SettingsPageState extends State<SettingsPage> {
                       Expanded(
                         child: Text(
                           title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                          softWrap: true,
+                          overflow: TextOverflow.visible,
                           style: TextStyle(
                             fontSize: 12.5,
                             height: 1.4,
@@ -1731,18 +1857,27 @@ class _SettingsPageState extends State<SettingsPage> {
     ColorScheme scheme,
     AppState state,
   ) {
-    return SizedBox(
-      height: _sectionNavRowHeight + 8,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-        child: _buildSectionNavItems(
-          hitsBySection,
-          searching,
-          scheme,
-          direction: Axis.horizontal,
-        ),
-      ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final sizes = _sectionNavItemSizes(
+          maxWidth: math.max(1, math.min(320, constraints.maxWidth - 24)),
+          horizontal: true,
+        );
+        return SizedBox(
+          height: sizes.first.height + 8,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+            child: _buildSectionNavItems(
+              hitsBySection,
+              searching,
+              scheme,
+              direction: Axis.horizontal,
+              itemSizes: sizes,
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -1770,14 +1905,16 @@ class _SettingsPageState extends State<SettingsPage> {
                   children: [
                     Icon(sec.icon, size: 16, color: scheme.primary),
                     const SizedBox(width: 7),
-                    Text(
-                      sec.title(
-                        AppStrings.of(ctx.read<AppState>().config.language),
-                      ),
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: scheme.onSurface,
+                    Flexible(
+                      child: Text(
+                        sec.title(
+                          AppStrings.of(ctx.read<AppState>().config.language),
+                        ),
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onSurface,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -2184,23 +2321,76 @@ class _SettingsPageState extends State<SettingsPage> {
     _pushSettingsSubPage(context, title, contentBuilder);
   }
 
-  Widget _searchField(ColorScheme scheme, AppStrings s) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: AppDesignTokens.spacing8),
-    child: LayoutBuilder(
-      builder: (ctx, cons) => ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: math.min(320.0, cons.maxWidth),
-          minHeight: AppDesignTokens.minimumTouchTarget,
-        ),
-        child: AppSearchField(
-          fieldKey: const ValueKey('settings_search_field'),
-          controller: _searchCtrl,
-          focusNode: _searchFocus,
-          hint: s.setSearchHint,
-          clearLabel: s.setClearSearch,
-          onChanged: (v) => setState(() => _query = v),
-          onClear: _clearSearch,
-        ),
+  Widget _buildDesktopTopBar(AppStrings s) => GlassTopBar(
+    // The generic centered slot reserves half the width and stacks below 640px.
+    // Settings has no toolbar actions, so share its actual content width instead.
+    title: LayoutBuilder(
+      builder: (context, constraints) {
+        final textScaler = MediaQuery.textScalerOf(context);
+        final title = TextPainter(
+          text: TextSpan(
+            text: s.settingsTitle,
+            style: DefaultTextStyle.of(context).style,
+          ),
+          textScaler: textScaler,
+          textDirection: Directionality.of(context),
+          maxLines: 1,
+        )..layout();
+        final titleWidth = title.width.ceilToDouble();
+        title.dispose();
+        // Reserve both 44px icons and a useful editing area even with large text.
+        final minimumSearchWidth = 112 + textScaler.scale(13) * 6;
+        final showTitle =
+            constraints.maxWidth >= titleWidth + 12 + minimumSearchWidth;
+        final balanceTitle =
+            showTitle && constraints.maxWidth >= 320 + 2 * (titleWidth + 12);
+        return Semantics(
+          label: showTitle ? null : s.settingsTitle,
+          child: Row(
+            children: [
+              SizedBox(
+                width: showTitle ? titleWidth : 0,
+                child: Offstage(
+                  offstage: !showTitle,
+                  child: Text(s.settingsTitle),
+                ),
+              ),
+              SizedBox(width: showTitle ? 12 : 0),
+              Expanded(
+                // Keep this input in one tree when the title yields its space;
+                // resizing must preserve the query, focus and selection.
+                child: Padding(
+                  // Preserve the existing centered search on wide desktops.
+                  padding: EdgeInsetsDirectional.only(
+                    end: balanceTitle ? titleWidth + 12 : 0,
+                  ),
+                  child: Align(
+                    alignment: Alignment.center,
+                    child: _searchField(s),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    ),
+  );
+
+  Widget _searchField(AppStrings s) => LayoutBuilder(
+    builder: (ctx, cons) => ConstrainedBox(
+      constraints: BoxConstraints(
+        maxWidth: math.min(320.0, cons.maxWidth),
+        minHeight: AppDesignTokens.minimumTouchTarget,
+      ),
+      child: AppSearchField(
+        fieldKey: const ValueKey('settings_search_field'),
+        controller: _searchCtrl,
+        focusNode: _searchFocus,
+        hint: s.setSearchHint,
+        clearLabel: s.setClearSearch,
+        onChanged: (v) => setState(() => _query = v),
+        onClear: _clearSearch,
       ),
     ),
   );
@@ -2753,10 +2943,11 @@ class _SettingSliderState extends State<_SettingSlider> {
 // 各设置卡片
 // ═══════════════════════════════════════════
 
-/// Appearance is chosen as a complete preset, including every floating control.
+/// Navigation uses a preset; content cards keep their own material choice.
 Widget _buildTheme(BuildContext ctx, AppState state) {
   final cfg = state.config;
-  final zh = cfg.language == 'zh';
+  final s = AppStrings.of(cfg.language);
+  final zh = s.isZh;
   final scheme = Theme.of(ctx).colorScheme;
   return Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2806,6 +2997,58 @@ Widget _buildTheme(BuildContext ctx, AppState state) {
         const SizedBox(height: 8),
         Text(
           cfg.themePreset.description(zh),
+          style: SettingsTypography.description.copyWith(
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 16),
+        Text(s.cardStyleLabel, style: SettingsTypography.sectionTitle),
+        const SizedBox(height: 8),
+        OptionMenuBar<CardMaterial>(
+          key: const ValueKey('settings_card_material'),
+          semanticLabel: s.cardStyleLabel,
+          value: cfg.cardMaterial,
+          expandable: true,
+          expand: true,
+          triggerHeight: 48,
+          // Explicit lines avoid the generic trigger's null-lines ellipsis case.
+          triggerMaxLines: 8,
+          itemLabelMaxLines: null,
+          items: [
+            OptionItem(
+              CardMaterial.liquidGlass,
+              s.cardMaterialLiquidGlass,
+              icon: Icons.water_drop_outlined,
+            ),
+            OptionItem(
+              CardMaterial.transparentLiquidGlass,
+              s.cardMaterialTransparentLiquidGlass,
+              icon: Icons.opacity_outlined,
+            ),
+            OptionItem(
+              CardMaterial.frosted,
+              s.cardMaterialFrosted,
+              icon: Icons.blur_on_outlined,
+            ),
+            OptionItem(
+              CardMaterial.solid,
+              s.cardMaterialSolid,
+              icon: Icons.palette_outlined,
+            ),
+          ],
+          onChanged: (material) async {
+            try {
+              await state.setCardMaterial(material);
+            } catch (_) {
+              if (ctx.mounted) {
+                showToast(ctx, s.cardMaterialSaveFailed, type: ToastType.error);
+              }
+            }
+          },
+        ),
+        const SizedBox(height: 8),
+        Text(
+          s.cardMaterialIndependentHint,
           style: SettingsTypography.description.copyWith(
             color: scheme.onSurfaceVariant,
           ),

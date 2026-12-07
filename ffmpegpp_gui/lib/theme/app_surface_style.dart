@@ -1,5 +1,28 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../models/models.dart';
+
+/// Card material tokens do not depend on the navigation/control preset.
+extension CardMaterialSurface on CardMaterial {
+  String get surfaceStyle => switch (this) {
+    CardMaterial.liquidGlass || CardMaterial.transparentLiquidGlass => 'liquid',
+    CardMaterial.frosted => 'blur',
+    CardMaterial.solid => 'theme',
+  };
+
+  bool get isClear => this == CardMaterial.transparentLiquidGlass;
+  bool get isLiquid => surfaceStyle == 'liquid';
+  bool get followsTheme => !isClear;
+
+  /// Logical sigma, capped consistently by the renderer and wallpaper cache.
+  double get blurSigma => switch (this) {
+    CardMaterial.transparentLiquidGlass => 2,
+    CardMaterial.liquidGlass => 16,
+    CardMaterial.frosted => 20,
+    CardMaterial.solid => 0,
+  };
+}
+
 /// Shared material vocabulary for cards, panels, floating navigation and menus.
 /// Dense input wells may opt out; accessibility can require an opaque fallback.
 @immutable

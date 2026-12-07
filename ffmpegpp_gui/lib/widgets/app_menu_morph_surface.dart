@@ -1,12 +1,10 @@
-import 'dart:math' as math;
-
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app_menu_transition.dart';
 
-/// Geometry in the final panel's coordinate system. Source bounds may lie
-/// outside it; no final-panel clip is allowed to truncate the growing material.
+/// A restrained reveal in the final panel's coordinate system. External trigger
+/// bounds select an anchor without extending the menu across the page.
 @immutable
 class AppMenuMorphGeometry {
   const AppMenuMorphGeometry({
@@ -31,103 +29,37 @@ class AppMenuMorphGeometry {
   }) {
     final t = time.clamp(0.0, 1.0).toDouble();
     final target = Offset.zero & targetSize;
-    final source = sourceRect.isEmpty
-        ? Rect.fromCenter(center: sourceRect.center, width: 16, height: 16)
-        : sourceRect;
     final growth = AppMenuMotion.curve.transform(t);
-    if (t >= 1) {
-      final path = RoundedSuperellipseBorder(
-        borderRadius: BorderRadius.circular(radius),
-      ).getOuterPath(target);
-      return AppMenuMorphGeometry(
-        path: path,
-        sourceRect: source,
-        bodyRect: target,
-        materialBounds: target,
-        growth: 1,
-      );
-    }
-    final arrival =
-        0.014 * math.sin(math.pi * ((t - 0.5) / 0.5).clamp(0.0, 1.0));
-    var body = Rect.lerp(source, target, growth)!;
-    body = body.inflate(math.min(target.width, target.height) * arrival / 2);
-    final bodyRadius =
-        (source.shortestSide / 2) * (1 - growth) + radius * growth;
-    var path = Path()
-      ..addRRect(RRect.fromRectAndRadius(body, Radius.circular(bodyRadius)));
-
-    // The source stays pinned to the actual icon until the connecting neck
-    // pinches off, then shrinks into it. Reversing time follows the same path.
-    final sourceScale = 1 - ((t - 0.48) / 0.22).clamp(0.0, 1.0);
-    final seed = Rect.fromCenter(
-      center: source.center,
-      width: source.width * sourceScale,
-      height: source.height * sourceScale,
+    // A short reveal stays inside the final panel. Pinning a second lobe to an
+    // external trigger created a dark connecting neck and changed the backdrop
+    // texture bounds on every frame.
+    final anchor = Offset(
+      sourceRect.center.dx.clamp(0.0, targetSize.width).toDouble(),
+      sourceRect.center.dy.clamp(0.0, targetSize.height).toDouble(),
     );
-    if (sourceScale > 0) {
-      final seedPath = Path()
-        ..addRRect(
-          RRect.fromRectAndRadius(
-            seed,
-            Radius.circular(math.min(6.0, seed.shortestSide / 2)),
-          ),
-        );
-      path = Path.combine(PathOperation.union, path, seedPath);
-      final delta = body.center - source.center;
-      final distance = delta.distance;
-      if (t < 0.48 && distance > 0.01) {
-        final axis = delta / distance;
-        final normal = Offset(-axis.dy, axis.dx);
-        final sourceHalf = math.min(source.shortestSide * 0.42, 12.0);
-        final bodyHalf = math.min(body.shortestSide * 0.30, 28.0);
-        final pinch =
-            1 - Curves.easeInOut.transform(((t - 0.20) / 0.28).clamp(0.0, 1.0));
-        final neck = sourceHalf * pinch;
-        final middle = Offset.lerp(source.center, body.center, 0.52)!;
-        final bridge = Path()
-          ..moveTo(
-            (source.center - normal * sourceHalf).dx,
-            (source.center - normal * sourceHalf).dy,
-          )
-          ..cubicTo(
-            (source.center + axis * distance * 0.35 - normal * neck).dx,
-            (source.center + axis * distance * 0.35 - normal * neck).dy,
-            (middle - normal * neck).dx,
-            (middle - normal * neck).dy,
-            (body.center - normal * bodyHalf).dx,
-            (body.center - normal * bodyHalf).dy,
-          )
-          ..lineTo(
-            (body.center + normal * bodyHalf).dx,
-            (body.center + normal * bodyHalf).dy,
-          )
-          ..cubicTo(
-            (middle + normal * neck).dx,
-            (middle + normal * neck).dy,
-            (source.center + axis * distance * 0.35 + normal * neck).dx,
-            (source.center + axis * distance * 0.35 + normal * neck).dy,
-            (source.center + normal * sourceHalf).dx,
-            (source.center + normal * sourceHalf).dy,
-          )
-          ..close();
-        path = Path.combine(PathOperation.union, path, bridge);
-      }
-    }
-    // Keep the renderer's own rounded clip outside this contour while budding.
-    // At rest it returns to the exact ordinary platter bounds and optics.
-    final margin = radius * 2 * (1 - ((t - 0.70) / 0.30).clamp(0.0, 1.0));
+    final scaleX = 0.96 + 0.04 * growth;
+    final scaleY = 0.92 + 0.08 * growth;
+    final body = Rect.fromLTWH(
+      anchor.dx * (1 - scaleX),
+      anchor.dy * (1 - scaleY),
+      targetSize.width * scaleX,
+      targetSize.height * scaleY,
+    );
+    final path = RoundedSuperellipseBorder(
+      borderRadius: BorderRadius.circular(radius),
+    ).getOuterPath(body);
     return AppMenuMorphGeometry(
       path: path,
-      sourceRect: source,
+      sourceRect: sourceRect,
       bodyRect: body,
-      materialBounds: path.getBounds().inflate(margin),
+      materialBounds: target,
       growth: growth,
     );
   }
 }
 
-/// A two-child surface: live backdrop material can paint across source and panel
-/// bounds; stable foreground lays out at the final size and never gets stretched.
+/// A two-child surface with stable backdrop sampling and foreground layout.
+/// Only the rounded edge reveals; neither the texture nor labels get stretched.
 class AppMenuMorphSurface extends MultiChildRenderObjectWidget {
   AppMenuMorphSurface({
     super.key,
@@ -213,8 +145,9 @@ class RenderAppMenuMorphSurface extends RenderBox
 
   @override
   void setupParentData(RenderBox child) {
-    if (child.parentData is! _MenuMorphParentData)
+    if (child.parentData is! _MenuMorphParentData) {
       child.parentData = _MenuMorphParentData();
+    }
   }
 
   @override

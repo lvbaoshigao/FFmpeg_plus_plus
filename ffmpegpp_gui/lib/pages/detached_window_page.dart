@@ -26,6 +26,7 @@ import '../theme/app_strings.dart';
 import '../theme/app_text_scale.dart';
 import '../theme/app_theme.dart';
 // 独立窗口里的条件门滑块同样走统一实现（玻璃轨道 + 中性甜甜圈把手）
+import '../widgets/app_card.dart';
 import '../widgets/app_date_time_picker.dart';
 import '../widgets/app_dropdown.dart';
 import '../widgets/app_slider.dart';
@@ -693,11 +694,17 @@ class _DetachedPanelAppState extends State<DetachedPanelApp>
             if (_store.suspended) return const SizedBox.shrink();
             final panel = withWallpaper(
               context,
-              !_store.ready
-                  ? const _Connecting()
-                  : widget.args.panel == DetachedPanel.ai
-                  ? _AiWindow(store: _store)
-                  : _PropsWindow(store: _store),
+              AppCard(
+                key: const ValueKey('detached-window-material'),
+                style: cfg.cardStyle,
+                radius: 0,
+                padding: EdgeInsets.zero,
+                child: !_store.ready
+                    ? const _Connecting()
+                    : widget.args.panel == DetachedPanel.ai
+                    ? _AiWindow(store: _store)
+                    : _PropsWindow(store: _store),
+              ),
             );
             // Linux 独立面板窗口和主窗口一样是无边框的（TitleBarStyle.hidden）：
             // 标题栏 / 窗口按钮由 _PanelActionBar 里的 WindowChromeBar 提供，
@@ -720,6 +727,7 @@ class _Connecting extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return const Scaffold(
+      backgroundColor: Colors.transparent,
       body: Center(
         child: SizedBox(
           width: 22,
@@ -766,6 +774,7 @@ class _PanelActionBar extends StatelessWidget {
     return withoutAppTextScale(
       context,
       WindowChromeBar(
+        inheritMaterial: true,
         // 标题字色 / 字号由 WindowChromeBar 的 DefaultTextStyle 统一提供。
         title: ConstrainedBox(
           constraints: BoxConstraints(
@@ -1156,6 +1165,7 @@ class _PropsWindowState extends State<_PropsWindow> {
     final elementsOnly = store.args.panel == DetachedPanel.elements;
     final propertiesOnly = store.args.panel == DetachedPanel.properties;
     return Scaffold(
+      backgroundColor: Colors.transparent,
       body: Column(
         children: [
           _PanelActionBar(
@@ -1942,6 +1952,7 @@ class _AiWindow extends StatelessWidget {
     final ops = _RemoteAiOps(store);
     final s = store.strings;
     return Scaffold(
+      backgroundColor: Colors.transparent,
       body: Column(
         children: [
           _PanelActionBar(

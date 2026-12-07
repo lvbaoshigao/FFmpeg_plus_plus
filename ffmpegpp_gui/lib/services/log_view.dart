@@ -12,35 +12,33 @@ class LogEntryGroup {
   bool get isProgress => latest.category == 'progress';
 }
 
-/// Groups adjacent repeats and correlated progress without crossing event
-/// boundaries. Unknown progress sources remain separate unless exactly equal.
+/// Coalesces exact events across the retained log history, including interleaved
+/// repeats. Category (severity), opaque source/run identity and the complete
+/// message (including details) must all match. Changing progress values are
+/// separate events. No timestamp threshold can hide otherwise equal repeats.
+///
+/// Rows follow their latest occurrence, so the last row remains the latest log.
+/// Original identities, timestamps and per-group order are preserved. Consumers
+/// copying across groups must use raw input order, not flatten these rows.
 List<LogEntryGroup> groupLogEntries(
   Iterable<LogEntry> entries, {
   bool merge = true,
 }) {
-  final result = <LogEntryGroup>[];
-  var current = <LogEntry>[];
-  for (final entry in entries) {
-    final previous = current.lastOrNull;
-    final gap = previous == null
-        ? Duration.zero
-        : entry.timestamp.difference(previous.timestamp);
-    final related =
-        previous != null &&
-        entry.category == previous.category &&
-        entry.source == previous.source &&
-        !gap.isNegative &&
-        gap <= const Duration(seconds: 5) &&
-        (entry.message == previous.message ||
-            entry.category == 'progress' && entry.source != null);
-    if (current.isNotEmpty && (!merge || !related)) {
-      result.add(LogEntryGroup(current));
-      current = <LogEntry>[];
-    }
-    current.add(entry);
+  if (!merge) {
+    return [
+      for (final entry in entries) LogEntryGroup([entry]),
+    ];
   }
-  if (current.isNotEmpty) result.add(LogEntryGroup(current));
-  return result;
+  // Dart maps retain insertion order. Reinserting a repeated event places its
+  // row at its latest occurrence without sorting or replacing any raw record.
+  final groups = <(String, String?, String), List<LogEntry>>{};
+  for (final entry in entries) {
+    final key = (entry.category, entry.source, entry.message);
+    final group = groups.remove(key) ?? <LogEntry>[];
+    group.add(entry);
+    groups[key] = group;
+  }
+  return [for (final group in groups.values) LogEntryGroup(group)];
 }
 
 bool logEntryMatches(LogEntry entry, String query) {

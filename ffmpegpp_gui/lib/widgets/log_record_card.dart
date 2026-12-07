@@ -16,6 +16,8 @@ class LogRecordCard extends StatelessWidget {
     required this.onSelect,
     required this.onDetails,
     required this.onCopy,
+    this.selectionMode = false,
+    this.partiallySelected = false,
     this.zh = true,
     this.compact = true,
     this.fontFamily,
@@ -26,6 +28,8 @@ class LogRecordCard extends StatelessWidget {
   final String categoryLabel;
   final Color categoryColor;
   final bool selected;
+  final bool selectionMode;
+  final bool partiallySelected;
   final VoidCallback onSelect;
   final VoidCallback onDetails;
   final VoidCallback onCopy;
@@ -60,27 +64,30 @@ class LogRecordCard extends StatelessWidget {
       height: 1.3,
       color: scheme.onSurfaceVariant,
     );
-    final surface = selected
+    final activeSelection = selectionMode && selected;
+    final surface = activeSelection
         ? scheme.surfaceContainerHigh
         : scheme.surfaceContainerLow;
     final card = Material(
       color: style == null
           ? surface
-          : selected
+          : activeSelection
           ? scheme.primary.withValues(alpha: 0.06)
           : Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(
-          color: selected ? scheme.outline : scheme.outlineVariant,
-          width: selected ? 1.5 : 0.7,
+          color: activeSelection ? scheme.outline : scheme.outlineVariant,
+          width: activeSelection ? 1.5 : 0.7,
         ),
       ),
       clipBehavior: Clip.antiAlias,
       child: Semantics(
-        hint: zh ? '点击查看完整日志，长按复制' : 'Open full log; long press to copy',
+        hint: selectionMode
+            ? (zh ? '点击选择日志，长按复制' : 'Select log; long press to copy')
+            : (zh ? '点击查看完整日志，长按复制' : 'Open full log; long press to copy'),
         child: InkWell(
-          onTap: onDetails,
+          onTap: selectionMode ? onSelect : onDetails,
           onLongPress: onCopy,
           child: Padding(
             padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 4, 8),
@@ -94,24 +101,36 @@ class LogRecordCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text.rich(
-                          key: const ValueKey('log-record-metadata'),
-                          TextSpan(
-                            children: [
-                              TextSpan(
-                                text: categoryLabel,
-                                style: TextStyle(
-                                  color: categoryColor,
-                                  fontWeight: FontWeight.w500,
+                        Tooltip(
+                          message: group.count > 1
+                              ? '${group.first.timestamp.toIso8601String()} – ${entry.timestamp.toIso8601String()}'
+                              : entry.timestamp.toIso8601String(),
+                          child: Text.rich(
+                            key: const ValueKey('log-record-metadata'),
+                            TextSpan(
+                              children: [
+                                TextSpan(
+                                  text: categoryLabel,
+                                  style: TextStyle(
+                                    color: categoryColor,
+                                    fontWeight: FontWeight.w500,
+                                  ),
                                 ),
-                              ),
-                              TextSpan(text: ' · $timeLabel'),
-                              if (group.count > 1)
-                                TextSpan(text: ' · $countLabel'),
-                            ],
+                                TextSpan(text: ' · $timeLabel'),
+                                if (group.count > 1)
+                                  TextSpan(text: ' · $countLabel'),
+                              ],
+                            ),
+                            style: metadataStyle,
                           ),
-                          style: metadataStyle,
                         ),
+                        if (entry.source != null)
+                          Text(
+                            entry.source!,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: metadataStyle,
+                          ),
                         const SizedBox(height: 2),
                         Text(
                           entry.message,
@@ -128,38 +147,50 @@ class LogRecordCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                Semantics(
-                  selected: selected,
-                  child: IconButton(
-                    tooltip: selected
-                        ? (zh ? '取消选择日志' : 'Deselect log')
-                        : (zh ? '选择日志' : 'Select log'),
-                    onPressed: onSelect,
-                    constraints: const BoxConstraints(
-                      minWidth: 48,
-                      minHeight: 48,
-                    ),
-                    visualDensity: VisualDensity.standard,
-                    icon: Icon(
-                      selected
-                          ? Icons.check_circle
-                          : Icons.radio_button_unchecked,
-                      size: 18,
-                      color: selected
-                          ? scheme.primary
-                          : scheme.onSurfaceVariant,
-                    ),
+                if (selectionMode)
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Tooltip(
+                        message: selected
+                            ? (zh ? '取消选择日志' : 'Deselect log')
+                            : (zh ? '选择日志' : 'Select log'),
+                        child: SizedBox(
+                          width: 48,
+                          height: 48,
+                          child: Checkbox(
+                            value: selected
+                                ? true
+                                : partiallySelected
+                                ? null
+                                : false,
+                            tristate: true,
+                            onChanged: (_) => onSelect(),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: zh ? '查看完整日志' : 'View full log',
+                        onPressed: onDetails,
+                        icon: const Icon(Icons.open_in_new, size: 18),
+                      ),
+                    ],
                   ),
-                ),
               ],
             ),
           ),
         ),
       ),
     );
-    return style == null
-        ? card
-        : AppCard(style: style!, radius: 12, child: card);
+    return Align(
+      alignment: AlignmentDirectional.topStart,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1200),
+        child: style == null
+            ? card
+            : AppCard(style: style!, radius: 12, child: card),
+      ),
+    );
   }
 }
 
