@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/models.dart';
 import '../providers/app_state.dart';
 import '../widgets/app_alert_dialog.dart';
+import '../widgets/toast.dart';
 import 'graph_executor.dart';
 import 'quick_config_pipeline.dart';
 import 'quick_config_storage.dart';
@@ -99,9 +100,9 @@ Future<void> showApplySavedConfig(
   bool fileOnlyInContainer = false,
 }) async {
   final zh = state.config.language != 'en';
-  void message(String text) {
+  void message(String text, {required ToastType type}) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+      showToast(context, text, type: type);
     }
   }
 
@@ -111,9 +112,8 @@ Future<void> showApplySavedConfig(
     final choices = loaded.where((c) => c.supports(file, isZh: zh)).toList();
     if (choices.isEmpty) {
       message(
-        zh
-            ? '配置库中没有适用于此文件的配置。请先保存新版配置，或在配置库中将旧版配置转换为新版副本。'
-            : 'No compatible saved configuration. Save a new-format preset, or convert a legacy preset to a new-format copy in the config library.',
+        zh ? '配置库中没有适用于此文件的配置。请先保存新版配置，或在配置库中将旧版配置转换为新版副本。' : 'No compatible saved configuration. Save a new-format preset, or convert a legacy preset to a new-format copy in the config library.',
+        type: ToastType.warning,
       );
       return;
     }
@@ -124,32 +124,35 @@ Future<void> showApplySavedConfig(
           : null,
       builder: (ctx) => AppAlertDialog(
         title: Text(zh ? '应用配置库' : 'Apply saved configuration'),
-        content: SizedBox(
-          width: 440,
-          child: ListView.builder(
-            shrinkWrap: true,
-            itemCount: choices.length,
-            itemBuilder: (_, index) {
-              final choice = choices[index];
-              return ListTile(
-                leading: Icon(
-                  choice.quick == null
-                      ? Icons.account_tree_outlined
-                      : Icons.tune,
-                ),
-                title: Text(
-                  choice.name.isEmpty
-                      ? (zh ? '未命名配置' : 'Untitled configuration')
-                      : choice.name,
-                ),
-                subtitle: Text(
-                  choice.quick == null
-                      ? (zh ? '新版节点配置' : 'New-format node configuration')
-                      : (zh ? '快捷配置' : 'Quick configuration'),
-                ),
-                onTap: () => Navigator.of(ctx).pop(choice),
-              );
-            },
+        content: Material(
+          type: MaterialType.transparency,
+          child: SizedBox(
+            width: 440,
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: choices.length,
+              itemBuilder: (_, index) {
+                final choice = choices[index];
+                return ListTile(
+                  leading: Icon(
+                    choice.quick == null
+                        ? Icons.account_tree_outlined
+                        : Icons.tune,
+                  ),
+                  title: Text(
+                    choice.name.isEmpty
+                        ? (zh ? '未命名配置' : 'Untitled configuration')
+                        : choice.name,
+                  ),
+                  subtitle: Text(
+                    choice.quick == null
+                        ? (zh ? '新版节点配置' : 'New-format node configuration')
+                        : (zh ? '快捷配置' : 'Quick configuration'),
+                  ),
+                  onTap: () => Navigator.of(ctx).pop(choice),
+                );
+              },
+            ),
           ),
         ),
         actions: [
@@ -170,6 +173,7 @@ Future<void> showApplySavedConfig(
         zh
             ? '文件已被移除，未应用配置。'
             : 'File was removed; configuration was not applied.',
+        type: ToastType.warning,
       );
       return;
     }
@@ -183,12 +187,14 @@ Future<void> showApplySavedConfig(
           : (zh
                 ? '已应用配置：${selected.name}'
                 : 'Configuration applied: ${selected.name}'),
+      type: ToastType.success,
     );
   } catch (_) {
     message(
       zh
           ? '无法应用配置，请检查配置库中的配置。'
           : 'Could not apply configuration; check the saved preset.',
+      type: ToastType.error,
     );
   }
 }

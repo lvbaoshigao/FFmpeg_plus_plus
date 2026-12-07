@@ -3,7 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../providers/app_state.dart';
 import '../theme/app_strings.dart';
-import 'glass_panel.dart';
+import 'app_card.dart';
 import 'mobile_bottom_nav.dart'
     show settingsNavDestination, pluginsNavDestination;
 import 'selection_highlight.dart';
@@ -31,7 +31,7 @@ class _SidebarState extends State<Sidebar> {
   bool _collapsed = false;
   // 遮罩拖动：拖动中的临时 top 偏移（null = 未拖动）。
   // 用 ValueNotifier 而非 State 字段 —— 拖动期间 onVerticalDragUpdate 以
-  // 60–120Hz 触发，走 setState 会重建整个 GlassPanel（含 BackdropFilter 离屏
+  // 60–120Hz 触发，走 setState 会重建整个 AppCard（含 BackdropFilter 离屏
   // 模糊层），代价高昂；改为只让遮罩的 AnimatedPositioned 订阅。
   final ValueNotifier<double?> _maskDragTop = ValueNotifier<double?>(null);
 
@@ -65,11 +65,11 @@ class _SidebarState extends State<Sidebar> {
         : _anim;
     final lang = context.select<AppState, String>((s) => s.config.language);
     final s = AppStrings.of(lang);
-    // 菜单样式（跟随主题 / 液态玻璃 / 模糊 / 灰色）——设置→外观→菜单样式
-    final menuStyle = context.select<AppState, String>(
-      (st) => st.config.menuStyle,
+    // Desktop navigation is a card surface and follows the shared material.
+    final cardStyle = context.select<AppState, String>(
+      (st) => st.config.cardStyle,
     );
-    final clr = scheme.onSurfaceVariant;
+    final clr = scheme.onSurface;
 
     final showLogs = context.select<AppState, bool>(
       (state) => state.config.debugMode || state.config.veryVerboseLogs,
@@ -107,17 +107,12 @@ class _SidebarState extends State<Sidebar> {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          // Solid menu surfaces may cache their background. Keep the live
+          // Card surfaces may cache their background. Keep the live
           // selection backdrop outside that boundary so it samples fresh pixels.
-          GlassPanel.floating(
-            radius: 20,
-            style: menuStyle,
-            blur: 12,
-            child: const SizedBox.expand(),
-          ),
-          Material(
-            color: Colors.transparent,
-            child: DefaultTextStyle(
+          AppCard(
+            key: const ValueKey('desktop_sidebar_surface'),
+            style: cardStyle,
+            foreground: DefaultTextStyle.merge(
               style: TextStyle(
                 color: clr,
                 fontFamily: theme.textTheme.bodyMedium?.fontFamily,
@@ -137,7 +132,7 @@ class _SidebarState extends State<Sidebar> {
                     Stack(
                       children: [
                         // 滑动遮罩：默认随选中项动画滑动；按住可拖动，松开吸附到最近项并跳转。
-                        // 仅此子树订阅 _maskDragTop，拖动时不重建整个 GlassPanel。
+                        // 仅此子树订阅 _maskDragTop，拖动时不重建整个 AppCard。
                         ValueListenableBuilder<double?>(
                           valueListenable: _maskDragTop,
                           child: const Padding(
@@ -219,6 +214,7 @@ class _SidebarState extends State<Sidebar> {
                 ),
               ),
             ),
+            child: const SizedBox.expand(),
           ),
         ],
       ),
@@ -312,69 +308,66 @@ class _SidebarState extends State<Sidebar> {
       button: true,
       child: SizedBox(
         height: _itemH,
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(10),
-            // The single moving highlight owns selection; ink only adds
-            // transient hover and keyboard focus feedback.
-            splashFactory: NoSplash.splashFactory,
-            splashColor: Colors.transparent,
-            highlightColor: Colors.transparent,
-            overlayColor: WidgetStateProperty.resolveWith<Color?>((states) {
-              if (states.contains(WidgetState.pressed)) {
-                return Colors.transparent;
-              }
-              return null;
-            }),
-            onTap: () => widget.onSelected(destination),
-            child: LayoutBuilder(
-              builder: (ctx, cons) {
-                final showText = cons.maxWidth > 90;
-                // 首字对齐优先：固定内容宽 150，图标固定在最左侧起点，
-                // 文字用 Expanded 强制撑满剩余（无论文字长短，图标/文字首字恒对齐）
-                final contentW = showText ? 150.0 : 48.0;
-                final row = Center(
-                  child: SizedBox(
-                    width: contentW.clamp(0.0, cons.maxWidth),
-                    height: _itemH,
-                    child: showText
-                        ? Row(
-                            mainAxisAlignment: MainAxisAlignment.start,
-                            children: [
-                              icon,
-                              const SizedBox(width: 12),
-                              // Expanded 撑满：文字长短不影响图标起点
-                              Expanded(
-                                child: Text(
-                                  item.$3,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: sel
-                                        ? FontWeight.w600
-                                        : FontWeight.w400,
-                                    color: sel ? scheme.onSurface : clr,
-                                  ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          // The single moving highlight owns selection; ink only adds
+          // transient hover and keyboard focus feedback.
+          splashFactory: NoSplash.splashFactory,
+          splashColor: Colors.transparent,
+          highlightColor: Colors.transparent,
+          overlayColor: WidgetStateProperty.resolveWith<Color?>((states) {
+            if (states.contains(WidgetState.pressed)) {
+              return Colors.transparent;
+            }
+            return null;
+          }),
+          onTap: () => widget.onSelected(destination),
+          child: LayoutBuilder(
+            builder: (ctx, cons) {
+              final showText = cons.maxWidth > 90;
+              // 首字对齐优先：固定内容宽 150，图标固定在最左侧起点，
+              // 文字用 Expanded 强制撑满剩余（无论文字长短，图标/文字首字恒对齐）
+              final contentW = showText ? 150.0 : 48.0;
+              final row = Center(
+                child: SizedBox(
+                  width: contentW.clamp(0.0, cons.maxWidth),
+                  height: _itemH,
+                  child: showText
+                      ? Row(
+                          mainAxisAlignment: MainAxisAlignment.start,
+                          children: [
+                            icon,
+                            const SizedBox(width: 12),
+                            // Expanded 撑满：文字长短不影响图标起点
+                            Expanded(
+                              child: Text(
+                                item.$3,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: sel
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
+                                  color: sel ? scheme.onSurface : clr,
                                 ),
                               ),
-                            ],
-                          )
-                        // 收起态：仅图标，水平居中
-                        : Center(child: icon),
-                  ),
-                );
-                // 收起（无文字）时用 tooltip 补上名称
-                return !showText
-                    ? Tooltip(
-                        message: item.$3,
-                        waitDuration: const Duration(milliseconds: 200),
-                        child: row,
-                      )
-                    : row;
-              },
-            ),
+                            ),
+                          ],
+                        )
+                      // 收起态：仅图标，水平居中
+                      : Center(child: icon),
+                ),
+              );
+              // 收起（无文字）时用 tooltip 补上名称
+              return !showText
+                  ? Tooltip(
+                      message: item.$3,
+                      waitDuration: const Duration(milliseconds: 200),
+                      child: row,
+                    )
+                  : row;
+            },
           ),
         ),
       ),

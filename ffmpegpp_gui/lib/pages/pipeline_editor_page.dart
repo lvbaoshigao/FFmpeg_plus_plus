@@ -51,6 +51,7 @@ import '../theme/app_text_scale.dart';
 import '../theme/app_theme.dart';
 import '../theme/mobile_visual_theme.dart';
 import '../widgets/adaptive_top_bar.dart';
+import '../widgets/ai_chat_composer.dart';
 import '../widgets/ai_workflow_card.dart';
 import '../widgets/animated_popup.dart';
 import '../widgets/app_alert_dialog.dart';
@@ -12966,21 +12967,6 @@ class AiPanelView extends StatefulWidget {
 
 enum _AiMobileSidebarPage { conversation, history, tools }
 
-/// Let the platform IME handle Enter while it is composing a candidate.
-class _AiComposerActivator extends SingleActivator {
-  _AiComposerActivator(this.controller, {super.shift})
-    : super(LogicalKeyboardKey.enter, includeRepeats: false);
-
-  final TextEditingController controller;
-
-  @override
-  bool accepts(KeyEvent event, HardwareKeyboard state) {
-    final composing = controller.value.composing;
-    return (!composing.isValid || composing.isCollapsed) &&
-        super.accepts(event, state);
-  }
-}
-
 // ══════════════════════════════════════════════════════════════════════════
 // AI 对话机制：可离线单测的纯逻辑
 // ══════════════════════════════════════════════════════════════════════════
@@ -17418,11 +17404,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                 ),
               ),
               child: SingleChildScrollView(
-                child: _buildComposer(
-                  scheme,
-                  s,
-                  compact: compact || constraints.maxWidth < 224,
-                ),
+                child: _buildComposer(s, compact: compact),
               ),
             ),
           ],
@@ -17431,194 +17413,31 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     );
   }
 
-  /// 空对话时的引导：说明文字 + 几个可一键发送的示例提示（点击直接发起请求）。
-  void _insertComposerNewline() {
-    final value = _ctrl.value;
-    final start = value.selection.isValid
-        ? value.selection.start
-        : value.text.length;
-    final end = value.selection.isValid
-        ? value.selection.end
-        : value.text.length;
-    _ctrl.value = TextEditingValue(
-      text: value.text.replaceRange(start, end, '\n'),
-      selection: TextSelection.collapsed(offset: start + 1),
-    );
-  }
-
   Widget _buildComposer(
-    ColorScheme scheme,
     AppStrings strings, {
     required bool compact,
-  }) {
-    final mobile = widget.mobileSheet;
-    final zh = strings.isZh;
-    final side = mobile ? 44.0 : 36.0;
-    final accent = AppAccentSurface.of(context);
-    final editingStyle = Theme.of(context).textTheme.bodyMedium;
-    final textField = TextField(
-      key: const ValueKey('ai-chat-input'),
-      keyboardType: TextInputType.multiline,
-      controller: _ctrl,
-      focusNode: _composerFocus,
-      minLines: 1,
-      maxLines: compact ? 1 : (mobile ? 4 : 5),
-      textInputAction: mobile && !compact
-          ? TextInputAction.newline
-          : TextInputAction.send,
-      onSubmitted: mobile && !compact ? null : (_) => unawaited(_send()),
-      style: editingStyle?.copyWith(height: 1.4, color: scheme.onSurface),
-      decoration: InputDecoration(
-        filled: false,
-        hintText: strings.aiChatHint,
-        hintMaxLines: 1,
-        hintStyle: editingStyle?.copyWith(color: scheme.onSurfaceVariant),
-        isDense: true,
-        contentPadding: EdgeInsets.symmetric(
-          horizontal: compact ? 8 : 12,
-          vertical: compact ? 8 : 12,
-        ),
-        border: InputBorder.none,
-        enabledBorder: InputBorder.none,
-        focusedBorder: InputBorder.none,
-      ),
-    );
-    final field = Semantics(
-      label: zh ? '向 AI 助手发送消息' : 'Message to AI assistant',
-      child: mobile
-          ? textField
-          : CallbackShortcuts(
-              bindings: {
-                _AiComposerActivator(_ctrl): () => unawaited(_send()),
-                _AiComposerActivator(_ctrl, shift: true):
-                    _insertComposerNewline,
-              },
-              child: textField,
-            ),
-    );
-    final attach = SizedBox.square(
-      dimension: side,
-      child: IconButton.filledTonal(
-        style: IconButton.styleFrom(
-          backgroundColor: scheme.surfaceContainerHighest.withAlpha(130),
-          foregroundColor: scheme.onSurfaceVariant,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-          ),
-        ),
-        tooltip: zh ? '添加附件' : 'Add attachments',
-        padding: EdgeInsets.zero,
-        icon: const Icon(Icons.attach_file, size: 20),
-        onPressed: _loading || _pickingAttachments ? null : _pickAttachments,
-      ),
-    );
-    final send = ValueListenableBuilder<TextEditingValue>(
-      valueListenable: _ctrl,
-      builder: (context, draft, _) {
-        final answering =
-            _activeRequest?.pendingAnswer != null &&
-            draft.text.trim().isNotEmpty;
-        final generating = _loading && !answering;
-        final label = generating
-            ? (zh ? '停止生成' : 'Stop generating')
-            : (zh ? '发送消息' : 'Send message');
-        final glyph = Icon(
-          generating ? Icons.stop_rounded : Icons.arrow_upward,
-          size: 19,
-        );
-        final action = generating
-            ? _stopGeneration
-            : (draft.text.trim().isEmpty && _attachments.isEmpty ||
-                      _pickingAttachments
-                  ? null
-                  : _send);
-        // 发送按钮同样是「不去依附主题色」的一处：原先用
-        // FilledButton.tonal，主题色高饱和时整块泛黄且无描边；
-        // 现在统一成克制着色 + 描边，禁用态自动降透明度。
-        final style = accent.style(
-          padding: compact
-              ? EdgeInsets.zero
-              : const EdgeInsets.symmetric(horizontal: 14),
-          minimumSize: Size.square(side),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-        );
-        if (compact) {
-          return Tooltip(
-            message: label,
-            child: SizedBox.square(
-              dimension: side,
-              child: FilledButton(
-                onPressed: action,
-                style: style,
-                child: glyph,
-              ),
-            ),
-          );
-        }
-        return Tooltip(
-          message: label,
-          child: FilledButton.icon(
-            onPressed: action,
-            style: style,
-            icon: glyph,
-            label: Text(
-              generating ? (zh ? '停止' : 'Stop') : (zh ? '发送' : 'Send'),
-            ),
-          ),
-        );
-      },
-    );
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720),
-          child: ListenableBuilder(
-            listenable: _composerFocus,
-            builder: (context, child) => Material(
-              key: const ValueKey('ai-chat-composer'),
-              color: mobile
-                  ? scheme.surfaceContainerHigh
-                  : scheme.surfaceContainerLow,
-              animationDuration: MediaQuery.disableAnimationsOf(context)
-                  ? Duration.zero
-                  : const Duration(milliseconds: 150),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
-                side: BorderSide(
-                  color: _composerFocus.hasFocus
-                      ? scheme.primary.withAlpha(160)
-                      : scheme.outlineVariant,
-                  width: _composerFocus.hasFocus ? 1.25 : 1,
-                ),
-              ),
-              child: child,
-            ),
-            child: Padding(
-              padding: EdgeInsets.all(compact ? 5 : 8),
-              child: compact
-                  ? Row(
-                      children: [
-                        attach,
-                        Expanded(child: field),
-                        send,
-                      ],
-                    )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        field,
-                        Row(children: [attach, const Spacer(), send]),
-                      ],
-                    ),
-            ),
-          ),
+  }) => Padding(
+    padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+    child: Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: AiChatComposer(
+          controller: _ctrl,
+          focusNode: _composerFocus,
+          strings: strings,
+          mobile: widget.mobileSheet,
+          compact: compact,
+          loading: _loading,
+          pickingAttachments: _pickingAttachments,
+          hasAttachments: _attachments.isNotEmpty,
+          awaitingAnswer: _activeRequest?.pendingAnswer != null,
+          onSend: () => unawaited(_send()),
+          onStop: _stopGeneration,
+          onAttach: _pickAttachments,
         ),
       ),
-    );
-  }
+    ),
+  );
 
   Widget _buildEmptyState(ColorScheme scheme, AppStrings s) {
     final mobile = widget.mobileSheet;

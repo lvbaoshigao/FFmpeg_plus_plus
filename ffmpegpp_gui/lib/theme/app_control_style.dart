@@ -485,6 +485,9 @@ class _AppControlState extends State<AppControl> {
       selected: widget.selected ? true : null,
       child: Material(
         type: MaterialType.transparency,
+        // Material inserts its own DefaultTextStyle. Preserve the inherited
+        // card reading treatment (notably glyph-edge shadows) across controls.
+        textStyle: DefaultTextStyle.of(context).style,
         child: InkWell(
           onTap: widget.onTap,
           onSecondaryTap: widget.onSecondaryTap,

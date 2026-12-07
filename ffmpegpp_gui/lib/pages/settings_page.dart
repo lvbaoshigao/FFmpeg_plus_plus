@@ -351,6 +351,7 @@ class _SettingsPageState extends State<SettingsPage> {
   /// 桌面端左侧主菜单当前选中的分区 id。
   String _selectedSection = 'general';
   bool _sectionNavCollapsed = false;
+  final _compactNavScroll = ScrollController();
 
   @override
   void initState() {
@@ -363,6 +364,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _highlightTimer?.cancel();
     _searchCtrl.dispose();
     _searchFocus.dispose();
+    _compactNavScroll.dispose();
     super.dispose();
   }
 
@@ -487,7 +489,11 @@ class _SettingsPageState extends State<SettingsPage> {
                             color: scheme.onSurfaceVariant,
                           ),
                           children: [
-                            for (var i = 0; i < matchingKeywords.length; i++) ...[
+                            for (
+                              var i = 0;
+                              i < matchingKeywords.length;
+                              i++
+                            ) ...[
                               if (i > 0) const TextSpan(text: ' · '),
                               _searchLabelSpan(
                                 matchingKeywords[i],
@@ -507,7 +513,11 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ),
             if (constraints.maxWidth <
-                300 * (MediaQuery.textScalerOf(context).scale(11) / 11).clamp(1.0, 1.5))
+                300 *
+                    (MediaQuery.textScalerOf(context).scale(11) / 11).clamp(
+                      1.0,
+                      1.5,
+                    ))
               IconButton(
                 key: ValueKey('settings-search-locate-${c.id}'),
                 tooltip: s.isZh ? '定位' : 'Locate',
@@ -516,21 +526,24 @@ class _SettingsPageState extends State<SettingsPage> {
               )
             else
               TextButton.icon(
-              key: ValueKey('settings-search-locate-${c.id}'),
-              onPressed: () => _jumpToCard(c.id),
-              icon: const Icon(Icons.my_location, size: 13),
-              label: Text(
-                s.isZh ? '定位' : 'Locate',
-                style: const TextStyle(fontSize: 11),
+                key: ValueKey('settings-search-locate-${c.id}'),
+                onPressed: () => _jumpToCard(c.id),
+                icon: const Icon(Icons.my_location, size: 13),
+                label: Text(
+                  s.isZh ? '定位' : 'Locate',
+                  style: const TextStyle(fontSize: 11),
+                ),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  minimumSize: const Size(0, 26),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.compact,
+                ),
               ),
-              style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                minimumSize: const Size(0, 26),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                visualDensity: VisualDensity.compact,
-              ),
-            ),
-        ],
+          ],
         ),
       ),
     );
@@ -1417,6 +1430,7 @@ class _SettingsPageState extends State<SettingsPage> {
                           searching,
                           scheme,
                           state,
+                          maxHeight: math.min(320, constraints.maxHeight * .4),
                         )
                       else
                         _buildSectionNav(
@@ -1485,20 +1499,22 @@ class _SettingsPageState extends State<SettingsPage> {
     for (final section in _sections) {
       for (final word in section.title(strings).split(RegExp(r'\s+'))) {
         final label = TextPainter(
-          text: TextSpan(children: [
-            TextSpan(
-              text: word,
-              style: style.merge(const TextStyle(
-                fontSize: 12.5, fontWeight: FontWeight.w600,
-              )),
-            ),
-            TextSpan(
-              text: '${section.cards.length}',
-              style: style.merge(const TextStyle(
-                fontSize: 10, fontWeight: FontWeight.w600,
-              )),
-            ),
-          ]),
+          text: TextSpan(
+            children: [
+              TextSpan(
+                text: word,
+                style: style.merge(
+                  const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                ),
+              ),
+              TextSpan(
+                text: '${section.cards.length}',
+                style: style.merge(
+                  const TextStyle(fontSize: 10, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
           textScaler: MediaQuery.textScalerOf(context),
           textDirection: Directionality.of(context),
         )..layout();
@@ -1521,7 +1537,9 @@ class _SettingsPageState extends State<SettingsPage> {
     return AnimatedContainer(
       duration: _sectionTransitionDuration,
       curve: Curves.easeOutCubic,
-      width: _sectionNavCollapsed ? 64 : _expandedSectionNavWidth(availableWidth),
+      width: _sectionNavCollapsed
+          ? 64
+          : _expandedSectionNavWidth(availableWidth),
       child: LayoutBuilder(
         builder: (context, constraints) {
           // Keep labels out of the intermediate, icon-only collapse widths.
@@ -1533,15 +1551,10 @@ class _SettingsPageState extends State<SettingsPage> {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                GlassPanel.floating(
-                  radius: AppDesignTokens.cardRadius,
-                  blur: 12,
-                  style: state.config.menuStyle,
-                  child: const SizedBox.expand(),
-                ),
-                Material(
-                  color: Colors.transparent,
-                  child: ListView(
+                AppCard(
+                  key: const ValueKey('settings_sidebar_surface'),
+                  style: state.config.cardStyle,
+                  foreground: ListView(
                     addRepaintBoundaries: false,
                     padding: EdgeInsets.symmetric(
                       horizontal: collapsed ? 4 : 6,
@@ -1581,7 +1594,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                         ? Icons.chevron_right
                                         : Icons.chevron_left,
                                     size: 17,
-                                    color: scheme.onSurfaceVariant,
+                                    color: scheme.onSurface,
                                   ),
                                   if (!collapsed) ...[
                                     const SizedBox(width: 10),
@@ -1593,7 +1606,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                         style: TextStyle(
                                           fontSize: 12,
                                           height: 1.4,
-                                          color: scheme.onSurfaceVariant,
+                                          color: scheme.onSurface,
                                         ),
                                       ),
                                     ),
@@ -1610,12 +1623,14 @@ class _SettingsPageState extends State<SettingsPage> {
                         scheme,
                         collapsed: collapsed,
                         itemSizes: _sectionNavItemSizes(
-                          maxWidth: constraints.maxWidth - 16 - (collapsed ? 8 : 12),
+                          maxWidth:
+                              constraints.maxWidth - 16 - (collapsed ? 8 : 12),
                           collapsed: collapsed,
                         ),
                       ),
                     ],
                   ),
+                  child: const SizedBox.expand(),
                 ),
               ],
             ),
@@ -1646,7 +1661,9 @@ class _SettingsPageState extends State<SettingsPage> {
           text: '${section.cards.length}',
           style: baseStyle.merge(
             const TextStyle(
-              fontSize: 10, height: 1.4, fontWeight: FontWeight.w600,
+              fontSize: 10,
+              height: 1.4,
+              fontWeight: FontWeight.w600,
             ),
           ),
         ),
@@ -1660,7 +1677,9 @@ class _SettingsPageState extends State<SettingsPage> {
           text: section.title(strings),
           style: baseStyle.merge(
             const TextStyle(
-              fontSize: 12.5, height: 1.4, fontWeight: FontWeight.w600,
+              fontSize: 12.5,
+              height: 1.4,
+              fontWeight: FontWeight.w600,
             ),
           ),
         ),
@@ -1677,13 +1696,17 @@ class _SettingsPageState extends State<SettingsPage> {
           : maxWidth;
       label.layout(maxWidth: math.max(1, width - 51 - badgeWidth));
       sizes.add(
-        Size(width, math.max(_sectionNavRowHeight, label.height.ceilToDouble() + 18)),
+        Size(
+          width,
+          math.max(_sectionNavRowHeight, label.height.ceilToDouble() + 18),
+        ),
       );
       label.dispose();
     }
     if (!horizontal) return sizes;
     final height = sizes.fold(
-      0.0, (height, size) => math.max(height, size.height),
+      0.0,
+      (height, size) => math.max(height, size.height),
     );
     return [for (final size in sizes) Size(size.width, height)];
   }
@@ -1694,6 +1717,7 @@ class _SettingsPageState extends State<SettingsPage> {
     ColorScheme scheme, {
     bool collapsed = false,
     Axis direction = Axis.vertical,
+    bool wrap = false,
     required List<Size> itemSizes,
   }) {
     final counts = <String, int>{
@@ -1702,10 +1726,44 @@ class _SettingsPageState extends State<SettingsPage> {
     final vertical = direction == Axis.vertical;
     final index = _sections.indexWhere((sec) => sec.id == _selectedSection);
     final before = itemSizes.take(index);
-    final selectedTop = before.fold(0.0, (offset, size) => offset + size.height + 2);
-    final selectedStart = before.fold(
-      0.0, (offset, size) => offset + size.width + 6,
+    final selectedTop = before.fold(
+      0.0,
+      (offset, size) => offset + size.height + 2,
     );
+    final selectedStart = before.fold(
+      0.0,
+      (offset, size) => offset + size.width + 6,
+    );
+    if (wrap) {
+      return Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          for (var i = 0; i < _sections.length; i++)
+            SizedBox(
+              width: itemSizes[i].width,
+              height: itemSizes[i].height,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (i == index)
+                    const IgnorePointer(
+                      child: SelectionHighlight(
+                        key: ValueKey('settings_section_selection'),
+                      ),
+                    ),
+                  _navItem(
+                    _sections[i],
+                    searching,
+                    counts[_sections[i].id] ?? 0,
+                    scheme,
+                  ),
+                ],
+              ),
+            ),
+        ],
+      );
+    }
     final rows = [
       for (var i = 0; i < _sections.length; i++)
         Padding(
@@ -1732,7 +1790,9 @@ class _SettingsPageState extends State<SettingsPage> {
           // Font changes resize real hit targets immediately, so snap the
           // decoration to the new geometry rather than tweening stale bounds.
           key: ValueKey(
-            Object.hashAll(itemSizes.expand((size) => [size.width, size.height])),
+            Object.hashAll(
+              itemSizes.expand((size) => [size.width, size.height]),
+            ),
           ),
           duration: _sectionTransitionDuration,
           curve: Curves.easeOutCubic,
@@ -1775,7 +1835,7 @@ class _SettingsPageState extends State<SettingsPage> {
       sec.icon,
       key: ValueKey('${sec.id}_$selected'),
       size: 17,
-      color: selected ? scheme.primary : scheme.onSurfaceVariant,
+      color: selected ? scheme.primary : scheme.onSurface,
     );
     return Semantics(
       selected: selected,
@@ -1819,7 +1879,7 @@ class _SettingsPageState extends State<SettingsPage> {
                             fontWeight: selected ? FontWeight.w600 : null,
                             color: selected
                                 ? scheme.onSecondaryContainer
-                                : scheme.onSurfaceVariant,
+                                : scheme.onSurface,
                           ),
                         ),
                       ),
@@ -1855,25 +1915,35 @@ class _SettingsPageState extends State<SettingsPage> {
     List<(_SectionDef, List<_CardDef>)> hitsBySection,
     bool searching,
     ColorScheme scheme,
-    AppState state,
-  ) {
+    AppState state, {
+    required double maxHeight,
+  }) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final sizes = _sectionNavItemSizes(
           maxWidth: math.max(1, math.min(320, constraints.maxWidth - 24)),
           horizontal: true,
         );
-        return SizedBox(
-          height: sizes.first.height + 8,
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-            child: _buildSectionNavItems(
-              hitsBySection,
-              searching,
-              scheme,
-              direction: Axis.horizontal,
-              itemSizes: sizes,
+        // Normal labels wrap into complete targets. Large text and short
+        // windows scroll vertically, leaving room to use the settings pane.
+        return ConstrainedBox(
+          key: const ValueKey('settings_compact_navigation'),
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: Scrollbar(
+            controller: _compactNavScroll,
+            thumbVisibility: true,
+            child: SingleChildScrollView(
+              controller: _compactNavScroll,
+              primary: false,
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+              child: _buildSectionNavItems(
+                hitsBySection,
+                searching,
+                scheme,
+                direction: Axis.horizontal,
+                wrap: true,
+                itemSizes: sizes,
+              ),
             ),
           ),
         );
@@ -3364,6 +3434,7 @@ Widget _fontWeightPicker(
 /// Navigation surface, placement and selection feedback affect different parts
 /// of the same controls, so they are configured together.
 Widget _buildNavigationAppearance(BuildContext ctx, AppState state) {
+  if (!isMobilePlatform) return const SizedBox.shrink();
   final cfg = state.config;
   final s = AppStrings.of(cfg.language);
   final zh = s.isZh;
@@ -3894,15 +3965,27 @@ Widget _languageMenu(AppState state, String label) => Semantics(
 Widget _buildLanguage(BuildContext ctx, AppState state) {
   final strings = AppStrings.of(state.config.language);
   return _glass(ctx, state, strings.language, [
-    Row(
-      children: [
-        Expanded(child: Text(strings.languageInterface)),
-        const SizedBox(width: 12),
-        SizedBox(
-          width: _kMenuWidth,
-          child: _languageMenu(state, strings.languageInterface),
-        ),
-      ],
+    LayoutBuilder(
+      builder: (context, constraints) {
+        final label = Text(strings.languageInterface);
+        final menu = _languageMenu(state, strings.languageInterface);
+        final stacked =
+            constraints.maxWidth < 360 ||
+            MediaQuery.textScalerOf(context).scale(14) > 21;
+        if (stacked) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [label, const SizedBox(height: 8), menu],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(child: label),
+            const SizedBox(width: 12),
+            SizedBox(width: _kMenuWidth, child: menu),
+          ],
+        );
+      },
     ),
   ]);
 }
@@ -5035,9 +5118,7 @@ Widget _buildDebug(BuildContext ctx, AppState state) {
         style: TextStyle(color: clr, fontSize: 13),
       ),
       subtitle: Text(
-        s.isZh
-            ? '记录操作耗时、导入、生命周期、内存和 FFmpeg 调试信息，仅建议调试时开启。'
-            : 'Records operation timings, imports, lifecycle, memory and FFmpeg diagnostics. Enable only while debugging.',
+        s.isZh ? '记录操作耗时、导入、生命周期、内存和 FFmpeg 调试信息，仅建议调试时开启。' : 'Records operation timings, imports, lifecycle, memory and FFmpeg diagnostics. Enable only while debugging.',
       ),
       value: cfg.veryVerboseLogs,
       onChanged: (value) => _setVeryVerboseLogs(ctx, state, s, value),
@@ -6146,7 +6227,8 @@ Future<void> _pickFont(BuildContext ctx, AppState state) async {
     String? srcPath = picked.path;
     if (srcPath != null && !await File(srcPath).exists()) srcPath = null;
     final source = srcPath == null ? null : File(srcPath);
-    final directory = SettingsPage.fontDirectoryOverride ??
+    final directory =
+        SettingsPage.fontDirectoryOverride ??
         Directory('${_userDataDir()}${_s}fonts');
     final loaded = await ImportedFontLoader.shared.importFont(
       fontName,
@@ -6158,9 +6240,7 @@ Future<void> _pickFont(BuildContext ctx, AppState state) async {
       if (ctx.mounted) {
         showToast(
           ctx,
-          isZh
-              ? '字体文件为空或过大，请选择较小的字体文件'
-              : 'The font file is empty or too large. Choose a smaller font file.',
+          isZh ? '字体文件为空或过大，请选择较小的字体文件' : 'The font file is empty or too large. Choose a smaller font file.',
           type: ToastType.error,
         );
       }

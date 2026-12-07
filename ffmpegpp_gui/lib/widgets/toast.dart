@@ -13,7 +13,9 @@ import 'package:provider/provider.dart';
 import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
 import '../services/user_message_localizer.dart';
+import '../theme/app_design_tokens.dart';
 import '../theme/app_semantic_colors.dart';
+import '../theme/mobile_visual_theme.dart';
 import 'app_card.dart';
 
 enum ToastType { success, error, warning, info }
@@ -141,7 +143,10 @@ void showToast(
                         key: const ValueKey('app-toast-surface'),
                         margin: EdgeInsets.zero,
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(20),
+                          borderRadius: BorderRadius.circular(
+                            MobileVisualTheme.of(ctx)
+                                .cardRadius(AppDesignTokens.cardRadius),
+                          ),
                         ),
                         child: content,
                       )
@@ -150,7 +155,6 @@ void showToast(
                         child: AppCard(
                           key: const ValueKey('app-toast-surface'),
                           style: state.config.cardStyle,
-                          radius: 20,
                           padding: EdgeInsets.zero,
                           child: content,
                         ),
@@ -181,9 +185,11 @@ void showToast(
                         mobile ? 8.0 : 48.0,
                         math.max(0.0, available - 64),
                       );
+                      // Keep room for the close target, padding and material rim.
+                      // Decorative spacing yields first when the keyboard is tall.
                       final bottomGap = math.min(
                         16.0,
-                        math.max(0.0, available - topGap - 44),
+                        math.max(0.0, available - topGap - 64),
                       );
                       return Padding(
                         padding: EdgeInsets.fromLTRB(

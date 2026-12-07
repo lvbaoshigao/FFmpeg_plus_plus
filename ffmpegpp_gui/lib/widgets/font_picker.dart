@@ -309,7 +309,9 @@ class FontPicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    String displayName = currentFont;
+    String displayName = currentFont.isEmpty
+        ? (language == 'en' ? 'System font (default)' : '系统字体（默认）')
+        : currentFont;
     for (final (label, family) in _builtinFonts) {
       if (family == currentFont) {
         displayName = label;
@@ -341,7 +343,7 @@ class FontPicker extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 13,
-                  fontFamily: currentFont,
+                  fontFamily: currentFont.isEmpty ? null : currentFont,
                   color: scheme.onSurface,
                 ),
               ),

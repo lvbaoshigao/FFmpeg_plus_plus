@@ -238,6 +238,10 @@ class _CardGlassKey {
 class AppCard extends StatefulWidget {
   final Widget child;
 
+  /// Bounded overlay outside the material renderer cache. It receives the same
+  /// reading text protection and ink host as content, without caching navigation.
+  final Widget? foreground;
+
   /// Legacy surface hint retained for existing callers. AppConfig.cardMaterial
   /// selects the actual material; use surfaceStyle.solid for dense nested content.
   final String style;
@@ -259,6 +263,7 @@ class AppCard extends StatefulWidget {
     super.key,
     required this.child,
     required this.style,
+    this.foreground,
     this.radius = AppDesignTokens.cardRadius,
     this.surfaceStyle = glass.GlassSurfaceStyle.glass,
     this.padding,
@@ -420,29 +425,30 @@ class _AppCardState extends State<AppCard> {
     // 内部 ListTile/SwitchListTile 的水波纹与选中底色必须画在「卡片之上」
     // 才会可见（否则画在页面 Material 上被卡片背景遮住，并触发
     // Flutter「ListTile background may be invisible」错误）。
+    final readingTextStyle = TextStyle(
+      shadows: solidStyle
+          ? const []
+          : [
+              Shadow(
+                color: isDark
+                    ? const Color(0xB3000000)
+                    : const Color(0xCCFFFFFF),
+                blurRadius: 3,
+                offset: const Offset(0, 0.5),
+              ),
+              Shadow(
+                color: isDark
+                    ? const Color(0x80000000)
+                    : const Color(0x99FFFFFF),
+                blurRadius: 0.8,
+              ),
+            ],
+    );
     final content = glass.InheritedGlassSurfaceStyle(
       surfaceStyle: glass.GlassSurfaceStyle.solid,
       child: DefaultTextStyle.merge(
         // Protect letter edges locally instead of obscuring all background detail.
-        style: TextStyle(
-          shadows: solidStyle
-              ? const []
-              : [
-                  Shadow(
-                    color: isDark
-                        ? const Color(0xB3000000)
-                        : const Color(0xCCFFFFFF),
-                    blurRadius: 3,
-                    offset: const Offset(0, 0.5),
-                  ),
-                  Shadow(
-                    color: isDark
-                        ? const Color(0x80000000)
-                        : const Color(0x99FFFFFF),
-                    blurRadius: 0.8,
-                  ),
-                ],
-        ),
+        style: readingTextStyle,
         child: widget.isolateContent
             ? RepaintBoundary(child: widget.child)
             : widget.child,
@@ -921,6 +927,21 @@ class _AppCardState extends State<AppCard> {
       child: core,
     );
     Widget result = withConfigurableBorder(context, focusedSurface, radius: br);
+    if (widget.foreground != null) {
+      result = Stack(
+        fit: StackFit.expand,
+        children: [
+          result,
+          Material(
+            type: MaterialType.transparency,
+            child: DefaultTextStyle.merge(
+              style: readingTextStyle,
+              child: widget.foreground!,
+            ),
+          ),
+        ],
+      );
+    }
     if (widget.margin != null) {
       result = Padding(padding: widget.margin!, child: result);
     }

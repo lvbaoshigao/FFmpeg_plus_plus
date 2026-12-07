@@ -1380,6 +1380,10 @@ class _AiSearchBar extends StatelessWidget {
 /// 并删除提供商左边奇怪的图标」。旧实现每个提供商一张 AppCard + 左侧 46px 的
 /// 字母图标块，纵向排开像一列大按钮；现在合并为一张卡，行内只保留名称 / 模型数 /
 /// 状态 / 箭头，不再有图标块。
+// Shared geometry for adjacent provider and add-provider entries.
+const _providerRowMinHeight = 72.0;
+const _providerRowPadding = EdgeInsets.symmetric(horizontal: 16, vertical: 12);
+
 class _AiProviderListCard extends StatelessWidget {
   final String cardStyle;
   final AppStrings s;
@@ -1460,10 +1464,13 @@ class _AiProviderListCard extends StatelessWidget {
     return Material(
       color: Colors.transparent,
       child: InkWell(
+        key: ValueKey('ai_provider_row_${profile.id}'),
         borderRadius: BorderRadius.circular(16),
         onTap: () => onTap(profile),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 11, 10, 11),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: _providerRowMinHeight),
+          padding: _providerRowPadding,
+          alignment: AlignmentDirectional.centerStart,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -2268,11 +2275,14 @@ class _AiAddProviderCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return AppCard(
+      key: const ValueKey('ai_add_provider_card'),
       style: cardStyle,
       radius: 20,
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: _providerRowMinHeight),
+        padding: _providerRowPadding,
+        alignment: AlignmentDirectional.centerStart,
         child: Row(
           children: [
             Container(
