@@ -24,11 +24,12 @@ import 'glass_panel.dart';
 import 'polygon_morph_loader.dart';
 import 'toast.dart';
 
+// Only local geometry and semantic text roles; surfaces come from the theme.
 ButtonStyle _taskActionStyle(
   ColorScheme scheme, {
   bool emphasized = false,
   bool danger = false,
-}) => AppControlStyle.buttonStyle(scheme, emphasized: emphasized).copyWith(
+}) => ButtonStyle(
   foregroundColor: emphasized
       ? null
       : WidgetStateProperty.resolveWith(
@@ -53,11 +54,13 @@ Widget _taskAction(
   required VoidCallback onPressed,
   bool emphasized = false,
   bool danger = false,
-}) => TextButton(
-  key: key,
-  style: _taskActionStyle(scheme, emphasized: emphasized, danger: danger),
-  onPressed: onPressed,
-  child: Row(
+}) {
+  final style = _taskActionStyle(
+    scheme,
+    emphasized: emphasized,
+    danger: danger,
+  );
+  final child = Row(
     mainAxisSize: MainAxisSize.min,
     mainAxisAlignment: MainAxisAlignment.center,
     children: [
@@ -65,8 +68,22 @@ Widget _taskAction(
       const SizedBox(width: 8),
       Flexible(child: Text(label, textAlign: TextAlign.center)),
     ],
-  ),
-);
+  );
+  if (emphasized) {
+    return FilledButton(
+      key: key,
+      style: style,
+      onPressed: onPressed,
+      child: child,
+    );
+  }
+  return OutlinedButton(
+    key: key,
+    style: style,
+    onPressed: onPressed,
+    child: child,
+  );
+}
 
 /// 后端流水线步骤 action → 本地化名称。
 /// 详细进度（节点圆圈、tooltip）不再直接展示英文 action 名。
@@ -1625,7 +1642,7 @@ class _FileInfoPanel extends StatelessWidget {
   }) => IconButton(
     icon: AppIcon(icon, size: 16),
     tooltip: tooltip,
-    style: AppControlStyle.buttonStyle(scheme, icon: true).copyWith(
+    style: ButtonStyle(
       foregroundColor: WidgetStateProperty.resolveWith(
         (states) => scheme.onSurface.withValues(
           alpha: states.contains(WidgetState.disabled) ? 0.38 : 1,
@@ -1855,89 +1872,113 @@ class _LogsPanel extends StatefulWidget {
 }
 
 class _LogsPanelState extends State<_LogsPanel> {
-  // 失败任务自动展开：用户点开卡片就能直接看到完整 ffmpeg 日志，
-  // 不必再手动展开第二级「高级信息」。
-  late bool _expanded = widget.error != null;
+  // The separate error summary stays visible; raw output is always opt-in.
+  bool _expanded = false;
 
   @override
   Widget build(BuildContext context) {
     final scheme = widget.scheme;
-    final commandText = (widget.command ?? const <String>[]).join(' ').trim();
-    final logText = widget.logLines.join('\n').trim();
-    final hasCommand = commandText.isNotEmpty;
-    final hasLogs = logText.isNotEmpty;
-
+    final zh = widget.s.isZh;
+    final title = zh ? '命令与日志' : 'Command & logs';
+    final toggleLabel = _expanded
+        ? (zh ? '收起命令与日志' : 'Collapse command and logs')
+        : (zh ? '展开命令与日志' : 'Expand command and logs');
     return _PanelBox(
       padding: EdgeInsets.zero,
       child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          AppControl(
-            overlay: true,
-            borderRadius: BorderRadius.circular(10),
-            onTap: () => setState(() => _expanded = !_expanded),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
-              child: Row(
-                children: [
-                  AppIcon(Icons.terminal, size: 16, color: scheme.outline),
-                  const SizedBox(width: 6),
-                  // 移动端两栏里这一行只有 ~139dp：标题必须可收缩（省略号），
-                  // 否则 图标+标题+行数徽标+箭头 会横向溢出（实测 360dp 溢出 4.8px）。
-                  Flexible(
-                    child: Text(
-                      widget.s.qAdvanced,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: kQueueFsSection,
-                        fontWeight: FontWeight.w600,
-                        color: scheme.onSurface,
-                      ),
+          Semantics(
+            expanded: _expanded,
+            child: Tooltip(
+              message: toggleLabel,
+              child: AppControl(
+                key: const ValueKey('task-logs-toggle'),
+                overlay: true,
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => setState(() => _expanded = !_expanded),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: [
+                        ExcludeSemantics(
+                          child: AppIcon(
+                            Icons.terminal,
+                            size: 16,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: kQueueFsSection,
+                              fontWeight: FontWeight.w600,
+                              color: scheme.onSurface,
+                            ),
+                          ),
+                        ),
+                        if (widget.logLines.isNotEmpty) ...[
+                          const SizedBox(width: 8),
+                          _CountBadge(
+                            text:
+                                '${widget.logLines.length} ${widget.s.qLines}',
+                            scheme: scheme,
+                          ),
+                        ],
+                        const SizedBox(width: 8),
+                        ExcludeSemantics(
+                          child: AppIcon(
+                            _expanded ? Icons.expand_less : Icons.expand_more,
+                            size: 18,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  if (hasLogs)
-                    _CountBadge(
-                      text: '${widget.logLines.length} ${widget.s.qLines}',
-                      scheme: scheme,
-                    ),
-                  const Spacer(),
-                  AppIcon(
-                    _expanded ? Icons.expand_less : Icons.expand_more,
-                    size: 18,
-                    color: scheme.outline,
-                  ),
-                ],
+                ),
               ),
             ),
           ),
-          AnimatedCrossFade(
-            firstChild: const SizedBox(width: double.infinity),
-            secondChild: Padding(
+          if (_expanded)
+            Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _CodeBlock(
                     icon: Icons.terminal,
                     title: widget.s.qCommand,
-                    content: commandText,
+                    content: (widget.command ?? const <String>[]).join(' '),
                     emptyHint: widget.s.qNoCommand,
                     scheme: scheme,
                     copyLabel: widget.s.qCopy,
+                    maxHeight: 160,
                   ),
                   const SizedBox(height: 10),
                   _CodeBlock(
                     icon: Icons.article_outlined,
                     title: widget.s.qLogs,
-                    content: logText,
+                    content: widget.logLines.join('\n'),
                     emptyHint: widget.s.qNoLogs,
                     scheme: scheme,
                     copyLabel: widget.s.qCopy,
-                    maxHeight: 200,
+                    maxHeight: 240,
                   ),
-                  // 错误摘要已在上面单独成块（_ErrorPanel），这里仅在无命令/无日志时兜底
-                  if (widget.error != null && !hasCommand && !hasLogs) ...[
+                  if (widget.error != null &&
+                      (widget.command?.isEmpty ?? true) &&
+                      widget.logLines.isEmpty) ...[
                     const SizedBox(height: 10),
                     _CodeBlock(
                       icon: Icons.error_outline,
@@ -1947,18 +1988,12 @@ class _LogsPanelState extends State<_LogsPanel> {
                       scheme: scheme,
                       copyLabel: widget.s.qCopy,
                       isError: true,
+                      maxHeight: 160,
                     ),
                   ],
                 ],
               ),
             ),
-            crossFadeState: _expanded
-                ? CrossFadeState.showSecond
-                : CrossFadeState.showFirst,
-            duration: MediaQuery.disableAnimationsOf(context)
-                ? Duration.zero
-                : const Duration(milliseconds: 200),
-          ),
         ],
       ),
     );
@@ -2070,9 +2105,21 @@ class _CopyButton extends StatelessWidget {
     );
     return TextButton.icon(
       style: _taskActionStyle(scheme),
-      onPressed: () {
-        Clipboard.setData(ClipboardData(text: text));
-        showToast(context, s.qCopied, type: ToastType.success);
+      onPressed: () async {
+        try {
+          await Clipboard.setData(ClipboardData(text: text));
+          if (context.mounted) {
+            showToast(context, s.qCopied, type: ToastType.success);
+          }
+        } catch (_) {
+          if (context.mounted) {
+            showToast(
+              context,
+              s.isZh ? '复制失败，请重试' : 'Copy failed. Please retry.',
+              type: ToastType.error,
+            );
+          }
+        }
       },
       icon: const AppIcon(Icons.copy_all, size: 13),
       label: Text(label, style: const TextStyle(fontSize: 11)),

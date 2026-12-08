@@ -34,6 +34,7 @@ import '../widgets/crash_report_host.dart';
 import '../widgets/desktop_resize_scope.dart';
 import '../widgets/gate_symbol_painter.dart';
 import '../widgets/node_category_filter.dart';
+import '../widgets/node_editor_chrome.dart';
 import '../widgets/node_icons.dart';
 import '../widgets/step_editors/audio_compressor_step_editor.dart';
 import '../widgets/step_editors/audio_convert_step_editor.dart';
@@ -646,6 +647,7 @@ class _DetachedPanelAppState extends State<DetachedPanelApp>
         fontSize: cfg.fontSize,
         fontWeight: cfg.fontWeightValue,
         predictiveBack: false,
+        glassEffect: cfg.glassEffect,
         themePreset: cfg.themePreset,
       ),
       darkTheme: AppTheme.dark(
@@ -655,6 +657,7 @@ class _DetachedPanelAppState extends State<DetachedPanelApp>
         fontSize: cfg.fontSize,
         fontWeight: cfg.fontWeightValue,
         predictiveBack: false,
+        glassEffect: cfg.glassEffect,
         themePreset: cfg.themePreset,
       ),
       themeMode: cfg.darkMode ? ThemeMode.dark : ThemeMode.light,
@@ -946,34 +949,15 @@ class _DetachedNodeToolboxState extends State<DetachedNodeToolbox> {
           const SizedBox(height: 8),
           sortDropdown,
           const SizedBox(height: 8),
-          TextField(
-            key: const ValueKey('detached-node-query'),
+          NodeEditorSearchField(
+            fieldKey: const ValueKey('detached-node-query'),
             controller: _search,
+            dense: true,
+            label: s.isZh ? '筛选元素' : 'Filter elements',
+            hintText: s.isZh ? '在此类型中筛选…' : 'Filter this category…',
+            clearLabel: s.isZh ? '清除搜索' : 'Clear search',
             onChanged: (_) => setState(() {}),
-            style: const TextStyle(fontSize: 12),
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: s.isZh ? '在此类型中筛选…' : 'Filter this category…',
-              prefixIcon: Icon(Icons.search, size: 15, color: scheme.outline),
-              prefixIconConstraints: const BoxConstraints(
-                minWidth: 30,
-                minHeight: 30,
-              ),
-              suffixIcon: _search.text.isEmpty
-                  ? null
-                  : IconButton(
-                      tooltip: s.isZh ? '清除搜索' : 'Clear search',
-                      onPressed: () => setState(_search.clear),
-                      icon: const Icon(Icons.close, size: 15),
-                    ),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 8,
-                vertical: 8,
-              ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
-              ),
-            ),
+            onClear: () => setState(_search.clear),
           ),
           const SizedBox(height: 8),
           if (types.isEmpty && gates.isEmpty && pluginEntries.isEmpty)
@@ -1099,9 +1083,7 @@ class _DetachedNodeToolboxState extends State<DetachedNodeToolbox> {
       child: AppControl(
         key: key,
         borderRadius: BorderRadius.circular(6),
-        color: listLayout
-            ? scheme.surfaceContainerLow.withAlpha(150)
-            : accent.withAlpha(180),
+        color: nodeEditorControlColor(context),
         onTap: onTap,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),

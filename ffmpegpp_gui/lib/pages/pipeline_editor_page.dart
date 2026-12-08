@@ -2228,14 +2228,14 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     });
   }
 
-  /// 保存按钮统一使用中性容器，避免与主色操作争夺注意力。
+  /// 保存按钮使用共享的浅层控制材质，避免盖住工具栏玻璃。
   /// 悬停/按下态提供逐级增强的覆盖色，键盘焦点另加主题色描边。
   ButtonStyle _saveButtonStyle(
     ColorScheme scheme, {
     double radius = 8,
     EdgeInsetsGeometry? padding,
   }) => ButtonStyle(
-    backgroundColor: WidgetStatePropertyAll(scheme.surfaceContainerHigh),
+    backgroundColor: WidgetStatePropertyAll(nodeEditorControlColor(context)),
     foregroundColor: WidgetStateProperty.resolveWith((states) {
       return states.contains(WidgetState.disabled)
           ? scheme.onSurface.withAlpha(97)
@@ -4846,10 +4846,13 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   Widget _withWallpaper(BuildContext context, Widget child) =>
       withWallpaper(context, child, transparentAppBar: true);
 
-  /// The canvas keeps its own grid and node colors on a solid content surface.
-  /// Only the floating tool rail and temporary sheets use glass above it.
-  Widget _canvasSurface(Widget child) =>
-      GlassPanel(radius: AppDesignTokens.controlRadius, child: child);
+  /// The canvas base owns one content material. Floating chrome is painted as a
+  /// sibling, so its material can sample the canvas and inherit its own preset.
+  Widget _canvasSurface(Widget child) => GlassPanel(
+    key: const ValueKey('node-canvas-material'),
+    radius: AppDesignTokens.controlRadius,
+    child: child,
+  );
 
   // ── 画布 ──
 
@@ -5322,7 +5325,9 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     final canvas = Stack(
       children: [
         // 无限网格背景（屏幕空间，永远铺满可视区，见 _buildGridUnderlay）
-        Positioned.fill(child: _buildGridUnderlay(scheme, canvasBg)),
+        Positioned.fill(
+          child: _canvasSurface(_buildGridUnderlay(scheme, canvasBg)),
+        ),
         Positioned.fill(
           child: Listener(
             onPointerDown: (e) {
@@ -6144,10 +6149,10 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                                               padding: EdgeInsets.zero,
                                               shape: const CircleBorder(),
                                               backgroundColor:
-                                                  scheme.surfaceContainerHigh,
+                                                  nodeEditorControlColor(context),
                                               foregroundColor: scheme.primary,
                                               elevation: 3,
-                                              shadowColor: Colors.black
+                                              shadowColor: scheme.shadow
                                                   .withAlpha(70),
                                               tapTargetSize:
                                                   MaterialTapTargetSize
@@ -6172,7 +6177,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       ],
     );
 
-    return _canvasSurface(inner);
+    return inner;
   }
 
   // ── 节点 Widget ──
@@ -9347,6 +9352,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     double opacity = 1,
   }) {
     final alpha = (opacity.clamp(0.0, 1.0) * 255).round();
+    final face = nodeEditorControlColor(context, selected: selected);
     return AnimatedContainer(
       duration: MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
@@ -9355,9 +9361,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       constraints: BoxConstraints(minHeight: isMobilePlatform ? 44 : 28),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
-        color: selected
-            ? scheme.primary.withAlpha(40 * alpha ~/ 255)
-            : AppDesignTokens.input(scheme.brightness).withAlpha(alpha),
+        color: face.withValues(alpha: face.a * opacity.clamp(0.0, 1.0)),
         borderRadius: BorderRadius.circular(8),
         border: Border.all(
           color:
@@ -9464,10 +9468,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         constraints: BoxConstraints(minHeight: isMobilePlatform ? 44 : 28),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
-          color: isSelected
-              ? Color.alphaBlend(scheme.primary.withAlpha(24),
-                  AppDesignTokens.input(scheme.brightness))
-              : AppDesignTokens.input(scheme.brightness),
+          color: nodeEditorControlColor(context, selected: isSelected),
           borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
           border: Border.all(
             color: isSelected ? scheme.primary : scheme.outlineVariant,
@@ -9617,7 +9618,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         ),
         decoration: BoxDecoration(
           color: fade(
-            AppDesignTokens.input(scheme.brightness),
+            nodeEditorControlColor(context),
           ),
           borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
           border: Border.all(color: fade(scheme.outlineVariant)),
@@ -9661,10 +9662,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       ),
       decoration: BoxDecoration(
         color: fade(
-          isSelected
-              ? Color.alphaBlend(scheme.primary.withAlpha(24),
-                  AppDesignTokens.input(scheme.brightness))
-              : AppDesignTokens.input(scheme.brightness),
+          nodeEditorControlColor(context, selected: isSelected),
         ),
         borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
         border: Border.all(
@@ -10781,9 +10779,9 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                   child: Padding(
                     padding: EdgeInsets.only(bottom: insets),
                     child: Material(
-                      color:
-                          theme.bottomSheetTheme.backgroundColor ??
-                          scheme.surface,
+                      // AiPanelView owns the configured reading material. The
+                      // retained keyboard-safe shell only clips its contents.
+                      type: MaterialType.transparency,
                       shape: RoundedRectangleBorder(
                         borderRadius: landscape
                             ? const BorderRadius.horizontal(
@@ -13905,7 +13903,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
   // *所有*消息重解析，造成滚动/输入期间卡顿与闪烁。这里按主题关键色做缓存，
   // 主题不变时复用同一实例。
   MarkdownStyleSheet? _mdStyle;
-  (ColorScheme, TextStyle)? _mdStyleKey;
+  (ColorScheme, TextStyle, Color)? _mdStyleKey;
 
   String get _effectiveProvider =>
       _sessionProvider ?? context.read<AppState>().config.aiProvider;
@@ -16428,7 +16426,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final (panelStyle, cardStyle) = context.select<AppState, (String, String)>(
-      (state) => (state.config.menuStyle, state.config.cardStyle),
+      (state) => (state.config.glassEffect, state.config.cardStyle),
     );
     return _expanded
         ? _buildExpanded(scheme, panelStyle, cardStyle)
@@ -16473,15 +16471,9 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
             // Keep the 44dp dismiss target when the keyboard leaves little room.
             // Only secondary status content is omitted at this height.
             if (!widget.hideHeader || mobile)
-              if (widget.standaloneWindow)
-                _buildChatHeader(scheme, strings, compact: compactHeight)
-              else
-                GlassPanel.floating(
-                  key: const ValueKey('ai-chat-toolbar-surface'),
-                  radius: AppDesignTokens.controlRadius,
-                  style: panelStyle,
-                  child: _buildChatHeader(scheme, strings, compact: compactHeight),
-                ),
+              // The chat owns one reading material, including its toolbar.
+              // A second panel here inherits solid and covers the glass below.
+              _buildChatHeader(scheme, strings, compact: compactHeight),
             if (!compactHeight &&
                 (_loading ||
                     _totalInputTokens > 0 ||
@@ -16543,7 +16535,6 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
   }
 
   Widget _chatPanelSurface(ColorScheme scheme, Widget content, String style) {
-    final dark = scheme.brightness == Brightness.dark;
     const radius = 16.0;
     final br = BorderRadius.circular(radius);
     return DecoratedBox(
@@ -16558,7 +16549,9 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? 0.28 : 0.10),
+            color: scheme.shadow.withValues(
+              alpha: scheme.brightness == Brightness.dark ? 0.28 : 0.10,
+            ),
             blurRadius: 18,
             offset: const Offset(0, 6),
           ),
@@ -17671,14 +17664,9 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
             top: 0,
             bottom: 0,
             width: mobileAiSidebarWidth(constraints.maxWidth),
-            child: Material(
+            child: NodeEditorOverlaySurface(
               key: const ValueKey('ai-mobile-sidebar'),
-              color: scheme.surfaceContainerHigh,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-                side: BorderSide(color: scheme.outlineVariant),
-              ),
-              clipBehavior: Clip.antiAlias,
+              radius: 16,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                 child: Column(
@@ -17914,16 +17902,11 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
               top: 0,
               bottom: 0,
               width: width,
-              // A local opaque Material keeps chat text behind the drawer from
-              // showing through and gives selected/hovered tiles their own ink.
-              child: Material(
+              // History is a separate floating layer. Keep its backdrop blur
+              // without the chat card's inherited solid-content restriction.
+              child: NodeEditorOverlaySurface(
                 key: const ValueKey('ai-desktop-history'),
-                color: scheme.surfaceContainerLow,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  side: BorderSide(color: scheme.outlineVariant),
-                ),
-                clipBehavior: Clip.antiAlias,
+                radius: 14,
                 child: Column(
                   children: [
                     Padding(
@@ -18839,7 +18822,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
           ? SelectableText(
               msg.content,
               style: messageStyle.copyWith(
-                color: scheme.onSecondaryContainer,
+                color: scheme.onSurface,
                 height: 1.5,
               ),
             )
@@ -18887,9 +18870,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                       vertical: isMobilePlatform ? 9 : 8,
                     ),
                     decoration: BoxDecoration(
-                      color: isUser
-                          ? scheme.secondaryContainer
-                          : AppDesignTokens.content(scheme.brightness),
+                      color: nodeEditorControlColor(context, selected: isUser),
                       borderRadius: bubbleRadius,
                     ),
                     child: bodyWidget,
@@ -18902,7 +18883,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                       if (showAvatar)
                         CircleAvatar(
                           radius: avatarR,
-                          backgroundColor: scheme.surfaceContainerHighest,
+                          backgroundColor: nodeEditorControlColor(context),
                           child: Icon(
                             Icons.smart_toy,
                             size: avatarR,
@@ -18964,7 +18945,8 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
   MarkdownStyleSheet _markdownStyle(ColorScheme scheme) {
     final body =
         Theme.of(context).textTheme.bodyMedium ?? const TextStyle(fontSize: 14);
-    final key = (scheme, body);
+    final codeSurface = nodeEditorControlColor(context);
+    final key = (scheme, body, codeSurface);
     if (_mdStyleKey != key) {
       _mdStyleKey = key;
       // 正文基准字号：移动端比桌面端大一档（12 → 13）。助手回复的主体是
@@ -19019,12 +19001,12 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
         code: body.copyWith(
           fontSize: fs - 1,
           color: scheme.primary,
-          backgroundColor: scheme.surfaceContainerHighest,
+          backgroundColor: codeSurface,
           fontFamily: AppTheme.monoFont,
         ),
         codeblockPadding: const EdgeInsets.all(10),
         codeblockDecoration: BoxDecoration(
-          color: scheme.surfaceContainerHighest.withAlpha(80),
+          color: codeSurface,
           borderRadius: BorderRadius.circular(8),
           border: Border.all(color: scheme.outlineVariant.withAlpha(60)),
         ),

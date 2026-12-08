@@ -1,9 +1,12 @@
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/app_control_style.dart';
 import '../theme/app_design_tokens.dart';
+import '../theme/app_surface_style.dart';
 import 'glass_panel.dart';
 import 'selection_highlight.dart';
 
@@ -77,7 +80,7 @@ class _NodeEditorPanelFrameState extends State<NodeEditorPanelFrame> {
   );
 }
 
-/// Search remains a solid input well even beside a floating editor toolbar.
+/// Search shares the application input material beside floating editor chrome.
 /// The field has no fixed height, so Dynamic Type can enlarge it without
 /// clipping the text; the clear action keeps its own labeled keyboard target.
 class NodeEditorSearchField extends StatelessWidget {
@@ -125,7 +128,6 @@ class NodeEditorSearchField extends StatelessWidget {
         decoration: InputDecoration(
           isDense: dense,
           filled: true,
-          fillColor: AppDesignTokens.input(scheme.brightness),
           labelText: label,
           hintText: hintText,
           hintStyle: TextStyle(color: scheme.onSurfaceVariant),
@@ -304,7 +306,7 @@ class NodeEditorMobileSheet extends StatelessWidget {
     behavior: HitTestBehavior.opaque,
     onTap: onDismiss,
     child: ColoredBox(
-      color: Colors.black.withAlpha(96),
+      color: Theme.of(context).colorScheme.scrim.withAlpha(96),
       child: SafeArea(
         minimum: const EdgeInsets.all(12),
         child: LayoutBuilder(
@@ -336,19 +338,12 @@ class NodeEditorMobileSheet extends StatelessWidget {
                                 AppDesignTokens.cardRadius,
                               ),
                             ),
-                            child: ColoredBox(
-                              color: AppDesignTokens.content(
-                                Theme.of(context).brightness,
-                              ),
-                              child: SingleChildScrollView(
-                                key: const ValueKey(
-                                  'node-mobile-picker-scroll',
-                                ),
-                                keyboardDismissBehavior:
-                                    ScrollViewKeyboardDismissBehavior.onDrag,
-                                padding: const EdgeInsets.all(12),
-                                child: child,
-                              ),
+                            child: SingleChildScrollView(
+                              key: const ValueKey('node-mobile-picker-scroll'),
+                              keyboardDismissBehavior:
+                                  ScrollViewKeyboardDismissBehavior.onDrag,
+                              padding: const EdgeInsets.all(12),
+                              child: child,
                             ),
                           ),
                         ),
@@ -362,6 +357,44 @@ class NodeEditorMobileSheet extends StatelessWidget {
         ),
       ),
     ),
+  );
+}
+
+/// One floating material for an overlay above a reading panel. A normal nested
+/// card inherits solid to avoid stacking lenses; a history drawer is a separate
+/// composited layer and must sample the panel behind it instead.
+class NodeEditorOverlaySurface extends StatelessWidget {
+  const NodeEditorOverlaySurface({
+    super.key,
+    required this.child,
+    this.radius = AppDesignTokens.cardRadius,
+  });
+
+  final Widget child;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) => glass.InheritedGlassSurfaceStyle(
+    surfaceStyle: glass.GlassSurfaceStyle.glass,
+    child: GlassPanel.floating(
+      radius: radius,
+      padding: EdgeInsets.zero,
+      child: child,
+    ),
+  );
+}
+
+/// A shallow control face, never another backdrop filter inside a panel.
+Color nodeEditorControlColor(BuildContext context, {bool selected = false}) {
+  final theme = Theme.of(context);
+  final translucent =
+      AppSurfaceTheme.of(context).isTranslucent &&
+      !MediaQuery.highContrastOf(context) &&
+      !glass.GlassAccessibilityData.of(context).reduceTransparency;
+  return AppControlStyle.surface(
+    theme.colorScheme,
+    selected: selected,
+    glass: translucent,
   );
 }
 

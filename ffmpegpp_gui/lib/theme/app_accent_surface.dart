@@ -40,7 +40,7 @@ class AppAccentSurface {
       fromScheme(
         Theme.of(context).colorScheme,
         strength: strength,
-        glass: AppSurfaceTheme.of(context).style == 'liquid',
+        glass: AppSurfaceTheme.of(context).isTranslucent,
       );
 
   static AppAccentSurface fromScheme(

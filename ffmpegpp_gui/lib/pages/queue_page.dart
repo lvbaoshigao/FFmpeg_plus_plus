@@ -9,7 +9,6 @@ import '../models/models.dart';
 import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
 import '../services/system_monitor.dart';
-import '../theme/app_control_style.dart';
 import '../theme/app_semantic_colors.dart';
 import '../theme/app_strings.dart';
 import '../theme/app_theme.dart';
@@ -23,8 +22,9 @@ import '../widgets/mobile_nav_scope.dart';
 import '../widgets/mobile_ui.dart';
 import '../widgets/task_card.dart';
 
+// Native button themes own their material, primary colors and renderer.
 ButtonStyle _queueActionStyle(ColorScheme scheme, {bool emphasized = false}) =>
-    AppControlStyle.buttonStyle(scheme, emphasized: emphasized).copyWith(
+    ButtonStyle(
       foregroundColor: emphasized
           ? null
           : WidgetStateProperty.resolveWith(
@@ -372,9 +372,10 @@ class _QueuePageState extends State<QueuePage> with WidgetsBindingObserver {
                     ?.copyWith(color: scheme.onSurfaceVariant),
               ),
               const SizedBox(height: 20),
-              TextButton.icon(
+              FilledButton.icon(
+                key: const ValueKey('queue-empty-projects'),
                 onPressed: () => context.read<AppState>().selectNav(0),
-                style: _queueActionStyle(scheme),
+                style: _queueActionStyle(scheme, emphasized: true),
                 icon: const AppIcon(Icons.video_library_outlined, size: 18),
                 label: Text(s.isZh ? '前往项目' : 'Go to Projects'),
               ),

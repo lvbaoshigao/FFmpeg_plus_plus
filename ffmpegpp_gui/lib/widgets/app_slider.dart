@@ -12,7 +12,7 @@ import 'polygon_morph_loader.dart';
 // bubbles, RTL and final-value callbacks. Vendor 1.17.3 GlassSlider commits its
 // controlled widget.value on drag end and lacks native arrow-key actions, so
 // substituting it would break editors that only persist their final value.
-// Tracks are opaque input wells; content controls never sample the wallpaper.
+// Tracks share the input theme; glass uses a shallow wash over its parent material.
 
 /// Shared capsule height for sliders and measured progress.
 const double kAppTrackHeight = 16;
@@ -27,11 +27,10 @@ const double _kDonutThumbRadius = 8.5;
 const double _kDonutThumbStrokeWidth = 3;
 const int _kIndeterminateDurationMs = 1800;
 
-/// Opaque, neutral track shared by sliders and progress bars.
+/// Neutral input track shared by sliders and progress bars.
 ///
-/// The historical public name is retained for API compatibility. Card glass and
-/// tint preferences still affect floating surfaces; input tracks stay solid so
-/// their contrast is independent of wallpaper, motion and transparency settings.
+/// The historical public name is retained for API compatibility. Fill follows
+/// the shared input theme, with an opaque high-contrast fallback.
 class AppTrackGlass extends StatelessWidget {
   const AppTrackGlass({super.key, required this.height, this.radius});
 
@@ -47,7 +46,10 @@ class AppTrackGlass extends StatelessWidget {
       width: double.infinity,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: AppDesignTokens.input(scheme.brightness),
+          color: highContrast
+              ? AppDesignTokens.input(scheme.brightness)
+              : Theme.of(context).inputDecorationTheme.fillColor ??
+                    AppDesignTokens.input(scheme.brightness),
           borderRadius: radius ?? BorderRadius.circular(height / 2),
           border: Border.all(
             color: AppDesignTokens.separator(
@@ -598,9 +600,10 @@ class _AppSliderState extends State<AppSlider>
       _shown = to;
       return;
     }
-    _valueTween = Tween<double>(begin: _shown, end: to).animate(
-      _valueController.drive(CurveTween(curve: Curves.easeOutCubic)),
-    );
+    _valueTween = Tween<double>(
+      begin: _shown,
+      end: to,
+    ).animate(_valueController.drive(CurveTween(curve: Curves.easeOutCubic)));
     _valueController.forward(from: 0);
   }
 
@@ -613,7 +616,10 @@ class _AppSliderState extends State<AppSlider>
   @override
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    final Color accent = widget.color ?? scheme.primary;
+    final Color accent =
+        widget.color ??
+        SliderTheme.of(context).activeTrackColor ??
+        scheme.primary;
     final double trackHeight = widget.compact
         ? kAppCompactTrackHeight
         : kAppTrackHeight;
@@ -760,7 +766,10 @@ class _AppRangeSliderState extends State<AppRangeSlider> {
   @override
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    final Color accent = widget.color ?? scheme.primary;
+    final Color accent =
+        widget.color ??
+        SliderTheme.of(context).activeTrackColor ??
+        scheme.primary;
     final double trackHeight = widget.compact
         ? kAppCompactTrackHeight
         : kAppTrackHeight;
@@ -846,7 +855,7 @@ class AppCircularProgressIndicator extends StatelessWidget {
   @override
   Widget build(BuildContext context) => PolygonMorphLoader(
     size: 36,
-    color: color,
+    color: color ?? ProgressIndicatorTheme.of(context).color,
     semanticsLabel: semanticsLabel,
   );
 }
@@ -884,7 +893,8 @@ class AppProgressBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    final Color barColor = color ?? scheme.primary;
+    final Color barColor =
+        color ?? ProgressIndicatorTheme.of(context).color ?? scheme.primary;
     final Color thumbColor = neutralGray(scheme.onSurface);
     final double? v = value;
     final Color? trackColor = backgroundColor;

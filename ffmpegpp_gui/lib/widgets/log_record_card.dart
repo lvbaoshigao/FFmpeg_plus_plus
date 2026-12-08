@@ -3,10 +3,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/log_entry.dart';
 import '../services/log_view.dart';
-import 'app_card.dart';
+import '../theme/app_control_style.dart';
+import 'app_icon.dart';
 
-/// Compact summary with explicit selection and access to the original records.
-class LogRecordCard extends StatelessWidget {
+/// A scan-friendly log row. Full text is revealed explicitly, never discarded.
+class LogRecordCard extends StatefulWidget {
   const LogRecordCard({
     super.key,
     required this.group,
@@ -37,158 +38,213 @@ class LogRecordCard extends StatelessWidget {
   final bool compact;
   final String? fontFamily;
 
-  /// The page supplies its preset; standalone previews keep a solid fallback.
+  /// Retained for callers; rows intentionally share the page's reading surface.
   final String? style;
+
+  @override
+  State<LogRecordCard> createState() => _LogRecordCardState();
+}
+
+class _LogRecordCardState extends State<LogRecordCard> {
+  bool _expanded = false;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final entry = group.latest;
-    final timestamp = logTimestamp(entry.timestamp);
-    final timeLabel = timestamp.substring(
-      0,
-      MediaQuery.textScalerOf(context).scale(12) > 16 ? 5 : 8,
-    );
-    final countLabel = '×${group.count}';
+    final entry = widget.group.latest;
+    final time = logTimestamp(entry.timestamp);
+    final expandLabel = _expanded
+        ? (widget.zh ? '收起日志' : 'Collapse log')
+        : (widget.zh ? '展开日志' : 'Expand log');
     final textStyle =
         (Theme.of(context).textTheme.bodyMedium ?? const TextStyle()).copyWith(
-          fontSize: compact ? 13 : 12,
+          fontSize: 13,
           height: 1.4,
-          fontFamily: fontFamily,
-          fontWeight: FontWeight.w400,
-          letterSpacing: 0,
-          color: scheme.onSurface,
+          fontFamily: widget.fontFamily,
+          color: entry.category == 'error' ? scheme.error : scheme.onSurface,
         );
     final metadataStyle = textStyle.copyWith(
       fontSize: 12,
-      height: 1.3,
       color: scheme.onSurfaceVariant,
     );
-    final activeSelection = selectionMode && selected;
-    final surface = activeSelection
-        ? scheme.surfaceContainerHigh
-        : scheme.surfaceContainerLow;
-    final card = Material(
-      color: style == null
-          ? surface
-          : activeSelection
-          ? scheme.primary.withValues(alpha: 0.06)
-          : Colors.transparent,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(
-          color: activeSelection ? scheme.outline : scheme.outlineVariant,
-          width: activeSelection ? 1.5 : 0.7,
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Semantics(
-        hint: selectionMode
-            ? (zh ? '点击选择日志，长按复制' : 'Select log; long press to copy')
-            : (zh ? '点击查看完整日志，长按复制' : 'Open full log; long press to copy'),
-        child: InkWell(
-          onTap: selectionMode ? onSelect : onDetails,
-          onLongPress: onCopy,
-          child: Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 4, 8),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsetsDirectional.only(top: 6, end: 4),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Tooltip(
-                          message: group.count > 1
-                              ? '${group.first.timestamp.toIso8601String()} – ${entry.timestamp.toIso8601String()}'
-                              : entry.timestamp.toIso8601String(),
-                          child: Text.rich(
-                            key: const ValueKey('log-record-metadata'),
-                            TextSpan(
-                              children: [
-                                TextSpan(
-                                  text: categoryLabel,
-                                  style: TextStyle(
-                                    color: categoryColor,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                                TextSpan(text: ' · $timeLabel'),
-                                if (group.count > 1)
-                                  TextSpan(text: ' · $countLabel'),
-                              ],
-                            ),
-                            style: metadataStyle,
-                          ),
-                        ),
-                        if (entry.source != null)
-                          Text(
-                            entry.source!,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: metadataStyle,
-                          ),
-                        const SizedBox(height: 2),
-                        Text(
-                          entry.message,
-                          key: const ValueKey('log-record-message'),
-                          maxLines: compact ? 5 : 8,
-                          overflow: TextOverflow.ellipsis,
-                          style: textStyle.copyWith(
-                            color: entry.category == 'error'
-                                ? scheme.error
-                                : scheme.onSurface,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                if (selectionMode)
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Tooltip(
-                        message: selected
-                            ? (zh ? '取消选择日志' : 'Deselect log')
-                            : (zh ? '选择日志' : 'Select log'),
-                        child: SizedBox(
-                          width: 48,
-                          height: 48,
-                          child: Checkbox(
-                            value: selected
-                                ? true
-                                : partiallySelected
-                                ? null
-                                : false,
-                            tristate: true,
-                            onChanged: (_) => onSelect(),
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: zh ? '查看完整日志' : 'View full log',
-                        onPressed: onDetails,
-                        icon: const Icon(Icons.open_in_new, size: 18),
-                      ),
-                    ],
-                  ),
-              ],
+    final metadata = Tooltip(
+      message: widget.group.count > 1
+          ? '${widget.group.first.timestamp.toIso8601String()} – ${entry.timestamp.toIso8601String()}'
+          : entry.timestamp.toIso8601String(),
+      child: Text.rich(
+        key: const ValueKey('log-record-metadata'),
+        TextSpan(
+          children: [
+            TextSpan(
+              text: widget.categoryLabel,
+              style: TextStyle(
+                color: widget.categoryColor,
+                fontWeight: FontWeight.w600,
+              ),
             ),
+            TextSpan(text: ' · ${time.substring(0, 8)}'),
+            if (widget.group.count > 1)
+              TextSpan(text: ' · ×${widget.group.count}'),
+            if (entry.source != null) TextSpan(text: ' · ${entry.source}'),
+          ],
+        ),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: metadataStyle,
+      ),
+    );
+    void toggleExpanded() => setState(() => _expanded = !_expanded);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: widget.selectionMode && widget.selected
+            ? scheme.primary.withValues(alpha: 0.08)
+            : Colors.transparent,
+        border: Border(
+          bottom: BorderSide(
+            color: scheme.outlineVariant.withValues(alpha: 0.45),
           ),
         ),
       ),
-    );
-    return Align(
-      alignment: AlignmentDirectional.topStart,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1200),
-        child: style == null
-            ? card
-            : AppCard(style: style!, radius: 12, child: card),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Semantics(
+                  expanded: _expanded,
+                  hint: widget.selectionMode
+                      ? (widget.zh
+                            ? '选择日志，长按复制'
+                            : 'Select log; long press to copy')
+                      : (widget.zh
+                            ? '展开或收起日志，长按复制'
+                            : 'Expand or collapse log; long press to copy'),
+                  child: AppControl(
+                    onTap: widget.selectionMode
+                        ? widget.onSelect
+                        : toggleExpanded,
+                    onSecondaryTap: widget.onCopy,
+                    onLongPress: widget.onCopy,
+                    borderRadius: BorderRadius.circular(8),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            final wide =
+                                constraints.maxWidth >= 680 &&
+                                MediaQuery.textScalerOf(context).scale(13) <=
+                                    19.5;
+                            final message = Text(
+                              entry.message,
+                              key: const ValueKey('log-record-message'),
+                              maxLines: wide ? 1 : 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: textStyle,
+                            );
+                            if (wide) {
+                              return Row(
+                                children: [
+                                  SizedBox(width: 240, child: metadata),
+                                  const SizedBox(width: 16),
+                                  Expanded(child: message),
+                                ],
+                              );
+                            }
+                            return Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                metadata,
+                                const SizedBox(height: 4),
+                                message,
+                              ],
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (widget.selectionMode)
+                Tooltip(
+                  message: widget.selected
+                      ? (widget.zh ? '取消选择日志' : 'Deselect log')
+                      : (widget.zh ? '选择日志' : 'Select log'),
+                  child: SizedBox.square(
+                    dimension: 48,
+                    child: Checkbox(
+                      value: widget.selected
+                          ? true
+                          : widget.partiallySelected
+                          ? null
+                          : false,
+                      tristate: true,
+                      onChanged: (_) => widget.onSelect(),
+                    ),
+                  ),
+                ),
+              Semantics(
+                expanded: _expanded,
+                child: IconButton(
+                  tooltip: expandLabel,
+                  constraints: const BoxConstraints(
+                    minWidth: 44,
+                    minHeight: 44,
+                  ),
+                  onPressed: toggleExpanded,
+                  icon: AppIcon(
+                    _expanded ? Icons.expand_less : Icons.expand_more,
+                    size: 18,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (_expanded)
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(12, 0, 12, 8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ConstrainedBox(
+                    key: const ValueKey('log-record-expanded'),
+                    constraints: const BoxConstraints(maxHeight: 240),
+                    child: SingleChildScrollView(
+                      primary: false,
+                      child: SelectableText(
+                        formatLogEntry(entry),
+                        style: textStyle,
+                      ),
+                    ),
+                  ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      IconButton(
+                        tooltip: widget.zh ? '复制原始日志' : 'Copy original logs',
+                        onPressed: widget.onCopy,
+                        icon: const AppIcon(Icons.copy, size: 18),
+                      ),
+                      IconButton(
+                        tooltip: widget.zh ? '查看完整日志' : 'View full log',
+                        onPressed: widget.onDetails,
+                        icon: const AppIcon(Icons.open_in_new, size: 18),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }

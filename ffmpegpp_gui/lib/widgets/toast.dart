@@ -89,17 +89,21 @@ void showToast(
                   ToastType.warning => (Icons.warning_rounded, sem.warning),
                   ToastType.info => (Icons.info_rounded, sem.info),
                 };
+                final fontSize = mobile ? 17.0 : 13.0;
+                final firstLineHeight = media.textScaler.scale(fontSize) * 1.4;
+                final controlHeight = math.max(44.0, firstLineHeight + 16);
+                final messagePadding = (controlHeight - firstLineHeight) / 2;
                 final content = Semantics(
                   liveRegion: true,
                   container: true,
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 6, 6, 6),
+                    padding: const EdgeInsetsDirectional.fromSTEB(16, 6, 6, 6),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Padding(
-                          padding: const EdgeInsets.only(top: 12),
+                        SizedBox(
+                          height: controlHeight,
                           child: ExcludeSemantics(
                             child: Icon(icon, size: 20, color: color),
                           ),
@@ -107,11 +111,14 @@ void showToast(
                         const SizedBox(width: 10),
                         Flexible(
                           child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            padding: EdgeInsets.symmetric(
+                              vertical: messagePadding,
+                            ),
                             child: _ToastMessage(
                               message: displayMessage,
                               style: TextStyle(
-                                fontSize: mobile ? 17 : 13,
+                                fontSize: fontSize,
+                                height: 1.4,
                                 color: scheme.onSurface,
                                 fontWeight: FontWeight.w500,
                               ),
@@ -122,9 +129,9 @@ void showToast(
                         IconButton(
                           key: const ValueKey('app-toast-dismiss'),
                           tooltip: language == 'zh' ? '关闭' : 'Close',
-                          constraints: const BoxConstraints(
+                          constraints: BoxConstraints(
                             minWidth: 44,
-                            minHeight: 44,
+                            minHeight: controlHeight,
                           ),
                           onPressed: dismiss,
                           icon: Icon(

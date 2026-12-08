@@ -91,52 +91,17 @@ class AppTheme {
     required int seedColor,
     required int? dynamicSeed,
     required bool useThemeColor,
-  }) {
-    final accent = ColorScheme.fromSeed(
-      seedColor: Color(
-        useThemeColor ? (dynamicSeed ?? seedColor) : defaultSeedColor,
-      ),
-      brightness: brightness,
-      dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot,
-    );
-    if (useThemeColor) return accent;
-
-    // 关闭的是自定义/动态主题色，不是操作与选中态的颜色。强调色回退到
-    // 应用默认配色；只让表面、正文与描边保持中性，避免整站（含节点编辑器）
-    // 被 monochrome 一起去色。保留成对的 on* 与 fixed 色，确保控件对比度。
-    final neutral = ColorScheme.fromSeed(
-      seedColor: const Color(0xFF777777),
-      brightness: brightness,
-      dynamicSchemeVariant: DynamicSchemeVariant.monochrome,
-    );
-    return neutral.copyWith(
-      primary: accent.primary,
-      onPrimary: accent.onPrimary,
-      primaryContainer: accent.primaryContainer,
-      onPrimaryContainer: accent.onPrimaryContainer,
-      primaryFixed: accent.primaryFixed,
-      primaryFixedDim: accent.primaryFixedDim,
-      onPrimaryFixed: accent.onPrimaryFixed,
-      onPrimaryFixedVariant: accent.onPrimaryFixedVariant,
-      secondary: accent.secondary,
-      onSecondary: accent.onSecondary,
-      secondaryContainer: accent.secondaryContainer,
-      onSecondaryContainer: accent.onSecondaryContainer,
-      secondaryFixed: accent.secondaryFixed,
-      secondaryFixedDim: accent.secondaryFixedDim,
-      onSecondaryFixed: accent.onSecondaryFixed,
-      onSecondaryFixedVariant: accent.onSecondaryFixedVariant,
-      tertiary: accent.tertiary,
-      onTertiary: accent.onTertiary,
-      tertiaryContainer: accent.tertiaryContainer,
-      onTertiaryContainer: accent.onTertiaryContainer,
-      tertiaryFixed: accent.tertiaryFixed,
-      tertiaryFixedDim: accent.tertiaryFixedDim,
-      onTertiaryFixed: accent.onTertiaryFixed,
-      onTertiaryFixedVariant: accent.onTertiaryFixedVariant,
-      inversePrimary: accent.inversePrimary,
-    );
-  }
+  }) => ColorScheme.fromSeed(
+    seedColor: useThemeColor
+        ? Color(dynamicSeed ?? seedColor)
+        : const Color(0xFF777777),
+    brightness: brightness,
+    // Turning off accent color must also neutralize selections and focus.
+    // Restoring the default seed here made glass controls permanently blue.
+    dynamicSchemeVariant: useThemeColor
+        ? DynamicSchemeVariant.tonalSpot
+        : DynamicSchemeVariant.monochrome,
+  );
 
   static ThemeData _build(
     ColorScheme scheme,
@@ -148,7 +113,18 @@ class AppTheme {
     bool useThemeColor = true,
   }) {
     scheme = AppDesignTokens.applySurfaces(scheme);
-    final glassControls = AppSurfaceTheme.normalize(glassEffect) == 'liquid';
+    final glassControls = AppSurfaceTheme(effect: glassEffect).isTranslucent;
+    // Glass takes its color from the scene. Ordinary input, focus and state
+    // controls remain monochrome; prominent actions and content may use accent.
+    final controlScheme = glassControls
+        ? AppDesignTokens.applySurfaces(
+            ColorScheme.fromSeed(
+              seedColor: const Color(0xFF777777),
+              brightness: scheme.brightness,
+              dynamicSchemeVariant: DynamicSchemeVariant.monochrome,
+            ),
+          )
+        : scheme;
     final menuSurface =
         useThemeColor && AppSurfaceTheme.normalize(glassEffect) == 'theme'
         ? AppDesignTokens.menuSurface(scheme)
@@ -236,12 +212,14 @@ class AppTheme {
 
     final inputTheme = InputDecorationTheme(
       filled: true,
-      fillColor: AppDesignTokens.input(scheme.brightness),
+      fillColor: glassControls
+          ? AppControlStyle.surface(scheme, glass: true)
+          : AppDesignTokens.input(scheme.brightness),
       constraints: const BoxConstraints(minHeight: minimumControl),
       hintStyle: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
       labelStyle: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
       floatingLabelStyle: TextStyle(
-        color: scheme.primary,
+        color: controlScheme.primary,
         fontWeight: FontWeight.w500,
       ),
       border: OutlineInputBorder(
@@ -257,7 +235,7 @@ class AppTheme {
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
-        borderSide: BorderSide(color: scheme.primary, width: 2),
+        borderSide: BorderSide(color: controlScheme.primary, width: 2),
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
@@ -293,6 +271,11 @@ class AppTheme {
       useMaterial3: true,
       adaptations: const [AppSwitchThemeAdaptation()],
       colorScheme: scheme,
+      // RawChip paints its state fill using Ink above a default canvas Material.
+      // Keep that host transparent on glass so it cannot restore an opaque tile.
+      canvasColor: glassControls
+          ? Colors.transparent
+          : scheme.surfaceContainerLow,
       visualDensity: VisualDensity.standard,
       materialTapTargetSize: targetSize,
       // The context-aware AppPressTheme wrapper adds reduced-motion/high-contrast
@@ -301,7 +284,12 @@ class AppTheme {
       splashColor: AppPressFeedback.splashColor(scheme),
       highlightColor: Colors.transparent,
       hoverColor: scheme.onSurface.withValues(alpha: 0.045),
-      focusColor: scheme.primary.withValues(alpha: 0.14),
+      focusColor: controlScheme.primary.withValues(alpha: 0.14),
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: controlScheme.primary,
+        selectionColor: controlScheme.primary.withValues(alpha: 0.22),
+        selectionHandleColor: controlScheme.primary,
+      ),
       // Apple 平台使用原生 Cupertino；其他平台共用横向进入与旧页视差。
       //
       // 之前用 framework 的 PredictiveBackPageTransitionsBuilder，它非手势时委托
@@ -339,6 +327,14 @@ class AppTheme {
           ? fontFamily
           : null,
       checkboxTheme: CheckboxThemeData(
+        fillColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.disabled)
+              ? null
+              : states.contains(WidgetState.selected)
+              ? controlScheme.primary
+              : Colors.transparent,
+        ),
+        checkColor: WidgetStatePropertyAll(controlScheme.onPrimary),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
         side: BorderSide(color: scheme.outline, width: 1.5),
       ),
@@ -347,11 +343,11 @@ class AppTheme {
           (states) => states.contains(WidgetState.disabled)
               ? scheme.onSurface.withAlpha(90)
               : states.contains(WidgetState.selected)
-              ? scheme.primary
+              ? controlScheme.primary
               : scheme.outline,
         ),
       ),
-      switchTheme: appSwitchThemeFor(scheme),
+      switchTheme: appSwitchThemeFor(controlScheme),
       chipTheme: ChipThemeData(
         shape: AppControlStyle.chipShape(scheme, glass: glassControls),
         side: WidgetStateBorderSide.resolveWith(
@@ -485,9 +481,9 @@ class AppTheme {
       // 规格定义在唯一来源 widgets/app_slider.dart（轨道高 6、两端半圆、主题色滑块
       // + activationAnimation 驱动的按下放大与光晕），显式使用 AppSlider 的地方
       // 与这里完全同源，因此全应用滑动条外观一致。
-      sliderTheme: appSliderThemeFor(scheme),
+      sliderTheme: appSliderThemeFor(controlScheme),
       progressIndicatorTheme: ProgressIndicatorThemeData(
-        color: scheme.primary,
+        color: controlScheme.primary,
         linearTrackColor: scheme.surfaceContainerHighest,
         linearMinHeight: 8,
         // 两端大圆角（高度 8 → 半径 4 = 半圆端）

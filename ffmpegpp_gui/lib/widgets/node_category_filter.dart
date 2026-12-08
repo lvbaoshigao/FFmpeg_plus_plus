@@ -1,12 +1,15 @@
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassAccessibilityData;
 import 'package:material_ui/material_ui.dart';
 
 import '../models/node_picker_options.dart';
 import '../platform/app_platform.dart';
+import '../theme/app_accent_surface.dart';
 import '../theme/app_control_style.dart';
-import '../theme/app_neutral_surface.dart';
+import '../theme/app_surface_style.dart';
 
 /// Compact, exclusive categories shared by the editor's element panels.
-/// Opaque neutral fills keep labels readable when a wallpaper shows behind them.
+/// Categories share the active control material and selection treatment.
 class NodeCategoryFilter extends StatelessWidget {
   const NodeCategoryFilter({
     super.key,
@@ -28,11 +31,12 @@ class NodeCategoryFilter extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final dark = scheme.brightness == Brightness.dark;
     final highContrast = MediaQuery.highContrastOf(context);
-    final base = dark
-        ? AppNeutralSurface.darkCard
-        : AppNeutralSurface.lightBackground;
+    final glass =
+        AppSurfaceTheme.of(context).isTranslucent &&
+        !highContrast &&
+        !GlassAccessibilityData.of(context).reduceTransparency;
+    final accent = AppAccentSurface.fromScheme(scheme, glass: glass);
     return FocusTraversalGroup(
       child: LayoutBuilder(
         builder: (context, constraints) => Wrap(
@@ -69,24 +73,24 @@ class NodeCategoryFilter extends StatelessWidget {
                     labelStyle: TextStyle(
                       fontSize: dense ? 12 : 13,
                       fontWeight: FontWeight.w500,
-                      color: value == category
-                          ? scheme.primary
-                          : highContrast
+                      color: value == category || highContrast
                           ? scheme.onSurface
                           : scheme.onSurfaceVariant,
                     ),
                     color: WidgetStateProperty.resolveWith((states) {
-                      var tint = states.contains(WidgetState.selected)
-                          ? (dark ? 0.14 : 0.09)
-                          : 0.0;
+                      var tint = 0.0;
                       if (states.contains(WidgetState.pressed)) {
                         tint += 0.08;
                       } else if (states.contains(WidgetState.hovered)) {
                         tint += 0.04;
                       }
                       return Color.alphaBlend(
-                        scheme.primary.withValues(alpha: tint),
-                        base,
+                        scheme.onSurface.withValues(alpha: tint),
+                        AppControlStyle.surface(
+                          scheme,
+                          selected: states.contains(WidgetState.selected),
+                          glass: glass,
+                        ),
                       );
                     }),
                     side: WidgetStateBorderSide.resolveWith((states) {
@@ -97,7 +101,7 @@ class NodeCategoryFilter extends StatelessWidget {
                             : highContrast
                             ? scheme.onSurface
                             : states.contains(WidgetState.selected)
-                            ? scheme.primary.withValues(alpha: 0.6)
+                            ? accent.border
                             : scheme.outline.withValues(alpha: 0.32),
                         // Ink includes the border in its layout padding. Keep
                         // the width stable as selection and focus move between
@@ -105,7 +109,7 @@ class NodeCategoryFilter extends StatelessWidget {
                         width: 1.5,
                       );
                     }),
-                    shape: AppControlStyle.chipShape(scheme),
+                    shape: AppControlStyle.chipShape(scheme, glass: glass),
                     padding: EdgeInsets.symmetric(
                       horizontal: dense ? 10 : 12,
                       vertical: 4,

@@ -26,6 +26,7 @@ import '../widgets/app_alert_dialog.dart';
 import '../widgets/app_card.dart';
 import '../widgets/app_icon.dart';
 import '../widgets/app_slider.dart';
+import '../widgets/config_library_mode_selector.dart';
 import '../widgets/fppx_password.dart';
 import '../widgets/glass_panel.dart';
 import '../widgets/liquid_glass_mobile_nav.dart';
@@ -1782,11 +1783,10 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
   }
 
   /// 紧凑态第二行的文字按钮：导入 / 新建节点配置。
-  /// 与项目页 `_buildMobileActions` 同一套 TextButton 规格（高 48、水平 12），
+  /// 导入使用次要描边按钮，与新建配置的主要动作区分，最小触达高度保持 44。
   /// 主 CTA 与项目页「添加文件」使用同一实体按钮层级。
   List<Widget> _buildCompactDesktopActions(ColorScheme scheme, bool zh) {
-    final secondaryStyle = TextButton.styleFrom(
-      foregroundColor: scheme.onSurface,
+    final secondaryStyle = OutlinedButton.styleFrom(
       minimumSize: const Size(0, 44),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
     );
@@ -1797,7 +1797,7 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
         label: zh ? '新建配置' : 'New Config',
         onTap: _newConfig,
       ),
-      TextButton.icon(
+      OutlinedButton.icon(
         key: const ValueKey('configs_import_fppx'),
         onPressed: _importFppx,
         style: secondaryStyle,
@@ -1829,39 +1829,21 @@ class _ConfigLibraryPageState extends State<ConfigLibraryPage> {
     );
   }
 
-  /// 标签切换器：节点编辑器 / 快捷配置，各自带数量角标。
-  /// 统一改用 [MobileSegmentedPills]（玻璃药丸外壳 + 主题色滑动指示器），
-  /// 不再本页自绘 LayoutBuilder + Stack + AnimatedPositioned。
+  /// Desktop modes occupy one continuous pill across the content width.
   Widget _buildTabSelector(
     ColorScheme scheme,
     bool zh, {
     bool compact = false,
-  }) {
-    return MobileSegmentedPills(
-      tabs: [
-        MobilePillTab(
-          zh ? '节点编辑器' : 'Node Editor',
-          icon: Icons.account_tree,
-          badge: '${_configs.length}',
-        ),
-        MobilePillTab(
-          zh ? '快捷配置' : 'Quick Config',
-          icon: Icons.bolt,
-          badge: '${_quickConfigs.length}',
-        ),
-      ],
-      selectedIndex: _tabIndex,
-      onSelected: (i) => setState(() => _tabIndex = i),
-      // 紧凑态顶栏第二行已经是贴边的文字按钮（左右各 8），分段控件跟着收到 8：
-      // 两条内容左边缘对齐，不会出现「按钮在 8、标签在 16」的错位。
-      margin: EdgeInsets.fromLTRB(
-        isMobilePlatform || compact ? 8 : 16,
-        compact ? 8 : 12,
-        isMobilePlatform || compact ? 8 : 16,
-        6,
-      ),
-    );
-  }
+  }) => ConfigLibraryModeSelector(
+    selectedIndex: _tabIndex,
+    nodeCount: _configs.length,
+    quickCount: _quickConfigs.length,
+    zh: zh,
+    onSelected: (i) => setState(() => _tabIndex = i),
+    margin: EdgeInsets.fromLTRB(
+      compact ? 8 : 16, compact ? 8 : 12, compact ? 8 : 16, 6,
+    ),
+  );
 
   /// 紧凑标签切换器贴近底部，并按左右手偏好靠边；仍复用主导航的液态玻璃栏。
   Widget _buildMobileTabSelector(BuildContext context, bool zh) {

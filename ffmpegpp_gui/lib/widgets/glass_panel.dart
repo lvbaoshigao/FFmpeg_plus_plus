@@ -128,7 +128,13 @@ class GlassPanel extends StatelessWidget {
     final br = BorderRadius.circular(panelRadius);
     final content = glass.InheritedGlassSurfaceStyle(
       surfaceStyle: glass.GlassSurfaceStyle.solid,
-      child: Material(type: MaterialType.transparency, child: child),
+      child: Builder(
+        builder: (context) => Material(
+          type: MaterialType.transparency,
+          textStyle: DefaultTextStyle.of(context).style,
+          child: child,
+        ),
+      ),
     );
 
     if (!glassRequested || !glassEffect || opaqueFallback) {

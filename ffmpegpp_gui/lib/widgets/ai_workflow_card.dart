@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'ai_workflow_content.dart';
-import 'app_card.dart';
 
 /// Keeps final output visible independently of expandable generation details.
 class AiWorkflowCard extends StatefulWidget {
@@ -17,6 +16,8 @@ class AiWorkflowCard extends StatefulWidget {
   final String summary;
   final Widget process;
   final Widget answer;
+
+  /// Compatibility hint; the chat host owns the reading material.
   final String style;
 
   @override
@@ -25,14 +26,25 @@ class AiWorkflowCard extends StatefulWidget {
 
 class _AiWorkflowCardState extends State<AiWorkflowCard> {
   @override
-  Widget build(BuildContext context) => AppCard(
-    style: widget.style,
-    padding: const EdgeInsets.all(12),
-    child: AiWorkflowContent(
-      active: widget.active,
-      summary: widget.summary,
-      process: widget.process,
-      answer: widget.answer,
+  Widget build(BuildContext context) => Material(
+    // The chat already supplies a reading surface. Another AppCard inherits
+    // solid content style and would hide the selected glass behind every answer.
+    type: MaterialType.transparency,
+    textStyle: DefaultTextStyle.of(context).style,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(16),
+      side: BorderSide(
+        color: Theme.of(context).colorScheme.outlineVariant.withAlpha(100),
+      ),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: AiWorkflowContent(
+        active: widget.active,
+        summary: widget.summary,
+        process: widget.process,
+        answer: widget.answer,
+      ),
     ),
   );
 }

@@ -16,8 +16,8 @@ import '../theme/app_surface_style.dart';
 import '../theme/app_text_scale.dart';
 import '../theme/mobile_visual_theme.dart';
 import 'app_icon.dart';
-import 'app_menu_transition.dart';
 import 'app_menu_morph_surface.dart';
+import 'app_menu_transition.dart';
 import 'liquid_glass_fallback.dart';
 import 'mobile_bottom_nav.dart' show appNavigationGlassSettingsOf;
 
@@ -134,19 +134,20 @@ Widget optionMenuPanel({
     final neutral = MobileVisualTheme.of(context).enabled || style == 'gray'
         ? AppNeutralSurface.cardHigh(scheme.brightness)
         : AppDesignTokens.content(scheme.brightness);
-    final tint = glassRequested && palette.themed && palette.follow
-        ? Color.lerp(neutral, AppDesignTokens.menuSurface(scheme), 0.08)!
+    final tint =
+        palette.themed &&
+            (style == 'theme' || (glassRequested && palette.follow))
+        ? AppDesignTokens.menuSurface(scheme)
+        : liquid
+        ? AppDesignTokens.liquidGlassBase(scheme, neutral)
         : neutral;
-    // A neutral regular material keeps context visible. Bound opacity by the
-    // actual label contrast over both backdrop extremes, not by a near-solid film.
-    final density = frosted ? (dark ? 0.84 : 0.86) : (dark ? 0.76 : 0.74);
+    // The menu samples the actual page, with a regular reading wash and local
+    // text protection. A worst-case full-screen contrast film made every
+    // material look like the same opaque black popup. Accessibility stays solid.
+    final density = frosted ? (dark ? 0.64 : 0.76) : (dark ? 0.50 : 0.64);
     final fill = glassRequested && !effectsReduced
-        ? _readableMenuFill(
-            tint,
-            scheme.onSurfaceVariant,
-            density * tuning.tintScale,
-          )
-        : tint.withAlpha(255);
+        ? tint.withValues(alpha: (density * tuning.tintScale).clamp(0.35, 0.90))
+        : (opaqueFallback ? neutral : tint).withAlpha(255);
     final menuRadius = _effectiveMenuRadius(context, appearance, radius);
     final corners = BorderRadius.circular(menuRadius);
     final border = BorderSide(
@@ -158,7 +159,22 @@ Widget optionMenuPanel({
     final foreground = Opacity(
       key: const ValueKey('app-menu-foreground'),
       opacity: AppMenuRevealScope.contentOpacityOf(context),
-      child: child,
+      child: DefaultTextStyle.merge(
+        style: TextStyle(
+          shadows: glassRequested && !effectsReduced
+              ? [
+                  Shadow(
+                    color: dark
+                        ? const Color(0xB3000000)
+                        : const Color(0xCCFFFFFF),
+                    blurRadius: 3,
+                    offset: const Offset(0, 0.5),
+                  ),
+                ]
+              : const [],
+        ),
+        child: child,
+      ),
     );
     final sigma = glassRequested && !effectsReduced && liveGlass
         ? tunedGlassSigma(frosted ? 18 : 12, tuning)
@@ -229,26 +245,6 @@ Widget optionMenuPanel({
     );
   },
 );
-
-// Keep AA label contrast over both extreme backdrop luminances.
-Color _readableMenuFill(Color tint, Color label, double opacity) {
-  double contrast(Color a, Color b) {
-    final x = a.computeLuminance();
-    final y = b.computeLuminance();
-    return (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05);
-  }
-
-  var alpha = opacity.clamp(0.0, 1.0);
-  while (alpha < 1) {
-    final film = tint.withValues(alpha: alpha);
-    if (contrast(label, Color.alphaBlend(film, Colors.white)) >= 4.5 &&
-        contrast(label, Color.alphaBlend(film, Colors.black)) >= 4.5) {
-      return film;
-    }
-    alpha = math.min(1.0, alpha + 0.01);
-  }
-  return tint.withAlpha(255);
-}
 
 TextStyle _menuSubtitleStyle(BuildContext context) => TextStyle(
   fontSize: isMobilePlatform ? 12 : 11.5,
@@ -924,8 +920,6 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
     return box is RenderBox && box.hasSize ? box : null;
   }
 
-  String _dropdownAppearance = 'theme';
-
   /// 键盘高亮项下标（null = 还没开始键盘导航，例如纯鼠标打开）。
   int? _highlightIndex;
 
@@ -1267,15 +1261,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
 
   @override
   Widget build(BuildContext context) {
-    // 只订阅真正影响渲染的那个字段。
-    //
-    // 旧写法 `context.watch<AppState?>()` 是全量订阅：选中一项 -> onChanged ->
-    // updateConfig -> notifyListeners，触发器与已经在场的浮层会一起重建，
-    // 玻璃表面跟着重新采样 —— 视觉上就是「点一下闪一下」。
-    final defaultAppearance = AppSurfaceTheme.of(context).menuAppearance;
-    _dropdownAppearance = context.select<AppState?, String>(
-      (s) => s?.config.dropdownAppearance ?? defaultAppearance,
-    );
+    // The active Theme owns the menu material, including live theme changes.
     // 「字体大小的调整不要应用于选项文字」（用户要求）：下拉按钮与分段药丸的宽度
     // 是固定的（设置页 _kMenuWidth = 116），字号一大框内文字就只剩省略号，
     // 而且「选中了什么」本身也会被字号变化搅乱。整棵控件退回到「只跟系统字号」：
@@ -1297,13 +1283,14 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
       widget.triggerHeight,
       AppDesignTokens.minimumTouchTarget,
     );
-    final trigger = BoxDecoration(
+    final triggerDecoration = BoxDecoration(
       color: triggerColor,
       borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.5)),
     );
 
     if (!widget.expandable) {
-      return _buildSegments(context, trigger, minimumHeight);
+      return _buildSegments(context, triggerDecoration, minimumHeight);
     }
 
     // ── 按钮 + 浮层选项列表 ──
@@ -1354,6 +1341,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
                         : null,
                     canRequestFocus: widget.enabled && widget.items.isNotEmpty,
                     child: Container(
+                      decoration: triggerDecoration,
                       constraints: BoxConstraints(
                         minHeight: minimumHeight,
                         minWidth: isMobilePlatform
@@ -1489,7 +1477,8 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
         );
         // The library owns the transient lifted lens for simple short choices.
         // Rich/disabled options and accessibility layouts retain the mature path.
-        if (fits &&
+        if (AppSurfaceTheme.of(context).style == 'liquid' &&
+            fits &&
             plainOptions &&
             widget.enabled &&
             widget.items.length >= 2 &&
@@ -1508,7 +1497,11 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
               borderRadius: AppDesignTokens.controlRadius,
               indicatorBorderRadius: AppDesignTokens.controlRadius - 2,
               backgroundColor: decoration.color,
-              indicatorColor: AppDesignTokens.content(scheme.brightness),
+              indicatorColor: AppControlStyle.surface(
+                scheme,
+                selected: true,
+                glass: true,
+              ),
               activeSelectedColor: scheme.onSurface,
               selectedTextStyle: TextStyle(
                 fontSize: 12,
@@ -1538,6 +1531,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
           );
         }
         return Container(
+          constraints: BoxConstraints(minHeight: minimumHeight),
           decoration: decoration,
           padding: const EdgeInsets.all(3),
           child: fits
@@ -1579,7 +1573,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
       selectedIndex: _selectedIndex(widget.items),
     );
     // Trigger width expresses its selected value, not the menu's content.
-    // A full-width form must not inflate a short list to a 220px platter.
+    // A wide form control must not inflate a short list to a 220px platter.
     final desired = math.max(widget.searchable ? 200.0 : 44.0, contentWidth);
     return math.min(desired, math.min(360.0, maxWidth));
   }
@@ -1650,7 +1644,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
     );
     final appearance = MediaQuery.highContrastOf(overlayContext)
         ? 'theme'
-        : _dropdownAppearance;
+        : AppSurfaceTheme.of(overlayContext).menuAppearance;
     final menuRadius = _effectiveMenuRadius(
       overlayContext,
       appearance,
@@ -1785,7 +1779,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
         decoration: InputDecoration(
           isDense: true,
           filled: true,
-          fillColor: AppDesignTokens.input(scheme.brightness),
+          fillColor: scheme.onSurface.withValues(alpha: 0.05),
           hintText: widget.searchHint ?? '搜索',
           hintStyle: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
           prefixIcon: AppIcon(
@@ -1875,6 +1869,13 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
             AppControl(
               appearance: AppControlAppearance.flat,
               borderRadius: BorderRadius.circular(10),
+              color: sel
+                  ? AppControlStyle.surface(
+                      scheme,
+                      selected: true,
+                      glass: AppSurfaceTheme.of(context).isTranslucent,
+                    )
+                  : Colors.transparent,
               selected: sel,
               onTap: widget.enabled ? () => _pick(it) : null,
               canRequestFocus: widget.enabled,
@@ -1912,7 +1913,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
                                 ),
                                 size: 14,
                                 color: sel
-                                    ? scheme.primary
+                                    ? scheme.onSurface
                                     : scheme.onSurfaceVariant,
                               ),
                       ),
@@ -2281,12 +2282,9 @@ class _ScaleMenuButtonState<T> extends State<ScaleMenuButton<T>>
       openUp ? 1 : -1,
     );
     final tuning = glassTuningOf(overlayContext);
-    final defaultAppearance = AppSurfaceTheme.of(overlayContext).menuAppearance;
     final appearance = MediaQuery.highContrastOf(overlayContext)
         ? 'theme'
-        : overlayContext.select<AppState?, String>(
-            (s) => s?.config.dropdownAppearance ?? defaultAppearance,
-          );
+        : AppSurfaceTheme.of(overlayContext).menuAppearance;
     final gpu = gpuGlassEnabledOf(overlayContext);
     final panel = optionMenuPanel(
       context: overlayContext,

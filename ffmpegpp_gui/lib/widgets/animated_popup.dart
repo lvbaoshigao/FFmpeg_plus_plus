@@ -4,10 +4,8 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show GlassAccessibilityData;
 import 'package:material_ui/material_ui.dart';
-import 'package:provider/provider.dart';
 
 import '../platform/app_platform.dart';
-import '../providers/app_state.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_surface_style.dart';
 import 'app_menu_transition.dart';
@@ -386,14 +384,9 @@ class _AnimatedMenuBody<T> extends StatelessWidget {
     final body = width != null
         ? SizedBox(width: width, child: list)
         : IntrinsicWidth(stepWidth: 1, child: list);
-    // 右键 / 更多菜单与下拉浮层共用同一套材质（设置 → 下拉菜单外观）：
-    // 选「液态 / 毛玻璃」时为着色玻璃菜单，「主题 / 灰色」仍是实色。
-    // All platforms share the saved dropdown appearance and accessibility
-    // fallback; desktop context menus must not silently force an opaque branch.
-    final fallbackAppearance = AppSurfaceTheme.of(context).menuAppearance;
-    final configuredAppearance = context.select<AppState?, String>(
-      (s) => s?.config.dropdownAppearance ?? fallbackAppearance,
-    );
+    // Context and action menus follow the active navigation preset, sharing
+    // dropdown materials and the same opaque accessibility fallback.
+    final configuredAppearance = AppSurfaceTheme.of(context).menuAppearance;
     final appearance =
         MediaQuery.highContrastOf(context) ||
             GlassAccessibilityData.of(context).reduceTransparency

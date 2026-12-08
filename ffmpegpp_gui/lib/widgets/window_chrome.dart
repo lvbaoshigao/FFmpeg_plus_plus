@@ -1,13 +1,10 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:provider/provider.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../platform/app_platform.dart';
-import '../providers/app_state.dart';
 import '../theme/app_control_style.dart';
-import 'app_card.dart';
 
 /// ════════════════════════════════════════════════════════════════════
 /// Linux 客户端修饰（CSD）统一实现
@@ -16,13 +13,13 @@ import 'app_card.dart';
 /// 背景：Linux 走无边框窗口（main.dart 里 [TitleBarStyle.hidden]），窗口的
 /// 拖动 / 缩放 / 最小化 / 最大化 / 关闭全部由 Flutter 自绘。此前主窗口
 /// （app.dart）、节点编辑器（pipeline_editor_page.dart）、容器详情
-/// （container_detail_page.dart）各写了一份几乎相同的 36px 玻璃标题栏，
+/// （container_detail_page.dart）各写了一份几乎相同的 36px 标题栏，
 /// 而**二级 / 三级全屏路由页**（设置子页、AI 配置子页、广告 / 致谢、
 /// 命令 / 日志……）沿用了主窗口的 Navigator，路由盖住主窗口标题栏后
 /// 整个页面既不能拖动也没有窗口按钮 —— 这就是「部分二级界面没有客户端修饰」。
 ///
 /// 本文件是全应用唯一实现：
-///  * [WindowChrome]  —— 给整页套上「顶部 36px 玻璃标题栏 + 四周缩放热区」，
+///  * [WindowChrome]  —— 给整页套上「顶部 36px 标题栏 + 四周缩放热区」，
 ///                       内容整体下移 36px，不会被标题栏盖住；
 ///  * [WindowChromeBar] —— 只渲染标题栏本身，供独立面板窗口这种用 Column
 ///                       自己排布内容、且 Windows/macOS 也要一条应用内
@@ -118,7 +115,7 @@ class _LinuxWindowFrameState extends State<LinuxWindowFrame>
 /// 把一个全屏页面包进 Linux 自绘窗口修饰里。
 ///
 /// * 非 Linux → 原样返回 [child]（Windows/macOS 系统标题栏、移动端无窗口）。
-/// * Linux → 顶部固定 [kWindowChromeHeight] 的玻璃标题栏 + 四边 6px 缩放热区，
+/// * Linux → 顶部固定 [kWindowChromeHeight] 的标题栏 + 四边 6px 缩放热区，
 ///   [child] 从标题栏下方开始布局（不会被标题栏遮挡）。
 ///
 /// [title] / [onBack] / [leading] / [trailing] 都是可选的：二级路由页通常
@@ -192,7 +189,7 @@ class WindowChrome extends StatelessWidget {
   }
 }
 
-/// 只渲染标题栏本身（36px 玻璃条 + 拖动区 + 窗口按钮）。
+/// 只渲染标题栏本身（36px 透明条 + 拖动区 + 窗口按钮）。
 ///
 /// 用在「内容用 Column 排布、标题栏作为第一行」的宿主（如独立面板窗口）：
 /// 它不负责给内容让位，也不包缩放热区，由宿主自行决定。
@@ -208,8 +205,8 @@ class WindowChromeBar extends StatefulWidget {
     this.inheritMaterial = false,
   });
 
-  /// A detached window owns one card material around its content and chrome.
-  /// In that scope the title bar only draws its separator and controls.
+  /// Retained for detached-window call sites. Window chrome always inherits
+  /// the existing background and draws only its separator and controls.
   final bool inheritMaterial;
 
   final Widget? title;
@@ -378,17 +375,9 @@ class _WindowChromeBarState extends State<WindowChromeBar> with WindowListener {
       ),
     );
 
-    if (widget.inheritMaterial) return bar;
-    // Use the same material contract as cards, including opacity, accessibility
-    // and the independent card-material preference. A window never adds a
-    // second solid title strip on top of its own reading surface.
-    final style = context.select<AppState, String>((s) => s.config.cardStyle);
-    return AppCard(
-      style: style,
-      radius: 0,
-      padding: EdgeInsets.zero,
-      child: bar,
-    );
+    // Window decorations belong to the window itself. Let the existing
+    // background continue underneath; never create a card or a second lens.
+    return bar;
   }
 }
 

@@ -1,8 +1,10 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
 import 'app_alert_dialog.dart';
+import 'app_search_field.dart';
 import 'app_slider.dart';
 
 /// 通用字体选择器 — 点击弹出字体列表对话框
@@ -163,6 +165,9 @@ class FontPicker extends StatelessWidget {
     ('JetBrains Mono', 'JetBrains Mono'),
   ];
 
+  @visibleForTesting
+  static Future<List<(String, String)>> Function()? fontLoaderOverride;
+
   static List<(String, String)>? _cachedFonts;
 
   /// 正在进行中的枚举 Future。
@@ -170,6 +175,8 @@ class FontPicker extends StatelessWidget {
   static Future<List<(String, String)>>? _loading;
 
   static Future<List<(String, String)>> _getAllFonts() {
+    final loader = fontLoaderOverride;
+    if (loader != null) return loader();
     final cached = _cachedFonts;
     if (cached != null) return Future.value(cached);
     // whenComplete 里清空在途标记：枚举失败后允许下次重试，
@@ -319,48 +326,52 @@ class FontPicker extends StatelessWidget {
       }
     }
 
-    return InkWell(
-      onTap: () => _openPicker(context),
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 44),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          // 与全局主题化输入框/下拉框一致：圆角 10 + 填充底色
-          color: scheme.surfaceContainerHighest.withAlpha(90),
-          border: Border.all(color: scheme.outlineVariant.withAlpha(160)),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Row(
-          children: [
-            // 长字体名（Source Han Serif CN / Palatino Linotype…）在字号调大时会
-            // 折成两行，触发框被撑高、文字与右侧图标不再垂直居中对齐
-            // （用户反馈的「字体与选择框不对称」）。这里固定单行 + 省略号。
-            Expanded(
-              child: Text(
-                displayName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontFamily: currentFont.isEmpty ? null : currentFont,
-                  color: scheme.onSurface,
-                ),
-              ),
+    return Row(
+      children: [
+        Expanded(
+          child: OutlinedButton(
+            key: const ValueKey('font_picker_trigger'),
+            onPressed: () => _openPicker(context),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(48, 48),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              alignment: AlignmentDirectional.centerStart,
             ),
-            Icon(Icons.arrow_drop_down, size: 20, color: scheme.outline),
-            if (showImport && onImport != null) ...[
-              const SizedBox(width: 4),
-              IconButton(
-                tooltip: language == 'zh' ? '导入字体' : 'Import font',
-                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-                onPressed: onImport,
-                icon: Icon(Icons.file_open, size: 18, color: scheme.primary),
-              ),
-            ],
-          ],
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    displayName,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13, color: scheme.onSurface),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Icon(
+                  Icons.expand_more,
+                  size: 18,
+                  applyTextScaling: false,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ],
+            ),
+          ),
         ),
-      ),
+        if (showImport && onImport != null) ...[
+          const SizedBox(width: 8),
+          IconButton(
+            tooltip: language == 'zh' ? '导入字体' : 'Import font',
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            onPressed: onImport,
+            icon: const Icon(
+              Icons.file_open,
+              size: 18,
+              applyTextScaling: false,
+            ),
+          ),
+        ],
+      ],
     );
   }
 
@@ -370,12 +381,12 @@ class FontPicker extends StatelessWidget {
       animationStyle: MediaQuery.disableAnimationsOf(context)
           ? AnimationStyle.noAnimation
           : null,
-      builder: (_) => _FontPickerDialog(
+      builder: (dialogContext) => _FontPickerDialog(
         currentFont: currentFont,
         language: language,
         onSelected: (v) {
           onSelected(v);
-          Navigator.pop(context);
+          Navigator.pop(dialogContext);
         },
       ),
     );
@@ -398,6 +409,7 @@ class _FontPickerDialog extends StatefulWidget {
 class _FontPickerDialogState extends State<_FontPickerDialog> {
   String _filter = '';
   late TextEditingController _ctrl;
+  final FocusNode _searchFocus = FocusNode();
   List<(String, String)>? _fonts;
   bool _loading = true;
   // 枚举失败标记：用于给出「可重试」的失败态，而不是永久转圈或谎报无匹配
@@ -443,7 +455,15 @@ class _FontPickerDialogState extends State<_FontPickerDialog> {
 
   /// 重算过滤结果（字体列表或 _filter 变化时调用一次）。
   void _applyFilter() {
-    final all = _fonts ?? FontPicker._builtinFonts;
+    final all = <(String, String)>[
+      (widget.language == 'zh' ? '系统字体（默认）' : 'System font (default)', ''),
+      if (widget.currentFont.isNotEmpty &&
+          !(_fonts ?? FontPicker._builtinFonts).any(
+            (font) => font.$2 == widget.currentFont,
+          ))
+        (widget.currentFont, widget.currentFont),
+      ..._fonts ?? FontPicker._builtinFonts,
+    ];
     final keyword = _filter.trim().toLowerCase();
     _filtered = keyword.isEmpty
         ? all
@@ -459,382 +479,308 @@ class _FontPickerDialogState extends State<_FontPickerDialog> {
   @override
   void dispose() {
     _ctrl.dispose();
+    _searchFocus.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final isZh = widget.language == 'zh';
-
-    final allFonts = _fonts ?? FontPicker._builtinFonts;
-    // 过滤结果走缓存（见 _applyFilter）：build 只取值，不重跑全量筛选。
-    final filtered = _filtered;
-
-    // 预览条字体：优先悬停项，其次当前选中项
-    final previewFamily = _hoverFamily ?? widget.currentFont;
-    final media = MediaQuery.of(context);
-    final listHeight = ((media.size.height - media.viewInsets.bottom) * 0.4)
-        .clamp(80.0, 240.0);
-
     return AppModalSurface(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560),
+      key: const ValueKey('font_picker_dialog'),
+      insetPadding: const EdgeInsets.all(24),
+      constraints: const BoxConstraints(maxWidth: 920, maxHeight: 680),
+      child: SizedBox(
+        width: 920,
+        height: 620,
+        child: Padding(
+          padding: const EdgeInsets.all(20),
           child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // 标题行：标题 + 字体数量徽标 + 关闭按钮
               Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      isZh ? '选择字体' : 'Select Font',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: scheme.onSurface,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          isZh ? '选择字体' : 'Select font',
+                          style: theme.textTheme.titleLarge?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        if (!_loading)
+                          Text(
+                            isZh
+                                ? '${_filtered.length} 款字体'
+                                : '${_filtered.length} fonts',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                      ],
                     ),
                   ),
-                  if (!_loading)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: scheme.primary.withAlpha(24),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        '${allFonts.length}',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: scheme.primary,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  const SizedBox(width: 6),
                   IconButton(
                     tooltip: isZh ? '取消' : 'Cancel',
                     onPressed: () => Navigator.pop(context),
                     constraints: const BoxConstraints(
-                      minWidth: 44,
-                      minHeight: 44,
+                      minWidth: 48,
+                      minHeight: 48,
                     ),
-                    icon: Icon(Icons.close, size: 18, color: scheme.outline),
+                    icon: const Icon(
+                      Icons.close,
+                      size: 20,
+                      applyTextScaling: false,
+                    ),
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
-              // The body scrolls independently so the dismissal action stays
-              // reachable when the keyboard or large text reduces dialog space.
-              Flexible(
-                child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // 搜索框：主题化圆角填充样式
-                      TextField(
-                        controller: _ctrl,
-                        autofocus: true,
-                        style: TextStyle(fontSize: 13, color: scheme.onSurface),
-                        decoration: InputDecoration(
-                          isDense: true,
-                          hintText: isZh ? '搜索字体...' : 'Search fonts...',
-                          hintStyle: TextStyle(
-                            fontSize: 12,
-                            color: scheme.outline,
-                          ),
-                          prefixIcon: Icon(
-                            Icons.search,
-                            size: 18,
-                            color: scheme.outline,
-                          ),
-                          suffixIcon: _filter.isEmpty
-                              ? null
-                              : IconButton(
-                                  tooltip: isZh ? '清除搜索' : 'Clear search',
-                                  icon: Icon(
-                                    Icons.close,
-                                    size: 16,
-                                    color: scheme.outline,
-                                  ),
-                                  onPressed: () {
-                                    _ctrl.clear();
-                                    setState(() {
-                                      _filter = '';
-                                      _applyFilter();
-                                    });
-                                  },
-                                ),
-                          filled: true,
-                          fillColor: scheme.surfaceContainerHighest.withAlpha(
-                            90,
-                          ),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
-                            borderSide: BorderSide(
-                              color: scheme.outlineVariant,
-                              width: 1,
-                            ),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
-                            borderSide: BorderSide(
-                              color: scheme.outlineVariant.withAlpha(160),
-                              width: 1,
-                            ),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
-                            borderSide: BorderSide(
-                              color: scheme.primary,
-                              width: 1.5,
-                            ),
-                          ),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
-                          ),
-                        ),
-                        onChanged: (v) => setState(() {
-                          _filter = v;
-                          _applyFilter();
-                        }),
-                      ),
-                      const SizedBox(height: 8),
-                      // 字体列表
-                      if (_loading)
-                        SizedBox(
-                          height: listHeight,
-                          child: const Center(
-                            child: AppCircularProgressIndicator(),
-                          ),
-                        )
-                      else if (_failed)
-                        // 枚举失败：给出可重试的失败态（既不永久转圈，也不谎报「无匹配字体」）
-                        SizedBox(
-                          height: listHeight,
-                          child: Center(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  isZh
-                                      ? '字体列表读取失败'
-                                      : 'Failed to read the font list',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: scheme.outline,
-                                  ),
-                                ),
-                                const SizedBox(height: 6),
-                                TextButton.icon(
-                                  onPressed: () {
-                                    setState(() {
-                                      _loading = true;
-                                      _failed = false;
-                                    });
-                                    _loadFonts();
-                                  },
-                                  icon: const Icon(Icons.refresh, size: 16),
-                                  label: Text(isZh ? '重试' : 'Retry'),
-                                ),
-                              ],
-                            ),
-                          ),
-                        )
-                      else if (filtered.isEmpty)
-                        SizedBox(
-                          height: listHeight,
-                          child: Center(
-                            child: Text(
-                              isZh ? '未找到匹配字体' : 'No matching fonts',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: scheme.outline,
-                              ),
-                            ),
-                          ),
-                        )
-                      else
-                        SizedBox(
-                          height: listHeight,
-                          child: ListView.builder(
-                            itemCount: filtered.length,
-                            // Keep one scaled text line and a touch-sized row.
-                            itemExtent: (media.textScaler.scale(13) * 1.45 + 10)
-                                .clamp(44.0, double.infinity),
-                            itemBuilder: (_, i) {
-                              final (label, family) = filtered[i];
-                              final isSelected = family == widget.currentFont;
-                              final isHover = family == _hoverFamily;
-                              return MouseRegion(
-                                // 只有悬停项真的变了才 setState：同一行的重复进入/离开
-                                // 不该重建整个对话框（含搜索框和列表）
-                                onEnter: (_) {
-                                  if (_hoverFamily != family) {
-                                    setState(() => _hoverFamily = family);
-                                  }
-                                },
-                                onExit: (_) {
-                                  if (_hoverFamily != null) {
-                                    setState(() => _hoverFamily = null);
-                                  }
-                                },
-                                child: Semantics(
-                                  button: true,
-                                  selected: isSelected,
-                                  child: Material(
-                                    color: Colors.transparent,
-                                    borderRadius: BorderRadius.circular(8),
-                                    clipBehavior: Clip.antiAlias,
-                                    child: InkWell(
-                                      onTap: () => widget.onSelected(family),
-                                      borderRadius: BorderRadius.circular(8),
-                                      // 右键：放大预览
-                                      onSecondaryTap: () => _showFontPreview(
-                                        context,
-                                        label,
-                                        family,
-                                      ),
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 10,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: isSelected
-                                              ? scheme.primary.withAlpha(30)
-                                              : (isHover
-                                                    ? scheme
-                                                          .surfaceContainerHighest
-                                                          .withAlpha(120)
-                                                    : null),
-                                          borderRadius: BorderRadius.circular(
-                                            8,
-                                          ),
-                                        ),
-                                        child: Row(
-                                          children: [
-                                            Expanded(
-                                              child: Text(
-                                                label,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontSize: 13,
-                                                  // 列表项不加载字体（避免打开瞬间卡顿）；仅选中项用字体样式预览
-                                                  fontFamily:
-                                                      isSelected &&
-                                                          family.isNotEmpty
-                                                      ? family
-                                                      : null,
-                                                  color: scheme.onSurface,
-                                                  fontWeight: isSelected
-                                                      ? FontWeight.w600
-                                                      : FontWeight.normal,
-                                                ),
-                                              ),
-                                            ),
-                                            if (family.isNotEmpty &&
-                                                family != label)
-                                              Flexible(
-                                                child: Text(
-                                                  family,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                    fontSize: 10,
-                                                    color: scheme.outline,
-                                                  ),
-                                                ),
-                                              ),
-                                            if (isSelected)
-                                              Icon(
-                                                Icons.check_circle,
-                                                size: 16,
-                                                color: scheme.primary,
-                                              ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                        ),
-                      const SizedBox(height: 10),
-                      // 实时预览条：悬停/选中的字体真实渲染
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
-                        ),
-                        decoration: BoxDecoration(
-                          color: scheme.surfaceContainerHighest.withAlpha(110),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: scheme.outlineVariant.withAlpha(90),
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '字体预览 Font Preview 123',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 17,
-                                  fontFamily: previewFamily.isNotEmpty
-                                      ? previewFamily
-                                      : null,
-                                  color: scheme.onSurface,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Icon(
-                              Icons.text_fields,
-                              size: 16,
-                              color: scheme.outline,
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        isZh ? '右键字体可放大预览' : 'Right-click a font to preview',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+              const SizedBox(height: 16),
+              AppSearchField(
+                fieldKey: const ValueKey('font_picker_search'),
+                controller: _ctrl,
+                focusNode: _searchFocus,
+                hint: isZh ? '搜索字体名称或字体族' : 'Search font name or family',
+                clearLabel: isZh ? '清除搜索' : 'Clear search',
+                onChanged: (value) => setState(() {
+                  _filter = value;
+                  _applyFilter();
+                }),
+                onClear: () => setState(() {
+                  _ctrl.clear();
+                  _filter = '';
+                  _applyFilter();
+                }),
               ),
-              const SizedBox(height: 10),
-              AppDialogAction(
-                role: AppDialogActionRole.cancel,
-                child: TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: Text(isZh ? '取消' : 'Cancel'),
+              const SizedBox(height: 16),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final wide =
+                        constraints.maxWidth >= 680 &&
+                        MediaQuery.textScalerOf(context).scale(14) <= 21;
+                    if (wide) {
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            flex: 3,
+                            child: _buildFontList(scheme, isZh),
+                          ),
+                          const SizedBox(width: 20),
+                          Expanded(
+                            flex: 2,
+                            child: SingleChildScrollView(
+                              child: _buildPreview(theme, isZh),
+                            ),
+                          ),
+                        ],
+                      );
+                    }
+                    return SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SizedBox(
+                            height: math.max(
+                              96,
+                              math.min(300, constraints.maxHeight * 0.6),
+                            ),
+                            child: _buildFontList(scheme, isZh),
+                          ),
+                          const SizedBox(height: 16),
+                          _buildPreview(theme, isZh),
+                        ],
+                      ),
+                    );
+                  },
                 ),
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildFontList(ColorScheme scheme, bool isZh) {
+    if (_loading) return const Center(child: AppCircularProgressIndicator());
+    if (_failed) {
+      return Center(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(isZh ? '字体列表读取失败' : 'Failed to read the font list'),
+              const SizedBox(height: 8),
+              TextButton.icon(
+                onPressed: () {
+                  setState(() {
+                    _loading = true;
+                    _failed = false;
+                  });
+                  _loadFonts();
+                },
+                icon: const Icon(Icons.refresh),
+                label: Text(isZh ? '重试' : 'Retry'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_filtered.isEmpty) {
+      return Center(
+        child: Text(
+          isZh ? '未找到匹配字体' : 'No matching fonts',
+          style: TextStyle(color: scheme.onSurfaceVariant),
+        ),
+      );
+    }
+    return ListView.builder(
+      key: const ValueKey('font_picker_list'),
+      itemCount: _filtered.length,
+      itemBuilder: (context, index) {
+        final (label, family) = _filtered[index];
+        final selected = family == widget.currentFont;
+        return MouseRegion(
+          onEnter: (_) {
+            if (_hoverFamily != family) setState(() => _hoverFamily = family);
+          },
+          onExit: (_) {
+            if (_hoverFamily == family) setState(() => _hoverFamily = null);
+          },
+          child: GestureDetector(
+            onSecondaryTap: () => _showFontPreview(context, label, family),
+            child: Semantics(
+              selected: selected,
+              child: ListTile(
+                key: ValueKey('font_picker_family_$family'),
+                minTileHeight: 56,
+                contentPadding: const EdgeInsetsDirectional.only(
+                  start: 12,
+                  end: 4,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                selected: selected,
+                selectedTileColor: scheme.primaryContainer,
+                title: Text(
+                  label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: selected
+                        ? scheme.onPrimaryContainer
+                        : scheme.onSurface,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                  ),
+                ),
+                subtitle: family.isNotEmpty && family != label
+                    ? Text(family, maxLines: 2, overflow: TextOverflow.ellipsis)
+                    : null,
+                onTap: () => widget.onSelected(family),
+                onFocusChange: (focused) {
+                  if (focused && _hoverFamily != family) {
+                    setState(() => _hoverFamily = family);
+                  }
+                },
+                onLongPress: () => _showFontPreview(context, label, family),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (selected)
+                      Icon(
+                        Icons.check,
+                        size: 18,
+                        applyTextScaling: false,
+                        color: scheme.onPrimaryContainer,
+                      ),
+                    IconButton(
+                      tooltip: isZh ? '预览字体' : 'Preview font',
+                      constraints: const BoxConstraints(
+                        minWidth: 48,
+                        minHeight: 48,
+                      ),
+                      icon: const Icon(
+                        Icons.visibility_outlined,
+                        size: 18,
+                        applyTextScaling: false,
+                      ),
+                      onPressed: () => _showFontPreview(context, label, family),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildPreview(ThemeData theme, bool isZh) {
+    final family = _hoverFamily ?? widget.currentFont;
+    final scheme = theme.colorScheme;
+    return Container(
+      key: const ValueKey('font_picker_preview'),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            isZh ? '字体预览' : 'Font preview',
+            style: theme.textTheme.labelLarge?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            family.isEmpty
+                ? (isZh ? '系统字体（默认）' : 'System font (default)')
+                : family,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 24),
+          Text(
+            isZh ? '视频与音频\n清晰呈现每个细节' : 'Video & audio\nEvery detail, clearly',
+            style: TextStyle(
+              fontFamily: family.isEmpty ? null : family,
+              fontSize: 24,
+              height: 1.5,
+              color: scheme.onSurface,
+            ),
+          ),
+          const SizedBox(height: 20),
+          Text(
+            'Aa Bb Cc\n0123456789',
+            style: TextStyle(
+              fontFamily: family.isEmpty ? null : family,
+              fontSize: 18,
+              height: 1.5,
+              color: scheme.onSurface,
+            ),
+          ),
+          const SizedBox(height: 20),
+          Text(
+            isZh ? '悬停或使用键盘浏览预览；点击字体即可应用。' : 'Hover or browse with the keyboard to preview. Select a font to apply it.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -74,7 +74,20 @@ wb_an_*
 /ffmpegpp_gui/docs/ui-review/
 # 界面验证截图、临时报告和测试产物不纳入源码。
 /ffmpegpp_gui/docs/verification/
+/docs/verification/
+/docs/performance/animation-audit-*/
+/ffmpegpp_gui/docs/settings-fonts-models-validation.md
 /ffmpegpp_gui/test/shared_style_matrix.png
+# 收款牌生成过程的预览、重复纹理及验证产物可随时重建。
+/make/payment-qr-model/preview*
+/make/payment-qr-model/render-*.png
+/make/payment-qr-model/overview.png
+/make/payment-qr-model/*-validation.json
+/make/payment-qr-model/model-info.json
+/make/payment-qr-model/textures/
+/make/payment-qr-model/build_preview.mjs
+/make/payment-qr-model/package*.json
+/make/polygon-morph-loader*-preview.png
 
 # ---- 死代码审计排除：文档/更改说明与扫描报告，不是源码输入 ----
 /README.md

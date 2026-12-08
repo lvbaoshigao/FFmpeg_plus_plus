@@ -86,11 +86,10 @@ class ReadingGlassSurface extends StatelessWidget {
       scheme,
       settings.glassColor,
     );
-    final minimumAlpha = AppDesignTokens.liquidGlassAlpha(scheme, readingTint);
-    final alpha = (settings.glassColor.a * 255).round().clamp(
-      minimumAlpha,
-      255,
-    );
+    // Floating tools share AppCard's local text protection. Requiring every
+    // pixel to contrast with both black and white made the entire toolbar an
+    // opaque black strip even when Liquid Glass was selected.
+    final alpha = (settings.glassColor.a * 255).round().clamp(24, 122);
     final shine = highlight.isFinite ? highlight.clamp(0.0, 1.6) : 0.0;
     final edge = settings.rimLight.isFinite
         ? settings.rimLight.clamp(0.0, 2.0)
@@ -137,7 +136,22 @@ class ReadingGlassSurface extends StatelessWidget {
               ),
         child: ColoredBox(
           color: opaque ? Colors.transparent : readingTint.withAlpha(alpha),
-          child: Padding(padding: padding, child: child),
+          child: DefaultTextStyle.merge(
+            style: TextStyle(
+              shadows: opaque
+                  ? const []
+                  : [
+                      Shadow(
+                        color: scheme.brightness == Brightness.dark
+                            ? const Color(0xB3000000)
+                            : const Color(0xCCFFFFFF),
+                        blurRadius: 3,
+                        offset: const Offset(0, 0.5),
+                      ),
+                    ],
+            ),
+            child: Padding(padding: padding, child: child),
+          ),
         ),
       ),
     );

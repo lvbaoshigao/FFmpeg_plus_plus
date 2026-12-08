@@ -40,7 +40,6 @@ import '../services/wallpaper/wallpaper_import.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_design_tokens.dart';
 import '../theme/app_strings.dart';
-import '../theme/app_text_scale.dart';
 import '../theme/settings_typography.dart';
 import '../widgets/adaptive_top_bar.dart';
 import '../widgets/app_alert_dialog.dart';
@@ -60,7 +59,10 @@ import '../widgets/mobile_nav_scope.dart';
 import '../widgets/mobile_top_bar.dart';
 import '../widgets/mobile_ui.dart';
 import '../widgets/option_menu_bar.dart';
+import '../widgets/payment_model_viewer.dart';
 import '../widgets/selection_highlight.dart';
+import '../widgets/settings_control_row.dart';
+import '../widgets/theme_color_picker.dart';
 import '../widgets/toast.dart';
 import '../widgets/wallpaper_background.dart';
 // Linux CSD（自绘窗口修饰）：二级 / 三级全屏路由页统一套 WindowChrome，
@@ -1220,6 +1222,7 @@ class _SettingsPageState extends State<SettingsPage> {
         state.config.fontFamily,
         state.config.themeColor,
         state.config.themeColor2,
+        state.config.useThemeColor,
         state.config.backgroundImage,
         state.config.backgroundOpacity,
         state.config.cardOpacity,
@@ -3018,95 +3021,54 @@ Widget _buildTheme(BuildContext ctx, AppState state) {
   final cfg = state.config;
   final s = AppStrings.of(cfg.language);
   final zh = s.isZh;
-  final scheme = Theme.of(ctx).colorScheme;
   return Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     spacing: 16,
     children: [
-      _glass(ctx, state, zh ? '主题样式' : 'Theme style', [
-        Semantics(
+      _glass(ctx, state, zh ? '主题与卡片' : 'Theme and cards', [
+        _optionRow<AppThemePreset>(
+          ctx,
+          menuKey: const ValueKey('settings_theme_preset'),
           label: zh ? '主题样式' : 'Theme style',
-          child: OptionMenuBar<AppThemePreset>(
-            key: const ValueKey('settings_theme_preset'),
-            value: cfg.themePreset,
-            expandable: true,
-            expand: true,
-            triggerHeight: 48,
-            triggerMaxLines: 2,
-            itemLabelMaxLines: null,
-            items: [
-              for (final preset in AppThemePreset.values)
-                OptionItem(
-                  preset,
-                  preset.label(zh),
-                  subtitle: preset.description(zh),
-                  icon: switch (preset) {
-                    AppThemePreset.liquidGlass => Icons.water_drop_outlined,
-                    AppThemePreset.frosted => Icons.blur_on_outlined,
-                    AppThemePreset.miuix => Icons.view_agenda_outlined,
-                  },
-                ),
-            ],
-            onChanged: (preset) async {
-              try {
-                await state.setThemePreset(preset);
-              } catch (_) {
-                if (ctx.mounted) {
-                  showToast(
-                    ctx,
-                    zh
-                        ? '主题未能保存，请检查可用存储空间。'
-                        : 'Could not save the theme. Check available storage.',
-                    type: ToastType.error,
-                  );
-                }
-              }
-            },
-          ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          cfg.themePreset.description(zh),
-          style: SettingsTypography.description.copyWith(
-            color: scheme.onSurfaceVariant,
-          ),
-        ),
-        const SizedBox(height: 16),
-        Text(s.cardStyleLabel, style: SettingsTypography.sectionTitle),
-        const SizedBox(height: 8),
-        OptionMenuBar<CardMaterial>(
-          key: const ValueKey('settings_card_material'),
-          semanticLabel: s.cardStyleLabel,
-          value: cfg.cardMaterial,
-          expandable: true,
-          expand: true,
-          triggerHeight: 48,
-          // Explicit lines avoid the generic trigger's null-lines ellipsis case.
-          triggerMaxLines: 8,
-          itemLabelMaxLines: null,
+          scope: cfg.themePreset.description(zh),
+          value: cfg.themePreset,
           items: [
-            OptionItem(
-              CardMaterial.liquidGlass,
-              s.cardMaterialLiquidGlass,
-              icon: Icons.water_drop_outlined,
-            ),
+            for (final preset in AppThemePreset.values)
+              OptionItem(preset, preset.label(zh)),
+          ],
+          onSelected: (preset) async {
+            try {
+              await state.setThemePreset(preset);
+            } catch (_) {
+              if (ctx.mounted) {
+                showToast(
+                  ctx,
+                  zh
+                      ? '主题未能保存，请检查可用存储空间。'
+                      : 'Could not save the theme. Check available storage.',
+                  type: ToastType.error,
+                );
+              }
+            }
+          },
+        ),
+        const SizedBox(height: 8),
+        _optionRow<CardMaterial>(
+          ctx,
+          menuKey: const ValueKey('settings_card_material'),
+          label: s.cardStyleLabel,
+          scope: s.cardMaterialIndependentHint,
+          value: cfg.cardMaterial,
+          items: [
+            OptionItem(CardMaterial.liquidGlass, s.cardMaterialLiquidGlass),
             OptionItem(
               CardMaterial.transparentLiquidGlass,
               s.cardMaterialTransparentLiquidGlass,
-              icon: Icons.opacity_outlined,
             ),
-            OptionItem(
-              CardMaterial.frosted,
-              s.cardMaterialFrosted,
-              icon: Icons.blur_on_outlined,
-            ),
-            OptionItem(
-              CardMaterial.solid,
-              s.cardMaterialSolid,
-              icon: Icons.palette_outlined,
-            ),
+            OptionItem(CardMaterial.frosted, s.cardMaterialFrosted),
+            OptionItem(CardMaterial.solid, s.cardMaterialSolid),
           ],
-          onChanged: (material) async {
+          onSelected: (material) async {
             try {
               await state.setCardMaterial(material);
             } catch (_) {
@@ -3117,12 +3079,7 @@ Widget _buildTheme(BuildContext ctx, AppState state) {
           },
         ),
         const SizedBox(height: 8),
-        Text(
-          s.cardMaterialIndependentHint,
-          style: SettingsTypography.description.copyWith(
-            color: scheme.onSurfaceVariant,
-          ),
-        ),
+        _buildThemeAccent(ctx, state),
       ]),
       _glass(ctx, state, zh ? '明暗外观' : 'Light and dark', [
         SwitchListTile.adaptive(
@@ -3133,6 +3090,73 @@ Widget _buildTheme(BuildContext ctx, AppState state) {
         ),
       ]),
     ],
+  );
+}
+
+Widget _buildThemeAccent(BuildContext context, AppState state) {
+  final cfg = state.config;
+  final zh = cfg.language == 'zh';
+  String hex(int value) =>
+      '#${(value & 0xffffff).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+  final colorLabel = cfg.themeColor2 >= 0
+      ? '${hex(cfg.themeColor)} → ${hex(cfg.themeColor2)}'
+      : hex(cfg.themeColor);
+  Future<void> editColor() async {
+    final selection = await showThemeColorPicker(
+      context,
+      initial: Color(cfg.themeColor),
+      initial2: cfg.themeColor2 >= 0 ? Color(cfg.themeColor2) : null,
+      isZh: zh,
+    );
+    if (selection == null || !context.mounted) return;
+    state.updateConfig(
+      (c) => c
+        ..themeColor = selection.c1
+        ..themeColor2 = selection.c2 ?? -1
+        ..useThemeColor = true,
+    );
+  }
+
+  return SettingsControlRow(
+    title: zh ? '主题色' : 'Accent color',
+    description: zh ? '中性外观保留已选颜色；自定义颜色用于强调与选中状态。' : 'Neutral appearance keeps your saved colors. Custom colors highlight actions and selection.',
+    control: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        OptionMenuBar<String>(
+          key: const ValueKey('settings_accent_mode'),
+          semanticLabel: zh ? '主题色' : 'Accent color',
+          value: cfg.useThemeColor ? 'custom' : 'neutral',
+          expand: true,
+          triggerHeight: 48,
+          wrapTriggerText: true,
+          triggerMaxLines: 4,
+          itemLabelMaxLines: null,
+          items: [
+            OptionItem(
+              'neutral',
+              zh ? '跟随材质（中性）' : 'Follow material (neutral)',
+            ),
+            OptionItem('custom', zh ? '自定义颜色' : 'Custom color'),
+          ],
+          onChanged: (value) {
+            if (value == 'neutral') {
+              state.updateConfig((c) => c..useThemeColor = false);
+            } else {
+              editColor();
+            }
+          },
+        ),
+        if (cfg.useThemeColor) ...[
+          const SizedBox(height: 8),
+          OutlinedButton(
+            key: const ValueKey('settings_accent_edit'),
+            onPressed: editColor,
+            child: Text(zh ? '$colorLabel · 修改' : '$colorLabel · Edit'),
+          ),
+        ],
+      ],
+    ),
   );
 }
 
@@ -3319,17 +3343,6 @@ Widget _buildNodeEditorStyleCard(BuildContext ctx, AppState state) {
   ]);
 }
 
-/// 设置页「菜单栏选项」控件的统一触发宽度与选项列表历史上限。
-/// （选项控件统一为 widgets/option_menu_bar.dart 的 OptionMenuBar：
-///   任务卡下拉的触发按钮样式 + 主菜单条目的药丸选中动画。）
-///
-/// 宽度取值依据：触发按钮内的固定开销 = 左右内边距 2×10 + 箭头 16 + 间隙 4
-/// = 40px，剩余全部给当前值文字。选项里最长的值是「跟随主题色」（5 个汉字，
-/// 约 60px @12sp），因此 116 即可完整显示——此前为 132 且触发按钮内还有一个
-/// 与文字平分剩余宽度的 Spacer，导致「框比内容宽、框内文字反而被截断」。
-/// 用户反馈「右侧选项框过宽需收窄、框内文字要完整显示」，故收窄到 116。
-const double _kMenuWidth = 116;
-
 /// 各字重样本使用的 FontWeight（与 AppConfig.fontWeightValues 一一对应）。
 const List<FontWeight> _kFontWeights = [
   FontWeight.w300,
@@ -3512,102 +3525,46 @@ Widget _buildNavigationAppearance(BuildContext ctx, AppState state) {
   ]);
 }
 
-/// A settings label and its menu stack when space is limited.
+/// Settings use text for both the selected value and the popup choices.
 Widget _optionRow<T>(
   BuildContext ctx, {
   Key? menuKey,
-  required IconData icon,
+  IconData? icon,
   required String label,
   String? scope,
   required T value,
   required List<OptionItem<T>> items,
   required ValueChanged<T> onSelected,
-}) {
-  final theme = Theme.of(ctx);
-  final scheme = theme.colorScheme;
-  final media = MediaQuery.of(ctx);
-  final selected = items.where((item) => item.value == value).firstOrNull;
-  final painter = TextPainter(
-    text: TextSpan(
-      text: selected?.label ?? '',
-      style: theme.textTheme.bodyMedium?.copyWith(
-        fontSize: 13,
-        fontWeight: FontWeight.w500,
-      ),
+}) => Padding(
+  padding: const EdgeInsets.only(bottom: 10),
+  child: SettingsControlRow(
+    title: label,
+    description: scope,
+    icon: icon,
+    control: OptionMenuBar<T>(
+      key: menuKey,
+      semanticLabel: label,
+      value: value,
+      items: [
+        for (final item in items)
+          OptionItem(
+            item.value,
+            item.label,
+            subtitle: item.subtitle,
+            groupLabel: item.groupLabel,
+            keywords: item.keywords,
+            danger: item.danger,
+          ),
+      ],
+      expand: true,
+      wrapTriggerText: true,
+      triggerHeight: AppDesignTokens.minimumTouchTarget,
+      triggerMaxLines: 4,
+      itemLabelMaxLines: null,
+      onChanged: onSelected,
     ),
-    textDirection: Directionality.of(ctx),
-    locale: Localizations.maybeLocaleOf(ctx),
-    textScaler: TextScaler.linear(AppTextScale.systemScaleOf(ctx)),
-  )..layout();
-  final naturalWidth = math.max(44.0, painter.width.ceilToDouble() + 56);
-  painter.dispose();
-  final heading = Row(
-    children: [
-      Icon(icon, size: 15, color: scheme.onSurfaceVariant),
-      const SizedBox(width: 8),
-      Expanded(
-        child: Text(
-          label,
-          style: TextStyle(color: scheme.onSurface, fontSize: 13),
-        ),
-      ),
-    ],
-  );
-  final menu = OptionMenuBar<T>(
-    key: menuKey,
-    semanticLabel: label,
-    wrapTriggerText: true,
-    value: value,
-    items: items,
-    expand: false,
-    triggerHeight: AppDesignTokens.minimumTouchTarget,
-    triggerMaxLines: 2,
-    itemLabelMaxLines: null,
-    onChanged: onSelected,
-  );
-  return Padding(
-    padding: const EdgeInsets.only(bottom: 10),
-    child: LayoutBuilder(
-      builder: (context, constraints) {
-        final width = math.min(naturalWidth, constraints.maxWidth);
-        final compactMenu = SizedBox(width: width, child: menu);
-        final fits =
-            width + media.textScaler.scale(13) * 4 + 35 <= constraints.maxWidth;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (fits)
-              Row(
-                spacing: 12,
-                children: [
-                  Expanded(child: heading),
-                  compactMenu,
-                ],
-              )
-            else ...[
-              heading,
-              const SizedBox(height: 6),
-              Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: compactMenu,
-              ),
-            ],
-            if (scope != null)
-              Padding(
-                padding: const EdgeInsetsDirectional.only(start: 23, top: 4),
-                child: Text(
-                  scope,
-                  style: SettingsTypography.description.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-          ],
-        );
-      },
-    ),
-  );
-}
+  ),
+);
 
 Future<void> _pickBackground(BuildContext ctx, AppState state) async {
   final view = View.of(ctx);
@@ -3950,42 +3907,28 @@ Widget _buildPredictiveBack(BuildContext ctx, AppState state) {
   ]);
 }
 
-Widget _languageMenu(AppState state, String label) => Semantics(
-  label: label,
-  child: OptionMenuBar<String>(
-    key: const ValueKey('settings_language_menu'),
-    value: state.config.language,
-    triggerHeight: 44,
-    menuWidth: 176,
-    items: const [OptionItem('zh', '简体中文'), OptionItem('en', 'English')],
-    onChanged: (value) => state.updateConfig((c) => c..language = value),
-  ),
+Widget _languageMenu(AppState state, String label) => OptionMenuBar<String>(
+  key: const ValueKey('settings_language_menu'),
+  semanticLabel: label,
+  value: state.config.language,
+  expand: true,
+  triggerHeight: 48,
+  wrapTriggerText: true,
+  triggerMaxLines: 2,
+  items: const [OptionItem('zh', '简体中文'), OptionItem('en', 'English')],
+  onChanged: (value) => state.updateConfig((c) => c..language = value),
 );
 
 Widget _buildLanguage(BuildContext ctx, AppState state) {
   final strings = AppStrings.of(state.config.language);
   return _glass(ctx, state, strings.language, [
-    LayoutBuilder(
-      builder: (context, constraints) {
-        final label = Text(strings.languageInterface);
-        final menu = _languageMenu(state, strings.languageInterface);
-        final stacked =
-            constraints.maxWidth < 360 ||
-            MediaQuery.textScalerOf(context).scale(14) > 21;
-        if (stacked) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [label, const SizedBox(height: 8), menu],
-          );
-        }
-        return Row(
-          children: [
-            Expanded(child: label),
-            const SizedBox(width: 12),
-            SizedBox(width: _kMenuWidth, child: menu),
-          ],
-        );
-      },
+    _optionRow<String>(
+      ctx,
+      menuKey: const ValueKey('settings_language_menu'),
+      label: strings.languageInterface,
+      value: state.config.language,
+      items: const [OptionItem('zh', '简体中文'), OptionItem('en', 'English')],
+      onSelected: (value) => state.updateConfig((c) => c..language = value),
     ),
   ]);
 }
@@ -4082,34 +4025,35 @@ Widget _buildFont(BuildContext ctx, AppState state) {
   }
 
   return _glass(ctx, state, s.font, [
-    Row(
-      children: [
-        Expanded(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: IconTheme.merge(
-              data: const IconThemeData(applyTextScaling: false),
-              child: FontPicker(
-                currentFont: cfg.fontFamily,
-                language: cfg.language,
-                onSelected: (v) => state.updateConfig((c) => c..fontFamily = v),
-              ),
+    SettingsControlRow(
+      title: s.isZh ? '界面字体' : 'Interface font',
+      description: s.isZh
+          ? '搜索字体并预览，也可导入本地字体文件。'
+          : 'Search and preview fonts, or import a local font file.',
+      controlWidth: 360,
+      control: Row(
+        children: [
+          Expanded(
+            child: FontPicker(
+              currentFont: cfg.fontFamily,
+              language: cfg.language,
+              onSelected: (v) => state.updateConfig((c) => c..fontFamily = v),
             ),
           ),
-        ),
-        const SizedBox(width: 4),
-        IconButton(
-          tooltip: s.isZh ? '导入字体' : 'Import font',
-          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-          onPressed: () => _pickFont(ctx, state),
-          icon: Icon(
-            Icons.upload_file_outlined,
-            size: 18,
-            applyTextScaling: false,
-            color: scheme.primary,
+          const SizedBox(width: 8),
+          IconButton(
+            tooltip: s.isZh ? '导入字体' : 'Import font',
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            onPressed: () => _pickFont(ctx, state),
+            icon: Icon(
+              Icons.upload_file_outlined,
+              size: 18,
+              applyTextScaling: false,
+              color: scheme.primary,
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     ),
     const SizedBox(height: 10),
     _SettingSlider(
@@ -4220,14 +4164,17 @@ Widget _buildEditorMode(BuildContext ctx, AppState state) {
   final cfg = state.config;
   final s = AppStrings.of(cfg.language);
   return _glass(ctx, state, s.cardEditorMode, [
-    // 编辑方式（传统表单模式已彻底移除）：统一「菜单栏选项」控件
-    OptionMenuBar<int>(
+    _optionRow<int>(
+      ctx,
+      label: s.isZh ? '编辑方式' : 'Editing mode',
+      scope: s.isZh
+          ? '选择适合当前工作流的编辑界面。'
+          : 'Choose the editor for your workflow.',
       value: cfg.editMode,
       items: [
         OptionItem(
           0,
           s.isZh ? '节点编辑器' : 'Node Editor',
-          icon: Icons.account_tree_outlined,
           subtitle: s.isZh
               ? '蓝图式节点画布，可处理复杂的多步骤逻辑'
               : 'Blueprint-style canvas for complex multi-step logic',
@@ -4235,11 +4182,10 @@ Widget _buildEditorMode(BuildContext ctx, AppState state) {
         OptionItem(
           1,
           s.isZh ? '快速模式' : 'Quick Mode',
-          icon: Icons.bolt_outlined,
           subtitle: s.isZh ? '选择文件后快速配置处理参数，适配视频/图片/音频' : 'Quickly configure processing per file type (video/image/audio)',
         ),
       ],
-      onChanged: (v) => state.updateConfig((c) => c..editMode = v),
+      onSelected: (v) => state.updateConfig((c) => c..editMode = v),
     ),
   ]);
 }
@@ -4287,51 +4233,23 @@ Widget _buildAutosave(BuildContext ctx, AppState state) {
       onChanged: (v) => state.updateConfig((c) => c..autosaveEnabled = v),
     ),
     const SizedBox(height: 6),
-    // 左右布局：标签左、下拉右（固定宽度，不再整行拉满）
-    Row(
-      children: [
-        Expanded(
-          child: Text(
-            s.isZh ? '保存间隔' : 'Save Interval',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: clr, fontSize: 12),
+    _optionRow<int>(
+      ctx,
+      label: s.isZh ? '保存间隔' : 'Save interval',
+      scope: s.isZh
+          ? '停止操作后多久自动保存一次'
+          : 'How long after edits stop before autosaving',
+      value: cfg.autosaveIntervalSec,
+      items: [
+        for (final sec in [10, 30, 60, 120, 300])
+          OptionItem(
+            sec,
+            sec < 60
+                ? (s.isZh ? '$sec 秒' : '$sec s')
+                : (s.isZh ? '${sec ~/ 60} 分钟' : '${sec ~/ 60} min'),
           ),
-        ),
-        // 「选项文字不跟随应用内字号」（用户要求）：下拉是固定宽度(104)的选项控件，
-        // 字号一大，「30 秒 / 不限制」这类文字就被省略号截断。系统字号仍然生效，
-        // 见 theme/app_text_scale.dart 的 withoutAppTextScale。
-        withoutAppTextScale(
-          ctx,
-          SizedBox(
-            width: 104,
-            // 统一下拉样式：OptionMenuBar（圆角 14 浮层 + 200ms 缩放展开），
-            // 替代 DropdownButtonFormField 的老式系统下拉。
-            child: OptionMenuBar<int>(
-              value: cfg.autosaveIntervalSec,
-              triggerHeight: 34,
-              items: [
-                for (final sec in [10, 30, 60, 120, 300])
-                  OptionItem(
-                    sec,
-                    sec < 60
-                        ? (s.isZh ? '$sec 秒' : '$sec s')
-                        : (s.isZh ? '${sec ~/ 60} 分钟' : '${sec ~/ 60} min'),
-                  ),
-              ],
-              onChanged: (v) =>
-                  state.updateConfig((c) => c..autosaveIntervalSec = v),
-            ),
-          ),
-        ),
       ],
-    ),
-    const SizedBox(height: 4),
-    Text(
-      s.isZh ? '停止操作后多久自动保存一次' : 'How long after edits stop before autosaving',
-      style: SettingsTypography.description.copyWith(
-        color: scheme.onSurfaceVariant,
-      ),
+      onSelected: (v) => state.updateConfig((c) => c..autosaveIntervalSec = v),
     ),
   ]);
 }
@@ -4490,7 +4408,7 @@ Widget _settingsSwitch(
 }
 
 ButtonStyle _settingsActionStyle(ColorScheme scheme, {bool danger = false}) =>
-    AppControlStyle.buttonStyle(scheme).copyWith(
+    ButtonStyle(
       foregroundColor: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.disabled)
             ? scheme.onSurface.withValues(alpha: 0.38)
@@ -5006,31 +4924,18 @@ Widget _buildUpdateSource(BuildContext ctx, AppState state) {
   final s = AppStrings.of(cfg.language);
   final scheme = Theme.of(ctx).colorScheme;
   return _glass(ctx, state, s.isZh ? '更新源' : 'Update source', [
-    Text(
-      s.isZh ? '手动检查和启动时自动检查均使用此来源。自动模式会在连接失败时尝试另一来源。' : 'Used by manual and startup checks. Automatic mode tries the other source if the preferred one is unavailable.',
-      style: SettingsTypography.description.copyWith(
-        color: scheme.onSurfaceVariant,
-      ),
-    ),
-    const SizedBox(height: 12),
-    OptionMenuBar<String>(
-      key: const ValueKey('settings-update-source'),
+    _optionRow<String>(
+      ctx,
+      menuKey: const ValueKey('settings-update-source'),
+      label: s.isZh ? '检查更新来源' : 'Update service',
+      scope: s.isZh ? '手动检查和启动时自动检查均使用此来源。自动模式会在连接失败时尝试另一来源。' : 'Used by manual and startup checks. Automatic mode tries the other source if the preferred one is unavailable.',
       value: cfg.updateSource,
-      expandable: true,
       items: [
-        OptionItem(
-          'automatic',
-          s.isZh ? '自动选择' : 'Automatic',
-          icon: Icons.auto_awesome_outlined,
-        ),
-        const OptionItem('github', 'GitHub', icon: Icons.code_outlined),
-        OptionItem(
-          'lanzou',
-          s.isZh ? '蓝奏云' : 'Lanzou',
-          icon: Icons.cloud_download_outlined,
-        ),
+        OptionItem('automatic', s.isZh ? '自动选择' : 'Automatic'),
+        const OptionItem('github', 'GitHub'),
+        OptionItem('lanzou', s.isZh ? '蓝奏云' : 'Lanzou'),
       ],
-      onChanged: (source) =>
+      onSelected: (source) =>
           state.updateConfig((config) => config..updateSource = source),
     ),
     const SizedBox(height: 8),
@@ -5654,7 +5559,6 @@ class _AboutActionsState extends State<_AboutActions> {
   @override
   Widget build(BuildContext context) {
     final s = widget.s;
-    final scheme = Theme.of(context).colorScheme;
     final update = _AboutActionButton(
       icon: Icons.system_update_alt_rounded,
       title: _checking ? s.checking : s.checkUpdate,
@@ -5675,8 +5579,8 @@ class _AboutActionsState extends State<_AboutActions> {
     final sponsor = _AboutActionButton(
       icon: Icons.volunteer_activism_outlined,
       title: s.aboutSponsorBtn,
-      subtitle: s.isZh ? '微信 / 支付宝收款码' : 'WeChat / Alipay QR codes',
-      onPressed: () => _showSponsor(context, scheme, s),
+      subtitle: s.aboutSponsorDescription,
+      onPressed: () => showPaymentModelDialog(context),
     );
     return SizedBox(
       width: double.infinity,
@@ -6681,223 +6585,6 @@ Future<void> _downloadAndInstall(
   }
 }
 
-void _showSponsor(BuildContext ctx, ColorScheme scheme, AppStrings s) {
-  showDialog(
-    context: ctx,
-    animationStyle: MediaQuery.disableAnimationsOf(ctx)
-        ? AnimationStyle.noAnimation
-        : null,
-    builder: (dCtx) => AppAlertDialog(
-      scrollable: true,
-      icon: Icon(
-        Icons.volunteer_activism_outlined,
-        color: scheme.primary,
-        size: 30,
-      ),
-      title: Text(
-        s.aboutSponsor,
-        style: TextStyle(
-          color: scheme.onSurface,
-          fontWeight: FontWeight.w700,
-          fontSize: 18,
-        ),
-      ),
-      content: SizedBox(
-        width: 480,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              s.aboutThanks,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 13,
-                height: 1.5,
-                color: scheme.onSurface,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: scheme.primaryContainer.withAlpha(65),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.zoom_in_rounded, size: 18, color: scheme.primary),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      s.aboutZoomHint,
-                      style: SettingsTypography.description.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-            LayoutBuilder(
-              builder: (context, bounds) {
-                final wechat = _qrImage(
-                  ctx,
-                  'rele/wx.png',
-                  s.aboutWxTitle,
-                  scheme,
-                );
-                final alipay = _qrImage(
-                  ctx,
-                  'rele/zfb.jpg',
-                  s.aboutZfbTitle,
-                  scheme,
-                );
-                if (bounds.maxWidth < 340 ||
-                    MediaQuery.textScalerOf(context).scale(14) > 20) {
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [wechat, const SizedBox(height: 12), alipay],
-                  );
-                }
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: wechat),
-                    const SizedBox(width: 12),
-                    Expanded(child: alipay),
-                  ],
-                );
-              },
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(dCtx),
-          child: Text(s.aboutClose),
-        ),
-      ],
-    ),
-  );
-}
-
-Widget _qrImage(
-  BuildContext ctx,
-  String asset,
-  String label,
-  ColorScheme scheme,
-) {
-  final s = AppStrings.of(ctx.read<AppState>().config.language);
-  return Tooltip(
-    message: '$label · ${s.aboutZoomHint}',
-    child: OutlinedButton(
-      onPressed: () => _showFullImage(ctx, asset, scheme),
-      style: OutlinedButton.styleFrom(
-        backgroundColor: scheme.surface.withAlpha(130),
-        foregroundColor: scheme.onSurface,
-        overlayColor: scheme.primary.withAlpha(24),
-        side: BorderSide(color: scheme.outlineVariant.withAlpha(140)),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        padding: const EdgeInsets.all(12),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: scheme.primary,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              Icon(
-                Icons.open_in_full_rounded,
-                size: 15,
-                color: scheme.onSurfaceVariant,
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(10),
-            // Keep thumbnails capped; full-screen viewing retains the original
-            // resolution for InteractiveViewer's existing 4x zoom.
-            child: Image.asset(
-              asset,
-              width: double.infinity,
-              height: 160,
-              cacheHeight: (160 * MediaQuery.devicePixelRatioOf(ctx)).round(),
-              fit: BoxFit.contain,
-              errorBuilder: (_, _, _) => SizedBox(
-                height: 160,
-                child: Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.broken_image_outlined,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        s.isZh ? '加载失败' : 'Could not load image',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: scheme.onSurfaceVariant),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
-void _showFullImage(BuildContext ctx, String asset, ColorScheme scheme) {
-  final s = AppStrings.of(ctx.read<AppState>().config.language);
-  showDialog(
-    context: ctx,
-    animationStyle: MediaQuery.disableAnimationsOf(ctx)
-        ? AnimationStyle.noAnimation
-        : null,
-    builder: (dCtx) => Dialog(
-      backgroundColor: Colors.transparent,
-      child: GestureDetector(
-        onTap: () => Navigator.pop(dCtx),
-        child: InteractiveViewer(
-          minScale: 0.5,
-          maxScale: 4.0,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(12),
-            child: Image.asset(
-              asset,
-              fit: BoxFit.contain,
-              errorBuilder: (_, _, _) => Container(
-                padding: const EdgeInsets.all(32),
-                child: Text(
-                  s.isZh ? '加载失败' : 'Could not load image',
-                  style: TextStyle(color: scheme.onSurfaceVariant),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
 // ═══════════════════════════════════════════
 // FFmpeg 检测卡片
 // ═══════════════════════════════════════════
@@ -7236,8 +6923,6 @@ class _PathFieldState extends State<_PathField> {
       constraints: const BoxConstraints(
         minHeight: AppDesignTokens.minimumTouchTarget,
       ),
-      filled: true,
-      fillColor: AppDesignTokens.input(widget.scheme.brightness),
       labelText: widget.label.isEmpty ? null : widget.label,
       isDense: true,
       border: const OutlineInputBorder(),

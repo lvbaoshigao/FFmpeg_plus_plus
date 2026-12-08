@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/app_design_tokens.dart';
 import '../theme/app_interaction_motion.dart';
 import '../theme/app_strings.dart';
+import 'node_editor_chrome.dart' show nodeEditorControlColor;
 
 /// The platform-independent AI draft editor. The host owns requests, attachments,
 /// the controller and focus, so resizing never replaces the editing session.
@@ -158,14 +159,6 @@ class AiChatComposer extends StatelessWidget {
                 )
               : const Icon(Icons.attach_file, size: 20),
           style: (theme.iconButtonTheme.style ?? const ButtonStyle()).copyWith(
-            backgroundColor: WidgetStateProperty.resolveWith(
-              (states) => states.contains(WidgetState.disabled)
-                  ? Color.alphaBlend(
-                      scheme.onSurface.withValues(alpha: 0.04),
-                      scheme.surfaceContainerLow,
-                    )
-                  : scheme.surfaceContainerLow,
-            ),
             side: WidgetStateProperty.resolveWith(
               (states) => BorderSide(
                 color: states.contains(WidgetState.disabled)
@@ -308,7 +301,11 @@ class AiChatComposer extends StatelessWidget {
           child: content,
           builder: (context, child) => Material(
             key: const ValueKey('ai-chat-composer'),
-            color: scheme.surfaceContainerLow,
+            // The panel supplies the backdrop; the composer only adds the same
+            // shallow input well as other editors, without an opaque cover.
+            color:
+                theme.inputDecorationTheme.fillColor ??
+                nodeEditorControlColor(context),
             animationDuration: reduceMotion
                 ? Duration.zero
                 : AppInteractionMotion.stateDuration,

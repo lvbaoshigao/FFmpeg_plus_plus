@@ -40,6 +40,8 @@ class AppSurfaceTheme extends ThemeExtension<AppSurfaceTheme> {
 
   String get style => normalize(effect);
 
+  bool get isTranslucent => style == 'liquid' || style == 'blur';
+
   String get menuAppearance => switch (style) {
     'blur' => 'frosted',
     final value => value,

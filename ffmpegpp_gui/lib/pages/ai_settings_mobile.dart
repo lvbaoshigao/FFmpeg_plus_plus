@@ -32,6 +32,7 @@ import '../widgets/mobile_top_bar.dart';
 import '../widgets/mobile_ui.dart';
 import '../widgets/model_editor_sheet.dart';
 import '../widgets/option_menu_bar.dart';
+import '../widgets/provider_models_viewport.dart';
 import '../widgets/toast.dart';
 import '../widgets/wallpaper_background.dart';
 import '../widgets/window_chrome.dart';
@@ -4288,91 +4289,86 @@ class _MobileAiProviderDetailPageState
               )
               .toList(growable: false);
     final noResults = query.isNotEmpty && visibleModels.isEmpty;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(
-          child: ListView.builder(
-            key: const ValueKey('ai_provider_models'),
-            addRepaintBoundaries: false,
-            addAutomaticKeepAlives: false,
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: EdgeInsets.fromLTRB(
-              desktop ? 16 : 12,
-              (isMobilePlatform ? ImmersiveTopBar.insetOf(context) : 0) + 12,
-              desktop ? 16 : 12,
-              12,
-            ),
-            itemCount: visibleModels.length + 1,
-            itemBuilder: (context, index) {
-              if (index == 0) {
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      SettingsSectionHeading(
-                        title: s.aiModelsTab,
-                        icon: Icons.widgets_outlined,
-                      ),
-                      Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          _fetchingModels
-                              ? (s.isZh ? '正在获取模型…' : 'Fetching models…')
-                              : noResults
-                              ? (s.isZh
-                                    ? '没有匹配的模型。清空搜索或换个关键词。'
-                                    : 'No matching models. Clear search or try another term.')
-                              : models.isEmpty
-                              ? (s.isZh
-                                    ? '还没有模型。添加自定义模型，或从云端获取。'
-                                    : 'No models yet. Add a custom model or fetch from the cloud.')
-                              : s.aiModelCount(visibleModels.length),
-                          key: noResults
-                              ? const ValueKey('provider_models_no_results')
-                              : null,
-                          style: Theme.of(context).textTheme.bodyMedium
-                              ?.copyWith(color: scheme.onSurfaceVariant),
-                        ),
-                      ),
-                    ],
+    return ProviderModelsViewport(
+      contentBuilder: (context, bottomInset) => ListView.builder(
+        key: const ValueKey('ai_provider_models'),
+        addRepaintBoundaries: false,
+        addAutomaticKeepAlives: false,
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: EdgeInsets.fromLTRB(
+          desktop ? 16 : 12,
+          (isMobilePlatform ? ImmersiveTopBar.insetOf(context) : 0) + 12,
+          desktop ? 16 : 12,
+          bottomInset + 12,
+        ),
+        itemCount: visibleModels.length + 1,
+        itemBuilder: (context, index) {
+          if (index == 0) {
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SettingsSectionHeading(
+                    title: s.aiModelsTab,
+                    icon: Icons.widgets_outlined,
                   ),
-                );
-              }
-              final entry = visibleModels[index - 1];
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: _AiModelRow(
-                  cardStyle: cfg.cardStyle,
-                  entry: entry,
-                  isActive: entry.id == _draft.model,
-                  isZh: s.isZh,
-                  onOpen: () => _openModelSheet(context, s, entry: entry),
-                  onUse: () => _mutateDraft((d) => d..model = entry.id),
-                  onDelete: () => _removeModel(s, entry),
-                ),
-              );
-            },
-          ),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      _fetchingModels
+                          ? (s.isZh ? '正在获取模型…' : 'Fetching models…')
+                          : noResults
+                          ? (s.isZh
+                                ? '没有匹配的模型。清空搜索或换个关键词。'
+                                : 'No matching models. Clear search or try another term.')
+                          : models.isEmpty
+                          ? (s.isZh
+                                ? '还没有模型。添加自定义模型，或从云端获取。'
+                                : 'No models yet. Add a custom model or fetch from the cloud.')
+                          : s.aiModelCount(visibleModels.length),
+                      key: noResults
+                          ? const ValueKey('provider_models_no_results')
+                          : null,
+                      style: Theme.of(context).textTheme.bodyMedium
+                          ?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
+          final entry = visibleModels[index - 1];
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: _AiModelRow(
+              cardStyle: cfg.cardStyle,
+              entry: entry,
+              isActive: entry.id == _draft.model,
+              isZh: s.isZh,
+              onOpen: () => _openModelSheet(context, s, entry: entry),
+              onUse: () => _mutateDraft((d) => d..model = entry.id),
+              onDelete: () => _removeModel(s, entry),
+            ),
+          );
+        },
+      ),
+      dock: SafeArea(
+        top: false,
+        bottom: desktop,
+        minimum: EdgeInsets.fromLTRB(
+          desktop ? 16 : 12,
+          8,
+          desktop ? 16 : 12,
+          8,
         ),
-        SafeArea(
-          top: false,
-          bottom: desktop,
-          minimum: EdgeInsets.fromLTRB(
-            desktop ? 16 : 12,
-            8,
-            desktop ? 16 : 12,
-            8,
-          ),
-          child: _buildModelsDock(context, state, s, scheme),
-        ),
-      ],
+        child: _buildModelsDock(context, state, s, scheme),
+      ),
     );
   }
 
-  /// Search consumes the remaining width beside compact actions. The footer is
-  /// measured by the Column, so text scaling and the keyboard cannot cover rows.
+  /// Search shares a floating dock with the model actions. Its measured height
+  /// reserves scrolling room for the final row at every text scale.
   Widget _buildModelsDock(
     BuildContext context,
     AppState state,
@@ -6059,8 +6055,6 @@ class _AiFieldState extends State<_AiField> {
         errorText: widget.validator?.call(_ctrl.text),
         errorMaxLines: 3,
         hintStyle: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
-        filled: true,
-        fillColor: AppDesignTokens.input(scheme.brightness),
         contentPadding: size.fieldPadding,
         // 压平桌面端的 -8px 密度偏移，否则同一份 contentPadding 在两端高度不同
         visualDensity: AppControlSize.fieldDensity,

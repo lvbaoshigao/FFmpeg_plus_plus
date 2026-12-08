@@ -208,14 +208,38 @@ class AppStrings {
   String get aboutSponsor => lang == 'zh' ? '赞助支持' : 'Sponsor';
   String get aboutSponsorBtn => lang == 'zh' ? '查看收款码' : 'View QR Codes';
   String get aboutBlogLink => lang == 'zh' ? '博客' : 'Blog';
-  String get aboutThanks => lang == 'zh' ? '感谢您的支持！' : 'Thank you for your support!';
+  String get aboutThanks =>
+      lang == 'zh' ? '感谢您的支持！' : 'Thank you for your support!';
   String get aboutWxTitle => lang == 'zh' ? '微信收款码' : 'WeChat Pay';
   String get aboutZfbTitle => lang == 'zh' ? '支付宝收款码' : 'Alipay';
   String get aboutClose => lang == 'zh' ? '关闭' : 'Close';
   String get aboutZoomHint => lang == 'zh' ? '点击放大' : 'Tap to zoom';
+  String get aboutSponsorDescription =>
+      isZh ? '微信 / 支付宝收款码' : 'WeChat / Alipay QR codes';
+  String get aboutPaymentLoading => isZh ? '正在加载收款牌' : 'Loading payment model';
+  String get aboutPaymentModelUnavailable => isZh
+      ? '收款牌暂时无法显示，已打开原图。'
+      : 'The model is unavailable. Showing the original QR image.';
+  String get aboutPaymentImageHint =>
+      isZh ? '双指缩放或滚轮放大原图' : 'Pinch or scroll to zoom the original image';
+  String get aboutPaymentModelHint =>
+      isZh ? '拖动旋转 · 双指或滚轮缩放' : 'Drag to rotate · Pinch or scroll to zoom';
+  String get aboutPaymentZoomOut => isZh ? '缩小' : 'Zoom out';
+  String get aboutPaymentResetView => isZh ? '重置视角' : 'Reset view';
+  String get aboutPaymentZoomIn => isZh ? '放大' : 'Zoom in';
+  String get aboutPaymentBackToModel => isZh ? '返回收款牌' : 'Back to model';
+  String get aboutPaymentViewOriginal => isZh ? '查看原图' : 'View original image';
+  String get aboutPaymentKeyboardHint => isZh
+      ? '方向键旋转，空格翻面，Home 重置，加减键缩放。也可使用下方按钮。'
+      : 'Arrow keys rotate, Space flips, Home resets, plus and minus zoom. Buttons are also available below.';
+  String get aboutPaymentImageUnavailable => isZh
+      ? '收款码加载失败，请关闭后重试。'
+      : 'Could not load the QR image. Close and try again.';
   String get aboutReferences => lang == 'zh' ? '引用' : 'Attribution';
   String get aboutReferencesTitle => lang == 'zh' ? '引用项目' : 'Projects Used';
-  String get aboutReferencesIntro => lang == 'zh' ? '本应用使用了以下开源项目，特此致谢：' : 'This app uses the following open-source projects:';
+  String get aboutReferencesIntro => lang == 'zh'
+      ? '本应用使用了以下开源项目，特此致谢：'
+      : 'This app uses the following open-source projects:';
   String get checkUpdate => lang == 'zh' ? '检查更新' : 'Check for Updates';
   String get checking => lang == 'zh' ? '检查中...' : 'Checking...';
   String get updateAvailable => lang == 'zh' ? '发现新版本' : 'Update Available';

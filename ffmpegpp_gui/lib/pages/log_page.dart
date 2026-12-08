@@ -9,7 +9,6 @@ import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
 import '../services/log_view.dart';
 import '../theme/app_accent_surface.dart';
-import '../theme/app_control_style.dart';
 import '../theme/app_semantic_colors.dart';
 import '../theme/app_theme.dart';
 import '../widgets/adaptive_top_bar.dart';
@@ -123,15 +122,14 @@ class _LogPageState extends State<LogPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Selector<AppState, (int, String, String, bool)>(
+    return Selector<AppState, (int, String, bool)>(
       selector: (_, state) => (
         state.logVersion,
         state.config.language,
-        state.config.cardStyle,
         state.config.veryVerboseLogs,
       ),
       builder: (context, key, _) {
-        final (_, language, cardStyle, verbose) = key;
+        final (_, language, verbose) = key;
         final entries = context.read<AppState>().logEntries;
         final scheme = Theme.of(context).colorScheme;
         final zh = language == 'zh';
@@ -169,7 +167,7 @@ class _LogPageState extends State<LogPage> {
             : 0.0;
         final results = groups.isEmpty
             ? _emptyState(scheme, zh, verbose: verbose, topInset: topInset)
-            : _buildList(groups, scheme, cardStyle, zh, topInset: topInset);
+            : _buildList(groups, scheme, zh, topInset: topInset);
         final list = MediaQuery.disableAnimationsOf(context)
             ? results
             : TweenAnimationBuilder<double>(
@@ -625,7 +623,6 @@ class _LogPageState extends State<LogPage> {
   Widget _buildList(
     List<LogEntryGroup> groups,
     ColorScheme scheme,
-    String cardStyle,
     bool zh, {
     required double topInset,
   }) {
@@ -653,46 +650,29 @@ class _LogPageState extends State<LogPage> {
         final group = groups[index];
         final selected =
             _selectionMode && group.entries.every(_selected.contains);
-        return Padding(
+        return LogRecordCard(
           key: ObjectKey(group.first),
-          padding: const EdgeInsets.only(bottom: 8),
-          child: !mobile
-              ? _desktopLogRow(group, selected, scheme, zh)
-              : LogRecordCard(
-                  style: cardStyle,
-                  group: group,
-                  categoryLabel: _categoryLabel(group.latest.category, zh),
-                  categoryColor: _categoryColor(group.latest.category, scheme),
-                  selected: selected,
-                  selectionMode: _selectionMode,
-                  partiallySelected:
-                      !selected && group.entries.any(_selected.contains),
-                  compact: mobile,
-                  zh: zh,
-                  onSelect: () => _toggleGroupSelection(group),
-                  onDetails: () => _showDetails(group, zh),
-                  onCopy: () => _copyEntries(group.entries, zh),
-                ),
+          group: group,
+          categoryLabel: _categoryLabel(group.latest.category, zh),
+          categoryColor: _categoryColor(group.latest.category, scheme),
+          selected: selected,
+          selectionMode: _selectionMode,
+          partiallySelected: !selected && group.entries.any(_selected.contains),
+          compact: mobile,
+          zh: zh,
+          fontFamily: AppTheme.monoFont,
+          onSelect: () => _toggleGroupSelection(group),
+          onDetails: () => _showDetails(group, zh),
+          onCopy: () => _copyEntries(group.entries, zh),
         );
       },
     );
+    // The list owns scrolling, not a full-height card. Empty space stays canvas.
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1200),
-        child: mobile
-            ? list
-            : Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: GlassPanel(
-                  radius: 16,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 4,
-                    vertical: 8,
-                  ),
-                  child: list,
-                ),
-              ),
+        constraints: const BoxConstraints(maxWidth: 1080),
+        child: list,
       ),
     );
   }
@@ -708,229 +688,78 @@ class _LogPageState extends State<LogPage> {
     });
   }
 
-  Widget _desktopLogRow(
-    LogEntryGroup group,
-    bool selected,
-    ColorScheme scheme,
-    bool zh,
-  ) {
-    final entry = group.latest;
-    final color = _categoryColor(entry.category, scheme);
-    final metadata = Wrap(
-      spacing: 8,
-      runSpacing: 4,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-            child: Text(
-              _categoryLabel(entry.category, zh),
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: color,
-              ),
-            ),
-          ),
-        ),
-        Tooltip(
-          message: group.count > 1
-              ? '${group.first.timestamp.toIso8601String()} – ${entry.timestamp.toIso8601String()}'
-              : entry.timestamp.toIso8601String(),
-          child: Text(
-            logTimestamp(entry.timestamp),
-            style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-          ),
-        ),
-        if (group.count > 1)
-          Text(
-            zh ? '${group.count} 条合并' : '${group.count} grouped',
-            style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-          ),
-        if (entry.source != null)
-          Text(
-            entry.source!,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-          ),
-      ],
-    );
-    final message = Text(
-      entry.message,
-      maxLines: 8,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        fontSize: 12,
-        height: 1.4,
-        fontFamily: AppTheme.monoFont,
-        color: entry.category == 'error' ? scheme.error : scheme.onSurface,
-      ),
-    );
-    return AppControl(
-      selected: selected,
-      overlay: true,
-      onTap: _selectionMode
-          ? () => _toggleGroupSelection(group)
-          : () => _showDetails(group, zh),
-      onSecondaryTap: () => _copyEntries(group.entries, zh),
-      onLongPress: () => _copyEntries(group.entries, zh),
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        padding: const EdgeInsetsDirectional.fromSTEB(10, 4, 4, 4),
-        decoration: BoxDecoration(
-          color: selected
-              ? scheme.surfaceContainerHigh
-              : scheme.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: selected ? scheme.outline : scheme.outlineVariant,
-            width: selected ? 1.2 : 0.7,
-          ),
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final scale =
-                        MediaQuery.textScalerOf(context).scale(12) / 12;
-                    if (constraints.maxWidth / scale < 760) {
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          metadata,
-                          const SizedBox(height: 6),
-                          message,
-                        ],
-                      );
-                    }
-                    return Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Flexible(flex: 3, child: metadata),
-                        const SizedBox(width: 12),
-                        Expanded(flex: 7, child: message),
-                      ],
-                    );
-                  },
-                ),
-              ),
-            ),
-            Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(
-                  tooltip: zh ? '查看完整日志' : 'View full log',
-                  onPressed: () => _showDetails(group, zh),
-                  icon: const AppIcon(Icons.open_in_new, size: 18),
-                ),
-                if (_selectionMode)
-                  Tooltip(
-                    message: selected
-                        ? (zh ? '取消选择日志' : 'Deselect log')
-                        : (zh ? '选择日志' : 'Select log'),
-                    child: SizedBox(
-                      width: 48,
-                      height: 48,
-                      child: Checkbox(
-                        value: selected
-                            ? true
-                            : group.entries.any(_selected.contains)
-                            ? null
-                            : false,
-                        tristate: true,
-                        onChanged: (_) => _toggleGroupSelection(group),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   void _showDetails(LogEntryGroup group, bool zh) {
     _searchFocus.unfocus();
     showModalBottomSheet<void>(
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
-      constraints: const BoxConstraints(maxWidth: 800),
+      constraints: BoxConstraints(
+        maxWidth: 860,
+        maxHeight: MediaQuery.sizeOf(context).height * 0.8,
+      ),
       backgroundColor: Colors.transparent,
       sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
           ? AnimationStyle.noAnimation
           : null,
-      builder: (sheetContext) => FractionallySizedBox(
-        heightFactor: 0.85,
-        child: GlassPanel(
-          key: const ValueKey('log-details-surface'),
-          radius: 24,
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 8, 8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        zh
-                            ? '日志详情 · ${group.count} 条'
-                            : 'Log details · ${group.count}',
-                        style: Theme.of(sheetContext).textTheme.titleMedium,
-                      ),
+      builder: (sheetContext) => GlassPanel(
+        key: const ValueKey('log-details-surface'),
+        radius: 24,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 8, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      zh
+                          ? '日志详情 · ${group.count} 条'
+                          : 'Log details · ${group.count}',
+                      style: Theme.of(sheetContext).textTheme.titleMedium,
                     ),
-                    IconButton(
-                      tooltip: zh ? '复制原始日志' : 'Copy original logs',
-                      onPressed: () => _copyEntries(group.entries, zh),
-                      icon: const AppIcon(Icons.copy),
-                    ),
-                    IconButton(
-                      tooltip: zh ? '关闭详情' : 'Close details',
-                      onPressed: () => Navigator.pop(sheetContext),
-                      icon: const AppIcon(Icons.close),
-                    ),
-                  ],
+                  ),
+                  IconButton(
+                    tooltip: zh ? '复制原始日志' : 'Copy original logs',
+                    onPressed: () => _copyEntries(group.entries, zh),
+                    icon: const AppIcon(Icons.copy),
+                  ),
+                  IconButton(
+                    tooltip: zh ? '关闭详情' : 'Close details',
+                    onPressed: () => Navigator.pop(sheetContext),
+                    icon: const AppIcon(Icons.close),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                key: const ValueKey('log-details-list'),
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  16,
+                  16,
+                  MediaQuery.paddingOf(sheetContext).bottom + 16,
+                ),
+                itemCount: group.count,
+                separatorBuilder: (_, _) => const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: Divider(height: 1),
+                ),
+                itemBuilder: (_, index) => SelectableText(
+                  formatLogEntry(group.entries[index]),
+                  style: TextStyle(
+                    fontFamily: AppTheme.monoFont,
+                    fontSize: 13,
+                    height: 1.5,
+                  ),
                 ),
               ),
-              const Divider(height: 1),
-              Expanded(
-                child: ListView.separated(
-                  key: const ValueKey('log-details-list'),
-                  padding: EdgeInsets.fromLTRB(
-                    16,
-                    16,
-                    16,
-                    MediaQuery.paddingOf(sheetContext).bottom + 16,
-                  ),
-                  itemCount: group.count,
-                  separatorBuilder: (_, _) => const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12),
-                    child: Divider(height: 1),
-                  ),
-                  itemBuilder: (_, index) => SelectableText(
-                    formatLogEntry(group.entries[index]),
-                    style: TextStyle(
-                      fontFamily: AppTheme.monoFont,
-                      fontSize: 13,
-                      height: 1.5,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

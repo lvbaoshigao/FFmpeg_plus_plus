@@ -84,26 +84,15 @@ class MobileSmokeGlassSurface extends StatelessWidget {
         : Color.lerp(neutral, themeAccent.withAlpha(255), 0.045)!;
     final safeOpacity = opacity.isFinite ? opacity.clamp(0.0, 1.0) : 0.0;
     final safeScale = tintScale.isFinite ? tintScale.clamp(0.0, 4.0) : 0.0;
-    // Use the actual label colors to keep text readable over any wallpaper.
-    // A fixed 98% light fill hid almost all of the Gaussian blur underneath.
-    final scheme =
-        colorScheme ??
-        AppDesignTokens.applySurfaces(
-          ColorScheme.fromSeed(
-            seedColor: const Color(0xFF5E6AD2),
-            brightness: brightness,
-          ),
-        );
-    final minimumAlpha = AppDesignTokens.glassReadingAlpha(scheme, base);
+    // Text-heavy floating panels use a regular translucent wash plus local
+    // glyph protection, matching cards. Only accessibility forces an opaque fill.
     final preferred =
         (255 *
                 (brightness == Brightness.light ? 0.56 : 0.46) *
                 safeOpacity *
                 safeScale)
             .round();
-    return base.withAlpha(
-      highContrast ? 255 : preferred.clamp(minimumAlpha, 255),
-    );
+    return base.withAlpha(highContrast ? 255 : preferred.clamp(72, 196));
   }
 
   @override
@@ -140,7 +129,22 @@ class MobileSmokeGlassSurface extends StatelessWidget {
           width: borderWidth,
         ),
       ),
-      child: child,
+      child: DefaultTextStyle.merge(
+        style: TextStyle(
+          shadows: highContrast
+              ? const []
+              : [
+                  Shadow(
+                    color: brightness == Brightness.dark
+                        ? const Color(0xB3000000)
+                        : const Color(0xCCFFFFFF),
+                    blurRadius: 3,
+                    offset: const Offset(0, 0.5),
+                  ),
+                ],
+        ),
+        child: child,
+      ),
     );
 
     return ClipRRect(

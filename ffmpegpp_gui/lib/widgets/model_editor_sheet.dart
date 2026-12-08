@@ -263,6 +263,9 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
           padding: EdgeInsets.only(bottom: keyboardInset),
           child: ConstrainedBox(
             constraints: BoxConstraints(maxHeight: availableHeight * 0.96),
+            // One reading surface samples the actual backdrop. Desktop sections
+            // stay transparent so neither an opaque modal base nor nested card
+            // films hide the configured material. AppCard owns solid/a11y fallback.
             child: AppCard(
               key: const ValueKey('model_editor_sheet'),
               style: widget.cardStyle,
@@ -444,6 +447,7 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
 
   Widget _buildDetails() => _SheetSection(
     cardStyle: widget.cardStyle,
+    framed: widget.immersive,
     title: widget.isZh ? '模型信息' : 'Model details',
     subtitle: widget.isZh
         ? '名称便于识别，模型 ID 用于发送请求。'
@@ -487,6 +491,7 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
 
   Widget _buildCapabilities() => _SheetSection(
     cardStyle: widget.cardStyle,
+    framed: widget.immersive,
     title: widget.isZh ? '模型能力' : 'Capabilities',
     subtitle: widget.isZh ? '选择支持的输入与输出类型；每项至少保留一种。' : 'Choose the supported input and output types. Keep at least one of each.',
     children: [
@@ -530,6 +535,7 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
         _entry.topP != null;
     return _SheetSection(
       cardStyle: widget.cardStyle,
+      framed: widget.immersive,
       title: widget.isZh ? '高级参数' : 'Advanced parameters',
       subtitle: widget.isZh ? '仅对该模型生效。留空或恢复默认，即继承提供商设置。' : 'Applies to this model only. Leave fields empty or reset to inherit provider defaults.',
       children: [
@@ -616,12 +622,14 @@ class _ModelEditorSheetState extends State<ModelEditorSheet> {
 
 class _SheetSection extends StatelessWidget {
   final String cardStyle;
+  final bool framed;
   final String title;
   final String? subtitle;
   final List<Widget> children;
 
   const _SheetSection({
     required this.cardStyle,
+    required this.framed,
     required this.title,
     this.subtitle,
     required this.children,
@@ -630,6 +638,23 @@ class _SheetSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final body = Padding(
+      padding: EdgeInsets.all(framed ? 16 : 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (subtitle != null) ...[
+            Text(
+              subtitle!,
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 20),
+          ],
+          ...children,
+        ],
+      ),
+    );
     return Padding(
       padding: const EdgeInsets.only(bottom: 24),
       child: Column(
@@ -646,27 +671,10 @@ class _SheetSection extends StatelessWidget {
               ),
             ),
           ),
-          AppCard(
-            style: cardStyle,
-            radius: 20,
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (subtitle != null) ...[
-                    Text(
-                      subtitle!,
-                      style: Theme.of(context).textTheme.bodySmall
-                          ?.copyWith(color: scheme.onSurfaceVariant),
-                    ),
-                    const SizedBox(height: 20),
-                  ],
-                  ...children,
-                ],
-              ),
-            ),
-          ),
+          if (framed)
+            AppCard(style: cardStyle, radius: 20, child: body)
+          else
+            body,
         ],
       ),
     );

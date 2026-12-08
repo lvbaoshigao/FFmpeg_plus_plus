@@ -6,6 +6,7 @@ import 'app_accent_surface.dart';
 import 'app_design_tokens.dart';
 import 'app_interaction_motion.dart';
 import 'app_press_feedback.dart';
+import 'app_surface_style.dart';
 
 /// Filled controls have a quiet face; navigation and menu rows stay transparent.
 enum AppControlAppearance { surface, flat }
@@ -42,6 +43,7 @@ abstract final class AppControlStyle {
           : WidgetStateProperty.resolveWith((states) {
               if (flat || outlined) return Colors.transparent;
               if (states.contains(WidgetState.disabled)) {
+                if (glass) return scheme.onSurface.withValues(alpha: 0.035);
                 return Color.alphaBlend(
                   scheme.onSurface.withValues(alpha: 0.04),
                   scheme.surfaceContainerLow,
@@ -205,7 +207,13 @@ class AppControlSurface extends StatelessWidget {
             ? selected && enabled
                   ? scheme.primary.withValues(alpha: 0.12)
                   : Colors.transparent
-            : AppControlStyle.surface(scheme, selected: selected));
+            : AppControlStyle.surface(
+                scheme,
+                selected: selected,
+                glass:
+                    AppSurfaceTheme.of(context).isTranslucent &&
+                    !MediaQuery.highContrastOf(context),
+              ));
     final paintsFace = !overlay && (!flat || fill.a > 0);
     // Native ink owns hover/press animation. Quiet controls have no surface
     // painter at all, and existing glass/material faces are never painted twice.
