@@ -1409,6 +1409,7 @@ class MirrorAppState extends AppState {
     String message, {
     String category = 'general',
     String? source,
+    LogGroupingKey? groupingKey,
   }) {
     final next = <LogEntry>[
       ..._logs,
@@ -1417,6 +1418,7 @@ class MirrorAppState extends AppState {
         message: message,
         category: category,
         source: source,
+        groupingKey: groupingKey,
       ),
     ];
     _logs = next.length > _maxLogs

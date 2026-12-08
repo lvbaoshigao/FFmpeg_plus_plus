@@ -9,13 +9,15 @@ class LogEntryGroup {
   LogEntry get first => entries.first;
   LogEntry get latest => entries.last;
   int get count => entries.length;
+  Duration get timeSpan => latest.timestamp.difference(first.timestamp);
   bool get isProgress => latest.category == 'progress';
 }
 
-/// Coalesces exact events across the retained log history, including interleaved
-/// repeats. Category (severity), opaque source/run identity and the complete
-/// message (including details) must all match. Changing progress values are
-/// separate events. No timestamp threshold can hide otherwise equal repeats.
+/// Coalesces events across retained history, including interleaved repeats.
+/// Category (severity) and opaque source/run identity must always match. An
+/// explicit valid grouping key merges changing samples of that event family.
+/// Otherwise the complete message (including all numbers/details) must match.
+/// Keyed and unkeyed entries never merge. There is no timestamp threshold.
 ///
 /// Rows follow their latest occurrence, so the last row remains the latest log.
 /// Original identities, timestamps and per-group order are preserved. Consumers
@@ -31,9 +33,18 @@ List<LogEntryGroup> groupLogEntries(
   }
   // Dart maps retain insertion order. Reinserting a repeated event places its
   // row at its latest occurrence without sorting or replacing any raw record.
-  final groups = <(String, String?, String), List<LogEntry>>{};
+  final groups =
+      <(String, String?, LogGroupingKey?, String?), List<LogEntry>>{};
   for (final entry in entries) {
-    final key = (entry.category, entry.source, entry.message);
+    final groupingKey = entry.groupingKey?.isValid == true
+        ? entry.groupingKey
+        : null;
+    final key = (
+      entry.category,
+      entry.source,
+      groupingKey,
+      groupingKey == null ? entry.message : null,
+    );
     final group = groups.remove(key) ?? <LogEntry>[];
     group.add(entry);
     groups[key] = group;
@@ -53,6 +64,26 @@ String logTimestamp(DateTime time) {
   String two(int value) => value.toString().padLeft(2, '0');
   final millis = time.millisecond.toString().padLeft(3, '0');
   return '${two(time.hour)}:${two(time.minute)}:${two(time.second)}.$millis';
+}
+
+/// Visible range of retained samples; include dates when a group crosses a day.
+String logGroupTimeRange(LogEntryGroup group, {bool zh = true}) {
+  final first = group.first.timestamp;
+  final latest = group.latest.timestamp;
+  final sameDay =
+      first.year == latest.year &&
+      first.month == latest.month &&
+      first.day == latest.day;
+  String stamp(DateTime time) => sameDay
+      ? logTimestamp(time)
+      : '${time.toIso8601String().substring(0, 10)} ${logTimestamp(time)}';
+  final seconds = group.timeSpan.inSeconds.abs();
+  final minutes = seconds ~/ 60;
+  final remainder = seconds % 60;
+  final duration = zh
+      ? (minutes == 0 ? '$remainder秒' : '$minutes分$remainder秒')
+      : (minutes == 0 ? '${remainder}s' : '${minutes}m ${remainder}s');
+  return '${stamp(first)} – ${stamp(latest)} · $duration';
 }
 
 String formatLogEntry(LogEntry entry) {

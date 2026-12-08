@@ -14,6 +14,7 @@ import '../platform/app_platform.dart';
 import '../plugins/plugin_execution.dart';
 import '../plugins/plugin_file_context.dart';
 import '../plugins/plugin_manager.dart';
+import '../plugins/plugin_market_preferences.dart';
 import '../plugins/plugin_node_catalog.dart';
 import '../services/android_platform.dart';
 import '../services/audio_visualization.dart';
@@ -60,6 +61,8 @@ class AppState extends ChangeNotifier {
   bool _pluginBackendReady = false;
   int _pluginConfigurationGeneration = 0;
   PluginManager? get plugins => _plugins;
+  final PluginMarketPreferences pluginMarketPreferences =
+      PluginMarketPreferences();
   PluginExecutionCapabilities _pluginExecutionCapabilities =
       const PluginExecutionCapabilities();
   PluginExecutionCapabilities get pluginExecutionCapabilities =>
@@ -381,6 +384,7 @@ class AppState extends ChangeNotifier {
     String message, {
     String category = 'general',
     String? source,
+    LogGroupingKey? groupingKey,
   }) {
     if (_disposed) return;
     // M-12：统一 category 大小写并归并 warn/warning 两种拼写（项目内混用），
@@ -410,23 +414,26 @@ class AppState extends ChangeNotifier {
             message.length - _maxLogMessageChars + marker.length,
           );
     }
-    if (source != null && source.length > 128) source = source.substring(0, 128);
+    if (source != null && source.length > 128) {
+      source = source.substring(0, 128);
+    }
     if (source?.isEmpty == true) source = null;
-    _logEntries.add(
-      LogEntry(
-        timestamp: DateTime.now(),
-        message: message,
-        category: cat,
-        source: source,
-      ),
+    if (groupingKey?.isValid == false) groupingKey = null;
+    final entry = LogEntry(
+      timestamp: DateTime.now(),
+      message: message,
+      category: cat,
+      source: source,
+      groupingKey: groupingKey,
     );
-    _logChars += message.length + (source?.length ?? 0);
+    _logEntries.add(entry);
+    _logChars += entry.characterCount;
     _logVersion++;
     var removeCount = 0;
     while (_logEntries.length - removeCount > _maxLogEntries ||
         _logChars > _maxLogChars) {
       final removed = _logEntries[removeCount++];
-      _logChars -= removed.message.length + (removed.source?.length ?? 0);
+      _logChars -= removed.characterCount;
     }
     if (removeCount > 0) _logEntries.removeRange(0, removeCount);
     // L-11：progress 类日志不写盘（高频、纯进度，无价值且会让日志文件无界膨胀）
@@ -924,7 +931,13 @@ class AppState extends ChangeNotifier {
       await manager.setFeatureEnabled(false);
     } catch (error) {
       if (!_disposed) {
-        addLog('无法关闭插件运行时: $error', category: 'warning');
+        addLog(
+          PluginException.fromError(error)
+              .atStage('runtime.disable')
+              .displayMessage(config.language),
+          category: 'warning',
+          source: 'plugin',
+        );
       }
     }
   }
@@ -953,8 +966,13 @@ class AppState extends ChangeNotifier {
           capabilities['data']?['available'] == true;
       if (!supported) {
         addLog(
-          '当前原生后端不支持 WebAssembly 插件执行；请更新包含插件运行时的应用版本。',
+          const PluginException(
+            'The native backend does not advertise an available WebAssembly runtime.',
+            code: 'runtime_unavailable',
+            stage: 'runtime.capabilities',
+          ).displayMessage(config.language),
           category: 'warning',
+          source: 'plugin',
         );
         await _disablePluginRuntime();
         return;
@@ -964,8 +982,11 @@ class AppState extends ChangeNotifier {
       if (!_pluginConfigurationIsCurrent(generation)) return;
       if (response['success'] != true) {
         addLog(
-          '插件运行时拒绝插件根目录: ${response['error'] ?? 'unknown error'}',
+          PluginException.fromBackendReply(response)
+              .atStage('runtime.configure')
+              .displayMessage(config.language),
           category: 'warning',
+          source: 'plugin',
         );
         await _disablePluginRuntime();
         return;
@@ -975,7 +996,13 @@ class AppState extends ChangeNotifier {
       await manager.setFeatureEnabled(true);
     } catch (error) {
       if (_pluginConfigurationIsCurrent(generation)) {
-        addLog('无法初始化插件运行时: $error', category: 'warning');
+        addLog(
+          PluginException.fromError(error)
+              .atStage('runtime.initialize')
+              .displayMessage(config.language),
+          category: 'warning',
+          source: 'plugin',
+        );
         await _disablePluginRuntime();
       }
     } finally {
@@ -999,40 +1026,30 @@ class AppState extends ChangeNotifier {
         if (_disposed) return;
         manager = PluginManager(
           root: root,
-          runtime: CallbackPluginRuntime((
+          runtime: NativePluginRuntime((
             modulePath,
             entry,
             request,
             limits,
           ) async {
-            final timeoutSeconds = ((limits.timeMs * 17 + 999) ~/ 1000)
-                .clamp(2, 90)
-                .toInt();
-            final response = await backend.invokePlugin(
+            final timeoutSeconds =
+                (nativePluginTransportTimeout(limits).inMilliseconds + 999) ~/
+                1000;
+            return await backend.invokePlugin(
               modulePath: modulePath,
               entry: entry,
               request: request,
               limits: limits.toJson(),
               timeoutSeconds: timeoutSeconds,
             );
-            if (response['success'] != true) {
-              throw PluginException(
-                response['error'] as String? ??
-                    'WebAssembly plugin execution failed.',
-                code: 'runtime_failure',
-              );
-            }
-            final data = response['data'];
-            if (data is! Map) {
-              throw const PluginException(
-                'The native plugin runtime returned an invalid response.',
-                code: 'invalid_response',
-              );
-            }
-            return Map<String, dynamic>.from(data);
           }),
           appVersion: '6.0.0-beta3',
           localeProvider: () => config.language,
+          onLog: (event) => addLog(
+            event.message(config.language),
+            category: event.success ? 'info' : 'error',
+            source: 'plugin',
+          ),
         );
         await manager.initialize();
         if (_disposed) return;
@@ -1042,7 +1059,15 @@ class AppState extends ChangeNotifier {
         manager = null; // Ownership transfers only after successful loading.
         _safeNotify();
       } catch (error) {
-        if (!_disposed) addLog('插件系统初始化失败: $error', category: 'error');
+        if (!_disposed) {
+          addLog(
+            PluginException.fromError(error)
+                .atStage('load')
+                .displayMessage(config.language),
+            category: 'error',
+            source: 'plugin',
+          );
+        }
       } finally {
         manager?.dispose();
         _pluginInitialization = null;
@@ -7284,6 +7309,7 @@ class AppState extends ChangeNotifier {
     _plugins?.removeListener(_safeNotify);
     _plugins?.dispose();
     _plugins = null;
+    pluginMarketPreferences.dispose();
     _taskPersistTimer?.cancel();
     _progressFlushTimer?.cancel();
     _progressLogNotifyTimer?.cancel();

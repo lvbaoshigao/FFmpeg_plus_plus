@@ -68,6 +68,7 @@ import '../widgets/mobile_glass_pill.dart';
 import '../widgets/mobile_top_bar.dart';
 import '../widgets/mobile_ui.dart';
 // 节点图标/配色表：与独立面板窗口共用（见该文件顶部说明）
+import '../widgets/node_canvas_surface.dart';
 import '../widgets/node_category_filter.dart';
 import '../widgets/node_editor_chrome.dart';
 import '../widgets/node_icons.dart';
@@ -7465,30 +7466,12 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
           onLongPressStart: isMobilePlatform
               ? (d) => _showNodeMenu(d.globalPosition, node.id)
               : null,
-          child: Container(
+          child: NodeCanvasSurface(
             width: _nodeWFor(node.type),
             height: _nodeHeight(node),
-            decoration: BoxDecoration(
-              color: _nodeColor(
-                node.type,
-                scheme,
-                customColor: node.displayNodeColor,
-              ),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: selected
-                    ? scheme.primary
-                    : scheme.outlineVariant.withAlpha(100),
-                width: selected ? 2 : 1,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: scheme.shadow.withAlpha(30),
-                  blurRadius: 6,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-            ),
+            defaultColor: _nodeColor(node.type, scheme),
+            customColor: node.displayNodeColor,
+            selected: selected,
             padding: const EdgeInsets.symmetric(horizontal: 8),
             // 文字大小随缩放变化：订阅 _scaleNotifier，缩放时只重建节点内容，
             // 不再让整个页面 setState。

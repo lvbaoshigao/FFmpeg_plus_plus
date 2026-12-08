@@ -637,7 +637,8 @@ FFMPEGPP_API int ffmpegpp_request(const char* json_utf8) try {
             const bool invoke = action == "plugin_invoke";
             if (invoke && g_pluginRequests.fetch_add(1) >= 2) {
                 g_pluginRequests.fetch_sub(1);
-                JsonWriter::reply(pendingId, false, nullptr, "Plugin: runtime busy");
+                JsonWriter::send({{"id", pendingId}, {"success", false}, {"error", "Plugin: runtime busy"},
+                                  {"error_code", "runtime_busy"}, {"error_stage", "runtime.queue"}});
                 return 0;
             }
             try {
@@ -653,12 +654,20 @@ FFMPEGPP_API int ffmpegpp_request(const char* json_utf8) try {
                             std::lock_guard<std::mutex> lock(g_cancelMutex);
                             return g_cancelledTaskIds.count(id) != 0;
                         };
+                        json execution;
                         const auto data = invoke
-                            ? invokePlugin(req.value("params", json::object()), cancelled)
+                            ? invokePlugin(req.value("params", json::object()), cancelled, &execution)
                             : (action == "plugin_set_root"
                                 ? configurePluginRoot(req.value("params", json::object()))
                                 : pluginCapabilities());
-                        JsonWriter::reply(id, true, data);
+                        if (invoke) {
+                            JsonWriter::send({{"id", id}, {"success", true}, {"data", data}, {"execution", execution}});
+                        } else {
+                            JsonWriter::reply(id, true, data);
+                        }
+                    } catch (const PluginRuntimeError& error) {
+                        JsonWriter::send({{"id", id}, {"success", false}, {"error", error.what()},
+                                          {"error_code", error.code}, {"error_stage", error.stage}});
                     } catch (const std::exception& error) {
                         JsonWriter::reply(id, false, nullptr, error.what());
                     } catch (...) {

@@ -69,6 +69,7 @@ TablerGlyph? appGlyphFor(IconData? icon) => switch (icon) {
   Icons.history => TablerGlyph.history,
   Icons.bolt || Icons.bolt_outlined => TablerGlyph.bolt,
   Icons.account_tree || Icons.account_tree_outlined => TablerGlyph.sitemap,
+  Icons.storefront_outlined => TablerGlyph.buildingStore,
   Icons.hub_outlined => TablerGlyph.topologyStar3,
   Icons.extension || Icons.extension_outlined => TablerGlyph.puzzle,
   Icons.science_outlined => TablerGlyph.flask,

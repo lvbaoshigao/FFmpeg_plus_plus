@@ -3,10 +3,15 @@ import 'dart:math' as math;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show GlassAccessibilityData;
 import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+
+import '../models/models.dart' show CardMaterial;
+import '../providers/app_state.dart';
 
 import '../theme/app_accent_surface.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_neutral_surface.dart';
+import '../theme/app_surface_style.dart';
 import 'liquid_glass_fallback.dart' show cachedGlassBlur;
 
 /// Semantic visual role for an action shown in a modal surface.
@@ -23,10 +28,25 @@ class AppDialogAction extends StatelessWidget {
   final Widget child;
   final AppDialogActionRole role;
 
-  static Color _secondaryBackgroundOf(BuildContext context) =>
-      Theme.of(context).brightness == Brightness.dark
-      ? AppNeutralSurface.darkControl
-      : AppNeutralSurface.lightCardHigh;
+  static bool _glassOf(BuildContext context) {
+    final material = context.select<AppState?, CardMaterial?>(
+      (state) => state?.config.cardMaterial,
+    );
+    final translucent = material == null
+        ? AppSurfaceTheme.of(context).isTranslucent
+        : material != CardMaterial.solid;
+    return translucent &&
+        !MediaQuery.highContrastOf(context) &&
+        !GlassAccessibilityData.of(context).reduceTransparency;
+  }
+
+  static Color _secondaryBackgroundOf(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    if (_glassOf(context)) return AppControlStyle.surface(scheme, glass: true);
+    return scheme.brightness == Brightness.dark
+        ? AppNeutralSurface.darkControl
+        : AppNeutralSurface.lightCardHigh;
+  }
 
   /// Shared role styling for buttons in custom modal headers and footers.
   ///
@@ -36,12 +56,15 @@ class AppDialogAction extends StatelessWidget {
   /// cancel / neutral 仍是中性表面，destructive 仍用 error / onError。
   static ButtonStyle styleOf(BuildContext context, AppDialogActionRole role) {
     final colors = Theme.of(context).colorScheme;
-    final accent = AppAccentSurface.of(context);
+    final accent = AppAccentSurface.fromScheme(
+      colors,
+      glass: _glassOf(context),
+    );
     final (background, foreground, border) = switch (role) {
       AppDialogActionRole.cancel => (
         _secondaryBackgroundOf(context),
         colors.onSurface,
-        Colors.transparent,
+        _glassOf(context) ? accent.border : Colors.transparent,
       ),
       AppDialogActionRole.primary => (
         accent.fill,
@@ -56,7 +79,7 @@ class AppDialogAction extends StatelessWidget {
       AppDialogActionRole.neutral => (
         _secondaryBackgroundOf(context),
         colors.onSurface,
-        Colors.transparent,
+        _glassOf(context) ? accent.border : Colors.transparent,
       ),
     };
     return ButtonStyle(
@@ -64,7 +87,7 @@ class AppDialogAction extends StatelessWidget {
       elevation: const WidgetStatePropertyAll(0),
       backgroundColor: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.disabled)
-            ? background.withAlpha(80)
+            ? background.withValues(alpha: background.a * 0.45)
             : background,
       ),
       foregroundColor: WidgetStateProperty.resolveWith(
@@ -91,7 +114,10 @@ class AppDialogAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final accent = AppAccentSurface.of(context);
+    final accent = AppAccentSurface.fromScheme(
+      colors,
+      glass: _glassOf(context),
+    );
     final (background, foreground) = switch (role) {
       AppDialogActionRole.cancel => (
         _secondaryBackgroundOf(context),

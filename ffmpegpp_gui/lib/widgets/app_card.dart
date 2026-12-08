@@ -16,6 +16,7 @@ import '../theme/app_surface_style.dart';
 import '../theme/mobile_visual_theme.dart';
 import 'desktop_resize_scope.dart';
 import 'liquid_glass_fallback.dart';
+import 'reading_glass_surface.dart';
 import 'wallpaper_background.dart';
 
 export 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
@@ -282,6 +283,7 @@ class AppCard extends StatefulWidget {
 
 class _AppCardState extends State<AppCard> {
   bool _focused = false;
+  final _contentKey = GlobalKey();
 
   /// 无壁纸作用域时的占位 notifier（恒 null → 玻璃走原 BackdropFilter 路径）。
   static final ValueNotifier<WallpaperWindow?> _noWindow = ValueNotifier(null);
@@ -448,14 +450,15 @@ class _AppCardState extends State<AppCard> {
               ),
             ],
     );
+    final stableChild = KeyedSubtree(key: _contentKey, child: widget.child);
     final content = glass.InheritedGlassSurfaceStyle(
       surfaceStyle: glass.GlassSurfaceStyle.solid,
       child: DefaultTextStyle.merge(
         // Protect letter edges locally instead of obscuring all background detail.
         style: readingTextStyle,
         child: widget.isolateContent
-            ? RepaintBoundary(child: widget.child)
-            : widget.child,
+            ? RepaintBoundary(child: stableChild)
+            : stableChild,
       ),
     );
     final inner = Material(
@@ -486,7 +489,31 @@ class _AppCardState extends State<AppCard> {
     );
 
     Widget core;
-    if (isMobilePlatform && !solidStyle) {
+    if (clearGlass && !solidStyle) {
+      // Transparent cards and top bars share the existing clear reading lens.
+      // It owns the wash and rim, without a second dark gradient or wallpaper
+      // window painted over the live surface.
+      final preset = isDark
+          ? glass.LiquidGlassSettings.ios27Dark
+          : glass.LiquidGlassSettings.ios27Light;
+      final inherited = glass.GlassThemeData.of(context).settingsFor(context);
+      final base = inherited?.applyTo(preset) ?? preset;
+      core = ReadingGlassSurface(
+        radius: radius,
+        padding: widget.onTap == null
+            ? widget.padding ?? EdgeInsets.zero
+            : EdgeInsets.zero,
+        settings: base.copyWith(
+          blur: effectiveGlassSigma(12),
+          glassColor: AppDesignTokens.content(scheme.brightness)
+              .withAlpha((base.glassColor.a * 255 * op).round().clamp(0, 255)),
+          lightIntensity: base.lightIntensity * tuning.highlight,
+          rimLight: base.rimLight * tuning.edge,
+        ),
+        highlight: tuning.highlight,
+        child: inner,
+      );
+    } else if (isMobilePlatform && !solidStyle) {
       final padding = widget.onTap == null ? widget.padding : null;
       final reducedEffects = mobileGlassEffectsReducedOf(context);
       final highContrast = MediaQuery.highContrastOf(context);

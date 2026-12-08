@@ -59,6 +59,7 @@ class PluginManager extends ChangeNotifier {
   final PluginRuntime runtime;
   final String appVersion;
   final PluginLocaleProvider? localeProvider;
+  final void Function(PluginLogEvent event)? onLog;
   final PluginStorage _storage;
   late final PluginPermissionHost _host;
   final PluginNodeCatalog _catalog;
@@ -78,6 +79,7 @@ class PluginManager extends ChangeNotifier {
     required this.runtime,
     required this.appVersion,
     this.localeProvider,
+    this.onLog,
     PluginStorage? storage,
     PluginPermissionHost? permissionHost,
     PluginNodeCatalog? catalog,
@@ -203,49 +205,51 @@ class PluginManager extends ChangeNotifier {
     );
   }
 
-  Future<void> initialize() => _mutate(() async {
-    if (_initialized) return;
-    await _storage.initialize();
-    final records = await _storage.load();
-    final loaded = <String, PluginStoredRecord>{};
-    for (final record in records) {
-      final manifest = _manifest(record);
-      _validateContributions(manifest);
-      final declaredNodeIds = manifest.nodes.map((node) => node.id).toSet();
-      if (!declaredNodeIds.containsAll(record.disabledNodeIds)) {
-        throw const PluginException(
-          'Stored node settings do not match the installed manifest.',
-          code: 'invalid_storage',
-        );
-      }
-      await _storage.validateVersion(record.version);
-      if (record.previousVersion != null) {
-        final previous = PluginManifest.fromJson(
-          record.previousVersion!.manifest,
-        );
-        if (previous.id != manifest.id) {
+  Future<void> initialize() => _mutate(
+    () => _logOperation('load', () async {
+      if (_initialized) return;
+      await _storage.initialize();
+      final records = await _storage.load();
+      final loaded = <String, PluginStoredRecord>{};
+      for (final record in records) {
+        final manifest = _manifest(record);
+        _validateContributions(manifest);
+        final declaredNodeIds = manifest.nodes.map((node) => node.id).toSet();
+        if (!declaredNodeIds.containsAll(record.disabledNodeIds)) {
           throw const PluginException(
-            'Rollback plugin identity does not match.',
+            'Stored node settings do not match the installed manifest.',
+            code: 'invalid_storage',
           );
         }
+        await _storage.validateVersion(record.version);
+        if (record.previousVersion != null) {
+          final previous = PluginManifest.fromJson(
+            record.previousVersion!.manifest,
+          );
+          if (previous.id != manifest.id) {
+            throw const PluginException(
+              'Rollback plugin identity does not match.',
+            );
+          }
+        }
+        PluginPermissionHost.validateGrants(
+          manifest.permissions,
+          record.grantedPermissions,
+        );
+        _validateRequiredCapabilities(manifest);
+        final settings = _settingsValues(manifest, record.settings);
+        loaded[manifest.id] = _copy(
+          record,
+          enabled: record.enabled,
+          settings: settings,
+          lastError: record.lastError,
+        );
       }
-      PluginPermissionHost.validateGrants(
-        manifest.permissions,
-        record.grantedPermissions,
-      );
-      _validateRequiredCapabilities(manifest);
-      final settings = _settingsValues(manifest, record.settings);
-      loaded[manifest.id] = _copy(
-        record,
-        enabled: record.enabled,
-        settings: settings,
-        lastError: record.lastError,
-      );
-    }
-    _records.addAll(loaded);
-    _initialized = true;
-    _publish();
-  });
+      _records.addAll(loaded);
+      _initialized = true;
+      _publish();
+    }),
+  );
 
   Future<void> setFeatureEnabled(bool enabled) {
     final request = ++_featureRequest;
@@ -333,57 +337,60 @@ class PluginManager extends ChangeNotifier {
 
   Future<InstalledPlugin> installPackage(Uint8List bytes) {
     final input = Uint8List.fromList(bytes);
-    return _mutate(() async {
-      _requireInitialized();
-      final contents = decodePluginPackage(input);
-      final manifest = await _validatePackage(contents);
-      final old = _records[manifest.id];
-      if (old == null && _records.length >= 256) {
-        throw const PluginException('Plugin installation limit reached.');
-      }
-      if (old != null &&
-          PluginVersion.parse(
-                manifest.version,
-              ).compareTo(PluginVersion.parse(_manifest(old).version)) <=
-              0) {
-        throw const PluginException(
-          'Only a newer plugin version can replace an installation; use rollback to restore a version.',
-          code: 'version_not_newer',
-        );
-      }
-      final suspended = _suspend(_affected(manifest.id));
-      _publish();
-      PluginStoredVersion? staged;
-      try {
-        staged = await _storage.stagePackage(contents, manifest.modulePath);
-        final next = Map<String, PluginStoredRecord>.of(_records);
-        next[manifest.id] = PluginStoredRecord(
-          version: staged,
-          previousVersion: old?.version,
-          settings: _settingsValues(
-            manifest,
-            old?.settings ?? const {},
-            reconcile: true,
-          ),
-        );
-        _disableDependents(
-          next,
-          manifest.id,
-          'Dependency was upgraded; review and re-enable this plugin.',
-        );
-        await _commit(next);
-      } catch (_) {
-        _resume(suspended);
-        if (staged != null) {
-          await _bestEffort(() => _storage.removeVersion(staged!));
+    return _mutate(
+      () => _logOperation('install', () async {
+        _requireInitialized();
+        final contents = decodePluginPackage(input);
+        final manifest = await _validatePackage(contents);
+        final old = _records[manifest.id];
+        if (old == null && _records.length >= 256) {
+          throw const PluginException('Plugin installation limit reached.');
         }
-        rethrow;
-      }
-      if (old?.previousVersion != null) {
-        await _bestEffort(() => _storage.removeVersion(old!.previousVersion!));
-      }
-      return plugin(manifest.id)!;
-    });
+        if (old != null &&
+            PluginVersion.parse(manifest.version)
+                    .compareTo(PluginVersion.parse(_manifest(old).version)) <=
+                0) {
+          throw const PluginException(
+            'Only a newer plugin version can replace an installation; use rollback to restore a version.',
+            code: 'version_not_newer',
+          );
+        }
+        final suspended = _suspend(_affected(manifest.id));
+        _publish();
+        PluginStoredVersion? staged;
+        try {
+          staged = await _storage.stagePackage(contents, manifest.modulePath);
+          final next = Map<String, PluginStoredRecord>.of(_records);
+          next[manifest.id] = PluginStoredRecord(
+            version: staged,
+            previousVersion: old?.version,
+            settings: _settingsValues(
+              manifest,
+              old?.settings ?? const {},
+              reconcile: true,
+            ),
+          );
+          _disableDependents(
+            next,
+            manifest.id,
+            'Dependency was upgraded; review and re-enable this plugin.',
+          );
+          await _commit(next);
+        } catch (_) {
+          _resume(suspended);
+          if (staged != null) {
+            await _bestEffort(() => _storage.removeVersion(staged!));
+          }
+          rethrow;
+        }
+        if (old?.previousVersion != null) {
+          await _bestEffort(
+            () => _storage.removeVersion(old!.previousVersion!),
+          );
+        }
+        return plugin(manifest.id)!;
+      }),
+    );
   }
 
   Future<void> setEnabled(
@@ -396,46 +403,57 @@ class PluginManager extends ChangeNotifier {
     final suspended = _suspend(_affected(id));
     final epoch = _epochs[id] ?? 0;
     _publish();
-    return _mutate(() async {
-      _requireInitialized();
-      final record = _record(id);
-      final next = Map<String, PluginStoredRecord>.of(_records);
-      try {
-        if (!enabled) {
-          next[id] = _copy(record, enabled: false, clearGrants: true);
-          _disableDependents(next, id, 'A required plugin was disabled.');
-        } else {
-          _requireFeature();
-          final manifest = _manifest(record);
-          if (manifest.isPreview && !previewAcknowledged) {
-            throw const PluginException(
-              'Preview plugins require an explicit stability warning acknowledgement.',
-              code: 'preview_acknowledgement',
-            );
-          }
-          PluginPermissionHost.validateGrants(manifest.permissions, grants);
-          next[id] = _copy(record, enabled: true, grantedPermissions: grants);
-          _validateDependencies(id, next, requireVerified: true);
-          _checkEpoch(id, epoch);
-          await _checkMetadata(record, () {
+    return _mutate(
+      () => _logOperation(enabled ? 'enable' : 'disable', () async {
+        _requireInitialized();
+        final record = _record(id);
+        final next = Map<String, PluginStoredRecord>.of(_records);
+        try {
+          if (!enabled) {
+            next[id] = _copy(record, enabled: false, clearGrants: true);
+            _disableDependents(next, id, 'A required plugin was disabled.');
+          } else {
             _requireFeature();
+            final manifest = _manifest(record);
+            if (manifest.isPreview && !previewAcknowledged) {
+              throw const PluginException(
+                'Preview plugins require an explicit stability warning acknowledgement.',
+                code: 'preview_acknowledgement',
+              );
+            }
+            PluginPermissionHost.validateGrants(manifest.permissions, grants);
+            next[id] = _copy(record, enabled: true, grantedPermissions: grants);
+            _validateDependencies(id, next, requireVerified: true);
             _checkEpoch(id, epoch);
-          });
-          _checkEpoch(id, epoch);
-          _requireFeature();
+            await _checkMetadata(record, () {
+              _requireFeature();
+              _checkEpoch(id, epoch);
+            });
+            _checkEpoch(id, epoch);
+            _requireFeature();
+            await _commit(next);
+            _checkEpoch(id, epoch);
+            _requireFeature();
+            _verified.add(id);
+            _resume(suspended);
+            return;
+          }
           await _commit(next);
-          _checkEpoch(id, epoch);
-          _requireFeature();
-          _verified.add(id);
+        } catch (error) {
           _resume(suspended);
-          return;
+          if (!_disposed) {
+            final failed = Map<String, PluginStoredRecord>.of(_records);
+            failed[id] = _copy(
+              record,
+              enabled: record.enabled,
+              lastError: _safeError(error),
+            );
+            await _bestEffort(() => _commit(failed));
+          }
+          rethrow;
         }
-        await _commit(next);
-      } catch (_) {
-        _resume(suspended);
-        rethrow;
-      }
-    });
+      }, pluginId: id),
+    );
   }
 
   Future<void> setNodeEnabled(String pluginId, String nodeId, bool enabled) {
@@ -650,11 +668,8 @@ class PluginManager extends ChangeNotifier {
         }
       }
     }
+    final modulePath = await _modulePath(record, manifest, checkActive);
     final budget = PluginInvocationBudget(manifest.limits.timeMs);
-    final modulePath = await budget.wait(
-      _storage.modulePath(record.version, manifest.modulePath!),
-      checkActive,
-    );
     var currentRequest = baseRequest;
     while (true) {
       budget.check(checkActive);
@@ -828,6 +843,15 @@ class PluginManager extends ChangeNotifier {
   Future<void> _checkMetadata(
     PluginStoredRecord record,
     void Function() checkActive,
+  ) => _logOperation(
+    'validate',
+    () => _validateMetadata(record, checkActive),
+    pluginId: record.id,
+  );
+
+  Future<void> _validateMetadata(
+    PluginStoredRecord record,
+    void Function() checkActive,
   ) async {
     final manifest = _manifest(record);
     _validateContributions(manifest);
@@ -841,11 +865,7 @@ class PluginManager extends ChangeNotifier {
     await _storage.validateVersion(record.version);
     checkActive();
     if (manifest.modulePath == null) return;
-    final budget = PluginInvocationBudget(manifest.limits.timeMs);
-    final module = await budget.wait(
-      _storage.modulePath(record.version, manifest.modulePath!),
-      checkActive,
-    );
+    final module = await _modulePath(record, manifest, checkActive);
     final metadataRequest = _withHostLocale({
       'api_version': 1,
       'plugin_id': manifest.id,
@@ -855,7 +875,7 @@ class PluginManager extends ChangeNotifier {
       'Basic_info',
       metadataRequest,
       manifest.limits,
-      budget,
+      PluginInvocationBudget(manifest.limits.timeMs),
       checkActive,
     );
     if (!pluginJsonEqual(
@@ -865,6 +885,7 @@ class PluginManager extends ChangeNotifier {
       throw const PluginException(
         'Basic_info does not match the installed manifest.',
         code: 'metadata_mismatch',
+        stage: 'metadata.Basic_info',
       );
     }
     if (manifest.nodes.isNotEmpty) {
@@ -873,7 +894,7 @@ class PluginManager extends ChangeNotifier {
         'Node_info',
         metadataRequest,
         manifest.limits,
-        budget,
+        PluginInvocationBudget(manifest.limits.timeMs),
         checkActive,
       );
       if (response.length != 1 ||
@@ -882,6 +903,7 @@ class PluginManager extends ChangeNotifier {
         throw const PluginException(
           'Node_info must declare exactly the manifest nodes.',
           code: 'metadata_mismatch',
+          stage: 'metadata.Node_info',
         );
       }
       final nodes = <String, Map<String, dynamic>>{};
@@ -901,6 +923,7 @@ class PluginManager extends ChangeNotifier {
         throw const PluginException(
           'Node_info does not match the installed manifest.',
           code: 'metadata_mismatch',
+          stage: 'metadata.Node_info',
         );
       }
     }
@@ -939,12 +962,35 @@ class PluginManager extends ChangeNotifier {
       timeMs: budget.remainingMs,
       fuel: limits.fuel,
     );
-    final response = await budget.wait(
-      runtime.invoke(path, entry, _copyJson(request), remaining),
-      checkActive,
-    );
-    _checkJsonSize(response);
-    return _copyJson(response);
+    try {
+      final Map<String, dynamic> response;
+      final currentRuntime = runtime;
+      if (currentRuntime is MeteredPluginRuntime) {
+        final result = await budget.waitForGuest(
+          () => currentRuntime.invokeMetered(
+            path,
+            entry,
+            _copyJson(request),
+            remaining,
+          ),
+          nativePluginTransportTimeout(remaining),
+          checkActive,
+        );
+        response = result.response;
+      } else {
+        response = await budget.wait(
+          runtime.invoke(path, entry, _copyJson(request), remaining),
+          checkActive,
+        );
+      }
+      _checkJsonSize(response);
+      return _copyJson(response);
+    } catch (error, stack) {
+      Error.throwWithStackTrace(
+        PluginException.fromError(error).atStage(entry),
+        stack,
+      );
+    }
   }
 
   void _validateEditorResponse(
@@ -1037,9 +1083,8 @@ class PluginManager extends ChangeNotifier {
       changed = false;
       for (final record in _records.values) {
         if (!affected.contains(record.id) &&
-            _manifest(record).dependencies.any(
-              (dependency) => affected.contains(dependency.id),
-            )) {
+            _manifest(record).dependencies
+                .any((dependency) => affected.contains(dependency.id))) {
           affected.add(record.id);
           changed = true;
         }
@@ -1144,6 +1189,68 @@ class PluginManager extends ChangeNotifier {
     }
     _catalog.replaceAll(available);
     if (!_disposed) notifyListeners();
+  }
+
+  Future<String> _modulePath(
+    PluginStoredRecord record,
+    PluginManifest manifest,
+    void Function() checkActive,
+  ) async {
+    checkActive();
+    final path = await _storage
+        .modulePath(record.version, manifest.modulePath!)
+        .timeout(
+          nativePluginTransportTimeout(manifest.limits),
+          onTimeout: () => throw const PluginException(
+            'The plugin module path could not be prepared within the host limit.',
+            code: 'host_timeout',
+            stage: 'module.prepare',
+          ),
+        );
+    checkActive();
+    return path;
+  }
+
+  Future<T> _logOperation<T>(
+    String stage,
+    Future<T> Function() operation, {
+    String? pluginId,
+  }) async {
+    final clock = Stopwatch()..start();
+    try {
+      final result = await operation();
+      _emitLog(
+        PluginLogEvent(
+          stage: stage,
+          pluginId:
+              pluginId ??
+              (result is InstalledPlugin ? result.manifest.id : null),
+          success: true,
+          elapsedMs: clock.elapsedMilliseconds,
+        ),
+      );
+      return result;
+    } catch (error, stack) {
+      final failure = PluginException.fromError(error).atStage(stage);
+      _emitLog(
+        PluginLogEvent(
+          stage: stage,
+          pluginId: pluginId,
+          success: false,
+          elapsedMs: clock.elapsedMilliseconds,
+          error: failure,
+        ),
+      );
+      Error.throwWithStackTrace(failure, stack);
+    }
+  }
+
+  void _emitLog(PluginLogEvent event) {
+    try {
+      onLog?.call(event);
+    } catch (_) {
+      // Observability must not change enablement, grants or cancellation.
+    }
   }
 
   Future<T> _mutate<T>(Future<T> Function() body) {
@@ -1271,7 +1378,7 @@ class PluginManager extends ChangeNotifier {
   }
 
   String _safeError(Object error) =>
-      error is PluginException ? error.message : 'Plugin validation failed.';
+      PluginException.fromError(error).diagnostic;
   static void _checkJsonSize(Map<String, dynamic> value) {
     if (utf8.encode(jsonEncode(value)).length > pluginMaxJsonBytes) {
       throw const PluginException(

@@ -7,7 +7,8 @@ import 'plugin_manifest.dart';
 import 'plugin_runtime.dart';
 import 'plugin_storage.dart';
 
-/// A single stopwatch covers every guest restart and every host continuation.
+/// A node invocation shares one budget across guest restarts and host
+/// continuations. Native queue/setup/transport time is accounted separately.
 class PluginInvocationBudget {
   final int timeMs;
   final int maxHostRequests;
@@ -16,6 +17,7 @@ class PluginInvocationBudget {
   final Set<String> _requestIds = {};
   int _requests = 0;
   int _contentBytes = 0;
+  int _guestMicroseconds = 0;
   PluginInvocationBudget(
     this.timeMs, {
     this.maxHostRequests = 16,
@@ -23,7 +25,9 @@ class PluginInvocationBudget {
   });
 
   int get remainingMs {
-    final value = timeMs - _clock.elapsedMilliseconds;
+    final micros =
+        timeMs * 1000 - _clock.elapsedMicroseconds - _guestMicroseconds;
+    final value = (micros / 1000).ceil();
     if (value <= 0) {
       throw const PluginException(
         'Plugin invocation timed out.',
@@ -36,6 +40,30 @@ class PluginInvocationBudget {
   void check(void Function() checkActive) {
     checkActive();
     remainingMs;
+  }
+
+  Future<PluginRuntimeResult> waitForGuest(
+    Future<PluginRuntimeResult> Function() invoke,
+    Duration hostTimeout,
+    void Function() checkActive,
+  ) async {
+    check(checkActive);
+    _clock.stop();
+    try {
+      final result = await invoke().timeout(
+        hostTimeout,
+        onTimeout: () => throw const PluginException(
+          'The native plugin host did not reply within its transport limit.',
+          code: 'host_timeout',
+          stage: 'runtime.transport',
+        ),
+      );
+      _guestMicroseconds += result.guestMicroseconds;
+      check(checkActive);
+      return result;
+    } finally {
+      _clock.start();
+    }
   }
 
   void beginRequest(String id, void Function() checkActive) {
@@ -68,7 +96,9 @@ class PluginInvocationBudget {
     } catch (_) {
       // The caller already started this operation. An early cancellation or
       // exhausted budget must still handle its eventual asynchronous failure.
-      unawaited(future.then<void>((_) {}, onError: (Object _, StackTrace _) {}));
+      unawaited(
+        future.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
+      );
       rethrow;
     }
     final result = await future.timeout(
@@ -92,8 +122,10 @@ class PluginHttpResult {
   PluginHttpResult(this.status, this.bytes, {this.contentType = ''});
 }
 
-typedef PluginHttpGet =
-    Future<PluginHttpResult> Function(Uri uri, Duration timeout);
+typedef PluginHttpGet = Future<PluginHttpResult> Function(
+  Uri uri,
+  Duration timeout,
+);
 
 /// Capabilities remain in the host. Guests receive no raw file descriptors,
 /// network sockets, ambient credentials, cookies or arbitrary request headers.

@@ -3239,6 +3239,7 @@ class AppConfig {
   bool autosaveEnabled; // 节点编辑器自动保存草稿开关（默认开）
   int autosaveIntervalSec; // 自动保存间隔（秒，默认 30）
   bool autoCheckUpdate;
+  bool receiveBetaUpdates;
 
   /// Update feed preference: automatic, github, or lanzou.
   String updateSource;
@@ -3409,6 +3410,7 @@ class AppConfig {
     Map<String, int>? nodeUsageCount,
     Map<String, List<String>>? keyBindings,
     this.autoCheckUpdate = true,
+    this.receiveBetaUpdates = false,
     this.updateSource = 'automatic',
     this.mcpEnabled = false,
     this.mcpPort = 3000,
@@ -3605,6 +3607,7 @@ class AppConfig {
         _safeStringListMap(json['key_bindings']) ??
         Map.from(defaultKeyBindings),
     autoCheckUpdate: json['auto_check_update'] as bool? ?? true,
+    receiveBetaUpdates: json['receive_beta_updates'] == true,
     updateSource:
         ['automatic', 'github', 'lanzou'].contains(json['update_source'])
         ? json['update_source'] as String
@@ -3738,6 +3741,7 @@ class AppConfig {
     'node_usage_count': nodeUsageCount,
     'key_bindings': keyBindings,
     'auto_check_update': autoCheckUpdate,
+    'receive_beta_updates': receiveBetaUpdates,
     'update_source': updateSource,
     'mcp_enabled': mcpEnabled,
     'mcp_port': mcpPort,

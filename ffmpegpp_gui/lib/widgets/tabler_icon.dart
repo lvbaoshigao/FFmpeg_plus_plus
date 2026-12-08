@@ -17,6 +17,7 @@ enum TablerGlyph {
   arrowLeft('arrow-left'),
   arrowUp('arrow-up'),
   bolt('bolt'),
+  buildingStore('building-store'),
   check('check'),
   chevronLeft('chevron-left'),
   chevronRight('chevron-right'),

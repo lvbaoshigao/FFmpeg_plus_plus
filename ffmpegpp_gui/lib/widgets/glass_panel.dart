@@ -292,9 +292,6 @@ class GlassTopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final menuStyle = context.select<AppState, String>(
-      (s) => s.config.menuStyle,
-    );
     final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
     final rowHeight = rowHeightOf(context, minimum: height);
     return Padding(
@@ -309,9 +306,9 @@ class GlassTopBar extends StatelessWidget {
           final actionWidth = center != null && !stacked
               ? sideWidth - 4
               : constraints.maxWidth - 16 - titleMinWidth;
-          return GlassPanel.floating(
+          return AppCard(
             radius: 18,
-            style: menuStyle,
+            style: SurfaceStyle.theme,
             // Keep both children mounted in the same positions in the tree.
             // Only their insets change at the breakpoint, preserving input
             // focus, selection and query text while resizing the window.

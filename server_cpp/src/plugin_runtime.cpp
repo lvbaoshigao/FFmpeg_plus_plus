@@ -38,8 +38,10 @@ constexpr size_t kModuleBytes = 8 * 1024 * 1024;
 constexpr size_t kJsonBytes = 256 * 1024;
 constexpr uint32_t kTableElements = 4096;
 const std::set<std::string> kEntries = {"Basic_info", "Node_info", "Node_editor_add", "Node_execute"};
-[[noreturn]] void fail(const std::string& message) {
-    throw std::runtime_error("Plugin: " + message);
+constexpr int kQueueMs = 10000, kSetupMs = 5000;
+thread_local const char* runtimeStage = "runtime.validation";
+[[noreturn]] void fail(const std::string& message, const std::string& code = "runtime_failure") {
+    throw PluginRuntimeError("Plugin: " + message, code, runtimeStage);
 }
 namespace fs = std::filesystem;
 struct PluginRoot {
@@ -436,21 +438,27 @@ struct RuntimeScope {
 };
 struct Watchdog {
     std::mutex mutex; std::condition_variable cv;
-    bool done = false; std::atomic<bool> timedOut{false}, cancelled{false};
+    bool done = false, armed = false; std::atomic<bool> cancelled{false};
+    Clock::time_point deadline;
     std::thread thread;
-    Watchdog(wasm_module_inst_t inst, Clock::time_point deadline, const std::function<bool()>& cancel) {
-        thread = std::thread([this, inst, deadline, cancel] {
+    Watchdog(wasm_module_inst_t inst, const std::function<bool()>& cancel) {
+        thread = std::thread([this, inst, cancel] {
             std::unique_lock<std::mutex> lock(mutex);
+            cv.wait(lock, [this] { return done || armed; });
             while (!done) {
                 bool stop = false;
                 try { stop = cancel && cancel(); } catch (...) { stop = true; }
                 if (stop || Clock::now() >= deadline) {
-                    cancelled.store(stop); timedOut.store(!stop);
+                    cancelled.store(stop);
                     wasm_runtime_terminate(inst); return;
                 }
                 cv.wait_until(lock, std::min(deadline, Clock::now() + std::chrono::milliseconds(10)), [this] { return done; });
             }
         });
+    }
+    void arm(Clock::time_point until) {
+        { std::lock_guard<std::mutex> lock(mutex); deadline = until; armed = true; }
+        cv.notify_all();
     }
     void finish() {
         { std::lock_guard<std::mutex> lock(mutex); done = true; }
@@ -492,12 +500,14 @@ nlohmann::json pluginCapabilities() {
     return {{"available", FFMPEGPP_ENABLE_PLUGINS != 0}, {"api_version", 1},
         {"runtime", "WAMR"}, {"runtime_version", "2.4.6"}, {"mode", "interpreter"},
         {"isolation", "wasm-traps-in-process"}, {"wasi", false}, {"guest_threads", false},
+        {"execution_timing", 1}, {"host_limits", {{"queue_ms", kQueueMs}, {"setup_ms", kSetupMs}, {"reply_ms", 5000}}},
         {"ffmpeg", pluginFFmpegCapabilities()},
         {"max_module_bytes", kModuleBytes}, {"max_request_bytes", kJsonBytes}, {"max_response_bytes", kJsonBytes},
         {"limits", {{"memory_mb", 64}, {"time_ms", 5000}, {"fuel", 10000000}, {"table_elements", kTableElements}}}};
 }
 
-nlohmann::json invokePlugin(const nlohmann::json& params, const std::function<bool()>& isCancelled) {
+nlohmann::json invokePlugin(const nlohmann::json& params, const std::function<bool()>& isCancelled, json* execution) try {
+    runtimeStage = "runtime.validation";
     if (!params.is_object()) fail("params must be an object");
     if (!params.contains("entry") || !params["entry"].is_string() || !kEntries.count(params["entry"].get<std::string>()))
         fail("entry is not an allowed plugin export");
@@ -517,22 +527,30 @@ nlohmann::json invokePlugin(const nlohmann::json& params, const std::function<bo
     const auto requestText = request.dump();
     if (requestText.size() > kJsonBytes) fail("request exceeds 256 KiB");
 #if !FFMPEGPP_ENABLE_PLUGINS
-    (void)isCancelled; (void)limits;
-    fail("WAMR is unavailable in this backend build");
+    (void)isCancelled; (void)limits; (void)execution;
+    fail("WAMR is unavailable in this backend build", "runtime_unavailable");
 #else
-    const auto deadline = Clock::now() + std::chrono::milliseconds(limits.timeMs);
+    const auto queuedAt = Clock::now();
+    const auto queueDeadline = queuedAt + std::chrono::milliseconds(kQueueMs);
+    runtimeStage = "runtime.queue";
     std::unique_lock<std::timed_mutex> runtimeLock(runtimeMutex, std::defer_lock);
     while (true) {
-        if (isCancelled && isCancelled()) fail("invocation cancelled");
+        if (isCancelled && isCancelled()) fail("invocation cancelled", "cancelled");
         const auto now = Clock::now();
-        if (now >= deadline) fail("runtime busy/time limit exceeded");
-        if (runtimeLock.try_lock_until(std::min(deadline, now + std::chrono::milliseconds(10)))) break;
+        if (now >= queueDeadline) fail("runtime queue time limit exceeded", "host_timeout");
+        if (runtimeLock.try_lock_until(std::min(queueDeadline, now + std::chrono::milliseconds(10)))) break;
     }
-    if (isCancelled && isCancelled()) fail("invocation cancelled");
+    const auto setupStarted = Clock::now();
+    const auto setupDeadline = setupStarted + std::chrono::milliseconds(kSetupMs);
+    runtimeStage = "runtime.setup";
+    auto checkSetup = [&]() {
+        if (isCancelled && isCancelled()) fail("invocation cancelled", "cancelled");
+        if (Clock::now() >= setupDeadline) fail("setup time limit exceeded", "host_timeout");
+    };
+    checkSetup();
     auto bytes = readModule(path);
     const auto moduleMemoryMax = validateModule(bytes, uint32_t(limits.memoryMb) * 16);
-    if (isCancelled && isCancelled()) fail("invocation cancelled");
-    if (Clock::now() >= deadline) fail("setup time limit exceeded");
+    checkSetup();
     RuntimeScope scope;
     if (!(scope.initialized = wasm_runtime_init())) fail("cannot initialize WAMR");
     // Routine traps are returned through JSON, not printed into the host UI.
@@ -559,21 +577,29 @@ nlohmann::json invokePlugin(const nlohmann::json& params, const std::function<bo
     const auto entryName = params["entry"].get<std::string>();
     auto entry = wasm_runtime_lookup_function(scope.instance, entryName.c_str());
     if (!entry) fail("requested export is missing");
-    if (isCancelled && isCancelled()) fail("invocation cancelled");
-    if (Clock::now() >= deadline) fail("setup time limit exceeded");
+    checkSetup();
     CallContext context; context.request = requestText;
     callContext = &context;
     wasm_runtime_set_instruction_count_limit(scope.env, limits.fuel);
-    Watchdog watchdog(scope.instance, deadline, isCancelled);
+    // Starting the watchdog thread is host setup too. Arm only at the guest
+    // call boundary, then measure completion before watchdog join/teardown.
+    Watchdog watchdog(scope.instance, isCancelled);
+    checkSetup();
+    runtimeStage = "runtime.guest";
+    const auto guestStarted = Clock::now();
+    const auto deadline = guestStarted + std::chrono::milliseconds(limits.timeMs);
+    watchdog.arm(deadline);
     const bool ok = wasm_runtime_call_wasm_a(scope.env, entry, 0, nullptr, 0, nullptr);
+    const auto guestFinished = Clock::now();
     watchdog.finish();
     callContext = nullptr;
-    if (watchdog.cancelled.load() || (isCancelled && isCancelled())) fail("invocation cancelled");
-    if (watchdog.timedOut.load() || Clock::now() >= deadline) fail("execution time limit exceeded");
+    if (watchdog.cancelled.load() || (isCancelled && isCancelled())) fail("invocation cancelled", "cancelled");
+    if (guestFinished >= deadline) fail("execution time limit exceeded", "timeout");
     if (!ok) {
         const char* exception = wasm_runtime_get_exception(scope.instance);
         fail(std::string("WASM trap: ") + (exception ? exception : "unknown trap"));
     }
+    runtimeStage = "runtime.response";
     if (context.error) fail(context.error);
     if (context.writes != 1 || context.response.empty()) fail("plugin produced no response");
     auto response = json::parse(context.response, [](int depth, json::parse_event_t, json&) {
@@ -582,7 +608,19 @@ nlohmann::json invokePlugin(const nlohmann::json& params, const std::function<bo
     });
     if (!response.is_object()) fail("response must be a JSON object");
     checkJson(response);
+    if (execution) {
+        const auto micros = [](Clock::duration duration) {
+            return std::chrono::duration_cast<std::chrono::microseconds>(duration).count();
+        };
+        *execution = {{"queue_us", micros(setupStarted - queuedAt)},
+                      {"setup_us", micros(guestStarted - setupStarted)},
+                      {"guest_us", micros(guestFinished - guestStarted)}};
+    }
     return response;
 #endif
+} catch (const PluginRuntimeError&) {
+    throw;
+} catch (const std::exception& error) {
+    throw PluginRuntimeError(error.what(), "runtime_failure", runtimeStage);
 }
 } // namespace ffmpegpp

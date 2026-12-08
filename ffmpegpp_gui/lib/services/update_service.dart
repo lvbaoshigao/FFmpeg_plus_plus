@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:http/http.dart' as http;
@@ -12,24 +13,32 @@ Future<http.Response> _requestMetadata(
   Map<String, String>? headers,
   Duration timeout = const Duration(seconds: 15),
   int maxBytes = 2 * 1024 * 1024,
+  http.Client? client,
 }) async {
-  final client = http.Client();
+  final transport = client ?? http.Client();
   try {
     return await (() async {
       final request = http.Request('GET', uri);
       if (headers != null) request.headers.addAll(headers);
-      final response = await client.send(request);
+      final response = await transport.send(request);
       final bytes = await readBoundedStream(
-        response.stream.timeout(timeout), maxBytes: maxBytes,
+        response.stream.timeout(timeout),
+        maxBytes: maxBytes,
       );
-      return http.Response.bytes(bytes, response.statusCode,
-        headers: response.headers, request: response.request,
-        isRedirect: response.isRedirect, persistentConnection: response.persistentConnection,
-        reasonPhrase: response.reasonPhrase);
+      return http.Response.bytes(
+        bytes,
+        response.statusCode,
+        headers: response.headers,
+        request: response.request,
+        isRedirect: response.isRedirect,
+        persistentConnection: response.persistentConnection,
+        reasonPhrase: response.reasonPhrase,
+      );
     })().timeout(timeout);
   } finally {
-    // Timeout on a Future does not cancel IO. This request owns the transport.
-    client.close();
+    // Timeout does not cancel IO. Close owned transports; injected clients
+    // belong to the caller (for example a shared client or a test fake).
+    if (client == null) transport.close();
   }
 }
 
@@ -74,6 +83,7 @@ class UpdateResult {
   final String? remoteVersion;
   final String? releaseNotes;
   final String? downloadUrl;
+  final String? releaseUrl;
   final String? password;
   final String? error;
   final bool releaseNotesError;
@@ -86,6 +96,7 @@ class UpdateResult {
     this.remoteVersion,
     this.releaseNotes,
     this.downloadUrl,
+    this.releaseUrl,
     this.password,
     this.error,
     this.releaseNotesError = false,
@@ -143,50 +154,82 @@ enum UpdateSourceChoice {
   );
 }
 
+/// Semantic version precedence, ignoring build metadata. Historical beta3 / rc2
+/// tags are compared as beta.3 / rc.2 so beta10 follows beta9.
 int compareVersions(String a, String b) {
-  // [FIX M-3] 前缀剥离改为大小写不敏感：'V6.0.0-beta2' 的大写 V 也要剥掉，
-  // 否则 'V5' 被 int.tryParse 抹平成 0，大版本号被错误拉低。
-  final (na, pa) = _parseVersionParts(a.replaceFirst(RegExp(r'^[vV]'), ''));
-  final (nb, pb) = _parseVersionParts(b.replaceFirst(RegExp(r'^[vV]'), ''));
-  var i = 0;
-  while (i < na.length || i < nb.length) {
-    final va = i < na.length ? na[i] : 0;
-    final vb = i < nb.length ? nb[i] : 0;
-    if (va != vb) return va.compareTo(vb);
-    i++;
-  }
-  // 主版本号相同：正式版 > 预发布版；预发布之间逐段比较（beta < beta2 < rc）
-  if (pa.isEmpty && pb.isEmpty) return 0;
-  if (pa.isEmpty) return 1;
-  if (pb.isEmpty) return -1;
-  final segA = pa.split(RegExp(r'(?<=\d)(?=\D)|(?<=\D)(?=\d)'));
-  final segB = pb.split(RegExp(r'(?<=\d)(?=\D)|(?<=\D)(?=\d)'));
-  var j = 0;
-  while (j < segA.length || j < segB.length) {
-    if (j >= segA.length) return -1; // 更短的预发布更旧（beta < beta2）
-    if (j >= segB.length) return 1;
-    final xa = int.tryParse(segA[j]);
-    final xb = int.tryParse(segB[j]);
-    if (xa != null && xb != null) {
-      if (xa != xb) return xa.compareTo(xb);
-    } else {
-      final c = segA[j].compareTo(segB[j]);
-      if (c != 0) return c;
-    }
-    j++;
-  }
-  return 0;
+  final left = _ReleaseVersion.parse(a);
+  final right = _ReleaseVersion.parse(b);
+  if (left == null) return right == null ? 0 : -1;
+  if (right == null) return 1;
+  return left.compareTo(right);
 }
 
-(List<int>, String) _parseVersionParts(String s) {
-  final dash = s.indexOf('-');
-  final core = dash >= 0 ? s.substring(0, dash) : s;
-  final pre = dash >= 0 ? s.substring(dash + 1) : '';
-  // [FIX M-3] 空串 / 只有 "v" 等：返回 [0] 表示「未知/无版本」，不崩溃
-  //（比较时视为低于任何真实版本，不会误报更新）。
-  if (core.isEmpty) return (<int>[0], pre);
-  final nums = core.split('.').map((part) => int.tryParse(part) ?? -1).toList();
-  return (nums, pre);
+class _ReleaseVersion implements Comparable<_ReleaseVersion> {
+  const _ReleaseVersion(this.core, this.prerelease);
+
+  final List<String> core;
+  final List<String> prerelease;
+  bool get isPrerelease => prerelease.isNotEmpty;
+
+  static _ReleaseVersion? parse(String value) {
+    final match = RegExp(
+      r'^[vV]?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)'
+      r'(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?'
+      r'(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$',
+    ).firstMatch(value.trim());
+    if (match == null) return null;
+    var pre = match.group(4)?.split('.') ?? <String>[];
+    if (pre.any(
+      (part) =>
+          RegExp(r'^\d+$').hasMatch(part) &&
+          part.length > 1 &&
+          part.startsWith('0'),
+    )) {
+      return null;
+    }
+    if (pre.length == 1) {
+      final legacy = RegExp(r'^(alpha|beta|rc)(\d+)$').firstMatch(pre.single);
+      if (legacy != null) {
+        pre = [
+          legacy.group(1)!,
+          legacy.group(2)!.replaceFirst(RegExp(r'^0+(?=\d)'), ''),
+        ];
+      }
+    }
+    return _ReleaseVersion([for (var i = 1; i <= 3; i++) match.group(i)!], pre);
+  }
+
+  static int _compareNumeric(String left, String right) {
+    final length = left.length.compareTo(right.length);
+    return length != 0 ? length : left.compareTo(right);
+  }
+
+  @override
+  int compareTo(_ReleaseVersion other) {
+    for (var i = 0; i < core.length; i++) {
+      final comparison = _compareNumeric(core[i], other.core[i]);
+      if (comparison != 0) return comparison;
+    }
+    if (!isPrerelease || !other.isPrerelease) {
+      return isPrerelease == other.isPrerelease ? 0 : (isPrerelease ? -1 : 1);
+    }
+    for (var i = 0; i < prerelease.length && i < other.prerelease.length; i++) {
+      final left = prerelease[i];
+      final right = other.prerelease[i];
+      final leftNumeric = RegExp(r'^\d+$').hasMatch(left);
+      final rightNumeric = RegExp(r'^\d+$').hasMatch(right);
+      final int comparison;
+      if (leftNumeric && rightNumeric) {
+        comparison = _compareNumeric(left, right);
+      } else if (leftNumeric || rightNumeric) {
+        comparison = leftNumeric ? -1 : 1;
+      } else {
+        comparison = left.compareTo(right);
+      }
+      if (comparison != 0) return comparison;
+    }
+    return prerelease.length.compareTo(other.prerelease.length);
+  }
 }
 
 String get currentVersion => _currentVersion;
@@ -194,16 +237,24 @@ String get currentVersion => _currentVersion;
 Future<UpdateResult> checkForUpdate({
   required bool preferLanzou,
   UpdateSourceChoice source = UpdateSourceChoice.automatic,
+  bool receiveBetaUpdates = false,
+  http.Client? client,
   DiagnosticTrace? trace,
 }) async {
   final span = trace?.begin(
     'update.check',
-    details: {'preference': source.name, 'preferLanzou': preferLanzou},
+    details: {
+      'preference': source.name,
+      'preferLanzou': preferLanzou,
+      'receiveBetaUpdates': receiveBetaUpdates,
+    },
   );
   try {
     final result = await _checkForUpdate(
       preferLanzou: preferLanzou,
       source: source,
+      receiveBetaUpdates: receiveBetaUpdates,
+      client: client,
     );
     span?.finish(
       success: result.error == null,
@@ -224,152 +275,278 @@ Future<UpdateResult> checkForUpdate({
 Future<UpdateResult> _checkForUpdate({
   required bool preferLanzou,
   required UpdateSourceChoice source,
+  required bool receiveBetaUpdates,
+  http.Client? client,
 }) async {
-  final ghFuture = _checkGithub();
-  if (source == UpdateSourceChoice.github) return ghFuture;
-
-  if (source == UpdateSourceChoice.lanzou) {
-    final lz = await _checkLanzou();
-    final gh = await ghFuture;
-    if (lz.error != null) return lz;
-    return UpdateResult(
-      remoteVersion: lz.remoteVersion,
-      releaseNotes: gh.releaseNotes,
-      downloadUrl: lz.downloadUrl,
-      password: lz.password,
-      source: UpdateSource.lanzou,
-      releaseNotesError: gh.error != null,
-    );
-  }
-
-  if (preferLanzou) {
-    final lz = await _checkLanzou();
-    final gh = await ghFuture;
-    if (lz.error == null) {
-      return UpdateResult(
-        remoteVersion: lz.remoteVersion,
-        releaseNotes: gh.releaseNotes,
-        downloadUrl: lz.downloadUrl,
-        password: lz.password,
-        source: UpdateSource.lanzou,
-        releaseNotesError: gh.error != null,
-      );
+  // Both providers use the same subscription. Fetch GitHub once, including when
+  // it only supplies release notes for the selected Lanzou version.
+  final githubFuture = _fetchGithubReleases(client: client);
+  if (source == UpdateSourceChoice.github ||
+      (source == UpdateSourceChoice.automatic && !preferLanzou)) {
+    final github = await githubFuture;
+    final result = await github.latest(receiveBetaUpdates, client: client);
+    if (source == UpdateSourceChoice.github || result.error == null) {
+      return result;
     }
-    return gh;
-  }
-
-  final gh = await ghFuture;
-  if (gh.error == null) return gh;
-  final lz = await _checkLanzou();
-  if (lz.error == null) {
-    return UpdateResult(
-      remoteVersion: lz.remoteVersion,
-      downloadUrl: lz.downloadUrl,
-      password: lz.password,
-      source: UpdateSource.lanzou,
-      releaseNotesError: true,
+    return _withLanzouNotes(
+      await _checkLanzou(
+        receiveBetaUpdates: receiveBetaUpdates,
+        client: client,
+      ),
+      github,
+      receiveBetaUpdates,
     );
   }
-  return gh;
+
+  final lanzou = await _checkLanzou(
+    receiveBetaUpdates: receiveBetaUpdates,
+    client: client,
+  );
+  final github = await githubFuture;
+  final result = _withLanzouNotes(lanzou, github, receiveBetaUpdates);
+  if (source == UpdateSourceChoice.lanzou || result.error == null) {
+    return result;
+  }
+  return github.latest(receiveBetaUpdates, client: client);
 }
 
-Future<UpdateResult> _checkLanzou() async {
+UpdateResult _withLanzouNotes(
+  UpdateResult lanzou,
+  _GithubReleases github,
+  bool receiveBetaUpdates,
+) {
+  if (lanzou.error != null) return lanzou;
+  final release = github.matching(lanzou.remoteVersion!);
+  if (!receiveBetaUpdates && release?.isPrerelease == true) {
+    return UpdateResult(
+      error: 'no_eligible_release',
+      source: UpdateSource.lanzou,
+    );
+  }
+  return UpdateResult(
+    remoteVersion: lanzou.remoteVersion,
+    releaseNotes: release?.notes,
+    downloadUrl: lanzou.downloadUrl,
+    releaseUrl: lanzou.releaseUrl,
+    password: lanzou.password,
+    source: UpdateSource.lanzou,
+    releaseNotesError: github.error != null || release == null,
+  );
+}
+
+Future<UpdateResult> _checkLanzou({
+  required bool receiveBetaUpdates,
+  http.Client? client,
+}) async {
   try {
-    // 用当前平台的蓝奏云链接解析版本（原来固定请求 windows 页面，
-    // 其他平台的版本号会与实际下载的包不一致）
     final key = _platformKey();
     final url = _lanzouUrls[key];
-    // 该平台（如 Intel Mac）尚未提供更新包时给出明确提示，而不是回退到 windows 包
     if (url == null) {
       return UpdateResult(error: '该平台暂未提供更新包', source: UpdateSource.lanzou);
     }
-    final resp = await _requestMetadata(Uri.parse(url),
-      timeout: const Duration(seconds: 10));
+    final response = await _requestMetadata(
+      Uri.parse(url),
+      timeout: const Duration(seconds: 10),
+      client: client,
+    );
+    if (response.statusCode != 200) {
+      return UpdateResult(
+        error: 'http_${response.statusCode}',
+        source: UpdateSource.lanzou,
+      );
+    }
     final match = RegExp(
-      r'<span id="filename">([^<]+)</span>',
-    ).firstMatch(resp.body);
-    if (match == null) {
+      r'''<span\b[^>]*\bid\s*=\s*["']filename["'][^>]*>([^<]+)</span>''',
+      caseSensitive: false,
+    ).firstMatch(response.body);
+    final raw = match?.group(1)?.trim();
+    // This is the version advertised by the platform's folder. Never relabel
+    // its download with the version selected from the GitHub release list.
+    final tag = raw == null
+        ? null
+        : RegExp(
+            r'[vV]?\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?'
+            r'(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?',
+          ).firstMatch(raw)?.group(0);
+    final version = tag == null ? null : _ReleaseVersion.parse(tag);
+    if (version == null) {
       return UpdateResult(error: 'parse_failed', source: UpdateSource.lanzou);
     }
-    final raw = match.group(1)!.trim();
-    // [FIX M-4] 正则失败时不要用文件名原文当版本号（否则几乎必然误报有新版本），
-    // 置为 null：hasUpdate 在 remoteVersion 为 null 时显式视为「无更新」。
-    final version = RegExp(
-      r'(\d+(?:\.\d+){1,3}(?:-[a-zA-Z]+\d*)?)',
-    ).firstMatch(raw)?.group(1);
-    final password = _lanzouPasswords[key];
+    if (!receiveBetaUpdates && version.isPrerelease) {
+      return UpdateResult(
+        error: 'no_eligible_release',
+        source: UpdateSource.lanzou,
+      );
+    }
     return UpdateResult(
-      remoteVersion: version,
+      remoteVersion: tag,
       downloadUrl: url,
-      password: password,
+      releaseUrl: url,
+      password: _lanzouPasswords[key],
       source: UpdateSource.lanzou,
     );
-  } catch (e) {
-    return UpdateResult(error: e.toString(), source: UpdateSource.lanzou);
+  } catch (error) {
+    return UpdateResult(error: error.toString(), source: UpdateSource.lanzou);
   }
 }
 
-Future<UpdateResult> _checkGithub() async {
-  try {
-    final resp = await _requestMetadata(
-      Uri.parse('https://api.github.com/repos/$_githubRepo/releases/latest'),
-      headers: {'Accept': 'application/vnd.github.v3+json'},
-    );
-    if (resp.statusCode != 200) {
-      return UpdateResult(
-        error: 'http_${resp.statusCode}',
-        source: UpdateSource.github,
-      );
-    }
-    final json = jsonDecode(resp.body) as Map<String, dynamic>;
-    final tagName = (json['tag_name'] as String?) ?? '';
-    final body = (json['body'] as String?) ?? '';
-    final assets = (json['assets'] as List?) ?? [];
+class _GithubRelease {
+  const _GithubRelease(
+    this.tag,
+    this.version,
+    this.isPrerelease,
+    this.notes,
+    this.releaseUrl,
+    this.assets,
+  );
 
+  final String tag;
+  final _ReleaseVersion version;
+  final bool isPrerelease;
+  final String notes;
+  final String releaseUrl;
+  final List<Map<String, dynamic>> assets;
+
+  Future<UpdateResult> result({http.Client? client}) async {
     String? assetUrl;
     String? checksumUrl;
-    final archSuffix = _assetSuffix();
-    for (final a in assets) {
-      final name = (a['name'] as String?) ?? '';
-      // Checksum/signature sidecars may precede the installer in Releases.
-      if (name.endsWith(archSuffix)) {
-        assetUrl = a['browser_download_url'] as String?;
-        // 同名 .sha256 资产（发布侧约定）；找不到则下载时无法校验
-        for (final b in assets) {
-          final bName = (b['name'] as String?) ?? '';
-          if (bName == '$name.sha256') {
-            checksumUrl = b['browser_download_url'] as String?;
-            break;
-          }
+    final suffix = _assetSuffix();
+    for (final asset in assets) {
+      final name = asset['name'];
+      if (name is! String || !name.endsWith(suffix)) continue;
+      assetUrl = _httpsUrl(asset['browser_download_url']);
+      if (assetUrl == null) continue;
+      for (final sidecar in assets) {
+        if (sidecar['name'] == '$name.sha256') {
+          checksumUrl = _httpsUrl(sidecar['browser_download_url']);
+          break;
         }
-        break;
       }
+      break;
     }
-
-    String? sha256Hex;
-    if (checksumUrl != null) {
-      sha256Hex = await _fetchSha256(checksumUrl);
-    }
-
     return UpdateResult(
-      remoteVersion: tagName,
-      releaseNotes: body,
+      remoteVersion: tag,
+      releaseNotes: notes,
       downloadUrl: assetUrl,
-      downloadSha256: sha256Hex,
+      releaseUrl: releaseUrl,
+      downloadSha256: checksumUrl == null
+          ? null
+          : await _fetchSha256(checksumUrl, client: client),
       source: UpdateSource.github,
     );
-  } catch (e) {
-    return UpdateResult(error: e.toString(), source: UpdateSource.github);
+  }
+}
+
+class _GithubReleases {
+  const _GithubReleases(this.releases, {this.error});
+  final List<_GithubRelease> releases;
+  final String? error;
+
+  _GithubRelease? matching(String tag) {
+    final version = _ReleaseVersion.parse(tag);
+    if (version == null) return null;
+    for (final release in releases) {
+      if (release.version.compareTo(version) == 0) return release;
+    }
+    return null;
+  }
+
+  Future<UpdateResult> latest(
+    bool receiveBetaUpdates, {
+    http.Client? client,
+  }) async {
+    if (error != null) {
+      return UpdateResult(error: error, source: UpdateSource.github);
+    }
+    for (final release in releases) {
+      if (receiveBetaUpdates || !release.isPrerelease) {
+        return release.result(client: client);
+      }
+    }
+    return UpdateResult(source: UpdateSource.github);
+  }
+}
+
+String? _httpsUrl(Object? value) {
+  if (value is! String) return null;
+  final uri = Uri.tryParse(value);
+  return uri?.scheme == 'https' && uri!.host.isNotEmpty ? uri.toString() : null;
+}
+
+Future<_GithubReleases> _fetchGithubReleases({http.Client? client}) async {
+  try {
+    final releases = <_GithubRelease>[];
+    var uri = Uri.https('api.github.com', '/repos/$_githubRepo/releases', {
+      'per_page': '100',
+      'page': '1',
+    });
+    // Follow the API's next page rather than treating the newest publication as
+    // the newest version. Keep a finite metadata budget for malformed feeds.
+    for (var page = 0; page < 5; page++) {
+      final response = await _requestMetadata(
+        uri,
+        headers: {'Accept': 'application/vnd.github+json'},
+        client: client,
+      );
+      if (response.statusCode != 200) {
+        return _GithubReleases(const [], error: 'http_${response.statusCode}');
+      }
+      final data = jsonDecode(utf8.decode(response.bodyBytes));
+      if (data is! List) {
+        return const _GithubReleases([], error: 'parse_failed');
+      }
+      for (final item in data.whereType<Map<String, dynamic>>()) {
+        if (item['draft'] == true) continue;
+        final tag = item['tag_name'];
+        final version = tag is String ? _ReleaseVersion.parse(tag) : null;
+        if (version == null) continue;
+        releases.add(
+          _GithubRelease(
+            tag as String,
+            version,
+            item['prerelease'] == true || version.isPrerelease,
+            item['body'] is String ? item['body'] as String : '',
+            _httpsUrl(item['html_url']) ??
+                'https://github.com/$_githubRepo/releases/tag/${Uri.encodeComponent(tag)}',
+            (item['assets'] is List ? item['assets'] as List : const [])
+                .whereType<Map<String, dynamic>>()
+                .toList(),
+          ),
+        );
+      }
+      final next = RegExp(r'<([^>]+)>;\s*rel="next"')
+          .firstMatch(response.headers['link'] ?? '')
+          ?.group(1);
+      if (next == null) {
+        releases.sort((a, b) => b.version.compareTo(a.version));
+        return _GithubReleases(releases);
+      }
+      final nextUri = Uri.tryParse(next);
+      if (nextUri == null ||
+          nextUri.scheme != 'https' ||
+          nextUri.host != uri.host ||
+          nextUri.path != uri.path) {
+        return const _GithubReleases([], error: 'invalid_release_page');
+      }
+      uri = nextUri;
+    }
+    return const _GithubReleases([], error: 'release_page_limit');
+  } catch (error) {
+    return _GithubReleases(const [], error: error.toString());
   }
 }
 
 /// 取回 `.sha256` 文件并解析出十六进制摘要。
 /// 兼容 `"<hash>"`、`"<hash>  <filename>"`（sha256sum 格式）两种写法。
-Future<String?> _fetchSha256(String url) async {
+Future<String?> _fetchSha256(String url, {http.Client? client}) async {
   try {
     final uri = Uri.parse(url);
     if (uri.scheme != 'https') return null;
-    final resp = await _requestMetadata(uri, maxBytes: 64 * 1024);
+    final resp = await _requestMetadata(
+      uri,
+      maxBytes: 64 * 1024,
+      client: client,
+    );
     if (resp.statusCode != 200) return null;
     final m = RegExp(r'\b([0-9a-fA-F]{64})\b').firstMatch(resp.body);
     return m?.group(1)?.toLowerCase();
@@ -544,7 +721,9 @@ Future<DownloadResult> _downloadUpdateWithResult(
   IOSink? sink;
   var received = 0;
   try {
-    final request = await client.getUrl(uri).timeout(const Duration(seconds: 20));
+    final request = await client
+        .getUrl(uri)
+        .timeout(const Duration(seconds: 20));
     request.followRedirects = true;
     request.maxRedirects = 10;
     final response = await request.close().timeout(const Duration(seconds: 30));
@@ -571,21 +750,23 @@ Future<DownloadResult> _downloadUpdateWithResult(
     }
     sink = file.openWrite();
     var progressBucket = -1;
-    await sink.addStream(response.timeout(const Duration(seconds: 30)).map((chunk) {
-      received += chunk.length;
-      if (span?.enabled == true && total > 0) {
-        final bucket = (received * 10 ~/ total).clamp(0, 10);
-        if (bucket != progressBucket) {
-          progressBucket = bucket;
-          span?.record(
-            'update.download.progress',
-            details: {'receivedBytes': received, 'totalBytes': total},
-          );
+    await sink.addStream(
+      response.timeout(const Duration(seconds: 30)).map((chunk) {
+        received += chunk.length;
+        if (span?.enabled == true && total > 0) {
+          final bucket = (received * 10 ~/ total).clamp(0, 10);
+          if (bucket != progressBucket) {
+            progressBucket = bucket;
+            span?.record(
+              'update.download.progress',
+              details: {'receivedBytes': received, 'totalBytes': total},
+            );
+          }
         }
-      }
-      onProgress?.call(received, total);
-      return chunk;
-    }));
+        onProgress?.call(received, total);
+        return chunk;
+      }),
+    );
     await sink.flush();
     await sink.close();
     sink = null;

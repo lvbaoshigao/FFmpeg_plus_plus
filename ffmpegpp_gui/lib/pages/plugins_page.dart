@@ -27,6 +27,8 @@ import '../widgets/option_menu_bar.dart';
 import '../widgets/plugin_form.dart';
 import '../widgets/toast.dart';
 
+import 'plugin_marketplace_page.dart';
+
 /// Experimental plugin management. All executable work is delegated to the
 /// manager; this page only collects user consent and displays host-owned UI.
 class PluginsPage extends StatefulWidget {
@@ -337,6 +339,9 @@ class _PluginsPageState extends State<PluginsPage> {
         _zh ? '插件管理器尚未初始化。' : 'Plugin manager is not initialized.',
       ));
 
+  String _errorMessage(Object error) =>
+      PluginException.fromError(error).displayMessage(_language);
+
   Future<void> _run(Future<void> Function() action) async {
     if (_busy) return;
     _operationBusy.value = true;
@@ -344,7 +349,9 @@ class _PluginsPageState extends State<PluginsPage> {
     try {
       await action();
     } catch (error) {
-      if (mounted) showToast(context, error, type: ToastType.error);
+      if (mounted) {
+        showToast(context, _errorMessage(error), type: ToastType.error);
+      }
     } finally {
       if (mounted) {
         _operationBusy.value = false;
@@ -688,7 +695,9 @@ class _PluginsPageState extends State<PluginsPage> {
                 valid = true;
               });
             } catch (problem) {
-              if (dialogContext.mounted) refresh(() => error = '$problem');
+              if (dialogContext.mounted) {
+                refresh(() => error = _errorMessage(problem));
+              }
             } finally {
               if (dialogContext.mounted) refresh(() => saving = false);
             }
@@ -892,7 +901,7 @@ class _PluginsPageState extends State<PluginsPage> {
           try {
             plan = catalog.preview(state.config, mergeTargets: mergeTargets);
           } on FormatException catch (problem) {
-            error = problem.message;
+            error = _errorMessage(problem);
           }
           return AppAlertDialog(
             scrollable: true,
@@ -1416,7 +1425,25 @@ class _PluginsPageState extends State<PluginsPage> {
     );
   }
 
+  void _openMarketplace() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        allowSnapshotting: false,
+        builder: (_) => PluginMarketplacePage(
+          preferences: context.read<AppState>().pluginMarketPreferences,
+        ),
+      ),
+    );
+  }
+
   List<Widget> _actions() => [
+    MobileGlassPillAction(
+      color: Theme.of(context).colorScheme.onSurface,
+      icon: Icons.storefront_outlined,
+      tooltip: _zh ? '插件市场' : 'Plugin marketplace',
+      showDisk: false,
+      onTap: _busy ? null : _openMarketplace,
+    ),
     MobileGlassPillAction(
       color: Theme.of(context).colorScheme.onSurface,
       icon: Icons.file_download_outlined,
@@ -1618,7 +1645,8 @@ class _PluginsPageState extends State<PluginsPage> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          plugin.lastError!,
+                          PluginException.fromStoredError(plugin.lastError!)
+                              .displayMessage(_language),
                           style: TextStyle(color: colors.onErrorContainer),
                         ),
                       ),
@@ -1959,7 +1987,7 @@ class _PluginsPageState extends State<PluginsPage> {
             compactBuilder: (_) => MobilePillTopBar(
               title: _pageTitle(zh, null),
               actions: _actions(),
-              collapseActions: false,
+              collapseActions: true,
             ),
           ),
           Expanded(
@@ -1984,7 +2012,7 @@ class _PluginsPageState extends State<PluginsPage> {
             compactBuilder: (_) => MobilePillTopBar(
               title: _pageTitle(zh, manager),
               actions: _actions(),
-              collapseActions: false,
+              collapseActions: true,
             ),
           ),
           if (_busy)
@@ -2085,6 +2113,13 @@ class _PluginsPageState extends State<PluginsPage> {
                             Text(
                               zh ? '导入 .fppplugin，或点击新建按钮导出开发 SDK。' : 'Import a .fppplugin package, or export the development SDK to get started.',
                               textAlign: TextAlign.center,
+                            ),
+                            const SizedBox(height: 16),
+                            FilledButton.icon(
+                              onPressed: _openMarketplace,
+                              icon: const AppIcon(Icons.storefront_outlined),
+                              label: Text(zh ? '浏览插件市场' : 'Browse plugin marketplace'),
+                              style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
                             ),
                           ],
                         ),

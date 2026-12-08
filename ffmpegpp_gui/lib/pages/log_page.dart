@@ -9,10 +9,12 @@ import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
 import '../services/log_view.dart';
 import '../theme/app_accent_surface.dart';
+import '../theme/app_design_tokens.dart';
 import '../theme/app_semantic_colors.dart';
 import '../theme/app_theme.dart';
 import '../widgets/adaptive_top_bar.dart';
 import '../widgets/animated_popup.dart';
+import '../widgets/app_card.dart';
 import '../widgets/app_icon.dart';
 import '../widgets/app_search_field.dart';
 import '../widgets/glass_panel.dart';
@@ -168,7 +170,7 @@ class _LogPageState extends State<LogPage> {
         final results = groups.isEmpty
             ? _emptyState(scheme, zh, verbose: verbose, topInset: topInset)
             : _buildList(groups, scheme, zh, topInset: topInset);
-        final list = MediaQuery.disableAnimationsOf(context)
+        final animatedResults = MediaQuery.disableAnimationsOf(context)
             ? results
             : TweenAnimationBuilder<double>(
                 key: ValueKey('log-results-$_filter'),
@@ -183,6 +185,7 @@ class _LogPageState extends State<LogPage> {
                 ),
                 child: results,
               );
+        final list = _readingSurface(animatedResults, scheme);
         final content = Scaffold(
           backgroundColor: Colors.transparent,
           body: isMobilePlatform
@@ -205,6 +208,39 @@ class _LogPageState extends State<LogPage> {
         if (widget.embedded) return content;
         return withWallpaper(context, WindowChrome(child: content));
       },
+    );
+  }
+
+  Widget _readingSurface(Widget child, ColorScheme scheme) {
+    final safe = MediaQuery.paddingOf(context);
+    final base = AppDesignTokens.glassReadingBase(scheme, scheme.surface);
+    // One lightweight film protects dense body/metadata text over any wallpaper.
+    // AppCard owns optics, clipping and accessibility; rows add no filters.
+    final film = base.withAlpha(
+      AppDesignTokens.glassReadingAlpha(scheme, base),
+    );
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1080),
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            (isMobilePlatform ? MobileUi.subPagePaddingH : 12) + safe.left,
+            4,
+            (isMobilePlatform ? MobileUi.subPagePaddingH : 12) + safe.right,
+            safe.bottom + 16,
+          ),
+          child: AppCard(
+            key: const ValueKey('log-reading-surface'),
+            style: SurfaceStyle.liquid,
+            child: ColoredBox(
+              key: const ValueKey('log-reading-wash'),
+              color: film,
+              child: child,
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -627,17 +663,11 @@ class _LogPageState extends State<LogPage> {
     required double topInset,
   }) {
     final mobile = isMobilePlatform;
-    final safe = MediaQuery.paddingOf(context);
     final list = ListView.builder(
       key: const ValueKey('log-list'),
       controller: _scrollController,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: EdgeInsets.fromLTRB(
-        (mobile ? MobileUi.subPagePaddingH : 12) + safe.left,
-        topInset + 4,
-        (mobile ? MobileUi.subPagePaddingH : 12) + safe.right,
-        safe.bottom + 16,
-      ),
+      padding: EdgeInsets.fromLTRB(4, topInset + 4, 4, 12),
       itemCount: groups.length,
       findChildIndexCallback: (key) {
         if (key is! ObjectKey) return null;
@@ -650,31 +680,45 @@ class _LogPageState extends State<LogPage> {
         final group = groups[index];
         final selected =
             _selectionMode && group.entries.every(_selected.contains);
-        return LogRecordCard(
+        return Column(
           key: ObjectKey(group.first),
-          group: group,
-          categoryLabel: _categoryLabel(group.latest.category, zh),
-          categoryColor: _categoryColor(group.latest.category, scheme),
-          selected: selected,
-          selectionMode: _selectionMode,
-          partiallySelected: !selected && group.entries.any(_selected.contains),
-          compact: mobile,
-          zh: zh,
-          fontFamily: AppTheme.monoFont,
-          onSelect: () => _toggleGroupSelection(group),
-          onDetails: () => _showDetails(group, zh),
-          onCopy: () => _copyEntries(group.entries, zh),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            LogRecordCard(
+              group: group,
+              categoryLabel: _categoryLabel(group.latest.category, zh),
+              categoryColor: _categoryColor(group.latest.category, scheme),
+              selected: selected,
+              selectionMode: _selectionMode,
+              partiallySelected:
+                  !selected && group.entries.any(_selected.contains),
+              compact: mobile,
+              zh: zh,
+              fontFamily: AppTheme.monoFont,
+              onSelect: () => _toggleGroupSelection(group),
+              onDetails: () => _showDetails(group, zh),
+              onCopy: () => _copyEntries(group.entries, zh),
+            ),
+            if (group.count > 1)
+              Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 12, 8),
+                child: Text(
+                  logGroupTimeRange(group, zh: zh),
+                  key: const ValueKey('log-group-time-range'),
+                  style: TextStyle(
+                    fontFamily: AppTheme.monoFont,
+                    fontSize: 12,
+                    height: 1.4,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+          ],
         );
       },
     );
-    // The list owns scrolling, not a full-height card. Empty space stays canvas.
-    return Align(
-      alignment: Alignment.topCenter,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1080),
-        child: list,
-      ),
-    );
+    return list;
   }
 
   void _toggleGroupSelection(LogEntryGroup group) {

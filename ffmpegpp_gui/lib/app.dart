@@ -200,15 +200,17 @@ class _FfmpegppAppState extends State<FfmpegppApp> with WidgetsBindingObserver {
       if (!debugLogs && !verboseLogs) return;
       final rssBytes = ProcessInfo.currentRss;
       final cache = PaintingBinding.instance.imageCache;
+      const memoryGroup = LogGroupingKey(namespace: 'runtime', event: 'memory');
       if (verboseLogs) {
-        state.diagnosticTrace.record(
-          'runtime.memory',
-          details: {
-            'rssBytes': rssBytes,
-            'imageCacheBytes': cache.currentSizeBytes,
-            'imageCacheCount': cache.currentSize,
-            'liveImages': cache.liveImageCount,
-          },
+        // Keep the same raw trace fields while attaching event identity before
+        // formatting values; no message parsing is needed by the log viewer.
+        state.addLog(
+          'runtime.memory rssBytes=$rssBytes '
+          'imageCacheBytes=${cache.currentSizeBytes} '
+          'imageCacheCount=${cache.currentSize} '
+          'liveImages=${cache.liveImageCount}',
+          category: 'trace',
+          groupingKey: memoryGroup,
         );
       }
       if (debugLogs) {
@@ -217,6 +219,7 @@ class _FfmpegppAppState extends State<FfmpegppApp> with WidgetsBindingObserver {
           '图片缓存 ${(cache.currentSizeBytes / 1048576).toStringAsFixed(1)}MB/'
           '${cache.currentSize}张（存活 ${cache.liveImageCount}）',
           category: 'info',
+          groupingKey: memoryGroup,
         );
       }
     });
@@ -831,6 +834,7 @@ class _AppShellState extends State<AppShell>
       final result = await updater.checkForUpdate(
         preferLanzou: isZh,
         source: updater.UpdateSourceChoice.parse(state.config.updateSource),
+        receiveBetaUpdates: state.config.receiveBetaUpdates,
       );
       if (!mounted || !result.hasUpdate) return;
       final s = AppStrings.of(state.config.language);

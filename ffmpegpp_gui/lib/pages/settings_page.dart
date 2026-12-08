@@ -64,6 +64,7 @@ import '../widgets/selection_highlight.dart';
 import '../widgets/settings_control_row.dart';
 import '../widgets/theme_color_picker.dart';
 import '../widgets/toast.dart';
+import '../widgets/update_release_notes.dart';
 import '../widgets/wallpaper_background.dart';
 // Linux CSD（自绘窗口修饰）：二级 / 三级全屏路由页统一套 WindowChrome，
 // 否则路由盖住主窗口标题栏后既不能拖动也没有窗口按钮。
@@ -986,6 +987,9 @@ class _SettingsPageState extends State<SettingsPage> {
             'source',
             'download',
             'lanzou',
+            'beta',
+            '测试版',
+            '预发布',
           ],
           build: _buildUpdateSource,
         ),
@@ -1295,6 +1299,7 @@ class _SettingsPageState extends State<SettingsPage> {
         state.config.saveLogs,
         state.config.logSavePath,
         state.config.autoCheckUpdate,
+        state.config.receiveBetaUpdates,
         state.config.updateSource,
         // mcpEnabled 之前漏在签名外 —— MCP 总开关是 SwitchListTile（受控控件，
         // value 直读 config），点击后配置写盘成功但整页不重建，开关视觉上纹丝不动，
@@ -4939,8 +4944,29 @@ Widget _buildUpdateSource(BuildContext ctx, AppState state) {
           state.updateConfig((config) => config..updateSource = source),
     ),
     const SizedBox(height: 8),
+    CheckboxListTile(
+      key: const ValueKey('settings-receive-beta-updates'),
+      contentPadding: EdgeInsets.zero,
+      controlAffinity: ListTileControlAffinity.leading,
+      title: Text(s.isZh ? '接收 Beta 更新' : 'Receive beta updates'),
+      subtitle: Text(
+        s.isZh
+            ? '同时检查正式版和预发布版，适用于 GitHub 与蓝奏云。'
+            : 'Include stable and prerelease versions from GitHub and Lanzou.',
+        style: SettingsTypography.description.copyWith(
+          color: scheme.onSurfaceVariant,
+        ),
+      ),
+      value: cfg.receiveBetaUpdates,
+      onChanged: (value) {
+        if (value != null) {
+          state.updateConfig((config) => config..receiveBetaUpdates = value);
+        }
+      },
+    ),
+    const SizedBox(height: 8),
     Text(
-      s.isZh ? '指定来源后不会自动切换下载源。蓝奏云的版本说明仍从 GitHub 获取。' : 'A specific source stays selected. Lanzou release notes are still retrieved from GitHub.',
+      s.isZh ? '指定来源后不会自动切换下载源。蓝奏云仅显示匹配版本的 GitHub 更新日志。' : 'A specific source stays selected. Lanzou notes are shown only for a matching GitHub version.',
       style: SettingsTypography.description.copyWith(
         color: scheme.onSurfaceVariant,
       ),
@@ -6353,12 +6379,21 @@ Future<void> _checkForUpdate(BuildContext ctx, AppStrings s) async {
   showToast(ctx, s.checking, type: ToastType.info);
   final result = await updater.checkForUpdate(
     preferLanzou: s.isZh,
+    receiveBetaUpdates: ctx.read<AppState>().config.receiveBetaUpdates,
     source: updater.UpdateSourceChoice.parse(
       ctx.read<AppState>().config.updateSource,
     ),
     trace: ctx.read<AppState>().diagnosticTrace,
   );
   if (!ctx.mounted) return;
+  if (result.error == 'no_eligible_release') {
+    showToast(
+      ctx,
+      s.isZh ? '此更新源暂无正式版更新' : 'No stable update is available from this source',
+      type: ToastType.info,
+    );
+    return;
+  }
   if (result.error != null && !result.hasUpdate) {
     showToast(ctx, s.updateFailed, type: ToastType.error);
     return;
@@ -6442,29 +6477,12 @@ void _showUpdateDialog(
               ),
             ),
             const SizedBox(height: 4),
-            if (result.releaseNotes != null && result.releaseNotes!.isNotEmpty)
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 200),
-                child: SingleChildScrollView(
-                  child: Text(
-                    result.releaseNotes!,
-                    style: TextStyle(fontSize: 11, color: scheme.onSurface),
-                  ),
-                ),
-              )
-            else
-              Text(
-                result.releaseNotesError
-                    ? (s.isZh
-                          ? '无法获取更新日志 (GitHub 连接失败)'
-                          : 'Failed to get release notes (GitHub connection failed)')
-                    : (s.isZh ? '暂无更新日志' : 'No release notes available'),
-                style: TextStyle(
-                  fontSize: 11,
-                  color: scheme.outline,
-                  fontStyle: FontStyle.italic,
-                ),
-              ),
+            UpdateReleaseNotes(
+              notes: result.releaseNotes,
+              releaseUrl: result.releaseUrl,
+              loadFailed: result.releaseNotesError,
+              isZh: s.isZh,
+            ),
           ],
         ),
       ),
@@ -6491,7 +6509,9 @@ void _showUpdateDialog(
             onPressed: () {
               Navigator.pop(dCtx);
               openExternalUrl(
-                result.downloadUrl ?? 'https://github.com/lvbaoshigao/FFmpeg_plus_plus/releases/latest',
+                result.downloadUrl ??
+                    result.releaseUrl ??
+                    'https://github.com/lvbaoshigao/FFmpeg_plus_plus/releases',
               );
             },
             child: Text(s.goDownload),

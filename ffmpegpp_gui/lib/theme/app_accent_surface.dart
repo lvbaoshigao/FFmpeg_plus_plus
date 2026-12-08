@@ -88,7 +88,7 @@ class AppAccentSurface {
     return ButtonStyle(
       backgroundColor: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.disabled)
-            ? fill.withValues(alpha: 0.55)
+            ? fill.withValues(alpha: fill.a * 0.55)
             : transparentFill
             ? Colors.transparent
             : fill,

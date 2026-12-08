@@ -69,12 +69,17 @@ wb_an_*
 /ffmpegpp_gui/tool/memory_*
 
 # ---- 生成的审计报告、验证证据与实验临时产物，不作为源码输入 ----
-/docs/reports/
-/ffmpegpp_gui/docs/reports/
-/ffmpegpp_gui/docs/ui-review/
-# 界面验证截图、临时报告和测试产物不纳入源码。
-/ffmpegpp_gui/docs/verification/
-/docs/verification/
+# 根项目与子项目统一覆盖；新报告和验证截图请写入这些目录。
+**/docs/reports/
+**/docs/ui-review/
+**/docs/verification/
+# 也拦截散落的审计/验证报告，避免误屏蔽正式帮助文档和应用图片。
+**/audit_report*.md
+**/*-audit-report*.md
+**/*_audit_report*.md
+**/ui_audit_*.md
+**/*-validation-report*.md
+**/*_validation_report*.md
 /docs/performance/animation-audit-*/
 /ffmpegpp_gui/docs/settings-fonts-models-validation.md
 /ffmpegpp_gui/test/shared_style_matrix.png
@@ -142,6 +147,12 @@ test_*
 !/plugin_sdk/tools/self_test.mjs
 !/ffmpegpp_gui/assets/plugin_sdk/tools__self_test.mjs
 /ffmpegpp_gui/preview/
+# 可重建的预览脚手架、截图输出与失败对比图（不忽略产品素材）。
+**/.widget_preview/
+**/test-results/
+**/test-artifacts/
+**/test_artifacts/
+**/golden_failures/
 /coverage/
 **/coverage/
 **/.mypy_cache/
