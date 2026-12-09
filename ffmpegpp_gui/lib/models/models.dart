@@ -997,6 +997,15 @@ class PipelineNode {
     }
   }
 
+  /// Display-only locale resolution; plugin IDs and saved node metadata stay stable.
+  String displayLabel(String language, {String? pluginLocale}) {
+    if (type == PipelineStepType.plugin) {
+      return pluginDisplayDefinition?.displayName(pluginLocale ?? language) ??
+          (language.toLowerCase().startsWith('zh') ? '插件节点' : 'Plugin node');
+    }
+    return language.toLowerCase().startsWith('zh') ? label : labelEn;
+  }
+
   String get labelEn {
     if (type == PipelineStepType.plugin)
       return pluginDisplayDefinition?.name ?? 'Plugin node';
@@ -3044,6 +3053,10 @@ enum AppThemePreset {
 }
 
 class AppConfig {
+  /// Empty pluginLanguage follows the application language.
+  String pluginLanguage;
+  String iconPackId;
+  List<Map<String, dynamic>> agentSkills;
   String language,
       ffmpegPath,
       ffprobePath,
@@ -3348,6 +3361,9 @@ class AppConfig {
 
   AppConfig({
     this.language = 'zh',
+    this.pluginLanguage = '',
+    this.iconPackId = '',
+    List<Map<String, dynamic>>? agentSkills,
     this.ffmpegPath = '',
     this.ffprobePath = '',
     this.defaultOutputDir = '',
@@ -3459,6 +3475,7 @@ class AppConfig {
              'nav_style': navStyle,
            }),
        fontFamily = fontFamily ?? _defaultFontFamily,
+       agentSkills = agentSkills ?? <Map<String, dynamic>>[],
        aiProfiles = aiProfiles ?? <AiProfile>[],
        nodeUsageCount = nodeUsageCount ?? {},
        favoriteNodeTypes = favoriteNodeTypes ?? <String>[],
@@ -3531,6 +3548,18 @@ class AppConfig {
 
   factory AppConfig.fromJson(Map<String, dynamic> json) => AppConfig(
     language: json['language'] as String? ?? 'zh',
+    pluginLanguage: json['plugin_language'] is String
+        ? json['plugin_language'] as String
+        : '',
+    iconPackId: json['icon_pack_id'] is String
+        ? json['icon_pack_id'] as String
+        : '',
+    agentSkills:
+        (json['agent_skills'] is List ? json['agent_skills'] as List : const [])
+            .whereType<Map<String, dynamic>>()
+            .take(128)
+            .map((value) => Map<String, dynamic>.of(value))
+            .toList(),
     ffmpegPath: json['ffmpeg_path'] as String? ?? '',
     ffprobePath: json['ffprobe_path'] as String? ?? '',
     defaultOutputDir: json['default_output_dir'] as String? ?? '',
@@ -3677,6 +3706,11 @@ class AppConfig {
 
   Map<String, dynamic> toJson() => {
     'language': language,
+    'plugin_language': pluginLanguage,
+    'icon_pack_id': iconPackId,
+    'agent_skills': agentSkills
+        .map((value) => Map<String, dynamic>.of(value))
+        .toList(),
     'ffmpeg_path': ffmpegPath,
     'ffprobe_path': ffprobePath,
     'default_output_dir': defaultOutputDir,

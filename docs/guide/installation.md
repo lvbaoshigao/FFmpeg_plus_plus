@@ -1,73 +1,84 @@
-# 1.3 下载与首次启动
+# 下载与首次启动
 
-> 适用范围：本页按[当前开发工作区](/reference/versions)核实；已发布安装包的能力与入口请先核对版本边界。
+本页带你选对安装包、完成安装，并确认软件能够实际处理媒体。普通使用者直接下载安装包即可；希望自己编译的读者请看[源码编译](../build/index.md)。
 
-首次使用前，应安装与系统平台、处理器架构匹配的软件包，并验证原生后端、FFmpeg 与 ffprobe 的可用性。
+## 1. 下载对应平台的安装包
 
-## 选择安装包
+打开[GitHub Releases](https://github.com/lvbaoshigao/FFmpeg_plus_plus/releases)，先读该版本说明，再展开 **Assets**，选择与你的系统和处理器架构相符的文件。
 
-打开[项目 Releases](https://github.com/lvbaoshigao/FFmpeg_plus_plus/releases)，在对应版本的 Assets 中按平台与架构选择安装包。文件名中的版本号随发布版本变化。
-
-| 系统 | 安装包 | 说明 |
+| 系统 | 仓库配置的安装包 | 如何选择 |
 | --- | --- | --- |
-| Windows x64 | `FFmpeg++_v*_setup.exe` | 使用安装向导 |
-| Linux x64 | `*_amd64.deb` | amd64 即 x86_64 架构 |
-| Linux ARM64 | `*_arm64.deb` | 适用于 ARM64，与 amd64 不兼容 |
-| macOS | `*_macOS.dmg` | 仓库发布流程构建 Universal 包 |
-| Android | `app-release.apk` | 当前只打包 arm64-v8a，最低 Android 8.0 |
+| Windows x64 | `FFmpeg++_v*_setup.exe` | 下载后运行安装向导 |
+| Linux x64 | `ffmpegpp_*_amd64.deb` | 常见 Intel / AMD 64 位电脑选 amd64 |
+| Linux ARM64 | `ffmpegpp_*_arm64.deb` | ARM64 设备选此包，不能与 amd64 混用 |
+| macOS | `FFmpeg++_v*_macOS.dmg` | 发布流程目标为 Intel + Apple Silicon Universal 包 |
+| Android | `app-release.apk` | 当前为 arm64-v8a，最低 Android 8.0 |
 
-上表列出仓库配置的发布目标。各版本提供的安装包以该次 Release 实际上传的附件为准。
+`*` 表示随版本变化的文件名部分。上表说明仓库的打包目标，实际可下载内容以那次 Release 的附件为准。当前手册对应 `6.0.0-beta3+2` 开发源码，旧安装包的菜单或功能可能不同。
 
-### Linux 安装示例
+## 2. 安装并启动
 
-在下载目录中执行以下命令，并将示例包名替换为已下载文件的实际名称：
+### Windows
+
+运行安装程序，按向导完成安装，再从快捷方式打开 FFmpeg++。若使用自行编译的运行目录，应保留程序旁的动态库、Flutter 数据和资源，不要只复制主程序；目录组成见[Windows 编译](../build/windows.md)。
+
+### Linux
+
+在下载目录运行以下命令，将文件名换成实际下载的包名：
 
 ```sh
 sudo apt install ./ffmpegpp_版本号_amd64.deb
 ```
 
-可使用 Tab 补全文件名；命令中的“版本号”为占位符，执行前必须替换。使用 APT 安装本地包会同时解析 GTK、FFmpeg 等运行依赖；`dpkg -i` 本身不会下载缺失依赖。如果旧安装包因缺少依赖停在“未配置”状态，可运行 `sudo apt --fix-broken install` 修复。
+ARM64 设备改用对应的 arm64 包。APT 会解析安装所需依赖；单独执行 `dpkg -i` 不会自动下载缺失依赖。若已有安装因依赖问题未完成，可以执行 `sudo apt --fix-broken install`。安装后从应用菜单启动。
 
-编辑器音频试听使用 libmpv，当前打包将 `libmpv2 | libmpv1` 列为推荐依赖，APT 默认会尝试安装。缺少 libmpv 时，应用、原生后端与转码功能仍可使用，音频试听会提示安装运行库。新版 Ubuntu/Debian 可运行 `sudo apt install libmpv2`；Ubuntu 22.04 等旧发行版可运行 `sudo apt install libmpv1`。不需要安装开发包 `libmpv-dev`。平台边界见[平台差异](../settings/platforms.md)。
+音频试听需要 libmpv，当前 Debian 包将 `libmpv2 | libmpv1` 列为推荐依赖。缺少时，试听会提示安装运行库：新版 Ubuntu / Debian 通常使用 `sudo apt install libmpv2`，Ubuntu 22.04 等较旧发行版可使用 `sudo apt install libmpv1`。这项依赖用于试听，不等于 FFmpeg 转码引擎。
 
-## 1.4 验证处理环境
+### macOS
 
-桌面端应分别验证以下三个部分：
+打开 DMG，将应用拖到“应用程序”后启动。若系统对未签名或未经公证的应用给出提示，应先核对下载来源，再按系统提供的“打开”或“仍要打开”流程操作。源码构建与架构检查见[macOS 编译](../build/macos.md)。
 
-1. **应用界面**能打开。
-2. **原生后端**已连接，相关环境检查能够返回。
-3. **FFmpeg 与 ffprobe**均可用。
+### Android
 
-桌面端缺少 FFmpeg 时，可从设置 → 处理 → FFmpeg 打开安装助手。Windows 提供 Winget 或手动下载并导入 FFmpeg、ffprobe 两份 ZIP 的方式；Linux 使用 apt/dnf/pacman，macOS 使用已安装的 Homebrew。压缩包导入入口仅在 Windows 提供。安装过程需要网络，也可能需要系统授权。
+下载 APK，按系统提示允许当前下载来源安装应用。首次选择文件、发送通知时，按需要授予对应权限。Android 版随 APK 打包原生后端、FFmpeg 和 ffprobe，通常无需另装这些程序。
 
-Android 的 FFmpeg、ffprobe 和原生后端随 APK 打包，通常无需单独安装可执行文件。
+## 3. 检查媒体处理环境
 
-::: warning 同时验证 ffprobe
-ffprobe 用于读取时长、分辨率与媒体流等信息。即使 ffmpeg 可用，缺少 ffprobe 仍可能导致媒体探测及依赖时长的功能失败。
-:::
+桌面端需要同时具备三个部分：能启动的应用界面、可连接的原生后端，以及可用的 **FFmpeg 和 ffprobe**。ffprobe 用来读取时长、尺寸和轨道，缺少它也可能导致导入或后续处理失败。
 
-可在桌面终端中执行以下辅助检查：
+在 **设置 → 处理 → FFmpeg** 中检查状态。缺少工具时，可打开安装助手：
+
+| 系统 | 安装助手提供的方式 |
+| --- | --- |
+| Windows | Winget，或手动下载并导入 FFmpeg、ffprobe 两份 ZIP |
+| Linux | 根据系统使用 apt、dnf 或 pacman |
+| macOS | 使用已安装的 Homebrew |
+
+安装助手可能需要联网和系统授权。压缩包导入是 Windows 的入口。若工具已装在终端环境中，可辅助运行：
 
 ```sh
 ffmpeg -version
 ffprobe -version
 ```
 
-上述结果仅表示**当前终端的 PATH** 能找到这些程序。应用的启动环境可能不同，因此仍须核对应用内的检查结果。
+终端找到程序，只说明该终端的 PATH 正确；从桌面菜单启动应用时，环境可能不同，因此还要核对应用内状态。
 
-## 首次启动检查
+## 4. 选择输出位置并试跑
 
-1. 在设置中确认界面语言。
-2. 检查后端、FFmpeg 与 ffprobe 的状态。
-3. 选择具有写入权限的输出目录。
-4. 导入一份十几秒的素材副本，验证简单处理任务。
+1. 在设置中确认语言，选择方便查找、具有写入权限的输出目录。
+2. 准备一份十几秒的视频，添加到“项目”，等待时长和媒体信息显示。
+3. 按[第一个任务](./first-task.md)截取其中一段。
+4. 到队列中开始处理，完成后打开成品，检查时长、内容和输出位置。
 
-Android 端应按系统提示授予文件选取、通知等所需权限。首次验证建议使用单个小文件，避免批量导入增加故障定位的复杂度。
+Android 文件选择器可能返回云端或文档提供者的引用，应用需要先准备可读副本。容器的部分导入入口仍要求本地路径；遇到此类限制时，先将文件下载到可访问的本地目录，详见[媒体导入](../features/project.md)。
 
-## 常见异常与检查方向
+## 遇到问题时
 
-- 界面提示后端未连接：检查安装包完整性，源码构建用户看[构建排障](../build/troubleshooting.md)。
-- 媒体导入后无时长、探测失败：先检查 ffprobe 和文件访问权限。
-- 节点图无法保存或入队：参阅[图校验](../nodes/preview-validation.md)，分别排查图结构与运行环境。
+| 现象 | 下一步 |
+| --- | --- |
+| 界面正常，提示后端未连接 | 检查安装目录是否完整；自行编译者看[构建排障](../build/troubleshooting.md) |
+| 文件出现但时长为空、解析失败 | 检查 ffprobe、文件权限和媒体内容 |
+| 能保存流程，但队列执行失败 | 展开任务的错误、实际命令和日志，检查编码器与参数 |
+| 处理成功但不知道文件在哪 | 在队列任务上选择“打开文件”或“打开所在位置” |
 
-完成上述检查后，可参阅[界面导览](./interface.md)。
+完成首次检查后，继续阅读[界面导览](./interface.md)。

@@ -64,7 +64,9 @@ class MobileVisualTheme extends ThemeExtension<MobileVisualTheme> {
         appearance: appearance,
       ),
     );
-    final menuColor = WidgetStatePropertyAll(cardHigh);
+    final menuColor = WidgetStatePropertyAll(
+      base.popupMenuTheme.color ?? cardHigh,
+    );
     return base.copyWith(
       colorScheme: neutralScheme,
       scaffoldBackgroundColor: page,
@@ -143,7 +145,9 @@ class MobileVisualTheme extends ThemeExtension<MobileVisualTheme> {
       timePickerTheme: base.timePickerTheme.copyWith(
         backgroundColor: modalSurface,
       ),
-      popupMenuTheme: base.popupMenuTheme.copyWith(color: cardHigh),
+      popupMenuTheme: base.popupMenuTheme.copyWith(
+        color: base.popupMenuTheme.color ?? cardHigh,
+      ),
       bottomSheetTheme: base.bottomSheetTheme.copyWith(backgroundColor: card),
       extensions: [
         ...base.extensions.values.where(

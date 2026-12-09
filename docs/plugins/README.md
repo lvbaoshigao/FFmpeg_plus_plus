@@ -1,13 +1,15 @@
-# 插件文档兼容入口
+# 插件文档入口
 
-请从[插件系统索引](./index.md)进入站点文档。本目录存放使用说明、开发流程和 API 参考；可导出的 SDK 位于仓库的 `plugin_sdk/`，在应用插件页的新增入口导出后使用。导出包包含头文件、Schema、源码示例和构建工具，不包含编译器、Flutter 或 FFmpeg。
+从[插件系统介绍](./index.md)进入中文手册。插件系统在 6.0.0 beta 开发阶段引入；本目录对应当前工作区 **6.0.0-beta3+2**，不是历史 beta1/beta2 已有功能的承诺。
 
-本文档描述[当前开发工作区](../reference/versions.md)，不代表已发布的 6.0.0-beta2 已包含插件系统。清单中的 `app_version` 是兼容范围声明；需要新增扩展的包还应声明对应的 `required_capabilities`。
+- [安装、配置与使用](./usage.md)：本地包、权限、节点与数据贡献、禁用卸载和升级。
+- [插件市场与软件源](./marketplace.md)：浏览、私有源、下载来源、兼容与限制。
+- [编译并运行第一个插件](./getting-started.md)：导出 SDK、准备工具链、Audio Gain 和实际媒体。
+- [逐步开发教程](./development.md)：最小源码节点、清单、参数、布局、设置与调试。
+- [完整宿主 API](./api.md)：Wasm ABI、宿主 I/O、全部媒体 operation、数据贡献及内部 action 边界。
+- [数据包教程](./contributions.md)：主题、AI、语言、图标与 Agent 技能。
+- [SDK 工具与发布](./sdk.md)：命令、fixture、资源、导出与验证。
+- [安全与兼容性](./security.md)：真实权限、资源预算、依赖、升级和持久化。
+- [内部架构](./architecture.md)：维护者代码分工与数据流。
 
-- [编译并运行第一个插件](./getting-started.md)：工具链、导入和运行。
-- [插件开发流程](./development.md)：设计、实现和验证顺序。
-- [插件清单与 API](./api.md)：对外字段、能力和 WASM ABI 的统一参考。
-- [SDK 构建、测试与发布](./sdk.md)：命令工作目录、fixture、资产镜像与历史下载包边界。
-- [主题与 AI 配置](./contributions.md)：数据贡献的开发与应用流程。
-- [安全、兼容性与升级](./security.md)：权限、资源预算与生命周期。
-- [内部架构](./architecture.md)：宿主实现分工和数据流。
+可导出 SDK 的源位于仓库 [plugin_sdk](https://github.com/lvbaoshigao/FFmpeg_plus_plus/tree/main/plugin_sdk)。应用插件页点击“新建插件 · 导出 SDK”，得到头文件、Schema、示例和工具，工具链由开发者另行准备。

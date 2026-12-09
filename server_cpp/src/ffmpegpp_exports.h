@@ -26,7 +26,10 @@ extern "C" {
     // 释放 ffmpegpp_poll 返回的字符串
     FFMPEGPP_API void ffmpegpp_free(char* ptr);
 
-    // 关闭工作线程
+    // 停止并等待工作线程，释放会话资源；可重复调用。
+    // 宿主必须先停止并等待其它 FFI 调用，再在库仍加载时调用本函数，
+    // 最后才可卸载库或离开 main。不要依赖进程/库的静态析构顺序。
+    // JSON action=shutdown 只发送停止信号，不能替代本函数的 join/清理。
     FFMPEGPP_API void ffmpegpp_shutdown(void);
 #ifdef __cplusplus
 }

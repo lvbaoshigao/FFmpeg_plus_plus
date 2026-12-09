@@ -25,20 +25,45 @@
       "oneOf": [
         {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[^\u0000-\u001f]*$",
+          "allOf": [
+            {
+              "pattern": "\\S"
+            }
+          ],
+          "not": {
+            "pattern": "[\u0000-\u001f]",
+            "type": "string"
+          }
         },
         {
           "type": "object",
-          "additionalProperties": false,
           "minProperties": 1,
-          "properties": {
-            "zh": {
-              "type": "string",
-              "minLength": 1
-            },
-            "en": {
-              "type": "string",
-              "minLength": 1
+          "maxProperties": 32,
+          "propertyNames": {
+            "type": "string",
+            "maxLength": 63,
+            "pattern": "^[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*$",
+            "not": {
+              "pattern": "[\u0000-\u001f]",
+              "type": "string"
+            }
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[^\u0000-\u001f]*$",
+            "allOf": [
+              {
+                "pattern": "\\S"
+              }
+            ],
+            "not": {
+              "pattern": "[\u0000-\u001f]",
+              "type": "string"
             }
           }
         }
@@ -47,31 +72,45 @@
     "wallpaper": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["path"],
+      "required": [
+        "path"
+      ],
       "properties": {
         "path": {
           "type": "string",
           "maxLength": 240,
-          "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*[\\\\:]).+\\.(?:[pP][nN][gG]|[jJ][pP][eE]?[Gg]|[wW][eE][bB][pP])$"
+          "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*[\\\\:]).+\\.(?:[pP][nN][gG]|[jJ][pP][eE]?[Gg]|[wW][eE][bB][pP])$",
+          "not": {
+            "pattern": "[\u0000-\u001f]",
+            "type": "string"
+          }
         }
       }
     },
     "values": {
       "type": "object",
       "minProperties": 0,
-      "description": "Only host-whitelisted AppConfig appearance keys. See contributions documentation for the accepted token list.",
+      "description": "Host-whitelisted appearance keys. Legacy glass/border/style tuning is normalized into a complete preset; previews expose normalizations with before/effective values. Custom fonts are selected from host-available families.",
       "additionalProperties": false,
       "properties": {
         "theme_color": {
           "type": "string",
-          "pattern": "^#[Ff]{2}[0-9A-Fa-f]{6}$"
+          "pattern": "^#[Ff]{2}[0-9A-Fa-f]{6}$",
+          "not": {
+            "pattern": "[\u0000-\u001f]",
+            "type": "string"
+          }
         },
         "theme_color2": {
           "type": [
             "string",
             "null"
           ],
-          "pattern": "^#[Ff]{2}[0-9A-Fa-f]{6}$"
+          "pattern": "^#[Ff]{2}[0-9A-Fa-f]{6}$",
+          "not": {
+            "pattern": "[\u0000-\u001f]",
+            "type": "string"
+          }
         },
         "use_theme_color": {
           "type": "boolean"
@@ -143,7 +182,11 @@
         },
         "border_color": {
           "type": "string",
-          "pattern": "^#[0-9A-Fa-f]{8}$"
+          "pattern": "^#[0-9A-Fa-f]{8}$",
+          "not": {
+            "pattern": "[\u0000-\u001f]",
+            "type": "string"
+          }
         },
         "border_enabled": {
           "type": "boolean"
@@ -203,17 +246,111 @@
           "maximum": 1
         },
         "mobile_theme": {
-          "enum": ["follow", "miuix"]
+          "enum": [
+            "follow",
+            "miuix"
+          ]
+        },
+        "theme_preset": {
+          "enum": [
+            "liquidGlass",
+            "frosted",
+            "miuix"
+          ]
+        },
+        "card_material": {
+          "enum": [
+            "liquidGlass",
+            "transparentLiquidGlass",
+            "frosted",
+            "solid"
+          ]
+        },
+        "dark_mode": {
+          "type": "boolean"
+        },
+        "font_size": {
+          "type": "number",
+          "minimum": 12,
+          "maximum": 24
+        },
+        "font_weight_index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "font_weight": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4,
+          "description": "Legacy alias of font_weight_index; if both are present they must agree."
+        },
+        "font_family": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "pattern": "^[^\u0000-\u001f]*$",
+          "allOf": [
+            {
+              "pattern": "\\S"
+            }
+          ],
+          "not": {
+            "pattern": "[\u0000-\u001f]",
+            "type": "string"
+          }
+        },
+        "disable_animations": {
+          "type": "boolean"
+        },
+        "use_dynamic_color": {
+          "type": "boolean"
+        },
+        "nav_auto_hide": {
+          "type": "boolean"
+        },
+        "mobile_nav_hide_labels": {
+          "type": "boolean"
+        },
+        "mobile_nav_placement": {
+          "enum": [
+            "auto",
+            "bottom",
+            "left",
+            "right"
+          ]
+        },
+        "mobile_bottom_action_side": {
+          "enum": [
+            "left",
+            "right"
+          ]
         }
       },
-      "maxProperties": 32
+      "maxProperties": 64
     }
   },
   "allOf": [
     {
-      "if": {"required": ["wallpaper"]},
-      "then": {"properties": {"values": {"minProperties": 0}}},
-      "else": {"properties": {"values": {"minProperties": 1}}}
+      "if": {
+        "required": [
+          "wallpaper"
+        ]
+      },
+      "then": {
+        "properties": {
+          "values": {
+            "minProperties": 0
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "values": {
+            "minProperties": 1
+          }
+        }
+      }
     }
   ]
 }

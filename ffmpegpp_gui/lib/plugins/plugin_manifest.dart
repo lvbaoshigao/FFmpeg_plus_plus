@@ -6,7 +6,10 @@ library;
 String normalizePluginLocale(String value) {
   final locale = value.replaceAll('_', '-');
   if (locale.length > 63 ||
-      !RegExp(r'^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$').hasMatch(locale)) {
+      RegExp(r'^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$')
+              .firstMatch(locale)
+              ?.end !=
+          locale.length) {
     throw const FormatException('Invalid plugin locale tag.');
   }
   final parts = locale.split('-');
@@ -894,6 +897,10 @@ const pluginSupportedCapabilities = {
   'optional_output.v1',
   'connection_rules.v1',
   'theme_wallpaper.v1',
+  'plugin_languages.v1',
+  'language_packs.v1',
+  'icon_packs.v1',
+  'agent_skills.v1',
 };
 
 /// One installation manifest. Constructed values are revalidated before publishing.
@@ -912,6 +919,10 @@ class PluginManifest {
   final List<PluginDependency> dependencies;
   final List<Map<String, dynamic>> themes;
   final List<Map<String, dynamic>> aiConfigs;
+  final List<Map<String, dynamic>> languagePacks;
+  final List<Map<String, dynamic>> iconPacks;
+  final List<Map<String, dynamic>> skillPacks;
+  final List<String> declaredLanguages;
   final PluginSettingsDefinition? settings;
   final List<String> requiredCapabilities;
 
@@ -928,6 +939,10 @@ class PluginManifest {
     this.dependencies = const [],
     this.themes = const [],
     this.aiConfigs = const [],
+    this.languagePacks = const [],
+    this.iconPacks = const [],
+    this.skillPacks = const [],
+    this.declaredLanguages = const [],
     this.settings,
     this.requiredCapabilities = const [],
   });
@@ -937,6 +952,7 @@ class PluginManifest {
   bool get isPreview => basicInfo.isPreview;
   String get summary => basicInfo.summary;
   List<String> get supportedLanguages => List.unmodifiable({
+    ...declaredLanguages,
     ...basicInfo.supportedLanguages,
     for (final node in nodes) ...node.supportedLanguages,
     for (final field in settings?.fields ?? const <PluginFieldDefinition>[])
@@ -964,6 +980,10 @@ class PluginManifest {
         dependencies: dependencies,
         themes: themes,
         aiConfigs: aiConfigs,
+        languagePacks: languagePacks,
+        iconPacks: iconPacks,
+        skillPacks: skillPacks,
+        declaredLanguages: declaredLanguages,
         settings: settings,
         requiredCapabilities: requiredCapabilities,
       );
@@ -987,6 +1007,10 @@ class PluginManifest {
       'dependencies',
       'themes',
       'ai_configs',
+      'language_packs',
+      'icon_packs',
+      'skill_packs',
+      'languages',
       'settings',
       'required_capabilities',
     }, 'manifest');
@@ -1041,9 +1065,8 @@ class PluginManifest {
             max: 32,
           ).map((value) {
             final capability = _text(value, 'required capability', max: 128);
-            if (!RegExp(
-              r'^[a-z][a-z0-9_]*\.v[1-9][0-9]*$',
-            ).hasMatch(capability)) {
+            if (!RegExp(r'^[a-z][a-z0-9_]*\.v[1-9][0-9]*$')
+                .hasMatch(capability)) {
               _fail('Invalid required capability: $capability');
             }
             return capability;
@@ -1077,6 +1100,13 @@ class PluginManifest {
       dependencies: List.unmodifiable(dependencies),
       themes: _contributions(json['themes'] ?? [], 'themes'),
       aiConfigs: _contributions(json['ai_configs'] ?? [], 'ai_configs'),
+      languagePacks: _contributions(
+        json['language_packs'] ?? [],
+        'language_packs',
+      ),
+      iconPacks: _contributions(json['icon_packs'] ?? [], 'icon_packs'),
+      skillPacks: _contributions(json['skill_packs'] ?? [], 'skill_packs'),
+      declaredLanguages: _declaredLanguages(json['languages']),
     );
   }
 
@@ -1116,10 +1146,26 @@ class PluginManifest {
         .toList(),
     'themes': _jsonCopy(themes),
     'ai_configs': _jsonCopy(aiConfigs),
+    if (languagePacks.isNotEmpty) 'language_packs': _jsonCopy(languagePacks),
+    if (iconPacks.isNotEmpty) 'icon_packs': _jsonCopy(iconPacks),
+    if (skillPacks.isNotEmpty) 'skill_packs': _jsonCopy(skillPacks),
+    if (declaredLanguages.isNotEmpty)
+      'languages': List<String>.of(declaredLanguages),
     if (settings != null) 'settings': settings!.toJson(),
     if (requiredCapabilities.isNotEmpty)
       'required_capabilities': List<String>.of(requiredCapabilities),
   };
+}
+
+List<String> _declaredLanguages(Object? value) {
+  if (value == null) return const [];
+  final locales = _list(value, 'languages', max: 32)
+      .map((value) => normalizePluginLocale(_text(value, 'language', max: 63)))
+      .toList();
+  if (locales.toSet().length != locales.length) {
+    _fail('Duplicate declared language');
+  }
+  return List.unmodifiable(locales);
 }
 
 /// Strict relative archive path, shared by package/module validation.

@@ -5,10 +5,13 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import 'plugin_contributions.dart';
+import 'plugin_icon_pack.dart';
+import 'plugin_language_pack.dart';
 import 'plugin_manifest.dart';
 import 'plugin_node_catalog.dart';
 import 'plugin_permissions.dart';
 import 'plugin_runtime.dart';
+import 'plugin_skill_pack.dart';
 import 'plugin_storage.dart' hide validatePluginRelativePath;
 import 'plugin_storage.dart' as storage_paths show validatePluginRelativePath;
 import 'plugin_wallpaper.dart';
@@ -71,6 +74,7 @@ class PluginManager extends ChangeNotifier {
   Future<void> _mutationTail = Future.value();
   bool _initialized = false;
   bool _featureEnabled = false;
+  bool _runtimeAvailable = true;
   bool _disposed = false;
   int _featureRequest = 0;
 
@@ -96,6 +100,7 @@ class PluginManager extends ChangeNotifier {
   String get language => hostLocale.language;
 
   bool get featureEnabled => _featureEnabled;
+  bool get runtimeAvailable => _runtimeAvailable;
   List<InstalledPlugin> get plugins => _snapshot;
 
   /// Capture before invoking, then check again immediately before applying a
@@ -115,6 +120,18 @@ class PluginManager extends ChangeNotifier {
     } catch (_) {
       return false;
     }
+  }
+
+  bool _requiresRuntime(String id, [Set<String>? visited]) {
+    final seen = visited ?? <String>{};
+    if (!seen.add(id)) return false;
+    final record = _records[id];
+    if (record == null) return false;
+    final manifest = _manifest(record);
+    return manifest.modulePath != null ||
+        manifest.dependencies.any(
+          (dependency) => _requiresRuntime(dependency.id, seen),
+        );
   }
 
   InstalledPlugin? plugin(String id) {
@@ -251,8 +268,14 @@ class PluginManager extends ChangeNotifier {
     }),
   );
 
-  Future<void> setFeatureEnabled(bool enabled) {
+  /// Data-only packages remain available when the native WASM backend is offline.
+  Future<void> setFeatureEnabled(bool enabled, {bool runtimeAvailable = true}) {
     final request = ++_featureRequest;
+    _runtimeAvailable = runtimeAvailable;
+    if (enabled && !runtimeAvailable) {
+      _suspend(_records.keys.where((id) => _requiresRuntime(id)));
+      _publish();
+    }
     if (!enabled) {
       _featureEnabled = false;
       _suspend(_records.keys);
@@ -267,7 +290,11 @@ class PluginManager extends ChangeNotifier {
       _suspendedVerifiedVersions.clear();
       final next = Map<String, PluginStoredRecord>.of(_records);
       final pending = next.values
-          .where((record) => record.enabled)
+          .where(
+            (record) =>
+                record.enabled &&
+                (_runtimeAvailable || !_requiresRuntime(record.id)),
+          )
           .map((record) => record.id)
           .toSet();
       while (pending.isNotEmpty) {
@@ -756,6 +783,13 @@ class PluginManager extends ChangeNotifier {
         );
       }
     }
+    for (final json in manifest.iconPacks) {
+      final pack = PluginIconPack.fromJson(json);
+      for (final path in pack.icons.values) {
+        storage_paths.validatePluginRelativePath(path);
+      }
+      validatePluginIconPackAssets(pack, contents.files);
+    }
     final module = manifest.modulePath;
     if (module != null) {
       storage_paths.validatePluginRelativePath(module);
@@ -838,6 +872,25 @@ class PluginManager extends ChangeNotifier {
     for (final catalog in manifest.aiConfigs) {
       PluginAiCatalog.fromJson(catalog);
     }
+    final iconIds = <String>{};
+    for (final value in manifest.iconPacks) {
+      if (!iconIds.add(PluginIconPack.fromJson(value).id)) {
+        throw const FormatException('Duplicate icon pack ID.');
+      }
+    }
+    final skillIds = <String>{};
+    for (final value in manifest.skillPacks) {
+      if (!skillIds.add(PluginSkillPack.fromJson(value).id)) {
+        throw const FormatException('Duplicate skill pack ID.');
+      }
+    }
+    final locales = <String>{};
+    for (final value in manifest.languagePacks) {
+      final pack = PluginLanguagePack.fromJson(value);
+      if (!locales.add(pack.locale)) {
+        throw const FormatException('Duplicate language pack locale.');
+      }
+    }
   }
 
   Future<void> _checkMetadata(
@@ -865,6 +918,12 @@ class PluginManager extends ChangeNotifier {
     await _storage.validateVersion(record.version);
     checkActive();
     if (manifest.modulePath == null) return;
+    if (!_runtimeAvailable) {
+      throw const PluginException(
+        'The WebAssembly runtime is unavailable.',
+        code: 'runtime_unavailable',
+      );
+    }
     final module = await _modulePath(record, manifest, checkActive);
     final metadataRequest = _withHostLocale({
       'api_version': 1,

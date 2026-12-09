@@ -36,7 +36,8 @@ dependencies:
   desktop_multi_window:
     path: third_party/desktop_multi_window
   ffi: ^2.2.0
-  archive: ^4.3.0
+  # Strict ZIP header verification and deflate completion checks require 4.7.1.
+  archive: ^4.7.1
   # 替换已停维的 flutter_markdown（pub.dev 2025-05-30 标记 discontinued）。
   # 本地补丁让主题、文本选择与本地化统一使用官方独立 UI 包。
   flutter_markdown_plus:

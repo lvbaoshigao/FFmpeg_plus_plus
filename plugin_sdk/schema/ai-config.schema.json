@@ -24,20 +24,45 @@
       "oneOf": [
         {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[^\u0000-\u001f]*$",
+          "allOf": [
+            {
+              "pattern": "\\S"
+            }
+          ],
+          "not": {
+            "pattern": "[\u0000-\u001f]",
+            "type": "string"
+          }
         },
         {
           "type": "object",
-          "additionalProperties": false,
           "minProperties": 1,
-          "properties": {
-            "zh": {
-              "type": "string",
-              "minLength": 1
-            },
-            "en": {
-              "type": "string",
-              "minLength": 1
+          "maxProperties": 32,
+          "propertyNames": {
+            "type": "string",
+            "maxLength": 63,
+            "pattern": "^[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*$",
+            "not": {
+              "pattern": "[\u0000-\u001f]",
+              "type": "string"
+            }
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[^\u0000-\u001f]*$",
+            "allOf": [
+              {
+                "pattern": "\\S"
+              }
+            ],
+            "not": {
+              "pattern": "[\u0000-\u001f]",
+              "type": "string"
             }
           }
         }

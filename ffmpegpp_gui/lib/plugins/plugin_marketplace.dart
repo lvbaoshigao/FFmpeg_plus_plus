@@ -9,6 +9,7 @@ import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
 import 'plugin_contributions.dart';
+import 'plugin_icon_pack.dart';
 import 'plugin_manager.dart';
 import 'plugin_manifest.dart';
 import 'plugin_node_catalog.dart';
@@ -552,6 +553,8 @@ class PluginMarketplace {
     final paths = <String>{
       if (manifest.modulePath != null) manifest.modulePath!,
       if (manifest.basicInfo.iconPath != null) manifest.basicInfo.iconPath!,
+      for (final pack in manifest.iconPacks)
+        ...PluginIconPack.fromJson(pack).icons.values,
       for (final theme in manifest.themes)
         if (PluginThemePreset.fromJson(theme).wallpaperPath
             case final String path)

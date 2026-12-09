@@ -1,20 +1,32 @@
-# 4.3 在 Linux 上构建
+# 在 Linux 上构建
 
-Flutter 的 Linux 工程已集成 C++ 后端，因此通常无需先单独编译后端再手动确定其放置位置。
+本教程以 Ubuntu / Debian 的包管理命令为例，在 **x64 或 ARM64 的 Linux 宿主**上生成桌面 bundle。先完成[获取仓库和 SDK 准备](./index.md)。当前发布流程在 Ubuntu 22.04 构建 x64，在 Ubuntu 24.04 ARM64 构建 ARM64；需要兼容相同系统基线时，应使用对应的构建环境。
 
-## 1. 安装系统依赖
-
-下面以当前发布流程使用的 Ubuntu / Debian 系包名为例。其他发行版请换成相应软件包。
+## 1. 安装工具和系统开发包
 
 ```sh
 sudo apt update
-sudo apt install cmake g++ clang libgtk-3-dev pkg-config ninja-build \
-  libsecret-1-dev libmpv-dev libunwind-dev
+sudo apt install git curl unzip xz-utils build-essential clang cmake ninja-build \
+  pkg-config python3 binutils libgtk-3-dev libsecret-1-dev \
+  libmpv-dev libunwind-dev libgstreamer1.0-dev \
+  libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good
 ```
 
-请准备 Git、curl、unzip、xz 等 Flutter 安装所需工具，并通过 `flutter doctor -v` 确认 Linux 桌面工具链正常。libsecret 用于密钥存储。当前工作区的 Linux 音频试听使用 just_audio_media_kit / media_kit_libs_linux，依赖系统 libmpv（`libmpv.so.1` 或 `libmpv.so.2`）；发布流程安装 libmpv-dev、libunwind-dev。不要沿用只安装 GStreamer 开发包的旧依赖清单。
+这份列表包含当前 CI 的桌面依赖，并补上新机器需要的基本工具。GTK3 提供窗口与桌面集成，libsecret 用于凭据存储。当前音频试听通过 `just_audio_media_kit` / `media_kit_libs_linux` 加载系统 libmpv；GStreamer 包仍属于 CI 的依赖集合，不能用一套旧的纯 GStreamer 清单替换整个列表。
 
-## 2. 构建
+安装 Flutter SDK 后检查：
+
+```sh
+flutter --version
+flutter doctor -v
+cmake --version
+ninja --version
+pkg-config --modversion gtk+-3.0 libsecret-1
+```
+
+使用 CMake 3.20+，优先使用发布流程固定的 Flutter 3.50.0。只构建 Linux 桌面时无需 Android SDK。其他发行版要换成等价的开发包，系统桌面服务、D-Bus 会话和可用音频输出设备也需要在运行时存在。
+
+## 2. 构建 Release bundle
 
 从仓库根目录执行：
 
@@ -22,45 +34,93 @@ sudo apt install cmake g++ clang libgtk-3-dev pkg-config ninja-build \
 bash build/build_desktop.sh linux
 ```
 
-脚本会执行依赖解析与 `flutter build linux --release`，并检查 bundle 里的后端库。
+脚本会解析 pub 依赖，执行 `flutter build linux --release`，再检查最终后端的架构、系统依赖、ABI 基线和 FFI 初始化。Linux Flutter CMake 已集成 C++ 后端，Debug 和 Release 都会一起构建，无需先手工复制另一份共享库。
 
-也可以按发布流程直接运行：
+若希望逐步查看构建输出，也可以使用等价的 Flutter 入口，**两种方式选一种即可**：
 
 ```sh
 cd ffmpegpp_gui
 flutter pub get
-flutter build linux --release
+flutter build linux --release --no-pub
+cd ..
 ```
 
-以上两种方式任选其一即可，无需重复构建。
+手动构建成功后，再执行下一步的 bundle 检查。首次 CMake 配置可能获取固定版本 WAMR 源码；这是插件宿主的构建依赖，运行时不另外下载解释器。
 
-## 3. 检查产物
+## 3. 检查并启动产物
 
-| 宿主架构 | Bundle 目录 |
+| 宿主架构 | 最终 bundle |
 | --- | --- |
-| x86_64 | `ffmpegpp_gui/build/linux/x64/release/bundle/` |
-| aarch64 / arm64 | `ffmpegpp_gui/build/linux/arm64/release/bundle/` |
+| `x86_64` | `ffmpegpp_gui/build/linux/x64/release/bundle` |
+| `aarch64` / `arm64` | `ffmpegpp_gui/build/linux/arm64/release/bundle` |
 
-以 x64 为例，回到仓库根目录检查：
+以 x64 为例，从仓库根目录执行：
 
 ```sh
-test -f ffmpegpp_gui/build/linux/x64/release/bundle/lib/libffmpegpp.so
-./ffmpegpp_gui/build/linux/x64/release/bundle/ffmpegpp_gui
+python3 build/linux/check_bundle.py \
+  --bundle ffmpegpp_gui/build/linux/x64/release/bundle --arch x64 --smoke
+./ffmpegpp_gui/build/linux/x64/release/bundle/ffmpegpp
 ```
 
-第一条成功时通常没有输出，退出码为 0。共享库应该在 bundle 的 lib 下；运行目录也要保留 data 和其他依赖。
+ARM64 将路径中的 `x64` 与 `--arch x64` 都改为 `arm64`。检查器使用 `readelf`、`ldd` 和当前宿主的实际动态库加载器；因此应在能运行目标架构的机器上执行。成功会输出 bundle 可加载、依赖已解析，并在 `--smoke` 开启时输出 FFI 的 init / ready / ping 通过。
 
-## ARM64 构建要求
+完整目录包括：
 
-当前发布流程在 ARM64 runner 上原生构建 ARM64。仅在 x64 主机上将产物目录改名为 arm64，不会生成跨架构应用。Flutter SDK、插件和原生库均须支持相应目标架构。
+```text
+bundle/
+  ffmpegpp                 # 启动器，设置应用图标资源查找目录
+  ffmpegpp_gui             # Flutter 主程序
+  lib/libffmpegpp.so       # C++ 后端及其余 Flutter / 插件库
+  data/                   # Flutter 资源
+  share/                  # 图标和桌面条目
+```
 
-## 运行环境注意事项
+通过 `ffmpegpp` 启动器打开应用；不要运行 CMake 的中间可执行文件。分发时保留完整 bundle。验证器的 FFI 测试不启动图形界面，也不证明显示驱动、媒体文件访问和实际转码均正常，随后仍应在桌面会话中完成一次短素材处理。
 
-- 桌面文件选择器、D-Bus、密钥存储服务等属于桌面运行环境的一部分；精简容器或最小化远程环境可能未提供这些组件。
-- 遇到 GPU 或渲染问题时，应先检查日志和驱动；高内存占用或软件渲染本身不能直接证明存在转码故障。
-- ffmpeg / ffprobe 仍需安装或由应用安装助手准备。
-- 当前 deb 声明 `libmpv2 | libmpv1` 运行依赖；自行分发可移植 bundle 时也须提供系统 libmpv，GUI 构建成功不等于音频播放器可加载。该音频后端属于未发布工作区改动，见[版本边界](../reference/versions.md)。
+## 4. 准备 FFmpeg 和音频运行依赖
 
-制作 deb 时，可参照发布工作流 Linux 打包阶段的目录布局、依赖和架构字段。请先验证 bundle，再制作系统安装包。
+桌面 C++ 后端构建不包含 FFmpeg 工具。Ubuntu / Debian 可安装系统版本：
 
-依据：[Linux CMake 集成](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/linux/CMakeLists.txt)、[桌面构建脚本](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/build/build_desktop.sh)。
+```sh
+sudo apt install ffmpeg
+ffmpeg -version
+ffprobe -version
+```
+
+确认所需编码器和滤镜在这份 FFmpeg 中存在。可移植 bundle 也可把带执行权限的 `ffmpeg`、`ffprobe` 放在主程序旁；如果它们动态链接系统库，接收机器必须具备对应依赖。应用也支持安装助手和自定义工具路径，见[安装与首次启动](../guide/installation.md)。
+
+音频预览还需要系统 `libmpv.so.1` 或 `libmpv.so.2`。构建机安装 `libmpv-dev` 后通常已有运行库；在目标机按发行版安装 `libmpv1` 或 `libmpv2`。核心后端不链接 mpv，缺少它时可能仍能处理视频，但音频预览不能正常工作。可移植包不自动携带系统媒体库。
+
+## 开发运行与架构选择
+
+从仓库根目录进入 GUI 目录：
+
+```sh
+cd ffmpegpp_gui
+flutter pub get
+flutter run -d linux --no-pub
+```
+
+此路径也会编译并放置后端。修改 Dart 可使用 Flutter 的热重载；修改 C++ 后停止并重新运行应用，让新共享库被构建和加载。不要把 Release bundle 中旧的后端覆盖到 Debug 产物中。
+
+当前 ARM64 发布使用 ARM64 runner 原生构建。要得到 ARM64 应用，需要相应架构的 Linux、Flutter SDK、桌面插件与原生依赖；在 x64 主机上改目录名或复制一份 x64 库不会完成交叉编译。
+
+## 可选：打包为 deb
+
+已检查的 x64 bundle 可直接交给仓库的 Python 打包工具；需要系统提供 `dpkg-deb`：
+
+```sh
+python3 build/linux/build_deb.py \
+  --bundle ffmpegpp_gui/build/linux/x64/release/bundle \
+  --version 6.0.0-beta3 --arch x64 \
+  --output ffmpegpp_6.0.0-beta3_amd64.deb --icon make/FFmpeg++.png
+dpkg-deb --info ffmpegpp_6.0.0-beta3_amd64.deb
+```
+
+ARM64 使用 `--arch arm64`、ARM64 bundle 和相应输出名。工具把应用安装到 `/opt/ffmpegpp`，创建系统启动器和桌面条目。包元数据声明 GTK3 与 **ffmpeg** 为必需依赖、`libmpv2 | libmpv1` 为推荐依赖；FFmpeg 不被复制进包内。使用 `apt install ./包名.deb` 可按系统策略解析依赖，直接使用 `dpkg -i` 不会自动补齐依赖。
+
+需要兼容 CI 的旧系统基线时，不要用新系统编译的共享库替换产物。x64 检查器按 Ubuntu 22.04、ARM64 按 Ubuntu 24.04 检查后端 ABI；在更高版本系统上本地构建可能运行正常，同时仍因基线不符被发布检查拒绝。
+
+## 源码依据
+
+[Linux CMake 集成与安装规则](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/linux/CMakeLists.txt)、[桌面构建脚本](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/build/build_desktop.sh)、[bundle 检查器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/build/linux/check_bundle.py)、[deb 打包器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/build/linux/build_deb.py)与[发布依赖和架构基线](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/.github/workflows/build-release.yml)。启动或构建失败继续看[构建排障](./troubleshooting.md)。

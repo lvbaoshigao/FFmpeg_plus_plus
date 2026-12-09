@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../platform/app_platform.dart';
 import '../theme/app_control_style.dart';
+import '../theme/app_design_tokens.dart';
 import '../theme/app_surface_style.dart';
 import 'app_menu_transition.dart';
 import 'liquid_glass_fallback.dart';
@@ -422,6 +423,7 @@ class _MenuRow<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final row = ConstrainedBox(
       constraints: BoxConstraints(minHeight: math.max(item.height, 44)),
       child: Padding(
@@ -438,7 +440,17 @@ class _MenuRow<T> extends StatelessWidget {
       autofocus: autofocus,
       appearance: AppControlAppearance.flat,
       overlay: true,
-      borderRadius: BorderRadius.zero,
+      borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
+      overlayColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.pressed) ||
+            states.contains(WidgetState.hovered) ||
+            states.contains(WidgetState.focused)) {
+          return Colors.white.withValues(
+            alpha: scheme.brightness == Brightness.dark ? 0.12 : 0.22,
+          );
+        }
+        return Colors.transparent;
+      }),
       onTap: () {
         if (item.onTap != null) {
           item.onTap!();

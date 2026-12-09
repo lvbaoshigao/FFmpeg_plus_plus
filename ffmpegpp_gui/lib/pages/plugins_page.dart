@@ -1,22 +1,28 @@
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../platform/app_platform.dart';
 import '../plugins/plugin_contributions.dart';
+import '../plugins/plugin_icon_pack.dart';
+import '../plugins/plugin_language_pack.dart';
 import '../plugins/plugin_manager.dart';
 import '../plugins/plugin_manifest.dart';
 import '../plugins/plugin_sdk.dart';
+import '../plugins/plugin_skill_pack.dart';
 import '../providers/app_state.dart';
 import '../services/file_picker_gate.dart';
 import '../services/wallpaper/wallpaper_import.dart';
+import '../theme/app_strings.dart';
 import '../widgets/adaptive_top_bar.dart';
 import '../widgets/app_alert_dialog.dart';
 import '../widgets/app_card.dart';
 import '../widgets/app_icon.dart';
 import '../widgets/app_slider.dart' show AppCircularProgressIndicator;
+import '../widgets/extension_import_panel.dart';
 import '../widgets/glass_panel.dart';
 import '../widgets/liquid_glass_fallback.dart'
     show cachedGlassBlur, glassTuningOf, themedGlassBase, tunedGlassSigma;
@@ -331,7 +337,7 @@ class _PluginsPageState extends State<PluginsPage> {
     super.dispose();
   }
 
-  bool get _zh => context.read<AppState>().config.language == 'zh';
+  bool get _zh => AppStrings.of(context.read<AppState>().config.language).isZh;
   PluginManager? get _manager => context.read<AppState>().plugins;
   PluginManager get _readyManager =>
       _manager ??
@@ -838,6 +844,15 @@ class _PluginsPageState extends State<PluginsPage> {
             Text(
               _zh ? '当前配置已与主题一致。' : 'The theme already matches your settings.',
             ),
+          for (final normalization in preset.normalizations)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                _zh
+                    ? '已按主题预设适配：${normalization.field} → ${normalization.after}'
+                    : 'Adapted to the theme preset: ${normalization.field} → ${normalization.after}',
+              ),
+            ),
           for (final change in changes)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
@@ -853,7 +868,11 @@ class _PluginsPageState extends State<PluginsPage> {
     _assertActive(plugin);
     void ensureUnchanged() {
       final current = state.config.toJson();
-      if (preset.values.keys.any((key) => current[key] != before[key]) ||
+      final tracked = {
+        ...preset.values.keys,
+        ...changes.map((change) => change.field),
+      };
+      if (tracked.any((key) => current[key] != before[key]) ||
           (wallpaper != null &&
               current['background_image'] != before['background_image'])) {
         throw FormatException(
@@ -995,12 +1014,60 @@ class _PluginsPageState extends State<PluginsPage> {
     }
   });
 
+  Future<void> _importSkills(
+    InstalledPlugin plugin,
+    Map<String, dynamic> json,
+  ) => _run(() async {
+    _assertActive(plugin);
+    await showSkillPackImport(
+      context,
+      PluginSkillPack.fromJson(json),
+      beforeApply: () => _assertActive(plugin),
+    );
+  });
+
+  Future<void> _selectPackLanguage(
+    InstalledPlugin plugin,
+    Map<String, dynamic> json,
+  ) => _run(() async {
+    _assertActive(plugin);
+    final pack = PluginLanguagePack.fromJson(json);
+    await context.read<AppState>().updateConfigAndFlush((config) {
+      _assertActive(plugin);
+      return config..language = pack.locale;
+    });
+  });
+
+  Future<void> _selectIconPack(
+    InstalledPlugin plugin,
+    Map<String, dynamic> json,
+  ) => _run(() async {
+    _assertActive(plugin);
+    final pack = PluginIconPack.fromJson(json);
+    final accepted = await _confirm(
+      _zh ? '应用图标包' : 'Apply icon pack',
+      Text(pack.displayName(_language)),
+      _zh ? '应用' : 'Apply',
+    );
+    if (!accepted || !mounted) return;
+    final id = '${plugin.manifest.id}/${pack.id}';
+    await context.read<AppState>().updateConfigAndFlush((config) {
+      _assertActive(plugin);
+      return config..iconPackId = id;
+    });
+    if (PluginIconRegistry.instance.selectedId != id) {
+      throw const PluginException(
+        'Icon pack could not load; built-in icons are active.',
+      );
+    }
+  });
+
   String? _pluginAuthor(PluginManifest manifest) {
     final author = manifest.basicInfo.author?.trim();
     return author == null || author.isEmpty ? null : author;
   }
 
-  String get _language => context.read<AppState>().config.language;
+  String get _language => context.read<AppState>().pluginLocale;
 
   Widget _sectionHeading(String title, IconData icon) {
     final colors = Theme.of(context).colorScheme;
@@ -1069,6 +1136,113 @@ class _PluginsPageState extends State<PluginsPage> {
     return name.isEmpty ? node.id : name;
   }
 
+  void _showNodeDetails(PluginNodeDefinition node) {
+    final description = node.displayDescription(_language).trim();
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => _PluginDialog(
+        title: Text(_zh ? '节点信息' : 'Node information'),
+        content: SizedBox(
+          width: 560,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _formatNodeName(node),
+                style: Theme.of(ctx).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 4),
+              SelectableText(
+                node.id,
+                style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                  fontFamily: 'monospace',
+                  color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                ),
+              ),
+              if (description.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(description, style: Theme.of(ctx).textTheme.bodyMedium),
+              ],
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  Chip(label: Text(node.category)),
+                  Chip(
+                    label: Text(
+                      node.isLogic
+                          ? (_zh ? '逻辑节点' : 'Logic node')
+                          : (_zh ? '媒体节点' : 'Media node'),
+                    ),
+                  ),
+                  Chip(
+                    label: Text('IO ${node.inputCount}/${node.outputCount}'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              _nodeInfoRow(
+                ctx,
+                _zh ? '输入类型' : 'Input types',
+                node.inputTypes.join(', '),
+              ),
+              _nodeInfoRow(ctx, _zh ? '输出类型' : 'Output type', node.outputType),
+              _nodeInfoRow(
+                ctx,
+                _zh ? '输出策略' : 'Output policy',
+                node.outputPolicy,
+              ),
+              _nodeInfoRow(
+                ctx,
+                _zh ? '模式版本' : 'Schema version',
+                '${node.schemaVersion}',
+              ),
+              if (node.defaultColor case final color?)
+                _nodeInfoRow(ctx, _zh ? '默认颜色' : 'Default color', color),
+              if (node.fields.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _zh ? '参数字段' : 'Parameter fields',
+                  style: Theme.of(ctx).textTheme.titleSmall,
+                ),
+                const SizedBox(height: 6),
+                for (final field in node.fields)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 5),
+                    child: Text(
+                      '${field.displayLabel(_language)} · ${field.type} · ${_zh ? '默认' : 'default'}: ${field.defaultValue}',
+                    ),
+                  ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(_zh ? '关闭' : 'Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _nodeInfoRow(BuildContext ctx, String label, String value) => Padding(
+    padding: const EdgeInsets.only(bottom: 5),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 112,
+          child: Text(label, style: Theme.of(ctx).textTheme.labelMedium),
+        ),
+        Expanded(child: SelectableText(value)),
+      ],
+    ),
+  );
+
   Widget _nodeCard(InstalledPlugin plugin, PluginNodeDefinition node) =>
       Selector<AppState, String>(
         selector: (_, state) => state.config.cardStyle,
@@ -1084,75 +1258,88 @@ class _PluginsPageState extends State<PluginsPage> {
     final enabled = plugin.isNodeEnabled(node.id);
     final colors = Theme.of(context).colorScheme;
     final description = node.displayDescription(_language);
-    return AppCard(
-      key: ValueKey('plugin_node_card_${plugin.manifest.id}_${node.id}'),
-      style: cardStyle,
-      // Node rows already sit inside a plugin card or dialog material.
-      surfaceStyle: GlassSurfaceStyle.solid,
-      radius: 14,
-      margin: const EdgeInsets.only(top: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              AppIcon(
-                node.isLogic ? Icons.account_tree_outlined : Icons.hub_outlined,
-                color: colors.primary,
-                size: 20,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+    return glass.InheritedGlassSurfaceStyle(
+      surfaceStyle: glass.GlassSurfaceStyle.glass,
+      child: AppCard(
+        key: ValueKey('plugin_node_card_${plugin.manifest.id}_${node.id}'),
+        style: cardStyle,
+        onTap: _busy ? null : () => _showNodeDetails(node),
+        // Keep the node surface on the shared AppCard material selected in Settings.
+        radius: 14,
+        margin: const EdgeInsets.only(top: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                AppIcon(
+                  node.isLogic
+                      ? Icons.account_tree_outlined
+                      : Icons.hub_outlined,
+                  color: colors.primary,
+                  size: 20,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _formatNodeName(node),
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                      Text(
+                        node.id,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          fontFamily: 'monospace',
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  key: ValueKey(
+                    'plugin_node_info_${plugin.manifest.id}_${node.id}',
+                  ),
+                  tooltip: _zh ? '查看节点信息' : 'View node information',
+                  onPressed: _busy ? null : () => _showNodeDetails(node),
+                  icon: const AppIcon(Icons.info_outline),
+                ),
+                const SizedBox(width: 4),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      _formatNodeName(node),
-                      style: Theme.of(context).textTheme.titleSmall,
+                      enabled ? (_zh ? '启用' : 'On') : (_zh ? '禁用' : 'Off'),
+                      style: Theme.of(context).textTheme.labelSmall,
                     ),
-                    Text(
-                      node.id,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontFamily: 'monospace',
-                        color: colors.onSurfaceVariant,
-                      ),
+                    Switch.adaptive(
+                      value: enabled,
+                      onChanged: _busy
+                          ? null
+                          : (value) => _setNodeEnabled(plugin, node, value),
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(width: 8),
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    enabled ? (_zh ? '启用' : 'On') : (_zh ? '禁用' : 'Off'),
-                    style: Theme.of(context).textTheme.labelSmall,
-                  ),
-                  Switch.adaptive(
-                    value: enabled,
-                    onChanged: _busy
-                        ? null
-                        : (value) => _setNodeEnabled(plugin, node, value),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          if (description.isNotEmpty)
-            Padding(
-              padding: const EdgeInsetsDirectional.only(start: 30, top: 4),
-              child: Text(
-                description,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall
-                    ?.copyWith(height: 1.4),
-              ),
+              ],
             ),
-        ],
+            if (description.isNotEmpty)
+              Padding(
+                padding: const EdgeInsetsDirectional.only(start: 30, top: 4),
+                child: Text(
+                  description,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(height: 1.4),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -1241,6 +1428,30 @@ class _PluginsPageState extends State<PluginsPage> {
                   children: [
                     Chip(label: Text('API ${manifest.apiVersion}')),
                     Chip(label: Text(manifest.appVersion)),
+                    if (manifest.supportedLanguages.isNotEmpty)
+                      Chip(
+                        label: Text(
+                          '${_zh ? '语言' : 'Languages'}: ${manifest.supportedLanguages.join(', ')}',
+                        ),
+                      ),
+                    if (manifest.languagePacks.isNotEmpty)
+                      Chip(
+                        label: Text(
+                          '${manifest.languagePacks.length} ${_zh ? '个语言包' : 'language packs'}',
+                        ),
+                      ),
+                    if (manifest.iconPacks.isNotEmpty)
+                      Chip(
+                        label: Text(
+                          '${manifest.iconPacks.length} ${_zh ? '个图标包' : 'icon packs'}',
+                        ),
+                      ),
+                    if (manifest.skillPacks.isNotEmpty)
+                      Chip(
+                        label: Text(
+                          '${manifest.skillPacks.length} ${_zh ? '个技能包' : 'skill packs'}',
+                        ),
+                      ),
                     Chip(
                       label: Text(
                         '${manifest.nodes.length} ${_zh ? '个节点' : 'nodes'}',
@@ -1713,6 +1924,43 @@ class _PluginsPageState extends State<PluginsPage> {
                                 _zh ? '节点配置' : 'Configure nodes',
                               ),
                             ),
+                          for (final pack in manifest.languagePacks)
+                            OutlinedButton.icon(
+                              style: secondaryActionStyle,
+                              onPressed:
+                                  _busy || !_readyManager.isActive(manifest.id)
+                                  ? null
+                                  : () => _selectPackLanguage(plugin, pack),
+                              icon: const AppIcon(Icons.translate),
+                              label: _actionLabel(
+                                PluginLanguagePack.fromJson(pack).name,
+                              ),
+                            ),
+                          for (final pack in manifest.iconPacks)
+                            OutlinedButton.icon(
+                              style: secondaryActionStyle,
+                              onPressed:
+                                  _busy || !_readyManager.isActive(manifest.id)
+                                  ? null
+                                  : () => _selectIconPack(plugin, pack),
+                              icon: const AppIcon(Icons.widgets_outlined),
+                              label: _actionLabel(
+                                PluginIconPack.fromJson(pack)
+                                    .displayName(_language),
+                              ),
+                            ),
+                          for (final pack in manifest.skillPacks)
+                            OutlinedButton.icon(
+                              style: secondaryActionStyle,
+                              onPressed:
+                                  _busy || !_readyManager.isActive(manifest.id)
+                                  ? null
+                                  : () => _importSkills(plugin, pack),
+                              icon: const AppIcon(Icons.auto_awesome_outlined),
+                              label: _actionLabel(
+                                PluginSkillPack.fromJson(pack).name,
+                              ),
+                            ),
                           for (final theme in manifest.themes)
                             OutlinedButton.icon(
                               style: secondaryActionStyle,
@@ -1852,9 +2100,7 @@ class _PluginsPageState extends State<PluginsPage> {
               children: [
                 Text(
                   settingsEnabled
-                      ? (_zh
-                            ? '插件设置已开启，运行时尚未就绪'
-                            : 'Plugin setting is on; runtime is not ready')
+                      ? (_zh ? '节点插件暂不可执行' : 'Node plugins cannot run yet')
                       : (_zh
                             ? '插件系统在设置中处于关闭状态'
                             : 'Plugin system is turned off in Settings'),
@@ -1865,8 +2111,8 @@ class _PluginsPageState extends State<PluginsPage> {
                 Text(
                   settingsEnabled
                       ? (_zh
-                            ? '当前已保存的设置允许使用插件，但插件运行时/平台能力尚未就绪；启用和执行操作暂不可用。'
-                            : 'The saved setting allows plugins, but the plugin runtime or platform capability is not ready yet. Enabling and execution are temporarily unavailable.')
+                            ? '节点运行服务尚未就绪。语言包、图标包、主题和其他纯配置插件仍可使用。'
+                            : 'The node runtime is not ready. Language packs, icon packs, themes and other data-only plugins remain available.')
                       : (_zh
                             ? '如需使用插件，请前往 设置 → 实验性功能，开启“启用插件系统”。'
                             : 'To use plugins, go to Settings → Experimental features and turn on “Enable plugins”.'),
@@ -1970,7 +2216,7 @@ class _PluginsPageState extends State<PluginsPage> {
     final style = context.select<AppState, String>(
       (state) => state.config.cardStyle,
     );
-    final zh = language == 'zh';
+    final zh = AppStrings.of(language).isZh;
     final navPlacement = MobileNavPlacementScope.of(context);
     final settingsEnabled = context.select<AppState, bool>(
       (state) => state.config.pluginsEnabled,
@@ -2065,9 +2311,12 @@ class _PluginsPageState extends State<PluginsPage> {
                           if (!settingsEnabled)
                             _systemNotice(
                               settingsEnabled: false,
-                              runtimeReady: manager.featureEnabled,
+                              runtimeReady:
+                                  manager.featureEnabled &&
+                                  manager.runtimeAvailable,
                             )
-                          else if (!manager.featureEnabled)
+                          else if (!manager.featureEnabled ||
+                              !manager.runtimeAvailable)
                             _systemNotice(
                               settingsEnabled: true,
                               runtimeReady: false,
@@ -2118,8 +2367,12 @@ class _PluginsPageState extends State<PluginsPage> {
                             FilledButton.icon(
                               onPressed: _openMarketplace,
                               icon: const AppIcon(Icons.storefront_outlined),
-                              label: Text(zh ? '浏览插件市场' : 'Browse plugin marketplace'),
-                              style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
+                              label: Text(
+                                zh ? '浏览插件市场' : 'Browse plugin marketplace',
+                              ),
+                              style: FilledButton.styleFrom(
+                                minimumSize: const Size(0, 44),
+                              ),
                             ),
                           ],
                         ),

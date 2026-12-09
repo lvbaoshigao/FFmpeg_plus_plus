@@ -1,60 +1,68 @@
-# 插件内部架构
+# 插件宿主内部架构
 
-本页说明[当前开发工作区](../reference/versions.md)中的实现分工与数据流，供维护宿主时定位代码。外部包字段、请求、响应与 WASM ABI 以 [API 参考](./api.md)为准；SDK 开发者从[开发流程](./development.md)进入。插件系统及后续扩展不属于已发布 beta2 的功能承诺。
+本页面向维护宿主的开发者，描述当前 **6.0.0-beta3+2** 工作区如何安装、执行和应用插件贡献。插件作者先看[开发教程](./development.md)与[API](./api.md)，普通用户看[安装与使用](./usage.md)。插件系统属于 6.0.0 beta 开发阶段新增，不是历史 beta1/beta2 的功能。
 
-## 安装、启用与调用
+## 从包到可用贡献
 
-1. 插件页把包交给存储层，先校验 ZIP 目录、路径、条目和解压预算，再读取清单。
-2. 清单模型校验字段与语义，管理器检查贡献、设置、必需能力及包内模块/资源。安装后保持禁用。
-3. 启用时验证版本范围、依赖、风险确认与权限，调用模块元数据并与规范化清单比较；可用节点发布到目录。
-4. 编辑器从目录读取真实声明并构建宿主表单。每个节点的启用状态与插件级设置由管理器保存，停用不会破坏现有图。
-5. 执行时从实时声明校验参数、输入媒体和节点状态，捕获设置、语言与能力快照，并重新构造当前文件上下文。
-6. 后端辅助工作线程运行有界 WASM 调用。需要宿主 I/O 的续调在管理器内经过权限和整轮预算检查，再以新实例继续。
-7. 完成响应由执行层校验；媒体计划交回正常任务队列，使用既有进度、暂停与取消路径。
-
-WASM 辅助工作线程只运行 guest 调用。外部 FFmpeg 媒体进程由普通任务系统持有，不在该线程中直接执行；两者资源预算分开。
+1. 插件页本地导入或市场下载得到有界字节，存储层先校验 ZIP 目录、路径、条目、压缩/展开与单文件预算。
+2. 清单模型严格解析节点、字段、设置、语言与必需能力，管理器解析五种数据贡献并验证封面、图标、壁纸和可选模块；安装后保持禁用。
+3. 启用检查应用范围、依赖、权限与预览确认。带 module 时调用 Basic_info/Node_info 与完整清单比较；无 module 的数据包不需要 Wasm 后端在线。
+4. 管理器将已启用且验证的真实声明发布到节点、语言、图标目录；用户再选择或确认主题、AI 和技能导入。
+5. 实验开关、版本变更及节点开关通过代次失效在运行时复核，图快照只辅助显示与保留数据。
 
 ## 模块分工
 
-| 位置 | 主要职责 |
+| 实现 | 主要职责 |
 | --- | --- |
-| [plugin_manifest.dart](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_manifest.dart) | 清单、节点、字段、设置、翻译、版本与能力的严格模型；元数据规范化与参数验证 |
-| [plugin_storage.dart](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_storage.dart) | 有界 ZIP 校验、包资源、版本记录、节点开关与独立设置持久化 |
-| [plugin_manager.dart](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_manager.dart) | 生命周期、依赖、generation/epoch、启用校验、调用快照及宿主续调 |
-| [plugin_node_catalog.dart](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_node_catalog.dart) | 为模型和编辑器发布可用节点与显示声明；不以图快照授予执行能力 |
-| [plugin_runtime.dart](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_runtime.dart) | `PluginRuntime.invoke`、宿主 locale 规范化、能力列表和回调适配 |
-| [plugin_execution.dart](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_execution.dart) | 后端能力归一化、操作/无产物结果验证、FFmpeg 参数字节预算 |
-| [plugin_file_context.dart](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_file_context.dart) | 区分原文件与当前输入；执行前 stat/probe，仅传无路径元信息 |
-| [plugin_contributions.dart](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_contributions.dart) | 白名单主题、AI 目录、预览差异与不覆盖用户配置的合并计划 |
-| [plugin_wallpaper.dart](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_wallpaper.dart) | 包内壁纸引用与实际图像校验，复用宿主壁纸导入服务 |
-| [plugin_sdk.dart](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_sdk.dart) | `PluginSdk.createArchive()` 从资产索引生成 SDK ZIP，由调用者选择保存位置 |
-| [app_state.dart](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/providers/app_state.dart) | 实验开关联动、实时执行状态、任务与产物发布 |
-| [graph_connection_policy.dart](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/graph_connection_policy.dart) | 画布、AI/MCP、独立窗口、快捷配置及执行前共用的连接约束 |
+| [plugin_manifest](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_manifest.dart) | 严格清单/节点/字段/设置/译文、语义版本、能力声明 |
+| [plugin_storage](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_storage.dart) | ZIP、资源、版本记录、开关、设置及私有 data |
+| [plugin_manager](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_manager.dart) | 生命周期、依赖、generation/epoch、元数据比较、快照和续调 |
+| [plugin_node_catalog](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_node_catalog.dart) | 向模型/编辑器发布真实可用节点及显示声明 |
+| [plugin_runtime](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_runtime.dart) | Wasm 调用抽象、可信执行 timing、locale 与能力注入、诊断 |
+| [plugin_permissions](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_permissions.dart) | 私有文件、HTTPS GET、授权与整轮累计预算 |
+| [plugin_execution](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_execution.dart) | 本次媒体能力归一化、FFmpeg 结果字节限制和 none 结果 |
+| [plugin_file_context](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_file_context.dart) | 设计/执行元信息，区分原始 source 与本次 input，无路径 |
+| [plugin_contributions](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_contributions.dart) | 主题预设、旧 token 归一、AI 白名单与不覆盖用户的导入计划 |
+| [plugin_wallpaper](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_wallpaper.dart) | 壁纸引用与实际图像检查，复用宿主壁纸优化 |
+| [plugin_language_pack](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_language_pack.dart) | AppStrings 语言 envelope、目录、回退与活动 locale 快照 |
+| [plugin_icon_pack](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_icon_pack.dart) | 图标 envelope、资源预算、实际解码及内置回退 |
+| [plugin_skill_pack](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_skill_pack.dart) | 技能 JSON/Markdown/ZIP、提示词副本与稳定合并 |
+| [plugin_marketplace](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_marketplace.dart) | 软件源、缓存、固定提交、发布附件/校验与包检查 |
+| [plugin_market_preferences](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_market_preferences.dart) | 来源设置与系统安全存储中的仓库令牌 |
+| [plugin_sdk](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_sdk.dart) | 按资产索引逐字节导出 SDK ZIP |
 
-源码链接用于定位类和函数；当前工作区的新增实现可能尚未进入远端 main，版本范围见[版本与文档适用范围](../reference/versions.md)。
+这些源码定位链接不代表未提交扩展已进入远端 main。当前版本与证据边界见[版本说明](../reference/versions.md)。
 
-## 后端桥接
+## Wasm 与媒体任务的两段执行
 
-宿主通过现有 `NativeProcessManager.requestWithTimeout` 请求后端插件能力及模块调用，后端沿用 `BackendClient` 的标准成功/数据封装。原生 WASM 沙箱限制导入、导出、线性内存与执行预算，Flutter UI 线程不执行 guest。文件与网络 I/O 由宿主管理器接管，不新增任意 guest 原生接口。
+编辑器以清单字段渲染原生表单，可尝试可选 Node_editor_add，但回传仍需与清单一致。执行由 AppState 从 live 节点定义校验参数、输入/输出类型与节点状态，再构造 file_context、settings、语言和本次操作能力。
 
-`plugin_ffmpeg` 与普通媒体任务共用 worker、任务 ID、进度、暂停和取消。后端根据当前公布的安全语法校验计划并绑定唯一本地输入/输出；安全允许列表不能证明实际 FFmpeg 构建含相应编码器或滤镜。实现入口见 [plugin_ffmpeg.cpp](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/server_cpp/src/plugin_ffmpeg.cpp)。
+PluginManager.invoke 把 guest JSON 送到原生 plugin_invoke，后端辅助工作线程运行受限 Wasm，每次新建实例。guest 返回 host_request 时，管理器先检查 method、授权、路径/精确 origin、累计预算，再用原请求快照加 continuation/host_response 续调；只有 Node_execute 可以这样调用 I/O。
 
-## 图持久化与执行身份
+guest 返回完成结果后，AppState 再判断错误、none 或五种 operation。受限 FFmpeg 计划由普通任务 worker 执行，使用既有任务 ID、进度、暂停与取消；Wasm 辅助线程不直接执行外部 FFmpeg 媒体进程。原生 action 边界见[API 分层](./api.md#接口地图与调用边界)。
 
-图中只保存插件身份、版本、参数与显示快照，载体沿用追加的 `PipelineStepType.plugin` 和对应原生节点类型，不改变既有类型索引。精确封装见 [API 的持久化说明](./api.md#节点声明及宿主-ui-扩展)。缺失或禁用插件时，快照允许保留显示与数据；恢复执行仍需真实安装、启用且兼容的声明。
+原生入口：[Wasm 执行器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/server_cpp/src/plugin_runtime.cpp)、[action 路由](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/server_cpp/src/dll_main.cpp)、[FFmpeg 计划校验](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/server_cpp/src/plugin_ffmpeg.cpp)、[后端客户端](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/backend_client.dart)、[应用执行整合](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/providers/app_state.dart)。
 
-编译器把插件步骤交给宿主执行层，执行层重新产生操作计划。恢复任务时不能直接信任持久化的底层 FFmpeg action。调用前、应用计划前与媒体处理后均复查插件版本、generation 和节点启用状态，防止运行期间升级、禁用或卸载留下过期授权。目标媒体改变时，临时文件与最终产物使用相应格式规则。
+## 图身份、代次与持久化
 
-## 扩展接入点与资源所有权
+图持久化 type=plugin，params._plugin 保存插件/节点身份、版本、schema_version 及显示 snapshot，params.values 保存用户值。plugin:ID/node 的 catalog 描述符只用于创建，不是持久化节点类型。缺包或禁用时仍可展示快照和参数；真正执行必须重新取得当前已启用声明。
 
-插件设置独立存储，升级和回滚只保留符合实时字段声明的值并补默认值；一次逻辑调用及续调共用同一份设置和语言快照。管理器覆盖调用方伪造的能力列表，文件上下文每次执行、重试与循环重新探测；图快照和设计阶段信息不能代替实际输入。
+连接策略共用于画布、AI/MCP、独立窗口、快捷配置和执行前校验；两端 deny 都可以拒绝，不能放宽基本媒体/图限制。显示颜色以用户覆盖优先。可选产物独立记录 pending/真实文件/none，不能用预定路径或旧文件假装本次产物；独立支路和本次循环已生成文件按真实状态保留。
 
-连接策略会在编辑和执行前检查两端实时拒绝规则，原生格式验证只验证快照形状与图的基本约束。显示颜色按用户覆盖、已启用声明、缺失插件显示快照、宿主主题依次选择。
+执行前、应用计划前和媒体完成后都复查插件版本、代次和节点开关。禁用、升级、卸载或任务取消会撤销旧调用的有效性；恢复任务也不会直接信任持久化的底层 FFmpeg action。
 
-可选产物经过显式结果模型进入任务系统，待定、生成产物和无产物分别持久化。无产物只停止依赖它的数据支路，独立分支继续；循环中已经发布的本次真实产物保留，旧目的路径不构成本次产物。字段和结果约束统一见 [API](./api.md#请求上下文与结果)。
+关联实现：[公共连接策略](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/graph_connection_policy.dart)、[节点编辑器插件表单](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/widgets/step_editors/plugin_step_editor.dart)。
 
-壁纸在预览前完成解码和优化，预览不写入配置；确认后由宿主拥有背景副本，插件生命周期不删除已应用副本。WASM、FFmpeg、插件包与图导入预算分别执行，不能据此声称全平台的绝对 RSS 上限；插件预算见[安全说明](./security.md)，图文件导入边界见[节点文件格式](../node-files/index.md)。
+## 数据贡献与资源所有权
+
+语言/图标目录由已启用验证插件重建，禁用后回退；图标实际解码完成才发布。主题预览先归一白名单值，壁纸在内存验证并优化，用户确认才写宿主背景副本。
+
+AI 目录与技能导入先预览、再生成独立副本，新项禁用；合并保留既有模型/技能和凭据。来源插件卸载不删除用户确认后拥有的主题、壁纸、AI/技能副本。技能指令只附加到 AI 提示词，不提取或执行伴随脚本。
+
+插件设置独立存储，调用期捕获快照，升级/回滚以 live schema 对旧值重新筛选。语言和能力也是首轮快照；文件上下文每次执行、重试、循环重新探测。Wasm、I/O、包资源、图导入和 FFmpeg 各自计预算，不承诺全平台绝对 RSS。
 
 ## SDK 资产链路
 
-仓库 `plugin_sdk/` 是可导出 SDK 的编辑源。同步工具将审核后的文本逐字节镜像到 Flutter 扁平资产，并生成保留原归档路径的索引；公开 Schema 同步使用同一源。`PluginSdk.createArchive()` 从索引加载资源，保留原目录结构生成 ZIP，错误向界面抛出。导出不编译示例，也不会自动更新站点已有的 WASM/插件下载包；检查方式见 [SDK 文档](./sdk.md#资产镜像与导出)。
+仓库 plugin_sdk 是编辑源；同步工具把列表中的文件逐字节镜像为 Flutter 扁平资产，并生成恢复原目录路径的索引，公开 Schema 同步由相同源产生。应用 PluginSdk.createArchive 读取索引导出 ZIP，不编译示例、不更新历史下载。
+
+维护者应先更新源与同步清单，再同步并运行 --check，最后从应用实际导出目录重新构建。命令、工具参数及本轮验证见[SDK 文档](./sdk.md)。

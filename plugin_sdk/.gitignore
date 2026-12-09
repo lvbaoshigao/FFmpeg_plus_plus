@@ -1,3 +1,7 @@
 dist/
 __pycache__/
 *.pyc
+
+# The repository ignores generic tests/ directories; SDK regressions are sources.
+!tests/
+!tests/*.py

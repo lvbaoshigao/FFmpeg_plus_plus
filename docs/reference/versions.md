@@ -1,65 +1,74 @@
-# 版本边界与迁移
+# 版本与迁移
 
-本页的历史标签边界于 **2026-11-30** 核对，基线是提交 `1056e5139721fafb6e16cac41057216d330d828a` 加当时已有的未提交实现；应用、后端和发布工作流当时仍沿用 beta2 字符串。**历史版本字段不能证明工作区所有功能已包含在 beta2 安装包中。**
+本手册于 **2026-12-09** 按当前工作区核对：提交 `d3da05c` 与已有的未提交实现，应用版本为 **`6.0.0-beta3+2`**。软件版本、FPPX 文件版本和插件 API 版本是分别管理的标识。安装包实际具有哪些功能，以对应发布内容和运行时能力为准。
 
-## 本轮版本声明（2026-12-03）
+## 先区分这些版本号
 
-当前开发工作区已将应用声明从 `6.0.0-beta2+1` 更新为 **`6.0.0-beta3+2`**。原生后端、更新比较、插件宿主、MCP 服务诊断以及发布工作流的当前软件文本版本统一为 `6.0.0-beta3`；这是本轮开发版本声明，不代表已经创建标签、上传安装包或完成所有目标平台验收。
+| 标识 | 当前含义 | 不能据此推断什么 |
+| --- | --- | --- |
+| `6.0.0-beta3+2` | Flutter 应用版本与构建号 | 不证明该工作区已经上传为 Release |
+| `6.0.0-beta3` | 后端、插件宿主和更新比较使用的软件文本版本 | 不等于插件 ABI 或文件格式版本 |
+| FPPX legacy / V2 / V3 | 流程文件的外层容器格式 | 不能从 `.fppx` 扩展名判断是哪一代 |
+| `document_schema_version` | V3 manifest 中的文档结构版本，目前为 1 | 不会把容器切换到其他版本 |
+| 插件 `format_version` / `api_version` | 插件包清单格式、WASM ABI 约定 | 不等于插件自己的 `version` |
+| 插件 `app_version` | 插件声明的应用兼容范围 | 不能代替宿主能力发现和用户授权 |
 
-本轮沿用已有 `beta1 → beta2` 的 `betaN` 拼写，递增为 `beta3`，Flutter 构建号从 1 加到 2。仓库原先没有明文的递增算法；这是基于现有序列与本轮授权确定的版本，不把 SemVer 本身误写为强制规定了 `betaN` 或构建号递增方式。`+2` 用于构建标识，不参与 SemVer 的版本优先级比较。
+## 6.0.0 beta 与插件引入
 
-| 标识 | 本轮取值与用途 |
+**插件系统在 6.0.0 beta 开发阶段引入**，后续增加插件市场与更多扩展类型。为了使用完整教程，请选择包含相关实现的后续构建。
+
+| 本地已核对的版本或提交 | 范围 |
 | --- | --- |
-| 应用版本与构建号 | `6.0.0-beta3+2`，用于 Flutter 包和崩溃报告；Android `versionName`、`versionCode` 从 Flutter 派生 |
-| 当前软件文本版本 | `6.0.0-beta3`，用于后端 ready 消息、更新判断、插件宿主/MCP 服务诊断与打包标签 |
-| FPPX 容器版本 | V3 单独使用显式版本字段；V2 仍按其旧文件头读取，不能从软件版本推算格式版本 |
-| MCP/插件协议与 SDK API | 本轮不因应用版本递增而更改；最低应用版本约束和历史样例保留其原有含义 |
+| [`6.0.0-beta1`](https://github.com/lvbaoshigao/FFmpeg_plus_plus/tree/6.0.0-beta1)，2026-11-15 | 较早 beta 标签，不含后续插件系统 |
+| [`6.0.0-beta2`](https://github.com/lvbaoshigao/FFmpeg_plus_plus/tree/6.0.0-beta2)，2026-11-20 | 仍早于插件系统引入，不能按新版插件教程直接使用 |
+| [`db52359`](https://github.com/lvbaoshigao/FFmpeg_plus_plus/commit/db52359)，2026-11-27 | 引入插件系统、受限 WASM 运行时和 SDK |
+| [`4385928`](https://github.com/lvbaoshigao/FFmpeg_plus_plus/commit/4385928)，2026-12-03 | 当前 V3 实现所在的格式更新 |
+| [`22f0753`](https://github.com/lvbaoshigao/FFmpeg_plus_plus/commit/22f0753)，2026-12-08 | 增加插件市场等功能 |
+| 当前工作区 | 包括现有未提交的语言、图标、Agent 技能等扩展，按当前代码说明 |
 
-当前开发代码新增 FPPX V3：完整图和快速参数采用 CBOR 类型化二进制编码，新版导出显式选择 V3，legacy/V2 读取保留。未知可选格式信息触发只读，需要保留原文件；未知必需能力拒绝导入。格式范围及功能验证说明见 [V3 规范](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/server_cpp/docs/fppx-v3-format.md)。
+提交日期不是安装包上传日期。本次不推测远端新增标签或安装包发布状态，实际下载请查看[Releases](https://github.com/lvbaoshigao/FFmpeg_plus_plus/releases)。
 
-## 标签版与开发工作区
+## 旧节点文件如何迁移
 
-| 范围 | 代码快照 | 使用本手册时的边界 |
-| --- | --- | --- |
-| `6.0.0-beta1` | [`7d108df`](https://github.com/lvbaoshigao/FFmpeg_plus_plus/tree/6.0.0-beta1)，标签提交日期 2026-11-15 | 当时已有节点图、AI 多轮工具及 MCP；不包含后续实验插件 |
-| `6.0.0-beta2` | [`c85ec4e`](https://github.com/lvbaoshigao/FFmpeg_plus_plus/tree/6.0.0-beta2)，标签提交日期 2026-11-20 | 含本节列出的六个新增媒体节点；不含 11 月 27 日后的插件系统及旧配置只读迁移行为 |
-| 当前已提交主线 | [`1056e513`](https://github.com/lvbaoshigao/FFmpeg_plus_plus/commit/1056e5139721fafb6e16cac41057216d330d828a)，2026-11-29 | 包含 beta2 标签之后的插件、旧配置只读转换、更新源等改动；现有标签未覆盖这些后续提交 |
-| 当前未提交工作区 | 审查时本地代码与既有改动 | 包含体积压缩、AI 批量图编辑、插件增量能力及资源防护等；首个发布版本待核实 |
+### legacy：兼容读取，转换后编辑
 
-标签提交日期不是安装包上传时间。各平台实际产物、签名及 GitHub Release 状态以[对应发布页](https://github.com/lvbaoshigao/FFmpeg_plus_plus/releases)为准；本轮未核实远端全部附件，不从 beta 名称推断 GitHub 的 Pre-release 标志。
+早期 FPPX 节点格式已经由新版取代。当前 GUI 能识别并只读预览旧图，**不再直接编辑 legacy 格式**。在配置库选择旧条目后，确认转换为新版副本，保存成功后再编辑。
 
-## 已核实的功能生命周期
+转换时的“保留原文件”选项管理的是配置库中的旧条目；不保留时，删除的是旧库条目，不会改写或删除你在磁盘上的原始 FPPX。项目页直接应用旧图，也需要确认转换为新版后应用。
 
-下表区分变更提交与已核实包含它的标签；“已包含”不等于证明所有更早版本均不支持。仓库存在等价历史重写，因此同时检查标签树和变更内容，不能只按提交标题或版本号字符串排序。
+没有节点图的传统配置不能仅靠改扩展名变成可运行流程。传统表单编辑模式与画布的“传统布局”也不同：前者已经移除，后者仍是外观选项。
 
-| 功能 | 已核实的历史边界 | 对当前使用的影响 |
-| --- | --- | --- |
-| Flutter 界面与后端演进 | `1.0.0` 已为 Flutter/Dart + Python；[`2.0.0`](https://github.com/lvbaoshigao/FFmpeg_plus_plus/tree/2.0.0/server_cpp) 引入 C++17 后端；[`3.2.0`](https://github.com/lvbaoshigao/FFmpeg_plus_plus/tree/3.2.0/ffmpegpp_gui/lib/services) 已有 FFI 共享库及节点图 | 旧 Python/stdin 服务的部署方式不能直接用于当前共享库架构 |
-| 传统表单编辑模式 | [`c89cc70`](https://github.com/lvbaoshigao/FFmpeg_plus_plus/commit/c89cc70) 标记“即将弃用”，`v5.0.0` 标签仍保留；[`ea7785a`](https://github.com/lvbaoshigao/FFmpeg_plus_plus/commit/ea7785a) 删除入口及表单，`5.3.6` 标签中已移除 | 使用节点编辑器或快速模式；“传统”元素布局是另一项外观设置，仍保留 |
-| 旧 FPPX | [`3.2.0`](https://github.com/lvbaoshigao/FFmpeg_plus_plus/tree/3.2.0/ffmpegpp_gui/lib/services) 已含旧导出器，当时格式为 1.0，之后演进为 1.2 | 第五章配套 Python 工具只处理 1.2 节点模式，不能称为全历史格式解码器 |
-| 新版模块化 FPPX | [`ea7785a`](https://github.com/lvbaoshigao/FFmpeg_plus_plus/commit/ea7785a) 及等价变更引入，`5.3.6` 标签已包含 | 新版不是 6.x 首次引入；按文件头和节点注册表判断兼容 |
-| 新版 FPPX 口令加密 | [`f1eacd6`](https://github.com/lvbaoshigao/FFmpeg_plus_plus/commit/f1eacd6)，`5.30.51` 标签已包含 | 当前为 AES-CBC + HMAC-SHA256；旧 FPPX 封装没有加密开关 |
-| MCP | [`72ec50d`](https://github.com/lvbaoshigao/FFmpeg_plus_plus/commit/72ec50d) 及等价变更，`4.7.2` 标签已包含 | 早期监听与鉴权不同，当前配置不能整体追溯到最早版本；使用[当前接入说明](../features/mcp.md) |
-| AI 多轮工具调用 | [`88a5b83`](https://github.com/lvbaoshigao/FFmpeg_plus_plus/commit/88a5b83)，beta1/beta2 标签已含工具结果续接 | 当前工作区进一步完善用户回答等待、预算与调用上限；批量 `edit_graph` 尚未提交 |
-| 六个媒体节点 | [`2e01d13`](https://github.com/lvbaoshigao/FFmpeg_plus_plus/commit/2e01d13)，进入 `6.0.0-beta2` | 频谱图、波形图、音频倒放、视频倒放、音频均衡器、视频淡入淡出及节点排序属于该标签内容 |
-| 实验插件/WASM/SDK | [`cab566c`](https://github.com/lvbaoshigao/FFmpeg_plus_plus/commit/cab566c)、[`424e934`](https://github.com/lvbaoshigao/FFmpeg_plus_plus/commit/424e934)，2026-11-27，现有标签未包含 | beta2 标签没有插件系统；需要包含该实现的后续构建与有能力的后端 |
-| 旧配置只读与新版副本 | [`33ba883`](https://github.com/lvbaoshigao/FFmpeg_plus_plus/commit/33ba883)，2026-11-29，现有标签未包含 | 当前 GUI 先只读预览旧图，转换为新版副本后编辑；节点编辑器导出新版，配置库旧条目仍按旧格式导出；底层旧导入/导出接口保留 |
-| 体积压缩及插件增量 | 当前未提交：`mediaCompress`、`edit_graph`、六项插件扩展能力、Linux 音频后端及资源预算加强 | 尚无可靠发布版本；不能写成“自 beta2 引入”，按当前构建、能力发现和对应参考页检查 |
+### V2：继续读取，导出升级到 V3
 
-## 迁移已有配置
+普通 V2 节点文件仍可读取和编辑，当前 GUI 的新版导出写出 V3。建议保留原 V2 文件，输出一个新的 V3 文件。V2 早先没有完整保存的连接 ID 或未知字段，不会在转换后自动恢复。
 
-1. 保留旧文件和自有 JSON 源文件。当前 GUI 读取旧版节点配置后先只读查看，确认转换得到新版副本，再编辑或应用；不会自动更新原始外部文件。
-2. 没有可用节点图的传统配置与“旧 FPPX 节点图”分别处理。传统表单入口被移除，不表示所有旧 FPPX 都不能读取；快捷配置 JSON 仍有自己的导入、编辑和加密路径。
-3. 新版配置不能假定旧软件能读，尤其 V3 需要相应读取器。保留 legacy/V2 原文件，导出新的 V3 副本；V2 曾经丢失的连接 ID/未知字段不能通过升级恢复。含未保留来源扩展的 V2 以及未知可选格式信息的 V3 均只读，不能从诊断元数据重建完整文件。强制导入不增加执行能力或绕过必需能力检查。
-4. 插件清单中的 `app_version: ">=6.0.0-beta2 <7.0.0"` 只是运行时的比较器约束，不是 beta2 已支持插件的发布证据。新增扩展还须检查 `required_capabilities` 和实际 `host.capabilities`，不能只比较应用版本号。
-5. 配置交换不包含媒体、字幕、字体、水印或插件程序。接收方须准备资源、安装兼容插件，并先运行短素材验证。
+含无法安全保留来源扩展的 V2 文件会受到只读和导入保护限制；不能根据诊断结果拼一个新文件来冒充原件。
 
-详细步骤见[配置库](../features/library.md)、[文件格式](../node-files/formats.md)及[插件兼容性](../plugins/security.md)。
+### V3：当前的新版格式
 
-## 待核实信息
+V3 用明确的容器版本和 CBOR 模块保存完整节点文档。当前版本可以保存空图、未完成图或未知节点等文档内容，但**能保存不等于能执行**，入队运行仍检查节点、连接、媒体与插件能力。
 
-- 当前工作区新增能力和 beta2 之后提交首次进入哪个正式发布：缺少覆盖这些改动的新标签与对应发行说明。
-- 每个内置节点、设置和平台服务的最初引入版本：本表只为已核实项目给出边界，其他页面的“当前”不表示自 beta2 起始。
-- 各历史标签的实际安装包内容、签名、上传日期和全平台运行结果：工作流矩阵只证明配置了构建目标，不能代替附件与实机记录。
+V3 的未知可选格式信息可能使文档只读；未知必需能力会拒绝导入。“强制导入”不会补齐这些能力，也不能绕过文件认证或必需能力检查。详细结构与限制见[格式与兼容性](../node-files/formats.md)。
 
-本页是核实过的兼容性摘要，不替代完整发布日志。新增版本时应同步核对 [pubspec](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/pubspec.yaml)、[原生版本](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/server_cpp/src/dll_main.cpp)、[发布工作流](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/.github/workflows/build-release.yml)、标签树与发行记录；没有证据时保留“待核实”。
+## 快捷配置和插件也要分别检查
+
+- **快捷配置 JSON** 是独立的编辑与交换格式，仍可导入、编辑和应用。裸节点图 JSON 不走这个入口，具体写法见[节点文件教程](../node-files/first-file.md)。
+- **含插件的节点图** 保存插件身份、节点声明快照和参数，不会安装插件。接收方需要安装、启用兼容插件；执行以本机实时声明为准。
+- **插件兼容范围** 之外，还要检查 `required_capabilities` 和宿主实际能力。清单写着 `>=6.0.0-beta2`，不表示 beta2 标签实际具有插件系统。
+- **加密文件** 要核对接收端格式。当前 V3 加密包含介绍、manifest 和文档；历史 V2 只加密数据区。
+
+## 迁移前后检查清单
+
+1. 保留原始配置、JSON 源稿和外部媒体资源。
+2. 在当前版本读取配置，先看错误、警告与只读提示。
+3. 需要时转换为新版副本，再在画布中检查节点、连线、逻辑块和插件引用。
+4. 导出新 V3 文件，重新导入核对结构与参数。
+5. 给一份短素材应用配置并执行，检查真实成品，再扩大到批量处理。
+
+FPPX 不自动包含媒体、字幕、字体、水印或插件程序。迁移和交换时需要另行准备这些依赖。
+
+## 核对依据
+
+- [应用版本与最低 SDK](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/pubspec.yaml)、[发布工作流](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/.github/workflows/build-release.yml)。
+- [统一文件导入导出](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/fppx2_service.dart)、[配置库转换](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/config_library_page.dart)。
+- [原始 V3 规范](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/server_cpp/docs/fppx-v3-format.md)、[插件兼容性](../plugins/security.md)。

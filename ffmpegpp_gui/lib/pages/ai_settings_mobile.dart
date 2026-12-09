@@ -62,39 +62,6 @@ String _askSkipLabel(String key, bool isZh) => switch (key) {
   _ => key,
 };
 
-/// 提供商图标 / 品牌色的统一映射。
-///
-/// 品牌色只作为图标块的点缀：块本身仍用主题的玻璃/表面色，因此切主题、
-/// 切亮暗时不会出现「一整块固定绿色贴在深色界面上」的割裂感。
-class _ProviderLook {
-  final IconData icon;
-  final Color color;
-  const _ProviderLook(this.icon, this.color);
-}
-
-_ProviderLook _providerLook(AiProfile p, ColorScheme scheme) {
-  final key = '${p.name} ${p.provider}'.toLowerCase();
-  if (key.contains('anthropic') || key.contains('claude')) {
-    return const _ProviderLook(
-      Icons.psychology_alt_outlined,
-      Color(0xFFD97757),
-    );
-  }
-  if (key.contains('deepseek')) {
-    return const _ProviderLook(Icons.waves, Color(0xFF5B7CFF));
-  }
-  if (key.contains('ollama')) {
-    return const _ProviderLook(Icons.dns_outlined, Color(0xFF9A7BFF));
-  }
-  if (key.contains('google') || key.contains('gemini')) {
-    return const _ProviderLook(Icons.auto_awesome, Color(0xFF4285F4));
-  }
-  if (key.contains('openai') || key.contains('gpt')) {
-    return const _ProviderLook(Icons.blur_on, Color(0xFF10A37F));
-  }
-  return _ProviderLook(Icons.view_in_ar_outlined, scheme.tertiary);
-}
-
 bool _useMobileAiLayout(BuildContext context) =>
     MediaQuery.sizeOf(context).width < 700;
 
@@ -299,7 +266,6 @@ class _DesktopProviderManagementPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final profiles = cfg.aiProfiles;
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -431,7 +397,6 @@ class _DesktopProviderManagementPanel extends StatelessWidget {
                       cardStyle: cfg.cardStyle,
                       s: s,
                       scheme: scheme,
-                      isDark: isDark,
                       profile: profile,
                       active: profile.id == cfg.activeAiProfileId,
                       onTap: () => _push(
@@ -453,7 +418,6 @@ class _DesktopProviderTile extends StatelessWidget {
   final String cardStyle;
   final AppStrings s;
   final ColorScheme scheme;
-  final bool isDark;
   final AiProfile profile;
   final bool active;
   final VoidCallback onTap;
@@ -463,7 +427,6 @@ class _DesktopProviderTile extends StatelessWidget {
     required this.cardStyle,
     required this.s,
     required this.scheme,
-    required this.isDark,
     required this.profile,
     required this.active,
     required this.onTap,
@@ -486,13 +449,6 @@ class _DesktopProviderTile extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(12, 11, 8, 11),
         child: Row(
           children: [
-            _ProviderIconTile(
-              profile: profile,
-              scheme: scheme,
-              isDark: isDark,
-              size: 38,
-            ),
-            const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -891,7 +847,6 @@ class _MobileAiSettingsViewState extends State<_MobileAiSettingsView> {
     required AppConfig cfg,
     required AppStrings s,
     required ColorScheme scheme,
-    required bool isDark,
     required List<AiProfile> providers,
     required bool noEnabled,
     required bool showResultsHeader,
@@ -969,7 +924,6 @@ class _MobileAiSettingsViewState extends State<_MobileAiSettingsView> {
                     cardStyle: cfg.cardStyle,
                     s: s,
                     scheme: scheme,
-                    isDark: isDark,
                     profile: providers[i],
                     active: providers[i].id == cfg.activeAiProfileId,
                     chips: _chipModels(providers[i], _query),
@@ -1070,7 +1024,6 @@ class _MobileAiSettingsViewState extends State<_MobileAiSettingsView> {
     final cfg = state.config;
     final s = AppStrings.of(cfg.language);
     final scheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     // 本页是 Navigator.push 进来的，外层没有 Consumer 包裹：显式订阅
     // 「底部动作按钮位置」，否则在设置里改完左右手偏好后，底部搜索药丸
     // 仍停在旧的一侧（要退出重进才生效）。
@@ -1091,7 +1044,6 @@ class _MobileAiSettingsViewState extends State<_MobileAiSettingsView> {
         cfg: cfg,
         s: s,
         scheme: scheme,
-        isDark: isDark,
         providers: providers,
         noEnabled: noEnabled,
         showResultsHeader: showResultsHeader,
@@ -1188,7 +1140,6 @@ class _MobileAiSettingsViewState extends State<_MobileAiSettingsView> {
             cardStyle: cfg.cardStyle,
             s: s,
             scheme: scheme,
-            isDark: isDark,
             providers: providers,
             activeId: cfg.activeAiProfileId,
             query: _query,
@@ -1389,7 +1340,6 @@ class _AiProviderListCard extends StatelessWidget {
   final String cardStyle;
   final AppStrings s;
   final ColorScheme scheme;
-  final bool isDark;
   final List<AiProfile> providers;
   final String activeId;
   final String query;
@@ -1401,7 +1351,6 @@ class _AiProviderListCard extends StatelessWidget {
     required this.cardStyle,
     required this.s,
     required this.scheme,
-    required this.isDark,
     required this.providers,
     required this.activeId,
     required this.query,
@@ -1860,7 +1809,6 @@ class _AiProviderCard extends StatelessWidget {
   final String cardStyle;
   final AppStrings s;
   final ColorScheme scheme;
-  final bool isDark;
   final AiProfile profile;
   final bool active;
   final List<String> chips;
@@ -1872,7 +1820,6 @@ class _AiProviderCard extends StatelessWidget {
     required this.cardStyle,
     required this.s,
     required this.scheme,
-    required this.isDark,
     required this.profile,
     required this.active,
     required this.chips,
@@ -1901,13 +1848,6 @@ class _AiProviderCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                _ProviderIconTile(
-                  profile: profile,
-                  scheme: scheme,
-                  isDark: isDark,
-                  size: 46,
-                ),
-                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1999,65 +1939,6 @@ class _AiProviderCard extends StatelessWidget {
           child: child,
         ),
       ),
-    );
-  }
-}
-
-class _ProviderIconTile extends StatelessWidget {
-  final AiProfile profile;
-  final ColorScheme scheme;
-  final bool isDark;
-  final double size;
-
-  const _ProviderIconTile({
-    required this.profile,
-    required this.scheme,
-    required this.isDark,
-    this.size = 46,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final look = _providerLook(profile, scheme);
-    // 品牌识别只看**供应商名字**，且必须全字匹配（用户要求）：
-    // 名字正好是 OpenAI / DeepSeek / Anthropic… 才换品牌 logo；
-    // 「我的 OpenAI 中转」这类自定义名继续用通用图标，否则所有中转站
-    // 都会冒充官方供应商。模型图标另见 _AiModelRow（按模型 id 判定）。
-    final brand = brandForProviderName(profile.name);
-    final accent = brand?.accent ?? look.color;
-    // 低饱和品牌底：品牌色与卡片表面按主题混合，避免 46dp 色块过艳；
-    // logo 着色在深色主题里提亮、浅色主题里压暗，保证对比度。
-    final ink = isDark
-        ? Color.lerp(accent, Colors.white, 0.62)!
-        : Color.lerp(accent, Colors.black, 0.34)!;
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color.lerp(accent, scheme.surface, isDark ? 0.55 : 0.68)!,
-            Color.lerp(accent, scheme.surface, isDark ? 0.74 : 0.84)!,
-          ],
-        ),
-        borderRadius: BorderRadius.circular(size * 0.32),
-        border: Border.all(
-          color: Colors.white.withAlpha(isDark ? 34 : 120),
-          width: 0.8,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: accent.withAlpha(isDark ? 30 : 24),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: brand == null
-          ? AppIcon(look.icon, size: size * 0.48, color: ink)
-          : BrandLogo(brand: brand, size: size * 0.54, color: ink),
     );
   }
 }
@@ -3695,7 +3576,6 @@ class _MobileAiProviderDetailPageState
     ColorScheme scheme,
   ) {
     final cardStyle = state.config.cardStyle;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final displayName = _draft.name.trim().isEmpty
         ? s.aiNewProvider
         : _draft.name.trim();
@@ -3766,13 +3646,6 @@ class _MobileAiProviderDetailPageState
               padding: const EdgeInsets.fromLTRB(8, 8, 4, 10),
               child: Row(
                 children: [
-                  _ProviderIconTile(
-                    profile: _draft,
-                    scheme: scheme,
-                    isDark: isDark,
-                    size: 34,
-                  ),
-                  const SizedBox(width: 9),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,

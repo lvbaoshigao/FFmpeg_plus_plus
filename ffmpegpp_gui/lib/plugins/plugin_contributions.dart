@@ -19,12 +19,39 @@ final class PluginContributionChange {
   final Object? after;
 }
 
-/// A declarative preset. Only the listed appearance keys can reach AppConfig.
-///
-/// [applyTo] mutates its argument and returns it, matching AppState.updateConfig.
-/// No plugin gets an AppConfig or ThemeData reference.
+/// A validated, declarative theme. Legacy surface controls migrate to one
+/// complete preset; independent card/display/font preferences remain independent.
 final class PluginThemePreset {
-  PluginThemePreset._(this.id, this._names, this.values, this.wallpaper);
+  PluginThemePreset._(
+    this.id,
+    this._names,
+    this.values,
+    this.wallpaper,
+    this.normalizations,
+  );
+
+  static const _projectedKeys = {
+    'glass_effect',
+    'card_style',
+    'nav_style',
+    'pill_style',
+    'menu_style',
+    'card_opacity',
+    'selection_indicator_style',
+    'dropdown_appearance',
+    'settings_glass_mode',
+    'canvas_bg',
+    'glass_follow_theme',
+    'glass_blur',
+    'glass_clarity',
+    'glass_highlight',
+    'glass_light_pos',
+    'glass_edge',
+    'theme_tone',
+    'border_enabled',
+    'border_color',
+    'border_width',
+  };
 
   factory PluginThemePreset.fromJson(Map<String, dynamic> json) {
     _envelope(json, 'ffmpegpp.theme', {
@@ -41,22 +68,51 @@ final class PluginThemePreset {
         ? PluginWallpaperReference.fromJson(json['wallpaper'])
         : null;
     final raw = _object(json['values'], 'theme.values');
-    if ((raw.isEmpty && wallpaper == null) || raw.length > 32) {
-      throw const FormatException('Theme values must contain 1 to 32 keys.');
+    if ((raw.isEmpty && wallpaper == null) || raw.length > 64) {
+      throw const FormatException('Theme values must contain 1 to 64 keys.');
     }
-    final values = <String, dynamic>{};
+    final parsed = <String, dynamic>{};
     for (final entry in raw.entries) {
       final key = entry.key;
       final value = entry.value;
       final where = 'theme.values.$key';
-      values[key] = switch (key) {
+      parsed[key] = switch (key) {
+        'theme_preset' => _enum(value, const {
+          'liquidGlass',
+          'frosted',
+          'miuix',
+        }, where),
+        'card_material' => _enum(value, const {
+          'liquidGlass',
+          'transparentLiquidGlass',
+          'frosted',
+          'solid',
+        }, where),
         'theme_color' => _color(value, where, opaque: true),
         'theme_color2' =>
           value == null ? -1 : _color(value, where, opaque: true),
         'border_color' => _color(value, where),
         'use_theme_color' ||
         'glass_follow_theme' ||
-        'border_enabled' => _boolean(value, where),
+        'border_enabled' ||
+        'dark_mode' ||
+        'disable_animations' ||
+        'use_dynamic_color' ||
+        'nav_auto_hide' ||
+        'mobile_nav_hide_labels' => _boolean(value, where),
+        'font_family' => _text(value, where, max: 120),
+        'font_size' => _number(value, where, 12, 24),
+        'font_weight_index' || 'font_weight' => _integer(value, where, 0, 4),
+        'mobile_nav_placement' => _enum(value, const {
+          'auto',
+          'bottom',
+          'left',
+          'right',
+        }, where),
+        'mobile_bottom_action_side' => _enum(value, const {
+          'left',
+          'right',
+        }, where),
         'card_style' || 'nav_style' || 'pill_style' || 'menu_style' => _enum(
           value,
           const {'theme', 'liquid', 'blur', 'gray'},
@@ -100,93 +156,172 @@ final class PluginThemePreset {
         _ => throw FormatException('Unsupported theme key: $key.'),
       };
     }
+    if (parsed.containsKey('font_weight') &&
+        parsed.containsKey('font_weight_index') &&
+        parsed['font_weight'] != parsed['font_weight_index']) {
+      throw const FormatException('Conflicting font weight aliases.');
+    }
+    final hasLegacy = parsed.keys.any(
+      (key) => _projectedKeys.contains(key) || key == 'mobile_theme',
+    );
+    final normalized = <String, dynamic>{
+      for (final entry in parsed.entries)
+        if (!_projectedKeys.contains(entry.key) &&
+            entry.key != 'mobile_theme' &&
+            entry.key != 'font_weight')
+          entry.key: entry.value,
+      if (parsed.containsKey('font_weight'))
+        'font_weight_index': parsed['font_weight'],
+    };
+    final normalizations = <PluginContributionChange>[];
+    if (hasLegacy || parsed.containsKey('theme_preset')) {
+      final migration = Map<String, dynamic>.of(parsed);
+      // The existing model resolves glass/menu/card/nav in that order. Extend its
+      // fallback to old declarations that only customized another control.
+      if (!const [
+        'glass_effect',
+        'menu_style',
+        'card_style',
+        'nav_style',
+      ].any(migration.containsKey)) {
+        final style =
+            parsed['pill_style'] ??
+            parsed['dropdown_appearance'] ??
+            parsed['selection_indicator_style'];
+        if (style != null) {
+          migration['glass_effect'] = switch (style) {
+            'frosted' || 'blur' => 'blur',
+            'liquid' || 'highlight' => 'liquid',
+            _ => 'none',
+          };
+        }
+      }
+      final preset = AppThemePreset.fromJson(migration);
+      normalized['theme_preset'] = preset.id;
+      final projection = AppConfig(themePreset: preset).toJson();
+      if (!parsed.containsKey('theme_preset')) {
+        normalizations.add(
+          PluginContributionChange(
+            field: 'theme_preset',
+            before: null,
+            after: preset.id,
+          ),
+        );
+      }
+      for (final entry in parsed.entries) {
+        if ((_projectedKeys.contains(entry.key) ||
+                entry.key == 'mobile_theme') &&
+            projection[entry.key] != entry.value) {
+          normalizations.add(
+            PluginContributionChange(
+              field: entry.key,
+              before: entry.value,
+              after: projection[entry.key],
+            ),
+          );
+        }
+      }
+      if (!normalized.containsKey('card_material') &&
+          (parsed.containsKey('card_style') ||
+              parsed.containsKey('settings_glass_mode'))) {
+        final material = CardMaterial.fromJson(migration).name;
+        normalized['card_material'] = material;
+        normalizations.add(
+          PluginContributionChange(
+            field: 'card_material',
+            before: null,
+            after: material,
+          ),
+        );
+      }
+    }
     return PluginThemePreset._(
       id,
       names,
-      Map<String, dynamic>.unmodifiable(values),
+      Map.unmodifiable(normalized),
       wallpaper,
+      List.unmodifiable(normalizations),
     );
   }
 
   final String id;
   final Map<String, String> _names;
 
-  /// Validated AppConfig values; color strings have been converted to ARGB.
+  /// Canonical effective preferences. Compatibility projections never masquerade
+  /// as independent settings that would be discarded by AppState or persistence.
   final Map<String, dynamic> values;
   final PluginWallpaperReference? wallpaper;
   String? get wallpaperPath => wallpaper?.path;
 
+  /// Explicit migration evidence for a host-owned import preview.
+  final List<PluginContributionChange> normalizations;
   String get name => displayName();
   String displayName([String language = 'zh']) =>
-      _names[language] ?? _names['en'] ?? _names.values.first;
+      _displayName(_names, language);
 
   List<PluginContributionChange> preview(AppConfig config) {
     final current = config.toJson();
-    return List<PluginContributionChange>.unmodifiable([
-      for (final entry in values.entries)
-        if (current[entry.key] != entry.value)
+    final after = applyTo(AppConfig.fromJson(current)).toJson();
+    final fields = <String>{
+      for (final key in values.keys)
+        key == 'font_weight_index' ? 'font_weight' : key,
+      if (values.containsKey('theme_preset')) ..._projectedKeys,
+      if (values.containsKey('theme_preset')) 'mobile_theme',
+      if (values.containsKey('theme_preset')) 'mobile_nav_liquid_glass_enabled',
+    };
+    return List.unmodifiable([
+      for (final field in fields)
+        if (current[field] != after[field])
           PluginContributionChange(
-            field: entry.key,
-            before: current[entry.key],
-            after: entry.value,
+            field: field,
+            before: current[field],
+            after: after[field],
           ),
     ]);
   }
 
   AppConfig applyTo(AppConfig config) {
+    final presetId = values['theme_preset'];
+    if (presetId != null) {
+      AppThemePreset.values
+          .firstWhere((preset) => preset.id == presetId)
+          .applyTo(config);
+    }
     for (final entry in values.entries) {
       final value = entry.value;
       switch (entry.key) {
+        case 'card_material':
+          config.cardMaterial = CardMaterial.values.firstWhere(
+            (material) => material.name == value,
+          );
+        case 'dark_mode':
+          config.darkMode = value as bool;
         case 'theme_color':
           config.themeColor = value as int;
         case 'theme_color2':
           config.themeColor2 = value as int;
-        case 'border_color':
-          config.borderColor = value as int;
         case 'use_theme_color':
           config.useThemeColor = value as bool;
-        case 'glass_follow_theme':
-          config.glassFollowTheme = value as bool;
-        case 'border_enabled':
-          config.borderEnabled = value as bool;
-        case 'card_style':
-          config.cardStyle = value as String;
-        case 'nav_style':
-          config.navStyle = value as String;
-        case 'pill_style':
-          config.pillStyle = value as String;
-        case 'menu_style':
-          config.menuStyle = value as String;
-        case 'glass_effect':
-          config.glassEffect = value as String;
-        case 'dropdown_appearance':
-          config.dropdownAppearance = value as String;
-        case 'selection_indicator_style':
-          config.selectionIndicatorStyle = value as String;
-        case 'settings_glass_mode':
-          config.settingsGlassMode = value as String;
-        case 'canvas_bg':
-          config.canvasBg = value as String;
         case 'background_opacity':
           config.backgroundOpacity = value as double;
-        case 'mobile_theme':
-          config.mobileTheme = value as String;
-        case 'card_opacity':
-          config.cardOpacity = value as double;
-        case 'glass_clarity':
-          config.glassClarity = value as double;
-        case 'glass_light_pos':
-          config.glassLightPos = value as double;
-        case 'glass_blur':
-          config.glassBlur = value as double;
-        case 'glass_highlight':
-          config.glassHighlight = value as double;
-        case 'glass_edge':
-          config.glassEdge = value as double;
-        case 'theme_tone':
-          config.themeTone = value as double;
-        case 'border_width':
-          config.borderWidth = value as double;
+        case 'font_family':
+          config.fontFamily = value as String;
+        case 'font_size':
+          config.fontSize = value as double;
+        case 'font_weight_index':
+          config.fontWeightIndex = value as int;
+        case 'disable_animations':
+          config.disableAnimations = value as bool;
+        case 'use_dynamic_color':
+          config.useDynamicColor = value as bool;
+        case 'nav_auto_hide':
+          config.navAutoHide = value as bool;
+        case 'mobile_nav_placement':
+          config.mobileNavPlacement = value as String;
+        case 'mobile_nav_hide_labels':
+          config.mobileNavHideLabels = value as bool;
+        case 'mobile_bottom_action_side':
+          config.mobileBottomActionSide = value as String;
       }
     }
     return config;
@@ -203,7 +338,7 @@ final class PluginThemePreset {
     'values': {
       for (final entry in values.entries)
         entry.key: switch (entry.key) {
-          'theme_color' || 'border_color' => _colorString(entry.value as int),
+          'theme_color' => _colorString(entry.value as int),
           'theme_color2' =>
             entry.value == -1 ? null : _colorString(entry.value as int),
           _ => entry.value,
@@ -322,7 +457,7 @@ final class PluginAiCatalog {
   final List<PluginAiProfile> profiles;
   String get name => displayName();
   String displayName([String language = 'zh']) =>
-      _names[language] ?? _names['en'] ?? _names.values.first;
+      _displayName(_names, language);
 
   /// Explicit source-ID -> local profile-ID targets; absence means a new copy.
   /// Merges add missing models only and preserve local configuration.
@@ -705,11 +840,44 @@ Map<String, String> _parseNames(Object? value, String where) {
     return Map<String, String>.unmodifiable({'en': _text(value, where)});
   }
   final raw = _object(value, where);
-  _keys(raw, const {'zh', 'en'}, where);
-  if (raw.isEmpty) throw FormatException('$where must include a name.');
-  return Map<String, String>.unmodifiable({
-    for (final entry in raw.entries) entry.key: _text(entry.value, where),
-  });
+  if (raw.isEmpty || raw.length > 32) {
+    throw FormatException('$where must include 1 to 32 locale names.');
+  }
+  final names = <String, String>{};
+  for (final entry in raw.entries) {
+    final locale = _nameLocale(entry.key);
+    if (names.containsKey(locale)) {
+      throw FormatException('$where contains a duplicate locale.');
+    }
+    names[locale] = _text(entry.value, where);
+  }
+  return Map.unmodifiable(names);
+}
+
+String _nameLocale(String language) {
+  final locale = language.replaceAll('_', '-').toLowerCase();
+  final match = RegExp(r'^[a-z]{2,8}(?:-[a-z0-9]{1,8})*$').firstMatch(locale);
+  if (locale.length > 63 || match == null || match.end != locale.length) {
+    throw const FormatException('Invalid contribution name locale.');
+  }
+  return locale;
+}
+
+String _displayName(Map<String, String> names, String language) {
+  String locale;
+  try {
+    locale = _nameLocale(language);
+  } on FormatException {
+    locale = 'en';
+  }
+  while (true) {
+    final text = names[locale];
+    if (text != null) return text;
+    final separator = locale.lastIndexOf('-');
+    if (separator < 0) break;
+    locale = locale.substring(0, separator);
+  }
+  return names['en'] ?? names.values.first;
 }
 
 String _enum(Object? value, Set<String> allowed, String where) {

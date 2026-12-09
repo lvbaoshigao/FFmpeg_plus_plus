@@ -1,6 +1,8 @@
 # FFmpeg++ Plugin SDK v1
 
-This SDK builds a small, freestanding WebAssembly module. It does not bundle a compiler, Flutter, FFmpeg, libc, WASI or any platform credentials.
+This SDK builds freestanding WebAssembly plugins and data-only theme, language, icon, AI catalog and agent-skill packages. It does not bundle a compiler, Flutter, FFmpeg, libc, WASI or any platform credentials.
+
+中文数据包快速上手见下方；完整操作见[语言、图标与技能开发指南](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/docs/development/plugin-data-packs.md)。
 
 ## Install a compiler
 
@@ -151,6 +153,34 @@ python3 tools/build_plugin.py --example examples/theme-ai --output dist/theme-ai
 ~~~
 
 This data-only package has no module, needs no compiler, and requests no I/O permissions. Its theme declares host-whitelisted appearance values (including the existing liquid-glass style). Its AI catalog contains an explicitly fictitious api.example.org provider/model, for importing and editing a configuration only; replace the endpoint/model before use and enter credentials in the normal AI settings. Imported profiles are disabled initially. Applying a theme or importing AI data is an explicit preview/confirmation action; installing a package does not silently apply either contribution.
+
+## 中文：语言、图标与技能数据包
+
+数据包可省略 module 和 Node_info，无需 clang、Node.js 或 WASM 后端在线；format_version 和 api_version 保持 1。各贡献列表至多 64 个对象，新增字段必须在 required_capabilities 声明对应能力：languages → plugin_languages.v1，language_packs → language_packs.v1，icon_packs → icon_packs.v1，skill_packs → agent_skills.v1。旧清单保持有效，按目标宿主实际支持的能力选择扩展。
+
+在 SDK 根目录执行（Windows 可改用本地 dist 输出路径）：
+
+~~~sh
+python3 tools/build_plugin.py --example examples/language-ja --output /tmp/language-ja.fppplugin
+python3 tools/build_plugin.py --example examples/language-zh-hant --output /tmp/language-zh-hant.fppplugin
+python3 tools/build_plugin.py --example examples/agent-skills --output /tmp/agent-skills.fppplugin
+python3 examples/icon-pack/make_icons.py
+python3 tools/build_plugin.py --example examples/icon-pack --output /tmp/icon-pack.fppplugin
+~~~
+
+- **语言：** [日语清单](examples/language-ja/manifest.json)和[繁体中文清单](examples/language-zh-hant/manifest.json)提供部分翻译。languages 最多 32 个 locale，按宿主 normalizePluginLocale 归一化（如 ZH_hAnt_tw → zh-Hant-TW），规范化后重复拒绝。语言 envelope 见[语言 Schema](schema/language.schema.json)：kind 为 ffmpegpp.language，name 1–120 字符，fallback 只接受 en/zh，direction 为 ltr/rtl。strings 1–4096 项，key 匹配 ^[A-Za-z][A-Za-z0-9_]{0,127}$，文本可为空、至多 8192 个 UTF-16 code unit、无 NUL；紧凑 UTF-8 strings JSON 合计至多 192 KiB。空译文会显示为空，省略 key 才会 fallback。
+- **字符串参考：** [key 清单](reference/language-strings.json)来自宿主 AppStrings String getter；另有 aiModelCount/aiSearchResultsCount 使用 {n}，aiSearchingHint/aiNoSearchResultsHint 使用 {q}。插件启用后语言自动进入设置，缺译使用内置 fallback，禁用后恢复内置语言。同一 locale 按 pluginId 排序首个包优先。AppStrings 之外仍有硬编码 UI，不承诺全界面覆盖。
+- **图标：** [图标 Schema](schema/icon-pack.schema.json)和[示例清单](examples/icon-pack/manifest.json)支持 string 或最多 32 项 locale map 名称；每名称 1–120 字符、无控制符。pack id 匹配 ^[a-z][a-z0-9_-]*$、最多 64 字符；icons 1–128 项，key 为不带 .svg 的 TablerGlyph 文件名、最多 64 字符。仅静态 PNG/JPEG/WebP，每图 512 KiB、每边至多 1024 像素、每包按条目累计 4 MiB。未替换 glyph 使用内置图标。先运行[标准库小图生成脚本](examples/icon-pack/make_icons.py)，再构建；builder 自动收集所有引用图片和主题 wallpaper，拒绝缺失、穿越、符号链接、大小写冲突与超预算资源。
+- **技能：** [技能 Schema](schema/agent-skills.schema.json)和[示例](examples/agent-skills/manifest.json)使用 ffmpegpp.agent-skills、schema_version=1、id/name/skills。每包 1–32 条，各项 id/name/instructions 必需、description 可选；id 最多 128 UTF-8 字节且匹配 ^[a-zA-Z0-9][a-zA-Z0-9._:-]*$；name 最多 256 UTF-8 字节，description 最多 4096，instructions 每条 32 KiB、合计 128 KiB，均禁 NUL。包内不允许 enabled，导入为宿主独立副本且默认禁用。启用仅附加 AI 提示词，不执行脚本或扩大工具权限；设置也支持单独 SKILL.md/ZIP 与现有 ffmpegpp.ai-config JSON 导入。
+- **主题：** [主题 Schema](schema/theme.schema.json)新增 theme_preset、card_material、dark_mode、font_size、font_weight_index/font_weight、font_family、disable_animations、use_dynamic_color、nav_auto_hide 和移动导航选项，values 最多 64 项。旧 glass/border/style 微调会归一到完整预设，预览显示 normalizations。字体大小 12–24，字重索引整数 0–4。wallpaper 资源自动打包，但仍受单文件 8 MiB 与宿主实际解码预算限制。
+
+先运行图标生成脚本，再执行标准库回归：
+
+~~~sh
+python3 -m unittest discover -s tests -v
+~~~
+
+完整 schema 测试需要可选 jsonschema 库，未安装时明确跳过；builder 始终只依赖标准库。data-only 的 --self-test 验证声明与资源，WASM 自测仍调用 Node.js。图片容器/尺寸检查不能替代宿主完整解码；发布前在目标宿主检查安装、设置选择、fallback、禁用与卸载。
 
 ## Safety, compatibility and upgrades
 

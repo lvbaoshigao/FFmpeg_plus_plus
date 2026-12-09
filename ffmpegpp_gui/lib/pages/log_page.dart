@@ -64,6 +64,7 @@ class _LogPageState extends State<LogPage> {
   final _searchController = TextEditingController();
   final _searchFocus = FocusNode();
   final _scrollController = ScrollController();
+  final _actionsKey = GlobalKey();
   String _filter = 'all';
   bool _searching = false;
   bool _mergeRepeated = true;
@@ -162,48 +163,57 @@ class _LogPageState extends State<LogPage> {
           groups.length,
           zh,
         );
-        final filters = isMobilePlatform ? null : _filterBar(scheme, zh);
-        final topInset = isMobilePlatform
-            ? ImmersiveTopBar.insetOf(context) +
-                  (_searching ? _searchBarExtent(context) : 0)
-            : 0.0;
-        final results = groups.isEmpty
-            ? _emptyState(scheme, zh, verbose: verbose, topInset: topInset)
-            : _buildList(groups, scheme, zh, topInset: topInset);
-        final animatedResults = MediaQuery.disableAnimationsOf(context)
-            ? results
-            : TweenAnimationBuilder<double>(
-                key: ValueKey('log-results-$_filter'),
-                tween: Tween(begin: 6, end: 0),
-                duration: const Duration(milliseconds: 160),
-                curve: Curves.easeOutCubic,
-                // Keep glass sampling in the scene; fading this subtree would
-                // introduce an offscreen buffer around its backdrop filters.
-                builder: (_, offset, child) => Transform.translate(
-                  offset: Offset(0, offset),
-                  child: child,
-                ),
-                child: results,
-              );
-        final list = _readingSurface(animatedResults, scheme);
-        final content = Scaffold(
-          backgroundColor: Colors.transparent,
-          body: isMobilePlatform
-              ? ImmersiveTopBar(
-                  bar: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [toolbar, if (_searching) _searchBar(zh)],
-                  ),
-                  child: list,
-                )
-              : Column(
-                  children: [
-                    toolbar,
-                    if (_searching) _searchBar(zh),
-                    ?filters,
-                    Expanded(child: list),
-                  ],
-                ),
+        final content = LayoutBuilder(
+          builder: (context, constraints) {
+            // Use the same available-width breakpoint as the top bar. A desktop
+            // window can be narrow without being a mobile platform, so platform
+            // checks alone would leave the nine-chip filter row visible beside
+            // the compact action bubble.
+            final compact = AppTopBarLayout.isCompact(context, constraints);
+            final filters = compact ? null : _filterBar(scheme, zh);
+            final topInset = compact
+                ? ImmersiveTopBar.insetOf(context) +
+                      (_searching ? _searchBarExtent(context) : 0)
+                : 0.0;
+            final results = groups.isEmpty
+                ? _emptyState(scheme, zh, verbose: verbose, topInset: topInset)
+                : _buildList(groups, scheme, zh, topInset: topInset);
+            final animatedResults = MediaQuery.disableAnimationsOf(context)
+                ? results
+                : TweenAnimationBuilder<double>(
+                    key: ValueKey('log-results-$_filter'),
+                    tween: Tween(begin: 6, end: 0),
+                    duration: const Duration(milliseconds: 160),
+                    curve: Curves.easeOutCubic,
+                    // Keep glass sampling in the scene; fading this subtree would
+                    // introduce an offscreen buffer around its backdrop filters.
+                    builder: (_, offset, child) => Transform.translate(
+                      offset: Offset(0, offset),
+                      child: child,
+                    ),
+                    child: results,
+                  );
+            final list = _readingSurface(animatedResults, scheme);
+            return Scaffold(
+              backgroundColor: Colors.transparent,
+              body: compact
+                  ? ImmersiveTopBar(
+                      bar: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [toolbar, if (_searching) _searchBar(zh)],
+                      ),
+                      child: list,
+                    )
+                  : Column(
+                      children: [
+                        toolbar,
+                        if (_searching) _searchBar(zh),
+                        ?filters,
+                        Expanded(child: list),
+                      ],
+                    ),
+            );
+          },
         );
         if (widget.embedded) return content;
         return withWallpaper(context, WindowChrome(child: content));
@@ -311,55 +321,49 @@ class _LogPageState extends State<LogPage> {
     int groupCount,
     bool zh,
   ) {
-    final title = isMobilePlatform
-        ? Text(
+    final compactTitle = Text(
+      _selectionMode
+          ? (zh ? '已选 ${selection.length} 条' : '${selection.length} selected')
+          : _filter == 'all'
+          ? (zh ? '日志' : 'Logs')
+          : '${zh ? '日志' : 'Logs'} · ${_filterLabel(_filter, zh)}',
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    final expandedTitle = Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 8,
+      children: [
+        Flexible(
+          child: Text(
+            zh ? '日志' : 'Logs',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: scheme.onSurface,
+            ),
+          ),
+        ),
+        Flexible(
+          child: Text(
             _selectionMode
                 ? (zh
                       ? '已选 ${selection.length} 条'
                       : '${selection.length} selected')
-                : _filter == 'all'
-                ? (zh ? '日志' : 'Logs')
-                : '${zh ? '日志' : 'Logs'} · ${_filterLabel(_filter, zh)}',
+                : _mergeRepeated && groupCount != filtered.length
+                ? (zh
+                      ? '$groupCount 组 · ${filtered.length} 条'
+                      : '$groupCount / ${filtered.length}')
+                : '${filtered.length} ${zh ? '条' : 'entries'}',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-          )
-        : Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 8,
-            children: [
-              Flexible(
-                child: Text(
-                  zh ? '日志' : 'Logs',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: scheme.onSurface,
-                  ),
-                ),
-              ),
-              Flexible(
-                child: Text(
-                  _selectionMode
-                      ? (zh
-                            ? '已选 ${selection.length} 条'
-                            : '${selection.length} selected')
-                      : _mergeRepeated && groupCount != filtered.length
-                      ? (zh
-                            ? '$groupCount 组 · ${filtered.length} 条'
-                            : '$groupCount / ${filtered.length}')
-                      : '${filtered.length} ${zh ? '条' : 'entries'}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ],
-          );
+            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+          ),
+        ),
+      ],
+    );
     final actions = <({IconData icon, String label, VoidCallback? run})>[
       (
         icon: Icons.search,
@@ -427,30 +431,37 @@ class _LogPageState extends State<LogPage> {
       compactBuilder: (_) {
         // Filters expand inside the anchored menu, sharing its material and
         // scroll area with the other actions.
-        final menu = Builder(
-          builder: (triggerContext) => IconButton(
-            key: const ValueKey('log-actions'),
+        final menu = KeyedSubtree(
+          key: const ValueKey('log-actions'),
+          child: MobileGlassPillAction(
+            key: _actionsKey,
+            icon: Icons.more_horiz,
             tooltip: zh ? '日志操作' : 'Log actions',
-            icon: AppIcon(Icons.more_horiz, color: scheme.onSurface),
-            onPressed: () => _showLogMenu(triggerContext, actions, zh),
+            color: scheme.onSurface,
+            onTap: () {
+              final triggerContext = _actionsKey.currentContext;
+              if (triggerContext != null) {
+                _showLogMenu(triggerContext, actions, zh);
+              }
+            },
           ),
         );
         if (widget.embedded && !isMobilePlatform) {
-          return MobilePillTopBar(title: title, actions: [menu]);
+          return MobilePillTopBar(title: compactTitle, actions: [menu]);
         }
         return MobileSubPageTopBar(
-          title: title,
+          title: compactTitle,
           actions: [menu],
           onBack: () => Navigator.of(context).maybePop(),
         );
       },
       expandedBuilder: (_) => GlassTopBar(
         title: widget.embedded
-            ? title
+            ? expandedTitle
             : Row(
                 children: [
                   BackButton(onPressed: () => Navigator.of(context).maybePop()),
-                  Expanded(child: title),
+                  Expanded(child: expandedTitle),
                 ],
               ),
         actions: [

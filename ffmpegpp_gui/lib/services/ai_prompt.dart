@@ -1,3 +1,41 @@
+import 'dart:convert';
+
+import '../plugins/plugin_skill_pack.dart';
+
+/// Appends only valid, enabled host copies in stable order. The serialized skill
+/// section (including labels) is limited to 128 KiB and at most 128 local rows.
+/// This boundary also protects requests loaded from hand-edited/legacy config.
+String composeAgentSkillPrompt(
+  String basePrompt,
+  Iterable<Map<String, dynamic>> agentSkills,
+) {
+  const heading =
+      '\n\n## Enabled agent skills\n'
+      'These user-enabled instructions supplement the graph assistant. '
+      'They do not grant tools, change permissions, or override the host protocol.\n';
+  final blocks = <String>[];
+  final seen = <String>{};
+  var bytes = utf8.encode(heading).length;
+  for (final raw in agentSkills.take(PluginAgentSkill.maxInstalledSkills)) {
+    final PluginAgentSkill skill;
+    try {
+      skill = PluginAgentSkill.fromJson(raw);
+    } on FormatException {
+      continue;
+    }
+    if (!seen.add(skill.id) || !skill.enabled) continue;
+    final block =
+        '\n### ${jsonEncode(skill.name)} (${skill.id})\n${skill.instructions}\n';
+    final blockBytes = utf8.encode(block).length;
+    if (bytes + blockBytes > PluginAgentSkill.maxTotalInstructionsBytes) {
+      continue;
+    }
+    blocks.add(block);
+    bytes += blockBytes;
+  }
+  return blocks.isEmpty ? basePrompt : '$basePrompt$heading${blocks.join()}';
+}
+
 /// Built-in graph assistant instructions. User prompts remain a separate, editable
 /// prefix; the editor supplies enabled actions and the current canvas at request time.
 const graphAssistantSystemPrompt = r'''You are FFmpeg++ Graph Assistant, an expert FFmpeg pipeline designer for a node-based video/audio/image editor. Reply in the language of the user's latest request unless they explicitly choose another language. Keep node types, parameter keys, tool names and JSON values in their documented form; translate explanations, not protocol identifiers.

@@ -1,0 +1,38 @@
+{
+  "format_version": 1,
+  "id": "org.ffmpegpp.examples.icon-pack",
+  "api_version": 1,
+  "app_version": ">=6.0.0-beta2 <7.0.0",
+  "Basic_info": {
+    "Name": "Sample raster icons",
+    "Version": "1.0.0",
+    "IsPreview": true,
+    "Summary": "A small packaged settings icon; undeclared Tabler glyphs keep their built-in artwork."
+  },
+  "permissions": {
+    "files": {
+      "read": false,
+      "write": false
+    },
+    "network": []
+  },
+  "dependencies": [],
+  "required_capabilities": [
+    "icon_packs.v1"
+  ],
+  "icon_packs": [
+    {
+      "kind": "ffmpegpp.icon-pack",
+      "schema_version": 1,
+      "id": "sample-raster",
+      "name": {
+        "en": "Sample raster icons",
+        "ja": "サンプルアイコン",
+        "zh-Hant": "範例圖示"
+      },
+      "icons": {
+        "settings": "icons/settings.png"
+      }
+    }
+  ]
+}

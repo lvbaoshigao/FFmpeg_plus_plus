@@ -35,6 +35,7 @@ class AppTheme {
     bool useThemeColor = true,
     bool predictiveBack = true,
     String glassEffect = 'liquid',
+    String? menuEffect,
     AppThemePreset? themePreset,
   }) {
     final scheme = _colorScheme(
@@ -50,6 +51,7 @@ class AppTheme {
       fontWeight,
       predictiveBack: predictiveBack,
       glassEffect: themePreset?.glassEffect ?? glassEffect,
+      menuEffect: menuEffect,
       useThemeColor: useThemeColor,
     );
     return MobileVisualTheme(enabled: themePreset == AppThemePreset.miuix)
@@ -65,6 +67,7 @@ class AppTheme {
     bool useThemeColor = true,
     bool predictiveBack = true,
     String glassEffect = 'liquid',
+    String? menuEffect,
     AppThemePreset? themePreset,
   }) {
     final scheme = _colorScheme(
@@ -80,6 +83,7 @@ class AppTheme {
       fontWeight,
       predictiveBack: predictiveBack,
       glassEffect: themePreset?.glassEffect ?? glassEffect,
+      menuEffect: menuEffect,
       useThemeColor: useThemeColor,
     );
     return MobileVisualTheme(enabled: themePreset == AppThemePreset.miuix)
@@ -110,6 +114,7 @@ class AppTheme {
     int fontWeight, {
     bool predictiveBack = true,
     String glassEffect = 'liquid',
+    String? menuEffect,
     bool useThemeColor = true,
   }) {
     scheme = AppDesignTokens.applySurfaces(scheme);
@@ -125,9 +130,13 @@ class AppTheme {
             ),
           )
         : scheme;
-    final menuSurface =
-        useThemeColor && AppSurfaceTheme.normalize(glassEffect) == 'theme'
+    final menuSurfaceEffect = AppSurfaceTheme.normalize(
+      menuEffect ?? glassEffect,
+    );
+    final menuSurface = menuSurfaceEffect == 'theme' && useThemeColor
         ? AppDesignTokens.menuSurface(scheme)
+        : menuSurfaceEffect == 'blur'
+        ? AppDesignTokens.contentHigh(scheme.brightness)
         : AppDesignTokens.content(scheme.brightness);
     final isDark = scheme.brightness == Brightness.dark;
     const minimumControl = AppDesignTokens.minimumTouchTarget;
@@ -667,7 +676,7 @@ class AppTheme {
       // 其内部按完整 ColorScheme 做进程级缓存，主题未变时直接复用。
       extensions: <ThemeExtension<dynamic>>[
         AppSemantic.ofScheme(scheme),
-        AppSurfaceTheme(effect: glassEffect),
+        AppSurfaceTheme(effect: glassEffect, menuEffect: menuEffect),
       ],
     );
   }

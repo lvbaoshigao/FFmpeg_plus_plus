@@ -10,6 +10,7 @@ import '../theme/app_control_style.dart';
 import '../theme/mobile_ui.dart';
 import 'app_icon.dart';
 import 'mobile_glass_pill.dart';
+import 'option_menu_bar.dart' show ScaleMenuButton;
 
 /// 移动端顶栏组件集：药丸布局层 [MobilePillBarLayout] + 二级页顶栏
 /// [MobileSubPageTopBar]（主 Tab 页用的 `MobilePillTopBar` 在 mobile_ui.dart）。
@@ -76,6 +77,8 @@ Widget _unwrapAction(Widget action) {
   var current = action;
   while (true) {
     if (current is Semantics && current.child != null) {
+      current = current.child!;
+    } else if (current is Tooltip && current.child != null) {
       current = current.child!;
     } else if (current is KeyedSubtree) {
       current = current.child;
@@ -301,7 +304,10 @@ class _MobilePillBarLayoutState extends State<MobilePillBarLayout>
   static bool _isCircular(List<Widget> group) {
     if (group.length != 1) return false;
     final action = _unwrapAction(group.single);
-    return action is MobileGlassPillAction || action is PopupMenuButton;
+    return action is MobileGlassPillAction ||
+        action is PopupMenuButton ||
+        action is ScaleMenuButton ||
+        action is IconButton;
   }
 
   /// 一组操作的估算宽度：正圆组固定 44，其余 = 内边距 + 各操作宽度。

@@ -4,6 +4,7 @@ import 'package:flutter/widget_previews.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/settings_typography.dart';
+import 'app_icon.dart';
 
 @Preview(
   name: 'Settings row · desktop',
@@ -66,7 +67,7 @@ class SettingsControlRow extends StatelessWidget {
             if (icon != null) ...[
               Padding(
                 padding: const EdgeInsets.only(top: 2),
-                child: Icon(
+                child: AppIcon(
                   icon,
                   size: 18,
                   applyTextScaling: false,

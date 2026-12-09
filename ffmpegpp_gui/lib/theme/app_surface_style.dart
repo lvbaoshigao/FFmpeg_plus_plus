@@ -27,9 +27,12 @@ extension CardMaterialSurface on CardMaterial {
 /// Dense input wells may opt out; accessibility can require an opaque fallback.
 @immutable
 class AppSurfaceTheme extends ThemeExtension<AppSurfaceTheme> {
-  const AppSurfaceTheme({this.effect = 'none'});
+  const AppSurfaceTheme({this.effect = 'none', this.menuEffect});
 
   final String effect;
+
+  /// Transient menus use the independent card-material preference.
+  final String? menuEffect;
 
   static String normalize(String value) => switch (value) {
     'liquid' => 'liquid',
@@ -42,7 +45,7 @@ class AppSurfaceTheme extends ThemeExtension<AppSurfaceTheme> {
 
   bool get isTranslucent => style == 'liquid' || style == 'blur';
 
-  String get menuAppearance => switch (style) {
+  String get menuAppearance => switch (normalize(menuEffect ?? effect)) {
     'blur' => 'frosted',
     final value => value,
   };
@@ -51,8 +54,11 @@ class AppSurfaceTheme extends ThemeExtension<AppSurfaceTheme> {
       Theme.of(context).extension<AppSurfaceTheme>() ?? const AppSurfaceTheme();
 
   @override
-  AppSurfaceTheme copyWith({String? effect}) =>
-      AppSurfaceTheme(effect: effect ?? this.effect);
+  AppSurfaceTheme copyWith({String? effect, String? menuEffect}) =>
+      AppSurfaceTheme(
+        effect: effect ?? this.effect,
+        menuEffect: menuEffect ?? this.menuEffect,
+      );
 
   // Material changes are discrete. Cross-fading through a half-glass state
   // remounts input surfaces and briefly loses their contrast.

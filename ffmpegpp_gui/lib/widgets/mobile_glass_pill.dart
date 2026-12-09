@@ -9,11 +9,13 @@ import '../theme/app_design_tokens.dart';
 import '../theme/app_interaction_motion.dart';
 import '../theme/app_neutral_surface.dart';
 import '../theme/app_press_feedback.dart';
+import '../theme/app_surface_style.dart' show CardMaterialSurface;
 import '../theme/mobile_ui.dart';
-import 'app_card.dart' show SurfaceStyle;
+import 'app_card.dart' show MobileSmokeGlassSurface, SurfaceStyle;
 import 'app_icon.dart';
 import 'liquid_glass_fallback.dart';
 import 'mobile_bottom_nav.dart' show appNavigationGlassSettingsOf;
+import 'reading_glass_surface.dart';
 
 /// 移动端「药丸」容器 —— 顶部菜单栏样式（AppConfig.pillStyle）由它接管。
 ///
@@ -203,6 +205,7 @@ class _PillPressPainter extends CustomPainter {
 class _PillGlassKey {
   /// 顶部药丸样式（pillStyle 四值：theme/liquid/blur/gray）
   final String style;
+  final bool clear;
   final double op;
   final int primary;
   final bool useThemeColor;
@@ -219,6 +222,7 @@ class _PillGlassKey {
   final double tone;
   const _PillGlassKey({
     required this.style,
+    required this.clear,
     required this.op,
     required this.primary,
     required this.useThemeColor,
@@ -232,6 +236,7 @@ class _PillGlassKey {
   bool operator ==(Object other) =>
       other is _PillGlassKey &&
       other.style == style &&
+      other.clear == clear &&
       other.op == op &&
       other.primary == primary &&
       other.useThemeColor == useThemeColor &&
@@ -243,6 +248,7 @@ class _PillGlassKey {
   @override
   int get hashCode => Object.hash(
     style,
+    clear,
     op,
     primary,
     useThemeColor,
@@ -326,7 +332,8 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
   static _PillGlassKey _keyOf(AppState s) {
     final cfg = s.config;
     return _PillGlassKey(
-      style: cfg.pillStyle,
+      style: cfg.cardMaterial.surfaceStyle,
+      clear: cfg.cardMaterial.isClear,
       op: cfg.cardOpacity,
       primary: cfg.themeColor,
       useThemeColor: cfg.useThemeColor,
@@ -393,6 +400,33 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
     if (insideGlass && !contentSolid) {
       return finishSurface(content);
     }
+    // Transparent cards and floating bubbles share the same clear reading lens.
+    // Render it in place so the fixed 44px action hit area is not inset by a
+    // second card wrapper; clear material remains visually distinct from liquid.
+    if (widget.style == null && key.clear && !contentSolid) {
+      final preset = scheme.brightness == Brightness.dark
+          ? glass.LiquidGlassSettings.ios27Dark
+          : glass.LiquidGlassSettings.ios27Light;
+      final inherited = glass.GlassThemeData.of(context).settingsFor(context);
+      final base = inherited?.applyTo(preset) ?? preset;
+      final clearSurface = ReadingGlassSurface(
+        radius: widget.radius,
+        padding: EdgeInsets.zero,
+        settings: base.copyWith(
+          blur: effectiveGlassSigma(12),
+          glassColor: AppDesignTokens.content(
+            scheme.brightness,
+          ).withAlpha((base.glassColor.a * 255 * key.op).round().clamp(0, 255)),
+          lightIntensity: base.lightIntensity * key.tuning.highlight,
+          rimLight: base.rimLight * key.tuning.edge,
+        ),
+        highlight: key.tuning.highlight,
+        child: content,
+      );
+      return finishSurface(
+        withConfigurableBorder(context, clearSurface, radius: corners),
+      );
+    }
     final solid =
         contentSolid ||
         style == SurfaceStyle.theme ||
@@ -432,48 +466,21 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
         );
       }
     } else if (style == SurfaceStyle.blur) {
-      final dark = scheme.brightness == Brightness.dark;
-      final neutral = AppDesignTokens.contentHigh(scheme.brightness);
-      final tint = key.follow && key.useThemeColor
-          ? Color.lerp(
-              neutral,
-              themedGlassBase(scheme, key.tone, true, second: key.second),
-              0.14,
-            )!
-          : neutral;
-      final density =
-          (dark ? 0.80 : 0.74) *
-          key.op.clamp(0.0, 1.0) *
-          (0.85 + key.tuning.tintScale.clamp(0.0, 1.8) * 0.12);
-      // Small toolbar labels must retain 4.5:1 contrast even when opposite-
-      // brightness wallpaper is beneath them, including at zero blur/opacity.
-      final alpha = density.clamp(dark ? 0.86 : 0.96, dark ? 0.96 : 0.98);
-      Widget backdrop = DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: corners,
-          color: tint.withValues(alpha: alpha * fade),
-          border: Border.all(
-            color: scheme.onSurface.withValues(alpha: 0.12 * fade),
-          ),
-        ),
+      // Keep floating pills on the same matte renderer as frosted cards and
+      // panels. This preserves the shared tint, contrast, rim, and blur rules
+      // instead of maintaining a second raw BackdropFilter implementation.
+      content = MobileSmokeGlassSurface(
+        borderRadius: corners,
+        padding: EdgeInsets.zero,
+        sigma: key.tuning.blur,
+        opacity: key.op,
+        tintScale: key.tuning.tintScale,
+        edge: key.tuning.edge,
+        themeAccent: key.follow && key.useThemeColor
+            ? themedGlassBase(scheme, key.tone, true, second: key.second)
+            : null,
         child: content,
       );
-      final sigma =
-          (isMobilePlatform
-              ? mobileGlassSigma(
-                  key.tuning.blur,
-                  max: kMobileFloatingGlassMaxSigma,
-                )
-              : effectiveGlassSigma(key.tuning.blur)) *
-          fade;
-      // A zero sigma must not allocate a backdrop render layer at all.
-      if (sigma > 0) {
-        backdrop = BackdropFilter(
-          filter: cachedGlassBlur(sigma),
-          child: backdrop,
-        );
-      }
-      content = ClipRRect(borderRadius: corners, child: backdrop);
     } else {
       content = glass.GlassContainer(
         key: const ValueKey('navigation-pill-glass'),

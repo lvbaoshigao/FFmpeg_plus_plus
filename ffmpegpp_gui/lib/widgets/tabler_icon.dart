@@ -1,6 +1,8 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../plugins/plugin_icon_pack.dart';
+
 /// Outline glyphs bundled from Tabler Icons.
 enum TablerGlyph {
   arrowRight('arrow-right'),
@@ -77,6 +79,7 @@ enum TablerGlyph {
   fileExport('file-export'),
   fileMusic('file-music'),
   fileText('file-text'),
+  language('language'),
   focus2('focus-2'),
   folders('folders'),
   gauge('gauge'),
@@ -102,11 +105,52 @@ enum TablerGlyph {
   volume3('volume-3'),
   wand('wand'),
   waveSine('wave-sine'),
-  waveSquare('wave-square');
+  waveSquare('wave-square'),
+  accessPoint('access-point'),
+  aperture('aperture'),
+  api('api'),
+  bellPlus('bell-plus'),
+  bellRinging('bell-ringing'),
+  bug('bug'),
+  calendarEvent('calendar-event'),
+  cards('cards'),
+  chartBar('chart-bar'),
+  circle('circle'),
+  cloudDataConnection('cloud-data-connection'),
+  cloudDownload('cloud-download'),
+  code('code'),
+  currentLocation('current-location'),
+  deviceDesktop('device-desktop'),
+  download('download'),
+  eye('eye'),
+  eyeOff('eye-off'),
+  fileUpload('file-upload'),
+  filterOff('filter-off'),
+  heart('heart'),
+  keyIcon('key'),
+  keyboard('keyboard'),
+  layoutGrid('layout-grid'),
+  layoutSidebar('layout-sidebar'),
+  link('link'),
+  listSearch('list-search'),
+  messages('messages'),
+  playlist('playlist'),
+  power('power'),
+  searchOff('search-off'),
+  shield('shield'),
+  speakerphone('speakerphone'),
+  swipeLeft('swipe-left'),
+  tools('tools'),
+  trashX('trash-x'),
+  wallet('wallet'),
+  waveform('waveform');
 
   const TablerGlyph(this._fileName);
 
   final String _fileName;
+
+  /// Stable declaration key used by plugin icon packs.
+  String get key => _fileName;
 
   /// The SVG's path in the Flutter asset bundle.
   String get assetName => 'assets/tabler_icons/outline/$_fileName.svg';
@@ -123,6 +167,9 @@ final class TablerIcon extends StatelessWidget {
     this.size,
     this.color,
     this.applyTextScaling,
+    this.semanticLabel,
+    this.textDirection,
+    this.useBuiltin = false,
   });
 
   /// The Tabler artwork to display.
@@ -137,6 +184,12 @@ final class TablerIcon extends StatelessWidget {
   /// Whether to follow the text scale, defaulting to the surrounding icon theme.
   final bool? applyTextScaling;
 
+  final String? semanticLabel;
+  final TextDirection? textDirection;
+
+  /// Used by the builtin choice preview, independent of the selected pack.
+  final bool useBuiltin;
+
   @override
   Widget build(BuildContext context) {
     final theme = IconTheme.of(context);
@@ -144,23 +197,46 @@ final class TablerIcon extends StatelessWidget {
     final iconSize = (applyTextScaling ?? theme.applyTextScaling ?? false)
         ? MediaQuery.textScalerOf(context).scale(baseSize)
         : baseSize;
-    final baseColor = color ?? theme.color!;
+    final baseColor = color ?? theme.color ?? const Color(0xFF000000);
     final opacity = theme.opacity ?? 1.0;
     final iconColor = opacity == 1
         ? baseColor
         : baseColor.withValues(alpha: baseColor.a * opacity);
 
-    return SizedBox.square(
-      dimension: iconSize,
-      // Keep the artwork centered at its requested size inside a larger slot.
-      child: Center(
-        child: SvgPicture.asset(
-          glyph.assetName,
-          width: iconSize,
-          height: iconSize,
-          colorFilter: ColorFilter.mode(iconColor, BlendMode.srcIn),
-          excludeFromSemantics: true,
-        ),
+    Widget builtin() => SvgPicture.asset(
+      glyph.assetName,
+      width: iconSize,
+      height: iconSize,
+      colorFilter: ColorFilter.mode(iconColor, BlendMode.srcIn),
+      excludeFromSemantics: true,
+    );
+    final registry = PluginIconRegistry.instance;
+    final artwork = useBuiltin
+        ? builtin()
+        : ListenableBuilder(
+            listenable: registry,
+            builder: (context, child) {
+              final bytes = registry.bytesFor(glyph.key);
+              if (bytes == null) return builtin();
+              return Image.memory(
+                bytes,
+                width: iconSize,
+                height: iconSize,
+                fit: BoxFit.contain,
+                color: iconColor,
+                colorBlendMode: BlendMode.srcIn,
+                excludeFromSemantics: true,
+                gaplessPlayback: false,
+                errorBuilder: (context, error, stackTrace) => builtin(),
+              );
+            },
+          );
+    return Semantics(
+      label: semanticLabel,
+      textDirection: textDirection,
+      child: SizedBox.square(
+        dimension: iconSize,
+        child: Center(child: artwork),
       ),
     );
   }

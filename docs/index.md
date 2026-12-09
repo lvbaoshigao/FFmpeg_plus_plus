@@ -2,48 +2,60 @@
 layout: home
 hero:
   name: FFmpeg++
-  text: 可视化媒体处理工作流
-  tagline: 涵盖媒体导入、节点配置、任务执行、源码构建与流程文件编写的使用手册。
+  text: 从一次处理，到可复用的媒体工作流
+  tagline: 视频、音频和图片的中文介绍与教程。先用快速模式完成任务，再学习节点、流程文件和插件开发。
   actions:
     - theme: brand
-      text: 创建第一个任务
-      link: /guide/first-task
+      text: 开始之前
+      link: /guide/introduction
     - theme: alt
-      text: 编写节点文件
-      link: /node-files/
+      text: 使用快速模式
+      link: /features/quick-config
+    - theme: alt
+      text: 学习节点编辑器
+      link: /nodes/
 features:
-  - title: 操作流程
-    details: 说明安装、导入、连线、保存与任务入队的操作入口和检查方法。
+  - title: 第一次使用
+    details: 下载、检查 FFmpeg 环境、导入素材、配置并执行第一个任务。
     link: /guide/installation
-  - title: 参数参考
-    details: 说明节点参数的含义、单位、适用条件与平台限制。
+  - title: 节点与逻辑控制
+    details: 逐类认识媒体处理节点、端口与连线，学习逻辑门、计时器和循环块。
     link: /nodes/
-  - title: 流程文件编写
-    details: 介绍 JSON 节点图的字段结构，以及可导入 .fppx 文件的封装方法。
-    link: /node-files/first-file
+  - title: 文件与扩展开发
+    details: 编写 FPPX V3 流程文件，制作插件，查阅宿主提供的完整插件接口。
+    link: /node-files/
 ---
 
-## 按使用目标查阅
+## 这份手册能帮你完成什么
 
-| 使用目标 | 参考章节 |
+FFmpeg++ 将视频、音频和图片的处理步骤组织为可视化流程。你可以先用列表式的快速模式压缩或转码一个文件，再用节点编辑器组合复杂步骤、保存模板并批量复用。插件还能补充处理节点和外观、语言等扩展。
+
+本手册按从使用到开发的顺序编排：
+
+| 章节 | 阅读后可以完成什么 |
 | --- | --- |
-| 完成安装并验证首次运行 | [安装与首次启动](./guide/installation.md) → [第一个任务](./guide/first-task.md) |
-| 创建节点处理流程 | [节点编辑器](./nodes/index.md) → [创建节点](./nodes/creation.md) |
-| 配置串行处理参数 | [快捷配置](./features/quick-config.md) |
-| 查询设置项的作用 | [外观](./settings/appearance.md)、[处理](./settings/processing.md)、[高级](./settings/advanced.md) |
-| 通过文本编写流程文件 | [编写节点编辑器文件](./node-files/index.md) |
-| 从源码构建应用 | [构建前准备](./build/index.md) |
-| 开发宿主、理解模块和接口 | [开发架构](./development/index.md) → [原生 FFI 与 JSON 协议](./development/backend-api.md) |
-| 开发或安装实验插件 | [插件系统](./plugins/index.md) → [开发流程](./plugins/development.md) |
-| 核对标签版和迁移旧配置 | [版本边界与迁移](./reference/versions.md) |
-| 部署文档站点 | [GitHub Pages 部署](./deployment/github-pages.md) |
+| [1 开始之前](./guide/introduction.md) | 了解用途，选对安装包，认识界面，完成一次视频截取 |
+| [2 快速模式](./features/quick-config.md) | 添加有序处理步骤，配置参数，保存、入队并检查结果 |
+| [3 节点编辑器](./nodes/index.md) | 创建与连接节点，查阅视频、音频、图片及逻辑节点，编排复杂流程 |
+| [4 编写节点文件](./node-files/index.md) | 理解旧格式迁移，编写节点与连线数据，制作和验证新版 V3 文件 |
+| [5 插件](./plugins/index.md) | 本地安装扩展，配置权限和使用方式，从插件市场管理软件源 |
+| [6 编写插件](./plugins/development.md) | 从 SDK 示例做出插件，编写清单和界面，使用[完整插件接口](./plugins/api.md) |
+| [7 编译](./build/index.md) | 克隆源码，准备工具链，在 Windows、Linux、macOS 或 Android 本地构建 |
+| [8 术语表](./reference/glossary.md) | 用日常说法理解编码、逻辑控制、文件格式与插件接口 |
 
-::: info 适用版本
-本手册于 **2026-11-30** 核对，描述 **当前开发工作区**：`1056e513` 及审查前已有的未提交实现。应用版本字段仍为 `6.0.0-beta2+1`，但插件、旧配置只读迁移、体积压缩等并不都包含在 `6.0.0-beta2` 标签中。请先查阅[版本边界与迁移](./reference/versions.md)，再按实际构建使用功能。菜单名称以中文界面为准；桌面端与 Android 差异在相关章节中分别说明。
-:::
+## 按眼前的任务直接查阅
 
-## 阅读方式
+- 想尽快压缩一个视频：看[快速模式的两个练习](./features/quick-config.md)。
+- 不知道某个积木有什么用：看[视频](./nodes/video.md)、[音频](./nodes/audio.md)、[图片与通用](./nodes/image-common.md)节点。
+- 想让某一步有条件地执行，或重复一段流程：看[逻辑节点](./nodes/logic.md)。
+- 收到旧配置或希望手写流程：看[节点文件](./node-files/index.md)与[版本迁移](./reference/versions.md)。
+- 想加一个处理功能：从[第一个插件](./plugins/getting-started.md)开始，再查[宿主接口](./plugins/api.md)。
+- 任务失败或找不到结果：看[队列](./features/queue.md)、[日志](./features/logs.md)与[常见问题](./reference/faq.md)。
 
-首次使用时，建议按章节顺序阅读；查询具体问题时，可使用页面右上角的搜索功能。操作步骤采用编号列表，参数说明采用表格，注意事项以提示框标注。
+## 手册适用版本
 
-“导入成功”“图校验通过”与“任务执行成功”分别表示不同阶段的结果。任一阶段通过，均不能保证其余阶段成功。
+本次按 **2026-12-09 当前工作区**核对，应用版本为 **`6.0.0-beta3+2`**。最新节点交换格式是 **FPPX V3**，同时保留 legacy / V2 的兼容读取。插件在 **6.0.0 beta 开发阶段**引入，较早 beta 标签与当前开发构建的功能有差异。完整边界见[版本与迁移](./reference/versions.md)。
+
+操作步骤采用中文界面名称。桌面端与 Android 的入口不同之处在相关页面分别说明。下载、保存、图校验和真实任务执行是不同阶段，教程会说明每一步应检查的结果。
+
+需要维护手册或了解宿主实现时，另见[文档本地预览](./deployment/local.md)、[开发架构](./development/index.md)及[原生 FFI 协议](./development/backend-api.md)。

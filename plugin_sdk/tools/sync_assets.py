@@ -13,7 +13,10 @@ SCHEMAS = {
     "schema/request.schema.json": "plugin-request.schema.json",
     "schema/node-execute-response.schema.json": "plugin-node-execute-response.schema.json",
     "schema/theme.schema.json": "theme.schema.json",
-    "schema/ai-config.schema.json": "ai-config.schema.json"
+    "schema/ai-config.schema.json": "ai-config.schema.json",
+    "schema/language.schema.json": "language.schema.json",
+    "schema/icon-pack.schema.json": "icon-pack.schema.json",
+    "schema/agent-skills.schema.json": "agent-skills.schema.json"
 }
 FILES = [
     "README.md", "LICENSE", "include/ffmpegpp_plugin.h",
@@ -21,10 +24,16 @@ FILES = [
     "schema/manifest.schema.json", "schema/request.schema.json",
     "schema/node-execute-response.schema.json",
     "schema/theme.schema.json", "schema/ai-config.schema.json",
+    "schema/language.schema.json", "schema/icon-pack.schema.json",
+    "schema/agent-skills.schema.json", "reference/language-strings.json",
     "tools/build_plugin.py", "tools/self_test.mjs",
     "examples/audio-gain/manifest.json", "examples/audio-gain/plugin.c",
     "examples/video-flip/manifest.json", "examples/video-flip/plugin.c",
     "examples/theme-ai/manifest.json",
+    "examples/language-ja/manifest.json", "examples/language-zh-hant/manifest.json",
+    "examples/agent-skills/manifest.json", "examples/icon-pack/manifest.json",
+    "examples/icon-pack/make_icons.py",
+    "tests/test_data_packs.py", "tests/test_schemas.py",
     "examples/media-toolkit/README.md", "examples/media-toolkit/manifest.json",
     "examples/media-toolkit/build.json", "examples/media-toolkit/selftest.json",
     "examples/media-toolkit/plugin.cpp", "examples/media-toolkit/filters.c",

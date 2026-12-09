@@ -20,6 +20,7 @@ import '../services/imported_font_loader.dart';
 import '../services/multi_window.dart';
 import '../theme/app_control_style.dart';
 import '../theme/app_glass_theme.dart';
+import '../theme/app_locale.dart';
 import '../theme/app_motion.dart';
 import '../theme/app_press_feedback.dart';
 import '../theme/app_strings.dart';
@@ -472,14 +473,19 @@ class _DetachedPanelAppState extends State<DetachedPanelApp>
   Future<void> _loadConfiguredFont() async {
     final family = _store.config.fontFamily;
     final dir = _store.appDataDir;
-    if (!mounted || family.isEmpty || dir == null || family == _loadedFontFamily) {
+    if (!mounted ||
+        family.isEmpty ||
+        dir == null ||
+        family == _loadedFontFamily) {
       return;
     }
     final sep = Platform.pathSeparator;
     try {
       final loaded = await ImportedFontLoader.shared.ensureLoaded(family, [
         Directory('$dir${sep}fonts'),
-        Directory('${Directory(Platform.resolvedExecutable).parent.path}${sep}fonts'),
+        Directory(
+          '${Directory(Platform.resolvedExecutable).parent.path}${sep}fonts',
+        ),
       ]);
       if (loaded && mounted && family == _store.config.fontFamily) {
         setState(() => _loadedFontFamily = family);
@@ -632,8 +638,12 @@ class _DetachedPanelAppState extends State<DetachedPanelApp>
           ? Duration.zero
           : kThemeAnimationDuration,
       debugShowCheckedModeBanner: false,
-      locale: Locale(_store.isZh ? 'zh' : 'en'),
-      supportedLocales: const [Locale('zh'), Locale('en')],
+      locale: appWidgetLocale(cfg.language),
+      supportedLocales: [
+        appWidgetLocale(cfg.language),
+        const Locale('zh'),
+        const Locale('en'),
+      ],
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,
@@ -681,7 +691,12 @@ class _DetachedPanelAppState extends State<DetachedPanelApp>
                     value: _store.app,
                     child: AppMotion(
                       disabled: cfg.disableAnimations,
-                      child: AppGlassTheme(child: AppPressTheme(child: child!)),
+                      child: Directionality(
+                        textDirection: appTextDirection(cfg.language),
+                        child: AppGlassTheme(
+                          child: AppPressTheme(child: child!),
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -1055,7 +1070,10 @@ class _DetachedNodeToolboxState extends State<DetachedNodeToolbox> {
     final accent = nodeAccentColor(type, scheme);
     return _toolboxItem(
       key: ValueKey('detached-node-${type.name}'),
-      label: s.isZh ? node.label : node.labelEn,
+      label: node.displayLabel(
+        s.lang,
+        pluginLocale: widget.store.app.pluginLocale,
+      ),
       tag: node.mediaTag,
       icon: TablerIcon(stepIconFor(type), size: 13, color: accent),
       accent: accent,
@@ -1275,7 +1293,10 @@ class _PropsWindowState extends State<_PropsWindow> {
             child: Text(
               node.isGate
                   ? (node.gate?.name ?? 'gate')
-                  : (s.isZh ? node.label : node.labelEn),
+                  : (node.displayLabel(
+                      s.lang,
+                      pluginLocale: widget.store.app.pluginLocale,
+                    )),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(

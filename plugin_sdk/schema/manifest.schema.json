@@ -18,7 +18,11 @@
     "id": {
       "type": "string",
       "maxLength": 128,
-      "pattern": "^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*[.][a-z0-9]+(?:[.-][a-z0-9]+)*$"
+      "pattern": "^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*[.][a-z0-9]+(?:[.-][a-z0-9]+)*$",
+      "not": {
+        "pattern": "[\u0000-\u001f]",
+        "type": "string"
+      }
     },
     "api_version": {
       "const": 1
@@ -67,14 +71,22 @@
           "minLength": 1,
           "maxLength": 240,
           "description": "Relative package path to a PNG, JPEG, WebP or GIF icon (up to 512 KiB).",
-          "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*[\\\\:]).+\\.(?:[pP][nN][gG]|[jJ][pP][eE]?[gG]|[wW][eE][bB][pP]|[gG][iI][fF])$"
+          "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*[\\\\:]).+\\.(?:[pP][nN][gG]|[jJ][pP][eE]?[gG]|[wW][eE][bB][pP]|[gG][iI][fF])$",
+          "not": {
+            "pattern": "[\u0000-\u001f]",
+            "type": "string"
+          }
         }
       }
     },
     "module": {
       "type": "string",
       "minLength": 1,
-      "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*[\\\\:]).+\\.wasm$"
+      "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*[\\\\:]).+\\.wasm$",
+      "not": {
+        "pattern": "[\u0000-\u001f]",
+        "type": "string"
+      }
     },
     "Node_info": {
       "type": "array",
@@ -170,6 +182,45 @@
       },
       "maxItems": 64
     },
+    "languages": {
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "description": "Supported plugin display locales, normalized like normalizePluginLocale; duplicate canonical tags are rejected. Declare plugin_languages.v1 in required_capabilities.",
+      "items": {
+        "type": "string",
+        "maxLength": 63,
+        "pattern": "^[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*$",
+        "not": {
+          "pattern": "[\u0000-\u001f]",
+          "type": "string"
+        }
+      }
+    },
+    "language_packs": {
+      "type": "array",
+      "maxItems": 64,
+      "description": "Declare language_packs.v1 in required_capabilities.",
+      "items": {
+        "$ref": "language.schema.json"
+      }
+    },
+    "icon_packs": {
+      "type": "array",
+      "maxItems": 64,
+      "description": "Declare icon_packs.v1 in required_capabilities.",
+      "items": {
+        "$ref": "icon-pack.schema.json"
+      }
+    },
+    "skill_packs": {
+      "type": "array",
+      "maxItems": 64,
+      "description": "Declare agent_skills.v1 in required_capabilities.",
+      "items": {
+        "$ref": "agent-skills.schema.json"
+      }
+    },
     "settings": {
       "$ref": "#/$defs/settings"
     },
@@ -180,7 +231,11 @@
       "items": {
         "type": "string",
         "pattern": "^[a-z][a-z0-9_]*\\.v[1-9][0-9]*$",
-        "maxLength": 128
+        "maxLength": 128,
+        "not": {
+          "pattern": "[\u0000-\u001f]",
+          "type": "string"
+        }
       }
     }
   },
@@ -201,6 +256,102 @@
           "module"
         ]
       }
+    },
+    {
+      "if": {
+        "required": [
+          "languages"
+        ],
+        "properties": {
+          "languages": {
+            "minItems": 1
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "required_capabilities"
+        ],
+        "properties": {
+          "required_capabilities": {
+            "contains": {
+              "const": "plugin_languages.v1"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "language_packs"
+        ],
+        "properties": {
+          "language_packs": {
+            "minItems": 1
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "required_capabilities"
+        ],
+        "properties": {
+          "required_capabilities": {
+            "contains": {
+              "const": "language_packs.v1"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "icon_packs"
+        ],
+        "properties": {
+          "icon_packs": {
+            "minItems": 1
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "required_capabilities"
+        ],
+        "properties": {
+          "required_capabilities": {
+            "contains": {
+              "const": "icon_packs.v1"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "skill_packs"
+        ],
+        "properties": {
+          "skill_packs": {
+            "minItems": 1
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "required_capabilities"
+        ],
+        "properties": {
+          "required_capabilities": {
+            "contains": {
+              "const": "agent_skills.v1"
+            }
+          }
+        }
+      }
     }
   ],
   "$defs": {
@@ -210,7 +361,11 @@
       "propertyNames": {
         "type": "string",
         "maxLength": 63,
-        "pattern": "^[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*$"
+        "pattern": "^[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*$",
+        "not": {
+          "pattern": "[\u0000-\u001f]",
+          "type": "string"
+        }
       },
       "additionalProperties": {
         "type": "object",
@@ -236,7 +391,11 @@
       "propertyNames": {
         "type": "string",
         "maxLength": 63,
-        "pattern": "^[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*$"
+        "pattern": "^[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*$",
+        "not": {
+          "pattern": "[\u0000-\u001f]",
+          "type": "string"
+        }
       },
       "additionalProperties": {
         "type": "object",
@@ -262,7 +421,11 @@
       "propertyNames": {
         "type": "string",
         "maxLength": 63,
-        "pattern": "^[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*$"
+        "pattern": "^[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*$",
+        "not": {
+          "pattern": "[\u0000-\u001f]",
+          "type": "string"
+        }
       },
       "additionalProperties": {
         "type": "object",
@@ -291,7 +454,11 @@
         "key": {
           "type": "string",
           "pattern": "^[A-Za-z][A-Za-z0-9_.-]*$",
-          "maxLength": 128
+          "maxLength": 128,
+          "not": {
+            "pattern": "[\u0000-\u001f]",
+            "type": "string"
+          }
         },
         "label": {
           "type": "string",
@@ -420,13 +587,20 @@
     "settings": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema_version", "fields"],
+      "required": [
+        "schema_version",
+        "fields"
+      ],
       "properties": {
-        "schema_version": {"const": 1},
+        "schema_version": {
+          "const": 1
+        },
         "fields": {
           "type": "array",
           "maxItems": 64,
-          "items": {"$ref": "#/$defs/field"}
+          "items": {
+            "$ref": "#/$defs/field"
+          }
         }
       }
     },
@@ -434,33 +608,76 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "builtin_type": {"type": "string", "minLength": 1},
-        "plugin_id": {"type": "string", "minLength": 1},
-        "node_id": {"type": "string", "minLength": 1},
-        "category": {"enum": ["source", "transform", "analyze", "output", "control"]}
+        "builtin_type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "plugin_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "node_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "category": {
+          "enum": [
+            "source",
+            "transform",
+            "analyze",
+            "output",
+            "control"
+          ]
+        }
       },
       "oneOf": [
-        {"required": ["builtin_type"], "maxProperties": 1},
-        {"required": ["plugin_id", "node_id"], "maxProperties": 2},
-        {"required": ["category"], "maxProperties": 1}
+        {
+          "required": [
+            "builtin_type"
+          ],
+          "maxProperties": 1
+        },
+        {
+          "required": [
+            "plugin_id",
+            "node_id"
+          ],
+          "maxProperties": 2
+        },
+        {
+          "required": [
+            "category"
+          ],
+          "maxProperties": 1
+        }
       ]
     },
     "connectionRules": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "upstream": {"$ref": "#/$defs/connectionDirection"},
-        "downstream": {"$ref": "#/$defs/connectionDirection"}
+        "upstream": {
+          "$ref": "#/$defs/connectionDirection"
+        },
+        "downstream": {
+          "$ref": "#/$defs/connectionDirection"
+        }
       }
     },
     "connectionDirection": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["deny"],
+      "required": [
+        "deny"
+      ],
       "properties": {
         "deny": {
-          "type": "array", "maxItems": 64, "uniqueItems": true,
-          "items": {"$ref": "#/$defs/connectionSelector"}
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/connectionSelector"
+          }
         }
       }
     },
@@ -478,7 +695,11 @@
       "properties": {
         "id": {
           "type": "string",
-          "pattern": "^[A-Za-z][A-Za-z0-9_.-]*$"
+          "pattern": "^[A-Za-z][A-Za-z0-9_.-]*$",
+          "not": {
+            "pattern": "[\u0000-\u001f]",
+            "type": "string"
+          }
         },
         "name": {
           "type": "string",
@@ -513,7 +734,11 @@
         },
         "input_types": {
           "type": "array",
-          "default": ["video", "audio", "image"],
+          "default": [
+            "video",
+            "audio",
+            "image"
+          ],
           "minItems": 1,
           "maxItems": 3,
           "uniqueItems": true,
@@ -544,14 +769,27 @@
         },
         "default_color": {
           "type": "string",
-          "pattern": "^#[0-9A-Fa-f]{6}$"
+          "pattern": "^#[0-9A-Fa-f]{6}$",
+          "not": {
+            "pattern": "[\u0000-\u001f]",
+            "type": "string"
+          }
         },
         "output_policy": {
-          "enum": ["required", "optional"],
+          "enum": [
+            "required",
+            "optional"
+          ],
           "default": "required"
         },
         "category": {
-          "enum": ["source", "transform", "analyze", "output", "control"],
+          "enum": [
+            "source",
+            "transform",
+            "analyze",
+            "output",
+            "control"
+          ],
           "default": "transform"
         },
         "connection_rules": {

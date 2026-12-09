@@ -17,6 +17,8 @@ import 'package:provider/provider.dart';
 import '../app.dart' show wallpaperImageProvider;
 import '../models/models.dart';
 import '../platform/app_platform.dart';
+import '../plugins/plugin_language_pack.dart';
+import '../plugins/plugin_manager.dart' show InstalledPlugin;
 import '../providers/app_state.dart';
 import '../services/ai_model_discovery.dart';
 import '../services/ai_settings_validation.dart';
@@ -43,13 +45,16 @@ import '../theme/settings_typography.dart';
 import '../widgets/adaptive_top_bar.dart';
 import '../widgets/app_alert_dialog.dart';
 import '../widgets/app_card.dart';
+import '../widgets/app_icon.dart';
 import '../widgets/app_search_field.dart';
 import '../widgets/app_slider.dart';
 import '../widgets/cache_cleanup_dialog.dart';
+import '../widgets/extension_import_panel.dart';
 import '../widgets/ffmpeg_status_panel.dart';
 import '../widgets/fluid_cloud_diagnostics.dart';
 import '../widgets/font_picker.dart';
 import '../widgets/glass_panel.dart';
+import '../widgets/icon_pack_settings.dart';
 import '../widgets/install_dialog.dart';
 import '../widgets/masonry_grid.dart';
 import '../widgets/mobile_glass_pill.dart';
@@ -74,6 +79,7 @@ import 'ai_settings_mobile.dart';
 import 'credits_page.dart';
 import 'keybinding_page.dart';
 import 'log_page.dart';
+import 'plugins_page.dart';
 import 'settings_search.dart';
 
 final _s = Platform.pathSeparator;
@@ -453,7 +459,7 @@ class _SettingsPageState extends State<SettingsPage> {
       child: LayoutBuilder(
         builder: (context, constraints) => Row(
           children: [
-            Icon(sec.icon, size: 13, color: scheme.primary),
+            AppIcon(sec.icon, size: 13, color: scheme.primary),
             const SizedBox(width: 6),
             Expanded(
               child: Column(
@@ -524,14 +530,14 @@ class _SettingsPageState extends State<SettingsPage> {
               IconButton(
                 key: ValueKey('settings-search-locate-${c.id}'),
                 tooltip: s.isZh ? '定位' : 'Locate',
-                icon: const Icon(Icons.my_location, size: 16),
+                icon: const AppIcon(Icons.my_location, size: 16),
                 onPressed: () => _jumpToCard(c.id),
               )
             else
               TextButton.icon(
                 key: ValueKey('settings-search-locate-${c.id}'),
                 onPressed: () => _jumpToCard(c.id),
-                icon: const Icon(Icons.my_location, size: 13),
+                icon: const AppIcon(Icons.my_location, size: 13),
                 label: Text(
                   s.isZh ? '定位' : 'Locate',
                   style: const TextStyle(fontSize: 11),
@@ -621,6 +627,25 @@ class _SettingsPageState extends State<SettingsPage> {
           ],
           build: _buildLanguage,
         ),
+        _CardDef(
+          id: 'extension_imports',
+          title: (s) => s.extensionImports,
+          icon: Icons.extension_outlined,
+          keywords: [
+            '插件',
+            '扩展',
+            '导入',
+            'api',
+            'skill',
+            'agent',
+            '技能包',
+            'import',
+            'extension',
+            'language pack',
+            '语言包',
+          ],
+          build: _buildExtensionImports,
+        ),
       ],
     ),
     _SectionDef(
@@ -667,6 +692,22 @@ class _SettingsPageState extends State<SettingsPage> {
             'button',
           ],
           build: _buildTheme,
+        ),
+        _CardDef(
+          id: 'icon_packs',
+          title: (s) => s.iconPacks,
+          icon: Icons.widgets_outlined,
+          keywords: [
+            '图标',
+            '图标包',
+            '插件',
+            '导入',
+            'icon',
+            'icons',
+            'pack',
+            'import',
+          ],
+          build: _buildIconPacks,
         ),
         _CardDef(
           id: 'background',
@@ -1446,7 +1487,6 @@ class _SettingsPageState extends State<SettingsPage> {
                           searching,
                           scheme,
                           state,
-                          maxHeight: math.min(320, constraints.maxHeight * .4),
                         )
                       else
                         _buildSectionNav(
@@ -1605,7 +1645,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                     ? MainAxisAlignment.center
                                     : MainAxisAlignment.start,
                                 children: [
-                                  Icon(
+                                  AppIcon(
                                     _sectionNavCollapsed
                                         ? Icons.chevron_right
                                         : Icons.chevron_left,
@@ -1733,7 +1773,6 @@ class _SettingsPageState extends State<SettingsPage> {
     ColorScheme scheme, {
     bool collapsed = false,
     Axis direction = Axis.vertical,
-    bool wrap = false,
     required List<Size> itemSizes,
   }) {
     final counts = <String, int>{
@@ -1750,42 +1789,12 @@ class _SettingsPageState extends State<SettingsPage> {
       0.0,
       (offset, size) => offset + size.width + 6,
     );
-    if (wrap) {
-      return Wrap(
-        spacing: 6,
-        runSpacing: 6,
-        children: [
-          for (var i = 0; i < _sections.length; i++)
-            SizedBox(
-              width: itemSizes[i].width,
-              height: itemSizes[i].height,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  if (i == index)
-                    const IgnorePointer(
-                      child: SelectionHighlight(
-                        key: ValueKey('settings_section_selection'),
-                      ),
-                    ),
-                  _navItem(
-                    _sections[i],
-                    searching,
-                    counts[_sections[i].id] ?? 0,
-                    scheme,
-                  ),
-                ],
-              ),
-            ),
-        ],
-      );
-    }
     final rows = [
       for (var i = 0; i < _sections.length; i++)
         Padding(
-          padding: EdgeInsets.only(
+          padding: EdgeInsetsDirectional.only(
             bottom: vertical ? 2 : 0,
-            right: vertical ? 0 : 6,
+            end: vertical ? 0 : 6,
           ),
           child: SizedBox(
             height: itemSizes[i].height,
@@ -1847,7 +1856,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final title = sec.title(
       AppStrings.of(context.read<AppState>().config.language),
     );
-    final icon = Icon(
+    final icon = AppIcon(
       sec.icon,
       key: ValueKey('${sec.id}_$selected'),
       size: 17,
@@ -1931,33 +1940,58 @@ class _SettingsPageState extends State<SettingsPage> {
     List<(_SectionDef, List<_CardDef>)> hitsBySection,
     bool searching,
     ColorScheme scheme,
-    AppState state, {
-    required double maxHeight,
-  }) {
+    AppState state,
+  ) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final sizes = _sectionNavItemSizes(
-          maxWidth: math.max(1, math.min(320, constraints.maxWidth - 24)),
+          maxWidth: math.max(1, constraints.maxWidth - 24),
           horizontal: true,
         );
-        // Normal labels wrap into complete targets. Large text and short
-        // windows scroll vertically, leaving room to use the settings pane.
-        return ConstrainedBox(
+        // Keep one readable row at every compact width. Scrolling the category
+        // strip leaves the settings pane usable in short windows and large text.
+        final selected = _selectedSection;
+        final index = _sections.indexWhere((section) => section.id == selected);
+        final start = sizes
+            .take(index)
+            .fold(12.0, (offset, size) => offset + size.width + 6);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted ||
+              !_compactNavScroll.hasClients ||
+              selected != _selectedSection) {
+            return;
+          }
+          final position = _compactNavScroll.position;
+          final end = start + sizes[index].width;
+          final target = start < position.pixels
+              ? start - 12
+              : end > position.pixels + position.viewportDimension
+              ? end - position.viewportDimension + 12
+              : position.pixels;
+          final offset = target.clamp(
+            position.minScrollExtent,
+            position.maxScrollExtent,
+          );
+          if ((offset - position.pixels).abs() > 0.5) {
+            _compactNavScroll.jumpTo(offset);
+          }
+        });
+        return SizedBox(
           key: const ValueKey('settings_compact_navigation'),
-          constraints: BoxConstraints(maxHeight: maxHeight),
+          height: sizes.first.height + 16,
           child: Scrollbar(
             controller: _compactNavScroll,
             thumbVisibility: true,
             child: SingleChildScrollView(
               controller: _compactNavScroll,
+              scrollDirection: Axis.horizontal,
               primary: false,
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
               child: _buildSectionNavItems(
                 hitsBySection,
                 searching,
                 scheme,
                 direction: Axis.horizontal,
-                wrap: true,
                 itemSizes: sizes,
               ),
             ),
@@ -1986,31 +2020,47 @@ class _SettingsPageState extends State<SettingsPage> {
             children: [
               // 分区标题行（左侧菜单已高亮当前分区，这里提供上下文）
               Padding(
-                padding: const EdgeInsets.only(left: 4, bottom: 10),
-                child: Row(
-                  children: [
-                    Icon(sec.icon, size: 16, color: scheme.primary),
-                    const SizedBox(width: 7),
-                    Flexible(
-                      child: Text(
-                        sec.title(
-                          AppStrings.of(ctx.read<AppState>().config.language),
-                        ),
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: scheme.onSurface,
-                        ),
+                padding: const EdgeInsetsDirectional.only(start: 4, bottom: 10),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final title = sec.title(
+                      AppStrings.of(state.config.language),
+                    );
+                    final style = TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: scheme.onSurface,
+                    );
+                    final label = TextPainter(
+                      text: TextSpan(
+                        text: title,
+                        style: DefaultTextStyle.of(context).style.merge(style),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Divider(
-                        color: scheme.outlineVariant.withAlpha(70),
-                        height: 1,
-                      ),
-                    ),
-                  ],
+                      textScaler: MediaQuery.textScalerOf(context),
+                      textDirection: Directionality.of(context),
+                    )..layout();
+                    // A decorative rule must not reserve half the title width.
+                    final showRule =
+                        label.width + 16 + 7 + 12 + 48 <= constraints.maxWidth;
+                    label.dispose();
+                    final heading = Text(title, style: style);
+                    return Row(
+                      children: [
+                        AppIcon(sec.icon, size: 16, color: scheme.primary),
+                        const SizedBox(width: 7),
+                        if (showRule) heading else Expanded(child: heading),
+                        if (showRule) ...[
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Divider(
+                              color: scheme.outlineVariant.withAlpha(70),
+                              height: 1,
+                            ),
+                          ),
+                        ],
+                      ],
+                    );
+                  },
                 ),
               ),
               MasonryGrid(
@@ -2060,7 +2110,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   padding: const EdgeInsets.only(left: 4, bottom: 8),
                   child: Row(
                     children: [
-                      Icon(sec.icon, size: 14, color: scheme.primary),
+                      AppIcon(sec.icon, size: 14, color: scheme.primary),
                       const SizedBox(width: 7),
                       Flexible(
                         child: _highlightedSearchText(
@@ -2320,7 +2370,17 @@ class _SettingsPageState extends State<SettingsPage> {
 
     // 语言选项直接在一级菜单展开。
     if (c.id == 'language') {
-      return _mobileLanguageRow(state, scheme, c.icon, highlightedTitle);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _mobileLanguageRow(state, scheme, c.icon, highlightedTitle),
+          TextButton(
+            key: const ValueKey('settings_language_pack_options'),
+            onPressed: () => _pushMobileSubPage(context, title, c.build),
+            child: Text('${s.pluginLanguage} · ${s.manageExtensions}'),
+          ),
+        ],
+      );
     }
 
     // 日志直接进入对应页面，其余选项按需打开确认框或二级页。
@@ -2328,7 +2388,7 @@ class _SettingsPageState extends State<SettingsPage> {
       key: c.id == 'cache' ? const ValueKey('settings-cache-cleanup') : null,
       leading: _miIcon(scheme, c.icon),
       title: highlightedTitle,
-      trailing: Icon(Icons.chevron_right, size: 20, color: scheme.outline),
+      trailing: AppIcon(Icons.chevron_right, size: 20, color: scheme.outline),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
       onTap: () {
         if (c.id == 'logs') {
@@ -2487,7 +2547,7 @@ class _SettingsPageState extends State<SettingsPage> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
+          AppIcon(
             Icons.search_off,
             size: 44,
             color: scheme.outline.withAlpha(140),
@@ -2506,7 +2566,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           const SizedBox(height: 14),
           TextButton.icon(
-            icon: const Icon(Icons.close, size: 15),
+            icon: const AppIcon(Icons.close, size: 15),
             label: Text(s.setClearSearch, style: const TextStyle(fontSize: 12)),
             onPressed: _clearSearch,
           ),
@@ -2538,7 +2598,7 @@ Widget _miIcon(ColorScheme scheme, IconData icon) => Container(
         : scheme.primary.withAlpha(0x28),
     borderRadius: BorderRadius.circular(10),
   ),
-  child: Icon(
+  child: AppIcon(
     icon,
     size: 19,
     color: isMobilePlatform ? scheme.onSurface : scheme.primary,
@@ -2740,7 +2800,7 @@ Widget _subPageEntry(
             ),
             child: Row(
               children: [
-                Icon(icon, size: 15, color: scheme.primary),
+                AppIcon(icon, size: 15, color: scheme.primary),
                 const SizedBox(width: AppDesignTokens.spacing8),
                 Expanded(
                   child: Column(
@@ -2757,7 +2817,7 @@ Widget _subPageEntry(
                     ],
                   ),
                 ),
-                Icon(Icons.chevron_right, size: 18, color: scheme.outline),
+                AppIcon(Icons.chevron_right, size: 18, color: scheme.outline),
               ],
             ),
           ),
@@ -2810,7 +2870,7 @@ Widget _pf(
                   padding: const EdgeInsets.all(AppDesignTokens.spacing12),
                   visualDensity: VisualDensity.standard,
                 ),
-                child: const Icon(Icons.folder_open, size: 16),
+                child: const AppIcon(Icons.folder_open, size: 16),
               ),
             ),
           ],
@@ -2824,7 +2884,7 @@ Widget _pf(
 /// 小号链接（博客/GitHub 等），不再是占满全宽的大按钮。
 Widget _link(String label, String url) => TextButton.icon(
   onPressed: () => openExternalUrl(url),
-  icon: const Icon(Icons.open_in_new, size: 12),
+  icon: const AppIcon(Icons.open_in_new, size: 12),
   label: Text(label, style: const TextStyle(fontSize: 11)),
   style: TextButton.styleFrom(
     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -2894,7 +2954,7 @@ Widget _iosButton({
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(icon, size: 18, color: color),
+          AppIcon(icon, size: 18, color: color),
           const SizedBox(width: 6),
           Flexible(
             child: Text(
@@ -3093,6 +3153,13 @@ Widget _buildTheme(BuildContext ctx, AppState state) {
         ),
         const SizedBox(height: 8),
         _buildThemeAccent(ctx, state),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          key: const ValueKey('settings_import_theme_pack'),
+          onPressed: () => _openExtensionManager(ctx, state),
+          icon: const Icon(Icons.palette_outlined),
+          label: Text(s.manageExtensions),
+        ),
       ]),
       _glass(ctx, state, zh ? '明暗外观' : 'Light and dark', [
         SwitchListTile.adaptive(
@@ -3787,7 +3854,7 @@ class _ThemeBackgroundSectionState extends State<_ThemeBackgroundSection> {
           children: [
             OutlinedButton.icon(
               onPressed: () => _pickBackground(context, state),
-              icon: Icon(
+              icon: AppIcon(
                 hasBg ? Icons.swap_horiz : Icons.add_photo_alternate_outlined,
                 size: 18,
               ),
@@ -3797,7 +3864,7 @@ class _ThemeBackgroundSectionState extends State<_ThemeBackgroundSection> {
               TextButton.icon(
                 onPressed: () =>
                     state.updateConfig((c) => c..backgroundImage = ''),
-                icon: const Icon(Icons.delete_outline, size: 18),
+                icon: const AppIcon(Icons.delete_outline, size: 18),
                 label: Text(s.remove),
                 style: TextButton.styleFrom(foregroundColor: scheme.error),
               ),
@@ -3857,7 +3924,7 @@ class _ThemeBackgroundSectionState extends State<_ThemeBackgroundSection> {
       borderRadius: BorderRadius.circular(10),
       border: Border.all(color: scheme.outlineVariant.withAlpha(70)),
     ),
-    child: Icon(Icons.wallpaper_outlined, size: 22, color: scheme.outline),
+    child: AppIcon(Icons.wallpaper_outlined, size: 22, color: scheme.outline),
   );
 }
 
@@ -3869,7 +3936,7 @@ Widget _buildMobileLogsEntry(BuildContext ctx, AppState state) {
     ListTile(
       dense: true,
       contentPadding: EdgeInsets.zero,
-      leading: Icon(Icons.terminal, color: scheme.primary, size: 22),
+      leading: AppIcon(Icons.terminal, color: scheme.primary, size: 22),
       title: Text(
         s.isZh ? '查看运行日志' : 'View runtime logs',
         style: TextStyle(fontSize: 13, color: scheme.onSurface),
@@ -3882,7 +3949,7 @@ Widget _buildMobileLogsEntry(BuildContext ctx, AppState state) {
           color: scheme.onSurfaceVariant,
         ),
       ),
-      trailing: Icon(Icons.chevron_right, color: scheme.outline),
+      trailing: AppIcon(Icons.chevron_right, color: scheme.outline),
       // LogPage 自带壁纸与安全区顶栏，避免重复包装。
       onTap: () => Navigator.of(ctx).push(
         MaterialPageRoute(
@@ -3923,12 +3990,12 @@ Widget _buildPredictiveBack(BuildContext ctx, AppState state) {
 Widget _languageMenu(AppState state, String label) => OptionMenuBar<String>(
   key: const ValueKey('settings_language_menu'),
   semanticLabel: label,
-  value: state.config.language,
+  value: PluginLanguageRegistry.instance.effectiveLocale(state.config.language),
   expand: true,
   triggerHeight: 48,
   wrapTriggerText: true,
   triggerMaxLines: 2,
-  items: const [OptionItem('zh', '简体中文'), OptionItem('en', 'English')],
+  items: _languageItems(),
   onChanged: (value) => state.updateConfig((c) => c..language = value),
 );
 
@@ -3939,12 +4006,100 @@ Widget _buildLanguage(BuildContext ctx, AppState state) {
       ctx,
       menuKey: const ValueKey('settings_language_menu'),
       label: strings.languageInterface,
-      value: state.config.language,
-      items: const [OptionItem('zh', '简体中文'), OptionItem('en', 'English')],
+      value: PluginLanguageRegistry.instance.effectiveLocale(
+        state.config.language,
+      ),
+      items: _languageItems(),
       onSelected: (value) => state.updateConfig((c) => c..language = value),
+    ),
+    const SizedBox(height: 8),
+    _optionRow<String>(
+      ctx,
+      menuKey: const ValueKey('settings_plugin_language_menu'),
+      label: strings.pluginLanguage,
+      value: state.config.pluginLanguage,
+      items: _pluginLanguageItems(state),
+      onSelected: (value) =>
+          state.updateConfig((c) => c..pluginLanguage = value),
+    ),
+    const SizedBox(height: 12),
+    Text(strings.languagePackHint),
+    const SizedBox(height: 8),
+    OutlinedButton.icon(
+      key: const ValueKey('settings_manage_language_packs'),
+      onPressed: () => _openExtensionManager(ctx, state),
+      icon: const Icon(Icons.extension_outlined),
+      label: Text(strings.manageExtensions),
     ),
   ]);
 }
+
+List<OptionItem<String>> _languageItems() => [
+  for (final entry in PluginLanguageRegistry.instance.options.entries)
+    OptionItem(entry.key, entry.value),
+];
+
+List<OptionItem<String>> _pluginLanguageItems(AppState state) {
+  final strings = AppStrings.of(state.config.language);
+  final locales = <String>{
+    ...PluginLanguageRegistry.instance.options.keys,
+    for (final plugin in state.plugins?.plugins ?? const <InstalledPlugin>[])
+      ...plugin.manifest.supportedLanguages,
+    if (state.config.pluginLanguage.isNotEmpty) state.config.pluginLanguage,
+  };
+  return [
+    OptionItem('', strings.followAppLanguage),
+    for (final locale in locales)
+      OptionItem(
+        locale,
+        PluginLanguageRegistry.instance.options[locale] ?? locale,
+      ),
+  ];
+}
+
+Future<void> _openExtensionManager(BuildContext context, AppState state) async {
+  await Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (routeContext) => ChangeNotifierProvider<AppState>.value(
+        value: state,
+        child: WindowChrome(
+          onBack: () => Navigator.of(routeContext).pop(),
+          child: Scaffold(
+            appBar: isMobilePlatform
+                ? AppBar(
+                    title: Text(
+                      AppStrings.of(state.config.language).navPlugins,
+                    ),
+                  )
+                : null,
+            body: const SafeArea(child: PluginsPage()),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+Widget _buildExtensionImports(BuildContext ctx, AppState state) {
+  final strings = AppStrings.of(state.config.language);
+  return _glass(ctx, state, strings.extensionImports, [
+    const ExtensionImportPanel(),
+    const SizedBox(height: 12),
+    OutlinedButton.icon(
+      key: const ValueKey('settings_manage_extensions'),
+      onPressed: () => _openExtensionManager(ctx, state),
+      icon: const Icon(Icons.extension_outlined),
+      label: Text(strings.manageExtensions),
+    ),
+  ]);
+}
+
+Widget _buildIconPacks(BuildContext ctx, AppState state) => _glass(
+  ctx,
+  state,
+  AppStrings.of(state.config.language).iconPacks,
+  [IconPackSettings(onManagePlugins: () => _openExtensionManager(ctx, state))],
+);
 
 Widget _buildFont(BuildContext ctx, AppState state) {
   final cfg = state.config;
@@ -3959,7 +4114,7 @@ Widget _buildFont(BuildContext ctx, AppState state) {
         dense: true,
         minTileHeight: 48,
         contentPadding: EdgeInsets.zero,
-        leading: Icon(
+        leading: AppIcon(
           Icons.text_fields,
           size: 18,
           applyTextScaling: false,
@@ -3970,7 +4125,7 @@ Widget _buildFont(BuildContext ctx, AppState state) {
           style: TextStyle(fontSize: 13, color: clr),
         ),
         trailing: cfg.fontFamily.isEmpty
-            ? Icon(
+            ? AppIcon(
                 Icons.check_circle,
                 size: 16,
                 applyTextScaling: false,
@@ -3983,7 +4138,7 @@ Widget _buildFont(BuildContext ctx, AppState state) {
         dense: true,
         minTileHeight: 48,
         contentPadding: EdgeInsets.zero,
-        leading: Icon(
+        leading: AppIcon(
           Icons.upload_file_outlined,
           size: 18,
           applyTextScaling: false,
@@ -4004,13 +4159,13 @@ Widget _buildFont(BuildContext ctx, AppState state) {
                 overflow: TextOverflow.ellipsis,
               ),
         trailing: cfg.fontFamily.isNotEmpty
-            ? Icon(
+            ? AppIcon(
                 Icons.check_circle,
                 size: 16,
                 applyTextScaling: false,
                 color: scheme.primary,
               )
-            : Icon(
+            : AppIcon(
                 Icons.chevron_right,
                 size: 16,
                 applyTextScaling: false,
@@ -4058,7 +4213,7 @@ Widget _buildFont(BuildContext ctx, AppState state) {
             tooltip: s.isZh ? '导入字体' : 'Import font',
             constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
             onPressed: () => _pickFont(ctx, state),
-            icon: Icon(
+            icon: AppIcon(
               Icons.upload_file_outlined,
               size: 18,
               applyTextScaling: false,
@@ -4275,7 +4430,7 @@ Widget _buildShortcuts(BuildContext ctx, AppState state) {
     ListTile(
       dense: true,
       contentPadding: EdgeInsets.zero,
-      leading: Icon(Icons.keyboard, size: 20, color: scheme.primary),
+      leading: AppIcon(Icons.keyboard, size: 20, color: scheme.primary),
       title: Text(
         s.isZh ? '快捷键配置' : 'Keyboard Shortcuts',
         style: TextStyle(color: clr, fontSize: 13),
@@ -4286,7 +4441,7 @@ Widget _buildShortcuts(BuildContext ctx, AppState state) {
           color: scheme.onSurfaceVariant,
         ),
       ),
-      trailing: Icon(Icons.chevron_right, size: 18, color: scheme.outline),
+      trailing: AppIcon(Icons.chevron_right, size: 18, color: scheme.outline),
       onTap: () => showKeybindingDialog(ctx, isZh: s.isZh),
     ),
   ]);
@@ -4457,7 +4612,7 @@ Widget _settingsAction(
     mainAxisAlignment: MainAxisAlignment.center,
     children: [
       if (icon != null) ...[
-        Icon(icon, size: 18),
+        AppIcon(icon, size: 18),
         const SizedBox(width: AppDesignTokens.spacing8),
       ],
       Flexible(child: Text(label, textAlign: TextAlign.center)),
@@ -4492,7 +4647,8 @@ Future<void> _sendTestNotification(BuildContext ctx, AppStrings s) async {
     'island' => s.isZh ? '小米超级岛' : 'Xiaomi Super Island',
     'fluidcloud' => s.isZh ? 'OPPO 流体云' : 'OPPO Fluid Cloud',
     'live_update' => 'Android Live Update',
-    'notification' => s.isZh ? '普通通知（自动选路）' : 'standard notification (automatic routing)',
+    'notification' =>
+      s.isZh ? '普通通知（自动选路）' : 'standard notification (automatic routing)',
     _ => null,
   };
   if (route != null) {
@@ -4599,7 +4755,7 @@ class _NotificationHealthTileState extends State<_NotificationHealthTile>
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(icon, size: 18, color: scheme.onSurfaceVariant),
+            AppIcon(icon, size: 18, color: scheme.onSurfaceVariant),
             const SizedBox(width: AppDesignTokens.spacing8),
             Expanded(
               child: Column(
@@ -4623,7 +4779,7 @@ class _NotificationHealthTileState extends State<_NotificationHealthTile>
                 ],
               ),
             ),
-            Icon(
+            AppIcon(
               good ? Icons.check_circle_outline : Icons.error_outline,
               size: 18,
               color: color,
@@ -4841,7 +4997,7 @@ Widget _buildDisplay(BuildContext ctx, AppState state) {
           padding: const EdgeInsets.only(top: 6),
           child: Row(
             children: [
-              Icon(Icons.speed_outlined, size: 14, color: scheme.primary),
+              AppIcon(Icons.speed_outlined, size: 14, color: scheme.primary),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
@@ -5030,7 +5186,7 @@ Widget _buildDebug(BuildContext ctx, AppState state) {
     Align(
       alignment: AlignmentDirectional.centerEnd,
       child: TextButton.icon(
-        icon: const Icon(Icons.receipt_long_outlined),
+        icon: const AppIcon(Icons.receipt_long_outlined),
         label: Text(s.isZh ? '查看日志' : 'Open logs'),
         onPressed: () => Navigator.of(ctx).push(
           MaterialPageRoute(
@@ -5165,7 +5321,7 @@ Future<void> _resetNodeUsage(
         : null,
     builder: (dialogContext) => AppAlertDialog(
       scrollable: true,
-      icon: const Icon(Icons.restart_alt),
+      icon: const AppIcon(Icons.restart_alt),
       title: Text(zh ? '重置节点使用频次？' : 'Reset node usage frequency?'),
       content: Text(
         zh
@@ -5208,7 +5364,7 @@ Widget _buildCache(BuildContext ctx, AppState state) {
       child: OutlinedButton.icon(
         key: const ValueKey('settings-cache-cleanup'),
         onPressed: () => _clearCache(ctx, state, s),
-        icon: const Icon(Icons.cleaning_services_outlined, size: 20),
+        icon: const AppIcon(Icons.cleaning_services_outlined, size: 20),
         label: Text(
           s.isZh ? '清理存储空间' : 'Clean up storage',
           textAlign: TextAlign.center,
@@ -5277,7 +5433,7 @@ Widget _buildAbout(BuildContext ctx, AppState state) {
               width: iconSize,
               height: iconSize,
               fit: BoxFit.cover,
-              errorBuilder: (_, _, _) => Icon(
+              errorBuilder: (_, _, _) => AppIcon(
                 Icons.play_circle_fill,
                 size: iconSize,
                 color: scheme.primary,
@@ -5314,7 +5470,11 @@ Widget _buildAbout(BuildContext ctx, AppState state) {
           ListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.info_outline, size: 20, color: scheme.primary),
+            leading: AppIcon(
+              Icons.info_outline,
+              size: 20,
+              color: scheme.primary,
+            ),
             title: Text(
               s.aboutVersion,
               style: TextStyle(fontSize: 13, color: scheme.onSurface),
@@ -5331,7 +5491,7 @@ Widget _buildAbout(BuildContext ctx, AppState state) {
           ListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            leading: Icon(
+            leading: AppIcon(
               Icons.event_outlined,
               size: 20,
               color: scheme.primary,
@@ -5356,12 +5516,12 @@ Widget _buildAbout(BuildContext ctx, AppState state) {
           ListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.code, size: 20, color: scheme.primary),
+            leading: AppIcon(Icons.code, size: 20, color: scheme.primary),
             title: Text(
               s.aboutGithub,
               style: TextStyle(fontSize: 13, color: scheme.onSurface),
             ),
-            trailing: const Icon(Icons.open_in_new, size: 16),
+            trailing: const AppIcon(Icons.open_in_new, size: 16),
             onTap: () => openExternalUrl(
               'https://github.com/lvbaoshigao/FFmpeg_plus_plus',
             ),
@@ -5369,7 +5529,7 @@ Widget _buildAbout(BuildContext ctx, AppState state) {
           ListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            leading: Icon(
+            leading: AppIcon(
               Icons.article_outlined,
               size: 20,
               color: scheme.primary,
@@ -5378,14 +5538,14 @@ Widget _buildAbout(BuildContext ctx, AppState state) {
               s.aboutBlog,
               style: TextStyle(fontSize: 13, color: scheme.onSurface),
             ),
-            trailing: const Icon(Icons.open_in_new, size: 16),
+            trailing: const AppIcon(Icons.open_in_new, size: 16),
             onTap: () => openExternalUrl('https://blog-clstone.netlify.app/'),
           ),
 
           ListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            leading: Icon(
+            leading: AppIcon(
               Icons.favorite_outline,
               size: 20,
               color: scheme.primary,
@@ -5394,14 +5554,14 @@ Widget _buildAbout(BuildContext ctx, AppState state) {
               s.aboutReferences,
               style: TextStyle(fontSize: 13, color: scheme.onSurface),
             ),
-            trailing: const Icon(Icons.chevron_right, size: 18),
+            trailing: const AppIcon(Icons.chevron_right, size: 18),
             onTap: () => _openCredits(ctx),
           ),
           // 广告入口（三级页面）：当前没有广告投放 → 页面显示「哦先生目前并没有放广告」空状态
           ListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            leading: Icon(
+            leading: AppIcon(
               Icons.campaign_outlined,
               size: 20,
               color: scheme.primary,
@@ -5416,7 +5576,7 @@ Widget _buildAbout(BuildContext ctx, AppState state) {
                 color: scheme.onSurfaceVariant,
               ),
             ),
-            trailing: const Icon(Icons.chevron_right, size: 18),
+            trailing: const AppIcon(Icons.chevron_right, size: 18),
             onTap: () => _openAds(ctx),
           ),
         ])
@@ -5636,7 +5796,7 @@ class _AboutActionButton extends StatelessWidget {
                     color: scheme.primary,
                     semanticsLabel: title,
                   )
-                : Icon(icon, size: 20, color: scheme.primary),
+                : AppIcon(icon, size: 20, color: scheme.primary),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -5662,7 +5822,7 @@ class _AboutActionButton extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          Icon(
+          AppIcon(
             primary ? Icons.arrow_forward_rounded : Icons.chevron_right_rounded,
             size: 18,
             color: scheme.onSurfaceVariant,
@@ -6369,7 +6529,7 @@ void _showUpdateDialog(
         : null,
     builder: (dCtx) => AppAlertDialog(
       scrollable: true,
-      icon: Icon(Icons.system_update, color: scheme.primary, size: 32),
+      icon: AppIcon(Icons.system_update, color: scheme.primary, size: 32),
       title: Text(s.updateAvailable, style: TextStyle(color: scheme.onSurface)),
       content: SizedBox(
         width: 420,
@@ -6387,7 +6547,7 @@ void _showUpdateDialog(
               const SizedBox(height: 8),
               Row(
                 children: [
-                  Icon(Icons.key, size: 14, color: scheme.primary),
+                  AppIcon(Icons.key, size: 14, color: scheme.primary),
                   const SizedBox(width: 4),
                   Text(
                     s.isZh ? '提取密码: ' : 'Password: ',
@@ -6748,7 +6908,7 @@ class _FfmpegCardState extends State<_FfmpegCard> {
       builder: (ctx) {
         final s = Theme.of(ctx).colorScheme;
         return AppAlertDialog(
-          icon: Icon(Icons.delete_forever, color: s.error, size: 32),
+          icon: AppIcon(Icons.delete_forever, color: s.error, size: 32),
           title: Text(isZh ? '删除 FFmpeg' : 'Delete FFmpeg'),
           content: Text(
             isZh

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile the freestanding C example and make a deterministic .fppplugin ZIP.
+"""Build validated WASM or data-only plugins as deterministic .fppplugin ZIPs.
 
 Python 3.9+ standard library only; no shell invocation or automatic downloads.
 The runtime/manager remain authoritative for ABI, permission and schema checks.
@@ -10,6 +10,7 @@ import os
 import re
 from pathlib import Path, PurePosixPath
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -19,7 +20,144 @@ SDK_ROOT = Path(__file__).resolve().parents[1]
 
 
 def compact(value):
-    return json.dumps(value, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+def normalize_locale(value):
+    """Match the host normalizePluginLocale (including script/region casing)."""
+    if (not isinstance(value, str) or len(value) > 63 or
+            not re.fullmatch(r"[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*", value)):
+        raise ValueError("invalid locale tag")
+    parts = value.replace("_", "-").split("-")
+    return "-".join([parts[0].lower()] + [
+        part.title() if len(part) == 4 and part.isalpha() else
+        part.upper() if len(part) == 2 and part.isalpha() else part.lower()
+        for part in parts[1:]])
+
+
+def _text(value, label, max_chars=None, max_bytes=None, allow_empty=False, controls=False):
+    if not isinstance(value, str) or "\0" in value or (not allow_empty and not value.strip()):
+        raise ValueError(label + " must contain valid text")
+    if controls and any(ord(char) < 32 or ord(char) == 127 for char in value):
+        raise ValueError(label + " must not contain control characters")
+    if max_chars is not None and len(value.encode("utf-16-le")) // 2 > max_chars:
+        raise ValueError(label + " is too long")
+    if max_bytes is not None and len(value.encode("utf-8")) > max_bytes:
+        raise ValueError(label + " exceeds its UTF-8 byte budget")
+    return value
+
+
+def _envelope(value, kind, fields):
+    if (not isinstance(value, dict) or set(value) - set(fields) or value.get("kind") != kind or
+            type(value.get("schema_version")) is not int or value["schema_version"] != 1):
+        raise ValueError("invalid " + kind + " envelope")
+
+
+def _localized_name(value, label):
+    if isinstance(value, str):
+        return _text(value, label, max_chars=120, controls=True)
+    if not isinstance(value, dict) or not 1 <= len(value) <= 32:
+        raise ValueError(label + " must be text or a map of 1..32 locales")
+    result = {}
+    for locale, text in value.items():
+        normalized = normalize_locale(locale)
+        if normalized in result:
+            raise ValueError(label + " contains duplicate locale tags")
+        result[normalized] = _text(text, label, max_chars=120, controls=True)
+    return result
+
+
+def validate_language_pack(pack):
+    _envelope(pack, "ffmpegpp.language", ("kind", "schema_version", "locale", "name", "fallback", "direction", "strings"))
+    pack["locale"] = normalize_locale(pack.get("locale"))
+    _text(pack.get("name"), "language name", max_chars=120)
+    if pack.get("fallback", "en") not in ("en", "zh") or pack.get("direction", "ltr") not in ("ltr", "rtl"):
+        raise ValueError("invalid language fallback or direction")
+    strings = pack.get("strings")
+    if not isinstance(strings, dict) or not 1 <= len(strings) <= 4096:
+        raise ValueError("language strings must contain 1..4096 entries")
+    for key, text in strings.items():
+        if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,127}", key):
+            raise ValueError("invalid language strings key")
+        _text(text, "language strings." + key, max_chars=8192, allow_empty=True)
+    if len(compact(strings).encode("utf-8")) > 192 * 1024:
+        raise ValueError("language strings exceed 192 KiB UTF-8 JSON")
+
+
+def validate_icon_pack(pack):
+    _envelope(pack, "ffmpegpp.icon-pack", ("kind", "schema_version", "id", "name", "icons"))
+    identity = pack.get("id")
+    if not isinstance(identity, str) or len(identity) > 64 or not re.fullmatch(r"[a-z][a-z0-9_-]*", identity):
+        raise ValueError("invalid icon pack id")
+    pack["name"] = _localized_name(pack.get("name"), "icon pack name")
+    icons = pack.get("icons")
+    if not isinstance(icons, dict) or not 1 <= len(icons) <= 128:
+        raise ValueError("icon pack must contain 1..128 icons")
+    for key, path in icons.items():
+        if not isinstance(key, str) or len(key) > 64 or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", key):
+            raise ValueError("icon keys must be Tabler filenames without .svg")
+        _package_path(path, "icon pack asset")
+        if PurePosixPath(path).suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
+            raise ValueError("icon packs support PNG, JPEG and WebP only")
+
+
+def validate_skill_pack(pack):
+    _envelope(pack, "ffmpegpp.agent-skills", ("kind", "schema_version", "id", "name", "skills"))
+    def identifier(value):
+        _text(value, "skill id", max_bytes=128)
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:-]*", value):
+            raise ValueError("invalid skill id")
+    identifier(pack.get("id"))
+    _text(pack.get("name"), "skill pack name", max_bytes=256)
+    skills = pack.get("skills")
+    if not isinstance(skills, list) or not 1 <= len(skills) <= 32:
+        raise ValueError("skill pack must contain 1..32 skills")
+    seen = set()
+    total = 0
+    for skill in skills:
+        if not isinstance(skill, dict) or set(skill) - {"id", "name", "description", "instructions"}:
+            raise ValueError("invalid skill fields (enabled is host-owned)")
+        identifier(skill.get("id"))
+        if skill["id"] in seen:
+            raise ValueError("duplicate skill id")
+        seen.add(skill["id"])
+        _text(skill.get("name"), "skill name", max_bytes=256)
+        _text(skill.get("description", ""), "skill description", max_bytes=4096, allow_empty=True)
+        _text(skill.get("instructions"), "skill instructions", max_bytes=32 * 1024)
+        total += len(skill["instructions"].encode("utf-8"))
+    if total > 128 * 1024:
+        raise ValueError("skill instructions exceed 128 KiB total")
+
+
+def validate_contributions(manifest):
+    for key in ("themes", "ai_configs", "language_packs", "icon_packs", "skill_packs"):
+        values = manifest.get(key, [])
+        if not isinstance(values, list) or len(values) > 64 or any(not isinstance(value, dict) for value in values):
+            raise ValueError(key + " must contain at most 64 objects")
+    if "languages" in manifest:
+        locales = manifest["languages"]
+        if not isinstance(locales, list) or len(locales) > 32:
+            raise ValueError("languages must contain at most 32 locale tags")
+        normalized = [normalize_locale(locale) for locale in locales]
+        if len(set(normalized)) != len(normalized):
+            raise ValueError("duplicate declared language")
+        manifest["languages"] = normalized
+    for pack in manifest.get("language_packs", []):
+        validate_language_pack(pack)
+    for pack in manifest.get("icon_packs", []):
+        validate_icon_pack(pack)
+    for pack in manifest.get("skill_packs", []):
+        validate_skill_pack(pack)
+    capabilities = manifest.get("required_capabilities", [])
+    if (not isinstance(capabilities, list) or len(capabilities) > 32 or
+            any(not isinstance(capability, str) or len(capability) > 128 or
+                not re.fullmatch(r"[a-z][a-z0-9_]*\.v[1-9][0-9]*", capability) for capability in capabilities) or
+            len(set(capabilities)) != len(capabilities)):
+        raise ValueError("invalid required_capabilities")
+    for key, capability in (("languages", "plugin_languages.v1"), ("language_packs", "language_packs.v1"),
+                            ("icon_packs", "icon_packs.v1"), ("skill_packs", "agent_skills.v1")):
+        if manifest.get(key) and capability not in capabilities:
+            raise ValueError(key + " requires required_capabilities: " + capability)
 
 
 def validate_localizations(value, field_limits, where):
@@ -54,6 +192,27 @@ def _package_path(value, label):
     return value
 
 
+def _asset_references(manifest):
+    references = []
+    icon = manifest["Basic_info"].get("Icon")
+    if icon is not None:
+        references.append(("Icon", _package_path(icon, "Icon"), "cover"))
+    for theme in manifest.get("themes", []):
+        if "wallpaper" not in theme:
+            continue
+        wallpaper = theme["wallpaper"]
+        if not isinstance(wallpaper, dict) or set(wallpaper) != {"path"}:
+            raise ValueError("theme wallpaper must contain only path")
+        path = _package_path(wallpaper["path"], "wallpaper")
+        if PurePosixPath(path).suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
+            raise ValueError("wallpaper must use PNG, JPEG or WebP")
+        references.append(("wallpaper", path, "wallpaper"))
+    for pack in manifest.get("icon_packs", []):
+        for key, path in pack["icons"].items():
+            references.append(("icon " + key, _package_path(path, "icon pack asset"), "glyph"))
+    return references
+
+
 def _validate_package_paths(manifest):
     paths = [("manifest", "manifest.json")]
     if manifest.get("module") is not None:
@@ -61,18 +220,29 @@ def _validate_package_paths(manifest):
         if not module.endswith(".wasm"):
             raise ValueError("module must name a .wasm file")
         paths.append(("module", module))
-    icon = manifest["Basic_info"].get("Icon")
-    if icon is not None:
-        paths.append(("Icon", _package_path(icon, "Icon")))
-    for index, (label, path) in enumerate(paths):
+    paths.extend((label, path) for label, path, _ in _asset_references(manifest))
+    seen = {}
+    for label, path in paths:
         key = path.casefold()
-        for other_label, other_path in paths[:index]:
-            other_key = other_path.casefold()
-            if key == other_key or key.startswith(other_key + "/") or other_key.startswith(key + "/"):
-                raise ValueError(label + " and " + other_label + " package paths conflict")
+        if key in seen:
+            other_label, other_path = seen[key]
+            if path == other_path and label not in ("module", "manifest") and other_label not in ("module", "manifest"):
+                continue  # Several contributions may deliberately share one exact asset path.
+            raise ValueError(label + " and " + other_label + " package paths conflict")
+        seen[key] = (label, path)
+        if len(seen) > 256:
+            raise ValueError("package exceeds 256 entries")
+    for key, (label, _) in seen.items():
+        parts = key.split("/")
+        for index in range(1, len(parts)):
+            parent = "/".join(parts[:index])
+            if parent in seen:
+                raise ValueError(label + " and " + seen[parent][0] + " package paths conflict")
 
 
 def read_manifest(path):
+    if Path(path).stat().st_size > 256 * 1024:
+        raise ValueError("manifest exceeds 256 KiB")
     with Path(path).open(encoding="utf-8") as stream:
         manifest = json.load(stream)
     if not isinstance(manifest, dict):
@@ -113,10 +283,13 @@ def read_manifest(path):
     if not isinstance(manifest.get("id"), str) or not isinstance(manifest.get("app_version"), str):
         raise ValueError("id and app_version must be strings")
     module = manifest.get("module")
+    validate_contributions(manifest)
     _validate_package_paths(manifest)
     if manifest.get("Node_info") and not module:
         raise ValueError("nodes require a WASM module")
-    compact(manifest)  # Reject NaN/Infinity even though Python's JSON parser accepts them.
+    # Reject NaN/Infinity and enforce the same compact UTF-8 JSON budget as the host.
+    if len(compact(manifest).encode("utf-8")) > 256 * 1024:
+        raise ValueError("manifest exceeds 256 KiB")
     return manifest
 
 
@@ -201,8 +374,132 @@ def read_icon(example, manifest):
     return data
 
 
-def package_bytes(manifest, wasm=None, icon_bytes=None):
+def image_dimensions(path, data):
+    """Bounded container/header checks; the host still fully decodes each image."""
+    suffix = PurePosixPath(path).suffix.lower()
+    if suffix == ".png" and data.startswith(b"\x89PNG\r\n\x1a\n"):
+        import zlib
+        position = 8
+        dimensions = None
+        pixels = False
+        ended = False
+        while position + 12 <= len(data):
+            length = int.from_bytes(data[position:position + 4], "big")
+            kind = data[position + 4:position + 8]
+            end = position + 12 + length
+            if end > len(data):
+                raise ValueError("truncated PNG chunk")
+            payload = data[position + 8:end - 4]
+            if zlib.crc32(kind + payload) != int.from_bytes(data[end - 4:end], "big"):
+                raise ValueError("invalid PNG checksum")
+            if dimensions is None:
+                if kind != b"IHDR" or length != 13:
+                    raise ValueError("PNG must start with IHDR")
+                dimensions = struct.unpack(">II", payload[:8])
+            if kind == b"acTL":
+                raise ValueError("animated package images are not supported")
+            if kind == b"IDAT":
+                pixels = True
+            if kind == b"IEND":
+                ended = length == 0 and end == len(data)
+                break
+            position = end
+        if dimensions is not None and pixels and ended:
+            return dimensions
+    elif suffix in (".jpg", ".jpeg") and data.startswith(b"\xff\xd8\xff") and data.endswith(b"\xff\xd9"):
+        position = 2
+        while position + 4 <= len(data):
+            if data[position] != 0xff:
+                break
+            while position < len(data) and data[position] == 0xff:
+                position += 1
+            if position >= len(data):
+                break
+            marker = data[position]
+            position += 1
+            if marker in (0xd8, 0x01) or 0xd0 <= marker <= 0xd7:
+                continue
+            length = int.from_bytes(data[position:position + 2], "big")
+            if length < 2 or position + length > len(data):
+                break
+            if marker in (0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf) and length >= 8:
+                height, width = struct.unpack(">HH", data[position + 3:position + 7])
+                return width, height
+            if marker == 0xda:
+                break
+            position += length
+    elif suffix == ".webp" and len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        if int.from_bytes(data[4:8], "little") + 8 != len(data):
+            raise ValueError("invalid WebP RIFF length")
+        position = 12
+        dimensions = None
+        pixels = False
+        while position + 8 <= len(data):
+            kind = data[position:position + 4]
+            length = int.from_bytes(data[position + 4:position + 8], "little")
+            end = position + 8 + length
+            if end > len(data):
+                raise ValueError("truncated WebP chunk")
+            payload = data[position + 8:end]
+            if kind in (b"ANIM", b"ANMF") or (kind == b"VP8X" and payload and payload[0] & 2):
+                raise ValueError("animated package images are not supported")
+            if kind == b"VP8X" and length == 10:
+                dimensions = (int.from_bytes(payload[4:7], "little") + 1,
+                              int.from_bytes(payload[7:10], "little") + 1)
+            elif kind == b"VP8L" and length >= 5 and payload[0] == 0x2f:
+                bits = int.from_bytes(payload[1:5], "little")
+                dimensions = dimensions or ((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1)
+                pixels = True
+            elif kind == b"VP8 " and length >= 10 and payload[3:6] == b"\x9d\x01\x2a":
+                dimensions = dimensions or (int.from_bytes(payload[6:8], "little") & 0x3fff,
+                                            int.from_bytes(payload[8:10], "little") & 0x3fff)
+                pixels = True
+            position = end + (length & 1)
+        if dimensions is not None and pixels and position == len(data):
+            return dimensions
+    raise ValueError("invalid or unsupported image container: " + path)
+
+
+def _validate_resources(manifest, resources):
+    expected = {path for _, path, _ in _asset_references(manifest)}
+    if set(resources) != expected:
+        raise ValueError("package resources must match declared assets (missing or extra asset)")
+    for label, path, kind in _asset_references(manifest):
+        data = resources[path]
+        maximum = 8 * 1024 * 1024 if kind == "wallpaper" else 512 * 1024
+        if not isinstance(data, bytes) or not data or len(data) > maximum:
+            raise ValueError(label + " asset is empty or exceeds its byte budget")
+        if kind == "cover":
+            if not valid_icon_bytes(path, data):
+                raise ValueError("invalid plugin cover icon")
+            continue
+        width, height = image_dimensions(path, data)
+        if width <= 0 or height <= 0 or (kind == "glyph" and (width > 1024 or height > 1024)):
+            raise ValueError(label + " dimensions must be 1..1024 pixels")
+        if kind == "wallpaper" and width * height > 32 * 1024 * 1024:
+            raise ValueError("wallpaper exceeds 32 megapixels")
+    for pack in manifest.get("icon_packs", []):
+        if sum(len(resources[path]) for path in pack["icons"].values()) > 4 * 1024 * 1024:
+            raise ValueError("icon pack exceeds 4 MiB (counted per icon entry)")
+
+
+def read_resources(example, manifest):
+    resources = {}
+    for label, path, kind in _asset_references(manifest):
+        if path in resources:
+            continue
+        source = _relative_file(example, path, label)
+        maximum = 8 * 1024 * 1024 if kind == "wallpaper" else 512 * 1024
+        if source.stat().st_size <= 0 or source.stat().st_size > maximum:
+            raise ValueError(label + " asset is empty or exceeds its byte budget")
+        resources[path] = source.read_bytes()
+    _validate_resources(manifest, resources)
+    return resources
+
+
+def package_bytes(manifest, wasm=None, icon_bytes=None, resources=None):
     import io
+    validate_contributions(manifest)
     _validate_package_paths(manifest)
     output = io.BytesIO()
     entries = {"manifest.json": (compact(manifest) + "\n").encode("utf-8")}
@@ -211,12 +508,19 @@ def package_bytes(manifest, wasm=None, icon_bytes=None):
             raise ValueError("compiled module is missing or is not WebAssembly version 1")
         entries[manifest["module"]] = wasm
     icon = manifest["Basic_info"].get("Icon")
-    if icon is not None:
-        if icon in entries or not valid_icon_bytes(icon, icon_bytes):
-            raise ValueError("declared icon is missing, invalid, or exceeds 512 KiB")
-        entries[icon] = icon_bytes
-    elif icon_bytes is not None:
-        raise ValueError("icon bytes supplied without a manifest icon path")
+    assets = dict(resources or {})
+    if icon_bytes is not None:
+        if icon is None or (icon in assets and assets[icon] != icon_bytes):
+            raise ValueError("icon bytes supplied without a matching manifest icon path")
+        assets[icon] = icon_bytes
+    _validate_resources(manifest, assets)
+    entries.update(assets)
+    if len(entries["manifest.json"]) > 256 * 1024:
+        raise ValueError("manifest exceeds 256 KiB")
+    if len(entries) > 256 or sum(len(data) for data in entries.values()) > 32 * 1024 * 1024:
+        raise ValueError("package exceeds 256 entries or 32 MiB expanded data")
+    if any(len(data) > 8 * 1024 * 1024 for data in entries.values()):
+        raise ValueError("package file exceeds 8 MiB")
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for name in sorted(entries):
             info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
@@ -224,7 +528,10 @@ def package_bytes(manifest, wasm=None, icon_bytes=None):
             info.create_system = 3
             info.external_attr = 0o100644 << 16
             archive.writestr(info, entries[name])
-    return output.getvalue()
+    data = output.getvalue()
+    if len(data) > 16 * 1024 * 1024:
+        raise ValueError("compressed package exceeds 16 MiB")
+    return data
 
 
 def _relative_file(example, value, label):
@@ -356,10 +663,11 @@ def _atomic_write_files(files):
 def build(example, output, clang=None, wasm_ld=None, emit_wasm=None, self_test=False, fixtures=None,
           sources=None, test_cases=None):
     example = Path(example).expanduser().resolve()
-    manifest_path = (example / "manifest.json").resolve()
+    manifest_path = _relative_file(example, "manifest.json", "manifest")
     manifest = read_manifest(manifest_path)
-    icon_bytes = read_icon(example, manifest)
-    icon_path = example / manifest["Basic_info"]["Icon"] if manifest["Basic_info"].get("Icon") else None
+    resources = read_resources(example, manifest)
+    if not manifest.get("module") and (sources is not None or test_cases is not None):
+        raise ValueError("data-only packages do not accept source or WASM test-case flags")
     selected_sources = resolve_sources(example, sources) if manifest.get("module") else []
     selected_tests = resolve_test_cases(example, test_cases) if manifest.get("module") else None
     output = Path(output).expanduser().resolve()
@@ -375,8 +683,7 @@ def build(example, output, clang=None, wasm_ld=None, emit_wasm=None, self_test=F
     inputs.extend(("source", path) for path, _ in selected_sources)
     if selected_tests is not None:
         inputs.append(("test cases", selected_tests))
-    if icon_path is not None:
-        inputs.append(("icon", icon_path.resolve()))
+    inputs.extend(("asset", (example / path).resolve()) for path in resources)
     config_path = example / "build.json"
     if config_path.exists():
         inputs.append(("build configuration", config_path.resolve()))
@@ -429,7 +736,7 @@ def build(example, output, clang=None, wasm_ld=None, emit_wasm=None, self_test=F
                 if fixtures_path is not None:
                     fixture_data = fixture_stage.read_bytes()
             wasm = target.read_bytes()
-        data = package_bytes(manifest, wasm, icon_bytes)
+        data = package_bytes(manifest, wasm, resources=resources)
     writes = [(output, data)]
     if wasm_path is not None:
         writes.append((wasm_path, wasm))
@@ -447,7 +754,7 @@ def main():
     parser.add_argument("--clang", help="LLVM clang executable (not the emcc wrapper)")
     parser.add_argument("--wasm-ld", help="LLVM WASM linker executable")
     parser.add_argument("--emit-wasm", type=Path, help="also save the compiled .wasm fixture")
-    parser.add_argument("--self-test", action="store_true", help="execute all four exports with Node.js")
+    parser.add_argument("--self-test", action="store_true", help="test WASM exports with Node.js; data-only packages validate declarations and assets")
     parser.add_argument("--fixtures", type=Path, help="save self-test requests/responses for native runtime tests")
     parser.add_argument("--source", action="append", dest="sources", help="C/C++ source path relative to --example; repeatable")
     parser.add_argument("--test-cases", type=Path, help="JSON self-test cases; defaults to example/selftest.json when present")

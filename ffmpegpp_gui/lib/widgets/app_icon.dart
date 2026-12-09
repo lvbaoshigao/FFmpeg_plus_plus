@@ -21,7 +21,8 @@ TablerGlyph? appGlyphFor(IconData? icon) => switch (icon) {
   Icons.help || Icons.help_outline => TablerGlyph.helpCircle,
   Icons.delete ||
   Icons.delete_outline ||
-  Icons.delete_sweep => TablerGlyph.trash,
+  Icons.delete_sweep ||
+  Icons.delete_sweep_outlined => TablerGlyph.trash,
   Icons.cleaning_services_outlined => TablerGlyph.eraser,
   Icons.play_arrow ||
   Icons.play_arrow_rounded ||
@@ -40,6 +41,7 @@ TablerGlyph? appGlyphFor(IconData? icon) => switch (icon) {
   Icons.copy ||
   Icons.copy_all ||
   Icons.copy_outlined ||
+  Icons.copy_rounded ||
   Icons.content_copy ||
   Icons.file_copy_outlined => TablerGlyph.copy,
   Icons.search || Icons.search_rounded => TablerGlyph.search,
@@ -54,7 +56,8 @@ TablerGlyph? appGlyphFor(IconData? icon) => switch (icon) {
   Icons.create_new_folder_outlined => TablerGlyph.folderPlus,
   Icons.movie ||
   Icons.movie_outlined ||
-  Icons.movie_creation_outlined => TablerGlyph.movie,
+  Icons.movie_creation_outlined ||
+  Icons.movie_filter_outlined => TablerGlyph.movie,
   Icons.videocam ||
   Icons.videocam_outlined ||
   Icons.video_file_outlined => TablerGlyph.video,
@@ -77,10 +80,16 @@ TablerGlyph? appGlyphFor(IconData? icon) => switch (icon) {
   Icons.smart_toy || Icons.smart_toy_outlined => TablerGlyph.robot,
   Icons.person || Icons.person_outline => TablerGlyph.user,
   Icons.verified_user_outlined => TablerGlyph.shieldCheck,
-  Icons.tune || Icons.tune_rounded => TablerGlyph.adjustmentsHorizontal,
+  Icons.tune ||
+  Icons.tune_rounded ||
+  Icons.tune_outlined => TablerGlyph.adjustmentsHorizontal,
   Icons.settings || Icons.settings_outlined => TablerGlyph.settings,
   Icons.auto_awesome || Icons.auto_awesome_outlined => TablerGlyph.sparkles,
   Icons.palette || Icons.palette_outlined => TablerGlyph.palette,
+  Icons.brightness_6_outlined => TablerGlyph.brightness,
+  Icons.wallpaper_outlined => TablerGlyph.photo,
+  Icons.text_fields || Icons.text_fields_rounded => TablerGlyph.lineHeight,
+  Icons.translate || Icons.language_outlined => TablerGlyph.language,
   Icons.hourglass_empty ||
   Icons.hourglass_empty_rounded ||
   Icons.hourglass_top_rounded => TablerGlyph.hourglass,
@@ -103,20 +112,60 @@ TablerGlyph? appGlyphFor(IconData? icon) => switch (icon) {
   Icons.open_in_new => TablerGlyph.externalLink,
   Icons.timer_outlined => TablerGlyph.stopwatch,
   Icons.terminal => TablerGlyph.terminal,
-  Icons.speed => TablerGlyph.gauge,
-  Icons.article_outlined => TablerGlyph.fileText,
+  Icons.speed || Icons.speed_outlined => TablerGlyph.gauge,
+  Icons.article_outlined || Icons.receipt_long_outlined => TablerGlyph.fileText,
   Icons.trending_up => TablerGlyph.chartLine,
   Icons.playlist_add || Icons.playlist_add_rounded => TablerGlyph.playlistAdd,
   Icons.select_all => TablerGlyph.selectAll,
   Icons.deselect => TablerGlyph.deselect,
   Icons.inbox_outlined => TablerGlyph.inbox,
-  Icons.memory => TablerGlyph.cpu,
+  Icons.memory || Icons.memory_outlined => TablerGlyph.cpu,
   Icons.storage => TablerGlyph.database,
   Icons.flip => TablerGlyph.flipHorizontal,
   Icons.widgets || Icons.widgets_outlined => TablerGlyph.layersIntersect,
   Icons.list_alt_outlined ||
   Icons.format_list_bulleted => TablerGlyph.listDetails,
   Icons.camera_alt_outlined => TablerGlyph.camera,
+  Icons.style_outlined => TablerGlyph.cards,
+  Icons.view_sidebar_outlined => TablerGlyph.layoutSidebar,
+  Icons.playlist_play => TablerGlyph.playlist,
+  Icons.system_update ||
+  Icons.system_update_alt_outlined => TablerGlyph.download,
+  Icons.swipe_left_alt_outlined => TablerGlyph.swipeLeft,
+  Icons.screenshot_monitor_outlined => TablerGlyph.deviceDesktop,
+  Icons.shutter_speed_outlined => TablerGlyph.aperture,
+  Icons.bug_report_outlined => TablerGlyph.bug,
+  Icons.bar_chart_outlined => TablerGlyph.chartBar,
+  Icons.handyman_outlined => TablerGlyph.tools,
+  Icons.keyboard || Icons.keyboard_outlined => TablerGlyph.keyboard,
+  Icons.view_module_outlined => TablerGlyph.layoutGrid,
+  Icons.upload_file_outlined => TablerGlyph.fileUpload,
+  Icons.manage_search_outlined => TablerGlyph.listSearch,
+  Icons.notification_add_outlined => TablerGlyph.bellPlus,
+  Icons.notifications_active_outlined => TablerGlyph.bellRinging,
+  Icons.shield_outlined => TablerGlyph.shield,
+  Icons.code => TablerGlyph.code,
+  Icons.event_outlined => TablerGlyph.calendarEvent,
+  Icons.favorite_outline => TablerGlyph.heart,
+  Icons.campaign_outlined => TablerGlyph.speakerphone,
+  Icons.key || Icons.vpn_key_outlined => TablerGlyph.keyIcon,
+  Icons.delete_forever => TablerGlyph.trashX,
+  Icons.my_location => TablerGlyph.currentLocation,
+  Icons.search_off => TablerGlyph.searchOff,
+  Icons.link => TablerGlyph.link,
+  Icons.power_settings_new => TablerGlyph.power,
+  Icons.wifi_tethering => TablerGlyph.accessPoint,
+  Icons.http => TablerGlyph.api,
+  Icons.account_balance_wallet_outlined => TablerGlyph.wallet,
+  Icons.cloud_download_outlined => TablerGlyph.cloudDownload,
+  Icons.cloud_sync_outlined => TablerGlyph.cloudDataConnection,
+  Icons.filter_alt_off_outlined => TablerGlyph.filterOff,
+  Icons.graphic_eq_rounded => TablerGlyph.waveform,
+  Icons.label_outline => TablerGlyph.tag,
+  Icons.question_answer_outlined => TablerGlyph.messages,
+  Icons.radio_button_off => TablerGlyph.circle,
+  Icons.visibility_off_outlined => TablerGlyph.eyeOff,
+  Icons.visibility_outlined => TablerGlyph.eye,
   _ => null,
 };
 
@@ -167,6 +216,7 @@ class AppIcon extends Icon {
       size: size,
       color: color,
       applyTextScaling: applyTextScaling,
+      textDirection: direction,
     );
     if (icon!.matchTextDirection && direction == TextDirection.rtl) {
       artwork = Transform.flip(flipX: true, child: artwork);

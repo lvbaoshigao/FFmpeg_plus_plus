@@ -1,101 +1,120 @@
 # 编译并运行第一个插件
 
-本教程面向[当前开发工作区](../reference/versions.md)，不代表已发布 beta2 包含插件功能。示例中的应用版本范围只作声明，使用新增扩展还需对应宿主能力；字段与 ABI 统一见 [API 参考](./api.md)。
+本教程面向会运行终端命令的插件作者，使用当前工作区 **6.0.0-beta3+2** 的 SDK。目标是编译现成 Audio Gain 节点，把测试音频降低 6 dB，再了解如何开始修改。若只想制作主题、语言或图标，从[数据包教程](./contributions.md)开始，无需编译器。
 
-本例使用无 libc 的 C 代码构建 Audio Gain 节点，默认降低音量 6 dB。它通过宿主现有音频处理流程执行，不读取媒体文件、不直接启动 FFmpeg，也不申请网络权限。
+## 1. 取得 SDK 并保留目录结构
 
-## 1. 导出 SDK 并安装工具链
+在应用插件页点击“新建插件 · 导出 SDK”，选择 ZIP 保存位置并解压。仓库开发者可以直接进入 plugin_sdk 目录。以下命令都在 **SDK 根目录**执行，即同时有 include、schema、examples、tools 的目录。
 
-在插件页的新增入口选择导出 SDK，解压后保留目录结构。SDK 含头文件、JSON Schema、可编译示例、数据包示例与 Python 构建脚本；**不捆绑编译器**。
+SDK 带 ABI 头文件、有界 JSON/FFmpeg 计划 helper、源码示例、数据包示例、Schema 和构建工具；它不捆绑编译器、Flutter、FFmpeg、libc、WASI 或凭据。导出的 SDK 不需要完整应用源码即可构建示例。
 
-先访问 [WebAssembly 官方开发者指南](https://webassembly.org/getting-started/developers-guide/)。WebAssembly 是编译目标与规范，官网不会提供一个统一的“WebAssembly 编译器安装包”。C/C++ 开发者可选择：
+## 2. 准备工具链
 
-| 工具链 | 获取入口 | 本插件的使用方式 |
-| --- | --- | --- |
-| WASI SDK | [WebAssembly/wasi-sdk releases](https://github.com/WebAssembly/wasi-sdk/releases) | 设置 WASI_SDK_PATH，使用其 bin/clang 与 wasm-ld |
-| Emscripten | [官方 emsdk 安装指南](https://emscripten.org/docs/getting_started/downloads.html) | 按官方步骤安装激活后，使用 upstream/bin/clang，而非生成 JS 胶水的 emcc 默认模式 |
-| LLVM | [LLVM releases](https://releases.llvm.org/) | 安装支持 wasm32 的 clang 和 wasm-ld |
+| 工具 | 要求与用途 |
+| --- | --- |
+| Python | 3.9+，运行标准库构建脚本和 ZIP 打包 |
+| clang 与 wasm-ld | 支持 wasm32 的 LLVM 工具；可来自 LLVM、WASI SDK 或 Emscripten |
+| Node.js | 执行 Wasm 自测；编译本身不需要，运行应用也不依赖它 |
+| FFmpeg 命令行 | 仅用于下面在开发机生成/分析测试媒体；与插件编译无关 |
 
-SDK 显式使用 --target=wasm32 -nostdlib，因此即使用 WASI SDK 的编译器，也不生成带 WASI 导入的程序。C++ 源按 C++17 编译，不包含 C++ 标准库，并关闭 exceptions/RTTI。不要添加 _start、_initialize、线程、SIMD、浏览器 DOM 或 Emscripten JS 运行时依赖。构建需 Python 3.9+；有自动或显式自测用例时还需 Node.js。
-
-## 2. 实际编译和打包
-
-在解压的 SDK 根目录执行：
+先检查当前工具：
 
 ~~~sh
-python3 tools/build_plugin.py --self-test
+python3 --version
+clang --version
+wasm-ld --version
+node --version
 ~~~
 
-Windows PowerShell 可执行：
+工具链不在 PATH 时可显式传路径：
+
+~~~sh
+python3 tools/build_plugin.py --clang /opt/wasi-sdk/bin/clang --wasm-ld /opt/wasi-sdk/bin/wasm-ld --self-test
+~~~
+
+Windows PowerShell 可将 python3 换成 py -3，并使用本机路径：
 
 ~~~powershell
 py -3 tools/build_plugin.py --clang "C:/tools/wasi-sdk/bin/clang.exe" --self-test
 ~~~
 
-如果 clang 找不到 WASM 链接器，可补充 --wasm-ld 参数。脚本不调用 shell、不自动下载依赖，编译或自测失败会返回非零退出码。输出为 dist/audio-gain.fppplugin。
+builder 也识别 WASI_SDK_PATH/bin/clang 与 EMSDK/upstream/bin/clang。使用 Emscripten 时传 clang，不能用 emcc 默认生成的 JS 胶水。实际目标固定 --target=wasm32 -nostdlib；不会生成普通 WASI 可执行文件，不调用 _start。C++ 为 C++17，无标准库、异常或 RTTI。
 
-脚本从清单生成元数据头，避免 Basic_info 与 Node_info 在清单和代码中漂移。它使用 --no-entry 和有界线性内存；四个业务函数均为 void(void)，仅导入 request_read 与 response_write。自测真实实例化 WASM 并执行 16 组输入，覆盖元数据、宿主表单字段、合法增益、错误媒体/节点、越界参数和过长请求。
-
-仓库开发者也可在**仓库根目录**构建到本地 dist，避免覆盖站点历史下载：
+## 3. 编译、自测与打包
 
 ~~~sh
-python3 plugin_sdk/tools/build_plugin.py --output plugin_sdk/dist/audio-gain.fppplugin --emit-wasm plugin_sdk/dist/audio-gain.wasm --self-test --fixtures plugin_sdk/dist/selftest.json
+python3 tools/build_plugin.py --self-test
 ~~~
 
-也可直接下载保留的 [Audio Gain 插件包](/examples/plugin-demo.fppplugin)和 [WASM 模块](/examples/plugin-demo.wasm)。包内清单与当前 Audio Gain 示例一致；本次核对没有重新编译或证明字节级复现。Node 自测验证 ABI 和示例逻辑；应用内采用原生 WASM 沙箱，还需在应用中导入插件并处理真实媒体。其他下载与当前 SDK 的差异见 [SDK 文档](./sdk.md#历史下载产物)。
+默认选择 examples/audio-gain，输出 dist/audio-gain.fppplugin。脚本从清单生成元数据头，在临时目录编译及链接，然后真实实例化 Wasm 自测；编译/测试失败返回非零退出码，不自动下载依赖。
 
-## 3. 导入并启用
+成功时应看到 PASS 与 Package 路径。当前示例有 16 个用例，覆盖元数据、表单、合法增益、越界值、错误媒体/节点和过长请求。需要保留原始模块与请求/预期响应时：
 
-1. 打开设置中的插件实验开关，从桌面侧栏或移动底栏进入插件页。
-2. 导入插件包，确认 ID、版本、描述和声明节点。安装本身不会运行节点或自动启用。
-3. 点击“启用插件”，核对来源并阅读首次启用风险提示：应用只校验格式与兼容性，不对插件代码做安全检测或审计，使用者需自行评估。预览版还需确认稳定性提示。本例没有文件/网络权限，无需额外授予。
-4. 若后端未编入 WASM 运行时、应用版本不符或声明与导出信息不符，启用会失败；保留错误信息检查构建与清单。设置已开启而运行时不可用时，插件页会单独说明运行时尚未就绪。
-5. 使用“节点配置”逐项选择需要的节点；更改会保存。禁用某个节点不会删除现有图中的参数，但会阻止该节点运行，重新启用后可继续使用。
-
-## 4. 在现有节点图中运行
-
-导入一个测试音频，打开节点编辑器，在插件节点中添加 Audio Gain。按正常方式连接 **音频开始 → Audio Gain → 输出**，设置输出文件后运行。把 Gain (dB) 设为 -6 时，WASM 接收经宿主验证的参数并返回：
-
-~~~json
-{"operation":"audio.volume","decibels":-6}
+~~~sh
+python3 tools/build_plugin.py --output dist/audio-gain.fppplugin --emit-wasm dist/audio-gain.wasm --self-test --fixtures dist/audio-gain-selftest.json
 ~~~
 
-宿主校验媒体类型和数值后构造现有 BackendCall，任务进入正常队列。可用逻辑门控制其使能端；IsLogic 仅表示接受已有控制机制，不把媒体节点变为布尔逻辑门。禁用/卸载插件后，该节点数据仍可保留，但不能继续执行。
+如果提示找不到链接器，给 --wasm-ld 传实际路径，例如 wasm-ld-19。不要仅把手写清单压进 ZIP 后声称已有节点，包必须包含匹配元数据的真实模块。
 
-需要可重复的源文件时，可在装有 FFmpeg 的开发机生成 1 秒正弦测试音频：
+## 4. 安装并启用
+
+1. 在设置的实验性功能中打开“启用插件系统”，进入插件页。
+2. 点击“导入插件”，选择 dist/audio-gain.fppplugin。检查安装预览并确认，新包保持禁用。
+3. 点击“启用插件”，核对来源，确认风险和预览版稳定性提示。示例声明文件读写为 false、network 为空，无需额外授权。
+4. 确认卡片显示已启用。“节点配置”中 Audio Gain 应处于可用状态。
+
+启用时，宿主调用 Basic_info/Node_info 并与安装清单比较。后端未提供 Wasm、声明的版本不兼容或元数据不符都会失败，按实际错误处理；开关开启不等于后端已经可用。详细授权与生命周期见[使用指南](./usage.md)。
+
+## 5. 用实际音频检查效果
+
+在装有 FFmpeg 的开发机生成 1 秒测试音频：
 
 ~~~sh
 ffmpeg -f lavfi -i "sine=frequency=440:duration=1" -c:a pcm_s16le input.wav
 ~~~
 
-分别输出 0 dB 与 -6 dB，比较音量分析或波形，确认图中的参数影响了实际处理结果；避免用是否“出现节点”替代运行验证。
+1. 在应用导入 input.wav，打开节点编辑器，添加 Audio Gain。
+2. 连接“音频开始 → Audio Gain → 输出”。选择不同的输出名，避免把输入当作输出。
+3. 将 Gain (dB) 设为 -6，通过普通任务队列运行。
+4. 另外运行一次 0 dB，保存为另一文件，用听感、波形或音量分析比较实际结果。
 
-## 5. 修改并分发
+Wasm 返回的业务 JSON 是：
 
-先修改清单中的插件 ID 与版本，再修改 C 或 C++ 实现。不要改变已有节点 ID 或无迁移方案地重解释参数。重新编译、运行自测并在应用中导入测试后分发插件包。SDK、ABI 与清单详见 [API 参考](./api.md)，发布前检查 [安全与兼容性](./security.md)。
+~~~json
+{"operation":"audio.volume","decibels":-6}
+~~~
 
-## 6. 编写 C/C++ 媒体节点
+宿主把它校验为音频音量操作，再提交现有处理任务；guest 不接收输入/输出路径，也不会直接启动 FFmpeg。可用下列命令检查两个文件的 mean_volume/最大音量差：
 
-SDK 允许将插件自己的 C/C++ 业务代码编译为 freestanding WASM；它不加载 native DLL/SO，也不让 guest 直接访问 FFmpeg、shell、媒体路径或输入/输出文件。可从 SDK `examples/media-toolkit/` 查看 `video_tone`、`audio_normalize` 与 `audio_waveform` 三节点示例：前两者在同类型视频/音频上处理，波形节点把音频转换为单帧图片。Node_info 仍固定一入一出；声明 `input_types` 与 `output_type`，只有 `ffmpeg.execute` 可跨类型转换。
+~~~sh
+ffmpeg -i output-minus6.wav -af volumedetect -f null -
+ffmpeg -i output-0.wav -af volumedetect -f null -
+~~~
 
-阅读示例时，先看 C++ 的请求解析与节点分派，再看 C 文件如何生成滤镜。SDK 的有界 JSON helper 读取类型化参数与当前宿主能力，计划 writer 只构造输出选项，宿主绑定输入/输出并通过普通任务队列执行。完整 helper、执行请求、返回对象与 FFmpeg 安全语法集中在 [API 的 WASM ABI 与节点执行](./api.md#wasm-abi)；不要写死后端支持列表。
+在同样编码设置下，前者应比后者降低约 6 dB。节点出现或包导入成功只证明前半流程，不代替产物检查。IsLogic=true 表示该节点接受现有使能控制连接，不是新的逻辑门类型。
 
-### 可选多语言显示文本和宿主语言
+## 6. 阅读示例，再修改一处行为
 
-需要多语言时，保留默认文案再添加显示译文；切换宿主语言，检查缺失译文的逐字段回退，以及执行请求中的本地化提示。译文不改变节点身份、参数或权限，模块元数据仍须回传完整声明。具体字段与 locale 规则见 [API 的节点声明](./api.md#节点声明及宿主-ui-扩展)，读取宿主语言与续调快照见 [API 的语言上下文](./api.md#宿主语言与-locale)。
+依次查看清单的 Basic_info、Node_info.fields 和插件源码的 Node_execute。Audio Gain 的 decibels 范围为 -60..12，默认 -6；业务只读取此参数并返回安全操作。
 
-跨媒体转换的默认输出扩展名为目标类型对应的 WAV（音频）、MKV（视频）或 PNG（图像）；同类型流程沿用现有后缀，临时文件也匹配目标类型。最终图像输出不受视频格式设置覆盖，自定义输出名的扩展会归一为图像格式并避让已有文件。实际是否支持选定的编码器/滤镜仍取决于运行时 FFmpeg 构建。`ffmpeg.execute` 的精确参数和语法边界见 [API 参考](./api.md)。
+第一次可以仅把字段默认值从 -6 改为 -3，保留 ID、参数范围和源码逻辑，重新编译、自测，再在新节点中检查默认值。已保存节点已有自己的参数，不会因为改默认值自动变成 -3。
 
-`media-toolkit` 自带多源构建配置和自动发现的测试套件，构建时需要 Node.js。源文件选择、外部测试套件与多步用例的写法见 [SDK 的示例与 fixture](./sdk.md#示例与-fixture)。解压 SDK 后，在 SDK 根目录执行：
+要与已安装示例并存，先修改插件 ID 和名称；要覆盖自己已安装的同 ID 包，则必须提高 Basic_info.Version，安装后重新启用。不要只改增益范围而忘记源码和用例的相应校验。新建最小源码节点、增加字段、声明共享设置的细分步骤见[开发教程](./development.md)。
+
+## 7. 再试多节点 C/C++ 示例
 
 ~~~sh
 python3 tools/build_plugin.py --example examples/media-toolkit --output dist/media-toolkit.fppplugin --emit-wasm dist/media-toolkit.wasm --self-test --fixtures dist/media-toolkit-selftest.json
 ~~~
 
-保留的 [Media Toolkit 插件包](/examples/media-toolkit.fppplugin)和 [WASM 模块](/examples/media-toolkit.wasm)展示基础三节点处理。它们缺少当前 SDK 的设置、能力要求与新增节点元数据，不适合验证扩展协议。需要验证扩展时，从当前 SDK 编译。在**仓库根目录**使用：
+此示例从 build.json 读取 C++ 分派与 C 滤镜源文件，自动发现 selftest.json 并执行当前 57 个用例。安装并启用后可分别验证：
 
-~~~sh
-python3 plugin_sdk/tools/build_plugin.py --example plugin_sdk/examples/media-toolkit --output plugin_sdk/dist/media-toolkit.fppplugin --emit-wasm plugin_sdk/dist/media-toolkit.wasm --self-test --fixtures plugin_sdk/dist/media-toolkit-selftest.json
-~~~
+| 节点图 | 实际目标 |
+| --- | --- |
+| 视频开始 → Video Tone → 输出 | 调亮度、对比度、饱和度或灰度 |
+| 音频开始 → Audio Normalize → 输出 | 按 podcast/broadcast/streaming 生成响度规范计划 |
+| 音频开始 → Audio Waveform → 输出 | 从音频生成一张 PNG 波形 |
 
-导入并启用后，可分别连接 **视频开始 → Video Tone → 输出**、**音频开始 → Audio Normalize → 输出**，或 **音频开始 → Audio Waveform → 输出** 验证三类处理。波形节点输出单帧 PNG；运行前确认后端已提供 `ffmpeg.execute`，且当前 FFmpeg 构建包含示例使用的 `eq`、`hue`、`loudnorm` 和 `showwavespic` 滤镜。
+这些业务依赖后端开放 ffmpeg.execute，且 FFmpeg 包含 eq/hue/loudnorm/showwavespic。清单还展示插件设置、颜色、分类、连接限制及可选产物声明；当前示例业务仍总是返回媒体计划，不是所有扩展行为的端到端演示。
+
+源码依据：[Audio Gain 清单](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/plugin_sdk/examples/audio-gain/manifest.json)、[Audio Gain 源码](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/plugin_sdk/examples/audio-gain/plugin.c)、[Media Toolkit](https://github.com/lvbaoshigao/FFmpeg_plus_plus/tree/main/plugin_sdk/examples/media-toolkit)、[构建器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/plugin_sdk/tools/build_plugin.py)。

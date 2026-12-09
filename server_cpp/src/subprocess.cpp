@@ -843,11 +843,17 @@ static bool setNonblocking(int fd) {
 
 // The POSIX parent owns a dedicated process group. On Linux the supervisor
 // catches parent-death notification and kills the whole group, including the
-// exec'd media worker and any descendants it created.
-static void parentDeathKillProcessGroup(int) noexcept {
-    const pid_t ownPid = getpid();
-    kill(-ownPid, SIGKILL);
-    _exit(127);
+// exec'd media worker and any descendants it created. SIGCONT is intentional:
+// unlike SIGTERM, it wakes a supervisor stopped by task pause. A user-issued
+// SIGCONT is harmless while the original parent still owns this supervisor.
+static volatile sig_atomic_t g_expectedParentPid = 0;
+static void parentDeathContinue(int) noexcept {
+    const pid_t expected = static_cast<pid_t>(g_expectedParentPid);
+    if (expected > 0 && getppid() != expected) {
+        const pid_t ownPid = getpid();
+        kill(-ownPid, SIGKILL);
+        _exit(127);
+    }
 }
 
 // Report the worker's original wait status before killing this still-owned
@@ -940,17 +946,21 @@ ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_s
         // prctl race.
         if (setpgid(0, 0) != 0) _exit(127);
 #ifdef __linux__
-        if (prctl(PR_SET_PDEATHSIG, SIGTERM) != 0 || getppid() != parentPid) _exit(127);
+        // SIGCONT wakes a supervisor stopped by task pause when its parent dies;
+        // the handler checks getppid() so an ordinary user resume is safe.
+        // Install the handler before arming PDEATHSIG to close the setup race.
+        g_expectedParentPid = static_cast<sig_atomic_t>(parentPid);
         struct sigaction parentDeathAction = {};
-        parentDeathAction.sa_handler = parentDeathKillProcessGroup;
+        parentDeathAction.sa_handler = parentDeathContinue;
         sigemptyset(&parentDeathAction.sa_mask);
-        if (sigaction(SIGTERM, &parentDeathAction, nullptr) != 0) _exit(127);
+        if (sigaction(SIGCONT, &parentDeathAction, nullptr) != 0) _exit(127);
+        if (prctl(PR_SET_PDEATHSIG, SIGCONT) != 0 || getppid() != parentPid) _exit(127);
         // fork inherits the calling thread's signal mask. The supervisor must
-        // receive its parent-death signal even if the host blocks SIGTERM.
+        // receive its parent-death signal even if the host blocks SIGCONT.
         sigset_t parentDeathSignal;
         sigemptyset(&parentDeathSignal);
-        sigaddset(&parentDeathSignal, SIGTERM);
-        if (sigprocmask(SIG_UNBLOCK, &parentDeathSignal, nullptr) != 0) _exit(127);
+        sigaddset(&parentDeathSignal, SIGCONT);
+        if (sigprocmask(SIG_UNBLOCK, &parentDeathSignal, nullptr) != 0 || getppid() != parentPid) _exit(127);
 #endif
         close(stdout_pipe[0]);
         close(stderr_pipe[0]);
@@ -964,7 +974,7 @@ ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_s
         if (devnull != STDIN_FILENO) close(devnull);
 
         // Keep a tiny supervisor as the process-group leader. If the host exits,
-        // Linux delivers SIGTERM here and its handler kills every group member.
+        // Linux delivers SIGCONT here and its handler kills every group member.
         // The supervisor owns its worker even when the host auto-reaps children
         // or installs a process-wide reaper. Do not inherit that disposition.
         struct sigaction childExitAction = {};
@@ -1018,7 +1028,9 @@ ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_s
                     int status = 0;
                     pid_t w;
                     do { w = waitpid(pid, &status, 0); } while (w < 0 && errno == EINTR);
-                    result.exit_code = w == pid ? workerExitCode(status_pipe[0], status) : -1;
+                    result.exit_code = ownershipLost
+                        ? workerExitCode(status_pipe[0], 127 << 8)
+                        : (w == pid ? workerExitCode(status_pipe[0], status) : -1);
                     resources.reaped();
                     child_exited = true;
                 }
@@ -1108,17 +1120,21 @@ ProcessResult Subprocess::runWithProgress(
         // prctl race.
         if (setpgid(0, 0) != 0) _exit(127);
 #ifdef __linux__
-        if (prctl(PR_SET_PDEATHSIG, SIGTERM) != 0 || getppid() != parentPid) _exit(127);
+        // SIGCONT wakes a supervisor stopped by task pause when its parent dies;
+        // the handler checks getppid() so an ordinary user resume is safe.
+        // Install the handler before arming PDEATHSIG to close the setup race.
+        g_expectedParentPid = static_cast<sig_atomic_t>(parentPid);
         struct sigaction parentDeathAction = {};
-        parentDeathAction.sa_handler = parentDeathKillProcessGroup;
+        parentDeathAction.sa_handler = parentDeathContinue;
         sigemptyset(&parentDeathAction.sa_mask);
-        if (sigaction(SIGTERM, &parentDeathAction, nullptr) != 0) _exit(127);
+        if (sigaction(SIGCONT, &parentDeathAction, nullptr) != 0) _exit(127);
+        if (prctl(PR_SET_PDEATHSIG, SIGCONT) != 0 || getppid() != parentPid) _exit(127);
         // fork inherits the calling thread's signal mask. The supervisor must
-        // receive its parent-death signal even if the host blocks SIGTERM.
+        // receive its parent-death signal even if the host blocks SIGCONT.
         sigset_t parentDeathSignal;
         sigemptyset(&parentDeathSignal);
-        sigaddset(&parentDeathSignal, SIGTERM);
-        if (sigprocmask(SIG_UNBLOCK, &parentDeathSignal, nullptr) != 0) _exit(127);
+        sigaddset(&parentDeathSignal, SIGCONT);
+        if (sigprocmask(SIG_UNBLOCK, &parentDeathSignal, nullptr) != 0 || getppid() != parentPid) _exit(127);
 #endif
         close(stdout_pipe[0]);
         close(stderr_pipe[0]);
@@ -1132,7 +1148,7 @@ ProcessResult Subprocess::runWithProgress(
         if (devnull != STDIN_FILENO) close(devnull);
 
         // Keep a tiny supervisor as the process-group leader. If the host exits,
-        // Linux delivers SIGTERM here and its handler kills every group member.
+        // Linux delivers SIGCONT here and its handler kills every group member.
         // The supervisor owns its worker even when the host auto-reaps children
         // or installs a process-wide reaper. Do not inherit that disposition.
         struct sigaction childExitAction = {};
@@ -1219,7 +1235,9 @@ ProcessResult Subprocess::runWithProgress(
                     int status = 0;
                     pid_t w;
                     do { w = waitpid(pid, &status, 0); } while (w < 0 && errno == EINTR);
-                    result.exit_code = w == pid ? workerExitCode(status_pipe[0], status) : -1;
+                    result.exit_code = ownershipLost
+                        ? workerExitCode(status_pipe[0], 127 << 8)
+                        : (w == pid ? workerExitCode(status_pipe[0], status) : -1);
                     resources.reaped();
                     exited = true;
                     drainDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
@@ -1239,7 +1257,9 @@ ProcessResult Subprocess::runWithProgress(
                     int status = 0;
                     pid_t w;
                     do { w = waitpid(pid, &status, 0); } while (w < 0 && errno == EINTR);
-                    result.exit_code = w == pid ? workerExitCode(status_pipe[0], status) : -1;
+                    result.exit_code = ownershipLost
+                        ? workerExitCode(status_pipe[0], 127 << 8)
+                        : (w == pid ? workerExitCode(status_pipe[0], status) : -1);
                     resources.reaped();
                     exited = true;
                     drainDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);

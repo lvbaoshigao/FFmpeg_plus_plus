@@ -1,0 +1,39 @@
+{
+  "format_version": 1,
+  "id": "org.ffmpegpp.examples.agent-skills",
+  "api_version": 1,
+  "app_version": ">=6.0.0-beta2 <7.0.0",
+  "Basic_info": {
+    "Name": "Media review skills",
+    "Version": "1.0.0",
+    "IsPreview": true,
+    "Summary": "Data-only assistant instructions imported as disabled host-owned copies."
+  },
+  "permissions": {
+    "files": {
+      "read": false,
+      "write": false
+    },
+    "network": []
+  },
+  "dependencies": [],
+  "required_capabilities": [
+    "agent_skills.v1"
+  ],
+  "skill_packs": [
+    {
+      "kind": "ffmpegpp.agent-skills",
+      "schema_version": 1,
+      "id": "media-review",
+      "name": "媒體處理檢查 / Media review",
+      "skills": [
+        {
+          "id": "explain-media-plan",
+          "name": "Explain media plans",
+          "description": "Explain a proposed conversion and its expected tradeoffs before execution.",
+          "instructions": "Explain the requested media conversion in clear language. Check the selected streams, dimensions, codecs and output container using information already available in the conversation. Ask about missing requirements. Use only tools and actions the host already permits; never run companion files or claim that these instructions grant access."
+        }
+      ]
+    }
+  ]
+}

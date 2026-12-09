@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FFmpeg++ icon pack v1",
+  "description": "Packaged static raster replacements for TablerGlyph filenames without .svg. 512 KiB per image, dimensions 1..1024 each side, 4 MiB per pack counted per icon entry; the host decodes images.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "schema_version",
+    "id",
+    "name",
+    "icons"
+  ],
+  "properties": {
+    "kind": {
+      "const": "ffmpegpp.icon-pack"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_-]*$",
+      "not": {
+        "pattern": "[\u0000-\u001f]",
+        "type": "string"
+      }
+    },
+    "name": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "pattern": "^[^\u0000-\u001f]*$",
+          "allOf": [
+            {
+              "pattern": "\\S"
+            }
+          ],
+          "not": {
+            "pattern": "[\u0000-\u001f]",
+            "type": "string"
+          }
+        },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 32,
+          "propertyNames": {
+            "type": "string",
+            "maxLength": 63,
+            "pattern": "^[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*$",
+            "not": {
+              "pattern": "[\u0000-\u001f]",
+              "type": "string"
+            }
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "pattern": "^[^\u0000-\u001f]*$",
+            "allOf": [
+              {
+                "pattern": "\\S"
+              }
+            ],
+            "not": {
+              "pattern": "[\u0000-\u001f]",
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "icons": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 128,
+      "propertyNames": {
+        "type": "string",
+        "maxLength": 64,
+        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+        "not": {
+          "pattern": "[\u0000-\u001f]",
+          "type": "string"
+        }
+      },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 240,
+        "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)[A-Za-z0-9_./-]+\\.(?:[pP][nN][gG]|[jJ][pP][eE]?[gG]|[wW][eE][bB][pP])$",
+        "not": {
+          "pattern": "[\u0000-\u001f]",
+          "type": "string"
+        }
+      }
+    }
+  }
+}

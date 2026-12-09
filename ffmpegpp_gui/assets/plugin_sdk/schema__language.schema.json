@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FFmpeg++ language pack v1",
+  "description": "Translations for AppStrings getters and documented parameter methods. Host checks the 192 KiB UTF-8 strings JSON budget and normalizes locale tags.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "schema_version",
+    "locale",
+    "name",
+    "strings"
+  ],
+  "properties": {
+    "kind": {
+      "const": "ffmpegpp.language"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "locale": {
+      "type": "string",
+      "maxLength": 63,
+      "pattern": "^[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*$",
+      "not": {
+        "pattern": "[\u0000-\u001f]",
+        "type": "string"
+      }
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "pattern": "^[^\u0000]*$",
+      "allOf": [
+        {
+          "pattern": "\\S"
+        }
+      ],
+      "not": {
+        "pattern": "\u0000",
+        "type": "string"
+      }
+    },
+    "fallback": {
+      "enum": [
+        "en",
+        "zh"
+      ],
+      "default": "en"
+    },
+    "direction": {
+      "enum": [
+        "ltr",
+        "rtl"
+      ],
+      "description": "Defaults to rtl for ar/fa/he/ur/ps/dv/yi; ltr otherwise."
+    },
+    "strings": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 4096,
+      "propertyNames": {
+        "pattern": "^[A-Za-z][A-Za-z0-9_]{0,127}$",
+        "not": {
+          "pattern": "[\u0000-\u001f]",
+          "type": "string"
+        }
+      },
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 8192,
+        "pattern": "^[^\u0000]*$",
+        "not": {
+          "pattern": "\u0000",
+          "type": "string"
+        }
+      }
+    }
+  }
+}

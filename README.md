@@ -2,256 +2,121 @@
 
 <div align="center">
 
-**基于节点工作流的跨平台音视频与图像处理应用**
+**用快速模式和节点工作流处理视频、音频与图片**
 
-[![Platform](https://img.shields.io/badge/platform-Windows%20|%20Linux%20|%20macOS%20|%20Android-blue?logo=flutter)](https://flutter.dev)
-[![Flutter](https://img.shields.io/badge/Flutter-3.47+-02569B?logo=flutter)](https://flutter.dev)
-[![C++](https://img.shields.io/badge/C++-17-00599C?logo=cplusplus)](https://isocpp.org)
-[![FFmpeg](https://img.shields.io/badge/FFmpeg-8.0-007808?logo=ffmpeg)](https://ffmpeg.org)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-blue?logo=flutter)](https://flutter.dev)
+[![Flutter](https://img.shields.io/badge/Flutter-3.47%2B-02569B?logo=flutter)](https://flutter.dev)
+[![C++](https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus)](https://isocpp.org)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-[English](README_EN.md) | 简体中文
+简体中文 | [English](README_EN.md)
+
+[下载软件](https://github.com/lvbaoshigao/FFmpeg_plus_plus/releases) · [中文手册](docs/index.md) · [快速模式](docs/features/quick-config.md) · [节点编辑器](docs/nodes/index.md) · [插件开发](docs/plugins/development.md)
 
 </div>
 
-## 项目概述
+FFmpeg++ 把媒体处理步骤组织成可编辑、可复用的流程。你可以用它压缩体积、转换格式、截取片段、提取音频、烧录字幕、调整画面与声音，也可以保存一套处理方法，再应用给一批素材。
 
-**FFmpeg++** 使用节点编辑器配置媒体处理流程。用户在无限画布中创建并连接「开始 → 处理 → 输出」节点，
-应用校验节点图并生成相应的 `ffmpeg` 调用。与手动编写 `ffmpeg -i ... -vf ...` 参数相比，节点图便于检查处理关系，
-并支持保存、复用和交换转码、滤镜、字幕、音频及批量处理配置。
+界面使用 Flutter，C++17 原生后端通过 Dart FFI 连接；FFmpeg 执行媒体处理，ffprobe 读取时长、编码和轨道等信息。当前面向 Windows、Linux、macOS 和 Android。
 
-界面使用 **Flutter** 与 Material Design 3，原生后端为通过 Dart FFI 调用的 **C++17** 共享库。
-媒体处理由 **FFmpeg** 执行，媒体信息由 **ffprobe** 探测。
+> 本手册按当前 `6.0.0-beta3+2` 工作区编写。最新版流程文件为 FPPX V3，兼容读取 legacy / V2；插件系统在 6.0.0 beta 开发阶段引入。已下载安装包的实际能力请核对[版本与迁移](docs/reference/versions.md)。
 
-插件系统（实验性）可将 C/C++ 节点业务编译为受限 WebAssembly 模块，并由宿主校验、调度处理操作。开发者可从 [插件扩展指南](docs/plugins/index.md) 开始。
+## 开始之前
 
-> **开发方式**：本项目大部分代码通过 AI 协作编写，项目方向、设计取舍与验收由人工负责。
+从 [Releases](https://github.com/lvbaoshigao/FFmpeg_plus_plus/releases) 的 Assets 选择对应系统和架构的安装包：
 
-## 主要应用场景
+| 平台 | 安装包目标 |
+| --- | --- |
+| Windows x64 | `FFmpeg++_v*_setup.exe` |
+| Linux x64 / ARM64 | `ffmpegpp_*_amd64.deb` / `ffmpegpp_*_arm64.deb` |
+| macOS Intel + Apple Silicon | `FFmpeg++_v*_macOS.dmg` |
+| Android arm64，Android 8.0+ | `app-release.apk` |
 
-| 使用需求 | 对应功能 |
-|------|----------------|
-| **复杂参数配置**：滤镜、编码器、流映射与字幕烧录涉及多项参数 | 通过节点与属性面板配置，并提供校验提示 |
-| **批量复用流程**：将相同处理步骤应用于多个文件 | 将节点图应用于多个源文件，并通过统一队列执行 |
-| **检查处理关系**：确认步骤顺序与生成命令 | 在画布中查看节点连接，并检查实际生成的命令 |
+实际附件以该次发布为准。桌面端需要可用的 FFmpeg 与 ffprobe；缺少时可从设置里的 FFmpeg 安装助手处理。Windows 提供 Winget 和 ZIP 导入，Linux 使用 apt / dnf / pacman，macOS 使用 Homebrew。Android 随 APK 打包相关工具。完整步骤见[下载与首次启动](docs/guide/installation.md)。
 
-## 处理模式
+一次处理的基本顺序是：
 
-节点编辑器与快捷配置使用同一后端，分别适用于以下场景：
+```text
+添加素材 → 等待解析 → 配置并保存 → 加入队列 → 开始处理 → 打开成品检查
+```
 
-| 方式 | 适合的场合 |
-|------|-----------|
-| **节点编辑器** | 配置多步骤处理关系，将转码、滤镜、字幕与音频处理组织为节点图 |
-| **快捷配置** | 为单个文件设置预设参数，并提交处理队列 |
+保存配置和加入队列都不会立即启动转码。第一次可以跟着[截取视频第 2～8 秒](docs/guide/first-task.md)完成练习。
 
-## 截图
+## 快速模式
+
+快速模式使用两步向导：先选处理节点并排好顺序，再逐项配置参数。适合一个文件顺序完成几项操作，也支持重复添加同类节点。
+
+例如视频压缩只需添加“体积压缩”、选择程度、保存并入队；提取声音后降低音量，则使用“提取音频 → 调整音量”。想边做边学，阅读[快速模式教程](docs/features/quick-config.md)。
+
+## 节点编辑器
+
+在画布上创建并连接“源文件 → 处理节点 → 输出”。节点的连线决定处理顺序，属性面板负责参数。可以配置分支、多个输出、逻辑控制和循环，并将流程留在配置库中复用。
 
 <p align="center">
-  <img src="make/2.png" alt="FFmpeg++ 节点编辑器" width="49%">
+  <img src="make/2.png" alt="FFmpeg++ 节点编辑器" width="85%">
 </p>
 
-**主界面**是整个应用的入口。左侧导航在「项目 / 处理队列 / 配置库 / 设置 / 日志」之间切换；
-媒体以卡片陈列，支持拖放导入、缩略图预览与 ffprobe 自动探测（编码、分辨率、时长、码率）。
-选中文件即可进入节点编辑器，或直接套用快捷配置；处理任务统一进入队列。
-文件卡片的「更多 → 应用配置库」可为视频、音频和图片复用兼容的节点配置或快捷配置；应用只更新该文件的流程，确认后再手动入队。
+| 类别 | 能完成的处理 | 教程 |
+| --- | --- | --- |
+| 视频 | 转码、字幕、时间截取、帧提取、滤镜、变换、叠加、帧率、倒放、淡入淡出等 | [视频节点](docs/nodes/video.md) |
+| 音频 | 格式、音质、速度、音量、动态压缩、元信息、提取、响度、降噪、均衡器、波形与频谱图等 | [音频节点](docs/nodes/audio.md) |
+| 图片与通用 | 格式转换、缩放、裁剪、旋转、亮度、颜色、锐化、降噪、通道和体积压缩等 | [图片与通用节点](docs/nodes/image-common.md) |
+| 组合 | 多文件容器、合并媒体、图片合成视频 | [容器与组合](docs/nodes/containers.md) |
+| 逻辑控制 | 与、或、非等逻辑门、固定信号、计时器、使能与状态端、重复和选择循环 | [逻辑节点](docs/nodes/logic.md) |
 
-**节点编辑器**是核心工作区。顶部工具栏负责保存、撤销、重做、自动排版与调试视图；中间是无限画布，
-节点通过端口连线，使用右键菜单进行增删；右侧参数面板显示当前选中节点的配置。执行前，应用会对节点图进行校验。
+从[编辑器入门](docs/nodes/index.md)学习创建、连线、预览、保存和运行；需要按类型查找全部实现时，查看[节点速查](docs/nodes/catalog.md)。
 
-## 节点编辑器工作流程
+## 编写节点文件
 
-基本操作包括创建节点、建立连线，以及执行与复用配置。
+FPPX 保存流程，便于交换和复用。当前 GUI 的新版导出为 **V3**，用明确的版本头、manifest 和 CBOR 模块保存完整节点文档。旧 legacy 格式已经由新版取代，软件支持读取与转换，但不再直接编辑旧格式；普通 V2 仍可读取，导出可升级 V3。
 
-### 第一步：摆放节点
+教程包括图形界面编写、节点与连线字段规范、逻辑块、手写数据封装、格式校验与旧文件迁移。裸 JSON 不能只改后缀就当成 FPPX。完整内容见[编写节点文件](docs/node-files/index.md)。配置文件也不自动包含媒体、字体、字幕或插件程序。
 
-从工具栏或右键菜单把处理节点放到画布上。每条流程以 **开始节点** 起步、以 **输出节点** 收尾，中间按需插入处理节点：
+## 插件与插件市场
 
-- **转码与滤镜**：视频转码（编码器 / 码率 / CRF / 分辨率 / 帧率）、视频滤镜（亮度、对比度、饱和度、伽马、色相、暗角、降噪、锐化、黑白）、
-  画面变换（缩放 / 翻转 / 旋转）、画面叠加（水印 / Logo，五档定位 + 透明度 + 缩放 + 边距）
-- **音频**：转码、变速、音量、动态压缩、淡入淡出、元信息、提取音频、倒放和三段均衡器
-- **图像**：格式转换、裁剪、旋转、缩放、亮度、调整（饱和度 · 伽马 · 对比度）、噪点、锐化、降噪、通道提取
-- **节奏与裁切**：变速、时间范围截取、单帧 / 范围分帧 / 全部分帧、交互式画面裁剪
-- **组合**：多文件拼接、图片序列合成视频、字幕烧录（SRT / ASS / SSA，带拾色器与字体选择器）
-- **体积压缩**（通用）：视频、音频、图片均可选择轻度 / 均衡 / 强力，保持当前输入格式与扩展名；只有结果更小时才采用，否则保留原文件内容。强力压缩可能降低画质或音质，实际节省取决于源文件。
+**插件系统在 6.0.0 beta 开发阶段引入，目前仍属实验性功能。** 插件可以增加受限 WASM 处理节点，也可以提供主题、壁纸、AI 配置、语言、图标或 Agent 技能等数据扩展，具体由当前宿主能力决定。
 
-**音频频谱图 / 波形图** 节点可将音频转换为一张 PNG、JPG 或 WebP 图片，支持设置宽高，生成后也能继续连接图片处理节点。**视频倒放** 会同步倒放原音轨；**视频淡入淡出** 可自动按当前素材时长定位片尾。倒放需缓存素材，长文件建议先裁剪。
+普通用户可导入本地插件包，检查权限并启用，再到节点编辑器或相关设置中使用。插件市场提供软件源、插件目录、下载和安装入口。使用方法见[本地安装与管理](docs/plugins/usage.md)和[插件市场](docs/plugins/marketplace.md)。
 
-在元素选择器中选择视频、音频、图片等类型后，可搜索对应类型的节点；支持按名称 A–Z（英文名）或使用次数排序。使用次数在成功新增节点时自动累计，可在设置的“节点使用频次”中清除，收藏会保留。
-
-### 第二步：连线成图
-
-从前一节点的输出端口拖动连线至后一节点的输入端口。编辑器提供以下校验与执行计划处理：
-
-- 环路检测、连线类型冲突、悬空节点、缺少开始 / 输出节点
-- 时长约束：例如截取时长与后续节点要求不兼容时提供提示
-- 多个满足合并条件的节点可整合为 **一条 ffmpeg 命令**，以减少重复编码
-
-**逻辑块与逻辑门**用于配置重复执行与条件控制。循环块可按次数或条件重复执行子链；
-与 / 或 / 非 / 与非 / 或非 / 异或 / 同或门、恒 1 / 恒 0 及时间触发器可参与「使能端 / 状态端」的控制关系，
-决定相应处理节点是否执行。
-
-### 第三步：执行与复用
-
-一个 **源文件节点** 对应一个独立任务，因此同一节点图可批量应用于多个文件。任务通过处理队列执行，
-并显示进度、速度与预计剩余时间。
-
-完成配置后，可将节点图保存至 **配置库**，或导出为 `.fppx` 配置文件进行交换。导入时，应用会检查配置与软件版本、
-媒体类型的兼容性；实际处理结果仍须通过任务执行验证。
+开发者可从[编译第一个插件](docs/plugins/getting-started.md)开始，学习清单、参数表单、处理实现和打包。单独的[软件提供的插件接口全集](docs/plugins/api.md)说明 WASM 入口、宿主调用、操作协议、权限、贡献类型和能力协商；[SDK 文档](docs/plugins/sdk.md)说明构建、验证和发布。
 
 ## 其他功能
 
-### AI 助手
+- [配置库](docs/features/library.md)：保存和交换可复用模板。
+- [AI 助手](docs/features/ai.md)：通过已配置的模型理解需求、查询或编辑节点图；需设置模型服务。
+- [MCP 服务](docs/features/mcp.md)：为兼容的外部客户端提供工具和资源，默认关闭。
+- [队列与日志](docs/features/queue.md)：检查任务状态、实际命令、错误和输出。
+- [界面与设置](docs/guide/interface.md)：桌面与触屏布局、外观、快捷键和处理偏好。
 
-内置 AI 对话面板支持通过自然语言描述需求，例如压缩视频并添加水印，
-由所配置的模型生成或修改画布中的节点与参数。支持根据工具反馈连续检查与修正、等待用户答复后续接，以及带局部节点引用的批量编辑；批次校验失败不改动画布，成功后可撤销。复杂任务仍依赖所配置模型的规划与工具调用能力。
+## 从源码编译
 
-支持 **OpenAI 协议** 与 **Anthropic 协议** 两类接口，可配置多个模型档案与多 API Key 轮换，密钥在本地加密存储。
-
-### MCP 服务（Model Context Protocol）
-
-FFmpeg++ 内置 MCP HTTP 服务器（**默认关闭**），向兼容 AI 客户端与自动化工作流提供以下接口：
-
-- **端点**：`http://127.0.0.1:<端口>/`，JSON-RPC 2.0 over HTTP POST，支持批量请求与协议版本协商
-- **工具（30+）**：画布操作（`add_node` / `connect_nodes` / `modify_node` / `undo` / `save` / `rename_node` …）、
-  读取（`list_nodes` / `list_connections` / `get_graph_stats` / `error_check`）、媒体与文件（`probe_video` / `list_directory` / `read_file_info`）、
-  任务（`list_tasks` / `get_task_info` / `cancel_tasks`）、逻辑门（`add_gate` / `set_gate_params`）、容器（`list_containers` / `get_container_pipeline`）等
-- **资源（3 个）**：`pipeline://current`、`videos://loaded`、`tasks://all`
-- **权限开关**：允许写入（默认关，关闭时修改类工具一律被拒绝）；允许文件系统访问（默认开，控制目录枚举 / 文件信息 / 媒体探测 / 日志读取）
-- **安全**：默认只监听 `127.0.0.1`；改为 `0.0.0.0` 暴露到局域网时，强制校验访问令牌（请求头 `x-mcp-token` 或 `Authorization: Bearer <token>`，令牌在设置页展示）
-
-> 对于使用 stdio 传输的 MCP 客户端，可通过 `mcp-proxy` 等 HTTP ↔ stdio 桥接工具连接。
-
-### Android 移动端
-
-同一代码库支持构建 Android 版本（arm64-v8a，Android 8.0+），并提供触屏布局：
-
-<p align="center">
-  <img src="make/phone_mainpage.jpg" alt="FFmpeg++ Android 项目页" width="29%">
-  &nbsp;&nbsp;
-  <img src="make/phone_settings.jpg" alt="FFmpeg++ Android 设置页" width="29%">
-</p>
-
-<p align="center"><sub>左：项目页 · 右：设置页（语言切换与外观选项）</sub></p>
-
-- 侧边栏换成底部液态玻璃导航栏，四个入口：项目 / 处理队列 / 配置库 / 设置；胶囊遮罩可拖动选择
-- 设置页按 **通用 · 外观 · 处理 · 工具** 分组，提供语言（中文 / EN）、主题、背景、样式、节点编辑器、字体、输出与任务选项
-- Android 8.1+ 支持 Monet 动态取色，跟随系统壁纸生成 Material You 配色
-- **内置 ffmpeg / ffprobe** 静态可执行文件随 APK 打包，无需单独安装这些工具
-- 提供 H.264 / HEVC MediaCodec 编码选项，实际可用性取决于设备、FFmpeg 构建与参数
-
-### 界面与运行管理
-
-- **界面**：深色 / 浅色主题、主题色、背景图片、多种表面样式（液态玻璃 / 模糊 / 纯色）、字体与字号、快捷键自定义、中英文界面
-- **FFmpeg 安装助手**：Windows 使用 winget，Linux 使用 apt / dnf / pacman，macOS 使用 Homebrew，也支持从压缩包导入
-- **编辑体验**：画布自动排版、撤销 / 重做、自动保存、调试覆盖层显示执行计划
-- **处理队列**：顺序批量执行、结果持久化、单任务取消与「停止所有」
-- **应用更新**：内置更新检查与下载安装（校验 SHA-256）
-- **详细调试日志**：在「设置 → 高级 → 调试 → 非常详细的日志」开启，默认关闭，开关立即生效并保存。日志页选择「探针」查看启动、配置存储、媒体探测、任务调度、流水线步骤、进程、预览、AI 和 MCP 的操作编号、耗时、计数及失败类型；不需要同时开启普通调试模式。需要落盘时另开「保存日志」并指定目录（单文件 10 MiB，保留一份轮转备份；界面保留最近 2000 条）。新增探针只记录固定标签和统计信息，不记录请求正文、命令内容、文件路径或密钥；MCP 的日志读取不会返回探针日志。
-
-## 下载与安装
-
-| 平台 | 架构 | 安装包 |
-|------|------|--------|
-| **Windows** | x64 | `FFmpeg++_v*_setup.exe` |
-| **Linux** | x64 | `ffmpegpp_*_amd64.deb` |
-| **Linux** | ARM64 | `ffmpegpp_*_arm64.deb` |
-| **macOS** | Universal（Intel + Apple Silicon） | `FFmpeg++_v*_macOS.dmg` |
-| **Android** | arm64-v8a | `app-release.apk` |
-
-**[前往 GitHub Releases 选择安装包](https://github.com/lvbaoshigao/FFmpeg_plus_plus/releases)**
-
-在 Release 页面的 **Assets** 区域选择上表中对应的文件即可。Windows 安装包内置简繁中文与英文安装向导；
-`.deb` 可用 `sudo dpkg -i` 或 `sudo apt install ./*.deb` 安装。
-
-> **FFmpeg 依赖**：桌面端首次启动若未检测到 `ffmpeg` / `ffprobe`，应用会提供安装引导
-> （winget / apt / dnf / pacman / Homebrew）或压缩包导入入口；Android 版已内置这些程序。
-
-## 从源码构建
-
-<details>
-<summary>展开环境要求、构建步骤与技术栈</summary>
-
-### 架构
-
-```
-┌──────────────────────────────────┐
-│   Flutter GUI (Dart)             │  ← Material Design 3
-│   Dart FFI ↔ libffmpegpp         │
-├──────────────────────────────────┤
-│   C++17 后端 (dll / so / dylib)  │  ← 共享库，消息队列轮询
-│   subprocess → ffmpeg / ffprobe  │
-├──────────────────────────────────┤
-│   FFmpeg / FFprobe               │  ← 外部进程
-└──────────────────────────────────┘
+```sh
+git clone https://github.com/lvbaoshigao/FFmpeg_plus_plus.git
+cd FFmpeg_plus_plus
 ```
 
-### 环境要求
+然后按[编译总览](docs/build/index.md)准备工具链，选择 [Windows](docs/build/windows.md)、[Linux](docs/build/linux.md)、[macOS](docs/build/macos.md)或 [Android](docs/build/android.md)步骤。项目最低声明 Flutter 3.47、Dart 3.13，发布工作流当前锁定 Flutter 3.50.0；只运行 Flutter 不足以替代原生后端和媒体工具的准备。
 
-- [Flutter SDK](https://flutter.dev) 3.47+
-- [CMake](https://cmake.org) 3.20+
-- **Windows**：Visual Studio 2022/2025（C++ 桌面开发负载）、[Inno Setup](https://jrsoftware.org/isinfo.php) 6+
-- **Linux**：`cmake g++ libgtk-3-dev pkg-config ninja-build`
-- **macOS**：Xcode Command Line Tools
-- **Android**：Android SDK + JDK 17+；FFmpeg/C++ 交叉编译用 NDK 26.1（本机默认 r26d），Gradle 按 app 配置使用 NDK 28.2
+| 目录 | 负责内容 |
+| --- | --- |
+| [ffmpegpp_gui](ffmpegpp_gui/README.md) | Flutter 页面、状态、图编辑、插件管理、AI 与 MCP |
+| [server_cpp](server_cpp/CMakeLists.txt) | C++ 后端、媒体调用、FPPX 编解码和插件运行时 |
+| [plugin_sdk](plugin_sdk/README.md) | 插件头文件、Schema、示例和构建工具 |
+| [build](build/README.md) | 本地与 CI 构建脚本 |
+| [docs](docs/index.md) | 中文介绍、教程与参考手册 |
 
-### 手动构建
+只维护文档时不需要构建 Flutter 或 C++：
 
-```bash
-# 1. 编译 C++ 后端
-cd server_cpp
-mkdir -p build && cd build
-cmake .. -DCMAKE_BUILD_TYPE=Release
-make -j$(nproc)                 # Linux / macOS
-# Windows: cmake .. -G "NMake Makefiles" && nmake
-
-# 2. 运行 Flutter GUI
-cd ../../ffmpegpp_gui
-flutter pub get
-flutter run -d linux            # 或 -d windows / -d macos
+```sh
+npm --prefix docs ci
+npm --prefix docs run docs:dev
 ```
 
-### 统一构建脚本
+文档构建与验证见[文档维护](docs/deployment/local.md)。
 
-构建脚本集中在 `build/` 目录，详见 [`build/README.md`](build/README.md)：
+## 完整阅读目录
 
-```bash
-build/build_all.sh all          # 桌面端 + Android APK
-build/build_all.sh desktop      # 仅桌面端
-build/build_all.sh android      # 仅 Android APK
-```
-
-### 目录结构
-
-```
-FFmpeg_plus_plus/
-├── ffmpegpp_gui/     # Flutter 前端（UI、状态管理、节点编辑器、MCP 服务）
-├── server_cpp/       # C++17 后端（命令生成、进程调度、.fppx 编解码、音视频探测）
-├── build/            # 统一构建脚本（桌面端 / Android）
-├── make/             # 安装器脚本、图标与截图资源
-└── .github/          # GitHub Actions 发布流水线
-```
-
-### 构建产物
-
-| 平台 | 路径 |
-|------|------|
-| Windows | `ffmpegpp_gui/build/windows/x64/runner/Release/` |
-| Linux | `ffmpegpp_gui/build/linux/x64/release/bundle/` |
-| Android | `ffmpegpp_gui/build/app/outputs/flutter-apk/app-release.apk` |
-
-### 技术栈
-
-| 层级 | 技术 |
-|------|------|
-| UI 框架 | Flutter 3.47 · Material Design 3 |
-| 状态管理 | Provider（ChangeNotifier） |
-| 后端 | C++17 共享库（dll / so / dylib），Dart FFI 加载 |
-| 处理引擎 | FFmpeg 8.0 / ffprobe（子进程） |
-| 音频预览 | just_audio（Linux 上为 GStreamer） |
-| 安装包 | Inno Setup（Windows）· dpkg-deb（Linux）· hdiutil（macOS） |
-| CI/CD | GitHub Actions —— Windows / Linux x64 / Linux ARM64 / macOS / Android |
-
-</details>
+[开始之前](docs/guide/introduction.md) → [快速模式](docs/features/quick-config.md) → [节点编辑器](docs/nodes/index.md) → [编写节点文件](docs/node-files/index.md) → [插件](docs/plugins/index.md) → [编写插件](docs/plugins/development.md) → [源码编译](docs/build/index.md) → [术语表](docs/reference/glossary.md)。
 
 ## 星标历史
 
@@ -263,12 +128,4 @@ FFmpeg_plus_plus/
   </picture>
 </a>
 
----
-
-<div align="center">
-
-<sub>Flutter · C++17 · FFmpeg · 代码主要通过 AI 协作编写，设计、取舍与验收由人工负责</sub>
-
-MIT License — 详见 [LICENSE](LICENSE)
-
-</div>
+本项目大部分代码通过 AI 协作编写，项目方向、设计取舍与验收由人工负责。项目使用 MIT License，见 [LICENSE](LICENSE)；依赖和媒体工具各自遵循其许可证。

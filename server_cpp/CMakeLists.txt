@@ -119,3 +119,10 @@ else()
         OUTPUT_NAME "ffmpegpp"
     )
 endif()
+
+# Keep tests opt-in for Flutter/Android builds that embed this subdirectory.
+option(FFMPEGPP_BUILD_TESTS "Build backend regression tests" OFF)
+if(FFMPEGPP_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()

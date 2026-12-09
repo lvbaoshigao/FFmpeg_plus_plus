@@ -67,10 +67,10 @@ path 是调用进程可访问的本地路径，示例须替换。data 包含 mod
 - 加密文件未提供口令时，success=false 且 data.need_password=true；收集口令后重试，不将口令写日志。
 - 新版包含未知类型且 force=false 时，可返回 success=true、unknown_type_ids 非空、graph=null。确认保留结构后用 force=true 重试；未知类型仍不可执行。
 - mode=1 为节点图，mode=2 为快速模式；历史非节点载荷不能直接视为 PipelineGraph。
-- `fppx2_export` 接受 path、mode、description、encrypted、password、encrypt_algo 和 graph 或 quick_items。mode=1 传 graph，mode=2 传 quick_items；encrypted=true 要求非空口令，encrypt_algo 为 1（AES-128-CBC）或默认 2（AES-256-CBC）。
+- `fppx2_export` 接受 path、mode、description、encrypted、password、encrypt_algo 和 graph 或 quick_items。mode=1 传 graph，mode=2 传 quick_items；encrypted=true 要求非空口令，encrypt_algo 为 1（AES-128-CBC）或默认 2（AES-256-CBC）。可选 `format_version` 指定外层格式；工具作者需显式传 `3` 生成当前 V3，遗漏时底层导出器仍默认为 V2。
 - `fppx2_import`、`fppx_legacy_import` 和 `fppx_legacy_export` 专用 action 仍保留；后者接受 path、graph、description。节点编辑器导出新版，配置库旧条目仍可按原旧格式导出；旧版编码器没有因此移除。
 
-写出前后端执行格式与图校验；实际媒体、路径和编码器仍需运行阶段核验。当前工作区导入采用有界解压及共享在途预算，资源不足和取消应按失败处理；这些阈值不是全进程 RSS 保证。格式见[文件兼容性](../node-files/formats.md)，字段依据见[fppx2.h](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/server_cpp/src/fppx2.h)。
+写出时后端做文档结构检查；V3 可接受结构正确但尚未可执行的图。图形编辑器运行前再做连接、媒体、逻辑、插件等执行校验。实际媒体、路径和编码器仍需在任务运行阶段核验。当前工作区导入采用有界解压及共享在途预算，资源不足和取消应按失败处理；这些阈值不是全进程 RSS 保证。格式见[文件兼容性](../node-files/formats.md)，字段依据见[fppx2.h](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/server_cpp/src/fppx2.h)。
 
 ## 最小 Python 调用示例
 

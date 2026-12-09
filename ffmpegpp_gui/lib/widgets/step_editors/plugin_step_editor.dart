@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+
 import '../../models/models.dart';
 import '../../plugins/plugin_manifest.dart';
 import '../../plugins/plugin_node_catalog.dart';
@@ -62,6 +64,7 @@ class _PluginStepEditorState extends State<PluginStepEditor> {
       feature,
       widget.fileContext,
       widget.hostEditable,
+      context.read<AppState>().pluginLocale,
     ]);
     if (_signature == signature) return;
     _signature = signature;
@@ -169,16 +172,20 @@ class _PluginStepEditorState extends State<PluginStepEditor> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          definition?.displayName(widget.isZh ? 'zh' : 'en') ??
+          definition?.displayName(context.read<AppState>().pluginLocale) ??
               (widget.isZh ? '插件节点' : 'Plugin node'),
           style: Theme.of(context).textTheme.titleSmall,
         ),
         if (definition != null &&
             definition
-                .displayDescription(widget.isZh ? 'zh' : 'en')
+                .displayDescription(context.read<AppState>().pluginLocale)
                 .isNotEmpty) ...[
           const SizedBox(height: 6),
-          Text(definition.displayDescription(widget.isZh ? 'zh' : 'en')),
+          Text(
+            definition.displayDescription(
+              context.read<AppState>().pluginLocale,
+            ),
+          ),
         ],
         const SizedBox(height: 6),
         SelectableText(
@@ -192,16 +199,14 @@ class _PluginStepEditorState extends State<PluginStepEditor> {
             style: TextStyle(color: Theme.of(context).colorScheme.error),
           ),
           Text(
-            widget.isZh
-                ? '节点与原参数会保留，可保存或导出，暂不能执行。'
-                : 'Node data is preserved and can be saved or exported, but cannot run.',
+            widget.isZh ? '节点与原参数会保留，可保存或导出，暂不能执行。' : 'Node data is preserved and can be saved or exported, but cannot run.',
           ),
         ],
         const SizedBox(height: 12),
         PluginForm(
           fields: _fields,
           values: values,
-          language: widget.isZh ? 'zh' : 'en',
+          language: context.watch<AppState>().pluginLocale,
           enabled:
               enabled &&
               ready &&

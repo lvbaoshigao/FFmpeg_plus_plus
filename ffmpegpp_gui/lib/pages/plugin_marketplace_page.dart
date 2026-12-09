@@ -8,9 +8,9 @@ import 'package:provider/provider.dart';
 
 import '../platform/app_platform.dart';
 import '../plugins/plugin_manager.dart';
+import '../plugins/plugin_manifest.dart';
 import '../plugins/plugin_market_preferences.dart';
 import '../plugins/plugin_marketplace.dart';
-import '../plugins/plugin_manifest.dart';
 import '../providers/app_state.dart';
 import '../services/update_service.dart' as updater;
 import '../widgets/adaptive_top_bar.dart';
@@ -21,6 +21,7 @@ import '../widgets/app_search_field.dart';
 import '../widgets/glass_panel.dart';
 import '../widgets/mobile_nav_scope.dart';
 import '../widgets/mobile_top_bar.dart';
+import '../widgets/polygon_morph_loader.dart';
 import '../widgets/toast.dart';
 import '../widgets/wallpaper_background.dart';
 import '../widgets/window_chrome.dart';
@@ -669,10 +670,10 @@ class _PluginMarketplacePageState extends State<PluginMarketplacePage> {
     final colors = Theme.of(context).colorScheme;
     final installed = _manager?.plugin(module.id);
     final compatible = module.compatibleWith(updater.currentVersion);
-    final newerThanInstalled = installed == null ||
-        PluginVersion.parse(module.version).compareTo(
-              PluginVersion.parse(installed.manifest.version),
-            ) >
+    final newerThanInstalled =
+        installed == null ||
+        PluginVersion.parse(module.version)
+                .compareTo(PluginVersion.parse(installed.manifest.version)) >
             0;
     final busy = _busyModuleId == module.id;
     final progress = _downloadTotal != null && _downloadTotal! > 0
@@ -811,8 +812,6 @@ class _PluginMarketplacePageState extends State<PluginMarketplacePage> {
                           ? (_zh ? '下载中' : 'Downloading')
                           : installed == null
                           ? (_zh ? '下载并安装' : 'Download & install')
-                          : installed == null
-                          ? (_zh ? '下载并安装' : 'Download & install')
                           : newerThanInstalled
                           ? (_zh ? '安装较新版本' : 'Install newer version')
                           : (_zh ? '已是最新版本' : 'Up to date'),
@@ -927,11 +926,10 @@ class _PluginMarketplacePageState extends State<PluginMarketplacePage> {
   }
 
   Widget _emptyState() {
-    final displayedCatalogs = _selectedSourceKey == null
+    final selectedSourceKey = _selectedSourceKey;
+    final displayedCatalogs = selectedSourceKey == null
         ? _catalogs.values.toList()
-        : [
-            if (_catalogs[_selectedSourceKey] case final catalog?) catalog,
-          ];
+        : [?_catalogs[selectedSourceKey]];
     final onlyEmptyCatalogs =
         displayedCatalogs.isNotEmpty &&
         displayedCatalogs.every((catalog) => catalog.modules.isEmpty);
@@ -1089,10 +1087,7 @@ class _PluginMarketplacePageState extends State<PluginMarketplacePage> {
       icon: const AppIcon(Icons.tune),
     );
     if (compact) {
-      return MobileSubPageTopBar(
-        title: title,
-        actions: [refresh, sources],
-      );
+      return MobileSubPageTopBar(title: title, actions: [refresh, sources]);
     }
     return GlassTopBar(
       title: Row(
@@ -1136,10 +1131,31 @@ class _PluginMarketplacePageState extends State<PluginMarketplacePage> {
                         ),
                         sliver: SliverToBoxAdapter(child: _header()),
                       ),
-                      if (_initializing)
-                        const SliverFillRemaining(
-                          hasScrollBody: false,
-                          child: Center(child: CircularProgressIndicator()),
+                      if ((_initializing ||
+                              _refreshingAll ||
+                              _refreshing.isNotEmpty) &&
+                          modules.isEmpty)
+                        SliverLayoutBuilder(
+                          builder: (context, constraints) {
+                            final remainingHeight =
+                                constraints.viewportMainAxisExtent -
+                                constraints.precedingScrollExtent;
+                            final loaderSize = remainingHeight > 0
+                                ? remainingHeight.clamp(1.0, 160.0)
+                                : 48.0;
+                            return SliverFillRemaining(
+                              key: const ValueKey('plugin_market_loading'),
+                              hasScrollBody: false,
+                              child: Center(
+                                child: PolygonMorphLoader(
+                                  size: loaderSize,
+                                  semanticsLabel: _zh
+                                      ? '正在读取软件源'
+                                      : 'Loading repositories',
+                                ),
+                              ),
+                            );
+                          },
                         )
                       else if (modules.isEmpty)
                         SliverFillRemaining(

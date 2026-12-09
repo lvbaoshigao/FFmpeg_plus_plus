@@ -18,17 +18,20 @@ import 'pages/project_page.dart';
 import 'pages/queue_page.dart';
 import 'pages/settings_page.dart';
 import 'platform/app_platform.dart';
+import 'plugins/plugin_language_pack.dart';
 import 'providers/app_state.dart';
 import 'services/android_platform.dart';
 import 'services/image_memory_budget.dart';
 import 'services/static_file_image.dart';
 import 'services/update_service.dart' as updater;
 import 'theme/app_glass_theme.dart';
+import 'theme/app_locale.dart';
 import 'theme/app_motion.dart';
 import 'theme/app_page_transitions.dart';
 import 'theme/app_press_feedback.dart';
 import 'theme/app_semantic_colors.dart';
 import 'theme/app_strings.dart';
+import 'theme/app_surface_style.dart';
 import 'theme/app_text_scale.dart';
 import 'theme/app_theme.dart';
 import 'widgets/app_alert_dialog.dart';
@@ -303,7 +306,8 @@ class _FfmpegppAppState extends State<FfmpegppApp> with WidgetsBindingObserver {
     // 和两份 ThemeData。
     return Selector<AppState, _ThemeKey>(
       selector: (_, s) => _ThemeKey(
-        lang: s.config.language,
+        lang: s.appLocale,
+        localeRevision: PluginLanguageRegistry.instance.revision,
         themeColor: s.config.themeColor,
         useThemeColor: s.config.useThemeColor,
         fontFamily: s.config.fontFamily,
@@ -316,6 +320,7 @@ class _FfmpegppAppState extends State<FfmpegppApp> with WidgetsBindingObserver {
         useDynamicColor: isAndroidPlatform && s.config.useDynamicColor,
         predictiveBack: isAndroidPlatform && s.config.predictiveBack,
         themePreset: s.config.themePreset,
+        menuEffect: s.config.cardMaterial.surfaceStyle,
         monetSeed: _monetSeed,
       ),
       builder: (context, k, _) {
@@ -331,8 +336,12 @@ class _FfmpegppAppState extends State<FfmpegppApp> with WidgetsBindingObserver {
               : kThemeAnimationDuration,
           debugShowCheckedModeBanner: false,
           // 本地化支持：让 showDatePicker/showTimePicker 等系统组件跟随语言
-          locale: Locale(k.lang == 'zh' ? 'zh' : 'en'),
-          supportedLocales: const [Locale('zh'), Locale('en')],
+          locale: appWidgetLocale(k.lang),
+          supportedLocales: [
+            appWidgetLocale(k.lang),
+            const Locale('zh'),
+            const Locale('en'),
+          ],
           localizationsDelegates: const [
             GlobalMaterialLocalizations.delegate,
             GlobalWidgetsLocalizations.delegate,
@@ -347,6 +356,7 @@ class _FfmpegppAppState extends State<FfmpegppApp> with WidgetsBindingObserver {
             dynamicSeed: dynamicSeed,
             predictiveBack: k.predictiveBack,
             themePreset: k.themePreset,
+            menuEffect: k.menuEffect,
           ),
           darkTheme: AppTheme.dark(
             seedColor: k.themeColor,
@@ -357,6 +367,7 @@ class _FfmpegppAppState extends State<FfmpegppApp> with WidgetsBindingObserver {
             dynamicSeed: dynamicSeed,
             predictiveBack: k.predictiveBack,
             themePreset: k.themePreset,
+            menuEffect: k.menuEffect,
           ),
           themeMode: k.darkMode ? ThemeMode.dark : ThemeMode.light,
           // 禁用 Android 12+ 的「拉伸过滚动」效果：它在 Impeller 下用
@@ -414,7 +425,10 @@ class _FfmpegppAppState extends State<FfmpegppApp> with WidgetsBindingObserver {
                         child: AppPressTheme(
                           child: ColoredBox(
                             color: baseSurface,
-                            child: CrashReportHost(child: child!),
+                            child: Directionality(
+                              textDirection: appTextDirection(k.lang),
+                              child: CrashReportHost(child: child!),
+                            ),
                           ),
                         ),
                       ),
@@ -436,6 +450,7 @@ class _FfmpegppAppState extends State<FfmpegppApp> with WidgetsBindingObserver {
 /// MaterialApp 重建所需的最小配置快照（相等比较避免无谓重建）。
 class _ThemeKey {
   final String lang;
+  final int localeRevision;
   final int themeColor;
   final bool useThemeColor;
   final String fontFamily;
@@ -447,9 +462,11 @@ class _ThemeKey {
   final bool useDynamicColor;
   final bool predictiveBack;
   final AppThemePreset themePreset;
+  final String menuEffect;
   final int? monetSeed;
   const _ThemeKey({
     required this.lang,
+    required this.localeRevision,
     required this.themeColor,
     required this.useThemeColor,
     required this.fontFamily,
@@ -461,6 +478,7 @@ class _ThemeKey {
     required this.useDynamicColor,
     required this.predictiveBack,
     required this.themePreset,
+    required this.menuEffect,
     required this.monetSeed,
   });
 
@@ -468,6 +486,7 @@ class _ThemeKey {
   bool operator ==(Object other) =>
       other is _ThemeKey &&
       other.lang == lang &&
+      other.localeRevision == localeRevision &&
       other.themeColor == themeColor &&
       other.useThemeColor == useThemeColor &&
       other.fontFamily == fontFamily &&
@@ -479,11 +498,13 @@ class _ThemeKey {
       other.useDynamicColor == useDynamicColor &&
       other.predictiveBack == predictiveBack &&
       other.themePreset == themePreset &&
+      other.menuEffect == menuEffect &&
       other.monetSeed == monetSeed;
 
   @override
   int get hashCode => Object.hash(
     lang,
+    localeRevision,
     themeColor,
     useThemeColor,
     fontFamily,
@@ -495,6 +516,7 @@ class _ThemeKey {
     useDynamicColor,
     predictiveBack,
     themePreset,
+    menuEffect,
     monetSeed,
   );
 }

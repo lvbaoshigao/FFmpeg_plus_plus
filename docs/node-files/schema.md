@@ -1,122 +1,182 @@
-# 5.3 字段与参数约束
+# 图文档字段参考
 
-JSON 配置中较易出错的部分通常是**字段名、值类型和引用关系**，而非缩进格式。
+本页描述当前图的 JSON 表示，也是 V3 `document` 模块中 graph 对象的字段含义。V3 文件内使用 CBOR，GUI、原生请求和本地配置库可使用 JSON，两者的字段语义相通，外层封装不同。完整容器见[格式参考](./formats.md)。
 
-## 图的最外层
+## 图根与 API 外壳
 
-| 字段 | 类型 | 用途 |
-| --- | --- | --- |
-| `nodes` | 对象数组 | 图中的节点 |
-| `connections` | 对象数组 | 图中的连线 |
-| `logicBlocks` | 对象数组，可省略 | 分组、循环与条件块 |
-
-这些字段应直接位于根对象中。不要额外包装为 `{"graph": {...}}`，也不要将配置库条目的 `name` 和 `graph` 外壳一并作为图数据。
-
-应用模型会为部分缺失字段提供默认值。为减少手写歧义，本教程约定显式填写节点的 `id`、`type`、`params`、`x`、`y`，以及连线的 `id`、`from`、`to`。[Schema](/schemas/pipeline-graph.schema.json)采用这套明确的编写约定，**但不是应用执行规则的完整正式规范**。
-
-## 节点字段
-
-| 字段 | 写法 | 必须留意 |
-| --- | --- | --- |
-| `id` | 非空字符串 | 节点之间不能重复，连线按它引用 |
-| `type` | 已知类型的字符串 | 大小写敏感，例如 `audioWaveform` |
-| `params` | 对象 | 数字、布尔和字符串不能随意互换 |
-| `x` / `y` | 数字 | 缺省为 0，坐标不影响执行顺序 |
-| `gate` | 逻辑门名称，可省略 | 有门时用 `type: "start"`，见下一页 |
-| `type_id` | 未知节点保留字段 | 用于新版文件往返，不用于定义自制节点 |
-
-请勿将 UI 中的中文节点名称填入 `type`。例如：
-
-| 界面里看到的功能 | 图里的 type |
-| --- | --- |
-| 源文件 / 输出 | `start` / `output` |
-| 音视频处理 / 字幕烧录 | `avProcess` / `subtitle` |
-| 片段截取 / 帧提取 / 变速 | `clip` / `frame` / `speed` |
-| 音量 / 均衡器 | `audioVolume` / `audioEqualizer` |
-| 频谱图 / 波形图 | `audioSpectrum` / `audioWaveform` |
-| 视频倒放 / 视频淡入淡出 | `videoReverse` / `videoFade` |
-| 通用格式 / 缩放 / 裁剪 | `mediaConvert` / `mediaScale` / `mediaCrop` |
-| 通用旋转 / 色彩 / 锐化 / 叠加 | `mediaRotate` / `mediaColor` / `mediaSharpen` / `mediaOverlay` |
-| 元数据删除 / 图片压缩 / 体积压缩 | `metadataStrip` / `imageCompress` / `mediaCompress` |
-| 插件节点承载类型 | `plugin`；身份与参数见下文 |
-| 媒体拼接 / 图片合成视频 | `concatMedia` / `imageToVideo` |
-
-其余类型以应用导出的配置为样板，并对照[视频](../nodes/video.md)、[音频](../nodes/audio.md)、[图片与通用节点](../nodes/image-common.md)。旧类型仍可能为兼容而保留；“模型能读”不表示选择器还提供它。
-
-## 连线字段
+保存为源 JSON 时，根对象直接包含图字段：
 
 ```json
-{ "id": "c1", "from": "source", "to": "clip", "kind": "data" }
+{"nodes": [], "connections": [], "logicBlocks": []}
 ```
 
-| 字段 | 约束 |
-| --- | --- |
-| `id` | 同一连线列表内唯一 |
-| `from` / `to` | 必须是已存在的节点 id，方向不能反 |
-| `kind` | `data` 或 `control`；省略时为 `data` |
+| 字段 | 类型 | 缺省与用途 |
+| --- | --- | --- |
+| `nodes` | 节点对象数组 | 可省略，按空数组；定义图中节点 |
+| `connections` | 连线对象数组 | 可省略，按空数组；按 ID 引用节点 |
+| `logicBlocks` | 逻辑块对象数组 | 可省略，按空数组；定义分组、循环、条件 |
+| 其他根字段 | 支持的值 | V3 与 GUI 模型按扩展字段保留，不自动赋予执行含义 |
 
-普通的非源节点只有一条数据输入。拼接多份媒体时，应使用相应容器和组合节点，不能将多条数据线直接连接到同一个普通节点。数据线不能构成环路；循环由逻辑块描述。
+以上是**文档结构允许范围**。写可运行配置时建议显式给出 `nodes` 和 `connections`，并包含有效源、处理、输出路径。[教程 Schema](/schemas/pipeline-graph.schema.json)与 Python 工具采用更严格的已知类型/完整处理图子集，会拒绝空图等合法 V3 草稿；它们不是完整的文件规范。
 
-## 常用 params 示例
+原生导出请求将图放在 `params.graph`，例如 `{"action":"fppx2_export","params":{"format_version":3,"graph":{...}}}`。这里 `graph` 是 API 参数名，**不是图 JSON 内还要增加一层 `graph`**。配置库条目的 `name`、`format`、`updated_at` 和外层 `graph` 也不是节点图字段。
 
-### 源文件
+### 各种 version 不要混用
+
+| 值 | 所属层 | 当前解释 |
+| --- | --- | --- |
+| `6.0.0-beta3+2` | 应用版本 | 安装包/工作区版本声明 |
+| `format_version: 3` | 导出 API / 读取结果 | 选择或报告 FPPX V3 容器 |
+| 文件头 `00 03` | V3 容器 | 读取器识别的显式容器版本 |
+| `document_schema_version: 1` | V3 manifest | 容器声明的完整图/快速参数结构能力 |
+| 图根 `schemaVersion` | 图扩展元数据 | 当前模型原样保留，没有用它选择读取器或激活功能 |
+| 插件 `_plugin.schema_version: 1` | 插件节点身份 | 插件节点声明的兼容版本 |
+
+根字段 `documentId` 可作为文档身份保留，配置库编辑器会使用它；复制文档时已知元素 ID 和该身份可能重新生成。手写最小图不需要增加 `documentId` 或 `schemaVersion`。把 `schemaVersion` 改为 3，既不会生成 V3，也不会使子图、多输入端口等能力出现。
+
+## 节点对象
+
+| 字段 | 类型 | 约束与默认值 |
+| --- | --- | --- |
+| `id` | 字符串，必填 | 非空，同一 `nodes` 列表内唯一；不要求 UUID |
+| `type` | 字符串，必填 | 非空，内置名称大小写敏感；未知名可保留，不能执行 |
+| `params` | 对象 | 缺省 `{}`；具体键由节点类型定义 |
+| `x`、`y` | 有限数字 | 缺省 `0`；画布坐标，不决定执行先后 |
+| `gate` | 字符串 | 可省略；逻辑门名，普通媒体节点省略 |
+| `gateType` | 字符串 | 历史读入别名；当前模型写出用 `gate` |
+| `type_id` | 整数或精确字符串 | 可省略；保留未知/历史类型身份，不是注册新节点 |
+| 其他字段 | 支持的值 | 作为扩展字段保留 |
+
+存在的已知字段必须符合类型，不能用 `null` 代替缺省；例如 `params: null`、`x: null`、`gate: null` 都不合法。较大的类型 ID 应使用精确字符串，不经过浮点数，以免损失 128 位身份值。
 
 ```json
-{ "file_media_type": "video" }
+{
+  "id": "clip",
+  "type": "clip",
+  "params": {"start_time": 2.0, "end_time": 8.0},
+  "x": 380,
+  "y": 160
+}
 ```
 
-可用值为 `video`、`audio`、`image`。这代表源素材，不代表最终输出。例如音频波形图的源是 audio，结果却是 image。
+节点的 `enabled`、`width`、`height` 等额外键可以作为文档字段保留，但当前模型不会因为保存了这些键就把它们解释成统一的禁用开关或尺寸控制。启用控制请使用[控制线](./logic.md)。
 
-### 片段截取
+### 内置 type 名称
 
-| 键 | 示例 | 含义 |
+| 用途 | 持久化名称 |
+| --- | --- |
+| 源与输出 | `start`、`output` |
+| 视频主流程 | `avProcess`、`subtitle`、`clip`、`frame`、`speed` |
+| 视频其他处理 | `videoCrop`、`videoFilter`、`videoGeometry`、`videoOverlay`、`videoFrameRate`、`videoDeinterlace`、`videoReverse`、`videoFade` |
+| 音频 | `audioConvert`、`audioQuality`、`audioSpeed`、`audioVolume`、`audioCompressor`、`audioMetadata`、`extractAudio`、`audioFade`、`audioNormalize`、`audioNoiseGate`、`audioDenoise`、`audioSilenceTrim`、`audioSpectrum`、`audioWaveform`、`audioReverse`、`audioEqualizer` |
+| 图片与组合 | `imageConvert`、`imageCrop`、`imageRotate`、`imageScale`、`imageBrightness`、`imageNoise`、`imageSharpen`、`imageDenoise`、`imageChannelExtract`、`imageAdjust`、`imageCompress`、`concatMedia`、`imageToVideo` |
+| 通用媒体 | `mediaConvert`、`mediaCompress`、`mediaScale`、`mediaCrop`、`mediaRotate`、`mediaColor`、`mediaSharpen`、`mediaOverlay`、`metadataStrip` |
+| 插件承载 | `plugin` |
+
+这是模型的可识别名称表；保留的历史名称不表示元素选择器还提供它。参数用法分别见[视频](../nodes/video.md)、[音频](../nodes/audio.md)、[图片与通用节点](../nodes/image-common.md)、[容器与组合](../nodes/containers.md)。不要把界面中文名写入 `type`。
+
+## 连线对象
+
+```json
+{"id": "c1", "from": "source", "to": "clip", "kind": "data"}
+```
+
+| 字段 | 类型 | 结构与执行解释 |
 | --- | --- | --- |
-| `start_time` | `2.0` | 起点，秒 |
-| `end_time` | `8.0` | 终点，秒 |
+| `id` | 非空字符串，必填 | 同一 `connections` 列表内唯一；V3 保留原 ID |
+| `from`、`to` | 非空字符串，必填 | 必须指向 `nodes` 中已有 ID |
+| `kind` | 非空字符串 | 缺省 `data`；执行仅认识 `data`、`control` |
+| `fromPort`、`toPort` | 字符串 | 可保存，含空串；**只要出现命名端口元数据，当前执行器即拒绝执行** |
+| `order` | 非负整数 | 可保存，不通过该值建立额外输入或重排媒体链 |
+| 其他字段 | 支持的值 | V3 保留 |
 
-要求 `0 <= start_time < end_time`，同时范围应在实际素材内。
+文档层可以保留未知非空 `kind`，执行层会拒绝。不要用 `fromPort: ""` 作为“默认端口”写法；可运行例中直接省略 `fromPort/toPort`。命名端口字段的存在也不赋予 V3 多路合流能力。
+
+普通非源节点只能有一条数据输入；源可分出独立路径到不同输出，但不能把菱形分支重新接到同一个普通节点。媒体组合请用受支持的容器和组合流程。数据和控制网络都不应回接成环；重复由逻辑块描述。
+
+## 逻辑块对象
+
+| 字段 | 类型 | 缺省与约束 |
+| --- | --- | --- |
+| `id` | 非空字符串，必填 | 同一 `logicBlocks` 列表内唯一 |
+| `type` | 非空字符串，必填 | 已知值为 `group`、`loop`、`selectiveLoop`、`condition`；未知可保存，不可执行 |
+| `name` | 字符串 | 缺省空串 |
+| `childNodeIds` | 节点 ID 数组 | 缺省空数组；存在的成员须引用已有节点 |
+| `params` | 对象 | 缺省 `{}`；根据逻辑块类型解释 |
+| `x`、`y` | 有限数字 | 缺省 `0` |
+| `width`、`height` | 有限数字 | GUI 模型缺省 `200`、`100`；手写时使用正数 |
+| 其他字段 | 支持的值 | V3 保留 |
+
+结构校验只检查引用和字段；执行还要求一个处理节点最多属于一个块，块中不能包含源、输出或逻辑门。`childNodeIds` 是节点引用，不是嵌套图或其他块的引用；坐标落在框内也不自动产生成员关系。参数表与完整步骤见[逻辑控制图与子链](./logic.md)。
+
+## 常用 params
+
+参数有类型和适用节点。程序不会读取自行翻译出来的键，例如 `"结束时间"`；V3 保存该键不表示它产生效果。本页提供可用于示例的参数参考，其他节点请先在属性面板配置，再通过原生导入读取其图。
+
+### 源文件 start
+
+```json
+{"file_media_type": "video"}
+```
+
+`file_media_type` 为 `video`、`audio`、`image`。它声明输入素材类型，不是路径，也不是最终输出类型。配置库模板中可暂未选择类型，建立媒体连接时再推断；手写可运行图建议明确填写。
+
+### 片段截取 clip
+
+| 键 | 类型 / 示例 | 含义 |
+| --- | --- | --- |
+| `start_time` | 数字 `2.0` | 开始位置，秒 |
+| `end_time` | 数字 `8.0` | 结束位置，秒，不是持续时间 |
+
+要求 `0 <= start_time < end_time`，并匹配真实素材。文本 `"00:00:02.000"` 是界面时间格式，不是此字段所需的数字。
 
 ### 音频波形图 / 频谱图
 
 ```json
-{ "width": 1280, "height": 720, "output_format": "png" }
+{"width": 1280, "height": 720, "output_format": "png"}
 ```
 
-宽高用整数像素，界面支持 64～4096；格式用 `png`、`jpg` 或 `webp`。输出是一张静态图片，不是带声音的动态视频。
+宽高用整数像素，界面范围 64～4096，默认 1280×720；格式为 `png`、`jpg` 或 `webp`，默认 `png`。输出单张静态图片，不含音轨。
 
-### 通用节点
+### 通用媒体节点与体积压缩
+
+通用节点在 `params` 中使用 `media_type: "video"`、`"audio"` 或 `"image"` 指定媒体类型，并填写该操作自己的参数；支持范围仍取决于节点。只填媒体类型不等于完成缩放、转换等操作。
+
+体积压缩 `mediaCompress` 的例子为：
 
 ```json
-{ "media_type": "image" }
+{"media_type": "video", "level": "balanced"}
 ```
 
-这是 `params` 的必要组成部分，**不是完整的缩放或转换参数**。还要填写该节点自己的参数。媒体类型应匹配该节点实际支持的类型，不能只为通过填写检查而随便写一个。
+`level` 可为 `light`、`balanced`、`strong`，缺省 `balanced`。它保留到达该节点时的格式，具体限制见[体积压缩](../nodes/image-common.md#体积压缩)。这些是当前工作区能力，旧封装不能使旧应用自动理解此节点。
 
-### 输出
+### 输出 output
 
-| 键 | 示例 | 含义 |
+| 键 | 类型 / 例值 | 含义 |
 | --- | --- | --- |
-| `format` | `"keep"` | 跟随当前处理路径的格式选择；也可在界面选具体容器 |
-| `naming_mode` | `"suffix"` | `keep` 原名、`suffix` 后缀、`custom` 自定义名 |
-| `naming_value` | `"_clip"` | 后缀或自定义名 |
-| `output_dir` | `""` | 留空时按应用的输出设置解析 |
+| `format` | 字符串 `"keep"` | 跟随处理路径的格式；具体输出容器由实际路径支持情况决定 |
+| `naming_mode` | 字符串 `"suffix"` | `keep` 保持原名、`suffix` 加后缀、`custom` 自定义名称 |
+| `naming_value` | 字符串 `"_clip"` | 后缀或自定义名 |
+| `output_dir` | 字符串 `""` | 留空按应用输出规则解析；填写则为本机目录 |
 
-`keep` 不表示“完全不处理、永远沿用原扩展名”。上游若已把音频变成图片，最终仍要服从该处理步骤的输出语义。
+`keep` 不代表“不处理”或强制沿用源扩展名；上游把音频变成图片时，最终输出仍服从图片处理的语义。共享配置前清理不适合接收者的本机绝对路径。
 
-## 工作区扩展字段
+### 插件节点 plugin
 
-`mediaCompress` 是当前开发工作区的通用体积压缩节点，尚无可证实的发布版本。参数为 `media_type`（`video`、`audio` 或 `image`）和 `level`（`light`、`balanced`、`strong`，省略为 `balanced`）。它保持到达该节点时的格式，具体限制见[体积压缩](../nodes/image-common.md#体积压缩)。
+持久化 `type` 固定为 `plugin`。`params` 内有 `_plugin` 身份对象和 `values` 用户参数；`_plugin` 包含 `id`、`node`、`version`、`schema_version`、`snapshot`。`plugin:<plugin_id>/<node_id>` 只是元素目录的描述符，不能写入图的 `type`。
 
-插件节点的持久化 `type` 固定为 `plugin`，`params` 中包含 `_plugin` 身份封套和 `values` 用户参数；`_plugin` 包含 `id`、`node`、`version`、`schema_version` 和 `snapshot`。`plugin:<plugin_id>/<node_id>` 是编辑器目录描述符，不能写入图的 `type`。示例见[插件与压缩组合图](/examples/plugin-media-compress.json)，完整约束见[插件 API](../plugins/api.md)。图中快照只用于显示和保留配置，执行仍需当前已安装、启用且兼容的插件。
+参考[插件与压缩组合 JSON](/examples/plugin-media-compress.json)和[插件 API](../plugins/api.md)。snapshot 用于显示和保留配置，执行以当前已安装、启用且兼容的插件声明为准；文件不能用快照授权插件或突破其连接规则。
 
-这些类型需使用理解它们的应用与后端。旧版 1.2 封装或 Schema 校验通过不代表旧应用可执行它们；版本边界见[版本与迁移](../reference/versions.md)。
+## 值域、扩展字段与验证顺序
 
-## 参数名核对方法
+V3 支持 null、布尔、int64 范围整数、有限浮点、UTF-8 字符串、数组和字符串键对象。已知结构字段如 `params`、`x/y` 仍必须符合各自约束，参数内部或额外字段的 null 才能按普通值保留。二进制字节串、NaN、无穷和重复对象键不支持。
 
-本章只列出常用参数，不是所有内置节点参数的完整规范。手写时以随附 JSON 为起点，对照当前节点属性编辑器写入的 `params` 键以及执行器读取方式。当前节点编辑器导出新版 FPPX；配置库仅为既有旧条目保留旧格式导出，不能把新增或编辑后的新版图任意转换成旧版。因此不能以“编辑新节点后从画布导出旧版并用教程工具解包”作为通用提取参数的方法；教程工具也不解码新版文件。开发者需要读取新版图时，可使用[后端 `fppx_import` 接口](../development/backend-api.md#配置文件接口)取得解码结果，并保留原始 JSON 源文件。
+手写时依次检查：JSON 能解析 → 已知字段类型 → ID 和引用 → 数据/控制端口与环路 → 节点参数与插件 → 短素材真实输出。V3 文档保存只覆盖前面的结构和预算；教程 Schema/脚本也不能代替最后几项。
 
-请勿根据显示名称自行翻译并创建参数键，例如 `"结束时间"`。程序不会读取此键；该键可能被原样保存，但不会产生处理效果。
+原生后端直接导出、导入 V3 可比较完整 graph 的语义。GUI 则会对已知字段应用默认值和标准写法，并保留额外字段。工具应保留源 JSON 与原 `.fppx`；未知容器扩展返回只读时，不应从诊断元数据重建文件。
 
-::: info 从源码核对
-图、节点和连线的 JSON 字段可对照[模型序列化实现](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/models/models.dart)。参数默认值主要在对应节点属性编辑器中，执行解释则在图执行器和任务处理代码中。
-:::
+## 实现依据
+
+- [图模型与 JSON 读写](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/models/models.dart)：根、节点、边、逻辑块的字段和扩展保留。
+- [V3 文档结构检查](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/server_cpp/src/fppx_validate.cpp)、[V3 CBOR 值域](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/server_cpp/src/fppx3_cbor.cpp)。
+- [执行校验](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/graph_executor.dart)、[端口策略](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/graph_connection_policy.dart)。

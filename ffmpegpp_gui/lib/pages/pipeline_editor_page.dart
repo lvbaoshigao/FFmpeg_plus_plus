@@ -29,6 +29,7 @@ import '../services/ai_chat_attachments.dart';
 import '../services/ai_chat_history.dart';
 import '../services/ai_graph_edit.dart';
 import '../services/ai_prompt.dart';
+import '../services/ai_request_route.dart';
 import '../services/ai_stream_client.dart';
 import '../services/diagnostic_trace.dart';
 import '../services/file_picker_gate.dart';
@@ -1288,7 +1289,10 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
 
       final zh = _appState.config.language == 'zh';
       final titleHeight = measure(
-        zh ? node.label : node.labelEn,
+        node.displayLabel(
+          zh ? 'zh' : 'en',
+          pluginLocale: _appState.pluginLocale,
+        ),
         _nodeTitleStyle,
       );
       final tagHeight = node.mediaTag.isEmpty
@@ -6150,7 +6154,9 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                                               padding: EdgeInsets.zero,
                                               shape: const CircleBorder(),
                                               backgroundColor:
-                                                  nodeEditorControlColor(context),
+                                                  nodeEditorControlColor(
+                                                    context,
+                                                  ),
                                               foregroundColor: scheme.primary,
                                               elevation: 3,
                                               shadowColor: scheme.shadow
@@ -7496,7 +7502,10 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                                 const SizedBox(width: 5),
                                 Expanded(
                                   child: Text(
-                                    s.isZh ? node.label : node.labelEn,
+                                    node.displayLabel(
+                                      s.lang,
+                                      pluginLocale: _appState.pluginLocale,
+                                    ),
                                     style: _nodeTitleStyle.copyWith(
                                       color: scheme.onSurface,
                                     ),
@@ -7549,7 +7558,10 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                     )
                   : Center(
                       child: Text(
-                        s.isZh ? node.label : node.labelEn,
+                        node.displayLabel(
+                          s.lang,
+                          pluginLocale: _appState.pluginLocale,
+                        ),
                         style: TextStyle(
                           fontSize: scale < 0.4
                               ? (13 / scale * 0.5).clamp(13.0, 40.0)
@@ -8692,7 +8704,10 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         : node != null
         ? (node.isGate && node.gate != null
               ? _gatePropertyTitle(node, s)
-              : (s.isZh ? node.label : node.labelEn))
+              : (node.displayLabel(
+                  s.lang,
+                  pluginLocale: _appState.pluginLocale,
+                )))
         : showPreview
         ? (s.isZh
               ? PipelineNode(id: '', type: previewType).label
@@ -8951,9 +8966,9 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     };
     final entries = PluginNodeCatalog.instance.entries.where((entry) {
       final definition = entry.definition;
-      final localizedName = definition.displayName(state.config.language);
+      final localizedName = definition.displayName(state.pluginLocale);
       final localizedDescription = definition.displayDescription(
-        state.config.language,
+        state.pluginLocale,
       );
       if (query.isNotEmpty &&
           !'$localizedName $localizedDescription ${definition.name} ${definition.fun} ${entry.pluginId} ${definition.id}'
@@ -8976,8 +8991,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         return af ? -1 : 1;
       }
       return compareNodePickerEntries(
-        a.definition.displayName(state.config.language),
-        b.definition.displayName(state.config.language),
+        a.definition.displayName(state.pluginLocale),
+        b.definition.displayName(state.pluginLocale),
         keyA: ak,
         keyB: bk,
         sort: _toolboxSort,
@@ -8999,9 +9014,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
           Padding(
             padding: EdgeInsets.only(bottom: dense ? 4 : 6),
             child: Tooltip(
-              message: entry.definition.displayDescription(
-                state.config.language,
-              ),
+              message: entry.definition.displayDescription(state.pluginLocale),
               child: AppControl(
                 overlay: true,
                 key: ValueKey(
@@ -9021,7 +9034,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                 onSecondaryTap: () =>
                     _togglePluginFavorite(entry.pluginId, entry.definition.id),
                 child: _toolboxListRow(
-                  label: entry.definition.displayName(state.config.language),
+                  label: entry.definition.displayName(state.pluginLocale),
                   tag:
                       "${entry.definition.inputTypes.join('/')} → ${entry.definition.outputType}",
                   icon: const TablerIcon(TablerGlyph.layersIntersect),
@@ -9472,8 +9485,11 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
             Icon(icon, size: 16, color: scheme.onSurfaceVariant),
             const SizedBox(width: 8),
             Flexible(
-              child: Text(label, softWrap: true,
-                  style: TextStyle(fontSize: 13, color: scheme.onSurface)),
+              child: Text(
+                label,
+                softWrap: true,
+                style: TextStyle(fontSize: 13, color: scheme.onSurface),
+              ),
             ),
           ],
         ),
@@ -9600,9 +9616,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
           vertical: isMobilePlatform ? 3 : 3,
         ),
         decoration: BoxDecoration(
-          color: fade(
-            nodeEditorControlColor(context),
-          ),
+          color: fade(nodeEditorControlColor(context)),
           borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
           border: Border.all(color: fade(scheme.outlineVariant)),
         ),
@@ -9644,9 +9658,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         vertical: isMobilePlatform ? 5 : 5,
       ),
       decoration: BoxDecoration(
-        color: fade(
-          nodeEditorControlColor(context, selected: isSelected),
-        ),
+        color: fade(nodeEditorControlColor(context, selected: isSelected)),
         borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
         border: Border.all(
           color: fade(
@@ -9720,7 +9732,9 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       // Snapshot before clearing: hosts may hand back the live canvas lists.
       // Keep the committed objects detached from AI drafts and undo snapshots.
       final nextNodes = nodes.map((node) => node.deepCopy()).toList();
-      final nextConnections = connections.map((edge) => edge.deepCopy()).toList();
+      final nextConnections = connections
+          .map((edge) => edge.deepCopy())
+          .toList();
       _pushUndo();
       setState(() {
         _nodes
@@ -9746,18 +9760,36 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       final byId = {for (final node in _nodes) node.id: node.deepCopy()};
       for (final node in aiNodes) {
         final previous = byId[node.id];
-        if (previous != null && (previous.type != node.type || previous.gateType != node.gateType)) {
-          throw const FormatException('An existing ID cannot change node type.');
+        if (previous != null &&
+            (previous.type != node.type ||
+                previous.gateType != node.gateType)) {
+          throw const FormatException(
+            'An existing ID cannot change node type.',
+          );
         }
         final next = node.deepCopy();
-        if (previous != null) next.params = {...previous.params, ...next.params};
+        if (previous != null)
+          next.params = {...previous.params, ...next.params};
         AiGraphEditBatch.validateParams(next);
         byId[next.id] = next;
       }
       final edges = _connections.map((edge) => edge.deepCopy()).toList();
       for (final edge in aiConns) {
-        if (edges.any((current) => current.id == edge.id || (current.fromNodeId == edge.fromNodeId && current.toNodeId == edge.toNodeId && current.kind == edge.kind))) continue;
-        final error = AiGraphEditBatch.connectionError(byId.values.toList(), edges, edge.fromNodeId, edge.toNodeId, kind: edge.kind);
+        if (edges.any(
+          (current) =>
+              current.id == edge.id ||
+              (current.fromNodeId == edge.fromNodeId &&
+                  current.toNodeId == edge.toNodeId &&
+                  current.kind == edge.kind),
+        ))
+          continue;
+        final error = AiGraphEditBatch.connectionError(
+          byId.values.toList(),
+          edges,
+          edge.fromNodeId,
+          edge.toNodeId,
+          kind: edge.kind,
+        );
         if (error != null) throw FormatException(error);
         edges.add(edge.deepCopy());
       }
@@ -10145,6 +10177,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     return <String, dynamic>{
       'panel': panel.id,
       'config': cfg.toJson(),
+      'languagePacks': _appState.activeLanguagePackSnapshots,
       if (isAi)
         // 配置 JSON 不含 Key（落盘安全），但独立 AI 窗口必须能发请求。
         // 凭据只经本机通道传递，不写文件。
@@ -10286,7 +10319,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         out.add({
           'id': 'plugin:${entry.pluginId}/${entry.definition.id}',
           'kind': 'plugin',
-          'label': entry.definition.displayName(_appState.config.language),
+          'label': entry.definition.displayName(_appState.pluginLocale),
           'labelEn': entry.definition.displayName('en'),
           'tag':
               "${entry.definition.inputTypes.join('/')} → ${entry.definition.outputType}",
@@ -10447,8 +10480,11 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
             );
           } else if (args.containsKey('proposal')) {
             final expected = args['existingIds'];
-            if (expected is List && expected.any((id) => !_nodes.any((node) => node.id == id))) {
-              throw const FormatException('An existing proposal node was removed. Request a new proposal.');
+            if (expected is List &&
+                expected.any((id) => !_nodes.any((node) => node.id == id))) {
+              throw const FormatException(
+                'An existing proposal node was removed. Request a new proposal.',
+              );
             }
             final proposal = AiGraphProposal.parse(
               graph: args['proposal'],
@@ -11828,12 +11864,12 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                 : Icons.filter_alt_outlined,
             label: _showOnlyAvailable
                 ? (s.isZh ? '显示全部元素' : 'Show all elements')
-                : (s.isZh ? '只显示当前文件可用的元素'
-                    : 'Only show elements usable for this file'),
+                : (s.isZh
+                      ? '只显示当前文件可用的元素'
+                      : 'Only show elements usable for this file'),
             selected: _showOnlyAvailable,
-            onPressed: () => setState(
-              () => _showOnlyAvailable = !_showOnlyAvailable,
-            ),
+            onPressed: () =>
+                setState(() => _showOnlyAvailable = !_showOnlyAvailable),
           ),
           NodeEditorToolButton(
             icon: Icons.close,
@@ -11846,9 +11882,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            s.isZh
-                ? '点击节点即添加到画布中心；循环/选择循环需在画布框选元素'
-                : 'Tap a node to add it at canvas center; loops require box-selecting elements',
+            s.isZh ? '点击节点即添加到画布中心；循环/选择循环需在画布框选元素' : 'Tap a node to add it at canvas center; loops require box-selecting elements',
             style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
           ),
           const SizedBox(height: 12),
@@ -11942,7 +11976,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         ? logicBlock.label(s.isZh)
         : node!.isGate && node.gate != null
         ? _gatePropertyTitle(node, s)
-        : (s.isZh ? node.label : node.labelEn);
+        : (node.displayLabel(s.lang, pluginLocale: _appState.pluginLocale));
     return NodeEditorPanelFrame(
       key: _rightPanelKey,
       collapsed: _panelMinimized,
@@ -12823,8 +12857,10 @@ class AiGraphOps {
     required this.cancelTasks,
   });
 
-  final FutureOr<void> Function(List<PipelineNode>, List<PipelineConnection>) apply;
-  final FutureOr<void> Function(List<PipelineNode>, List<PipelineConnection>) merge;
+  final FutureOr<void> Function(List<PipelineNode>, List<PipelineConnection>)
+  apply;
+  final FutureOr<void> Function(List<PipelineNode>, List<PipelineConnection>)
+  merge;
   final bool Function(String nodeId, Map<String, dynamic> params) modifyParams;
   final FutureOr<void> Function() clearAll;
   final FutureOr<void> Function() undo;
@@ -12850,7 +12886,8 @@ class AiPanelView extends StatefulWidget {
 
   /// Remote hosts validate against their own latest canvas and acknowledge the
   /// mutation with a fresh snapshot before the next tool may start.
-  final Future<Map<String, dynamic>> Function(Object? operations)? onCommitGraphOperations;
+  final Future<Map<String, dynamic>> Function(Object? operations)?
+  onCommitGraphOperations;
   final Future<void> Function(AiGraphProposal proposal)? onCommitGraphProposal;
 
   /// 修改节点参数。返回 false 表示目标节点不存在——调用方必须把失败回填给 AI，
@@ -13399,25 +13436,9 @@ double _aiModelMenuWidth(BuildContext context, Iterable<String> labels) {
   return result;
 }
 
-/// 模型候选清单：当前生效配置优先，再汇总其它启用配置的模型（去重保序）。
-///
-/// 由宿主顶栏（_PipelineEditorPageState）与面板内移动端模型 chip 共用同一份
-/// 规则 —— 之前只有宿主一份，面板内部要再实现就会漂移成两套清单。
-List<String> aiModelOptionsFor(AppConfig cfg, AiProfile? active) {
-  final out = <String>[];
-  void addAll(List<AiModelEntry> list) {
-    for (final m in list) {
-      if (m.enabled && m.id.isNotEmpty && !out.contains(m.id)) out.add(m.id);
-    }
-  }
-
-  if (active != null) addAll(active.models);
-  for (final p in cfg.aiProfiles.where((p) => p.enabled)) {
-    if (identical(p, active)) continue;
-    addAll(p.models);
-  }
-  return out;
-}
+/// Candidates share the request route's legacy and enabled-profile rules.
+List<String> aiModelOptionsFor(AppConfig cfg, AiProfile? active) =>
+    aiRequestModelOptions(cfg, active);
 
 /// 选择模型后写回哪里：有「当前生效的配置」就写配置，否则写全局字段。
 ///
@@ -13899,28 +13920,12 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
   /// 「配置里选中的模型」必须排在全局字段之前：发送路径用的就是它
   /// （见 _send 里的 effModel），否则会出现「发出去的是配置的模型、
   /// 空状态却提示未选择模型」这种自相矛盾。
-  String get _effectiveModel {
-    if (_sessionModel?.isNotEmpty == true) return _sessionModel!;
-    final cfg = context.read<AppState>().config;
-    final profile = _effectiveProfile;
-    if (profile != null) {
-      // Never surface a stale model id (the old built-in default was gpt-4o)
-      // that is not in this provider's actual model list. Prefer the first
-      // configured model, otherwise report "not configured".
-      final ids = profile.models
-          .where((m) => m.enabled)
-          .map((m) => m.id.trim())
-          .where((id) => id.isNotEmpty)
-          .toList();
-      if (profile.model.isNotEmpty && ids.contains(profile.model)) {
-        return profile.model;
-      }
-      return ids.firstOrNull ?? '';
-    }
-    if (cfg.aiProfiles.isNotEmpty) return '';
-    if (cfg.aiApiKey.trim().isEmpty || cfg.aiApiUrl.trim().isEmpty) return '';
-    return cfg.aiModel;
-  }
+  String get _effectiveModel => aiRequestModel(
+    context.read<AppState>().config,
+    profile: _effectiveProfile,
+    selectedProfileId: _sessionProfileId,
+    sessionModel: _sessionModel,
+  );
 
   String get _effectiveApproveMode =>
       _sessionApproveMode ?? context.read<AppState>().config.aiApproveMode;
@@ -14265,7 +14270,8 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
   Future<List<ai.Message>> executeToolCallsForTesting(
     List<ai.ToolCallContent> calls,
   ) async {
-    if (_activeRequest != null) throw StateError('A request is already active.');
+    if (_activeRequest != null)
+      throw StateError('A request is already active.');
     final request = _AiStreamRequest(null);
     setState(() {
       _activeRequest = request;
@@ -14471,10 +14477,9 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
             }
           case 'edit_graph':
             if (cfg.aiWriteAccess && parts.length == 2) {
-              await run(() => _commitGraphOperations(
-                tool,
-                jsonDecode(parts[1]),
-              ));
+              await run(
+                () => _commitGraphOperations(tool, jsonDecode(parts[1])),
+              );
             }
           case 'modify_node':
           case 'add_node':
@@ -14487,9 +14492,11 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
             if (cfg.aiWriteAccess) {
               // Parse and validate only after approval, against the latest live
               // canvas. Creation + parameters is one edit and one undo entry.
-              await run(() => _commitGraphOperations(tool, [
-                _singleGraphOperation(tool, parts.sublist(1)),
-              ]));
+              await run(
+                () => _commitGraphOperations(tool, [
+                  _singleGraphOperation(tool, parts.sublist(1)),
+                ]),
+              );
             }
           case 'list_nodes':
             final nodesJson = widget.existingNodes
@@ -14633,7 +14640,6 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                 _addToolResult('get_task_info', 'Task not found: $taskId');
               }
             }
-
         }
       } on Object catch (error) {
         if (owner?.stopRequested != true) {
@@ -14689,8 +14695,14 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
   /// Both native single tools and edit_graph commit through the same draft.
   /// The host owns setState, one undo snapshot and draft persistence.
   Future<void> _commitGraphOperations(String tool, Object? operations) async {
-    if (operations is! List || operations.any((operation) => operation is! Map || _disabledTools.contains(operation['action']))) {
-      throw const FormatException('Batch contains a disabled or malformed action.');
+    if (operations is! List ||
+        operations.any(
+          (operation) =>
+              operation is! Map || _disabledTools.contains(operation['action']),
+        )) {
+      throw const FormatException(
+        'Batch contains a disabled or malformed action.',
+      );
     }
     final remoteCommit = widget.onCommitGraphOperations;
     if (remoteCommit != null) {
@@ -14705,12 +14717,15 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
       isActionEnabled: (action) => !_disabledTools.contains(action),
     );
     await widget.onApplyGraph(draft.nodes, draft.connections);
-    _addToolResult(tool, jsonEncode({
-      'applied': true,
-      'references': draft.references,
-      'operations': draft.results,
-      'validation_errors': draft.validationErrors,
-    }));
+    _addToolResult(
+      tool,
+      jsonEncode({
+        'applied': true,
+        'references': draft.references,
+        'operations': draft.results,
+        'validation_errors': draft.validationErrors,
+      }),
+    );
   }
 
   Map<String, dynamic> _singleGraphOperation(String tool, List<String> args) {
@@ -14728,6 +14743,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
         }
         return value;
       }
+
       final spec = args.length > paramIndex
           ? args.sublist(paramIndex).join(',')
           : null;
@@ -14739,7 +14755,9 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
               nodeType: PipelineStepType.values.asNameMap()[args[0]],
             );
       if (spec != null && params.isEmpty && spec.trim() != '{}') {
-        throw const FormatException('Parameters must be a JSON object or key=value pairs.');
+        throw const FormatException(
+          'Parameters must be a JSON object or key=value pairs.',
+        );
       }
       return {
         'action': tool,
@@ -14759,7 +14777,10 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
       if (params.isEmpty) {
         throw const FormatException('Provide at least one parameter.');
       }
-      return {'action': tool, 'arguments': [args[0], params]};
+      return {
+        'action': tool,
+        'arguments': [args[0], params],
+      };
     }
     return {'action': tool, 'arguments': values};
   }
@@ -15314,9 +15335,11 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     final effProvider = profile?.provider ?? _effectiveProvider;
     // 配置里没选模型（默认值已置空）时走解析链，不要带空模型发请求
     final effModel = _effectiveModel;
-    final effUrl = profile?.apiUrl.isNotEmpty == true
-        ? profile!.effectiveUrl
-        : cfg.aiApiUrl;
+    final effUrl = aiRequestUrl(
+      cfg,
+      profile: profile,
+      selectedProfileId: _sessionProfileId,
+    );
     if (profile?.useResponsesApi == true ||
         RegExp(r'/responses/?$').hasMatch(effUrl.trim())) {
       appState.addLog(
@@ -15332,16 +15355,12 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
       );
       return;
     }
-    // Follow the profile's mode: disabled multi-key lists must stay inactive.
-    String effKey;
-    final keyPool = profile?.effectiveKeys ?? const <String>[];
-    if (keyPool.isEmpty) {
-      effKey = cfg.aiApiKey;
-    } else if (keyPool.length == 1) {
-      effKey = keyPool.first;
-    } else {
-      effKey = keyPool[_aiKeyRotation++ % keyPool.length];
-    }
+    final effKey = aiRequestKey(
+      cfg,
+      profile: profile,
+      selectedProfileId: _sessionProfileId,
+      rotation: _aiKeyRotation++,
+    );
     // 生成参数：当前模型的单独设置（模型页）优先，未设置的项继承提供商默认
     AiModelEntry? modelEntry;
     for (final m in profile?.models ?? const <AiModelEntry>[]) {
@@ -15376,9 +15395,12 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
       return;
     }
     final customPrompt = cfg.aiSystemPrompt;
-    final basePrompt = customPrompt.isNotEmpty
-        ? '$customPrompt\n\n$_systemPrompt'
-        : _systemPrompt;
+    final basePrompt = composeAgentSkillPrompt(
+      customPrompt.isNotEmpty
+          ? '$customPrompt\n\n$_systemPrompt'
+          : _systemPrompt,
+      cfg.agentSkills,
+    );
     String currentPrompt() =>
         '$basePrompt\n\nCurrent canvas state:\n${jsonEncode({'nodes': widget.existingNodes.map((node) => node.toJson()).toList(), 'connections': widget.existingConnections.map((edge) => edge.toJson()).toList()})}';
     final fullPrompt = currentPrompt();
@@ -16223,19 +16245,24 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     final cfg = appState.config;
     if (!cfg.aiAutoTitle || _messages.isEmpty) return;
     final profile = _effectiveProfile;
-    final key = profile?.effectiveKeys.firstOrNull ?? cfg.aiApiKey;
+    final key = aiRequestKey(
+      cfg,
+      profile: profile,
+      selectedProfileId: _sessionProfileId,
+    );
     if (key.isEmpty) return;
     final provider = profile?.provider ?? cfg.aiProvider;
-    final url = profile?.apiUrl.isNotEmpty == true
-        ? profile!.effectiveUrl
-        : cfg.aiApiUrl;
+    final url = aiRequestUrl(
+      cfg,
+      profile: profile,
+      selectedProfileId: _sessionProfileId,
+    );
     // 模型不再有内置兜底：一个可用模型都没有就别浪费一次请求
-    final model = profile?.model.isNotEmpty == true
-        ? profile!.model
-        : (profile?.models.firstOrNull?.id ??
-              (cfg.aiApiKey.trim().isNotEmpty && cfg.aiApiUrl.trim().isNotEmpty
-                  ? cfg.aiModel
-                  : ''));
+    final model = aiRequestModel(
+      cfg,
+      profile: profile,
+      selectedProfileId: _sessionProfileId,
+    );
     if (model.isEmpty) return;
     // 最近的 6 条正文（按时间正序）。跳过空占位 / 纯工具消息，避免标题
     // 被 "[tool] ..." 这类内容主导。
@@ -16316,11 +16343,16 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     }
   }
 
-  Future<void> _applyGraphProposal(AiGraphProposal proposal, AiGraphEditBatch draft) {
+  Future<void> _applyGraphProposal(
+    AiGraphProposal proposal,
+    AiGraphEditBatch draft,
+  ) {
     final remoteCommit = widget.onCommitGraphProposal;
     return remoteCommit != null
         ? remoteCommit(proposal)
-        : Future<void>.sync(() => widget.onApplyGraph(draft.nodes, draft.connections));
+        : Future<void>.sync(
+            () => widget.onApplyGraph(draft.nodes, draft.connections),
+          );
   }
 
   Future<void> _approvePendingGraph() async {
@@ -16338,7 +16370,10 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
       );
       await _applyGraphProposal(proposal, draft);
       if (!mounted || !identical(_pendingGraphProposal, proposal)) return;
-      context.read<AppState>().logAiGraphApplied(draft.nodes.length, draft.connections.length);
+      context.read<AppState>().logAiGraphApplied(
+        draft.nodes.length,
+        draft.connections.length,
+      );
       setState(() {
         _pendingNodes = null;
         _pendingConnections = null;
@@ -16347,7 +16382,11 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
       _addToolResult('graph', 'Applied to canvas. Use Undo to revert.');
     } catch (error) {
       if (!mounted || !identical(_pendingGraphProposal, proposal)) return;
-      _addToolResult('graph', 'Error: proposal was not applied: $error', isError: true);
+      _addToolResult(
+        'graph',
+        'Error: proposal was not applied: $error',
+        isError: true,
+      );
     } finally {
       if (mounted) setState(() => _applyingGraphProposal = false);
     }
@@ -16355,7 +16394,8 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
 
   @override
   @visibleForTesting
-  Future<void> proposeGraphForTesting(String content) => _tryParseGraph(content);
+  Future<void> proposeGraphForTesting(String content) =>
+      _tryParseGraph(content);
 
   Future<void> _tryParseGraph(String content) async {
     final jsonMatch = RegExp(r'```json\s*([\s\S]*?)```').firstMatch(content);
@@ -16371,7 +16411,10 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     try {
       final cfg = context.read<AppState>().config;
       final appendOnly = content.contains('[MODE:append]');
-      final isModify = appendOnly || content.contains('[MODE:modify]') || cfg.aiGraphMode == 'modify';
+      final isModify =
+          appendOnly ||
+          content.contains('[MODE:modify]') ||
+          cfg.aiGraphMode == 'modify';
       final proposal = AiGraphProposal.parse(
         graph: jsonDecode(jsonMatch.group(1)!),
         nodes: widget.existingNodes,
@@ -16387,7 +16430,10 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
       if (autoApply) {
         await _applyGraphProposal(proposal, draft);
         if (!mounted) return;
-        context.read<AppState>().logAiGraphApplied(draft.nodes.length, draft.connections.length);
+        context.read<AppState>().logAiGraphApplied(
+          draft.nodes.length,
+          draft.connections.length,
+        );
       } else {
         setState(() {
           _pendingGraphProposal = proposal;
@@ -16926,23 +16972,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
   Widget _buildModelSelector(ColorScheme scheme, AppStrings s) {
     final profile = _effectiveProfile;
     final cfg = context.read<AppState>().config;
-    final models = <String>[];
-    void addModels(List<AiModelEntry> entries) {
-      for (final model in entries) {
-        final id = model.id.trim();
-        if (model.enabled && id.isNotEmpty && !models.contains(id)) {
-          models.add(id);
-        }
-      }
-    }
-
-    if (profile != null) addModels(profile.models);
-    for (final candidate in cfg.aiProfiles.where((p) => p.enabled)) {
-      if (candidate.id != profile?.id) addModels(candidate.models);
-    }
-    if (cfg.aiProfiles.isEmpty && cfg.aiModel.trim().isNotEmpty) {
-      models.add(cfg.aiModel.trim());
-    }
+    final models = aiModelOptionsFor(cfg, profile);
     final selected = _effectiveModel;
     if (models.isEmpty) {
       return Container(
@@ -17301,10 +17331,19 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                             Expanded(
                               child: Text(
                                 _pendingIsModify
-                                    ? (_pendingGraphProposal?.existingIds.isNotEmpty == true
-                                          ? (s.isZh ? '更新现有流程' : 'Update current pipeline')
-                                          : (s.isZh ? '添加新的流程分支' : 'Add a new branch'))
-                                    : (s.isZh ? '替换当前流程' : 'Replace current pipeline'),
+                                    ? (_pendingGraphProposal
+                                                  ?.existingIds
+                                                  .isNotEmpty ==
+                                              true
+                                          ? (s.isZh
+                                                ? '更新现有流程'
+                                                : 'Update current pipeline')
+                                          : (s.isZh
+                                                ? '添加新的流程分支'
+                                                : 'Add a new branch'))
+                                    : (s.isZh
+                                          ? '替换当前流程'
+                                          : 'Replace current pipeline'),
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w600,
@@ -17342,11 +17381,14 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                                     ),
                                   ),
                                 ),
-                                onPressed: _applyingGraphProposal ? null : _approvePendingGraph,
+                                onPressed: _applyingGraphProposal
+                                    ? null
+                                    : _approvePendingGraph,
                                 icon: _applyingGraphProposal
                                     ? SizedBox.square(
                                         dimension: btn.iconSize,
-                                        child: const AppCircularProgressIndicator(),
+                                        child:
+                                            const AppCircularProgressIndicator(),
                                       )
                                     : Icon(Icons.check, size: btn.iconSize),
                                 label: Text(s.isZh ? '批准' : 'Approve'),
@@ -17356,11 +17398,13 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                             Expanded(
                               child: OutlinedButton.icon(
                                 style: btn.buttonStyle(),
-                                onPressed: _applyingGraphProposal ? null : () => setState(() {
-                                  _pendingNodes = null;
-                                  _pendingConnections = null;
-                                  _pendingGraphProposal = null;
-                                }),
+                                onPressed: _applyingGraphProposal
+                                    ? null
+                                    : () => setState(() {
+                                        _pendingNodes = null;
+                                        _pendingConnections = null;
+                                        _pendingGraphProposal = null;
+                                      }),
                                 icon: Icon(Icons.close, size: btn.iconSize),
                                 label: Text(s.isZh ? '拒绝' : 'Reject'),
                               ),
@@ -17389,10 +17433,7 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
     );
   }
 
-  Widget _buildComposer(
-    AppStrings strings, {
-    required bool compact,
-  }) => Padding(
+  Widget _buildComposer(AppStrings strings, {required bool compact}) => Padding(
     padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
     child: Center(
       child: ConstrainedBox(
@@ -18388,9 +18429,13 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
   Widget _buildToolsSidebar(ColorScheme scheme, AppStrings s) {
     final cfg = context.read<AppState>().config;
     final query = _toolQuery.trim().toLowerCase();
-    final matches = _toolTemplates.where(
-      (tool) => query.isEmpty || '${tool.name} ${tool.desc}'.toLowerCase().contains(query),
-    ).toList();
+    final matches = _toolTemplates
+        .where(
+          (tool) =>
+              query.isEmpty ||
+              '${tool.name} ${tool.desc}'.toLowerCase().contains(query),
+        )
+        .toList();
     return ListView(
       key: const ValueKey('ai-tools-list'),
       padding: const EdgeInsets.only(bottom: 8),
@@ -18417,9 +18462,8 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
                   child: Text(
                     '${matches.length}/${_toolTemplates.length}',
                     key: ValueKey('ai-tools-count-${matches.length}'),
-                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
+                    style: Theme.of(context).textTheme.labelMedium
+                        ?.copyWith(color: scheme.onSurfaceVariant),
                   ),
                 ),
               ),
@@ -18453,7 +18497,9 @@ class _AiPanelViewState extends State<AiPanelView> implements AiPanelApi {
           Padding(
             padding: const EdgeInsets.all(AppDesignTokens.spacing16),
             child: Text(
-              s.isZh ? '没有匹配的工具，试试其他关键词' : 'No matching tools. Try another keyword.',
+              s.isZh
+                  ? '没有匹配的工具，试试其他关键词'
+                  : 'No matching tools. Try another keyword.',
             ),
           ),
         for (final t in matches) _buildToolRow(t, cfg, scheme, s),

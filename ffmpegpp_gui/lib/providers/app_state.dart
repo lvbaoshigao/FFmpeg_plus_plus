@@ -13,6 +13,8 @@ import '../models/models.dart';
 import '../platform/app_platform.dart';
 import '../plugins/plugin_execution.dart';
 import '../plugins/plugin_file_context.dart';
+import '../plugins/plugin_icon_pack.dart';
+import '../plugins/plugin_language_pack.dart';
 import '../plugins/plugin_manager.dart';
 import '../plugins/plugin_market_preferences.dart';
 import '../plugins/plugin_node_catalog.dart';
@@ -61,6 +63,55 @@ class AppState extends ChangeNotifier {
   bool _pluginBackendReady = false;
   int _pluginConfigurationGeneration = 0;
   PluginManager? get plugins => _plugins;
+  String get appLocale =>
+      PluginLanguageRegistry.instance.effectiveLocale(config.language);
+  String get pluginLocale =>
+      config.pluginLanguage.isEmpty ? appLocale : config.pluginLanguage;
+  List<Map<String, dynamic>> get activeLanguagePackSnapshots =>
+      PluginLanguageRegistry.instance.snapshotFor(appLocale);
+
+  void _onPluginsChanged() {
+    final manager = _plugins;
+    final active =
+        manager == null
+              ? <InstalledPlugin>[]
+              : manager.plugins
+                    .where((plugin) => manager.isActive(plugin.manifest.id))
+                    .toList()
+          ..sort((a, b) => a.manifest.id.compareTo(b.manifest.id));
+    PluginLanguageRegistry.instance.replace([
+      for (final plugin in active)
+        for (final json in plugin.manifest.languagePacks)
+          PluginLanguagePack.fromJson(json),
+    ]);
+    unawaited(_refreshPluginIcons());
+    _safeNotify();
+  }
+
+  Future<void> _refreshPluginIcons() {
+    final manager = _plugins;
+    return PluginIconRegistry.instance.refresh(
+      selectedId: config.iconPackId,
+      activePacks: [
+        if (manager != null)
+          for (final plugin in manager.plugins)
+            if (manager.isActive(plugin.manifest.id))
+              for (final json in plugin.manifest.iconPacks)
+                PluginIconPackSource(
+                  pluginId: plugin.manifest.id,
+                  pack: PluginIconPack.fromJson(json),
+                  pluginName: plugin.manifest.displayName(pluginLocale),
+                ),
+      ],
+      loadAsset: (pluginId, path, {required maxBytes}) {
+        if (manager == null || !manager.isActive(pluginId)) {
+          throw const PluginException('Icon pack plugin is unavailable.');
+        }
+        return manager.readPackageAsset(pluginId, path, maxBytes: maxBytes);
+      },
+    );
+  }
+
   final PluginMarketPreferences pluginMarketPreferences =
       PluginMarketPreferences();
   PluginExecutionCapabilities _pluginExecutionCapabilities =
@@ -147,7 +198,10 @@ class AppState extends ChangeNotifier {
     _mediaImportCount++;
     final span = diagnosticTrace.begin(
       'media.import',
-      details: {'activeCount': _mediaImportCount, 'libraryCount': _videos.length},
+      details: {
+        'activeCount': _mediaImportCount,
+        'libraryCount': _videos.length,
+      },
     );
     _safeNotify();
     try {
@@ -916,7 +970,10 @@ class AppState extends ChangeNotifier {
     try {
       // setFeatureEnabled revokes catalog entries and invocation generations
       // synchronously, before its queued mutation has to wait for guest IO.
-      await manager.setFeatureEnabled(false);
+      await manager.setFeatureEnabled(
+        config.pluginsEnabled,
+        runtimeAvailable: false,
+      );
     } catch (error) {
       if (!_disposed) {
         addLog(
@@ -1032,7 +1089,7 @@ class AppState extends ChangeNotifier {
             );
           }),
           appVersion: '6.0.0-beta3',
-          localeProvider: () => config.language,
+          localeProvider: () => pluginLocale,
           onLog: (event) => addLog(
             event.message(config.language),
             category: event.success ? 'info' : 'error',
@@ -1041,9 +1098,15 @@ class AppState extends ChangeNotifier {
         );
         await manager.initialize();
         if (_disposed) return;
+        await manager.setFeatureEnabled(
+          config.pluginsEnabled,
+          runtimeAvailable: false,
+        );
+        if (_disposed) return;
         _pluginRoot = root;
         _plugins = manager;
-        manager.addListener(_safeNotify);
+        manager.addListener(_onPluginsChanged);
+        _onPluginsChanged();
         manager = null; // Ownership transfers only after successful loading.
         _safeNotify();
       } catch (error) {
@@ -2231,10 +2294,7 @@ class AppState extends ChangeNotifier {
       try {
         PipelineMemoryBudget.validate(calls);
       } on FormatException catch (error) {
-        addLog(
-          '任务 ${i + 1} 执行计划过大，已跳过: ${error.message}',
-          category: 'error',
-        );
+        addLog('任务 ${i + 1} 执行计划过大，已跳过: ${error.message}', category: 'error');
         continue;
       }
       // 末步为帧提取(all/range)时，真实输出是帧目录而非文件路径，供完成态尺寸统计与"打开输出"
@@ -4121,7 +4181,8 @@ class AppState extends ChangeNotifier {
         final now = DateTime.now();
         if (!progress ||
             lastDiagnosticProgress == null ||
-            now.difference(lastDiagnosticProgress!) >= const Duration(seconds: 1)) {
+            now.difference(lastDiagnosticProgress!) >=
+                const Duration(seconds: 1)) {
           if (progress) lastDiagnosticProgress = now;
           addLog(
             line,
@@ -4132,6 +4193,7 @@ class AppState extends ChangeNotifier {
       }
       _parseFfmpegProgressLine(run, taskId, line, totalDuration, callIndex);
     }
+
     void consume(String chunk) {
       if (!_ownsRun(taskId, run)) return;
       final text = pendingLine + chunk;
@@ -5625,11 +5687,14 @@ class AppState extends ChangeNotifier {
   Future<void> updateConfig(AppConfig Function(AppConfig) f) async {
     if (_disposed) return;
     var pluginsChanged = false;
+    var iconPackChanged = false;
     Future<void>? pluginSuspension;
     await configService.update((current) {
       final pluginsWereEnabled = current.pluginsEnabled;
+      final previousIconPack = current.iconPackId;
       final wasGlassAutoTuned = current.glassAutoTuned;
       final updated = f(current);
+      iconPackChanged = previousIconPack != updated.iconPackId;
       // The startup software-GPU fallback predates presets. Keep that one-time
       // downgrade as a complete opaque appearance instead of a mixed theme.
       if (!wasGlassAutoTuned &&
@@ -5691,6 +5756,7 @@ class AppState extends ChangeNotifier {
       IslandProgress.syncQueueIdle(false);
     }
     if (pluginsChanged) await _configurePluginRuntimeRoot();
+    if (iconPackChanged) await _refreshPluginIcons();
     _safeNotify();
   }
 
@@ -6990,7 +7056,7 @@ class AppState extends ChangeNotifier {
               {
                 'name': 'plugin:${entry.pluginId}/${entry.nodeId}',
                 'type': 'plugin:${entry.pluginId}/${entry.nodeId}',
-                'label': entry.definition.displayName(config.language),
+                'label': entry.definition.displayName(pluginLocale),
                 'plugin_id': entry.pluginId,
                 'node_id': entry.nodeId,
                 'input_types': entry.definition.inputTypes,
@@ -7301,7 +7367,7 @@ class AppState extends ChangeNotifier {
     diagnosticTrace.dispose();
     _pluginBackendReady = false;
     _pluginConfigurationGeneration++;
-    _plugins?.removeListener(_safeNotify);
+    _plugins?.removeListener(_onPluginsChanged);
     _plugins?.dispose();
     _plugins = null;
     pluginMarketPreferences.dispose();

@@ -39,6 +39,13 @@ class _PaymentModelDialogState extends State<_PaymentModelDialog> {
   // AppCard changes its renderer subtree when the material changes. Reparent
   // the existing viewer so its loaded images, selected face and focus survive.
   final _viewerKey = GlobalKey();
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -47,54 +54,79 @@ class _PaymentModelDialogState extends State<_PaymentModelDialog> {
     );
     final strings = AppStrings.of(language);
     final theme = Theme.of(context);
-    return Dialog(
-      key: const ValueKey('payment_model_dialog'),
-      constraints: const BoxConstraints(maxWidth: 680),
-      backgroundColor: Colors.transparent,
-      surfaceTintColor: Colors.transparent,
-      elevation: 0,
-      child: AppCard(
-        key: const ValueKey('payment_dialog_surface'),
-        style: AppSurfaceTheme.of(context).style,
-        padding: const EdgeInsets.all(AppDesignTokens.spacing24),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Semantics(
-                namesRoute: true,
-                header: true,
-                child: Text(
-                  strings.aboutSponsor,
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w600,
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final availableHeight =
+            bounds.maxHeight - MediaQuery.viewInsetsOf(context).vertical;
+        final compact =
+            bounds.maxWidth < 600 ||
+            availableHeight < 600 ||
+            MediaQuery.textScalerOf(context).scale(14) > 20;
+        return Dialog(
+          key: const ValueKey('payment_model_dialog'),
+          constraints: const BoxConstraints(maxWidth: 680),
+          insetPadding: const EdgeInsets.all(AppDesignTokens.spacing16),
+          backgroundColor: Colors.transparent,
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+          child: AppCard(
+            key: const ValueKey('payment_dialog_surface'),
+            style: AppSurfaceTheme.of(context).style,
+            padding: EdgeInsets.all(
+              compact ? AppDesignTokens.spacing16 : AppDesignTokens.spacing24,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Semantics(
+                  namesRoute: true,
+                  header: true,
+                  child: Text(
+                    strings.aboutSponsor,
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: AppDesignTokens.spacing16),
-              PaymentModelViewer(
-                key: _viewerKey,
-                strings: strings,
-                modelLoader: widget.modelLoader,
-              ),
-              const SizedBox(height: AppDesignTokens.spacing16),
-              Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: TextButton(
-                  key: const ValueKey('payment_dialog_close'),
-                  style: AppDialogAction.styleOf(
-                    context,
-                    AppDialogActionRole.cancel,
+                const SizedBox(height: AppDesignTokens.spacing16),
+                Flexible(
+                  child: LayoutBuilder(
+                    builder: (context, contentBounds) => Scrollbar(
+                      controller: _scroll,
+                      child: SingleChildScrollView(
+                        key: const ValueKey('payment_dialog_scroll'),
+                        controller: _scroll,
+                        padding: const EdgeInsetsDirectional.only(end: 4),
+                        child: PaymentModelViewer(
+                          key: _viewerKey,
+                          strings: strings,
+                          modelLoader: widget.modelLoader,
+                          compact: compact,
+                          maxViewportHeight: contentBounds.maxHeight * .75,
+                        ),
+                      ),
+                    ),
                   ),
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: Text(strings.aboutClose),
                 ),
-              ),
-            ],
+                const SizedBox(height: AppDesignTokens.spacing8),
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: TextButton(
+                    key: const ValueKey('payment_dialog_close'),
+                    style: AppDialogAction.styleOf(
+                      context,
+                      AppDialogActionRole.cancel,
+                    ),
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: Text(strings.aboutClose),
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -120,11 +152,17 @@ class PaymentModelViewer extends StatefulWidget {
     this.asset = 'assets/models/payment-qr.glb',
     this.imagePrefix = 'rele/',
     this.modelLoader,
+    this.compact = false,
+    this.maxViewportHeight = 420,
   });
 
   final AppStrings strings;
   final String asset;
   final String imagePrefix;
+
+  /// Short hosts can choose a scroll-friendly static QR by default.
+  final bool compact;
+  final double maxViewportHeight;
 
   /// A loader override for hosts with their own asset bundle and deterministic tests.
   final PaymentModelLoader? modelLoader;
@@ -142,7 +180,7 @@ class _PaymentModelViewerState extends State<PaymentModelViewer>
   final _focus = FocusNode();
   final _imageTransform = TransformationController();
   bool _showFocus = false;
-  bool get _imageMode => _original || _failed;
+  bool get _imageMode => (_original ?? _compactLayout) || _failed;
   late final AnimationController _turn;
   _View _from = _initial;
   _View _target = _initial;
@@ -151,7 +189,8 @@ class _PaymentModelViewerState extends State<PaymentModelViewer>
   PaymentModel? _model;
   bool _started = false;
   bool _failed = false;
-  bool _original = false;
+  bool? _original;
+  bool _compactLayout = false;
   bool _wechat = true;
 
   String get _faceLabel =>
@@ -230,8 +269,7 @@ class _PaymentModelViewerState extends State<PaymentModelViewer>
 
   void _moveTo(_View target) {
     _turn.stop();
-    if (_original ||
-        _failed ||
+    if (_imageMode ||
         _model == null ||
         MediaQuery.disableAnimationsOf(context) ||
         !TickerMode.valuesOf(context).enabled) {
@@ -352,120 +390,168 @@ class _PaymentModelViewerState extends State<PaymentModelViewer>
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final imageMode = _imageMode;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(widget.strings.aboutThanks, textAlign: TextAlign.center),
-        const SizedBox(height: 16),
-        LayoutBuilder(
-          builder: (context, constraints) => SizedBox(
-            height: (constraints.maxWidth * 1.04).clamp(240.0, 420.0),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(AppDesignTokens.menuRadius),
-              child: _focusSurface(
-                imageMode
-                    ? _originalImage()
-                    : _model == null
-                    ? Center(
-                        child: Semantics(
-                          label: widget.strings.aboutPaymentLoading,
-                          child: const CircularProgressIndicator(),
-                        ),
-                      )
-                    : _modelSurface(),
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Semantics(
-          liveRegion: _failed,
-          child: Text(
-            _failed
-                ? widget.strings.aboutPaymentModelUnavailable
-                : imageMode
-                ? widget.strings.aboutPaymentImageHint
-                : widget.strings.aboutPaymentModelHint,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: scheme.onSurfaceVariant),
-          ),
-        ),
-        const SizedBox(height: 12),
-        LayoutBuilder(
-          builder: (context, bounds) {
-            if (bounds.maxWidth < 360 &&
-                MediaQuery.textScalerOf(context).scale(14) > 20) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact =
+            widget.compact ||
+            constraints.maxWidth < 480 ||
+            MediaQuery.textScalerOf(context).scale(14) > 20;
+        _compactLayout = compact;
+        final imageMode = _imageMode;
+        final controls = _controls(imageMode);
+        final viewport = _viewport(compact, imageMode);
+        final beside = compact && constraints.maxWidth >= 520;
+        final scheme = Theme.of(context).colorScheme;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(widget.strings.aboutThanks, textAlign: TextAlign.center),
+            const SizedBox(height: AppDesignTokens.spacing16),
+            if (beside)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _faceButton(true),
-                  const SizedBox(height: 8),
-                  _faceButton(false),
+                  Expanded(child: viewport),
+                  const SizedBox(width: AppDesignTokens.spacing16),
+                  Expanded(child: controls),
                 ],
-              );
-            }
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(child: _faceButton(true)),
-                const SizedBox(width: 8),
-                Expanded(child: _faceButton(false)),
-              ],
-            );
-          },
-        ),
-        ...[
-          const SizedBox(height: 8),
-          Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 8,
-            children: [
-              _tool(
-                'payment_zoom_out',
-                Icons.remove_rounded,
-                widget.strings.aboutPaymentZoomOut,
-                () => _zoom(1 / 1.15),
-              ),
-              _tool(
-                'payment_reset',
-                Icons.restart_alt_rounded,
-                widget.strings.aboutPaymentResetView,
-                imageMode ? _resetImage : _reset,
-              ),
-              _tool(
-                'payment_zoom_in',
-                Icons.add_rounded,
-                widget.strings.aboutPaymentZoomIn,
-                () => _zoom(1.15),
-              ),
+              )
+            else if (compact) ...[
+              controls,
+              const SizedBox(height: AppDesignTokens.spacing16),
+              viewport,
+            ] else ...[
+              viewport,
+              const SizedBox(height: AppDesignTokens.spacing12),
+              controls,
             ],
-          ),
-        ],
-        if (!_failed)
-          TextButton.icon(
-            key: const ValueKey('payment_original_toggle'),
-            style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-            onPressed: () {
-              _finishTurn();
-              _resetImage();
-              setState(() => _original = !_original);
-            },
-            icon: Icon(
-              _original ? Icons.view_in_ar_outlined : Icons.qr_code_2_rounded,
+            const SizedBox(height: AppDesignTokens.spacing12),
+            Semantics(
+              liveRegion: _failed,
+              child: Text(
+                _failed
+                    ? widget.strings.aboutPaymentModelUnavailable
+                    : compact && imageMode
+                    ? (widget.strings.isZh
+                          ? '使用按钮缩放 · 上下滑动查看更多'
+                          : 'Use the zoom buttons · Scroll to see all options')
+                    : imageMode
+                    ? widget.strings.aboutPaymentImageHint
+                    : widget.strings.aboutPaymentModelHint,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: scheme.onSurfaceVariant),
+              ),
             ),
-            label: Text(
-              _original
-                  ? widget.strings.aboutPaymentBackToModel
-                  : widget.strings.aboutPaymentViewOriginal,
-            ),
-          ),
-      ],
+          ],
+        );
+      },
     );
   }
+
+  Widget _viewport(bool compact, bool imageMode) => LayoutBuilder(
+    builder: (context, bounds) {
+      final minimum = compact && imageMode ? 180.0 : 120.0;
+      final maximum = math.max(
+        minimum,
+        math.min(compact ? 320.0 : 420.0, widget.maxViewportHeight),
+      );
+      return SizedBox(
+        height: (bounds.maxWidth * 1.04).clamp(minimum, maximum),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(AppDesignTokens.menuRadius),
+          child: _focusSurface(
+            imageMode
+                ? _originalImage(interactive: !compact)
+                : _model == null
+                ? Center(
+                    child: Semantics(
+                      label: widget.strings.aboutPaymentLoading,
+                      child: const CircularProgressIndicator(),
+                    ),
+                  )
+                : _modelSurface(),
+          ),
+        ),
+      );
+    },
+  );
+
+  Widget _controls(bool imageMode) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      LayoutBuilder(
+        builder: (context, bounds) {
+          if (bounds.maxWidth < 360 ||
+              MediaQuery.textScalerOf(context).scale(14) > 20) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _faceButton(true),
+                const SizedBox(height: AppDesignTokens.spacing8),
+                _faceButton(false),
+              ],
+            );
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: _faceButton(true)),
+              const SizedBox(width: AppDesignTokens.spacing8),
+              Expanded(child: _faceButton(false)),
+            ],
+          );
+        },
+      ),
+      const SizedBox(height: AppDesignTokens.spacing8),
+      Wrap(
+        alignment: WrapAlignment.center,
+        spacing: AppDesignTokens.spacing8,
+        runSpacing: AppDesignTokens.spacing8,
+        children: [
+          _tool(
+            'payment_zoom_out',
+            Icons.remove_rounded,
+            widget.strings.aboutPaymentZoomOut,
+            () => _zoom(1 / 1.15),
+          ),
+          _tool(
+            'payment_reset',
+            Icons.restart_alt_rounded,
+            widget.strings.aboutPaymentResetView,
+            imageMode ? _resetImage : _reset,
+          ),
+          _tool(
+            'payment_zoom_in',
+            Icons.add_rounded,
+            widget.strings.aboutPaymentZoomIn,
+            () => _zoom(1.15),
+          ),
+        ],
+      ),
+      if (!_failed)
+        TextButton.icon(
+          key: const ValueKey('payment_original_toggle'),
+          style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+          onPressed: () {
+            _finishTurn();
+            _resetImage();
+            setState(() => _original = !imageMode);
+          },
+          icon: Icon(
+            imageMode ? Icons.view_in_ar_outlined : Icons.qr_code_2_rounded,
+          ),
+          label: Text(
+            imageMode
+                ? widget.strings.aboutPaymentBackToModel
+                : widget.strings.aboutPaymentViewOriginal,
+            textAlign: TextAlign.center,
+          ),
+        ),
+    ],
+  );
 
   Widget _faceButton(bool wechat) => MergeSemantics(
     child: Semantics(
@@ -588,12 +674,8 @@ class _PaymentModelViewerState extends State<PaymentModelViewer>
     ),
   );
 
-  Widget _originalImage() => InteractiveViewer(
-    transformationController: _imageTransform,
-    key: ValueKey('payment_original_$_wechat'),
-    minScale: 1,
-    maxScale: 4,
-    child: Center(
+  Widget _originalImage({required bool interactive}) {
+    final image = Center(
       child: Image.asset(
         _image,
         key: ValueKey(_image),
@@ -604,6 +686,28 @@ class _PaymentModelViewerState extends State<PaymentModelViewer>
           child: Text(widget.strings.aboutPaymentImageUnavailable),
         ),
       ),
-    ),
-  );
+    );
+    if (interactive) {
+      return InteractiveViewer(
+        transformationController: _imageTransform,
+        key: ValueKey('payment_original_$_wechat'),
+        minScale: 1,
+        maxScale: 4,
+        child: image,
+      );
+    }
+    // Keep vertical drags available to the dialog's scroll view. Explicit zoom
+    // buttons and keyboard actions still transform the original payment image.
+    return ClipRect(
+      child: ValueListenableBuilder(
+        valueListenable: _imageTransform,
+        child: image,
+        builder: (context, transform, child) => Transform(
+          key: ValueKey('payment_original_$_wechat'),
+          transform: transform,
+          child: child,
+        ),
+      ),
+    );
+  }
 }

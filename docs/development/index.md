@@ -2,6 +2,8 @@
 
 本章面向维护宿主应用和原生后端的开发者。编译命令见[构建指南](../build/index.md)，扩展节点应先阅读[插件开发](../plugins/development.md)。本文描述当前开发工作区；与标签版的差异见[版本与迁移](../reference/versions.md)。
 
+开发无 WASM 的语言、图标与技能扩展，见[数据包开发指南](./plugin-data-packs.md)。
+
 ## 模块职责
 
 | 模块 | 负责内容 | 主要入口 |

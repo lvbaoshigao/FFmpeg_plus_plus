@@ -8,7 +8,9 @@ import 'package:flutter/foundation.dart';
 
 import '../models/models.dart';
 import '../platform/app_platform.dart';
+import '../plugins/plugin_language_pack.dart';
 import '../providers/app_state.dart';
+
 import 'panel_process_ipc.dart';
 
 /// ════════════════════════════════════════════════════════════════════════
@@ -752,9 +754,8 @@ class MultiWindowService {
       }
       try {
         await Future.wait(
-          List<_LinuxPanelProcess>.of(_linuxOwnedPanels).map(
-            (entry) => _closeLinuxPanel(entry, graceful: true),
-          ),
+          List<_LinuxPanelProcess>.of(_linuxOwnedPanels)
+              .map((entry) => _closeLinuxPanel(entry, graceful: true)),
         );
       } finally {
         await _closeLinuxHost();
@@ -1056,27 +1057,30 @@ class MultiWindowService {
           .transform(utf8.decoder)
           .transform(const LineSplitter())
           .listen((line) => debugPrint('[panel:${panel.id}] $line'));
-      process.exitCode.then((code) {
-        entry.exited = true;
-        _linuxOwnedPanels.remove(entry);
-        if (!entry.expectedExit) unawaited(entry.connection?.close());
-        if (identical(_linuxPanels[panel], entry)) {
-          _linuxPanels.remove(panel);
-          if (!entry.expectedExit) delegate?.onPanelWindowGone(panel);
-        }
-        if (!entry.connectionReady.isCompleted) {
-          entry.connectionReady.complete(null);
-        }
-        if (!entry.ready.isCompleted) {
-          entry.ready.complete(false);
-        }
-      }, onError: (Object error, StackTrace stack) {
-        debugPrint('Could not observe Linux panel process exit: $error');
-        if (!entry.connectionReady.isCompleted) {
-          entry.connectionReady.complete(null);
-        }
-        if (!entry.ready.isCompleted) entry.ready.complete(false);
-      });
+      process.exitCode.then(
+        (code) {
+          entry.exited = true;
+          _linuxOwnedPanels.remove(entry);
+          if (!entry.expectedExit) unawaited(entry.connection?.close());
+          if (identical(_linuxPanels[panel], entry)) {
+            _linuxPanels.remove(panel);
+            if (!entry.expectedExit) delegate?.onPanelWindowGone(panel);
+          }
+          if (!entry.connectionReady.isCompleted) {
+            entry.connectionReady.complete(null);
+          }
+          if (!entry.ready.isCompleted) {
+            entry.ready.complete(false);
+          }
+        },
+        onError: (Object error, StackTrace stack) {
+          debugPrint('Could not observe Linux panel process exit: $error');
+          if (!entry.connectionReady.isCompleted) {
+            entry.connectionReady.complete(null);
+          }
+          if (!entry.ready.isCompleted) entry.ready.complete(false);
+        },
+      );
       if (!current(entry)) {
         await _closeLinuxPanel(entry);
         return null;
@@ -1324,6 +1328,24 @@ class MirrorAppState extends AppState {
   /// 只重建 AI 面板真正会读的字段（多数模型类没有 toJson，例如 `VideoFile`
   /// 只能靠探针结果构造），所以视频/日志这两项按需字段最小化重建。
   void hydrate(Map<String, dynamic> snapshot) {
+    if (snapshot.containsKey('languagePacks') ||
+        snapshot.containsKey('languagePack')) {
+      final raw = snapshot['languagePacks'] ?? [snapshot['languagePack']];
+      try {
+        if (raw is! List ||
+            raw.length > 32 ||
+            raw.any((value) => value != null && value is! Map)) {
+          throw const FormatException('Invalid panel language snapshot.');
+        }
+        PluginLanguageRegistry.instance.replace([
+          for (final value in raw)
+            if (value is Map)
+              PluginLanguagePack.fromJson(Map<String, dynamic>.from(value)),
+        ]);
+      } on FormatException {
+        PluginLanguageRegistry.instance.replace([]);
+      }
+    }
     final cfg = snapshot['config'];
     if (cfg is Map) {
       try {

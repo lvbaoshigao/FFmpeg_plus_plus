@@ -1,3 +1,7 @@
+# Backend regressions are source files, even when the root ignores tests/.
+!tests/
+!tests/**
+
 # Build directories
 build/
 build_*/
