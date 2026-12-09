@@ -17,10 +17,12 @@ if (keystorePropertiesFile.exists()) {
 }
 
 // OPPO issues these production values during integration. Keep them out of source control;
-// debug builds intentionally use the documented Example.Progress sample values in Kotlin.
+// Debug uses Example.Progress only if approved identifiers are absent; release never uses the sample.
 val oppoFluidCloudIntentName = providers.gradleProperty("oppoFluidCloudIntentName").orNull.orEmpty()
 val oppoFluidCloudLauncherServiceId = providers.gradleProperty("oppoFluidCloudLauncherServiceId").orNull.orEmpty()
 val oppoFluidCloudServiceId = providers.gradleProperty("oppoFluidCloudServiceId").orNull.orEmpty()
+// OS14 needs a real HTTPS image asset in capsule.legacyImg (OPPO Progress template).
+val oppoFluidCloudLegacyIconUrl = providers.gradleProperty("oppoFluidCloudLegacyIconUrl").orNull.orEmpty()
 fun buildConfigString(value: String): String = groovy.json.JsonOutput.toJson(value)
 
 android {
@@ -50,6 +52,7 @@ android {
         buildConfigField("String", "OPPO_FLUID_CLOUD_INTENT_NAME", buildConfigString(oppoFluidCloudIntentName))
         buildConfigField("String", "OPPO_FLUID_CLOUD_LAUNCHER_SERVICE_ID", buildConfigString(oppoFluidCloudLauncherServiceId))
         buildConfigField("String", "OPPO_FLUID_CLOUD_SERVICE_ID", buildConfigString(oppoFluidCloudServiceId))
+        buildConfigField("String", "OPPO_FLUID_CLOUD_LEGACY_ICON_URL", buildConfigString(oppoFluidCloudLegacyIconUrl))
         ndk {
             // Flutter 插件在 apply 时会 clear() 并填入全部 ABI（armeabi-v7a/
             // arm64-v8a/x86_64），+= 会被其覆盖。这里必须 clear 后只保留 arm64：
@@ -102,6 +105,11 @@ kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }
 
 flutter {

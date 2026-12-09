@@ -53,11 +53,8 @@ internal object XiaomiIslandPayload {
 
         val bigArea = JSONObject().put("imageTextInfoLeft", aZone)
 
-        // ── 大岛 B 区：进度文本组件（文本 + 线性进度条）─────────────────────
-        //
-        // 模板库 4.1 的 B 区可用组件里有 `progressTextInfo`（文本 + 环形/线性进度），
-        // 这才是「大岛上加进度条」的正确位置；把 `progressInfo` 直接平铺进
-        // bigIslandArea 不是合法 B 区成员（上一版就是这么写的，所以看不到条）。
+        // 大岛 B 区 progressTextInfo = 文字 + 圆环（新版模板库 p117–119）。
+        // 展开态底部线性进度在 param_v2.progressInfo，两者不可混用。
         if (pct != null) {
             bigArea.put(
                 "progressTextInfo",
@@ -66,7 +63,9 @@ internal object XiaomiIslandPayload {
                         "progressInfo",
                         JSONObject()
                             .put("progress", pct)
-                            .put("colorReach", highlight),
+                            .put("colorReach", highlight)
+                            .put("colorUnReach", "#33FFFFFF")
+                            .put("isCCW", false),
                     )
                     .put(
                         "textInfo",
@@ -136,6 +135,7 @@ internal object XiaomiIslandPayload {
             .put("updatable", updatable)
             .put("islandFirstFloat", firstFloat) // 首次是否直接展开
             .put("enableFloat", false) // 更新时不再抢焦点
+            .put("filterWhenNoPermission", false) // 未获焦点权限时保留普通通知
             .put("timeout", timeoutMin) // 单位 min
             .put("ticker", presentation?.notificationText ?: listOf(frontTitle, content).filter { it.isNotBlank() }.joinToString(" · "))
             .put("aodTitle", presentation?.let { "${it.summaryLabel} ${it.primaryText}" } ?: title)
@@ -149,7 +149,7 @@ internal object XiaomiIslandPayload {
         if (pct != null) {
             v2.put("progressInfo", JSONObject()
                 .put("progress", pct)
-                .put("colorProgress", highlight)
+                .put("colorProgress", presentation?.titleColor ?: "#1D5FBF")
                 .put("colorProgressEnd", highlight))
         }
         return JSONObject().put("param_v2", v2).toString()

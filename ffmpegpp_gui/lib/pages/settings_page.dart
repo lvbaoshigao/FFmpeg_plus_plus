@@ -18,7 +18,6 @@ import '../app.dart' show wallpaperImageProvider;
 import '../models/models.dart';
 import '../platform/app_platform.dart';
 import '../providers/app_state.dart';
-// ColorOS 流体云进度开关的能力判定（Android 专用，见 ColorOsFluidCloud.kt）
 import '../services/ai_model_discovery.dart';
 import '../services/ai_settings_validation.dart';
 import '../services/android_platform.dart';
@@ -48,6 +47,7 @@ import '../widgets/app_search_field.dart';
 import '../widgets/app_slider.dart';
 import '../widgets/cache_cleanup_dialog.dart';
 import '../widgets/ffmpeg_status_panel.dart';
+import '../widgets/fluid_cloud_diagnostics.dart';
 import '../widgets/font_picker.dart';
 import '../widgets/glass_panel.dart';
 import '../widgets/install_dialog.dart';
@@ -830,6 +830,14 @@ class _SettingsPageState extends State<SettingsPage> {
             'probe',
             '通知',
             'notification',
+            'OPPO',
+            'oppo',
+            '流体云',
+            'fluid cloud',
+            'ColorOS',
+            '超级岛',
+            'live update',
+            '测试',
             '队列',
             'queue',
           ],
@@ -4336,7 +4344,12 @@ Widget _buildTasks(BuildContext ctx, AppState state) {
               state.updateConfig((c) => c..enableSystemNotification = v),
         ),
         _NotificationHealthTile(scheme: scheme, s: s),
-        _buildFluidCloudProgressTile(ctx, state),
+        FluidCloudDiagnostics(
+          isZh: s.isZh,
+          value: cfg.fluidCloudProgress,
+          onChanged: (value) =>
+              state.updateConfig((c) => c..fluidCloudProgress = value),
+        ),
         _IslandProgressTile(s: s, state: state),
         if (isAndroidPlatform) ...[
           Divider(height: 32, color: scheme.outlineVariant),
@@ -4353,8 +4366,8 @@ Widget _buildTasks(BuildContext ctx, AppState state) {
           const SizedBox(height: AppDesignTokens.spacing12),
           Text(
             s.isZh
-                ? '测试会按系统选择超级岛、流体云或普通通知。未收到时，请检查通知和自启动白名单；部分 MIUI / 澎湃 OS 版本可能需要 root 权限。'
-                : 'Tests use Super Island, Fluid Cloud or a standard notification. If nothing appears, check notification and autostart allowlists. Some MIUI / HyperOS versions may require root.',
+                ? '此测试按系统自动选择超级岛、流体云、Live Update 或普通通知，不可用时会采用普通通知。已提交系统不代表已展示；未出现时请检查通知权限及对应厂商开关。流体云具体原因可查看上方诊断。'
+                : 'This test automatically selects Super Island, Fluid Cloud, Live Update or a standard notification, with a standard notification fallback. Submission does not confirm display. Check notification permission and vendor settings; see Fluid Cloud diagnostics for its specific status.',
             style: SettingsTypography.description.copyWith(
               color: scheme.onSurfaceVariant,
             ),
@@ -4471,108 +4484,36 @@ Widget _settingsActionGroup(BuildContext context, List<Widget> actions) =>
       },
     );
 
-/// 「通知」卡片 →「发送测试通知」：调原生按系统选路发送一条测试通知，
-/// 并把「走了哪条路」回显出来。返回值见 [AndroidPlatformBridge.testNotification]。
+/// The automatic test reports its submission route, never inferred display.
 Future<void> _sendTestNotification(BuildContext ctx, AppStrings s) async {
   final path = await AndroidPlatformBridge.testNotification();
   if (!ctx.mounted) return;
-  // 无论走哪条路都带白名单引导：MIUI/澎湃 OS 对未进白名单应用的通知是
-  // 静默丢弃（不报错），用户只会看到「什么都没发生」。
-  final hint = s.isZh
-      ? '。若未出现在通知栏/岛上，请在系统设置中将本应用加入「通知」与'
-            '「自启动」白名单（部分 MIUI 版本需 root）'
-      : '. If nothing appears, add this app to the notification & autostart '
-            'whitelists in system settings (root may be required on some MIUI versions)';
-  switch (path) {
-    case 'island':
-      showToast(
-        ctx,
-        (s.isZh
-                ? '已通过小米超级岛发送测试通知'
-                : 'Test notification sent via Xiaomi Super Island') +
-            hint,
-        type: ToastType.success,
-      );
-    case 'fluidcloud':
-      showToast(
-        ctx,
-        (s.isZh
-                ? '已通过 ColorOS 流体云发送测试通知'
-                : 'Test notification sent via ColorOS Fluid Cloud') +
-            hint,
-        type: ToastType.success,
-      );
-    case 'notification':
-      showToast(
-        ctx,
-        (s.isZh
-                ? '已通过普通系统通知发送测试'
-                : 'Test notification sent as a plain notification') +
-            hint,
-        type: ToastType.success,
-      );
-    case 'no_permission':
-      // 通知总开关 / 运行时权限没开：系统会静默丢弃一切通知（超级岛也一样），
-      // 必须先去系统设置开启，否则「发了也白发」。
-      showToast(
-        ctx,
-        s.isZh
-            ? '系统通知权限未开启：请到 系统设置→通知→FFmpeg++ 允许通知后重试'
-            : 'Notifications are disabled for this app: enable them in '
-                  'System Settings → Notifications → FFmpeg++, then retry',
-        type: ToastType.error,
-      );
-    default:
-      showToast(
-        ctx,
-        s.isZh ? '测试通知发送失败：系统版本过旧或通知被系统拒绝' : 'Test notification failed: system too old or notification rejected',
-        type: ToastType.error,
-      );
+  final route = switch (path) {
+    'island' => s.isZh ? '小米超级岛' : 'Xiaomi Super Island',
+    'fluidcloud' => s.isZh ? 'OPPO 流体云' : 'OPPO Fluid Cloud',
+    'live_update' => 'Android Live Update',
+    'notification' => s.isZh ? '普通通知（自动选路）' : 'standard notification (automatic routing)',
+    _ => null,
+  };
+  if (route != null) {
+    showToast(
+      ctx,
+      s.isZh
+          ? '已提交系统（$route），不代表已展示。未出现时请检查通知权限与对应厂商开关。'
+          : 'Submitted to the system ($route); display is not confirmed. Check notification permission and vendor settings if nothing appears.',
+    );
+    return;
   }
-}
-
-/// ColorOS 流体云能力状态（进程内只查一次）。与 [_maxRateFuture] 同款
-/// 「缓存同一个 Future 实例」手法：FutureBuilder 若在 build 里新建 Future，
-/// 会在「完成 → 重建 → 又新建 → 又完成」之间自激循环。
-Future<Map<String, Object?>?>? _fluidCloudStatusFuture;
-
-/// 「允许将进度展示在流体云上」（设置→任务→通知，仅 ColorOS）。
-///
-/// 显示条件（不满足则整个不渲染，连占位高度都不留）：
-///  1. ColorOS（含 OnePlus / realme 国行等 oplus 系，原生 SystemProperties 判定）；
-///  2. 端侧意图共享 Provider 可达（Android 11+ 包可见性 + 系统支持流体云）。
-/// 权限/系统开关层面是否真的能显示，运行时才知道 —— 创卡失败会静默退化，
-/// 不影响任务本身（见 services/fluid_cloud_progress.dart）。
-Widget _buildFluidCloudProgressTile(BuildContext ctx, AppState state) {
-  final cfg = state.config;
-  final s = AppStrings.of(cfg.language);
-  final future = _fluidCloudStatusFuture ??=
-      AndroidPlatformBridge.fluidCloudStatus();
-  return FutureBuilder<Map<String, Object?>?>(
-    future: future,
-    builder: (context, snap) {
-      final st = snap.data;
-      // 非 Android / 非 ColorOS / Provider 不可达 / 尚未查到：一律隐藏。
-      if (!shouldShowFluidCloudProgressSetting(st)) {
-        return const SizedBox.shrink();
-      }
-      final integrationConfigured = isFluidCloudIntegrationConfigured(st);
-      return _settingsSwitch(
-        context,
-        title: s.isZh ? '允许将进度展示在流体云上' : 'Show progress in Fluid Cloud',
-        description: integrationConfigured
-            ? (s.isZh
-                  ? '转码进行中时，进度以 ColorOS 流体云胶囊/卡片展示。'
-                  : 'Show transcoding progress as a ColorOS Fluid Cloud capsule.')
-            : (s.isZh
-                  ? '此版本尚未配置 ColorOS 正式接入标识，功能暂不可用。'
-                  : 'Official ColorOS integration identifiers are not configured for this build.'),
-        value: integrationConfigured && cfg.fluidCloudProgress,
-        onChanged: integrationConfigured
-            ? (v) => state.updateConfig((c) => c..fluidCloudProgress = v)
-            : null,
-      );
-    },
+  showToast(
+    ctx,
+    path == 'no_permission'
+        ? (s.isZh
+              ? '系统通知权限或应用通知开关未开启，请到系统通知设置中允许后重试。'
+              : 'Notification permission or the app notification switch is off. Enable it in system notification settings, then retry.')
+        : (s.isZh
+              ? '系统未接收测试通知。请检查通知权限与对应厂商开关；流体云错误可查看诊断详情。'
+              : 'The system did not accept the test notification. Check notification permission and vendor settings; see Fluid Cloud diagnostics for its errors.'),
+    type: ToastType.error,
   );
 }
 

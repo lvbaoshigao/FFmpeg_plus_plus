@@ -73,19 +73,39 @@ class MainActivity : FlutterActivity() {
                     // ── ColorOS 流体云（详见 ColorOsFluidCloud.kt）──
                     // fluidCloudStatus：返回 colorOs / colorOsVersion /
                     //                   intentShareAvailable，供 Dart 显示接入状态。
-                    "fluidCloudStatus" ->
-                        result.success(ColorOsFluidCloud.status(applicationContext))
+                    "fluidCloudStatus" -> fluidCloudCall(result) {
+                        ColorOsFluidCloud.status(applicationContext)
+                    }
+                    "testFluidCloud" -> fluidCloudCall(result) {
+                        ColorOsFluidCloud.testFluidCloud(applicationContext)
+                    }
+                    "stopFluidCloudTest" -> fluidCloudCall(result) {
+                        ColorOsFluidCloud.stopFluidCloudTest(applicationContext)
+                    }
+                    "openLiveUpdateSettings" -> result.success(
+                        LiveUpdateNotifications.openPromotionSettings(applicationContext)
+                    )
                     // fluidCloudProgress / fluidCloudEnd：转码进度卡（Dart 侧
                     // services/fluid_cloud_progress.dart 节流后调用）。
                     "fluidCloudProgress" -> {
                         val filename = call.argument<String>("filename") ?: ""
                         val progress = (call.argument<Number>("progress") ?: 0).toInt()
-                        result.success(
-                            ColorOsFluidCloud.postProgress(applicationContext, filename, progress)
-                        )
+                        val scene = call.argument<String>("scene")
+                        val title = call.argument<String>("title")
+                        val primaryText = call.argument<String>("primaryText")
+                        val secondaryText = call.argument<String>("secondaryText")
+                        val indeterminate = call.argument<Boolean>("indeterminate") ?: false
+                        val queueCount = (call.argument<Number>("queueCount") ?: 0).toInt()
+                        fluidCloudCall(result) {
+                            ColorOsFluidCloud.postProgress(
+                                applicationContext, filename, progress, scene, title,
+                                primaryText, secondaryText, indeterminate, queueCount,
+                            )
+                        }
                     }
-                    "fluidCloudEnd" ->
-                        result.success(ColorOsFluidCloud.endProgress(applicationContext))
+                    "fluidCloudEnd" -> fluidCloudCall(result) {
+                        ColorOsFluidCloud.endProgress(applicationContext)
+                    }
                     // islandProgress / islandEnd：超级岛进度卡（Dart 侧
                     // services/island_progress.dart 节流后调用）。
                     "islandProgress" -> {
@@ -111,28 +131,23 @@ class MainActivity : FlutterActivity() {
                         val success = call.argument<Boolean>("success") ?: true
                         // 按 ROM 分发：ColorOS 走流体云（创卡失败自动退化普通通知），
                         // 其他（含 HyperOS）走超级岛；两者内部失败均不抛异常。
-                        result.success(
-                            if (ColorOsFluidCloud.isColorOs()) {
-                                ColorOsFluidCloud.postTaskDone(
-                                    applicationContext, title, body, success
-                                )
-                            } else {
-                                HyperOsIsland.postTaskDone(
-                                    applicationContext, title, body, success
-                                )
+                        if (ColorOsFluidCloud.isColorOs()) {
+                            fluidCloudCall(result) {
+                                ColorOsFluidCloud.postTaskDone(applicationContext, title, body, success)
                             }
-                        )
+                        } else {
+                            result.success(HyperOsIsland.postTaskDone(applicationContext, title, body, success))
+                        }
                     }
                     // 设置页「发送测试通知」：按当前系统选路（ColorOS 流体云 /
                     // 澎湃 OS 超级岛 / 普通通知），回报走了哪条供 UI 引导。
-                    "testNotification" ->
-                        result.success(
-                            if (ColorOsFluidCloud.isColorOs()) {
-                                ColorOsFluidCloud.postTestNotification(applicationContext)
-                            } else {
-                                HyperOsIsland.postTestNotification(applicationContext)
-                            }
-                        )
+                    "testNotification" -> {
+                        if (ColorOsFluidCloud.isColorOs()) {
+                            fluidCloudCall(result) { ColorOsFluidCloud.postTestNotification(applicationContext) }
+                        } else {
+                            result.success(HyperOsIsland.postTestNotification(applicationContext))
+                        }
+                    }
                     "openUrl" -> {
                         val url = call.argument<String>("url") ?: ""
                         if (url.isEmpty()) {
@@ -183,6 +198,18 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    /** Serialize provider IPC off the platform thread and deliver results on the UI thread. */
+    private fun fluidCloudCall(result: MethodChannel.Result, work: () -> Any?) {
+        ColorOsFluidCloud.execute {
+            try {
+                val value = work()
+                runOnUiThread { result.success(value) }
+            } catch (error: Exception) {
+                runOnUiThread { result.error("fluid_cloud_error", error.message, null) }
+            }
+        }
     }
 
     // ── 高刷新率（90 / 120 / 144Hz） ──

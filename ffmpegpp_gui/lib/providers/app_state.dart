@@ -264,12 +264,9 @@ class AppState extends ChangeNotifier {
   /// 任务列表内容变化后调用：版本号 +1 并通知 UI。
   void _tasksNotify() {
     _tasksVersion++;
-    // ColorOS 流体云进度卡：队列进入空闲（完成/失败/取消的状态落盘都汇聚
-    // 到这里）时销卡。开关关闭时整段 O(1) 短路。
-    if (config.fluidCloudProgress) {
-      FluidCloudProgress.syncQueueIdle(
-        _tasks.any((t) => t.status == TaskStatus.processing),
-      );
+    // 单张流体云卡稳定选择活跃任务，保留暂停/等待场景，全部终态才销卡。
+    if (!_disposed && config.fluidCloudProgress) {
+      FluidCloudProgress.syncTasks(_tasks);
     }
     // 小米「超级岛」保留结构化场景；暂停/等待仍是活卡，全部终态才销卡。
     if (config.islandProgress) {
@@ -340,18 +337,9 @@ class AppState extends ChangeNotifier {
     if (changed) {
       _tasksVersion++;
       _safeNotify(); // [FIX S-6] dispose 后短路
-      // ColorOS 流体云进度卡：把仍在 processing 的任务进度推给原生
-      // （开关关闭 / 非 Android / 未达节流阈值时服务内 O(1) 短路）。
-      if (config.fluidCloudProgress) {
-        for (final taskId in pending.keys) {
-          final i = _tasks.indexWhere((t) => t.id == taskId);
-          if (i >= 0 && _tasks[i].status == TaskStatus.processing) {
-            FluidCloudProgress.reportProgress(
-              _tasks[i].filename,
-              _tasks[i].progress,
-            );
-          }
-        }
+      // 整份任务快照只选一张卡，并发心跳不会轮流覆盖文件名和进度。
+      if (!_disposed && config.fluidCloudProgress) {
+        FluidCloudProgress.syncTasks(_tasks);
       }
       // 单张岛卡优先显示仍在处理的任务，完整传递速度/ETA/队列信息。
       if (config.islandProgress) {
@@ -3382,6 +3370,7 @@ class AppState extends ChangeNotifier {
           callProgresses: newCallProgresses,
         );
         // 最后一步已完成，但发布/统计产物尚未结束：真实收尾态。
+        if (config.fluidCloudProgress) FluidCloudProgress.syncTasks(_tasks);
         if (config.islandProgress) IslandProgress.syncTasks(_tasks);
         notifyListeners();
       }
@@ -5691,6 +5680,11 @@ class AppState extends ChangeNotifier {
     await pluginSuspension;
     if (_disposed) return;
     _invalidateBinCache(); // ffmpeg/ffprobe 路径可能已变更
+    if (config.fluidCloudProgress) {
+      FluidCloudProgress.syncTasks(_tasks);
+    } else {
+      FluidCloudProgress.syncQueueIdle(false);
+    }
     if (config.islandProgress) {
       IslandProgress.syncTasks(_tasks);
     } else {
@@ -7302,6 +7296,7 @@ class AppState extends ChangeNotifier {
       run.cancel();
     }
     _disposed = true; // [FIX S-6] 之后所有 _safeNotify 直接短路
+    FluidCloudProgress.syncQueueIdle(false);
     IslandProgress.syncQueueIdle(false);
     diagnosticTrace.dispose();
     _pluginBackendReady = false;

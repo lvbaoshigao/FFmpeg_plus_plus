@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
@@ -52,12 +54,13 @@ object HyperOsIsland {
     private const val DONE_NOTIFY_ID = 0
 
     /** 转码进度：低重要性 + onlyAlertOnce，秒级刷新不得反复出声。 */
-    private const val PROGRESS_CHANNEL_ID = "ffmpegpp_island_progress"
+    private const val PROGRESS_CHANNEL_ID = LiveUpdateNotifications.PROGRESS_CHANNEL_ID
     private const val PROGRESS_CHANNEL_NAME = "转码进度"
     private const val PROGRESS_NOTIFY_ID = 1
 
     /** 自定义图标的注册 key（必须与 `miui.focus.pics` Bundle 里的 key 一致）。 */
     private const val PIC_KEY = "miui.focus.pic_ffmpegpp"
+    @Volatile private var cachedIslandIcon: Icon? = null
 
     // ────────────────────────────── 能力查询 ──────────────────────────────
 
@@ -118,7 +121,8 @@ object HyperOsIsland {
         "notificationsEnabled" to notificationsEnabled(context),
         "channelDoneExists" to channelExists(context, true),
         "channelProgressExists" to channelExists(context, false),
-    )
+        "doneChannelImportance" to LiveUpdateNotifications.channelImportance(context, DONE_CHANNEL_ID),
+    ) + LiveUpdateNotifications.status(context)
 
     // ────────────────────────────── 通知基建 ──────────────────────────────
 
@@ -253,7 +257,7 @@ object HyperOsIsland {
     }
 
     /**
-     * `miui.focus.pics`：把应用通知图标注册成 [PIC_KEY]。
+     * `miui.focus.pics`：注册独立的彩色品牌图标 [PIC_KEY]，普通通知仍用单色 smallIcon。
      *
      * 岛 JSON 里的 `pic` 只是**键名**，真正的图要在这个 extras Bundle 里给；
      * 键名没注册时图标区域空白（部分模板会因此整条不展示）。
@@ -264,13 +268,29 @@ object HyperOsIsland {
             val pics = Bundle()
             pics.putParcelable(
                 PIC_KEY,
-                Icon.createWithResource(context, smallIcon(context)),
+                islandIcon(context),
             )
             extras.putBundle("miui.focus.pics", pics)
         } catch (e: Exception) {
             // 图标注册失败不影响文字内容展示。
         }
         return extras
+    }
+
+    /** Native template icon: the launcher brand remains legible on light/dark cards. */
+    private fun islandIcon(context: Context): Icon {
+        cachedIslandIcon?.let { return it }
+        val icon = try {
+            val drawable = context.applicationInfo.loadIcon(context.packageManager).mutate()
+            val bitmap = Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888)
+            drawable.setBounds(0, 0, bitmap.width, bitmap.height)
+            drawable.draw(Canvas(bitmap))
+            Icon.createWithBitmap(bitmap)
+        } catch (_: Exception) {
+            Icon.createWithResource(context, smallIcon(context))
+        }
+        cachedIslandIcon = icon
+        return icon
     }
 
     /**
@@ -385,6 +405,7 @@ object HyperOsIsland {
         if (!canPost(context)) return false
         return try {
             ensureChannels(context)
+            if (!LiveUpdateNotifications.progressChannelEnabled(context)) return false
             val nm =
                 context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
@@ -412,18 +433,16 @@ object HyperOsIsland {
                 builder.setProgress(100, 0, true)
             }
 
-            // Android 16 Live Update（实时更新 / 推广通知）：ColorOS 16+、HyperOS 3 等
-            // 会把合规的推广 ongoing 通知显示到流体云 / 状态栏胶囊。无需 OPPO 私有
-            // IntelligentIntent 配置，作为私有通道未配置时的标准兜底。
-            // 要求：ongoing + contentTitle + 非 colorized + 无自定义 RemoteViews +
-            // 渠道重要性不能是 MIN + 清单声明 POST_PROMOTED_NOTIFICATIONS。
-            if (Build.VERSION.SDK_INT >= 36 && !presentation.isTerminal) {
-                builder.extras.putBoolean("android.requestPromotedOngoing", true)
-                try {
-                    Notification.Builder::class.java
-                        .getMethod("setShortCriticalText", String::class.java)
-                        .invoke(builder, pct?.let { "$it%" } ?: presentation.summaryLabel)
-                } catch (_: Exception) {}
+            // Android 16 Live Update：标准样式可请求推广，无需 OPPO 私有配置。
+            // 普通通知权限与推广权限独立；是否推广还取决于渠道和 OEM 策略。
+            // 合规字段只代表请求资格，notify() 返回不代表流体云/状态栏胶囊已显示。
+            // 等待/暂停保留普通卡片，但不把尚未开始或暂停的活动请求为 Live Update。
+            if (presentation.scene == XiaomiIslandScene.PROCESSING ||
+                presentation.scene == XiaomiIslandScene.FINALIZING
+            ) {
+                LiveUpdateNotifications.requestPromotion(
+                    builder, pct?.let { "$it%" } ?: presentation.summaryLabel,
+                )
             }
 
             if (isIslandAvailable(context)) {

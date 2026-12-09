@@ -11,7 +11,13 @@
 # 通用临时/缓存文件
 *.log
 *.tmp
+*.bak
+*.swp
+*.swo
 .DS_Store
+Thumbs.db
+Desktop.ini
+*.dmp
 
 # ---- 编辑器 / 智能体本地状态目录 ----
 # 曾误提交 .zcode/plans/ 与 .workbuddy/memory/，故一并拦截
@@ -73,13 +79,22 @@ wb_an_*
 **/docs/reports/
 **/docs/ui-review/
 **/docs/verification/
-# 也拦截散落的审计/验证报告，避免误屏蔽正式帮助文档和应用图片。
-**/audit_report*.md
-**/*-audit-report*.md
-**/*_audit_report*.md
-**/ui_audit_*.md
-**/*-validation-report*.md
-**/*_validation_report*.md
+# 散落的审计导出也不入库；仅匹配报告格式，保留 audit/report 源码模块。
+**/*audit[-_]report*.md
+**/*audit[-_]report*.json
+**/*audit[-_]report*.html
+**/*audit[-_]report*.txt
+**/*audit[-_]report*.sarif
+**/*AUDIT[-_]REPORT*.md
+**/*AUDIT[-_]REPORT*.json
+**/*AUDIT[-_]REPORT*.html
+**/*AUDIT[-_]REPORT*.txt
+**/*AUDIT[-_]REPORT*.sarif
+**/ui[-_]audit[-_]*.md
+**/*[-_]validation[-_]report*.md
+**/*[-_]validation[-_]report*.json
+**/*[-_]validation[-_]report*.html
+**/*[-_]validation[-_]report*.txt
 /docs/performance/animation-audit-*/
 /ffmpegpp_gui/docs/settings-fonts-models-validation.md
 /ffmpegpp_gui/test/shared_style_matrix.png
@@ -94,14 +109,8 @@ wb_an_*
 /make/payment-qr-model/package*.json
 /make/polygon-morph-loader*-preview.png
 
-# ---- 死代码审计排除：文档/更改说明与扫描报告，不是源码输入 ----
-/README.md
-/README_EN.md
-/docs/audit_report.md
-/docs/ui_audit_2026-11-07.md
+# 已知的独立验证/扫描报告；README 和第三方更改说明仍作为项目文档保留。
 /docs/mobile_android_validation.md
-/ffmpegpp_gui/third_party/liquid_glass_renderer/CHANGELOG.md
-/ffmpegpp_gui/third_party/desktop_multi_window/CHANGELOG.md
 /_deadcode_report.txt
 
 # ---- Cross-project generated caches ----
@@ -143,6 +152,17 @@ test_*
 *.spec.*
 *Test.kt
 
+# Keep the notification protocol/lifecycle regressions with their implementation.
+!/ffmpegpp_gui/test/
+/ffmpegpp_gui/test/*
+!/ffmpegpp_gui/test/fluid_cloud_progress_test.dart
+!/ffmpegpp_gui/test/island_progress_test.dart
+!/ffmpegpp_gui/test/fluid_cloud_settings_test.dart
+!/ffmpegpp_gui/test/progress_feature_availability_test.dart
+!/ffmpegpp_gui/android/app/src/test/
+!/ffmpegpp_gui/android/app/src/test/kotlin/com/ffmpegpp/ffmpegpp_gui/ColorOsIntentPayloadTest.kt
+!/ffmpegpp_gui/android/app/src/test/kotlin/com/ffmpegpp/ffmpegpp_gui/XiaomiIslandPayloadTest.kt
+
 # These are shipped SDK validation sources, not repository test suites.
 !/plugin_sdk/tools/self_test.mjs
 !/ffmpegpp_gui/assets/plugin_sdk/tools__self_test.mjs
@@ -153,6 +173,15 @@ test_*
 **/test-artifacts/
 **/test_artifacts/
 **/golden_failures/
+# 浏览器验证报告和本地截图/图片缓存；正式文档图片与应用素材仍入库。
+**/playwright-report/
+**/blob-report/
+**/.artifacts/
+**/.screenshots/
+**/.image_cache/
+**/.image-cache/
+**/image_cache/
+**/image-cache/
 /coverage/
 **/coverage/
 **/.mypy_cache/

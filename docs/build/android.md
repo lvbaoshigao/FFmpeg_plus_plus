@@ -73,6 +73,8 @@ APK 目标路径：
 ffmpegpp_gui/build/app/outputs/flutter-apk/app-release.apk
 ```
 
+任务进度的 OPPO 流体云、小米超级岛、Android Live Update 配置及专用测试入口见[任务进度通知说明](./android-notifications.md)。
+
 ## 4. 正式分发前的签名检查
 
 正式签名配置来自 `ffmpegpp_gui/android/key.properties`，格式可参考仓库的 example 文件。请勿提交该文件或密钥库。

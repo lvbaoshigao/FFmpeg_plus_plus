@@ -173,10 +173,12 @@ class IslandProgressSender {
   Future<void> _cancelCard() async {
     try {
       await _endProgress();
-    } catch (_) {
-      // Match the bridge's best-effort cancellation behavior.
-    } finally {
       _cardAlive = false;
+    } catch (_) {
+      // Native cleanup may still be needed, even after a failed send. Let the
+      // next explicit end retry; do not request another cancellation here.
+      _cardAlive = true;
+    } finally {
       _ending = false;
       _inFlight = false;
       _pump();

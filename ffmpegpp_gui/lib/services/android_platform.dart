@@ -91,6 +91,16 @@ class AndroidPlatformBridge {
     }
   }
 
+  /// Android 16「允许实时更新」设置；原生在无法打开时退回应用通知页。
+  static Future<bool> openLiveUpdateSettings() async {
+    if (!isAndroidPlatform) return false;
+    try {
+      return await _channel.invokeMethod<bool>('openLiveUpdateSettings') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// 超级岛能力状态：`{islandSupported, focusProtocolVersion, hasFocusPermission}`。
   /// 非 Android 或查询失败返回 null。
   static Future<Map<String, Object?>?> islandStatus() async {
@@ -103,8 +113,11 @@ class AndroidPlatformBridge {
     }
   }
 
-  /// ColorOS 流体云能力状态：`{colorOs, colorOsVersion, intentShareAvailable}`。
-  /// 非 Android 或查询失败返回 null。原生侧见 `ColorOsFluidCloud.kt`。
+  /// ColorOS 流体云诊断状态。integrationConfigured 仅指正式接入；
+  /// integrationAvailable 包含当前 debug 构建的官方样例。其余字段包含
+  /// debugBuild/usingDemoTemplate/testModeAvailable、provider 与 Live Update
+  /// 能力、通知提升/渠道开关、progressDelivery 及最近的错误码和原文。
+  /// 非 Android 或查询失败返回 null；调用方应允许刷新及回前台重查。
   static Future<Map<String, Object?>?> fluidCloudStatus() async {
     if (!isAndroidPlatform) return null;
     try {
@@ -114,20 +127,72 @@ class AndroidPlatformBridge {
     }
   }
 
+  /// 独立的 20 秒流体云测试，绝不自动降级为普通通知。
+  /// 返回 accepted/delivery/code/message/usingDemoTemplate/durationSeconds；
+  /// accepted 仅表示 Provider 或 NotificationManager 接收，不能证明已展示。
+  static Future<Map<String, Object?>?> testFluidCloud() async {
+    if (!isAndroidPlatform) return null;
+    try {
+      return await _channel.invokeMapMethod<String, Object?>('testFluidCloud');
+    } on PlatformException catch (error) {
+      return {
+        'accepted': false,
+        'delivery': 'unavailable',
+        'code': error.code,
+        'message': error.message,
+        'usingDemoTemplate': false,
+        'durationSeconds': 20,
+      };
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// 停止独立测试；与真实任务使用不同的原生会话，不结束真实进度。
+  /// 保留平台异常供诊断 UI 呈现，避免把停止失败误报为成功。
+  static Future<void> stopFluidCloudTest() async {
+    if (!isAndroidPlatform) return;
+    final stopped = await _channel.invokeMethod<bool>('stopFluidCloudTest');
+    if (stopped != true) {
+      throw PlatformException(
+        code: 'stop_failed',
+        message: 'The system did not confirm that the Fluid Cloud test stopped',
+      );
+    }
+  }
+
   /// 创建/刷新 ColorOS 流体云进度卡（设置项「允许将进度展示在流体云上」）。
   ///
-  /// 调用方负责节流（见 `services/fluid_cloud_progress.dart`：≥1s + ≥2% 合并）；
+  /// 调用方按默认 1 秒心跳合并结构化展示快照；场景/任务切换可立即提交。
   /// 创卡失败（无权限 / 开关关闭 / Provider 不可达）返回 false，静默放弃，
   /// 绝不影响任务本身。
   static Future<bool?> fluidCloudProgress({
     required String filename,
     required int progress,
+    String? taskId,
+    String? scene,
+    String? title,
+    String? primaryText,
+    String? secondaryText,
+    bool? indeterminate,
+    String? speed,
+    String? remaining,
+    int? queueCount,
   }) async {
     if (!isAndroidPlatform) return null;
     try {
       return await _channel.invokeMethod<bool>('fluidCloudProgress', {
         'filename': filename,
         'progress': progress,
+        'taskId': ?taskId,
+        'scene': ?scene,
+        'title': ?title,
+        'primaryText': ?primaryText,
+        'secondaryText': ?secondaryText,
+        'indeterminate': ?indeterminate,
+        'speed': ?speed,
+        'remaining': ?remaining,
+        'queueCount': ?queueCount,
       });
     } catch (_) {
       return null;
@@ -137,9 +202,14 @@ class AndroidPlatformBridge {
   /// 销毁流体云进度卡（队列空闲时调用；无卡时原生侧直接成功）。
   static Future<void> fluidCloudEnd() async {
     if (!isAndroidPlatform) return;
-    try {
-      await _channel.invokeMethod('fluidCloudEnd');
-    } catch (_) {}
+    final ended = await _channel.invokeMethod<bool>('fluidCloudEnd');
+    // Older implementations returned no value; explicit false is a failed cancel.
+    if (ended == false) {
+      throw PlatformException(
+        code: 'fluid_cloud_end_failed',
+        message: 'The system did not confirm cancellation of Fluid Cloud progress',
+      );
+    }
   }
 
   /// 创建/刷新小米「超级岛」进度通知（设置项「允许将进度展示在超级岛上」）。
@@ -193,8 +263,8 @@ class AndroidPlatformBridge {
   /// 运行时权限未开，通知必然不显示）/ `'unsupported'`（系统太旧或被拒绝）/
   /// `null`（非 Android 或调用失败）。
   ///
-  /// ⚠️ 返回值只代表「选了哪条路」，不代表通知一定显示 —— MIUI/澎湃 OS 上
-  /// 应用没进通知白名单或自启动白名单时会被静默丢弃，UI 侧据此给引导。
+  /// 返回值只代表原生选择的提交路径，不能证明通知或胶囊已显示。
+  /// 未显示时应检查通知权限与对应厂商开关，不能据此推断需要 root。
   static Future<String?> testNotification() async {
     if (!isAndroidPlatform) return null;
     try {
