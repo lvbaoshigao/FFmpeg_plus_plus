@@ -9916,8 +9916,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   void _stashAiSession() {
     final api = _aiPanelApi;
     if (api == null) return;
-    final messages = api.exportMessages();
-    if (messages.isNotEmpty) _aiSessionCache = messages;
+    // An empty chat is also the current session; do not revive the old snapshot.
+    _aiSessionCache = api.exportMessages();
   }
 
   /// 打开（唤起）某个面板的系统窗口。

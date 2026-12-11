@@ -10,8 +10,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
-// 背景预览与主壳使用相同准入和像素预算；每个视图持有已验证字节的私有快照，
-// 避免验证后再次打开原路径。构图仍使用屏幕逻辑尺寸与 DPR。
+// 背景预览与主壳共享已验证快照和解码 key，避免重复保留同一张壁纸的像素。
+// 每个视图独立持有 lease；构图仍使用屏幕逻辑尺寸与 DPR。
 // settings_page ↔ app.dart 互为循环引用，Dart 允许（wallpaper_background.dart
 // 与 app.dart 早就是同样的情况）。
 import '../app.dart' show wallpaperImageProvider;
@@ -33,6 +33,7 @@ import '../services/progress_feature_availability.dart';
 // 高刷新率开关的即时生效（Android 专用，见 services/refresh_rate.dart）
 import '../services/refresh_rate.dart';
 import '../services/shell_open.dart';
+import '../services/static_file_image.dart';
 import '../services/thumbnail_service.dart';
 import '../services/update_service.dart' as updater;
 import '../services/wallpaper/wallpaper_import.dart';
@@ -3728,8 +3729,8 @@ class _ThemeBackgroundSectionState extends State<_ThemeBackgroundSection> {
   int _validationGeneration = 0;
   String? _watchedPath;
   StreamSubscription<FileSystemEvent>? _thumbnailWatcher;
-  Future<WallpaperFileSnapshot?>? _validationFuture;
-  WallpaperFileSnapshot? _thumbnailSnapshot;
+  Future<WallpaperSnapshotLease?>? _validationFuture;
+  WallpaperSnapshotLease? _thumbnailSnapshot;
 
   String _thumbnailIdentity(String path) {
     try {
@@ -3740,7 +3741,13 @@ class _ThemeBackgroundSectionState extends State<_ThemeBackgroundSection> {
     }
   }
 
-  Future<WallpaperFileSnapshot?> _validateThumbnail(String path) {
+  void _invalidateThumbnail(String path) {
+    if (!mounted || _watchedPath != path) return;
+    WallpaperSnapshotCache.invalidate(path);
+    setState(() => _validationIdentity = null);
+  }
+
+  Future<WallpaperSnapshotLease?> _validateThumbnail(String path) {
     if (_watchedPath != path) {
       unawaited(_thumbnailWatcher?.cancel());
       _watchedPath = path;
@@ -3748,16 +3755,8 @@ class _ThemeBackgroundSectionState extends State<_ThemeBackgroundSection> {
       if (path.isNotEmpty) {
         try {
           _thumbnailWatcher = File(path).watch().listen(
-            (_) {
-              if (mounted && _watchedPath == path) {
-                setState(() => _validationIdentity = null);
-              }
-            },
-            onError: (Object _) {
-              if (mounted && _watchedPath == path) {
-                setState(() => _validationIdentity = null);
-              }
-            },
+            (_) => _invalidateThumbnail(path),
+            onError: (Object _) => _invalidateThumbnail(path),
           );
         } catch (_) {
           /* Rebuilds still check metadata on platforms without watch. */
@@ -3770,21 +3769,27 @@ class _ThemeBackgroundSectionState extends State<_ThemeBackgroundSection> {
       final generation = ++_validationGeneration;
       final previous = _thumbnailSnapshot;
       _thumbnailSnapshot = null;
-      if (previous != null) unawaited(previous.dispose());
-      _validationFuture = WallpaperImportService.snapshotFile(path)
-          .then((snapshot) {
-            if (!mounted || generation != _validationGeneration) {
-              if (snapshot != null) unawaited(snapshot.dispose());
-              return null;
-            }
-            if (_thumbnailIdentity(path) != identity) {
-              if (snapshot != null) unawaited(snapshot.dispose());
-              setState(() => _validationIdentity = null);
-              return null;
-            }
-            _thumbnailSnapshot = snapshot;
-            return snapshot;
-          });
+      if (previous != null) unawaited(previous.release());
+      final cacheGeneration = WallpaperSnapshotCache.clearGeneration;
+      _validationFuture = WallpaperSnapshotCache.acquire(path).then((snapshot) {
+        if (!mounted || generation != _validationGeneration) {
+          if (snapshot != null) unawaited(snapshot.release());
+          return null;
+        }
+        if (_thumbnailIdentity(path) != identity) {
+          if (snapshot != null) unawaited(snapshot.release());
+          setState(() => _validationIdentity = null);
+          return null;
+        }
+        if (snapshot == null &&
+            cacheGeneration != WallpaperSnapshotCache.clearGeneration) {
+          // A clear cancels pending admission; an invalid file must not retry.
+          setState(() => _validationIdentity = null);
+          return null;
+        }
+        _thumbnailSnapshot = snapshot;
+        return snapshot;
+      });
     }
     return _validationFuture ?? Future.value();
   }
@@ -3794,7 +3799,7 @@ class _ThemeBackgroundSectionState extends State<_ThemeBackgroundSection> {
     _validationGeneration++;
     unawaited(_thumbnailWatcher?.cancel());
     final snapshot = _thumbnailSnapshot;
-    if (snapshot != null) unawaited(snapshot.dispose());
+    if (snapshot != null) unawaited(snapshot.release());
     super.dispose();
   }
 
@@ -3894,7 +3899,7 @@ class _ThemeBackgroundSectionState extends State<_ThemeBackgroundSection> {
       child: SizedBox(
         width: _thumbW,
         height: _thumbH,
-        child: FutureBuilder<WallpaperFileSnapshot?>(
+        child: FutureBuilder<WallpaperSnapshotLease?>(
           future: validation,
           builder: (context, snapshot) =>
               snapshot.connectionState == ConnectionState.done &&
