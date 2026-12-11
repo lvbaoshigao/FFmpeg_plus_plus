@@ -1,0 +1,6069 @@
+{
+  "description": "Synthetic structured measurements for deterministic guest business/ABI tests; no real FFmpeg analysis is run.",
+  "cases": [
+    {
+      "name": "synthetic-success-two-fresh-instances",
+      "entry": "Node_execute",
+      "steps": [
+        {
+          "request": {
+            "api_version": 1,
+            "plugin_id": "org.ffmpegpp.examples.silence-trim",
+            "node_id": "silence_trim",
+            "media_type": "audio",
+            "input_media_type": "audio",
+            "output_media_type": "audio",
+            "params": {
+              "threshold_db": -45,
+              "min_silence_seconds": 0.25
+            },
+            "host": {
+              "api_version": 1,
+              "capabilities": [
+                "media_analysis.v1"
+              ],
+              "operations": [
+                "ffmpeg.execute",
+                "media.copy"
+              ],
+              "ffmpeg": {
+                "api_version": 1,
+                "options": [
+                  "-map",
+                  "-af",
+                  "-ar",
+                  "-vf",
+                  "-c:a"
+                ],
+                "filters": [
+                  "loudnorm",
+                  "atrim",
+                  "asetpts",
+                  "crop"
+                ],
+                "max_arguments": 128,
+                "max_argument_bytes": 8192,
+                "max_total_argument_bytes": 32768
+              },
+              "media_analysis": {
+                "api_version": 1,
+                "analyzers": [
+                  "loudness",
+                  "silence",
+                  "crop"
+                ],
+                "limits": {
+                  "max_wall_time_ms": 120000,
+                  "max_total_wall_time_ms": 240000,
+                  "max_requests": 3,
+                  "max_request_bytes": 4096,
+                  "max_response_bytes": 16384,
+                  "max_total_response_bytes": 49152,
+                  "max_media_duration_seconds": 14400,
+                  "max_crop_samples": 12
+                }
+              }
+            }
+          },
+          "response": {
+            "host_request": {
+              "id": "analysis-silence",
+              "method": "media.analyze",
+              "analyzer": "silence",
+              "stream": {
+                "type": "audio",
+                "index": 0
+              },
+              "options": {
+                "threshold_db": -45,
+                "min_silence_seconds": 0.25
+              }
+            },
+            "continuation": {
+              "stage": "after-silence"
+            }
+          }
+        },
+        {
+          "request": {
+            "api_version": 1,
+            "plugin_id": "org.ffmpegpp.examples.silence-trim",
+            "node_id": "silence_trim",
+            "media_type": "audio",
+            "input_media_type": "audio",
+            "output_media_type": "audio",
+            "params": {
+              "threshold_db": -45,
+              "min_silence_seconds": 0.25
+            },
+            "host": {
+              "api_version": 1,
+              "capabilities": [
+                "media_analysis.v1"
+              ],
+              "operations": [
+                "ffmpeg.execute",
+                "media.copy"
+              ],
+              "ffmpeg": {
+                "api_version": 1,
+                "options": [
+                  "-map",
+                  "-af",
+                  "-ar",
+                  "-vf",
+                  "-c:a"
+                ],
+                "filters": [
+                  "loudnorm",
+                  "atrim",
+                  "asetpts",
+                  "crop"
+                ],
+                "max_arguments": 128,
+                "max_argument_bytes": 8192,
+                "max_total_argument_bytes": 32768
+              },
+              "media_analysis": {
+                "api_version": 1,
+                "analyzers": [
+                  "loudness",
+                  "silence",
+                  "crop"
+                ],
+                "limits": {
+                  "max_wall_time_ms": 120000,
+                  "max_total_wall_time_ms": 240000,
+                  "max_requests": 3,
+                  "max_request_bytes": 4096,
+                  "max_response_bytes": 16384,
+                  "max_total_response_bytes": 49152,
+                  "max_media_duration_seconds": 14400,
+                  "max_crop_samples": 12
+                }
+              }
+            },
+            "continuation": {
+              "stage": "after-silence"
+            },
+            "host_response": {
+              "id": "analysis-silence",
+              "ok": true,
+              "result": {
+                "api_version": 1,
+                "analyzer": "silence",
+                "stream": {
+                  "type": "audio",
+                  "index": 0
+                },
+                "status": "ok",
+                "reason": null,
+                "data": {
+                  "duration_seconds": 7,
+                  "leading_silence_seconds": 1,
+                  "trailing_silence_seconds": 1,
+                  "trim_start_seconds": 1,
+                  "trim_end_seconds": 6
+                }
+              }
+            }
+          },
+          "response": {
+            "operation": "ffmpeg.execute",
+            "arguments": [
+              "-map",
+              "0:a:0",
+              "-af",
+              "atrim=start=1:end=6,asetpts=PTS-STARTPTS"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "synthetic-different-measurements-change-plan",
+      "entry": "Node_execute",
+      "steps": [
+        {
+          "request": {
+            "api_version": 1,
+            "plugin_id": "org.ffmpegpp.examples.silence-trim",
+            "node_id": "silence_trim",
+            "media_type": "audio",
+            "input_media_type": "audio",
+            "output_media_type": "audio",
+            "params": {
+              "threshold_db": -45,
+              "min_silence_seconds": 0.25
+            },
+            "host": {
+              "api_version": 1,
+              "capabilities": [
+                "media_analysis.v1"
+              ],
+              "operations": [
+                "ffmpeg.execute",
+                "media.copy"
+              ],
+              "ffmpeg": {
+                "api_version": 1,
+                "options": [
+                  "-map",
+                  "-af",
+                  "-ar",
+                  "-vf",
+                  "-c:a"
+                ],
+                "filters": [
+                  "loudnorm",
+                  "atrim",
+                  "asetpts",
+                  "crop"
+                ],
+                "max_arguments": 128,
+                "max_argument_bytes": 8192,
+                "max_total_argument_bytes": 32768
+              },
+              "media_analysis": {
+                "api_version": 1,
+                "analyzers": [
+                  "loudness",
+                  "silence",
+                  "crop"
+                ],
+                "limits": {
+                  "max_wall_time_ms": 120000,
+                  "max_total_wall_time_ms": 240000,
+                  "max_requests": 3,
+                  "max_request_bytes": 4096,
+                  "max_response_bytes": 16384,
+                  "max_total_response_bytes": 49152,
+                  "max_media_duration_seconds": 14400,
+                  "max_crop_samples": 12
+                }
+              }
+            }
+          },
+          "response": {
+            "host_request": {
+              "id": "analysis-silence",
+              "method": "media.analyze",
+              "analyzer": "silence",
+              "stream": {
+                "type": "audio",
+                "index": 0
+              },
+              "options": {
+                "threshold_db": -45,
+                "min_silence_seconds": 0.25
+              }
+            },
+            "continuation": {
+              "stage": "after-silence"
+            }
+          }
+        },
+        {
+          "request": {
+            "api_version": 1,
+            "plugin_id": "org.ffmpegpp.examples.silence-trim",
+            "node_id": "silence_trim",
+            "media_type": "audio",
+            "input_media_type": "audio",
+            "output_media_type": "audio",
+            "params": {
+              "threshold_db": -45,
+              "min_silence_seconds": 0.25
+            },
+            "host": {
+              "api_version": 1,
+              "capabilities": [
+                "media_analysis.v1"
+              ],
+              "operations": [
+                "ffmpeg.execute",
+                "media.copy"
+              ],
+              "ffmpeg": {
+                "api_version": 1,
+                "options": [
+                  "-map",
+                  "-af",
+                  "-ar",
+                  "-vf",
+                  "-c:a"
+                ],
+                "filters": [
+                  "loudnorm",
+                  "atrim",
+                  "asetpts",
+                  "crop"
+                ],
+                "max_arguments": 128,
+                "max_argument_bytes": 8192,
+                "max_total_argument_bytes": 32768
+              },
+              "media_analysis": {
+                "api_version": 1,
+                "analyzers": [
+                  "loudness",
+                  "silence",
+                  "crop"
+                ],
+                "limits": {
+                  "max_wall_time_ms": 120000,
+                  "max_total_wall_time_ms": 240000,
+                  "max_requests": 3,
+                  "max_request_bytes": 4096,
+                  "max_response_bytes": 16384,
+                  "max_total_response_bytes": 49152,
+                  "max_media_duration_seconds": 14400,
+                  "max_crop_samples": 12
+                }
+              }
+            },
+            "continuation": {
+              "stage": "after-silence"
+            },
+            "host_response": {
+              "id": "analysis-silence",
+              "ok": true,
+              "result": {
+                "api_version": 1,
+                "analyzer": "silence",
+                "stream": {
+                  "type": "audio",
+                  "index": 0
+                },
+                "status": "ok",
+                "reason": null,
+                "data": {
+                  "duration_seconds": 9,
+                  "leading_silence_seconds": 0.123456789,
+                  "trailing_silence_seconds": 1.5,
+                  "trim_start_seconds": 0.123456789,
+                  "trim_end_seconds": 7.5
+                }
+              }
+            }
+          },
+          "response": {
+            "operation": "ffmpeg.execute",
+            "arguments": [
+              "-map",
+              "0:a:0",
+              "-af",
+              "atrim=start=0.123456789:end=7.5,asetpts=PTS-STARTPTS"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "host-editor-fields",
+      "entry": "Node_editor_add",
+      "request": {
+        "node_id": "silence_trim"
+      },
+      "response": {
+        "fields": [
+          {
+            "key": "threshold_db",
+            "label": "Silence threshold (dBFS)",
+            "type": "number",
+            "default": -45,
+            "min": -80,
+            "max": -20
+          },
+          {
+            "key": "min_silence_seconds",
+            "label": "Minimum edge silence (seconds)",
+            "type": "number",
+            "default": 0.25,
+            "min": 0.05,
+            "max": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "parameter-boundary-threshold_db--80",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -80,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "host_request": {
+          "id": "analysis-silence",
+          "method": "media.analyze",
+          "analyzer": "silence",
+          "stream": {
+            "type": "audio",
+            "index": 0
+          },
+          "options": {
+            "threshold_db": -80,
+            "min_silence_seconds": 0.25
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        }
+      }
+    },
+    {
+      "name": "parameter-boundary-threshold_db--20",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -20,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "host_request": {
+          "id": "analysis-silence",
+          "method": "media.analyze",
+          "analyzer": "silence",
+          "stream": {
+            "type": "audio",
+            "index": 0
+          },
+          "options": {
+            "threshold_db": -20,
+            "min_silence_seconds": 0.25
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        }
+      }
+    },
+    {
+      "name": "reject-parameter-threshold_db--80.01",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -80.01,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid adaptive parameters"
+      }
+    },
+    {
+      "name": "reject-parameter-threshold_db--19.99",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -19.99,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid adaptive parameters"
+      }
+    },
+    {
+      "name": "reject-parameter-threshold_db-true",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": true,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid adaptive parameters"
+      }
+    },
+    {
+      "name": "reject-parameter-threshold_db-null",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": null,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid adaptive parameters"
+      }
+    },
+    {
+      "name": "reject-parameter-threshold_db--80",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": "-80",
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid adaptive parameters"
+      }
+    },
+    {
+      "name": "parameter-boundary-min_silence_seconds-0.05",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.05
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "host_request": {
+          "id": "analysis-silence",
+          "method": "media.analyze",
+          "analyzer": "silence",
+          "stream": {
+            "type": "audio",
+            "index": 0
+          },
+          "options": {
+            "threshold_db": -45,
+            "min_silence_seconds": 0.05
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        }
+      }
+    },
+    {
+      "name": "parameter-boundary-min_silence_seconds-2",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 2
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "host_request": {
+          "id": "analysis-silence",
+          "method": "media.analyze",
+          "analyzer": "silence",
+          "stream": {
+            "type": "audio",
+            "index": 0
+          },
+          "options": {
+            "threshold_db": -45,
+            "min_silence_seconds": 2
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        }
+      }
+    },
+    {
+      "name": "reject-parameter-min_silence_seconds-0.04",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.04
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid adaptive parameters"
+      }
+    },
+    {
+      "name": "reject-parameter-min_silence_seconds-2.01",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 2.01
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid adaptive parameters"
+      }
+    },
+    {
+      "name": "reject-parameter-min_silence_seconds-true",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": true
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid adaptive parameters"
+      }
+    },
+    {
+      "name": "reject-parameter-min_silence_seconds-null",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": null
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid adaptive parameters"
+      }
+    },
+    {
+      "name": "reject-parameter-min_silence_seconds-0.05",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": "0.05"
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid adaptive parameters"
+      }
+    },
+    {
+      "name": "no-capability",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Host does not support media analysis or required FFmpeg plan"
+      }
+    },
+    {
+      "name": "no-analyzer",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Host does not support media analysis or required FFmpeg plan"
+      }
+    },
+    {
+      "name": "no-object",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          }
+        }
+      },
+      "response": {
+        "error": "Host does not support media analysis or required FFmpeg plan"
+      }
+    },
+    {
+      "name": "unknown-object-field",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            },
+            "path": "/private"
+          }
+        }
+      },
+      "response": {
+        "error": "Host does not support media analysis or required FFmpeg plan"
+      }
+    },
+    {
+      "name": "wrong-version",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1.5,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Host does not support media analysis or required FFmpeg plan"
+      }
+    },
+    {
+      "name": "no-operation",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Host does not support media analysis or required FFmpeg plan"
+      }
+    },
+    {
+      "name": "no-options",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Host does not support media analysis or required FFmpeg plan"
+      }
+    },
+    {
+      "name": "no-filters",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Host does not support media analysis or required FFmpeg plan"
+      }
+    },
+    {
+      "name": "duplicate-analyzer",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "silence",
+              "silence"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Host does not support media analysis or required FFmpeg plan"
+      }
+    },
+    {
+      "name": "total-below-single",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 1,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Host does not support media analysis or required FFmpeg plan"
+      }
+    },
+    {
+      "name": "reject-context-api_version",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": true,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid adaptive request"
+      }
+    },
+    {
+      "name": "reject-context-plugin_id",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "wrong",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid adaptive request"
+      }
+    },
+    {
+      "name": "reject-context-node_id",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "wrong",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid adaptive request"
+      }
+    },
+    {
+      "name": "reject-context-media_type",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "image",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid adaptive request"
+      }
+    },
+    {
+      "name": "reject-continuation-stage",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "wrong"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": true,
+          "result": {
+            "api_version": 1,
+            "analyzer": "silence",
+            "stream": {
+              "type": "audio",
+              "index": 0
+            },
+            "status": "ok",
+            "reason": null,
+            "data": {
+              "duration_seconds": 7,
+              "leading_silence_seconds": 1,
+              "trailing_silence_seconds": 1,
+              "trim_start_seconds": 1,
+              "trim_end_seconds": 6
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid analysis continuation"
+      }
+    },
+    {
+      "name": "reject-continuation-id",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "wrong",
+          "ok": true,
+          "result": {
+            "api_version": 1,
+            "analyzer": "silence",
+            "stream": {
+              "type": "audio",
+              "index": 0
+            },
+            "status": "ok",
+            "reason": null,
+            "data": {
+              "duration_seconds": 7,
+              "leading_silence_seconds": 1,
+              "trailing_silence_seconds": 1,
+              "trim_start_seconds": 1,
+              "trim_end_seconds": 6
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid analysis continuation"
+      }
+    },
+    {
+      "name": "reject-continuation-analyzer",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": true,
+          "result": {
+            "api_version": 1,
+            "analyzer": "wrong",
+            "stream": {
+              "type": "audio",
+              "index": 0
+            },
+            "status": "ok",
+            "reason": null,
+            "data": {
+              "duration_seconds": 7,
+              "leading_silence_seconds": 1,
+              "trailing_silence_seconds": 1,
+              "trim_start_seconds": 1,
+              "trim_end_seconds": 6
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid analysis continuation"
+      }
+    },
+    {
+      "name": "reject-continuation-index",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": true,
+          "result": {
+            "api_version": 1,
+            "analyzer": "silence",
+            "stream": {
+              "type": "audio",
+              "index": 1
+            },
+            "status": "ok",
+            "reason": null,
+            "data": {
+              "duration_seconds": 7,
+              "leading_silence_seconds": 1,
+              "trailing_silence_seconds": 1,
+              "trim_start_seconds": 1,
+              "trim_end_seconds": 6
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid analysis continuation"
+      }
+    },
+    {
+      "name": "reject-continuation-stream-type",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": true,
+          "result": {
+            "api_version": 1,
+            "analyzer": "silence",
+            "stream": {
+              "type": "image",
+              "index": 0
+            },
+            "status": "ok",
+            "reason": null,
+            "data": {
+              "duration_seconds": 7,
+              "leading_silence_seconds": 1,
+              "trailing_silence_seconds": 1,
+              "trim_start_seconds": 1,
+              "trim_end_seconds": 6
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid analysis continuation"
+      }
+    },
+    {
+      "name": "reject-continuation-status",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": true,
+          "result": {
+            "api_version": 1,
+            "analyzer": "silence",
+            "stream": {
+              "type": "audio",
+              "index": 0
+            },
+            "status": "unknown",
+            "reason": null,
+            "data": {
+              "duration_seconds": 7,
+              "leading_silence_seconds": 1,
+              "trailing_silence_seconds": 1,
+              "trim_start_seconds": 1,
+              "trim_end_seconds": 6
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid analysis continuation"
+      }
+    },
+    {
+      "name": "reject-continuation-extra-data",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": true,
+          "result": {
+            "api_version": 1,
+            "analyzer": "silence",
+            "stream": {
+              "type": "audio",
+              "index": 0
+            },
+            "status": "ok",
+            "reason": null,
+            "data": {
+              "duration_seconds": 7,
+              "leading_silence_seconds": 1,
+              "trailing_silence_seconds": 1,
+              "trim_start_seconds": 1,
+              "trim_end_seconds": 6,
+              "path": "/private"
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid analysis continuation"
+      }
+    },
+    {
+      "name": "reject-continuation-missing-data",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": true,
+          "result": {
+            "api_version": 1,
+            "analyzer": "silence",
+            "stream": {
+              "type": "audio",
+              "index": 0
+            },
+            "status": "ok",
+            "reason": null
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid analysis continuation"
+      }
+    },
+    {
+      "name": "reject-continuation-extra-continuation",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence",
+          "other": 1
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": true,
+          "result": {
+            "api_version": 1,
+            "analyzer": "silence",
+            "stream": {
+              "type": "audio",
+              "index": 0
+            },
+            "status": "ok",
+            "reason": null,
+            "data": {
+              "duration_seconds": 7,
+              "leading_silence_seconds": 1,
+              "trailing_silence_seconds": 1,
+              "trim_start_seconds": 1,
+              "trim_end_seconds": 6
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid analysis continuation"
+      }
+    },
+    {
+      "name": "reject-continuation-no-host-response",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        }
+      },
+      "response": {
+        "error": "Invalid analysis continuation"
+      }
+    },
+    {
+      "name": "reject-continuation-no-continuation",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": true,
+          "result": {
+            "api_version": 1,
+            "analyzer": "silence",
+            "stream": {
+              "type": "audio",
+              "index": 0
+            },
+            "status": "ok",
+            "reason": null,
+            "data": {
+              "duration_seconds": 7,
+              "leading_silence_seconds": 1,
+              "trailing_silence_seconds": 1,
+              "trim_start_seconds": 1,
+              "trim_end_seconds": 6
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid analysis continuation"
+      }
+    },
+    {
+      "name": "reject-missing-measurement-duration_seconds",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": true,
+          "result": {
+            "api_version": 1,
+            "analyzer": "silence",
+            "stream": {
+              "type": "audio",
+              "index": 0
+            },
+            "status": "ok",
+            "reason": null,
+            "data": {
+              "leading_silence_seconds": 1,
+              "trailing_silence_seconds": 1,
+              "trim_start_seconds": 1,
+              "trim_end_seconds": 6
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid analysis continuation"
+      }
+    },
+    {
+      "name": "reject-boolean-measurement-duration_seconds",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": true,
+          "result": {
+            "api_version": 1,
+            "analyzer": "silence",
+            "stream": {
+              "type": "audio",
+              "index": 0
+            },
+            "status": "ok",
+            "reason": null,
+            "data": {
+              "duration_seconds": true,
+              "leading_silence_seconds": 1,
+              "trailing_silence_seconds": 1,
+              "trim_start_seconds": 1,
+              "trim_end_seconds": 6
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid analysis continuation"
+      }
+    },
+    {
+      "name": "reject-missing-measurement-leading_silence_seconds",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": true,
+          "result": {
+            "api_version": 1,
+            "analyzer": "silence",
+            "stream": {
+              "type": "audio",
+              "index": 0
+            },
+            "status": "ok",
+            "reason": null,
+            "data": {
+              "duration_seconds": 7,
+              "trailing_silence_seconds": 1,
+              "trim_start_seconds": 1,
+              "trim_end_seconds": 6
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid analysis continuation"
+      }
+    },
+    {
+      "name": "reject-boolean-measurement-leading_silence_seconds",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": true,
+          "result": {
+            "api_version": 1,
+            "analyzer": "silence",
+            "stream": {
+              "type": "audio",
+              "index": 0
+            },
+            "status": "ok",
+            "reason": null,
+            "data": {
+              "duration_seconds": 7,
+              "leading_silence_seconds": true,
+              "trailing_silence_seconds": 1,
+              "trim_start_seconds": 1,
+              "trim_end_seconds": 6
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid analysis continuation"
+      }
+    },
+    {
+      "name": "reject-missing-measurement-trailing_silence_seconds",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": true,
+          "result": {
+            "api_version": 1,
+            "analyzer": "silence",
+            "stream": {
+              "type": "audio",
+              "index": 0
+            },
+            "status": "ok",
+            "reason": null,
+            "data": {
+              "duration_seconds": 7,
+              "leading_silence_seconds": 1,
+              "trim_start_seconds": 1,
+              "trim_end_seconds": 6
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid analysis continuation"
+      }
+    },
+    {
+      "name": "reject-boolean-measurement-trailing_silence_seconds",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": true,
+          "result": {
+            "api_version": 1,
+            "analyzer": "silence",
+            "stream": {
+              "type": "audio",
+              "index": 0
+            },
+            "status": "ok",
+            "reason": null,
+            "data": {
+              "duration_seconds": 7,
+              "leading_silence_seconds": 1,
+              "trailing_silence_seconds": true,
+              "trim_start_seconds": 1,
+              "trim_end_seconds": 6
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid analysis continuation"
+      }
+    },
+    {
+      "name": "reject-missing-measurement-trim_start_seconds",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": true,
+          "result": {
+            "api_version": 1,
+            "analyzer": "silence",
+            "stream": {
+              "type": "audio",
+              "index": 0
+            },
+            "status": "ok",
+            "reason": null,
+            "data": {
+              "duration_seconds": 7,
+              "leading_silence_seconds": 1,
+              "trailing_silence_seconds": 1,
+              "trim_end_seconds": 6
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid analysis continuation"
+      }
+    },
+    {
+      "name": "reject-boolean-measurement-trim_start_seconds",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": true,
+          "result": {
+            "api_version": 1,
+            "analyzer": "silence",
+            "stream": {
+              "type": "audio",
+              "index": 0
+            },
+            "status": "ok",
+            "reason": null,
+            "data": {
+              "duration_seconds": 7,
+              "leading_silence_seconds": 1,
+              "trailing_silence_seconds": 1,
+              "trim_start_seconds": true,
+              "trim_end_seconds": 6
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid analysis continuation"
+      }
+    },
+    {
+      "name": "reject-missing-measurement-trim_end_seconds",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": true,
+          "result": {
+            "api_version": 1,
+            "analyzer": "silence",
+            "stream": {
+              "type": "audio",
+              "index": 0
+            },
+            "status": "ok",
+            "reason": null,
+            "data": {
+              "duration_seconds": 7,
+              "leading_silence_seconds": 1,
+              "trailing_silence_seconds": 1,
+              "trim_start_seconds": 1
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid analysis continuation"
+      }
+    },
+    {
+      "name": "reject-boolean-measurement-trim_end_seconds",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": true,
+          "result": {
+            "api_version": 1,
+            "analyzer": "silence",
+            "stream": {
+              "type": "audio",
+              "index": 0
+            },
+            "status": "ok",
+            "reason": null,
+            "data": {
+              "duration_seconds": 7,
+              "leading_silence_seconds": 1,
+              "trailing_silence_seconds": 1,
+              "trim_start_seconds": 1,
+              "trim_end_seconds": true
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Invalid analysis continuation"
+      }
+    },
+    {
+      "name": "recoverable-failure-invalid_host_request",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": false,
+          "error": "invalid_host_request"
+        }
+      },
+      "response": {
+        "error": "invalid_host_request"
+      }
+    },
+    {
+      "name": "recoverable-failure-analysis_unavailable",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": false,
+          "error": "analysis_unavailable"
+        }
+      },
+      "response": {
+        "error": "analysis_unavailable"
+      }
+    },
+    {
+      "name": "recoverable-failure-analysis_unsupported",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": false,
+          "error": "analysis_unsupported"
+        }
+      },
+      "response": {
+        "error": "analysis_unsupported"
+      }
+    },
+    {
+      "name": "recoverable-failure-analysis_unsupported_media_type",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": false,
+          "error": "analysis_unsupported_media_type"
+        }
+      },
+      "response": {
+        "error": "analysis_unsupported_media_type"
+      }
+    },
+    {
+      "name": "recoverable-failure-analysis_invalid_input",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": false,
+          "error": "analysis_invalid_input"
+        }
+      },
+      "response": {
+        "error": "analysis_invalid_input"
+      }
+    },
+    {
+      "name": "recoverable-failure-analysis_stream_missing",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": false,
+          "error": "analysis_stream_missing"
+        }
+      },
+      "response": {
+        "error": "analysis_stream_missing"
+      }
+    },
+    {
+      "name": "recoverable-failure-analysis_unsupported_input",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": false,
+          "error": "analysis_unsupported_input"
+        }
+      },
+      "response": {
+        "error": "analysis_unsupported_input"
+      }
+    },
+    {
+      "name": "recoverable-failure-analysis_failed",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": false,
+          "error": "analysis_failed"
+        }
+      },
+      "response": {
+        "error": "analysis_failed"
+      }
+    },
+    {
+      "name": "recoverable-failure-analysis_invalid_measurement",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": false,
+          "error": "analysis_invalid_measurement"
+        }
+      },
+      "response": {
+        "error": "analysis_invalid_measurement"
+      }
+    },
+    {
+      "name": "reject-terminal-resume-analysis_timeout",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": false,
+          "error": "analysis_timeout"
+        }
+      },
+      "response": {
+        "error": "Invalid analysis continuation"
+      }
+    },
+    {
+      "name": "reject-terminal-resume-host_budget",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": false,
+          "error": "host_budget"
+        }
+      },
+      "response": {
+        "error": "Invalid analysis continuation"
+      }
+    },
+    {
+      "name": "reject-terminal-resume-invalid_response",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": false,
+          "error": "invalid_response"
+        }
+      },
+      "response": {
+        "error": "Invalid analysis continuation"
+      }
+    },
+    {
+      "name": "reject-request-buffer-overflow",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "padding": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "response": {
+        "error": "Invalid adaptive request"
+      }
+    },
+    {
+      "name": "reject-host-request-byte-limit",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 1,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Analysis request exceeds buffer or host limits"
+      }
+    },
+    {
+      "name": "reject-host-plan-argument-limit",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 1,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": true,
+          "result": {
+            "api_version": 1,
+            "analyzer": "silence",
+            "stream": {
+              "type": "audio",
+              "index": 0
+            },
+            "status": "ok",
+            "reason": null,
+            "data": {
+              "duration_seconds": 7,
+              "leading_silence_seconds": 1,
+              "trailing_silence_seconds": 1,
+              "trim_start_seconds": 1,
+              "trim_end_seconds": 6
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "FFmpeg plan exceeds buffer or host limits"
+      }
+    },
+    {
+      "name": "synthetic-no-silence",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": true,
+          "result": {
+            "api_version": 1,
+            "analyzer": "silence",
+            "stream": {
+              "type": "audio",
+              "index": 0
+            },
+            "status": "ok",
+            "reason": null,
+            "data": {
+              "duration_seconds": 5,
+              "leading_silence_seconds": 0,
+              "trailing_silence_seconds": 0,
+              "trim_start_seconds": 0,
+              "trim_end_seconds": 5
+            }
+          }
+        }
+      },
+      "response": {
+        "operation": "media.copy"
+      }
+    },
+    {
+      "name": "synthetic-internal-pause-only",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": true,
+          "result": {
+            "api_version": 1,
+            "analyzer": "silence",
+            "stream": {
+              "type": "audio",
+              "index": 0
+            },
+            "status": "ok",
+            "reason": null,
+            "data": {
+              "duration_seconds": 5,
+              "leading_silence_seconds": 0,
+              "trailing_silence_seconds": 0,
+              "trim_start_seconds": 0,
+              "trim_end_seconds": 5
+            }
+          }
+        }
+      },
+      "response": {
+        "operation": "media.copy"
+      }
+    },
+    {
+      "name": "synthetic-all-silent",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 4096,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        },
+        "host_response": {
+          "id": "analysis-silence",
+          "ok": true,
+          "result": {
+            "api_version": 1,
+            "analyzer": "silence",
+            "stream": {
+              "type": "audio",
+              "index": 0
+            },
+            "status": "all_silent",
+            "reason": null,
+            "data": {
+              "duration_seconds": 4,
+              "leading_silence_seconds": 4,
+              "trailing_silence_seconds": 4,
+              "trim_start_seconds": null,
+              "trim_end_seconds": null
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "All-silent audio cannot be trimmed"
+      }
+    },
+    {
+      "name": "exact-host-request-byte-budget-excludes-continuation",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 165,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "host_request": {
+          "id": "analysis-silence",
+          "method": "media.analyze",
+          "analyzer": "silence",
+          "stream": {
+            "type": "audio",
+            "index": 0
+          },
+          "options": {
+            "threshold_db": -45,
+            "min_silence_seconds": 0.25
+          }
+        },
+        "continuation": {
+          "stage": "after-silence"
+        }
+      }
+    },
+    {
+      "name": "reject-host-request-one-byte-over-budget",
+      "entry": "Node_execute",
+      "request": {
+        "api_version": 1,
+        "plugin_id": "org.ffmpegpp.examples.silence-trim",
+        "node_id": "silence_trim",
+        "media_type": "audio",
+        "input_media_type": "audio",
+        "output_media_type": "audio",
+        "params": {
+          "threshold_db": -45,
+          "min_silence_seconds": 0.25
+        },
+        "host": {
+          "api_version": 1,
+          "capabilities": [
+            "media_analysis.v1"
+          ],
+          "operations": [
+            "ffmpeg.execute",
+            "media.copy"
+          ],
+          "ffmpeg": {
+            "api_version": 1,
+            "options": [
+              "-map",
+              "-af",
+              "-ar",
+              "-vf",
+              "-c:a"
+            ],
+            "filters": [
+              "loudnorm",
+              "atrim",
+              "asetpts",
+              "crop"
+            ],
+            "max_arguments": 128,
+            "max_argument_bytes": 8192,
+            "max_total_argument_bytes": 32768
+          },
+          "media_analysis": {
+            "api_version": 1,
+            "analyzers": [
+              "loudness",
+              "silence",
+              "crop"
+            ],
+            "limits": {
+              "max_wall_time_ms": 120000,
+              "max_total_wall_time_ms": 240000,
+              "max_requests": 3,
+              "max_request_bytes": 164,
+              "max_response_bytes": 16384,
+              "max_total_response_bytes": 49152,
+              "max_media_duration_seconds": 14400,
+              "max_crop_samples": 12
+            }
+          }
+        }
+      },
+      "response": {
+        "error": "Analysis request exceeds buffer or host limits"
+      }
+    },
+    {
+      "name": "synthetic-complete-host-context-two-fresh-instances",
+      "entry": "Node_execute",
+      "steps": [
+        {
+          "request": {
+            "api_version": 1,
+            "plugin_id": "org.ffmpegpp.examples.silence-trim",
+            "node_id": "silence_trim",
+            "media_type": "audio",
+            "input_media_type": "audio",
+            "output_media_type": "audio",
+            "params": {
+              "threshold_db": -45,
+              "min_silence_seconds": 0.25
+            },
+            "host": {
+              "api_version": 1,
+              "operations": [
+                "media.copy",
+                "audio.volume",
+                "video.flip",
+                "video.scale",
+                "ffmpeg.execute"
+              ],
+              "capabilities": [
+                "agent_skills.v1",
+                "connection_rules.v1",
+                "default_color.v1",
+                "file_context.v1",
+                "icon_packs.v1",
+                "language_packs.v1",
+                "media_analysis.v1",
+                "optional_output.v1",
+                "plugin_languages.v1",
+                "settings.v1",
+                "theme_wallpaper.v1"
+              ],
+              "file_context": {
+                "api_version": 1
+              },
+              "optional_output": {
+                "api_version": 1
+              },
+              "ffmpeg": {
+                "api_version": 1,
+                "max_arguments": 128,
+                "max_argument_bytes": 8192,
+                "max_total_argument_bytes": 32768,
+                "options": [
+                  "-ac",
+                  "-af",
+                  "-an",
+                  "-ar",
+                  "-b:a",
+                  "-b:v",
+                  "-c:a",
+                  "-c:v",
+                  "-crf",
+                  "-f",
+                  "-filter_complex",
+                  "-frames:v",
+                  "-map",
+                  "-pix_fmt",
+                  "-preset",
+                  "-q:v",
+                  "-r",
+                  "-shortest",
+                  "-ss",
+                  "-t",
+                  "-vf",
+                  "-vn"
+                ],
+                "filters": [
+                  "acompressor",
+                  "afade",
+                  "aformat",
+                  "agate",
+                  "alimiter",
+                  "amerge",
+                  "amix",
+                  "anull",
+                  "aresample",
+                  "areverse",
+                  "asetpts",
+                  "asplit",
+                  "atempo",
+                  "atrim",
+                  "bass",
+                  "boxblur",
+                  "bwdif",
+                  "crop",
+                  "dynaudnorm",
+                  "eq",
+                  "equalizer",
+                  "fade",
+                  "format",
+                  "fps",
+                  "gblur",
+                  "hflip",
+                  "highpass",
+                  "hqdn3d",
+                  "hue",
+                  "loudnorm",
+                  "lowpass",
+                  "null",
+                  "overlay",
+                  "pad",
+                  "reverse",
+                  "rotate",
+                  "scale",
+                  "setdar",
+                  "setpts",
+                  "setsar",
+                  "showspectrumpic",
+                  "showwavespic",
+                  "split",
+                  "transpose",
+                  "treble",
+                  "trim",
+                  "unsharp",
+                  "vflip",
+                  "volume",
+                  "yadif"
+                ],
+                "resource_limits": {
+                  "max_wall_time_sec": 600,
+                  "max_output_bytes": 536870912,
+                  "max_buffered_media_bytes": 268435456
+                }
+              },
+              "language": "zh",
+              "locale": "zh-Hant-TW",
+              "media_analysis": {
+                "api_version": 1,
+                "analyzers": [
+                  "crop",
+                  "loudness",
+                  "silence"
+                ],
+                "limits": {
+                  "max_wall_time_ms": 120000,
+                  "max_total_wall_time_ms": 240000,
+                  "max_requests": 3,
+                  "max_request_bytes": 4096,
+                  "max_response_bytes": 16384,
+                  "max_total_response_bytes": 49152,
+                  "max_media_duration_seconds": 14400,
+                  "max_crop_samples": 12
+                }
+              }
+            },
+            "schema_version": 1,
+            "settings": {
+              "label": "回归 / settings snapshot",
+              "enabled": true
+            },
+            "file_context": {
+              "schema_version": 1,
+              "phase": "execute",
+              "source": {
+                "name": "样本.wav",
+                "extension": "wav",
+                "media_type": "audio",
+                "size_bytes": 768078,
+                "duration_seconds": 7,
+                "width": null,
+                "height": null,
+                "video_codec": null,
+                "audio_codec": "pcm_s16le",
+                "provenance": "source"
+              },
+              "input": {
+                "name": "样本.wav",
+                "extension": "wav",
+                "media_type": "audio",
+                "size_bytes": 768078,
+                "duration_seconds": 7,
+                "width": null,
+                "height": null,
+                "video_codec": null,
+                "audio_codec": "pcm_s16le",
+                "provenance": "current"
+              }
+            }
+          },
+          "response": {
+            "host_request": {
+              "id": "analysis-silence",
+              "method": "media.analyze",
+              "analyzer": "silence",
+              "stream": {
+                "type": "audio",
+                "index": 0
+              },
+              "options": {
+                "threshold_db": -45,
+                "min_silence_seconds": 0.25
+              }
+            },
+            "continuation": {
+              "stage": "after-silence"
+            }
+          }
+        },
+        {
+          "request": {
+            "api_version": 1,
+            "plugin_id": "org.ffmpegpp.examples.silence-trim",
+            "node_id": "silence_trim",
+            "media_type": "audio",
+            "input_media_type": "audio",
+            "output_media_type": "audio",
+            "params": {
+              "threshold_db": -45,
+              "min_silence_seconds": 0.25
+            },
+            "host": {
+              "api_version": 1,
+              "operations": [
+                "media.copy",
+                "audio.volume",
+                "video.flip",
+                "video.scale",
+                "ffmpeg.execute"
+              ],
+              "capabilities": [
+                "agent_skills.v1",
+                "connection_rules.v1",
+                "default_color.v1",
+                "file_context.v1",
+                "icon_packs.v1",
+                "language_packs.v1",
+                "media_analysis.v1",
+                "optional_output.v1",
+                "plugin_languages.v1",
+                "settings.v1",
+                "theme_wallpaper.v1"
+              ],
+              "file_context": {
+                "api_version": 1
+              },
+              "optional_output": {
+                "api_version": 1
+              },
+              "ffmpeg": {
+                "api_version": 1,
+                "max_arguments": 128,
+                "max_argument_bytes": 8192,
+                "max_total_argument_bytes": 32768,
+                "options": [
+                  "-ac",
+                  "-af",
+                  "-an",
+                  "-ar",
+                  "-b:a",
+                  "-b:v",
+                  "-c:a",
+                  "-c:v",
+                  "-crf",
+                  "-f",
+                  "-filter_complex",
+                  "-frames:v",
+                  "-map",
+                  "-pix_fmt",
+                  "-preset",
+                  "-q:v",
+                  "-r",
+                  "-shortest",
+                  "-ss",
+                  "-t",
+                  "-vf",
+                  "-vn"
+                ],
+                "filters": [
+                  "acompressor",
+                  "afade",
+                  "aformat",
+                  "agate",
+                  "alimiter",
+                  "amerge",
+                  "amix",
+                  "anull",
+                  "aresample",
+                  "areverse",
+                  "asetpts",
+                  "asplit",
+                  "atempo",
+                  "atrim",
+                  "bass",
+                  "boxblur",
+                  "bwdif",
+                  "crop",
+                  "dynaudnorm",
+                  "eq",
+                  "equalizer",
+                  "fade",
+                  "format",
+                  "fps",
+                  "gblur",
+                  "hflip",
+                  "highpass",
+                  "hqdn3d",
+                  "hue",
+                  "loudnorm",
+                  "lowpass",
+                  "null",
+                  "overlay",
+                  "pad",
+                  "reverse",
+                  "rotate",
+                  "scale",
+                  "setdar",
+                  "setpts",
+                  "setsar",
+                  "showspectrumpic",
+                  "showwavespic",
+                  "split",
+                  "transpose",
+                  "treble",
+                  "trim",
+                  "unsharp",
+                  "vflip",
+                  "volume",
+                  "yadif"
+                ],
+                "resource_limits": {
+                  "max_wall_time_sec": 600,
+                  "max_output_bytes": 536870912,
+                  "max_buffered_media_bytes": 268435456
+                }
+              },
+              "language": "zh",
+              "locale": "zh-Hant-TW",
+              "media_analysis": {
+                "api_version": 1,
+                "analyzers": [
+                  "crop",
+                  "loudness",
+                  "silence"
+                ],
+                "limits": {
+                  "max_wall_time_ms": 120000,
+                  "max_total_wall_time_ms": 240000,
+                  "max_requests": 3,
+                  "max_request_bytes": 4096,
+                  "max_response_bytes": 16384,
+                  "max_total_response_bytes": 49152,
+                  "max_media_duration_seconds": 14400,
+                  "max_crop_samples": 12
+                }
+              }
+            },
+            "continuation": {
+              "stage": "after-silence"
+            },
+            "host_response": {
+              "id": "analysis-silence",
+              "ok": true,
+              "result": {
+                "api_version": 1,
+                "analyzer": "silence",
+                "stream": {
+                  "type": "audio",
+                  "index": 0
+                },
+                "status": "ok",
+                "reason": null,
+                "data": {
+                  "duration_seconds": 7,
+                  "leading_silence_seconds": 1,
+                  "trailing_silence_seconds": 1,
+                  "trim_start_seconds": 1,
+                  "trim_end_seconds": 6
+                }
+              }
+            },
+            "schema_version": 1,
+            "settings": {
+              "label": "回归 / settings snapshot",
+              "enabled": true
+            },
+            "file_context": {
+              "schema_version": 1,
+              "phase": "execute",
+              "source": {
+                "name": "样本.wav",
+                "extension": "wav",
+                "media_type": "audio",
+                "size_bytes": 768078,
+                "duration_seconds": 7,
+                "width": null,
+                "height": null,
+                "video_codec": null,
+                "audio_codec": "pcm_s16le",
+                "provenance": "source"
+              },
+              "input": {
+                "name": "样本.wav",
+                "extension": "wav",
+                "media_type": "audio",
+                "size_bytes": 768078,
+                "duration_seconds": 7,
+                "width": null,
+                "height": null,
+                "video_codec": null,
+                "audio_codec": "pcm_s16le",
+                "provenance": "current"
+              }
+            }
+          },
+          "response": {
+            "operation": "ffmpeg.execute",
+            "arguments": [
+              "-map",
+              "0:a:0",
+              "-af",
+              "atrim=start=1:end=6,asetpts=PTS-STARTPTS"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -165,6 +165,46 @@ selftest.json 会自动发现，Node.js 是这一步的依赖。成功后导入 
 
 需要私有缓存或 HTTPS GET 时，再声明最小权限并实现[续调状态机](./api.md#可选宿主-i-o)。每次续调是新 Wasm 实例，状态放 continuation；处理 ok=false，避免不断重试直到耗尽同轮预算。
 
+## 先分析当前输入，再生成计划
+
+本节供已有节点需要真实测量的作者使用。完整实现见 SDK 的[响度](../../plugin_sdk/examples/loudness-normalize/plugin.c)、[静音](../../plugin_sdk/examples/silence-trim/plugin.c)、[裁切](../../plugin_sdk/examples/auto-crop/plugin.c)与[共享业务](../../plugin_sdk/examples/common/adaptive_media.h)。这三个独立单节点包使用同一个有界 helper；它们的 output_policy 都是 required，不能以 output.none 掩盖全静音或错误。
+
+1. 在清单声明 media_analysis.v1，app_version 使用 >=6.0.0-beta3 <7.0.0；不申请媒体文件读写权限。只需要元信息决策的节点仍可使用 file_context，不必运行分析。
+2. 读取并校验本轮 params 和媒体类型。用 fpp_host_capabilities_init 检查 ffmpeg.execute、最终必需 options/filters；再用 fpp_media_analysis_capabilities_init / supports 检查当前 analyzer 及更小 limits。缺能力直接返回 guest error。
+3. 首轮没有 continuation/host_response 时，调用对应 request writer，生成固定 id、stream.index=0 和 stage 的两键信封。writer 返回 FPP_JSON_OK 后才把完整缓冲和长度交给 fpp_response_write；失败不能写部分 JSON。
+4. 宿主绑定当前输入，完成受限分析后用原请求快照进入全新 Wasm。不要在 guest 忙等，也不要依赖 static/global 跨轮保存数据。只要 continuation 或 host_response 出现，就必须走续调校验；错 stage/ID/结构不能当作首轮重发。
+5. 调用 fpp_media_analysis_response_init 校验 ID/analyzer/stream/状态/有限测量。先看 out.ok，失败返回安全 error，不读取 data。成功 no_result/all_silent 也要按业务处理。
+6. 从本轮 data 的数值构建有界十进制滤镜，再用 fpp_ffmpeg_plan 设置本次 host 能力并生成计划。宿主独立复核后执行最终媒体任务，分析本身不产生媒体文件。
+
+首轮响度请求的写法（root 已由本次请求有界解析；所有返回值均检查）：
+
+~~~c
+#include "ffmpegpp_media_analysis.h"
+
+fpp_media_analysis_capabilities caps;
+fpp_i32 length;
+char response[1024];
+if (fpp_media_analysis_capabilities_init(&root, &caps) == FPP_JSON_OK &&
+    fpp_media_analysis_supports(&caps, "loudness") &&
+    fpp_media_analyze_loudness(response, sizeof(response), "analysis-loudness",
+        0, -16, -1.5, 7, 0, "after-loudness", &length) == FPP_JSON_OK &&
+    length <= caps.max_request_bytes) {
+    fpp_response_write(response, length);
+}
+~~~
+
+这是默认参数的 API 片段；完整示例从已验证 params 读取目标。实际节点还须在 else 返回明确 error，并检查最终 FFmpeg 能力。续调必须使用本轮五测量，不能把手册中的 synthetic 数字复制进业务。
+
+| 节点 | 测量到计划 | 正常边界 |
+| --- | --- | --- |
+| loudness_normalize | input_i/tp/lra/thresh/target_offset 写入 measured_I/TP/LRA/thresh/offset；目标和 dual_mono 沿用首轮参数；映射0:a:0并设48000Hz | no_result 返回错误，禁止静默回退单遍；linear=true 仍受 FFmpeg 条件限制 |
+| silence_trim | trim_start_seconds/trim_end_seconds 写入 atrim，随后 asetpts=PTS-STARTPTS | L=0/R=D 真实复制；内部停顿保持；all_silent 错误，不生成空轨 |
+| auto_crop | w/h/x/y 写入 crop；映射0:v:0、0:a:0?，音频copy | 三种no_result均复制；只对实际取样帧保守，不保证未采样瞬间无内容 |
+
+为每个包编写多步 selftest：每步显式写完整原请求、stage 和结构化 host_response，并使用另一组不同测量确认第二轮滤镜随之变化。再加缺能力/analyzer、错stage/ID、ok=false、缺/错测量、参数边界及缓冲超限。silence 增加无静音、只有内部停顿、全静音；crop 增加无黑边、全黑/样本不足；loudness 增加非有限及超安全范围 no_result。SDK 附带套件是 synthetic 业务测试，测试器不会调用 FFmpeg，也不能替代真实媒体/FFI/应用发布检查。
+
+分析有独立且累计的120秒单次/240秒整轮限制，旧guest/I/O time_ms仍累计，最多3次分析并共享16个唯一ID。超时、预算、取消、输入/代次变化不会再次续调；guest 不应自动从首轮重试刷新测量。字段、错误和更小后端限制见[API reference](./api.md#受限媒体分析续调)，构建和实际运行步骤见[SDK how-to](./sdk.md#构建并运行三个分析插件)。
+
 ## 9. 调试、打包与交付
 
 1. 保存明确的 selftest.json，真实覆盖每个业务入口和关键分支；--fixtures 保存运行过的请求/响应，不能只改预期而沿用旧模块。

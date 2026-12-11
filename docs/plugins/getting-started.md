@@ -117,4 +117,10 @@ python3 tools/build_plugin.py --example examples/media-toolkit --output dist/med
 
 这些业务依赖后端开放 ffmpeg.execute，且 FFmpeg 包含 eq/hue/loudnorm/showwavespic。清单还展示插件设置、颜色、分类、连接限制及可选产物声明；当前示例业务仍总是返回媒体计划，不是所有扩展行为的端到端演示。
 
+## 8. 试用需要真实分析的节点
+
+Media Toolkit 的 Audio Normalize 仍是单遍目标滤镜示例。两遍响度、只裁首尾静音和自动黑边裁切使用三个独立包：Loudness Normalize、Silence Trim、Auto Crop。它们要求当前宿主/后端提供 media_analysis.v1；只有插件开关开启、包安装成功或ffmpeg.execute列表存在并不足够。
+
+从已导出的SDK根目录按[三个分析插件how-to](./sdk.md#构建并运行三个分析插件)分别构建并自测，再导入应用运行真实媒体。新增[分析helper](../../plugin_sdk/include/ffmpegpp_media_analysis.h)仍使用ABI v1两导入；guest只得到当前输入的有界测量摘要，文件权限仍全部为false。Node自测中的数值标为synthetic，不会调用FFmpeg；最终响度、内部停顿、裁切尺寸与取消/发布仍要在目标宿主核验。
+
 源码依据：[Audio Gain 清单](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/plugin_sdk/examples/audio-gain/manifest.json)、[Audio Gain 源码](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/plugin_sdk/examples/audio-gain/plugin.c)、[Media Toolkit](https://github.com/lvbaoshigao/FFmpeg_plus_plus/tree/main/plugin_sdk/examples/media-toolkit)、[构建器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/plugin_sdk/tools/build_plugin.py)。

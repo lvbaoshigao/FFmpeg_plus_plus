@@ -22,7 +22,10 @@ class PluginHostLocale {
 
 /// Host feature negotiation. These names never grant file or network access.
 class PluginHostCapabilities {
-  static const supported = pluginSupportedCapabilities;
+  // Runtime-bound analysis is known to manifests, but has no ambient authority.
+  static final supported = Set<String>.unmodifiable(
+    pluginSupportedCapabilities.where((name) => name != 'media_analysis.v1'),
+  );
 
   static Map<String, dynamic> toJson() => {
     'capabilities': supported.toList()..sort(),

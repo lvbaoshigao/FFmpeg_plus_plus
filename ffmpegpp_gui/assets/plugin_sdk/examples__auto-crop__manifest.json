@@ -1,0 +1,63 @@
+{
+  "format_version": 1,
+  "id": "org.ffmpegpp.examples.auto-crop",
+  "api_version": 1,
+  "app_version": ">=6.0.0-beta3 <7.0.0",
+  "Basic_info": {
+    "Name": "Auto Crop",
+    "Version": "1.0.0",
+    "IsPreview": true,
+    "Summary": "Conservatively crop sampled black borders; copy if no safe crop is found."
+  },
+  "module": "plugin.wasm",
+  "limits": {
+    "fuel": 8000000
+  },
+  "Node_info": [
+    {
+      "id": "auto_crop",
+      "name": "Auto Crop",
+      "fun": "Conservatively crop sampled black borders; copy if no safe crop is found.",
+      "IsLogic": true,
+      "IO": {
+        "inputs": 1,
+        "outputs": 1
+      },
+      "input_types": [
+        "video"
+      ],
+      "output_type": "video",
+      "schema_version": 1,
+      "category": "transform",
+      "output_policy": "required",
+      "fields": [
+        {
+          "key": "black_threshold",
+          "label": "Black pixel threshold",
+          "type": "number",
+          "default": 0.09411764705882353,
+          "min": 0,
+          "max": 0.25
+        },
+        {
+          "key": "sample_count",
+          "label": "Sample count",
+          "type": "integer",
+          "default": 6,
+          "min": 3,
+          "max": 12
+        }
+      ]
+    }
+  ],
+  "required_capabilities": [
+    "media_analysis.v1"
+  ],
+  "permissions": {
+    "files": {
+      "read": false,
+      "write": false
+    },
+    "network": []
+  }
+}

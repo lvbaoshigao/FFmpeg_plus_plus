@@ -15,6 +15,7 @@
         "locale": {"type": "string", "maxLength": 63, "pattern": "^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$", "description": "Host-owned normalized locale, fixed for one continuation sequence."},
         "capabilities": {"type": "array", "uniqueItems": true, "items": {"type": "string"}, "description": "Host-owned feature capabilities; plugins cannot add or override entries."},
         "file_context": {"$ref": "#/$defs/capability"},
+        "media_analysis": {"$ref": "media-analysis.schema.json#/$defs/capability"},
         "optional_output": {"$ref": "#/$defs/capability"},
         "ffmpeg": {
           "type": "object",
@@ -22,12 +23,27 @@
           "additionalProperties": true
         }
       },
-      "additionalProperties": true
+      "additionalProperties": true,
+      "allOf": [
+        {"if": {"required": ["media_analysis"]}, "then": {"required": ["capabilities"], "properties": {"capabilities": {"contains": {"const": "media_analysis.v1"}}}}},
+        {"if": {"required": ["capabilities"], "properties": {"capabilities": {"contains": {"const": "media_analysis.v1"}}}}, "then": {"required": ["media_analysis"]}}
+      ]
     },
-    "file_context": {"$ref": "#/$defs/fileContext"}
+    "file_context": {"$ref": "#/$defs/fileContext"},
+    "continuation": {"$ref": "media-analysis.schema.json#/$defs/continuation"},
+    "host_response": {"anyOf": [{"$ref": "media-analysis.schema.json#/$defs/hostResponse"}, {"$ref": "#/$defs/legacyHostResponse"}]}
   },
   "additionalProperties": true,
   "$defs": {
+    "legacyHostResponse": {
+      "type": "object", "additionalProperties": false, "required": ["id", "ok"],
+      "properties": {"id": {"type": "string"}, "ok": {"type": "boolean"}, "error": {"type": "string"}, "result": {"oneOf": [
+        {"type": "object", "additionalProperties": false, "required": ["content_base64", "bytes"], "properties": {"content_base64": {"type": "string"}, "bytes": {"type": "integer", "minimum": 0}}},
+        {"type": "object", "additionalProperties": false, "required": ["bytes"], "properties": {"bytes": {"type": "integer", "minimum": 0}}},
+        {"type": "object", "additionalProperties": false, "required": ["status", "content_base64", "content_type"], "properties": {"status": {"type": "integer"}, "content_base64": {"type": "string"}, "content_type": {"type": "string"}}}
+      ]}},
+      "oneOf": [{"properties": {"ok": {"const": true}}, "required": ["result"], "not": {"required": ["error"]}}, {"properties": {"ok": {"const": false}}, "required": ["error"], "not": {"required": ["result"]}}]
+    },
     "capability": {
       "type": "object",
       "required": ["api_version"],

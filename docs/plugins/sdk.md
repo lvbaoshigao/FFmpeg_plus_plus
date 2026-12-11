@@ -41,7 +41,10 @@ python3 tools/build_plugin.py --example examples/theme-ai --output dist/theme-ai
 | --- | --- |
 | audio-gain | 最小音频操作、单节点字段、有界参数拒绝 |
 | video-flip | 视频翻转与 select 字段 |
-| media-toolkit | C/C++ 多源三节点、受限 FFmpeg 计划、音频转图像与扩展声明 |
+| media-toolkit | C/C++ 多源三节点、受限 FFmpeg 计划、音频转图像与扩展声明；旧audio_normalize保持单遍含义 |
+| loudness-normalize | 完整第一遍测量与动态第二遍loudnorm |
+| silence-trim | 整轨静音分析、仅裁首尾、保留内部停顿 |
+| auto-crop | 有界黑边取样、内容包围矩形、无方案复制 |
 | theme-ai | 无 Wasm 主题/AI 目录，背景透明度和移动主题 |
 | language-ja、language-zh-hant | 部分界面翻译与缺译回退 |
 | icon-pack | 静态图标；先运行 make_icons.py 生成小 PNG |
@@ -58,6 +61,40 @@ Media Toolkit 声明设置、默认颜色、分类、连接规则与可选输出
 工具始终独立比较 Basic_info/Node_info 与清单，不能用自定义预期绕过元数据。FPP_EDITOR_JSON 由首节点 fields 生成，多节点不应直接对所有 node_id 返回同一宏；可省略可选 Node_editor_add 或正确分派。
 
 站点[协议 fixture](/examples/plugin-fixtures/protocol-fixture.json)是 JSON 契约集合，不含可执行模块，不能直接导入为插件。--fixtures 则保存本次真实测试的请求/响应，供原生验证对照，也不是替代真实模块的插件包。
+
+## 构建并运行三个分析插件
+
+这三个独立单节点包使用 media_analysis.v1，保持 ABI v1；要求应用范围 >=6.0.0-beta3 <7.0.0、真实后端支持对应 analyzer，以及最终 ffmpeg.execute/滤镜选项。它们不申请文件/网络权限，均为 output_policy=required。从**解压后的 SDK 根目录**执行：
+
+~~~sh
+python3 tools/build_plugin.py --example examples/loudness-normalize --output dist/loudness-normalize.fppplugin --emit-wasm dist/loudness-normalize.wasm --self-test --fixtures dist/loudness-normalize-selftest.json
+python3 tools/build_plugin.py --example examples/silence-trim --output dist/silence-trim.fppplugin --emit-wasm dist/silence-trim.wasm --self-test --fixtures dist/silence-trim-selftest.json
+python3 tools/build_plugin.py --example examples/auto-crop --output dist/auto-crop.fppplugin --emit-wasm dist/auto-crop.wasm --self-test --fixtures dist/auto-crop-selftest.json
+~~~
+
+每个目录含清单、plugin.c、selftest.json 和 README。三个入口包含 examples/common/adaptive_media.h；复制开发时保留此共享文件及相对目录，或把共享业务复制到自有目录后更新include。builder只编译各包plugin.c，不放宽source路径规则，SDK导出索引包含共享头。新包默认参数如下：
+
+| 包 / 节点 | 参数 | 实际业务 |
+| --- | --- | --- |
+| loudness-normalize / loudness_normalize | target_i=-16 [-70,-5]；target_tp=-1.5 [-9,0]；target_lra=7 [1,50]；dual_mono=false bool | 完整整轨第一遍后，把本轮五测量写进第二遍loudnorm，并映射首音轨、48000Hz；no_result错误 |
+| silence-trim / silence_trim | threshold_db=-45 [-80,-20]；min_silence_seconds=0.25 [0.05,2] | atrim只裁首尾，内部停顿保持；首尾无静音复制，全静音错误 |
+| auto-crop / auto_crop | black_threshold=24/255 [0,0.25]；sample_count=6 integer [3,12]，受后端更小上限 | 有效摘要生成crop=w:h:x:y，保留可选首音轨并copy；无黑边/样本不足/不安全方案均真实复制 |
+
+分别导入构建包，核对来源与preview提示后启用。后端缺能力时按capability_unavailable处理，不能改清单跳过能力。音频图连接“音频开始 → Loudness Normalize或Silence Trim → 输出”，视频图连接“视频开始 → Auto Crop → 输出”。选择新的输出名，经普通队列执行；分析阶段和最终编码共用父任务的真实暂停/恢复/取消。stage/host_response由宿主管理，不在节点表单手工填写。
+
+先用短、可重复的媒体核对产物：两段不同幅度tone的输出接近-16LUFS且峰值符合目标；1秒静音+2秒tone+1秒静音+2秒tone+1秒静音应输出5秒且内部1秒停顿仍在；320x240黑底、内容256x160位于(32,40)应输出256x160。全白/全黑视频应复制，全静音音频归一化/裁剪应失败且无本轮公开产物。crop只对实际取样帧保守，未采样瞬间仍可能有内容。真实媒体生成、FFI和目标平台验证由宿主测试负责，不能把听感或metadata出现当作全部通过。
+
+### 测试证据的层次
+
+每包的selftest都显式提供synthetic结构化测量，每一步用新Wasm实例。两组不同测量验证第二轮计划动态变化；另有缺能力/analyzer、错ID/stage、失败/坏测量、参数边界、缓冲/宿主限制和无结果分支。Node只运行guest及两个ABI导入替身，**不会执行media.analyze或FFmpeg**；--fixtures保存这些已测试请求/预期响应，不会生成真实第一遍测量。
+
+仓库维护者从根目录执行SDK单元测试：
+
+~~~sh
+python3 -m unittest discover -s plugin_sdk/tests -v
+~~~
+
+完整Schema验证需额外安装jsonschema；缺失时输出明确skip，不能作为完整Schema通过。初次实现验证使用Python 3.13.5、Node 24.22.3、clang/LLD19环境；当时系统Python首次运行有6项Schema skip（新增公开引用检查后为7项），复用现有临时jsonschema依赖目录最终重跑28项全过、0skip。当前三个Node合成套件分别87/73/86例，旧Audio Gain/Video Flip/Media Toolkit为16/12/57例。后续独立验收另记录真实媒体、FFI、Flutter和实际SDK ZIP导出重建结果；本节结果不替代那些检查，也未验证非Linux平台。
 
 ## 包资源和导出布局
 
@@ -77,7 +114,7 @@ builder 自动收集清单、可选模块、Basic_info.Icon、每个主题 wallp
 
 ## 本轮验证与实际边界
 
-本轮文档核对在 Linux 上使用 Python 3.13.5、Node.js 24.22.3、clang/LLD 19.1.7，使用当前未提交工作区 SDK；所有产物写临时目录，未改应用资产或站点下载。
+以下为本轮媒体分析扩展之前的文档基线记录；新功能结果见上节。该次文档核对在 Linux 上使用 Python 3.13.5、Node.js 24.22.3、clang/LLD 19.1.7，使用当前未提交工作区 SDK；所有产物写临时目录，未改应用资产或站点下载。
 
 | 验证 | 实际结果 |
 | --- | --- |
@@ -98,7 +135,7 @@ python3 plugin_sdk/tools/sync_assets.py
 python3 plugin_sdk/tools/sync_assets.py --check
 ~~~
 
-同步同时生成 Flutter 扁平资产、原目录索引和公开 Schema；不要手工修改镜像。应用导出时由 PluginSdk.createArchive 按索引逐字节恢复 ZIP 目录，导出不编译例子，也不更新站点现有包。
+同步同时生成Flutter扁平资产、原目录索引和公开Schema；SDK资产逐字节复制，公开Schema中的本地$ref按公开文件名重写（例如plugin-media-analysis.schema.json），保持离线相对引用可解析；不要手工修改镜像。应用导出时由 PluginSdk.createArchive 按索引逐字节恢复 ZIP 目录，导出不编译例子，也不更新站点现有包。
 
 下载的 SDK 应保留头文件、Schema、构建工具、示例源码/配置/自测、语言 key 参考及图标生成脚本。实际导出后从该目录重新运行构建，才能检查交付的 SDK，而不是仅检查仓库源。
 

@@ -21,9 +21,10 @@
 | --- | --- | --- |
 | Wasm ABI | 2 个导入、4 个业务入口，另有线性 memory | 宿主调用 guest 入口；guest 通过两导入读写 JSON |
 | 可选宿主 I/O | file.read、file.write、http.get 共 3 个 method | guest 返回 host_request，管理器处理并以新实例续调 |
+| 媒体分析续调 | media.analyze；loudness、silence、crop 三个 analyzer | 宿主绑定当前输入并运行受限分析，guest 根据摘要生成最终计划 |
 | 媒体操作桥 | media.copy、audio.volume、video.flip、video.scale、ffmpeg.execute 共 5 个 operation | guest 返回计划，应用校验后调度媒体任务 |
 | 数据贡献 | 主题、AI 目录、语言、图标、Agent 技能共 5 类 envelope | 宿主解析清单；用户选择或确认应用，不调用 guest |
-| 应用内部原生桥 | plugin_capabilities、plugin_set_root、plugin_invoke、plugin_ffmpeg 共 4 个 action | Flutter 与 C++ 后端之间使用，guest 无权直接调用 |
+| 应用内部原生桥 | plugin_capabilities、plugin_set_root、plugin_invoke、plugin_ffmpeg、plugin_analyze 共 5 个 action | Flutter 与 C++ 后端之间使用，guest 无权直接调用 |
 
 **当前没有名为 host_call 的 Wasm import 或任意 action 分发器。** 宿主 I/O 使用下文的 host_request/continuation JSON 协议；把 action 或 method 塞进最终媒体响应，不会获得其他应用能力。应用的 FFI 导出、MCP 工具、图编辑服务和 Flutter 类方法都不是插件 ABI。SDK 头文件中的 JSON 与计划函数是 guest 内联工具，也不会新增宿主权限。
 
@@ -180,7 +181,7 @@ locale 首段为 2–8 个字母，后续为 1–8 个字母数字子标记，�
 
 ## 宿主能力
 
-required_capabilities 是去重字符串数组，每项至多 128 字符，形式为小写名称.v正整数。当前支持如下 10 项。必需能力未知或不可用时拒绝；它们只表示功能支持，**不授予 I/O**。
+required_capabilities 是去重字符串数组，每项至多 128 字符，形式为小写名称.v正整数。当前识别如下 11 项，media_analysis.v1 还要求当前后端和本次输入绑定有效。必需能力未知或不可用时拒绝；它们只表示功能支持，**不授予 I/O**。
 
 | 能力 | 用途 |
 | --- | --- |
@@ -194,6 +195,7 @@ required_capabilities 是去重字符串数组，每项至多 128 字符，形�
 | language_packs.v1 | 应用语言包 |
 | icon_packs.v1 | 静态 TablerGlyph 图标替换 |
 | agent_skills.v1 | 导入为宿主副本的技能指令 |
+| media_analysis.v1 | 仅 Node_execute 的受限当前媒体分析；独立于五个 operation 和文件/网络权限 |
 
 使用扩展时列出所需能力，例如语言包同时列出 plugin_languages.v1 与 language_packs.v1。SDK builder 会要求非空 languages/language_packs/icon_packs/skill_packs 各自声明对应能力；当前管理器核对的是作者列出的必需能力，不会替清单补写声明。不要依赖宽版本范围让旧宿主忽略未知字段。
 
@@ -225,7 +227,7 @@ required_capabilities 是去重字符串数组，每项至多 128 字符，形�
 | Node_editor_add | 可选；编辑器请求另有 node_id、设计阶段 file_context | 严格单键 {"fields":[...]}，字段与该节点清单语义一致；不能动态加字段或扩大范围。缺失导出/陷阱时编辑器保留清单表单 |
 | Node_execute | 要执行节点就必须实现；请求含节点、参数、媒体及上下文 | 返回下文媒体操作、错误或声明允许的无产物；也可返回 host_request 续调。缺失导出在执行时失败 |
 
-只有 Node_execute 允许 I/O 续调；元数据请求及编辑器不能请求文件或网络。Basic_info/Node_info 检查不授予权限。
+只有 Node_execute 允许文件、网络或媒体分析续调；元数据请求及编辑器不能发起这些请求，也不取得可执行分析绑定。Basic_info/Node_info 检查不授予权限。
 
 ~~~c
 #include "ffmpegpp_plugin.h"
@@ -425,6 +427,111 @@ api.example.org 是文档占位地址，不承诺存在服务。http.get 不能�
 单次内容在 Base64 编码前最多 128 KiB，整轮读/写/下载累计最多 2 MiB，最多 16 个不同请求 ID。私有 data 总量最多 16 MiB、256 文件。重复 ID 即使操作失败也不能重用。
 
 整轮 time_ms 预算累计 guest 执行时间及宿主 I/O/续调处理，不因新实例重置。当前原生后端单独限制队列 10 秒、准备 5 秒和回复传输；可信 guest_us 用于累计 guest 时间，旧后端没有此元数据时采用保守的等待墙钟计量。文件/网络超时与取消不会通过再起一个实例获得新预算。
+
+## 受限媒体分析续调
+
+本节是 media_analysis.v1 / media.analyze 的 reference。完整闭合结构见 [SDK Schema](../../plugin_sdk/schema/media-analysis.schema.json)与[公开 Schema](/schemas/plugin-media-analysis.schema.json)；开发步骤见[分析后生成计划](./development.md#先分析当前输入再生成计划)。format_version、api_version 继续为 1，不增加 Wasm import/export，也不增加第六个 operation。使用包声明 required_capabilities=["media_analysis.v1"]，app_version 使用 >=6.0.0-beta3 <7.0.0；旧包无需修改。
+
+### 动态分析能力
+
+仅在宿主实现、有效后端能力、可信回调和当前输入绑定同时存在时，Node_execute 的 host.capabilities 含 media_analysis.v1，且 host.media_analysis 提供下列严格对象；缺一即不可请求。管理器覆盖调用方的同名 JSON，设计期 file_context、图快照或 guest 状态不能提供绑定。
+
+~~~json
+{"api_version":1,"analyzers":["loudness","silence","crop"],"limits":{"max_wall_time_ms":120000,"max_total_wall_time_ms":240000,"max_requests":3,"max_request_bytes":4096,"max_response_bytes":16384,"max_total_response_bytes":49152,"max_media_duration_seconds":14400,"max_crop_samples":12}}
+~~~
+
+api_version 必须是整数 1，analyzers 是 1–3 个去重的固定名称，limits 严格含示例八键，均为不大于示例的正整数，max_crop_samples 至少 3。累计墙钟/回复上限不小于对应单次上限。缺键、null、未知字段、错误类型或版本使整个新对象不可用，旧 operation 独立协商。
+
+后端确认配置的 FFmpeg/FFprobe 可运行，并探测 loudnorm JSON、silencedetect、cropdetect 的 skip=0/round=2/reset_count=1 与单帧取样；三秒/1 MiB 总探测预算内失败就省略 analyzer，无 analyzer 则省略对象。工具路径或配置变化撤销缓存及旧调用。host.ffmpeg 的滤镜列表只是输出语法允许列表，不能替代这项真实探测；guest 仍须同时检查最终 operation、选项与滤镜。
+
+### 请求与输入
+
+外层严格仅 host_request、continuation；host_request 严格仅 id、method、analyzer、stream、options，字段全部必需。每次一个请求，不能批量或嵌套。
+
+~~~json
+{"host_request":{"id":"analysis-loudness","method":"media.analyze","analyzer":"loudness","stream":{"type":"audio","index":0},"options":{"target_i":-16,"target_tp":-1.5,"target_lra":7,"dual_mono":false}},"continuation":{"stage":"after-loudness"}}
+~~~
+
+id 匹配 ^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$，与三个旧 I/O method 共用同轮唯一 ID 集合，失败也登记。stream 严格仅 type/index，index 为同类型内零起始整数 0..15，对应 0:a:index 或 0:v:index；不是容器绝对流号。loudness/silence 只用 type=audio，可分析真实 audio/video 输入的选定整轨所有声道；crop 只用 type=video，真实输入必须是 video，不接受 attached_pic。缺指定流是 analysis_stream_missing。
+
+输入固定为本节点本轮当前输入，可以是上游产物。宿主不向 guest 提供路径、媒体字节或日志；path/input/output/url/command/arguments/filter/action/timeout/limits 等额外键均拒绝，藏在 options 也无效。只接受安全本地单输入普通文件，不接受 image、列表、网络、设备或播放清单。所有新对象拒绝重复键、NUL、非有限数、bool 冒充 number、数字字符串、null（明确允许的响应除外）和未知字段。
+
+已探测时长 D 必须有限且 0<D<=14400 秒或后端更小限制。未知时长/空轨/超长直接失败，不把前段结果称为整轨测量。音频采样率 8000..384000、声道 1..32；有效视频尺寸每边 2..16384、总像素<=67108864。音频以首采样归零，视频采样点相对选定轨归一化起点；容器 start_time 由原生换算。
+
+| analyzer | options 全部必需字段及范围，均包含端点 | 默认 |
+| --- | --- | --- |
+| loudness | target_i number -70..-5；target_tp number -9..0；target_lra number 1..50；dual_mono bool | -16 LUFS、-1.5 dBTP、7 LU、false |
+| silence | threshold_db number -80..-20；min_silence_seconds number 0.05..2 | -45 dBFS、0.25 秒 |
+| crop | black_threshold number 0..0.25；sample_count integer 3..12，且<=host.max_crop_samples | 24/255、6 |
+
+### 成功、无结果和失败
+
+续调仍带首轮请求快照，加 continuation 和 host_response。成功 host_response 严格仅 id、ok=true、result；失败严格仅 id、ok=false、error，没有 error_code。所有 result 严格仅 api_version=1、analyzer、stream、status、reason、data；analyzer/stream 必须对应请求。guest 先验 stage/ID/ok，再验结构与状态；ok=false 的 result 不存在，不能当作零测量。
+
+~~~json
+{"id":"analysis-loudness","ok":true,"result":{"api_version":1,"analyzer":"loudness","stream":{"type":"audio","index":0},"status":"ok","reason":null,"data":{"duration_seconds":8,"input_i":-23.45,"input_tp":-6.12,"input_lra":4.2,"input_thresh":-33.6,"target_offset":0.03}}}
+~~~
+
+上例是 synthetic 数值示意；实际第二遍必须使用本轮测量。loudness 处理完整音轨到 EOF，data 严格含 duration_seconds>0 及 input_i [-99,0]、input_tp [-99,99]、input_lra [0,99]、input_thresh [-99,0]、target_offset [-99,99]，全部有限 number。五测量分别写入 loudnorm 的 measured_I、measured_TP、measured_LRA、measured_thresh、offset；目标值与 dual_mono 仍来自同轮参数。linear=true 请求可行时线性处理，FFmpeg 的 LRA/峰值条件仍决定实际模式。
+
+| analyzer / 状态 | reason 与 data | 示例业务 |
+| --- | --- | --- |
+| loudness / no_result | reason=non_finite_measurement 或 measurement_out_of_range，data=null；不能 clamp、写零或透传 inf/NaN 字符串 | 返回 guest error，不回退单遍；非有限测量本身不能额外断言 all_silent |
+| silence / ok | reason=null，data 严格含 duration_seconds=D、leading_silence_seconds=L、trailing_silence_seconds=D-R、trim_start_seconds=L、trim_end_seconds=R；0<=L<R<=D | atrim=start=L:end=R,asetpts=PTS-STARTPTS；L=0/R=D 时 media.copy |
+| silence / all_silent | reason=null，同五键，leading/trailing 均 D，两个 trim_* 均 null | 返回 guest error，不能产生零时长媒体 |
+| crop / ok | reason=null；data 严格含 duration_seconds、width、height、x、y、w、h、samples_requested、samples_valid，除时长外均整数 | crop=w:h:x:y，仅映射首视频和可选首音轨，音频 copy |
+| crop / no_result | reason 为 insufficient_samples、no_black_borders、unsafe_crop 之一，data=null | 返回 media.copy，产生真实副本 |
+
+silence 用所有声道联合静音语义，只有从零开始及持续到 EOF 的合格静音会裁掉，内部停顿保留；不足 min_silence_seconds 的安静段不形成边界。首尾只能在最多一个采样精度内归一到 0/D，EOF 未闭合尾静音在 D 关闭。
+
+crop 的 N 个取样时刻为 D*(i+0.5)/N。每点 seek 后取第一帧，最多一帧，实际 PTS 去重；至少 max(3,ceil(N/2)) 个有效内容样本。取所有有效范围的包围矩形，左上向下、右下半开边界向上对齐偶数，使用 autorotate 后尺寸。x/y>=0、w/h>=2、四者偶数、范围不越帧、面积至少全帧 25%，且确实移除至少 2 像素边界。样本不足先 insufficient_samples；包围全帧再 no_black_borders；其余不安全几何为 unsafe_crop。它只对实际取样帧保守，不能保证未采样瞬间无内容。
+
+~~~json
+{"id":"analysis-silence","ok":false,"error":"analysis_stream_missing"}
+~~~
+
+| 错误标记 | 条件与续调 |
+| --- | --- |
+| invalid_host_request | 未知键、类型/范围/组合错误；合法 Node_execute 有可关联 ID 时可失败续调，入口/外层/ID 损坏则终止 |
+| analysis_unavailable | 没有有效协商或可信绑定；必需能力在执行前缺失先以 capability_unavailable 拒绝 |
+| analysis_unsupported | analyzer 不在当前有效列表，或滤镜/选项在工具变化后消失 |
+| analysis_unsupported_media_type | 不接受的真实媒体类型 |
+| analysis_invalid_input | 输入不是安全、存在且可读的普通本地文件 |
+| analysis_stream_missing | 选定音频/视频流不存在或选择封面 |
+| analysis_unsupported_input | 时长、采样率、声道、尺寸等准入失败或动态尺寸 |
+| analysis_failed | 损坏、解码非零退出或工具异常，不返回部分测量 |
+| analysis_invalid_measurement | 缺字段、坏数字、事件逆序/越界或坏几何 |
+| analysis_timeout / host_budget | 单次或累计分析超时 / 次数、重复 ID、大小超限；取消原生工作并终止整轮，不再续调 |
+| host_timeout / invalid_response | 传输失败、错 ID/字段/类型/结构；终止整轮，不把坏数据交给 guest |
+| cancelled、node_disabled、stale_invocation 等 | 生命周期失效，终止整轮，晚到成功丢弃 |
+
+前九项普通失败可返回安全 ASCII error 标记（<=64 字节），不带原生路径或日志。任何回退先由宿主复核活动状态与预算；不能把终止错误吞成 media.copy。
+
+### 分析预算与 SDK API
+
+| 项目 | 同轮上限 |
+| --- | --- |
+| 全部 host_request / 分析请求 | 共享 16 个唯一 ID / 分析最多 3 次，失败也消耗 |
+| 单次 / 累计分析墙钟 | 120000 / 240000 ms，包含队列、probe、seek、解码、等待、捕获、解析和校验；暂停仍计时 |
+| host_request / continuation | 紧凑 UTF-8 4096 / 8192 字节，深度<=16 |
+| host_response / 累计回复 | 紧凑 UTF-8 16384 / 49152 字节，失败也计入 |
+| 原生捕获 / 持久解析状态 | 同次全部子进程 stdout+stderr 合计16 MiB / 64 KiB，最多12样本摘要；截断直接失败 |
+
+宿主取单次限制与剩余累计限制的最小值，不足 1 ms 不派发。分析区段独立于旧 time_ms，guest、一般续调和三个 I/O 仍累计原预算；新实例、ID、暂停/恢复或分析内重试不重置账本。最终媒体任务仍受600秒/512 MiB输出/256 MiB已知缓冲准入限制。细节见[安全 reference](./security.md#媒体分析绑定与累计预算)。
+
+[ffmpegpp_media_analysis.h](../../plugin_sdk/include/ffmpegpp_media_analysis.h)提供以下 freestanding C/C++ API，不使用 libc/WASI、动态分配或新 ABI：
+
+| API | 成功结果与使用 |
+| --- | --- |
+| fpp_media_analysis_capabilities_init(root, out) | FPP_JSON_OK；out 保存 api_version、analyzers 借用 view 与八个整数限制；同时检查 host.capabilities |
+| fpp_media_analysis_supports(caps, analyzer) | 1/0；逐项检查当前 analyzer |
+| fpp_media_analyze_loudness(out, capacity, id, stream_index, target_i, target_tp, target_lra, dual_mono, stage, out_length) | 完整两键续调信封；dual_mono 仅 int 0/1 |
+| fpp_media_analyze_silence(out, capacity, id, stream_index, threshold_db, min_silence_seconds, stage, out_length) | 完整 silence 请求 |
+| fpp_media_analyze_crop(out, capacity, id, stream_index, black_threshold, sample_count, stage, out_length) | 完整 crop 请求；调用方另查后端更小 sample 上限 |
+| fpp_media_analysis_response_init(root, expected_id, expected_analyzer, expected_stream_index, out) | 校验关联、状态与测量；out.ok=0 时仅 error 可读，result/data 是无效 view |
+| fpp_media_analysis_decimal(out, capacity, number, out_length) | [-1000000,1000000] 内有限数字的普通十进制，四舍五入到9位小数，不使用 locale/指数 |
+
+除 supports 外成功返回 FPP_JSON_OK，失败为既有负错误码；writer 失败把 out_length 置0，不能 response_write 部分缓冲。capacity/length 以 UTF-8 字节计，writer 长度不含便利 NUL；decimal 的 capacity 包含 NUL。stage 为1..64字节无控制符字符串。所有 fpp_json_value 借用调用方解析缓冲区，不能超出其生命周期；crop 调用方还应检查 samples_requested 等于本次请求的 N。Schema 描述闭合类型/范围，UTF-8字节、跨字段等式、累计预算和几何关系仍由宿主/helper 校验，标准 JSON Schema 不能替代它们。
 
 ## 数据贡献接口
 

@@ -50,10 +50,16 @@ class TaskProcessRun {
   Completer<void>? _operation;
   Timer? _killTimer;
   bool _cancelled = false;
+  final _cancellation = StreamController<void>.broadcast(sync: true);
   bool _stopRequested = false;
   DiagnosticSpan? _span;
 
   bool get isCancelled => _cancelled;
+
+  /// A wakeup signal only; subscribers must recheck [isCancelled] after listening.
+  /// Cancellation never completes [idle] before the owned process has drained.
+  Stream<void> get onCancelled => _cancellation.stream;
+
   bool get isActive => _operation != null;
   Future<void> get idle => _operation?.future ?? Future<void>.value();
 
@@ -65,6 +71,8 @@ class TaskProcessRun {
   void cancel() {
     if (_cancelled) return;
     _cancelled = true;
+    _cancellation.add(null);
+    unawaited(_cancellation.close());
     _span?.record('ffmpeg.process.cancel');
     _terminate();
   }

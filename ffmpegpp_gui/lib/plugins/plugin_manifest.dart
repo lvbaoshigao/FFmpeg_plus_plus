@@ -891,6 +891,7 @@ class PluginNodeDefinition {
 
 /// Feature support only; file/network access still needs a permission grant.
 const pluginSupportedCapabilities = {
+  'media_analysis.v1',
   'settings.v1',
   'default_color.v1',
   'file_context.v1',

@@ -17,6 +17,7 @@
 // This test links the runtime alone; FFmpeg capabilities are unrelated here.
 namespace ffmpegpp {
 nlohmann::json pluginFFmpegCapabilities() { return nlohmann::json::object(); }
+nlohmann::json pluginAnalysisCapabilities() { return nullptr; }
 }
 
 namespace {
@@ -167,6 +168,11 @@ void lifecycleAndBounds(Fixture& fixture) {
     {
         Bytes code; respond(code);
         expectError(fixture.params(module(code, "", 0, 0)), "out of bounds memory access", "runtime.guest");
+    }
+    {
+        const std::string duplicate = R"({"host_request":{"method":"media.analyze","id":"a","id":"b"},"continuation":{}})";
+        Bytes code; respond(code,0,static_cast<std::int32_t>(duplicate.size()));
+        expectError(fixture.params(module(code,duplicate)),"invalid_host_request","runtime.response","invalid_host_request");
     }
     ffmpegpp::clearPluginRoot();
     expectError(valid, "root is not configured", "runtime.setup");

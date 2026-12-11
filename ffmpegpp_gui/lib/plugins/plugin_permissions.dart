@@ -13,7 +13,11 @@ class PluginInvocationBudget {
   final int timeMs;
   final int maxHostRequests;
   final int maxContentBytes;
-  final Stopwatch _clock = Stopwatch()..start();
+  final Stopwatch _clock;
+  final Stopwatch Function() _analysisClock;
+  int _analysisRequests = 0;
+  int _analysisMicroseconds = 0;
+  int _analysisResponseBytes = 0;
   final Set<String> _requestIds = {};
   int _requests = 0;
   int _contentBytes = 0;
@@ -22,7 +26,10 @@ class PluginInvocationBudget {
     this.timeMs, {
     this.maxHostRequests = 16,
     this.maxContentBytes = 16 * pluginMaxHostBytes,
-  });
+    Stopwatch? clock,
+    Stopwatch Function()? analysisClock,
+  }) : _clock = (clock ?? Stopwatch())..start(),
+       _analysisClock = analysisClock ?? Stopwatch.new;
 
   int get remainingMs {
     final micros =
@@ -73,6 +80,112 @@ class PluginInvocationBudget {
         'Plugin host continuation limit exceeded or request ID repeated.',
         code: 'host_budget',
       );
+    }
+  }
+
+  /// Analysis shares IDs with I/O, but never its wall clock or content allowance.
+  void beginAnalysis(String id, int maxRequests, void Function() checkActive) {
+    beginRequest(id, checkActive);
+    if (++_analysisRequests > maxRequests) {
+      throw const PluginException(
+        'Analysis request limit exceeded.',
+        code: 'host_budget',
+      );
+    }
+  }
+
+  void consumeAnalysisResponse(int bytes, int maximum, int totalMaximum) {
+    _analysisResponseBytes += bytes;
+    if (bytes < 0 || bytes > maximum || _analysisResponseBytes > totalMaximum) {
+      throw const PluginException(
+        'Analysis response limit exceeded.',
+        code: 'host_budget',
+      );
+    }
+  }
+
+  /// Own the independent analysis interval through validation and any pause.
+  /// Cancellation is signalled while waiting; the tracked backend future retains
+  /// ownership during the bounded five second cleanup allowance.
+  Future<T> analyze<T>(
+    Future<T> Function(Duration timeout, void Function() check) action, {
+    required int maxWallTimeMs,
+    required int maxTotalWallTimeMs,
+    required void Function() checkActive,
+    required void Function() cancel,
+  }) async {
+    check(checkActive);
+    final remaining =
+        (maxTotalWallTimeMs * 1000 - _analysisMicroseconds) ~/ 1000;
+    final deadline = remaining < maxWallTimeMs ? remaining : maxWallTimeMs;
+    if (deadline < 1) {
+      throw const PluginException(
+        'Analysis timed out.',
+        code: 'analysis_timeout',
+      );
+    }
+    _clock.stop();
+    final clock = _analysisClock()..start();
+    Object? terminal;
+    StackTrace? terminalStack;
+    var cancellationSent = false;
+    void stop() {
+      if (cancellationSent) return;
+      cancellationSent = true;
+      try {
+        cancel();
+      } catch (_) {
+        /* Retain the original terminal error. */
+      }
+    }
+
+    void checkAnalysis() {
+      if (terminal != null)
+        Error.throwWithStackTrace(terminal!, terminalStack!);
+      checkActive();
+      if (clock.elapsedMicroseconds >= deadline * 1000) {
+        throw const PluginException(
+          'Analysis timed out.',
+          code: 'analysis_timeout',
+        );
+      }
+    }
+
+    final monitor = Timer.periodic(const Duration(milliseconds: 20), (_) {
+      try {
+        checkAnalysis();
+      } catch (error, stack) {
+        terminal ??= error;
+        terminalStack ??= stack;
+        stop();
+      }
+    });
+    try {
+      checkAnalysis();
+      final result =
+          await action(Duration(milliseconds: deadline), checkAnalysis).timeout(
+            Duration(milliseconds: deadline + 5000),
+            onTimeout: () {
+              stop();
+              checkAnalysis();
+              throw const PluginException(
+                'Analysis transport did not finish.',
+                code: 'host_timeout',
+              );
+            },
+          );
+      checkAnalysis();
+      return result;
+    } catch (error, stack) {
+      stop();
+      // A failed native reply must not turn revocation/deadline into retryable I/O.
+      checkAnalysis();
+      Error.throwWithStackTrace(error, stack);
+    } finally {
+      monitor.cancel();
+      clock.stop();
+      _analysisMicroseconds += clock.elapsedMicroseconds;
+      _clock.start();
     }
   }
 

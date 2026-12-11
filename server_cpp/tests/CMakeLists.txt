@@ -1,4 +1,25 @@
 find_package(Threads REQUIRED)
+find_program(FFMPEGPP_TEST_FFMPEG ffmpeg)
+find_program(FFMPEGPP_TEST_FFPROBE ffprobe)
+if(FFMPEGPP_TEST_FFMPEG AND FFMPEGPP_TEST_FFPROBE)
+    add_executable(ffmpegpp_plugin_analysis_test
+        plugin_analysis_test.cpp ../src/plugin_analysis.cpp ../src/plugin_ffmpeg.cpp ../src/subprocess.cpp)
+    target_include_directories(ffmpegpp_plugin_analysis_test PRIVATE ../src ../include)
+    target_compile_definitions(ffmpegpp_plugin_analysis_test PRIVATE
+        FFMPEGPP_TEST_FFMPEG="${FFMPEGPP_TEST_FFMPEG}" FFMPEGPP_TEST_FFPROBE="${FFMPEGPP_TEST_FFPROBE}")
+    target_link_libraries(ffmpegpp_plugin_analysis_test PRIVATE Threads::Threads)
+    add_test(NAME backend_plugin_analysis COMMAND ffmpegpp_plugin_analysis_test)
+    set_tests_properties(backend_plugin_analysis PROPERTIES TIMEOUT 120)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND AND FFMPEGPP_ENABLE_PLUGINS)
+        add_test(NAME backend_plugin_analysis_ffi
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/plugin_media_analysis_e2e.py
+                --library $<TARGET_FILE:ffmpegpp> --ffmpeg ${FFMPEGPP_TEST_FFMPEG} --ffprobe ${FFMPEGPP_TEST_FFPROBE})
+        set_tests_properties(backend_plugin_analysis_ffi PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77)
+    endif()
+else()
+    message(WARNING "FFmpeg/ffprobe unavailable: real plugin analysis tests are not registered")
+endif()
 
 add_executable(ffmpegpp_queue_json_test
     queue_json_test.cpp

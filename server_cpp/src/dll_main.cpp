@@ -20,6 +20,7 @@
 #include "message_queues.h"
 #include "plugin_runtime.h"
 #include "plugin_ffmpeg.h"
+#include "plugin_analysis.h"
 #include "fppx_import_budget.h"
 #include <set>
 #include <mutex>
@@ -48,6 +49,7 @@ static std::mutex g_cancelMutex;
 // 「停止所有」（cancel 不带 task_ids）是内联处理的，此刻这些请求还躺在队列里，
 // 必须登记下来，否则全局标志被下一个任务启动清零后它们会照常执行。
 static std::set<std::string> g_pendingRequestIds;
+static std::map<std::string, PluginAnalysisAdmission> g_analysisAdmissions;
 static std::mutex g_pendingMutex;
 static std::string g_activeWorkerId;
 // Auxiliary work shares the correlation/cancellation namespace with the worker.
@@ -330,8 +332,14 @@ static void workerLoop() try {
         // 安全性：排队中的请求已在 cancel 处理时写入 g_cancelledTaskIds
         // （见 ffmpegpp_request 的 hasTaskIds==false 分支），清零不会漏掉它们。
         g_cancelFlag.store(false);
+        PluginAnalysisAdmission analysisAdmission{};
         {
             std::lock_guard<std::mutex> pendLock(g_pendingMutex);
+            const auto analysis = g_analysisAdmissions.find(reqId);
+            if (analysis != g_analysisAdmissions.end()) {
+                analysisAdmission = analysis->second;
+                g_analysisAdmissions.erase(analysis);
+            }
             g_pendingRequestIds.erase(reqId);
             g_activeWorkerId = reqId;
         }
@@ -357,7 +365,8 @@ static void workerLoop() try {
                 auto it = g_cancelledTaskIds.find(reqId);
                 if (it != g_cancelledTaskIds.end()) {
                     eraseCancelledTaskIdLocked(reqId);
-                    JsonWriter::reply(reqId, false, nullptr, "任务已取消");
+                    if (action == "plugin_analyze") replyPluginAnalysisError(reqId, "cancelled");
+                    else JsonWriter::reply(reqId, false, nullptr, "任务已取消");
                     continue;
                 }
                 cleanupCancelledTaskIdsLocked(std::chrono::steady_clock::now());
@@ -392,7 +401,9 @@ static void workerLoop() try {
                 TaskIdScope& operator=(const TaskIdScope&) = delete;
             } taskScope(reqId);
 
-            if (action == "plugin_ffmpeg") {
+            if (action == "plugin_analyze") {
+                handlePluginAnalyze(req, isCancelled, analysisAdmission);
+            } else if (action == "plugin_ffmpeg") {
                 handlePluginFFmpeg(req, isCancelled);
             } else if (action == "media_compress") {
                 handleMediaCompress(req, isCancelled);
@@ -443,6 +454,7 @@ FFMPEGPP_API int ffmpegpp_init() {
             slog("=== DLL INIT v%s ===", SERVER_VERSION);
             resetMessageQueues();
             clearPluginRoot();
+            invalidatePluginAnalysisCapabilities();
             {
                 std::lock_guard<std::mutex> cancelLock(g_cancelMutex);
                 g_cancelledTaskIds.clear();
@@ -452,6 +464,7 @@ FFMPEGPP_API int ffmpegpp_init() {
             {
                 std::lock_guard<std::mutex> pendingLock(g_pendingMutex);
                 g_pendingRequestIds.clear();
+                g_analysisAdmissions.clear();
                 g_activeWorkerId.clear();
                 g_auxRequestIds.clear();
             }
@@ -491,6 +504,7 @@ FFMPEGPP_API int ffmpegpp_init() {
 }
 
 FFMPEGPP_API int ffmpegpp_request(const char* json_utf8) try {
+    const auto analysisAdmission = pluginAnalysisAdmission();
     std::lock_guard<std::mutex> lifecycleLock(g_initMutex);
     if (!g_running.load() || g_shutdownFlag.load() || json_utf8 == nullptr) return -1;
 
@@ -504,8 +518,10 @@ FFMPEGPP_API int ffmpegpp_request(const char* json_utf8) try {
     // cancel/ping/shutdown 内联处理（不进工作线程队列）
     // 进入队列的请求 id（登记后供「停止所有」取消尚未开始的任务）
     std::string pendingId;
+    bool isAnalysis = false;
     try {
         json req = parseRequest(line);
+        isAnalysis = req.is_object() && req.contains("action") && req.at("action").is_string() && req.at("action") == "plugin_analyze";
         if (hasRequestId(req)) pendingId = req.at("id").get<std::string>();
         if (!pendingId.empty()) {
             std::lock_guard<std::mutex> pendingLock(g_pendingMutex);
@@ -520,12 +536,32 @@ FFMPEGPP_API int ffmpegpp_request(const char* json_utf8) try {
             return -1;
         }
         if (req.contains("params") && !req["params"].is_object()) {
+            if (isAnalysis) { replyPluginAnalysisError(pendingId,"invalid_host_request"); return 0; }
             JsonWriter::reply(pendingId.empty() ? "unknown" : pendingId, false, nullptr,
                               "params 必须是对象");
             return -1;
         }
         std::string action = req.value("action", "");
         const auto cancelGeneration = g_cancelAllGeneration.load();
+        isAnalysis = action == "plugin_analyze";
+        if (isAnalysis) {
+            try {
+                bool duplicate = false;
+                std::vector<std::set<std::string>> objectKeys;
+                const auto checked = json::parse(line, [&](int depth, json::parse_event_t event, json& value) {
+                    if (depth > 16) throw PluginAnalysisError("invalid_host_request");
+                    if (event == json::parse_event_t::object_start) objectKeys.emplace_back();
+                    else if (event == json::parse_event_t::key && !objectKeys.back().insert(value.get<std::string>()).second) duplicate = true;
+                    else if (event == json::parse_event_t::object_end) objectKeys.pop_back();
+                    return true;
+                });
+                (void)checked;
+                if (duplicate || req.size() != 3 || !req.contains("id") || !req.contains("action") || !req.contains("params"))
+                    throw PluginAnalysisError("invalid_host_request");
+                validatePluginAnalysisParams(req.at("params"));
+            } catch (const PluginAnalysisError& e) { replyPluginAnalysisError(pendingId,e.what()); return 0; }
+            catch (...) { replyPluginAnalysisError(pendingId,"invalid_host_request"); return 0; }
+        }
 
         std::vector<std::string> controlIds;
         if (action == "pause" || action == "resume" || action == "cancel") {
@@ -619,6 +655,7 @@ FFMPEGPP_API int ffmpegpp_request(const char* json_utf8) try {
         }
         if (action == "set_paths") {
             auto params = req.value("params", json::object());
+            invalidatePluginAnalysisCapabilities();
             setFFmpegPaths(params.value("ffmpeg", ""), params.value("ffprobe", ""));
             // Android 无 /tmp：前端注入应用缓存目录作为临时目录
             auto tempDir = params.value("temp_dir", "");
@@ -745,6 +782,7 @@ FFMPEGPP_API int ffmpegpp_request(const char* json_utf8) try {
         if (requestIdInUseLocked(pendingId) || !g_pendingRequestIds.insert(pendingId).second)
             return -1;
         try {
+            if (isAnalysis) g_analysisAdmissions.emplace(pendingId, analysisAdmission);
             if (pushInput(line)) {
                 // The worker cannot consume this id until pendingLock releases.
                 // Removing an existing expiry needs no allocation and occurs only
@@ -759,9 +797,11 @@ FFMPEGPP_API int ffmpegpp_request(const char* json_utf8) try {
             }
         } catch (...) {
             g_pendingRequestIds.erase(pendingId);
+            g_analysisAdmissions.erase(pendingId);
             throw;
         }
         g_pendingRequestIds.erase(pendingId);
+        g_analysisAdmissions.erase(pendingId);
     }
     JsonWriter::reply(pendingId, false, nullptr, "服务器繁忙：输入队列已满");
     return -1;

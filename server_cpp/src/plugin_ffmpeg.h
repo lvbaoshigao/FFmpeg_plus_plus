@@ -14,6 +14,8 @@ inline constexpr std::uint64_t kPluginFFmpegMaxBufferedMediaBytes = 256ull * 102
 // A bounded, one-local-input / one-local-output FFmpeg plan. The executable,
 // paths and process controls are always supplied by the host, never the guest.
 json pluginFFmpegCapabilities();
+std::string bindPluginLocalInput(const std::string& input);
+std::vector<std::string> pluginLocalInputArguments(const std::string& input);
 struct PluginFFmpegBufferUsage {
     bool video_reverse = false;
     bool audio_reverse = false;
