@@ -42,6 +42,7 @@ set(SHARED_SOURCES
     src/node_registry.cpp
     src/plugin_runtime.cpp
     src/plugin_ffmpeg.cpp
+    src/plugin_analysis.cpp
 )
 
 # vendored miniz（纯 C，仅 gzip 用的 tinfl/tdefl；zip 归档 API 不参与编译）

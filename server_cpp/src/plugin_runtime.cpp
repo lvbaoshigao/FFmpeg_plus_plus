@@ -1,5 +1,6 @@
 #include "plugin_runtime.h"
 #include "plugin_ffmpeg.h"
+#include "plugin_analysis.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -497,13 +498,18 @@ nlohmann::json configurePluginRoot(const nlohmann::json& params) {
     return {{"configured",true}};
 }
 nlohmann::json pluginCapabilities() {
-    return {{"available", FFMPEGPP_ENABLE_PLUGINS != 0}, {"api_version", 1},
+    json capabilities = {{"available", FFMPEGPP_ENABLE_PLUGINS != 0}, {"api_version", 1},
         {"runtime", "WAMR"}, {"runtime_version", "2.4.6"}, {"mode", "interpreter"},
         {"isolation", "wasm-traps-in-process"}, {"wasi", false}, {"guest_threads", false},
         {"execution_timing", 1}, {"host_limits", {{"queue_ms", kQueueMs}, {"setup_ms", kSetupMs}, {"reply_ms", 5000}}},
         {"ffmpeg", pluginFFmpegCapabilities()},
         {"max_module_bytes", kModuleBytes}, {"max_request_bytes", kJsonBytes}, {"max_response_bytes", kJsonBytes},
         {"limits", {{"memory_mb", 64}, {"time_ms", 5000}, {"fuel", 10000000}, {"table_elements", kTableElements}}}};
+    if (FFMPEGPP_ENABLE_PLUGINS) {
+        const auto analysis = pluginAnalysisCapabilities();
+        if (!analysis.is_null()) capabilities["media_analysis"] = analysis;
+    }
+    return capabilities;
 }
 
 nlohmann::json invokePlugin(const nlohmann::json& params, const std::function<bool()>& isCancelled, json* execution) try {
@@ -602,10 +608,19 @@ nlohmann::json invokePlugin(const nlohmann::json& params, const std::function<bo
     runtimeStage = "runtime.response";
     if (context.error) fail(context.error);
     if (context.writes != 1 || context.response.empty()) fail("plugin produced no response");
-    auto response = json::parse(context.response, [](int depth, json::parse_event_t, json&) {
+    bool duplicateKey = false, analysisDepthExceeded = false;
+    std::vector<std::set<std::string>> responseKeys;
+    auto response = json::parse(context.response, [&](int depth, json::parse_event_t event, json& value) {
         if (depth > 64) fail("response JSON depth exceeded");
+        if (depth > 16) analysisDepthExceeded = true;
+        if (event == json::parse_event_t::object_start) responseKeys.emplace_back();
+        else if (event == json::parse_event_t::key && !responseKeys.back().insert(value.get<std::string>()).second) duplicateKey = true;
+        else if (event == json::parse_event_t::object_end) responseKeys.pop_back();
         return true;
     });
+    if (response.contains("host_request") && response.at("host_request").is_object() &&
+        response.at("host_request").value("method",json()) == "media.analyze" &&
+        (duplicateKey || analysisDepthExceeded)) fail("invalid_host_request", "invalid_host_request");
     if (!response.is_object()) fail("response must be a JSON object");
     checkJson(response);
     if (execution) {

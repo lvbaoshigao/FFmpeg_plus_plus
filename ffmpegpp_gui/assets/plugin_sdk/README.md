@@ -48,6 +48,28 @@ The script's core flags are --target=wasm32 -nostdlib -fno-builtin with --no-ent
 
 `include/ffmpegpp_ffmpeg.h` writes the exact `ffmpeg.execute` JSON result into a caller-owned buffer. Initialize a plan, attach parsed host capabilities, then append argument strings or option/value pairs. `fpp_ffmpeg_plan_add_filter` is a convenience for simple video `-vf`; use `fpp_ffmpeg_plan_add_option` for audio `-af` or `-filter_complex` graphs. `fpp_ffmpeg_plan_write`/`end` return the JSON length, and `fpp_ffmpeg_plan_respond` writes it through the ABI. The helper bounds the caller buffer and argument count and offers capability prechecks; the backend remains authoritative for the complete filter grammar, UTF-8 capability byte limits and final validation. These plan APIs do not accept input/output paths; the host binds the single node-chain input and output. Keep filter construction and business behavior in your plugin source.
 
+### 中文：三个媒体分析续调示例
+
+[ffmpegpp_media_analysis.h](include/ffmpegpp_media_analysis.h)提供freestanding C/C++有界能力校验、三个完整请求writer、关联响应校验和普通十进制格式化。format_version/api_version保持1，两个ABI import不变；media.analyze是受限续调method，不是新operation。包声明media_analysis.v1与应用范围>=6.0.0-beta3 <7.0.0；宿主还须有真实后端探测和本次输入绑定。它不授予媒体文件读写、路径、日志或字节访问。
+
+从SDK根目录执行：
+
+~~~sh
+python3 tools/build_plugin.py --example examples/loudness-normalize --output dist/loudness-normalize.fppplugin --emit-wasm dist/loudness-normalize.wasm --self-test --fixtures dist/loudness-normalize-selftest.json
+python3 tools/build_plugin.py --example examples/silence-trim --output dist/silence-trim.fppplugin --emit-wasm dist/silence-trim.wasm --self-test --fixtures dist/silence-trim-selftest.json
+python3 tools/build_plugin.py --example examples/auto-crop --output dist/auto-crop.fppplugin --emit-wasm dist/auto-crop.wasm --self-test --fixtures dist/auto-crop-selftest.json
+~~~
+
+三个包各有独立节点与参数，公共业务位于[adaptive_media.h](examples/common/adaptive_media.h)，复制开发时保留该相对目录。每轮先检查host.capabilities/host.media_analysis及最终host.operations/host.ffmpeg；首轮返回分析请求，续调新实例验证stage、ID、ok、analyzer/stream、状态和测量，再生成计划。所有JSON view借用当前请求缓冲区，不可跨调用保存。writer返回负值时length为0，不得提交部分JSON；stage是1..64 UTF-8字节无控制符文本，dual_mono只接受int 0/1。decimal格式化保留至9位小数，无locale或指数，容量含便利NUL，输出length不含NUL。
+
+- [Loudness Normalize](examples/loudness-normalize/README.md)：整轨五测量动态写入measured_I/TP/LRA/thresh/offset，不使用固定业务测量；no_result报错，不回退单遍。
+- [Silence Trim](examples/silence-trim/README.md)：只裁首尾，内部停顿保留；无首尾静音复制，全静音错误。
+- [Auto Crop](examples/auto-crop/README.md)：有界不同PTS取样，使用内容包围矩形；无黑边、样本不足或不安全方案复制。只保证已取样帧，不能证明未采样瞬间无内容。
+
+selftest.json明确标为synthetic，分别87/73/86例，每步创建新Wasm实例，显式提供原请求+continuation+host_response。测试器只运行guest，不执行真实media.analyze/FFmpeg；这些用例覆盖动态测量、能力缺失、失败、坏状态、参数/缓冲边界，不能替代目标宿主媒体/FFI/取消/发布验证。原Media Toolkit的audio_normalize仍为单遍目标滤镜。
+
+上限为同轮3次分析、120000ms单次/240000ms累计墙钟（暂停仍计时），与旧I/O共享16个唯一ID；请求4096、状态8192、回复16384/累计49152字节，深度16，后端可更小。分析区段独立于guest/I/O time_ms但不刷新旧账本，超时/预算/取消终止整轮。完整字段、有限范围、错误与no_result分支见[media-analysis Schema](schema/media-analysis.schema.json)；跨字段等式、几何、UTF-8字节/深度和累计预算由宿主/helper独立校验。
+
 ### C/C++ source files and self-tests
 
 The builder accepts `.c`, `.cc`, `.cpp` and `.cxx` sources. C++ uses C++17 in freestanding mode without the C++ standard library, exceptions or RTTI; write plugin business logic in the WASM guest, not a native DLL/SO. Select sources with repeatable `--source <relative-path>` flags; if none are supplied, `build.json`'s `sources` list is used, falling back to `plugin.c` when no source list is configured. Explicit `--source` values override the configuration file. Source paths are relative to the selected example directory.

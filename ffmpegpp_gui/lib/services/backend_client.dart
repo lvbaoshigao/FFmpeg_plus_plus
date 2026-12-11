@@ -82,6 +82,7 @@ class BackendClient {
 
   /// 该任务的请求当前是否仍在后端执行（暂停可真正冻结它的 ffmpeg 子进程）。
   bool isTaskRunning(String taskId) => _activeTaskIds.contains(taskId);
+  bool get isAvailable => !_disposed && _process.isRunning;
 
   Future<Map<String, dynamic>> _traceRequest(
     String operation,
@@ -256,6 +257,30 @@ class BackendClient {
       requestFields: 3,
     ),
   );
+
+  /// Analyze the current host-bound input in the parent's pausable media worker.
+  /// Retain _runTracked ownership until the native reply, including cancellation.
+  Future<Map<String, dynamic>> pluginAnalyze(
+    String taskId, {
+    required String input,
+    required String inputType,
+    required Map<String, dynamic> analysis,
+    required Duration timeout,
+  }) {
+    if (timeout.inMilliseconds < 1 || timeout.inMilliseconds > 120000) {
+      throw ArgumentError.value(timeout, 'timeout');
+    }
+    return _runTracked(taskId, () => _traceRequest(
+      'plugin_analyze',
+      () => _process.requestWithId(taskId, 'plugin_analyze', {
+        'input': input,
+        'input_type': inputType,
+        'analysis': analysis,
+        'timeout_ms': timeout.inMilliseconds,
+      }),
+      requestFields: 4,
+    ));
+  }
 
   /// Executes a validated plugin plan using the ordinary task worker.
   Future<Map<String, dynamic>> pluginFfmpeg(

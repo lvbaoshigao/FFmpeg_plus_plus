@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'plugin_analysis.dart';
 import 'plugin_runtime.dart';
 
 /// Returns the explicit successful no-output reason, or null for an operation.
@@ -33,11 +34,12 @@ String? pluginNoOutputReason(
 
 /// Host operations discovered from this backend, never from a saved graph.
 final class PluginExecutionCapabilities {
-  const PluginExecutionCapabilities() : _ffmpeg = null;
+  const PluginExecutionCapabilities() : _ffmpeg = null, analysis = null;
 
-  PluginExecutionCapabilities._(this._ffmpeg);
+  PluginExecutionCapabilities._(this._ffmpeg, [this.analysis]);
 
   final Map<String, dynamic>? _ffmpeg;
+  final PluginAnalysisCapabilities? analysis;
 
   static const legacyOperations = [
     'media.copy',
@@ -47,6 +49,22 @@ final class PluginExecutionCapabilities {
   ];
 
   factory PluginExecutionCapabilities.fromBackendResponse(
+    Map<String, dynamic> response,
+  ) {
+    final legacy = _legacyFromBackendResponse(response);
+    final data = response['data'];
+    final analysis =
+        response['success'] == true &&
+            data is Map &&
+            data['available'] == true &&
+            data['api_version'] is int &&
+            data['api_version'] == 1
+        ? PluginAnalysisCapabilities.fromBackend(data['media_analysis'])
+        : null;
+    return PluginExecutionCapabilities._(legacy._ffmpeg, analysis);
+  }
+
+  static PluginExecutionCapabilities _legacyFromBackendResponse(
     Map<String, dynamic> response,
   ) {
     final data = response['data'];
@@ -115,10 +133,17 @@ final class PluginExecutionCapabilities {
 
   bool get supportsFfmpeg => _ffmpeg != null;
 
-  Map<String, dynamic> toRequestHost() => {
+  Map<String, dynamic> toRequestHost({bool includeAnalysis = false}) => {
     'api_version': 1,
     'operations': [...legacyOperations, if (supportsFfmpeg) 'ffmpeg.execute'],
     ...PluginHostCapabilities.toJson(),
+    if (includeAnalysis && analysis != null) ...{
+      'capabilities': [
+        ...PluginHostCapabilities.supported,
+        pluginMediaAnalysisCapability,
+      ]..sort(),
+      'media_analysis': analysis!.toJson(),
+    },
     'file_context': {'api_version': 1},
     'optional_output': {'api_version': 1},
     if (_ffmpeg case final ffmpeg?)

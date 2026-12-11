@@ -623,10 +623,26 @@ static inline int fpp_host_capabilities_init(const fpp_json_value *request, fpp_
 }
 
 static inline int fpp_host_array_contains(const fpp_json_value *array, const char *name) {
-    fpp_i32 count, i;
+    fpp_json_parser parser;
     fpp_json_value value;
-    if (!array || !name || array->type != FPP_JSON_ARRAY || fpp_json_array_length(array, &count) != FPP_JSON_OK) return 0;
-    for (i = 0; i < count; ++i) if (fpp_json_array_at(array, i, &value) == FPP_JSON_OK && fpp_json_string_equals(&value, name)) return 1;
+    fpp_i32 p, end, count = 0;
+    int found = 0;
+    if (!array || !name || array->type != FPP_JSON_ARRAY || !array->doc) return 0;
+    parser.data = array->doc->data; parser.length = array->doc->length; parser.max_depth = array->doc->max_depth;
+    p = fpp_json_skip_ws(parser.data, array->end, array->begin + 1);
+    if (p < array->end && parser.data[p] == ']') return 0;
+    /* Visit each element once instead of array_at(0), array_at(1), ... . Keep
+     * scanning after a match so malformed tails and the item cap still fail. */
+    while (p < array->end) {
+        if (++count > FPP_JSON_MAX_ARRAY_ITEMS ||
+            fpp_json_parse_value(&parser, p, 0, &end) != FPP_JSON_OK || end > array->end) return 0;
+        value.doc = array->doc; value.begin = p; value.end = end; value.type = fpp_json_value_type_at(array->doc, p);
+        if (fpp_json_string_equals(&value, name)) found = 1;
+        p = fpp_json_skip_ws(parser.data, array->end, end);
+        if (p < array->end && parser.data[p] == ']') return found;
+        if (p >= array->end || parser.data[p++] != ',') return 0;
+        p = fpp_json_skip_ws(parser.data, array->end, p);
+    }
     return 0;
 }
 

@@ -1,0 +1,914 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FFmpeg++ bounded media analysis continuation v1",
+  "description": "ABI v1 media.analyze. Strict structures; UTF-8 byte/depth budgets and cross-field equality/geometry are authoritative runtime checks, not expressible by standard JSON Schema. Shared host requests <=16, analysis requests<=3, 120000ms per analysis/240000ms cumulative; requests<=4096, continuation<=8192, responses<=16384/cumulative<=49152 bytes. No paths, argv, logs, or media bytes.",
+  "$ref": "#/$defs/envelope",
+  "$defs": {
+    "requestId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9]",
+      "not": {
+        "pattern": "[^A-Za-z0-9_.:-]"
+      }
+    },
+    "capability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "api_version",
+        "analyzers",
+        "limits"
+      ],
+      "properties": {
+        "api_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "analyzers": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "loudness",
+              "silence",
+              "crop"
+            ]
+          }
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "max_wall_time_ms",
+            "max_total_wall_time_ms",
+            "max_requests",
+            "max_request_bytes",
+            "max_response_bytes",
+            "max_total_response_bytes",
+            "max_media_duration_seconds",
+            "max_crop_samples"
+          ],
+          "properties": {
+            "max_wall_time_ms": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 120000
+            },
+            "max_total_wall_time_ms": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 240000
+            },
+            "max_requests": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3
+            },
+            "max_request_bytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            "max_response_bytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16384
+            },
+            "max_total_response_bytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 49152
+            },
+            "max_media_duration_seconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 14400
+            },
+            "max_crop_samples": {
+              "type": "integer",
+              "minimum": 3,
+              "maximum": 12
+            }
+          },
+          "description": "Cumulative wall/response limits must be >= the corresponding per-request limit. Host/helper enforce these cross-field relations."
+        }
+      }
+    },
+    "continuation": {
+      "$ref": "#/$defs/state",
+      "description": "Any serializable JSON state; compact UTF-8 <=8192 bytes and depth<=16 enforced by host. Duplicate keys rejected at JSON parsing."
+    },
+    "error": {
+      "enum": [
+        "invalid_host_request",
+        "analysis_unavailable",
+        "analysis_unsupported",
+        "analysis_unsupported_media_type",
+        "analysis_invalid_input",
+        "analysis_stream_missing",
+        "analysis_unsupported_input",
+        "analysis_failed",
+        "analysis_invalid_measurement"
+      ]
+    },
+    "loudnessRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "method",
+        "analyzer",
+        "stream",
+        "options"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/requestId"
+        },
+        "method": {
+          "const": "media.analyze"
+        },
+        "analyzer": {
+          "const": "loudness"
+        },
+        "stream": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "index"
+          ],
+          "properties": {
+            "type": {
+              "const": "audio"
+            },
+            "index": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 15
+            }
+          }
+        },
+        "options": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "target_i",
+            "target_tp",
+            "target_lra",
+            "dual_mono"
+          ],
+          "properties": {
+            "target_i": {
+              "type": "number",
+              "minimum": -70,
+              "maximum": -5
+            },
+            "target_tp": {
+              "type": "number",
+              "minimum": -9,
+              "maximum": 0
+            },
+            "target_lra": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 50
+            },
+            "dual_mono": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "loudnessResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "api_version",
+            "analyzer",
+            "stream",
+            "status",
+            "reason",
+            "data"
+          ],
+          "properties": {
+            "api_version": {
+              "type": "integer",
+              "const": 1
+            },
+            "analyzer": {
+              "const": "loudness"
+            },
+            "stream": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "index"
+              ],
+              "properties": {
+                "type": {
+                  "const": "audio"
+                },
+                "index": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 15
+                }
+              }
+            },
+            "status": {
+              "const": "ok"
+            },
+            "reason": {
+              "type": "null"
+            },
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "duration_seconds",
+                "input_i",
+                "input_tp",
+                "input_lra",
+                "input_thresh",
+                "target_offset"
+              ],
+              "properties": {
+                "duration_seconds": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 14400
+                },
+                "input_i": {
+                  "type": "number",
+                  "minimum": -99,
+                  "maximum": 0
+                },
+                "input_tp": {
+                  "type": "number",
+                  "minimum": -99,
+                  "maximum": 99
+                },
+                "input_lra": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 99
+                },
+                "input_thresh": {
+                  "type": "number",
+                  "minimum": -99,
+                  "maximum": 0
+                },
+                "target_offset": {
+                  "type": "number",
+                  "minimum": -99,
+                  "maximum": 99
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "api_version",
+            "analyzer",
+            "stream",
+            "status",
+            "reason",
+            "data"
+          ],
+          "properties": {
+            "api_version": {
+              "type": "integer",
+              "const": 1
+            },
+            "analyzer": {
+              "const": "loudness"
+            },
+            "stream": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "index"
+              ],
+              "properties": {
+                "type": {
+                  "const": "audio"
+                },
+                "index": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 15
+                }
+              }
+            },
+            "status": {
+              "const": "no_result"
+            },
+            "reason": {
+              "enum": [
+                "non_finite_measurement",
+                "measurement_out_of_range"
+              ]
+            },
+            "data": {
+              "type": "null"
+            }
+          }
+        }
+      ]
+    },
+    "silenceRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "method",
+        "analyzer",
+        "stream",
+        "options"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/requestId"
+        },
+        "method": {
+          "const": "media.analyze"
+        },
+        "analyzer": {
+          "const": "silence"
+        },
+        "stream": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "index"
+          ],
+          "properties": {
+            "type": {
+              "const": "audio"
+            },
+            "index": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 15
+            }
+          }
+        },
+        "options": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "threshold_db",
+            "min_silence_seconds"
+          ],
+          "properties": {
+            "threshold_db": {
+              "type": "number",
+              "minimum": -80,
+              "maximum": -20
+            },
+            "min_silence_seconds": {
+              "type": "number",
+              "minimum": 0.05,
+              "maximum": 2
+            }
+          }
+        }
+      }
+    },
+    "silenceResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "api_version",
+            "analyzer",
+            "stream",
+            "status",
+            "reason",
+            "data"
+          ],
+          "properties": {
+            "api_version": {
+              "type": "integer",
+              "const": 1
+            },
+            "analyzer": {
+              "const": "silence"
+            },
+            "stream": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "index"
+              ],
+              "properties": {
+                "type": {
+                  "const": "audio"
+                },
+                "index": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 15
+                }
+              }
+            },
+            "status": {
+              "const": "ok"
+            },
+            "reason": {
+              "type": "null"
+            },
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "duration_seconds",
+                "leading_silence_seconds",
+                "trailing_silence_seconds",
+                "trim_start_seconds",
+                "trim_end_seconds"
+              ],
+              "properties": {
+                "duration_seconds": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 14400
+                },
+                "leading_silence_seconds": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 14400
+                },
+                "trailing_silence_seconds": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 14400
+                },
+                "trim_start_seconds": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 14400
+                },
+                "trim_end_seconds": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 14400
+                }
+              },
+              "description": "Host/helper additionally enforce L=leading, trailing=D-R and 0<=L<R<=D."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "api_version",
+            "analyzer",
+            "stream",
+            "status",
+            "reason",
+            "data"
+          ],
+          "properties": {
+            "api_version": {
+              "type": "integer",
+              "const": 1
+            },
+            "analyzer": {
+              "const": "silence"
+            },
+            "stream": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "index"
+              ],
+              "properties": {
+                "type": {
+                  "const": "audio"
+                },
+                "index": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 15
+                }
+              }
+            },
+            "status": {
+              "const": "all_silent"
+            },
+            "reason": {
+              "type": "null"
+            },
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "duration_seconds",
+                "leading_silence_seconds",
+                "trailing_silence_seconds",
+                "trim_start_seconds",
+                "trim_end_seconds"
+              ],
+              "properties": {
+                "duration_seconds": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 14400
+                },
+                "leading_silence_seconds": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 14400
+                },
+                "trailing_silence_seconds": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 14400
+                },
+                "trim_start_seconds": {
+                  "type": "null"
+                },
+                "trim_end_seconds": {
+                  "type": "null"
+                }
+              },
+              "description": "Host/helper additionally require leading=trailing=duration_seconds."
+            }
+          }
+        }
+      ]
+    },
+    "cropRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "method",
+        "analyzer",
+        "stream",
+        "options"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/requestId"
+        },
+        "method": {
+          "const": "media.analyze"
+        },
+        "analyzer": {
+          "const": "crop"
+        },
+        "stream": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "index"
+          ],
+          "properties": {
+            "type": {
+              "const": "video"
+            },
+            "index": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 15
+            }
+          }
+        },
+        "options": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "black_threshold",
+            "sample_count"
+          ],
+          "properties": {
+            "black_threshold": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 0.25
+            },
+            "sample_count": {
+              "type": "integer",
+              "minimum": 3,
+              "maximum": 12
+            }
+          }
+        }
+      }
+    },
+    "cropResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "api_version",
+            "analyzer",
+            "stream",
+            "status",
+            "reason",
+            "data"
+          ],
+          "properties": {
+            "api_version": {
+              "type": "integer",
+              "const": 1
+            },
+            "analyzer": {
+              "const": "crop"
+            },
+            "stream": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "index"
+              ],
+              "properties": {
+                "type": {
+                  "const": "video"
+                },
+                "index": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 15
+                }
+              }
+            },
+            "status": {
+              "const": "ok"
+            },
+            "reason": {
+              "type": "null"
+            },
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "duration_seconds",
+                "width",
+                "height",
+                "x",
+                "y",
+                "w",
+                "h",
+                "samples_requested",
+                "samples_valid"
+              ],
+              "properties": {
+                "duration_seconds": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 14400
+                },
+                "width": {
+                  "type": "integer",
+                  "minimum": 2,
+                  "maximum": 16384
+                },
+                "height": {
+                  "type": "integer",
+                  "minimum": 2,
+                  "maximum": 16384
+                },
+                "x": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 16384,
+                  "multipleOf": 2
+                },
+                "y": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 16384,
+                  "multipleOf": 2
+                },
+                "w": {
+                  "type": "integer",
+                  "minimum": 2,
+                  "maximum": 16384,
+                  "multipleOf": 2
+                },
+                "h": {
+                  "type": "integer",
+                  "minimum": 2,
+                  "maximum": 16384,
+                  "multipleOf": 2
+                },
+                "samples_requested": {
+                  "type": "integer",
+                  "minimum": 3,
+                  "maximum": 12
+                },
+                "samples_valid": {
+                  "type": "integer",
+                  "minimum": 3,
+                  "maximum": 12
+                }
+              },
+              "description": "Host/helper additionally enforce width*height<=67108864, bounds, area>=25%, >=2px removed, max(3,ceil(N/2))<=samples_valid<=N; caller verifies samples_requested matches the request."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "api_version",
+            "analyzer",
+            "stream",
+            "status",
+            "reason",
+            "data"
+          ],
+          "properties": {
+            "api_version": {
+              "type": "integer",
+              "const": 1
+            },
+            "analyzer": {
+              "const": "crop"
+            },
+            "stream": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "index"
+              ],
+              "properties": {
+                "type": {
+                  "const": "video"
+                },
+                "index": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 15
+                }
+              }
+            },
+            "status": {
+              "const": "no_result"
+            },
+            "reason": {
+              "enum": [
+                "insufficient_samples",
+                "no_black_borders",
+                "unsafe_crop"
+              ]
+            },
+            "data": {
+              "type": "null"
+            }
+          }
+        }
+      ]
+    },
+    "request": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/loudnessRequest"
+        },
+        {
+          "$ref": "#/$defs/silenceRequest"
+        },
+        {
+          "$ref": "#/$defs/cropRequest"
+        }
+      ]
+    },
+    "result": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/loudnessResult"
+        },
+        {
+          "$ref": "#/$defs/silenceResult"
+        },
+        {
+          "$ref": "#/$defs/cropResult"
+        }
+      ]
+    },
+    "hostResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "ok",
+            "result"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/requestId"
+            },
+            "ok": {
+              "const": true
+            },
+            "result": {
+              "$ref": "#/$defs/result"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "ok",
+            "error"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/requestId"
+            },
+            "ok": {
+              "const": false
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ],
+      "description": "Only recoverable failures reach a continuation. analysis_timeout/host_budget/invalid_response/cancellation terminate the invocation and never resume guest code. Host/helper verify id/analyzer/stream association."
+    },
+    "envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "host_request",
+        "continuation"
+      ],
+      "properties": {
+        "host_request": {
+          "$ref": "#/$defs/request"
+        },
+        "continuation": {
+          "$ref": "#/$defs/continuation"
+        }
+      }
+    },
+    "state": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "number",
+          "minimum": -1.7976931348623157e+308,
+          "maximum": 1.7976931348623157e+308
+        },
+        {
+          "type": "string",
+          "not": {
+            "pattern": "\u0000"
+          }
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/state"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "not": {
+              "pattern": "\u0000"
+            }
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/state"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -33,13 +33,41 @@
 
 这些源码定位链接不代表未提交扩展已进入远端 main。当前版本与证据边界见[版本说明](../reference/versions.md)。
 
-## Wasm 与媒体任务的两段执行
+## Wasm、分析与媒体任务的两段执行
 
 编辑器以清单字段渲染原生表单，可尝试可选 Node_editor_add，但回传仍需与清单一致。执行由 AppState 从 live 节点定义校验参数、输入/输出类型与节点状态，再构造 file_context、settings、语言和本次操作能力。
 
 PluginManager.invoke 把 guest JSON 送到原生 plugin_invoke，后端辅助工作线程运行受限 Wasm，每次新建实例。guest 返回 host_request 时，管理器先检查 method、授权、路径/精确 origin、累计预算，再用原请求快照加 continuation/host_response 续调；只有 Node_execute 可以这样调用 I/O。
 
 guest 返回完成结果后，AppState 再判断错误、none 或五种 operation。受限 FFmpeg 计划由普通任务 worker 执行，使用既有任务 ID、进度、暂停与取消；Wasm 辅助线程不直接执行外部 FFmpeg 媒体进程。原生 action 边界见[API 分层](./api.md#接口地图与调用边界)。
+
+分析续调插入在guest计划与最终媒体执行之间。普通I/O仍按授权处理；media.analyze使用独立的可信回调，绑定当前输入和父taskId，走plugin_analyze普通worker。它不是新增Wasm import，也不是让guest选择任意后端action。
+
+~~~mermaid
+sequenceDiagram
+    participant App as AppState
+    participant M as PluginManager
+    participant W as 新Wasm实例
+    participant N as 原生普通worker
+    App->>M: live节点、输入身份、回调与能力
+    M->>W: 首轮固定请求快照
+    W-->>M: media.analyze + stage
+    M->>M: 校验ID、次数、大小、活动状态
+    M->>N: plugin_analyze（可信绑定当前输入）
+    N-->>M: 有界测量摘要或安全错误
+    M->>M: 复核deadline、身份、结构、暂停与代次
+    M->>W: 新实例：原请求 + continuation + host_response
+    W-->>App: 根据本轮测量生成operation
+    App->>N: 校验后执行最终媒体任务
+    N-->>App: staging结果
+    App->>App: 复核并原子发布
+~~~
+
+能力由当前FFmpeg/FFprobe的受限功能探测产生；缺失、坏对象或工具变更保守撤回，不用语法允许列表推断真实分析支持。元数据/编辑器没有当前执行绑定，离线安装能识别清单并保持禁用，启用/执行前必须检查实际后端。分析只返回loudness/silence/crop闭合摘要，没有路径、工具日志、媒体字节或无界区间/帧数组。
+
+管理器整轮只持有一个预算对象。guest、普通I/O和一般续调计原time_ms，分析区段计单次120秒/累计240秒并受3次分析、共享16个ID及字节账本限制；暂停仍消耗deadline。音频响度/静音需要完整轨道，裁切只取有限不同PTS样本。分析完成后必须复核本轮输入与状态，再进入新Wasm；不能保留前次测量缓存代替本轮事实，也不能在guest忙等。
+
+最终计划仍由既有输出语法和媒体限制独立校验。分析成功不保证编码成功；无测量结果也不等于optional output.none。AppState持有staging所有权，取消或代次失效的晚到成功只能清理，不能发布旧结果。这样两段执行的授权与产物边界仍在宿主，guest负责可复测的“测量到计划”业务。精确预算/失效规则见[安全reference](./security.md#媒体分析绑定与累计预算)。
 
 原生入口：[Wasm 执行器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/server_cpp/src/plugin_runtime.cpp)、[action 路由](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/server_cpp/src/dll_main.cpp)、[FFmpeg 计划校验](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/server_cpp/src/plugin_ffmpeg.cpp)、[后端客户端](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/backend_client.dart)、[应用执行整合](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/providers/app_state.dart)。
 

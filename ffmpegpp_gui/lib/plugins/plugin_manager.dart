@@ -4,7 +4,9 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'plugin_analysis.dart';
 import 'plugin_contributions.dart';
+import 'plugin_execution.dart';
 import 'plugin_icon_pack.dart';
 import 'plugin_language_pack.dart';
 import 'plugin_manifest.dart';
@@ -77,6 +79,35 @@ class PluginManager extends ChangeNotifier {
   bool _runtimeAvailable = true;
   bool _disposed = false;
   int _featureRequest = 0;
+  PluginExecutionCapabilities _executionCapabilities =
+      const PluginExecutionCapabilities();
+  final Map<String, Set<void Function()>> _analysisCancellations = {};
+
+  /// Backend/tool changes synchronously revoke every invocation's snapshot.
+  void setExecutionCapabilities(PluginExecutionCapabilities capabilities) {
+    if (pluginJsonEqual(
+      _executionCapabilities.toRequestHost(includeAnalysis: true),
+      capabilities.toRequestHost(includeAnalysis: true),
+    )) {
+      return;
+    }
+    _executionCapabilities = capabilities;
+    for (final id in _records.keys) {
+      _epochs[id] = (_epochs[id] ?? 0) + 1;
+      _cancelAnalyses(id);
+    }
+  }
+
+  void _cancelAnalyses(String id) {
+    for (final cancel
+        in _analysisCancellations[id]?.toList() ?? <void Function()>[]) {
+      try {
+        cancel();
+      } catch (_) {
+        /* Epoch revocation remains authoritative. */
+      }
+    }
+  }
 
   PluginManager({
     required this.root,
@@ -166,6 +197,8 @@ class PluginManager extends ChangeNotifier {
     Map<String, dynamic> values,
   ) {
     final patch = Map<String, dynamic>.of(values);
+    _epochs[pluginId] = generation(pluginId) + 1;
+    _cancelAnalyses(pluginId);
     return _mutate(() async {
       _requireInitialized();
       final record = _record(pluginId);
@@ -186,21 +219,24 @@ class PluginManager extends ChangeNotifier {
     });
   }
 
-  Future<Map<String, dynamic>> resetSettings(String pluginId) =>
-      _mutate(() async {
-        _requireInitialized();
-        final record = _record(pluginId);
-        final settings = _settingsValues(_manifest(record), const {});
-        final next = Map<String, PluginStoredRecord>.of(_records);
-        next[pluginId] = _copy(
-          record,
-          enabled: record.enabled,
-          settings: settings,
-          lastError: record.lastError,
-        );
-        await _commit(next);
-        return settings;
-      });
+  Future<Map<String, dynamic>> resetSettings(String pluginId) {
+    _epochs[pluginId] = generation(pluginId) + 1;
+    _cancelAnalyses(pluginId);
+    return _mutate(() async {
+      _requireInitialized();
+      final record = _record(pluginId);
+      final settings = _settingsValues(_manifest(record), const {});
+      final next = Map<String, PluginStoredRecord>.of(_records);
+      next[pluginId] = _copy(
+        record,
+        enabled: record.enabled,
+        settings: settings,
+        lastError: record.lastError,
+      );
+      await _commit(next);
+      return settings;
+    });
+  }
 
   /// Reads a member of the selected immutable package, never an arbitrary path.
   Future<Uint8List> readPackageAsset(
@@ -602,6 +638,7 @@ class PluginManager extends ChangeNotifier {
     String entry,
     Map<String, dynamic> request, {
     bool Function()? isCancelled,
+    PluginAnalysisContext? analysisContext,
   }) async {
     _requireInitialized();
     _requireFeature();
@@ -654,8 +691,26 @@ class PluginManager extends ChangeNotifier {
         );
       }
       _validateDependencies(pluginId, _records, requireVerified: true);
+      analysisContext?.checkActive();
     }
 
+    _validateRequiredCapabilities(manifest, executable: true);
+    final executionCapabilities = _executionCapabilities;
+    final boundAnalysis =
+        entry == 'Node_execute' &&
+            manifest.requiredCapabilities.contains(
+              pluginMediaAnalysisCapability,
+            )
+        ? analysisContext
+        : null;
+    if (entry == 'Node_execute' &&
+        manifest.requiredCapabilities.contains(pluginMediaAnalysisCapability) &&
+        boundAnalysis == null) {
+      throw const PluginException(
+        'Current input analysis binding is unavailable.',
+        code: 'capability_unavailable',
+      );
+    }
     final settingsSnapshot = _settingsValues(manifest, record.settings);
     final callerRequest = Map<String, dynamic>.of(request)..remove('settings');
     final baseRequest = _withHostLocale(_copyJson(callerRequest), hostLocale)
@@ -664,6 +719,20 @@ class PluginManager extends ChangeNotifier {
       ..remove('host_response');
     baseRequest['api_version'] = 1;
     baseRequest['plugin_id'] = pluginId;
+    // Replace runtime authority from internal state. Caller/saved JSON cannot
+    // supply capabilities or an analyzer binding, even on metadata entries.
+    final host = Map<String, dynamic>.from(baseRequest['host'] as Map)
+      ..remove('media_analysis');
+    if (entry == 'Node_execute') {
+      host.addAll(
+        executionCapabilities.toRequestHost(
+          includeAnalysis: boundAnalysis != null,
+        ),
+      );
+    } else {
+      host.addAll(PluginHostCapabilities.toJson());
+    }
+    baseRequest['host'] = host;
     if (entry == 'Node_execute' || entry == 'Node_editor_add') {
       final nodeId = baseRequest['node_id'];
       final definition = manifest.nodes
@@ -696,51 +765,78 @@ class PluginManager extends ChangeNotifier {
       }
     }
     final modulePath = await _modulePath(record, manifest, checkActive);
+    checkActive();
     final budget = PluginInvocationBudget(manifest.limits.timeMs);
-    var currentRequest = baseRequest;
-    while (true) {
-      budget.check(checkActive);
-      final response = await _invokeBounded(
-        modulePath,
-        entry,
-        currentRequest,
-        manifest.limits,
-        budget,
-        checkActive,
-      );
-      final hostRequest = response['host_request'];
-      if (hostRequest == null) {
-        if (entry == 'Node_editor_add') {
-          _validateEditorResponse(manifest, baseRequest['node_id'], response);
+    final cancelAnalysis = boundAnalysis?.cancel;
+    if (cancelAnalysis != null) {
+      (_analysisCancellations[pluginId] ??= {}).add(cancelAnalysis);
+    }
+    try {
+      var currentRequest = baseRequest;
+      while (true) {
+        if (boundAnalysis?.waitUntilResumed case final wait?) {
+          await wait(checkActive);
+          budget.check(checkActive);
         }
         budget.check(checkActive);
-        return response;
-      }
-      if (entry != 'Node_execute' ||
-          hostRequest is! Map<String, dynamic> ||
-          !response.containsKey('continuation') ||
-          response.keys.any(
-            (key) => key != 'host_request' && key != 'continuation',
-          )) {
-        throw const PluginException(
-          'Invalid or disallowed host continuation.',
-          code: 'invalid_host_request',
+        final response = await _invokeBounded(
+          modulePath,
+          entry,
+          currentRequest,
+          manifest.limits,
+          budget,
+          checkActive,
         );
+        final hostRequest = response['host_request'];
+        if (hostRequest == null) {
+          if (entry == 'Node_editor_add') {
+            _validateEditorResponse(manifest, baseRequest['node_id'], response);
+          }
+          budget.check(checkActive);
+          return response;
+        }
+        if (entry != 'Node_execute' ||
+            hostRequest is! Map<String, dynamic> ||
+            !response.containsKey('continuation') ||
+            response.keys.any(
+              (key) => key != 'host_request' && key != 'continuation',
+            )) {
+          throw const PluginException(
+            'Invalid or disallowed host continuation.',
+            code: 'invalid_host_request',
+          );
+        }
+        final hostResponse = hostRequest['method'] == 'media.analyze'
+            ? await const PluginAnalysisHost().execute(
+                request: hostRequest,
+                continuation: response['continuation'],
+                capabilities: executionCapabilities.analysis,
+                context: boundAnalysis,
+                budget: budget,
+                checkActive: checkActive,
+              )
+            : await _host.execute(
+                pluginId,
+                hostRequest,
+                manifest.permissions,
+                record.grantedPermissions,
+                budget,
+                checkActive,
+              );
+        budget.check(checkActive);
+        currentRequest = {
+          ...baseRequest,
+          'continuation': response['continuation'],
+          'host_response': hostResponse,
+        };
       }
-      final hostResponse = await _host.execute(
-        pluginId,
-        hostRequest,
-        manifest.permissions,
-        record.grantedPermissions,
-        budget,
-        checkActive,
-      );
-      budget.check(checkActive);
-      currentRequest = {
-        ...baseRequest,
-        'continuation': response['continuation'],
-        'host_response': hostResponse,
-      };
+    } finally {
+      if (cancelAnalysis != null) {
+        _analysisCancellations[pluginId]?.remove(cancelAnalysis);
+        if (_analysisCancellations[pluginId]?.isEmpty == true) {
+          _analysisCancellations.remove(pluginId);
+        }
+      }
     }
   }
 
@@ -908,7 +1004,7 @@ class PluginManager extends ChangeNotifier {
   ) async {
     final manifest = _manifest(record);
     _validateContributions(manifest);
-    _validateRequiredCapabilities(manifest);
+    _validateRequiredCapabilities(manifest, executable: true);
     if (!manifest.supportsAppVersion(appVersion)) {
       throw PluginException(
         'Plugin requires application version ${manifest.appVersion}.',
@@ -1185,6 +1281,7 @@ class PluginManager extends ChangeNotifier {
       }
       previous[id] = (epoch, wasVerified, version);
       _epochs[id] = epoch;
+      _cancelAnalyses(id);
     }
     return previous;
   }
@@ -1387,11 +1484,17 @@ class PluginManager extends ChangeNotifier {
     return Map.unmodifiable(result);
   }
 
-  static void _validateRequiredCapabilities(PluginManifest manifest) {
+  void _validateRequiredCapabilities(
+    PluginManifest manifest, {
+    bool executable = false,
+  }) {
     final missing = manifest.requiredCapabilities
         .where(
           (capability) =>
-              !PluginHostCapabilities.supported.contains(capability),
+              !pluginSupportedCapabilities.contains(capability) ||
+              (executable &&
+                  capability == pluginMediaAnalysisCapability &&
+                  _executionCapabilities.analysis == null),
         )
         .toList();
     if (missing.isNotEmpty) {

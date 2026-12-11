@@ -12,6 +12,7 @@ SCHEMAS = {
     "schema/manifest.schema.json": "plugin-manifest.schema.json",
     "schema/request.schema.json": "plugin-request.schema.json",
     "schema/node-execute-response.schema.json": "plugin-node-execute-response.schema.json",
+    "schema/media-analysis.schema.json": "plugin-media-analysis.schema.json",
     "schema/theme.schema.json": "theme.schema.json",
     "schema/ai-config.schema.json": "ai-config.schema.json",
     "schema/language.schema.json": "language.schema.json",
@@ -21,6 +22,7 @@ SCHEMAS = {
 FILES = [
     "README.md", "LICENSE", "include/ffmpegpp_plugin.h",
     "include/ffmpegpp_json.h", "include/ffmpegpp_ffmpeg.h",
+    "include/ffmpegpp_media_analysis.h", "schema/media-analysis.schema.json",
     "schema/manifest.schema.json", "schema/request.schema.json",
     "schema/node-execute-response.schema.json",
     "schema/theme.schema.json", "schema/ai-config.schema.json",
@@ -33,12 +35,37 @@ FILES = [
     "examples/language-ja/manifest.json", "examples/language-zh-hant/manifest.json",
     "examples/agent-skills/manifest.json", "examples/icon-pack/manifest.json",
     "examples/icon-pack/make_icons.py",
-    "tests/test_data_packs.py", "tests/test_schemas.py",
+    "tests/test_data_packs.py", "tests/test_schemas.py", "tests/test_media_analysis.py",
     "examples/media-toolkit/README.md", "examples/media-toolkit/manifest.json",
     "examples/media-toolkit/build.json", "examples/media-toolkit/selftest.json",
     "examples/media-toolkit/plugin.cpp", "examples/media-toolkit/filters.c",
     "examples/media-toolkit/filters.h",
+    "examples/common/adaptive_media.h",
+    "examples/loudness-normalize/README.md", "examples/loudness-normalize/manifest.json",
+    "examples/loudness-normalize/plugin.c", "examples/loudness-normalize/selftest.json",
+    "examples/silence-trim/README.md", "examples/silence-trim/manifest.json",
+    "examples/silence-trim/plugin.c", "examples/silence-trim/selftest.json",
+    "examples/auto-crop/README.md", "examples/auto-crop/manifest.json",
+    "examples/auto-crop/plugin.c", "examples/auto-crop/selftest.json",
 ]
+
+
+def public_schema_bytes(source):
+    """Rewrite local references to public filenames, preserving offline lookup."""
+    names = {Path(name).name: target for name, target in SCHEMAS.items()}
+    def rewrite(value):
+        if isinstance(value, dict):
+            result = {key: rewrite(item) for key, item in value.items()}
+            if "$ref" in result:
+                filename, marker, fragment = result["$ref"].partition("#")
+                if filename in names:
+                    result["$ref"] = names[filename] + (marker + fragment if marker else "")
+            return result
+        if isinstance(value, list):
+            return [rewrite(item) for item in value]
+        return value
+    return (json.dumps(rewrite(json.loads((ROOT / source).read_text(encoding="utf-8"))),
+                       ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
 def synchronize(check=False):
@@ -47,7 +74,7 @@ def synchronize(check=False):
     if len(expected) != len(FILES) + 1:
         raise ValueError("flat SDK asset names collide")
     targets = {ASSETS / name: data for name, data in expected.items()}
-    targets.update({PUBLIC_SCHEMAS / target: (ROOT / source).read_bytes()
+    targets.update({PUBLIC_SCHEMAS / target: public_schema_bytes(source)
                     for source, target in SCHEMAS.items()})
     stale = [str(path.relative_to(ROOT.parent)) for path, data in targets.items()
              if not path.is_file() or path.read_bytes() != data]

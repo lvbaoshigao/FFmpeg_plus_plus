@@ -11,6 +11,7 @@ import 'package:uuid/uuid.dart';
 
 import '../models/models.dart';
 import '../platform/app_platform.dart';
+import '../plugins/plugin_analysis.dart';
 import '../plugins/plugin_execution.dart';
 import '../plugins/plugin_file_context.dart';
 import '../plugins/plugin_icon_pack.dart';
@@ -35,12 +36,27 @@ import '../services/pipeline_memory_budget.dart';
 import '../services/task_process_runner.dart';
 
 class AppState extends ChangeNotifier {
-  AppState() : _importCacheDirectoryForTest = null;
+  AppState() : _importCacheDirectoryForTest = null, _pluginBackendForTest = null;
+
+  /// Reuses the production node/probe/staging path with an isolated transport.
+  @visibleForTesting
+  AppState.forPluginTest({required PluginManager manager, required BackendClient backend,
+      PluginExecutionCapabilities capabilities = const PluginExecutionCapabilities()})
+      : _importCacheDirectoryForTest = null, _pluginBackendForTest = backend {
+    _plugins = manager;
+    _pluginExecutionCapabilities = capabilities;
+    manager.setExecutionCapabilities(capabilities);
+  }
+  final BackendClient? _pluginBackendForTest;
+
+  @visibleForTesting
+  Future<Map<String, dynamic>> runPluginCallForTest(TaskProcessRun run,
+      String taskId, Map<String, dynamic> call) => _runPluginCall(run, taskId, call);
 
   /// Exercises mobile import cleanup against an isolated test directory.
   @visibleForTesting
   AppState.forImportCleanupTest({required Directory cacheDirectory})
-    : _importCacheDirectoryForTest = cacheDirectory;
+    : _importCacheDirectoryForTest = cacheDirectory, _pluginBackendForTest = null;
 
   final Directory? _importCacheDirectoryForTest;
 
@@ -55,7 +71,7 @@ class AppState extends ChangeNotifier {
   late final NativeProcessManager pythonProcess = NativeProcessManager(
     trace: diagnosticTrace,
   );
-  late final BackendClient backend = _createBackend();
+  late final BackendClient backend = _pluginBackendForTest ?? _createBackend();
   PluginManager? _plugins;
   Directory? _pluginRoot;
   Future<void>? _pluginInitialization;
@@ -966,6 +982,7 @@ class AppState extends ChangeNotifier {
   Future<void> _disablePluginRuntime() async {
     _pluginExecutionCapabilities = const PluginExecutionCapabilities();
     final manager = _plugins;
+    manager?.setExecutionCapabilities(_pluginExecutionCapabilities);
     if (_disposed || manager == null) return;
     try {
       // setFeatureEnabled revokes catalog entries and invocation generations
@@ -1038,6 +1055,7 @@ class AppState extends ChangeNotifier {
       }
       _pluginExecutionCapabilities =
           PluginExecutionCapabilities.fromBackendResponse(capabilities);
+      manager.setExecutionCapabilities(_pluginExecutionCapabilities);
       await manager.setFeatureEnabled(true);
     } catch (error) {
       if (_pluginConfigurationIsCurrent(generation)) {
@@ -3331,7 +3349,9 @@ class AppState extends ChangeNotifier {
           }
           run.throwIfCancelled();
           // 成功即结束；否则还有重试次数就再跑一遍（参数未变，重跑是安全的）
-          if (resp['success'] == true || attempt >= call.retries) break;
+          // A plugin invocation owns cumulative budgets; never restart its guest
+          // automatically after a terminal invocation failure.
+          if (resp['success'] == true || attempt >= call.retries || call.action == '_plugin') break;
           stepTrace?.record(
             'pipeline.step.retry',
             details: {
@@ -4775,6 +4795,16 @@ class AppState extends ChangeNotifier {
     return v.clamp(lo, hi).toDouble();
   }
 
+  final Set<String> _pluginPausePending = {};
+  final Set<String> _pluginWaitingForResume = {};
+  final Set<Completer<void>> _pluginResumeWaiters = {};
+
+  void _wakePluginResumeWaiters() {
+    for (final waiter in _pluginResumeWaiters) {
+      if (!waiter.isCompleted) waiter.complete();
+    }
+  }
+
   Future<Map<String, dynamic>> _runPluginCall(
     TaskProcessRun run,
     String taskId,
@@ -4826,10 +4856,18 @@ class AppState extends ChangeNotifier {
       };
     }
     final pluginGeneration = manager.generation(pluginId);
+    final configurationGeneration = _pluginConfigurationGeneration;
+    final ownsRun = identical(_taskRuns[taskId], run);
+    final executionCapabilities = pluginExecutionCapabilities;
+    final supportsAnalysis = executionCapabilities.analysis != null &&
+        installed.manifest.requiredCapabilities.contains(pluginMediaAnalysisCapability);
+    PluginAnalysisInput? analysisInput;
     void ensurePluginGeneration() {
       run.throwIfCancelled();
       final latest = manager.plugin(pluginId);
-      if (!config.pluginsEnabled ||
+      if (_disposed || (ownsRun && !_ownsRun(taskId, run)) ||
+          configurationGeneration != _pluginConfigurationGeneration ||
+          !config.pluginsEnabled ||
           !manager.isActive(pluginId, generation: pluginGeneration) ||
           latest == null ||
           !latest.isNodeEnabled(pluginNodeId) ||
@@ -4843,6 +4881,47 @@ class AppState extends ChangeNotifier {
           'The plugin was disabled or changed before its result could be applied.',
           code: 'stale_invocation',
         );
+      }
+      analysisInput?.check();
+    }
+
+    Future<void> waitUntilResumed(void Function() check) async {
+      bool paused() => _pluginPausePending.contains(taskId) ||
+          _tasks.any((task) => task.id == taskId && task.status == TaskStatus.paused);
+      check();
+      while (paused()) {
+        _pluginWaitingForResume.add(taskId);
+        final resumed = Completer<void>();
+        void changed() {
+          if (!resumed.isCompleted) resumed.complete();
+        }
+        _pluginResumeWaiters.add(resumed);
+        final cancellation = run.onCancelled.listen((_) => changed());
+        addListener(changed);
+        // Manager epochs and input files can change without a UI notification,
+        // including after invoke has withdrawn its analysis cancel callback.
+        final monitor = Timer.periodic(const Duration(milliseconds: 20), (_) {
+          if (resumed.isCompleted) return;
+          try {
+            check();
+          } catch (error, stack) {
+            resumed.completeError(error, stack);
+          }
+        });
+        // Subscribe before rechecking so resume/termination has no async gap.
+        try {
+          check();
+          if (paused()) {
+            await resumed.future;
+            check();
+          }
+        } finally {
+          monitor.cancel();
+          removeListener(changed);
+          _pluginResumeWaiters.remove(resumed);
+          _pluginWaitingForResume.remove(taskId);
+          await cancellation.cancel();
+        }
       }
     }
 
@@ -4866,6 +4945,9 @@ class AppState extends ChangeNotifier {
           'Plugin node is missing its host-managed media chain.',
         );
       }
+      if (supportsAnalysis) {
+        analysisInput = PluginAnalysisInput.capture(input);
+      }
       final fileContext = await PluginFileContext.forExecution(
         sourcePath: _runInputs[run]?.inputPath ?? input,
         inputPath: input,
@@ -4880,6 +4962,7 @@ class AppState extends ChangeNotifier {
         output: output,
         execute: execute,
         checkActive: ensurePluginGeneration,
+        waitUntilResumed: waitUntilResumed,
       );
       final normalizedValues = definition.validateValues(
         Map<String, dynamic>.from(values),
@@ -4893,9 +4976,43 @@ class AppState extends ChangeNotifier {
         'media_type': mediaType,
         'input_media_type': mediaType,
         'output_media_type': outputMediaType,
-        'host': pluginExecutionCapabilities.toRequestHost(),
+        'host': executionCapabilities.toRequestHost(),
         'file_context': fileContext.toJson(),
-      }, isCancelled: () => run.isCancelled);
+      }, isCancelled: () => run.isCancelled,
+        analysisContext: !supportsAnalysis || !backend.isAvailable
+            ? null : PluginAnalysisContext(
+                taskId: taskId,
+                inputType: mediaType,
+                checkActive: ensurePluginGeneration,
+                waitUntilResumed: waitUntilResumed,
+                cancel: () {
+                  backend.cancel([taskId]);
+                  // Wake a retained paused result so its terminal check can
+                  // detach listeners immediately after deadline or revocation.
+                  _wakePluginResumeWaiters();
+                },
+                analyze: (analysis, timeout) async {
+                  ensurePluginGeneration();
+                  if (!backend.isAvailable) {
+                    throw const PluginException('Analysis backend is unavailable.', code: 'host_timeout');
+                  }
+                  final reply = await backend.pluginAnalyze(taskId,
+                    input: analysisInput!.canonicalPath,
+                    inputType: mediaType, analysis: analysis, timeout: timeout);
+                  ensurePluginGeneration();
+                  if (reply['error_code'] == 'analysis_unsupported') {
+                    // Tool support changed: revoke this run before re-probing.
+                    _pluginConfigurationGeneration++;
+                    _pluginExecutionCapabilities = const PluginExecutionCapabilities();
+                    manager.setExecutionCapabilities(_pluginExecutionCapabilities);
+                    unawaited(_configurePluginRuntimeRoot());
+                  }
+                  return reply;
+                },
+              ),
+      );
+      ensurePluginGeneration();
+      await waitUntilResumed(ensurePluginGeneration);
       ensurePluginGeneration();
       if (result.containsKey('error')) {
         final message = result['error'];
@@ -4931,7 +5048,7 @@ class AppState extends ChangeNotifier {
             (staged) => _runFileCopy({'input': input, 'output': staged}),
           );
         case 'ffmpeg.execute':
-          final arguments = pluginExecutionCapabilities.validateFfmpegResult(
+          final arguments = executionCapabilities.validateFfmpegResult(
             result,
           );
           return await _runPluginFfmpeg(
@@ -4942,6 +5059,7 @@ class AppState extends ChangeNotifier {
             inputType: mediaType,
             outputType: definition.outputType,
             checkActive: ensurePluginGeneration,
+            waitUntilResumed: waitUntilResumed,
           );
         case 'audio.volume':
           final amount = (result['decibels'] as num?)?.toDouble();
@@ -5024,7 +5142,7 @@ class AppState extends ChangeNotifier {
     String path, {
     required String taskId,
   }) async {
-    if (!pythonProcess.isRunning) return null;
+    if (!backend.isAvailable) return null;
     // Keep the probe in this task's cancellation identity, including source
     // metadata. The native auxiliary worker still enforces its 240s wall limit.
     return backend.probeForTask(taskId, path);
@@ -5038,10 +5156,12 @@ class AppState extends ChangeNotifier {
     required String inputType,
     required String outputType,
     required void Function() checkActive,
+    required Future<void> Function(void Function()) waitUntilResumed,
   }) => _runPluginOperation(
     input: input,
     output: output,
     checkActive: checkActive,
+    waitUntilResumed: waitUntilResumed,
     execute: (staged) => backend.pluginFfmpeg(
       taskId,
       input: input,
@@ -5058,7 +5178,10 @@ class AppState extends ChangeNotifier {
     required String output,
     required Future<Map<String, dynamic>> Function(String) execute,
     required void Function() checkActive,
+    required Future<void> Function(void Function()) waitUntilResumed,
   }) async {
+    checkActive();
+    await waitUntilResumed(checkActive);
     checkActive();
     final requestedTarget = File(output);
     var target = requestedTarget;
@@ -5097,7 +5220,11 @@ class AppState extends ChangeNotifier {
       final staged = File(
         '${workspace.path}${Platform.pathSeparator}${target.uri.pathSegments.last}',
       );
+      await waitUntilResumed(checkActive);
+      checkActive();
       final response = await execute(staged.path);
+      checkActive();
+      await waitUntilResumed(checkActive);
       checkActive();
       if (response['success'] != true) return response;
       if (FileSystemEntity.typeSync(staged.path, followLinks: false) !=
@@ -5434,6 +5561,7 @@ class AppState extends ChangeNotifier {
       pause ? 'task.pause' : 'task.resume',
       details: {'taskOpId': _taskTraces[_taskRuns[taskId]]?.id},
     );
+    if (pause) _pluginPausePending.add(taskId);
     try {
       final changed = await _applyTaskPausedState(taskId, pause);
       span?.finish(
@@ -5444,6 +5572,9 @@ class AppState extends ChangeNotifier {
     } catch (error) {
       span?.finish(success: false, error: error);
       rethrow;
+    } finally {
+      _pluginPausePending.remove(taskId);
+      _safeNotify();
     }
   }
 
@@ -5496,10 +5627,12 @@ class AppState extends ChangeNotifier {
   }) async {
     final override = pauseSignalForTest;
     if (override != null) return override(taskId, pause);
-    var signaled = false;
+    // A genuinely paused worker may have delivered its final bounded reply.
+    // Resuming that retained result releases the next guest/output step.
+    var signaled = !pause && _pluginWaitingForResume.contains(taskId);
     // 1) Dart 侧直接启动的 ffmpeg（提音频 / 视频裁剪 / 帧提取等走 dart:io Process）
     final run = _taskRuns[taskId];
-    if (run != null) signaled = pause ? run.pause() : run.resume();
+    if (run != null) signaled = (pause ? run.pause() : run.resume()) || signaled;
     // 2) C++ 后端里的 ffmpeg 子进程。只有该任务的请求确实还在后端执行时才发信号：
     //    否则后端只是给一个空 id 记个暂停标记，UI 却显示「已暂停」—— 假暂停。
     if (backend.isTaskRunning(taskId) && pythonProcess.isRunning) {
@@ -5687,13 +5820,21 @@ class AppState extends ChangeNotifier {
   Future<void> updateConfig(AppConfig Function(AppConfig) f) async {
     if (_disposed) return;
     var pluginsChanged = false;
+    var pluginToolsChanged = false;
     var iconPackChanged = false;
     Future<void>? pluginSuspension;
     await configService.update((current) {
       final pluginsWereEnabled = current.pluginsEnabled;
+      final previousTools = (current.ffmpegPath, current.ffprobePath);
       final previousIconPack = current.iconPackId;
       final wasGlassAutoTuned = current.glassAutoTuned;
       final updated = f(current);
+      if (previousTools != (updated.ffmpegPath, updated.ffprobePath)) {
+        pluginToolsChanged = true;
+        _pluginConfigurationGeneration++;
+        _pluginExecutionCapabilities = const PluginExecutionCapabilities();
+        _plugins?.setExecutionCapabilities(_pluginExecutionCapabilities);
+      }
       iconPackChanged = previousIconPack != updated.iconPackId;
       // The startup software-GPU fallback predates presets. Keep that one-time
       // downgrade as a complete opaque appearance instead of a mixed theme.
@@ -5755,7 +5896,10 @@ class AppState extends ChangeNotifier {
     } else {
       IslandProgress.syncQueueIdle(false);
     }
-    if (pluginsChanged) await _configurePluginRuntimeRoot();
+    if (pluginToolsChanged) {
+      await backend.setPaths(ffmpeg: config.ffmpegPath, ffprobe: config.ffprobePath);
+    }
+    if (pluginsChanged || pluginToolsChanged) await _configurePluginRuntimeRoot();
     if (iconPackChanged) await _refreshPluginIcons();
     _safeNotify();
   }
@@ -5801,6 +5945,9 @@ class AppState extends ChangeNotifier {
 
   Future<Map<String, dynamic>> _recheckEnvInternal(int generation) async {
     addLog('检测 FFmpeg 环境...', category: 'info');
+    _pluginConfigurationGeneration++;
+    _pluginExecutionCapabilities = const PluginExecutionCapabilities();
+    _plugins?.setExecutionCapabilities(_pluginExecutionCapabilities);
     _invalidateBinCache();
     await backend.setPaths(
       ffmpeg: config.ffmpegPath,
@@ -5810,6 +5957,8 @@ class AppState extends ChangeNotifier {
       return {'success': false};
     }
     final env = await backend.checkEnv();
+    if (_disposed || generation != _environmentCheckGeneration) return env;
+    await _configurePluginRuntimeRoot();
     if (_disposed || generation != _environmentCheckGeneration) return env;
     _envOk =
         env['success'] == true && (env['data']?['all_ok'] as bool? ?? false);
@@ -7362,6 +7511,7 @@ class AppState extends ChangeNotifier {
       run.cancel();
     }
     _disposed = true; // [FIX S-6] 之后所有 _safeNotify 直接短路
+    _wakePluginResumeWaiters();
     FluidCloudProgress.syncQueueIdle(false);
     IslandProgress.syncQueueIdle(false);
     diagnosticTrace.dispose();
