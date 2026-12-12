@@ -1,0 +1,11 @@
+add_library(ffmpegpp_library library_panel.cpp library_panel.hpp)
+target_include_directories(ffmpegpp_library PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(ffmpegpp_library PUBLIC ffmpegpp_model Qt6::Widgets Qt6::Gui)
+target_compile_features(ffmpegpp_library PUBLIC cxx_std_20)
+
+if(BUILD_TESTING)
+    add_executable(ffmpegpp_library_tests library_panel_test.cpp)
+    target_link_libraries(ffmpegpp_library_tests PRIVATE ffmpegpp_library ffmpegpp_commands Qt6::Test)
+    target_compile_features(ffmpegpp_library_tests PRIVATE cxx_std_20)
+    ffmpegpp_add_test(library panel ffmpegpp_library_tests)
+endif()

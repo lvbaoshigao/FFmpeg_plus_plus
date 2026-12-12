@@ -14,6 +14,16 @@ struct ProcessResult {
     std::string stdout_output;
     std::string stderr_output;
     bool output_truncated = false;  // 累积输出超过 max_output_bytes 时置 true
+    size_t output_bytes = 0;       // stdout + stderr bytes, including streaming records
+};
+
+// Optional limits for streaming analysis. Callbacks consume bounded chunks; no
+// raw log needs to be retained. Both streams share max_total_bytes.
+struct ProcessStreamLimits {
+    size_t max_total_bytes = 16 * 1024 * 1024;
+    size_t max_line_bytes = 8192;
+    size_t max_stdout_bytes = 16384;
+    std::function<void(const char*, size_t)> on_stdout;
 };
 
 // 子进程 stdout/stderr 累积上限。超过此值认为子进程失控（典型情况：
@@ -38,7 +48,8 @@ public:
         const std::vector<std::string>& cmd,
         std::function<void(const std::string& line)> on_stderr_line,
         std::function<bool()> isCancelled,
-        int timeout_sec = 0);
+        int timeout_sec = 0,
+        const ProcessStreamLimits* stream_limits = nullptr);
 
     /// Per-task cooperative pause state. The worker records the task id it is
     /// executing; pause/resume actions only flip entries in this set.
@@ -53,6 +64,7 @@ public:
     /// Drop every pause flag (global cancel / shutdown). Kept as a separate call
     /// because callers cannot enumerate the internal set.
     static void clearAllPaused();
+    static bool isCurrentTaskPaused();
 
 #ifdef _WIN32
     static std::wstring utf8ToWide(const std::string& s);

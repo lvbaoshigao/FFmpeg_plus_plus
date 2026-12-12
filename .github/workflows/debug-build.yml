@@ -1,21 +1,9 @@
-name: Debug Build (Manual)
-
-# 手动触发的调试构建：不发布 Release，只生成可下载产物（artifact）。
-# 适合在发布前快速验证某个目标平台 / 某个版本能否编译通过，或给测试人员分发调试包。
-#
-# 用法：Actions → 「Debug Build (Manual)」→ Run workflow
-#   target   —— 要编译的平台（Windows / Linux x64 / Linux ARM64 / macOS / Android）
-#   version  —— 版本标签（用于产物命名，仅作标记；实际版本取自检出的 ref/仓库代码）
-#   ref      —— 要检出的 git 分支或 tag（留空构建页面所选分支的本次提交）
-#
-# 每个平台用 `if` 判断 inputs.target，仅运行被选中的那个 job；
-# 产物一律上传为 artifact（artifact 保留期内可下载），不触碰 Release。
-
+name: Desktop Build (Manual)
 on:
   workflow_dispatch:
     inputs:
       target:
-        description: '要编译的平台'
+        description: Desktop target
         required: true
         type: choice
         options:
@@ -23,567 +11,123 @@ on:
           - linux-x64
           - linux-arm64
           - macos
-          - android
       version:
-        description: '版本标签（仅用于产物命名，如 6.0.0-beta2）'
-        required: false
-        default: '6.0.0-beta3'
+        description: Artifact version label
+        required: true
+        default: 6.0.0-beta3
         type: string
       ref:
-        description: '要检出的 git 分支或 tag（留空构建上方所选分支的本次提交）'
-        required: false
-        default: ''
+        description: Source branch/tag; empty uses the selected commit
+        default: ""
         type: string
-
 permissions:
   contents: read
-
-env:
-  VER: ${{ inputs.version }}
-  # 锁定 Flutter 版本，与 build-release.yml 保持一致（理由见那边）。
-  FLUTTER_VERSION: '3.50.0'
-
-# 同一平台、同一源码分支重复触发时取消上一次；不同 ref 的构建互不取消。
 concurrency:
   group: ${{ github.workflow }}-${{ inputs.target }}-${{ inputs.ref || github.ref }}
   cancel-in-progress: true
-
 jobs:
-  # ══════════════════════════════════════════
-  # Windows x86_64
-  # ══════════════════════════════════════════
-  debug-windows:
-    if: inputs.target == 'windows'
-    runs-on: windows-latest
-    timeout-minutes: 45
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.target == 'windows' && '[{"target":"windows","os":"windows-latest","host":"windows","qtArch":"win64_msvc2022_64","desktop":"windows","baseline":"host"}]' || inputs.target == 'linux-x64' && '[{"target":"linux-x64","os":"ubuntu-22.04","host":"linux","qtArch":"linux_gcc_64","desktop":"linux","baseline":"22.04"}]' || inputs.target == 'linux-arm64' && '[{"target":"linux-arm64","os":"ubuntu-24.04-arm","host":"linux_arm64","qtArch":"linux_gcc_arm64","desktop":"linux","baseline":"24.04"}]' || inputs.target == 'macos' && '[{"target":"macos","os":"macos-latest","host":"mac","qtArch":"clang_64","desktop":"macos","baseline":"host"}]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.ref || github.sha }}
-
-      - name: Report backend build source
-        shell: pwsh
-        env:
-          BACKEND_REQUESTED_REF: ${{ inputs.ref || github.sha }}
-          BACKEND_WORKFLOW_REF: ${{ github.workflow_ref }}
-        run: |
-          Write-Host "Workflow: $env:BACKEND_WORKFLOW_REF"
-          Write-Host "Requested source: $env:BACKEND_REQUESTED_REF"
-          git log -1 --format="Backend source: %H %s"
-          if ($LASTEXITCODE -ne 0) { throw "Cannot identify backend source commit" }
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          cache: true
-          pub-cache: true
-
-      - name: Setup MSVC
-        id: msvc
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |-
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ clang lld nodejs python3 ffmpeg libgl1-mesa-dev libxkbcommon-dev libxcb-cursor0 libxcb-xkb1 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-randr0 libxcb-render-util0
+      - name: Set up MSVC
+        if: runner.os == 'Windows'
         shell: pwsh
         run: ./build/windows/setup_msvc.ps1
-
-      # CMake records absolute compiler/SDK paths. A cache may only be restored
-      # when the runner toolchain and checkout root match exactly.
-      - name: Cache C++ backend build
-        uses: actions/cache@v5
-        with:
-          path: server_cpp/build_win
-          key: ${{ runner.os }}-${{ runner.arch }}-cpp-v3-${{ steps.msvc.outputs.compiler-fingerprint }}-${{ hashFiles('server_cpp/CMakeLists.txt', 'server_cpp/runtime/CMakeLists.txt', 'build/windows/setup_msvc.ps1', 'build/windows/build_backend.ps1') }}
-
-      - name: Build C++ backend (ffmpegpp.dll)
+      - name: Install Windows media tools
+        if: runner.os == 'Windows'
         shell: pwsh
-        run: ./build/windows/build_backend.ps1 -CMakeArguments @('-DFFMPEGPP_ENABLE_PLUGINS=ON', '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON')
-
-      - name: Report failed backend compiler command
-        if: failure()
-        shell: pwsh
-        run: |
-          $database = "server_cpp/build_win/compile_commands.json"
-          if (Test-Path -LiteralPath $database) {
-            $commands = Get-Content -LiteralPath $database -Raw | ConvertFrom-Json
-            $commands | Where-Object { $_.file -like "*plugin_runtime.cpp" } | ForEach-Object { $_.command }
+        run: |-
+          choco install ffmpeg -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "FFmpeg installation failed: $LASTEXITCODE" }
+          $llvm = Join-Path $env:ProgramFiles 'LLVM/bin'
+          foreach ($tool in @('clang.exe', 'wasm-ld.exe')) {
+            if (-not (Test-Path (Join-Path $llvm $tool))) { throw "LLVM tool is missing: $tool" }
           }
-
-      - name: Build Flutter GUI
-        run: |
-          cd ffmpegpp_gui
-          flutter pub get
-          flutter build windows --release --no-pub
-
-      - name: Copy backend DLL to bundle
-        run: |
-          copy server_cpp\build_win\ffmpegpp.dll ffmpegpp_gui\build\windows\x64\runner\Release\ffmpegpp.dll
-        shell: cmd
-
-      - name: Pack portable bundle
-        run: |
-          tar -czf "FFmpeg++_v$($env:VER)_windows-x64_portable.tar.gz" -C "ffmpegpp_gui/build/windows/x64/runner/Release" .
+          $llvm | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Install macOS media and WASM tools
+        if: runner.os == 'macOS'
+        run: |-
+          brew install ffmpeg llvm@18
+          echo "$(brew --prefix llvm@18)/bin" >> "$GITHUB_PATH"
+          echo "CLANG=$(brew --prefix llvm@18)/bin/clang" >> "$GITHUB_ENV"
+      - name: Install Qt 6.8.2
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.8.2
+          host: ${{ matrix.host }}
+          arch: ${{ matrix.qtArch }}
+          cache: true
+      - name: Build, test and install Qt desktop
+        shell: bash
+        env:
+          FFMPEGPP_DESKTOP_BUILD_DIR: ${{ format('{0}/.qt-build/continue-ci', github.workspace) }}
+          FFMPEGPP_DESKTOP_STAGE: ${{ format('{0}/qt-stage', github.workspace) }}
+          FFMPEGPP_DESKTOP_EVIDENCE: ${{ format('{0}/artifacts/qt-ci/{1}', github.workspace, matrix.target) }}
+          FFMPEGPP_LINUX_ABI_BASELINE: ${{ matrix.baseline }}
+        run: bash build/build_desktop.sh "${{ matrix.desktop }}"
+      - name: Package Linux deb and verify extracted installation
+        if: runner.os == 'Linux'
+        env:
+          PACKAGE_VERSION: ${{ inputs.version }}
+        run: |-
+          python3 build/linux/build_deb.py --bundle qt-stage --version "$PACKAGE_VERSION" --arch "${{ matrix.target == 'linux-x64' && 'x64' || 'arm64' }}" --output "ffmpegpp_${PACKAGE_VERSION}_${{ matrix.target }}.deb" --icon make/FFmpeg++.png
+          dpkg-deb --extract "ffmpegpp_${PACKAGE_VERSION}_${{ matrix.target }}.deb" package-check
+          python3 build/linux/check_bundle.py --bundle package-check/opt/ffmpegpp --arch "${{ matrix.target == 'linux-x64' && 'x64' || 'arm64' }}" --baseline "${{ matrix.baseline }}" --smoke
+      - name: Package Windows installer
+        if: runner.os == 'Windows'
         shell: pwsh
         env:
-          VER: ${{ inputs.version }}
-
-      - name: Build Inno Setup installer
-        run: |
-          # 镜像通常已预装 Inno Setup 6，仅缺失时才 choco（省 30~60s）
+          PACKAGE_VERSION: ${{ inputs.version }}
+        run: |-
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
-            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed: $LASTEXITCODE" }
           }
-          $langDir = "C:\Program Files (x86)\Inno Setup 6\Languages"
-          Copy-Item "make\ChineseSimplified.isl" "$langDir\ChineseSimplified.isl" -Force
-          Copy-Item "make\ChineseTraditional.isl" "$langDir\ChineseTraditional.isl" -Force
-          New-Item -ItemType Directory -Force -Path build
-          Copy-Item -Path "ffmpegpp_gui/build/windows/x64/runner/Release/*" -Destination build -Recurse -Force
-          & $iscc "/DMyAppVersion=$env:VER" make\setup.iss
-          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
-        shell: pwsh
+          if (-not (Test-Path $iscc)) { throw "Inno Setup compiler is missing: $iscc" }
+          Copy-Item make/ChineseSimplified.isl "${env:ProgramFiles(x86)}\Inno Setup 6\Languages\ChineseSimplified.isl" -Force
+          Copy-Item make/ChineseTraditional.isl "${env:ProgramFiles(x86)}\Inno Setup 6\Languages\ChineseTraditional.isl" -Force
+          & $iscc "/DMyAppVersion=$env:PACKAGE_VERSION" "/DSourceRoot=$((Resolve-Path qt-stage).Path)" make/setup.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed: $LASTEXITCODE" }
+      - name: Package macOS DMG
+        if: runner.os == 'macOS'
         env:
-          VER: ${{ inputs.version }}
-
-      - name: Upload Windows debug artifacts
-        uses: actions/upload-artifact@v6
-        with:
-          compression-level: 0
-          retention-days: 7
-          name: windows-x64
-          path: |
-            FFmpeg++_v*_windows-x64_portable.tar.gz
-            dist/FFmpeg++_v*_setup.exe
-          if-no-files-found: error
-
-  # ══════════════════════════════════════════
-  # Linux x86_64
-  # Build on the oldest supported ABI baseline; keep this aligned with
-  # build-release.yml so debug artifacts also work on Ubuntu 22.04.
-  # ══════════════════════════════════════════
-  debug-linux-x64:
-    if: inputs.target == 'linux-x64'
-    runs-on: ubuntu-22.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-
-      # The 22.04 runner has LLVM 14 unwinder headers via libc++-dev, which
-      # break GStreamer's libunwind-dev dependency. Request libunwind-dev
-      # explicitly so apt can replace the conflicting development packages.
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake g++ libgtk-3-dev pkg-config ninja-build \
-            libsecret-1-dev libmpv-dev libunwind-dev \
-            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          cache: true
-          pub-cache: true
-
-      # Flutter 的 Linux CMake 工程负责构建并安装 C++ 后端。
-      - name: Build Flutter GUI
-        run: |
-          cd ffmpegpp_gui
-          flutter pub get
-          flutter build linux --release --no-pub
-
-      - name: Assemble portable bundle
-        run: |
-          mkdir -p output
-          cp -r ffmpegpp_gui/build/linux/x64/release/bundle/* output/
-          test -f output/lib/libffmpegpp.so
-          python3 build/linux/check_bundle.py --bundle output --arch x64 --smoke
-          tar -czf "FFmpeg++_v${VER}_linux-x64_portable.tar.gz" -C output .
-        env:
-          VER: ${{ inputs.version }}
-
-      - name: Build .deb package
-        run: |
-          python3 build/linux/build_deb.py --bundle output --version "${VER}" --arch x64 --output "ffmpegpp_${VER}_amd64.deb" --icon make/FFmpeg++.png
-          dpkg-deb --info "ffmpegpp_${VER}_amd64.deb" | grep -E '^( Depends| Recommends):'
-          rm -rf package-check && dpkg-deb --extract "ffmpegpp_${VER}_amd64.deb" package-check
-          python3 build/linux/check_bundle.py --bundle package-check/opt/ffmpegpp --arch x64 --smoke
-
-        env:
-          VER: ${{ inputs.version }}
-
-      - name: Upload Linux x64 debug artifacts
-        uses: actions/upload-artifact@v6
-        with:
-          compression-level: 0
-          retention-days: 7
-          name: linux-x64
-          path: |
-            FFmpeg++_v*_linux-x64_portable.tar.gz
-            ffmpegpp_*_amd64.deb
-          if-no-files-found: error
-
-  # ══════════════════════════════════════════
-  # Linux ARM64
-  # ══════════════════════════════════════════
-  debug-linux-arm64:
-    if: inputs.target == 'linux-arm64'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake g++ libgtk-3-dev pkg-config ninja-build clang curl git unzip xz-utils \
-            libsecret-1-dev libmpv-dev \
-            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good
-
-      # ── 安装 Flutter（原生 arm64 SDK）─────────────────────────────────
-      # subosito/flutter-action 在 aarch64 runner 上装不了 SDK：它依赖的
-      # releases_linux.json 清单里只有 dart_sdk_arch=x64 的条目
-      # （官方 release 通道从未发布 Linux arm64 归档），而 action 按
-      # RUNNER_ARCH=ARM64 自动取架构做过滤 → `any` 解析结果为空 →
-      # "Unable to determine Flutter version for channel: stable
-      #  version: any architecture: arm64"。
-      # 但 Flutter 官方**有** arm64 宿主引擎产物
-      # （flutter_infra_release/flutter/<engine>/linux-arm64/artifacts.zip，
-      # 3.50.0 已核实存在），所以像本地一样 clone 仓库、让工具自举下载
-      # 宿主产物再 precache，即可得到原生 arm64 SDK。
-      # SDK 按版本号缓存：精确命中时直接复用整个 SDK（免拉 1GB+ 仓库）；
-      # stable 发新版时改 workflow 级 FLUTTER_VERSION 即切换。
-      - name: Cache Flutter SDK (arm64)
-        uses: actions/cache@v5
-        with:
-          path: ${{ runner.temp }}/flutter
-          key: flutter-sdk-${{ env.FLUTTER_VERSION }}-linux-arm64-v1
-
-      - name: Install Flutter ${{ env.FLUTTER_VERSION }} (native arm64)
-        run: |
-          set -euo pipefail
-          # GITHUB_PATH 只对「后续步骤」生效、不改当前 shell 的 PATH，
-          # 本步骤内调用 flutter 必须先 export，否则 command not found
-          export PATH="${RUNNER_TEMP}/flutter/bin:${PATH}"
-          if [ ! -x "${RUNNER_TEMP}/flutter/bin/flutter" ]; then
-            # 缓存 miss / 上次部分克隆可能留下空目录，先清掉，
-            # 否则 git clone 会拒绝写入非空目录
-            rm -rf "${RUNNER_TEMP}/flutter"
-            git clone https://github.com/flutter/flutter.git \
-              --branch "${FLUTTER_VERSION}" --depth 1 "${RUNNER_TEMP}/flutter"
+          PACKAGE_VERSION: ${{ inputs.version }}
+        run: |-
+          mkdir -p dmg-staging
+          ditto "qt-stage/FFmpeg++.app" "dmg-staging/FFmpeg++.app"
+          ln -s /Applications dmg-staging/Applications
+          hdiutil create -volname "FFmpeg++" -srcfolder dmg-staging -ov -format UDZO "FFmpeg++_${PACKAGE_VERSION}_macOS.dmg"
+      - name: Pack portable Qt installation
+        shell: bash
+        run: |-
+          if [ "${{ matrix.desktop }}" = macos ]; then
+            tar -czf desktop-bundle.tar.gz -C qt-stage FFmpeg++.app
+          else
+            tar -czf desktop-bundle.tar.gz -C qt-stage .
           fi
-          # 写入 GITHUB_PATH，后续步骤（flutter pub get / build）才能找到命令
-          echo "${RUNNER_TEMP}/flutter/bin" >> "${GITHUB_PATH}"
-          # 首次运行工具会自动下载 arm64 Dart SDK + 宿主产物；
-          # precache --linux 再补齐 linux 目标产物（embedder/gtk），
-          # 让构建阶段不再走网、全部产物进缓存。
-          flutter config --no-analytics
-          flutter --version
-          flutter precache --linux
-
-      # pub 缓存与 SDK 缓存分开：key 含 pubspec.lock 哈希（lock 变化自动换），
-      # 不能并进 SDK 的 key —— 否则 pubspec 一动就要重建 1GB+ 的 SDK 缓存。
-      - name: Cache pub cache (arm64)
-        uses: actions/cache@v5
-        with:
-          path: ~/.pub-cache
-          key: flutter-pub-${{ env.FLUTTER_VERSION }}-linux-arm64-${{ hashFiles('ffmpegpp_gui/pubspec.lock') }}
-          restore-keys: |
-            flutter-pub-${{ env.FLUTTER_VERSION }}-linux-arm64-
-
-      # Flutter 的 Linux CMake 工程负责构建并安装 C++ 后端。
-      - name: Build Flutter GUI
-        run: |
-          cd ffmpegpp_gui
-          flutter pub get
-          flutter build linux --release --no-pub
-
-      - name: Assemble portable bundle
-        run: |
-          mkdir -p output
-          cp -r ffmpegpp_gui/build/linux/arm64/release/bundle/* output/
-          python3 build/linux/check_bundle.py --bundle output --arch arm64 --smoke
-          tar -czf "FFmpeg++_v${VER}_linux-arm64_portable.tar.gz" -C output .
-        env:
-          VER: ${{ inputs.version }}
-
-      - name: Build .deb package
-        run: |
-          python3 build/linux/build_deb.py --bundle output --version "${VER}" --arch arm64 --output "ffmpegpp_${VER}_arm64.deb" --icon make/FFmpeg++.png
-          dpkg-deb --info "ffmpegpp_${VER}_arm64.deb" | grep -E '^( Depends| Recommends):'
-          rm -rf package-check && dpkg-deb --extract "ffmpegpp_${VER}_arm64.deb" package-check
-          python3 build/linux/check_bundle.py --bundle package-check/opt/ffmpegpp --arch arm64 --smoke
-
-        env:
-          VER: ${{ inputs.version }}
-
-      - name: Upload Linux ARM64 debug artifacts
+      - name: Upload desktop artifacts
         uses: actions/upload-artifact@v6
         with:
-          compression-level: 0
+          name: ${{ matrix.target }}
+          path: |-
+            desktop-bundle.tar.gz
+            *.deb
+            *.dmg
+            dist/*.exe
           retention-days: 7
-          name: linux-arm64
-          path: |
-            FFmpeg++_v*_linux-arm64_portable.tar.gz
-            ffmpegpp_*_arm64.deb
-          if-no-files-found: error
-
-  # ══════════════════════════════════════════
-  # macOS
-  # ══════════════════════════════════════════
-  debug-macos:
-    if: inputs.target == 'macos'
-    runs-on: macos-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          cache: true
-          pub-cache: true
-
-      # CMake 缓存包含绝对工具链路径，只在 Xcode/SDK/源码根完全一致时恢复。
-      - name: Identify macOS toolchain
-        id: macos-toolchain
-        run: |
-          set -euo pipefail
-          fingerprint_file="${RUNNER_TEMP}/ffmpegpp-macos-toolchain.txt"
-          {
-            xcode-select -p
-            xcodebuild -version
-            xcrun --find clang
-            xcrun clang --version
-            xcrun --find clang++
-            xcrun clang++ --version
-            xcrun --sdk macosx --show-sdk-path
-            xcrun --sdk macosx --show-sdk-version
-            cmake --version
-            printf '%s\n' "$GITHUB_WORKSPACE" 'Unix Makefiles' 'Release' 'x86_64;arm64'
-          } > "$fingerprint_file"
-          shasum -a 256 "$fingerprint_file" | awk '{print "fingerprint=" $1}' >> "$GITHUB_OUTPUT"
-
-      - name: Cache C++ backend build
-        uses: actions/cache@v5
-        with:
-          path: server_cpp/build_macos
-          key: ${{ runner.os }}-${{ runner.arch }}-cpp-v3-${{ steps.macos-toolchain.outputs.fingerprint }}-${{ hashFiles('server_cpp/CMakeLists.txt', 'server_cpp/runtime/CMakeLists.txt') }}
-
-      - name: Build C++ backend (libffmpegpp.dylib)
-        run: |
-          cd server_cpp
-          mkdir -p build_macos
-          cd build_macos
-          cmake .. -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" \
-            -DCMAKE_C_COMPILER="$(xcrun --find clang)" \
-            -DCMAKE_CXX_COMPILER="$(xcrun --find clang++)" \
-            -DCMAKE_OSX_SYSROOT="$(xcrun --sdk macosx --show-sdk-path)"
-          make -j$(sysctl -n hw.ncpu)
-
-      - name: Build Flutter GUI
-        run: |
-          cd ffmpegpp_gui
-          flutter pub get
-          flutter build macos --release --no-pub
-
-      - name: Assemble .app bundle
-        run: |
-          APP="ffmpegpp_gui/build/macos/Build/Products/Release/ffmpegpp_gui.app"
-          cp server_cpp/build_macos/libffmpegpp.dylib "$APP/Contents/MacOS/libffmpegpp.dylib"
-
-      - name: Strip debug symbols (reduce DMG size)
-        run: |
-          APP="ffmpegpp_gui/build/macos/Build/Products/Release/ffmpegpp_gui.app"
-          # dSYM 不进安装包（Release 默认 dwarf-with-dsym）
-          rm -rf ffmpegpp_gui/build/macos/Build/Products/Release/*.dSYM
-          # strip 覆盖无扩展名的 framework 主二进制（FlutterMacOS/App 两大件），
-          # *.dylib 的 find 匹配不到它们
-          strip -S "$APP/Contents/MacOS/libffmpegpp.dylib" 2>/dev/null || true
-          for f in "$APP"/Contents/Frameworks/*.framework; do
-            name="$(basename "$f" .framework)"
-            strip -S "$f/$name" 2>/dev/null || true
-          done
-          find "$APP/Contents/Frameworks" -name "*.dylib" -exec strip -S {} \; 2>/dev/null || true
-          strip -S "$APP/Contents/MacOS/ffmpegpp_gui" 2>/dev/null || true
-          echo "==== macOS .app 体积构成 ===="
-          du -sh "$APP"
-          du -h "$APP"/Contents/Frameworks/* 2>/dev/null | sort -rh | head -15
-
-      - name: Pack portable app bundle
-        run: |
-          # 只打包 .app 本体，不带 Release/ 目录里的 dSYM 等中间产物
-          tar -czf "FFmpeg++_v${VER}_macOS_portable.tar.gz" -C ffmpegpp_gui/build/macos/Build/Products/Release ffmpegpp_gui.app
-        env:
-          VER: ${{ inputs.version }}
-
-      - name: Create DMG
-        run: |
-          mkdir -p dmg_staging
-          ditto ffmpegpp_gui/build/macos/Build/Products/Release/ffmpegpp_gui.app dmg_staging/ffmpegpp_gui.app
-          ln -s /Applications dmg_staging/Applications
-          hdiutil create -volname "FFmpeg++" -srcfolder dmg_staging -ov -format UDZO "FFmpeg++_v${VER}_macOS.dmg"
-        env:
-          VER: ${{ inputs.version }}
-
-      - name: Upload macOS debug artifacts
-        uses: actions/upload-artifact@v6
-        with:
           compression-level: 0
-          retention-days: 7
-          name: macos
-          path: |
-            FFmpeg++_v*_macOS_portable.tar.gz
-            FFmpeg++_v*_macOS.dmg
-          if-no-files-found: error
-
-  # ══════════════════════════════════════════
-  # Android (arm64-v8a APK)
-  # 复用仓库内的交叉编译脚本，通过环境变量把工具链指向 GitHub runner
-  # 预装的 Android SDK / NDK，产物 = APK。
-  # ══════════════════════════════════════════
-  debug-android:
-    if: inputs.target == 'android'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          cache: true
-          pub-cache: true
-
-      - name: Setup Java 17
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Setup Android SDK & NDK
-        run: |
-          set -euo pipefail
-          export ANDROID_HOME="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
-          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
-          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> $GITHUB_ENV
-          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          # NDK r26d：交叉编译 ffmpeg / libffmpegpp.so
-          sudo $SDKM --install "ndk;26.1.10909125" >/dev/null
-          echo "NDK_HOME=$ANDROID_HOME/ndk/26.1.10909125" >> $GITHUB_ENV
-          # NDK 28.2：app/build.gradle.kts 声明的 ndkVersion（Gradle 打包需要）
-          sudo $SDKM --install "ndk;28.2.13676358" >/dev/null
-          # sdkmanager 以 root 安装 NDK，目录属主是 root；
-          # 后续 build_ffmpeg.sh 要以 runner 用户身份 make install 进
-          # $SYSROOT/usr/local（NDK sysroot 内），必须把属主改为 runner。
-          sudo chown -R runner:docker "$ANDROID_HOME/ndk"
-
-      - name: Ensure Android licenses accepted
-        run: |
-          sudo $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null || true
-
-      # FFmpeg 仅精确匹配构建脚本/NDK；跨 key 回退可能复用旧编译选项的静态库。
-      # 只缓存已安装产物、dist 和源码归档，不保存可重新生成的解压树/对象/日志。
-      - name: Restore FFmpeg cross-compile cache
-        id: ffmpeg-cache
-        uses: actions/cache/restore@v5
-        with:
-          path: |
-            ${{ runner.temp }}/android-build/dist/libffmpeg.so
-            ${{ runner.temp }}/android-build/dist/libffprobe.so
-            ${{ runner.temp }}/android-build/src/*.tar.gz
-            ${{ env.ANDROID_SDK_ROOT }}/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/local
-          key: ${{ runner.os }}-${{ runner.arch }}-ffmpeg-ndk26.1.10909125-v4-${{ hashFiles('build/android/build_ffmpeg.sh', 'build/android/env.sh') }}
-
-      # 后端按源码单独缓存，避免每次改后端都复制整份 FFmpeg 缓存，
-      # 也避免不可变的 FFmpeg key 让新后端无法写回、后续运行反复重编。
-      - name: Restore Android backend cache
-        id: android-backend-cache
-        uses: actions/cache/restore@v5
-        with:
-          path: |
-            ${{ runner.temp }}/android-build/dist/libffmpegpp.so
-            ${{ runner.temp }}/android-build/dist/libffmpegpp.so.hash
-          key: ${{ runner.os }}-${{ runner.arch }}-android-backend-ndk26.1.10909125-v1-${{ hashFiles('build/android/build_ffmpeg.sh', 'build/android/env.sh', 'server_cpp/CMakeLists.txt', 'server_cpp/src/**', 'server_cpp/include/**', 'server_cpp/runtime/**') }}
-
-      - name: Cache Gradle dependencies
-        uses: actions/cache@v5
-        with:
-          path: ${{ runner.temp }}/gradle-home
-          key: ${{ runner.os }}-${{ runner.arch }}-gradle-v2-${{ hashFiles('ffmpegpp_gui/android/build.gradle.kts', 'ffmpegpp_gui/android/app/build.gradle.kts', 'ffmpegpp_gui/android/settings.gradle.kts', 'ffmpegpp_gui/android/gradle.properties', 'ffmpegpp_gui/android/gradle/wrapper/gradle-wrapper.properties', 'build/android/gradle-repositories.init.gradle', 'ffmpegpp_gui/pubspec.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-gradle-v2-
-
-      # build_ffmpeg.sh 会 source env.sh，而 env.sh 只对「未设置」的环境变量
-      # 给默认值，因此这里显式 export 的变量会胜出，把工具链指向 runner 路径。
-      - name: Build Android FFmpeg + libffmpegpp
-        run: |
-          bash build/android/build_ffmpeg.sh
-        env:
-          FFMPEGPP_CACHE: ${{ runner.temp }}/android-build
-          JAVA_HOME: ${{ env.JAVA_HOME }}
-          ANDROID_HOME: ${{ env.ANDROID_SDK_ROOT }}
-          ANDROID_SDK_ROOT: ${{ env.ANDROID_SDK_ROOT }}
-          ANDROID_USER_HOME: ${{ runner.temp }}/.android
-          GRADLE_USER_HOME: ${{ runner.temp }}/gradle-home
-          PUB_CACHE: ${{ env.PUB_CACHE }}
-          NDK_HOME: ${{ env.NDK_HOME }}
-
-      # 原生构建成功后立即保存；精确命中时跳过 save，APK 打包失败也能复用。
-      - name: Save FFmpeg cross-compile cache
-        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: |
-            ${{ runner.temp }}/android-build/dist/libffmpeg.so
-            ${{ runner.temp }}/android-build/dist/libffprobe.so
-            ${{ runner.temp }}/android-build/src/*.tar.gz
-            ${{ env.ANDROID_SDK_ROOT }}/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/local
-          key: ${{ steps.ffmpeg-cache.outputs.cache-primary-key }}
-
-      - name: Save Android backend cache
-        if: steps.android-backend-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: |
-            ${{ runner.temp }}/android-build/dist/libffmpegpp.so
-            ${{ runner.temp }}/android-build/dist/libffmpegpp.so.hash
-          key: ${{ steps.android-backend-cache.outputs.cache-primary-key }}
-
-      # build_apk.sh owns pub resolution and local.properties generation for
-      # both release and debug builds; do not resolve dependencies twice.
-
-      - name: Build APK
-        run: |
-          bash build/android/build_apk.sh
-        env:
-          FFMPEGPP_CACHE: ${{ runner.temp }}/android-build
-          JAVA_HOME: ${{ env.JAVA_HOME }}
-          ANDROID_HOME: ${{ env.ANDROID_SDK_ROOT }}
-          ANDROID_SDK_ROOT: ${{ env.ANDROID_SDK_ROOT }}
-          ANDROID_USER_HOME: ${{ runner.temp }}/.android
-          GRADLE_USER_HOME: ${{ runner.temp }}/gradle-home
-          PUB_CACHE: ${{ env.PUB_CACHE }}
-          NDK_HOME: ${{ env.NDK_HOME }}
-
-      - name: Upload Android APK
-        uses: actions/upload-artifact@v6
-        with:
-          compression-level: 0
-          retention-days: 7
-          name: android-arm64
-          path: |
-            ffmpegpp_gui/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error

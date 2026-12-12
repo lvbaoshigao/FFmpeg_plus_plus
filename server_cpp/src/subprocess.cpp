@@ -51,7 +51,7 @@ void Subprocess::clearAllPaused() {
     g_paused_tasks.clear();
 }
 
-static bool currentTaskPaused() {
+bool Subprocess::isCurrentTaskPaused() {
     if (tls_task_id.empty()) return false;
     std::lock_guard<std::mutex> lock(g_pause_mutex);
     return g_paused_tasks.count(tls_task_id) > 0;
@@ -65,6 +65,61 @@ ProcessResult Subprocess::run(const std::vector<std::string>& cmd, int timeout_s
 static bool cancellationRequested(const std::function<bool()>& check) {
     try { return check && check(); } catch (...) { return true; }
 }
+
+// The stdout and stderr readers own separate strings. Only the byte ledger and
+// overflow latch are shared on Windows; joining readers precedes result access.
+class ProgressCapture {
+public:
+    ProgressCapture(const ProcessStreamLimits* limits,
+                    const std::function<void(const std::string&)>& callback)
+        : limits_(limits), callback_(callback) {}
+    void feed(bool error, const char* data, size_t count) {
+        if (truncated()) return;
+        const auto previous = bytes_.fetch_add(count);
+        if (limits_ && (previous > limits_->max_total_bytes ||
+                       count > limits_->max_total_bytes - previous)) {
+            truncated_.store(true);
+            return;
+        }
+        if (!error) {
+            if (limits_ && limits_->on_stdout) {
+                limits_->on_stdout(data, count);
+                return;
+            }
+            const auto max = limits_ ? limits_->max_stdout_bytes : kMaxOutputBytes;
+            const auto room = max - stdout_.size();
+            stdout_.append(data, std::min(count, room));
+            if (count > room) truncated_.store(true);
+            return;
+        }
+        const auto max = limits_ ? limits_->max_line_bytes : kMaxOutputBytes;
+        for (size_t i = 0; i < count && !truncated(); ++i) {
+            if (data[i] == '\r' || data[i] == '\n') emit();
+            else if (line_.size() < max) line_.push_back(data[i]);
+            else truncated_.store(true);
+        }
+    }
+    void finish(ProcessResult& result) {
+        emit();
+        result.stdout_output.swap(stdout_);
+        result.output_bytes = bytes_.load();
+        result.output_truncated = truncated();
+        if (result.output_truncated) result.exit_code = -1;
+    }
+    bool truncated() const { return truncated_.load(); }
+private:
+    void emit() {
+        if (!line_.empty()) {
+            try { if (!truncated() && callback_) callback_(line_); } catch (...) {}
+            line_.clear();
+        }
+    }
+    const ProcessStreamLimits* limits_;
+    const std::function<void(const std::string&)>& callback_;
+    std::atomic<size_t> bytes_{0};
+    std::atomic<bool> truncated_{false};
+    std::string line_, stdout_;
+};
 
 #ifdef _WIN32
 
@@ -472,7 +527,7 @@ ProcessResult Subprocess::runWithProgress(
     const std::vector<std::string>& cmd,
     std::function<void(const std::string&)> on_stderr_line,
     std::function<bool()> isCancelled,
-    int timeout_sec) {
+    int timeout_sec, const ProcessStreamLimits* stream_limits) {
 
     ProcessResult result;
     if (cmd.empty() || cancellationRequested(isCancelled)) { result.exit_code = -1; return result; }
@@ -483,11 +538,9 @@ ProcessResult Subprocess::runWithProgress(
     // Construct throwing C++ state before owning any OS resources.
     std::vector<wchar_t> cmdBuf(wcmdline.begin(), wcmdline.end());
     cmdBuf.push_back(L'\0');
-    std::mutex stderr_mutex;
-    std::string stderr_line_buf, stdout_data;
+    ProgressCapture capture(stream_limits, on_stderr_line);
     std::atomic<bool> readStop{false};
     std::atomic<bool> readerFailed{false};
-    std::atomic<bool> outputTruncated{false};
     std::atomic<unsigned> readersDone{0};
     std::thread stderr_thread, stdout_thread;
     bool suspended = false;
@@ -537,92 +590,27 @@ ProcessResult Subprocess::runWithProgress(
     // pipes and read only available bytes; readStop is checked between reads.
     // Keep thread objects outside the try so all failure paths can join them.
     try {
-        stderr_thread = std::thread([hStderrRead, &on_stderr_line, &stderr_mutex, &stderr_line_buf, &readStop, &readerFailed, &outputTruncated, &readersDone]() {
+        auto readPipe = [&](HANDLE pipe, bool error) {
             ReaderCompletion completion{readersDone};
             try {
-                char buf[4096];
-                while (!readStop.load()) {
-                    DWORD avail = 0;
-                    // [FIX H-10] 先探再读：管道损坏/关闭时 PeekNamedPipe 失败立即退出；
-                    // 无数据时用短轮询 + readStop 检查，避免 ReadFile 永久阻塞。
-                    if (!PeekNamedPipe(hStderrRead, nullptr, 0, nullptr, &avail, nullptr)) break;
-                    if (avail == 0) { Sleep(10); continue; }
-                    DWORD n = 0;
-                    DWORD want = (DWORD)std::min<size_t>(sizeof(buf), (size_t)avail);
-                    if (!ReadFile(hStderrRead, buf, want, &n, nullptr) || n == 0) break;
-                    size_t seg_start = 0;
-                    for (DWORD i = 0; i < n; ++i) {
-                        if (buf[i] == '\r' || buf[i] == '\n') {
-                            // 行内片段一次加锁并入缓冲，避免逐字节加锁
-                            if (i > seg_start) {
-                                std::lock_guard<std::mutex> lock(stderr_mutex);
-                                if (!appendOutputBounded(stderr_line_buf, buf + seg_start, i - seg_start)) {
-                                    outputTruncated.store(true);
-                                    readStop.store(true);
-                                    return;
-                                }
-                            }
-                            seg_start = i + 1;
-                            std::string line;
-                            {
-                                std::lock_guard<std::mutex> lock(stderr_mutex);
-                                line.swap(stderr_line_buf);  // 移动而非拷贝
-                            }
-                            if (!line.empty() && line.back() == '\r') line.pop_back();
-                            if (!line.empty() && on_stderr_line) {
-                                try {
-                                    on_stderr_line(line);
-                                } catch (...) {
-                                    // 回调异常不应导致线程崩溃
-                                }
-                            }
-                        }
-                    }
-                    if (n > seg_start) {
-                        std::lock_guard<std::mutex> lock(stderr_mutex);
-                        if (!appendOutputBounded(stderr_line_buf, buf + seg_start, n - seg_start)) {
-                            outputTruncated.store(true);
-                            readStop.store(true);
-                            return;
-                        }
-                    }
+                char buffer[4096];
+                while (!readStop.load() && !capture.truncated()) {
+                    DWORD available = 0;
+                    if (!PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr)) break;
+                    if (!available) { Sleep(10); continue; }
+                    DWORD count = 0;
+                    if (!ReadFile(pipe, buffer, std::min<DWORD>(static_cast<DWORD>(sizeof(buffer)), available), &count, nullptr) || !count) break;
+                    capture.feed(error, buffer, count);
                 }
-            } catch (...) {
-                readerFailed.store(true);
-                readStop.store(true);
-            }
-        });
-
-        // stdout 读取线程
-        stdout_thread = std::thread([hStdoutRead, &stdout_data, &readStop, &readerFailed, &outputTruncated, &readersDone]() {
-            ReaderCompletion completion{readersDone};
-            try {
-                char buf[4096];
-                while (!readStop.load()) {
-                    DWORD avail = 0;
-                    // [FIX H-10] 先探再读，同 stderr 线程；写端关闭后 PeekNamedPipe 返回 avail==0，
-                    // 经短轮询检查 readStop 后退出，避免阻塞在 ReadFile。
-                    if (!PeekNamedPipe(hStdoutRead, nullptr, 0, nullptr, &avail, nullptr)) break;
-                    if (avail == 0) { Sleep(10); continue; }
-                    DWORD n = 0;
-                    DWORD want = (DWORD)std::min<size_t>(sizeof(buf), (size_t)avail);
-                    if (!ReadFile(hStdoutRead, buf, want, &n, nullptr) || n == 0) break;
-                    if (!appendOutputBounded(stdout_data, buf, n)) {
-                        outputTruncated.store(true);
-                        readStop.store(true);
-                        return;
-                    }
-                }
-            } catch (...) {
-                readerFailed.store(true);
-                readStop.store(true);
-            }
-        });
+            } catch (...) { readerFailed.store(true); readStop.store(true); }
+        };
+        stderr_thread = std::thread(readPipe, hStderrRead, true);
+        stdout_thread = std::thread(readPipe, hStdoutRead, false);
 
         // 主线程：等待进程退出、取消，或在暂停/恢复之间切换挂起状态
         auto start = std::chrono::steady_clock::now();
         while (true) {
-            if (readerFailed.load() || outputTruncated.load()) {
+            if (readerFailed.load() || capture.truncated()) {
                 result.exit_code = -1;
                 break;
             }
@@ -645,7 +633,7 @@ ProcessResult Subprocess::runWithProgress(
             if (processState != WAIT_TIMEOUT) { result.exit_code = -1; break; }
 
             // 真实暂停：挂起整个 ffmpeg 进程（CPU 归零、不再产出），恢复时解挂。
-            const bool wantPaused = currentTaskPaused();
+            const bool wantPaused = isCurrentTaskPaused();
             if (wantPaused != suspended) {
                 if (setProcessSuspended(pi.hProcess, wantPaused)) {
                     suspended = wantPaused;
@@ -668,7 +656,7 @@ ProcessResult Subprocess::runWithProgress(
                 }
             }
 
-            Sleep(suspended ? 50 : 100);
+            Sleep(stream_limits ? 10 : (suspended ? 50 : 100));
         }
 
     } catch (...) {
@@ -700,7 +688,7 @@ ProcessResult Subprocess::runWithProgress(
     // descendant retaining a writer must still not keep joins alive forever.
     if (result.exit_code != -1) {
         const auto drainDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
-        while (readersDone.load() < 2 && !readerFailed.load() && !outputTruncated.load() &&
+        while (readersDone.load() < 2 && !readerFailed.load() && !capture.truncated() &&
                std::chrono::steady_clock::now() < drainDeadline) Sleep(1);
     }
     readStop.store(true);
@@ -711,19 +699,8 @@ ProcessResult Subprocess::runWithProgress(
 
     closePipeHandle(pi.hProcess);
     closePipeHandle(pi.hThread);
-    result.output_truncated = outputTruncated.load();
-    if (readerFailed.load() || result.output_truncated) result.exit_code = -1;
-
-    // All handles and readers are released before invoking caller code again.
-    result.stdout_output.swap(stdout_data);
-    // Do not deliver an overflow-truncated line as a complete progress record.
-    if (!result.output_truncated && !stderr_line_buf.empty() && on_stderr_line) {
-        try {
-            on_stderr_line(stderr_line_buf);
-        } catch (...) {
-            // Match the per-line callback policy in the stderr reader.
-        }
-    }
+    if (readerFailed.load()) result.exit_code = -1;
+    capture.finish(result);
     return result;
 }
 
@@ -1070,7 +1047,7 @@ ProcessResult Subprocess::runWithProgress(
     const std::vector<std::string>& cmd,
     std::function<void(const std::string&)> on_stderr_line,
     std::function<bool()> isCancelled,
-    int timeout_sec) {
+    int timeout_sec, const ProcessStreamLimits* stream_limits) {
 
     ProcessResult result;
     if (cmd.empty() || cancellationRequested(isCancelled)) { result.exit_code = -1; return result; }
@@ -1181,11 +1158,10 @@ ProcessResult Subprocess::runWithProgress(
     }
     if (!setNonblocking(stdout_pipe[0]) || !setNonblocking(stderr_pipe[0]) ||
         !setNonblocking(status_pipe[0])) return result;
-    std::string stderr_line;
+    ProgressCapture capture(stream_limits, on_stderr_line);
     bool open[2] = {true, true};
     bool exited = false;
     bool ownershipLost = false;
-    bool truncated = false;
     // 当前子进程是否真的处于 SIGSTOP 停止态。用布尔量而不是记住 pid：
     // 原实现用 paused_pid/resumed_pid 两个 pid 标记，第二次「暂停」时
     // paused_pid 仍等于 pid，于是不会再发 SIGSTOP —— 暂停→恢复→再暂停
@@ -1193,12 +1169,6 @@ ProcessResult Subprocess::runWithProgress(
     bool child_stopped = false;
     const auto start = std::chrono::steady_clock::now();
     auto drainDeadline = start;
-    auto emit = [&]() {
-        if (!stderr_line.empty()) {
-            try { if (!truncated && on_stderr_line) on_stderr_line(stderr_line); } catch (...) {}
-            stderr_line.clear();
-        }
-    };
     auto reap = [&]() {
         // 停止态进程收到 SIGKILL 会终止，但先 SIGCONT 能让内核立刻回收它，
         // 避免在内核已停止调度的情况下等待信号投递。
@@ -1214,10 +1184,10 @@ ProcessResult Subprocess::runWithProgress(
         if (!exited) {
             bool cancelled = false;
             try { cancelled = isCancelled && isCancelled(); } catch (...) { cancelled = true; }
-            if (cancelled || truncated || (timeout_sec > 0 &&
+            if (cancelled || capture.truncated() || (timeout_sec > 0 &&
                 std::chrono::steady_clock::now() - start >= std::chrono::seconds(timeout_sec))) {
                 reap();
-            } else if (currentTaskPaused()) {
+            } else if (isCurrentTaskPaused()) {
                 // Freeze this task's whole private group, including the media
                 // worker behind the supervisor. Keep checking cancellation.
                 if (!child_stopped) {
@@ -1284,23 +1254,11 @@ ProcessResult Subprocess::runWithProgress(
                 continue;
             }
             if (n <= 0) continue;
-            if (i == 0) {
-                size_t room = kMaxOutputBytes - result.stdout_output.size();
-                result.stdout_output.append(buf, std::min<size_t>(room, n));
-                if (static_cast<size_t>(n) > room) truncated = true;
-            } else {
-                for (ssize_t j = 0; j < n; ++j) {
-                    if (buf[j] == '\r' || buf[j] == '\n') emit();
-                    else if (stderr_line.size() < kMaxOutputBytes) stderr_line.push_back(buf[j]);
-                    else truncated = true;
-                }
-            }
+            capture.feed(i != 0, buf, static_cast<size_t>(n));
         }
     }
     resources.closePipes();
-    emit();
-    result.output_truncated = truncated;
-    if (truncated) result.exit_code = -1;
+    capture.finish(result);
 
     return result;
 }

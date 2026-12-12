@@ -1,62 +1,52 @@
 name: Quality Gate
-
-# 检查按需运行：Actions → Quality Gate → Run workflow。
 on:
-  workflow_dispatch:
-
+  workflow_dispatch: {}
 permissions:
   contents: read
-
-# 同一分支重复手动运行时，仅保留最新一次检查。
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
-
-# Flutter 版本与 build-release.yml / debug-build.yml 一致（理由见那边）。
-# 门禁与构建必须用同一 Flutter，否则分析结果对发布产物没有参考性。
-env:
-  FLUTTER_VERSION: '3.50.0'
-
 jobs:
-  static-analysis:
+  qt-tests:
     runs-on: ubuntu-24.04
-
-    # 静态分析卡死保护。
-    # 没有这个上限时，分析器偶发挂起会一直占住 runner 直到默认 6 小时。
-    timeout-minutes: 20
-
-    # 所有 run 步骤默认在 flutter 包目录下执行（仓库根是 C++ 后端 + 多平台工程）
-    defaults:
-      run:
-        working-directory: ffmpegpp_gui
-
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        plugins:
+          - "OFF"
+          - "ON"
     steps:
       - uses: actions/checkout@v5
-
-      # `cache: true` 缓存 Flutter SDK + engine artifacts，
-      # `pub-cache: true` 缓存 ~/.pub-cache（key 自动含 pubspec.lock 哈希）。
-      # 因此**不要**再手写一个 actions/cache 去缓存 ~/.pub-cache：
-      # 两者路径相同，会让每次运行多一次 restore + 一次 save，纯属浪费。
-      # 版本锁定在 workflow 级 env.FLUTTER_VERSION（与两个构建 workflow 一致）：
-      # 上游 stable 发新版不会让门禁突然变红，本地/CI/Release 的 Flutter 同源。
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |-
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ clang lld nodejs python3 ffmpeg libgl1-mesa-dev libxkbcommon-dev libxcb-cursor0 libxcb-xkb1 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-randr0 libxcb-render-util0
+      - name: Install Qt 6.8.2
+        uses: jurplel/install-qt-action@v4
         with:
-          channel: stable
-          flutter-version: ${{ env.FLUTTER_VERSION }}
+          version: 6.8.2
+          arch: linux_gcc_64
           cache: true
-          pub-cache: true
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Static analysis
-        # 底线是 error 必须为 0 —— 这正是「调用点存在、方法定义被静默丢失」
-        # 与「漏 import 导致类型未定义」这类问题的拦截线（2026-11-20 实测：
-        # pipeline_editor_page.dart 缺 foundation 导入使 ValueListenable 未定义，
-        # 4 个测试文件连编译都过不去，而任何 make 工作流都不会发现）。
-        #
-        # info / warning 暂只报告不阻断：仓库当前还有 WIP 遗留的未引用声明，
-        # 门禁若一上线就是红的只会被无视。等这些清理完，把本行收严为
-        # `flutter analyze --no-fatal-infos`（即 warning 也阻断）。
-        run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+      - name: Configure Qt and original backend
+        run: cmake -S . -B .qt-build/continue-quality -G Ninja -DCMAKE_BUILD_TYPE=Debug -DFFMPEGPP_BUILD_BACKEND=ON -DFFMPEGPP_ENABLE_PLUGINS=${{ matrix.plugins }} -DBUILD_TESTING=ON -DFFMPEGPP_RESUME_ARTIFACTS=${{ github.workspace }}/artifacts/qt-ci/${{ matrix.plugins }}
+      - name: Build
+        run: cmake --build .qt-build/continue-quality --parallel 2
+      - name: Run all Qt regressions
+        run: ctest --test-dir .qt-build/continue-quality --output-on-failure --no-tests=error
+      - name: Check source formatting and desktop helpers
+        run: |-
+          git diff --check
+          bash -n build/build_desktop.sh
+          python3 -m py_compile build/linux/check_bundle.py build/linux/build_deb.py
+      - name: Upload regression evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: quality-${{ matrix.plugins }}
+          path: |-
+            artifacts/qt-ci/
+            .qt-build/continue-quality/Testing/
+          retention-days: 7
+          if-no-files-found: error

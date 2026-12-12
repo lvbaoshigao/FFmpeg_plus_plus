@@ -51,6 +51,17 @@ skills-lock.json
 # 安装包输出目录（Inno Setup 的 OutputDir）
 /dist/
 
+# Qt out-of-source builds, packaging stages, and local screenshots
+/.qt-build/
+/artifacts/
+/qt-stage/
+/package-check/
+/dmg-staging/
+/bundle/
+/desktop-bundle.tar.gz
+/ffmpegpp_*.deb
+/FFmpeg++_*.dmg
+
 # ---- 编译产物 / 分发目录 ----
 # server.dist/ 曾整体入库（server.exe、python311.dll、*.pyd 等，约 23MB）
 server.dist/
@@ -224,3 +235,28 @@ test_*
 # Keep local point-in-time backend audit reports out of source commits.
 /server_cpp/docs/backend-audit-*.md
 /docs/public/examples/plugin-fixtures/*selftest.json
+# Qt regression sources belong to the application.
+!/qt_app/**/tests/
+!/qt_app/**/tests/**
+!/qt_app/**/*test*.cpp
+!/qt_app/**/*test*.h
+!/qt_app/tests/
+!/qt_app/tests/**
+
+# Local agent state and generated Qt verification outputs.
+.agent/
+.agent-teams/
+.agentteams/
+.agnetteams/
+
+# Point-in-time Qt handoff, audit and validation reports.
+/qt_app/docs/resume-baseline.md
+/qt_app/docs/continue-08701f64-baseline.md
+/qt_app/docs/continue-08701f64-verification.md
+/qt_app/docs/client-lifecycle-review.md
+/qt_app/docs/client-json-review.md
+/qt_app/backend/JSON_DISPATCH_VALIDATION.md
+/qt_app/persistence/VALIDATION.md
+/qt_app/plugins/VALIDATION.md
+/qt_app/widgets/library/VALIDATION.md
+/qt_app/canvas/artifacts/

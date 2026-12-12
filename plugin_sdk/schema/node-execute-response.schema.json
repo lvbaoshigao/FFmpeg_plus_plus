@@ -4,6 +4,18 @@
   "description": "A plugin returns one validated operation/error, or an explicit optional-output none result. A planned output path is not evidence of a produced file.",
   "type": "object",
   "oneOf": [
+    {"$ref": "media-analysis.schema.json#/$defs/envelope"},
+    {
+      "type": "object", "additionalProperties": false, "required": ["host_request", "continuation"],
+      "properties": {
+        "continuation": {},
+        "host_request": {"oneOf": [
+          {"type": "object", "additionalProperties": false, "required": ["id", "method", "path"], "properties": {"id": {"type": "string", "minLength": 1, "maxLength": 128}, "method": {"const": "file.read"}, "path": {"type": "string", "minLength": 1, "maxLength": 240}}},
+          {"type": "object", "additionalProperties": false, "required": ["id", "method", "path", "content_base64"], "properties": {"id": {"type": "string", "minLength": 1, "maxLength": 128}, "method": {"const": "file.write"}, "path": {"type": "string", "minLength": 1, "maxLength": 240}, "content_base64": {"type": "string"}}},
+          {"type": "object", "additionalProperties": false, "required": ["id", "method", "url"], "properties": {"id": {"type": "string", "minLength": 1, "maxLength": 128}, "method": {"const": "http.get"}, "url": {"type": "string", "minLength": 1, "maxLength": 4096}}}
+        ]}
+      }
+    },
     {
       "required": ["error"],
       "properties": {"error": {"type": "string", "minLength": 1, "maxLength": 2048, "pattern": "^.*\\S.*$"}},
@@ -26,7 +38,7 @@
     },
     {
       "required": ["operation"],
-      "not": {"required": ["output"]},
+      "not": {"anyOf": [{"required": ["output"]}, {"required": ["host_request"]}, {"required": ["continuation"]}, {"required": ["error"]}]},
       "properties": {
         "operation": {"enum": ["audio.volume", "video.flip", "video.scale", "media.copy", "ffmpeg.execute"]},
         "arguments": {"type": "array", "maxItems": 128, "items": {"type": "string", "maxLength": 8192}}

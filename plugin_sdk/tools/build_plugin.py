@@ -283,6 +283,13 @@ def read_manifest(path):
     if not isinstance(manifest.get("id"), str) or not isinstance(manifest.get("app_version"), str):
         raise ValueError("id and app_version must be strings")
     module = manifest.get("module")
+    adaptive_examples = {"org.ffmpegpp.examples." + name
+                         for name in ("loudness-normalize", "silence-trim", "auto-crop")}
+    if manifest["id"] in adaptive_examples:
+        if "media_analysis.v1" not in manifest.get("required_capabilities", []):
+            raise ValueError("adaptive examples require required_capabilities: media_analysis.v1")
+        if manifest["app_version"] != ">=6.0.0-beta3 <7.0.0":
+            raise ValueError("adaptive examples require app_version >=6.0.0-beta3 <7.0.0")
     validate_contributions(manifest)
     _validate_package_paths(manifest)
     if manifest.get("Node_info") and not module:

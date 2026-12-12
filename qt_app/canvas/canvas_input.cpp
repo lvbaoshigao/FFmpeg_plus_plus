@@ -1,0 +1,201 @@
+#include "canvas_view.h"
+#include <QFocusEvent>
+#include <QDragEnterEvent>
+#include <QMimeData>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QWheelEvent>
+#include <cmath>
+
+namespace ffmpegpp::canvas {
+namespace {
+bool multiSelect(Qt::KeyboardModifiers modifiers) {
+    // Qt maps physical Command on macOS and Ctrl on Windows/Linux to this flag.
+    return modifiers.testFlag(Qt::ControlModifier);
+}
+}
+void CanvasView::navigateMiniMap(QPointF point) { centerOn(miniMapProjection().toWorld(point)); }
+void CanvasView::mousePressEvent(QMouseEvent* event) {
+    if (gesture_ != Gesture::none) return;
+    setFocus(Qt::MouseFocusReason);
+    pressView_ = lastView_ = event->position();
+    dragDelta_ = {};
+    if (event->button() == Qt::MiddleButton || event->button() == Qt::RightButton ||
+        (event->button() == Qt::LeftButton && event->modifiers().testFlag(Qt::ShiftModifier))) {
+        gesture_ = Gesture::pan;
+        setCursor(Qt::ClosedHandCursor);
+    } else if (event->button() == Qt::LeftButton) {
+        if (miniMapVisible_ && miniMapRect().contains(event->position())) {
+            gesture_ = Gesture::miniMap;
+            navigateMiniMap(event->position());
+        } else if (const auto port = hitPort(event->position())) {
+            setSelectedConnection({});
+            gesture_ = Gesture::wire;
+            wireStart_ = port;
+            setConnectionFeedback({});
+            updateWire(viewportToWorld(event->position()));
+            emit portDragStarted(*port);
+        } else if (const auto blockId = hitBlock(event->position()); !blockId.isEmpty()) {
+            setSelectedConnection({});
+            gesture_ = Gesture::block;
+            dragBlock_ = blockId;
+            for (const auto& block : blocks_) if (block.id == blockId) {
+                dragging_ = block.children;
+                dragOrigin_ = block.rect.topLeft();
+            }
+            setSelection({});
+        } else if (const auto id = hitNode(event->position()); !id.isEmpty()) {
+            setSelectedConnection({});
+            auto ids = selection_;
+            if (multiSelect(event->modifiers())) {
+                if (ids.contains(id)) ids.remove(id); else ids.insert(id);
+            } else if (!ids.contains(id)) ids = {id};
+            setSelection(ids);
+            if (ids.contains(id)) {
+                gesture_ = Gesture::nodes;
+                dragging_ = selection_;
+                dragOrigin_ = nodeRect(id).topLeft();
+            }
+        } else if (const auto id = hitConnection(event->position()); !id.isEmpty()) {
+            setSelectedConnection(id);
+        } else {
+            setSelectedConnection({});
+            gesture_ = Gesture::box;
+            boxBase_ = multiSelect(event->modifiers()) ? selection_ : QSet<QString>{};
+            boxRect_ = {viewportToWorld(event->position()), QSizeF{}};
+            setSelection(boxBase_);
+        }
+    }
+    event->accept();
+    update();
+}
+void CanvasView::updateWire(QPointF end) {
+    if (!wireStart_) return;
+    const auto start = portPosition(*wireStart_);
+    wirePath_ = wireStart_->output ? curve(start, end) : curve(end, start);
+}
+void CanvasView::mouseMoveEvent(QMouseEvent* event) {
+    const auto point = event->position();
+    switch (gesture_) {
+    case Gesture::pan:
+        setViewport({viewport_.offset + point - lastView_, zoom()});
+        break;
+    case Gesture::nodes:
+    case Gesture::block: {
+        dragDelta_ = (point - pressView_) / zoom();
+        if ((point - pressView_).manhattanLength() < 3) { dragDelta_ = {}; break; }
+        const auto final = dragOrigin_ + dragDelta_;
+        dragDelta_ = QPointF(std::round(final.x() / gridStep) * gridStep,
+                             std::round(final.y() / gridStep) * gridStep) - dragOrigin_;
+        rebuildEdges();
+        break;
+    }
+    case Gesture::box:
+        boxRect_ = QRectF(viewportToWorld(pressView_), viewportToWorld(point)).normalized();
+        setSelection(boxBase_ | nodesInRect(boxRect_));
+        break;
+    case Gesture::wire:
+        updateWire(viewportToWorld(point));
+        if (wireStart_) emit portDragUpdated(*wireStart_, viewportToWorld(point));
+        break;
+    case Gesture::miniMap:
+        navigateMiniMap(point);
+        break;
+    case Gesture::none:
+        setCursor(hitPort(point) ? Qt::CrossCursor : hitNode(point).isEmpty() ? Qt::ArrowCursor : Qt::OpenHandCursor);
+        break;
+    }
+    lastView_ = point;
+    update();
+    event->accept();
+}
+void CanvasView::finishGesture(bool commit) {
+    const auto gesture = gesture_;
+    const auto delta = dragDelta_;
+    const auto blockId = dragBlock_;
+    QMap<QString, QPointF> positions;
+    if (commit && gesture == Gesture::nodes && !delta.isNull()) {
+        for (const auto& id : dragging_) if (const auto* node = findNode(id)) positions.insert(id, node->rect.topLeft() + delta);
+    }
+    // Clear state before emitting: command handlers may synchronously setGraph.
+    gesture_ = Gesture::none;
+    dragging_.clear();
+    dragBlock_.clear();
+    dragDelta_ = {};
+    boxRect_ = {};
+    boxBase_.clear();
+    wireStart_.reset();
+    wirePath_ = {};
+    unsetCursor();
+    rebuildEdges();
+    if (!positions.isEmpty()) emit nodesMoveRequested(positions);
+    if (commit && gesture == Gesture::block && !delta.isNull()) emit blockMoveRequested(blockId, delta);
+    if (gesture == Gesture::wire) emit portDragFinished();
+    update();
+}
+void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
+    if (gesture_ == Gesture::none) return;
+    // Apply the release position even if the platform coalesced the last move.
+    mouseMoveEvent(event);
+    if (gesture_ == Gesture::wire && wireStart_) {
+        const auto from = *wireStart_;
+        const auto to = hitPort(event->position());
+        finishGesture(true);
+        if (to) {
+            if (from.output || !to->output) emit connectionRequested(from, *to);
+            else emit connectionRequested(*to, from);
+        }
+    } else {
+        const bool context = gesture_ == Gesture::pan && event->button() == Qt::RightButton &&
+                             (event->position() - pressView_).manhattanLength() < 3;
+        finishGesture(true);
+        if (context) emit contextMenuRequested(viewportToWorld(event->position()), event->globalPosition().toPoint());
+    }
+    event->accept();
+}
+void CanvasView::mouseDoubleClickEvent(QMouseEvent* event) {
+    if (event->button() != Qt::LeftButton) return;
+    finishGesture(false);
+    const auto blockId = hitBlock(event->position());
+    if (!blockId.isEmpty()) {
+        for (const auto& block : blocks_) if (block.id == blockId) {
+            const bool next = !block.collapsed;
+            emit blockCollapseRequested(blockId, next);
+            break;
+        }
+    } else if (hitNode(event->position()).isEmpty() && !(miniMapVisible_ && miniMapRect().contains(event->position()))) {
+        fitToContent();
+    }
+    event->accept();
+}
+void CanvasView::wheelEvent(QWheelEvent* event) {
+    if (gesture_ != Gesture::none) finishGesture(false);
+    const double steps = event->angleDelta().isNull() ? event->pixelDelta().y() / 120.0 : event->angleDelta().y() / 120.0;
+    zoomAt(zoom() * std::pow(1.15, steps), event->position());
+    event->accept();
+}
+void CanvasView::keyPressEvent(QKeyEvent* event) {
+    if (event->key() == Qt::Key_Escape) { finishGesture(false); event->accept(); return; }
+    emit shortcutRequested(event->key(), event->modifiers());
+    QWidget::keyPressEvent(event);
+}
+void CanvasView::focusOutEvent(QFocusEvent* event) {
+    finishGesture(false);
+    QWidget::focusOutEvent(event);
+}
+void CanvasView::dragEnterEvent(QDragEnterEvent* event) {
+    if (event->mimeData()->hasFormat(QString::fromLatin1(nodeMimeType))) event->acceptProposedAction();
+    else event->ignore();
+}
+void CanvasView::dragMoveEvent(QDragMoveEvent* event) {
+    if (event->mimeData()->hasFormat(QString::fromLatin1(nodeMimeType))) event->acceptProposedAction();
+    else event->ignore();
+}
+void CanvasView::dropEvent(QDropEvent* event) {
+    if (!event->mimeData()->hasFormat(QString::fromLatin1(nodeMimeType))) { event->ignore(); return; }
+    const auto payload = event->mimeData()->data(QString::fromLatin1(nodeMimeType));
+    const auto world = viewportToWorld(event->position());
+    event->acceptProposedAction();
+    emit nodeDropRequested(payload, world);
+}
+} // namespace ffmpegpp::canvas

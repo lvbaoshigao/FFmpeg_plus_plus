@@ -225,6 +225,7 @@
       "$ref": "#/$defs/settings"
     },
     "required_capabilities": {
+      "description": "Host feature requirements. media_analysis.v1 requires >=6.0.0-beta3 <7.0.0 and current bound backend analyzers; it is independent of file/network permissions.",
       "type": "array",
       "uniqueItems": true,
       "maxItems": 32,

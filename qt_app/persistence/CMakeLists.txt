@@ -1,0 +1,15 @@
+add_library(ffmpegpp_persistence STATIC persistence.cpp)
+target_include_directories(ffmpegpp_persistence PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_features(ffmpegpp_persistence PUBLIC cxx_std_20)
+target_link_libraries(ffmpegpp_persistence PUBLIC Qt6::Core Qt6::Widgets ffmpegpp_model ffmpegpp_backend)
+
+if(BUILD_TESTING)
+    add_executable(ffmpegpp_persistence_tests persistence_tests.cpp)
+    target_link_libraries(ffmpegpp_persistence_tests PRIVATE ffmpegpp_persistence Qt6::Test)
+    target_compile_features(ffmpegpp_persistence_tests PRIVATE cxx_std_20)
+    ffmpegpp_add_test(persistence core ffmpegpp_persistence_tests)
+    if(TARGET ffmpegpp)
+        set_tests_properties(persistence_core PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;FFMPEGPP_LIB=$<TARGET_FILE:ffmpegpp>")
+    endif()
+endif()

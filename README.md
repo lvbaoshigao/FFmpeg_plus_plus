@@ -1,131 +1,56 @@
-# FFmpeg++
+# FFmpeg++ · Qt 桌面节点编辑器
 
-<div align="center">
-
-**用快速模式和节点工作流处理视频、音频与图片**
-
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-blue?logo=flutter)](https://flutter.dev)
-[![Flutter](https://img.shields.io/badge/Flutter-3.47%2B-02569B?logo=flutter)](https://flutter.dev)
-[![C++](https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus)](https://isocpp.org)
-[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+本分支使用 Qt 6 Widgets 和 C++20 实现桌面节点编辑器，通过现有 C ABI 调用与 main 同步的 C++17 后端。画布、节点库、属性面板、图命令、逻辑门与逻辑块、JSON 文档、FPPX 和自动草稿组成同一编辑流程。共享 server_cpp、plugin_sdk 和协议文档保持一致，不等于 Qt 已迁移 main 中的 Dart 任务调度与服务。
 
 简体中文 | [English](README_EN.md)
 
-[下载软件](https://github.com/lvbaoshigao/FFmpeg_plus_plus/releases) · [中文手册](docs/index.md) · [快速模式](docs/features/quick-config.md) · [节点编辑器](docs/nodes/index.md) · [插件开发](docs/plugins/development.md)
+本分支已在 Qt Debug 插件 OFF/ON 和独立 shell 构建测试全绿后移除整个 Flutter 应用目录；Flutter 与移动端历史保留在 main。历史手册中的 Flutter 页面、快速模式、队列、设置、市场、AI/MCP 和执行监控不代表本分支已有相应 Qt 页面。当前范围与延期边界见 [功能矩阵](qt_app/docs/parity-matrix.md)；UI 后端的请求与生命周期规则见 [客户端接口](qt_app/backend/API.md)。静态逻辑探测和输出路径预览不执行媒体任务。
 
-</div>
+## 构建与运行
 
-FFmpeg++ 把媒体处理步骤组织成可编辑、可复用的流程。你可以用它压缩体积、转换格式、截取片段、提取音频、烧录字幕、调整画面与声音，也可以保存一套处理方法，再应用给一批素材。
-
-界面使用 Flutter，C++17 原生后端通过 Dart FFI 连接；FFmpeg 执行媒体处理，ffprobe 读取时长、编码和轨道等信息。当前面向 Windows、Linux、macOS 和 Android。
-
-> 本手册按当前 `6.0.0-beta3+2` 工作区编写。最新版流程文件为 FPPX V3，兼容读取 legacy / V2；插件系统在 6.0.0 beta 开发阶段引入。已下载安装包的实际能力请核对[版本与迁移](docs/reference/versions.md)。
-
-## 开始之前
-
-从 [Releases](https://github.com/lvbaoshigao/FFmpeg_plus_plus/releases) 的 Assets 选择对应系统和架构的安装包：
-
-| 平台 | 安装包目标 |
-| --- | --- |
-| Windows x64 | `FFmpeg++_v*_setup.exe` |
-| Linux x64 / ARM64 | `ffmpegpp_*_amd64.deb` / `ffmpegpp_*_arm64.deb` |
-| macOS Intel + Apple Silicon | `FFmpeg++_v*_macOS.dmg` |
-| Android arm64，Android 8.0+ | `app-release.apk` |
-
-实际附件以该次发布为准。桌面端需要可用的 FFmpeg 与 ffprobe；缺少时可从设置里的 FFmpeg 安装助手处理。Windows 提供 Winget 和 ZIP 导入，Linux 使用 apt / dnf / pacman，macOS 使用 Homebrew。Android 随 APK 打包相关工具。完整步骤见[下载与首次启动](docs/guide/installation.md)。
-
-一次处理的基本顺序是：
-
-```text
-添加素材 → 等待解析 → 配置并保存 → 加入队列 → 开始处理 → 打开成品检查
-```
-
-保存配置和加入队列都不会立即启动转码。第一次可以跟着[截取视频第 2～8 秒](docs/guide/first-task.md)完成练习。
-
-## 快速模式
-
-快速模式使用两步向导：先选处理节点并排好顺序，再逐项配置参数。适合一个文件顺序完成几项操作，也支持重复添加同类节点。
-
-例如视频压缩只需添加“体积压缩”、选择程度、保存并入队；提取声音后降低音量，则使用“提取音频 → 调整音量”。想边做边学，阅读[快速模式教程](docs/features/quick-config.md)。
-
-## 节点编辑器
-
-在画布上创建并连接“源文件 → 处理节点 → 输出”。节点的连线决定处理顺序，属性面板负责参数。可以配置分支、多个输出、逻辑控制和循环，并将流程留在配置库中复用。
-
-<p align="center">
-  <img src="make/2.png" alt="FFmpeg++ 节点编辑器" width="85%">
-</p>
-
-| 类别 | 能完成的处理 | 教程 |
-| --- | --- | --- |
-| 视频 | 转码、字幕、时间截取、帧提取、滤镜、变换、叠加、帧率、倒放、淡入淡出等 | [视频节点](docs/nodes/video.md) |
-| 音频 | 格式、音质、速度、音量、动态压缩、元信息、提取、响度、降噪、均衡器、波形与频谱图等 | [音频节点](docs/nodes/audio.md) |
-| 图片与通用 | 格式转换、缩放、裁剪、旋转、亮度、颜色、锐化、降噪、通道和体积压缩等 | [图片与通用节点](docs/nodes/image-common.md) |
-| 组合 | 多文件容器、合并媒体、图片合成视频 | [容器与组合](docs/nodes/containers.md) |
-| 逻辑控制 | 与、或、非等逻辑门、固定信号、计时器、使能与状态端、重复和选择循环 | [逻辑节点](docs/nodes/logic.md) |
-
-从[编辑器入门](docs/nodes/index.md)学习创建、连线、预览、保存和运行；需要按类型查找全部实现时，查看[节点速查](docs/nodes/catalog.md)。
-
-## 编写节点文件
-
-FPPX 保存流程，便于交换和复用。当前 GUI 的新版导出为 **V3**，用明确的版本头、manifest 和 CBOR 模块保存完整节点文档。旧 legacy 格式已经由新版取代，软件支持读取与转换，但不再直接编辑旧格式；普通 V2 仍可读取，导出可升级 V3。
-
-教程包括图形界面编写、节点与连线字段规范、逻辑块、手写数据封装、格式校验与旧文件迁移。裸 JSON 不能只改后缀就当成 FPPX。完整内容见[编写节点文件](docs/node-files/index.md)。配置文件也不自动包含媒体、字体、字幕或插件程序。
-
-## 插件与插件市场
-
-**插件系统在 6.0.0 beta 开发阶段引入，目前仍属实验性功能。** 插件可以增加受限 WASM 处理节点，也可以提供主题、壁纸、AI 配置、语言、图标或 Agent 技能等数据扩展，具体由当前宿主能力决定。
-
-普通用户可导入本地插件包，检查权限并启用，再到节点编辑器或相关设置中使用。插件市场提供软件源、插件目录、下载和安装入口。使用方法见[本地安装与管理](docs/plugins/usage.md)和[插件市场](docs/plugins/marketplace.md)。
-
-开发者可从[编译第一个插件](docs/plugins/getting-started.md)开始，学习清单、参数表单、处理实现和打包。单独的[软件提供的插件接口全集](docs/plugins/api.md)说明 WASM 入口、宿主调用、操作协议、权限、贡献类型和能力协商；[SDK 文档](docs/plugins/sdk.md)说明构建、验证和发布。
-
-## 其他功能
-
-- [配置库](docs/features/library.md)：保存和交换可复用模板。
-- [AI 助手](docs/features/ai.md)：通过已配置的模型理解需求、查询或编辑节点图；需设置模型服务。
-- [MCP 服务](docs/features/mcp.md)：为兼容的外部客户端提供工具和资源，默认关闭。
-- [队列与日志](docs/features/queue.md)：检查任务状态、实际命令、错误和输出。
-- [界面与设置](docs/guide/interface.md)：桌面与触屏布局、外观、快捷键和处理偏好。
-
-## 从源码编译
+准备 CMake 3.21+、Ninja、支持 C++20 的编译器、Qt 6.8+（Core、Gui、Widgets、Test、Concurrent）及系统 OpenGL/XKB 开发依赖。默认回归测试还需要 Python 3、Node.js、支持 wasm32 的 Clang 和 wasm-ld（Linux 安装 clang 与 lld，macOS 使用 Homebrew LLVM）。后端自带所需格式依赖，媒体探测与真实媒体回归仍需要 PATH 中可用的 FFmpeg/ffprobe。插件解释器通过既有后端构建选项开启；默认关闭。
 
 ```sh
-git clone https://github.com/lvbaoshigao/FFmpeg_plus_plus.git
-cd FFmpeg_plus_plus
+cmake -S . -B .qt-build/continue-integration-off -G Ninja \
+  -DCMAKE_BUILD_TYPE=Debug \
+  -DFFMPEGPP_BUILD_BACKEND=ON -DFFMPEGPP_ENABLE_PLUGINS=OFF
+cmake --build .qt-build/continue-integration-off --parallel 2
+ctest --test-dir .qt-build/continue-integration-off --output-on-failure
+.qt-build/continue-integration-off/qt_app/ffmpegpp_qt
 ```
 
-然后按[编译总览](docs/build/index.md)准备工具链，选择 [Windows](docs/build/windows.md)、[Linux](docs/build/linux.md)、[macOS](docs/build/macos.md)或 [Android](docs/build/android.md)步骤。项目最低声明 Flutter 3.47、Dart 3.13，发布工作流当前锁定 Flutter 3.50.0；只运行 Flutter 不足以替代原生后端和媒体工具的准备。
-
-| 目录 | 负责内容 |
-| --- | --- |
-| [ffmpegpp_gui](ffmpegpp_gui/README.md) | Flutter 页面、状态、图编辑、插件管理、AI 与 MCP |
-| [server_cpp](server_cpp/CMakeLists.txt) | C++ 后端、媒体调用、FPPX 编解码和插件运行时 |
-| [plugin_sdk](plugin_sdk/README.md) | 插件头文件、Schema、示例和构建工具 |
-| [build](build/README.md) | 本地与 CI 构建脚本 |
-| [docs](docs/index.md) | 中文介绍、教程与参考手册 |
-
-只维护文档时不需要构建 Flutter 或 C++：
+无显示设备时使用 QT_QPA_PLATFORM=offscreen。根 CTest 自动提供非空测试应用路径、真实后端路径和截图目录。截图默认写到构建目录内的 artifacts/qt；独立验证/评审可在配置时分别设置 -DFFMPEGPP_RESUME_ARTIFACTS=/绝对路径 和 -DFFMPEGPP_T3_ARTIFACTS=/绝对路径/shell，避免覆盖证据。原独立 shell 测试入口仍可使用：
 
 ```sh
-npm --prefix docs ci
-npm --prefix docs run docs:dev
+cmake -S qt_app/tests -B .qt-build/continue-shell -G Ninja
+cmake --build .qt-build/continue-shell --parallel 2
+ctest --test-dir .qt-build/continue-shell --output-on-failure
 ```
 
-文档构建与验证见[文档维护](docs/deployment/local.md)。
+需要本地 WASM 插件时另用 .qt-build/continue-integration-on 并设置 -DFFMPEGPP_ENABLE_PLUGINS=ON；UI 默认不启用插件，通过插件菜单选择已有安装根目录并校验。库、属性和连线共用当前已验证目录的精确 plugin/node ID、版本和 schema；停用会立即撤销编辑与连线资格。保存的插件显示快照不提供授权。
 
-## 完整阅读目录
+## 安装
 
-[开始之前](docs/guide/introduction.md) → [快速模式](docs/features/quick-config.md) → [节点编辑器](docs/nodes/index.md) → [编写节点文件](docs/node-files/index.md) → [插件](docs/plugins/index.md) → [编写插件](docs/plugins/development.md) → [源码编译](docs/build/index.md) → [术语表](docs/reference/glossary.md)。
+```sh
+cmake --install .qt-build/continue-integration-off --prefix "$PWD/artifacts/qt-resume/install-debug"
+QT_QPA_PLATFORM=offscreen artifacts/qt-resume/install-debug/bin/ffmpegpp_qt --backend-check
+```
 
-## 星标历史
+[桌面构建脚本与打包说明](build/README.md) 提供 Linux/Windows/macOS 的统一根 CMake 入口、Linux .deb 和完整 Qt staging 布局。build/android/、旧 build_all.sh 的 all/android 分支及 make/payment 工具属于 main 的历史工具，当前 Qt 工作流不调用它们。
 
-<a href="https://star-history.com/#lvbaoshigao/FFmpeg_plus_plus&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=lvbaoshigao/FFmpeg_plus_plus&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=lvbaoshigao/FFmpeg_plus_plus&type=Date" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=lvbaoshigao/FFmpeg_plus_plus&type=Date" />
-  </picture>
-</a>
+安装规则包含 Qt 可执行文件、原样构建的后端共享库；Linux 同时收集必要运行库与 xcb/offscreen 平台插件。应用按自身安装位置查找后端，不依赖源码目录或手工复制库。FFMPEGPP_LIB 可显式指定后端用于开发与测试。跨操作系统的安装结果需要在目标平台独立验证。
 
-本项目大部分代码通过 AI 协作编写，项目方向、设计取舍与验收由人工负责。项目使用 MIT License，见 [LICENSE](LICENSE)；依赖和媒体工具各自遵循其许可证。
+## 编辑流程
+
+顶部菜单集中新建、打开、保存、FPPX、图编辑和布局。属性与节点库 dock 默认收起，可以停靠、浮动和关闭；在视图菜单展开。节点库单击预览，双击或拖到画布创建。画布快捷键支持复制、粘贴、撤销、重做、全选与删除；文本输入优先处理自己的快捷键。
+
+正式保存使用 JSON 图文档，FPPX 用于交换和可选 AES-128/256 加密；加解密由既有后端完成。自动草稿与正式保存分开，保存失败保留编辑；重新打开同一对象可以恢复合法草稿。右键菜单提供定位粘贴、连接删除、逻辑块和设计探测。媒体容器从文件菜单建立，组合节点的专门任务路径不代表普通前后节点均参与执行。
+
+| 目录 | 内容 |
+| --- | --- |
+| [qt_app](qt_app/) | Qt 桌面应用及模块、自动回归 |
+| [server_cpp](server_cpp/CMakeLists.txt) | 原样 C ABI 后端、FPPX、媒体与插件运行时 |
+| [plugin_sdk](plugin_sdk/README.md) | 插件 Schema、示例和构建工具 |
+| [docs](docs/index.md) | 现有中文产品手册与规则参考 |
+
+项目使用 [MIT License](LICENSE)。Qt、运行库、FFmpeg 和其他依赖分别遵循各自许可证。发布与分发前应按实际安装产物保留相应许可证与告知。

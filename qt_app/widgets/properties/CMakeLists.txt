@@ -1,0 +1,10 @@
+add_library(ffmpegpp_properties STATIC property_panel.cpp property_panel.h)
+target_include_directories(ffmpegpp_properties PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../forms")
+target_link_libraries(ffmpegpp_properties PUBLIC ffmpegpp_forms Qt6::Widgets)
+target_compile_features(ffmpegpp_properties PUBLIC cxx_std_20)
+
+if(BUILD_TESTING)
+    add_executable(properties_tests property_tests.cpp)
+    target_link_libraries(properties_tests PRIVATE ffmpegpp_properties Qt6::Test)
+    ffmpegpp_add_test(properties panel properties_tests)
+endif()

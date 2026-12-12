@@ -3,7 +3,8 @@
 ; Version declarations updated: 2026-12-03
 ; ============================================================
 ; 使用方法:
-;   1. 确保 build/ 文件夹已准备好 (flutter build + ffmpegpp.dll)
+;   1. 使用根 CMake install 和 windeployqt 生成 Qt staging 前缀
+;   2. iscc /DSourceRoot=C:\path\to\staging setup.iss（保留 bin/ 及插件子目录）
 ;   2. Inno Setup Compiler → File → Open → 选此文件 → Build → Compile
 ;   3. 或命令行: iscc setup.iss
 ;   4. 输出: dist\FFmpeg++_v6.0.0-beta3_setup.exe
@@ -23,10 +24,12 @@
 #define MyAppPublisher "氯堡拾稿"
 #define MyAppURL "https://blog-clstone.netlify.app/"
 #define MyAppGitHub "https://github.com/lvbaoshigao/FFmpeg_plus_plus"
-#define MyAppExeName "ffmpegpp_gui.exe"
+#define MyAppExeName "ffmpegpp_qt.exe"
 
-; 源文件根目录 — 相对于本 .iss 文件所在目录 (make/)
-#define SourceRoot "..\build"
+; 完整 Qt install 前缀，可由 /DSourceRoot=... 指定。
+#ifndef SourceRoot
+#define SourceRoot "..\artifacts\qt-resume\continue-08701f64\integration\desktop-windows"
+#endif
 
 [Setup]
 AppId={{E4EA3A3E-0CC0-48D2-B685-9ADCDEE7EB40}
@@ -42,17 +45,22 @@ VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersionNumeric}
 DefaultDirName={autopf}\{#MyAppName}
 UninstallDisplayName={#MyAppName} {#MyAppVersion}
-UninstallDisplayIcon={app}\{#MyAppExeName}
+UninstallDisplayIcon={app}\bin\{#MyAppExeName}
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 ChangesAssociations=yes
 DisableProgramGroupPage=yes
 PrivilegesRequiredOverridesAllowed=dialog
-OutputDir={#SourceRoot}\..\dist
+OutputDir=..\dist
 OutputBaseFilename=FFmpeg++_v{#MyAppVersion}_setup
 SetupIconFile=app_icon.ico
 SolidCompression=yes
+#if Ver >= 0x06060000
 WizardStyle=modern dynamic windows11
+#else
+; GitHub runner images may still provide Inno Setup 6.5.x.
+WizardStyle=modern
+#endif
 Compression=lzma2/max
 InternalCompressLevel=max
 
@@ -65,34 +73,21 @@ Name: "chinesetraditional"; MessagesFile: "compiler:Languages\ChineseTraditional
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-; ── 主程序 ──
-Source: "{#SourceRoot}\{#MyAppExeName}";                         DestDir: "{app}"; Flags: ignoreversion
-
-; ── 运行时与插件 DLL（一律通配收录）──
-; DLL 集合由构建期决定，不做手工清单：flutter_windows.dll、ffmpegpp.dll、
-; generated_plugins.cmake 的 FLUTTER_PLUGIN_LIST 各 *_plugin.dll
-; （desktop_drop / desktop_multi_window / flutter_secure_storage_windows /
-; screen_retriever_windows / window_manager）、FFI 的 dartjni.dll、
-; VC++ 运行时（构建目录里有才打包）。手工清单必然漂移 —— 2026-11-07 就漏了
-; desktop_multi_window_plugin.dll 与 flutter_secure_storage_windows_plugin.dll，
-; 安装后启动报「由于找不到 xxx.dll，无法继续执行代码」。新增原生插件无需再改本脚本。
-Source: "{#SourceRoot}\*.dll";                                   DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-
-; ── Flutter AOT 编译产物 + 资源 ──
-Source: "{#SourceRoot}\data\*";                                  DestDir: "{app}\data"; Flags: ignoreversion recursesubdirs createallsubdirs
+; 递归保留 Qt DLL、platforms/imageformats 等插件和后端运行库的安装相对路径。
+Source: "{#SourceRoot}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\{#MyAppName}";                            Filename: "{app}\{#MyAppExeName}"
-Name: "{autodesktop}\{#MyAppName}";                             Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{autoprograms}\{#MyAppName}";                            Filename: "{app}\bin\{#MyAppExeName}"
+Name: "{autodesktop}\{#MyAppName}";                             Filename: "{app}\bin\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\bin\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [Registry]
 Root: HKA; Subkey: "Software\Classes\.ffmpegpp\OpenWithProgids";  ValueType: string; ValueName: "FFmpegppFile"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\FFmpegppFile";               ValueType: string; ValueName: ""; ValueData: "FFmpeg++ 项目文件"; Flags: uninsdeletekey
-Root: HKA; Subkey: "Software\Classes\FFmpegppFile\DefaultIcon";   ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName},0"
-Root: HKA; Subkey: "Software\Classes\FFmpegppFile\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\FFmpegppFile\DefaultIcon";   ValueType: string; ValueName: ""; ValueData: "{app}\bin\{#MyAppExeName},0"
+Root: HKA; Subkey: "Software\Classes\FFmpegppFile\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\bin\{#MyAppExeName}"" ""%1"""
 
 [Code]
 function InitializeSetup: Boolean;

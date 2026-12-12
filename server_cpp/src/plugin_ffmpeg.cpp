@@ -554,6 +554,20 @@ bool PluginFFmpegBufferReservation::acquire(const std::string& input,
     return true;
 }
 
+std::string bindPluginLocalInput(const std::string& input) {
+    checkLocalPath(input);
+    std::error_code ec;
+    const auto path = std::filesystem::canonical(std::filesystem::u8path(input), ec);
+    if (ec || !std::filesystem::is_regular_file(path, ec) || ec)
+        invalid("input must be an existing local regular file");
+    checkLocalPath(path.u8string());
+    return path.u8string();
+}
+
+std::vector<std::string> pluginLocalInputArguments(const std::string& input) {
+    return {"-protocol_whitelist", "file", "-format_whitelist", kInputFormats, "-i", input};
+}
+
 json pluginFFmpegCapabilities() {
     auto filters = kVideoFilters;
     filters.insert(kAudioFilters.begin(), kAudioFilters.end());

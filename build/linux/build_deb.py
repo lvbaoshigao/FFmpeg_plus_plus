@@ -26,10 +26,12 @@ def build_deb(bundle: Path, *, version: str, arch: str, output: Path, icon: Path
         raise ValueError(f"unsupported Linux architecture: {arch}")
     if not VERSION_RE.fullmatch(version):
         raise ValueError(f"invalid Debian version: {version!r}")
-    for relative in ("ffmpegpp_gui", "lib/libffmpegpp.so", "ffmpegpp"):
+    for relative in ("bin/ffmpegpp_qt", "bin/qt.conf", "lib/ffmpegpp/libffmpegpp.so",
+                     "lib/ffmpegpp/qt/plugins/platforms/libqoffscreen.so",
+                     "lib/ffmpegpp/qt/plugins/platforms/libqxcb.so"):
         if not (bundle / relative).is_file():
             raise FileNotFoundError(f"bundle is missing {relative}")
-    for relative in ("ffmpegpp_gui", "ffmpegpp"):
+    for relative in ("bin/ffmpegpp_qt",):
         if not (bundle / relative).stat().st_mode & 0o111:
             raise ValueError(f"bundle program is not executable: {relative}")
     if icon is not None and not icon.is_file():
@@ -40,25 +42,24 @@ def build_deb(bundle: Path, *, version: str, arch: str, output: Path, icon: Path
         root = Path(temporary) / "root"
         opt = root / "opt" / "ffmpegpp"
         shutil.copytree(bundle, opt, symlinks=True)
+        installed_kib = (sum(path.stat().st_size for path in opt.rglob("*") if path.is_file()) + 1023) // 1024
         _write(
             root / "DEBIAN" / "control",
             f"""Package: ffmpegpp
 Version: {version}
 Architecture: {ARCHITECTURES[arch]}
 Maintainer: lvbaoshigao <noreply@github.com>
-Description: FFmpeg++ - Advanced video/image/audio processing tool
- A desktop application for video, image, and audio processing
- with a node-based pipeline editor and batch processing support.
-Depends: libgtk-3-0 | libgtk-3-0t64, ffmpeg
-Recommends: libmpv2 | libmpv1
+Description: FFmpeg++ Qt desktop node editor
+ A Qt desktop editor for media processing graphs and FPPX documents.
+Depends: libc6, libstdc++6, libgcc-s1, ffmpeg
 Section: video
 Priority: optional
-Installed-Size: 25000
+Installed-Size: {installed_kib}
 """,
         )
         _write(
             root / "usr" / "bin" / "ffmpegpp",
-            "#!/bin/sh\nexec /opt/ffmpegpp/ffmpegpp \"$@\"\n",
+            "#!/bin/sh\nexec /opt/ffmpegpp/bin/ffmpegpp_qt \"$@\"\n",
             0o755,
         )
         _write(
