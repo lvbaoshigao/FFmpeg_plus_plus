@@ -40,7 +40,7 @@ The SDK also includes a Video Flip node that exercises the host's video.flip ope
 python3 tools/build_plugin.py --example examples/video-flip --output dist/video-flip.fppplugin --self-test
 ~~~
 
-The script's core flags are --target=wasm32 -nostdlib -fno-builtin with --no-entry, --export-memory, a bounded memory maximum and no automatic initializer export. Every business export is void(void). Only ffmpegpp.request_read and ffmpegpp.response_write imports are allowed. See include/ffmpegpp_plugin.h and schema/manifest.schema.json. Schema validation in an editor is useful; the application's stricter semantic validation is authoritative.
+The script's core flags are --target=wasm32 -nostdlib -fno-builtin with --no-entry, a bounded memory maximum and no automatic initializer export. LLD exports local memory as memory by default; the builder omits the newer --export-memory option to support Ubuntu 22.04's LLD 14. The self-test verifies the memory export. Every business export is void(void). Only ffmpegpp.request_read and ffmpegpp.response_write imports are allowed. See include/ffmpegpp_plugin.h and schema/manifest.schema.json. Schema validation in an editor is useful; the application's stricter semantic validation is authoritative.
 
 ### Bounded JSON and FFmpeg-plan helpers
 

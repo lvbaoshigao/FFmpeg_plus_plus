@@ -724,8 +724,10 @@ def build(example, output, clang=None, wasm_ld=None, emit_wasm=None, self_test=F
                 print("Compile:", subprocess.list2cmdline(command), flush=True)
                 subprocess.run(command, check=True, timeout=60)
                 objects.append(object_file)
+            # LLD exports local memory by default, including LLVM 14, which
+            # does not accept the newer --export-memory option.
             command = [compiler, "--target=wasm32", "-nostdlib", "-fuse-ld=" + str(linker),
-                       "-Wl,--no-entry,--export-memory,--initial-memory=131072,--max-memory=16777216,--strip-all",
+                       "-Wl,--no-entry,--initial-memory=131072,--max-memory=16777216,--strip-all",
                        *map(str, objects), "-o", str(target)]
             print("Link:", subprocess.list2cmdline(command), flush=True)
             subprocess.run(command, check=True, timeout=60)
