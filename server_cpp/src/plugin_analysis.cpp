@@ -272,8 +272,10 @@ double probeNumber(const json& object, const char* key, double fallback = 0) {
 }
 Probe probeInput(Budget& budget, const std::string& ffprobe, const FileIdentity& file,
                  const json& analysis, const std::string& type) {
+    // FFprobe 4.4 has no stream_side_data alias. The common list section
+    // preserves rotation without selecting packet/frame side data and decoding.
     std::vector<std::string> command = {ffprobe,"-v","error","-show_entries",
-        "format=format_name,duration,start_time:stream=codec_type,duration,start_time,time_base,sample_rate,channels,width,height:stream_disposition=attached_pic:stream_tags=rotate,DURATION:stream_side_data=rotation",
+        "format=format_name,duration,start_time:stream=codec_type,duration,start_time,time_base,sample_rate,channels,width,height:stream_disposition=attached_pic:stream_tags=rotate,DURATION:stream_side_data_list",
         "-of","json"};
     append(command, pluginLocalInputArguments(file.path));
     const auto process = budget.run(command, {}, {}, 32768);
@@ -389,7 +391,7 @@ struct PluginAudioAnalysisParser::Impl {
         std::string body;
         if (sampleSource.read(line,body)) {
             static const std::regex grammar("n:[0-9]{1,10} pts:[0-9]{1,18} pts_time:" + logNumber +
-                " fmt:[a-z0-9]{1,16} channels:[0-9]{1,2} chlayout:[a-zA-Z0-9_+.()@ -]{1,1024} rate:[0-9]{4,6} nb_samples:[0-9]{1,5}"
+                " (?:pos:-?[0-9]{1,19} )?fmt:[a-z0-9]{1,16} channels:[0-9]{1,2} chlayout:[a-zA-Z0-9_+.()@ -]{1,1024} rate:[0-9]{4,6} nb_samples:[0-9]{1,5}"
                 " checksum:[0-9A-F]{8} plane_checksums: \\[(?: [0-9A-F]{8}){1,32} \\]");
             record(body,grammar);
             const auto n = intField(body,"nb_samples:");
@@ -586,10 +588,11 @@ struct PluginCropSampleParser::Impl {
                 timeBase = n/d;
             } else if (body.rfind("n:",0) == 0) {
                 static const std::regex grammar("n: *[0-9]{1,10} pts: *-?[0-9]{1,18} pts_time:" + logNumber + " +"
+                    "(?:pos: *-?[0-9]{1,19} )?"
                     "(?:duration: *-?[0-9]{1,18} duration_time:(?:" + logNumber + "|N/A) +)?"
                     "fmt:[a-zA-Z0-9]{1,32} (?:cl:[a-zA-Z0-9_]{1,32} )?sar:[0-9]{1,10}/[0-9]{1,10} s:[0-9]{1,5}x[0-9]{1,5}"
                     " i:[PBT] iskey:[01] type:[A-Z?] checksum:[0-9A-F]{8} plane_checksum:\\[[0-9A-F ]{8,64}\\]"
-                    " mean:\\[[0-9 ]{1,64}\\] stdev:\\[[0-9. ]{1,128}\\]");
+                    " mean:\\[[0-9 ]{1,64}(?:\\x08)?\\] stdev:\\[[0-9. ]{1,128}(?:\\x08)?\\]");
                 record(body,grammar);
                 if (sample.frame || !timeBase || intField(body,"n:") != 0) fail("analysis_invalid_measurement");
                 const auto size = token(body," s:");
@@ -604,7 +607,7 @@ struct PluginCropSampleParser::Impl {
         if (!cropSource.read(line,body)) return;
         static const std::regex grammar("x1:-?[0-9]{1,5} x2:-?[0-9]{1,5} y1:-?[0-9]{1,5} y2:-?[0-9]{1,5}"
             " w:-?[0-9]{1,5} h:-?[0-9]{1,5} x:-?[0-9]{1,5} y:-?[0-9]{1,5} pts:-?[0-9]{1,18} t:" + logNumber +
-            " limit:" + logNumber + " crop=-?[0-9]{1,5}:-?[0-9]{1,5}:-?[0-9]{1,5}:-?[0-9]{1,5}");
+            "(?: limit:" + logNumber + ")? crop=-?[0-9]{1,5}:-?[0-9]{1,5}:-?[0-9]{1,5}:-?[0-9]{1,5}");
         record(body,grammar);
         if (range || !sample.frame || intField(body,"pts:") != sample.pts ||
             !sameLogTime(field(body,"t:"),sample.pts*timeBase)) fail("analysis_invalid_measurement");

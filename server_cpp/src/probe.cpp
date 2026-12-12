@@ -89,7 +89,9 @@ ProbeResult probeFile(const std::string& filepath, const std::function<bool()>& 
         "channels,channel_layout,sample_rate,bit_rate,bits_per_raw_sample,bits_per_sample",
         // attached_pic 必须显式列出：ffprobe 只会输出这里点名的 disposition 字段，
         // 缺了它内嵌封面流就永远读成 0，无法与真正的视频轨区分。
-        "-show_entries", "stream_disposition=forced,default,attached_pic:stream_tags=language,title:stream_side_data=rotation",
+        // The list section also works on FFprobe 4.4. Selecting generic
+        // side_data would additionally enable full packet/frame decoding.
+        "-show_entries", "stream_disposition=forced,default,attached_pic:stream_tags=language,title:stream_side_data_list",
         "-show_format", filepath
     };
     // Keep cancellation latched across the process boundary. In particular, a
