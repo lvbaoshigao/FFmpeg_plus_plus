@@ -6,7 +6,7 @@
 
 以下构建命令均在**解压后的 SDK 根目录**执行；仓库开发者可进入 plugin_sdk 后使用。依赖 Python 3.9+；Wasm 编译需 clang+wasm-ld，运行显式/自动自测还需 Node.js。纯数据包无需编译器或 Node。
 
-builder 按独立进程参数调用工具，不拼 shell、不自动下载依赖。C 用 C11，C++ 用 C++17 freestanding 模式，关闭标准库、exceptions、RTTI、SIMD、atomics 等非本 ABI 目标；链接使用 --no-entry、--export-memory、有界线性内存。不是普通 WASI 程序或 native DLL/SO。
+builder 按独立进程参数调用工具，不拼 shell、不自动下载依赖。C 用 C11，C++ 用 C++17 freestanding 模式，关闭标准库、exceptions、RTTI、SIMD、atomics 等非本 ABI 目标；链接使用 --no-entry 和有界线性内存。LLD 默认以 memory 导出本地线性内存；为兼容 Ubuntu 22.04 的 LLD 14，不传新版 --export-memory 选项，自测仍校验内存导出。不是普通 WASI 程序或 native DLL/SO。
 
 ## 编译示例
 

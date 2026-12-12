@@ -31,7 +31,7 @@ python3 build/linux/check_bundle.py --bundle /绝对路径/extracted/opt/ffmpegp
 
 三个活动桌面工作流都仅由 workflow_dispatch 手动触发：
 
-- Quality Gate：Debug 插件 OFF/ON 矩阵，根构建、全部 CTest、脚本语法和证据归档。
+- Quality Gate：Ubuntu 22.04/24.04 × Debug 插件 OFF/ON 矩阵，覆盖旧版 LLVM 14，执行根构建、全部 CTest、脚本语法和证据归档。
 - Desktop Build (Manual)：选择 Windows、Linux x64、Linux ARM64 或 macOS 及源码 ref，默认编译 Release，只生成 artifacts，保留 7 天。
 - Build & Release：先核对标签对应提交，再分开编译与打包，保留 14 天，最后创建绑定本次提交的草稿 Release。
 

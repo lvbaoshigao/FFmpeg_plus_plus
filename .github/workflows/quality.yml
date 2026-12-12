@@ -8,11 +8,14 @@ concurrency:
   cancel-in-progress: true
 jobs:
   qt-tests:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
+        os:
+          - ubuntu-22.04
+          - ubuntu-24.04
         plugins:
           - "OFF"
           - "ON"
@@ -30,7 +33,7 @@ jobs:
           arch: linux_gcc_64
           cache: true
       - name: Configure Qt and original backend
-        run: cmake -S . -B .qt-build/continue-quality -G Ninja -DCMAKE_BUILD_TYPE=Debug -DFFMPEGPP_BUILD_BACKEND=ON -DFFMPEGPP_ENABLE_PLUGINS=${{ matrix.plugins }} -DBUILD_TESTING=ON -DFFMPEGPP_RESUME_ARTIFACTS=${{ github.workspace }}/artifacts/qt-ci/${{ matrix.plugins }}
+        run: cmake -S . -B .qt-build/continue-quality -G Ninja -DCMAKE_BUILD_TYPE=Debug -DFFMPEGPP_BUILD_BACKEND=ON -DFFMPEGPP_ENABLE_PLUGINS=${{ matrix.plugins }} -DBUILD_TESTING=ON -DFFMPEGPP_RESUME_ARTIFACTS=${{ github.workspace }}/artifacts/qt-ci/${{ matrix.os }}/${{ matrix.plugins }}
       - name: Build
         run: cmake --build .qt-build/continue-quality --parallel 2
       - name: Run all Qt regressions
@@ -44,7 +47,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: quality-${{ matrix.plugins }}
+          name: quality-${{ matrix.os }}-${{ matrix.plugins }}
           path: |-
             artifacts/qt-ci/
             .qt-build/continue-quality/Testing/

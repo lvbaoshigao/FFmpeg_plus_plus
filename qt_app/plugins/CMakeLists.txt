@@ -29,7 +29,10 @@ if(BUILD_TESTING)
     add_custom_command(OUTPUT "${_fixture}/installation/registry.json"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/prepare_fixture.py"
             "${CMAKE_CURRENT_SOURCE_DIR}/../../plugin_sdk" "${_fixture}"
-        DEPENDS prepare_fixture.py ../../plugin_sdk/examples/audio-gain/plugin.c ../../plugin_sdk/examples/audio-gain/manifest.json)
+        DEPENDS prepare_fixture.py
+            ../../plugin_sdk/tools/build_plugin.py ../../plugin_sdk/tools/self_test.mjs
+            ../../plugin_sdk/include/ffmpegpp_plugin.h
+            ../../plugin_sdk/examples/audio-gain/plugin.c ../../plugin_sdk/examples/audio-gain/manifest.json)
     add_custom_target(ffmpegpp_plugin_fixture DEPENDS "${_fixture}/installation/registry.json")
     add_executable(ffmpegpp_plugin_catalog_tests catalog_tests.cpp)
     add_dependencies(ffmpegpp_plugin_catalog_tests ffmpegpp_plugin_fixture)
