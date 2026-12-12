@@ -245,6 +245,43 @@ void sourceBoundaries() {
     }
     std::cout << "host-only sources, complete records, frame/PTS integrity and adjacent parser rejection passed\n";
 }
+void legacyLogRecords() {
+    for (const auto* position : {"78", "-1"}) {
+        auto line = sampleLine(48000);
+        line.insert(line.find(" fmt:"),std::string(" pos:")+position);
+        PluginAudioAnalysisParser parser(analysis("silence"),48000,testSource);
+        parser.feed(line);
+        require(parser.finish().at("data").at("duration_seconds")==1,"FFmpeg 4.4 audio position preserves sample counting");
+    }
+    for (const auto* position : {"bad", "1 pos:2", "1 nb_samples:1", "12345678901234567890"}) {
+        auto line = sampleLine(48000);
+        line.insert(line.find(" fmt:"),std::string(" pos:")+position);
+        PluginAudioAnalysisParser parser(analysis("silence"),48000,testSource);
+        parser.feed(line);
+        expect("analysis_invalid_measurement",[&]{parser.finish();});
+    }
+    const auto config = logLine("showinfo","config in time_base: 1/1000, frame_rate: 25/1");
+    // Exact FFmpeg 4.4 syntax: padded position, trailing array backspace, no limit.
+    const auto frame = logLine("showinfo","n:   0 pts:      0 pts_time:0       pos:       44 fmt:yuv420p sar:1/1 s:320x240"
+        " i:P iskey:1 type:I checksum:39E3AD7A plane_checksum:[F0EBA915 2BAB822B 2BAB822B] mean:[133 128 128 \b] stdev:[109.3 0.0 0.0 \b]");
+    const auto crop = logLine("cropdetect","x1:32 x2:287 y1:40 y2:199 w:256 h:160 x:32 y:40 pts:0 t:0.000000 crop=256:160:32:40");
+    PluginCropSampleParser parser(320,240,0,testSource);
+    parser.feed(config);parser.feed(frame);parser.feed(crop);
+    require(parser.finish().content && parser.finish().x1==32 && parser.finish().y1==40,"FFmpeg 4.4 crop records preserve geometry");
+    for (const auto* position : {"bad", "1 pos:2"}) {
+        auto damaged = frame;
+        damaged.replace(damaged.find("pos:       44"),13,std::string("pos:")+position);
+        PluginCropSampleParser invalid(320,240,0,testSource);
+        invalid.feed(config);invalid.feed(damaged);invalid.feed(crop);
+        expect("analysis_invalid_measurement",[&]{invalid.finish();});
+    }
+    for (const auto& damaged : {crop+" extra",crop+" limit:0.09"}) {
+        PluginCropSampleParser invalid(320,240,0,testSource);
+        invalid.feed(config);invalid.feed(frame);invalid.feed(damaged);
+        expect("analysis_invalid_measurement",[&]{invalid.finish();});
+    }
+    std::cout << "FFmpeg 4.4 log syntax and malformed legacy records passed\n";
+}
 struct Fixture {
     fs::path root=fs::temp_directory_path()/("ffmpegpp-analysis-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     Fixture(){fs::create_directories(root);}
@@ -304,7 +341,16 @@ void realMedia(Fixture& f) {
     f.generate("single.mkv",{"-f","lavfi","-i","color=c=white:s=256x160:r=1:d=1,pad=320:240:32:40:black","-frames:v","1","-c:v","ffv1"});
     f.generate("audio-offset.mkv",{"-f","lavfi","-i","sine=frequency=400:sample_rate=48000:duration=3","-output_ts_offset","7","-c:a","pcm_s16le"});
     f.generate("multi.mka",{"-f","lavfi","-i","anullsrc=r=48000:cl=mono","-f","lavfi","-i","sine=frequency=400:sample_rate=48000:duration=3","-map","0:a","-map","1:a","-t","3","-c:a","pcm_s16le"});
-    f.generate("rotate.mp4",{"-display_rotation","90","-f","lavfi","-i","color=c=white:s=256x160:r=10:d=4,pad=320:240:32:40:black","-c:v","mpeg4"});
+    const auto help=Subprocess::run({FFMPEGPP_TEST_FFMPEG,"-hide_banner","-h","full"},20);
+    require(help.exit_code==0 && !help.output_truncated,"FFmpeg option discovery failed");
+    if (help.stdout_output.find("-display_rotation")!=std::string::npos) {
+        f.generate("rotate.mp4",{"-display_rotation","90","-f","lavfi","-i","color=c=white:s=256x160:r=10:d=4,pad=320:240:32:40:black","-c:v","mpeg4"});
+    } else {
+        // FFmpeg 4.4 stores rotation through remuxed metadata; newer FFmpeg
+        // uses -display_rotation and no longer writes this metadata as a matrix.
+        f.generate("unrotated.mp4",{"-f","lavfi","-i","color=c=white:s=256x160:r=10:d=4,pad=320:240:32:40:black","-c:v","mpeg4"});
+        f.generate("rotate.mp4",{"-i",f.path("unrotated.mp4"),"-c","copy","-metadata:s:v:0","rotate=90"});
+    }
     f.generate("image.png",{"-f","lavfi","-i","color=c=white:s=320x240","-frames:v","1"});
     f.generate("offset.mkv",{"-f","lavfi","-i","color=c=white:s=256x160:r=10:d=4,pad=320:240:32:40:black","-output_ts_offset","7","-c:v","ffv1"});
     f.generate("same-frame.wav",{"-f","lavfi","-i",R"(aevalsrc=if(lt(t\,0.25)\,0\,0.2*sin(2*PI*440*t)):s=48000:d=1)","-c:a","pcm_s16le"});
@@ -388,5 +434,5 @@ void JsonWriter::send(const json&){}
 void JsonWriter::reply(const std::string&,bool,const json&,const std::string&){}
 }
 int main() try {
-    requestAndParsers();sourceBoundaries();Fixture fixture;metadataRegression(fixture);realMedia(fixture);boundedProcess();return 0;
+    requestAndParsers();sourceBoundaries();legacyLogRecords();Fixture fixture;metadataRegression(fixture);realMedia(fixture);boundedProcess();return 0;
 } catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
