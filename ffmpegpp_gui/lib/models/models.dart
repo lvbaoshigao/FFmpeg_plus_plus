@@ -3020,7 +3020,6 @@ enum AppThemePreset {
       ..selectionIndicatorStyle = this == miuix ? 'theme' : glassEffect
       ..dropdownAppearance = dropdownAppearance
       ..settingsGlassMode = this == miuix ? 'solid' : 'follow'
-      ..canvasBg = 'global'
       ..glassFollowTheme = false
       ..glassBlur = switch (this) {
         liquidGlass => 16.0,
@@ -3083,7 +3082,7 @@ class AppConfig {
   String backgroundImage;
   double backgroundOpacity;
   double cardOpacity;
-  // 画布背景：'global' 跟随全局玻璃效果 / 'gray' 灰色 / 'black' 黑色 / 'white' 白色
+  // Independent canvas fill: 'global' is transparent; gray / black / white are opaque.
   String canvasBg;
   // 玻璃效果：'liquid' 液态玻璃 / 'blur' 模糊 / 'none' 无效果
   // （遗留字段：仅供 GlassPanel 系「非卡片」表面——桌面顶栏/侧边栏/弹窗菜单等——使用）
@@ -3585,6 +3584,10 @@ class AppConfig {
       1.0,
       0.8,
     ), // [FIX H-14] 透明度钳制 0~1
+    canvasBg: switch (json['canvas_bg']) {
+      'gray' || 'white' || 'black' => json['canvas_bg'] as String,
+      _ => 'global',
+    },
     disableAnimations: json['disable_animations'] as bool? ?? false,
     navAutoHide: json['nav_auto_hide'] as bool? ?? false,
     glassAutoTuned: json['glass_auto_tuned'] as bool? ?? false,

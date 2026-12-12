@@ -1,5 +1,11 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:ffmpegpp_gui/models/models.dart';
 import 'package:ffmpegpp_gui/plugins/plugin_contributions.dart';
+import 'package:ffmpegpp_gui/providers/app_state.dart';
+import 'package:ffmpegpp_gui/services/ai_credential_store.dart';
+import 'package:ffmpegpp_gui/services/config_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 PluginThemePreset _theme(
@@ -13,7 +19,90 @@ PluginThemePreset _theme(
   'values': values,
 });
 
+class _NoCredentials extends AiCredentialStore {
+  @override
+  Future<void> restore(AppConfig config) async {}
+
+  @override
+  Future<bool> save(AppConfig config, {bool migrationOnly = false}) async =>
+      true;
+}
+
+class _PersistentAppearanceState extends AppState {
+  _PersistentAppearanceState(this._storage);
+
+  final ConfigService _storage;
+
+  @override
+  ConfigService get configService => _storage;
+}
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('actual settings storage retains canvas colors after state updates and reload', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'ffmpegpp-canvas-settings-',
+    );
+    final storage = ConfigService(
+      credentialStore: _NoCredentials(),
+      supportDirectory: () async => directory,
+    );
+    final state = _PersistentAppearanceState(storage);
+    try {
+      await storage.load();
+      final file = File('${directory.path}/ffmpegpp_gui/settings.json');
+      for (final background in ['gray', 'white', 'black', 'global']) {
+        await state.updateConfigAndFlush(
+          (config) => config..canvasBg = background,
+        );
+        expect(storage.persistenceError, isNull);
+        expect(
+          (jsonDecode(await file.readAsString()) as Map)['canvas_bg'],
+          background,
+        );
+        for (final preset in AppThemePreset.values) {
+          await state.setThemePreset(preset);
+          final reloaded = ConfigService(
+            credentialStore: _NoCredentials(),
+            supportDirectory: () async => directory,
+          );
+          try {
+            await reloaded.load();
+            expect(reloaded.persistenceError, isNull);
+            expect(reloaded.config.canvasBg, background);
+            expect(reloaded.config.themePreset, preset);
+          } finally {
+            reloaded.dispose();
+          }
+        }
+      }
+    } finally {
+      await storage.flush();
+      state.dispose();
+      await directory.delete(recursive: true);
+    }
+  });
+
+  for (final background in ['global', 'gray', 'white', 'black']) {
+    test('canvas background $background survives reload and theme changes', () {
+      final config = AppConfig(canvasBg: background);
+      expect(config.canvasBg, background);
+      for (final preset in AppThemePreset.values) {
+        preset.applyTo(config);
+        expect(config.canvasBg, background);
+        expect(AppConfig.fromJson(config.toJson()).canvasBg, background);
+      }
+    });
+  }
+
+  test('invalid canvas backgrounds use the transparent default', () {
+    for (final value in [null, '', 'invalid', 42, true]) {
+      expect(AppConfig.fromJson({'canvas_bg': value}).canvasBg, 'global');
+    }
+    expect(AppConfig.fromJson({'canvas_bg': 'transparent'}).canvasBg, 'global');
+  });
+
   test(
     'complete appearance preferences survive host normalization and reload',
     () {

@@ -109,6 +109,8 @@ class ReadingGlassSurface extends StatelessWidget {
           : settings.copyWith(
               glassColor: Colors.transparent,
               bodyMode: glass.GlassBodyMode.clear,
+              // Zero opacity alone leaves a sigma floor in Standard/Skia.
+              frost: 0,
               frostOpacity: 0,
               thickness: 10,
               edgeAbsorption: 0,

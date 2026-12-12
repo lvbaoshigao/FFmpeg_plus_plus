@@ -300,9 +300,9 @@ class _AppCardState extends State<AppCard> {
       material: material,
       reduceMotion: c.disableAnimations,
       op: c.cardOpacity,
-      primary: material.isClear ? 0 : c.themeColor,
-      useThemeColor: !material.isClear && c.useThemeColor,
-      second: material.isClear ? -1 : c.themeColor2,
+      primary: material.followsTheme ? c.themeColor : 0,
+      useThemeColor: material.followsTheme && c.useThemeColor,
+      second: material.followsTheme ? c.themeColor2 : -1,
       // Presets rewrite the old settings/tuning fields. Cards own their material.
       settingsGlass: 'follow',
       follow: material.followsTheme,
@@ -312,7 +312,7 @@ class _AppCardState extends State<AppCard> {
         highlight: material.isLiquid ? 1 : 0,
         edge: material.isLiquid ? 1 : 0.5,
       ),
-      tone: material.isClear ? 0 : c.themeTone,
+      tone: material.followsTheme ? c.themeTone : 0,
     );
   }
 
@@ -400,11 +400,12 @@ class _AppCardState extends State<AppCard> {
             key.tone,
           ).map((color) => Color.lerp(neutralContent, color, 0.36)!).toList()
         : null;
-    // 玻璃 tint 的基色（follow 时用协调主题色）。
+    // A glass wash is neutral. Wallpaper colour is transmitted by the backdrop,
+    // not painted into the film from the theme seed or accent gradient.
     final liquidMaterial = style == SurfaceStyle.liquid && !key.frosted;
     final Color glassBase = clearGlass
         ? (isDark ? const Color(0xFFF2F5FF) : Colors.white)
-        : Color.lerp(neutralContent, accent, 0.72)!;
+        : neutralContent;
     // Do not enforce worst-case black/white wallpaper contrast by making the
     // entire material opaque. Text receives local edge protection; accessibility
     // requests still use the opaque path above. The four materials remain distinct.
@@ -423,6 +424,15 @@ class _AppCardState extends State<AppCard> {
     final double tScale = key.tuning.tintScale;
     final GlassTuning tuning = key.tuning;
     final double sigma = effectiveGlassSigma(tuning.blur);
+    // Match the visible sheen in wallpaper and live-backdrop fallbacks. Keep
+    // reflections at the contour without washing out the content area.
+    final cardOptics = GlassTuning(
+      blur: tuning.blur,
+      clarity: tuning.clarity,
+      highlight: tuning.highlight * 0.45,
+      lightPos: tuning.lightPos,
+      edge: tuning.edge * 0.8,
+    );
     // 边缘光 → 描边的透明度/线宽（基准 1.0 时与改动前一致）。
     final edgeWhite = edgeBorder(isDark ? 0.12 : 0.18, 0.7, tuning.edge);
     // 液态玻璃回退分支的描边基准（alpha 0.14/0.28、宽 1）与之不同，单独算。
@@ -504,9 +514,10 @@ class _AppCardState extends State<AppCard> {
             ? widget.padding ?? EdgeInsets.zero
             : EdgeInsets.zero,
         settings: base.copyWith(
-          blur: effectiveGlassSigma(12),
-          glassColor: AppDesignTokens.content(scheme.brightness)
-              .withAlpha((base.glassColor.a * 255 * op).round().clamp(0, 255)),
+          blur: sigma,
+          glassColor: AppDesignTokens.content(scheme.brightness).withAlpha(
+            (base.glassColor.a * 255 * op * tScale).round().clamp(0, 255),
+          ),
           lightIntensity: base.lightIntensity * tuning.highlight,
           rimLight: base.rimLight * tuning.edge,
         ),
@@ -566,9 +577,9 @@ class _AppCardState extends State<AppCard> {
           foregroundPainter: LiquidGlassPainter(
             borderRadius: br,
             opacity: op,
-            highlight: tuning.highlight * 0.12,
+            highlight: cardOptics.highlight,
             lightPos: tuning.lightPos,
-            edge: tuning.edge * 0.7,
+            edge: cardOptics.edge,
           ),
           child: body,
         );
@@ -781,9 +792,9 @@ class _AppCardState extends State<AppCard> {
                       : LiquidGlassPainter(
                           borderRadius: br,
                           opacity: op,
-                          highlight: tuning.highlight * 0.12,
+                          highlight: cardOptics.highlight,
                           lightPos: tuning.lightPos,
-                          edge: tuning.edge * 0.7,
+                          edge: cardOptics.edge,
                         ),
                   child: Container(
                     padding: widget.onTap == null ? widget.padding : null,
@@ -902,8 +913,7 @@ class _AppCardState extends State<AppCard> {
               // σ 由「玻璃细节 → 模糊度」控制（桌面端由 effectiveGlassSigma 钳制）
               sigma: sigma,
               opacity: op,
-              subtleRim: !clearGlass,
-              tuning: tuning,
+              tuning: cardOptics,
               shadow: BoxShadow(
                 color: Colors.black.withAlpha(isDark ? 40 : 18),
                 blurRadius: 16,

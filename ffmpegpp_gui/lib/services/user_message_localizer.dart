@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' show ClientException;
 
+import '../plugins/plugin_marketplace.dart';
 import '../plugins/plugin_runtime.dart';
 
 /// Localizes host diagnostics, never words inside arbitrary user content.
@@ -21,6 +22,15 @@ abstract final class UserMessageLocalizer {
     if (message is PluginException) {
       reason = _pluginReasons[message.code] ?? _knownMessages[message.message];
       reason ??= '插件操作未完成。请保留诊断信息，检查插件设置或联系插件作者。';
+      diagnostic = '[${message.code}] $raw';
+    } else if (message is PluginMarketplaceException) {
+      final status = message.code.startsWith('http_')
+          ? message.code.substring('http_'.length)
+          : null;
+      reason = status != null
+          ? '插件源返回 HTTP $status。请确认仓库地址可以访问；私有仓库需要使用具备 Contents: Read 权限的用户令牌。'
+          : _marketplaceReasons[message.code];
+      reason ??= '插件市场操作未完成。请检查网络、仓库地址和仓库凭据后重试。';
       diagnostic = '[${message.code}] $raw';
     } else if (message is FileSystemException) {
       // Numeric errno belongs to the platform; never infer it from path text.
@@ -154,6 +164,22 @@ abstract final class UserMessageLocalizer {
     'metadata_mismatch': '插件返回的元数据与声明不一致。请重新安装兼容版本或联系插件作者。',
   };
 
+  /// PluginMarketplaceException 的 code（含 `http_<status>` 前缀的单独处理）。
+  static const _marketplaceReasons = <String, String>{
+    'download_size': '下载的数据与服务器声明的长度不一致。请重试；如仍失败，请更换网络或代理后再试。',
+    'timeout': '插件市场请求超时。请检查网络和代理设置，稍后重试。',
+    'network': '无法连接插件源。请检查网络、仓库地址和代理设置后重试。',
+    'size_limit': '插件源返回的数据超过允许的大小限制。请联系插件作者检查仓库内容。',
+    'source_only': '该插件只提供源码。请作者发布 .fppplugin 安装包，或按锁定版本自行构建后导入。',
+    'checksum': '插件安装包校验失败，文件可能已损坏或被篡改。请重新下载，或联系插件作者。',
+    'credentials': '仓库凭据无效，或不能发送到该地址。请使用具备 Contents: Read 权限的用户令牌。',
+    'redirect': '仓库请求被意外重定向。请确认仓库地址正确；私有仓库请先配置有效令牌。',
+    'ambiguous_package': '该版本包含多个插件安装包。请联系作者按插件 ID 命名安装包。',
+    'package_identity': '下载的安装包与市场条目不一致，可能不是同一版本。请重新下载或联系作者。',
+    'invalid_package': '插件安装包无效或已损坏。请重新下载完整的安装包。',
+    'schema': '插件源返回的数据格式不受支持。请确认仓库符合市场 v1 格式，或联系作者更新。',
+  };
+
   static const _knownMessages = <String, String>{
     'Plugin manager is not initialized.': '插件管理器尚未就绪。请稍后重试；如持续发生，请重新启动应用。',
     'Plugin manager is disposed.': '插件管理器已关闭。请重新打开插件页面或重新启动应用。',
@@ -183,5 +209,9 @@ abstract final class UserMessageLocalizer {
         '无法解码或优化壁纸。请确认图片完整，或重新导出后重试。',
     'Wallpaper destination must not be a symbolic link.':
         '壁纸保存位置不能是符号链接。请选择应用可直接写入的位置。',
+    // Preserve useful localization for older callers that pass only message text.
+    'The server response was incomplete.':
+        '下载的数据与服务器声明的长度不一致。请重试；如仍失败，请更换网络或代理后再试。',
+    'The package download is incomplete.': '下载的插件安装包不完整。请重试；如仍失败，请更换网络或代理后再试。',
   };
 }

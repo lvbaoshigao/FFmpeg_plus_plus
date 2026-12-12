@@ -362,6 +362,8 @@ class PluginMarketplace {
         );
         _requireOk(response);
         final bytes = response.bytes;
+        // asset.size 是 GitHub 声明的安装包原始大小；response.bytes 已由
+        // _fetch 解压，因此这里比较的是同一层面的字节数，与传输编码无关。
         if (asset.size != bytes.length) {
           throw const PluginMarketplaceException(
             'The package download is incomplete.',
@@ -731,11 +733,16 @@ class PluginMarketplace {
               response.headers,
             );
           }
-          final total = response.contentLength;
-          if (total != null && total > maxBytes) {
+          final declared = response.contentLength;
+          if (declared != null && declared > maxBytes) {
             await response.stream.listen((_) {}).cancel();
             _tooLarge();
           }
+          // dart:io 在 autoUncompress 下会自动解压 gzip，但保留的是压缩后的
+          // Content-Length 头：该长度描述的是网络字节，不是这里收到的明文字节。
+          // 直接比较会把所有 gzip 响应误判成「下载不完整」。
+          final decompressed = _autoDecompressed(response.headers);
+          final total = decompressed ? null : declared;
           final buffer = BytesBuilder(copy: false);
           await for (final chunk in response.stream) {
             if (buffer.length + chunk.length > maxBytes) _tooLarge();
@@ -1020,6 +1027,14 @@ PluginMarketplaceException _sourceOnly() => const PluginMarketplaceException(
   'This plugin provides source code only. Ask the author for a .fppplugin release, or build the pinned source and import the package.',
   code: 'source_only',
 );
+
+/// dart:io 是否会自动解压该响应。
+///
+/// 只有 Content-Encoding 恰好是 gzip 时 HTTP 客户端才解压（见 SDK
+/// _getCompressionState），此时 Content-Length 描述压缩后的网络字节，
+/// 无法与解压后的长度对比；其他编码则按原样返回，长度对比仍然有效。
+bool _autoDecompressed(Map<String, String> headers) =>
+    headers['content-encoding']?.trim().toLowerCase() == 'gzip';
 
 void _requireOk(_Response response) {
   if (response.status != 200) {

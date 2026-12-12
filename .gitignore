@@ -165,6 +165,9 @@ test_*
 !/ffmpegpp_gui/test/plugin_extension_lifecycle_test.dart
 !/ffmpegpp_gui/test/settings_icon_mapping_test.dart
 !/ffmpegpp_gui/test/settings_layout_test.dart
+!/ffmpegpp_gui/test/legacy_pipeline_preview_page_test.dart
+!/ffmpegpp_gui/test/node_surface_test.dart
+!/ffmpegpp_gui/test/node_canvas_surface_test.dart
 !/ffmpegpp_gui/test/payment_model_viewer_test.dart
 !/ffmpegpp_gui/test/log_page_test.dart
 !/ffmpegpp_gui/test/plugin_marketplace_page_test.dart
@@ -175,6 +178,7 @@ test_*
 !/ffmpegpp_gui/test/ai_request_route_test.dart
 !/ffmpegpp_gui/test/extension_import_panel_test.dart
 !/ffmpegpp_gui/test/material_consistency_test.dart
+!/ffmpegpp_gui/test/card_glass_optics_test.dart
 !/ffmpegpp_gui/test/plugins_page_test.dart
 # Keep media-analysis protocol, budget and explicit native integration regressions.
 !/ffmpegpp_gui/test/plugin_analysis_test.dart
@@ -231,3 +235,23 @@ test_*
 # Keep local point-in-time backend audit reports out of source commits.
 /server_cpp/docs/backend-audit-*.md
 /docs/public/examples/plugin-fixtures/*selftest.json
+
+# Local agent state and generated Qt verification outputs.
+.agent/
+.agent-teams/
+.agentteams/
+.agnetteams/
+
+# Point-in-time Qt handoff, audit and validation reports.
+/qt_app/docs/resume-baseline.md
+/qt_app/docs/continue-08701f64-baseline.md
+/qt_app/docs/continue-08701f64-verification.md
+/qt_app/docs/client-lifecycle-review.md
+/qt_app/docs/client-json-review.md
+/qt_app/backend/JSON_DISPATCH_VALIDATION.md
+/qt_app/persistence/VALIDATION.md
+/qt_app/plugins/VALIDATION.md
+/qt_app/widgets/library/VALIDATION.md
+/qt_app/canvas/artifacts/
+/.qt-build/
+/artifacts/

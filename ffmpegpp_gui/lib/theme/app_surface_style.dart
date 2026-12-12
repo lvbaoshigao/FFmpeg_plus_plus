@@ -12,12 +12,14 @@ extension CardMaterialSurface on CardMaterial {
 
   bool get isClear => this == CardMaterial.transparentLiquidGlass;
   bool get isLiquid => surfaceStyle == 'liquid';
-  bool get followsTheme => !isClear;
+  // Glass gets its colour from the backdrop; only solid cards carry the accent.
+  bool get followsTheme => this == CardMaterial.solid;
 
-  /// Logical sigma, capped consistently by the renderer and wallpaper cache.
+  /// Gloss stays below the desktop/mobile caps so it preserves backdrop detail;
+  /// frost diffuses it. The wallpaper cache uses these same logical sigmas.
   double get blurSigma => switch (this) {
     CardMaterial.transparentLiquidGlass => 2,
-    CardMaterial.liquidGlass => 16,
+    CardMaterial.liquidGlass => 4,
     CardMaterial.frosted => 20,
     CardMaterial.solid => 0,
   };

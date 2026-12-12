@@ -50,7 +50,6 @@ import '../widgets/app_icon.dart';
 import '../widgets/app_search_field.dart';
 import '../widgets/app_slider.dart';
 import '../widgets/cache_cleanup_dialog.dart';
-import '../widgets/extension_import_panel.dart';
 import '../widgets/ffmpeg_status_panel.dart';
 import '../widgets/fluid_cloud_diagnostics.dart';
 import '../widgets/font_picker.dart';
@@ -80,7 +79,6 @@ import 'ai_settings_mobile.dart';
 import 'credits_page.dart';
 import 'keybinding_page.dart';
 import 'log_page.dart';
-import 'plugins_page.dart';
 import 'settings_search.dart';
 
 final _s = Platform.pathSeparator;
@@ -608,7 +606,7 @@ class _SettingsPageState extends State<SettingsPage> {
   static final List<_SectionDef> _sections = [
     _SectionDef(
       id: 'general',
-      title: (s) => s.secGeneral,
+      title: (s) => s.language,
       icon: Icons.language_outlined,
       cards: [
         _CardDef(
@@ -627,25 +625,6 @@ class _SettingsPageState extends State<SettingsPage> {
             'i18n',
           ],
           build: _buildLanguage,
-        ),
-        _CardDef(
-          id: 'extension_imports',
-          title: (s) => s.extensionImports,
-          icon: Icons.extension_outlined,
-          keywords: [
-            '插件',
-            '扩展',
-            '导入',
-            'api',
-            'skill',
-            'agent',
-            '技能包',
-            'import',
-            'extension',
-            'language pack',
-            '语言包',
-          ],
-          build: _buildExtensionImports,
         ),
       ],
     ),
@@ -2378,7 +2357,7 @@ class _SettingsPageState extends State<SettingsPage> {
           TextButton(
             key: const ValueKey('settings_language_pack_options'),
             onPressed: () => _pushMobileSubPage(context, title, c.build),
-            child: Text('${s.pluginLanguage} · ${s.manageExtensions}'),
+            child: Text(s.pluginLanguage),
           ),
         ],
       );
@@ -3154,13 +3133,6 @@ Widget _buildTheme(BuildContext ctx, AppState state) {
         ),
         const SizedBox(height: 8),
         _buildThemeAccent(ctx, state),
-        const SizedBox(height: 12),
-        OutlinedButton.icon(
-          key: const ValueKey('settings_import_theme_pack'),
-          onPressed: () => _openExtensionManager(ctx, state),
-          icon: const Icon(Icons.palette_outlined),
-          label: Text(s.manageExtensions),
-        ),
       ]),
       _glass(ctx, state, zh ? '明暗外观' : 'Light and dark', [
         SwitchListTile.adaptive(
@@ -3291,6 +3263,24 @@ Widget _buildNodeEditorStyleCard(BuildContext ctx, AppState state) {
   final clr = scheme.onSurface;
 
   return _glass(ctx, state, s.nodeEditorStyleLabel, [
+    _optionRow<String>(
+      ctx,
+      menuKey: const ValueKey('settings_canvas_background'),
+      icon: Icons.palette_outlined,
+      label: s.canvasBgLabel,
+      scope: s.isZh
+          ? '仅更改节点画布，节点保持实心颜色。'
+          : 'Changes the canvas only. Nodes keep their solid colors.',
+      value: cfg.canvasBg,
+      items: [
+        OptionItem('gray', s.isZh ? '灰色' : 'Gray'),
+        OptionItem('white', s.isZh ? '白色' : 'White'),
+        OptionItem('black', s.isZh ? '黑色' : 'Black'),
+        OptionItem('global', s.isZh ? '透明' : 'Transparent'),
+      ],
+      onSelected: (value) =>
+          state.updateConfig((config) => config..canvasBg = value),
+    ),
     _optionRow(
       ctx,
       icon: Icons.view_module_outlined,
@@ -4027,15 +4017,6 @@ Widget _buildLanguage(BuildContext ctx, AppState state) {
       onSelected: (value) =>
           state.updateConfig((c) => c..pluginLanguage = value),
     ),
-    const SizedBox(height: 12),
-    Text(strings.languagePackHint),
-    const SizedBox(height: 8),
-    OutlinedButton.icon(
-      key: const ValueKey('settings_manage_language_packs'),
-      onPressed: () => _openExtensionManager(ctx, state),
-      icon: const Icon(Icons.extension_outlined),
-      label: Text(strings.manageExtensions),
-    ),
   ]);
 }
 
@@ -4062,48 +4043,11 @@ List<OptionItem<String>> _pluginLanguageItems(AppState state) {
   ];
 }
 
-Future<void> _openExtensionManager(BuildContext context, AppState state) async {
-  await Navigator.of(context).push<void>(
-    MaterialPageRoute(
-      builder: (routeContext) => ChangeNotifierProvider<AppState>.value(
-        value: state,
-        child: WindowChrome(
-          onBack: () => Navigator.of(routeContext).pop(),
-          child: Scaffold(
-            appBar: isMobilePlatform
-                ? AppBar(
-                    title: Text(
-                      AppStrings.of(state.config.language).navPlugins,
-                    ),
-                  )
-                : null,
-            body: const SafeArea(child: PluginsPage()),
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
-Widget _buildExtensionImports(BuildContext ctx, AppState state) {
-  final strings = AppStrings.of(state.config.language);
-  return _glass(ctx, state, strings.extensionImports, [
-    const ExtensionImportPanel(),
-    const SizedBox(height: 12),
-    OutlinedButton.icon(
-      key: const ValueKey('settings_manage_extensions'),
-      onPressed: () => _openExtensionManager(ctx, state),
-      icon: const Icon(Icons.extension_outlined),
-      label: Text(strings.manageExtensions),
-    ),
-  ]);
-}
-
 Widget _buildIconPacks(BuildContext ctx, AppState state) => _glass(
   ctx,
   state,
   AppStrings.of(state.config.language).iconPacks,
-  [IconPackSettings(onManagePlugins: () => _openExtensionManager(ctx, state))],
+  const [IconPackSettings()],
 );
 
 Widget _buildFont(BuildContext ctx, AppState state) {

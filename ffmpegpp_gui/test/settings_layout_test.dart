@@ -10,6 +10,7 @@ import 'package:ffmpegpp_gui/theme/app_strings.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
 import 'package:ffmpegpp_gui/widgets/app_icon.dart';
 import 'package:ffmpegpp_gui/widgets/brand_logo.dart';
+import 'package:ffmpegpp_gui/widgets/option_menu_bar.dart';
 import 'package:ffmpegpp_gui/widgets/settings_control_row.dart';
 import 'package:ffmpegpp_gui/widgets/tabler_icon.dart';
 import 'package:flutter/rendering.dart';
@@ -141,9 +142,87 @@ void _expectOnlyNavigationArtwork(WidgetTester tester, Finder entry) {
 }
 
 void main() {
+  testWidgets('language settings omit extension shortcuts', (tester) async {
+    _viewport(tester, const Size(1200, 800));
+    final state = _state();
+    await tester.pumpWidget(_harness(state, const SettingsPage()));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: _section('general'), matching: find.text('Language')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('settings_language_menu')),
+      findsOneWidget,
+    );
+    expect(find.text(AppStrings.en.extensionImports), findsNothing);
+    expect(
+      find.byKey(const ValueKey('settings_manage_extensions')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey('settings_manage_language_packs')),
+      findsNothing,
+    );
+    await _capture(tester, 'settings-language-1200-en-light.png');
+
+    await tester.tap(_section('appearance'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('settings_import_theme_pack')),
+      findsNothing,
+    );
+    expect(find.text('Manage plugins / import extensions'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'canvas color can be changed in ${brightness.name} appearance',
+      (tester) async {
+        _viewport(tester, const Size(1200, 900));
+        final state = _state();
+        await tester.pumpWidget(
+          _harness(state, const SettingsPage(), brightness: brightness),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField).first, 'canvas');
+        await tester.pumpAndSettle();
+        final picker = find.byKey(const ValueKey('settings_canvas_background'));
+        await tester.ensureVisible(picker);
+        for (final entry in const {
+          'Gray': 'gray',
+          'White': 'white',
+          'Black': 'black',
+          'Transparent': 'global',
+        }.entries) {
+          await tester.tap(picker);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(entry.key).last);
+          await tester.pumpAndSettle();
+          expect(state.config.canvasBg, entry.value);
+          expect(
+            tester.widget<OptionMenuBar<String>>(picker).value,
+            entry.value,
+          );
+        }
+        await _capture(
+          tester,
+          'settings-canvas-1200-en-${brightness.name}.png',
+        );
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
   setUpAll(() async {
     final fontPath = _captureFont;
     if (fontPath == null) return;
+    await (FontLoader(
+      'MaterialIcons',
+    )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
     final loader = FontLoader('SettingsVerification')
       ..addFont(File(fontPath).readAsBytes().then(ByteData.sublistView));
     await loader.load();

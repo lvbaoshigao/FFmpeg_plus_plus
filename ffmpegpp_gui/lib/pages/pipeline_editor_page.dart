@@ -451,6 +451,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   NodePickerSort _toolboxSort = NodePickerSort.name;
   StateSetter? _canvasPickerSetState;
   Map<String, int> _nodePickerUsage = const {};
+  String _canvasBg = 'global';
   final Set<String> _countedControlUsageIds = {};
   // 画布 / 右面板 水平分割比例（默认画布占 60%）
   double _canvasFraction = 0.6;
@@ -1308,7 +1309,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     PipelineStepType t,
     ColorScheme scheme, {
     int? customColor,
-  }) => nodeAccentColor(t, scheme, customColor: customColor);
+  }) => nodeAccentColor(t, scheme, customColor: customColor).withAlpha(255);
 
   // ── 节点操作 ──
 
@@ -4542,6 +4543,10 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     if (!pluginsEnabled && _toolboxCategory == NodePickerCategory.plugin) {
       _toolboxCategory = NodePickerCategory.video;
     }
+    // Subscribe in this build context; canvas layout callbacks run separately.
+    _canvasBg = context.select<AppState, String>(
+      (state) => state.config.canvasBg,
+    );
     // Snapshot values so resetting or mutating the existing map also refreshes order.
     _nodePickerUsage = context.select<AppState, Map<String, int>>(
       (state) => Map<String, int>.unmodifiable(state.config.nodeUsageCount),
@@ -4851,11 +4856,11 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   Widget _withWallpaper(BuildContext context, Widget child) =>
       withWallpaper(context, child, transparentAppBar: true);
 
-  /// The canvas base owns one content material. Floating chrome is painted as a
-  /// sibling, so its material can sample the canvas and inherit its own preset.
-  Widget _canvasSurface(Widget child) => GlassPanel(
+  /// Canvas color is independent of card material. The transparent choice
+  /// exposes the page wallpaper without adding another glass or gray layer.
+  Widget _canvasSurface(Widget child) => ClipRRect(
     key: const ValueKey('node-canvas-material'),
-    radius: AppDesignTokens.controlRadius,
+    borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
     child: child,
   );
 
@@ -4895,22 +4900,22 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   Widget _buildGridUnderlay(ColorScheme scheme, String canvasBg) {
     final canvasFill = switch (canvasBg) {
       'gray' => const Color(0xFF2B2B2B),
-      'black' => const Color(0xFF0A0A0A), // 接近纯黑但不刺眼
-      'white' => const Color(0xFFF0F0F0), // 比纯白暗一点
-      _ => null, // global：透明（透出页面壁纸/玻璃背景）
+      'black' => Colors.black,
+      'white' => Colors.white,
+      _ => null, // global: transparent, showing the page wallpaper
     };
     // 网格线颜色随背景自适应
     final gridColor = switch (canvasBg) {
       'black' => const Color(0xFF555555).withAlpha(180), // 黑底白偏灰
       'white' => const Color(0xFFBBBBBB).withAlpha(160), // 白底灰线
-      'gray' => scheme.outlineVariant.withAlpha(60),
+      'gray' => const Color(0xFF757575).withAlpha(100),
       _ => scheme.outlineVariant.withAlpha(25), // global
     };
     // 每 4 格一条加重线：小格只提供「密」的手感，加重线才是对齐参照
     final gridMajorColor = switch (canvasBg) {
       'black' => const Color(0xFF777777).withAlpha(220),
       'white' => const Color(0xFF999999).withAlpha(200),
-      'gray' => scheme.outlineVariant.withAlpha(120),
+      'gray' => const Color(0xFF9E9E9E).withAlpha(140),
       _ => scheme.outlineVariant.withAlpha(60),
     };
     return CustomPaint(
@@ -5323,7 +5328,15 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     // 世界框为固定超大平面（真无限画布）：节点拖动/新增永不触发世界框
     // 重算，画面不再因内容出界而整体跳变；可命中范围见 _worldExtent 注释。
     // 背景（网格/底色）在其下层的屏幕空间绘制，见 _buildGridUnderlay。
-    final canvasBg = context.read<AppState>().config.canvasBg;
+    final canvasBg = _canvasBg;
+    final connectionScheme = canvasBg == 'global'
+        ? scheme
+        : ColorScheme.fromSeed(
+            seedColor: scheme.primary,
+            brightness: canvasBg == 'white'
+                ? Brightness.light
+                : Brightness.dark,
+          );
     // 被折叠的逻辑块藏起来的节点：渲染、连线、命中测试三处共用同一份集合
     final hiddenNodeIds = _collapsedHiddenNodeIds;
 
@@ -5509,8 +5522,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                                 !hiddenNodeIds.contains(c.toNodeId))
                               c,
                         ],
-                        color: scheme.primary.withAlpha(140),
-                        controlColor: scheme.tertiary.withAlpha(180),
+                        color: connectionScheme.primary,
+                        controlColor: connectionScheme.tertiary,
                         selectedNodeIds: _selectedNodeIds,
                         dragDeltas: _dragDeltas,
                         repaint: _dragDeltas,
@@ -5533,8 +5546,8 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                               from: _dragLineStart(),
                               to: dragEnd,
                               color: isCtrl
-                                  ? scheme.tertiary.withAlpha(120)
-                                  : scheme.primary.withAlpha(100),
+                                  ? connectionScheme.tertiary
+                                  : connectionScheme.primary,
                               isControl: isCtrl,
                             ),
                           );
@@ -7351,6 +7364,12 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       return _buildGateWidget(node, node.gate!, selected, scheme, s);
     }
 
+    final fill = NodeCanvasSurface.fillFor(
+      _nodeColor(node.type, scheme),
+      customColor: node.displayNodeColor,
+    );
+    final foreground = NodeCanvasSurface.foregroundFor(fill, scheme.onSurface);
+
     // 端口构建器：isOutput=true 右侧，false 左侧；isControl=true 红色控制端口
     Widget portCircle(bool isOutput, bool isControl) {
       // 隐藏逻辑模式下不显示红色控制端口
@@ -7495,9 +7514,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                                 TablerIcon(
                                   _stepIcon(node.type),
                                   size: 17,
-                                  color: selected
-                                      ? scheme.primary
-                                      : scheme.onSurface,
+                                  color: foreground,
                                 ),
                                 const SizedBox(width: 5),
                                 Expanded(
@@ -7507,7 +7524,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                                       pluginLocale: _appState.pluginLocale,
                                     ),
                                     style: _nodeTitleStyle.copyWith(
-                                      color: scheme.onSurface,
+                                      color: foreground,
                                     ),
                                     overflow: TextOverflow.ellipsis,
                                   ),
@@ -7523,7 +7540,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                                 child: Text(
                                   node.mediaTag,
                                   style: _nodeTagStyle.copyWith(
-                                    color: scheme.outline,
+                                    color: foreground,
                                   ),
                                 ),
                               ),
@@ -7540,14 +7557,17 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                                 vertical: 1,
                               ),
                               decoration: BoxDecoration(
-                                color: scheme.primary.withAlpha(30),
+                                color: Color.alphaBlend(
+                                  foreground.withAlpha(20),
+                                  fill,
+                                ),
                                 borderRadius: BorderRadius.circular(3),
                               ),
                               child: Text(
                                 node.params['node_name'] as String,
                                 style: TextStyle(
                                   fontSize: 11,
-                                  color: scheme.primary,
+                                  color: foreground,
                                   fontWeight: FontWeight.w600,
                                 ),
                                 overflow: TextOverflow.ellipsis,
@@ -7567,7 +7587,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                               ? (13 / scale * 0.5).clamp(13.0, 40.0)
                               : (13 / scale * 0.7).clamp(13.0, 28.0),
                           fontWeight: FontWeight.w600,
-                          color: scheme.onSurface,
+                          color: foreground,
                         ),
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
@@ -7593,6 +7613,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     ColorScheme scheme, {
     required double width,
     required double height,
+    Color? foreground,
   }) {
     if (!iec) {
       final name = switch (gate) {
@@ -7611,7 +7632,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
           width: width,
           height: height,
           colorFilter: ColorFilter.mode(
-            scheme.onTertiaryContainer,
+            foreground ?? scheme.onTertiaryContainer,
             BlendMode.srcIn,
           ),
         );
@@ -7622,7 +7643,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       painter: GateSymbolPainter(
         gate: gate,
         iec: iec,
-        color: scheme.onTertiaryContainer,
+        color: foreground ?? scheme.onTertiaryContainer,
       ),
     );
   }
@@ -7636,6 +7657,14 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     AppStrings s,
   ) {
     final inputCount = gate.inputCount;
+    final fill = NodeCanvasSurface.fillFor(
+      scheme.tertiaryContainer,
+      customColor: node.displayNodeColor,
+    );
+    final foreground = NodeCanvasSurface.foregroundFor(
+      fill,
+      scheme.onTertiaryContainer,
+    );
     // 符号标准：ANSI/IEEE（特色形状）或 IEC（矩形框）
     final iec = context.read<AppState>().config.gateStd == 'iec';
 
@@ -7708,21 +7737,13 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
               onPanStart: (_) => _beginNodeDrag(node.id),
               onPanUpdate: (d) => _onDragMove(d.delta),
               onPanEnd: (_) => _endNodeDrag(),
-              child: Container(
+              child: NodeCanvasSurface(
                 width: _gateW,
                 height: _gateH,
-                decoration: BoxDecoration(
-                  color: scheme.tertiaryContainer.withAlpha(
-                    selected ? 220 : 160,
-                  ),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: selected
-                        ? scheme.tertiary
-                        : scheme.tertiary.withAlpha(80),
-                    width: selected ? 2 : 1,
-                  ),
-                ),
+                defaultColor: scheme.tertiaryContainer,
+                customColor: node.displayNodeColor,
+                selected: selected,
+                radius: 8,
                 child: gate == LogicGateType.timeTrigger
                     ? Column(
                         mainAxisAlignment: MainAxisAlignment.center,
@@ -7733,6 +7754,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                             scheme,
                             width: _gateW,
                             height: _gateH - 18,
+                            foreground: foreground,
                           ),
                           const SizedBox(height: 1),
                           // FittedBox.scaleDown：字号被全局放大后仍能等比缩回，避免文字被 64px 容器裁切
@@ -7745,7 +7767,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                                 maxLines: 1,
                                 style: TextStyle(
                                   fontSize: 10,
-                                  color: scheme.onTertiaryContainer,
+                                  color: foreground,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
@@ -7760,6 +7782,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                           scheme,
                           width: _gateW,
                           height: _gateH,
+                          foreground: foreground,
                         ),
                       ),
               ),
@@ -7823,6 +7846,11 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     final selected = _selectedLogicBlockId == block.id;
     final collapsed = block.params['collapsed'] == true;
     final danger = context.sem.danger;
+    final fill = Color.alphaBlend(
+      danger.withAlpha(34),
+      scheme.surface.withAlpha(255),
+    );
+    final foreground = NodeCanvasSurface.foregroundFor(fill, danger);
     // 折叠态给宽度设上限：逻辑块宽度由子节点包围盒算出，大图里能到上千像素，
     // 直接拿它当标题栏会横穿整个视口。
     final w = collapsed ? math.min(block.width, 280.0) : block.width;
@@ -7843,6 +7871,19 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       child: Stack(
         clipBehavior: Clip.none,
         children: [
+          // Only the header is filled; an expanded group must reveal its nodes.
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 0,
+            height: 30,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: fill,
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+          ),
           // Dashed border — pass hits through
           Positioned.fill(
             child: IgnorePointer(
@@ -7879,7 +7920,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                       vertical: 2,
                     ),
                     decoration: BoxDecoration(
-                      color: danger.withAlpha(selected ? 50 : 30),
+                      color: fill,
                       borderRadius: BorderRadius.circular(4),
                     ),
                     child: Row(
@@ -7888,7 +7929,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                         Icon(
                           _logicTypeIcon(block.type),
                           size: 12,
-                          color: danger,
+                          color: foreground,
                         ),
                         const SizedBox(width: 4),
                         ConstrainedBox(
@@ -7900,7 +7941,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                             style: TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.w600,
-                              color: danger,
+                              color: foreground,
                             ),
                           ),
                         ),
@@ -7911,7 +7952,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
                             style: TextStyle(
                               fontSize: 9,
                               fontWeight: FontWeight.w700,
-                              color: danger,
+                              color: foreground,
                             ),
                           ),
                         ],
@@ -7968,14 +8009,23 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
   }
 
   Widget _logicIconBtn(IconData icon, VoidCallback onTap) {
+    final scheme = Theme.of(context).colorScheme;
+    final fill = Color.alphaBlend(
+      context.sem.danger.withAlpha(34),
+      scheme.surface.withAlpha(255),
+    );
+    final foreground = NodeCanvasSurface.foregroundFor(
+      fill,
+      context.sem.danger,
+    );
     return AppControl(
       onTap: onTap,
       borderRadius: BorderRadius.circular(4),
-      color: context.sem.danger.withAlpha(30),
+      color: fill,
       child: SizedBox(
         width: 20,
         height: 20,
-        child: Icon(icon, size: 12, color: context.sem.danger),
+        child: Icon(icon, size: 12, color: foreground),
       ),
     );
   }
@@ -7986,7 +8036,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
       height: 12,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: context.sem.danger.withAlpha(180),
+        color: context.sem.danger,
         border: Border.all(color: scheme.surface, width: 2),
       ),
     );
@@ -10927,7 +10977,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
         child: Divider(height: 1, color: scheme.outlineVariant.withAlpha(100)),
       ),
     );
-    return NodeEditorToolRail(
+    final rail = NodeEditorToolRail(
       key: const ValueKey('editor-canvas-tool-rail'),
       children: [
         if (!_panelExternal) ...[
@@ -11010,6 +11060,15 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
           color: scheme.error,
         ),
       ],
+    );
+    // A white/black canvas may oppose the app appearance. Keep tool glyphs
+    // on their own theme surface; the transparent canvas retains its glass.
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: _canvasBg == 'global' ? null : scheme.surface.withAlpha(255),
+        borderRadius: BorderRadius.circular(26),
+      ),
+      child: rail,
     );
   }
 
@@ -12423,9 +12482,10 @@ class _ConnectionPainter extends CustomPainter {
       final highlighted =
           selectedNodeIds.contains(conn.fromNodeId) ||
           selectedNodeIds.contains(conn.toNodeId);
-      final connColor = isControl
-          ? (highlighted ? controlColor : controlColor.withAlpha(120))
-          : (highlighted ? color : color.withAlpha(80));
+      // The palette follows the chosen canvas background. Keep it opaque so
+      // both data and control connections stay readable on white and black;
+      // selection is communicated by the existing stroke-width increase.
+      final connColor = (isControl ? controlColor : color).withAlpha(255);
       final paint = Paint()
         ..color = connColor
         ..strokeWidth = highlighted ? 2.5 : 1.5

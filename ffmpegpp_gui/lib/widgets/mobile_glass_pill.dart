@@ -329,8 +329,13 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
     );
   }
 
-  static _PillGlassKey _keyOf(AppState s) {
+  _PillGlassKey _keyOf(AppState s) {
     final cfg = s.config;
+    final material = cfg.cardMaterial;
+    final useCardMaterial = widget.style == null;
+    final followsTheme = useCardMaterial
+        ? material.followsTheme
+        : cfg.glassFollowTheme;
     return _PillGlassKey(
       style: cfg.cardMaterial.surfaceStyle,
       clear: cfg.cardMaterial.isClear,
@@ -338,14 +343,23 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
       primary: cfg.themeColor,
       useThemeColor: cfg.useThemeColor,
       second: cfg.themeColor2,
-      follow: cfg.glassFollowTheme,
-      tuning: GlassTuning(
-        blur: cfg.glassBlur,
-        clarity: cfg.glassClarity,
-        highlight: cfg.glassHighlight,
-        lightPos: cfg.glassLightPos,
-        edge: cfg.glassEdge,
-      ),
+      follow: followsTheme,
+      // Floating card actions share the card material, not the navigation
+      // preset's legacy tuning. Explicit style overrides keep their own tuning.
+      tuning: useCardMaterial
+          ? GlassTuning(
+              blur: material.blurSigma,
+              clarity: material.isClear ? 0.9 : 0.45,
+              highlight: material.isLiquid ? 1 : 0,
+              edge: material.isLiquid ? 1 : 0.5,
+            )
+          : GlassTuning(
+              blur: cfg.glassBlur,
+              clarity: cfg.glassClarity,
+              highlight: cfg.glassHighlight,
+              lightPos: cfg.glassLightPos,
+              edge: cfg.glassEdge,
+            ),
       tone: cfg.themeTone,
     );
   }
@@ -413,10 +427,12 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
         radius: widget.radius,
         padding: EdgeInsets.zero,
         settings: base.copyWith(
-          blur: effectiveGlassSigma(12),
-          glassColor: AppDesignTokens.content(
-            scheme.brightness,
-          ).withAlpha((base.glassColor.a * 255 * key.op).round().clamp(0, 255)),
+          blur: effectiveGlassSigma(key.tuning.blur),
+          glassColor: AppDesignTokens.content(scheme.brightness).withAlpha(
+            (base.glassColor.a * 255 * key.op * key.tuning.tintScale)
+                .round()
+                .clamp(0, 255),
+          ),
           lightIntensity: base.lightIntensity * key.tuning.highlight,
           rimLight: base.rimLight * key.tuning.edge,
         ),
@@ -482,6 +498,38 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
         child: content,
       );
     } else {
+      final navigationSettings = appNavigationGlassSettingsOf(
+        context,
+        tuning: key.tuning,
+        opacity: key.op,
+        accent: key.follow && key.useThemeColor
+            ? themedGlassBase(scheme, key.tone, true, second: key.second)
+            : null,
+      );
+      final settings = widget.style != null
+          ? navigationSettings
+          : navigationSettings.copyWith(
+              // The card material owns blur and density. Native preset frost
+              // would otherwise add another film and override low blur values.
+              blur: effectiveGlassSigma(key.tuning.blur),
+              glassColor: AppDesignTokens.content(scheme.brightness).withAlpha(
+                ((scheme.brightness == Brightness.dark ? 54 : 72) *
+                        key.op *
+                        key.tuning.tintScale)
+                    .round()
+                    .clamp(0, 255),
+              ),
+              bodyMode: glass.GlassBodyMode.clear,
+              frost: 0,
+              frostOpacity: 0,
+              thickness: 10,
+              edgeAbsorption: 0,
+              bodyShade: 0,
+              rimShade: 0,
+              rimShadeEnds: 0,
+              lightIntensity: 0.1 * key.tuning.highlight,
+              rimLight: 0.65 * key.tuning.edge,
+            );
       content = glass.GlassContainer(
         key: const ValueKey('navigation-pill-glass'),
         useOwnLayer: true,
@@ -489,14 +537,7 @@ class _MobileGlassPillState extends State<MobileGlassPill> {
         // premium optics in GlassTabBar itself.
         quality: glass.GlassQuality.standard,
         shape: glass.LiquidRoundedRectangle(borderRadius: widget.radius),
-        settings: appNavigationGlassSettingsOf(
-          context,
-          tuning: key.tuning,
-          opacity: key.op,
-          accent: key.follow && key.useThemeColor
-              ? themedGlassBase(scheme, key.tone, true, second: key.second)
-              : null,
-        ).copyWith(visibility: fade),
+        settings: settings.copyWith(visibility: fade),
         child: content,
       );
     }

@@ -24,8 +24,6 @@ import '../widgets/app_icon.dart';
 import '../widgets/app_slider.dart' show AppCircularProgressIndicator;
 import '../widgets/extension_import_panel.dart';
 import '../widgets/glass_panel.dart';
-import '../widgets/liquid_glass_fallback.dart'
-    show cachedGlassBlur, glassTuningOf, themedGlassBase, tunedGlassSigma;
 import '../widgets/mobile_glass_pill.dart';
 import '../widgets/mobile_nav_scope.dart';
 import '../widgets/mobile_ui.dart';
@@ -70,8 +68,8 @@ BoxDecoration _pluginInsetDecoration(
   );
 }
 
-/// Local shell until the shared alert can sample behind its Material surface.
-/// Tint belongs inside the filter; the outer dialog must remain transparent.
+/// Keep dialog chrome local while AppCard owns the selected material and its
+/// accessibility fallback. The outer Material must stay clear for backdrop sampling.
 class _PluginDialog extends StatelessWidget {
   const _PluginDialog({
     required this.title,
@@ -86,62 +84,7 @@ class _PluginDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colors = theme.colorScheme;
     final modal = DialogTheme.of(context);
-    final media = MediaQuery.of(context);
-    final dark = theme.brightness == Brightness.dark;
-    final appearance = context
-        .select<
-          AppState,
-          ({
-            String effect,
-            bool solid,
-            bool reduceMotion,
-            bool follow,
-            double opacity,
-            double tone,
-            int second,
-          })
-        >(
-          (state) => (
-            effect: SurfaceStyle.normalize(state.config.glassEffect),
-            solid: state.config.noCardGlass,
-            reduceMotion: state.config.disableAnimations,
-            follow: state.config.useThemeColor && state.config.glassFollowTheme,
-            opacity: state.config.cardOpacity,
-            tone: state.config.themeTone,
-            second: state.config.useThemeColor ? state.config.themeColor2 : -1,
-          ),
-        );
-    final tuning = glassTuningOf(context);
-    final glass =
-        !appearance.solid &&
-        !media.highContrast &&
-        (appearance.effect == SurfaceStyle.liquid ||
-            appearance.effect == SurfaceStyle.blur);
-    final reduced = media.disableAnimations || appearance.reduceMotion;
-    final base = glass
-        ? themedGlassBase(
-            colors,
-            appearance.tone,
-            appearance.follow,
-            second: appearance.second,
-          )
-        : (modal.backgroundColor ?? colors.surfaceContainerHigh);
-    // Match the shared smoke material's density floor, even over white wallpaper.
-    final alpha = !glass
-        ? 255
-        : reduced
-        ? (dark ? 235 : 246)
-        : ((dark ? 224 : 240) *
-                  appearance.opacity.clamp(0.0, 1.0) *
-                  tuning.tintScale)
-              .round()
-              .clamp(dark ? 220 : 232, dark ? 235 : 246);
-    final shape =
-        modal.shape ??
-        RoundedRectangleBorder(borderRadius: BorderRadius.circular(28));
-    final sigma = tunedGlassSigma(12, tuning).clamp(0.0, 8.0);
     return DialogTheme(
       data: modal.copyWith(
         backgroundColor: Colors.transparent,
@@ -149,71 +92,63 @@ class _PluginDialog extends StatelessWidget {
         elevation: 0,
       ),
       child: AppModalSurface(
-        child: BackdropFilter(
-          key: const ValueKey('plugin_dialog_backdrop'),
-          enabled: glass && !reduced && sigma > 0,
-          filter: cachedGlassBlur(sigma),
-          child: DecoratedBox(
-            key: const ValueKey('plugin_dialog_tint'),
-            decoration: ShapeDecoration(
-              color: base.withAlpha(alpha),
-              shape: shape,
-            ),
-            // Nested pickers/confirmations must keep their original dialog theme.
-            child: DialogTheme(
-              data: modal,
-              child: Material(
-                type: MaterialType.transparency,
-                child: SingleChildScrollView(
-                  child: SizedBox(
-                    width: modal.constraints?.maxWidth ?? 560,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(24, 20, 24, 8),
-                          child: Semantics(
-                            namesRoute: true,
-                            child: DefaultTextStyle(
-                              style:
-                                  modal.titleTextStyle ??
-                                  theme.textTheme.titleLarge!,
-                              child: title,
-                            ),
-                          ),
+        child: AppCard(
+          key: const ValueKey('plugin_page_dialog_surface'),
+          style: SurfaceStyle.theme,
+          radius: 28,
+          padding: EdgeInsets.zero,
+          // Nested pickers/confirmations keep their original dialog theme.
+          child: DialogTheme(
+            data: modal,
+            child: SingleChildScrollView(
+              child: SizedBox(
+                width: modal.constraints?.maxWidth ?? 560,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 20, 24, 8),
+                      child: Semantics(
+                        header: true,
+                        namesRoute: true,
+                        child: DefaultTextStyle(
+                          style:
+                              modal.titleTextStyle ??
+                              theme.textTheme.titleLarge!,
+                          child: title,
                         ),
-                        if (content != null)
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
-                            child: DefaultTextStyle(
-                              style:
-                                  modal.contentTextStyle ??
-                                  theme.textTheme.bodyMedium!,
-                              child: content!,
-                            ),
-                          ),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              for (var i = 0; i < actions.length; i++) ...[
-                                if (i > 0) const SizedBox(height: 8),
-                                AppDialogAction(
-                                  role: i == actions.length - 1
-                                      ? AppDialogActionRole.primary
-                                      : AppDialogActionRole.neutral,
-                                  child: actions[i],
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
-                  ),
+                    if (content != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+                        child: DefaultTextStyle(
+                          style:
+                              modal.contentTextStyle ??
+                              theme.textTheme.bodyMedium!,
+                          child: content!,
+                        ),
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (var i = 0; i < actions.length; i++) ...[
+                            if (i > 0) const SizedBox(height: 8),
+                            AppDialogAction(
+                              role: i == actions.length - 1
+                                  ? AppDialogActionRole.primary
+                                  : AppDialogActionRole.neutral,
+                              child: actions[i],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -2004,24 +1939,6 @@ class _PluginsPageState extends State<PluginsPage> {
                         )
                         .toList(),
               ),
-              if (manifest.nodes.isNotEmpty)
-                ExpansionTile(
-                  tilePadding: EdgeInsets.zero,
-                  childrenPadding: const EdgeInsets.only(bottom: 6),
-                  leading: AppIcon(
-                    Icons.account_tree_outlined,
-                    color: colors.primary,
-                  ),
-                  title: Text(_zh ? '声明的节点' : 'Declared nodes'),
-                  subtitle: Text(
-                    _zh
-                        ? '${manifest.nodes.length} 个节点 · 可逐项启用或禁用'
-                        : '${manifest.nodes.length} nodes · manage individually',
-                  ),
-                  children: [
-                    for (final node in manifest.nodes) _nodeCard(plugin, node),
-                  ],
-                ),
             ],
           ),
         );

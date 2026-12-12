@@ -26,6 +26,85 @@ import '../widgets/toast.dart';
 import '../widgets/wallpaper_background.dart';
 import '../widgets/window_chrome.dart';
 
+/// Source management uses the same material as the surrounding plugin cards.
+/// AppModalSurface retains keyboard avoidance while AppCard owns the backdrop.
+class _SourceDialog extends StatelessWidget {
+  const _SourceDialog({
+    required this.title,
+    required this.content,
+    required this.actions,
+  });
+
+  final Widget title;
+  final Widget content;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final modal = DialogTheme.of(context);
+    return DialogTheme(
+      data: modal.copyWith(
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+      ),
+      child: AppModalSurface(
+        child: AppCard(
+          key: const ValueKey('plugin_market_source_dialog_surface'),
+          style: SurfaceStyle.theme,
+          radius: 28,
+          padding: EdgeInsets.zero,
+          child: DialogTheme(
+            data: modal,
+            child: SingleChildScrollView(
+              child: SizedBox(
+                width: modal.constraints?.maxWidth ?? 560,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Semantics(
+                        header: true,
+                        namesRoute: true,
+                        child: DefaultTextStyle(
+                          style:
+                              modal.titleTextStyle ??
+                              theme.textTheme.titleLarge!,
+                          child: title,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      DefaultTextStyle(
+                        style:
+                            modal.contentTextStyle ??
+                            theme.textTheme.bodyMedium!,
+                        child: content,
+                      ),
+                      const SizedBox(height: 24),
+                      for (var i = 0; i < actions.length; i++) ...[
+                        if (i > 0) const SizedBox(height: 8),
+                        AppDialogAction(
+                          role: i == actions.length - 1
+                              ? AppDialogActionRole.primary
+                              : AppDialogActionRole.cancel,
+                          child: actions[i],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class PluginMarketplacePage extends StatefulWidget {
   const PluginMarketplacePage({
     super.key,
@@ -54,6 +133,9 @@ class _PluginMarketplacePageState extends State<PluginMarketplacePage> {
   int? _downloadTotal;
   bool _initializing = true;
   bool _refreshingAll = false;
+
+  bool get _loadingSources =>
+      _initializing || _refreshingAll || _refreshing.isNotEmpty;
 
   bool get _zh => context.read<AppState>().config.language == 'zh';
   String get _language => context.read<AppState>().config.language;
@@ -171,13 +253,26 @@ class _PluginMarketplacePageState extends State<PluginMarketplacePage> {
   String _sourceLabel(PluginRepositorySource source) =>
       Uri.tryParse(source.location)?.host ?? source.location;
 
+  Future<T?> _showSourceDialog<T>({required WidgetBuilder builder}) async {
+    ModalRoute<T>? route;
+    final result = await showDialog<T>(
+      context: context,
+      builder: (dialogContext) {
+        route = ModalRoute.of<T>(dialogContext);
+        return builder(dialogContext);
+      },
+    );
+    // The pop result precedes the exit animation. Keep form controllers alive
+    // until their fields are unmounted before the caller's finally disposes them.
+    await route?.completed;
+    return result;
+  }
+
   Future<void> _manageSources() async {
     var changed = false;
-    await showDialog<void>(
-      context: context,
+    await _showSourceDialog<void>(
       builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, refreshDialog) => AppAlertDialog(
-          scrollable: true,
+        builder: (dialogContext, refreshDialog) => _SourceDialog(
           title: Text(_zh ? '软件源' : 'Repositories'),
           content: SizedBox(
             width: 520,
@@ -236,7 +331,7 @@ class _PluginMarketplacePageState extends State<PluginMarketplacePage> {
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surfaceContainerLow,
+          color: Colors.transparent,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
             color: Theme.of(context).colorScheme.outlineVariant,
@@ -308,9 +403,8 @@ class _PluginMarketplacePageState extends State<PluginMarketplacePage> {
   }
 
   Future<bool> _confirmRemoveSource(PluginRepositorySource source) async =>
-      await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AppAlertDialog(
+      await _showSourceDialog<bool>(
+        builder: (ctx) => _SourceDialog(
           title: Text(_zh ? '移除软件源？' : 'Remove repository?'),
           content: Text(source.location),
           actions: [
@@ -333,11 +427,11 @@ class _PluginMarketplacePageState extends State<PluginMarketplacePage> {
     var hideWarning = false;
     try {
       final result =
-          await showDialog<({PluginRepositorySource source, bool hideWarning})>(
-            context: context,
+          await _showSourceDialog<
+            ({PluginRepositorySource source, bool hideWarning})
+          >(
             builder: (ctx) => StatefulBuilder(
-              builder: (ctx, refreshDialog) => AppAlertDialog(
-                scrollable: true,
+              builder: (ctx, refreshDialog) => _SourceDialog(
                 title: Text(_zh ? '添加自定义软件源' : 'Add custom repository'),
                 content: SizedBox(
                   width: 480,
@@ -469,10 +563,8 @@ class _PluginMarketplacePageState extends State<PluginMarketplacePage> {
     if (!mounted) return;
     final controller = TextEditingController(text: existing);
     try {
-      final token = await showDialog<String>(
-        context: context,
-        builder: (ctx) => AppAlertDialog(
-          scrollable: true,
+      final token = await _showSourceDialog<String>(
+        builder: (ctx) => _SourceDialog(
           title: Text(isZh ? 'GitHub 只读访问令牌' : 'GitHub read-only token'),
           content: SizedBox(
             width: 460,
@@ -1045,15 +1137,6 @@ class _PluginMarketplacePageState extends State<PluginMarketplacePage> {
               const SizedBox(height: 12),
               _sourceFilters(),
               _sourceStatus(),
-              if (_refreshingAll || _refreshing.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                const LinearProgressIndicator(),
-                const SizedBox(height: 5),
-                Text(
-                  _zh ? '正在读取软件源…' : 'Loading repositories…',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
             ],
           ),
         ),
@@ -1075,11 +1158,17 @@ class _PluginMarketplacePageState extends State<PluginMarketplacePage> {
     final isZh = _zh;
     final title = Text(isZh ? '插件市场' : 'Plugin marketplace');
     final refresh = IconButton(
-      tooltip: isZh ? '刷新软件源' : 'Refresh repositories',
-      onPressed: _refreshingAll ? null : _refreshAll,
-      icon: AppIcon(
-        _refreshingAll ? Icons.hourglass_top_rounded : Icons.refresh,
-      ),
+      tooltip: _loadingSources
+          ? (isZh ? '正在读取软件源' : 'Loading repositories')
+          : (isZh ? '刷新软件源' : 'Refresh repositories'),
+      onPressed: _loadingSources ? null : _refreshAll,
+      icon: _loadingSources
+          ? PolygonMorphLoader(
+              key: const ValueKey('plugin_market_loading'),
+              size: 20,
+              semanticsLabel: isZh ? '正在读取软件源' : 'Loading repositories',
+            )
+          : const AppIcon(Icons.refresh),
     );
     final sources = IconButton(
       tooltip: isZh ? '管理软件源' : 'Manage repositories',
@@ -1131,38 +1220,12 @@ class _PluginMarketplacePageState extends State<PluginMarketplacePage> {
                         ),
                         sliver: SliverToBoxAdapter(child: _header()),
                       ),
-                      if ((_initializing ||
-                              _refreshingAll ||
-                              _refreshing.isNotEmpty) &&
-                          modules.isEmpty)
-                        SliverLayoutBuilder(
-                          builder: (context, constraints) {
-                            final remainingHeight =
-                                constraints.viewportMainAxisExtent -
-                                constraints.precedingScrollExtent;
-                            final loaderSize = remainingHeight > 0
-                                ? remainingHeight.clamp(1.0, 160.0)
-                                : 48.0;
-                            return SliverFillRemaining(
-                              key: const ValueKey('plugin_market_loading'),
-                              hasScrollBody: false,
-                              child: Center(
-                                child: PolygonMorphLoader(
-                                  size: loaderSize,
-                                  semanticsLabel: _zh
-                                      ? '正在读取软件源'
-                                      : 'Loading repositories',
-                                ),
-                              ),
-                            );
-                          },
-                        )
-                      else if (modules.isEmpty)
+                      if (modules.isEmpty && !_loadingSources)
                         SliverFillRemaining(
                           hasScrollBody: false,
                           child: _emptyState(),
                         )
-                      else
+                      else if (modules.isNotEmpty)
                         SliverPadding(
                           padding: EdgeInsets.fromLTRB(
                             isMobilePlatform ? 12 : 20,

@@ -149,7 +149,7 @@ void main() {
     );
     expect(
       find.byKey(const ValueKey('settings_manage_language_packs')),
-      findsOneWidget,
+      findsNothing,
     );
     expect(
       tester
