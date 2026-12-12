@@ -176,6 +176,9 @@ test_*
 !/ffmpegpp_gui/test/plugin_extension_lifecycle_test.dart
 !/ffmpegpp_gui/test/settings_icon_mapping_test.dart
 !/ffmpegpp_gui/test/settings_layout_test.dart
+!/ffmpegpp_gui/test/legacy_pipeline_preview_page_test.dart
+!/ffmpegpp_gui/test/node_surface_test.dart
+!/ffmpegpp_gui/test/node_canvas_surface_test.dart
 !/ffmpegpp_gui/test/payment_model_viewer_test.dart
 !/ffmpegpp_gui/test/log_page_test.dart
 !/ffmpegpp_gui/test/plugin_marketplace_page_test.dart
@@ -186,7 +189,15 @@ test_*
 !/ffmpegpp_gui/test/ai_request_route_test.dart
 !/ffmpegpp_gui/test/extension_import_panel_test.dart
 !/ffmpegpp_gui/test/material_consistency_test.dart
+!/ffmpegpp_gui/test/card_glass_optics_test.dart
 !/ffmpegpp_gui/test/plugins_page_test.dart
+# Keep media-analysis protocol, budget and explicit native integration regressions.
+!/ffmpegpp_gui/test/plugin_analysis_test.dart
+!/ffmpegpp_gui/test/plugin_budget_test.dart
+!/ffmpegpp_gui/test/plugin_native_analysis_test.dart
+# Keep wallpaper ownership and empty-session handoff regressions.
+!/ffmpegpp_gui/test/settings_wallpaper_reuse_test.dart
+!/ffmpegpp_gui/test/ai_external_handoff_test.dart
 !/ffmpegpp_gui/android/app/src/test/
 !/ffmpegpp_gui/android/app/src/test/kotlin/com/ffmpegpp/ffmpegpp_gui/ColorOsIntentPayloadTest.kt
 !/ffmpegpp_gui/android/app/src/test/kotlin/com/ffmpegpp/ffmpegpp_gui/XiaomiIslandPayloadTest.kt
