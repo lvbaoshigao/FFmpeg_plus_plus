@@ -18,6 +18,7 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFile>
+#include <QFileInfo>
 #include <QLineEdit>
 #include <QInputDialog>
 #include <QImage>
@@ -27,6 +28,7 @@
 #include "theme.h"
 #include <QListWidget>
 #include <QPushButton>
+#include <QPointer>
 #include <QProcess>
 #include <QPlainTextEdit>
 #include <QScrollBar>
@@ -38,6 +40,7 @@
 #include <QMimeData>
 #include <QtTest>
 #include <cmath>
+#include <memory>
 using namespace ffmpegpp;
 class EditorWorkspaceTest final:public QObject {
     Q_OBJECT
@@ -133,21 +136,53 @@ private slots:
     void realProbeAndContainerContext(){
         if(qEnvironmentVariableIsEmpty("FFMPEGPP_LIB"))QSKIP("Real backend required for source probing");
         QTemporaryDir dir;const auto video=dir.filePath("source.avi");QProcess ffmpeg;ffmpeg.start("ffmpeg",{"-hide_banner","-loglevel","error","-f","lavfi","-i","color=c=black:s=320x180:d=2:r=24","-c:v","mpeg4","-y",video});QVERIFY(ffmpeg.waitForFinished(30000));QCOMPARE(ffmpeg.exitCode(),0);
-        app::MainWindow w;auto* e=w.editor();e->setSource(video);
-        QTRY_VERIFY_WITH_TIMEOUT(e->commands()->graph().nodes.front().params.contains("source_metadata"),30000);
-        QCOMPARE(e->commands()->graph().nodes.front().params["source_metadata"]["width"],model::Json(320));
+        app::MainWindow w;auto* e=w.editor();QSignalSpy probed(e,&app::EditorWorkspace::message);e->setSource(video);
+        // QTRY can extend a nominal 30s timeout to 90s when metadata never arrives.
+        // Wait once for a terminal probe result, then report its error if metadata is absent.
+        QVERIFY2(QTest::qWaitFor([&]{return !probed.isEmpty();},30000),"Source probe did not report a result within 30000 ms");
+        QVERIFY2(e->commands()->graph().nodes.front().params.contains("source_metadata"),qPrintable(probed.constLast().constFirst().toString()));
+        const auto& metadata=e->commands()->graph().nodes.front().params["source_metadata"];
+        QCOMPARE(metadata["width"],model::Json(320));QCOMPARE(metadata["height"],model::Json(180));
+        QCOMPARE(metadata["media_type"],model::Json("video"));QVERIFY(metadata["duration"].is_number());
+        QVERIFY(std::abs(metadata["duration"].get<double>()-2.0)<0.1);
         QVERIFY(e->createNode("clip",{},QPointF(400,350)));auto* end=e->properties()->findChild<QLineEdit*>("field_end_time");QVERIFY(end);end->setText("9");auto* error=e->properties()->findChild<QLabel*>("error_end_time");QVERIFY(error);QVERIFY(!error->text().isEmpty());
         (void)e->commands()->edit([&](auto& graph){graph.extraFields["container_sources"]=model::Json::array({{{"index",2},{"path",video.toStdString()}},{{"index",7},{"path",video.toStdString()}},{{"index",42},{"path",video.toStdString()}}});});
         e->library()->setCategory("container");QVERIFY(!e->library()->visibleEntryKeys().isEmpty());QVERIFY(e->createNode("concatMedia",{{"order_mode","manual"},{"manual_order","42,7,2"}},QPointF(650,350)));
         auto* order=e->properties()->findChild<QLineEdit*>("field_manual_order");QVERIFY(order);order->setText("2,2,9");auto* invalid=e->properties()->findChild<QLabel*>("error_manual_order");QVERIFY(invalid);QVERIFY(!invalid->text().isEmpty());order->setText("42,7,2");QVERIFY(invalid->text().isEmpty());
+    }
+    void failedSourceProbeKeepsUnknownContextAndDestroysDirtyWindow(){
+        if(qEnvironmentVariableIsEmpty("FFMPEGPP_LIB"))QSKIP("Real backend required");
+        QTemporaryDir dir;QVERIFY(dir.isValid());
+        auto window=std::make_unique<app::MainWindow>();window->show();auto* e=window->editor();
+        e->persistence()->setAutosavePath(dir.filePath("draft.json"));
+        const auto missing=dir.filePath("missing.avi");QVERIFY(!QFileInfo::exists(missing));
+        QSignalSpy probed(e,&app::EditorWorkspace::message);e->setSource(missing);
+        QVERIFY2(QTest::qWaitFor([&]{return !probed.isEmpty();},30000),"Failed source probe did not report a result within 30000 ms");
+        const auto result=probed.constLast().constFirst().toString();
+        QVERIFY2(result.startsWith(QStringLiteral("源文件探测失败")),qPrintable(result));
+        const auto& source=e->commands()->graph().nodes.front();
+        QCOMPARE(source.params["source_path"],model::Json(missing.toStdString()));
+        QVERIFY(!source.params.contains("source_metadata"));QVERIFY(!source.params.contains("file_media_type"));
+        QVERIFY(e->dirty());QVERIFY(!e->busy());QVERIFY(!QApplication::activeModalWidget());
+        QVERIFY(e->createNode("clip",{},QPointF(400,350)));
+        auto* end=e->properties()->findChild<QLineEdit*>("field_end_time");QVERIFY(end);end->setText("9");
+        auto* error=e->properties()->findChild<QLabel*>("error_end_time");QVERIFY(error);QVERIFY(error->text().isEmpty());
+        // QtTest assertion failure unwinds a local window; it never calls close().
+        // Destroy a dirty, shown window here without answering a discard dialog.
+        QPointer<app::MainWindow> destroyedWindow(window.get());QPointer<app::EditorWorkspace> destroyedEditor(e);
+        window.reset();QVERIFY(destroyedWindow.isNull());QVERIFY(destroyedEditor.isNull());
+        QVERIFY(!QApplication::activeModalWidget());
     }
     void sourceMediaAndHistoryIsolation(){
         if(qEnvironmentVariableIsEmpty("FFMPEGPP_LIB"))QSKIP("Real backend required");
         QTemporaryDir dir;const auto video=dir.filePath("source.avi");QProcess ffmpeg;
         ffmpeg.start("ffmpeg",{"-hide_banner","-loglevel","error","-f","lavfi","-i","color=c=black:s=320x180:d=2:r=24","-c:v","mpeg4","-y",video});
         QVERIFY(ffmpeg.waitForFinished(30000));QCOMPARE(ffmpeg.exitCode(),0);
-        app::MainWindow w;auto* e=w.editor();e->setSource(video);
-        QTRY_VERIFY_WITH_TIMEOUT(e->commands()->graph().nodes.front().params.contains("source_metadata"),30000);
+        app::MainWindow w;auto* e=w.editor();QSignalSpy probed(e,&app::EditorWorkspace::message);e->setSource(video);
+        // QTRY can extend a nominal 30s timeout to 90s when metadata never arrives.
+        // Wait once for a terminal probe result, then report its error if metadata is absent.
+        QVERIFY2(QTest::qWaitFor([&]{return !probed.isEmpty();},30000),"Source probe did not report a result within 30000 ms");
+        QVERIFY2(e->commands()->graph().nodes.front().params.contains("source_metadata"),qPrintable(probed.constLast().constFirst().toString()));
         const auto& source=e->commands()->graph().nodes.front();
         QVERIFY(source.params.contains("file_media_type"));QCOMPARE(source.params["file_media_type"],model::Json("video"));
         QVERIFY(e->createNode("audioVolume",{},QPointF(300,350)));const auto audio=QString::fromStdString(e->commands()->graph().nodes.back().id);
