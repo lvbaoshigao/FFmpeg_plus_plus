@@ -177,7 +177,10 @@ QString NodeFormSchema::validateContext(const model::PipelineNode& node, const F
         const auto n=v.get<double>();
         const bool timeField=(node.type==T::clip || node.type==T::extractAudio) && (field.key=="start_time" || field.key=="end_time");
         const bool frameTime=node.type==T::frame && (field.key=="time" || field.key=="range_start" || field.key=="range_end");
-        if ((timeField || frameTime) && source.durationSeconds && std::isfinite(*source.durationSeconds) && *source.durationSeconds>=0 && n>*source.durationSeconds)
+        // A clip duration is a difference of timestamps (e.g. 0.3 - 0.1 rounds below 0.2).
+        constexpr double durationToleranceSeconds = 1e-9;
+        if ((timeField || frameTime) && source.durationSeconds && std::isfinite(*source.durationSeconds) &&
+            *source.durationSeconds>=0 && n - *source.durationSeconds > durationToleranceSeconds)
             return QStringLiteral("不得超过已知源时长 %1 秒").arg(*source.durationSeconds);
         if (field.key=="end_time" || field.key=="range_end") {
             const auto start=get(field.key=="end_time"?"start_time":"range_start");

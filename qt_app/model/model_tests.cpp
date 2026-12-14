@@ -53,6 +53,14 @@ int main() {
     generic.setGenericMediaType(MediaType::image);
     assert(generic.params.contains("output_format")&&!generic.params.contains("crf"));
     assert(generic.params.contains("node_name"));
+    PipelineNode extensible("ext", PipelineStepType::mediaConvert, Json{
+        {"media_type", "image"}, {"output_format", "png"}, {"node_name", "label"},
+        {"node_color", "#123456"}, {"vendor_extension", {{"raw", Json::array({1, "keep"})}}}});
+    extensible.setGenericMediaType(MediaType::video);
+    assert(!extensible.params.contains("output_format"));
+    assert(extensible.params["node_color"] == "#123456");
+    assert(extensible.params["vendor_extension"]["raw"] == Json::array({1, "keep"}));
+    assert(PipelineNode::fromJson(extensible.toJson()).toJson() == extensible.toJson());
     assert(PipelineNode::genericMediaTypes().size()==9);
     assert(PipelineNode::genericSupportedKinds().size()==9);
     assert(PipelineNode::genericParamKeys().size()==9);
@@ -89,6 +97,10 @@ int main() {
     assert(detectMediaType("no-extension")==MediaType::video);
     const auto integerTypeId=PipelineNode::fromJson(Json::parse(R"({"id":"int","type":"future","type_id":7})"));
     assert(integerTypeId.unknownTypeId==7);
+
+    PipelineNode imageToVideo("image-video",PipelineStepType::imageToVideo);
+    assert(imageToVideo.inputTypes()==std::set<MediaType>({MediaType::image}));
+    assert(imageToVideo.outputType()==MediaType::video);
 
     PipelineNode start("s",PipelineStepType::start,{{"file_media_type","image"}});
     PipelineNode gate("gate",PipelineStepType::unknown,Json::object(),0,0,"timeTrigger");

@@ -321,6 +321,26 @@ int main(int argc, char** argv) {
     check(service.hasAutosave(), "autosave writes after restarted debounce window");
     std::cout << "LOCAL: debounce elapsed=" << timer.elapsed() << "ms including 600ms reset\n";
 
+    // Changing the configured delay retimes a pending draft and preserves its contents.
+    PersistenceService configurable;
+    configurable.setAutosavePath(dir + "/configured-delay.json");
+    configurable.setAutosaveIntervalMs(300000);
+    configurable.setCurrentGraph(original);
+    check(configurable.autosavePending(), "configured autosave is pending");
+    configurable.setAutosaveIntervalMs(50);
+    check(configurable.autosaveIntervalMs() == 50, "configured interval is applied");
+    QElapsedTimer configuredTimer; configuredTimer.start();
+    while (!configurable.hasAutosave() && configuredTimer.elapsed() < 1000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QTest::qWait(5);
+    }
+    const auto configuredDraft = configurable.loadJson(configurable.autosavePath());
+    check(configuredDraft && configuredDraft->graph.toJson() == original.toJson(), "retimed autosave writes the actual graph");
+    configurable.setAutosaveIntervalMs(-4);
+    check(configurable.autosaveIntervalMs() == 1, "autosave interval clamps invalid lower bound");
+    configurable.setAutosaveIntervalMs(999999);
+    check(configurable.autosaveIntervalMs() == 300000, "autosave interval clamps invalid upper bound");
+
     PersistenceService recovery;
     recovery.setAutosavePath(service.autosavePath());
     check(recovery.hasAutosave(), "autosave is discoverable on startup");

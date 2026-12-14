@@ -132,11 +132,15 @@ public:
     static QString fileIdentity(const QString& path, const QString& fallbackId = {});
     static QString containerIdentity(const QString& name, const QStringList& orderedSources);
     void setAutosaveEnabled(bool enabled);
+    void setAutosaveIntervalMs(int intervalMs);
+    [[nodiscard]] int autosaveIntervalMs() const noexcept { return autosaveIntervalMs_; }
     bool clearAutosave();
     [[nodiscard]] QString autosavePath() const;
     void markDirty();
     void cancelAutosave();
     bool saveAutosaveNow();
+    // Called synchronously after committing a draft, before any identity switch.
+    void setAutosaveWrittenCallback(std::function<void(const QString&)> callback);
     [[nodiscard]] bool hasAutosave() const;
     bool restoreAutosave();
     bool recoverAutosave(const std::function<bool()>& shouldRestore);
@@ -156,11 +160,13 @@ private:
     std::string importUndoDescription_;
     mutable PersistenceError lastError_;
     QTimer autosaveTimer_;
+    std::function<void(const QString&)> autosaveWritten_;
     QString autosavePathOverride_;
     QString autosaveIdentity_;
     QString autosaveDirectory_;
     QString anonymousDraftId_;
     bool autosaveEnabled_ = true;
+    int autosaveIntervalMs_ = autosaveDelayMs;
 
     static Json readJsonFile(const QString& path);
     static bool writeJsonFile(const QString& path, const Json& json,

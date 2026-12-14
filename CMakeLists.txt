@@ -8,7 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(FFMPEGPP_BUILD_BACKEND "Build and link the native FFmpeg++ backend" OFF)
 option(FFMPEGPP_ENABLE_PLUGINS "Enable backend plugin support when the backend is built" OFF)
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Widgets Gui Test Concurrent)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Widgets Gui Test Concurrent Network)
 
 include(CTest)
 option(FFMPEGPP_BUILD_TESTS "Build shared backend regression tests" ${BUILD_TESTING})

@@ -11,6 +11,7 @@
 | setSourceMediaTypes(set<MediaType>) | 容器文件的源类型并集；空集合为未知。 |
 | setShowAvailableOnly(bool) / showAvailableOnly() | 默认 false，与库内“显示可用”复选框同步。分类内搜索规则不变；切分类仍清查询。 |
 | setGenericMediaType(optional<MediaType>) | 保留原用途：通用节点创建时选择具体媒体。支持集合仍校验，未选择不能创建。 |
+| setElementLayout(ElementLayout) / elementLayout() | 默认 Traditional 为随宽度换行的紧凑卡片；List 为全宽双行。只消费偏好、不读写设置。切换保留 item/model/selection 与搜索、收藏和 MIME，维持 Static + DragOnly + CopyAction，仅向外拖出。 |
 | setPluginEntries(QVector<NodeLibraryEntry>) | 调用方传入当前启用的真实目录；每次整体替换插件项。不会从图、保存快照或 MIME 推导授权。空/重名 key 不录入，不能覆盖内置项。 |
 
 “显示可用”沿用 Flutter 的全局媒体闭包：extractAudio → audio，audioSpectrum / audioWaveform → image，imageToVideo → video，迭代至不再扩展。frame 的批量目录不作为入口。普通图片源也可经全局 imageToVideo 入口扩展到视频、音频目录，但普通文件仍不提供这两个容器专用条目；容器准入与全局媒体闭包相互独立。这是兼容行为，并不表示普通文件存在图片合成任务或全图可执行。
@@ -39,3 +40,5 @@ activeCreationRequestId() 仅在直接同步信号槽中为当前请求的非零
 confirmCreation 返回值表示是否消费了一个尚未确认的 ID；success=false 消费但不计数，success=true 计最近/频次各一次并保存。重复 ID、未知 ID、0 返回 false。预览不会建立请求；拒绝/取消调用 false；undo/redo 只重放命令历史，不重发库请求也不再确认。未确认请求不写使用历史，集成者应对每个请求显式确认或取消。主窗只能连接一次执行命令，不能同时在拖放回调和 nodeRequested 槽重复执行。
 
 单击继续预览；双击按 setSceneCenter 指定的位置请求创建；MIME 拖放按传入画布位置请求创建。现有收藏、最近六种、频次、英文名称排序保持原顺序。
+
+维护设置可读取 `usageStatistics()` 的正次数节点类型数、总次数和 `hasData`。`resetUsageCounts()` 只写入空的 `usageCounts` 并同步设置，成功后清当前计数、重新排序和发出 `usageCountsChanged()`；失败返回 false 并保留当前计数。它不重写收藏、最近六种记录、序号或其它偏好，之后成功创建的次数从 1 重新累计。正常成功计次也发出该变化信号。同一设置作用域的已打开节点库会同步清空内存计数，避免其它窗口下次添加节点时写回重置前的旧次数。

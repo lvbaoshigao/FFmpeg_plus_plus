@@ -261,6 +261,7 @@ test_*
 .agnetteams/
 
 # Point-in-time Qt handoff, audit and validation reports.
+/qt_app/docs/settings-parity.md
 /qt_app/docs/resume-baseline.md
 /qt_app/docs/continue-08701f64-baseline.md
 /qt_app/docs/continue-08701f64-verification.md

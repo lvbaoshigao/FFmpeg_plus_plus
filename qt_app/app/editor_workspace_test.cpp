@@ -1,5 +1,10 @@
 #include "main_window.h"
+#include "editor_window.h"
 #include "editor_workspace.h"
+#include "editor_preferences.h"
+#include "project_media.h"
+#include <QFileDialog>
+#include <QJsonDocument>
 #include "canvas_view.h"
 #include "library_panel.hpp"
 #include "property_panel.h"
@@ -9,6 +14,7 @@
 #include <QDialogButtonBox>
 #include <QStatusBar>
 #include <QSettings>
+#include <QScopeGuard>
 #include <QCryptographicHash>
 #include "gate_engine.hpp"
 #include <QAction>
@@ -23,6 +29,7 @@
 #include <QInputDialog>
 #include <QImage>
 #include <QMessageBox>
+#include <QMenu>
 #include <QTimer>
 #include <QThreadPool>
 #include "theme.h"
@@ -44,17 +51,53 @@
 using namespace ffmpegpp;
 class EditorWorkspaceTest final:public QObject {
     Q_OBJECT
+    QTemporaryDir settingsDirectory_;
+
+    static bool showEditor(app::MainWindow& window) {
+        window.show();
+        window.navigateTo(4);
+        auto* editorWindow = window.editorWindow();
+        return editorWindow && QTest::qWaitForWindowExposed(editorWindow) &&
+               window.editor()->canvas()->isVisible() && window.editor()->canvas()->window() == editorWindow;
+    }
+
+    static int rowForRoute(const QListWidget* navigation, int route) {
+        for (int row = 0; row < navigation->count(); ++row)
+            if (navigation->item(row)->data(Qt::UserRole).toInt() == route) return row;
+        return -1;
+    }
+
 private slots:
-    void initTestCase(){QStandardPaths::setTestModeEnabled(true);theme::applyDark(*qApp);}
+    void initTestCase(){
+        QVERIFY(settingsDirectory_.isValid());
+        QCoreApplication::setOrganizationName(QStringLiteral("ffmpegpp-editor-tests"));
+        QStandardPaths::setTestModeEnabled(true);
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,settingsDirectory_.path());
+        QSettings::setPath(QSettings::IniFormat,QSettings::SystemScope,settingsDirectory_.filePath("system"));
+        theme::applyDark(*qApp);
+    }
+    void init(){QSettings settings;settings.clear();settings.sync();QCOMPARE(settings.status(),QSettings::NoError);}
     void initialAndNewDocumentFitVisibleCanvas(){
-        app::MainWindow w;w.resize(1024,768);w.show();QCoreApplication::processEvents();auto* e=w.editor();
+        app::MainWindow w;
+        w.editorWindow()->resize(1024, 768);
+        QVERIFY(showEditor(w));
+        auto* e = w.editor();
         for(const auto& node:e->commands()->graph().nodes)QVERIFY(e->canvas()->visibleWorldRect().contains(e->canvas()->nodeRect(QString::fromStdString(node.id))));
         e->canvas()->centerOn({100000,-100000});e->newDocument();
         for(const auto& node:e->commands()->graph().nodes)QVERIFY(e->canvas()->visibleWorldRect().contains(e->canvas()->nodeRect(QString::fromStdString(node.id))));
-        const auto viewport=e->canvas()->viewport();auto* nav=w.findChild<QListWidget*>("main_navigation");nav->setCurrentRow(1);nav->setCurrentRow(0);QCOMPARE(e->canvas()->viewport().offset,viewport.offset);QCOMPARE(e->canvas()->zoom(),viewport.scale);
+        const auto viewport = e->canvas()->viewport();
+        auto* nav = w.findChild<QListWidget*>("main_navigation");
+        QVERIFY(nav && rowForRoute(nav, 1) >= 0 && rowForRoute(nav, 4) >= 0);
+        nav->setCurrentRow(rowForRoute(nav, 1));
+        nav->setCurrentRow(rowForRoute(nav, 4));
+        QCOMPARE(e->canvas()->viewport().offset,viewport.offset);QCOMPARE(e->canvas()->zoom(),viewport.scale);
     }
     void mimeDropUsesWorldCoordinates(){
-        app::MainWindow w;w.show();QTest::qWait(30);auto* e=w.editor();auto* c=e->canvas();
+        app::MainWindow w;
+        QVERIFY(showEditor(w));
+        auto* e = w.editor();
+        auto* c = e->canvas();
         c->setViewport({{83,-61},1.35});const QPoint point(260,180);const auto expected=c->viewportToWorld(point);
         std::unique_ptr<QMimeData> mime(widgets::NodeLibraryPanel::createNodeMimeData("audioVolume","audioVolume"));
         const auto count=e->commands()->graph().nodes.size();
@@ -64,23 +107,177 @@ private slots:
         QCOMPARE(node.type,model::PipelineStepType::audioVolume);QCOMPARE(node.x,expected.x());QCOMPARE(node.y,expected.y());
         QVERIFY(e->commands()->selection().contains(QString::fromStdString(node.id)));QVERIFY(e->dirty());
     }
-    void navigationAndGrid(){
-        app::MainWindow w;w.show();auto* n=w.findChild<QListWidget*>("main_navigation");QCOMPARE(n->currentRow(),0);
-        const auto graph=w.editor()->commands()->graph().toJson();w.setPluginsEnabled(true);
-        auto* button=w.findChild<QPushButton*>("navigation_collapse_button");button->click();QTest::qWait(180);QCOMPARE(n->item(4)->text(),QStringLiteral("插"));button->click();QTest::qWait(180);QCOMPARE(n->item(4)->text(),QStringLiteral("插件"));
-        n->setCurrentRow(1);n->setCurrentRow(0);QVERIFY(graph==w.editor()->commands()->graph().toJson());
-        auto* action=w.findChild<QAction*>("view_toggle_grid");QVERIFY(w.editor()->canvas()->gridVisible());action->trigger();QVERIFY(!w.editor()->canvas()->gridVisible());action->trigger();QVERIFY(w.editor()->canvas()->gridVisible());
+    void navigationAndGrid() {
+        app::MainWindow w;
+        w.show();
+        auto* nav = w.findChild<QListWidget*>("main_navigation");
+        auto* editorWindow = w.editorWindow();
+        QVERIFY(nav && nav->currentItem() && editorWindow);
+        QCOMPARE(nav->currentItem()->data(Qt::UserRole).toInt(), 0);
+        QVERIFY(!editorWindow->isVisible());
+        const auto graph = w.editor()->commands()->graph().toJson();
+        w.setPluginsEnabled(true);
+        auto* button = w.findChild<QPushButton*>("navigation_collapse_button");
+        const int pluginRow = rowForRoute(nav, 5);
+        QVERIFY(button && pluginRow >= 0);
+        if (nav->item(pluginRow)->text().isEmpty()) button->click();
+        button->click();
+        QVERIFY(nav->item(pluginRow)->text().isEmpty());
+        QVERIFY(!nav->item(pluginRow)->icon().isNull());
+        QCOMPARE(nav->item(pluginRow)->data(Qt::AccessibleTextRole).toString(), QStringLiteral("插件"));
+        button->click();
+        QCOMPARE(nav->item(pluginRow)->text(), QStringLiteral("插件"));
+
+        QVERIFY(rowForRoute(nav, 1) >= 0 && rowForRoute(nav, 4) >= 0);
+        nav->setCurrentRow(rowForRoute(nav, 1));
+        nav->setCurrentRow(rowForRoute(nav, 4));
+        QCOMPARE(nav->currentItem()->data(Qt::UserRole).toInt(), 4);
+        QVERIFY(QTest::qWaitForWindowExposed(editorWindow));
+        QVERIFY(w.editor()->canvas()->isVisible());
+        QVERIFY(graph == w.editor()->commands()->graph().toJson());
+        auto* action = editorWindow->findChild<QAction*>("editor_action_toggle_grid");
+        QVERIFY(action && action->isEnabled() && action->isChecked());
+        QVERIFY(w.editor()->canvas()->gridVisible());
+        action->trigger();
+        QVERIFY(!w.editor()->canvas()->gridVisible());
+        action->trigger();
+        QVERIFY(w.editor()->canvas()->gridVisible());
     }
-    void propertiesAndTextFocus(){
-        app::MainWindow w;w.show();auto* e=w.editor();QVERIFY(e->createNode("audioVolume",{},QPointF(400,350)));
-        auto* dock=w.findChild<QDockWidget*>("properties_dock");dock->show();QCoreApplication::processEvents();
-        auto* line=e->properties()->findChild<QLineEdit*>("field_node_name");QVERIFY(line);line->setFocus();QTest::keyClicks(line,"voice");
-        QCOMPARE(e->commands()->graph().nodes.back().params["node_name"],model::Json("voice"));
-        const auto count=e->commands()->graph().nodes.size();const auto history=e->commands()->undoCount();
-        QTest::keyClick(line,Qt::Key_A,Qt::ControlModifier);QTest::keyClick(line,Qt::Key_C,Qt::ControlModifier);QTest::keyClick(line,Qt::Key_V,Qt::ControlModifier);
-        QCOMPARE(e->commands()->graph().nodes.size(),count);QCOMPARE(e->commands()->undoCount(),history);
-        e->canvas()->setFocus();QTest::keyClick(e->canvas(),Qt::Key_C,Qt::ControlModifier);QTest::keyClick(e->canvas(),Qt::Key_V,Qt::ControlModifier);
-        QCOMPARE(e->commands()->graph().nodes.size(),count+1);QVERIFY(e->commands()->undo());QCOMPARE(e->commands()->graph().nodes.size(),count);
+    void propertiesAndTextFocus() {
+        app::MainWindow w;
+        QVERIFY(showEditor(w));
+        auto* editorWindow = w.editorWindow();
+        QVERIFY(QTest::qWaitForWindowActive(editorWindow));
+        auto* e = w.editor();
+        QVERIFY(e->createNode("audioVolume", {}, QPointF(400, 350)));
+        auto* properties = editorWindow->findChild<QAction*>("editor_action_toggle_properties");
+        QVERIFY(properties && properties->isEnabled());
+        if (!properties->isChecked()) properties->trigger();
+        auto* line = e->properties()->findChild<QLineEdit*>("field_node_name");
+        QVERIFY(line && line->isVisible());
+        line->setFocus();
+        QTRY_VERIFY(line->hasFocus());
+        QTest::keyClicks(line, "voice");
+        QCOMPARE(e->commands()->graph().nodes.back().params["node_name"], model::Json("voice"));
+        const auto count = e->commands()->graph().nodes.size();
+        const auto history = e->commands()->undoCount();
+        auto* selectAll = editorWindow->findChild<QAction*>("editor_action_selectAll");
+        auto* copy = editorWindow->findChild<QAction*>("editor_action_copy");
+        auto* paste = editorWindow->findChild<QAction*>("editor_action_paste");
+        QVERIFY(selectAll && copy && paste);
+        QSignalSpy selectedAll(selectAll, &QAction::triggered);
+        QSignalSpy copied(copy, &QAction::triggered);
+        QSignalSpy pasted(paste, &QAction::triggered);
+        QTest::keyClick(line, Qt::Key_A, Qt::ControlModifier);
+        QCOMPARE(line->selectedText(), QStringLiteral("voice"));
+        QTest::keyClick(line, Qt::Key_C, Qt::ControlModifier);
+        QTest::keyClick(line, Qt::Key_V, Qt::ControlModifier);
+        QVERIFY(selectedAll.isEmpty() && copied.isEmpty() && pasted.isEmpty());
+        QCOMPARE(e->commands()->graph().nodes.size(), count);
+        QCOMPARE(e->commands()->undoCount(), history);
+
+        auto* canvas = e->canvas();
+        canvas->setFocus();
+        QTRY_VERIFY(canvas->hasFocus());
+        QTest::keyClick(canvas, Qt::Key_C, Qt::ControlModifier);
+        QCOMPARE(copied.size(), 1);
+        QTest::keyClick(canvas, Qt::Key_V, Qt::ControlModifier);
+        QCOMPARE(pasted.size(), 1);
+        QCOMPARE(e->commands()->graph().nodes.size(), count + 1);
+        QVERIFY(e->commands()->undo());
+        QCOMPARE(e->commands()->graph().nodes.size(), count);
+    }
+    void nodeContextMenuShowsEditorProperties() {
+        app::MainWindow w;
+        QVERIFY(showEditor(w));
+        auto* editorWindow = w.editorWindow();
+        auto* dock = editorWindow->findChild<QDockWidget*>("properties_dock");
+        QVERIFY(dock && !dock->isVisible());
+        auto* e = w.editor();
+        auto* canvas = e->canvas();
+        QVERIFY(e->createNode("audioVolume", {}, QPointF(400, 350)));
+        const auto id = QString::fromStdString(e->commands()->graph().nodes.back().id);
+        canvas->fitToContent();
+        const auto point = canvas->worldToViewport(canvas->nodeRect(id).center()).toPoint();
+        QVERIFY(canvas->rect().contains(point));
+        QTest::mouseClick(canvas, Qt::LeftButton, Qt::NoModifier, point);
+        QVERIFY(e->commands()->selection().contains(id));
+        QVERIFY(!dock->isVisible());
+
+        // QMenu::exec runs a nested event loop during mouse release. Poll only
+        // within that loop because the popup may not yet exist at the first tick.
+        bool invoked = false;
+        QTimer response;
+        response.setInterval(5);
+        connect(&response, &QTimer::timeout, this, [&] {
+            auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            if (!menu) return;
+            for (auto* action : menu->actions()) {
+                if (action->text() != QStringLiteral("编辑属性")) continue;
+                // Offscreen Qt cannot reliably grab the popup keyboard/mouse;
+                // trigger its real connected QAction within QMenu::exec instead.
+                action->trigger();
+                invoked = true;
+                menu->close();
+                response.stop();
+                return;
+            }
+        });
+        response.start();
+        QTest::mouseClick(canvas, Qt::RightButton, Qt::NoModifier, point);
+        response.stop();
+        QVERIFY(invoked);
+        QTRY_VERIFY(dock->isVisible());
+        QVERIFY(e->properties()->isVisible() && dock->isAncestorOf(e->properties()));
+        QVERIFY(e->commands()->selection().contains(id));
+    }
+    void logicGateSocketOrderAndCapacity() {
+        app::EditorWorkspace editor;
+        auto* stack = editor.commands();
+        QVERIFY(editor.createNode("gate:and", {}, {500, 320}));
+        const auto gate = QString::fromStdString(stack->graph().nodes.back().id);
+        QVERIFY(editor.createNode("gate:const1", {}, {240, 260}));
+        const auto first = QString::fromStdString(stack->graph().nodes.back().id);
+        QVERIFY(editor.createNode("gate:const0", {}, {240, 380}));
+        const auto second = QString::fromStdString(stack->graph().nodes.back().id);
+        QVERIFY(editor.createNode("gate:const1", {}, {240, 480}));
+        const auto third = QString::fromStdString(stack->graph().nodes.back().id);
+        QVERIFY(editor.connectPorts({first, "ctrl_out", true, true, 0}, {gate, "in1", false, true, 1}));
+        QCOMPARE(stack->graph().connections.back().order, std::optional<int>(1));
+        const canvas::PortHit secondPort{gate, "in1", false, true, 1};
+        const auto secondPosition = editor.canvas()->portPosition(secondPort);
+        QCOMPARE(editor.canvas()->hitConnection(editor.canvas()->worldToViewport(secondPosition)),
+                 QString::fromStdString(stack->graph().connections.back().id));
+        const auto oneInput = stack->graph().toJson();
+        QVERIFY(!editor.connectPorts({second, "ctrl_out", true, true, 0}, {gate, "in1", false, true, 1}));
+        QVERIFY(stack->graph().toJson() == oneInput);
+        QVERIFY(!editor.connectPorts({second, "ctrl_out", true, true, 0}, {gate, "in2", false, true, 2}));
+        QVERIFY(stack->graph().toJson() == oneInput);
+        QVERIFY(editor.connectPorts({second, "ctrl_out", true, true, 0}, {gate, "in0", false, true, 0}));
+        QCOMPARE(stack->graph().connections.back().order, std::optional<int>(0));
+        const auto twoInputs = stack->graph().toJson();
+        QVERIFY(!editor.connectPorts({third, "ctrl_out", true, true, 0}, {gate, "in0", false, true, 0}));
+        QVERIFY(stack->graph().toJson() == twoInputs);
+        QVERIFY(stack->undo());
+        QCOMPARE(stack->graph().connections.size(), size_t(1));
+        QVERIFY(stack->redo());
+        QCOMPARE(stack->graph().connections[0].order, std::optional<int>(1));
+        QCOMPARE(stack->graph().connections[1].order, std::optional<int>(0));
+        // Mixed documents may have old unnumbered inputs and newer explicit
+        // connections. Keep explicit sockets reserved whichever edge comes first.
+        const auto explicitId = QString::fromStdString(stack->graph().connections[1].id);
+        const auto implicitId = QString::fromStdString(stack->graph().connections[0].id);
+        QVERIFY(stack->edit([](auto& graph) { graph.connections[0].order.reset(); }));
+        const auto atSocket = [&](int index) {
+            const canvas::PortHit hit{gate, QStringLiteral("in%1").arg(index), false, true, index};
+            return editor.canvas()->hitConnection(editor.canvas()->worldToViewport(editor.canvas()->portPosition(hit)));
+        };
+        QCOMPARE(atSocket(0), explicitId);
+        QCOMPARE(atSocket(1), implicitId);
+        QVERIFY(stack->edit([](auto& graph) { std::reverse(graph.connections.begin(), graph.connections.end()); }));
+        QCOMPARE(atSocket(0), explicitId);
+        QCOMPARE(atSocket(1), implicitId);
+        QVERIFY(!stack->graph().connections[1].order);
     }
     void connectionsBlocksAndHistory(){
         app::MainWindow w;w.show();auto* e=w.editor();auto* stack=e->commands();
@@ -94,23 +291,219 @@ private slots:
         e->canvas()->setSelection({id});QVERIFY(!e->canvas()->selection().contains(id));
     }
     void edgeSelectionDeleteAndUndo(){
-        app::MainWindow w;w.show();QCoreApplication::processEvents();auto* e=w.editor();auto* c=e->canvas();
+        app::MainWindow w;
+        QVERIFY(showEditor(w));
+        auto* editorWindow = w.editorWindow();
+        QVERIFY(QTest::qWaitForWindowActive(editorWindow));
+        auto* e = w.editor();
+        auto* c = e->canvas();
         QVERIFY(e->connectPorts({"start","data_out",true,false,0},{"output","data_in",false,false,0}));
         const auto before=e->commands()->graph().toJson();const auto history=e->commands()->undoCount();
         const auto p=(c->portPosition({"start","data_out",true,false,0})+c->portPosition({"output","data_in",false,false,0}))/2;
         QTest::mouseClick(c,Qt::LeftButton,Qt::NoModifier,c->worldToViewport(p).toPoint());
-        QVERIFY(!c->selectedConnection().isEmpty());QVERIFY(e->commands()->selection().isEmpty());QVERIFY(w.findChild<QAction*>("action_delete")->isEnabled());
-        w.activateWindow();c->setFocus();QCoreApplication::processEvents();QSignalSpy triggered(w.findChild<QAction*>("action_delete"),&QAction::triggered);
-        QTest::keyClick(c,Qt::Key_Delete);QCOMPARE(triggered.count(),1);QCOMPARE(e->commands()->graph().connections.size(),size_t(0));QCOMPARE(e->commands()->undoCount(),history+1);
+        QVERIFY(!c->selectedConnection().isEmpty());
+        QVERIFY(e->commands()->selection().isEmpty());
+        auto* remove = editorWindow->findChild<QAction*>("editor_action_delete");
+        QVERIFY(remove && remove->isEnabled());
+        c->setFocus();
+        QTRY_VERIFY(c->hasFocus());
+        QSignalSpy triggered(remove, &QAction::triggered);
+        QTest::keyClick(c, Qt::Key_Delete);
+        QCOMPARE(triggered.size(), 1);
+        QCOMPARE(e->commands()->graph().connections.size(), size_t(0));
+        QCOMPARE(e->commands()->undoCount(), history + 1);
         QVERIFY(e->commands()->undo());QVERIFY(e->commands()->graph().toJson()==before);
     }
+    void edgeAndBlockContextMenusPreserveNodeSelection_data() {
+        QTest::addColumn<bool>("onBlock");
+        QTest::newRow("connection") << false;
+        QTest::newRow("logic-block") << true;
+    }
+    void edgeAndBlockContextMenusPreserveNodeSelection() {
+        QFETCH(bool, onBlock);
+        app::EditorWorkspace editor;
+        editor.resize(1080, 700);
+        editor.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&editor));
+        auto* stack = editor.commands();
+        auto* canvas = editor.canvas();
+        QCOMPARE(canvas->panButton(), Qt::RightButton);
+        const canvas::PortHit from{"start", "data_out", true, false, 0};
+        const canvas::PortHit to{"output", "data_in", false, false, 0};
+        QVERIFY(editor.connectPorts(from, to));
+        QVERIFY(editor.createNode("videoReverse", {}, {100, 420}));
+        QVERIFY(editor.createBlock(model::LogicBlockType::group));
+        QVERIFY(editor.createNode("audioVolume", {}, {550, 420}));
+        const auto selection = stack->selection();
+        QVERIFY(!selection.isEmpty() && stack->action("delete")->isEnabled());
+        const auto before = stack->graph().toJson();
+        const auto history = stack->undoCount();
+        auto expected = stack->graph().deepCopy();
+        canvas->fitToContent();
+        QPoint point;
+        if (onBlock) {
+            const auto& block = expected.logicBlocks.front();
+            point = canvas->worldToViewport({block.x + 15, block.y + 15}).toPoint();
+            QCOMPARE(canvas->hitBlock(point), QString::fromStdString(block.id));
+            expected.logicBlocks.clear();
+        } else {
+            const auto midpoint = (canvas->portPosition(from) + canvas->portPosition(to)) / 2;
+            point = canvas->worldToViewport(midpoint).toPoint();
+            QCOMPARE(canvas->hitConnection(point), QString::fromStdString(expected.connections.front().id));
+            expected.connections.clear();
+        }
+        QVERIFY(canvas->rect().contains(point) && canvas->hitNode(point).isEmpty());
+
+        const auto target = onBlock ? QStringLiteral("删除块框（保留成员）") : QStringLiteral("删除连接");
+        bool hasSelectionDelete = false;
+        bool invoked = false;
+        QTimer response;
+        connect(&response, &QTimer::timeout, this, [&] {
+            auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            if (!menu) return;
+            response.stop();
+            const auto actions = menu->actions();
+            hasSelectionDelete = actions.contains(stack->action("delete"));
+            for (auto* action : actions) {
+                if (action->text() != target) continue;
+                action->trigger();
+                invoked = true;
+                break;
+            }
+            menu->close();
+        });
+        response.start(5);
+        QTest::mouseClick(canvas, Qt::RightButton, Qt::NoModifier, point);
+        response.stop();
+        QVERIFY(invoked);
+        QVERIFY(!hasSelectionDelete);
+        QCOMPARE(stack->selection(), selection);
+        QCOMPARE(stack->graph().toJson(), expected.toJson());
+        QCOMPARE(stack->undoCount(), history + 1);
+        QVERIFY(stack->undo());
+        QCOMPARE(stack->graph().toJson(), before);
+    }
     void creationAcknowledgementAndMove(){
-        app::MainWindow w;w.show();auto* e=w.editor();auto* library=e->library();library->setCategory("control");e->commands()->setSelection({});
+        app::MainWindow w;
+        QVERIFY(showEditor(w));
+        auto* e=w.editor();auto* library=e->library();library->setCategory("control");e->commands()->setSelection({});
         const auto failures=library->useCount("block:loop");QVERIFY(library->requestCreate("block:loop",{}));QCOMPARE(library->useCount("block:loop"),failures);
         const auto use=library->useCount("gate:and");QVERIFY(library->requestCreate("gate:and",{440,360}));QCOMPARE(library->useCount("gate:and"),use+1);QVERIFY(e->commands()->undo());QVERIFY(e->commands()->redo());QCOMPARE(library->useCount("gate:and"),use+1);
         auto* c=e->canvas();const auto id=QString::fromStdString(e->commands()->graph().nodes.back().id);const auto rect=c->nodeRect(id);const auto point=c->worldToViewport(rect.center()).toPoint();
         QTest::mousePress(c,Qt::LeftButton,Qt::NoModifier,point);QTest::mouseMove(c,point+QPoint(87,42));QTest::mouseRelease(c,Qt::LeftButton,Qt::NoModifier,point+QPoint(87,42));
         QVERIFY(e->commands()->graph().nodes.back().x!=440);QCOMPARE(std::fmod(e->commands()->graph().nodes.back().x,40.0),0.0);
+    }
+    void multiSelectionDragTracksBothEdgesAndContextPaste() {
+        app::EditorWorkspace editor;
+        editor.resize(1080, 700);
+        editor.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&editor));
+        auto* stack = editor.commands();
+        auto* canvas = editor.canvas();
+        canvas->setViewport({{0, 0}, 1.0});
+        QVERIFY(editor.createNode("videoReverse", {}, {360, 200}));
+        const auto id = QString::fromStdString(stack->graph().nodes.back().id);
+        const canvas::PortHit input{id, "data_in", false, false, 0};
+        const canvas::PortHit output{id, "data_out", true, false, 0};
+        QVERIFY(editor.connectPorts({"start", "data_out", true, false, 0}, input));
+        QVERIFY(editor.connectPorts(output, {"output", "data_in", false, false, 0}));
+        const auto before = stack->graph().toJson();
+        const auto depth = stack->undoCount();
+        const auto center = canvas->nodeRect(id).center().toPoint();
+        const auto first = canvas->nodeRect("start");
+        const auto second = canvas->nodeRect(id);
+        const auto in = canvas->portPosition(input);
+        const auto out = canvas->portPosition(output);
+        QTest::mouseClick(canvas, Qt::LeftButton, Qt::NoModifier, center);
+        QTest::mouseClick(canvas, Qt::LeftButton, Qt::ControlModifier, first.center().toPoint());
+        QCOMPARE(stack->selection(), (QSet<QString>{"start", id}));
+        const QPoint end = center + QPoint(45, 75);
+        const QPointF delta(40, 80);
+        QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, center);
+        QTest::mouseMove(canvas, end);
+        QCOMPARE(canvas->nodeRect("start"), first.translated(delta));
+        QCOMPARE(canvas->nodeRect(id), second.translated(delta));
+        QCOMPARE(canvas->portPosition(input), in + delta);
+        QCOMPARE(canvas->portPosition(output), out + delta);
+        QCOMPARE(canvas->hitConnection(in + delta), QString::fromStdString(stack->graph().connections.front().id));
+        QCOMPARE(canvas->hitConnection(out + delta), QString::fromStdString(stack->graph().connections.back().id));
+        QCOMPARE(stack->graph().toJson(), before);
+        QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, end);
+        QCOMPARE(stack->undoCount(), depth + 1);
+        QCOMPARE(canvas->nodeRect(id), second.translated(delta));
+        QCOMPARE(stack->graph().nodes.back().x, 400.0);
+        QCOMPARE(stack->graph().nodes.back().y, 280.0);
+        const auto moved = stack->graph().toJson();
+        QVERIFY(stack->undo());
+        QCOMPARE(stack->graph().toJson(), before);
+        QVERIFY(stack->redo());
+        QCOMPARE(stack->graph().toJson(), moved);
+        QVERIFY(stack->copySelection());
+        const QPoint cursor(320, 510);
+        bool invoked = false;
+        QTimer::singleShot(0, &editor, [&] {
+            auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            if (!menu) return;
+            for (auto* action : menu->actions()) {
+                if (action->text() != QStringLiteral("在此处粘贴")) continue;
+                action->trigger();
+                invoked = true;
+                break;
+            }
+            menu->close();
+        });
+        QTest::mouseClick(canvas, Qt::RightButton, Qt::NoModifier, cursor);
+        QVERIFY(invoked);
+        QCOMPARE(stack->selection().size(), 2);
+        QCOMPARE(stack->graph().connections.size(), size_t(3));
+        const auto& clone = stack->graph().nodes.at(3);
+        QCOMPARE(QPointF(clone.x, clone.y), canvas->viewportToWorld(cursor));
+        QVERIFY(stack->selection().contains(QString::fromStdString(clone.id)));
+        QVERIFY(stack->undo());
+        QCOMPARE(stack->graph().toJson(), moved);
+    }
+    void hiddenGatesStayOutsideSelectAllAndDelete() {
+        app::EditorWorkspace editor;
+        auto* stack = editor.commands();
+        QVERIFY(editor.createNode("gate:const1", {}, {400, 320}));
+        const auto gate = stack->graph().nodes.back().id;
+        const auto before = stack->graph().toJson();
+        editor.canvas()->setLogicVisible(false);
+        stack->selectAll();
+        stack->selectAll(); // Filtering an already visible selection emits no canvas signal.
+        QCOMPARE(stack->selection(), editor.canvas()->selection());
+        QCOMPARE(stack->selection().size(), 2);
+        QVERIFY(stack->deleteSelection());
+        QCOMPARE(stack->graph().nodes.size(), size_t(1));
+        QCOMPARE(stack->graph().nodes.front().id, gate);
+        QVERIFY(stack->undo());
+        QCOMPARE(stack->graph().toJson(), before);
+    }
+    void repeatedImportCannotLoseSourceOrMutateHistory() {
+        app::EditorWorkspace editor;
+        auto* stack = editor.commands();
+        QVERIFY(stack->edit([](auto& graph) {
+            graph.nodes.front().params = {{"source_path", "/sample/voice.wav"}, {"file_media_type", "audio"}};
+        }));
+        const auto before = stack->graph().toJson();
+        const auto history = stack->undoCount();
+        persistence::ImportReport report;
+        report.success = true;
+        report.mode = 1;
+        report.graph = stack->graph().deepCopy();
+        QVERIFY(!editor.applyImport(report));
+        QCOMPARE(editor.sourcePath(), QStringLiteral("/sample/voice.wav"));
+        report.graph->connections.emplace_back("missing", "absent", "output");
+        QVERIFY(!editor.applyImport(report));
+        QCOMPARE(stack->graph().toJson(), before);
+        QCOMPARE(stack->undoCount(), history);
+        QCOMPARE(editor.sourcePath(), QStringLiteral("/sample/voice.wav"));
+        report.graph->connections.clear();
+        report.graph->nodes.back().params["format"] = "mkv";
+        QVERIFY(editor.applyImport(report));
+        QCOMPARE(editor.sourcePath(), QStringLiteral("/sample/voice.wav"));
+        QVERIFY(stack->undo());
+        QCOMPARE(stack->graph().toJson(), before);
     }
     void saveReopenFailureAndDraft(){
         QTemporaryDir dir;QVERIFY(dir.isValid());app::MainWindow w;auto* e=w.editor();e->persistence()->setAutosavePath(dir.filePath("draft.json"));
@@ -123,13 +516,31 @@ private slots:
     }
     void realWindowScreenshots(){
         const auto out=qEnvironmentVariable("FFMPEGPP_RESUME_ARTIFACTS");QVERIFY(!out.isEmpty());QVERIFY(QDir().mkpath(out));
-        app::MainWindow w;w.resize(1440,900);w.show();auto* e=w.editor();
+        app::MainWindow w;
+        auto* editorWindow = w.editorWindow();
+        editorWindow->resize(1440, 900);
+        QVERIFY(showEditor(w));
+        auto* e = w.editor();
+        const auto captureEditor = [&](const QString& name) {
+            QCoreApplication::processEvents();
+            e->canvas()->fitToContent();
+            return e->canvas()->isVisible() && editorWindow->grab().save(out + "/" + name);
+        };
         QVERIFY(e->createNode("avProcess",{},QPointF(380,200)));const auto process=QString::fromStdString(e->commands()->graph().nodes.back().id);
         QVERIFY(e->connectPorts({"start","data_out",true,false,0},{process,"data_in",false,false,0}));
         QVERIFY(e->connectPorts({process,"data_out",true,false,0},{"output","data_in",false,false,0}));
-        e->canvas()->fitToContent();QTest::qWait(80);QVERIFY(w.grab().save(out+"/editor-chain.png"));
-        w.findChild<QDockWidget*>("properties_dock")->show();w.findChild<QDockWidget*>("node_library_dock")->show();QCoreApplication::processEvents();e->canvas()->fitToContent();QTest::qWait(80);QVERIFY(w.grab().save(out+"/editor-panels.png"));
-        QVERIFY(e->createBlock(model::LogicBlockType::loop));QVERIFY(e->createNode("gate:and",{},QPointF(520,440)));w.resize(1024,768);e->canvas()->fitToContent();QTest::qWait(80);QVERIFY(w.grab().save(out+"/editor-logic.png"));
+        QVERIFY(captureEditor("editor-chain.png"));
+        auto* properties = editorWindow->findChild<QAction*>("editor_action_toggle_properties");
+        auto* library = editorWindow->findChild<QAction*>("editor_action_toggle_node_library");
+        QVERIFY(properties && library);
+        if (!properties->isChecked()) properties->trigger();
+        if (!library->isChecked()) library->trigger();
+        QTRY_VERIFY(e->properties()->isVisible() && e->library()->isVisible());
+        QVERIFY(captureEditor("editor-panels.png"));
+        QVERIFY(e->createBlock(model::LogicBlockType::loop));
+        QVERIFY(e->createNode("gate:and", {}, QPointF(520, 440)));
+        editorWindow->resize(1024, 768);
+        QVERIFY(captureEditor("editor-logic.png"));
         QVERIFY(e->persistence()->saveJson(out+"/example.json"));
         for(const auto& name:{"editor-chain.png","editor-panels.png","editor-logic.png"}){QImage image(out+"/"+name);QVERIFY(!image.isNull());qsizetype varied=0;const auto first=image.pixel(0,0);for(int y=0;y<image.height();y+=4)for(int x=0;x<image.width();x+=4)if(image.pixel(x,y)!=first)++varied;QVERIFY(varied>1000);}
     }
@@ -227,7 +638,10 @@ private slots:
         }
     }
     void libraryMousePreviewAndDoubleClick(){
-        app::MainWindow w;w.show();auto* e=w.editor();auto* panel=e->library();panel->setCategory("audio");panel->setSearchText("audioVolume");panel->show();QCoreApplication::processEvents();
+        app::MainWindow w;
+        QVERIFY(showEditor(w));
+        auto* e=w.editor();auto* panel=e->library();panel->setCategory("audio");panel->setSearchText("audioVolume");panel->show();QCoreApplication::processEvents();
+        QVERIFY(panel->isVisible());
         auto* item=panel->entryList()->item(0);QVERIFY(item);const auto key=item->data(Qt::UserRole).toString();const auto use=panel->useCount(key);const auto before=e->commands()->graph().toJson();
         const auto pos=panel->entryList()->visualItemRect(item).center();QTest::mouseClick(panel->entryList()->viewport(),Qt::LeftButton,Qt::NoModifier,pos);
         QVERIFY(!panel->previewTitle()->text().isEmpty());QVERIFY(e->commands()->graph().toJson()==before);QCOMPARE(panel->useCount(key),use);
@@ -251,13 +665,744 @@ private slots:
         QVERIFY(e->createNode("audioVolume",{},QPointF(400,350)));const auto before=e->commands()->graph().toJson();
         QVERIFY(e->persistence()->autosavePending());e->newDocument();QVERIFY(e->commands()->graph().toJson()==before);QVERIFY(e->dirty());
     }
+    void mediaIdentitySwitchCancelDraftAndAcknowledgedSave() {
+        auto graphFor = [](const QString& path, const QString& media, const QString& label) {
+            model::PipelineGraph graph;
+            graph.nodes.emplace_back("start", model::PipelineStepType::start,
+                model::Json{{"source_path", path.toStdString()}, {"filepath", path.toStdString()},
+                            {"filename", QFileInfo(path).fileName().toStdString()},
+                            {"file_media_type", media.toStdString()},
+                            {"source_metadata", {{"media_type", media.toStdString()}, {"duration", 8.0}, {"width", 320}, {"height", 240}}}}, 100, 200);
+            graph.nodes.emplace_back("output", model::PipelineStepType::output, model::Json{{"format", "mkv"}, {"label", label.toStdString()}}, 700, 200);
+            return graph;
+        };
+        app::EditorWorkspace editor;
+        auto* stack = editor.commands();
+        const auto a = graphFor("/media/a.mp4", "video", "A");
+        const auto b = graphFor("/media/b.wav", "audio", "B");
+        QVERIFY(editor.openMediaGraph("media-A", a));
+        const auto mediaAFormal = stack->graph().toJson();
+        auto invalidMedia = b.deepCopy();
+        invalidMedia.nodes.front().params.erase("source_path");
+        QVERIFY(!editor.openMediaGraph("media-B", invalidMedia));
+        QCOMPARE(editor.mediaId(), QStringLiteral("media-A"));
+        QCOMPARE(stack->graph().toJson(), mediaAFormal);
+        QCOMPARE(editor.mediaId(), QStringLiteral("media-A"));
+        QCOMPARE(editor.sourcePath(), QStringLiteral("/media/a.mp4"));
+        QCOMPARE(stack->graph().nodes.front().params["source_metadata"]["width"], model::Json(320));
+        QVERIFY(editor.createNode("videoReverse", {}, {360, 280}));
+        const auto editedAGraph = stack->graph().deepCopy();
+        const auto editedA = stack->graph().toJson();
+        const auto draftA = editor.persistence()->autosavePath();
+
+        QTimer::singleShot(0, [] {
+            if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+                box->button(QMessageBox::Cancel)->click();
+        });
+        QVERIFY(!editor.openMediaGraph("media-B", b));
+        QCOMPARE(editor.mediaId(), QStringLiteral("media-A"));
+        QCOMPARE(stack->graph().toJson(), editedA);
+        QVERIFY(editor.dirty());
+
+        QTimer::singleShot(0, [] {
+            if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+                box->button(QMessageBox::No)->click();
+        });
+        QVERIFY(editor.openMediaGraph("media-B", b));
+        QCOMPARE(editor.mediaId(), QStringLiteral("media-B"));
+        QCOMPARE(stack->graph().toJson(), b.toJson());
+        QCOMPARE(editor.sourcePath(), QStringLiteral("/media/b.wav"));
+        const auto boundB = stack->graph().toJson();
+        editor.setSource(QStringLiteral("/media/other.wav"));
+        QCOMPARE(editor.sourcePath(), QStringLiteral("/media/b.wav"));
+        QCOMPARE(stack->graph().toJson(), boundB);
+        QCOMPARE(stack->graph().nodes.front().params["source_metadata"]["media_type"], model::Json("audio"));
+        QVERIFY(QFileInfo::exists(draftA));
+        app::EditorWorkspace unrelated;
+        const auto unrelatedGraph = unrelated.commands()->graph().toJson();
+        QSignalSpy unrelatedMessages(&unrelated, &app::EditorWorkspace::message);
+        unrelated.restoreLastDraft();
+        QCOMPARE(unrelated.commands()->graph().toJson(), unrelatedGraph);
+        QVERIFY(unrelatedMessages.constLast().constFirst().toString().contains(QStringLiteral("其他项目素材")));
+        QVERIFY(editor.openMediaGraph("media-A", a, true));
+        QCOMPARE(editor.mediaId(), QStringLiteral("media-A"));
+        QCOMPARE(stack->graph().toJson(), editedA);
+        QVERIFY(editor.dirty());
+        QVERIFY(!editor.acknowledgeMediaSave("media-B", editedAGraph));
+        QVERIFY(editor.acknowledgeMediaSave("media-A", editedAGraph));
+        QVERIFY(!editor.dirty());
+        QVERIFY(!editor.persistence()->hasAutosave());
+        const auto afterAck = stack->graph().toJson();
+        QVERIFY(!editor.acknowledgeMediaSave("media-A", b));
+        QCOMPARE(stack->graph().toJson(), afterAck);
+
+        QVERIFY(editor.createNode("audioReverse", {}, {500, 320}));
+        const auto draftB = editor.persistence()->autosavePath();
+        QTimer::singleShot(0, [] {
+            if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+                box->button(QMessageBox::Yes)->click();
+        });
+        QVERIFY(editor.openMediaGraph("media-B", b));
+        QVERIFY(!QFileInfo::exists(draftB));
+        QCOMPARE(stack->graph().toJson(), b.toJson());
+        QVERIFY(!editor.dirty());
+    }
+    void mediaSaveAndDocumentCopyHaveSeparateDestinations() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        app::MainWindow window;
+        auto* editor = window.editor();
+        auto* stack = editor->commands();
+        auto graph = stack->graph().deepCopy();
+        const auto id = QString::fromStdString(graph.documentId.value());
+        const auto path = directory.filePath("clip.mp4");
+        graph.nodes.front().params["source_path"] = path.toStdString();
+        QVERIFY(editor->openMediaGraph(id, graph));
+        QVERIFY(editor->createNode("videoReverse", {}, {300, 160}));
+        const auto edited = stack->graph().toJson();
+        const auto depth = stack->undoCount();
+        QVERIFY(editor->persistence()->saveAutosaveNow());
+        const auto draft = editor->persistence()->autosavePath();
+        QSignalSpy done(editor, &app::EditorWorkspace::operationFinished);
+        QSignalSpy messages(editor, &app::EditorWorkspace::message);
+        const auto copy = directory.filePath("copy.json");
+        editor->saveDocument(copy);
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 10000);
+        QVERIFY(done.takeFirst().front().toBool());
+        const auto loaded = editor->persistence()->loadJson(copy);
+        QVERIFY(loaded);
+        QCOMPARE(loaded->graph.toJson(), edited);
+        QCOMPARE(editor->mediaId(), id);
+        QVERIFY(editor->documentPath().isEmpty());
+        QVERIFY(editor->dirty());
+        QCOMPARE(editor->persistence()->autosavePath(), draft);
+        QVERIFY(QFileInfo::exists(draft));
+
+        // Save acts on the bound media, even after a separate JSON copy was written.
+        auto* save = window.editorWindow()->findChild<QAction*>("editor_action_save");
+        QVERIFY(save && save->isEnabled());
+        QTimer::singleShot(0, [] {
+            if (auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget())) dialog->reject();
+        });
+        save->trigger(); // Simulate an item removed by another project view.
+        QCOMPARE(done.count(), 1);
+        QVERIFY(!done.takeFirst().front().toBool());
+        QVERIFY(editor->dirty());
+        QVERIFY(QFileInfo::exists(draft));
+        QCOMPARE(stack->graph().toJson(), edited);
+        QCOMPARE(stack->undoCount(), depth);
+        QVERIFY(messages.constLast().front().toString().contains(QStringLiteral("移除")));
+        const model::Json items = {{"items", model::Json::array({{{"id", id.toStdString()}, {"path", path.toStdString()}}})}};
+        QSettings settings;
+        settings.setValue(app::project_media::itemsKey, QByteArray::fromStdString(items.dump()));
+        save->trigger();
+        QCOMPARE(done.count(), 1);
+        QVERIFY(done.takeFirst().front().toBool());
+        QVERIFY(!editor->dirty());
+        QVERIFY(!QFileInfo::exists(draft));
+        const auto saved = settings.value("project/mediaGraphs/" + id).toByteArray();
+        QCOMPARE(model::Json::parse(saved.toStdString()), edited);
+        QCOMPARE(stack->undoCount(), depth);
+        QVERIFY(stack->undo());
+        QVERIFY(editor->dirty());
+        QVERIFY(stack->redo());
+        QVERIFY(!editor->dirty());
+    }
+    void projectMediaSaveRejectsInvalidBindingBeforeWrite() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        app::EditorWorkspace editor;
+        auto* stack = editor.commands();
+        auto graph = stack->graph().deepCopy();
+        const auto id = QString::fromStdString(graph.documentId.value());
+        const auto path = directory.filePath("clip.mp4");
+        graph.nodes.front().params["source_path"] = path.toStdString();
+        QVERIFY(editor.openMediaGraph(id, graph));
+        editor.persistence()->setAutosavePath(directory.filePath("media-draft.json"));
+        QSettings settings;
+        const auto bind = [&](const QString& source) {
+            const model::Json record = {{"id", id.toStdString()}, {"path", source.toStdString()}};
+            const model::Json items = {{"items", model::Json::array({record})}};
+            settings.setValue(app::project_media::itemsKey, QByteArray::fromStdString(items.dump()));
+        };
+        bind(path);
+        QString error;
+        QVERIFY2(app::saveProjectMediaGraph(&editor, &error), qPrintable(error));
+        const auto key = "project/mediaGraphs/" + id;
+        const auto original = settings.value(key).toByteArray();
+        QCOMPARE(model::Json::parse(original.toStdString()), graph.toJson());
+        const auto rejectWithoutWriting = [&](bool validBinding = false) {
+            QCOMPARE(editor.canSaveMediaGraph(id, stack->graph()), validBinding);
+            const auto current = stack->graph().toJson();
+            const auto depth = stack->undoCount();
+            // Queue and Quick Mode call this directly, bypassing chooseSave().
+            QVERIFY(!app::saveProjectMediaGraph(&editor, &error));
+            QVERIFY(!error.isEmpty());
+            settings.sync();
+            QCOMPARE(settings.status(), QSettings::NoError);
+            QCOMPARE(settings.value(key).toByteArray(), original);
+            QCOMPARE(stack->graph().toJson(), current);
+            QCOMPARE(stack->undoCount(), depth);
+            QVERIFY(editor.dirty());
+        };
+        QVERIFY(stack->edit([](auto& next) {
+            auto duplicate = next.nodes.front();
+            duplicate.id = "second-start";
+            next.nodes.push_back(duplicate);
+        }));
+        rejectWithoutWriting();
+        QVERIFY(stack->undo());
+        QVERIFY(stack->edit([](auto& next) { next.documentId = "foreign-media"; }));
+        rejectWithoutWriting();
+        QVERIFY(stack->undo());
+        // The record and the edited path agree, but both differ from the opened media.
+        const auto replacement = directory.filePath("replacement.mp4");
+        bind(replacement);
+        QVERIFY(stack->edit([&](auto& next) { next.nodes.front().params["source_path"] = replacement.toStdString(); }));
+        rejectWithoutWriting();
+        QVERIFY(stack->undo());
+        bind(path);
+        // A nonempty directory cannot be removed as a draft file. A failed
+        // cleanup must also leave the old snapshot and clean point intact.
+        QVERIFY(editor.persistence()->saveAutosaveNow());
+        editor.persistence()->setAutosavePath(directory.path());
+        QVERIFY(editor.createNode("videoReverse", {}, {320, 200}));
+        rejectWithoutWriting(true);
+        QVERIFY(stack->undo());
+        QVERIFY(!editor.dirty());
+    }
+    void wrongMediaSourceInDraftPreservesFormalGraph() {
+        app::EditorWorkspace writer;
+        auto graph = writer.commands()->graph().deepCopy();
+        const auto id = QString::fromStdString(graph.documentId.value());
+        graph.nodes.front().params["source_path"] = "/media/first.mp4";
+        QVERIFY(writer.openMediaGraph(id, graph));
+        QVERIFY(writer.commands()->edit([](auto& draft) { draft.nodes.front().params["source_path"] = "/media/other.wav"; }));
+        QVERIFY(writer.persistence()->saveAutosaveNow());
+        app::EditorWorkspace reader;
+        QSignalSpy messages(&reader, &app::EditorWorkspace::message);
+        QVERIFY(reader.openMediaGraph(id, graph, true));
+        QCOMPARE(reader.commands()->graph().toJson(), graph.toJson());
+        QCOMPARE(reader.persistence()->currentGraph().toJson(), graph.toJson());
+        QCOMPARE(reader.sourcePath(), QStringLiteral("/media/first.mp4"));
+        QCOMPARE(reader.commands()->undoCount(), 0);
+        QVERIFY(!reader.dirty());
+        QVERIFY(!reader.persistence()->autosavePending());
+        QVERIFY(messages.constLast().front().toString().contains(QStringLiteral("草稿")));
+        QVERIFY(!messages.constLast().front().toString().contains(QStringLiteral("已恢复")));
+        QVERIFY(reader.persistence()->clearAutosave());
+    }
+    void invalidMediaBindingCannotOverwriteRecoverableDraft() {
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        app::EditorWorkspace editor;
+        auto* stack = editor.commands();
+        auto graph = stack->graph().deepCopy();
+        const auto id = QString::fromStdString(graph.documentId.value());
+        graph.nodes.front().params["source_path"] = files.filePath("source.mp4").toStdString();
+        QVERIFY(editor.openMediaGraph(id, graph));
+        auto* drafts = editor.persistence();
+        drafts->setAutosavePath(files.filePath("media.json"));
+        drafts->setAutosaveIntervalMs(20);
+        QVERIFY(editor.createNode("videoReverse", {}, {360, 200}));
+        const auto valid = stack->graph().toJson();
+        QVERIFY(drafts->saveAutosaveNow());
+        stack->setSelection({"start"});
+        QVERIFY(stack->deleteSelection());
+        const auto invalid = stack->graph().toJson();
+        QVERIFY(!editor.canSaveDraft());
+        QVERIFY(!drafts->autosavePending());
+        std::unique_ptr<QWidget> panel(app::createEditorPreferencesPanel(&editor));
+        auto* autosave = panel->findChild<QCheckBox*>("settings_autosave_enabled");
+        QVERIFY(autosave);
+        autosave->setChecked(false);
+        autosave->setChecked(true);
+        QVERIFY(!drafts->autosavePending());
+        QTimer::singleShot(0, [] {
+            if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+                box->button(QMessageBox::No)->click();
+        });
+        QVERIFY(!editor.confirmDiscard());
+        QCOMPARE(stack->graph().toJson(), invalid);
+        QVERIFY(editor.dirty());
+        // A failed standalone save must not write an invalid graph as a fallback either.
+        QSignalSpy done(&editor, &app::EditorWorkspace::operationFinished);
+        editor.saveDocument(files.path());
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 10000);
+        QVERIFY(!done.takeFirst().front().toBool());
+        const auto saved = drafts->loadJson(drafts->autosavePath());
+        QVERIFY(saved);
+        QCOMPARE(saved->graph.toJson(), valid);
+        QVERIFY(stack->undo());
+        QCOMPARE(stack->graph().toJson(), valid);
+        QVERIFY(editor.canSaveDraft());
+        QVERIFY(drafts->autosavePending());
+    }
+    void lastContainerDraftProtectsSourcesAndUndoBaseline() {
+        using persistence::PersistenceService;
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        const auto first = files.filePath("first.mp4");
+        const auto second = files.filePath("second.mp4");
+        const auto key = PersistenceService::containerIdentity(QStringLiteral("媒体容器"),
+            {PersistenceService::fileIdentity(first), PersistenceService::fileIdentity(second)});
+        PersistenceService writer;
+        QVERIFY(writer.setAutosaveIdentity("container", key, files.path()));
+        app::EditorWorkspace editor;
+        auto* stack = editor.commands();
+        auto draft = stack->graph().deepCopy();
+        const auto sources = model::Json::array({{{"index", 1}, {"path", first.toStdString()}},
+                                                 {{"index", 2}, {"path", second.toStdString()}}});
+        draft.nodes.emplace_back("kept", model::PipelineStepType::concatMedia, model::Json::object(), 400, 200);
+        draft.extraFields["container_sources"] = sources;
+        writer.setCurrentGraph(draft);
+        writer.setDescription("container draft");
+        QVERIFY(writer.saveAutosaveNow());
+        QFile file(writer.autosavePath());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto original = file.readAll();
+        file.close();
+        QSettings().setValue("editor/lastDraftPath", writer.autosavePath());
+        editor.persistence()->setAutosaveIntervalMs(20);
+        editor.restoreLastDraft();
+        QCOMPARE(stack->graph().toJson(), draft.toJson());
+        QCOMPARE(editor.persistence()->description(), writer.description());
+        QCOMPARE(editor.persistence()->autosavePath(), writer.autosavePath());
+        QVERIFY(editor.dirty());
+        QVERIFY(!editor.persistence()->autosavePending());
+        editor.setSource(files.filePath("third.mp4"));
+        QCOMPARE(stack->graph().toJson(), draft.toJson());
+        QCOMPARE(stack->undoCount(), 1);
+        QVERIFY(stack->undo());
+        QVERIFY(!editor.dirty());
+        QVERIFY(editor.library()->isContainerContext());
+        QCOMPARE(stack->graph().nodes.size(), size_t(2));
+        QCOMPARE(stack->graph().nodes.front().type, model::PipelineStepType::start);
+        QCOMPARE(stack->graph().nodes.back().type, model::PipelineStepType::output);
+        QCOMPARE(stack->graph().extraFields.at("container_sources"), sources);
+        QVERIFY(!editor.persistence()->autosavePending());
+        QTest::qWait(3 * editor.persistence()->autosaveIntervalMs());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), original);
+        file.close();
+        QVERIFY(stack->redo());
+        QCOMPARE(stack->graph().toJson(), draft.toJson());
+        QVERIFY(editor.createNode("audioReverse", {}, {450, 300}));
+        QTRY_VERIFY_WITH_TIMEOUT(!editor.persistence()->autosavePending(), 1000);
+        const auto edited = writer.loadJson(file.fileName());
+        QVERIFY(edited);
+        QCOMPARE(edited->graph.toJson(), stack->graph().toJson());
+    }
+    void lastContainerDraftRejectsSwappedSourcesBeforeSwitching() {
+        using persistence::PersistenceService;
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        const auto a = files.filePath("a.mp4"), b = files.filePath("b.mp4");
+        const auto key = PersistenceService::containerIdentity(QStringLiteral("媒体容器"),
+            {PersistenceService::fileIdentity(a), PersistenceService::fileIdentity(b)});
+        PersistenceService writer;
+        QVERIFY(writer.setAutosaveIdentity("container", key, files.path()));
+        app::EditorWorkspace editor;
+        auto draft = editor.commands()->graph().deepCopy();
+        draft.extraFields["container_sources"] = model::Json::array({
+            {{"index", 1}, {"path", b.toStdString()}}, {{"index", 2}, {"path", a.toStdString()}}});
+        writer.setCurrentGraph(draft);
+        QVERIFY(writer.saveAutosaveNow());
+        QSettings().setValue("editor/lastDraftPath", writer.autosavePath());
+        const auto before = editor.commands()->graph().toJson();
+        const auto originalPath = editor.persistence()->autosavePath();
+        QSignalSpy switched(&editor, &app::EditorWorkspace::documentIdentityChanged);
+        editor.restoreLastDraft();
+        QCOMPARE(switched.count(), 0);
+        QCOMPARE(editor.commands()->graph().toJson(), before);
+        QCOMPARE(editor.persistence()->autosavePath(), originalPath);
+        QVERIFY(writer.hasAutosave());
+    }
+    void containerDraftIsExclusiveAcrossTabs() {
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        const QStringList paths{files.filePath("one.mp4"), files.filePath("two.mp4")};
+        app::EditorWindow window(nullptr);
+        auto* owner = window.activeEditor();
+        auto* other = window.createDocumentTab();
+        owner->setContainerSources(paths);
+        QVERIFY(owner->library()->isContainerContext());
+        const auto draft = owner->persistence()->autosavePath();
+        const auto cleanup = qScopeGuard([owner] { owner->persistence()->clearAutosave(); });
+        const auto original = other->persistence()->autosavePath();
+        QSignalSpy switched(other, &app::EditorWorkspace::documentIdentityChanged);
+        QSignalSpy messages(other, &app::EditorWorkspace::message);
+        // Reserve the path even before the first write.
+        other->setContainerSources(paths);
+        QCOMPARE(switched.count(), 0);
+        QCOMPARE(other->persistence()->autosavePath(), original);
+        QVERIFY(!messages.isEmpty() && messages.last().first().toString().contains(owner->accessibleName()));
+
+        QVERIFY(owner->createNode("videoReverse", {}, {300, 200}));
+        QVERIFY(owner->persistence()->saveAutosaveNow());
+        other->persistence()->setAutosavePath(files.filePath("other.json"));
+        QVERIFY(other->createNode("audioReverse", {}, {400, 200}));
+        const auto before = other->commands()->graph().toJson();
+        int prompts = 0;
+        QTimer response;
+        connect(&response, &QTimer::timeout, &response, [&] {
+            if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                ++prompts;
+                box->reject();
+            }
+        });
+        response.start(5);
+        messages.clear();
+        other->setContainerSources(paths);
+        response.stop();
+        QCOMPARE(prompts, 0);
+        QCOMPARE(switched.count(), 0);
+        QVERIFY(!messages.isEmpty() && messages.last().first().toString().contains(draft));
+        QCOMPARE(other->commands()->graph().toJson(), before);
+        QCOMPARE(other->persistence()->autosavePath(), files.filePath("other.json"));
+        const auto retained = owner->persistence()->loadJson(draft);
+        QVERIFY(retained);
+        QCOMPARE(retained->graph.toJson(), owner->commands()->graph().toJson());
+    }
+    void containerDraftRecoveryPreservesStoredBytes_data() {
+        QTest::addColumn<int>("answer");
+        QTest::addColumn<int>("leave");
+        QTest::addColumn<QString>("mismatch");
+        QTest::newRow("restore") << int(QMessageBox::Yes) << int(QMessageBox::No) << QString{};
+        QTest::newRow("start-fresh") << int(QMessageBox::No) << int(QMessageBox::No) << QString{};
+        QTest::newRow("cancel") << int(QMessageBox::Cancel) << int(QMessageBox::No) << QString{};
+        QTest::newRow("discard-current") << int(QMessageBox::Yes) << int(QMessageBox::Yes) << QString{};
+        QTest::newRow("cancel-leaving") << int(QMessageBox::Yes) << int(QMessageBox::Cancel) << QString{};
+        QTest::newRow("foreign-identity") << int(QMessageBox::Yes) << int(QMessageBox::No) << QStringLiteral("identity");
+        QTest::newRow("swapped-files") << int(QMessageBox::Yes) << int(QMessageBox::No) << QStringLiteral("paths");
+    }
+    void containerDraftRecoveryPreservesStoredBytes() {
+        QFETCH(int, answer);
+        QFETCH(int, leave);
+        QFETCH(QString, mismatch);
+        using persistence::PersistenceService;
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        const QStringList paths{files.filePath("first.mp4"), files.filePath("second.mp4")};
+        const auto key = PersistenceService::containerIdentity(QStringLiteral("媒体容器"),
+            {PersistenceService::fileIdentity(paths[0]), PersistenceService::fileIdentity(paths[1])});
+        PersistenceService writer;
+        QVERIFY(writer.setAutosaveIdentity("container", key));
+        const auto draftPath = writer.autosavePath();
+        QVERIFY(!QFileInfo::exists(draftPath));
+        if (mismatch == "identity") {
+            QVERIFY(writer.setAutosaveIdentity("container", "another-container"));
+            writer.setAutosavePath(draftPath);
+        }
+        app::EditorWorkspace editor;
+        auto draft = editor.commands()->graph().deepCopy();
+        draft.documentId = "previous-container";
+        auto& sources = draft.extraFields["container_sources"] = model::Json::array();
+        for (int i = 0; i < 2; ++i)
+            sources.push_back({{"index", i + 1}, {"path", paths[mismatch == "paths" ? 1 - i : i].toStdString()}});
+        draft.nodes.emplace_back("kept", model::PipelineStepType::concatMedia, model::Json::object(), 400, 200);
+        writer.setCurrentGraph(draft);
+        writer.setDescription("retained container description");
+        QVERIFY(writer.saveAutosaveNow());
+        const auto cleanup = qScopeGuard([&writer] { writer.clearAutosave(); });
+        QFile file(draftPath);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto original = file.readAll();
+        file.close();
+        QVERIFY(!original.isEmpty());
+
+        auto* stack = editor.commands();
+        const auto oldKey = files.filePath("current.json");
+        editor.persistence()->setAutosavePath(oldKey);
+        QVERIFY(editor.createNode("videoReverse", {}, {300, 400}));
+        const auto before = stack->graph().toJson();
+        const int history = stack->undoCount();
+        QVERIFY(editor.persistence()->saveAutosaveNow());
+        editor.persistence()->setAutosaveIntervalMs(20);
+        QSignalSpy switched(&editor, &app::EditorWorkspace::documentIdentityChanged);
+        QStringList prompts;
+        QTimer response;
+        connect(&response, &QTimer::timeout, &response, [&] {
+            auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (!box) return;
+            prompts << box->windowTitle();
+            const auto button = static_cast<QMessageBox::StandardButton>(
+                box->windowTitle() == QStringLiteral("恢复草稿") ? answer : leave);
+            if (auto* choice = box->button(button)) choice->click(); else box->reject();
+        });
+        response.start(5);
+        editor.setContainerSources(paths);
+        response.stop();
+        // Exercise the actual debounce window, including the declined-draft case.
+        QTest::qWait(3 * editor.persistence()->autosaveIntervalMs());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), original);
+        file.close();
+        QVERIFY(!prompts.isEmpty());
+        QCOMPARE(prompts.first(), QStringLiteral("恢复草稿"));
+        if (answer == QMessageBox::Cancel || leave == QMessageBox::Cancel || !mismatch.isEmpty()) {
+            QCOMPARE(prompts.size(), leave == QMessageBox::Cancel ? 2 : 1);
+            QVERIFY(QFileInfo::exists(oldKey));
+            QCOMPARE(switched.count(), 0);
+            QCOMPARE(editor.persistence()->autosavePath(), oldKey);
+            QCOMPARE(stack->graph().toJson(), before);
+            QCOMPARE(stack->undoCount(), history);
+            return;
+        }
+        QCOMPARE(prompts, (QStringList{QStringLiteral("恢复草稿"), QStringLiteral("未保存更改")}));
+        QCOMPARE(switched.count(), 1);
+        if (leave == QMessageBox::Yes) {
+            QVERIFY(!QFileInfo::exists(oldKey));
+        } else {
+            const auto previous = writer.loadJson(oldKey);
+            QVERIFY(previous);
+            QCOMPARE(previous->graph.toJson(), before);
+        }
+        QCOMPARE(editor.persistence()->autosavePath(), draftPath);
+        QVERIFY(!editor.persistence()->autosavePending());
+        QVERIFY(editor.library()->isContainerContext());
+        QCOMPARE(editor.persistence()->currentGraph().toJson(), stack->graph().toJson());
+        if (answer == QMessageBox::Yes) {
+            QCOMPARE(stack->graph().toJson(), draft.toJson());
+            QCOMPARE(editor.persistence()->description(), writer.description());
+            QVERIFY(editor.dirty());
+            QVERIFY(stack->undo());
+        }
+        QCOMPARE(stack->graph().extraFields.at("container_sources"), sources);
+        QCOMPARE(stack->graph().nodes.size(), size_t(2));
+        QVERIFY(!stack->canUndo());
+        QVERIFY(!editor.dirty());
+        QVERIFY(editor.createNode("audioReverse", {}, {400, 200}));
+        QTRY_VERIFY_WITH_TIMEOUT(!editor.persistence()->autosavePending(), 1000);
+        const auto edited = writer.loadJson(draftPath);
+        QVERIFY(edited);
+        QCOMPARE(edited->graph.toJson(), stack->graph().toJson());
+    }
+    void lastDraftChecksIdentityBeforeSwitchingDocument() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        app::EditorWorkspace editor;
+        const auto before = editor.commands()->graph().toJson();
+        const auto originalKey = editor.persistence()->autosavePath();
+        persistence::PersistenceService writer;
+        const auto file = directory.filePath("formal.json");
+        const auto other = directory.filePath("other.json");
+        QVERIFY(writer.saveJson(file));
+        QVERIFY(writer.setAutosaveIdentity("file", persistence::PersistenceService::fileIdentity(other), directory.path()));
+        QVERIFY(writer.saveAutosaveNow());
+        QSettings settings;
+        settings.setValue("editor/lastDraftFile", file);
+        settings.setValue("editor/lastDraftPath", writer.autosavePath());
+        QSignalSpy messages(&editor, &app::EditorWorkspace::message);
+        editor.restoreLastDraft();
+        QCOMPARE(editor.commands()->graph().toJson(), before);
+        QCOMPARE(editor.persistence()->autosavePath(), originalKey);
+        QVERIFY(editor.documentPath().isEmpty());
+        QVERIFY(!messages.isEmpty());
+        QVERIFY(!messages.constLast().front().toString().contains(QStringLiteral("已恢复")));
+        auto broken = writer.loadJson(writer.autosavePath())->toJson();
+        broken["autosave_identity"] = 17;
+        QFile draft(writer.autosavePath());
+        QVERIFY(draft.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        draft.write(QByteArray::fromStdString(broken.dump()));
+        draft.close();
+        editor.restoreLastDraft();
+        QCOMPARE(editor.commands()->graph().toJson(), before);
+        QCOMPARE(editor.persistence()->autosavePath(), originalKey);
+        QVERIFY(messages.constLast().front().toString().contains(QStringLiteral("身份")));
+    }
+    void lastDraftTracksSuccessfulWritesOnly() {
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        QSettings settings;
+        const auto formal = files.filePath("formal.json");
+        app::EditorWorkspace named;
+        QVERIFY(named.persistence()->saveJson(formal, named.commands()->graph()));
+        QVERIFY(named.openDocument(formal));
+        auto* drafts = named.persistence();
+        QVERIFY(drafts->setAutosaveIdentity("file", persistence::PersistenceService::fileIdentity(formal), files.path()));
+        drafts->setAutosaveIntervalMs(20);
+        QVERIFY(named.createNode("videoReverse", {}, {300, 200}));
+        QVERIFY(drafts->autosavePending());
+        QVERIFY(!settings.contains("editor/lastDraftPath"));
+        QTRY_VERIFY_WITH_TIMEOUT(drafts->hasAutosave(), 1000);
+        QCOMPARE(settings.value("editor/lastDraftPath").toString(), drafts->autosavePath());
+        QCOMPARE(settings.value("editor/lastDraftFile").toString(), formal);
+
+        settings.setValue("editor/autosaveEnabled", false);
+        app::EditorWorkspace other;
+        auto* disabled = other.persistence();
+        disabled->setAutosavePath(files.path()); // A directory cannot be replaced by a draft.
+        QVERIFY(other.createNode("audioReverse", {}, {400, 200}));
+        QVERIFY(!disabled->autosavePending());
+        QCOMPARE(settings.value("editor/lastDraftPath").toString(), drafts->autosavePath());
+        QCOMPARE(settings.value("editor/lastDraftFile").toString(), formal);
+        QVERIFY(!disabled->saveAutosaveNow());
+        QCOMPARE(settings.value("editor/lastDraftPath").toString(), drafts->autosavePath());
+        QCOMPARE(settings.value("editor/lastDraftFile").toString(), formal);
+
+        QVERIFY(disabled->setAutosaveIdentity("document",
+            QString::fromStdString(*other.commands()->graph().documentId), files.path()));
+        QTimer::singleShot(0, &other, [] {
+            if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) box->button(QMessageBox::No)->click();
+        });
+        QVERIFY(other.confirmDiscard());
+        QVERIFY(disabled->hasAutosave());
+        QCOMPARE(settings.value("editor/lastDraftPath").toString(), disabled->autosavePath());
+        QVERIFY(settings.value("editor/lastDraftFile").toString().isEmpty());
+        QVERIFY(drafts->hasAutosave());
+    }
+    void draftPreferencePersistsAndCanBeDisabled() {
+        app::EditorWorkspace editor;
+        std::unique_ptr<QWidget> panel(app::createEditorPreferencesPanel(&editor));
+        auto* interval = panel->findChild<QComboBox*>("settings_autosave_interval");
+        QVERIFY(interval);
+        QVERIFY(interval->currentText().contains("1.2"));
+        QCOMPARE(editor.persistence()->autosaveIntervalMs(), 1200);
+        for (const int seconds : {10, 30, 60, 120, 300}) {
+            const int index = interval->findData(seconds);
+            QVERIFY(index >= 0);
+            interval->setCurrentIndex(index);
+            QCOMPARE(editor.persistence()->autosaveIntervalMs(), seconds * 1000);
+            QCOMPARE(QSettings().value("editor/autosaveIntervalSec").toInt(), seconds);
+            app::EditorWorkspace reopened;
+            QCOMPARE(reopened.persistence()->autosaveIntervalMs(), seconds * 1000);
+        }
+        interval->setCurrentIndex(0);
+        QSettings settings;
+        settings.setValue("editor/autosaveEnabled", false);
+        app::EditorWorkspace disabled;
+        QCOMPARE(disabled.persistence()->autosaveIntervalMs(), 1200);
+        QVERIFY(disabled.createNode("videoReverse", {}, {}));
+        QVERIFY(!disabled.persistence()->autosavePending());
+        QVERIFY(!disabled.persistence()->hasAutosave());
+        settings.setValue("editor/autosaveIntervalSec", "invalid");
+        QStringList warnings;
+        QCOMPARE(app::readEditorPreferences(settings, &warnings).autosaveIntervalSec,
+                 app::EditorPreferences{}.autosaveIntervalSec);
+        QVERIFY(warnings.join(' ').contains("1.2"));
+    }
     void saveDuringEditAndCloseCancel(){
         QTemporaryDir dir;app::MainWindow w;w.show();auto* e=w.editor();e->persistence()->setAutosavePath(dir.filePath("draft.json"));
+        QCOMPARE(e->persistence()->autosaveIntervalMs(),1200);
         QVERIFY(e->createNode("audioVolume",{},QPointF(400,350)));const auto frozen=e->commands()->graph().toJson();QSignalSpy done(e,&app::EditorWorkspace::operationFinished);
         e->saveDocument(dir.filePath("formal.json"));QVERIFY(e->createNode("audioReverse",{},QPointF(600,350)));const auto editing=e->commands()->graph().toJson();
         QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);QVERIFY(done.takeFirst().at(0).toBool());QVERIFY(e->dirty());QVERIFY(e->commands()->graph().toJson()==editing);QVERIFY(e->persistence()->loadJson(dir.filePath("formal.json"))->graph.toJson()==frozen);
         QTimer::singleShot(0,[]{if(auto* box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))box->button(QMessageBox::Cancel)->click();});QVERIFY(!w.close());QVERIFY(w.isVisible());QVERIFY(e->commands()->graph().toJson()==editing);
         QTRY_VERIFY_WITH_TIMEOUT(e->persistence()->hasAutosave(),2500);
+        // Save As followed by a new edit must leave the draft under the new file identity.
+        app::EditorWorkspace reopened;
+        QVERIFY(reopened.openDocument(dir.filePath("formal.json"), true));
+        QCOMPARE(reopened.commands()->graph().toJson(), editing);
+        QVERIFY(reopened.dirty());
+    }
+    void saveAsClearsOnlyTargetDraft() {
+        using persistence::PersistenceService;
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        const auto a = files.filePath("source.json"), b = files.filePath("target.json");
+        app::EditorWorkspace editor;
+        PersistenceService source, target;
+        QVERIFY(source.setAutosaveIdentity("file", PersistenceService::fileIdentity(a)));
+        QVERIFY(target.setAutosaveIdentity("file", PersistenceService::fileIdentity(b)));
+        const auto cleanup = qScopeGuard([&] { source.clearAutosave(); target.clearAutosave(); });
+        auto graph = editor.commands()->graph().deepCopy();
+        QVERIFY(source.saveJson(a, graph));
+        QVERIFY(target.saveJson(b, graph));
+        graph.nodes.emplace_back("unsaved", model::PipelineStepType::videoReverse);
+        source.setCurrentGraph(graph);
+        target.setCurrentGraph(graph);
+        QVERIFY(source.saveAutosaveNow());
+        QVERIFY(target.saveAutosaveNow());
+        QTimer::singleShot(0, [] {
+            if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+                box->button(QMessageBox::No)->click();
+        });
+        QVERIFY(editor.openDocumentWithPrompt(a));
+        QVERIFY(!editor.dirty());
+        QVERIFY(source.hasAutosave());
+        QSignalSpy done(&editor, &app::EditorWorkspace::operationFinished);
+        editor.saveDocument(b);
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 10000);
+        QVERIFY(done.takeFirst().front().toBool());
+        QCOMPARE(editor.documentPath(), b);
+        QCOMPARE(editor.persistence()->autosavePath(), target.autosavePath());
+        QVERIFY(!target.hasAutosave());
+        QVERIFY(source.restoreAutosave());
+        QCOMPARE(source.currentGraph().toJson(), graph.toJson());
+        QVERIFY(editor.createNode("audioReverse", {}, {370, 200}));
+        QVERIFY(editor.persistence()->saveAutosaveNow());
+        QVERIFY(target.hasAutosave());
+        editor.saveDocument(b);
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 10000);
+        QVERIFY(done.takeFirst().front().toBool());
+        QVERIFY(!target.hasAutosave());
+        QVERIFY(source.hasAutosave());
+
+        // An edit while Save As is in flight must not arm a timer against source.json.
+        QVERIFY(editor.openDocument(a));
+        editor.saveDocument(b);
+        QVERIFY(editor.createNode("videoReverse", {}, {400, 200}));
+        const auto newer = editor.commands()->graph().toJson();
+        QVERIFY(!editor.persistence()->autosavePending());
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 10000);
+        QVERIFY(done.takeFirst().front().toBool());
+        QVERIFY(editor.dirty());
+        QVERIFY(target.restoreAutosave());
+        QCOMPARE(target.currentGraph().toJson(), newer);
+        QVERIFY(source.restoreAutosave());
+        QCOMPARE(source.currentGraph().toJson(), graph.toJson());
+    }
+    void readOnlyDocumentRejectsEditsAndKeepsExistingDraft() {
+        using persistence::PersistenceService;
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        app::EditorWorkspace editor;
+        auto* stack = editor.commands();
+        persistence::Document document;
+        document.graph = stack->graph().deepCopy();
+        document.graph.connections.emplace_back("e", "start", "output");
+        document.readOnly = true;
+        QFile file(files.filePath("protected.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write(QByteArray::fromStdString(document.toJson().dump())) > 0);
+        file.close();
+        PersistenceService writer;
+        QVERIFY(writer.setAutosaveIdentity("file", PersistenceService::fileIdentity(file.fileName())));
+        const auto cleanup = qScopeGuard([&] { writer.clearAutosave(); });
+        auto previous = document.graph.deepCopy();
+        previous.nodes.front().x = 27;
+        writer.setCurrentGraph(previous);
+        QVERIFY(writer.saveAutosaveNow());
+        QVERIFY(editor.openDocument(file.fileName(), true));
+        QVERIFY(editor.documentReadOnly());
+        QVERIFY(!editor.properties()->isEnabled());
+        QVERIFY(!editor.library()->isEnabled());
+        stack->setSelection({"start"});
+        QVERIFY(stack->copySelection());
+        QVERIFY(!stack->action("paste")->isEnabled());
+        QVERIFY(!stack->action("delete")->isEnabled());
+        QVERIFY(!stack->deleteSelection());
+        QVERIFY(!stack->pasteSelection());
+        QVERIFY(!editor.createNode("audioReverse", {}, {370, 200}));
+        QVERIFY(!stack->edit([](auto& graph) { graph.nodes.clear(); }));
+        editor.canvas()->nodesMoveRequested({{"start", QPointF(600, 200)}});
+        editor.canvas()->setSelectedConnection("e");
+        QVERIFY(!stack->action("delete")->isEnabled());
+        editor.setSource(files.filePath("other.mp4"));
+        QCOMPARE(stack->graph().toJson(), document.graph.toJson());
+        QVERIFY(!stack->canUndo());
+        QVERIFY(!editor.dirty());
+        QVERIFY(!editor.persistence()->autosavePending());
+        QVERIFY(editor.confirmDiscard());
+        QVERIFY(writer.restoreAutosave());
+        QCOMPARE(writer.currentGraph().toJson(), previous.toJson());
+        editor.newDocument();
+        QVERIFY(!editor.documentReadOnly());
+        QVERIFY(editor.properties()->isEnabled());
+        QVERIFY(editor.library()->isEnabled());
+        QVERIFY(editor.createNode("audioReverse", {}, {370, 200}));
+        QVERIFY(stack->undo());
     }
     void readOnlyDocumentRejectsSaveAndExport(){
         QTemporaryDir dir;app::MainWindow w;auto* e=w.editor();persistence::Document document;document.graph=e->commands()->graph().deepCopy();document.readOnly=true;
@@ -286,6 +1431,48 @@ private slots:
         QVERIFY(e->createNode("gate:const1",{},QPointF(600,400)));const auto one=QString::fromStdString(e->commands()->graph().nodes.back().id);
         QVERIFY(e->connectPorts({one,"ctrl_out",true,true,0},{process,"ctrl_in",false,true,0}));e->commands()->setSelection({process});QVERIFY(e->designProbe().contains(QStringLiteral("使能：启用")));
         QVERIFY(e->createNode("gate:random",{},QPointF(600,500)));QVERIFY(e->designProbe().contains(QStringLiteral("输出：?（设计值）")));QVERIFY(e->designProbe().contains(QStringLiteral("非执行状态")));
+    }
+    void pluginNodeRequiresLiveCatalogEvenWithoutNativePlugins() {
+        app::EditorWorkspace editor;
+        auto* stack = editor.commands();
+        const auto initial = stack->graph().toJson();
+        const model::Json definition = {
+            {"name", "Audio Gain"}, {"version", "1.2.3"}, {"schema_version", 1},
+            {"input_types", {"audio"}}, {"output_type", "audio"}, {"IO", {{"inputs", 1}, {"outputs", 1}}},
+            {"fields", model::Json::array({{{"key", "gain"}, {"type", "number"}, {"default", 0}, {"min", -10}, {"max", 10}}})}};
+        const logic::PluginCatalog catalog{{"example.audio", "gain", definition}};
+        const QString key = "plugin:example.audio:gain";
+        QVERIFY(!editor.createNode("plugin", {}, {}));
+        QCOMPARE(stack->graph().toJson(), initial);
+        QCOMPARE(stack->undoCount(), 0);
+        editor.setPluginCatalog(catalog);
+        editor.library()->setCategory("plugin");
+        QCOMPARE(editor.library()->visibleEntryKeys(), QStringList{key});
+        QVERIFY(editor.library()->requestCreate(key, {350, 200}));
+        const auto& node = stack->graph().nodes.back();
+        const auto id = QString::fromStdString(node.id);
+        QCOMPARE(node.params["_plugin"]["id"], model::Json("example.audio"));
+        QCOMPARE(node.params["_plugin"]["node"], model::Json("gain"));
+        QCOMPARE(node.params["_plugin"]["version"], model::Json("1.2.3"));
+        QCOMPARE(node.params["_plugin"]["schema_version"], model::Json(1));
+        auto* field = editor.properties()->findChild<QLineEdit*>("field_values/gain");
+        QVERIFY(field);
+        field->setText("-6");
+        QCOMPARE(stack->graph().nodes.back().params["values"]["gain"], model::Json(-6.0));
+        QVERIFY(editor.connectPorts({"start", "data_out", true, false, 0}, {id, "data_in", false, false, 0}));
+        const auto snapshot = stack->graph().toJson();
+        const auto depth = stack->undoCount();
+        const auto stale = QJsonDocument::fromJson(QByteArray::fromStdString(snapshot["nodes"].back()["params"].dump())).toVariant().toMap();
+        editor.setPluginCatalog({});
+        QVERIFY(editor.library()->visibleEntryKeys().isEmpty());
+        QVERIFY(!editor.properties()->findChild<QLineEdit*>("field_values/gain"));
+        QVERIFY(!editor.library()->requestCreate(key, {}));
+        QVERIFY(!editor.createNode("plugin", stale, {}));
+        QVERIFY(!editor.connectPorts({id, "data_out", true, false, 0}, {"output", "data_in", false, false, 0}));
+        QVERIFY(editor.taskValidationErrors().join(' ').contains(QStringLiteral("插件目录")));
+        QCOMPARE(stack->graph().toJson(), snapshot);
+        QCOMPARE(stack->undoCount(), depth);
+        QCOMPARE(model::PipelineGraph::fromJson(snapshot).toJson(), snapshot);
     }
     void trustedPluginDirectory(){
         if(qEnvironmentVariable("PLUGIN_CATALOG_REAL_ON")!="1")QSKIP("Requires the original backend with plugins enabled");
@@ -497,8 +1684,8 @@ private slots:
         e->persistence()->cancelAutosave();
         QVERIFY(e->commands()->undo());
         QVERIFY(!e->dirty());
-        // Undo schedules the formal graph for autosave; preserve the saved recovery fixture.
-        e->persistence()->cancelAutosave();
+        // Undo to the clean baseline must preserve the saved recovery fixture.
+        QVERIFY(!e->persistence()->autosavePending());
         e->restoreLastDraft();
         QVERIFY(e->commands()->graph().toJson() == draftGraph);
         QVERIFY(capture("recovered", QStringLiteral("已恢复自动草稿"), draft, 4));
@@ -522,13 +1709,16 @@ private slots:
     void annotationsRenderAndPersistWithHistory() {
         QTemporaryDir dir;
         app::MainWindow w;
-        w.resize(1200, 800);
-        w.show();
-        QTest::qWait(30);
+        auto* editorWindow = w.editorWindow();
+        editorWindow->resize(1200, 800);
+        QVERIFY(showEditor(w));
         auto* e = w.editor();
         QVERIFY(e->createNode("audioVolume", {{"volume_db", -3}}, QPointF(350, 300)));
-        w.findChild<QDockWidget*>("properties_dock")->show();
-        w.statusBar()->clearMessage();
+        auto* properties = editorWindow->findChild<QAction*>("editor_action_toggle_properties");
+        QVERIFY(properties);
+        if (!properties->isChecked()) properties->trigger();
+        QTRY_VERIFY(e->properties()->isVisible());
+        editorWindow->statusBar()->clearMessage();
         QCoreApplication::processEvents();
         auto* canvas = e->canvas();
         // Full-image equality requires a fixed viewport, independent of status-bar height hints.
@@ -613,7 +1803,7 @@ private slots:
         QVERIFY(capture("reopened-unselected"));
         // Selection is view state, cleared by newDocument; compare identical view states.
         e->commands()->setSelection(selected);
-        w.statusBar()->clearMessage();
+        editorWindow->statusBar()->clearMessage();
         QCoreApplication::processEvents();
         canvas->fitToContent();
         QTest::qWait(30);
@@ -682,7 +1872,9 @@ private slots:
         const auto history = e->commands()->undoCount();
         QSignalSpy changes(e->commands(), &commands::GraphCommandStack::graphChanged);
         e->commands()->setSelection({"removed-one", "removed-two"});
-        w.findChild<QAction*>("action_delete")->trigger();
+        auto* remove = w.editorWindow()->findChild<QAction*>("editor_action_delete");
+        QVERIFY(remove && remove->isEnabled());
+        remove->trigger();
         QCOMPARE(changes.count(), 1);
         QCOMPARE(e->commands()->undoCount(), history + 1);
         QVERIFY(e->commands()->graph().toJson() == after);

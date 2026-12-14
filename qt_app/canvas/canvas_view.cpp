@@ -1,4 +1,5 @@
 #include "canvas_view.h"
+#include "canvas_style.h"
 
 #include <QFocusEvent>
 #include <QFontMetricsF>
@@ -8,6 +9,7 @@
 #include <QPainterPathStroker>
 #include <QWheelEvent>
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace ffmpegpp::canvas {
@@ -49,10 +51,13 @@ CanvasView::CanvasView(QWidget* parent) : QWidget(parent) {
     setAttribute(Qt::WA_OpaquePaintEvent);
     setMinimumSize(240, 180);
     titleFont_ = font();
-    titleFont_.setPointSizeF(10);
+    titleFont_.setPointSizeF(10.5);
     titleFont_.setWeight(QFont::DemiBold);
     badgeFont_ = font();
-    badgeFont_.setPointSizeF(8);
+    badgeFont_.setPointSizeF(8.5);
+    emptyTitleFont_ = titleFont_;
+    emptyTitleFont_.setPointSizeF(14);
+    refreshHints();
     qRegisterMetaType<PortHit>();
 }
 
@@ -62,10 +67,19 @@ void CanvasView::setGraph(const model::PipelineGraph* graph) {
 }
 void CanvasView::setGraph(const model::PipelineGraph& graph) {
     // Geometry/text/path allocation happens at document changes, never in paint.
-    nodes_.clear(); blocks_.clear(); edges_.clear(); nodeIndices_.clear();
-    nodes_.reserve(graph.nodes.size());
-    blocks_.reserve(graph.logicBlocks.size());
-    edges_.reserve(graph.connections.size());
+    if (gesture_ != Gesture::none) finishGesture(false);
+    const auto reset = [](auto& values, std::size_t size) {
+        values.clear();
+        if (values.capacity() > 256 && size < values.capacity() / 4) values.shrink_to_fit();
+        values.reserve(size);
+    };
+    reset(nodes_, graph.nodes.size());
+    reset(blocks_, graph.logicBlocks.size());
+    reset(edges_, graph.connections.size());
+    reset(movingEdges_, 0);
+    nodeIndices_.clear();
+    nodeIndices_.reserve(graph.nodes.size());
+    std::array<QHash<QString, QStaticText>, 3> customTitles;
     QSet<QString> hidden;
     for (const auto& source : graph.logicBlocks) {
         Block block;
@@ -87,32 +101,39 @@ void CanvasView::setGraph(const model::PipelineGraph& graph) {
         Node node;
         node.id = text(source.id);
         node.gate = source.isGate();
+        if (node.gate) node.gateType = model::logicGateFromName(source.gateType.value_or(""));
         node.hidden = hidden.contains(node.id);
         const bool narrow = source.type == model::PipelineStepType::start || source.type == model::PipelineStepType::output;
         const double bodyWidth = node.gate ? 64 : narrow ? 150 : 200;
         node.rect = {source.x, source.y, bodyWidth + 36, node.gate ? 64.0 : 68.0};
-        QString label;
-        if (node.gate) label = text(source.gateType.value_or("?"));
-        else if (const auto* descriptor = model::NodeCatalog::find(source.type)) label = text(descriptor->label);
-        else label = QStringLiteral("未知节点");
         const auto customName = source.params.find("node_name");
-        if (customName != source.params.end() && customName->is_string() && !customName->get<std::string>().empty()) label = text(customName->get<std::string>());
-        node.title = cachedText(label, titleFont_, bodyWidth - 16);
-        const auto media = source.outputType();
-        QString badge = node.gate ? QStringLiteral("逻辑") : media == model::MediaType::audio ? QStringLiteral("音频") :
-                        media == model::MediaType::image ? QStringLiteral("图片") : media == model::MediaType::video ? QStringLiteral("视频") : QStringLiteral("媒体");
-        node.badge = cachedText(badge, badgeFont_, bodyWidth - 16);
-        const auto fallbackColor = node.gate ? QColor(178, 144, 230) : media == model::MediaType::audio ? QColor(84, 193, 166) :
-                                   media == model::MediaType::image ? QColor(229, 177, 97) : QColor(102, 165, 237);
-        node.color = fallbackColor;
+        const auto label = customName != source.params.end() && customName->is_string()
+            ? text(customName->get_ref<const std::string&>()) : QString();
+        if (node.gate || !label.isEmpty()) {
+            const auto title = label.isEmpty() ? text(source.gateType.value_or("?")) : label;
+            auto& cache = customTitles[node.gate ? 0 : narrow ? 1 : 2];
+            auto it = cache.find(title);
+            if (it == cache.end()) it = cache.insert(title, cachedText(title, node.gate ? badgeFont_ : titleFont_, bodyWidth - 24));
+            node.title = it.value();
+        } else {
+            node.titleType = source.type;
+        }
+        node.media = source.outputType();
+        node.mediaColor = node.gate ? style::logic : style::mediaPort(node.media);
+        node.color = node.mediaColor;
+        const auto inputs = source.inputTypes();
+        const auto inputColor = style::mediaPort(inputs.size() == 1 ? std::optional{*inputs.begin()} : std::nullopt);
         const auto customColor = source.params.find("node_color");
         if (customColor != source.params.end() && customColor->is_string()) {
             const auto candidate = QString::fromStdString(customColor->get<std::string>()).trimmed();
-            if (!candidate.isEmpty() && QColor::isValidColor(candidate)) node.color = QColor(candidate);
+            const auto color = QColor::fromString(candidate);
+            if (color.isValid()) node.color = color;
         }
+        node.ports.reserve(node.gate ? 3 : 4);
         const auto add = [&](QString port, bool output, bool control, double y, int index = 0) {
             node.ports.push_back({{node.id, std::move(port), output, control, index},
-                                  {output ? node.rect.width() - 9 : 9, y}});
+                                  {output ? node.rect.width() - 9 : 9, y},
+                                  control ? style::controlPort : output ? node.mediaColor : inputColor});
         };
         if (node.gate) {
             const auto gate = model::logicGateFromName(source.gateType.value_or(""));
@@ -128,7 +149,22 @@ void CanvasView::setGraph(const model::PipelineGraph& graph) {
         nodeIndices_.insert(node.id, nodes_.size());
         nodes_.push_back(std::move(node));
     }
-    QMap<QString, int> gateInputs;
+    refreshNodeText();
+    // Reserve explicit sockets first, so a legacy edge with no order cannot
+    // cover a numbered input even when it comes first in the document.
+    const auto gateSocket = [](const model::Connection& connection) -> std::optional<int> {
+        if (connection.toPort && connection.toPort->starts_with("in")) {
+            bool ok = false;
+            const auto index = text(*connection.toPort).mid(2).toInt(&ok);
+            if (ok) return index;
+        }
+        return connection.order;
+    };
+    QMap<QString, QSet<int>> gateInputs;
+    for (const auto& source : graph.connections) {
+        if (source.kind != "control") continue;
+        if (const auto socket = gateSocket(source)) gateInputs[text(source.toNodeId)].insert(*socket);
+    }
     for (const auto& source : graph.connections) {
         Edge edge;
         edge.id = text(source.id);
@@ -137,24 +173,25 @@ void CanvasView::setGraph(const model::PipelineGraph& graph) {
         edge.to = {text(source.toNodeId), text(source.toPort.value_or(edge.control ? "ctrl_in" : "data_in")), false, edge.control, 0};
         const auto* to = findNode(edge.to.nodeId);
         if (to && to->gate && edge.control) {
-            int index = source.order.value_or(gateInputs[edge.to.nodeId]++);
-            if (source.toPort && source.toPort->starts_with("in")) {
-                bool ok = false;
-                const int explicitIndex = text(*source.toPort).mid(2).toInt(&ok);
-                if (ok) index = explicitIndex;
-            }
+            auto& occupied = gateInputs[edge.to.nodeId];
+            const int index = gateSocket(source).value_or(occupied.contains(0) ? 1 : 0);
+            occupied.insert(index);
             edge.to.index = std::clamp(index, 0, 1);
             edge.to.port = QStringLiteral("in%1").arg(edge.to.index);
         }
         edges_.push_back(std::move(edge));
     }
+    updateBounds();
+    rebuildEdges();
+    setSelection(selection_);
+    update();
+}
+
+void CanvasView::updateBounds() {
     bounds_ = {};
     for (const auto& node : nodes_) if (nodeVisible(node)) bounds_ = bounds_.united(node.rect);
     for (const auto& block : blocks_) bounds_ = bounds_.united(block.rect);
     if (bounds_.isEmpty()) bounds_ = {0, 0, 1, 1};
-    rebuildEdges();
-    setSelection(selection_);
-    update();
 }
 
 const CanvasView::Node* CanvasView::findNode(const QString& id) const {
@@ -188,6 +225,7 @@ void CanvasView::setSelectedConnection(QString id) {
 void CanvasView::setViewport(Viewport viewport) {
     if (!finite(viewport.offset) || !std::isfinite(viewport.scale)) return;
     viewport.scale = std::clamp(viewport.scale, 0.3, 2.0);
+    if (viewport.scale == viewport_.scale && viewport.offset == viewport_.offset) return;
     viewport_ = viewport;
     emit viewportChanged(viewport_.scale, viewport_.offset);
     update();
@@ -241,8 +279,14 @@ std::optional<PortHit> CanvasView::hitPort(QPointF point) const {
     // Radius remains at least ten logical screen pixels even at 30% zoom.
     std::optional<PortHit> closest;
     double distance = 100.000001;
+    const auto world = viewportToWorld(point);
+    const double margin = 10.000001 / zoom();
     for (auto it = nodes_.crbegin(); it != nodes_.crend(); ++it) {
         if (!nodeVisible(*it)) continue;
+        // All ports lie inside the node rect. Expand in world units so this
+        // broad phase retains the ten-screen-pixel target at every zoom.
+        const auto area = it->rect.translated(nodeDelta(*it));
+        if (!area.adjusted(-margin, -margin, margin, margin).contains(world)) continue;
         for (const auto& port : it->ports) {
             if (!logicVisible_ && port.hit.control) continue;
             const auto delta = worldToViewport(it->rect.topLeft() + nodeDelta(*it) + port.local) - point;
@@ -251,6 +295,14 @@ std::optional<PortHit> CanvasView::hitPort(QPointF point) const {
         }
     }
     return closest;
+}
+QStringList CanvasView::controlSources(const PortHit& input) const {
+    QStringList result;
+    if (!input.control || input.output) return result;
+    for (const auto& edge : edges_)
+        if (edge.control && edge.to.nodeId == input.nodeId && edge.to.index == input.index && findNode(edge.from.nodeId))
+            result.append(edge.from.nodeId);
+    return result;
 }
 QSet<QString> CanvasView::nodesInRect(QRectF area) const {
     QSet<QString> result;
@@ -270,11 +322,15 @@ void CanvasView::rebuildEdges() {
         const auto* to = findNode(edge.to.nodeId);
         edge.hidden = !from || !to || !nodeVisible(*from) || !nodeVisible(*to) || (edge.control && !logicVisible_);
         if (!edge.hidden) {
-            edge.path = curve(portPosition(edge.from), portPosition(edge.to));
-            edge.bounds = edge.path.controlPointRect().adjusted(-8, -8, 8, 8);
+            edge.color = edge.control ? style::controlPort : from->mediaColor;
+            updateEdgePath(edge);
         }
     }
     setSelectedConnection(selectedConnection_);
+}
+void CanvasView::updateEdgePath(Edge& edge) {
+    edge.path = curve(portPosition(edge.from), portPosition(edge.to));
+    edge.bounds = edge.path.controlPointRect().adjusted(-8, -8, 8, 8);
 }
 QString CanvasView::hitConnection(QPointF point) const {
     const auto world = viewportToWorld(point);
@@ -286,19 +342,89 @@ QString CanvasView::hitConnection(QPointF point) const {
 }
 QRectF CanvasView::miniMapRect() const { return {double(width() - 212), double(height() - 152), 200, 140}; }
 MiniMapProjection CanvasView::miniMapProjection() const { return {bounds_.adjusted(-24, -24, 24, 24), miniMapRect()}; }
+void CanvasView::setBackgroundMode(theme::Mode mode) {
+    if (backgroundMode_ == mode) return;
+    backgroundMode_ = mode;
+    update();
+}
 void CanvasView::setGridVisible(bool visible) {
     if (gridVisible_ == visible) return;
     gridVisible_ = visible;
     update();
 }
-void CanvasView::setMiniMapVisible(bool visible) { miniMapVisible_ = visible; update(); }
-void CanvasView::setLogicVisible(bool visible) {
-    logicVisible_ = visible;
-    setSelection(selection_);
-    rebuildEdges();
+void CanvasView::setMiniMapVisible(bool visible) {
+    if (miniMapVisible_ == visible) return;
+    miniMapVisible_ = visible;
     update();
 }
+void CanvasView::setLogicVisible(bool visible) {
+    if (logicVisible_ == visible) return;
+    finishGesture(false);
+    logicVisible_ = visible;
+    updateBounds();
+    setSelection(selection_);
+    rebuildEdges();
+    emit logicVisibilityChanged(visible);
+    update();
+}
+void CanvasView::setGateStandard(GateStandard standard) {
+    if (gateStandard_ == standard) return;
+    gateStandard_ = standard;
+    update();
+}
+void CanvasView::setSnapToGrid(bool enabled) {
+    if (snapToGrid_ == enabled) return;
+    finishGesture(false);
+    snapToGrid_ = enabled;
+}
+void CanvasView::setPanButton(Qt::MouseButton button) {
+    if ((button != Qt::LeftButton && button != Qt::RightButton) || panButton_ == button) return;
+    finishGesture(false);
+    panButton_ = button;
+    refreshHints();
+    update();
+}
+void CanvasView::refreshHints() {
+    emptyTitle_ = cachedText(tr("将节点拖到这里"), emptyTitleFont_, 420);
+    emptyBody_ = cachedText(tr("从节点库拖入节点，连接端口组成处理流程。"), titleFont_, 420);
+    setAccessibleName(tr("节点画布"));
+    const auto selectionLabel = selectionButton() == Qt::LeftButton ? tr("左键") : tr("右键");
+    const auto panLabel = panButton_ == Qt::LeftButton ? tr("左键") : tr("右键");
+    setAccessibleDescription(tr("%1选择和连接端口，%2拖动平移；滚轮缩放（30%–200%）。").arg(selectionLabel, panLabel));
+    emptyHint_ = cachedText(tr("滚轮缩放 · %1拖动平移").arg(panLabel), badgeFont_, 420);
+}
+void CanvasView::refreshNodeText() {
+    // Only the built-in text depends on the translator. Share each prepared
+    // layout across the snapshot, including large graphs of repeated types.
+    QHash<model::PipelineStepType, QStaticText> titles;
+    QHash<const char*, QStaticText> badges;
+    for (auto& node : nodes_) {
+        if (node.titleType) {
+            auto title = titles.find(*node.titleType);
+            if (title == titles.end()) {
+                const auto* descriptor = model::NodeCatalog::find(*node.titleType);
+                const auto label = descriptor ? tr(descriptor->label.c_str()) : tr("未知节点");
+                title = titles.insert(*node.titleType, cachedText(label, titleFont_, node.rect.width() - 60));
+            }
+            node.title = title.value();
+        }
+        const char* key = node.gate ? "逻辑" : node.media == model::MediaType::audio ? "音频" :
+                          node.media == model::MediaType::image ? "图片" : node.media == model::MediaType::video ? "视频" : "媒体";
+        auto badge = badges.find(key);
+        if (badge == badges.end()) badge = badges.insert(key, cachedText(tr(key), badgeFont_, 126));
+        node.badge = badge.value();
+    }
+}
+void CanvasView::changeEvent(QEvent* event) {
+    QWidget::changeEvent(event);
+    if (event->type() == QEvent::LanguageChange) {
+        refreshHints();
+        refreshNodeText();
+        update();
+    }
+}
 void CanvasView::setConnectionFeedback(QString reason) {
+    if (feedback_ == reason) return;
     feedback_ = std::move(reason);
     feedbackText_ = cachedText(feedback_, badgeFont_, std::max(100, width() - 48));
     update();

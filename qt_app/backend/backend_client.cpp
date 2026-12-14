@@ -172,6 +172,7 @@ struct CAbiBackend::Impl {
     FreeFn free_ = nullptr;
     ShutdownFn shutdown_ = nullptr;
     bool initialized_ = false;
+    std::uint64_t sessionGeneration_ = 0;
     bool stop_ = false;
 
     void failAllLocked(const BackendError& error) {
@@ -223,6 +224,7 @@ struct CAbiBackend::Impl {
             std::lock_guard lock(mutex_);
             stop_ = false;
             initialized_ = true;
+            ++sessionGeneration_;
         }
         poller_ = std::thread([this] { run(); });
         return true;
@@ -294,7 +296,14 @@ struct CAbiBackend::Impl {
                 handleLine(std::move(line));
             } else {
                 std::unique_lock lock(mutex_);
-                cv_.wait_for(lock, std::chrono::milliseconds{1}, [this] { return stop_; });
+                if (stop_) return;
+                // The ABI has no notification handle. Bound idle polling while
+                // keeping active replies responsive and waking for submissions.
+                const auto interval = pending_.empty() ? std::chrono::milliseconds{50}
+                                                       : std::chrono::milliseconds{5};
+                auto wakeAt = std::chrono::steady_clock::now() + interval;
+                for (const auto& [id, deadline] : deadlines_) wakeAt = (std::min)(wakeAt, deadline);
+                cv_.wait_until(lock, wakeAt);
             }
         }
     }
@@ -310,15 +319,22 @@ struct CAbiBackend::Impl {
         const auto& id = fields.id;
         if (!id) return;
         std::shared_ptr<std::promise<BackendResult>> promise;
+        bool expired = false;
         {
             std::lock_guard lock(mutex_);
             const auto it = pending_.find(*id);
             if (it == pending_.end()) return;
+            // The poll/parse can span the deadline even with a non-blocking ABI
+            // (for example when this thread is descheduled). Check at dispatch.
+            const auto deadline = deadlines_.find(*id);
+            expired = deadline != deadlines_.end() && deadline->second <= std::chrono::steady_clock::now();
             promise = std::move(it->second);
             pending_.erase(it);
             deadlines_.erase(*id);
         }
-        promise->set_value(successResult(*id, std::move(line)));
+        promise->set_value(expired
+            ? errorResult(makeError(BackendErrorCode::timeout, "backend request timed out: " + *id))
+            : successResult(*id, std::move(line)));
     }
 
     void handleTransportError(std::string message) {
@@ -367,6 +383,7 @@ bool CAbiBackend::init() { return impl_->init(); }
 BackendFuture CAbiBackend::request(std::string json, BackendTimeout timeout) { return impl_->request(std::move(json), timeout); }
 void CAbiBackend::shutdown() noexcept { impl_->stopAndUnload(makeError(BackendErrorCode::shutdown, "backend shutdown")); }
 bool CAbiBackend::isInitialized() const noexcept { std::lock_guard lock(impl_->mutex_); return impl_->initialized_; }
+std::uint64_t CAbiBackend::sessionGeneration() const noexcept { std::lock_guard lock(impl_->mutex_); return impl_->sessionGeneration_; }
 std::string CAbiBackend::libraryPath() const { std::lock_guard lock(impl_->lifecycleMutex_); return impl_->path_; }
 
 FakeBackend::FakeBackend(BackendTimeout defaultTimeout) : defaultTimeout_(defaultTimeout) {}

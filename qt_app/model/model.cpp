@@ -222,10 +222,20 @@ void PipelineNode::setGenericMediaType(MediaType kind) {
     params[mediaTypeParamKey.data()]=mediaTypeName(kind);
     const auto typeIt=genericParamKeys().find(type);
     std::set<std::string> allowed;
-    if(typeIt!=genericParamKeys().end()) { const auto k=typeIt->second.find(kind); if(k!=typeIt->second.end()) allowed=k->second; }
-    static const std::set<std::string> reserved{"node_name","container_file_select","container_selected_indices"};
+    std::set<std::string> known;
+    if(typeIt!=genericParamKeys().end()) {
+        const auto current=typeIt->second.find(kind);
+        if(current!=typeIt->second.end()) allowed=current->second;
+        for(const auto& [media, keys]:typeIt->second) {
+            (void)media;
+            known.insert(keys.begin(), keys.end());
+        }
+    }
+    static const std::set<std::string> reserved{"node_name","node_color","container_file_select","container_selected_indices"};
+    // Remove only recognised processing keys that belong to another media
+    // form. Unknown vendor extensions and annotation fields remain round-trip safe.
     for(auto it=params.begin();it!=params.end();) {
-        if(it.key()!=mediaTypeParamKey && !reserved.contains(it.key()) && !allowed.contains(it.key())) it=params.erase(it); else ++it;
+        if(known.contains(it.key()) && !allowed.contains(it.key()) && !reserved.contains(it.key())) it=params.erase(it); else ++it;
     }
 }
 const std::set<PipelineStepType>& PipelineNode::genericMediaTypes() {
@@ -292,7 +302,7 @@ std::optional<MediaType> PipelineNode::outputType() const {
         return std::nullopt;
     }
     case PipelineStepType::start: { if(params.contains("file_media_type")&&params.at("file_media_type").is_string()) { auto kind=mediaTypeFromName(params.at("file_media_type").get<std::string>()); if(kind)return kind; } return MediaType::video; }
-    case PipelineStepType::avProcess: case PipelineStepType::subtitle: case PipelineStepType::clip: case PipelineStepType::speed: case PipelineStepType::concatMedia: case PipelineStepType::videoCrop: case PipelineStepType::videoFilter: case PipelineStepType::videoGeometry: case PipelineStepType::videoOverlay: case PipelineStepType::videoFrameRate: case PipelineStepType::videoDeinterlace: case PipelineStepType::videoReverse: case PipelineStepType::videoFade:return MediaType::video;
+    case PipelineStepType::avProcess: case PipelineStepType::subtitle: case PipelineStepType::clip: case PipelineStepType::speed: case PipelineStepType::concatMedia: case PipelineStepType::imageToVideo: case PipelineStepType::videoCrop: case PipelineStepType::videoFilter: case PipelineStepType::videoGeometry: case PipelineStepType::videoOverlay: case PipelineStepType::videoFrameRate: case PipelineStepType::videoDeinterlace: case PipelineStepType::videoReverse: case PipelineStepType::videoFade:return MediaType::video;
     case PipelineStepType::frame: case PipelineStepType::imageConvert: case PipelineStepType::imageCrop: case PipelineStepType::imageRotate: case PipelineStepType::imageScale: case PipelineStepType::imageBrightness: case PipelineStepType::imageNoise: case PipelineStepType::imageSharpen: case PipelineStepType::imageDenoise: case PipelineStepType::imageChannelExtract: case PipelineStepType::imageCompress: case PipelineStepType::audioSpectrum: case PipelineStepType::audioWaveform: case PipelineStepType::imageAdjust:return MediaType::image;
     case PipelineStepType::audioConvert: case PipelineStepType::audioQuality: case PipelineStepType::audioSpeed: case PipelineStepType::audioVolume: case PipelineStepType::audioCompressor: case PipelineStepType::audioMetadata: case PipelineStepType::extractAudio: case PipelineStepType::audioFade: case PipelineStepType::audioNormalize: case PipelineStepType::audioNoiseGate: case PipelineStepType::audioDenoise: case PipelineStepType::audioSilenceTrim: case PipelineStepType::audioReverse: case PipelineStepType::audioEqualizer:return MediaType::audio;
     default:return std::nullopt;

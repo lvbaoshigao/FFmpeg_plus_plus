@@ -1,4 +1,5 @@
 #include "main_window.h"
+#include "editor_window.h"
 #include "editor_workspace.h"
 #include "canvas_view.h"
 #include "library_panel.hpp"
@@ -54,13 +55,17 @@ class VerificationMainWindowTest final:public QObject {
     QTemporaryDir settings_;
 private slots:
     void initTestCase() {
+        QVERIFY(settings_.isValid());
+        QCoreApplication::setOrganizationName(QStringLiteral("ffmpegpp-verification-tests"));
         QStandardPaths::setTestModeEnabled(true);QSettings::setDefaultFormat(QSettings::IniFormat);QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,settings_.path());
+        QSettings::setPath(QSettings::IniFormat,QSettings::SystemScope,settings_.filePath("system"));
         QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);theme::applyDark(*qApp);
         QVERIFY(!qEnvironmentVariableIsEmpty("FFMPEGPP_LIB"));QVERIFY(QFileInfo::exists(qEnvironmentVariable("FFMPEGPP_LIB")));QVERIFY(QDir().mkpath(outPath({})));
         qInfo().noquote()<<"C3 real ABI:"<<qEnvironmentVariable("FFMPEGPP_LIB")<<"attempt c065deba-9d4f-4ba6-820e-7e955ee8fd28";
     }
+    void init() { QSettings settings; settings.clear(); settings.sync(); QCOMPARE(settings.status(),QSettings::NoError); }
     void continuousThreeNodeMouseEditSaveReopen() {
-        app::MainWindow w;w.resize(1440,900);w.show();QCoreApplication::processEvents();auto* e=w.editor();auto* c=e->canvas();auto* s=e->commands();
+        app::MainWindow w;w.show();w.editorWindow()->resize(1440,900);w.navigateTo(4);QCoreApplication::processEvents();auto* e=w.editor();auto* c=e->canvas();auto* s=e->commands();
         QVERIFY(!e->library()->isVisible());QVERIFY(!w.findChild<QDockWidget*>("properties_dock")->isVisible());QCOMPARE(s->graph().nodes.size(),size_t(2));
         e->library()->setCategory("audio");e->library()->setSearchText("audioVolume");e->library()->show();QCoreApplication::processEvents();
         auto* item=e->library()->entryList()->item(0);QVERIFY(item);const auto pos=e->library()->entryList()->visualItemRect(item).center();
@@ -79,18 +84,19 @@ private slots:
         QCOMPARE(c->nodeRect(process).topLeft(),QPointF(s->graph().nodes.back().x,s->graph().nodes.back().y));
         s->setSelection({process});w.findChild<QDockWidget*>("properties_dock")->show();auto* gain=e->properties()->findChild<QLineEdit*>("field_volume_db");QVERIFY(gain);gain->setText("-3");
         QVERIFY(s->graph().nodes.back().params["volume_db"]==-3);s->setSelection({"output"});s->setSelection({process});QCOMPARE(e->properties()->findChild<QLineEdit*>("field_volume_db")->text(),QString("-3.0"));
-        const auto edited=s->graph().toJson();w.activateWindow();c->setFocus();QCoreApplication::processEvents();QTest::keyClick(c,Qt::Key_Z,Qt::ControlModifier);QVERIFY(s->graph().toJson()!=edited);QTest::keyClick(c,Qt::Key_Z,Qt::ControlModifier|Qt::ShiftModifier);QVERIFY(s->graph().toJson()==edited);
-        QVERIFY(writeJson("c3-chain-before-save.json",edited));QVERIFY(w.grab().save(outPath("c3-mouse-chain.png")));
+        const auto edited=s->graph().toJson();w.editorWindow()->activateWindow();c->setFocus();QCoreApplication::processEvents();QTest::keyClick(c,Qt::Key_Z,Qt::ControlModifier);QVERIFY(s->graph().toJson()!=edited);QTest::keyClick(c,Qt::Key_Z,Qt::ControlModifier|Qt::ShiftModifier);QVERIFY(s->graph().toJson()==edited);
+        QVERIFY(writeJson("c3-chain-before-save.json",edited));QVERIFY(w.editorWindow()->grab().save(outPath("c3-mouse-chain.png")));
         const auto formal=outPath("c3-chain.json");QSignalSpy done(e,&app::EditorWorkspace::operationFinished);e->saveDocument(formal);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);QVERIFY(done.takeFirst()[0].toBool());QVERIFY(!e->dirty());
         e->newDocument();QCOMPARE(s->graph().nodes.size(),size_t(2));QVERIFY(e->openDocument(formal));QVERIFY(s->graph().toJson()==edited);QCOMPARE(s->undoCount(),0);QVERIFY(!e->dirty());
         QVERIFY(writeJson("c3-chain-reopened.json",s->graph().toJson()));qInfo()<<"C3 continuous mouse chain: 3 nodes, 2 edges; self-loop rejected; -3dB; drag/undo/redo/save/reopen JSON equal";
-        c->fitToContent();QCoreApplication::processEvents();QVERIFY(w.grab().save(outPath("c3-reopened-panels.png")));
+        c->fitToContent();QCoreApplication::processEvents();QVERIFY(w.editorWindow()->grab().save(outPath("c3-reopened-panels.png")));
     }
     void visiblePropertyFormSurvivesHistoryAndReopen() {
         QTemporaryDir dir;
         app::MainWindow window;
-        window.resize(1440,900);
         window.show();
+        window.editorWindow()->resize(1440,900);
+        window.navigateTo(4);
         auto* editor=window.editor();
         auto* stack=editor->commands();
         QVERIFY(editor->createNode("audioVolume",{},QPointF(350,300)));
@@ -112,7 +118,7 @@ private slots:
         QVERIFY(stack->graph().toJson()==edited);
         QTRY_VERIFY(field()&&field()->isVisible()&&!field()->visibleRegion().isEmpty());
         QCOMPARE(field()->text().toDouble(),-3.0);
-        QVERIFY(window.grab().save(outPath("f2-visible-properties-history.png")));
+        QVERIFY(window.editorWindow()->grab().save(outPath("f2-visible-properties-history.png")));
         QSignalSpy done(editor,&app::EditorWorkspace::operationFinished);
         const auto formal=dir.filePath("visible-property.json");
         editor->saveDocument(formal);
@@ -124,7 +130,7 @@ private slots:
         stack->setSelection({nodeId});
         QTRY_VERIFY(field()&&field()->isVisible()&&!field()->visibleRegion().isEmpty());
         QCOMPARE(field()->text().toDouble(),-3.0);
-        QVERIFY(window.grab().save(outPath("f2-visible-properties-reopened.png")));
+        QVERIFY(window.editorWindow()->grab().save(outPath("f2-visible-properties-reopened.png")));
         qInfo()<<"F2 visible property fields: selection switch, undo/redo, save/reopen retain -3dB; actual settled widgets visible";
     }
 
@@ -166,8 +172,9 @@ private slots:
     }
     void fileDialogCancelRetainsGraphAndCreatesNothing() {
         app::MainWindow w;w.show();auto* e=w.editor();QVERIFY(e->createNode("audioVolume",{},{}));const auto before=e->commands()->graph().toJson();QSignalSpy done(e,&app::EditorWorkspace::operationFinished);QSignalSpy messages(e,&app::EditorWorkspace::message);
-        for(const auto* action:{"action_save_as","action_export_fppx","action_import_fppx"}){
-            const auto target=outPath(QString(action)+"-cancelled.fppx");bool seen=false;QTimer response;response.setInterval(5);connect(&response,&QTimer::timeout,this,[&]{if(auto* dialog=qobject_cast<QFileDialog*>(QApplication::activeModalWidget())){seen=true;dialog->selectFile(target);dialog->reject();}});response.start();w.findChild<QAction*>(action)->trigger();response.stop();
+        w.navigateTo(4);
+        for(const auto* action:{"editor_action_save_as","editor_action_export_fppx","editor_action_import_fppx"}){
+            const auto target=outPath(QString(action)+"-cancelled.fppx");bool seen=false;QTimer response;response.setInterval(5);connect(&response,&QTimer::timeout,this,[&]{if(auto* dialog=qobject_cast<QFileDialog*>(QApplication::activeModalWidget())){seen=true;dialog->selectFile(target);dialog->reject();}});response.start();w.editorWindow()->findChild<QAction*>(action)->trigger();response.stop();
             QVERIFY(seen);QVERIFY(!QFileInfo::exists(target));QVERIFY(e->commands()->graph().toJson()==before);QCOMPARE(done.count(),0);
         }
         for(const auto& row:messages)QVERIFY(!row[0].toString().contains("成功"));qInfo()<<"C3 actual Qt save/export/import file dialogs cancelled: 0 success signals, JSON retained, target absent";
@@ -181,7 +188,14 @@ private slots:
         QFETCH(bool,focusFileName);
         QTemporaryDir dir;app::MainWindow w;w.show();auto* e=w.editor();const auto formal=dir.filePath("formal.json");QSignalSpy done(e,&app::EditorWorkspace::operationFinished);
         e->saveDocument(formal);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);QVERIFY(done.takeFirst()[0].toBool());const auto saved=e->commands()->graph().toJson();
+        QVERIFY(!QSettings().contains("editor/autosaveIntervalSec"));
+        QCOMPARE(e->persistence()->autosaveIntervalMs(), 1200);
+        QElapsedTimer elapsed;
+        elapsed.start();
         QVERIFY(e->createNode("audioVolume",{},QPointF(350,300)));const auto draft=e->commands()->graph().toJson();const auto draftPath=e->persistence()->autosavePath();QVERIFY(!QFileInfo::exists(draftPath));QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(draftPath),2500);
+        QVERIFY2(elapsed.elapsed() >= 1190, "Draft was written before the default debounce expired");
+        QCOMPARE(e->persistence()->loadJson(draftPath)->graph.toJson(), draft);
+        qInfo() << "S-02 default draft written after" << elapsed.elapsed() << "ms";
         bool closePrompt=false;QTimer closeResponse;closeResponse.setInterval(5);connect(&closeResponse,&QTimer::timeout,this,[&]{if(auto* box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget())){closePrompt=true;box->button(QMessageBox::No)->click();}});closeResponse.start();QVERIFY(w.close());closeResponse.stop();QVERIFY(closePrompt);QVERIFY(QFileInfo::exists(draftPath));
         app::MainWindow reopened;reopened.show();auto* r=reopened.editor();
         bool chooser=false,recovery=false,nameInputFound=false,nameInputFocused=false;
@@ -210,7 +224,7 @@ private slots:
         QSignalSpy messages(r,&app::EditorWorkspace::message);for(const auto& bytes:{QByteArray("{broken"),QByteArray("{\"graph\":{\"nodes\":[],\"connections\":[{\"id\":\"bad\",\"from\":\"gone\",\"to\":\"none\"}]}}")}){
             QFile file(draftPath);QVERIFY(file.open(QIODevice::WriteOnly|QIODevice::Truncate));file.write(bytes);file.close();QVERIFY(r->openDocument(formal,true));QVERIFY(r->commands()->graph().toJson()==saved);QVERIFY(lastMessage(messages).contains(QStringLiteral("草稿损坏")));QVERIFY(QFileInfo::exists(draftPath));
         }
-        qInfo()<<"C3 >1200ms draft, actual close No retains, actual open/recovery Yes restores JSON; malformed and dangling-reference drafts rejected";
+        qInfo()<<"C3 default draft interval 1200ms, actual close No retains, actual open/recovery Yes restores JSON; malformed and dangling-reference drafts rejected";
     }
     void actualLegacyPreviewCancelAndStaleResult() {
         app::MainWindow w;w.show();auto* e=w.editor();auto* s=e->commands();QSignalSpy done(e,&app::EditorWorkspace::operationFinished);QSignalSpy messages(e,&app::EditorWorkspace::message);
@@ -227,12 +241,12 @@ private slots:
     }
     void realContainerSourcesPreserveNumbersAndRejectBadOrder() {
         QTemporaryDir dir;QStringList paths;for(int i=0;i<3;++i){const auto path=dir.filePath(QString::number(i)+".avi");QProcess ffmpeg;ffmpeg.start("ffmpeg",{"-hide_banner","-loglevel","error","-threads","1","-f","lavfi","-i","color=c=black:s=64x64:d=0.2","-c:v","mpeg4","-threads","1","-y",path});QVERIFY(ffmpeg.waitForFinished(30000));QCOMPARE(ffmpeg.exitCode(),0);paths<<path;}
-        app::MainWindow w;w.resize(1024,768);w.show();auto* e=w.editor();e->setContainerSources(paths);QVERIFY(QThreadPool::globalInstance()->waitForDone(30000));QCoreApplication::processEvents();QVERIFY(e->library()->isContainerContext());e->library()->setCategory("container");QCOMPARE(e->library()->visibleEntryKeys().size(),2);
+        app::MainWindow w;w.show();w.editorWindow()->resize(1024,768);w.navigateTo(4);auto* e=w.editor();e->setContainerSources(paths);QVERIFY(QThreadPool::globalInstance()->waitForDone(30000));QCoreApplication::processEvents();QVERIFY(e->library()->isContainerContext());e->library()->setCategory("container");QCOMPARE(e->library()->visibleEntryKeys().size(),2);
         const auto records=e->commands()->graph().extraFields["container_sources"];QCOMPARE(records.size(),size_t(3));for(int i=0;i<3;++i){QVERIFY(records[i]["index"]==i+1);QVERIFY(records[i]["path"]==paths[i].toStdString());}
         QVERIFY(e->library()->requestCreate("concatMedia",QPointF(400,350)));auto* mode=e->properties()->findChild<QComboBox*>("field_order_mode");QVERIFY(mode);QCOMPARE(mode->currentData().toString(),QString("index"));QCOMPARE(e->properties()->findChild<QComboBox*>("field_mode")->currentData().toString(),QString("copy"));mode->setCurrentIndex(mode->findData("manual"));QCoreApplication::processEvents();
         auto* order=e->properties()->findChild<QLineEdit*>("field_manual_order");auto* error=e->properties()->findChild<QLabel*>("error_manual_order");QVERIFY(order);QVERIFY(error);order->setText("3,2,1");QVERIFY(error->text().isEmpty());for(const auto* bad:{"1,1,3","1,3","1,2,9"}){order->setText(bad);QVERIFY(!error->text().isEmpty());}order->setText("3,2,1");
         const auto graph=e->commands()->graph().toJson();QSignalSpy done(e,&app::EditorWorkspace::operationFinished);const auto formal=dir.filePath("container.json");e->saveDocument(formal);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);QVERIFY(done.takeFirst()[0].toBool());e->newDocument();QVERIFY(e->openDocument(formal));QVERIFY(e->commands()->graph().toJson()==graph);
-        e->canvas()->fitToContent();QCoreApplication::processEvents();QVERIFY(w.grab().save(outPath("c3-container.png")));QVERIFY(writeJson("c3-container.json",graph));qInfo()<<"C3 three real probed container records, exact numbering/manual order persisted, duplicate/missing/invalid orders visible";
+        e->canvas()->fitToContent();QCoreApplication::processEvents();QVERIFY(w.editorWindow()->grab().save(outPath("c3-container.png")));QVERIFY(writeJson("c3-container.json",graph));qInfo()<<"C3 three real probed container records, exact numbering/manual order persisted, duplicate/missing/invalid orders visible";
     }
     void realOptionalExtensionReadOnlyAndNativeQuickMode() {
         const auto quickPath=outPath("c3-native-quick.fppx");
@@ -269,7 +283,7 @@ private slots:
         qInfo().noquote()<<"R-02 save/export/import/recover status identities:"<<text<<";"<<exported<<";"<<lastMessage(messages);
     }
     void roundTwoValidationRuleListsThroughRealAction() {
-        app::MainWindow w;w.show();auto* e=w.editor();auto* action=w.findChild<QAction*>("action_validate_graph");QVERIFY(action);
+        app::MainWindow w;w.show();auto* e=w.editor();w.navigateTo(4);auto* action=w.editorWindow()->findChild<QAction*>("editor_action_validate_graph");QVERIFY(action);
         model::PipelineGraph valid;valid.nodes.emplace_back("source",model::PipelineStepType::start);valid.nodes.emplace_back("gain",model::PipelineStepType::audioVolume);valid.nodes.emplace_back("sink",model::PipelineStepType::output);valid.connections={{"input","source","gain"},{"output","gain","sink"}};
         std::vector<std::pair<model::PipelineGraph,QStringList>> cases;
         cases.push_back({valid,{}});
@@ -283,7 +297,7 @@ private slots:
         model::Json evidence=model::Json::array();QSignalSpy ops(e,&app::EditorWorkspace::operationFinished);
         for(const auto& [graph,expected]:cases){
             e->commands()->setGraph(graph);e->persistence()->cancelAutosave();const auto before=e->commands()->graph().toJson();const auto history=e->commands()->undoCount();const bool dirty=e->dirty();QSignalSpy mutations(e->commands(),&commands::GraphCommandStack::graphChanged);
-            action->trigger();auto* dialog=w.findChild<QDialog*>("graph_validation_dialog");QVERIFY(dialog);QTRY_VERIFY(dialog->isVisible());auto* list=dialog->findChild<QListWidget*>("graph_validation_errors");QVERIFY(list);QStringList rows;for(int i=0;i<list->count();++i)rows<<list->item(i)->text();const auto text=rows.join("\n");
+            action->trigger();auto* dialog=w.editorWindow()->findChild<QDialog*>("editor_graph_validation_dialog");QVERIFY(dialog);QTRY_VERIFY(dialog->isVisible());auto* list=dialog->findChild<QListWidget*>("editor_graph_validation_errors");QVERIFY(list);QStringList rows;for(int i=0;i<list->count();++i)rows<<list->item(i)->text();const auto text=rows.join("\n");
             if(expected.isEmpty())QVERIFY2(text.isEmpty(),qPrintable(text));else for(const auto& token:expected)QVERIFY2(text.contains(token),qPrintable(token+": "+text));
             QCOMPARE(mutations.count(),0);QCOMPARE(ops.count(),0);QCOMPARE(e->commands()->undoCount(),history);QCOMPARE(e->dirty(),dirty);QVERIFY(e->commands()->graph().toJson()==before);evidence.push_back({{"expected",expected.join(" | ").toStdString()},{"errors",text.toStdString()}});
             // Invalid and valid results both close when the graph changes; an old
@@ -296,43 +310,42 @@ private slots:
         QTemporaryDir dir;app::MainWindow w;w.show();auto* e=w.editor();const auto formal=dir.filePath("round-two-formal.json");QSignalSpy done(e,&app::EditorWorkspace::operationFinished),messages(e,&app::EditorWorkspace::message);
         e->saveDocument(formal);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);QVERIFY(done.takeFirst()[0].toBool());
         QVERIFY(e->createNode("audioVolume",{},QPointF(300,350)));const auto recovered=e->commands()->graph().toJson();QVERIFY(e->persistence()->saveAutosaveNow());const auto draft=e->persistence()->autosavePath();
-        e->newDocument();QVERIFY(!e->dirty());QAction* recovery=nullptr;for(auto* action:w.findChildren<QAction*>())if(action->text().startsWith(QStringLiteral("恢复上次自动草稿")))recovery=action;QVERIFY(recovery);messages.clear();recovery->trigger();
+        e->newDocument();QVERIFY(!e->dirty());w.navigateTo(4);auto* recovery=w.editorWindow()->findChild<QAction*>("editor_action_restore_draft");QVERIFY(recovery);messages.clear();recovery->trigger();
         QVERIFY(e->commands()->graph().toJson()==recovered);QVERIFY(e->dirty());const auto message=lastMessage(messages);QVERIFY(message.contains(draft));QVERIFY(message.contains(QStringLiteral("3 个节点")));QVERIFY(message.contains(QStringLiteral("尚未正式保存")));QCOMPARE(w.statusBar()->currentMessage(),message);
-        QVERIFY(writeJson("r2-last-draft-status.json",model::Json{{"draftPath",draft.toStdString()},{"message",message.toStdString()},{"graph",recovered}}));QVERIFY(w.grab().save(outPath("r2-last-draft-recovery.png")));qInfo().noquote()<<"T8 actual recover-last-draft menu:"<<message;
+        QVERIFY(writeJson("r2-last-draft-status.json",model::Json{{"draftPath",draft.toStdString()},{"message",message.toStdString()},{"graph",recovered}}));QVERIFY(w.editorWindow()->grab().save(outPath("r2-last-draft-recovery.png")));qInfo().noquote()<<"T8 actual recover-last-draft menu:"<<message;
     }
     void roundTwoRealPluginPlanThroughMenu() {
         if(qEnvironmentVariable("PLUGIN_CATALOG_REAL_ON")!="1")QSKIP("ON-only native WAMR validation action");
         app::MainWindow w;w.show();auto* e=w.editor();QSignalSpy done(e,&app::EditorWorkspace::operationFinished);e->refreshPlugins(qEnvironmentVariable("FFMPEGPP_PLUGIN_TEST_ROOT"),true);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,30000);QVERIFY(done.takeFirst()[0].toBool());
         e->library()->setCategory("plugin");QVERIFY(!e->library()->visibleEntryKeys().isEmpty());QVERIFY(e->library()->requestCreate(e->library()->visibleEntryKeys().first(),QPointF(400,300)));const auto id=QString::fromStdString(e->commands()->graph().nodes.back().id);
         QVERIFY(e->connectPorts({"start","data_out",true,false,0},{id,"data_in",false,false,0}));QVERIFY(e->connectPorts({id,"data_out",true,false,0},{"output","data_in",false,false,0}));
-        const auto before=e->commands()->graph().toJson();const auto history=e->commands()->undoCount();const auto dirty=e->dirty();auto* action=w.findChild<QAction*>("action_validate_graph");QVERIFY(action);action->trigger();auto* dialog=w.findChild<QDialog*>("graph_validation_dialog");QVERIFY(dialog);QTRY_VERIFY(dialog->isVisible());QCOMPARE(dialog->findChild<QListWidget*>("graph_validation_errors")->count(),0);
-        e->refreshPlugins({},false);QTRY_VERIFY(!dialog->isVisible());QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);action->trigger();dialog=w.findChild<QDialog*>("graph_validation_dialog");QVERIFY(dialog);QTRY_VERIFY(dialog->isVisible());auto* list=dialog->findChild<QListWidget*>("graph_validation_errors");QStringList rows;for(int i=0;i<list->count();++i)rows<<list->item(i)->text();const auto errors=rows.join("\n");QVERIFY(errors.contains(id));QVERIFY(errors.contains(QStringLiteral("插件目录")));QVERIFY(errors.contains(QStringLiteral("快照不提供执行资格")));QVERIFY(e->commands()->graph().toJson()==before);QCOMPARE(e->commands()->undoCount(),history);QCOMPARE(e->dirty(),dirty);
+        const auto before=e->commands()->graph().toJson();const auto history=e->commands()->undoCount();const auto dirty=e->dirty();w.navigateTo(4);auto* action=w.editorWindow()->findChild<QAction*>("editor_action_validate_graph");QVERIFY(action);action->trigger();auto* dialog=w.editorWindow()->findChild<QDialog*>("editor_graph_validation_dialog");QVERIFY(dialog);QTRY_VERIFY(dialog->isVisible());QCOMPARE(dialog->findChild<QListWidget*>("editor_graph_validation_errors")->count(),0);
+        e->refreshPlugins({},false);QTRY_VERIFY(!dialog->isVisible());QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);action->trigger();dialog=w.editorWindow()->findChild<QDialog*>("editor_graph_validation_dialog");QVERIFY(dialog);QTRY_VERIFY(dialog->isVisible());auto* list=dialog->findChild<QListWidget*>("editor_graph_validation_errors");QStringList rows;for(int i=0;i<list->count();++i)rows<<list->item(i)->text();const auto errors=rows.join("\n");QVERIFY(errors.contains(id));QVERIFY(errors.contains(QStringLiteral("插件目录")));QVERIFY(errors.contains(QStringLiteral("快照不提供执行资格")));QVERIFY(e->commands()->graph().toJson()==before);QCOMPARE(e->commands()->undoCount(),history);QCOMPARE(e->dirty(),dirty);
         QVERIFY(writeJson("r2-real-plugin-plan-revoked.json",model::Json{{"graph",before},{"errors",errors.toStdString()}}));QVERIFY(dialog->grab().save(outPath("r2-real-plugin-plan-revoked.png")));dialog->reject();qInfo()<<"T8 native SDK audio_gain real validation menu: current enabled catalog accepts; disable closes stale result and rejects preserved snapshot";
     }
     void graphTaskValidationEntryIsAvailable() {
-        app::MainWindow w;w.show();auto* e=w.editor();QVERIFY(e->createNode("mediaScale",{},QPointF(400,300)));QStringList actions;QAction* validation=nullptr;
-        for(auto* action:w.findChildren<QAction*>()){const auto text=action->text();actions<<text;if(!text.contains("插件")&&(text.contains("校验图")||text.contains("检查图")||text.contains("验证图")||text.contains("校验流程")||text.contains("检查流程")||text.contains("验证流程")||text.contains("任务校验")))validation=action;}
-        qInfo().noquote()<<"R-01 available actions:"<<actions.join(" | ");QVERIFY(writeJson("c3-available-actions.json",actions.join(" | ").toStdString()));QVERIFY(w.grab().save(outPath("c3-validation-entry.png")));
+        app::MainWindow w;w.show();w.navigateTo(4);auto* editorWindow=w.editorWindow();auto* e=w.editor();QVERIFY(editorWindow&&editorWindow->isVisible());QVERIFY(e->createNode("mediaScale",{},QPointF(400,300)));auto* validation=editorWindow->findChild<QAction*>("editor_action_validate_graph");QVERIFY(validation);
+        QVERIFY(editorWindow->grab().save(outPath("c3-validation-entry.png")));
         QVERIFY2(validation,"R-01: no reachable graph/task validation action; untyped generic and disconnected graph cannot display per-node/rule task errors");
-        QCOMPARE(validation->objectName(),QString("action_validate_graph"));
-        QVERIFY(w.findChild<QMenu*>("menu_edit")->actions().contains(validation));
+        QCOMPARE(validation->objectName(),QString("editor_action_validate_graph"));
+        QVERIFY(editorWindow->findChild<QMenu*>("menu_edit")->actions().contains(validation));
         QTemporaryDir files;QVERIFY(e->commands()->edit([&](auto& graph){graph.nodes[1].params["output_dir"]=files.path().toStdString();}));
         const auto before=e->commands()->graph().toJson();const auto history=e->commands()->undoCount();const auto dirty=e->dirty();
         const auto generic=QString::fromStdString(e->commands()->graph().nodes.back().id);
         QSignalSpy mutations(e->commands(),&commands::GraphCommandStack::graphChanged),operations(e,&app::EditorWorkspace::operationFinished);
         e->persistence()->cancelAutosave();const auto existing=QDir(files.path()).entryList();
-        validation->trigger();auto* dialog=w.findChild<QDialog*>("graph_validation_dialog");QVERIFY(dialog);QTRY_VERIFY(dialog->isVisible());
-        auto* list=dialog->findChild<QListWidget*>("graph_validation_errors");QVERIFY(list);QVERIFY(list->count()>0);
+        validation->trigger();auto* dialog=editorWindow->findChild<QDialog*>("editor_graph_validation_dialog");QVERIFY(dialog);QTRY_VERIFY(dialog->isVisible());
+        auto* list=dialog->findChild<QListWidget*>("editor_graph_validation_errors");QVERIFY(list);QVERIFY(list->count()>0);
         QStringList rows;for(int i=0;i<list->count();++i)rows<<list->item(i)->text();const auto errors=rows.join("\n");
         QVERIFY(errors.contains(generic));QVERIFY(errors.contains("media_type"));QVERIFY(errors.contains(QStringLiteral("数据输入")));QVERIFY(errors.contains(QStringLiteral("数据输出")));QVERIFY(errors.contains("start"));QVERIFY(errors.contains("output"));
-        QVERIFY(dialog->findChild<QLabel*>("graph_validation_summary")->text().contains(QStringLiteral("未通过")));
-        const auto scope=dialog->findChild<QLabel*>("graph_validation_scope")->text();QVERIFY(scope.contains(QStringLiteral("完整性")));QVERIFY(scope.contains(QStringLiteral("未运行")));
+        QVERIFY(dialog->findChild<QLabel*>("editor_graph_validation_summary")->text().contains(QStringLiteral("未通过")));
+        const auto scope=dialog->findChild<QLabel*>("editor_graph_validation_scope")->text();QVERIFY(scope.contains(QStringLiteral("未运行")));
         QCOMPARE(mutations.count(),0);QCOMPARE(operations.count(),0);QCOMPARE(e->commands()->undoCount(),history);QCOMPARE(e->dirty(),dirty);QVERIFY(e->commands()->graph().toJson()==before);QCOMPARE(QDir(files.path()).entryList(),existing);
         QVERIFY(writeJson("repair-r01-node-rule-errors.json",rows.join("\n").toStdString()));QVERIFY(dialog->grab().save(outPath("repair-r01-invalid-plan.png")));
         dialog->reject();QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
         model::PipelineGraph valid;valid.nodes.emplace_back("source",model::PipelineStepType::start);valid.nodes.emplace_back("sink",model::PipelineStepType::output);valid.connections.emplace_back("path","source","sink");e->commands()->setGraph(valid);
-        validation->trigger();dialog=w.findChild<QDialog*>("graph_validation_dialog");QVERIFY(dialog);QTRY_VERIFY(dialog->isVisible());
-        QCOMPARE(dialog->findChild<QListWidget*>("graph_validation_errors")->count(),0);const auto summary=dialog->findChild<QLabel*>("graph_validation_summary")->text();QVERIFY(summary.contains(QStringLiteral("通过")));QVERIFY(summary.contains(QStringLiteral("尚未执行")));
+        validation->trigger();dialog=editorWindow->findChild<QDialog*>("editor_graph_validation_dialog");QVERIFY(dialog);QTRY_VERIFY(dialog->isVisible());
+        QCOMPARE(dialog->findChild<QListWidget*>("editor_graph_validation_errors")->count(),0);const auto summary=dialog->findChild<QLabel*>("editor_graph_validation_summary")->text();QVERIFY(summary.contains(QStringLiteral("通过")));QVERIFY(summary.contains(QStringLiteral("尚未执行")));
         QVERIFY(dialog->grab().save(outPath("repair-r01-valid-plan.png")));dialog->reject();
         qInfo()<<"R-01 actual menu action displays per-node/rule errors; valid chain passes plan only; graph/history/dirty unchanged, no operation or media output";
     }

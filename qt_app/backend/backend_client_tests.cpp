@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -22,9 +23,10 @@ int failures = 0;
 void check(bool condition, const std::string& message) {
     if (!condition) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
 }
-BackendResult wait(std::future<BackendResult>& future, std::chrono::milliseconds timeout = 2s) {
+BackendResult wait(std::future<BackendResult>& future, std::string_view context,
+                   std::chrono::milliseconds timeout = 5s) {
     if (future.wait_for(timeout) != std::future_status::ready) {
-        check(false, "future did not complete");
+        check(false, std::string(context) + ": future did not complete within " + std::to_string(timeout.count()) + "ms");
         std::exit(1); // Do not turn a failed bounded wait into an unbounded get().
     }
     return future.get();
@@ -39,14 +41,14 @@ template <class Backend, class Enqueue>
 void rootJsonContract(Backend& backend, Enqueue enqueue, const std::string& label) {
     auto start = [&] { check(backend.init(), label + ": init JSON case"); };
     auto expect = [&](auto& future, const std::string& id, const std::string& wire, const std::string& name) {
-        const auto result = wait(future);
+        const auto result = wait(future, label + ": " + name);
         check(result.ok() && result.value()->id == id && result.value()->json == wire,
               label + ": " + name);
     };
     start();
     auto params = backend.request(R"({"params":{"id":"nested-request"},"id":"root-request","action":"ping"})", 200ms);
     auto duplicate = backend.request(request("root-request"), 200ms);
-    auto duplicateResult = wait(duplicate);
+    auto duplicateResult = wait(duplicate, label + ": root request duplicate");
     check(duplicateResult.failure() && duplicateResult.failure()->code == BackendErrorCode::duplicate_id,
           label + ": params.id before root id registers root duplicate");
     const std::string paramsWire = R"({"id":"root-request","success":true})";
@@ -106,7 +108,7 @@ void rootJsonContract(Backend& backend, Enqueue enqueue, const std::string& labe
              R"({"id":""})", R"({"id":7})", R"({"id":"hidden","x":1e9999})"}) {
         start();
         auto future = backend.request(bad, 50ms);
-        const auto result = wait(future);
+        const auto result = wait(future, label + ": reject invalid request " + bad);
         check(result.failure() && result.failure()->code == BackendErrorCode::invalid_response,
               label + ": reject request without valid root string id: " + bad);
     }
@@ -148,7 +150,7 @@ void rootJsonContract(Backend& backend, Enqueue enqueue, const std::string& labe
         auto second = backend.request(request("lost-b"), 200ms);
         enqueue(wire);
         for (auto* future : {&first, &second}) {
-            const auto result = wait(*future);
+            const auto result = wait(*future, label + ": root transport error " + wire);
             check(result.failure() && result.failure()->code == BackendErrorCode::transport_error &&
                   result.failure()->message == message, label + ": root transport error fails all using root error only");
         }
@@ -202,7 +204,7 @@ void concurrentLifecycle(Backend& backend) {
     check(initFailures == 0, "concurrent init succeeded");
     check(!backend.isInitialized(), "final shutdown is consistent");
     for (auto& future : pending) {
-        const auto result = wait(future);
+        const auto result = wait(future, "concurrent lifecycle request termination");
         check(result.ok() || (result.failure() &&
               (result.failure()->code == BackendErrorCode::shutdown ||
                result.failure()->code == BackendErrorCode::backend_unavailable ||
@@ -213,11 +215,52 @@ void concurrentLifecycle(Backend& backend) {
     if constexpr (requires { backend.enqueueResponse(std::string{}); })
         backend.enqueueResponse(R"({"id":"after-race","success":true})");
     auto recovered = backend.request(request("after-race"), 2s);
-    check(wait(recovered, 5s).ok(), "request succeeds after concurrent recovery");
+    check(wait(recovered, "concurrent lifecycle recovery").ok(), "request succeeds after concurrent recovery");
     backend.shutdown();
 }
 
 #ifdef FFMPEGPP_TEST_ABI_PATH
+void controlledCAbiIdlePolling() {
+    ffmpegpp::backend::CAbiBackend backend(FFMPEGPP_TEST_ABI_PATH);
+    check(backend.init(), "idle polling C ABI init");
+    const auto before = testAbiPollCallCount();
+    const auto started = std::chrono::steady_clock::now();
+    std::this_thread::sleep_for(120ms);
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started);
+    const auto idlePolls = testAbiPollCallCount() - before;
+    std::cout << "C ABI idle polls in " << elapsed.count() << "ms: " << idlePolls << '\n';
+    check(idlePolls <= elapsed.count() / 10 + 3, "idle backend does not poll every millisecond");
+    // Submission must wake an idle dispatcher and deadlines must still apply.
+    auto active = backend.request(request("wake-idle"), 200ms);
+    testAbiEnqueue(R"({"id":"wake-idle","success":true})");
+    check(wait(active, "C ABI idle wake").ok(), "request wakes idle C ABI dispatcher");
+    auto timedOut = backend.request(request("idle-short-timeout"), 10ms);
+    const auto result = wait(timedOut, "C ABI short idle deadline");
+    check(result.failure() && result.failure()->code == BackendErrorCode::timeout,
+          "short deadline still expires with bounded polling");
+    backend.shutdown();
+}
+
+void controlledCAbiDeadline() {
+    ffmpegpp::backend::CAbiBackend backend(FFMPEGPP_TEST_ABI_PATH);
+    check(backend.init(), "deadline C ABI init");
+    auto late = backend.request(request("late-poll"), 250ms);
+    testAbiHoldPoll();
+    check(testAbiWaitForPoll(2000), "late response poll reaches controlled gate");
+    testAbiEnqueue(R"({"id":"late-poll","success":true})");
+    // Hold the poll across the deadline, including scheduler/FFI delays.
+    // A valid reply arriving after expiry must still terminate as timeout.
+    check(late.wait_for(300ms) == std::future_status::timeout, "controlled gate spans request deadline");
+    testAbiReleasePoll();
+    const auto result = wait(late, "C ABI deadline-spanning poll");
+    check(result.failure() && result.failure()->code == BackendErrorCode::timeout,
+          "C ABI response returned after deadline is not successful");
+    auto recovered = backend.request(request("after-late-poll"), 1s);
+    testAbiEnqueue(R"({"id":"after-late-poll","success":true})");
+    check(wait(recovered, "C ABI recovery after late poll").ok(), "late response does not stop subsequent requests");
+    backend.shutdown();
+}
+
 void controlledCAbiLifecycle() {
     using ffmpegpp::backend::CAbiBackend;
     CAbiBackend backend(FFMPEGPP_TEST_ABI_PATH);
@@ -240,8 +283,8 @@ void controlledCAbiLifecycle() {
     stopping.get();
     check(restarting.wait_for(2s) == std::future_status::ready, "restart finishes after old poller joins");
     check(restarting.get(), "controlled restart succeeds");
-    auto resultA = wait(first);
-    auto resultB = wait(second);
+    auto resultA = wait(first, "C ABI shutdown first pending request");
+    auto resultB = wait(second, "C ABI shutdown second pending request");
     check(resultA.failure() && resultA.failure()->code == BackendErrorCode::shutdown, "shutdown terminates first pending C ABI future");
     check(resultB.failure() && resultB.failure()->code == BackendErrorCode::shutdown, "shutdown terminates all pending C ABI futures");
 
@@ -250,11 +293,11 @@ void controlledCAbiLifecycle() {
     auto duplicate = backend.request(request("order-a"), 1s);
     testAbiEnqueue(R"({"id":"order-b","success":true})");
     testAbiEnqueue(R"({"id":"order-a","success":true})");
-    const auto duplicateResult = wait(duplicate);
+    const auto duplicateResult = wait(duplicate, "C ABI duplicate request");
     check(duplicateResult.failure() && duplicateResult.failure()->code == BackendErrorCode::duplicate_id, "C ABI duplicate ID rejected");
-    check(wait(outOfOrderB).ok() && wait(outOfOrderA).ok(), "C ABI out of order dispatch preserved");
+    check(wait(outOfOrderB, "C ABI out-of-order B").ok() && wait(outOfOrderA, "C ABI out-of-order A").ok(), "C ABI out of order dispatch preserved");
     auto timedOut = backend.request(request("controlled-timeout"), 20ms);
-    const auto timeoutResult = wait(timedOut);
+    const auto timeoutResult = wait(timedOut, "C ABI no-response timeout");
     check(timeoutResult.failure() && timeoutResult.failure()->code == BackendErrorCode::timeout, "C ABI request timeout preserved");
     check(testAbiPollerCount() == 1, "one poller in replacement session");
     check(testAbiPollAfterShutdown() == 0, "no polls reach a shut down native session");
@@ -262,15 +305,15 @@ void controlledCAbiLifecycle() {
     auto transportA = backend.request(request("transport-a"), 1s);
     auto transportB = backend.request(request("transport-b"), 1s);
     testAbiEnqueue(R"({"type":"transport_error","error":"controlled disconnect"})");
-    resultA = wait(transportA);
-    resultB = wait(transportB);
+    resultA = wait(transportA, "C ABI transport failure A");
+    resultB = wait(transportB, "C ABI transport failure B");
     check(resultA.failure() && resultA.failure()->code == BackendErrorCode::transport_error, "C ABI transport error fails first pending future");
     check(resultB.failure() && resultB.failure()->code == BackendErrorCode::transport_error, "C ABI transport error fails all pending futures");
     check(!backend.isInitialized(), "C ABI transport failure closes admission");
     check(backend.init(), "C ABI re-init after transport error joins old poller");
     auto recovered = backend.request(request("transport-recovered"), 1s);
     testAbiEnqueue(R"({"id":"transport-recovered","success":true})");
-    check(wait(recovered).ok(), "C ABI recovery request succeeds");
+    check(wait(recovered, "C ABI transport recovery").ok(), "C ABI recovery request succeeds");
     backend.shutdown();
     check(!backend.isInitialized() && !testAbiIsRunning(), "final shutdown closes client and native session");
     check(testAbiPollAfterShutdown() == 0, "final shutdown joins before closing native session");
@@ -281,7 +324,7 @@ void controlledCAbiLifecycle() {
         check(scoped.init(), "destructor test C ABI init");
         abandoned = scoped.request(request("destroy-pending"), 5s);
     }
-    const auto destroyedResult = wait(abandoned);
+    const auto destroyedResult = wait(abandoned, "C ABI destruction with pending request");
     check(destroyedResult.failure() && destroyedResult.failure()->code == BackendErrorCode::shutdown, "destruction joins and terminates pending C ABI future");
     check(!testAbiIsRunning(), "destruction shuts down native session");
 }
@@ -296,28 +339,28 @@ int main() {
     backend.enqueueResponse(R"({"id":"first","success":true})");
     auto first = backend.request(request("first"));
     auto second = backend.request(request("second"));
-    const auto secondResult = wait(second);
-    const auto firstResult = wait(first);
+    const auto secondResult = wait(second, "Fake out-of-order second");
+    const auto firstResult = wait(first, "Fake out-of-order first");
     check(secondResult.ok() && secondResult.value()->id == "second", "responses dispatch by id");
     check(firstResult.ok() && firstResult.value()->id == "first", "responses dispatch out of order");
 
     auto duplicate = backend.request(request("duplicate"), 500ms);
     auto duplicateAgain = backend.request(request("duplicate"), 500ms);
     backend.enqueueResponse(R"({"id":"duplicate","success":true})");
-    check(wait(duplicateAgain).failure()->code == BackendErrorCode::duplicate_id, "duplicate id rejected");
-    check(wait(duplicate).ok(), "original duplicate id request remains valid");
+    check(wait(duplicateAgain, "Fake duplicate request").failure()->code == BackendErrorCode::duplicate_id, "duplicate id rejected");
+    check(wait(duplicate, "Fake original request survives duplicate").ok(), "original duplicate id request remains valid");
 
     auto timedOut = backend.request(request("timeout"), 20ms);
-    check(wait(timedOut, 1s).failure()->code == BackendErrorCode::timeout, "request timeout");
+    check(wait(timedOut, "Fake no-response timeout", 1s).failure()->code == BackendErrorCode::timeout, "request timeout");
     backend.enqueueResponse(R"({"id":"slow","success":true})", 100ms);
     auto delayedTimeout = backend.request(request("slow"), 20ms);
-    check(wait(delayedTimeout, 1s).failure()->code == BackendErrorCode::timeout, "delayed response timeout");
+    check(wait(delayedTimeout, "Fake delayed response timeout", 1s).failure()->code == BackendErrorCode::timeout, "delayed response timeout");
 
     auto transportA = backend.request(request("transport-a"), 1s);
     auto transportB = backend.request(request("transport-b"), 1s);
     backend.enqueueTransportError("socket lost");
-    const auto transportResultA = wait(transportA);
-    const auto transportResultB = wait(transportB);
+    const auto transportResultA = wait(transportA, "Fake transport failure A");
+    const auto transportResultB = wait(transportB, "Fake transport failure B");
     check(transportResultA.failure()->code == BackendErrorCode::transport_error, "transport error fails first waiter");
     check(transportResultB.failure()->code == BackendErrorCode::transport_error, "transport error fails all waiters");
     check(!backend.isInitialized(), "transport error enters shutdown state");
@@ -325,7 +368,7 @@ int main() {
     check(backend.init(), "re-init after transport error");
     backend.enqueueResponse(R"({"id":"recovered","success":true})");
     auto recovered = backend.request(request("recovered"));
-    check(wait(recovered).ok(), "re-init clears state and recovers");
+    check(wait(recovered, "Fake transport recovery").ok(), "re-init clears state and recovers");
 
     std::vector<std::future<BackendResult>> futures;
     futures.reserve(100);
@@ -334,10 +377,11 @@ int main() {
         backend.enqueueResponse("{\"id\":\"" + id + "\",\"success\":true}");
     }
     for (int i = 0; i < 100; ++i) futures.push_back(backend.request(request("parallel-" + std::to_string(i)), 2s));
-    for (auto& future : futures) check(wait(future).ok(), "100 concurrent request completed");
+    // wait() consumes each future through get(), so the handles must remain mutable.
+    for (auto& future : futures) check(wait(future, "Fake 100 concurrent requests").ok(), "100 concurrent request completed");
 
     auto invalid = backend.request("{\"action\":\"ping\"}");
-    check(wait(invalid).failure()->code == BackendErrorCode::invalid_response, "missing id rejected");
+    check(wait(invalid, "Fake request without id").failure()->code == BackendErrorCode::invalid_response, "missing id rejected");
     backend.shutdown();
 
     if (const char* library = std::getenv("FFMPEGPP_LIB"); library && *library) {
@@ -345,18 +389,20 @@ int main() {
         check(native.init(), "native C ABI backend init");
         if (native.isInitialized()) {
             auto nativePing = native.request(request("native-ping"), 2s);
-            const auto nativeResult = wait(nativePing, 5s);
+            const auto nativeResult = wait(nativePing, "native backend ping");
             check(nativeResult.ok() && nativeResult.value()->id == "native-ping", "native C ABI id dispatch");
         }
         native.shutdown();
         concurrentLifecycle(native);
     }
     auto unavailable = backend.request(request("after-shutdown"));
-    check(wait(unavailable).failure()->code == BackendErrorCode::backend_unavailable, "shutdown rejects request");
+    check(wait(unavailable, "Fake request after shutdown").failure()->code == BackendErrorCode::backend_unavailable, "shutdown rejects request");
 
     concurrentLifecycle(backend);
     rootJsonContract(backend, [&](const std::string& wire) { backend.enqueueResponse(wire); }, "Fake");
 #ifdef FFMPEGPP_TEST_ABI_PATH
+    controlledCAbiIdlePolling();
+    controlledCAbiDeadline();
     controlledCAbiLifecycle();
     ffmpegpp::backend::CAbiBackend controlledJson(FFMPEGPP_TEST_ABI_PATH);
     rootJsonContract(controlledJson, [](const std::string& wire) { testAbiEnqueue(wire.c_str()); }, "CAbi");

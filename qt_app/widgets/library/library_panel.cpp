@@ -1,8 +1,16 @@
 #include "library_panel.hpp"
+#include "icons.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDrag>
+#include <QKeyEvent>
+#include <QPainter>
+#include <QResizeEvent>
+#include <QScrollBar>
+#include <QStackedWidget>
+#include <QStyledItemDelegate>
 #include <QHBoxLayout>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -11,6 +19,7 @@
 #include <QListWidget>
 #include <QListWidgetItem>
 #include <QMimeData>
+#include <QPointer>
 #include <QPushButton>
 #include <QSettings>
 #include <QSignalBlocker>
@@ -42,15 +51,15 @@ QString categoryLabel(const QString& key) {
     return QStringLiteral("插件");
 }
 
-QIcon categoryIcon(QWidget* widget, const QString& category) {
-    QStyle::StandardPixmap pixmap = QStyle::SP_FileIcon;
-    if (category == "video") pixmap = QStyle::SP_MediaPlay;
-    else if (category == "audio") pixmap = QStyle::SP_MediaVolume;
-    else if (category == "image") pixmap = QStyle::SP_FileDialogContentsView;
-    else if (category == "control") pixmap = QStyle::SP_CommandLink;
-    else if (category == "container") pixmap = QStyle::SP_DirIcon;
-    else if (category == "plugin") pixmap = QStyle::SP_DriveNetIcon;
-    return widget->style()->standardIcon(pixmap);
+QIcon categoryIcon(const QString& category) {
+    using theme::Icon;
+    if (category == "video") return theme::icon(Icon::Video);
+    if (category == "audio") return theme::icon(Icon::Audio);
+    if (category == "image") return theme::icon(Icon::Image);
+    if (category == "control") return theme::icon(Icon::Link);
+    if (category == "container") return theme::icon(Icon::Projects);
+    if (category == "plugin") return theme::icon(Icon::Plugin);
+    return theme::icon(Icon::Node);
 }
 
 QString chineseLabel(const QString& type) {
@@ -74,54 +83,63 @@ QString chineseLabel(const QString& type) {
     return labels.value(type, type);
 }
 
-QString englishLabel(const QString& type) {
-    static const QHash<QString, QString> labels{
-        {"start", "Start"}, {"output", "Output"}, {"avProcess", "AV Process"},
-        {"subtitle", "Subtitle"}, {"clip", "Clip"}, {"frame", "Frame"}, {"speed", "Speed"},
-        {"extractAudio", "Extract Audio"}, {"videoFrameRate", "Frame Rate"}, {"videoDeinterlace", "Deinterlace"},
-        {"videoReverse", "Video Reverse"}, {"videoFade", "Video Fade"}, {"audioQuality", "Audio Quality"},
-        {"audioSpeed", "Audio Speed"}, {"audioVolume", "Audio Volume"}, {"audioCompressor", "Dynamic Range"},
-        {"audioMetadata", "Metadata"}, {"audioFade", "Audio Fade"}, {"audioNormalize", "Loudness Normalize"},
-        {"audioNoiseGate", "Noise Gate"}, {"audioDenoise", "Audio Denoise"}, {"audioSilenceTrim", "Silence Trim"},
-        {"audioSpectrum", "Audio Spectrum"}, {"audioWaveform", "Audio Waveform"}, {"audioReverse", "Audio Reverse"},
-        {"audioEqualizer", "Audio Equalizer"}, {"imageBrightness", "Brightness"}, {"imageNoise", "Add Noise"},
-        {"imageDenoise", "Image Denoise"}, {"imageChannelExtract", "Channel Extract"}, {"imageCompress", "Image Compress"},
-        {"metadataStrip", "Metadata Strip"}, {"mediaCompress", "Media Compression"}, {"mediaConvert", "Convert"},
-        {"mediaScale", "Scale"}, {"mediaCrop", "Crop"}, {"mediaRotate", "Rotate & Flip"},
-        {"mediaColor", "Color Adjust"}, {"mediaSharpen", "Sharpen & Denoise"}, {"mediaOverlay", "Overlay"},
-        {"concatMedia", "Concat Media"}, {"imageToVideo", "Image to Video"}, {"group", "Group"},
-        {"loop", "Loop"}, {"selectiveLoop", "Selective Loop"}, {"condition", "Condition"}
-    };
-    return labels.value(type, type);
+bool englishUi() {
+    return qApp->property("ffmpegpp.applicationLanguage").toString() == QLatin1String("en");
 }
 
-QString descriptionFor(const QString& type) {
-    static const QHash<QString, QString> descriptions{
-        {"start", "工作流的媒体输入端点。"}, {"output", "工作流的媒体输出端点。"},
-        {"avProcess", "配置常见音视频处理参数。"}, {"subtitle", "将字幕轨道烧录到视频。"},
-        {"clip", "按时间范围截取媒体片段。"}, {"frame", "从视频中提取指定帧。"},
-        {"speed", "调整视频播放速度。"}, {"extractAudio", "从视频中提取音频。"},
-        {"videoFrameRate", "调整视频帧率。"}, {"videoDeinterlace", "去除隔行扫描效果。"},
-        {"videoReverse", "反转视频播放顺序。"}, {"videoFade", "设置视频淡入淡出。"},
-        {"audioQuality", "设置音频编码质量。"}, {"audioSpeed", "调整音频播放速度。"},
-        {"audioVolume", "调整音频音量。"}, {"audioCompressor", "压缩音频动态范围。"},
-        {"audioMetadata", "编辑音频元信息。"}, {"audioFade", "设置音频淡入淡出。"},
-        {"audioNormalize", "标准化音频响度。"}, {"audioNoiseGate", "抑制低电平背景噪声。"},
-        {"audioDenoise", "降低音频噪声。"}, {"audioSilenceTrim", "裁去音频静音区段。"},
-        {"audioSpectrum", "生成静态音频频谱图。"}, {"audioWaveform", "生成静态音频波形图。"},
-        {"audioReverse", "反转音频播放顺序。"}, {"audioEqualizer", "调整多段音频频率。"},
-        {"imageBrightness", "调整图片亮度。"}, {"imageNoise", "向图片添加噪点。"},
-        {"imageDenoise", "降低图片噪点。"}, {"imageChannelExtract", "提取图片颜色通道。"},
-        {"imageCompress", "压缩图片文件体积。"}, {"metadataStrip", "移除媒体元数据。"},
-        {"mediaCompress", "压缩媒体文件体积。"}, {"mediaConvert", "转换媒体格式。"},
-        {"mediaScale", "调整媒体尺寸。"}, {"mediaCrop", "裁剪媒体画面。"},
-        {"mediaRotate", "旋转或翻转媒体。"}, {"mediaColor", "调整媒体色彩。"},
-        {"mediaSharpen", "锐化或降噪。"}, {"mediaOverlay", "叠加媒体内容。"},
-        {"concatMedia", "合并容器中的媒体文件。"}, {"imageToVideo", "将图片序列合成为视频。"}
+QString descriptionFor(const QString& type, bool english = false) {
+    struct Description { QString zh; QString en; };
+    static const QHash<QString, Description> descriptions{
+        {"start", {"工作流的媒体输入端点。", "Media input for the workflow."}},
+        {"output", {"工作流的媒体输出端点。", "Media output for the workflow."}},
+        {"avProcess", {"配置常见音视频处理参数。", "Configure video and audio processing."}},
+        {"subtitle", {"将字幕轨道烧录到视频。", "Burn subtitles into a video."}},
+        {"clip", {"按时间范围截取媒体片段。", "Extract a clip from a time range."}},
+        {"frame", {"从视频中提取指定帧。", "Extract selected frames from a video."}},
+        {"speed", {"调整视频播放速度。", "Change the video playback speed."}},
+        {"extractAudio", {"从视频中提取音频。", "Extract audio from a video."}},
+        {"videoFrameRate", {"调整视频帧率。", "Change the video frame rate."}},
+        {"videoDeinterlace", {"去除隔行扫描效果。", "Remove interlacing from a video."}},
+        {"videoReverse", {"反转视频播放顺序。", "Reverse video playback."}},
+        {"videoFade", {"设置视频淡入淡出。", "Fade video in or out."}},
+        {"audioQuality", {"设置音频编码质量。", "Set the audio encoding quality."}},
+        {"audioSpeed", {"调整音频播放速度。", "Change the audio playback speed."}},
+        {"audioVolume", {"调整音频音量。", "Adjust the audio volume."}},
+        {"audioCompressor", {"压缩音频动态范围。", "Compress the dynamic range of audio."}},
+        {"audioMetadata", {"编辑音频元信息。", "Edit audio metadata."}},
+        {"audioFade", {"设置音频淡入淡出。", "Fade audio in or out."}},
+        {"audioNormalize", {"标准化音频响度。", "Normalize audio loudness."}},
+        {"audioNoiseGate", {"抑制低电平背景噪声。", "Suppress low-level background noise."}},
+        {"audioDenoise", {"降低音频噪声。", "Reduce audio noise."}},
+        {"audioSilenceTrim", {"裁去音频静音区段。", "Trim silent sections from audio."}},
+        {"audioSpectrum", {"生成静态音频频谱图。", "Generate a still image of the audio spectrum."}},
+        {"audioWaveform", {"生成静态音频波形图。", "Generate a still image of the audio waveform."}},
+        {"audioReverse", {"反转音频播放顺序。", "Reverse audio playback."}},
+        {"audioEqualizer", {"调整多段音频频率。", "Adjust multiple audio frequency bands."}},
+        {"imageBrightness", {"调整图片亮度。", "Adjust image brightness."}},
+        {"imageNoise", {"向图片添加噪点。", "Add noise to an image."}},
+        {"imageDenoise", {"降低图片噪点。", "Reduce image noise."}},
+        {"imageChannelExtract", {"提取图片颜色通道。", "Extract color channels from an image."}},
+        {"imageCompress", {"压缩图片文件体积。", "Reduce the image file size."}},
+        {"metadataStrip", {"移除媒体元数据。", "Remove media metadata."}},
+        {"mediaCompress", {"压缩媒体文件体积。", "Reduce the media file size."}},
+        {"mediaConvert", {"转换媒体格式。", "Convert the media format."}},
+        {"mediaScale", {"调整媒体尺寸。", "Resize the media."}},
+        {"mediaCrop", {"裁剪媒体画面。", "Crop the media frame."}},
+        {"mediaRotate", {"旋转或翻转媒体。", "Rotate or flip the media."}},
+        {"mediaColor", {"调整媒体色彩。", "Adjust media colors."}},
+        {"mediaSharpen", {"锐化或降噪。", "Sharpen or reduce noise."}},
+        {"mediaOverlay", {"叠加媒体内容。", "Overlay media content."}},
+        {"concatMedia", {"合并容器中的媒体文件。", "Combine media files in the container."}},
+        {"imageToVideo", {"将图片序列合成为视频。", "Create a video from an image sequence."}}
     };
-    if (type.startsWith("gate:")) return QStringLiteral("逻辑控制节点，可连接控制端口。");
-    if (type.startsWith("block:")) return QStringLiteral("将画布中的节点组织为逻辑块。");
-    return descriptions.value(type, QStringLiteral("节点配置详情。"));
+    if (type.startsWith("gate:")) return english ? QStringLiteral("Connect a logic gate to control ports.")
+                                                : QStringLiteral("逻辑控制节点，可连接控制端口。");
+    if (type.startsWith("block:")) return english ? QStringLiteral("Organize canvas nodes into a logic block.")
+                                                 : QStringLiteral("将画布中的节点组织为逻辑块。");
+    const auto it = descriptions.constFind(type);
+    if (it == descriptions.cend()) return english ? QStringLiteral("Node settings.") : QStringLiteral("节点配置详情。");
+    return english ? it->en : it->zh;
 }
 
 QString gateLabel(LogicGateType type) {
@@ -153,14 +171,187 @@ bool oneOf(const QString& key, std::initializer_list<const char*> values) {
     });
 }
 
+constexpr int entryLabelRole = Qt::UserRole + 1;
+constexpr int entryDescriptionRole = Qt::UserRole + 2;
+constexpr int entryFavoriteRole = Qt::UserRole + 3;
+
+struct EntryText {
+    QString label;
+    QString description;
+};
+
+EntryText entryText(const NodeLibraryEntry& entry) {
+    if (entry.category != "plugin" && englishUi())
+        return {entry.englishLabel, descriptionFor(entry.key, true)};
+    return {entry.label, entry.description};
+}
+
+void setListAccessibility(QListWidget* list) {
+    const bool english = englishUi();
+    list->setAccessibleName(english ? QStringLiteral("Node list") : QStringLiteral("节点列表"));
+    list->setAccessibleDescription(english ? QStringLiteral("Select a node with the arrow keys and press Enter to add it to the canvas.")
+                                           : QStringLiteral("方向键选择节点，Enter 添加到画布。"));
+}
+
+void setEntryText(QListWidgetItem* item, const NodeLibraryEntry& entry) {
+    const auto [label, description] = entryText(entry);
+    item->setText(label + QLatin1Char(' ') + description);
+    item->setData(entryLabelRole, label);
+    item->setData(entryDescriptionRole, description);
+    item->setData(Qt::AccessibleTextRole, label);
+    const bool showAlias = label != entry.englishLabel;
+    item->setData(Qt::AccessibleDescriptionRole, showAlias ? description + QLatin1Char(' ') + entry.englishLabel : description);
+    const auto title = showAlias ? label + QStringLiteral(" · ") + entry.englishLabel : label;
+    item->setToolTip(QStringLiteral("%1 (%2)\n%3").arg(title, entry.type, description));
+}
+
+// One delegate paints the visible cards/rows; large plugin catalogues do not
+// create a QWidget tree per entry. Both layouts follow the system font.
+class EntryDelegate final : public QStyledItemDelegate {
+public:
+    explicit EntryDelegate(QListWidget* view) : QStyledItemDelegate(view), view_(view) {}
+
+    QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+        QStyleOptionViewItem itemOption(option);
+        initStyleOption(&itemOption, index);
+        auto titleFont = itemOption.font;
+        titleFont.setWeight(QFont::DemiBold);
+        const QFontMetrics titleMetrics(titleFont);
+        const QFontMetrics metrics(itemOption.font);
+        const int iconSize = metrics.height() + 4;
+        if (view_->viewMode() == QListView::ListMode)
+            return {0, qMax(iconSize, titleMetrics.height() + metrics.height() + 6) + 16};
+
+        const int badgeWidth = index.data(entryFavoriteRole).toBool()
+            ? metrics.horizontalAdvance(QStringLiteral("★")) + 8 : 0;
+        const int naturalWidth = titleMetrics.horizontalAdvance(index.data(entryLabelRole).toString())
+            + iconSize + 30 + badgeWidth;
+        // IconMode must bound even unbroken plugin names to the current viewport.
+        const int availableWidth = qMax(1, view_->viewport()->width() - view_->spacing() * 2);
+        const int maximumWidth = qMin(availableWidth, metrics.height() * 14);
+        return {qMin(naturalWidth, maximumWidth), qMax(iconSize, titleMetrics.height()) + 16};
+    }
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option,
+               const QModelIndex& index) const override {
+        QStyleOptionViewItem itemOption(option);
+        initStyleOption(&itemOption, index);
+        const auto icon = itemOption.icon;
+        itemOption.text.clear();
+        itemOption.icon = {};
+        const auto* widget = itemOption.widget;
+        if (!widget) return;
+        const bool traditional = view_->viewMode() == QListView::IconMode;
+        const bool selected = option.state.testFlag(QStyle::State_Selected);
+        const auto group = option.state.testFlag(QStyle::State_Enabled)
+            ? QPalette::Active : QPalette::Disabled;
+        const auto foreground = itemOption.palette.color(group, selected ? QPalette::HighlightedText : QPalette::Text);
+        const auto secondary = itemOption.palette.color(group, selected ? QPalette::HighlightedText : QPalette::PlaceholderText);
+
+        painter->save();
+        painter->setClipRect(option.rect, Qt::IntersectClip);
+        if (traditional) {
+            const auto surface = selected ? QPalette::Highlight
+                : option.state.testFlag(QStyle::State_MouseOver) ? QPalette::AlternateBase : QPalette::Base;
+            painter->setRenderHint(QPainter::Antialiasing);
+            painter->setBrush(itemOption.palette.brush(group, surface));
+            painter->setPen(itemOption.palette.color(group, selected ? QPalette::Highlight : QPalette::Mid));
+            painter->drawRoundedRect(option.rect.adjusted(0, 0, -1, -1), 6, 6);
+            if (option.state.testFlag(QStyle::State_HasFocus)) {
+                painter->setBrush(Qt::NoBrush);
+                painter->setPen(QPen(itemOption.palette.color(group, selected ? QPalette::HighlightedText : QPalette::Highlight),
+                                     1, Qt::DashLine));
+                painter->drawRoundedRect(option.rect.adjusted(3, 3, -4, -4), 4, 4);
+            }
+        } else {
+            widget->style()->drawControl(QStyle::CE_ItemViewItem, &itemOption, painter, widget);
+        }
+
+        auto content = option.rect.adjusted(10, 8, -10, -8);
+        if (content.isEmpty()) { painter->restore(); return; }
+        const QFontMetrics metrics(itemOption.font);
+        const int iconSize = qMin(metrics.height() + 4, qMin(content.width(), content.height()));
+        const QRect iconRect(content.left(), content.center().y() - iconSize / 2, iconSize, iconSize);
+        icon.paint(painter, QStyle::visualRect(option.direction, option.rect, iconRect), Qt::AlignCenter,
+                   selected ? QIcon::Selected : QIcon::Normal);
+        content.setLeft(content.left() + iconSize + 10);
+        if (content.isEmpty()) { painter->restore(); return; }
+
+        auto titleFont = itemOption.font;
+        titleFont.setWeight(QFont::DemiBold);
+        const QFontMetrics titleMetrics(titleFont);
+        QRect titleRect(content.left(), traditional ? content.center().y() - titleMetrics.height() / 2 : content.top(),
+                        content.width(), titleMetrics.height());
+        if (index.data(entryFavoriteRole).toBool()) {
+            const auto badge = traditional ? QStringLiteral("★")
+                : englishUi() ? QStringLiteral("Favorite") : QStringLiteral("收藏");
+            const int badgeWidth = metrics.horizontalAdvance(badge) + (traditional ? 0 : 12);
+            if (titleRect.width() > badgeWidth * 2 + 8) {
+                const QRect badgeRect(titleRect.right() - badgeWidth + 1, titleRect.top(), badgeWidth, titleRect.height());
+                painter->setFont(itemOption.font);
+                painter->setPen(secondary);
+                painter->drawText(QStyle::visualRect(option.direction, option.rect, badgeRect), Qt::AlignCenter, badge);
+                titleRect.setRight(badgeRect.left() - 8);
+            }
+        }
+        painter->setFont(titleFont);
+        painter->setPen(foreground);
+        painter->drawText(QStyle::visualRect(option.direction, option.rect, titleRect),
+                          Qt::AlignLeading | Qt::AlignVCenter,
+                          titleMetrics.elidedText(index.data(entryLabelRole).toString(), Qt::ElideRight, titleRect.width()));
+        if (!traditional) {
+            const QRect descriptionRect(content.left(), titleRect.bottom() + 4, content.width(), metrics.height());
+            painter->setFont(itemOption.font);
+            painter->setPen(secondary);
+            painter->drawText(QStyle::visualRect(option.direction, option.rect, descriptionRect),
+                              Qt::AlignLeading | Qt::AlignVCenter,
+                              metrics.elidedText(index.data(entryDescriptionRole).toString(), Qt::ElideRight, descriptionRect.width()));
+        }
+        painter->restore();
+    }
+private:
+    QListWidget* view_; // QObject parent owns both the view and this delegate.
+};
+
 class MimeListWidget final : public QListWidget {
 public:
     using QListWidget::QListWidget;
     std::function<QMimeData*(const QString&)> mimeFactory;
+    std::function<void(QListWidgetItem*)> keyboardActivate;
 protected:
+    void keyPressEvent(QKeyEvent* event) override {
+        if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) &&
+            event->modifiers() == Qt::NoModifier) {
+            if (!event->isAutoRepeat() && keyboardActivate) keyboardActivate(currentItem());
+            event->accept();
+            return;
+        }
+        QListWidget::keyPressEvent(event);
+    }
+
+    QStringList mimeTypes() const override {
+        return {QString::fromLatin1(NodeLibraryPanel::nodeMimeType)};
+    }
+
+    QMimeData* mimeData(const QList<QListWidgetItem*>& items) const override {
+        return mimeFactory && !items.isEmpty()
+            ? mimeFactory(items.first()->data(Qt::UserRole).toString()) : nullptr;
+    }
+
+    void resizeEvent(QResizeEvent* event) override {
+        QListWidget::resizeEvent(event);
+        if (event->oldSize().width() != event->size().width()) scheduleDelayedItemsLayout();
+    }
+
+    void changeEvent(QEvent* event) override {
+        QListWidget::changeEvent(event);
+        if (event->type() == QEvent::FontChange || event->type() == QEvent::ApplicationFontChange ||
+            event->type() == QEvent::StyleChange) scheduleDelayedItemsLayout();
+    }
+
     void startDrag(Qt::DropActions) override {
-        if (!mimeFactory || !currentItem()) return;
-        auto* mime = mimeFactory(currentItem()->data(Qt::UserRole).toString());
+        if (!currentItem()) return;
+        auto* mime = mimeData({currentItem()});
         if (!mime) return;
         auto* drag = new QDrag(this);
         drag->setMimeData(mime);
@@ -169,6 +360,31 @@ protected:
     }
 };
 } // namespace
+
+QString builtInNodeEnglishLabel(const QString& type) {
+    static const QHash<QString, QString> labels{
+        {"imageConvert", "Image Convert"}, {"audioConvert", "Audio Convert"}, {"imageCrop", "Image Crop"},
+        {"imageRotate", "Image Rotate"}, {"imageScale", "Image Scale"}, {"imageSharpen", "Image Sharpen"},
+        {"videoCrop", "Video Crop"}, {"videoFilter", "Video Filter"}, {"videoGeometry", "Video Transform"},
+        {"videoOverlay", "Video Overlay"}, {"imageAdjust", "Image Adjust"}, {"plugin", "Plugin node"},
+        {"start", "Start"}, {"output", "Output"}, {"avProcess", "AV Process"},
+        {"subtitle", "Subtitle"}, {"clip", "Clip"}, {"frame", "Frame"}, {"speed", "Speed"},
+        {"extractAudio", "Extract Audio"}, {"videoFrameRate", "Frame Rate"}, {"videoDeinterlace", "Deinterlace"},
+        {"videoReverse", "Video Reverse"}, {"videoFade", "Video Fade"}, {"audioQuality", "Audio Quality"},
+        {"audioSpeed", "Audio Speed"}, {"audioVolume", "Audio Volume"}, {"audioCompressor", "Dynamic Range"},
+        {"audioMetadata", "Metadata"}, {"audioFade", "Audio Fade"}, {"audioNormalize", "Loudness Normalize"},
+        {"audioNoiseGate", "Noise Gate"}, {"audioDenoise", "Audio Denoise"}, {"audioSilenceTrim", "Silence Trim"},
+        {"audioSpectrum", "Audio Spectrum"}, {"audioWaveform", "Audio Waveform"}, {"audioReverse", "Audio Reverse"},
+        {"audioEqualizer", "Audio Equalizer"}, {"imageBrightness", "Brightness"}, {"imageNoise", "Add Noise"},
+        {"imageDenoise", "Image Denoise"}, {"imageChannelExtract", "Channel Extract"}, {"imageCompress", "Image Compress"},
+        {"metadataStrip", "Metadata Strip"}, {"mediaCompress", "Media Compression"}, {"mediaConvert", "Convert"},
+        {"mediaScale", "Scale"}, {"mediaCrop", "Crop"}, {"mediaRotate", "Rotate & Flip"},
+        {"mediaColor", "Color Adjust"}, {"mediaSharpen", "Sharpen & Denoise"}, {"mediaOverlay", "Overlay"},
+        {"concatMedia", "Concat Media"}, {"imageToVideo", "Image to Video"}, {"group", "Group"},
+        {"loop", "Loop"}, {"selectiveLoop", "Selective Loop"}, {"condition", "Condition"}
+    };
+    return labels.value(type, type);
+}
 
 NodeLibraryPanel::NodeLibraryPanel(QWidget* parent, QString settingsScope)
     : QDockWidget(QStringLiteral("节点库"), parent), settingsScope_(std::move(settingsScope)) {
@@ -179,67 +395,151 @@ NodeLibraryPanel::NodeLibraryPanel(QWidget* parent, QString settingsScope)
     setMinimumWidth(260);
 
     auto* body = new QWidget(this);
+    body->setObjectName(QStringLiteral("library_body"));
+    body->setProperty("role", "surface");
     auto* layout = new QVBoxLayout(body);
-    layout->setContentsMargins(8, 8, 8, 8);
-    layout->setSpacing(6);
+    layout->setContentsMargins(12, 12, 12, 12);
+    layout->setSpacing(8);
+
+    auto* heading = new QLabel(QStringLiteral("添加节点"), body);
+    heading->setObjectName(QStringLiteral("panel_heading"));
+    layout->addWidget(heading);
+    auto* description = new QLabel(QStringLiteral("单击预览，双击或拖动到画布添加。"), body);
+    description->setObjectName(QStringLiteral("panel_description"));
+    description->setProperty("role", "muted");
+    description->setWordWrap(true);
+    layout->addWidget(description);
 
     categoryCombo_ = new QComboBox(body);
     categoryCombo_->setObjectName(QStringLiteral("library_category"));
-    for (const auto* key : {"video", "audio", "image", "generic", "control", "container", "plugin"})
-        categoryCombo_->addItem(categoryLabel(QString::fromLatin1(key)), QString::fromLatin1(key));
+    categoryCombo_->setAccessibleName(QStringLiteral("节点分类"));
+    categoryCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    categoryCombo_->setMinimumContentsLength(6);
+    for (const auto* key : {"video", "audio", "image", "generic", "control", "container", "plugin"}) {
+        const auto category = QString::fromLatin1(key);
+        categoryCombo_->addItem(categoryIcon(category), categoryLabel(category), category);
+    }
     layout->addWidget(categoryCombo_);
 
     searchEdit_ = new QLineEdit(body);
     searchEdit_->setObjectName(QStringLiteral("library_search"));
+    searchEdit_->setAccessibleName(QStringLiteral("在当前分类中搜索节点"));
     searchEdit_->setPlaceholderText(QStringLiteral("搜索中文名、英文名或类型…"));
+    searchEdit_->setClearButtonEnabled(true);
+    searchEdit_->addAction(theme::icon(theme::Icon::Search), QLineEdit::LeadingPosition);
     layout->addWidget(searchEdit_);
 
+    auto* filterRow = new QHBoxLayout;
     availableOnlyCheck_ = new QCheckBox(QStringLiteral("显示可用"), body);
     availableOnlyCheck_->setObjectName(QStringLiteral("library_available_only"));
     availableOnlyCheck_->setToolTip(QStringLiteral("按源媒体与可达转换筛选目录；仍需检查连线和整图。"));
-    layout->addWidget(availableOnlyCheck_);
+    filterRow->addWidget(availableOnlyCheck_);
+    resultCount_ = new QLabel(body);
+    resultCount_->setObjectName(QStringLiteral("library_result_count"));
+    resultCount_->setProperty("role", "muted");
+    filterRow->addStretch();
+    filterRow->addWidget(resultCount_);
+    layout->addLayout(filterRow);
     connect(availableOnlyCheck_, &QCheckBox::toggled, this, [this] { rebuildList(); });
 
-    auto* entriesList = new MimeListWidget(body);
+    resultsStack_ = new QStackedWidget(body);
+    resultsStack_->setObjectName(QStringLiteral("library_results"));
+    auto* entriesList = new MimeListWidget(resultsStack_);
     list_ = entriesList;
     list_->setObjectName(QStringLiteral("library_entries"));
+    setListAccessibility(list_);
+    list_->setFrameShape(QFrame::NoFrame);
     list_->setSelectionMode(QAbstractItemView::SingleSelection);
-    list_->setDragEnabled(true);
-    list_->setDragDropMode(QAbstractItemView::DragOnly);
-    list_->setDefaultDropAction(Qt::CopyAction);
+    list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    list_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    list_->setItemDelegate(new EntryDelegate(list_));
+    setElementLayout(ElementLayout::Traditional);
     entriesList->mimeFactory = [this](const QString& key) { return mimeDataFor(key); };
-    layout->addWidget(list_, 1);
+    entriesList->keyboardActivate = [this](QListWidgetItem* item) { createCurrentEntry(item); };
+    resultsStack_->addWidget(list_);
 
-    previewTitle_ = new QLabel(QStringLiteral("选择节点查看预览"), body);
+    auto* empty = new QWidget(resultsStack_);
+    empty->setObjectName(QStringLiteral("panel_empty_state"));
+    auto* emptyLayout = new QVBoxLayout(empty);
+    emptyLayout->setContentsMargins(16, 20, 16, 20);
+    emptyLayout->addStretch();
+    auto* emptyTitle = new QLabel(QStringLiteral("暂无可显示的节点"), empty);
+    emptyTitle->setAlignment(Qt::AlignCenter);
+    emptyTitle->setWordWrap(true);
+    emptyLayout->addWidget(emptyTitle);
+    emptyDescription_ = new QLabel(empty);
+    emptyDescription_->setObjectName(QStringLiteral("library_empty_description"));
+    emptyDescription_->setProperty("role", "muted");
+    emptyDescription_->setAlignment(Qt::AlignCenter);
+    emptyDescription_->setWordWrap(true);
+    emptyDescription_->setTextFormat(Qt::PlainText);
+    emptyLayout->addWidget(emptyDescription_);
+    clearSearchButton_ = new QPushButton(QStringLiteral("清除搜索"), empty);
+    clearSearchButton_->setObjectName(QStringLiteral("library_clear_search"));
+    emptyLayout->addWidget(clearSearchButton_, 0, Qt::AlignHCenter);
+    connect(clearSearchButton_, &QPushButton::clicked, searchEdit_, &QLineEdit::clear);
+    emptyLayout->addStretch();
+    resultsStack_->addWidget(empty);
+    layout->addWidget(resultsStack_, 1);
+
+    auto* preview = new QWidget(body);
+    preview->setObjectName(QStringLiteral("library_preview"));
+    auto* previewLayout = new QVBoxLayout(preview);
+    previewLayout->setContentsMargins(0, 10, 0, 0);
+    previewLayout->setSpacing(6);
+    previewTitle_ = new QLabel(QStringLiteral("选择节点查看预览"), preview);
     previewTitle_->setObjectName(QStringLiteral("library_preview_title"));
+    previewTitle_->setTextFormat(Qt::PlainText);
     previewTitle_->setWordWrap(true);
+    previewTitle_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     auto titleFont = previewTitle_->font();
-    titleFont.setBold(true);
+    titleFont.setWeight(QFont::DemiBold);
     previewTitle_->setFont(titleFont);
-    layout->addWidget(previewTitle_);
+    previewLayout->addWidget(previewTitle_);
 
-    previewDescription_ = new QLabel(body);
+    previewDescription_ = new QLabel(preview);
     previewDescription_->setObjectName(QStringLiteral("library_preview_description"));
+    previewDescription_->setProperty("role", "muted");
+    previewDescription_->setTextFormat(Qt::PlainText);
     previewDescription_->setWordWrap(true);
-    layout->addWidget(previewDescription_);
+    previewDescription_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    previewLayout->addWidget(previewDescription_);
 
-    previewType_ = new QLabel(body);
+    previewType_ = new QLabel(preview);
     previewType_->setObjectName(QStringLiteral("library_preview_type"));
-    previewType_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    layout->addWidget(previewType_);
+    previewType_->setProperty("role", "secondary");
+    previewType_->setTextFormat(Qt::PlainText);
+    previewType_->setWordWrap(true);
+    previewType_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    previewType_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    previewLayout->addWidget(previewType_);
 
-    mediaTypeCombo_ = new QComboBox(body);
+    mediaTypeCombo_ = new QComboBox(preview);
     mediaTypeCombo_->setObjectName(QStringLiteral("library_media_type"));
+    mediaTypeCombo_->setAccessibleName(QStringLiteral("通用节点媒体类型"));
     mediaTypeCombo_->addItem(QStringLiteral("先选择媒体类型"), QVariant());
     mediaTypeCombo_->addItem(QStringLiteral("视频"), QStringLiteral("video"));
     mediaTypeCombo_->addItem(QStringLiteral("图像"), QStringLiteral("image"));
     mediaTypeCombo_->addItem(QStringLiteral("音频"), QStringLiteral("audio"));
     mediaTypeCombo_->setVisible(false);
-    layout->addWidget(mediaTypeCombo_);
+    previewLayout->addWidget(mediaTypeCombo_);
 
-    favoriteButton_ = new QPushButton(QStringLiteral("☆ 收藏"), body);
+    previewHint_ = new QLabel(preview);
+    previewHint_->setObjectName(QStringLiteral("library_preview_hint"));
+    previewHint_->setProperty("role", "muted");
+    previewHint_->setWordWrap(true);
+    previewLayout->addWidget(previewHint_);
+    auto* actions = new QHBoxLayout;
+    favoriteButton_ = new QPushButton(QStringLiteral("收藏"), preview);
     favoriteButton_->setObjectName(QStringLiteral("library_favorite"));
-    layout->addWidget(favoriteButton_);
+    favoriteButton_->setCheckable(true);
+    actions->addWidget(favoriteButton_);
+    createButton_ = new QPushButton(theme::icon(theme::Icon::Plus), QStringLiteral("添加到画布"), preview);
+    createButton_->setObjectName(QStringLiteral("library_create"));
+    createButton_->setProperty("role", "primary");
+    actions->addWidget(createButton_, 1);
+    previewLayout->addLayout(actions);
+    layout->addWidget(preview);
     setWidget(body);
 
     entries_ = makeBuiltinEntries();
@@ -249,6 +549,14 @@ NodeLibraryPanel::NodeLibraryPanel(QWidget* parent, QString settingsScope)
     connect(list_, &QListWidget::currentItemChanged, this, &NodeLibraryPanel::currentEntryChanged);
     connect(list_, &QListWidget::itemDoubleClicked, this, &NodeLibraryPanel::createCurrentEntry);
     connect(favoriteButton_, &QPushButton::clicked, this, &NodeLibraryPanel::toggleCurrentFavorite);
+    connect(createButton_, &QPushButton::clicked, this, [this] {
+        requestCreate(selectedKey_, sceneCenter_);
+    });
+    connect(searchEdit_, &QLineEdit::returnPressed, this, [this] {
+        if (list_->count() == 0) return;
+        if (!list_->currentItem()) list_->setCurrentRow(0);
+        list_->setFocus(Qt::ShortcutFocusReason);
+    });
     connect(mediaTypeCombo_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] {
         if (findEntry(selectedKey_)) updatePreview(selectedKey_);
     });
@@ -269,14 +577,14 @@ QVector<NodeLibraryEntry> NodeLibraryPanel::makeBuiltinEntries() const {
         else if (oneOf(key, {"concatMedia", "imageToVideo"})) group = "container";
         else if (key == "start" || key == "output") group = "control";
         else continue; // Old compatibility types stay out of the create catalogue.
-        result.push_back({key, key, chineseLabel(key), englishLabel(key), descriptionFor(key), group, {}, categoryIcon(const_cast<NodeLibraryPanel*>(this), group)});
+        result.push_back({key, key, chineseLabel(key), builtInNodeEnglishLabel(key), descriptionFor(key), group, {}, categoryIcon(group)});
     }
     for (const auto& descriptor : model::NodeCatalog::logicGates()) {
         if (!descriptor.gateType) continue;
         const auto name = QString::fromStdString(model::logicGateName(*descriptor.gateType));
         const auto key = QStringLiteral("gate:") + name;
         result.push_back({key, key, gateLabel(*descriptor.gateType), gateEnglish(*descriptor.gateType), descriptionFor(key), "control",
-                          {{QStringLiteral("gate_type"), name}}, categoryIcon(const_cast<NodeLibraryPanel*>(this), "control")});
+                          {{QStringLiteral("gate_type"), name}}, categoryIcon("control")});
     }
     for (const auto& descriptor : model::NodeCatalog::logicBlocks()) {
         if (!descriptor.blockType || *descriptor.blockType == LogicBlockType::unknown) continue;
@@ -286,7 +594,7 @@ QVector<NodeLibraryEntry> NodeLibraryPanel::makeBuiltinEntries() const {
         const QString english = name == "selectiveLoop" ? QStringLiteral("Selective Loop") : name.left(1).toUpper() + name.mid(1);
         const auto key = QStringLiteral("block:") + name;
         result.push_back({key, key, label, english, descriptionFor(key), "control",
-                          {{QStringLiteral("block_type"), name}}, categoryIcon(const_cast<NodeLibraryPanel*>(this), "control")});
+                          {{QStringLiteral("block_type"), name}}, categoryIcon("control")});
     }
     return result;
 }
@@ -306,17 +614,43 @@ void NodeLibraryPanel::loadSettings() {
     nextSequence_ = qMax<qint64>(1, settings->value(QStringLiteral("nextSequence"), 1).toLongLong());
 }
 
-void NodeLibraryPanel::saveSettings() const {
+void NodeLibraryPanel::saveUsage() const {
     std::unique_ptr<QSettings> settings(createSettings());
     QVariantMap usage;
     for (auto it = usageCounts_.cbegin(); it != usageCounts_.cend(); ++it) usage.insert(it.key(), it.value());
     QVariantMap recent;
     for (auto it = recentSequence_.cbegin(); it != recentSequence_.cend(); ++it) recent.insert(it.key(), QVariant::fromValue<qlonglong>(it.value()));
-    settings->setValue(QStringLiteral("favorites"), favorites_);
     settings->setValue(QStringLiteral("usageCounts"), usage);
     settings->setValue(QStringLiteral("recentSequence"), recent);
     settings->setValue(QStringLiteral("nextSequence"), QVariant::fromValue<qlonglong>(nextSequence_));
     settings->sync();
+}
+
+NodeLibraryPanel::ElementLayout NodeLibraryPanel::elementLayout() const { return elementLayout_; }
+void NodeLibraryPanel::setElementLayout(ElementLayout layout) {
+    const bool traditional = layout == ElementLayout::Traditional;
+    const auto mode = traditional ? QListView::IconMode : QListView::ListMode;
+    if (elementLayout_ == layout && list_->viewMode() == mode) return;
+    elementLayout_ = layout;
+    const int previousScroll = list_->verticalScrollBar()->value();
+    list_->setViewMode(mode);
+    list_->setFlow(traditional ? QListView::LeftToRight : QListView::TopToBottom);
+    list_->setWrapping(traditional);
+    list_->setMovement(QListView::Static);
+    // Both setViewMode and setMovement reset drag/drop flags. Static keeps the
+    // catalogue positions fixed; DragOnly restores copying nodes out to canvas.
+    list_->setDragDropMode(QAbstractItemView::DragOnly);
+    list_->setDefaultDropAction(Qt::CopyAction);
+    list_->setResizeMode(QListView::Adjust);
+    list_->setGridSize({});
+    list_->setUniformItemSizes(!traditional);
+    list_->setWordWrap(false);
+    list_->setSpacing(3);
+    // Keep the model/items, selection, generic-media choice and request identities.
+    list_->doItemsLayout();
+    list_->verticalScrollBar()->setValue(previousScroll);
+    if (auto* current = list_->currentItem()) list_->scrollToItem(current);
+    list_->viewport()->update();
 }
 
 QString NodeLibraryPanel::currentCategory() const { return currentCategory_; }
@@ -333,6 +667,50 @@ QStringList NodeLibraryPanel::visibleEntryKeys() const {
 }
 QString NodeLibraryPanel::selectedEntryKey() const { return selectedKey_; }
 int NodeLibraryPanel::useCount(const QString& key) const { return usageCounts_.value(key, 0); }
+NodeUsageStatistics NodeLibraryPanel::usageStatistics() const {
+    NodeUsageStatistics result;
+    result.hasData = !usageCounts_.isEmpty();
+    for (const auto count : usageCounts_) {
+        if (count <= 0) continue;
+        ++result.nodeTypes;
+        result.totalUses += count;
+    }
+    return result;
+}
+
+bool NodeLibraryPanel::resetUsageCounts() {
+    std::unique_ptr<QSettings> settings(createSettings());
+    settings->setValue(QStringLiteral("usageCounts"), QVariantMap{});
+    settings->sync();
+    if (settings->status() != QSettings::NoError) return false;
+    usageCounts_.clear();
+    refreshSharedPanels(true);
+    return true;
+}
+
+void NodeLibraryPanel::refreshSharedPanels(bool countsChanged) {
+    // Publish to all tabs before rebuilding or emitting signals: a slot can
+    // immediately confirm another creation in a different tab.
+    QList<QPointer<NodeLibraryPanel>> peers;
+    for (auto* widget : QApplication::allWidgets()) {
+        auto* panel = qobject_cast<NodeLibraryPanel*>(widget);
+        if (!panel || panel->settingsScope_ != settingsScope_) continue;
+        if (countsChanged) {
+            panel->usageCounts_ = usageCounts_;
+            panel->recentSequence_ = recentSequence_;
+            panel->nextSequence_ = nextSequence_;
+        } else {
+            panel->favorites_ = favorites_;
+        }
+        peers.append(panel);
+    }
+    for (const auto& panel : peers) {
+        if (!panel) continue;
+        panel->rebuildList();
+        if (countsChanged && panel) emit panel->usageCountsChanged();
+    }
+}
+
 bool NodeLibraryPanel::isFavorite(const QString& key) const { return favorites_.contains(key); }
 void NodeLibraryPanel::setSceneCenter(const QPointF& position) { sceneCenter_ = position; }
 QComboBox* NodeLibraryPanel::categorySelector() const { return categoryCombo_; }
@@ -345,8 +723,10 @@ void NodeLibraryPanel::setFavorite(const QString& key, bool favorite) {
     if (!findEntry(key)) return;
     favorites_.removeAll(key);
     if (favorite) favorites_.prepend(key);
-    saveSettings();
-    rebuildList();
+    std::unique_ptr<QSettings> settings(createSettings());
+    settings->setValue(QStringLiteral("favorites"), favorites_);
+    settings->sync();
+    refreshSharedPanels(false);
 }
 
 void NodeLibraryPanel::setPluginEntries(QVector<NodeLibraryEntry> entries) {
@@ -356,7 +736,7 @@ void NodeLibraryPanel::setPluginEntries(QVector<NodeLibraryEntry> entries) {
         entry.category = QStringLiteral("plugin");
         if (entry.englishLabel.isEmpty()) entry.englishLabel = entry.label;
         if (entry.description.isEmpty()) entry.description = QStringLiteral("插件节点。");
-        if (entry.icon.isNull()) entry.icon = categoryIcon(this, entry.category);
+        if (entry.icon.isNull()) entry.icon = categoryIcon(entry.category);
         entries_.push_back(std::move(entry));
     }
     rebuildList();
@@ -455,6 +835,20 @@ void NodeLibraryPanel::categoryChanged(int index) {
 }
 void NodeLibraryPanel::searchChanged(const QString&) { rebuildList(); }
 
+void NodeLibraryPanel::changeEvent(QEvent* event) {
+    QDockWidget::changeEvent(event);
+    if (event->type() != QEvent::LanguageChange || !list_) return;
+    setListAccessibility(list_);
+    if (currentCategory_ == "plugin") return;
+    const QSignalBlocker blocker(list_);
+    for (int row = 0; row < list_->count(); ++row) {
+        auto* item = list_->item(row);
+        if (const auto* entry = findEntry(item->data(Qt::UserRole).toString())) setEntryText(item, *entry);
+    }
+    updatePreview(selectedKey_);
+    list_->doItemsLayout();
+}
+
 void NodeLibraryPanel::rebuildList() {
     const auto query = searchEdit_->text().trimmed().toLower();
     QVector<const NodeLibraryEntry*> visible;
@@ -476,18 +870,33 @@ void NodeLibraryPanel::rebuildList() {
     });
 
     const QString previousKey = selectedKey_;
+    const int previousScroll = list_->verticalScrollBar()->value();
     bool selectionRestored = false;
+    list_->setUpdatesEnabled(false);
     {
         const QSignalBlocker blocker(list_);
         list_->clear();
         for (const auto* entry : visible) {
-            auto* item = new QListWidgetItem(entry->icon, entry->label + QLatin1Char(' ') + entry->description, list_);
+            auto* item = new QListWidgetItem(entry->icon, QString(), list_);
             item->setData(Qt::UserRole, entry->key);
-            item->setToolTip(QStringLiteral("%1 · %2 (%3)").arg(entry->label, entry->englishLabel, entry->type));
-            item->setSizeHint(QSize(0, 54));
+            item->setData(entryFavoriteRole, favorites_.contains(entry->key));
+            setEntryText(item, *entry);
             if (entry->key == previousKey) { list_->setCurrentItem(item); selectionRestored = true; }
         }
     }
+    list_->verticalScrollBar()->setValue(previousScroll);
+    list_->setUpdatesEnabled(true);
+    resultCount_->setText(QStringLiteral("%1 个节点").arg(visible.size()));
+    resultsStack_->setCurrentIndex(visible.isEmpty() ? 1 : 0);
+    clearSearchButton_->setVisible(!query.isEmpty());
+    if (currentCategory_ == "container" && !containerContext_)
+        emptyDescription_->setText(QStringLiteral("合并媒体与图片合成视频仅在容器工作流中可用。"));
+    else if (!query.isEmpty())
+        emptyDescription_->setText(QStringLiteral("当前分类中没有匹配项。试试其他名称，或清除搜索。"));
+    else if (currentCategory_ == "plugin")
+        emptyDescription_->setText(QStringLiteral("当前没有已启用的插件节点。可在插件管理中启用插件。"));
+    else
+        emptyDescription_->setText(QStringLiteral("当前分类没有可用节点。试试其他分类，或调整可用筛选。"));
     if (!selectionRestored) selectedKey_.clear();
     updatePreview(selectionRestored ? previousKey : QString());
 }
@@ -502,21 +911,38 @@ void NodeLibraryPanel::updatePreview(const QString& key) {
     selectedKey_ = key;
     const auto* entry = findEntry(key);
     const bool selected = entry != nullptr;
-    previewTitle_->setText(selected ? entry->label : QStringLiteral("选择节点查看预览"));
-    previewDescription_->setText(selected ? entry->description : QString());
-    previewType_->setText(selected ? QStringLiteral("%1  ·  %2").arg(entry->englishLabel, entry->type) : QString());
+    const bool generic = selected && isGeneric(*entry);
+    const auto text = selected ? entryText(*entry) : EntryText{QStringLiteral("选择节点查看预览"), {}};
+    previewTitle_->setText(text.label);
+    previewDescription_->setText(text.description);
+    previewDescription_->setVisible(selected);
+    previewType_->setText(selected ? QStringLiteral("%1 · %2\n%3").arg(categoryLabel(entry->category)).arg(entry->englishLabel).arg(entry->type) : QString());
+    previewType_->setVisible(selected);
     favoriteButton_->setEnabled(selected);
-    favoriteButton_->setText(selected && favorites_.contains(key) ? QStringLiteral("★ 已收藏") : QStringLiteral("☆ 收藏"));
-    mediaTypeCombo_->setVisible(selected && isGeneric(*entry));
-    if (!selected || !isGeneric(*entry)) return;
-    const QSignalBlocker blocker(mediaTypeCombo_);
-    if (changed) mediaTypeCombo_->setCurrentIndex(0);
-    auto* items = qobject_cast<QStandardItemModel*>(mediaTypeCombo_->model());
-    const std::array<MediaType, 3> kinds{MediaType::video, MediaType::image, MediaType::audio};
-    for (int i = 0; i < static_cast<int>(kinds.size()); ++i) {
-        const int index = i + 1;
-        if (items) items->item(index)->setEnabled(supportsMedia(*entry, kinds[static_cast<std::size_t>(i)]));
+    favoriteButton_->setChecked(selected && favorites_.contains(key));
+    favoriteButton_->setText(selected && favorites_.contains(key) ? QStringLiteral("已收藏") : QStringLiteral("收藏"));
+    favoriteButton_->setAccessibleName(selected && favorites_.contains(key) ? QStringLiteral("取消收藏当前节点") : QStringLiteral("收藏当前节点"));
+    mediaTypeCombo_->setVisible(generic);
+    if (generic) {
+        const QSignalBlocker blocker(mediaTypeCombo_);
+        if (changed) mediaTypeCombo_->setCurrentIndex(0);
+        auto* items = qobject_cast<QStandardItemModel*>(mediaTypeCombo_->model());
+        const std::array<MediaType, 3> kinds{MediaType::video, MediaType::image, MediaType::audio};
+        for (int i = 0; i < static_cast<int>(kinds.size()); ++i) {
+            const int index = i + 1;
+            if (items) items->item(index)->setEnabled(supportsMedia(*entry, kinds[static_cast<std::size_t>(i)]));
+        }
     }
+    bool ready = selected && allowedInContext(*entry);
+    if (generic) {
+        const auto media = model::mediaTypeFromName(mediaTypeCombo_->currentData().toString().toStdString());
+        ready = ready && media && supportsMedia(*entry, *media);
+    }
+    createButton_->setEnabled(ready);
+    previewHint_->setText(!selected ? QStringLiteral("选择上方节点后，可查看说明并添加到画布。")
+        : !ready ? QStringLiteral("先选择此节点支持的媒体类型。")
+        : QStringLiteral("双击、按 Enter 或拖动到画布添加。"));
+    createButton_->setToolTip(ready ? QStringLiteral("添加到当前画布中心") : previewHint_->text());
 }
 
 void NodeLibraryPanel::currentEntryChanged(QListWidgetItem* current, QListWidgetItem*) {
@@ -538,7 +964,8 @@ void NodeLibraryPanel::recordUse(const QString& key) {
             [](qint64 a, qint64 b) { return a < b; });
         if (oldest != recentSequence_.cend()) recentSequence_.remove(oldest.key());
     }
-    saveSettings();
+    saveUsage();
+    refreshSharedPanels(true);
 }
 
 quint64 NodeLibraryPanel::activeCreationRequestId() const { return activeCreationRequestId_; }
@@ -548,10 +975,7 @@ bool NodeLibraryPanel::confirmCreation(quint64 requestId, bool success) {
     if (it == pendingCreations_.end()) return false;
     const auto key = it.value();
     pendingCreations_.erase(it);
-    if (success) {
-        recordUse(key);
-        rebuildList();
-    }
+    if (success) recordUse(key);
     return true;
 }
 

@@ -412,7 +412,11 @@ void testKeyboardFocusAndModifiers() {
 
 void testActions() {
     GraphCommandStack stack(graphWithNodes(2));
-    assert(stack.actions().size()==7);
+    assert(stack.actions().size()==9);
+    assert(stack.action("probeMode")->isCheckable());
+    assert(stack.action("probeMode")->shortcuts().isEmpty());
+    assert(stack.action("hideLogic")->isCheckable());
+    assert(stack.action("hideLogic")->shortcuts().isEmpty());
     assert(hasShortcut(stack.action("selectAll"),QKeySequence("Ctrl+A")));
     assert(hasShortcut(stack.action("copy"),QKeySequence("Ctrl+C")));
     assert(hasShortcut(stack.action("paste"),QKeySequence("Ctrl+V")));

@@ -54,9 +54,10 @@ int GraphCommandStack::undoDepthLimit() const noexcept {
     return historyLimitForItemCount(static_cast<int>(graph_.nodes.size() + graph_.connections.size()));
 }
 
-void GraphCommandStack::setGraph(const model::PipelineGraph& graph, bool clearHistory) {
+void GraphCommandStack::setGraph(const model::PipelineGraph& graph, bool clearHistory, std::string description) {
     graph_ = graph.deepCopy();
     if (clearHistory) {
+        description_ = std::move(description);
         undo_.clear();
         redo_.clear();
         clipboardNodes_.clear();
@@ -69,6 +70,12 @@ void GraphCommandStack::setGraph(const model::PipelineGraph& graph, bool clearHi
     refreshActions();
 }
 
+void GraphCommandStack::setReadOnly(bool readOnly) {
+    if (readOnly_ == readOnly) return;
+    readOnly_ = readOnly;
+    refreshActions();
+}
+
 void GraphCommandStack::setSelection(QSet<QString> ids) {
     const auto existing = selectableNodeIds(graph_);
     ids.intersect(existing);
@@ -78,8 +85,9 @@ void GraphCommandStack::setSelection(QSet<QString> ids) {
     refreshActions();
 }
 
-bool GraphCommandStack::edit(const std::function<void(model::PipelineGraph&)>& operation) {
-    if (!operation) return false;
+bool GraphCommandStack::edit(const std::function<void(model::PipelineGraph&)>& operation,
+                             std::optional<std::string> description) {
+    if (readOnly_ || !operation) return false;
     const auto historyLimit = static_cast<std::size_t>(undoDepthLimit());
     auto before = graph_.deepCopy();
     try {
@@ -88,9 +96,10 @@ bool GraphCommandStack::edit(const std::function<void(model::PipelineGraph&)>& o
         graph_ = std::move(before);
         throw;
     }
-    if (graph_.toJson() == before.toJson()) return false;
+    if ((!description || *description == description_) && graph_.toJson() == before.toJson()) return false;
 
-    undo_.push_back(std::move(before));
+    undo_.push_back({std::move(before), description_});
+    if (description) description_ = std::move(*description);
     if (undo_.size() > historyLimit) {
         undo_.erase(undo_.begin(), undo_.begin() + static_cast<std::ptrdiff_t>(undo_.size() - historyLimit));
     }
@@ -103,22 +112,18 @@ bool GraphCommandStack::edit(const std::function<void(model::PipelineGraph&)>& o
 }
 
 bool GraphCommandStack::undo() {
-    if (undo_.empty()) return false;
-    redo_.push_back(graph_.deepCopy());
-    graph_ = std::move(undo_.back());
-    undo_.pop_back();
-    selection_.intersect(selectableNodeIds(graph_));
-    emit graphChanged();
-    emit selectionChanged(selection_);
-    refreshActions();
-    return true;
+    return canUndo() && restoreSnapshot(undo_, redo_);
 }
 
 bool GraphCommandStack::redo() {
-    if (redo_.empty()) return false;
-    undo_.push_back(graph_.deepCopy());
-    graph_ = std::move(redo_.back());
-    redo_.pop_back();
+    return canRedo() && restoreSnapshot(redo_, undo_);
+}
+
+bool GraphCommandStack::restoreSnapshot(SnapshotStack& source, SnapshotStack& destination) {
+    destination.push_back({std::move(graph_), std::move(description_)});
+    graph_ = std::move(source.back().graph);
+    description_ = std::move(source.back().description);
+    source.pop_back();
     selection_.intersect(selectableNodeIds(graph_));
     emit graphChanged();
     emit selectionChanged(selection_);
@@ -151,7 +156,7 @@ bool GraphCommandStack::copySelection() {
 }
 
 bool GraphCommandStack::pasteSelection(std::optional<QPointF> targetTopLeft) {
-    if (clipboardNodes_.empty()) return false;
+    if (readOnly_ || clipboardNodes_.empty()) return false;
 
     double minX = clipboardNodes_.front().x;
     double minY = clipboardNodes_.front().y;
@@ -467,7 +472,7 @@ void GraphCommandStack::createActions() {
     const auto add = [this](const QString& id, const QString& label, const QStringList& shortcuts) {
         auto* item = new QAction(label, this);
         item->setObjectName(id);
-        item->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        item->setShortcutContext(Qt::WidgetShortcut);
         QList<QKeySequence> keys;
         for (const auto& key : shortcuts) keys.push_back(QKeySequence(key));
         item->setShortcuts(keys);
@@ -484,6 +489,9 @@ void GraphCommandStack::createActions() {
     auto* undoAction = add(QStringLiteral("undo"), QStringLiteral("撤销"), {QStringLiteral("Ctrl+Z")});
     auto* redoAction = add(QStringLiteral("redo"), QStringLiteral("重做"), {QStringLiteral("Ctrl+Shift+Z"), QStringLiteral("Ctrl+Y")});
     auto* fitAction = add(QStringLiteral("fit"), QStringLiteral("适应画布"), {QStringLiteral("F")});
+    auto* hideLogicAction = add(QStringLiteral("hideLogic"), QStringLiteral("隐藏逻辑部分"), {});
+    hideLogicAction->setCheckable(true);
+    add(QStringLiteral("probeMode"), QStringLiteral("端口探测"), {})->setCheckable(true);
 
     connect(selectAllAction, &QAction::triggered, this, &GraphCommandStack::selectAll);
     connect(copyAction, &QAction::triggered, this, [this] { copySelection(); });
@@ -500,18 +508,87 @@ QAction* GraphCommandStack::action(const QString& name) const { return actions_.
 QList<QAction*> GraphCommandStack::actions() const {
     QList<QAction*> result;
     for (const auto& name : {QStringLiteral("selectAll"), QStringLiteral("copy"), QStringLiteral("paste"),
-                             QStringLiteral("delete"), QStringLiteral("undo"), QStringLiteral("redo"), QStringLiteral("fit")}) {
+                             QStringLiteral("delete"), QStringLiteral("undo"), QStringLiteral("redo"), QStringLiteral("fit"),
+                             QStringLiteral("hideLogic"), QStringLiteral("probeMode")}) {
         if (auto* item = actions_.value(name, nullptr)) result.push_back(item);
     }
     return result;
+}
+
+GraphCommandStack::ShortcutBindings GraphCommandStack::defaultShortcutBindings() {
+    return {
+        {QStringLiteral("selectAll"), {QKeySequence(QStringLiteral("Ctrl+A"))}},
+        {QStringLiteral("copy"), {QKeySequence(QStringLiteral("Ctrl+C"))}},
+        {QStringLiteral("paste"), {QKeySequence(QStringLiteral("Ctrl+V"))}},
+        {QStringLiteral("delete"), {QKeySequence(QStringLiteral("Delete"))}},
+        {QStringLiteral("undo"), {QKeySequence(QStringLiteral("Ctrl+Z"))}},
+        {QStringLiteral("redo"), {QKeySequence(QStringLiteral("Ctrl+Shift+Z")), QKeySequence(QStringLiteral("Ctrl+Y"))}},
+        {QStringLiteral("fit"), {QKeySequence(QStringLiteral("F"))}},
+        {QStringLiteral("hideLogic"), {}},
+        {QStringLiteral("probeMode"), {}}
+    };
+}
+
+QStringList GraphCommandStack::shortcutBindingErrors(const ShortcutBindings& bindings) {
+    auto effective = defaultShortcutBindings();
+    QStringList errors;
+    for (auto it = bindings.cbegin(); it != bindings.cend(); ++it) {
+        if (!effective.contains(it.key())) {
+            errors.push_back(QStringLiteral("未知画布操作：%1").arg(it.key()));
+            continue;
+        }
+        effective[it.key()] = it.value();
+    }
+    QMap<QKeySequence, QString> owners;
+    for (auto it = effective.cbegin(); it != effective.cend(); ++it) {
+        for (const auto& sequence : it.value()) {
+            if (sequence.count() != 1) {
+                errors.push_back(QStringLiteral("%1：请使用修饰键加单个按键；清空可禁用").arg(it.key()));
+                continue;
+            }
+            const auto key = sequence[0].key();
+            if (key == Qt::Key_unknown || key == 0 || key == Qt::Key_Escape ||
+                key == Qt::Key_Control || key == Qt::Key_Shift || key == Qt::Key_Alt ||
+                key == Qt::Key_Meta || key == Qt::Key_AltGr) {
+                errors.push_back(QStringLiteral("%1：快捷键无效，Esc 保留用于取消画布手势").arg(it.key()));
+                continue;
+            }
+            const auto previous = owners.constFind(sequence);
+            if (previous != owners.cend() && *previous != it.key()) {
+                errors.push_back(QStringLiteral("%1 与 %2 的快捷键冲突：%3")
+                                     .arg(*previous, it.key(), sequence.toString(QKeySequence::NativeText)));
+            } else {
+                owners.insert(sequence, it.key());
+            }
+        }
+    }
+    return errors;
+}
+
+GraphCommandStack::ShortcutBindings GraphCommandStack::shortcutBindings() const {
+    ShortcutBindings bindings;
+    for (auto it = actions_.cbegin(); it != actions_.cend(); ++it) bindings.insert(it.key(), it.value()->shortcuts());
+    return bindings;
+}
+
+bool GraphCommandStack::setShortcutBindings(const ShortcutBindings& bindings, QStringList* errors) {
+    const auto problems = shortcutBindingErrors(bindings);
+    if (errors) *errors = problems;
+    if (!problems.isEmpty()) return false;
+    auto effective = defaultShortcutBindings();
+    for (auto it = bindings.cbegin(); it != bindings.cend(); ++it) effective[it.key()] = it.value();
+    for (auto it = effective.cbegin(); it != effective.cend(); ++it) {
+        if (auto* item = action(it.key())) item->setShortcuts(it.value());
+    }
+    return true;
 }
 
 void GraphCommandStack::refreshActions() {
     if (auto* undoAction = action(QStringLiteral("undo"))) undoAction->setEnabled(canUndo());
     if (auto* redoAction = action(QStringLiteral("redo"))) redoAction->setEnabled(canRedo());
     if (auto* copyAction = action(QStringLiteral("copy"))) copyAction->setEnabled(!selection_.isEmpty());
-    if (auto* pasteAction = action(QStringLiteral("paste"))) pasteAction->setEnabled(!clipboardNodes_.empty());
-    if (auto* deleteAction = action(QStringLiteral("delete"))) deleteAction->setEnabled(!selection_.isEmpty());
+    if (auto* pasteAction = action(QStringLiteral("paste"))) pasteAction->setEnabled(!readOnly_ && !clipboardNodes_.empty());
+    if (auto* deleteAction = action(QStringLiteral("delete"))) deleteAction->setEnabled(!readOnly_ && !selection_.isEmpty());
     if (auto* selectAction = action(QStringLiteral("selectAll"))) selectAction->setEnabled(!graph_.nodes.empty());
 }
 

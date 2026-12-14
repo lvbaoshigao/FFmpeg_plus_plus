@@ -1,0 +1,678 @@
+#include "task_queue.h"
+#include "task_queue_worker.h"
+#include "runtime_install.h"
+#include "editor_workspace.h"
+#include "editor_window.h"
+#include "project_media.h"
+#include "general_settings.h"
+#include <QApplication>
+#include <QCheckBox>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QFrame>
+#include <QFutureWatcher>
+#include <QGridLayout>
+#include <QDynamicPropertyChangeEvent>
+#include <QHeaderView>
+#include <QLabel>
+#include <QPointer>
+#include <QPushButton>
+#include <QSaveFile>
+#include <QSettings>
+#include <QSignalBlocker>
+#include <QSpinBox>
+#include <QStandardPaths>
+#include <QStyle>
+#include <QSystemTrayIcon>
+#include <QTableWidget>
+#include <QTimer>
+#include <QUrl>
+#include <QVBoxLayout>
+#include <QUuid>
+#include <QtConcurrent/QtConcurrentRun>
+#include <algorithm>
+#include <map>
+#include <set>
+#include <stdexcept>
+
+namespace ffmpegpp::app {
+namespace {
+using Json = model::Json;
+bool live(TaskStatus s) { return s == TaskStatus::running || s == TaskStatus::cancelling; }
+bool finished(TaskStatus s) { return s == TaskStatus::completed || s == TaskStatus::failed || s == TaskStatus::cancelled; }
+QString qs(const std::string& s) { return QString::fromStdString(s); }
+QString pathKey(const QString& path) {
+    const QFileInfo info(path); const auto dir = QFileInfo(info.absolutePath()).canonicalFilePath();
+    auto normalized = QDir::cleanPath(dir.isEmpty() ? info.absoluteFilePath() : QDir(dir).filePath(info.fileName()));
+#ifdef Q_OS_WIN
+    normalized = normalized.toCaseFolded();
+#endif
+    return normalized;
+}
+void setFinalOutput(TaskPlan& plan, const QString& target) {
+    // Input and output may initially have the same spelling (output name=keep).
+    // Rewrite output positions only; never redirect an input or an arbitrary arg.
+    for (auto& step : plan.steps) {
+        auto& output = step.params.at("output");
+        if (output != plan.outputPath.toStdString()) continue;
+        output = target.toStdString();
+        if (step.action == QStringLiteral("_ffmpeg")) {
+            auto& args = step.params.at("args");
+            if (!args.is_array() || args.empty() || args.back() != plan.outputPath.toStdString())
+                throw std::runtime_error("FFmpeg 输出位置无效");
+            args.back() = target.toStdString();
+        }
+    }
+    plan.outputPath = target;
+}
+void reserveOutput(TaskPlan& plan, std::set<QString>& reserved) {
+    const QFileInfo original(plan.outputPath); auto candidate = original.absoluteFilePath(); int counter = 1;
+    while (reserved.contains(pathKey(candidate)) || QFileInfo::exists(candidate) || QFileInfo(candidate).isSymLink()) {
+        if (++counter > 100000) throw std::runtime_error("输出路径冲突过多，请修改输出名称");
+        candidate = original.dir().filePath(original.completeBaseName()+QStringLiteral("_%1").arg(counter)+'.'+original.suffix());
+    }
+    setFinalOutput(plan,candidate); reserved.insert(pathKey(candidate));
+}
+Json runtimeJson(const RuntimeSettings& s) {
+    return {{"ffmpeg",s.ffmpegPath.toStdString()},{"ffprobe",s.ffprobePath.toStdString()},
+        {"output",s.defaultOutputDir.toStdString()},{"temp",s.intermediateDir.toStdString()},{"probe_threads",s.probeThreads}};
+}
+RuntimeSettings parseRuntime(const Json& j) {
+    RuntimeSettings value {qs(j.value("ffmpeg",std::string())),qs(j.value("ffprobe",std::string())),qs(j.value("output",std::string())),
+        qs(j.value("temp",std::string())),std::clamp(j.value("probe_threads",1),1,8)};
+    for (const auto& path : {value.ffmpegPath,value.ffprobePath,value.defaultOutputDir,value.intermediateDir})
+        if (path.contains(QChar::Null) || path.contains('\n') || path.contains('\r')) throw std::runtime_error("运行路径无效");
+    return value;
+}
+Json planSteps(const TaskPlan& plan) {
+    Json steps = Json::array();
+    for (const auto& step : plan.steps)
+        steps.push_back({{"action",step.action.toStdString()},{"params",step.params},{"node",step.nodeId.toStdString()}});
+    return steps;
+}
+bool reservedVariant(const QString& original, const QString& candidate) {
+    const QFileInfo base(original), actual(candidate);
+    if (!actual.isAbsolute() || QDir::cleanPath(candidate) != candidate || base.absolutePath() != actual.absolutePath() || base.suffix() != actual.suffix()) return false;
+    if (original == candidate) return true;
+    const auto prefix = base.completeBaseName()+QLatin1Char('_');
+    if (!actual.completeBaseName().startsWith(prefix)) return false;
+    const auto suffix = actual.completeBaseName().mid(prefix.size()); bool ok = false; const auto count = suffix.toInt(&ok);
+    return ok && count>=2 && count<=100000 && suffix == QString::number(count);
+}
+Json taskJson(const QueueTask& t) {
+    const auto steps = planSteps(t.plan);
+    return {{"id",t.id.toStdString()},{"input",t.plan.inputPath.toStdString()},{"output",t.plan.outputPath.toStdString()},
+        {"label",t.plan.label.toStdString()},{"steps",steps},{"runtime",runtimeJson(t.plan.runtime)},
+        {"graph",t.plan.sourceGraph},{"output_node",t.plan.outputNodeId.toStdString()},
+        {"status",static_cast<int>(t.status)},{"error",t.error.toStdString()},{"completed_steps",t.completedSteps},
+        {"output_bytes",t.outputBytes},{"created",t.createdAt.toString(Qt::ISODateWithMs).toStdString()},
+        {"finished",t.finishedAt.toString(Qt::ISODateWithMs).toStdString()}};
+}
+QueueTask parseTask(const Json& j) {
+    QueueTask t; t.id = qs(j.at("id").get<std::string>());
+    if (t.id.isEmpty() || t.id.size()>128) throw std::runtime_error("任务身份无效");
+    t.plan.inputPath = qs(j.at("input").get<std::string>()); t.plan.outputPath = qs(j.at("output").get<std::string>());
+    for (const auto& path : {t.plan.inputPath,t.plan.outputPath})
+        if (path.isEmpty() || !QFileInfo(path).isAbsolute() || path.contains(QChar::Null) || path.contains('\n') || path.contains('\r'))
+            throw std::runtime_error("任务路径无效");
+    if (pathKey(t.plan.inputPath) == pathKey(t.plan.outputPath)) throw std::runtime_error("任务输出覆盖源文件");
+    t.plan.label = qs(j.at("label").get<std::string>()); t.plan.runtime = parseRuntime(j.at("runtime"));
+    const auto& status = j.at("status");
+    if (!status.is_number_integer() || status < 0 || status > static_cast<int>(TaskStatus::cancelled))
+        throw std::runtime_error("任务状态无效");
+    t.status = static_cast<TaskStatus>(status.get<int>()); t.error = qs(j.value("error",std::string()));
+    const auto graph = j.find("graph");
+    if (graph == j.end() || graph->is_null()) {
+        // Old histories contained executable requests without their source graph.
+        // Keep useful records, but never execute those untrusted requests/argv.
+        t.executable = false;
+        if (!finished(t.status)) t.status = TaskStatus::failed;
+        t.error = QStringLiteral("旧任务缺少可验证的图，请从编辑器重新入队");
+    } else {
+        try {
+            if (!graph->is_object()) throw std::runtime_error("持久化图无效");
+            const auto outputNode = qs(j.at("output_node").get<std::string>());
+            const auto compiled = compileTaskGraph(model::PipelineGraph::fromJson(*graph),t.plan.inputPath,t.plan.runtime);
+            if (!compiled.ok()) throw std::runtime_error("持久化图不能安全编译");
+            const auto selected = std::find_if(compiled.plans.begin(),compiled.plans.end(),[&](const auto& plan){return plan.outputNodeId == outputNode;});
+            if (selected == compiled.plans.end() || !reservedVariant(selected->outputPath,t.plan.outputPath))
+                throw std::runtime_error("持久化输出不属于图的输出计划");
+            auto verified = *selected; setFinalOutput(verified,t.plan.outputPath);
+            if (planSteps(verified) != j.at("steps")) throw std::runtime_error("持久化动作或参数与图不匹配");
+            // A history file is not authority to select an arbitrary executable.
+            // Use the current saved tool selection after process restart; live/pending
+            // tasks in this process retain their original pinned absolute paths.
+            const auto trusted = resolvedRuntimePaths(loadRuntimeSettings());
+            verified.runtime.ffmpegPath = trusted.ffmpeg; verified.runtime.ffprobePath = trusted.ffprobe;
+            for (const auto& tool : {trusted.ffmpeg,trusted.ffprobe}) (void)retainManagedRuntimePath(tool);
+            t.plan = std::move(verified);
+        } catch (const std::exception& e) {
+            // An obsolete or mismatched plan is display-only. Never trust its
+            // recorded actions, and keep independently verified siblings usable.
+            t.executable = false;
+            t.status = TaskStatus::failed;
+            t.error = QStringLiteral("任务方案无法验证，请重新入队：%1").arg(QString::fromUtf8(e.what()));
+        }
+    }
+    t.completedSteps = std::clamp(j.value("completed_steps",0),0,static_cast<int>(t.plan.steps.size()));
+    t.outputBytes = std::max<qint64>(0,j.value("output_bytes",qint64(0)));
+    t.createdAt = QDateTime::fromString(qs(j.value("created",std::string())),Qt::ISODateWithMs);
+    t.finishedAt = QDateTime::fromString(qs(j.value("finished",std::string())),Qt::ISODateWithMs);
+    if (live(t.status)) { t.status = TaskStatus::failed; t.error = QStringLiteral("上次运行被中断，请检查输出后重试"); t.finishedAt = QDateTime::currentDateTimeUtc(); }
+    return t;
+}
+// Persist the staged additions before publishing them to observers. An I/O
+// failure must leave the visible queue and the previous file unchanged.
+QString writeHistory(const QString& path, const QVector<QueueTask>& tasks, const QVector<QueueTask>& added = {}) {
+    try {
+        if (!QDir().mkpath(QFileInfo(path).absolutePath())) throw std::runtime_error("无法创建任务历史目录");
+        Json entries = Json::array();
+        for (const auto& task : tasks) entries.push_back(taskJson(task));
+        for (const auto& task : added) entries.push_back(taskJson(task));
+        const auto text = Json{{"version", 1}, {"tasks", std::move(entries)}}.dump();
+        if (text.size() > 32 * 1024 * 1024) throw std::runtime_error("任务历史超过 32 MiB，请先清理已结束任务");
+        const auto length = static_cast<qint64>(text.size());
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write(text.data(), length) != length || !file.commit())
+            throw std::runtime_error(file.errorString().toStdString());
+        return {};
+    } catch (const std::exception& e) {
+        return QStringLiteral("任务历史保存失败：%1").arg(QString::fromUtf8(e.what()));
+    }
+}
+QLabel* label(const QString& text, QWidget* parent, const QString& object = {}) {
+    auto* w = new QLabel(text,parent); w->setObjectName(object); w->setTextFormat(Qt::PlainText); w->setWordWrap(true);
+    w->setMinimumWidth(0); w->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred); return w;
+}
+class QueuePage final : public QFrame {
+public:
+    explicit QueuePage(QWidget* parent) : QFrame(parent) {
+        if (qApp) qApp->installEventFilter(this);
+    }
+    void setupEnqueue(QPushButton* button, TaskQueue* queue, EditorWorkspace* editor, QLabel* status) {
+        enqueue_ = button;
+        connect(button, &QPushButton::clicked, this, [this, queue, status] {
+            if (!editor_) return;
+            QString error;
+            if (queue->enqueueCurrentSource(editor_, &error).isEmpty()) status->setText(error);
+        });
+        if (auto* host = editor ? qobject_cast<EditorWindow*>(editor->window()) : nullptr) {
+            connect(host, &EditorWindow::activeEditorChanged, this, &QueuePage::bindEditor);
+            bindEditor(host->activeEditor());
+        } else {
+            bindEditor(editor);
+        }
+    }
+    void retranslate() {
+        translateWidgetTree(this);
+        auto* empty = findChild<QLabel*>("task_queue_empty");
+        auto* table = findChild<QTableWidget*>("task_queue_table");
+        if (!empty || !table) return;
+        empty->setText(applicationLanguage().startsWith("en")
+            ? QStringLiteral("No tasks yet. Save a media plan and add it to the queue, then choose Start all.")
+            : QStringLiteral("尚未添加任务。先在项目中保存方案并加入队列，再选择“全部开始”。"));
+        table->setHorizontalHeaderLabels({localize(QStringLiteral("任务")), localize(QStringLiteral("状态")),
+            localize(QStringLiteral("步骤")), localize(QStringLiteral("输出")), localize(QStringLiteral("详情"))});
+        for (int row = 0; row < table->rowCount(); ++row) {
+            auto* item = table->item(row, 1);
+            if (!item) continue;
+            const auto status = localize(item->data(Qt::UserRole).toString());
+            item->setText(status);
+            item->setToolTip(status);
+        }
+    }
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (watched == qApp && event->type() == QEvent::DynamicPropertyChange &&
+            static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName() == general_settings::revisionProperty)
+            retranslate();
+        return QFrame::eventFilter(watched, event);
+    }
+private:
+    void bindEditor(EditorWorkspace* editor) {
+        disconnect(documentConnection_);
+        disconnect(destroyedConnection_);
+        editor_ = editor;
+        if (editor_) {
+            documentConnection_ = connect(editor_, &EditorWorkspace::documentChanged, this, &QueuePage::updateEnqueue);
+            destroyedConnection_ = connect(editor_, &QObject::destroyed, this, [this] { enqueue_->setEnabled(false); });
+        }
+        updateEnqueue();
+    }
+    void updateEnqueue() {
+        enqueue_->setEnabled(editor_ && !editor_->busy() && !editor_->sourcePath().isEmpty());
+    }
+    QPushButton* enqueue_ = nullptr;
+    QPointer<EditorWorkspace> editor_;
+    QMetaObject::Connection documentConnection_;
+    QMetaObject::Connection destroyedConnection_;
+};
+} // namespace
+
+int effectiveTaskConcurrency(int requested) noexcept { return requested <= 0 ? 4 : std::clamp(requested,1,8); }
+TaskSettings loadTaskSettings(QSettings& s) {
+    bool ok = false; const auto count = s.value(QLatin1String(task_keys::maxConcurrentTasks),1).toInt(&ok);
+    return {ok ? std::clamp(count,0,8) : 1,s.value(QLatin1String(task_keys::enableSystemNotification),false).toBool()};
+}
+TaskSettings loadTaskSettings() { QSettings s; return loadTaskSettings(s); }
+bool saveTaskSettings(const TaskSettings& s, QSettings& storage, QString* error) {
+    if (error) error->clear();
+    storage.setValue(QLatin1String(task_keys::maxConcurrentTasks),std::clamp(s.maxConcurrentTasks,0,8));
+    storage.setValue(QLatin1String(task_keys::enableSystemNotification),s.enableSystemNotification); storage.sync();
+    if (storage.status() == QSettings::NoError) return true;
+    if (error) *error = QStringLiteral("无法保存任务设置，请检查配置目录权限");
+    return false;
+}
+bool saveTaskSettings(const TaskSettings& s, QString* error) { QSettings storage; return saveTaskSettings(s,storage,error); }
+QString taskStatusText(TaskStatus s) {
+    switch (s) {
+    case TaskStatus::pending: return QStringLiteral("等待开始"); case TaskStatus::running: return QStringLiteral("处理中");
+    case TaskStatus::cancelling: return QStringLiteral("正在取消"); case TaskStatus::completed: return QStringLiteral("已完成");
+    case TaskStatus::failed: return QStringLiteral("失败"); case TaskStatus::cancelled: return QStringLiteral("已取消");
+    }
+    return {};
+}
+struct TaskQueue::Impl {
+    struct Running {
+        std::shared_ptr<task_detail::RunState> state;
+        QFutureWatcher<task_detail::RunResult>* watcher = nullptr;
+        std::uint64_t session = 0;
+        bool uncertain = false;
+    };
+    std::shared_ptr<backend::CAbiBackend> backend;
+    QVector<QueueTask> tasks;
+    std::map<QString,Running> running;
+    // Only pending tasks selected by an explicit Start all can be dispatched.
+    std::set<QString> scheduled;
+    TaskSettings settings = loadTaskSettings();
+    QString historyPath;
+    QString lastError;
+    // A failed load must keep blocking writes even if another operation changes lastError.
+    QString historyReadError;
+    QString persist(const QVector<QueueTask>& snapshot, const QVector<QueueTask>& added = {}) const {
+        if (!historyReadError.isEmpty()) return historyReadError;
+        return writeHistory(historyPath, snapshot, added);
+    }
+    bool commit(TaskQueue& queue, QVector<QueueTask>& staged, const QString& unschedule = {}) {
+        const auto failure = persist(staged);
+        if (!failure.isEmpty()) {
+            lastError = failure;
+            emit queue.message(failure);
+            return false;
+        }
+        if (!unschedule.isEmpty()) scheduled.erase(unschedule);
+        tasks.swap(staged);
+        emit queue.tasksChanged();
+        return true;
+    }
+    qsizetype rowFor(const QString& id) const {
+        const auto it = std::ranges::find(tasks, id, &QueueTask::id);
+        return it == tasks.cend() ? -1 : it - tasks.cbegin();
+    }
+    void cancelRunning(QueueTask& task) {
+        const auto run = running.find(task.id);
+        if (run != running.end()) run->second.state->cancel();
+        task.status = TaskStatus::cancelling;
+    }
+    static void cancelPending(QueueTask& task, const QDateTime& now) {
+        task.status = TaskStatus::cancelled;
+        task.finishedAt = now;
+        task.error = QStringLiteral("任务已取消");
+    }
+    bool scheduling = false;
+    bool presentation = true;
+    QSystemTrayIcon* tray = nullptr;
+    QTimer* progress = nullptr;
+};
+TaskQueue::TaskQueue(EditorWorkspace* editor, QObject* parent)
+    : TaskQueue(editor ? editor->runtimeBackend() : std::shared_ptr<backend::CAbiBackend>(),{},parent) {}
+TaskQueue::TaskQueue(std::shared_ptr<backend::CAbiBackend> backend, QString historyPath, QObject* parent)
+    : QObject(parent),impl_(std::make_unique<Impl>()) {
+    qRegisterMetaType<TaskStatus>(); setObjectName(QStringLiteral("task_queue_service")); impl_->backend = std::move(backend);
+    impl_->historyPath = historyPath.isEmpty() ? QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath(QStringLiteral("task_queue.json")) : std::move(historyPath);
+    QFile file(impl_->historyPath);
+    if (file.exists() || QFileInfo(file).isSymLink()) {
+        try {
+            if (!file.open(QIODevice::ReadOnly) || file.size()>32*1024*1024) throw std::runtime_error("任务历史无法读取或超过 32 MiB");
+            const auto bytes = file.readAll();
+            if (file.error() != QFile::NoError || bytes.size() != file.size()) throw std::runtime_error("任务历史读取不完整");
+            const auto j = Json::parse(bytes.constData(), bytes.constData()+bytes.size());
+            if (!j.is_object() || !j.at("version").is_number_integer() || j.at("version") != 1 ||
+                !j.at("tasks").is_array() || j.at("tasks").size() > 1000) throw std::runtime_error("任务历史格式不支持");
+            std::map<QString, qsizetype> rows;
+            int skipped = 0;
+            QString firstError;
+            const auto skip = [&](const QString& error) {
+                if (++skipped == 1) firstError = error;
+            };
+            for (const auto& item : j.at("tasks")) {
+                try {
+                    auto task = parseTask(item);
+                    const auto [row, inserted] = rows.try_emplace(task.id, impl_->tasks.size());
+                    if (inserted) {
+                        impl_->tasks.push_back(std::move(task));
+                    } else {
+                        // Keep the first position, but never let a display-only row hide a verified plan.
+                        auto& existing = impl_->tasks[row->second];
+                        if (!existing.executable && task.executable) existing = std::move(task);
+                        skip(QStringLiteral("任务历史身份重复"));
+                    }
+                } catch (const std::exception& e) {
+                    skip(QString::fromUtf8(e.what()));
+                }
+            }
+            if (skipped) {
+                impl_->lastError = QStringLiteral("已跳过 %1 条无效任务历史，首个错误：%2").arg(skipped).arg(firstError);
+                if (impl_->tasks.isEmpty()) impl_->historyReadError = impl_->lastError;
+            }
+        } catch (const std::exception& e) {
+            impl_->historyReadError = QStringLiteral("无法恢复任务历史：%1").arg(QString::fromUtf8(e.what()));
+        }
+        if (!impl_->historyReadError.isEmpty()) {
+            impl_->historyReadError += QStringLiteral("。为保护原文件，已暂停保存和入队，请修复任务历史后重启。");
+            impl_->lastError = impl_->historyReadError;
+        }
+    }
+    impl_->progress = new QTimer(this); impl_->progress->setInterval(100);
+    connect(impl_->progress,&QTimer::timeout,this,[this] {
+        bool changed = false;
+        for (auto& task : impl_->tasks) {
+            const auto i = impl_->running.find(task.id); if (i==impl_->running.end()) continue;
+            const auto completed = i->second.state->completed.load();
+            const std::scoped_lock lock(i->second.state->mutex); const auto request = i->second.state->requestId;
+            if (task.completedSteps != completed || task.activeRequestId != request) { task.completedSteps=completed; task.activeRequestId=request; changed=true; }
+        }
+        if (changed) emit tasksChanged();
+    }); impl_->progress->start();
+}
+TaskQueue::~TaskQueue() {
+    impl_->scheduling = false;
+    for (const auto& [id,run] : impl_->running) { Q_UNUSED(id); run.state->cancel(); }
+    // Transitions are persisted as they occur. Closing alone must not rewrite a damaged file.
+}
+const QVector<QueueTask>& TaskQueue::tasks() const noexcept { return impl_->tasks; }
+TaskSettings TaskQueue::settings() const noexcept { return impl_->settings; }
+int TaskQueue::activeCount() const noexcept { return static_cast<int>(impl_->running.size()); }
+int TaskQueue::concurrencyLimit() const noexcept { return effectiveTaskConcurrency(impl_->settings.maxConcurrentTasks); }
+bool TaskQueue::isScheduling() const noexcept { return impl_->scheduling; }
+QString TaskQueue::lastError() const { return impl_->lastError; }
+QString TaskQueue::historyPath() const { return impl_->historyPath; }
+std::shared_ptr<backend::CAbiBackend> TaskQueue::runtimeBackend() const { return impl_->backend; }
+bool TaskQueue::setSettings(const TaskSettings& settings, QString* error) {
+    const TaskSettings normalized {std::clamp(settings.maxConcurrentTasks,0,8),settings.enableSystemNotification};
+    if (!saveTaskSettings(normalized,error)) return false;
+    const bool changed = impl_->settings != normalized; impl_->settings = normalized;
+    if (!normalized.enableSystemNotification && impl_->tray) impl_->tray->hide();
+    if (changed) emit settingsChanged();
+    schedule();
+    return true;
+}
+QStringList TaskQueue::enqueueCurrentSource(EditorWorkspace* editor, QString* error) {
+    if (error) error->clear();
+    if (!editor || editor->runtimeBackend() != impl_->backend) { const auto text = QStringLiteral("任务队列必须使用当前编辑器共享的原生后端"); if(error)*error=text; emit message(text); return {}; }
+    const auto mediaError = projectMediaQueueError(editor);
+    if (!mediaError.isEmpty()) { if (error) *error = mediaError; emit message(mediaError); return {}; }
+    const auto errors = editor->taskValidationErrors();
+    if (!errors.isEmpty()) { if (error) *error=errors.join('\n'); emit message(errors.join('\n')); return {}; }
+    return enqueueGraph(editor->commands()->graph(),editor->sourcePath(),error);
+}
+QStringList TaskQueue::enqueueGraph(const model::PipelineGraph& graph, const QString& inputPath, QString* error) {
+    if (error) error->clear();
+    const auto compiled = compileTaskGraph(graph,inputPath,loadRuntimeSettings());
+    if (!compiled.ok()) { impl_->lastError=compiled.errors.join('\n'); if(error)*error=impl_->lastError; emit message(impl_->lastError); return {}; }
+    if (impl_->tasks.size()+compiled.plans.size()>1000) { impl_->lastError=QStringLiteral("队列最多保留 1000 项，请先清理已结束任务"); if(error)*error=impl_->lastError; emit message(impl_->lastError); return {}; }
+    std::set<QString> reserved {pathKey(inputPath)};
+    for (const auto& t : impl_->tasks) { reserved.insert(pathKey(t.plan.outputPath)); reserved.insert(pathKey(t.plan.inputPath)); }
+    QStringList ids; QVector<QueueTask> added;
+    try {
+        for (auto plan : compiled.plans) {
+            reserveOutput(plan,reserved); QueueTask task; task.id=QUuid::createUuid().toString(QUuid::WithoutBraces);
+            task.plan=std::move(plan); task.createdAt=QDateTime::currentDateTimeUtc(); ids << task.id; added.push_back(std::move(task)); }
+    } catch (const std::exception& e) { impl_->lastError=QString::fromUtf8(e.what()); if(error)*error=impl_->lastError; emit message(impl_->lastError); return {}; }
+    impl_->lastError = impl_->persist(impl_->tasks, added);
+    if (!impl_->lastError.isEmpty()) {
+        if (error) *error = impl_->lastError;
+        emit message(impl_->lastError);
+        return {};
+    }
+    impl_->tasks += added;
+    emit tasksChanged();
+    emit message(QStringLiteral("已加入 %1 个任务").arg(ids.size())); return ids;
+}
+void TaskQueue::startAll() {
+    const auto session = impl_->backend ? impl_->backend->sessionGeneration() : 0;
+    bool uncertain = false;
+    for (auto i=impl_->running.begin(); i!=impl_->running.end();) {
+        if (!i->second.uncertain) { ++i; continue; }
+        if (session != i->second.session) i=impl_->running.erase(i);
+        else { uncertain=true; ++i; }
+    }
+    if (uncertain) { emit message(QStringLiteral("后端上次请求的终态尚未确认，请先恢复后端会话再启动队列")); return; }
+    for (const auto& task : impl_->tasks)
+        if (task.status == TaskStatus::pending && task.executable) impl_->scheduled.insert(task.id);
+    impl_->scheduling = true; schedule(); emit tasksChanged();
+}
+void TaskQueue::stopAll() {
+    const bool wasScheduling = impl_->scheduling;
+    impl_->scheduling = false;
+    impl_->scheduled.clear();
+    // Issued worker cancellations cannot be rolled back. Keep them visible even
+    // when saving the pending cancellations fails, and never dispatch more work.
+    bool runningChanged = false;
+    bool hasPending = false;
+    for (auto& task : impl_->tasks) {
+        if (task.status == TaskStatus::running) {
+            impl_->cancelRunning(task);
+            runningChanged = true;
+        } else if (task.status == TaskStatus::pending) {
+            hasPending = true;
+        }
+    }
+    if (hasPending) {
+        auto staged = impl_->tasks;
+        const auto now = QDateTime::currentDateTimeUtc();
+        for (auto& task : staged)
+            if (task.status == TaskStatus::pending) Impl::cancelPending(task, now);
+        if (impl_->commit(*this, staged)) return;
+    } else if (runningChanged) {
+        saveHistory();
+    }
+    if (runningChanged || wasScheduling) emit tasksChanged();
+}
+bool TaskQueue::cancelTask(const QString& id) {
+    const auto row = impl_->rowFor(id);
+    if (row < 0 || finished(impl_->tasks.at(row).status)) return false;
+    if (impl_->tasks.at(row).status == TaskStatus::pending) {
+        auto staged = impl_->tasks;
+        Impl::cancelPending(staged[row], QDateTime::currentDateTimeUtc());
+        return impl_->commit(*this, staged, id);
+    }
+    if (impl_->tasks.at(row).status == TaskStatus::cancelling) return true;
+    impl_->cancelRunning(impl_->tasks[row]);
+    saveHistory();
+    emit tasksChanged();
+    return true;
+}
+bool TaskQueue::retryTask(const QString& id) {
+    const auto row = impl_->rowFor(id);
+    if (row < 0 || impl_->running.contains(id)) return false;
+    const auto& task = impl_->tasks.at(row);
+    if (task.status != TaskStatus::failed && task.status != TaskStatus::cancelled) return false;
+    if (!task.executable) { emit message(QStringLiteral("该历史任务不可执行，请从编辑器重新入队")); return false; }
+    if (QFileInfo::exists(task.plan.outputPath) || QFileInfo(task.plan.outputPath).isSymLink()) { emit message(QStringLiteral("重试的输出路径已存在，请重新入队")); return false; }
+    auto staged = impl_->tasks;
+    auto& pending = staged[row];
+    pending.status = TaskStatus::pending;
+    pending.error.clear();
+    pending.completedSteps = 0;
+    pending.outputBytes = 0;
+    pending.finishedAt = {};
+    return impl_->commit(*this, staged);
+}
+bool TaskQueue::removeTask(const QString& id) {
+    const auto row = impl_->rowFor(id);
+    if (row < 0 || live(impl_->tasks.at(row).status) || impl_->running.contains(id)) return false;
+    auto staged = impl_->tasks;
+    staged.removeAt(row);
+    return impl_->commit(*this, staged, id);
+}
+void TaskQueue::clearFinished() {
+    auto staged = impl_->tasks;
+    if (staged.removeIf([&](const auto& task) { return finished(task.status) && !impl_->running.contains(task.id); }))
+        impl_->commit(*this, staged);
+}
+bool TaskQueue::saveHistory(QString* error) {
+    const auto failure = impl_->persist(impl_->tasks);
+    if (error) *error = failure;
+    if (failure.isEmpty()) return true;
+    impl_->lastError = failure;
+    emit message(failure);
+    return false;
+}
+void TaskQueue::schedule() {
+    if (!impl_->scheduling) return;
+    while (impl_->scheduling && activeCount() < concurrencyLimit() && !impl_->scheduled.empty()) {
+        auto task = std::find_if(impl_->tasks.begin(), impl_->tasks.end(), [this](const auto& t) {
+            return t.status == TaskStatus::pending && impl_->scheduled.contains(t.id);
+        });
+        if (task == impl_->tasks.end()) { impl_->scheduled.clear(); break; }
+        impl_->scheduled.erase(task->id);
+        const auto id=task->id; const auto plan=task->plan; auto state=std::make_shared<task_detail::RunState>();
+        auto* watcher=new QFutureWatcher<task_detail::RunResult>(this);
+        impl_->running.emplace(id,Impl::Running{state,watcher,impl_->backend ? impl_->backend->sessionGeneration() : 0,false});
+        task->status=TaskStatus::running; task->error.clear(); task->completedSteps=0;
+        connect(watcher,&QFutureWatcher<task_detail::RunResult>::finished,this,[this,watcher,id,state] {
+            const auto result=watcher->result(); watcher->deleteLater();
+            auto run=impl_->running.find(id); if (run==impl_->running.end() || run->second.state!=state) return;
+            if (result.terminal) impl_->running.erase(run);
+            else { run->second.uncertain=true; run->second.watcher=nullptr;
+                run->second.session=impl_->backend ? impl_->backend->sessionGeneration() : 0; impl_->scheduling=false; }
+            auto task=std::find_if(impl_->tasks.begin(),impl_->tasks.end(),[&](const auto& t){return t.id==id;});
+            if (task!=impl_->tasks.end()) {
+                task->status=state->cancelled.load() && result.terminal && result.status!=TaskStatus::completed ? TaskStatus::cancelled : result.status;
+                task->error=result.error; task->outputBytes=result.bytes; task->activeRequestId.clear(); task->completedSteps=state->completed.load();
+                task->finishedAt=QDateTime::currentDateTimeUtc(); const auto snapshot=*task;
+                saveHistory(); emit tasksChanged(); emit taskFinished(id,snapshot.status); notifyFinished(snapshot);
+            }
+            schedule();
+        });
+        const auto sharedBackend=impl_->backend;
+        const auto runId=id+'-'+QUuid::createUuid().toString(QUuid::WithoutBraces);
+        watcher->setFuture(QtConcurrent::run(&task_detail::workerPool(),[plan,runId,sharedBackend,state]{return task_detail::executeTask(plan,runId,sharedBackend,state);}));
+        saveHistory(); emit tasksChanged();
+    }
+    if (impl_->running.empty() && impl_->scheduled.empty()) impl_->scheduling = false;
+}
+void TaskQueue::setSystemNotificationPresentationEnabled(bool enabled) { impl_->presentation=enabled; if (!enabled && impl_->tray) impl_->tray->hide(); }
+bool TaskQueue::systemNotificationAvailable() { return QSystemTrayIcon::isSystemTrayAvailable() && QSystemTrayIcon::supportsMessages(); }
+void TaskQueue::notifyFinished(const QueueTask& task) {
+    if (!impl_->settings.enableSystemNotification || (task.status!=TaskStatus::completed && task.status!=TaskStatus::failed)) return;
+    const bool success=task.status==TaskStatus::completed;
+    const auto body=task.plan.label+(success ? QStringLiteral(" 已完成") : QStringLiteral(" 处理失败"));
+    emit notificationRequested(QStringLiteral("FFmpeg++"),body,success);
+    if (!impl_->presentation) { emit notificationDelivery(task.id,false,QStringLiteral("通知展示已由宿主禁用")); return; }
+    if (!systemNotificationAvailable()) { emit notificationDelivery(task.id,false,QStringLiteral("当前桌面不支持托盘系统通知")); return; }
+    if (!impl_->tray) { impl_->tray=new QSystemTrayIcon(this); impl_->tray->setIcon(QApplication::style()->standardIcon(QStyle::SP_MediaPlay)); impl_->tray->setToolTip(QStringLiteral("FFmpeg++")); }
+    impl_->tray->show(); impl_->tray->showMessage(QStringLiteral("FFmpeg++"),body,success ? QSystemTrayIcon::Information : QSystemTrayIcon::Warning,4000);
+    emit notificationDelivery(task.id,true,QStringLiteral("已提交系统通知，显示情况由桌面环境决定"));
+}
+
+QWidget* createTaskSettingsPanel(TaskQueue* queue, QWidget* parent) {
+    auto* panel=new QFrame(parent); panel->setObjectName(QStringLiteral("settings_task_panel")); panel->setProperty("role",QStringLiteral("surface"));
+    auto* layout=new QVBoxLayout(panel); layout->setContentsMargins(20,20,20,20); layout->setSpacing(12);
+    layout->addWidget(label(QStringLiteral("任务队列与通知"),panel,QStringLiteral("panel_heading")));
+    auto* row=new QHBoxLayout; auto* countLabel=label(QStringLiteral("最大并行任务数"),panel);
+    auto* count=new QSpinBox(panel); count->setObjectName(QStringLiteral("settings_max_concurrent_tasks")); count->setAccessibleName(QStringLiteral("最大并行任务数"));
+    count->setRange(0,8); count->setSpecialValueText(QStringLiteral("自动（桌面 4）")); countLabel->setBuddy(count); row->addWidget(countLabel,1); row->addWidget(count); layout->addLayout(row);
+    layout->addWidget(label(QStringLiteral("0 使用桌面自动值 4；1–8 限制同时消费的任务。原生后端使用单工作线程，原生动作按后端顺序执行；该设置不代表 FFmpeg 原生物理并行数。调低时当前任务会先完成。"),panel));
+    auto* notification=new QCheckBox(QStringLiteral("任务完成或失败时发送系统通知"),panel); notification->setObjectName(QStringLiteral("settings_enable_system_notification")); layout->addWidget(notification);
+    layout->addWidget(label(TaskQueue::systemNotificationAvailable() ? QStringLiteral("当前桌面支持托盘通知。是否展示由系统通知设置决定。") : QStringLiteral("当前桌面没有可用的托盘通知服务；开关会保存，在支持的桌面生效。"),panel,QStringLiteral("settings_task_notification_availability")));
+    auto* actions=new QHBoxLayout; auto* save=new QPushButton(QStringLiteral("保存设置"),panel); save->setObjectName(QStringLiteral("settings_task_save"));
+    auto* reset=new QPushButton(QStringLiteral("恢复默认"),panel); reset->setObjectName(QStringLiteral("settings_task_reset")); actions->addWidget(save); actions->addWidget(reset); actions->addStretch(); layout->addLayout(actions);
+    auto* status=label({},panel,QStringLiteral("settings_task_status")); status->setAccessibleName(QStringLiteral("任务设置状态")); layout->addWidget(status);
+    auto populate=[=] { if (!queue) return; const QSignalBlocker a(count), b(notification); count->setValue(queue->settings().maxConcurrentTasks); notification->setChecked(queue->settings().enableSystemNotification); panel->setProperty("settingsPendingChanges",false); };
+    auto modified=[=] { if (queue) panel->setProperty("settingsPendingChanges",TaskSettings{count->value(),notification->isChecked()}!=queue->settings()); };
+    QObject::connect(count,&QSpinBox::valueChanged,panel,modified); QObject::connect(notification,&QCheckBox::toggled,panel,modified);
+    QObject::connect(save,&QPushButton::clicked,panel,[=] { if (!queue)return; QString error;
+        if (queue->setSettings({count->value(),notification->isChecked()},&error)) {populate(); status->setText(QStringLiteral("任务设置已保存"));} else status->setText(error); });
+    QObject::connect(reset,&QPushButton::clicked,panel,[=] { if (!queue)return; QString error;
+        if (queue->setSettings({},&error)) {populate(); status->setText(QStringLiteral("已恢复默认：并行 1，系统通知关闭"));} else status->setText(error); });
+    if (queue) {
+        QObject::connect(queue,&TaskQueue::settingsChanged,panel,[=] { if (!panel->property("settingsPendingChanges").toBool()) populate(); });
+        QObject::connect(queue,&QObject::destroyed,panel,[=]{panel->setEnabled(false);}); populate();
+    } else { panel->setEnabled(false); status->setText(QStringLiteral("任务服务尚未就绪")); }
+    return panel;
+}
+
+QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget* parent) {
+    auto* page=new QueuePage(parent); page->setObjectName(QStringLiteral("task_queue_page")); auto* layout=new QVBoxLayout(page); layout->setContentsMargins(20,20,20,20); layout->setSpacing(12);
+    layout->addWidget(label(QStringLiteral("队列"),page,QStringLiteral("page_heading")));
+    auto* summary=label({},page,QStringLiteral("task_queue_summary")); layout->addWidget(summary);
+    auto* actions=new QGridLayout;
+    int actionIndex=0;
+    auto button=[&](const QString& text,const QString& name){auto* b=new QPushButton(text,page); b->setObjectName(name); actions->addWidget(b,actionIndex/2,actionIndex%2); ++actionIndex; return b;};
+    auto* enqueue=button(QStringLiteral("加入当前源文件"),QStringLiteral("task_queue_enqueue")); auto* start=button(QStringLiteral("全部开始"),QStringLiteral("task_queue_start"));
+    auto* stop=button(QStringLiteral("全部停止"),QStringLiteral("task_queue_stop")); auto* clear=button(QStringLiteral("清理已结束"),QStringLiteral("task_queue_clear"));
+    layout->addLayout(actions);
+    auto* table=new QTableWidget(0,5,page); table->setObjectName(QStringLiteral("task_queue_table")); table->setAccessibleName(QStringLiteral("队列任务"));
+    auto* empty = label({}, page, QStringLiteral("task_queue_empty"));
+    empty->setAlignment(Qt::AlignCenter);
+    layout->addWidget(empty, 1);
+    start->setProperty("role", QStringLiteral("primary"));
+    table->setSelectionBehavior(QAbstractItemView::SelectRows); table->setSelectionMode(QAbstractItemView::SingleSelection); table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents); table->horizontalHeader()->setSectionResizeMode(0,QHeaderView::Stretch); table->horizontalHeader()->setSectionResizeMode(3,QHeaderView::Stretch); table->horizontalHeader()->setSectionResizeMode(4,QHeaderView::Stretch); table->verticalHeader()->hide(); layout->addWidget(table,1);
+    auto* selectedActions=new QGridLayout;
+    int selectedIndex=0;
+    auto selectedButton=[&](const QString& text,const QString& name){auto* b=new QPushButton(text,page); b->setObjectName(name); selectedActions->addWidget(b,selectedIndex/2,selectedIndex%2); ++selectedIndex; return b;};
+    auto* cancel=selectedButton(QStringLiteral("取消所选"),QStringLiteral("task_queue_cancel")); auto* retry=selectedButton(QStringLiteral("重试所选"),QStringLiteral("task_queue_retry"));
+    auto* remove=selectedButton(QStringLiteral("移除所选"),QStringLiteral("task_queue_remove")); auto* open=selectedButton(QStringLiteral("打开输出目录"),QStringLiteral("task_queue_open_output")); layout->addLayout(selectedActions);
+    auto* status=label(queue ? queue->lastError() : QStringLiteral("任务服务尚未就绪"),page,QStringLiteral("task_queue_status")); status->setTextInteractionFlags(Qt::TextSelectableByMouse|Qt::TextSelectableByKeyboard); layout->addWidget(status);
+    auto selected=[=] { const auto row=table->currentRow(); return row>=0 && table->item(row,0) ? table->item(row,0)->data(Qt::UserRole).toString() : QString(); };
+    auto refresh=[=] {
+        if (!queue) return;
+        const auto selection = selected();
+        const QSignalBlocker blocked(table);
+        const bool hasTasks = !queue->tasks().isEmpty();
+        table->setVisible(hasTasks);
+        empty->setVisible(!hasTasks);
+        for (auto* action : {cancel, retry, remove, open}) action->setVisible(hasTasks);
+        clear->setEnabled(std::ranges::any_of(queue->tasks(), [](const auto& task) { return finished(task.status); }));
+        table->setRowCount(static_cast<int>(queue->tasks().size()));
+        int row = 0, pending = 0;
+        for (const auto& t : queue->tasks()) {
+            if (t.status==TaskStatus::pending) ++pending;
+            const QStringList values {t.plan.label,localize(taskStatusText(t.status)),QStringLiteral("%1 / %2").arg(t.completedSteps).arg(t.plan.steps.size()),t.plan.outputPath,t.error};
+            for (int col=0;col<values.size();++col) { auto* item=new QTableWidgetItem(values[col]); item->setToolTip(values[col]); if(col==0)item->setData(Qt::UserRole,t.id); table->setItem(row,col,item); }
+            table->item(row, 1)->setData(Qt::UserRole, taskStatusText(t.status));
+            if (t.id==selection) table->selectRow(row);
+            ++row;
+        }
+        setLocalizedText(summary, QStringLiteral("共 %1 项 · 等待 %2 · 消费中 %3 / %4"),
+            {QString::number(queue->tasks().size()), QString::number(pending),
+             QString::number(queue->activeCount()), QString::number(queue->concurrencyLimit())});
+        start->setEnabled(pending>0); stop->setEnabled(queue->activeCount()>0 || (queue->isScheduling() && pending>0));
+    };
+    auto updateSelection=[=] {
+        const auto id=selected(); const QueueTask* task=nullptr;
+        if(queue)for(const auto& t:queue->tasks())if(t.id==id){task=&t;break;}
+        cancel->setEnabled(task && (live(task->status)||task->status==TaskStatus::pending)); retry->setEnabled(task && task->executable && (task->status==TaskStatus::failed||task->status==TaskStatus::cancelled));
+        remove->setEnabled(task && !live(task->status)); open->setEnabled(task && task->status==TaskStatus::completed);
+    };
+    QObject::connect(table,&QTableWidget::itemSelectionChanged,page,updateSelection);
+    if (queue) {
+        QObject::connect(queue,&TaskQueue::tasksChanged,page,[=]{refresh();updateSelection();}); QObject::connect(queue,&TaskQueue::settingsChanged,page,refresh);
+        QObject::connect(queue,&TaskQueue::message,status,&QLabel::setText); QObject::connect(queue,&QObject::destroyed,page,[=]{page->setEnabled(false);});
+        QObject::connect(start,&QPushButton::clicked,queue,&TaskQueue::startAll); QObject::connect(stop,&QPushButton::clicked,queue,&TaskQueue::stopAll); QObject::connect(clear,&QPushButton::clicked,queue,&TaskQueue::clearFinished);
+        page->setupEnqueue(enqueue, queue, editor, status);
+        QObject::connect(cancel,&QPushButton::clicked,page,[=]{queue->cancelTask(selected());}); QObject::connect(retry,&QPushButton::clicked,page,[=]{queue->retryTask(selected());});
+        QObject::connect(remove,&QPushButton::clicked,page,[=]{queue->removeTask(selected());}); QObject::connect(open,&QPushButton::clicked,page,[=]{for(const auto& t:queue->tasks())if(t.id==selected())QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(t.plan.outputPath).absolutePath()));});
+        refresh();
+    } else page->setEnabled(false);
+    updateSelection();
+    page->retranslate();
+    return page;
+}
+} // namespace ffmpegpp::app

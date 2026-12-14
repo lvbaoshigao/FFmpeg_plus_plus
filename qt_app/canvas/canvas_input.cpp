@@ -20,11 +20,12 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
     setFocus(Qt::MouseFocusReason);
     pressView_ = lastView_ = event->position();
     dragDelta_ = {};
-    if (event->button() == Qt::MiddleButton || event->button() == Qt::RightButton ||
-        (event->button() == Qt::LeftButton && event->modifiers().testFlag(Qt::ShiftModifier))) {
+    gestureButton_ = event->button();
+    if (event->button() == Qt::MiddleButton || event->button() == panButton_ ||
+        (event->button() == selectionButton() && event->modifiers().testFlag(Qt::ShiftModifier))) {
         gesture_ = Gesture::pan;
         setCursor(Qt::ClosedHandCursor);
-    } else if (event->button() == Qt::LeftButton) {
+    } else if (event->button() == selectionButton()) {
         if (miniMapVisible_ && miniMapRect().contains(event->position())) {
             gesture_ = Gesture::miniMap;
             navigateMiniMap(event->position());
@@ -58,6 +59,7 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
             }
         } else if (const auto id = hitConnection(event->position()); !id.isEmpty()) {
             setSelectedConnection(id);
+            if (event->button() == Qt::RightButton) gesture_ = Gesture::context;
         } else {
             setSelectedConnection({});
             gesture_ = Gesture::box;
@@ -74,6 +76,43 @@ void CanvasView::updateWire(QPointF end) {
     const auto start = portPosition(*wireStart_);
     wirePath_ = wireStart_->output ? curve(start, end) : curve(end, start);
 }
+void CanvasView::previewDrag(QPointF delta) {
+    if (delta == dragDelta_) return;
+    if (dragDelta_.isNull() && movingEdges_.empty()) {
+        for (std::size_t i = 0; i < edges_.size(); ++i) {
+            const auto& edge = edges_[i];
+            if (!edge.hidden && (dragging_.contains(edge.from.nodeId) || dragging_.contains(edge.to.nodeId)))
+                movingEdges_.push_back(i);
+        }
+    }
+    // Include the old and new curve bounds, not just the moving cards. Clip
+    // in floating point before converting large world coordinates to pixels.
+    QRectF damage;
+    for (const auto& id : dragging_) {
+        if (const auto* node = findNode(id); node && nodeVisible(*node))
+            damage |= node->rect.translated(dragDelta_) | node->rect.translated(delta);
+    }
+    if (gesture_ == Gesture::block) {
+        for (const auto& block : blocks_) if (block.id == dragBlock_)
+            damage |= block.rect.translated(dragDelta_) | block.rect.translated(delta);
+    }
+    dragDelta_ = delta;
+    for (const auto index : movingEdges_) {
+        auto& edge = edges_[index];
+        damage |= edge.bounds;
+        updateEdgePath(edge);
+        damage |= edge.bounds;
+    }
+    // Overview labels can extend beyond a card at low zoom.
+    if (zoom() < 0.6 && nodes_.size() <= 24) {
+        update();
+        return;
+    }
+    const QRectF screen(worldToViewport(damage.topLeft()), worldToViewport(damage.bottomRight()));
+    const auto dirty = screen.adjusted(-8, -8, 8, 8).intersected(QRectF(rect()));
+    if (!dirty.isEmpty()) update(dirty.toAlignedRect());
+    if (miniMapVisible_) update(miniMapRect().toAlignedRect().adjusted(-2, -2, 2, 2));
+}
 void CanvasView::mouseMoveEvent(QMouseEvent* event) {
     const auto point = event->position();
     switch (gesture_) {
@@ -82,13 +121,18 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
         break;
     case Gesture::nodes:
     case Gesture::block: {
-        dragDelta_ = (point - pressView_) / zoom();
-        if ((point - pressView_).manhattanLength() < 3) { dragDelta_ = {}; break; }
-        const auto final = dragOrigin_ + dragDelta_;
-        dragDelta_ = QPointF(std::round(final.x() / gridStep) * gridStep,
-                             std::round(final.y() / gridStep) * gridStep) - dragOrigin_;
-        rebuildEdges();
-        break;
+        const auto offset = point - pressView_;
+        QPointF delta = offset / zoom();
+        if (offset.manhattanLength() < 3) delta = {};
+        else if (snapToGrid_) {
+            const auto final = dragOrigin_ + delta;
+            delta = QPointF(std::round(final.x() / gridStep) * gridStep,
+                            std::round(final.y() / gridStep) * gridStep) - dragOrigin_;
+        }
+        previewDrag(delta);
+        lastView_ = point;
+        event->accept();
+        return;
     }
     case Gesture::box:
         boxRect_ = QRectF(viewportToWorld(pressView_), viewportToWorld(point)).normalized();
@@ -101,15 +145,22 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
     case Gesture::miniMap:
         navigateMiniMap(point);
         break;
+    case Gesture::context:
+        event->accept();
+        return;
     case Gesture::none:
+        // Hover only changes the native cursor; it does not invalidate any pixels.
         setCursor(hitPort(point) ? Qt::CrossCursor : hitNode(point).isEmpty() ? Qt::ArrowCursor : Qt::OpenHandCursor);
-        break;
+        lastView_ = point;
+        event->accept();
+        return;
     }
     lastView_ = point;
     update();
     event->accept();
 }
 void CanvasView::finishGesture(bool commit) {
+    if (gesture_ == Gesture::none) return;
     const auto gesture = gesture_;
     const auto delta = dragDelta_;
     const auto blockId = dragBlock_;
@@ -119,6 +170,7 @@ void CanvasView::finishGesture(bool commit) {
     }
     // Clear state before emitting: command handlers may synchronously setGraph.
     gesture_ = Gesture::none;
+    gestureButton_ = Qt::NoButton;
     dragging_.clear();
     dragBlock_.clear();
     dragDelta_ = {};
@@ -127,14 +179,15 @@ void CanvasView::finishGesture(bool commit) {
     wireStart_.reset();
     wirePath_ = {};
     unsetCursor();
-    rebuildEdges();
+    if (!delta.isNull()) for (const auto index : movingEdges_) updateEdgePath(edges_[index]);
+    movingEdges_.clear();
     if (!positions.isEmpty()) emit nodesMoveRequested(positions);
     if (commit && gesture == Gesture::block && !delta.isNull()) emit blockMoveRequested(blockId, delta);
     if (gesture == Gesture::wire) emit portDragFinished();
     update();
 }
 void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
-    if (gesture_ == Gesture::none) return;
+    if (gesture_ == Gesture::none || event->button() != gestureButton_) return;
     // Apply the release position even if the platform coalesced the last move.
     mouseMoveEvent(event);
     if (gesture_ == Gesture::wire && wireStart_) {
@@ -146,7 +199,9 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
             else emit connectionRequested(*to, from);
         }
     } else {
-        const bool context = gesture_ == Gesture::pan && event->button() == Qt::RightButton &&
+        const bool context = event->button() == Qt::RightButton &&
+                             (gesture_ == Gesture::pan || gesture_ == Gesture::box || gesture_ == Gesture::nodes ||
+                              gesture_ == Gesture::block || gesture_ == Gesture::context) &&
                              (event->position() - pressView_).manhattanLength() < 3;
         finishGesture(true);
         if (context) emit contextMenuRequested(viewportToWorld(event->position()), event->globalPosition().toPoint());
@@ -154,7 +209,7 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
     event->accept();
 }
 void CanvasView::mouseDoubleClickEvent(QMouseEvent* event) {
-    if (event->button() != Qt::LeftButton) return;
+    if (event->button() != selectionButton()) return;
     finishGesture(false);
     const auto blockId = hitBlock(event->position());
     if (!blockId.isEmpty()) {

@@ -1,6 +1,7 @@
 #include "gate_engine.hpp"
 #include <algorithm>
 #include <functional>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace ffmpegpp::logic {
@@ -49,11 +50,19 @@ LogicValue LogicGateEngine::evaluate(const model::PipelineGraph& graph, std::str
 }
 // Design probe only: dynamic gates stay unknown; this is never task execution status.
 LogicValue LogicGateEngine::evaluate(const model::PipelineGraph& graph, const model::PipelineNode& gate) {
-    std::unordered_set<std::string> visiting;
+    std::unordered_set<std::string_view> visiting;
+    std::unordered_map<std::string_view, LogicValue> memo;
+    std::size_t backEdges = 0;
     std::function<LogicValue(const model::PipelineNode&)> recurse = [&](const auto& current) -> LogicValue {
         if (!current.isGate()) return current.hasControlOutput() ? LogicValue::trueValue : LogicValue::unknown;
+        if (const auto it = memo.find(current.id); it != memo.end()) return it->second;
         const auto type = current.gateType ? model::logicGateFromName(*current.gateType) : std::nullopt;
-        if (!type || !visiting.insert(current.id).second) return LogicValue::unknown;
+        if (!type) return LogicValue::unknown;
+        if (!visiting.insert(current.id).second) {
+            ++backEdges;
+            return LogicValue::unknown;
+        }
+        const auto before = backEdges;
         std::vector<LogicValue> values;
         for (const auto& edge : graph.connections) if (edge.toNodeId == current.id && edge.kind == "control") {
             const auto source = std::find_if(graph.nodes.begin(), graph.nodes.end(), [&](const auto& n) { return n.id == edge.fromNodeId; });
@@ -61,6 +70,8 @@ LogicValue LogicGateEngine::evaluate(const model::PipelineGraph& graph, const mo
         }
         const auto result = evaluateGate(*type, values);
         visiting.erase(current.id);
+        // A cycle cutoff depends on the current path. Cache only path-independent results.
+        if (before == backEdges) memo.emplace(current.id, result);
         return result;
     };
     return recurse(gate);

@@ -115,6 +115,8 @@ private slots:
             QCOMPARE(constructed.gateType.value(), expected[i]);
         }
         using GT = model::LogicGateType;
+        QCOMPARE(LogicGateEngine::symbol(GT::xor_), std::string("=1"));
+        QCOMPARE(LogicGateEngine::symbol(GT::xnor_), std::string("="));
         const std::vector<GT> binary = {GT::and_, GT::or_, GT::nand_, GT::nor_, GT::xor_, GT::xnor_};
         const std::vector<std::vector<bool>> truth = {{0,0,1,1,0,1},{0,1,1,0,1,0},{0,1,1,0,1,0},{1,1,0,0,0,1}};
         for (int row = 0; row < 4; ++row) for (std::size_t col = 0; col < binary.size(); ++col)
@@ -164,6 +166,32 @@ private slots:
         QCOMPARE(LogicGateEngine::evaluate(graph, "gate"), LogicValue::unknown);
         QCOMPARE(LogicGateEngine::evaluate(graph, "video"), LogicValue::trueValue);
         QCOMPARE(LogicGateEngine::evaluate(graph, "src"), LogicValue::unknown);
+
+        // Each gate shares both preceding subgraphs. Expanding all paths takes Fibonacci time.
+        model::PipelineGraph dag;
+        dag.nodes.push_back(LogicGateEngine::createNode("0", GT::const1));
+        dag.nodes.push_back(LogicGateEngine::createNode("1", GT::const1));
+        for (int i = 2; i <= 36; ++i) {
+            const auto id = std::to_string(i);
+            dag.nodes.push_back(LogicGateEngine::createNode(id, GT::and_));
+            dag.connections.emplace_back("a" + id, std::to_string(i - 1), id, "control");
+            dag.connections.emplace_back("b" + id, std::to_string(i - 2), id, "control");
+        }
+        QCOMPARE(LogicGateEngine::evaluate(dag, dag.nodes.back()), LogicValue::trueValue);
+        dag.nodes.front().gateType = "random";
+        QCOMPARE(LogicGateEngine::evaluate(dag, "36"), LogicValue::unknown);
+        dag.nodes.front().gateType = "const0";
+        QCOMPARE(LogicGateEngine::evaluate(dag, "36"), LogicValue::falseValue);
+
+        // With A forced high, B is unknown while A is active but false on the second XOR input.
+        model::PipelineGraph cycle;
+        cycle.nodes = {LogicGateEngine::createNode("one", GT::const1), LogicGateEngine::createNode("A", GT::or_),
+                       LogicGateEngine::createNode("B", GT::not_), LogicGateEngine::createNode("out", GT::xor_)};
+        cycle.connections = {{"ba", "B", "A", "control"}, {"ab", "A", "B", "control"},
+                             {"ao", "A", "out", "control"}, {"bo", "B", "out", "control"}};
+        QCOMPARE(LogicGateEngine::evaluate(cycle, "out"), LogicValue::unknown);
+        cycle.connections.emplace_back("force", "one", "A", "control");
+        QCOMPARE(LogicGateEngine::evaluate(cycle, "out"), LogicValue::trueValue);
     }
     void gatePortsAndPlugins() {
         auto graph = mediaGraph();

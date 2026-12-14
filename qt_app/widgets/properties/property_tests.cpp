@@ -6,6 +6,8 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <set>
 #include <limits>
 
@@ -45,6 +47,50 @@ private slots:
         panel.setSelectedNodeIds({});panel.setSelectedNodeIds({"v"});QCOMPARE(panel.findChild<QLineEdit*>("field_volume_db")->text(),QString("30.0"));
         // Resolve ids on each edit: vector reallocations cannot leave dangling node pointers.
         graph.nodes.reserve(100);panel.findChild<QLineEdit*>("field_volume_db")->setText("4");QVERIFY(graph.nodes[0].params["volume_db"]==4);
+    }
+    void validationStatusAndAccessibleErrorFollowLiveInput() {
+        PipelineGraph graph({PipelineNode("v", PipelineStepType::audioVolume)});
+        PropertyPanel panel;
+        panel.setGraph(&graph);
+        panel.setSelectedNodeIds({"v"});
+        auto* edit = panel.findChild<QLineEdit*>("field_volume_db");
+        auto* status = panel.findChild<QLabel*>("properties_status");
+        auto* error = panel.findChild<QLabel*>("error_volume_db");
+        QVERIFY(edit); QVERIFY(status); QVERIFY(error);
+        edit->setText("31");
+        QVERIFY(edit->property("invalid").toBool());
+        QCOMPARE(edit->accessibleDescription(), error->text());
+        QVERIFY(status->text().contains(QStringLiteral("1 项需要检查")));
+        edit->setText("-3");
+        QVERIFY(!edit->property("invalid").toBool());
+        QVERIFY(error->text().isEmpty());
+        QVERIFY(edit->accessibleDescription().contains(QStringLiteral("范围")));
+        QCOMPARE(status->text(), QStringLiteral("更改即时保存"));
+        panel.setSelectedNodeIds({});
+        QVERIFY(panel.findChild<QWidget*>("panel_empty_state"));
+        QVERIFY(status->isHidden());
+    }
+    void conditionalRebuildPreservesFocusAndScroll() {
+        PipelineGraph graph({PipelineNode("v", PipelineStepType::avProcess)});
+        PropertyPanel panel;
+        panel.resize(360, 520);
+        panel.setGraph(&graph);
+        panel.setSelectedNodeIds({"v"});
+        panel.show();
+        auto* scroll = panel.findChild<QScrollArea*>("properties_scroll");
+        auto* resolution = panel.findChild<QComboBox*>("field_resolution");
+        QVERIFY(scroll); QVERIFY(resolution);
+        QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
+        scroll->ensureWidgetVisible(resolution);
+        resolution->setFocus();
+        QCoreApplication::processEvents();
+        QTRY_VERIFY(resolution->hasFocus());
+        const int before = scroll->verticalScrollBar()->value();
+        resolution->setCurrentIndex(resolution->findData("custom"));
+        QTRY_VERIFY(panel.findChild<QLineEdit*>("field_resolution_w"));
+        QTRY_VERIFY(panel.findChild<QComboBox*>("field_resolution")->hasFocus());
+        QTRY_COMPARE(scroll->verticalScrollBar()->value(), before);
+        QCOMPARE(graph.nodes[0].params["resolution"], Json("custom"));
     }
     void manualOrderContext() {
         for (const auto type : {PipelineStepType::concatMedia, PipelineStepType::imageToVideo}) {
@@ -188,16 +234,16 @@ private slots:
         QCOMPARE(graph.toJson(),invalid); QVERIFY(panel.findChild<QLabel*>("error_end_time")->text().contains("大于"));
     }
     void mediaSwitchClearsIncompatible() {
-        PipelineGraph graph({PipelineNode("g",PipelineStepType::mediaConvert,{{"media_type","video"},{"video_codec","libx264"},{"crf",23},{"node_name","保留名称"},{"output_format","png"}})});
+        PipelineGraph graph({PipelineNode("g",PipelineStepType::mediaConvert,{{"media_type","video"},{"video_codec","libx264"},{"crf",23},{"node_name","保留名称"},{"node_color","#123456"},{"vendor_extension",{{"keep",true}}},{"output_format","png"}})});
         PropertyPanel panel;panel.setGraph(&graph);panel.setSelectedNodeIds({"g"});auto* combo=panel.findChild<QComboBox*>("field_media_type");QVERIFY(combo);combo->setCurrentIndex(combo->findData("image"));
-        QVERIFY(graph.nodes[0].params["media_type"]=="image");QVERIFY(!graph.nodes[0].params.contains("video_codec"));QVERIFY(!graph.nodes[0].params.contains("crf"));QVERIFY(graph.nodes[0].params["output_format"]=="png");QVERIFY(graph.nodes[0].params["node_name"]=="保留名称");
+        QVERIFY(graph.nodes[0].params["media_type"]=="image");QVERIFY(!graph.nodes[0].params.contains("video_codec"));QVERIFY(!graph.nodes[0].params.contains("crf"));QVERIFY(graph.nodes[0].params["output_format"]=="png");QVERIFY(graph.nodes[0].params["node_name"]=="保留名称");QVERIFY(graph.nodes[0].params["node_color"]=="#123456");QVERIFY(graph.nodes[0].params["vendor_extension"]["keep"]==true);QCOMPARE(PipelineGraph::fromJson(graph.toJson()).toJson(),graph.toJson());
         QCoreApplication::processEvents();QVERIFY(panel.findChild<QLineEdit*>("field_quality"));QVERIFY(!panel.findChild<QComboBox*>("field_video_codec"));
         graph.nodes={PipelineNode("missing",PipelineStepType::mediaScale)};panel.setSelectedNodeIds({"missing"});
         QVERIFY(panel.findChild<QComboBox*>("field_media_type"));QVERIFY(!panel.findChild<QLineEdit*>("field_scale_factor"));QVERIFY(!panel.findChild<QLabel*>("error_media_type")->text().isEmpty());
         // Every allowed switch must prune all foreign processing keys.
         for(const auto type:PipelineNode::genericMediaTypes())for(const auto kind:PipelineNode::genericSupportedKinds().at(type)) {
-            graph.nodes={PipelineNode("all",type,{{"foreign",123},{"node_name","kept"}})};panel.setSelectedNodeIds({"all"});auto* select=panel.findChild<QComboBox*>("field_media_type");select->setCurrentIndex(select->findData(QString::fromStdString(mediaTypeName(kind))));
-            QVERIFY(!graph.nodes[0].params.contains("foreign"));QVERIFY(graph.nodes[0].params.contains("node_name"));QVERIFY(graph.nodes[0].mediaKind()==kind);
+            graph.nodes={PipelineNode("all",type,{{"foreign",123},{"node_name","kept"},{"node_color","#123456"},{"vendor_extension",{{"nested",true}}}})};panel.setSelectedNodeIds({"all"});auto* select=panel.findChild<QComboBox*>("field_media_type");select->setCurrentIndex(select->findData(QString::fromStdString(mediaTypeName(kind))));
+            QVERIFY(graph.nodes[0].params.contains("foreign"));QVERIFY(graph.nodes[0].params.contains("node_name"));QVERIFY(graph.nodes[0].params["node_color"]=="#123456");QVERIFY(graph.nodes[0].params["vendor_extension"]["nested"]==true);QVERIFY(graph.nodes[0].mediaKind()==kind);
         }
     }
     void outputPriorityAndNames() {

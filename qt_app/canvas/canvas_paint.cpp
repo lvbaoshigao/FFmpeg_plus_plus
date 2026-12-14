@@ -1,49 +1,87 @@
 #include "canvas_view.h"
+#include "canvas_style.h"
 #include <QPainter>
+#include <QPaintEvent>
+#include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace ffmpegpp::canvas {
 void CanvasView::paintGrid(QPainter& painter) const {
-    const auto area = visibleWorldRect();
+    painter.save();
+    painter.resetTransform();
     painter.setRenderHint(QPainter::Antialiasing, false);
-    for (double x = std::floor(area.left() / gridStep) * gridStep; x <= area.right(); x += gridStep) {
-        const bool major = std::abs(std::remainder(x, majorGridStep)) < 0.01;
-        painter.setPen(QPen(major ? QColor(64, 72, 88) : QColor(43, 50, 63), 0));
-        painter.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()));
-    }
-    for (double y = std::floor(area.top() / gridStep) * gridStep; y <= area.bottom(); y += gridStep) {
-        const bool major = std::abs(std::remainder(y, majorGridStep)) < 0.01;
-        painter.setPen(QPen(major ? QColor(64, 72, 88) : QColor(43, 50, 63), 0));
-        painter.drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
-    }
-    painter.setRenderHint(QPainter::Antialiasing);
+    // Screen-space remainders keep the work bounded by viewport size even after
+    // very large pans, where adding gridStep to a world double can stop advancing.
+    // Fixed batches avoid per-frame heap allocation and per-line pen changes.
+    const auto layer = [&](double worldStep, const QColor& color) {
+        const double step = worldStep * zoom();
+        std::array<QLineF, 256> lines;
+        int count = 0;
+        const auto append = [&](QLineF line) {
+            lines[static_cast<std::size_t>(count++)] = line;
+            if (count == static_cast<int>(lines.size())) {
+                painter.drawLines(lines.data(), count);
+                count = 0;
+            }
+        };
+        const auto first = [step](double offset) {
+            const double remainder = std::fmod(offset, step);
+            return remainder < 0 ? remainder + step : remainder;
+        };
+        painter.setPen(QPen(color, 0));
+        for (double x = first(viewport_.offset.x()); x <= width(); x += step)
+            append({QPointF(x, 0), QPointF(x, height())});
+        for (double y = first(viewport_.offset.y()); y <= height(); y += step)
+            append({QPointF(0, y), QPointF(width(), y)});
+        if (count) painter.drawLines(lines.data(), count);
+    };
+    const auto& bg = style::background(backgroundMode_);
+    layer(gridStep, bg.gridMinor);
+    layer(majorGridStep, bg.gridMajor);
+    painter.restore();
 }
-void CanvasView::paintEvent(QPaintEvent*) {
+void CanvasView::paintEvent(QPaintEvent* event) {
     QPainter painter(this);
-    painter.fillRect(rect(), QColor(25, 30, 40));
+    const auto& bg = style::background(backgroundMode_);
+    painter.fillRect(event->rect(), bg.page);
     painter.translate(viewport_.offset);
     painter.scale(zoom(), zoom());
     painter.setRenderHint(QPainter::Antialiasing);
     if (gridVisible_) paintGrid(painter);
-    const auto visible = visibleWorldRect().adjusted(-12, -12, 12, 12);
+    const auto dirty = QRectF(event->rect());
+    const auto margin = 12 / zoom();
+    auto visible = QRectF(viewportToWorld(dirty.topLeft()), viewportToWorld(dirty.bottomRight()))
+                       .adjusted(-margin, -margin, margin, margin);
+    if (zoom() < 0.6 && nodes_.size() <= 24) visible.adjust(-220 / zoom(), -36 / zoom(), 0, 0);
     for (const auto& block : blocks_) {
         const auto area = block.rect.translated(blockDelta(block));
         if (!visible.intersects(area)) continue;
-        painter.setPen(QPen(QColor(179, 139, 213), 1, Qt::DashLine));
-        painter.setBrush(QColor(118, 84, 147, 20));
+        painter.setPen(QPen(style::logicAccent(backgroundMode_), 1, Qt::DashLine));
+        painter.setBrush(style::accentWithAlpha(backgroundMode_, 10));
         painter.drawRoundedRect(area, 8, 8);
-        painter.fillRect(QRectF(area.topLeft(), QSizeF(area.width(), 30)), QColor(57, 45, 73));
-        painter.setPen(QColor(221, 200, 237));
+        // Clip the header fill so it respects the same rounded outer corners.
+        painter.save();
+        painter.setClipRect(QRectF(area.topLeft(), QSizeF(area.width(), 30)));
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(style::raised);
+        painter.drawRoundedRect(area.adjusted(1, 1, -1, -1), 7, 7);
+        painter.restore();
+        painter.setPen(style::foreground);
         painter.setFont(titleFont_);
         painter.drawStaticText(area.topLeft() + QPointF(10, 6), block.title);
     }
     for (const auto& edge : edges_) {
         if (edge.hidden || !visible.intersects(edge.bounds)) continue;
         const bool selected = edge.id == selectedConnection_;
-        const auto color = selected ? QColor(225, 239, 255) :
-                           edge.control ? QColor(187, 152, 224) : QColor(117, 175, 237);
-        painter.setPen(QPen(color, selected ? 3 : 2, edge.control ? Qt::DashLine : Qt::SolidLine));
         painter.setBrush(Qt::NoBrush);
+        if (selected) {
+            painter.setPen(QPen(style::accent(backgroundMode_), (std::max)(6.0, 5 / zoom()),
+                                edge.control ? Qt::DashLine : Qt::SolidLine));
+            painter.drawPath(edge.path);
+        }
+        painter.setPen(QPen(selected ? bg.page : style::onCanvas(edge.color, backgroundMode_), selected ? 3 : 2,
+                            edge.control ? Qt::DashLine : Qt::SolidLine));
         painter.drawPath(edge.path);
     }
     for (const auto& node : nodes_) {
@@ -52,67 +90,214 @@ void CanvasView::paintEvent(QPaintEvent*) {
         if (!visible.intersects(area)) continue;
         const auto body = area.adjusted(18, 0, -18, 0);
         const bool selected = selection_.contains(node.id);
-        painter.setPen(QPen(selected ? QColor(126, 186, 255) : QColor(79, 91, 111), selected ? 2.0 : 1.0));
-        painter.setBrush(QColor(37, 45, 59));
+        if (selected) {
+            painter.setPen(QPen(style::accentWithAlpha(backgroundMode_, 45), 6 / zoom()));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawRoundedRect(body, 8, 8);
+        }
+        painter.setPen(QPen(selected ? style::accent(backgroundMode_) : style::outline,
+                            selected ? (std::max)(2.0, 2 / zoom()) : 1.0));
+        painter.setBrush(selected ? style::raised : style::surface);
         painter.drawRoundedRect(body, 8, 8);
         painter.setPen(Qt::NoPen);
         painter.setBrush(node.color);
         painter.drawRoundedRect(QRectF(body.left() + 1, body.top() + 9, 3, body.height() - 18), 1.5, 1.5);
-        painter.setFont(titleFont_);
-        painter.setPen(QColor(235, 240, 248));
-        painter.drawStaticText(body.topLeft() + QPointF(10, node.gate ? 10 : 12), node.title);
-        painter.setFont(badgeFont_);
-        painter.setPen(node.color);
-        painter.drawStaticText(body.topLeft() + QPointF(10, node.gate ? 39 : 41), node.badge);
+        // Dense overview graphs keep their cards and ports without tiny labels.
+        // Small graphs retain a screen-sized title below each card.
+        if (zoom() >= 0.6) {
+            painter.setPen(style::foreground);
+            if (node.gate && node.gateType) {
+                paintGateSymbol(painter, node, QRectF(body.left() + 10, body.top() + 4, body.width() - 20, 38));
+                painter.setFont(badgeFont_);
+                painter.drawStaticText(body.topLeft() + QPointF(12, 44), node.title);
+            } else {
+                painter.setFont(titleFont_);
+                painter.drawStaticText(body.topLeft() + QPointF(12, node.gate ? 10 : 12), node.title);
+                const QPointF badgeOrigin = body.topLeft() + QPointF(12, node.gate ? 37 : 39);
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(selected ? style::surface : style::raised);
+                painter.drawRoundedRect(QRectF(badgeOrigin, node.badge.size() + QSizeF(12, 6)), 4, 4);
+                painter.setFont(badgeFont_);
+                painter.setPen(node.mediaColor);
+                painter.drawStaticText(badgeOrigin + QPointF(6, 3), node.badge);
+            }
+        } else if (nodes_.size() <= 24) {
+            painter.save();
+            painter.resetTransform();
+            painter.setFont(titleFont_);
+            painter.setPen(bg.text);
+            painter.drawStaticText(worldToViewport(body.bottomLeft()) + QPointF(0, 6), node.title);
+            painter.restore();
+        }
         for (const auto& port : node.ports) {
             if (port.hit.control && !logicVisible_) continue;
-            painter.setPen(QPen(QColor(25, 30, 40), 2));
-            painter.setBrush(port.hit.control ? QColor(186, 148, 227) : node.color);
-            painter.drawEllipse(area.topLeft() + port.local, 6, 6);
+            const auto center = area.topLeft() + port.local;
+            painter.setPen(QPen(bg.page, 2));
+            painter.setBrush(style::onCanvas(port.color, backgroundMode_));
+            // Control ports also differ by shape, so colour is not the sole cue.
+            if (port.hit.control)
+                painter.drawRoundedRect(QRectF(center - QPointF(6, 6), QSizeF(12, 12)), 2, 2);
+            else
+                painter.drawEllipse(center, 6, 6);
         }
     }
     if (gesture_ == Gesture::wire) {
         painter.setBrush(Qt::NoBrush);
-        painter.setPen(QPen(feedback_.isEmpty() ? QColor(215, 228, 247) : QColor(240, 138, 130), 2, Qt::DashLine));
+        painter.setPen(QPen(feedback_.isEmpty() ? style::accent(backgroundMode_) : style::onCanvas(style::controlPort, backgroundMode_), 2, Qt::DashLine));
         painter.drawPath(wirePath_);
     }
     if (gesture_ == Gesture::box) {
-        painter.setPen(QPen(QColor(124, 183, 255), 1 / zoom()));
-        painter.setBrush(QColor(91, 158, 240, 35));
+        painter.setPen(QPen(style::accent(backgroundMode_), 1 / zoom()));
+        painter.setBrush(style::accentWithAlpha(backgroundMode_, 35));
         painter.drawRect(boxRect_);
     }
     painter.resetTransform();
-    if (miniMapVisible_) paintMiniMap(painter);
+    if (nodes_.empty() && blocks_.empty()) paintEmptyState(painter);
+    if (miniMapVisible_ && dirty.intersects(miniMapRect().adjusted(-2, -2, 2, 2))) paintMiniMap(painter);
     if (!feedback_.isEmpty()) {
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor(64, 38, 42));
+        painter.setPen(QPen(style::controlPort, 1));
+        painter.setBrush(QColor(52, 34, 37));
         painter.drawRoundedRect(QRectF(16, 16, feedbackText_.size().width() + 24, 32), 6, 6);
         painter.setFont(badgeFont_);
         painter.setPen(QColor(255, 192, 185));
         painter.drawStaticText(QPointF(28, 24), feedbackText_);
     }
 }
+void CanvasView::paintGateSymbol(QPainter& painter, const Node& node, QRectF area) const {
+    if (!node.gateType || area.width() < 8 || area.height() < 8) return;
+    using Gate = model::LogicGateType;
+    const auto gate = *node.gateType;
+    painter.save();
+    painter.setPen(QPen(node.mediaColor, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.setBrush(Qt::NoBrush);
+    auto font = badgeFont_;
+    font.setWeight(QFont::Bold);
+    painter.setFont(font);
+    const auto label = [&](const QString& value, QRectF bounds) {
+        painter.drawText(bounds, Qt::AlignCenter, value);
+    };
+    if (gate == Gate::const1 || gate == Gate::const0 || gate == Gate::random ||
+        gate == Gate::filenameMatch || gate == Gate::extensionMatch) {
+        label(gate == Gate::const1 ? QStringLiteral("1") : gate == Gate::const0 ? QStringLiteral("0") :
+              gate == Gate::random ? QStringLiteral("%") : gate == Gate::filenameMatch ? QStringLiteral("A*") : QStringLiteral("END"), area);
+        painter.restore();
+        return;
+    }
+    if (gate == Gate::timeTrigger) {
+        const auto center = area.center();
+        const double radius = (std::min)(area.width(), area.height()) * 0.35;
+        painter.drawEllipse(center, radius, radius);
+        painter.drawLine(center, center - QPointF(0, radius * 0.55));
+        painter.drawLine(center, center + QPointF(radius * 0.55, 0));
+        painter.restore();
+        return;
+    }
+    // IEC "=" already denotes equivalence. Only the ANSI XOR shape needs an XNOR bubble.
+    const bool negated = gate == Gate::nand_ || gate == Gate::nor_ || gate == Gate::not_ ||
+                         (gate == Gate::xnor_ && gateStandard_ == GateStandard::ansi);
+    const double bubble = (std::min)(area.width(), area.height()) * 0.078;
+    const double left = area.left() + area.width() * 0.12;
+    const double right = area.right() - area.width() * 0.12 - (negated ? bubble * 2 + 1 : 0);
+    const double top = area.top() + area.height() * 0.18;
+    const double bottom = area.bottom() - area.height() * 0.18;
+    const double centerY = area.center().y();
+    double outputX = right;
+    if (gateStandard_ == GateStandard::iec) {
+        const QRectF body(QPointF(left, top), QPointF(right, bottom));
+        painter.drawRect(body);
+        const auto symbol = gate == Gate::and_ || gate == Gate::nand_ ? QStringLiteral("&") :
+                            gate == Gate::or_ || gate == Gate::nor_ ? QStringLiteral("≥1") :
+                            gate == Gate::xor_ ? QStringLiteral("=1") : gate == Gate::xnor_ ? QStringLiteral("=") : QStringLiteral("1");
+        label(symbol, body);
+    } else {
+        QPainterPath path;
+        if (gate == Gate::and_ || gate == Gate::nand_) {
+            const double half = (bottom - top) / 2;
+            outputX = left + half;
+            path.moveTo(left, top);
+            path.arcTo(QRectF(left - half, top, half * 2, half * 2), 90, -180);
+            path.closeSubpath();
+        } else if (gate == Gate::not_) {
+            path.moveTo(left, top);
+            path.lineTo(left, bottom);
+            path.lineTo(right, centerY);
+            path.closeSubpath();
+        } else {
+            const bool exclusive = gate == Gate::xor_ || gate == Gate::xnor_;
+            const double bodyLeft = left + (exclusive ? area.width() * 0.10 : 0);
+            const double half = (bottom - top) / 2;
+            const double middleX = (bodyLeft + right) / 2;
+            path.moveTo(bodyLeft, top);
+            path.quadTo(bodyLeft + half * 0.6, centerY, bodyLeft, bottom);
+            path.quadTo(middleX, bottom + half * 0.30, right, centerY);
+            path.quadTo(middleX, top - half * 0.30, bodyLeft, top);
+            path.closeSubpath();
+            if (exclusive) {
+                QPainterPath arc;
+                arc.moveTo(left, top);
+                arc.quadTo(left - area.width() * 0.09, centerY, left, bottom);
+                painter.drawPath(arc);
+            }
+        }
+        painter.drawPath(path);
+    }
+    if (negated) painter.drawEllipse(QPointF(outputX + bubble + 1, centerY), bubble, bubble);
+    painter.restore();
+}
+void CanvasView::paintEmptyState(QPainter& painter) const {
+    painter.save();
+    const double availableHeight = miniMapVisible_ ? (std::max)(28.0, miniMapRect().top() - 12) : height();
+    const QPointF center(width() / 2.0, availableHeight / 2);
+    const auto centered = [&](const QStaticText& text, double y) {
+        painter.drawStaticText(QPointF(center.x() - text.size().width() / 2, y), text);
+    };
+    // On short canvases preserve the first action above the minimap.
+    painter.setFont(emptyTitleFont_);
+    const auto& bg = style::background(backgroundMode_);
+    painter.setPen(bg.text);
+    if (availableHeight < 180) {
+        centered(emptyTitle_, (std::max)(0.0, center.y() - emptyTitle_.size().height() / 2));
+        painter.restore();
+        return;
+    }
+    const QRectF icon(center + QPointF(-22, -84), QSizeF(44, 44));
+    painter.setPen(QPen(style::outline, 1));
+    painter.setBrush(style::surface);
+    painter.drawRoundedRect(icon, 12, 12);
+    painter.setPen(QPen(style::muted, 1.5));
+    painter.drawRoundedRect(icon.adjusted(12, 13, -12, -13), 3, 3);
+    painter.drawLine(icon.topLeft() + QPointF(8, 22), icon.topLeft() + QPointF(12, 22));
+    painter.drawLine(icon.topRight() + QPointF(-12, 22), icon.topRight() + QPointF(-8, 22));
+    painter.setPen(bg.text);
+    centered(emptyTitle_, center.y() - 22);
+    painter.setFont(titleFont_);
+    painter.setPen(bg.secondary);
+    if (width() >= 400) centered(emptyBody_, center.y() + 12);
+    painter.setFont(badgeFont_);
+    centered(emptyHint_, center.y() + (width() >= 400 ? 44 : 14));
+    painter.restore();
+}
 void CanvasView::paintMiniMap(QPainter& painter) const {
     const auto area = miniMapRect();
     const auto projection = miniMapProjection();
     painter.save();
-    painter.setPen(QPen(QColor(94, 109, 132), 1));
-    painter.setBrush(QColor(28, 34, 45, 245));
+    painter.setPen(QPen(style::outline, 1));
+    painter.setBrush(style::surface);
     painter.drawRoundedRect(area, 6, 6);
     painter.setClipRect(area.adjusted(1, 1, -1, -1));
     for (const auto& block : blocks_) {
-        painter.setPen(QColor(176, 137, 210));
+        painter.setPen(style::logicAccent(backgroundMode_));
         painter.setBrush(Qt::NoBrush);
         painter.drawRect(projection.toMini(block.rect.translated(blockDelta(block))));
     }
     painter.setPen(Qt::NoPen);
     for (const auto& node : nodes_) {
         if (!nodeVisible(node)) continue;
-        painter.setBrush(selection_.contains(node.id) ? QColor(225, 239, 255) : node.color);
+        painter.setBrush(selection_.contains(node.id) ? style::foreground : node.color);
         painter.drawRect(projection.toMini(node.rect.translated(nodeDelta(node))));
     }
-    painter.setPen(QPen(QColor(166, 204, 255), 1));
-    painter.setBrush(QColor(126, 182, 253, 30));
+    painter.setPen(QPen(style::accent(backgroundMode_), 1));
+    painter.setBrush(style::accentWithAlpha(backgroundMode_, 30));
     painter.drawRect(projection.toMini(visibleWorldRect()));
     painter.restore();
 }

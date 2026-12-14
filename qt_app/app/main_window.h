@@ -1,51 +1,75 @@
 #pragma once
 
 #include <QMainWindow>
+#include <QMetaObject>
 #include <QString>
 
 class QAction;
 class QLabel;
 class QListWidget;
-class QPropertyAnimation;
 class QStackedWidget;
 class QDockWidget;
 
 namespace ffmpegpp::app {
 class EditorWorkspace;
+class TaskQueue;
+class EditorWindow;
 class MainWindow final : public QMainWindow {
     Q_OBJECT
 public:
     explicit MainWindow(QWidget* parent = nullptr);
+    ~MainWindow() override;
     void navigateTo(int index);
     void setPluginsEnabled(bool enabled);
-    EditorWorkspace* editor() const { return editor_; }
+    EditorWorkspace* editor() const;
+    EditorWindow* editorWindow() const { return editorWindow_; }
 protected:
     void closeEvent(QCloseEvent*) override;
+    void changeEvent(QEvent*) override;
+    void resizeEvent(QResizeEvent*) override;
+    bool eventFilter(QObject*, QEvent*) override;
 
 private:
-    void createMenus();
-    void createToolbar();
     void createNavigation();
     void createEditorRouter();
-    void createDocks();
     void createActions();
-    void setZoom(int percentage);
     void toggleNavigation();
-    QWidget* makePlaceholder(const QString& title, const QString& detail);
+    void updateNavigationWidth();
+    void updateEditorHeader();
+    void updateEditorZoom(double scale);
+    void showReadyStatus();
+    void updateEditingMode();
+    void openConfiguredEditor();
+    void openQuickConfiguredEditor();
+    void enqueueEditorGraph(EditorWorkspace* workspace);
+    void ensureRoute(int index);
+    void trimRouteCache(int activeIndex);
+    void updateEditorLayout();
+    bool quickEditorActive() const;
     QWidget* makeEditorPage();
 
     EditorWorkspace* editor_ = nullptr;
+    EditorWindow* editorWindow_ = nullptr;
+    QMetaObject::Connection documentConnection_;
+    QMetaObject::Connection viewportConnection_;
+    QMetaObject::Connection messageConnection_;
+    TaskQueue* taskQueue_ = nullptr;
+    QStackedWidget* editingModes_ = nullptr;
+    QDockWidget* aiDock_ = nullptr;
     QWidget* navigationPane_ = nullptr;
     QListWidget* navigation_ = nullptr;
     QStackedWidget* router_ = nullptr;
-    QDockWidget* propertiesDock_ = nullptr;
-    QDockWidget* toolboxDock_ = nullptr;
-    QPropertyAnimation* navigationAnimation_ = nullptr;
     QLabel* zoomLabel_ = nullptr;
     QLabel* documentLabel_ = nullptr;
     QAction* collapseNavigationAction_ = nullptr;
-    int zoom_ = 100;
+    bool showingReady_ = false;
     bool navigationCollapsed_ = false;
+    bool compactNavigation_ = false;
+    bool expandNarrowNavigation_ = false;
     bool pluginsEnabled_ = false;
+    QString pluginLocale_;
+    bool temporaryQuickMode_ = false;
+    bool followCanvasFit_ = true;
+    QList<int> routeCache_;
 };
 }

@@ -48,6 +48,7 @@ private:
 
     model::PipelineGraph* graph_ = nullptr;
     QStringList selectedIds_;
+    QStringList displayedSelection_;
     QString sourcePath_;
     SourceMediaMetadata sourceMetadata_;
     std::optional<QList<qint64>> containerNumbers_;
@@ -58,6 +59,8 @@ private:
     QScrollArea* scroll_ = nullptr;
     QLabel* title_ = nullptr;
     QLabel* hint_ = nullptr;
+    QLabel* typeTag_ = nullptr;
+    QLabel* status_ = nullptr;
     bool rebuilding_ = false;
     int generation_ = 0;
     struct PluginDefinition { model::Json fields; bool editable = false; };

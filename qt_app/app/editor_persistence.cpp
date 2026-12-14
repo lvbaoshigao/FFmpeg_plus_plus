@@ -1,8 +1,14 @@
 #include "editor_workspace.h"
+#include "editor_window.h"
+#include "general_settings.h"
+#include "project_media.h"
 #include "backend_runtime.h"
+#include "workbench_pages.h"
 #include "canvas_view.h"
 #include "property_panel.h"
 #include "library_panel.hpp"
+#include <QAbstractButton>
+#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFutureWatcher>
@@ -10,6 +16,7 @@
 #include <QMessageBox>
 #include <QLineEdit>
 #include <QSettings>
+#include <QTabWidget>
 #include <QUuid>
 #include <QtConcurrent>
 namespace ffmpegpp::app {
@@ -18,6 +25,37 @@ QString text(const std::string& s){return QString::fromStdString(s);}
 QString objectResult(const QString& action,const QString& path,const model::PipelineGraph& graph){
     return QStringLiteral("%1：%2（%3 个节点）").arg(action,QFileInfo(path).absoluteFilePath()).arg(graph.nodes.size());
 }
+QString documentPathKey(const QString& path) {
+    if (path.isEmpty()) return {};
+    const QFileInfo file(path);
+    auto key = file.canonicalFilePath();
+    if (key.isEmpty()) {
+        // A pending Save As may not have created the file yet.
+        const auto directory = file.absoluteDir().canonicalPath();
+        key = QDir::cleanPath(directory.isEmpty() ? file.absoluteFilePath() : QDir(directory).filePath(file.fileName()));
+    }
+#ifdef Q_OS_WIN
+    key = key.toCaseFolded();
+#endif
+    return key;
+}
+// A valid draft envelope alone does not prove that its graph still belongs
+// to the project item. Source deletion and stale bindings can change that.
+QString mediaSource(const model::PipelineGraph& graph) {
+    if (graph.extraFields.contains("container_sources")) return {};
+    QString source;
+    for (const auto& node : graph.nodes) {
+        if (node.type != model::PipelineStepType::start || node.isGate()) continue;
+        const auto path = node.params.find("source_path");
+        if (!source.isEmpty() || path == node.params.end() || !path->is_string() || path->get_ref<const std::string&>().empty()) return {};
+        source = text(path->get_ref<const std::string&>());
+    }
+    return source;
+}
+bool sameMedia(const model::PipelineGraph& current, const model::PipelineGraph& formal) {
+    const auto path = mediaSource(formal);
+    return !path.isEmpty() && current.documentId == formal.documentId && mediaSource(current) == path;
+}
 template<class Work,class Done>void run(QObject* owner,Work work,Done done){
     using R=decltype(work());auto* w=new QFutureWatcher<R>(owner);
     QObject::connect(w,&QFutureWatcher<R>::finished,owner,[w,done]{const auto r=w->result();w->deleteLater();done(r);});
@@ -25,48 +63,216 @@ template<class Work,class Done>void run(QObject* owner,Work work,Done done){
 }
 }
 void EditorWorkspace::setBusy(bool busy){busy_=busy;emit documentChanged();}
+
+bool EditorWorkspace::openMediaGraph(const QString& id, const model::PipelineGraph& graph, bool restoreDraft) {
+    if (busy_ || id.isEmpty()) return false;
+    const auto errors = persistence::PersistenceService::validateDocument(graph);
+    if (!errors.empty()) { emit message(QStringLiteral("素材方案无效，未替换：") + text(errors.front())); return false; }
+    if (mediaSource(graph).isEmpty() || (graph.documentId && *graph.documentId != id.toStdString())) {
+        emit message(QStringLiteral("素材方案必须匹配当前素材且仅包含一个有效源文件，未替换当前图"));
+        return false;
+    }
+    if (!confirmDiscard()) return false;
+    const auto identity = persistence::PersistenceService::fileIdentity(QStringLiteral(""), id);
+    if (!persistence_.setAutosaveIdentity("media", identity)) {
+        emit message(QStringLiteral("素材草稿身份切换失败，当前编辑已保留：") + text(persistence_.lastError().message));
+        return false;
+    }
+    persistence::Document document;
+    document.graph = graph.deepCopy();
+    replaceDocument(std::move(document), {}, id, restoreDraft);
+    return true;
+}
+
+bool EditorWorkspace::canSaveMediaGraph(const QString& id, const model::PipelineGraph& graph) const {
+    return !busy_ && !documentReadOnly() && !id.isEmpty() && id == mediaId_ &&
+           persistence::PersistenceService::validateDocument(graph).empty() &&
+           sameMedia(graph, document_.graph) && sameMedia(commands_.graph(), document_.graph);
+}
+
+bool EditorWorkspace::acknowledgeMediaSave(const QString& id, const model::PipelineGraph& saved) {
+    if (!canSaveMediaGraph(id, saved)) return false;
+    const auto snapshot = saved.toJson().dump();
+    const bool unchanged = commands_.graph().toJson().dump() == snapshot;
+    if (unchanged && !persistence_.clearAutosave()) {
+        emit message(QStringLiteral("清除素材草稿失败：") + text(persistence_.lastError().message));
+        return false;
+    }
+    if (!unchanged && QSettings().value("editor/autosaveEnabled", true).toBool() && !persistence_.saveAutosaveNow()) {
+        emit message(QStringLiteral("较新的编辑仍在当前图，草稿写入失败：") + text(persistence_.lastError().message));
+        return false;
+    }
+    document_.graph = saved.deepCopy();
+    savedJson_ = snapshot;
+    emit documentChanged();
+    return true;
+}
+
+persistence::Document EditorWorkspace::blankDocument() {
+    persistence::Document next;
+    next.graph.documentId = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+    next.graph.nodes.emplace_back("start", model::PipelineStepType::start, model::Json::object(), 100, 200);
+    next.graph.nodes.emplace_back("output", model::PipelineStepType::output, model::Json::object(), 700, 200);
+    return next;
+}
+
+QString EditorWorkspace::containerDraftKey(const model::Json& sources) {
+    if (!sources.is_array() || sources.empty()) return {};
+    QStringList identities;
+    for (const auto& source : sources) {
+        const auto index = source.find("index");
+        const auto path = source.find("path");
+        if (source.size() != 2 || index == source.end() || !index->is_number_integer() || *index != identities.size() + 1 ||
+            path == source.end() || !path->is_string() || path->get_ref<const std::string&>().empty()) return {};
+        identities << persistence::PersistenceService::fileIdentity(text(path->get_ref<const std::string&>()));
+    }
+    return persistence::PersistenceService::containerIdentity(QStringLiteral("媒体容器"), identities);
+}
+
+bool EditorWorkspace::matchesDraftBinding(const model::PipelineGraph& graph) const {
+    if (!mediaId_.isEmpty()) return sameMedia(graph, document_.graph);
+    // A standalone document, even one saved from a container, has its own file identity.
+    if (!path_.isEmpty()) return true;
+    const auto sources = document_.graph.extraFields.find("container_sources");
+    if (sources == document_.graph.extraFields.end()) return true;
+    const auto current = graph.extraFields.find("container_sources");
+    return current != graph.extraFields.end() && *current == *sources;
+}
+
+bool EditorWorkspace::canSaveDraft() const {
+    return !switchingFileIdentity_ && !documentReadOnly() && matchesDraftBinding(commands_.graph()) && dirty();
+}
+
 void EditorWorkspace::newDocument(){
     if(busy_)return;
-    persistence::Document next;next.graph.documentId=QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
-    next.graph.nodes.emplace_back("start",model::PipelineStepType::start,model::Json::object(),100,200);
-    next.graph.nodes.emplace_back("output",model::PipelineStepType::output,model::Json::object(),700,200);
+    auto next = blankDocument();
     if(!persistence_.setAutosaveIdentity("document",text(*next.graph.documentId))){emit message(text(persistence_.lastError().message));return;}
-    document_=std::move(next);
-    ++sourceGeneration_;sourcePath_.clear();properties_->setSourcePath({});properties_->clearSourceMediaMetadata();properties_->clearContainerContext();library_->setSourceMediaType(std::nullopt);
-    persistence_.setDescription({});
-    path_.clear();savedJson_=document_.graph.toJson().dump();commands_.setGraph(document_.graph);persistence_.cancelAutosave();
-    fitOnShow_=!isVisible();canvas_->fitToContent();emit documentChanged();
+    replaceDocument(std::move(next), {}, {}, false);
 }
+
+void EditorWorkspace::replaceDocument(persistence::Document document, const QString& path,
+                                      const QString& mediaId, bool restoreDraft) {
+    cancelSourceProbe();
+    document_ = std::move(document);
+    path_ = path;
+    mediaId_ = mediaId;
+    savedJson_ = document_.graph.toJson().dump();
+    commands_.setReadOnly(documentReadOnly());
+    properties_->setEnabled(!documentReadOnly());
+    library_->setEnabled(!documentReadOnly());
+    emit documentIdentityChanged();
+    commands_.setGraph(document_.graph, true, document_.description);
+    // Loading a clean graph is not an edit. Don't overwrite a declined or
+    // damaged draft just because the editor stayed open for a debounce period.
+    persistence_.cancelAutosave();
+    if (restoreDraft && persistence_.hasAutosave()) {
+        if (documentReadOnly()) {
+            emit message(QStringLiteral("只读文档不应用草稿，已保留正式图"));
+        } else if (!persistence_.restoreAutosave()) {
+            emit message(QStringLiteral("草稿损坏，保留正式图：") + text(persistence_.lastError().message));
+        } else if (!mediaId_.isEmpty() && !sameMedia(persistence_.currentGraph(), document_.graph)) {
+            persistence_.setCurrentGraph(document_.graph.deepCopy());
+            persistence_.setDescription(document_.description);
+            persistence_.cancelAutosave();
+            emit message(QStringLiteral("草稿与素材源文件不匹配，已保留正式图"));
+        } else {
+            const auto draft = persistence_.currentGraph().deepCopy();
+            if (commands_.edit([&](auto& current) { current = draft; }, persistence_.description())) {
+                persistence_.cancelAutosave();
+                emit message(objectResult(QStringLiteral("已恢复自动草稿"), persistence_.autosavePath(), commands_.graph())
+                             + QStringLiteral("，尚未正式保存"));
+            } else {
+                emit message(QStringLiteral("自动草稿与正式图相同，无需恢复"));
+            }
+        }
+    }
+    fitOnShow_ = !isVisible();
+    canvas_->fitToContent();
+    emit documentChanged();
+}
+
+bool EditorWorkspace::rejectOccupiedPath(const QString& path, QString* error) {
+    auto* host = qobject_cast<EditorWindow*>(window());
+    if (path.isEmpty() || !host || host->tabs()->indexOf(this) < 0) return false;
+    const auto key = documentPathKey(path);
+    for (int i = 0; i < host->tabs()->count(); ++i) {
+        const auto* other = qobject_cast<EditorWorkspace*>(host->tabs()->widget(i));
+        if (!other || other == this) continue;
+        if (key != documentPathKey(other->path_) && key != documentPathKey(other->pendingSavePath_) &&
+            key != documentPathKey(other->persistence_.autosavePath())) continue;
+        const auto reason = (applicationLanguage() == "en"
+            ? QStringLiteral("The file is in use by tab “%1”: %2")
+            : QStringLiteral("文件正由标签“%1”使用：%2")).arg(other->accessibleName(), path);
+        if (error) *error = reason;
+        emit message(reason);
+        return true;
+    }
+    return false;
+}
+
 bool EditorWorkspace::openDocument(const QString& path,bool restoreDraft){
-    if(busy_)return false;
+    if (busy_ || rejectOccupiedPath(path)) return false;
     const auto loaded=persistence_.loadJson(path);
     if(!loaded){emit message(text(persistence_.lastError().message));return false;}
     if(!persistence_.setAutosaveIdentity("file",persistence::PersistenceService::fileIdentity(path))){emit message(text(persistence_.lastError().message));return false;}
-    document_=*loaded;persistence_.setDescription(document_.description);path_=path;savedJson_=document_.graph.toJson().dump();commands_.setGraph(document_.graph);persistence_.cancelAutosave();
-    if(restoreDraft && persistence_.hasAutosave()){
-        if(persistence_.restoreAutosave()){(void)commands_.edit([&](auto& g){g=persistence_.currentGraph().deepCopy();});emit message(objectResult(QStringLiteral("已恢复自动草稿"),persistence_.autosavePath(),commands_.graph())+QStringLiteral("；尚未正式保存"));}
-        else emit message(QStringLiteral("草稿损坏，保留正式图：")+text(persistence_.lastError().message));
-    }
-    QSettings().setValue("editor/lastFile",path);canvas_->fitToContent();emit documentChanged();return true;
+    replaceDocument(*loaded, path, {}, restoreDraft);
+    QSettings().setValue("editor/lastFile", path);
+    recordRecentDocument(path);
+    return true;
 }
 void EditorWorkspace::saveDocument(const QString& path){
     if(busy_||path.isEmpty())return;
+    if (rejectOccupiedPath(path)) { emit operationFinished(false); return; }
+    pendingSavePath_ = path;
     auto frozen=document_;frozen.graph=commands_.graph().deepCopy();frozen.description=persistence_.description();
+    // A slow Save As can outlive the debounce interval. Defer writes to the
+    // old identity until the result determines where subsequent edits belong.
+    switchingFileIdentity_ = mediaId_.isEmpty() && (path_.isEmpty() ||
+        persistence::PersistenceService::fileIdentity(path_) != persistence::PersistenceService::fileIdentity(path));
+    if (switchingFileIdentity_) persistence_.cancelAutosave();
     const auto stamp=generation_;setBusy(true);
     run(this,[path,frozen]{persistence::PersistenceService service;const bool ok=service.saveDocument(path,frozen);return std::make_pair(ok,service.lastError().message);},
         [this,path,frozen,stamp](const auto& result){
-            setBusy(false);
-            if(result.first){
-                document_=frozen;savedJson_=frozen.graph.toJson().dump();path_=path;
-                if(stamp==generation_&&commands_.graph().toJson()==frozen.graph.toJson()){
-                    if(!persistence_.clearAutosave())emit message(text(persistence_.lastError().message));
-                    if(!persistence_.setAutosaveIdentity("file",persistence::PersistenceService::fileIdentity(path)))emit message(text(persistence_.lastError().message));
+            switchingFileIdentity_ = false;
+            QString status;
+            if (result.first && !mediaId_.isEmpty()) {
+                // A standalone copy is not a commit to the project's media store.
+                // Keep its draft key, clean point and source binding unchanged.
+                recordRecentDocument(path);
+                status = objectResult(QStringLiteral("已另存文档副本"), path, frozen.graph);
+                if (dirty()) status += QStringLiteral("。当前素材方案仍有未保存的更改");
+            } else if (result.first) {
+                document_ = frozen;
+                savedJson_ = frozen.graph.toJson().dump();
+                path_ = path;
+                const bool newer = stamp != generation_ && dirty();
+                status = newer ? objectResult(QStringLiteral("已写入文档快照"), path, frozen.graph)
+                                   + QStringLiteral("；当前图含未保存的新编辑")
+                               : objectResult(QStringLiteral("已保存文档"), path, frozen.graph);
+                // On Save As, a pending draft belongs to the new file now.
+                // Do not let setAutosaveIdentity flush newer edits to the old key.
+                persistence_.cancelAutosave();
+                if (!persistence_.setAutosaveIdentity("file", persistence::PersistenceService::fileIdentity(path))) {
+                    status += QStringLiteral("；") + text(persistence_.lastError().message);
+                } else if (!newer || !QSettings().value("editor/autosaveEnabled", true).toBool()) {
+                    // A declined draft still belongs to the source file on Save As.
+                    if (!persistence_.clearAutosave()) status += QStringLiteral("；") + text(persistence_.lastError().message);
+                } else {
+                    if (persistence_.saveAutosaveNow()) {
+                        status += QStringLiteral("，草稿已保留");
+                    } else status += QStringLiteral("，草稿写入失败：") + text(persistence_.lastError().message);
                 }
-                QSettings().setValue("editor/lastFile",path);
-                emit message(stamp==generation_?objectResult(QStringLiteral("已保存文档"),path,frozen.graph)
-                    :objectResult(QStringLiteral("已写入文档快照"),path,frozen.graph)+QStringLiteral("；当前图含未保存的新编辑，草稿已保留"));
-            }else{persistence_.saveAutosaveNow();emit message(QStringLiteral("保存失败，编辑和草稿已保留：")+text(result.second));}
-            emit documentChanged();emit operationFinished(result.first);
+                QSettings().setValue("editor/lastFile", path);
+                recordRecentDocument(path);
+            } else {
+                status = QStringLiteral("保存失败，当前编辑已保留：") + text(result.second);
+                if (canSaveDraft() && !persistence_.saveAutosaveNow())
+                    status += QStringLiteral("；草稿写入失败：") + text(persistence_.lastError().message);
+            }
+            pendingSavePath_.clear();
+            setBusy(false);
+            emit message(status);
+            emit operationFinished(result.first);
         });
 }
 void EditorWorkspace::exportFppx(const QString& path,persistence::ExportOptions options){
@@ -97,10 +303,21 @@ void EditorWorkspace::beginImport(const QString& path,persistence::ImportOptions
     },[this,path,options,stamp](const auto& report){setBusy(false);finishImport(path,options,report,stamp);});
 }
 bool EditorWorkspace::applyImport(const persistence::ImportReport& report){
-    if(!report.canApply())return false;
-    ++sourceGeneration_;sourcePath_.clear();properties_->setSourcePath({});properties_->clearSourceMediaMetadata();properties_->clearContainerContext();library_->setSourceMediaType(std::nullopt);
-    const bool applied=commands_.edit([&](auto& g){g=report.graph->deepCopy();});
-    if(applied){document_.description=report.description;persistence_.setDescription(report.description);canvas_->fitToContent();}
+    if (!report.canApply() || documentReadOnly() || busy_) return false;
+    const auto errors = persistence::PersistenceService::validateDocument(*report.graph);
+    if (!errors.empty()) { emit message(text(errors.front())); return false; }
+    if (commands_.description() == report.description && commands_.graph().toJson() == report.graph->toJson()) return false;
+    if (!mediaId_.isEmpty()) { emit message(QStringLiteral("素材方案请通过项目保存入口更新，导入未替换当前图")); return false; }
+    if (!matchesDraftBinding(*report.graph)) {
+        emit message(tr("容器源文件固定，请新建图文档或另存为独立文档后再更改"));
+        return false;
+    }
+    // Let syncSourceContext refresh metadata after the replacement. Clearing it
+    // before comparing the source keys would lose a still-valid binding.
+    cancelSourceProbe();
+    emit documentIdentityChanged();
+    const bool applied = commands_.edit([&](auto& graph) { graph = report.graph->deepCopy(); }, report.description);
+    if (applied) canvas_->fitToContent();
     return applied;
 }
 void EditorWorkspace::finishImport(const QString& path,persistence::ImportOptions options,persistence::ImportReport report,quint64 stamp){
@@ -134,33 +351,159 @@ void EditorWorkspace::finishImport(const QString& path,persistence::ImportOption
 bool EditorWorkspace::confirmDiscard(){
     if(busy_){emit message(QStringLiteral("文件操作进行中，请稍候"));return false;}
     if(!dirty())return true;
-    const auto answer=QMessageBox::question(this,QStringLiteral("未保存更改"),QStringLiteral("当前图尚未保存。放弃更改？选择 No 保留草稿并离开，Cancel 继续编辑。"),QMessageBox::Yes|QMessageBox::No|QMessageBox::Cancel,QMessageBox::Cancel);
-    if(answer==QMessageBox::Cancel)return false;
-    if(answer==QMessageBox::Yes){if(!persistence_.clearAutosave()){emit message(text(persistence_.lastError().message));return false;}}
-    else if(!persistence_.saveAutosaveNow()){emit message(text(persistence_.lastError().message));return false;}
+    const bool english = applicationLanguage() == "en";
+    QStringList details;
+    if (!accessibleName().isEmpty()) details << accessibleName();
+    if (!path_.isEmpty()) details << QDir::toNativeSeparators(QFileInfo(path_).absoluteFilePath());
+    details << (english ? QStringLiteral("This graph has unsaved changes. What would you like to do?")
+                        : QStringLiteral("此图有未保存的更改。请选择如何处理。"));
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Question);
+    box.setWindowTitle(english ? QStringLiteral("Unsaved changes") : QStringLiteral("未保存更改"));
+    box.setTextFormat(Qt::PlainText);
+    box.setText(details.join('\n'));
+    box.setStandardButtons(QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel);
+    box.button(QMessageBox::Yes)->setText(english ? QStringLiteral("Discard changes") : QStringLiteral("放弃更改"));
+    box.button(QMessageBox::No)->setText(english ? QStringLiteral("Keep draft") : QStringLiteral("保留草稿"));
+    box.button(QMessageBox::Cancel)->setText(english ? QStringLiteral("Cancel") : QStringLiteral("取消"));
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.setEscapeButton(QMessageBox::Cancel);
+    const auto answer = box.exec();
+    if (answer == QMessageBox::Yes) {
+        if (!persistence_.clearAutosave()) { emit message(text(persistence_.lastError().message)); return false; }
+        return true;
+    }
+    if (answer != QMessageBox::No) return false;
+    if (!matchesDraftBinding(commands_.graph())) {
+        emit message(mediaId_.isEmpty() ? tr("容器源文件固定，请新建图文档或另存为独立文档后再更改")
+                                       : tr("素材源文件已变化，请撤销源节点更改或另存独立副本"));
+        return false;
+    }
+    if (!persistence_.saveAutosaveNow()) { emit message(text(persistence_.lastError().message)); return false; }
     return true;
 }
-void EditorWorkspace::restoreLastDraft(){
-    if(busy_)return;
-    QSettings settings;const auto draft=settings.value("editor/lastDraftPath").toString();const auto formal=settings.value("editor/lastDraftFile").toString();
-    if(draft.isEmpty()||!QFileInfo::exists(draft)){emit message(QStringLiteral("没有可恢复的草稿"));return;}
-    const auto recoveredDocument=persistence_.loadJson(draft);
-    if(!recoveredDocument){emit message(text(persistence_.lastError().message));return;}
-    const auto rawIdentity=recoveredDocument->extraFields.value("autosave_identity",std::string{});
-    const auto identity=model::Json::parse(rawIdentity,nullptr,false);
-    if(!identity.is_array()||identity.size()!=2||!identity[0].is_string()||!identity[1].is_string()){emit message(QStringLiteral("草稿缺少有效对象身份"));return;}
-    if(!confirmDiscard())return;
-    if(!formal.isEmpty()&&!openDocument(formal))return;
-    if(!persistence_.setAutosaveIdentity(text(identity[0].get<std::string>()),text(identity[1].get<std::string>()),QFileInfo(draft).absolutePath())){emit message(text(persistence_.lastError().message));return;}
-    if(!persistence_.restoreAutosave()){emit message(QStringLiteral("草稿无法恢复，当前图未改动：")+text(persistence_.lastError().message));return;}
-    const auto recovered=persistence_.currentGraph().deepCopy();
-    (void)commands_.edit([&](auto& graph){graph=recovered;});canvas_->fitToContent();emit message(objectResult(QStringLiteral("已恢复自动草稿"),draft,commands_.graph())+QStringLiteral("；尚未正式保存"));
+void EditorWorkspace::restoreLastDraft() {
+    if (busy_) return;
+    QSettings settings;
+    const auto draft = settings.value("editor/lastDraftPath").toString();
+    const auto formal = settings.value("editor/lastDraftFile").toString();
+    if (rejectOccupiedPath(formal) || rejectOccupiedPath(draft)) return;
+    if (draft.isEmpty() || !QFileInfo::exists(draft)) { emit message(QStringLiteral("没有可恢复的草稿")); return; }
+    const auto recovered = persistence_.loadJson(draft);
+    if (!recovered) { emit message(text(persistence_.lastError().message)); return; }
+    const auto raw = recovered->extraFields.value("autosave_identity", model::Json{});
+    const auto identity = raw.is_string() ? model::Json::parse(raw.get_ref<const std::string&>(), nullptr, false) : model::Json{};
+    if (!identity.is_array() || identity.size() != 2 || !identity[0].is_string() || !identity[1].is_string() ||
+        recovered->extraFields.value("autosave", model::Json{}) != true || recovered->readOnly) {
+        emit message(QStringLiteral("草稿只读或缺少有效对象身份，当前图未改动"));
+        return;
+    }
+    // Preflight the draft path and its formal document before prompting or
+    // changing the active document, history, source, or autosave identity.
+    const auto kind = text(identity[0].get<std::string>());
+    const auto key = text(identity[1].get<std::string>());
+    const auto directory = QFileInfo(draft).absolutePath();
+    persistence::PersistenceService candidate;
+    if (!candidate.setAutosaveIdentity(kind, key, directory) || candidate.autosavePath() != QFileInfo(draft).absoluteFilePath() ||
+        (kind != "file" && kind != "document" && kind != "container" && kind != "media") ||
+        (kind == "file" ? formal.isEmpty() || key != persistence::PersistenceService::fileIdentity(formal) : !formal.isEmpty())) {
+        emit message(QStringLiteral("草稿身份与文件不匹配，当前图未改动"));
+        return;
+    }
+    if (kind == "media" && (mediaId_.isEmpty() || key != persistence::PersistenceService::fileIdentity({}, mediaId_) ||
+                             !sameMedia(recovered->graph, document_.graph))) {
+        emit message(QStringLiteral("该草稿属于其他项目素材；请打开对应素材以恢复，当前图未改动"));
+        return;
+    }
+    persistence::Document baseline;
+    if (kind == "file") {
+        const auto loaded = candidate.loadJson(formal);
+        if (!loaded) { emit message(text(candidate.lastError().message)); return; }
+        if (loaded->readOnly) { emit message(QStringLiteral("只读文档不应用草稿，当前图未改动")); return; }
+        baseline = *loaded;
+    } else if (kind == "container") {
+        const auto sources = recovered->graph.extraFields.find("container_sources");
+        if (sources == recovered->graph.extraFields.end() || containerDraftKey(*sources) != key) {
+            emit message(tr("容器草稿无效或源文件顺序不匹配，已保留原草稿和当前图"));
+            return;
+        }
+        baseline = blankDocument();
+        baseline.graph.extraFields["container_sources"] = *sources;
+    } else if (kind == "media" || draft == persistence_.autosavePath()) {
+        baseline = document_;
+    } else {
+        // An untitled draft has no formal file. Undo must not
+        // resurrect nodes from an unrelated document under its draft key.
+        baseline.graph.documentId = recovered->graph.documentId;
+    }
+    if (!confirmDiscard()) return;
+    if (!persistence_.setAutosaveIdentity(kind, key, directory)) { emit message(text(persistence_.lastError().message)); return; }
+    replaceDocument(std::move(baseline), formal, kind == "media" ? mediaId_ : QString{}, false);
+    if (!formal.isEmpty()) {
+        settings.setValue("editor/lastFile", formal);
+        recordRecentDocument(formal);
+    }
+    if (!commands_.edit([&](auto& graph) { graph = recovered->graph.deepCopy(); }, recovered->description)) {
+        emit message(QStringLiteral("自动草稿与正式图相同，无需恢复"));
+        return;
+    }
+    persistence_.cancelAutosave();
+    canvas_->fitToContent();
+    emit message(objectResult(QStringLiteral("已恢复自动草稿"), draft, commands_.graph()) + QStringLiteral("，尚未正式保存"));
 }
-void EditorWorkspace::chooseOpen(){
-    const auto path=QFileDialog::getOpenFileName(this,QStringLiteral("打开图文档"),{},QStringLiteral("节点图 (*.json)"));if(path.isEmpty()||!confirmDiscard())return;
-    if(openDocument(path)&&persistence_.hasAutosave()&&QMessageBox::question(this,QStringLiteral("恢复草稿"),QStringLiteral("此文档存在自动草稿，恢复？"))==QMessageBox::Yes)openDocument(path,true);
+bool EditorWorkspace::openDocumentWithPrompt(const QString& path, QString* error) {
+    if (error) error->clear();
+    if (path.isEmpty() || rejectOccupiedPath(path, error) || !confirmDiscard()) return false;
+
+    // Inspect only the requested file's draft without changing the active identity.
+    persistence::PersistenceService candidate;
+    if (!candidate.setAutosaveIdentity("file", persistence::PersistenceService::fileIdentity(path))) {
+        const auto reason = text(candidate.lastError().message);
+        if (error) *error = reason;
+        emit message(reason);
+        return false;
+    }
+    bool restore = false;
+    if (candidate.hasAutosave()) {
+        const auto answer = QMessageBox::question(this, QStringLiteral("恢复草稿"),
+            QStringLiteral("此文档存在自动草稿，是否恢复？不恢复将打开正式图并保留草稿。"),
+            QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel, QMessageBox::Cancel);
+        if (answer == QMessageBox::Cancel) return false;
+        restore = answer == QMessageBox::Yes;
+    }
+    if (openDocument(path, restore)) return true;
+    if (error) *error = text(persistence_.lastError().message);
+    return false;
 }
-void EditorWorkspace::chooseSave(bool saveAs){auto path=path_;if(saveAs||path.isEmpty())path=QFileDialog::getSaveFileName(this,QStringLiteral("保存图文档"),path,QStringLiteral("节点图 (*.json)"));saveDocument(path);}
+void EditorWorkspace::chooseOpen() {
+    const auto path = QFileDialog::getOpenFileName(this, QStringLiteral("打开图文档"), {}, QStringLiteral("节点图 (*.json)"));
+    openDocumentWithPrompt(path);
+}
+void EditorWorkspace::chooseSave(bool saveAs) {
+    if (busy_) return;
+    if (!saveAs && !mediaId_.isEmpty()) {
+        if (!sameMedia(commands_.graph(), document_.graph)) {
+            emit message(QStringLiteral("素材源文件已变化，请撤销源节点更改或另存独立副本"));
+            emit operationFinished(false);
+            return;
+        }
+        QString error;
+        const bool ok = saveProjectMediaGraph(this, &error);
+        if (ok) {
+            emit message(objectResult(QStringLiteral("已保存素材方案"), sourcePath_, commands_.graph()));
+        } else {
+            emit message(QStringLiteral("素材方案保存失败，当前编辑已保留：") + error);
+        }
+        emit operationFinished(ok);
+        return;
+    }
+    auto path = path_;
+    if (saveAs || path.isEmpty()) {
+        const auto title = mediaId_.isEmpty() ? QStringLiteral("保存图文档") : QStringLiteral("另存为独立文档副本");
+        path = QFileDialog::getSaveFileName(this, title, path, QStringLiteral("节点图 (*.json)"));
+    }
+    saveDocument(path);
+}
 void EditorWorkspace::chooseImport(){const auto path=QFileDialog::getOpenFileName(this,QStringLiteral("导入 FPPX"),{},QStringLiteral("FPPX (*.fppx)"));importFppx(path);}
 void EditorWorkspace::chooseExport(){
     const auto path=QFileDialog::getSaveFileName(this,QStringLiteral("导出 FPPX"),{},QStringLiteral("FPPX (*.fppx)"));if(path.isEmpty())return;

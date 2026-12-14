@@ -15,6 +15,7 @@
 
 #include <functional>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace ffmpegpp::commands {
@@ -29,17 +30,22 @@ public:
     explicit GraphCommandStack(model::PipelineGraph graph, QObject* parent = nullptr);
 
     [[nodiscard]] const model::PipelineGraph& graph() const noexcept { return graph_; }
+    [[nodiscard]] const std::string& description() const noexcept { return description_; }
     [[nodiscard]] QSet<QString> selection() const { return selection_; }
-    [[nodiscard]] bool canUndo() const noexcept { return !undo_.empty(); }
-    [[nodiscard]] bool canRedo() const noexcept { return !redo_.empty(); }
+    [[nodiscard]] bool canUndo() const noexcept { return !readOnly_ && !undo_.empty(); }
+    [[nodiscard]] bool canRedo() const noexcept { return !readOnly_ && !redo_.empty(); }
     [[nodiscard]] int undoCount() const noexcept { return static_cast<int>(undo_.size()); }
     [[nodiscard]] int redoCount() const noexcept { return static_cast<int>(redo_.size()); }
     [[nodiscard]] int undoDepthLimit() const noexcept;
     [[nodiscard]] static int historyLimitForItemCount(int nodeAndConnectionCount) noexcept;
 
-    void setGraph(const model::PipelineGraph& graph, bool clearHistory = true);
+    // Document replacement is allowed in read-only mode. User edits and history changes are not.
+    void setGraph(const model::PipelineGraph& graph, bool clearHistory = true, std::string description = {});
+    void setReadOnly(bool readOnly);
     void setSelection(QSet<QString> ids);
-    [[nodiscard]] bool edit(const std::function<void(model::PipelineGraph&)>& operation);
+    // Imports and draft restoration replace the description in the same undo step.
+    [[nodiscard]] bool edit(const std::function<void(model::PipelineGraph&)>& operation,
+                            std::optional<std::string> description = std::nullopt);
     bool undo();
     bool redo();
 
@@ -56,8 +62,15 @@ public:
 
     [[nodiscard]] QAction* action(const QString& name) const;
     // Register these actions on the canvas widget only. Menus may reuse them;
-    // text editors keep their native ShortcutOverride handling and focus scope.
+    // child text editors keep their own keyboard scope, including custom letters.
     [[nodiscard]] QList<QAction*> actions() const;
+
+    using ShortcutBindings = QMap<QString, QList<QKeySequence>>;
+    [[nodiscard]] static ShortcutBindings defaultShortcutBindings();
+    // Missing actions retain their defaults; an empty list explicitly disables one.
+    [[nodiscard]] static QStringList shortcutBindingErrors(const ShortcutBindings& bindings);
+    [[nodiscard]] ShortcutBindings shortcutBindings() const;
+    bool setShortcutBindings(const ShortcutBindings& bindings, QStringList* errors = nullptr);
 
 signals:
     void graphChanged();
@@ -65,8 +78,12 @@ signals:
     void fitRequested();
 
 private:
-    using SnapshotStack = std::vector<model::PipelineGraph>;
-    void recordSnapshot(SnapshotStack& stack);
+    struct Snapshot {
+        model::PipelineGraph graph;
+        std::string description;
+    };
+    using SnapshotStack = std::vector<Snapshot>;
+    bool restoreSnapshot(SnapshotStack& source, SnapshotStack& destination);
     void refreshActions();
     [[nodiscard]] QSizeF nodeSize(const model::PipelineNode& node,
                                   const QMap<QString, QSizeF>& sizes) const;
@@ -74,12 +91,14 @@ private:
     void createActions();
 
     model::PipelineGraph graph_;
+    std::string description_;
     SnapshotStack undo_;
     SnapshotStack redo_;
     QSet<QString> selection_;
     std::vector<model::PipelineNode> clipboardNodes_;
     std::vector<model::Connection> clipboardConnections_;
     int pasteRound_ = 0;
+    bool readOnly_ = false;
     QHash<QString, QAction*> actions_;
 };
 

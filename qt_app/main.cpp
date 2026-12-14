@@ -1,8 +1,10 @@
 #include "app/main_window.h"
 #include "theme/theme.h"
 #include "app/editor_workspace.h"
+#include "app/update_settings.h"
 #include "canvas_view.h"
-#include <QDockWidget>
+#include "app/editor_window.h"
+#include <QAction>
 #include <QApplication>
 #include <QCommandLineOption>
 #include <QCommandLineParser>
@@ -18,7 +20,8 @@ QSize parseSize(const QString& value, bool* ok) {
 }
 }
 int main(int argc, char* argv[]) {
-    QApplication application(argc, argv); application.setApplicationName(QStringLiteral("FFmpeg++")); application.setApplicationDisplayName(QStringLiteral("FFmpeg++")); application.setOrganizationName(QStringLiteral("FFmpeg++")); ffmpegpp::theme::applyDark(application);
+    QApplication application(argc, argv); application.setApplicationName(QStringLiteral("FFmpeg++")); application.setApplicationDisplayName(QStringLiteral("FFmpeg++")); application.setOrganizationName(QStringLiteral("FFmpeg++"));
+    ffmpegpp::theme::apply(application, ffmpegpp::theme::savedMode());
     QCommandLineParser parser; parser.setApplicationDescription(QStringLiteral("FFmpeg++ Qt6 desktop editor")); parser.addHelpOption();
     const QCommandLineOption smokeOption(QStringLiteral("smoke-exit"), QStringLiteral("Show the shell and exit successfully"));
     const QCommandLineOption screenshotOption({QStringLiteral("screenshot")}, QStringLiteral("Write a PNG screenshot to PATH"), QStringLiteral("path"));
@@ -30,8 +33,22 @@ int main(int argc, char* argv[]) {
     parser.addOption(smokeOption); parser.addOption(screenshotOption); parser.addOption(sizeOption); parser.process(application);
     bool sizeOk = false; const QSize requestedSize = parseSize(parser.value(sizeOption), &sizeOk); if (!sizeOk) { std::fprintf(stderr, "Invalid --size; expected WIDTHxHEIGHT\n"); return 2; }
     ffmpegpp::app::MainWindow window; window.resize(requestedSize); window.show(); application.processEvents();
-    if(parser.isSet(openOption)&&!window.editor()->openDocument(parser.value(openOption)))return 4;
-    if(parser.isSet(docksOption))for(auto* dock:window.findChildren<QDockWidget*>())dock->show();
+    if (parser.isSet(openOption) && !window.editor()->openDocument(parser.value(openOption))) return 4;
+    QWidget* captureWindow = &window;
+    if (parser.isSet(openOption) || parser.isSet(docksOption)) {
+        auto* editor = window.editorWindow();
+        editor->resize(requestedSize);
+        editor->show();
+        editor->raise();
+        editor->activateWindow();
+        if (parser.isSet(docksOption)) {
+            for (const auto* name : {"editor_action_toggle_node_library", "editor_action_toggle_properties"})
+                editor->findChild<QAction*>(QLatin1String(name))->setChecked(true);
+        }
+        application.processEvents();
+        window.editor()->canvas()->fitToContent();
+        captureWindow = editor;
+    }
     if(parser.isSet(backendCheck)){
         ffmpegpp::backend::CAbiBackend backend(window.editor()->backendPath().toStdString());
         if(!backend.init()){std::fprintf(stderr,"Backend init failed\n");return 5;}
@@ -41,9 +58,11 @@ int main(int argc, char* argv[]) {
         std::printf("backend=%s\nresponse=%s\n",backend.libraryPath().c_str(),result.value()->json.c_str());
         return 0;
     }
+    if (!parser.isSet(smokeOption) && !parser.isSet(screenshotOption))
+        ffmpegpp::app::scheduleAutomaticUpdateCheck(&window);
     const QString screenshotPath = parser.value(screenshotOption);
     if (!screenshotPath.isEmpty()) {
-        QTimer::singleShot(0, &application, [&application, &window, screenshotPath] { application.processEvents(); const QImage image = window.grab().toImage(); if (image.isNull() || !image.save(screenshotPath, "PNG")) { application.exit(3); return; } application.exit(0); });
+        QTimer::singleShot(0, &application, [&application, captureWindow, screenshotPath] { application.processEvents(); const QImage image = captureWindow->grab().toImage(); if (image.isNull() || !image.save(screenshotPath, "PNG")) { application.exit(3); return; } application.exit(0); });
     } else if (parser.isSet(smokeOption)) { QTimer::singleShot(0, &application, &QCoreApplication::quit); }
     return application.exec();
 }

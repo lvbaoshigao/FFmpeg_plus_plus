@@ -7,9 +7,15 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QPersistentModelIndex>
+#include <QItemSelectionModel>
 #include <QListWidget>
+#include <QScrollBar>
 #include <QMainWindow>
 #include <QMimeData>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -44,11 +50,207 @@ private slots:
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir_.path());
     }
+    void elementLayoutsHaveDifferentRealGeometryWithoutReplacingItems() {
+        NodeLibraryPanel panel(nullptr, QStringLiteral("layout-geometry"));
+        panel.resize(760, 760);
+        panel.show();
+        auto* view = panel.entryList();
+        QCOMPARE(panel.elementLayout(), NodeLibraryPanel::ElementLayout::Traditional);
+        QTRY_VERIFY(view->viewport()->width() > 600);
+        QVERIFY(view->count() > 2);
+        auto* first = view->item(0);
+        auto* second = view->item(1);
+        view->setCurrentItem(second);
+        const QPersistentModelIndex selected(view->currentIndex());
+        const auto keys = panel.visibleEntryKeys();
+        const auto selection = panel.selectedEntryKey();
+        QSignalSpy reset(view->model(), &QAbstractItemModel::modelReset);
+        QSignalSpy removed(view->model(), &QAbstractItemModel::rowsRemoved);
+        QSignalSpy changed(view, &QListWidget::currentItemChanged);
+        QTRY_COMPARE(view->visualItemRect(first).top(), view->visualItemRect(second).top());
+        const auto card = view->visualItemRect(first);
+        QVERIFY(card.width() < view->viewport()->width() / 2);
+        QVERIFY(view->visualItemRect(second).left() > card.right());
+        bool wraps = false;
+        for (int row = 2; row < view->count(); ++row)
+            wraps = wraps || view->visualItemRect(view->item(row)).top() > card.top();
+        QVERIFY(wraps);
+
+        panel.setElementLayout(NodeLibraryPanel::ElementLayout::List);
+        QTRY_VERIFY(view->visualItemRect(second).top() > view->visualItemRect(first).bottom());
+        const auto listRow = view->visualItemRect(first);
+        QVERIFY(listRow.width() >= view->viewport()->width() - view->spacing() * 2);
+        QVERIFY(listRow.width() > card.width());
+        QVERIFY(listRow.height() > card.height());
+        QCOMPARE(view->currentItem(), second);
+        QCOMPARE(view->currentIndex(), QModelIndex(selected));
+        QCOMPARE(panel.selectedEntryKey(), selection);
+        QCOMPARE(panel.visibleEntryKeys(), keys);
+
+        panel.setElementLayout(NodeLibraryPanel::ElementLayout::Traditional);
+        QTRY_COMPARE(view->visualItemRect(first).top(), view->visualItemRect(second).top());
+        QCOMPARE(view->item(0), first);
+        QCOMPARE(view->currentItem(), second);
+        QCOMPARE(reset.size(), 0);
+        QCOMPARE(removed.size(), 0);
+        QCOMPARE(changed.size(), 0);
+    }
+    void layoutKeyboardNavigationFollowsItemGeometry_data() {
+        QTest::addColumn<bool>("listLayout");
+        QTest::newRow("traditional") << false;
+        QTest::newRow("list") << true;
+    }
+    void layoutKeyboardNavigationFollowsItemGeometry() {
+        QFETCH(bool, listLayout);
+        NodeLibraryPanel panel(nullptr, QStringLiteral("layout-navigation-%1").arg(listLayout));
+        panel.setElementLayout(listLayout ? NodeLibraryPanel::ElementLayout::List : NodeLibraryPanel::ElementLayout::Traditional);
+        panel.resize(760, 760);
+        panel.show();
+        auto* view = panel.entryList();
+        QTRY_VERIFY(view->viewport()->width() > 600);
+        QVERIFY(view->dragEnabled());
+        QVERIFY(!view->acceptDrops());
+        QVERIFY(!view->viewport()->acceptDrops());
+        QCOMPARE(view->movement(), QListView::Static);
+        QCOMPARE(view->dragDropMode(), QAbstractItemView::DragOnly);
+        QCOMPARE(view->defaultDropAction(), Qt::CopyAction);
+        view->setFocus();
+        view->setCurrentRow(0);
+        QSignalSpy requested(&panel, &NodeLibraryPanel::nodeRequested);
+        QTest::keyClick(view, listLayout ? Qt::Key_Down : Qt::Key_Right);
+        QCOMPARE(view->currentRow(), 1);
+        QCOMPARE(panel.selectedEntryKey(), view->item(1)->data(Qt::UserRole).toString());
+        QTest::keyClick(view, listLayout ? Qt::Key_Up : Qt::Key_Left);
+        QCOMPARE(view->currentRow(), 0);
+        QTest::keyClick(view, Qt::Key_End);
+        QCOMPARE(view->currentRow(), view->count() - 1);
+        const auto lastRect = view->visualItemRect(view->currentItem());
+        QVERIFY(view->viewport()->rect().intersects(lastRect));
+        QCOMPARE(requested.size(), 0);
+    }
+    void layoutSwitchKeepsSearchFavoriteAndLiveDragPayload() {
+        NodeLibraryPanel panel(nullptr, QStringLiteral("layout-interactions"));
+        panel.setCategory("generic");
+        panel.setSearchText("media");
+        panel.setFavorite("mediaScale", true);
+        panel.setSourceMediaType(MediaType::video);
+        panel.setShowAvailableOnly(true);
+        auto* view = panel.entryList();
+        const int row = panel.visibleEntryKeys().indexOf("mediaScale");
+        QVERIFY(row >= 0);
+        view->setCurrentRow(row);
+        panel.setGenericMediaType(MediaType::image);
+        auto* selected = view->currentItem();
+        const auto keys = panel.visibleEntryKeys();
+        QSignalSpy requested(&panel, &NodeLibraryPanel::nodeRequested);
+        connect(&panel, &NodeLibraryPanel::nodeRequested, &panel, [&panel] {
+            QVERIFY(panel.confirmCreation(panel.activeCreationRequestId(), true));
+        });
+        QByteArray previousPayload;
+        for (const auto mode : {NodeLibraryPanel::ElementLayout::List, NodeLibraryPanel::ElementLayout::Traditional}) {
+            panel.setElementLayout(mode);
+            QCOMPARE(view->currentItem(), selected);
+            QCOMPARE(panel.selectedEntryKey(), QString("mediaScale"));
+            QCOMPARE(panel.searchText(), QString("media"));
+            QCOMPARE(panel.currentCategory(), QString("generic"));
+            QCOMPARE(panel.visibleEntryKeys(), keys);
+            QVERIFY(panel.isFavorite("mediaScale"));
+            QVERIFY(panel.showAvailableOnly());
+            QCOMPARE(panel.mediaTypeSelector()->currentData().toString(), QString("image"));
+            QVERIFY(view->dragEnabled());
+            QVERIFY(!view->acceptDrops());
+            QVERIFY(!view->viewport()->acceptDrops());
+            QCOMPARE(view->movement(), QListView::Static);
+            QCOMPARE(view->dragDropMode(), QAbstractItemView::DragOnly);
+            QCOMPARE(view->defaultDropAction(), Qt::CopyAction);
+            QVERIFY(view->model()->mimeTypes().contains(NodeLibraryPanel::nodeMimeType));
+            const std::unique_ptr<QMimeData> mime(view->model()->mimeData(view->selectionModel()->selectedIndexes()));
+            QVERIFY(mime);
+            QString key, type;
+            QVariantMap params;
+            QVERIFY(NodeLibraryPanel::decodeNodeMimeData(*mime, &key, &type, &params));
+            QCOMPARE(key, QString("mediaScale"));
+            QCOMPARE(type, QString("mediaScale"));
+            QCOMPARE(params.value("media_type").toString(), QString("image"));
+            const auto payload = mime->data(NodeLibraryPanel::nodeMimeType);
+            if (!previousPayload.isEmpty()) QCOMPARE(payload, previousPayload);
+            previousPayload = payload;
+            const int count = panel.useCount("mediaScale");
+            QVERIFY(panel.handleCanvasDrop(*mime, {15, 27}));
+            QCOMPARE(panel.useCount("mediaScale"), count + 1);
+            QCOMPARE(panel.selectedEntryKey(), QString("mediaScale"));
+            selected = view->currentItem(); // Confirmed creation deliberately refreshes usage sorting.
+        }
+        QCOMPARE(requested.size(), 2);
+        QCOMPARE(requested.last().at(1).toMap().value("media_type").toString(), QString("image"));
+        QCOMPARE(requested.last().at(2).toPointF(), QPointF(15, 27));
+        panel.setSearchText("裁剪");
+        for (const auto mode : {NodeLibraryPanel::ElementLayout::List, NodeLibraryPanel::ElementLayout::Traditional}) {
+            panel.setElementLayout(mode);
+            QCOMPARE(panel.visibleEntryKeys(), QStringList{"mediaCrop"});
+            QVERIFY(panel.isFavorite("mediaScale"));
+        }
+    }
+    void layoutsReflowWithinNarrowViewportAndFollowLargeFont() {
+        NodeLibraryPanel panel(nullptr, QStringLiteral("layout-large-font"));
+        panel.setPluginEntries({
+            {"long", "plugin:long", QString(160, QLatin1Char('W')), "Long", QString(160, QLatin1Char('M')), "plugin", {}, {}},
+            {"zh", "plugin:zh", "中文插件名称与说明", "Chinese", "长说明会在列表行中省略，并可通过预览读取。", "plugin", {}, {}},
+            {"short", "plugin:short", "短", "Short", "短说明", "plugin", {}, {}}
+        });
+        panel.setCategory("plugin");
+        panel.resize(760, 760);
+        panel.show();
+        auto* view = panel.entryList();
+        QTRY_VERIFY(view->viewport()->width() > 600);
+        for (const auto mode : {NodeLibraryPanel::ElementLayout::Traditional, NodeLibraryPanel::ElementLayout::List}) {
+            panel.setElementLayout(mode);
+            auto font = view->font();
+            font.setPointSize(12);
+            view->setFont(font);
+            view->doItemsLayout();
+            const int normalHeight = view->visualItemRect(view->item(0)).height();
+            font.setPointSize(26);
+            view->setFont(font); // Exercise runtime font change, including size-hint cache invalidation.
+            QTRY_VERIFY(view->visualItemRect(view->item(0)).height() > normalHeight);
+            const int lineCount = mode == NodeLibraryPanel::ElementLayout::List ? 2 : 1;
+            QVERIFY(view->visualItemRect(view->item(0)).height() >= view->fontMetrics().height() * lineCount + 16);
+            for (const int width : {280, 760, 260}) {
+                panel.resize(width, 760);
+                QTRY_VERIFY(view->visualItemRect(view->item(0)).right() < view->viewport()->width());
+                for (int row = 0; row < view->count(); ++row) {
+                    const auto rect = view->visualItemRect(view->item(row));
+                    QVERIFY(rect.isValid());
+                    QVERIFY(rect.left() >= 0);
+                    QVERIFY(rect.right() < view->viewport()->width());
+                    QVERIFY(!view->itemWidget(view->item(row)));
+                }
+                QCOMPARE(view->horizontalScrollBar()->maximum(), 0);
+            }
+        }
+    }
+    void layoutPreferenceIsConsumedWithoutLibraryPersistence() {
+        const auto scope = QStringLiteral("layout-consumer");
+        QSettings settings(QSettings::IniFormat, QSettings::UserScope, "FFmpeg++", "NodeLibrary-" + scope);
+        settings.setValue("editor/elementLayout", "list");
+        settings.setValue("unrelated", 37);
+        settings.sync();
+        const auto keys = settings.allKeys();
+        NodeLibraryPanel panel(nullptr, scope);
+        QCOMPARE(panel.elementLayout(), NodeLibraryPanel::ElementLayout::Traditional);
+        panel.setElementLayout(NodeLibraryPanel::ElementLayout::List);
+        panel.setElementLayout(NodeLibraryPanel::ElementLayout::Traditional);
+        settings.sync();
+        QCOMPARE(settings.allKeys(), keys);
+        QCOMPARE(settings.value("editor/elementLayout").toString(), QString("list"));
+        QCOMPARE(settings.value("unrelated").toInt(), 37);
+    }
+
     void rejectedRequestDoesNotCountBeforeCommandAcknowledges() {
         NodeLibraryPanel panel(nullptr, QStringLiteral("unconfirmed-repro"));
         QSignalSpy requested(&panel, &NodeLibraryPanel::nodeRequested);
         QVERIFY(panel.requestCreate(QStringLiteral("block:group"), {}));
-        QCOMPARE(requested.count(), 1);
+        QCOMPARE(requested.size(), 1);
         QCOMPARE(panel.useCount(QStringLiteral("block:group")), 0);
     }
     void ordinaryContextDoesNotListContainerOperations() {
@@ -67,7 +269,7 @@ private slots:
         std::unique_ptr<QMimeData> mime(NodeLibraryPanel::createNodeMimeData("imageToVideo", "imageToVideo"));
         QSignalSpy requested(&panel, &NodeLibraryPanel::nodeRequested);
         QVERIFY(panel.handleCanvasDrop(*mime, {}));
-        QCOMPARE(requested.count(), 1);
+        QCOMPARE(requested.size(), 1);
         panel.setContainerContext(false);
         QCOMPARE(panel.currentCategory(), QString("container"));
         QCOMPARE(panel.searchText(), QString("图片"));
@@ -75,7 +277,7 @@ private slots:
         QVERIFY(!panel.handleCanvasDrop(*mime, {}));
         QVERIFY(!panel.requestCreate("imageToVideo", {}));
         QVERIFY(!panel.requestCreate("concatMedia", {}));
-        QCOMPARE(requested.count(), 1);
+        QCOMPARE(requested.size(), 1);
         panel.setContainerContext(true);
         panel.setSearchText({});
         QCOMPARE(panel.visibleEntryKeys().size(), 2);
@@ -208,8 +410,131 @@ private slots:
         panel.setSearchText(QStringLiteral("倒放"));
         QCOMPARE(panel.visibleEntryKeys(), QStringList{QStringLiteral("videoReverse")});
     }
+    void languageChangesRefreshBuiltinEntryTextAndPreservePluginData() {
+        const auto previousLanguage = qApp->property("ffmpegpp.applicationLanguage");
+        const auto restoreLanguage = qScopeGuard([previousLanguage] {
+            qApp->setProperty("ffmpegpp.applicationLanguage", previousLanguage);
+        });
+        qApp->setProperty("ffmpegpp.applicationLanguage", QStringLiteral("zh"));
+        NodeLibraryPanel panel(nullptr, QStringLiteral("entry-language"));
+        panel.setSearchText("倒放");
+        panel.entryList()->setCurrentRow(0);
+        auto* description = panel.findChild<QLabel*>("library_preview_description");
+        QVERIFY(description);
+        QSignalSpy requested(&panel, &NodeLibraryPanel::nodeRequested);
+        const auto switchLanguage = [&panel](const QString& language) {
+            qApp->setProperty("ffmpegpp.applicationLanguage", language);
+            QEvent change(QEvent::LanguageChange);
+            QCoreApplication::sendEvent(&panel, &change);
+        };
+        for (const auto layout : {NodeLibraryPanel::ElementLayout::Traditional, NodeLibraryPanel::ElementLayout::List}) {
+            panel.setElementLayout(layout);
+            for (const bool english : {true, false}) {
+                switchLanguage(english ? "en" : "zh");
+                const auto name = english ? QStringLiteral("Video Reverse") : QStringLiteral("视频倒放");
+                const auto detail = english ? QStringLiteral("Reverse video playback.") : QStringLiteral("反转视频播放顺序。");
+                QCOMPARE(panel.searchText(), QString("倒放"));
+                QCOMPARE(panel.selectedEntryKey(), QString("videoReverse"));
+                auto* item = panel.entryList()->currentItem();
+                QVERIFY(item);
+                QCOMPARE(panel.entryList()->accessibleName(), english ? QStringLiteral("Node list") : QStringLiteral("节点列表"));
+                QVERIFY(panel.entryList()->accessibleDescription().contains(english ? "arrow keys" : "方向键"));
+                QCOMPARE(item->text(), name + QLatin1Char(' ') + detail);
+                QCOMPARE(item->data(Qt::UserRole + 1).toString(), name);
+                QCOMPARE(item->data(Qt::UserRole + 2).toString(), detail);
+                QCOMPARE(item->data(Qt::AccessibleTextRole).toString(), name);
+                QVERIFY(item->data(Qt::AccessibleDescriptionRole).toString().contains(detail));
+                QVERIFY(item->toolTip().contains(detail));
+                QCOMPARE(panel.previewTitle()->text(), name);
+                QCOMPARE(description->text(), detail);
+            }
+        }
+        panel.setPluginEntries({{"custom", "plugin", "自定义", "Custom", "原始说明", "plugin", {}, {}}});
+        panel.setCategory("plugin");
+        panel.entryList()->setCurrentRow(0);
+        switchLanguage("en");
+        QVERIFY(panel.entryList()->currentItem());
+        QCOMPARE(panel.entryList()->currentItem()->text(), QString("自定义 原始说明"));
+        QCOMPARE(panel.previewTitle()->text(), QString("自定义"));
+        QCOMPARE(requested.size(), 0);
+    }
+    void emptySearchCanBeClearedWithoutCreatingANode() {
+        NodeLibraryPanel panel(nullptr, QStringLiteral("empty-search-recovery"));
+        panel.resize(360, 700);
+        panel.show();
+        QSignalSpy requested(&panel, &NodeLibraryPanel::nodeRequested);
+        panel.setSearchText(QStringLiteral("no-such-node-91"));
+        QVERIFY(panel.visibleEntryKeys().isEmpty());
+        auto* clear = panel.findChild<QPushButton*>("library_clear_search");
+        auto* description = panel.findChild<QLabel*>("library_empty_description");
+        QVERIFY(clear);
+        QVERIFY(description);
+        QTRY_VERIFY(clear->isVisible());
+        QVERIFY(description->text().contains(QStringLiteral("当前分类")));
+        QTest::mouseClick(clear, Qt::LeftButton);
+        QVERIFY(panel.searchText().isEmpty());
+        QVERIFY(!panel.visibleEntryKeys().isEmpty());
+        QVERIFY(panel.entryList()->isVisible());
+        QCOMPARE(requested.size(), 0);
+        panel.setCategory("container");
+        QVERIFY(description->text().contains(QStringLiteral("容器工作流")));
+    }
+    void createActionRequiresAGenericMediaTypeAndKeepsAcknowledgement() {
+        NodeLibraryPanel panel(nullptr, QStringLiteral("create-action"));
+        panel.setCategory("generic");
+        const int row = panel.visibleEntryKeys().indexOf("mediaScale");
+        QVERIFY(row >= 0);
+        panel.entryList()->setCurrentRow(row);
+        auto* create = panel.findChild<QPushButton*>("library_create");
+        QVERIFY(create);
+        QVERIFY(!create->isEnabled());
+        QSignalSpy requested(&panel, &NodeLibraryPanel::nodeRequested);
+        panel.setGenericMediaType(MediaType::image);
+        QVERIFY(create->isEnabled());
+        quint64 request = 0;
+        connect(&panel, &NodeLibraryPanel::nodeRequested, &panel, [&] {
+            request = panel.activeCreationRequestId();
+        });
+        create->click();
+        QCOMPARE(requested.size(), 1);
+        QCOMPARE(requested.first().at(1).toMap().value("media_type").toString(), QString("image"));
+        QCOMPARE(panel.useCount("mediaScale"), 0);
+        QVERIFY(panel.confirmCreation(request, true));
+        QCOMPARE(panel.useCount("mediaScale"), 1);
+        QVERIFY(create->isEnabled());
+    }
+    void keyboardSearchSelectsAndEnterCreatesExactlyOnce_data() {
+        QTest::addColumn<bool>("listLayout");
+        QTest::newRow("traditional") << false;
+        QTest::newRow("list") << true;
+    }
+    void keyboardSearchSelectsAndEnterCreatesExactlyOnce() {
+        QFETCH(bool, listLayout);
+        NodeLibraryPanel panel(nullptr, QStringLiteral("keyboard-create-%1").arg(listLayout));
+        panel.setElementLayout(listLayout ? NodeLibraryPanel::ElementLayout::List : NodeLibraryPanel::ElementLayout::Traditional);
+        panel.setSceneCenter({21, 34});
+        panel.setSearchText("videoReverse");
+        panel.resize(360, 700);
+        panel.show();
+        QSignalSpy requested(&panel, &NodeLibraryPanel::nodeRequested);
+        panel.searchEditor()->setFocus();
+        QTest::keyClick(panel.searchEditor(), Qt::Key_Return);
+        QCOMPARE(panel.selectedEntryKey(), QString("videoReverse"));
+        QCOMPARE(requested.size(), 0);
+        QTest::keyClick(panel.entryList(), Qt::Key_Return);
+        QCOMPARE(requested.size(), 1);
+        QCOMPARE(requested.first().at(2).toPointF(), QPointF(21, 34));
+        QCOMPARE(panel.useCount("videoReverse"), 0);
+    }
+    void previewDoesNotCountAndDoubleClickRequestUsesCanvasCenter_data() {
+        QTest::addColumn<bool>("listLayout");
+        QTest::newRow("traditional") << false;
+        QTest::newRow("list") << true;
+    }
     void previewDoesNotCountAndDoubleClickRequestUsesCanvasCenter() {
-        NodeLibraryPanel panel(nullptr, QStringLiteral("preview"));
+        QFETCH(bool, listLayout);
+        NodeLibraryPanel panel(nullptr, QStringLiteral("preview-%1").arg(listLayout));
+        panel.setElementLayout(listLayout ? NodeLibraryPanel::ElementLayout::List : NodeLibraryPanel::ElementLayout::Traditional);
         panel.setSceneCenter(QPointF(40.0, 60.0));
         panel.setCategory(QStringLiteral("video"));
         const int row = panel.visibleEntryKeys().indexOf(QStringLiteral("videoReverse"));
@@ -222,6 +547,8 @@ private slots:
         panel.resize(360, 560);
         panel.show();
         QTRY_VERIFY(panel.entryList()->isVisible());
+        panel.entryList()->scrollToItem(panel.entryList()->item(row));
+        QCoreApplication::processEvents();
         const auto rect = panel.entryList()->visualItemRect(panel.entryList()->item(row));
         QVERIFY(rect.isValid());
         QTest::mouseClick(panel.entryList()->viewport(), Qt::LeftButton, Qt::NoModifier, rect.center());
@@ -229,7 +556,7 @@ private slots:
         QCOMPARE(panel.useCount(QStringLiteral("videoReverse")), 0);
         QTest::mouseDClick(panel.entryList()->viewport(), Qt::LeftButton, Qt::NoModifier, rect.center());
         QCOMPARE(panel.useCount(QStringLiteral("videoReverse")), 1);
-        QCOMPARE(requested.count(), 1);
+        QCOMPARE(requested.size(), 1);
         const auto args = requested.takeFirst();
         QCOMPARE(args.at(0).toString(), QStringLiteral("videoReverse"));
         QCOMPARE(args.at(2).toPointF(), QPointF(40.0, 60.0));
@@ -253,7 +580,7 @@ private slots:
         const QPointF drop(127.5, -22.0);
         QVERIFY(panel.handleCanvasDrop(*mime, drop));
         QCOMPARE(panel.useCount(QStringLiteral("audioReverse")), 1);
-        QCOMPARE(requested.count(), 1);
+        QCOMPARE(requested.size(), 1);
         const auto args = requested.takeFirst();
         QCOMPARE(args.at(0).toString(), QStringLiteral("audioReverse"));
         QCOMPARE(args.at(1).toMap().value(QStringLiteral("quality")).toString(), QStringLiteral("high"));
@@ -279,7 +606,7 @@ private slots:
         };
         std::unique_ptr<QMimeData> mime(NodeLibraryPanel::createNodeMimeData("audioVolume", "audioVolume", {{"volume", -3}}));
         QVERIFY(deliver(*mime));
-        QCOMPARE(requested.count(), 1);
+        QCOMPARE(requested.size(), 1);
         QCOMPARE(requested.last().at(2).toPointF(), QPointF(12, 34));
         QCOMPARE(panel.useCount("audioVolume"), 0);
         QVERIFY(panel.confirmCreation(request, false));
@@ -288,7 +615,7 @@ private slots:
         QVERIFY(panel.confirmCreation(request, true));
         QVERIFY(!panel.confirmCreation(request, true));
         QCOMPARE(panel.useCount("audioVolume"), 1);
-        const auto calls = requested.count();
+        const auto calls = requested.size();
         QMimeData invalid;
         invalid.setData(NodeLibraryPanel::nodeMimeType, "{broken");
         QVERIFY(!deliver(invalid));
@@ -306,7 +633,7 @@ private slots:
         QVERIFY(!deliver(*generic));
         std::unique_ptr<QMimeData> gate(NodeLibraryPanel::createNodeMimeData("gate:and", "gate:and", {{"gate_type", "or"}}));
         QVERIFY(!deliver(*gate));
-        QCOMPARE(requested.count(), calls);
+        QCOMPARE(requested.size(), calls);
     }
     void enabledPluginCatalogIsOnlyAuthority() {
         NodeLibraryPanel panel(nullptr, QStringLiteral("plugin-authority"));
@@ -322,12 +649,12 @@ private slots:
         QVERIFY(!panel.handleCanvasDrop(*spoof, {}));
         std::unique_ptr<QMimeData> valid(NodeLibraryPanel::createNodeMimeData(entry.key, entry.type, identity));
         QVERIFY(panel.handleCanvasDrop(*valid, {}));
-        QCOMPARE(requested.count(), 1);
+        QCOMPARE(requested.size(), 1);
         panel.setPluginEntries({});
         QVERIFY(panel.visibleEntryKeys().isEmpty());
         QVERIFY(!panel.handleCanvasDrop(*valid, {}));
         QVERIFY(!panel.requestCreate(entry.key, {}));
-        QCOMPARE(requested.count(), 1);
+        QCOMPARE(requested.size(), 1);
     }
     void genericMediaSelectionDisablesUnsupportedAndIsRequired() {
         NodeLibraryPanel panel(nullptr, QStringLiteral("generic"));
@@ -346,7 +673,7 @@ private slots:
         QVERIFY(!panel.requestCreate(QStringLiteral("mediaScale"), QPointF(1, 2)));
         panel.setGenericMediaType(MediaType::video);
         QVERIFY(panel.requestCreate(QStringLiteral("mediaScale"), QPointF(1, 2)));
-        QCOMPARE(requested.count(), 1);
+        QCOMPARE(requested.size(), 1);
         QCOMPARE(requested.takeFirst().at(1).toMap().value(QStringLiteral("media_type")).toString(), QStringLiteral("video"));
     }
     void sortOrderUsesFavoritesRecentUsageNameAndStableKey() {
@@ -376,6 +703,103 @@ private slots:
         panel.setCategory(QStringLiteral("plugin"));
         QCOMPARE(panel.visibleEntryKeys(), (QStringList{QStringLiteral("first-key"), QStringLiteral("alpha-key"), QStringLiteral("zeta-key"), QStringLiteral("last-key")}));
     }
+    void alternatingEditsShareCountsFavoritesAndRecentOrderWithinScope() {
+        const auto scope = QStringLiteral("alternating-edits");
+        NodeLibraryPanel first(nullptr, scope), second(nullptr, scope);
+        NodeLibraryPanel other(nullptr, QStringLiteral("separate-edits"));
+        for (auto* panel : {&first, &second}) {
+            connect(panel, &NodeLibraryPanel::nodeRequested, panel, [panel] {
+                QVERIFY(panel->confirmCreation(panel->activeCreationRequestId(), true));
+            });
+        }
+        QSignalSpy firstChanged(&first, &NodeLibraryPanel::usageCountsChanged);
+        QSignalSpy secondChanged(&second, &NodeLibraryPanel::usageCountsChanged);
+        QSignalSpy otherChanged(&other, &NodeLibraryPanel::usageCountsChanged);
+        QVERIFY(first.requestCreate("videoReverse", {}));
+        QCOMPARE(second.useCount("videoReverse"), 1);
+        second.setFavorite("clip", true);
+        QVERIFY(first.isFavorite("clip"));
+        QVERIFY(second.requestCreate("videoFade", {}));
+        first.setFavorite("frame", true);
+        QVERIFY(first.requestCreate("videoReverse", {}));
+        second.setFavorite("clip", false);
+        QCOMPARE(firstChanged.size(), 3);
+        QCOMPARE(secondChanged.size(), 3);
+        QCOMPARE(otherChanged.size(), 0);
+        QVERIFY(!other.usageStatistics().hasData);
+        QVERIFY(!other.isFavorite("frame"));
+
+        NodeLibraryPanel reopened(nullptr, scope);
+        for (auto* panel : {&first, &second, &reopened}) {
+            QCOMPARE(panel->useCount("videoReverse"), 2);
+            QCOMPARE(panel->useCount("videoFade"), 1);
+            QCOMPARE(panel->usageStatistics().totalUses, qint64{3});
+            QVERIFY(panel->isFavorite("frame"));
+            QVERIFY(!panel->isFavorite("clip"));
+            QCOMPARE(panel->visibleEntryKeys().mid(0, 3), (QStringList{"frame", "videoReverse", "videoFade"}));
+        }
+        QVERIFY(second.resetUsageCounts());
+        QVERIFY(first.requestCreate("videoFade", {}));
+        QCOMPARE(second.useCount("videoReverse"), 0);
+        QCOMPARE(reopened.useCount("videoFade"), 1);
+        QVERIFY(reopened.isFavorite("frame"));
+    }
+    void resetUsageClearsOnlyCountsAndPersistsWithoutChangingRecentOrder() {
+        const auto scope = QStringLiteral("counts-reset");
+        NodeLibraryPanel panel(nullptr, scope);
+        connect(&panel, &NodeLibraryPanel::nodeRequested, &panel, [&panel] {
+            QVERIFY(panel.confirmCreation(panel.activeCreationRequestId(), true));
+        });
+        QSignalSpy changed(&panel, &NodeLibraryPanel::usageCountsChanged);
+        QVERIFY(panel.requestCreate("videoReverse", {}));
+        QVERIFY(panel.requestCreate("videoReverse", {}));
+        QVERIFY(panel.requestCreate("videoFade", {}));
+        panel.setFavorite("videoReverse", true);
+        QCOMPARE(panel.usageStatistics().nodeTypes, qsizetype{2});
+        QCOMPARE(panel.usageStatistics().totalUses, qint64{3});
+        QVERIFY(panel.usageStatistics().hasData);
+        QCOMPARE(changed.size(), 3);
+        QSettings before(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("FFmpeg++"),
+                         QStringLiteral("NodeLibrary-%1").arg(scope));
+        before.setValue("unrelated", "keep");
+        before.sync();
+        const auto favorites = before.value("favorites");
+        const auto recent = before.value("recentSequence");
+        const auto sequence = before.value("nextSequence");
+        panel.setCategory("video");
+        panel.setSearchText("倒放");
+        NodeLibraryPanel peer(nullptr, scope);
+        QCOMPARE(peer.useCount("videoReverse"), 2);
+        QSignalSpy peerChanged(&peer, &NodeLibraryPanel::usageCountsChanged);
+        QVERIFY(panel.resetUsageCounts());
+        QCOMPARE(peer.useCount("videoReverse"), 0);
+        QCOMPARE(peerChanged.size(), 1);
+        QCOMPARE(changed.size(), 4);
+        QCOMPARE(panel.useCount("videoReverse"), 0);
+        QCOMPARE(panel.usageStatistics().totalUses, qint64{0});
+        QVERIFY(!panel.usageStatistics().hasData);
+        QCOMPARE(panel.currentCategory(), QString("video"));
+        QCOMPARE(panel.searchText(), QString("倒放"));
+        before.sync();
+        QCOMPARE(before.value("favorites"), favorites);
+        QCOMPARE(before.value("recentSequence"), recent);
+        QCOMPARE(before.value("nextSequence"), sequence);
+        QCOMPARE(before.value("unrelated").toString(), QString("keep"));
+        QVERIFY(before.value("usageCounts").toMap().isEmpty());
+        NodeLibraryPanel restored(nullptr, scope);
+        QCOMPARE(restored.useCount("videoReverse"), 0);
+        QVERIFY(restored.isFavorite("videoReverse"));
+        restored.setCategory("video");
+        const auto order = restored.visibleEntryKeys();
+        QCOMPARE(order.at(0), QString("videoReverse"));
+        QCOMPARE(order.at(1), QString("videoFade"));
+        connect(&restored, &NodeLibraryPanel::nodeRequested, &restored, [&restored] {
+            QVERIFY(restored.confirmCreation(restored.activeCreationRequestId(), true));
+        });
+        QVERIFY(restored.requestCreate("videoReverse", {}));
+        QCOMPARE(restored.useCount("videoReverse"), 1);
+    }
+
     void favoritesPersistAcrossPanelInstances() {
         {
             NodeLibraryPanel first(nullptr, QStringLiteral("favorites-persist"));

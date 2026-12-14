@@ -19,8 +19,18 @@ class QListWidgetItem;
 class QPushButton;
 class QMimeData;
 class QSettings;
+class QStackedWidget;
 
 namespace ffmpegpp::widgets {
+
+// Shared with the application translator, including legacy graph types.
+[[nodiscard]] QString builtInNodeEnglishLabel(const QString& type);
+
+struct NodeUsageStatistics {
+    qsizetype nodeTypes = 0;
+    qint64 totalUses = 0;
+    bool hasData = false;
+};
 
 struct NodeLibraryEntry {
     QString key;
@@ -36,8 +46,16 @@ struct NodeLibraryEntry {
 class NodeLibraryPanel final : public QDockWidget {
     Q_OBJECT
 public:
+    enum class ElementLayout { Traditional, List };
+    Q_ENUM(ElementLayout)
+
     static constexpr auto nodeMimeType = "application/x-ffmpegpp-node";
     explicit NodeLibraryPanel(QWidget* parent = nullptr, QString settingsScope = {});
+
+    // The editor owns editor/elementLayout persistence; this panel only consumes it.
+    // Traditional matches Flutter's default: compact cards that wrap across rows.
+    [[nodiscard]] ElementLayout elementLayout() const;
+    void setElementLayout(ElementLayout layout);
 
     QString currentCategory() const;
     void setCategory(const QString& category);
@@ -46,6 +64,9 @@ public:
     QStringList visibleEntryKeys() const;
     QString selectedEntryKey() const;
     int useCount(const QString& key) const;
+    [[nodiscard]] NodeUsageStatistics usageStatistics() const;
+    // Clears only persisted counts; favorites, recent order and other preferences stay intact.
+    [[nodiscard]] bool resetUsageCounts();
     bool isFavorite(const QString& key) const;
     void setFavorite(const QString& key, bool favorite);
     void setSceneCenter(const QPointF& position);
@@ -76,8 +97,12 @@ public:
                                    QString* type, QVariantMap* params);
 
 signals:
+    void usageCountsChanged();
     void nodeRequested(const QString& type, const QVariantMap& params,
                        const QPointF& scenePos);
+
+protected:
+    void changeEvent(QEvent* event) override;
 
 private slots:
     void categoryChanged(int index);
@@ -89,7 +114,8 @@ private slots:
 private:
     QVector<NodeLibraryEntry> makeBuiltinEntries() const;
     void loadSettings();
-    void saveSettings() const;
+    void saveUsage() const;
+    void refreshSharedPanels(bool countsChanged);
     void rebuildList();
     void updatePreview(const QString& key);
     const NodeLibraryEntry* findEntry(const QString& key) const;
@@ -111,6 +137,7 @@ private:
     QStringList favorites_;
     qint64 nextSequence_ = 1;
     QString currentCategory_ = QStringLiteral("video");
+    ElementLayout elementLayout_ = ElementLayout::Traditional;
     QString selectedKey_;
     QPointF sceneCenter_;
     bool containerContext_ = false;
@@ -122,11 +149,17 @@ private:
     QComboBox* categoryCombo_ = nullptr;
     QLineEdit* searchEdit_ = nullptr;
     QListWidget* list_ = nullptr;
+    QStackedWidget* resultsStack_ = nullptr;
+    QLabel* resultCount_ = nullptr;
+    QLabel* emptyDescription_ = nullptr;
+    QPushButton* clearSearchButton_ = nullptr;
     QLabel* previewTitle_ = nullptr;
     QLabel* previewDescription_ = nullptr;
     QLabel* previewType_ = nullptr;
     QComboBox* mediaTypeCombo_ = nullptr;
     QPushButton* favoriteButton_ = nullptr;
+    QPushButton* createButton_ = nullptr;
+    QLabel* previewHint_ = nullptr;
 };
 
 } // namespace ffmpegpp::widgets

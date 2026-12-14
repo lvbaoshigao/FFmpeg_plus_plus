@@ -1,6 +1,8 @@
 #pragma once
 
 #include "model.hpp"
+#include "../theme/appearance.h"
+#include <QHash>
 #include <QMap>
 #include <QPainterPath>
 #include <QSet>
@@ -45,6 +47,7 @@ public:
     static constexpr auto nodeMimeType = "application/x-ffmpegpp-node";
     static constexpr double gridStep = 40.0;
     static constexpr double majorGridStep = 160.0;
+    enum class GateStandard { ansi, iec };
     explicit CanvasView(QWidget* parent = nullptr);
     void setGraph(const model::PipelineGraph& graph);
     void setGraph(const model::PipelineGraph* graph);
@@ -72,14 +75,29 @@ public:
     [[nodiscard]] QString hitBlock(QPointF viewportPoint) const;
     [[nodiscard]] QString hitConnection(QPointF viewportPoint) const;
     [[nodiscard]] std::optional<PortHit> hitPort(QPointF viewportPoint) const;
+    // Uses the resolved socket order, including legacy unnumbered connections.
+    [[nodiscard]] QStringList controlSources(const PortHit& input) const;
     [[nodiscard]] QSet<QString> nodesInRect(QRectF worldRect) const;
     [[nodiscard]] QRectF miniMapRect() const;
     [[nodiscard]] MiniMapProjection miniMapProjection() const;
     // View-only preference; hiding the grid does not disable drag snapping.
+    void setBackgroundMode(theme::Mode mode);
+    [[nodiscard]] theme::Mode backgroundMode() const { return backgroundMode_; }
     void setGridVisible(bool visible);
     [[nodiscard]] bool gridVisible() const { return gridVisible_; }
     void setMiniMapVisible(bool visible);
+    [[nodiscard]] bool miniMapVisible() const { return miniMapVisible_; }
     void setLogicVisible(bool visible);
+    [[nodiscard]] bool logicVisible() const { return logicVisible_; }
+    void setGateStandard(GateStandard standard);
+    [[nodiscard]] GateStandard gateStandard() const { return gateStandard_; }
+    void setSnapToGrid(bool enabled);
+    [[nodiscard]] bool snapToGrid() const { return snapToGrid_; }
+    // The other left/right button selects nodes, ports and boxes. Middle and
+    // Shift + the selection button remain available for panning.
+    void setPanButton(Qt::MouseButton button);
+    [[nodiscard]] Qt::MouseButton panButton() const { return panButton_; }
+    [[nodiscard]] Qt::MouseButton selectionButton() const { return panButton_ == Qt::LeftButton ? Qt::RightButton : Qt::LeftButton; }
     void setConnectionFeedback(QString reason);
     [[nodiscard]] QString connectionFeedback() const { return feedback_; }
 
@@ -87,6 +105,7 @@ signals:
     void selectionChanged(const QSet<QString>& ids);
     void selectedConnectionChanged(const QString& id);
     void viewportChanged(double scale, QPointF offset);
+    void logicVisibilityChanged(bool visible);
     // Absolute final positions: one command and one undo step per gesture.
     void nodesMoveRequested(const QMap<QString, QPointF>& positions);
     void blockMoveRequested(const QString& blockId, QPointF worldDelta);
@@ -102,6 +121,7 @@ signals:
     void nodeDropRequested(const QByteArray& nodeMimePayload, QPointF worldPoint);
 
 protected:
+    void changeEvent(QEvent*) override;
     void paintEvent(QPaintEvent*) override;
     void mousePressEvent(QMouseEvent*) override;
     void mouseMoveEvent(QMouseEvent*) override;
@@ -115,14 +135,19 @@ protected:
     void dropEvent(QDropEvent*) override;
 
 private:
-    struct Port { PortHit hit; QPointF local; };
+    struct Port { PortHit hit; QPointF local; QColor color; };
     struct Node {
         QString id;
         QRectF rect;
         QStaticText title;
         QStaticText badge;
+        // User names and gate identifiers are already rendered, never translated.
+        std::optional<model::PipelineStepType> titleType;
+        std::optional<model::MediaType> media;
         QColor color;
+        QColor mediaColor;
         bool gate = false;
+        std::optional<model::LogicGateType> gateType = std::nullopt;
         bool hidden = false;
         std::vector<Port> ports;
     };
@@ -139,26 +164,36 @@ private:
         PortHit to;
         QPainterPath path;
         QRectF bounds;
+        QColor color;
         bool control = false;
         bool hidden = false;
     };
-    enum class Gesture { none, pan, nodes, box, wire, miniMap, block };
+    enum class Gesture { none, pan, nodes, box, wire, miniMap, block, context };
     [[nodiscard]] const Node* findNode(const QString& id) const;
     [[nodiscard]] QPointF nodeDelta(const Node& node) const;
     [[nodiscard]] QPointF blockDelta(const Block& block) const;
     [[nodiscard]] bool nodeVisible(const Node& node) const;
+    void refreshNodeText();
+    void refreshHints();
+    void updateBounds();
     void rebuildEdges();
+    void updateEdgePath(Edge& edge);
+    void previewDrag(QPointF delta);
     void updateWire(QPointF end);
     void finishGesture(bool commit);
     void navigateMiniMap(QPointF point);
     void paintGrid(QPainter& painter) const;
     void paintMiniMap(QPainter& painter) const;
+    void paintEmptyState(QPainter& painter) const;
+    void paintGateSymbol(QPainter& painter, const Node& node, QRectF area) const;
     static QPainterPath curve(QPointF from, QPointF to);
 
     std::vector<Node> nodes_;
     std::vector<Block> blocks_;
     std::vector<Edge> edges_;
-    QMap<QString, std::size_t> nodeIndices_;
+    QHash<QString, std::size_t> nodeIndices_;
+    // Filled on the first real move and invalidated before replacing the graph.
+    std::vector<std::size_t> movingEdges_;
     QSet<QString> selection_;
     QString selectedConnection_;
     QSet<QString> boxBase_;
@@ -176,11 +211,20 @@ private:
     QPainterPath wirePath_;
     QString feedback_;
     QStaticText feedbackText_;
+    QStaticText emptyTitle_;
+    QStaticText emptyBody_;
+    QStaticText emptyHint_;
+    QFont emptyTitleFont_;
     QFont titleFont_;
     QFont badgeFont_;
+    theme::Mode backgroundMode_ = theme::Mode::gray;
     bool gridVisible_ = true;
     bool miniMapVisible_ = true;
     bool logicVisible_ = true;
+    bool snapToGrid_ = true;
+    GateStandard gateStandard_ = GateStandard::ansi;
+    Qt::MouseButton panButton_ = Qt::RightButton;
+    Qt::MouseButton gestureButton_ = Qt::NoButton;
 };
 
 } // namespace ffmpegpp::canvas

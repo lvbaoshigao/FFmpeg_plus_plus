@@ -1,5 +1,10 @@
 #include "editor_workspace.h"
 #include "backend_runtime.h"
+#include "runtime_settings.h"
+#include "editor_preferences.h"
+#include "maintenance_settings.h"
+#include "general_settings.h"
+#include "mcp_settings.h"
 #include "canvas_view.h"
 #include "library_panel.hpp"
 #include "property_panel.h"
@@ -14,6 +19,8 @@
 #include <QEvent>
 #include <QFutureWatcher>
 #include <QInputDialog>
+#include <QHelpEvent>
+#include <QToolTip>
 #include <QJsonDocument>
 #include <QMenu>
 #include <QMessageBox>
@@ -24,11 +31,29 @@
 #include <QVBoxLayout>
 #include <QtConcurrent>
 #include <algorithm>
+#include <utility>
 
 namespace ffmpegpp::app {
 namespace {
 std::string uid() { return QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString(); }
 QString qs(const std::string& s) { return QString::fromStdString(s); }
+bool validPluginMetadata(const model::Json& metadata) {
+    return metadata.is_object() && metadata.contains("version") && metadata["version"].is_string() &&
+        !metadata["version"].get_ref<const std::string&>().empty() && metadata.contains("schema_version") &&
+        metadata["schema_version"].is_number_integer() && metadata["schema_version"] > 0;
+}
+const logic::EnabledPlugin* currentPlugin(const logic::PluginCatalog& catalog, const model::Json& params) {
+    const auto envelope = params.find("_plugin");
+    if (envelope == params.end() || !validPluginMetadata(*envelope)) return nullptr;
+    const auto& env = *envelope;
+    for (const auto& plugin : catalog) {
+        if (!plugin.pluginId.empty() && !plugin.nodeId.empty() && validPluginMetadata(plugin.definition) &&
+            env.value("id", model::Json{}) == plugin.pluginId && env.value("node", model::Json{}) == plugin.nodeId &&
+            env["version"] == plugin.definition["version"] && env["schema_version"] == plugin.definition["schema_version"])
+            return &plugin;
+    }
+    return nullptr;
+}
 QString findBackend() {
     const QString overridePath = qEnvironmentVariable("FFMPEGPP_LIB");
     if (!overridePath.isEmpty()) return overridePath;
@@ -46,13 +71,6 @@ QString findBackend() {
     }
     return name;
 }
-model::Json probePath(const std::shared_ptr<backend::CAbiBackend>& backend,const QString& path) {
-    if(!ensureBackend(backend))return model::Json{{"error","无法加载真实后端"}};
-    const model::Json request={{"id",uid()},{"action","probe"},{"params",{{"filepath",path.toStdString()}}}};
-    const auto reply=backend->request(request.dump()).get();
-    if(!reply.ok())return model::Json{{"error",reply.failure()->message}};
-    return model::Json::parse(reply.value()->json,nullptr,false);
-}
 template<class Work, class Done> void background(QObject* owner, Work work, Done done) {
     using Result = decltype(work());
     auto* watcher = new QFutureWatcher<Result>(owner);
@@ -64,8 +82,15 @@ template<class Work, class Done> void background(QObject* owner, Work work, Done
     watcher->setFuture(QtConcurrent::run(std::move(work)));
 }
 }
-EditorWorkspace::EditorWorkspace(QWidget* parent)
-    : QWidget(parent), commands_(this), backend_(std::make_shared<backend::CAbiBackend>(findBackend().toStdString())), persistence_(backend_.get()) {
+EditorWorkspace::EditorWorkspace(QWidget* parent, std::shared_ptr<backend::CAbiBackend> sharedBackend)
+    : QWidget(parent), commands_(this),
+      backend_(sharedBackend ? std::move(sharedBackend) : std::make_shared<backend::CAbiBackend>(findBackend().toStdString())),
+      persistence_(backend_.get()) {
+    persistence_.setAutosaveWrittenCallback([this](const QString& draft) {
+        QSettings settings;
+        settings.setValue("editor/lastDraftPath", draft);
+        settings.setValue("editor/lastDraftFile", path_);
+    });
     setObjectName("editor_workspace");
     canvas_ = new canvas::CanvasView(this);
     canvas_->setObjectName("editor_canvas");
@@ -77,11 +102,16 @@ EditorWorkspace::EditorWorkspace(QWidget* parent)
     library_ = new widgets::NodeLibraryPanel(this);
     library_->hide();
     canvas_->addActions(commands_.actions());
+    connect(commands_.action("probeMode"), &QAction::toggled, this, [](bool enabled) {
+        if (!enabled) QToolTip::hideText();
+    });
     connect(&commands_, &commands::GraphCommandStack::graphChanged, this, &EditorWorkspace::syncGraph);
     connect(&commands_, &commands::GraphCommandStack::selectionChanged, this, &EditorWorkspace::syncSelection);
     connect(&commands_, &commands::GraphCommandStack::fitRequested, canvas_, &canvas::CanvasView::fitToContent);
     connect(canvas_, &canvas::CanvasView::selectionChanged, &commands_, &commands::GraphCommandStack::setSelection);
-    connect(canvas_, &canvas::CanvasView::selectedConnectionChanged, this, [this](const QString& id){commands_.action("delete")->setEnabled(!id.isEmpty()||!commands_.selection().isEmpty());});
+    connect(canvas_, &canvas::CanvasView::selectedConnectionChanged, this, [this](const QString& id) {
+        commands_.action("delete")->setEnabled(!documentReadOnly() && (!id.isEmpty() || !commands_.selection().isEmpty()));
+    });
     connect(commands_.action("delete"), &QAction::triggered, this, [this]{const auto edge=canvas_->selectedConnection();if(!edge.isEmpty())(void)commands_.edit([&](auto& graph){std::erase_if(graph.connections,[&](const auto& c){return qs(c.id)==edge;});});});
     connect(canvas_, &canvas::CanvasView::viewportChanged, this, [this] { library_->setSceneCenter(canvas_->visibleWorldRect().center()); });
     connect(canvas_, &canvas::CanvasView::nodeDropRequested, this, [this](const QByteArray& payload, QPointF world) {
@@ -110,9 +140,34 @@ EditorWorkspace::EditorWorkspace(QWidget* parent)
     catalogService_=std::make_shared<plugins::CatalogService>();
     newDocument();
     initializing_=false;
+    reloadEditorPreferences(this);
+    properties_->setDefaultOutputDirectory(loadRuntimeSettings().defaultOutputDir);
+    initializeMaintenance(this);
+    initializeGeneralSettings(this);
+    initializeMcpSettings(this);
 }
-EditorWorkspace::~EditorWorkspace() { persistence_.cancelAutosave(); }
+EditorWorkspace::~EditorWorkspace() { cancelSourceProbe(); persistence_.cancelAutosave(); }
+void EditorWorkspace::cancelSourceProbe() {
+    if(sourceProbe_)sourceProbe_->cancel();
+    sourceProbe_.reset();
+    ++sourceGeneration_;
+}
 bool EditorWorkspace::eventFilter(QObject* watched,QEvent* event) {
+    // Native tooltip events are delayed until the pointer rests. Hovering does
+    // not require graph evaluation, cursor tracking timers or canvas redraws.
+    if (watched == canvas_ && event->type() == QEvent::ToolTip && commands_.action("probeMode")->isChecked()) {
+        auto* help = static_cast<QHelpEvent*>(event);
+        const auto point = help->pos();
+        if (!(canvas_->miniMapVisible() && canvas_->miniMapRect().contains(point))) {
+            if (const auto port = canvas_->hitPort(point)) {
+                QToolTip::showText(help->globalPos(), probePort(*port), canvas_, QRect(point - QPoint(9, 9), QSize(19, 19)));
+                return true;
+            }
+        }
+        QToolTip::hideText();
+        event->ignore();
+        return true;
+    }
     if(watched==canvas_&&event->type()==QEvent::Resize&&library_)library_->setSceneCenter(canvas_->visibleWorldRect().center());
     return QWidget::eventFilter(watched,event);
 }
@@ -120,7 +175,9 @@ void EditorWorkspace::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
     if(fitOnShow_){fitOnShow_=false;canvas_->fitToContent();}
 }
-bool EditorWorkspace::dirty() const { return commands_.graph().toJson().dump()!=savedJson_; }
+bool EditorWorkspace::dirty() const {
+    return commands_.description() != document_.description || commands_.graph().toJson().dump() != savedJson_;
+}
 QString EditorWorkspace::backendPath() const { return qs(backend_->libraryPath()); }
 void EditorWorkspace::syncGraph() {
     ++generation_;
@@ -134,10 +191,11 @@ void EditorWorkspace::syncGraph() {
         }else{properties_->clearContainerContext();library_->setContainerContext(false);}
         properties_->refresh();
     }
+    if (persistence_.description() != commands_.description()) persistence_.setDescription(commands_.description());
     persistence_.setCurrentGraph(commands_.graph().deepCopy());
-    if(!initializing_&&dirty()){
-        QSettings settings;settings.setValue("editor/lastDraftPath",persistence_.autosavePath());settings.setValue("editor/lastDraftFile",path_);
-    }
+    // setCurrentGraph arms the debounce timer even for a clean undo baseline
+    // or a graph that can no longer be restored under the active draft key.
+    if (initializing_ || !canSaveDraft()) persistence_.cancelAutosave();
     syncSourceContext();
     syncSelection();
     if(!propertyCommit_)setPluginCatalog(plugins_);
@@ -145,10 +203,18 @@ void EditorWorkspace::syncGraph() {
 }
 void EditorWorkspace::syncSelection() {
     canvas_->setSelection(commands_.selection());
-    commands_.action("delete")->setEnabled(!canvas_->selectedConnection().isEmpty()||!commands_.selection().isEmpty());
+    // Filtering hidden gates can be a no-op for the canvas. In that case it
+    // emits no signal, but the command selection must still match visible IDs.
+    if (commands_.selection() != canvas_->selection()) {
+        commands_.setSelection(canvas_->selection());
+        return;
+    }
+    commands_.action("delete")->setEnabled(!documentReadOnly() &&
+                                           (!canvas_->selectedConnection().isEmpty() || !commands_.selection().isEmpty()));
     if(!propertyCommit_) properties_->setSelectedNodeIds(commands_.selection().values());
 }
 bool EditorWorkspace::createNode(const QString& type,const QVariantMap& params,QPointF p) {
+    if (documentReadOnly()) { emit message(tr("只读文档不能编辑")); return false; }
     if(type.startsWith("block:")) { const auto block=model::logicBlockTypeFromName(type.mid(6).toStdString()); return block && createBlock(*block); }
     const auto json=model::Json::parse(QJsonDocument::fromVariant(params).toJson(QJsonDocument::Compact).toStdString());
     const auto id=uid(); model::PipelineNode node;
@@ -158,6 +224,10 @@ bool EditorWorkspace::createNode(const QString& type,const QVariantMap& params,Q
     } else {
         const auto kind=model::pipelineTypeFromName(type.toStdString());
         if(!kind || *kind==model::PipelineStepType::unknown) { emit message(QStringLiteral("无法创建未知类型")); return false; }
+        if (*kind == model::PipelineStepType::plugin && !currentPlugin(plugins_, json)) {
+            emit message(QStringLiteral("插件节点不在当前启用目录中或版本不匹配，未添加节点"));
+            return false;
+        }
         node=model::PipelineNode(id,*kind,json,p.x(),p.y());
     }
     const bool changed=commands_.edit([&](auto& g){g.nodes.push_back(node);});
@@ -165,13 +235,55 @@ bool EditorWorkspace::createNode(const QString& type,const QVariantMap& params,Q
     return changed;
 }
 bool EditorWorkspace::connectPorts(const canvas::PortHit& from,const canvas::PortHit& to) {
-    if(!from.output || to.output || from.control!=to.control) { emit message(QStringLiteral("端口方向或信号类型不兼容")); return false; }
-    // Canvas port labels describe default sockets, not persisted named ports.
+    const auto reject = [this](const QString& reason) {
+        canvas_->setConnectionFeedback(reason);
+        emit message(reason);
+        return false;
+    };
+    if (documentReadOnly()) return reject(tr("只读文档不能编辑"));
+    if(!from.output || to.output || from.control!=to.control) return reject(QStringLiteral("端口方向或信号类型不兼容"));
+    const auto findNode = [this](const QString& id) -> const model::PipelineNode* {
+        const auto& nodes = commands_.graph().nodes;
+        const auto it = std::find_if(nodes.cbegin(), nodes.cend(), [&](const auto& node) { return qs(node.id) == id; });
+        return it == nodes.cend() ? nullptr : &*it;
+    };
+    const auto* source = findNode(from.nodeId);
+    const auto* target = findNode(to.nodeId);
+    if (!source || !target) return reject(QStringLiteral("连线端点不存在"));
+    if (from.index != 0) return reject(QStringLiteral("源端口编号无效"));
+    std::optional<int> gateInputOrder;
+    if (to.control && target->isGate()) {
+        const auto gate = target->gateType ? model::logicGateFromName(*target->gateType) : std::nullopt;
+        const int capacity = gate ? model::logicGateInputCount(*gate) : 0;
+        if (!gate || to.index < 0 || to.index >= capacity) return reject(QStringLiteral("逻辑门输入端口编号无效"));
+        std::set<int> occupied;
+        int nextImplicit = 0;
+        for (const auto& edge : commands_.graph().connections) {
+            if (edge.toNodeId != target->id || edge.kind != "control") continue;
+            int index = 0;
+            if (edge.order) index = *edge.order;
+            else {
+                while (occupied.contains(nextImplicit)) ++nextImplicit;
+                index = nextImplicit++;
+            }
+            if (index >= 0 && index < capacity) occupied.insert(index);
+        }
+        if (occupied.contains(to.index)) return reject(QStringLiteral("该逻辑门输入端口已连接"));
+        gateInputOrder = to.index;
+    } else if (to.index != 0) {
+        return reject(QStringLiteral("目标端口编号无效"));
+    }
+    // Persist the selected gate socket as connection order. Named ports remain
+    // unsupported by the shared policy and cannot be smuggled through the canvas.
     logic::ConnectionRequest request{from.nodeId.toStdString(),to.nodeId.toStdString(),from.control?"control":"data",std::nullopt,std::nullopt};
     const auto proposal=logic::ConnectionPolicy::propose(commands_.graph(),request,uid(),plugins_);
-    if(!proposal.result) { canvas_->setConnectionFeedback(qs(proposal.result.reason)); emit message(qs(proposal.result.reason)); return false; }
+    if(!proposal.result) return reject(qs(proposal.result.reason));
     canvas_->setConnectionFeedback({});
-    return commands_.edit([&](auto& g){g.connections.push_back(*proposal.connection);});
+    return commands_.edit([&](auto& g){
+        auto edge=*proposal.connection;
+        edge.order=gateInputOrder;
+        g.connections.push_back(std::move(edge));
+    });
 }
 bool EditorWorkspace::createBlock(model::LogicBlockType type) {
     std::vector<std::string> ids; QRectF bounds;
@@ -189,6 +301,41 @@ void EditorWorkspace::editBlock(const QString& id) {
     if(it==blocks.end())return;
     logic::LogicBlockEditorDialog dialog(*it,commands_.graph().nodes,this);
     if(dialog.exec()==QDialog::Accepted) (void)commands_.edit([&](auto& g){const auto r=logic::LogicBlockController::replaceInGraph(g,dialog.draft());if(!r)emit message(qs(r.reason));});
+}
+QString EditorWorkspace::probePort(const canvas::PortHit& port) const {
+    const auto& graph = commands_.graph();
+    const auto id = port.nodeId.toStdString();
+    const auto node = std::ranges::find(graph.nodes, id, &model::PipelineNode::id);
+    if (node == graph.nodes.end()) return {};
+    if (!port.control) {
+        QStringList types;
+        if (port.output) {
+            if (const auto type = node->outputType()) types << qs(model::mediaTypeName(*type));
+        } else {
+            for (auto type : node->inputTypes()) types << qs(model::mediaTypeName(type));
+        }
+        return (port.output ? tr("数据输出 · %1") : tr("数据输入 · %1"))
+            .arg(types.isEmpty() ? QStringLiteral("?") : types.join(QStringLiteral(" / ")));
+    }
+    using Value = logic::LogicValue;
+    auto value = Value::unknown;
+    if (port.output) {
+        value = logic::LogicGateEngine::evaluate(graph, *node);
+    } else {
+        const auto sources = canvas_->controlSources(port);
+        if (sources.isEmpty()) return node->isGate() ? tr("逻辑输入 · 未连接") : tr("使能输入 · 默认启用");
+        // Multiple enable inputs are ORed. Do not present an unknown dynamic
+        // value as a successful execution or as a known false value.
+        value = Value::falseValue;
+        for (const auto& source : sources) {
+            const auto input = logic::LogicGateEngine::evaluate(graph, source.toStdString());
+            if (input == Value::trueValue) { value = input; break; }
+            if (input == Value::unknown) value = input;
+        }
+    }
+    const auto symbol = value == Value::unknown ? QStringLiteral("?") :
+                        value == Value::trueValue ? QStringLiteral("1") : QStringLiteral("0");
+    return (port.output ? tr("控制输出 · 设计值 %1") : tr("控制输入 · 设计值 %1")).arg(symbol);
 }
 QString EditorWorkspace::designProbe() const {
     QStringList values;
@@ -212,42 +359,69 @@ QString EditorWorkspace::designProbe() const {
 }
 void EditorWorkspace::contextMenu(QPointF world,QPoint global) {
     QMenu menu(this);
-    const auto point=canvas_->worldToViewport(world);
-    const auto block=canvas_->hitBlock(point),node=canvas_->hitNode(point),edge=canvas_->hitConnection(point);
-    if(!node.isEmpty()) { if(!commands_.selection().contains(node)) commands_.setSelection({node}); menu.addAction(QStringLiteral("编辑属性"),this,[this]{if(auto* dock=qobject_cast<QDockWidget*>(properties_->parentWidget()))dock->show();}); }
-    if(!block.isEmpty()) {
+    const auto point = canvas_->worldToViewport(world);
+    const auto block = canvas_->hitBlock(point);
+    const auto node = canvas_->hitNode(point);
+    const auto edge = block.isEmpty() && node.isEmpty() ? canvas_->hitConnection(point) : QString{};
+    // Right-button panning leaves the previous selection intact. Keep actions
+    // for a block header or connection scoped to the object under the cursor.
+    if (!block.isEmpty()) {
+        if (documentReadOnly()) return;
         menu.addAction(QStringLiteral("编辑逻辑块…"),this,[this,block]{editBlock(block);});
         menu.addAction(QStringLiteral("折叠 / 展开逻辑块"),this,[this,block]{(void)commands_.edit([&](auto& g){for(auto& b:g.logicBlocks)if(qs(b.id)==block)(void)logic::LogicBlockController::setCollapsed(b,!logic::LogicBlockController::isCollapsed(b));});});
         menu.addAction(QStringLiteral("删除块框（保留成员）"),this,[this,block]{(void)commands_.edit([&](auto& g){(void)logic::LogicBlockController::removeFromGraph(g,block.toStdString());});});
+    } else if (!edge.isEmpty()) {
+        if (documentReadOnly()) return;
+        menu.addAction(QStringLiteral("删除连接"), this, [this, edge] {
+            (void)commands_.edit([&](auto& graph) {
+                std::erase_if(graph.connections, [&](const auto& c) { return qs(c.id) == edge; });
+            });
+        });
+    } else {
+        if (!node.isEmpty()) {
+            if (!commands_.selection().contains(node)) commands_.setSelection({node});
+            menu.addAction(QStringLiteral("编辑属性"), this, [this] {
+                // The detached editor hosts this panel inside a QStackedWidget in
+                // its dock, so the dock is an ancestor rather than its direct parent.
+                for (auto* ancestor = properties_->parentWidget(); ancestor;
+                     ancestor = ancestor->parentWidget()) {
+                    if (auto* dock = qobject_cast<QDockWidget*>(ancestor)) {
+                        dock->show();
+                        dock->raise();
+                        break;
+                    }
+                }
+            });
+        }
+        menu.addSeparator(); menu.addAction(commands_.action("copy")); menu.addAction(commands_.action("delete"));
+        auto* paste=menu.addAction(QStringLiteral("在此处粘贴"));paste->setEnabled(commands_.action("paste")->isEnabled());connect(paste,&QAction::triggered,this,[this,world]{commands_.pasteSelection(world);});
+        auto* blocks=menu.addMenu(QStringLiteral("从选区创建逻辑块"));
+        blocks->setEnabled(!documentReadOnly());
+        for(const auto type:{model::LogicBlockType::loop,model::LogicBlockType::selectiveLoop,model::LogicBlockType::group,model::LogicBlockType::condition})blocks->addAction(qs(logic::LogicBlockController::chineseName(type)),this,[this,type]{createBlock(type);});
+        menu.addAction(QStringLiteral("静态设计探测（非执行状态）"),this,[this]{emit message(designProbe());})->setObjectName("action_design_probe");
     }
-    if(!edge.isEmpty())menu.addAction(QStringLiteral("删除连接"),this,[this,edge]{(void)commands_.edit([&](auto& g){std::erase_if(g.connections,[&](const auto& c){return qs(c.id)==edge;});});});
-    menu.addSeparator(); menu.addAction(commands_.action("copy")); menu.addAction(commands_.action("delete"));
-    auto* paste=menu.addAction(QStringLiteral("在此处粘贴"));paste->setEnabled(commands_.action("paste")->isEnabled());connect(paste,&QAction::triggered,this,[this,world]{commands_.pasteSelection(world);});
-    auto* blocks=menu.addMenu(QStringLiteral("从选区创建逻辑块"));
-    for(const auto type:{model::LogicBlockType::loop,model::LogicBlockType::selectiveLoop,model::LogicBlockType::group,model::LogicBlockType::condition})blocks->addAction(qs(logic::LogicBlockController::chineseName(type)),this,[this,type]{createBlock(type);});
-    menu.addAction(QStringLiteral("静态设计探测（非执行状态）"),this,[this]{emit message(designProbe());})->setObjectName("action_design_probe");
+    translateWidgetTree(&menu);
     menu.exec(global);
 }
 void EditorWorkspace::setPluginCatalog(const logic::PluginCatalog& catalog) {
     plugins_=catalog;
     QVector<widgets::NodeLibraryEntry> entries;
     for(const auto& plugin:plugins_) {
-        if(!plugin.definition.is_object()||plugin.pluginId.empty()||plugin.nodeId.empty())continue;
+        if(!validPluginMetadata(plugin.definition)||plugin.pluginId.empty()||plugin.nodeId.empty())continue;
         const auto key=QStringLiteral("plugin:%1:%2").arg(qs(plugin.pluginId),qs(plugin.nodeId));
         model::Json envelope={{"_plugin",{{"id",plugin.pluginId},{"node",plugin.nodeId},{"version",plugin.definition.value("version",std::string{})},{"schema_version",plugin.definition.value("schema_version",1)},{"snapshot",plugin.definition}}},{"values",model::Json::object()}};
         for(const auto& field:plugin.definition.value("fields",model::Json::array()))if(field.is_object()&&field.contains("key")&&field["key"].is_string()&&field.contains("default"))envelope["values"][field["key"].get<std::string>()]=field["default"];
-        const auto map=QJsonDocument::fromJson(QByteArray::fromStdString(envelope.dump())).toVariant().toMap();
-        entries.push_back({key,"plugin",qs(plugin.definition.value("name",plugin.nodeId)),qs(plugin.nodeId),QStringLiteral("当前启用插件节点"),"plugin",map,{}});
+        const auto doc = QJsonDocument::fromJson(QByteArray::fromStdString(envelope.dump()));
+        if (!doc.isObject()) continue;
+        const auto name = plugin.definition.find("name");
+        const auto label = name != plugin.definition.end() && name->is_string() ? qs(name->get_ref<const std::string&>()) : qs(plugin.nodeId);
+        entries.push_back({key,"plugin",label,qs(plugin.nodeId),QStringLiteral("当前启用插件节点"),"plugin",doc.toVariant().toMap(),{}});
     }
     library_->setPluginEntries(entries);
     for(const auto& node:commands_.graph().nodes) {
         if(node.type!=model::PipelineStepType::plugin)continue;
-        const auto env=node.params.value("_plugin",model::Json::object());
-        const auto found=std::find_if(plugins_.begin(),plugins_.end(),[&](const auto& p){
-            const auto valid=[](const model::Json& value){return value.is_object()&&value.contains("version")&&value["version"].is_string()&&value.contains("schema_version")&&value["schema_version"].is_number_integer()&&value["schema_version"]>0;};
-            return valid(env)&&valid(p.definition)&&env.contains("id")&&env["id"].is_string()&&env.contains("node")&&env["node"].is_string()&&p.pluginId==env["id"].get<std::string>()&&p.nodeId==env["node"].get<std::string>()&&env["version"]==p.definition["version"]&&env["schema_version"]==p.definition["schema_version"];
-        });
-        properties_->setPluginFields(qs(node.id),found==plugins_.end()?model::Json::array():found->definition.value("fields",model::Json::array()),found!=plugins_.end());
+        const auto* plugin = currentPlugin(plugins_, node.params);
+        properties_->setPluginFields(qs(node.id), plugin ? plugin->definition.value("fields", model::Json::array()) : model::Json::array(), plugin != nullptr);
     }
 }
 void EditorWorkspace::syncSourceContext() {
@@ -263,7 +437,7 @@ void EditorWorkspace::syncSourceContext() {
     if(isContainer)context["container"]=*container;
     const auto serialized=context.dump();
     if(serialized==sourceContext_)return;
-    sourceContext_=serialized;++sourceGeneration_;
+    sourceContext_=serialized;cancelSourceProbe();
     sourcePath_.clear();properties_->setSourcePath({});properties_->clearSourceMediaMetadata();properties_->clearContainerContext();
     library_->setContainerContext(isContainer);library_->setSourceMediaType(std::nullopt);
     if(isContainer){
@@ -285,7 +459,13 @@ void EditorWorkspace::syncSourceContext() {
     properties_->setSourceMediaMetadata(metadata);
 }
 void EditorWorkspace::setSource(const QString& path,bool container) {
-    ++sourceGeneration_;
+    if (documentReadOnly()) { emit message(tr("只读文档不能编辑")); return; }
+    if (path_.isEmpty() && document_.graph.extraFields.contains("container_sources")) {
+        emit message(tr("容器源文件固定，请新建图文档或另存为独立文档后再更改"));
+        return;
+    }
+    if (!mediaId_.isEmpty() && path != sourcePath_) { emit message(QStringLiteral("项目素材源路径固定；请在项目媒体页更改素材")); return; }
+    cancelSourceProbe();
     (void)commands_.edit([&](auto& g){
         if(!container)g.extraFields.erase("container_sources");
         for(auto& n:g.nodes)if(n.type==model::PipelineStepType::start&&!n.isGate()){
@@ -296,7 +476,9 @@ void EditorWorkspace::setSource(const QString& path,bool container) {
     const auto token=sourceGeneration_;
     if(path.isEmpty()||sourcePath_!=path)return;
     const auto backend=backend_;
-    background(this,[backend,path]{return probePath(backend,path);},[this,path,token](const model::Json& reply){
+    const auto settings = loadRuntimeSettings();
+    const auto context=sourceProbe_=std::make_shared<RuntimeRequestContext>();
+    background(this,[backend,path,settings,context]{return probeRuntimePath(backend,path,settings,context);},[this,path,token](const model::Json& reply){
         if(token!=sourceGeneration_||sourcePath_!=path)return;
         if(!reply.is_object()||!reply.value("success",false)||!reply.contains("data")||!reply["data"].is_object()){emit message(QStringLiteral("源文件探测失败，范围保持未知：")+qs(reply.is_object()?reply.value("error",std::string{}):std::string{}));return;}
         const auto& data=reply["data"];
@@ -306,18 +488,68 @@ void EditorWorkspace::setSource(const QString& path,bool container) {
     });
 }
 void EditorWorkspace::setContainerSources(const QStringList& paths) {
-    if(paths.isEmpty())return;
-    ++sourceGeneration_;
-    QStringList identities;
-    for(const auto& path:paths)identities<<persistence::PersistenceService::fileIdentity(path);
-    if(!persistence_.setAutosaveIdentity("container",persistence::PersistenceService::containerIdentity(QStringLiteral("媒体容器"),identities))){emit message(qs(persistence_.lastError().message));return;}
-    library_->setContainerContext(true);library_->setSourceMediaTypes({});
-    QList<qint64> numbers;for(qsizetype index=0;index<paths.size();++index)numbers<<index+1;properties_->setContainerNumbers(numbers);
-    (void)commands_.edit([&](auto& g){g.extraFields["container_sources"]=model::Json::array();for(qsizetype index=0;index<paths.size();++index)g.extraFields["container_sources"].push_back({{"index",index+1},{"path",paths[index].toStdString()}});for(auto& n:g.nodes)if(n.type==model::PipelineStepType::start&&!n.isGate())for(const auto* key:{"source_path","filepath","filename","source_metadata","file_media_type","media_type"})n.params.erase(key);});
-    const auto token=sourceGeneration_;
-    emit message(QStringLiteral("容器编辑：组合节点走专门任务路径，保存图不代表整图已执行"));
+    if (busy_ || paths.isEmpty() || paths.contains(QString{})) return;
+    using persistence::PersistenceService;
+    auto sources = model::Json::array();
+    for (qsizetype i = 0; i < paths.size(); ++i)
+        sources.push_back({{"index", i + 1}, {"path", paths[i].toStdString()}});
+    const auto key = containerDraftKey(sources);
+    PersistenceService candidate;
+    if (!candidate.setAutosaveIdentity("container", key)) { emit message(qs(candidate.lastError().message)); return; }
+    if (rejectOccupiedPath(candidate.autosavePath())) return;
+    // For the active container, keeping or discarding edits changes the very
+    // draft we would restore. Resolve that choice before reading the file.
+    const bool sameContainer = candidate.autosavePath() == persistence_.autosavePath();
+    if (sameContainer && !confirmDiscard()) return;
+    bool restore = false;
+    if (candidate.hasAutosave()) {
+        const auto answer = QMessageBox::question(this, QStringLiteral("恢复草稿"),
+            QStringLiteral("这组容器文件有自动草稿，是否恢复？选择 No 从空白容器开始，下次编辑时将更新草稿。"),
+            QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel, QMessageBox::Yes);
+        if (answer == QMessageBox::Cancel) return;
+        restore = answer == QMessageBox::Yes;
+        if (restore && (!candidate.restoreAutosave() ||
+                        candidate.currentGraph().extraFields.value("container_sources", model::Json{}) != sources)) {
+            emit message(QStringLiteral("容器草稿无效或源文件顺序不匹配，已保留原草稿和当前图"));
+            return;
+        }
+    }
+    if (!sameContainer && !confirmDiscard()) return;
+    // The modal prompts above can process a tab change before the switch.
+    if (rejectOccupiedPath(candidate.autosavePath())) return;
+    if (!persistence_.setAutosaveIdentity("container", key)) { emit message(qs(persistence_.lastError().message)); return; }
+
+    // Establish the selected files as the clean undo baseline. Initializing or
+    // restoring a container must not schedule a write over the existing draft.
+    auto next = blankDocument();
+    next.graph.extraFields["container_sources"] = std::move(sources);
+    replaceDocument(std::move(next), {}, {}, false);
+    if (restore) {
+        (void)commands_.edit([&](auto& graph) { graph = candidate.currentGraph().deepCopy(); }, candidate.description());
+        persistence_.cancelAutosave();
+        canvas_->fitToContent();
+        emit message(QStringLiteral("已恢复容器自动草稿，尚未正式保存"));
+    } else {
+        emit message(QStringLiteral("容器编辑：组合节点走专门任务路径，保存图不代表整图已执行"));
+    }
+    const auto token = sourceGeneration_;
     const auto backend=backend_;
-    background(this,[backend,paths]{std::set<model::MediaType> kinds;bool complete=true;for(const auto& path:paths){const auto reply=probePath(backend,path);if(!reply.is_object()||!reply.value("success",false)||!reply.contains("data")||!reply["data"].is_object()){complete=false;continue;}const auto kind=model::mediaTypeFromName(reply["data"].value("media_type",std::string{}));if(kind)kinds.insert(*kind);else complete=false;}return std::make_pair(complete,kinds);},[this,token](const auto& result){if(token!=sourceGeneration_)return;library_->setSourceMediaTypes(result.first?result.second:std::set<model::MediaType>{});if(!result.first)emit message(QStringLiteral("部分容器源探测失败，显示可用过滤保持未知"));});
+    const auto settings = loadRuntimeSettings();
+    const auto context=sourceProbe_=std::make_shared<RuntimeRequestContext>();
+    background(this, [backend, paths, settings, context] {
+        std::set<model::MediaType> kinds;
+        bool complete = true;
+        for (const auto& reply : probeRuntimePaths(backend, paths, settings, context)) {
+            if (!reply.is_object() || !reply.value("success", false) || !reply.contains("data") || !reply["data"].is_object()) { complete = false; continue; }
+            const auto kind = model::mediaTypeFromName(reply["data"].value("media_type", std::string{}));
+            if (kind) kinds.insert(*kind); else complete = false;
+        }
+        return std::make_pair(complete, kinds);
+    }, [this, token](const auto& result) {
+        if (token != sourceGeneration_) return;
+        library_->setSourceMediaTypes(result.first ? result.second : std::set<model::MediaType>{});
+        if (!result.first) emit message(QStringLiteral("部分容器源探测失败，显示可用过滤保持未知"));
+    });
 }
 
 // Aggregates the existing policies without constructing calls or mutating the editor.
@@ -410,15 +642,6 @@ QStringList EditorWorkspace::taskValidationErrors() const {
         widgets::SourceMediaMetadata metadata;
         if (incoming[id].size() == 1 && degree[id] == 0)
             metadata = outputMetadata[incoming[id].front()->fromNodeId];
-        if (!node.isGate() && node.type == model::PipelineStepType::start) {
-            const auto data = node.params.find("source_metadata");
-            if (data != node.params.end() && data->is_object()) {
-                if (data->contains("duration") && (*data)["duration"].is_number()) metadata.durationSeconds = (*data)["duration"].get<double>();
-                if (data->contains("width") && (*data)["width"].is_number_integer()) metadata.width = (*data)["width"].get<int>();
-                if (data->contains("height") && (*data)["height"].is_number_integer()) metadata.height = (*data)["height"].get<int>();
-            }
-            outputMetadata[id] = metadata;
-        }
         if (node.isGate()) {
             if (node.type == model::PipelineStepType::plugin)
                 add(subject, QStringLiteral("插件身份"), QStringLiteral("插件媒体节点不能冒充逻辑门"));
@@ -426,41 +649,20 @@ QStringList EditorWorkspace::taskValidationErrors() const {
         }
         auto fields = widgets::NodeFormSchema::fields(node, metadata);
         if (node.type == model::PipelineStepType::plugin) {
-            const auto envelope = node.params.find("_plugin");
-            const auto entry = std::find_if(plugins_.begin(), plugins_.end(), [&](const auto& plugin) {
-                if (envelope == node.params.end() || !envelope->is_object()) return false;
-                const auto& env = *envelope;
-                return env.value("id", model::Json{}) == plugin.pluginId && env.value("node", model::Json{}) == plugin.nodeId &&
-                    env.contains("version") && plugin.definition.contains("version") && env["version"] == plugin.definition["version"] &&
-                    env.contains("schema_version") && env["schema_version"].is_number_integer() && env["schema_version"] > 0 &&
-                    plugin.definition.contains("schema_version") && env["schema_version"] == plugin.definition["schema_version"];
-            });
-            if (entry == plugins_.end())
+            const auto* entry = currentPlugin(plugins_, node.params);
+            if (!entry)
                 add(subject, QStringLiteral("插件目录"), qs(logic::ConnectionPolicy::chineseReason(logic::ConnectionErrorCode::pluginUnavailable)));
             else fields = widgets::NodeFormSchema::pluginFields(entry->definition.value("fields", model::Json::array()));
         }
         for (const auto& field : fields) {
-            if (!field.conditionKey.isEmpty()) {
-                const auto condition = std::find_if(fields.begin(), fields.end(), [&](const auto& candidate) { return candidate.key == field.conditionKey.toStdString(); });
-                if (condition == fields.end() || !field.conditionValues.contains(widgets::jsonDisplayText(widgets::NodeFormSchema::value(node, *condition)))) continue;
-            }
+            if (!activeTaskField(node, field, fields, metadata)) continue;
             const auto value = widgets::NodeFormSchema::value(node, field);
             auto error = widgets::NodeFormSchema::validate(field, value);
             if (field.kind == widgets::FieldKind::json && value.is_string()) error = QStringLiteral("请输入有效 JSON");
             if (error.isEmpty()) error = widgets::NodeFormSchema::validateContext(node, field, metadata, containerNumbers);
             if (!error.isEmpty()) add(subject, field.label + " / " + qs(field.key), error);
         }
-        // A preceding clip supplies an exact range ceiling. Other transformed
-        // outputs remain unknown; source metadata is never treated as their size.
-        if (node.type == model::PipelineStepType::clip) {
-            const auto start = node.params.value("start_time", model::Json(0));
-            const auto end = node.params.value("end_time", model::Json(metadata.durationSeconds.value_or(1)));
-            if (start.is_number() && end.is_number() && end.get<double>() > start.get<double>()) {
-                metadata.durationSeconds = end.get<double>() - start.get<double>();
-                metadata.frameCount.reset();
-                outputMetadata[id] = metadata;
-            }
-        }
+        if (degree[id] == 0) outputMetadata[id] = taskOutputMetadata(node, metadata);
     }
     for (const auto& block : graph.logicBlocks) {
         const auto result = logic::LogicBlockController::validateMembers(graph, block);
@@ -489,19 +691,32 @@ QStringList EditorWorkspace::taskValidationErrors() const {
 void EditorWorkspace::refreshPlugins(const QString& root,bool enabled) {
     const auto stamp=++catalogGeneration_;
     setPluginCatalog({});catalogService_->clear();
-    if(!enabled){emit message(QStringLiteral("插件已停用，缓存快照不提供编辑或连接资格"));emit operationFinished(true);return;}
+    if(!enabled){emit message(tr("插件已停用，缓存快照不提供编辑或连接资格"));emit operationFinished(true);return;}
     const auto backend=backend_;const auto provider=catalogService_;
-    plugins::CatalogOptions options;options.featureEnabled=true;options.root=root.toStdString();options.appVersion="6.0.0-beta3";options.locale="zh";
-    background(this,[backend,provider,options]{
-        (void)ensureBackend(backend);
+    plugins::CatalogOptions options;options.featureEnabled=true;options.root=root.toStdString();options.appVersion="6.0.0-beta3";options.locale=effectivePluginLanguage().toStdString();
+    const auto runtime = loadRuntimeSettings();
+    background(this,[backend,provider,options,runtime]{
+        const auto configured = configureRuntimeBackend(backend, runtime);
+        if (!configured.is_object() || !configured.value("success", false)) {
+            plugins::CatalogSnapshot failed;
+            const auto reason = configured.is_object() ? configured.value("error", std::string("后端环境配置失败")) : std::string("后端环境配置失败");
+            failed.diagnostics.push_back({{}, "runtime_configuration_failed", reason});
+            return failed;
+        }
         return provider->refresh(backend.get(),options);
     },[this,stamp](const plugins::CatalogSnapshot& snapshot){
         if(stamp!=catalogGeneration_)return;
         logic::PluginCatalog catalog;for(const auto& entry:snapshot.entries){auto definition=entry.definition;definition["version"]=entry.pluginVersion;catalog.push_back({entry.pluginId,entry.nodeId,std::move(definition)});}
         setPluginCatalog(catalog);
-        QStringList errors;for(const auto& issue:snapshot.diagnostics)errors<<qs(issue.pluginId)+": "+qs(issue.message);
-        emit message(QStringLiteral("已验证 %1 个启用插件节点").arg(catalog.size())+(errors.isEmpty()?QString():QStringLiteral("；")+errors.join("；")));
-        emit operationFinished(errors.isEmpty());
+        QStringList messages;
+        if (!catalog.empty() || snapshot.diagnostics.empty())
+            messages << tr("已验证 %1 个启用插件节点").arg(catalog.size());
+        for (const auto& issue : snapshot.diagnostics) {
+            const auto reason = issue.code == "root_required" ? tr("请选择已有的插件安装根目录。") : qs(issue.message);
+            messages << (issue.pluginId.empty() ? reason : qs(issue.pluginId) + QStringLiteral(": ") + reason);
+        }
+        emit message(messages.join(applicationLanguage() == "en" ? QStringLiteral("; ") : QStringLiteral("；")));
+        emit operationFinished(snapshot.diagnostics.empty());
     });
 }
 

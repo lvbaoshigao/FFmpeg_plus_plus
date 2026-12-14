@@ -1,15 +1,32 @@
 #include "main_window.h"
+#include "editor_window.h"
+#include "theme.h"
+#include "general_settings.h"
+#include "editor_workspace.h"
+#include "canvas_view.h"
+#include <QLabel>
+#include <QToolBar>
+#include <QPushButton>
+#include <QStatusBar>
+#include <QScrollBar>
 #include <QAction>
+#include <QCheckBox>
 #include <QCoreApplication>
 #include <QDir>
 #include <QDockWidget>
 #include <QFileInfo>
 #include <QImage>
 #include <QListWidget>
+#include <QMenu>
+#include <QMenuBar>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QStackedWidget>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QtTest>
+#include <utility>
 namespace {
 double nonUniformPixelRatio(const QImage& image) {
     if (image.isNull() || image.width() <= 0 || image.height() <= 0) return 0.0;
@@ -20,39 +37,355 @@ double nonUniformPixelRatio(const QImage& image) {
     return static_cast<double>(changed) / static_cast<double>(total);
 }
 QListWidgetItem* itemForRoute(QListWidget* navigation, int route) {
-    for (int row = 0; row < navigation->count(); ++row) { auto* item = navigation->item(row); if (item->data(Qt::UserRole).toInt() == route) return item; }
+    for (int row = 0; row < navigation->count(); ++row) { auto* item = navigation->item(row); if (item->data(Qt::UserRole) == QVariant(route)) return item; }
     return nullptr;
 }
 }
 class ShellMainWindowTest final : public QObject {
     Q_OBJECT
+    QTemporaryDir settingsDirectory_;
 private slots:
+    void initTestCase() {
+        QVERIFY(settingsDirectory_.isValid());
+        ffmpegpp::theme::applyDark(*qApp);
+        QCoreApplication::setOrganizationName(QStringLiteral("ffmpegpp-shell-tests"));
+        QStandardPaths::setTestModeEnabled(true);
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,settingsDirectory_.path());
+        QSettings::setPath(QSettings::IniFormat,QSettings::SystemScope,settingsDirectory_.filePath("system"));
+    }
+    void init() { QSettings settings; settings.clear(); settings.sync(); QCOMPARE(settings.status(),QSettings::NoError); }
     void shell_navigation_routes() {
-        ffmpegpp::app::MainWindow window; window.show(); QCoreApplication::processEvents();
-        auto* navigation = window.findChild<QListWidget*>(QStringLiteral("main_navigation")); auto* router = window.findChild<QStackedWidget*>(QStringLiteral("editor_router"));
-        QVERIFY(navigation); QVERIFY(router); QCOMPARE(navigation->count(), 4);
-        const QList<int> routes{4, 1, 2, 3}; const QStringList titles{QStringLiteral("FFmpeg++ - 节点编辑器"), QStringLiteral("FFmpeg++ - 队列"), QStringLiteral("FFmpeg++ - 配置库"), QStringLiteral("FFmpeg++ - 设置")};
-        for (int row = 0; row < navigation->count(); ++row) { navigation->setCurrentRow(row); QCoreApplication::processEvents(); QCOMPARE(router->currentIndex(), routes.at(row)); QCOMPARE(window.windowTitle(), titles.at(row)); }
-        window.setPluginsEnabled(true); QCoreApplication::processEvents(); QCOMPARE(navigation->count(), 5); navigation->setCurrentRow(4); QCoreApplication::processEvents(); QCOMPARE(router->currentIndex(), 5); QCOMPARE(window.windowTitle(), QStringLiteral("FFmpeg++ - 插件"));
+        ffmpegpp::app::MainWindow window;
+        window.show();
+        QCoreApplication::processEvents();
+        auto* navigation = window.findChild<QListWidget*>("main_navigation");
+        auto* router = window.findChild<QStackedWidget*>("editor_router");
+        auto* editorWindow = window.editorWindow();
+        QVERIFY(navigation && router && editorWindow);
+        QVERIFY(navigation->currentItem());
+        QCOMPARE(navigation->currentItem()->data(Qt::UserRole).toInt(), 0);
+        QCOMPARE(router->currentIndex(), 0);
+        QCOMPARE(window.windowTitle(), QStringLiteral("FFmpeg++ - 项目"));
+        QVERIFY(window.menuBar()->actions().isEmpty());
+        QVERIFY(editorWindow->isWindow());
+        QVERIFY(!editorWindow->isVisible());
+        struct Route { int index; QString title; QString page; };
+        const QList<Route> routes{
+            {0, QStringLiteral("项目"), "project_media_page"},
+            {4, QStringLiteral("节点编辑器"), "route_editor"},
+            {1, QStringLiteral("队列"), "task_queue_page"},
+            {2, QStringLiteral("配置库"), "configuration_page"},
+            {3, QStringLiteral("设置"), "settings_page"},
+            {6, QStringLiteral("日志"), "log_page"},
+            {5, QStringLiteral("插件"), "extension_page"},
+        };
+        for (bool plugins : {false, true, false}) {
+            window.setPluginsEnabled(plugins);
+            QCOMPARE(navigation->count(), plugins ? 7 : 6);
+            for (const auto& route : routes) {
+                if (route.index == 5 && !plugins) continue;
+                auto* item = itemForRoute(navigation, route.index);
+                QVERIFY(item);
+                QCOMPARE(item->data(Qt::AccessibleTextRole).toString(), route.title);
+                navigation->scrollToItem(item);
+                const auto point = navigation->visualItemRect(item).center();
+                QVERIFY(navigation->viewport()->rect().contains(point));
+                QTest::mouseClick(navigation->viewport(), Qt::LeftButton, Qt::NoModifier, point);
+                QCoreApplication::processEvents();
+                QCOMPARE(router->currentIndex(), route.index);
+                QCOMPARE(navigation->currentItem(), item);
+                QCOMPARE(navigation->selectedItems(), QList<QListWidgetItem*>{item});
+                QCOMPARE(window.windowTitle(), QStringLiteral("FFmpeg++ - ") + route.title);
+                auto* page = window.findChild<QWidget*>(route.page);
+                QVERIFY2(page && page->isVisible(), qPrintable(route.page));
+                if (route.index == 4) {
+                    QVERIFY(editorWindow->isVisible());
+                    QCOMPARE(window.editor()->canvas()->window(), static_cast<QWidget*>(editorWindow));
+                }
+            }
+        }
     }
     void shell_plugin_default_hidden() {
-        ffmpegpp::app::MainWindow window; auto* navigation = window.findChild<QListWidget*>(QStringLiteral("main_navigation")); auto* router = window.findChild<QStackedWidget*>(QStringLiteral("editor_router"));
-        QVERIFY(navigation); QVERIFY(router); QCOMPARE(navigation->count(), 4); QCOMPARE(router->count(), 5); QVERIFY(!itemForRoute(navigation, 5));
-        window.setPluginsEnabled(true); QCoreApplication::processEvents(); QVERIFY(itemForRoute(navigation, 5)); QCOMPARE(router->count(), 6);
-        window.setPluginsEnabled(false); QCoreApplication::processEvents(); QVERIFY(!itemForRoute(navigation, 5)); QCOMPARE(navigation->count(), 4); QCOMPARE(router->count(), 5);
+        ffmpegpp::app::MainWindow window;
+        window.show();
+        auto* navigation = window.findChild<QListWidget*>("main_navigation");
+        auto* router = window.findChild<QStackedWidget*>("editor_router");
+        auto* editorWindow = window.editorWindow();
+        QVERIFY(navigation && router && editorWindow);
+        auto* action = editorWindow->findChild<QAction*>("editor_action_navigate_plugins");
+        QVERIFY(action);
+        // The optional route keeps an empty slot so Logs always has index 6.
+        QCOMPARE(navigation->count(), 6);
+        QCOMPARE(router->count(), 7);
+        QVERIFY(!itemForRoute(navigation, 5));
+        QVERIFY(!action->isVisible());
+        QVERIFY(!action->isEnabled());
+        window.navigateTo(5);
+        QCOMPARE(router->currentIndex(), 0);
+        QVERIFY(!window.findChild<QWidget*>("extension_page"));
+
+        window.navigateTo(3);
+        auto* enable = router->currentWidget()->findChild<QCheckBox*>("settings_plugins_enabled");
+        QVERIFY(enable && !enable->isChecked());
+        enable->click();
+        QVERIFY(ffmpegpp::app::pluginsEnabled());
+        QCOMPARE(navigation->count(), 7);
+        window.setPluginsEnabled(true); // Re-enabling must not duplicate the route.
+        QCOMPARE(navigation->count(), 7);
+        QVERIFY(itemForRoute(navigation, 5));
+        window.navigateTo(4);
+        QVERIFY(editorWindow->isVisible());
+        auto* menu = editorWindow->findChild<QMenu*>("menu_plugins");
+        QVERIFY(menu && editorWindow->menuBar()->actions().contains(menu->menuAction()));
+        QVERIFY(menu->menuAction()->isVisible());
+        QVERIFY(menu->actions().contains(action));
+        QVERIFY(action->isVisible());
+        QVERIFY(action->isEnabled());
+        action->trigger();
+        QCOMPARE(router->currentIndex(), 5);
+        QCOMPARE(navigation->currentItem(), itemForRoute(navigation, 5));
+        QVERIFY(window.findChild<QWidget*>("extension_page"));
+        window.setPluginsEnabled(false);
+        QCOMPARE(router->count(), 7);
+        QCOMPARE(router->currentIndex(), 4);
+        QCOMPARE(navigation->currentItem(), itemForRoute(navigation, 4));
+        QCOMPARE(window.windowTitle(), QStringLiteral("FFmpeg++ - 节点编辑器"));
+        QVERIFY(!window.findChild<QWidget*>("extension_page"));
+        QVERIFY(!itemForRoute(navigation, 5));
+        QVERIFY(!action->isVisible());
+        QVERIFY(!action->isEnabled());
+        QCOMPARE(navigation->count(), 6);
+        window.navigateTo(6);
+        QCOMPARE(navigation->currentItem(), itemForRoute(navigation, 6));
+        QCOMPARE(window.windowTitle(), QStringLiteral("FFmpeg++ - 日志"));
     }
     void shell_dock_toggles() {
-        ffmpegpp::app::MainWindow window; window.show(); QCoreApplication::processEvents();
-        auto* properties = window.findChild<QDockWidget*>(QStringLiteral("properties_dock")); auto* library = window.findChild<QDockWidget*>(QStringLiteral("node_library_dock")); auto* propertiesAction = window.findChild<QAction*>(QStringLiteral("view_toggle_properties")); auto* libraryAction = window.findChild<QAction*>(QStringLiteral("view_toggle_node_library"));
-        QVERIFY(properties && library && propertiesAction && libraryAction); QVERIFY(!properties->isVisible()); QVERIFY(!library->isVisible());
-        const QList<QPair<QDockWidget*, QAction*>> pairs{{properties, propertiesAction}, {library, libraryAction}};
-        for (const auto& pair : pairs) { pair.second->trigger(); QCoreApplication::processEvents(); QVERIFY(pair.first->isVisible()); QVERIFY(pair.second->isChecked()); pair.second->trigger(); QCoreApplication::processEvents(); QVERIFY(!pair.first->isVisible()); QVERIFY(!pair.second->isChecked()); }
+        ffmpegpp::app::MainWindow window;
+        window.show();
+        window.navigateTo(4);
+        QCoreApplication::processEvents();
+        auto* editorWindow = window.editorWindow();
+        QVERIFY(editorWindow && editorWindow->isVisible());
+        auto* menu = editorWindow->findChild<QMenu*>("menu_view");
+        auto* toolbar = editorWindow->findChild<QToolBar*>("main_toolbar");
+        QVERIFY(menu && toolbar && toolbar->isVisible());
+        const QList<std::pair<QString, QString>> docks{
+            {QStringLiteral("properties_dock"), QStringLiteral("editor_action_toggle_properties")},
+            {QStringLiteral("node_library_dock"), QStringLiteral("editor_action_toggle_node_library")},
+        };
+        for (const auto& [dockName, actionName] : docks) {
+            auto* dock = editorWindow->findChild<QDockWidget*>(dockName);
+            auto* action = editorWindow->findChild<QAction*>(actionName);
+            QVERIFY2(dock, qPrintable(dockName));
+            QVERIFY2(action, qPrintable(actionName));
+            QVERIFY(menu->actions().contains(action));
+            QVERIFY(toolbar->actions().contains(action));
+            QVERIFY(!dock->isVisible());
+            QVERIFY(!action->isChecked());
+            action->trigger();
+            QTRY_VERIFY(dock->isVisible());
+            QVERIFY(action->isChecked());
+            window.navigateTo(0);
+            QCoreApplication::processEvents();
+            QVERIFY(editorWindow->isVisible());
+            QVERIFY(toolbar->isVisible());
+            QVERIFY(dock->isVisible());
+            QVERIFY(action->isChecked());
+            window.navigateTo(4);
+            action->trigger();
+            QTRY_VERIFY(!dock->isVisible());
+            QVERIFY(!action->isChecked());
+        }
+    }
+    void shell_canvas_language() {
+        using namespace ffmpegpp;
+        QVERIFY(app::applyApplicationLanguage("zh"));
+        canvas::CanvasView view;
+        view.resize(760, 300);
+        view.setMiniMapVisible(false);
+        view.setBackgroundMode(theme::Mode::light);
+        view.setPanButton(Qt::LeftButton);
+        view.setViewport({{10, 10}, 1.0});
+        view.show();
+        QCoreApplication::processEvents();
+        const auto emptyZh = view.grab().toImage();
+        model::PipelineGraph graph;
+        graph.nodes.emplace_back("src", model::PipelineStepType::start, model::Json{{"file_media_type", "video"}}, 40, 40);
+        graph.nodes.emplace_back("out", model::PipelineStepType::output, model::Json::object(), 280, 40);
+        // A user title is data even when it exactly matches a translated key.
+        graph.nodes.emplace_back("custom", model::PipelineStepType::output, model::Json{{"node_name", "输出"}}, 520, 40);
+        view.setGraph(graph);
+        view.setSelection({"src"});
+        const auto zh = view.grab().toImage();
+        const auto region = [&](const char* id, int y, int height) {
+            const auto origin = view.worldToViewport(view.nodeRect(id).topLeft());
+            const auto dpr = zh.devicePixelRatio();
+            return QRectF((origin + QPointF(29, y)) * dpr, QSizeF(126, height) * dpr).toAlignedRect();
+        };
+        const auto source = region("src", 10, 24);
+        const auto output = region("out", 10, 24);
+        const auto badge = region("src", 38, 26);
+        const auto custom = region("custom", 10, 24);
+        QCOMPARE(zh.copy(output), zh.copy(custom));
+        QSignalSpy moved(&view, &canvas::CanvasView::nodesMoveRequested);
+        const auto start = view.worldToViewport(view.nodeRect("src").center()).toPoint();
+        QTest::mousePress(&view, Qt::RightButton, Qt::NoModifier, start);
+        for (int round = 0; round < 2; ++round) {
+            QVERIFY(app::applyApplicationLanguage("en"));
+            QCoreApplication::processEvents();
+            const auto en = view.grab().toImage();
+            QVERIFY(en.copy(source) != zh.copy(source));
+            QVERIFY(en.copy(output) != zh.copy(output));
+            QVERIFY(en.copy(badge) != zh.copy(badge));
+            QCOMPARE(en.copy(custom), zh.copy(custom));
+            QCOMPARE(view.accessibleName(), QStringLiteral("Node canvas"));
+            QVERIFY(view.accessibleDescription().contains("Left"));
+            for (const auto& entry : model::NodeCatalog::builtInNodes()) {
+                const auto label = canvas::CanvasView::tr(entry.label.c_str());
+                QVERIFY2(!label.isEmpty() && !label.contains(QRegularExpression("[一-鿿]")), entry.id.c_str());
+            }
+            QVERIFY(app::applyApplicationLanguage("zh"));
+            QCoreApplication::processEvents();
+            QCOMPARE(view.grab().toImage(), zh);
+            QCOMPARE(view.backgroundMode(), theme::Mode::light);
+            QCOMPARE(view.selection(), QSet<QString>{"src"});
+            QCOMPARE(view.viewport().offset, QPointF(10, 10));
+            QCOMPARE(view.zoom(), 1.0);
+        }
+        QTest::mouseRelease(&view, Qt::RightButton, Qt::NoModifier, start + QPoint(40, 0));
+        QCOMPARE(moved.size(), 1);
+        view.setGraph(model::PipelineGraph{});
+        QCOMPARE(view.grab().toImage(), emptyZh);
+        QVERIFY(app::applyApplicationLanguage("en"));
+        QCoreApplication::processEvents();
+        QVERIFY(view.grab().toImage() != emptyZh);
+        QVERIFY(app::applyApplicationLanguage("zh"));
+    }
+    void shell_plugin_messages() {
+        using namespace ffmpegpp::app;
+        MainWindow window;
+        auto* editor = window.editor();
+        QSignalSpy done(editor, &EditorWorkspace::operationFinished);
+        for (const auto& language : {QStringLiteral("en"), QStringLiteral("zh")}) {
+            QVERIFY(applyApplicationLanguage(language));
+            done.clear();
+            editor->refreshPlugins({}, true);
+            QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
+            QVERIFY(!done.takeFirst().at(0).toBool());
+            const auto expected = language == "en" ? QStringLiteral("Select an existing plugin installation root.")
+                                                   : QStringLiteral("请选择已有的插件安装根目录。");
+            QCOMPARE(window.statusBar()->currentMessage(), expected);
+        }
     }
     void shell_screenshots() {
         const QString output = qEnvironmentVariable("FFMPEGPP_T3_ARTIFACTS"); QVERIFY2(!output.isEmpty(), "FFMPEGPP_T3_ARTIFACTS must point to this run's evidence directory"); QVERIFY(QDir().mkpath(output));
         ffmpegpp::app::MainWindow window; window.show(); QCoreApplication::processEvents();
-        const QList<QPair<QSize, QString>> captures{{QSize(1440, 900), QStringLiteral("shell-1440x900.png")}, {QSize(1024, 768), QStringLiteral("shell-1024x768.png")}};
-        for (const auto& capture : captures) { window.resize(capture.first); QCoreApplication::processEvents(); QTest::qWait(40); const QImage image = window.grab().toImage(); QCOMPARE(image.size(), capture.first); const double ratio = nonUniformPixelRatio(image); qInfo().noquote() << capture.second << "size=" << image.size() << "non_uniform_ratio=" << QString::number(ratio * 100.0, 'f', 2) + "%"; QVERIFY2(ratio > 0.01, "more than 1% screenshot pixels must differ from top-left pixel"); const QString path = QDir(output).filePath(capture.second); QVERIFY2(image.save(path, "PNG"), qPrintable(path)); QVERIFY(QFileInfo::exists(path)); QCOMPARE(QImage(path).size(), capture.first); }
+        const QList<std::pair<QSize, QString>> captures{
+            {QSize(1440, 900), QStringLiteral("shell-1440x900.png")},
+            {QSize(1024, 768), QStringLiteral("shell-1024x768.png")},
+        };
+        for (const auto& capture : captures) {
+            window.resize(capture.first);
+            QCoreApplication::processEvents();
+            const QImage image = window.grab().toImage();
+            QCOMPARE(window.size(), capture.first);
+            QCOMPARE(image.size(), capture.first * window.devicePixelRatioF());
+            const double ratio = nonUniformPixelRatio(image);
+            qInfo().noquote() << capture.second << "size=" << image.size() << "non_uniform_ratio=" << QString::number(ratio * 100.0, 'f', 2) + "%";
+            QVERIFY2(ratio > 0.01, "more than 1% screenshot pixels must differ from top-left pixel");
+            const QString path = QDir(output).filePath(capture.second);
+            QVERIFY2(image.save(path, "PNG"), qPrintable(path));
+            QVERIFY(QFileInfo::exists(path));
+            QCOMPARE(QImage(path).size(), image.size());
+        }
+        window.setPluginsEnabled(true);
+        auto* navigation = window.findChild<QListWidget*>("main_navigation");
+        auto* router = window.findChild<QStackedWidget*>("editor_router");
+        auto* editorWindow = window.editorWindow();
+        QVERIFY(editorWindow && !editorWindow->isVisible());
+        auto* toolbar = editorWindow->findChild<QToolBar*>("main_toolbar");
+        QVERIFY(toolbar && !toolbar->isVisible());
+        QCOMPARE(toolbar->window(), static_cast<QWidget*>(editorWindow));
+        auto* canvas = window.editor()->canvas();
+        QCOMPARE(canvas->window(), static_cast<QWidget*>(editorWindow));
+        auto* summary = window.findChild<QLabel*>("status_result_summary");
+        auto* zoom = window.findChild<QLabel*>("zoom_status");
+        QVERIFY(navigation && router && summary && zoom);
+        for (const auto& language : {QStringLiteral("zh"), QStringLiteral("en")}) {
+            QVERIFY(ffmpegpp::app::applyApplicationLanguage(language));
+            for (const auto& size : {QSize(1180, 760), QSize(760, 500)}) {
+                window.resize(size);
+                // The standalone editor needs 20 extra pixels at the shell's minimum height.
+                const auto editorSize = size.expandedTo(QSize(760, 520));
+                editorWindow->resize(editorSize);
+                for (const auto route : {4, 0, 1, 2, 3, 5, 6}) {
+                    window.navigateTo(route);
+                    QCoreApplication::processEvents();
+                    QCOMPARE(router->currentIndex(), route);
+                    QVERIFY(editorWindow->isVisible());
+                    QVERIFY(toolbar->isVisible());
+                    if (route == 4) {
+                        QCOMPARE(editorWindow->size(), editorSize);
+                        QVERIFY(canvas->isVisible());
+                        QVERIFY(canvas->visibleWorldRect().contains(canvas->contentBounds()));
+                        const auto editorFile = QStringLiteral("%1-editor-%2x%3.png")
+                            .arg(language).arg(editorSize.width()).arg(editorSize.height());
+                        const auto editorImage = editorWindow->grab().toImage();
+                        QCOMPARE(editorImage.size(), editorSize * editorWindow->devicePixelRatioF());
+                        QVERIFY(nonUniformPixelRatio(editorImage) > 0.01);
+                        QVERIFY(editorImage.save(QDir(output).filePath(editorFile)));
+                    }
+                    // Route 4 activates a separate top-level window. Return focus to the shell
+                    // before checking keyboard navigation and taking its screenshot.
+                    window.activateWindow();
+                    navigation->setFocus();
+                    QTRY_VERIFY(navigation->hasFocus());
+                    const auto file = QStringLiteral("%1-route%2-%3x%4.png").arg(language).arg(route).arg(size.width()).arg(size.height());
+                    const auto image = window.grab().toImage();
+                    QVERIFY(image.save(QDir(output).filePath(file)));
+                    QCOMPARE(navigation->verticalScrollBar()->maximum(), 0);
+                    for (int row = 0; row < navigation->count(); ++row) {
+                        auto* item = navigation->item(row);
+                        QVERIFY(!item->data(Qt::AccessibleTextRole).toString().isEmpty());
+                        QVERIFY(navigation->viewport()->rect().contains(navigation->visualItemRect(item)));
+                    }
+                    if (route == 4) {
+                        for (const auto name : {"editor_bind_source", "editor_toggle_mode", "editor_enqueue_graph", "editor_open_window"}) {
+                            auto* button = window.findChild<QPushButton*>(QLatin1String(name));
+                            QVERIFY(button && button->isVisible());
+                            QVERIFY2(button->width() >= button->minimumSizeHint().width(), name);
+                            QVERIFY2(button->visibleRegion().contains(button->rect()), name);
+                        }
+                    }
+                    QCOMPARE(window.size(), size);
+                    QCOMPARE(navigation->currentItem(), itemForRoute(navigation, route));
+                    QVERIFY(!summary->geometry().intersects(zoom->geometry()));
+                }
+            }
+        }
+        window.navigateTo(4);
+        canvas->setZoom(1.25);
+        window.resize(1180, 760);
+        editorWindow->resize(1180, 760);
+        QCoreApplication::processEvents();
+        QCOMPARE(canvas->zoom(), 1.25);
+        window.resize(760, 500);
+        editorWindow->resize(760, 520);
+        auto* properties = editorWindow->findChild<QAction*>("editor_action_toggle_properties");
+        auto* dock = editorWindow->findChild<QDockWidget*>("properties_dock");
+        QVERIFY(properties && dock && !dock->isVisible());
+        properties->trigger();
+        QCoreApplication::processEvents();
+        QVERIFY(dock->isVisible() && properties->isChecked());
+        QCOMPARE(canvas->zoom(), 1.25);
+        QCOMPARE(editorWindow->size(), QSize(760, 520));
+        QVERIFY(editorWindow->grab().save(QDir(output).filePath("editor-properties-760x520.png")));
+        QCOMPARE(window.size(), QSize(760, 500));
+        QVERIFY(window.grab().save(QDir(output).filePath("shell-properties-760x500.png")));
+        auto* enqueue = window.findChild<QPushButton*>("editor_enqueue_graph");
+        QVERIFY(enqueue && enqueue->visibleRegion().contains(enqueue->rect()));
+        QVERIFY(enqueue->width() >= enqueue->minimumSizeHint().width());
     }
     void shell_smoke_exit() {
         const QString app = qEnvironmentVariable("FFMPEGPP_QT_APP"); QVERIFY2(!app.isEmpty(), "FFMPEGPP_QT_APP must point to ffmpegpp_qt"); QVERIFY2(QFileInfo::exists(app), qPrintable(app)); QProcess process; auto env = QProcessEnvironment::systemEnvironment(); env.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("offscreen")); process.setProcessEnvironment(env); process.start(app, {QStringLiteral("--smoke-exit")}); QVERIFY2(process.waitForFinished(10000), qPrintable(process.errorString())); QCOMPARE(process.exitStatus(), QProcess::NormalExit); QCOMPARE(process.exitCode(), 0);

@@ -1,0 +1,160 @@
+#include "task_queue_worker.h"
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QProcess>
+#include <QSaveFile>
+#include <QTemporaryDir>
+#include <QThreadPool>
+#include <QUuid>
+#include <chrono>
+#include <stdexcept>
+
+namespace ffmpegpp::app::task_detail {
+namespace {
+using Json = model::Json;
+using namespace std::chrono_literals;
+struct Cancelled {};
+void check(const std::shared_ptr<RunState>& state) { if (state->cancelled.load()) throw Cancelled{}; }
+bool success(const Json& j) { return j.is_object() && j.contains("success") && j["success"].is_boolean() && j["success"].get<bool>(); }
+QString errorText(const Json& j) { const auto i = j.find("error"); return i != j.end() && i->is_string() ? QString::fromStdString(i->get<std::string>()) : QStringLiteral("后端没有返回有效结果"); }
+void replacePaths(Json& value, const QString& temp, const QString& final, const QString& staging) {
+    if (value.is_string()) {
+        auto text = QString::fromStdString(value.get<std::string>());
+        if (text == final) text = staging;
+        if (text.startsWith(QStringLiteral("{task_temp}/"))) text.replace(0,11,temp);
+        value = text.toStdString();
+    } else if (value.is_array() || value.is_object()) for (auto& child : value) replacePaths(child,temp,final,staging);
+}
+QString string(const Json& j, const char* key) { return QString::fromStdString(j.at(key).get<std::string>()); }
+struct Directories {
+    QTemporaryDir temp;
+    QTemporaryDir output;
+    Directories(const QString& tempRoot, const QString& outputRoot)
+        : temp(QDir(tempRoot).filePath(QStringLiteral("ffmpegpp-task-XXXXXX"))),
+          output(QDir(outputRoot).filePath(QStringLiteral(".ffmpegpp-task-XXXXXX"))) {}
+    void retain() { temp.setAutoRemove(false); output.setAutoRemove(false); }
+};
+void copyFile(const QString& input, const QString& output, const std::shared_ptr<RunState>& state) {
+    QFile source(input); QSaveFile destination(output);
+    if (!source.open(QIODevice::ReadOnly)) throw std::runtime_error(source.errorString().toStdString());
+    if (!destination.open(QIODevice::WriteOnly)) throw std::runtime_error(destination.errorString().toStdString());
+    while (!source.atEnd()) {
+        check(state); const auto bytes = source.read(1024*1024);
+        if (bytes.isEmpty() && source.error() != QFile::NoError) throw std::runtime_error(source.errorString().toStdString());
+        if (destination.write(bytes) != bytes.size()) throw std::runtime_error(destination.errorString().toStdString());
+    }
+    check(state); if (!destination.commit()) throw std::runtime_error(destination.errorString().toStdString());
+}
+void runLocal(const QString& program, const QStringList& args, const std::shared_ptr<RunState>& state) {
+    check(state); QProcess process; process.setProgram(program); process.setArguments(args);
+    process.setProcessChannelMode(QProcess::MergedChannels); process.start();
+    if (!process.waitForStarted(5000)) throw std::runtime_error((QStringLiteral("无法启动 FFmpeg：")+process.errorString()).toStdString());
+    QByteArray diagnostics; QElapsedTimer elapsed; elapsed.start(); bool terminating = false; qint64 stoppedAt = 0;
+    while (process.state() != QProcess::NotRunning) {
+        process.waitForFinished(40); diagnostics += process.readAll(); diagnostics = diagnostics.right(32768);
+        if (state->cancelled.load() && !terminating) { process.terminate(); terminating = true; stoppedAt = elapsed.elapsed(); }
+        if (terminating && elapsed.elapsed()-stoppedAt >= 1000) process.kill();
+        if (elapsed.elapsed() >= 24*60*60*1000LL) { process.kill(); process.waitForFinished(3000); throw std::runtime_error("FFmpeg 超过 24 小时任务时限"); }
+    }
+    diagnostics += process.readAll(); check(state);
+    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
+        throw std::runtime_error((QStringLiteral("FFmpeg 失败（%1）：%2").arg(process.exitCode()).arg(QString::fromUtf8(diagnostics.right(12000)))).toStdString());
+}
+} // namespace
+
+QThreadPool& workerPool() {
+    static const auto pool = [] {
+        auto workers = std::make_unique<QThreadPool>();
+        // Scheduling enforces each queue's limit; never resize the global pool.
+        workers->setMaxThreadCount(8);
+        return workers;
+    }();
+    return *pool;
+}
+
+void RunState::cancel() noexcept {
+    cancelled.store(true);
+    const std::scoped_lock lock(mutex); if (context) context->cancel();
+}
+void RunState::bindContext(std::shared_ptr<RuntimeRequestContext> next, const QString& id) {
+    const std::scoped_lock lock(mutex); context = std::move(next); requestId = id;
+    if (cancelled.load() && context) context->cancel();
+}
+
+RunResult executeTask(const TaskPlan& plan, const QString& id, const std::shared_ptr<backend::CAbiBackend>& backend,
+                      const std::shared_ptr<RunState>& state) {
+    try {
+        check(state);
+        if (!backend) throw std::runtime_error("当前没有可用的共享原生后端");
+        const QFileInfo input(plan.inputPath), output(plan.outputPath);
+        if (!input.exists() || !input.isFile()) throw std::runtime_error("源文件不存在或不是文件");
+        if (QFileInfo::exists(plan.outputPath) || output.isSymLink()) throw std::runtime_error("输出路径已被占用，请重新入队以选择新路径");
+        if (!QDir().mkpath(output.absolutePath())) throw std::runtime_error("无法创建输出目录");
+        const auto paths = resolvedRuntimePaths(plan.runtime);
+        if (!QDir().mkpath(paths.tempDirectory)) throw std::runtime_error("无法创建中间文件目录");
+        Directories directories(paths.tempDirectory,output.absolutePath());
+        if (!directories.temp.isValid() || !directories.output.isValid()) throw std::runtime_error("无法创建任务独占临时目录");
+        const auto staged = QDir(directories.output.path()).filePath(QStringLiteral("result.")+output.suffix());
+        // Probe with the same runtime/lease path used by source selection. A task
+        // context lives for one native request; cancellation between requests is
+        // captured by bindContext before admission.
+        // A failed probe has no private workdir or staged artifact to preserve.
+        // It also cannot advance progress or display a synthetic completed step.
+        auto probeContext = std::make_shared<RuntimeRequestContext>(RuntimeRequestContext::Clock::now()+24h);
+        state->bindContext(probeContext,id+QStringLiteral("-probe"));
+        { const std::scoped_lock lock(state->mutex); state->stage = QStringLiteral("探测源文件"); }
+        auto probe = requestRuntimeAction(backend,plan.runtime,"probe",{{"filepath",plan.inputPath.toStdString()}},24h,probeContext,(id+"-probe").toStdString());
+        if (!probe.value("runtime_terminal",true)) { directories.retain(); return {TaskStatus::failed,errorText(probe)+QStringLiteral("；后端终态不确定，保留临时文件，恢复后端后才能继续"),0,false}; }
+        check(state); if (!success(probe)) throw std::runtime_error(errorText(probe).toStdString());
+        auto context = std::make_shared<RuntimeRequestContext>(RuntimeRequestContext::Clock::now()+24h);
+        for (qsizetype index=0; index<plan.steps.size(); ++index) {
+            check(state); auto step = plan.steps[index]; replacePaths(step.params,directories.temp.path(),plan.outputPath,staged);
+            const auto requestId = id+QStringLiteral("-%1-").arg(index)+QUuid::createUuid().toString(QUuid::WithoutBraces);
+            context = std::make_shared<RuntimeRequestContext>(RuntimeRequestContext::Clock::now()+24h);
+            state->bindContext(context,requestId);
+            { const std::scoped_lock lock(state->mutex); state->stage = step.action; }
+            if (step.params.contains("auto_video_fade_out") || step.params.contains("auto_audio_fade_out")) {
+                const auto intermediate = string(step.params,"input");
+                const auto durationProbe = requestRuntimeAction(backend,plan.runtime,"probe",{{"filepath",intermediate.toStdString()}},24h,context,(requestId+"-duration").toStdString());
+                if (!durationProbe.value("runtime_terminal",true)) { directories.retain(); return {TaskStatus::failed,errorText(durationProbe),0,false}; }
+                check(state); if (!success(durationProbe)) throw std::runtime_error(errorText(durationProbe).toStdString());
+                const auto data = durationProbe.value("data",Json::object());
+                double duration = 0; const auto value = data.find("duration");
+                if (value != data.end()) { if (value->is_number()) duration = value->get<double>();
+                    else if (value->is_string()) duration = QString::fromStdString(value->get<std::string>()).toDouble(); }
+                for (const auto* key : {"auto_video_fade_out","auto_audio_fade_out"}) {
+                    const auto fade = step.params.find(key); if (fade == step.params.end()) continue;
+                    const auto amount = fade->at("duration").get<double>(); auto start = fade->at("start").get<double>();
+                    if (start <= 0) { if (!(duration>0)) throw std::runtime_error("媒体时长不可用，无法定位淡出"); start = std::max(0.,duration-amount); }
+                    auto& filters = step.params["options"][std::string(key)=="auto_audio_fade_out" ? "af_filters" : "vf_filters"];
+                    if (!filters.is_array()) filters = Json::array();
+                    filters.push_back((QString(std::string(key)=="auto_audio_fade_out" ? "afade=t=out:st=" : "fade=t=out:st=")+QString::number(start,'g',12)+":d="+QString::number(amount,'g',12)).toStdString());
+                    step.params.erase(key);
+                }
+            }
+            if (step.action == "_file_copy") copyFile(string(step.params,"input"),string(step.params,"output"),state);
+            else if (step.action == "_ffmpeg") {
+                QStringList args; for (const auto& a : step.params.at("args")) args << QString::fromStdString(a.get<std::string>());
+                runLocal(paths.ffmpeg,args,state);
+            } else {
+                const auto response = requestRuntimeAction(backend,plan.runtime,step.action.toStdString(),step.params,24h,context,requestId.toStdString());
+                if (!response.value("runtime_terminal",true)) { directories.retain(); return {TaskStatus::failed,errorText(response)+QStringLiteral("；后端终态不确定，保留临时文件，恢复后端后才能继续"),0,false}; }
+                check(state); if (!success(response)) throw std::runtime_error(errorText(response).toStdString());
+            }
+            check(state);
+            const QFileInfo produced(string(step.params,"output"));
+            if (!produced.isFile() || produced.size() <= 0) throw std::runtime_error("处理步骤没有生成非空输出文件");
+            state->completed.store(static_cast<int>(index+1));
+        }
+        check(state);
+        const QFileInfo produced(staged); if (!produced.isFile() || produced.size()<=0) throw std::runtime_error("任务没有生成非空输出文件");
+        // Qt rename refuses an occupied destination. Never silently replace the
+        // source or another application's output created since enqueue.
+        if (!QFile::rename(staged,plan.outputPath)) throw std::runtime_error("无法发布输出（目标已存在或目录不可写）");
+        return {TaskStatus::completed,{},QFileInfo(plan.outputPath).size(),true};
+    } catch (const Cancelled&) { return {TaskStatus::cancelled,QStringLiteral("任务已取消"),0,true}; }
+      catch (const std::exception& e) { return {state->cancelled.load() ? TaskStatus::cancelled : TaskStatus::failed,QString::fromUtf8(e.what()),0,true}; }
+}
+} // namespace ffmpegpp::app::task_detail

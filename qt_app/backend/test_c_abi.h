@@ -18,5 +18,9 @@ TEST_ABI_API void testAbiReleasePoll();
 TEST_ABI_API void testAbiEnqueue(const char* line);
 TEST_ABI_API bool testAbiIsRunning();
 TEST_ABI_API int testAbiPollerCount();
+TEST_ABI_API int testAbiPollCallCount();
 TEST_ABI_API int testAbiPollAfterShutdown();
+TEST_ABI_API int testAbiRequestCount();
+// Returned string is a thread-local copy, valid until this thread asks again.
+TEST_ABI_API const char* testAbiRequestAt(int index);
 }

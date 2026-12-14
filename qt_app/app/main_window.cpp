@@ -1,8 +1,20 @@
 #include "main_window.h"
+#include "editor_window.h"
 #include "editor_workspace.h"
 #include "canvas_view.h"
 #include "library_panel.hpp"
 #include "property_panel.h"
+#include "workbench_pages.h"
+#include "icons.h"
+#include "general_settings.h"
+#include "editor_preferences.h"
+#include "task_queue.h"
+#include "quick_mode.h"
+#include "ai_chat.h"
+#include "extension_settings.h"
+#include "project_media.h"
+#include "shell_shortcuts.h"
+#include "mcp_settings.h"
 #include <QCloseEvent>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -11,21 +23,23 @@
 #include <QStandardPaths>
 
 #include <QAction>
-#include <QActionGroup>
 #include <QApplication>
 #include <QDockWidget>
 #include <QDialog>
 #include <QDialogButtonBox>
-#include <QEasingCurve>
+#include <QDynamicPropertyChangeEvent>
+#include <QEvent>
 #include <QFrame>
 #include <QHBoxLayout>
-#include <QKeySequence>
+#include <QKeyEvent>
+#include <QComboBox>
+#include <QLineEdit>
 #include <QLabel>
 #include <QListWidget>
-#include <QMenu>
 #include <QMenuBar>
-#include <QPropertyAnimation>
 #include <QPlainTextEdit>
+#include <QPointer>
+#include <QStylePainter>
 #include <QMouseEvent>
 #include <QResizeEvent>
 #include <QRegularExpression>
@@ -34,12 +48,31 @@
 #include <QSizePolicy>
 #include <QStackedWidget>
 #include <QStatusBar>
-#include <QToolBar>
 #include <QVBoxLayout>
 #include <QWidget>
 
 namespace ffmpegpp::app {
 namespace {
+// Keep the full name for accessibility. Only the filename may elide.
+class DocumentLabel final : public QLabel {
+public:
+    explicit DocumentLabel(QWidget* parent) : QLabel(parent) {
+        setTextFormat(Qt::PlainText);
+        setProperty(general_settings::translationDataProperty, true);
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    }
+protected:
+    void paintEvent(QPaintEvent* event) override {
+        if (fontMetrics().horizontalAdvance(text()) <= contentsRect().width()) {
+            QLabel::paintEvent(event);
+            return;
+        }
+        QStylePainter painter(this);
+        painter.drawItemText(contentsRect(), alignment(), palette(), isEnabled(),
+                             fontMetrics().elidedText(text(), Qt::ElideMiddle, contentsRect().width()), foregroundRole());
+    }
+};
+
 // A permanent label reserves the complete message area, keeping QStatusBar
 // from painting its unbounded currentMessage behind the visible summary.
 class StatusResultLabel final : public QLabel {
@@ -50,6 +83,8 @@ public:
         setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         setMinimumWidth(0);
         setContextMenuPolicy(Qt::ActionsContextMenu);
+        setFocusPolicy(Qt::StrongFocus);
+        setProperty(general_settings::translationDataProperty, true);
         auto* details = new QAction(QStringLiteral("查看完整结果…"), this);
         addAction(details);
         connect(details, &QAction::triggered, this, [this] { showDetails(); });
@@ -57,8 +92,8 @@ public:
     }
     void setResult(const QString& text) {
         fullText_ = text;
-        setToolTip(text + QStringLiteral("\n双击查看完整结果"));
-        setAccessibleDescription(text);
+        setToolTip(text + QLatin1Char('\n') + localize(QStringLiteral("按回车或双击查看完整结果")));
+        setLocalizedText(this, QStringLiteral("%1"), {text}, "accessibleDescription");
         setVisible(!text.isEmpty());
         updateSummary();
     }
@@ -66,6 +101,14 @@ protected:
     void resizeEvent(QResizeEvent* event) override {
         QLabel::resizeEvent(event);
         updateSummary();
+    }
+    void keyPressEvent(QKeyEvent* event) override {
+        if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter || event->key() == Qt::Key_Space) {
+            showDetails();
+            event->accept();
+            return;
+        }
+        QLabel::keyPressEvent(event);
     }
     void mouseDoubleClickEvent(QMouseEvent* event) override {
         if (event->button() == Qt::LeftButton && !fullText_.isEmpty()) {
@@ -97,7 +140,7 @@ private:
         auto* dialog = new QDialog(this);
         dialog->setObjectName(QStringLiteral("status_result_details"));
         dialog->setAttribute(Qt::WA_DeleteOnClose);
-        dialog->setWindowTitle(QStringLiteral("完整操作结果"));
+        dialog->setWindowTitle(localize(QStringLiteral("完整操作结果")));
         dialog->resize(680, 260);
         auto* layout = new QVBoxLayout(dialog);
         auto* text = new QPlainTextEdit(fullText_, dialog);
@@ -112,301 +155,321 @@ private:
     }
 };
 
-constexpr int kNavigationExpandedWidth = 190;
+constexpr int kNavigationExpandedWidth = 212;
 constexpr int kNavigationCollapsedWidth = 72;
-constexpr auto kNavigationStyle =
-    "QListWidget { background: #242428; color: #c5c5ce; padding: 8px 6px; border: 0; }"
-    "QListWidget::item { padding: 9px 10px; margin: 2px 0; border-radius: 5px; }"
-    "QListWidget::item:selected { background: #5e6ad2; color: #ffffff; }";
 }
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     setWindowTitle(QStringLiteral("FFmpeg++"));
     setObjectName(QStringLiteral("ffmpegpp_main_window"));
+    setWindowIcon(theme::appIcon());
+    menuBar()->hide();
+    applySavedMotionPreference();
     resize(1180, 760);
     setMinimumSize(760, 500);
 
     editor_ = new EditorWorkspace(this);
+    editorWindow_ = new EditorWindow(editor_, this);
+    taskQueue_ = new TaskQueue(editor_, this);
+    bindMcpTaskQueue(editor_, taskQueue_);
     createActions();
     createNavigation();
     createEditorRouter();
-    createDocks();
-    createMenus();
-    createToolbar();
+    aiDock_ = editorWindow_->findChild<QDockWidget*>(QStringLiteral("ai_chat_dock"));
+    connect(editorWindow_, &EditorWindow::enqueueRequested, this, &MainWindow::enqueueEditorGraph);
+    connect(editorWindow_, &EditorWindow::navigateRequested, this, &MainWindow::navigateTo);
+    connect(editorWindow_, &EditorWindow::enablePluginsRequested, this, [this] {
+        QSettings settings;
+        const auto root = QFileDialog::getExistingDirectory(editorWindow_, localize(QStringLiteral("选择已有插件安装根")),
+            settings.value("plugins/root", QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/plugins").toString());
+        if (root.isEmpty()) return;
+        settings.setValue("plugins/root", root);
+        if (pluginsEnabled_) editorWindow_->refreshPlugins(root, true);
+        else setPluginsEnabled(true);
+    });
+    connect(editorWindow_, &EditorWindow::disablePluginsRequested, this, [this] { setPluginsEnabled(false); });
+    connect(editorWindow_, &EditorWindow::refreshPluginsRequested, this, [this] {
+        editorWindow_->refreshPlugins(QSettings().value("plugins/root").toString(), pluginsEnabled_);
+    });
+    connect(editorWindow_, &EditorWindow::aiChatRequested, this, [this](EditorWorkspace* workspace) {
+        QPointer<EditorWorkspace> requested = workspace;
+        if (!requested || requested != editor()) return;
+        auto* chat = createAiChatPanel(requested, aiDock_);
+        if (!requested || requested != editor()) {
+            delete chat;
+            return;
+        }
+        editorWindow_->setAiChatForActive(chat);
+    });
 
-    documentLabel_ = new QLabel(QStringLiteral("未命名图文档"), this);
+    documentLabel_ = new DocumentLabel(this);
     documentLabel_->setObjectName(QStringLiteral("document_status"));
+    documentLabel_->setText(localize(QStringLiteral("未命名图文档")));
     zoomLabel_ = new QLabel(QStringLiteral("100%"), this);
     zoomLabel_->setObjectName(QStringLiteral("zoom_status"));
     statusBar()->addWidget(documentLabel_, 1);
     auto* resultLabel = new StatusResultLabel(statusBar());
     statusBar()->addPermanentWidget(resultLabel, 1);
     statusBar()->addPermanentWidget(zoomLabel_);
+    statusBar()->setProperty(general_settings::translationDataProperty, true);
     connect(statusBar(), &QStatusBar::messageChanged, this, [this, resultLabel](const QString& text) {
+        showingReady_ = false;
         documentLabel_->setVisible(text.isEmpty());
         resultLabel->setResult(text);
         statusBar()->setToolTip(text);
     });
-    statusBar()->showMessage(QStringLiteral("就绪"));
-    connect(editor_, &EditorWorkspace::message, this, [this](const QString& text) { statusBar()->showMessage(text, 10000); });
-    connect(editor_, &EditorWorkspace::documentChanged, this, [this] {
-        const auto path = editor_->documentPath();
-        const auto identity = path.isEmpty() ? QStringLiteral("未命名图文档") : QFileInfo(path).fileName();
-        documentLabel_->setText(identity + (editor_->busy() ? QStringLiteral(" — 正在处理文件…") : editor_->dirty() ? QStringLiteral(" — 未保存更改 *") : QString()));
-        documentLabel_->setToolTip(path);
+    showReadyStatus();
+    const auto showOutput = [this](const QString& text) {
+        // QStatusBar emits no change if output happens to equal the initial text.
+        showingReady_ = false;
+        statusBar()->showMessage(text, 10000);
+    };
+    connect(taskQueue_, &TaskQueue::message, this, showOutput);
+    new ShellShortcutRouter(this, [this] { return router_->currentIndex(); }, [this](const QString& id) {
+        if (id == QStringLiteral("nav_projects")) { navigateTo(0); return true; }
+        if (id == QStringLiteral("nav_queue")) { navigateTo(1); return true; }
+        if (id == QStringLiteral("nav_configurations")) { navigateTo(2); return true; }
+        if (id == QStringLiteral("nav_settings")) { navigateTo(3); return true; }
+        if (id == QStringLiteral("nav_editor")) { navigateTo(4); return true; }
+        if (id == QStringLiteral("nav_logs")) { navigateTo(6); return true; }
+        if (id == QStringLiteral("queue_start_all")) { taskQueue_->startAll(); return true; }
+        if (id == QStringLiteral("queue_stop_all")) { taskQueue_->stopAll(); return true; }
+        auto* current = router_->currentWidget();
+        auto* action = current ? current->findChild<QAction*>(id) : nullptr;
+        if (!action || !action->isEnabled()) return false;
+        action->trigger();
+        return true;
     });
-    connect(editor_->canvas(), &canvas::CanvasView::viewportChanged, this, [this](double scale, QPointF) { zoom_=qRound(scale*100); const auto text=QStringLiteral("%1%").arg(zoom_); zoomLabel_->setText(text); findChild<QLabel*>("toolbar_zoom")->setText(text); });
-    navigateTo(4);
+    // Only the pinned canvas participates in the shell's initial resize-to-fit.
+    connect(editor_->canvas(), &canvas::CanvasView::viewportChanged, this, [this] { followCanvasFit_ = false; });
+    const auto bindEditorStatus = [this, showOutput](EditorWorkspace* workspace) {
+        disconnect(documentConnection_);
+        disconnect(viewportConnection_);
+        disconnect(messageConnection_);
+        if (!workspace) return;
+        documentConnection_ = connect(workspace, &EditorWorkspace::documentChanged, this, &MainWindow::updateEditorHeader);
+        viewportConnection_ = connect(workspace->canvas(), &canvas::CanvasView::viewportChanged, this, &MainWindow::updateEditorZoom);
+        messageConnection_ = connect(workspace, &EditorWorkspace::message, this, showOutput);
+        updateEditorZoom(workspace->canvas()->zoom());
+        updateEditorHeader();
+    };
+    connect(editor_, &EditorWorkspace::documentChanged, this, [this] {
+        if (quickEditorActive() && editor() != editor_) updateEditorHeader();
+    });
+    connect(editorWindow_, &EditorWindow::activeEditorChanged, this, bindEditorStatus);
+    bindEditorStatus(editor());
+    qApp->installEventFilter(this);
+    pluginLocale_ = effectivePluginLanguage();
+    if (ffmpegpp::app::pluginsEnabled()) setPluginsEnabled(true);
+    translateWidgetTree(this);
+    updateEditingMode();
+    navigateTo(0);
+    navigationCollapsed_ = QSettings().value("ui/navigationCollapsed", false).toBool();
+    updateNavigationWidth();
+}
+
+EditorWorkspace* MainWindow::editor() const {
+    return editorWindow_ ? editorWindow_->activeEditor() : editor_;
+}
+
+MainWindow::~MainWindow() {
+    if (qApp) qApp->removeEventFilter(this);
+    // TaskQueue destruction cancels only active workers. Keep pending tasks for restart.
+    disconnect(documentConnection_);
+    disconnect(viewportConnection_);
+    disconnect(messageConnection_);
+    if (taskQueue_) disconnect(taskQueue_, nullptr, this, nullptr);
+    if (editor_) disconnect(editor_, nullptr, this, nullptr);
 }
 
 void MainWindow::createActions() {
-    const auto addAction = [this](const QString& text, const QString& name, QKeySequence shortcut = {}) {
-        auto* action = new QAction(text, this);
-        action->setObjectName(name);
-        if (!shortcut.isEmpty()) action->setShortcut(shortcut);
-        this->addAction(action);
-        return action;
-    };
-
-    auto* newAction = addAction(QStringLiteral("新建"), QStringLiteral("action_new"), QKeySequence::New);
-    connect(newAction, &QAction::triggered, this, [this] { if(editor_->confirmDiscard())editor_->newDocument(); });
-    for (const auto& item : {qMakePair(QStringLiteral("打开..."), QStringLiteral("action_open")),
-                              qMakePair(QStringLiteral("保存"), QStringLiteral("action_save")),
-                              qMakePair(QStringLiteral("另存为..."), QStringLiteral("action_save_as")),
-                              qMakePair(QStringLiteral("导入 FPPX..."), QStringLiteral("action_import_fppx")),
-                              qMakePair(QStringLiteral("导出 FPPX..."), QStringLiteral("action_export_fppx"))}) {
-        addAction(item.first, item.second, item.second == QStringLiteral("action_save") ? QKeySequence::Save : QKeySequence{});
-    }
-    auto* validate = addAction(QStringLiteral("整图任务校验…"), QStringLiteral("action_validate_graph"));
-    validate->setToolTip(QStringLiteral("检查执行计划的节点、连线和参数（不执行媒体处理）"));
-    connect(editor_, &EditorWorkspace::documentChanged, validate, [this, validate] { validate->setEnabled(!editor_->busy()); });
-    connect(validate, &QAction::triggered, this, [this] {
-        if (editor_->busy()) return;
-        const auto errors = editor_->taskValidationErrors();
-        auto* dialog = new QDialog(this);
-        dialog->setAttribute(Qt::WA_DeleteOnClose);
-        dialog->setObjectName(QStringLiteral("graph_validation_dialog"));
-        dialog->setWindowTitle(QStringLiteral("整图任务校验 — 执行计划"));
-        dialog->resize(720, 440);
-        auto* layout = new QVBoxLayout(dialog);
-        auto* scope = new QLabel(QStringLiteral("文档保存只检查完整性。本次检查执行计划的节点、连线、逻辑块和部分参数；未知的上游时长、尺寸和运行环境需另行核对。未运行 FFmpeg，也未生成媒体产物。"), dialog);
-        scope->setObjectName(QStringLiteral("graph_validation_scope"));
-        scope->setWordWrap(true);
-        layout->addWidget(scope);
-        auto* summary = new QLabel(errors.isEmpty()
-            ? QStringLiteral("执行计划校验通过：%1 个节点（尚未执行）").arg(editor_->commands()->graph().nodes.size())
-            : QStringLiteral("执行计划校验未通过：%1 项错误").arg(errors.size()), dialog);
-        summary->setObjectName(QStringLiteral("graph_validation_summary"));
-        summary->setWordWrap(true);
-        layout->addWidget(summary);
-        auto* list = new QListWidget(dialog);
-        list->setObjectName(QStringLiteral("graph_validation_errors"));
-        list->setWordWrap(true);
-        list->addItems(errors);
-        for (int row = 0; row < list->count(); ++row) list->item(row)->setToolTip(list->item(row)->text());
-        layout->addWidget(list, 1);
-        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
-        buttons->button(QDialogButtonBox::Close)->setText(QStringLiteral("关闭"));
-        connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
-        layout->addWidget(buttons);
-        // A source/catalog/file result can arrive while the dialog is open.
-        // Close the old result instead of leaving a stale validation on screen.
-        connect(editor_, &EditorWorkspace::documentChanged, dialog, &QDialog::reject);
-        connect(editor_, &EditorWorkspace::operationFinished, dialog, &QDialog::reject);
-        dialog->open();
+    auto* bindSource = new QAction(theme::icon(theme::Icon::Link), QStringLiteral("绑定源文件…"), this);
+    bindSource->setObjectName(QStringLiteral("action_bind_source"));
+    connect(bindSource, &QAction::triggered, this, [this] {
+        QPointer<EditorWorkspace> target = quickEditorActive() ? editor_ : editor();
+        if (!target || target->busy()) return;
+        const auto path = QFileDialog::getOpenFileName(this, localize(QStringLiteral("绑定任务源文件")));
+        if (target && !target->busy() && !path.isEmpty()) target->setSource(path);
     });
-    auto* exitAction = addAction(QStringLiteral("退出"), QStringLiteral("action_exit"));
-    connect(exitAction, &QAction::triggered, this, &QWidget::close);
-
-    for(const auto& item : {qMakePair("undo","action_undo"), qMakePair("redo","action_redo"),qMakePair("delete","action_delete"),qMakePair("selectAll","action_select_all"),qMakePair("copy","action_copy"),qMakePair("paste","action_paste")}) editor_->commands()->action(item.first)->setObjectName(item.second);
-    connect(findChild<QAction*>("action_open"), &QAction::triggered, editor_, &EditorWorkspace::chooseOpen);
-    connect(findChild<QAction*>("action_save"), &QAction::triggered, this, [this]{editor_->chooseSave();});
-    connect(findChild<QAction*>("action_save_as"), &QAction::triggered, this, [this]{editor_->chooseSave(true);});
-    connect(findChild<QAction*>("action_import_fppx"), &QAction::triggered, editor_, &EditorWorkspace::chooseImport);
-    connect(findChild<QAction*>("action_export_fppx"), &QAction::triggered, editor_, &EditorWorkspace::chooseExport);
-    for (const auto& item : {qMakePair(QStringLiteral("适应画布"), QStringLiteral("view_fit_canvas")),
-                              qMakePair(QStringLiteral("重置缩放"), QStringLiteral("view_reset_zoom")),
-                              qMakePair(QStringLiteral("100%"), QStringLiteral("view_zoom_100"))}) {
-        addAction(item.first, item.second);
-    }
-    for (const auto& item : {qMakePair(QStringLiteral("显示网格"), QStringLiteral("view_toggle_grid")),
-                              qMakePair(QStringLiteral("显示小地图"), QStringLiteral("view_toggle_minimap"))}) {
-        auto* action = addAction(item.first, item.second);
-        action->setCheckable(true);
-        action->setChecked(item.second == QStringLiteral("view_toggle_grid"));
-    }
-    auto* fullScreen = addAction(QStringLiteral("全屏"), QStringLiteral("view_fullscreen"), QKeySequence::FullScreen);
-    fullScreen->setCheckable(true);
-    connect(fullScreen, &QAction::toggled, this, [this](bool enabled) {
-        if (enabled) showFullScreen(); else showNormal();
-    });
-    addAction(QStringLiteral("快捷键"), QStringLiteral("help_shortcuts"));
-    addAction(QStringLiteral("关于 FFmpeg++"), QStringLiteral("help_about"));
-}
-
-void MainWindow::createMenus() {
-    auto* file = menuBar()->addMenu(QStringLiteral("文件(&F)"));
-    file->setObjectName(QStringLiteral("menu_file"));
-    for (const auto& name : {"action_new", "action_open", "action_save", "action_save_as", "action_import_fppx", "action_export_fppx"})
-        file->addAction(findChild<QAction*>(QString::fromLatin1(name)));
-    file->addAction(QStringLiteral("恢复上次自动草稿…"),editor_,&EditorWorkspace::restoreLastDraft);
-    file->addSeparator();
-    file->addAction(findChild<QAction*>(QStringLiteral("action_exit")));
-
-    auto* edit = menuBar()->addMenu(QStringLiteral("编辑(&E)"));
-    edit->setObjectName(QStringLiteral("menu_edit"));
-    for (const auto& name : {"action_undo", "action_redo", "action_delete", "action_select_all", "action_copy", "action_paste"})
-        edit->addAction(findChild<QAction*>(QString::fromLatin1(name)));
-
-    edit->addSeparator();
-    edit->addAction(findChild<QAction*>(QStringLiteral("action_validate_graph")));
-
-    auto* view = menuBar()->addMenu(QStringLiteral("视图(&V)"));
-    view->setObjectName(QStringLiteral("menu_view"));
-    for (const auto& name : {"view_fit_canvas", "view_reset_zoom", "view_zoom_100", "view_toggle_grid", "view_toggle_minimap"})
-        view->addAction(findChild<QAction*>(QString::fromLatin1(name)));
-    view->addSeparator();
-    auto* propertiesAction = propertiesDock_->toggleViewAction();
-    propertiesAction->setObjectName(QStringLiteral("view_toggle_properties"));
-    auto* toolboxAction = toolboxDock_->toggleViewAction();
-    toolboxAction->setObjectName(QStringLiteral("view_toggle_node_library"));
-    view->addAction(propertiesAction);
-    view->addAction(toolboxAction);
-    view->addSeparator();
-    view->addAction(findChild<QAction*>(QStringLiteral("view_fullscreen")));
-
-    auto* layoutMenu = edit->addMenu(QStringLiteral("对齐与布局"));
-    using Stack=commands::GraphCommandStack;
-    for(const auto& pair : {qMakePair(QStringLiteral("左对齐"),Stack::Alignment::left),qMakePair(QStringLiteral("水平居中"),Stack::Alignment::horizontalCenter),qMakePair(QStringLiteral("右对齐"),Stack::Alignment::right),qMakePair(QStringLiteral("顶对齐"),Stack::Alignment::top),qMakePair(QStringLiteral("垂直居中"),Stack::Alignment::verticalCenter),qMakePair(QStringLiteral("底对齐"),Stack::Alignment::bottom)})layoutMenu->addAction(pair.first,this,[this,pair]{editor_->commands()->alignSelection(pair.second);});
-    layoutMenu->addAction(QStringLiteral("水平分布"),this,[this]{editor_->commands()->distributeSelection(Stack::Distribution::horizontal);});
-    layoutMenu->addAction(QStringLiteral("垂直分布"),this,[this]{editor_->commands()->distributeSelection(Stack::Distribution::vertical);});
-    auto* autoLayout=layoutMenu->addAction(QStringLiteral("自动布局"),this,[this]{editor_->commands()->autoLayout();});autoLayout->setObjectName("action_auto_layout");
-    auto* logicVisible=view->addAction(QStringLiteral("显示逻辑线与门"));logicVisible->setCheckable(true);logicVisible->setChecked(true);connect(logicVisible,&QAction::toggled,editor_->canvas(),&canvas::CanvasView::setLogicVisible);
-    connect(findChild<QAction*>("view_toggle_minimap"),&QAction::toggled,editor_->canvas(),&canvas::CanvasView::setMiniMapVisible);
-    connect(findChild<QAction*>("view_toggle_grid"),&QAction::toggled,editor_->canvas(),&canvas::CanvasView::setGridVisible);
-    file->addAction(QStringLiteral("绑定源文件…"),this,[this]{const auto path=QFileDialog::getOpenFileName(this,QStringLiteral("绑定任务源文件"));if(!path.isEmpty())editor_->setSource(path);});
-
-    file->addAction(QStringLiteral("新建媒体容器…"),this,[this]{const auto paths=QFileDialog::getOpenFileNames(this,QStringLiteral("选择容器源文件（按编号顺序）"));if(!paths.isEmpty()&&editor_->confirmDiscard()){editor_->newDocument();editor_->setContainerSources(paths);}});
-    auto* pluginMenu=menuBar()->addMenu(QStringLiteral("插件"));
-    pluginMenu->addAction(QStringLiteral("启用并校验已有安装目录…"),this,[this]{const auto root=QFileDialog::getExistingDirectory(this,QStringLiteral("选择已有插件安装根"),QSettings().value("plugins/root",QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+"/plugins").toString());if(!root.isEmpty()){QSettings().setValue("plugins/root",root);setPluginsEnabled(true);editor_->refreshPlugins(root,true);}});
-    pluginMenu->addAction(QStringLiteral("刷新当前启用目录"),this,[this]{editor_->refreshPlugins(QSettings().value("plugins/root").toString(),pluginsEnabled_);});
-    pluginMenu->addAction(QStringLiteral("停用插件"),this,[this]{setPluginsEnabled(false);});
-    auto* help = menuBar()->addMenu(QStringLiteral("帮助(&H)"));
-    help->setObjectName(QStringLiteral("menu_help"));
-    help->addAction(findChild<QAction*>(QStringLiteral("help_about")));
-    help->addAction(findChild<QAction*>(QStringLiteral("help_shortcuts")));
-}
-
-void MainWindow::createToolbar() {
-    auto* toolbar = addToolBar(QStringLiteral("主工具栏"));
-    toolbar->setObjectName(QStringLiteral("main_toolbar"));
-    toolbar->setMovable(false);
-    toolbar->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    for (const auto& name : {"action_new", "action_save", "action_undo", "action_redo"})
-        toolbar->addAction(findChild<QAction*>(QString::fromLatin1(name)));
-    toolbar->addAction(findChild<QAction*>(QStringLiteral("action_validate_graph")));
-    toolbar->addSeparator();
-    auto* zoomOut = toolbar->addAction(QStringLiteral("−"));
-    zoomOut->setObjectName(QStringLiteral("view_zoom_out"));
-    zoomOut->setToolTip(QStringLiteral("缩小画布"));
-    connect(zoomOut, &QAction::triggered, this, [this] { setZoom(zoom_ - 10); });
-    auto* zoomLabel = new QLabel(QStringLiteral("100%"), toolbar);
-    zoomLabel->setObjectName(QStringLiteral("toolbar_zoom"));
-    zoomLabel->setMinimumWidth(48);
-    zoomLabel->setAlignment(Qt::AlignCenter);
-    toolbar->addWidget(zoomLabel);
-    auto* zoomIn = toolbar->addAction(QStringLiteral("+"));
-    zoomIn->setObjectName(QStringLiteral("view_zoom_in"));
-    zoomIn->setToolTip(QStringLiteral("放大画布"));
-    connect(zoomIn, &QAction::triggered, this, [this] { setZoom(zoom_ + 10); });
-    connect(findChild<QAction*>(QStringLiteral("view_zoom_100")), &QAction::triggered, this, [this] { setZoom(100); });
-    connect(findChild<QAction*>(QStringLiteral("view_reset_zoom")), &QAction::triggered, this, [this] { setZoom(100); });
-    connect(findChild<QAction*>(QStringLiteral("view_fit_canvas")), &QAction::triggered, editor_->canvas(), &canvas::CanvasView::fitToContent);
-    connect(findChild<QAction*>(QStringLiteral("help_about")), &QAction::triggered, this, [this] {
-        statusBar()->showMessage(QStringLiteral("FFmpeg++ Qt6 节点编辑器"), 3000);
+    auto* enqueue = new QAction(QStringLiteral("加入任务队列"), this);
+    enqueue->setObjectName(QStringLiteral("action_enqueue_graph"));
+    connect(enqueue, &QAction::triggered, this, [this] {
+        if (!quickEditorActive()) enqueueEditorGraph(editor());
     });
 }
 
 void MainWindow::createNavigation() {
     navigationPane_ = new QWidget(this);
     navigationPane_->setObjectName(QStringLiteral("navigation_pane"));
-    navigationPane_->setMinimumWidth(kNavigationCollapsedWidth);
-    navigationPane_->setMaximumWidth(kNavigationExpandedWidth);
-    navigationPane_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+    navigationPane_->setFixedWidth(kNavigationExpandedWidth);
     auto* layout = new QVBoxLayout(navigationPane_);
-    layout->setContentsMargins(8, 10, 8, 10);
-    layout->setSpacing(8);
-    collapseNavigationAction_ = new QAction(QStringLiteral("收起导航"), this);
-    collapseNavigationAction_->setObjectName(QStringLiteral("navigation_toggle_collapse"));
-    auto* collapse = new QPushButton(collapseNavigationAction_->text(), navigationPane_);
-    collapse->setObjectName(QStringLiteral("navigation_collapse_button"));
-    collapse->setToolTip(QStringLiteral("收起或展开导航栏"));
-    connect(collapse, &QPushButton::clicked, this, &MainWindow::toggleNavigation);
-    layout->addWidget(collapse);
-
+    layout->setContentsMargins(12, 18, 12, 12);
+    layout->setSpacing(14);
+    auto* brand = new QWidget(navigationPane_);
+    brand->setObjectName(QStringLiteral("navigation_brand"));
+    auto* brandLayout = new QHBoxLayout(brand);
+    brandLayout->setContentsMargins(4, 0, 0, 12);
+    brandLayout->setSpacing(10);
+    auto* mark = new QLabel(brand);
+    mark->setObjectName(QStringLiteral("brand_mark"));
+    mark->setFixedSize(36, 36);
+    mark->setAlignment(Qt::AlignCenter);
+    mark->setPixmap(theme::appIcon().pixmap(30, 30));
+    mark->setAccessibleName(QStringLiteral("FFmpeg++"));
+    brandLayout->addWidget(mark);
+    auto* name = new QLabel(QStringLiteral("FFmpeg++"), brand);
+    name->setObjectName(QStringLiteral("brand_name"));
+    brandLayout->addWidget(name);
+    brandLayout->addStretch();
+    layout->addWidget(brand);
+    auto* section = new QLabel(QStringLiteral("工作区"), navigationPane_);
+    section->setObjectName(QStringLiteral("navigation_section_label"));
+    section->setProperty("role", QStringLiteral("muted"));
+    section->setContentsMargins(5, 3, 5, 0);
+    layout->addWidget(section);
     navigation_ = new QListWidget(navigationPane_);
     navigation_->setObjectName(QStringLiteral("main_navigation"));
-    navigation_->setStyleSheet(QString::fromLatin1(kNavigationStyle));
+    navigation_->setAccessibleName(QStringLiteral("主导航"));
+    navigation_->setMinimumWidth(0);
+    navigation_->setIconSize(QSize(22, 22));
+    navigation_->setSpacing(3);
     navigation_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    navigation_->setSpacing(2);
+    navigation_->setUniformItemSizes(true);
     layout->addWidget(navigation_, 1);
-    auto addDestination = [this](const QString& label, int route, const QString& tip) {
-        auto* item = new QListWidgetItem(label, navigation_);
+    const auto addDestination = [this](const QString& label, int route, theme::Icon symbol) {
+        auto* item = new QListWidgetItem(theme::icon(symbol), label, navigation_);
         item->setData(Qt::UserRole, route);
-        item->setToolTip(tip);
+        item->setData(Qt::UserRole + 1, label);
+        item->setData(Qt::AccessibleTextRole, label);
+        item->setToolTip(label);
+        item->setSizeHint(QSize(140, 52));
     };
-    addDestination(QStringLiteral("项目"), 4, QStringLiteral("项目与节点编辑器"));
-    addDestination(QStringLiteral("队列"), 1, QStringLiteral("处理队列"));
-    addDestination(QStringLiteral("配置库"), 2, QStringLiteral("配置库"));
-    addDestination(QStringLiteral("设置"), 3, QStringLiteral("设置"));
+    addDestination(QStringLiteral("项目"), 0, theme::Icon::Projects);
+    addDestination(QStringLiteral("节点编辑器"), 4, theme::Icon::Node);
+    addDestination(QStringLiteral("队列"), 1, theme::Icon::Queue);
+    addDestination(QStringLiteral("配置库"), 2, theme::Icon::Library);
+    addDestination(QStringLiteral("设置"), 3, theme::Icon::Settings);
+    addDestination(QStringLiteral("日志"), 6, theme::Icon::Info);
     connect(navigation_, &QListWidget::currentRowChanged, this, [this](int row) {
         if (row < 0) return;
-        navigateTo(navigation_->item(row)->data(Qt::UserRole).toInt());
+        const int route = navigation_->item(row)->data(Qt::UserRole).toInt();
+        if (route == 4 && quickEditorActive()) openConfiguredEditor();
+        else navigateTo(route);
     });
-    navigationAnimation_ = new QPropertyAnimation(navigationPane_, "maximumWidth", this);
-    navigationAnimation_->setDuration(260);
-    navigationAnimation_->setEasingCurve(QEasingCurve::InOutCubic);
-}
-
-QWidget* MainWindow::makePlaceholder(const QString& title, const QString& detail) {
-    auto* page = new QWidget(this);
-    page->setObjectName(QStringLiteral("route_%1").arg(title));
-    auto* layout = new QVBoxLayout(page);
-    layout->setContentsMargins(28, 24, 28, 24);
-    layout->setSpacing(10);
-    auto* heading = new QLabel(title, page);
-    heading->setObjectName(QStringLiteral("page_heading"));
-    QFont headingFont = heading->font();
-    headingFont.setPointSize(16);
-    headingFont.setWeight(QFont::DemiBold);
-    heading->setFont(headingFont);
-    auto* description = new QLabel(detail, page);
-    description->setObjectName(QStringLiteral("page_description"));
-    description->setWordWrap(true);
-    layout->addWidget(heading);
-    layout->addWidget(description);
-    layout->addStretch(1);
-    return page;
+    auto* divider = new QFrame(navigationPane_);
+    divider->setObjectName(QStringLiteral("navigation_divider"));
+    divider->setFrameShape(QFrame::HLine);
+    divider->setFrameShadow(QFrame::Plain);
+    layout->addWidget(divider);
+    auto* footer = new QLabel(QStringLiteral("桌面节点工作台"), navigationPane_);
+    footer->setObjectName(QStringLiteral("navigation_footer"));
+    footer->setAlignment(Qt::AlignCenter);
+    layout->addWidget(footer);
+    collapseNavigationAction_ = new QAction(QStringLiteral("收起导航"), this);
+    collapseNavigationAction_->setObjectName(QStringLiteral("navigation_toggle_collapse"));
+    collapseNavigationAction_->setIcon(theme::icon(theme::Icon::PanelLeft));
+    connect(collapseNavigationAction_, &QAction::triggered, this, &MainWindow::toggleNavigation);
+    auto* collapse = new QPushButton(collapseNavigationAction_->icon(), collapseNavigationAction_->text(), navigationPane_);
+    collapse->setObjectName(QStringLiteral("navigation_collapse_button"));
+    collapse->setToolTip(collapseNavigationAction_->text());
+    collapse->setAccessibleName(collapseNavigationAction_->text());
+    connect(collapse, &QPushButton::clicked, collapseNavigationAction_, &QAction::trigger);
+    layout->addWidget(collapse);
 }
 
 QWidget* MainWindow::makeEditorPage() {
     auto* page = new QWidget(this);
     page->setObjectName(QStringLiteral("route_editor"));
     auto* layout = new QVBoxLayout(page);
-    layout->setContentsMargins(12, 12, 12, 12);
-    layout->addWidget(editor_, 1);
+    layout->setContentsMargins(20, 18, 20, 14);
+    layout->setSpacing(12);
+    auto* titleRow = new QHBoxLayout;
+    auto* title = new QLabel(QStringLiteral("节点编辑器"), page);
+    title->setObjectName(QStringLiteral("editor_title"));
+    titleRow->addWidget(title);
+    auto* document = new DocumentLabel(page);
+    document->setObjectName(QStringLiteral("editor_document"));
+    titleRow->addWidget(document, 1);
+    auto* projects = new QPushButton(theme::icon(theme::Icon::Projects), QStringLiteral("媒体项目"), page);
+    projects->setObjectName(QStringLiteral("editor_projects"));
+    connect(projects, &QPushButton::clicked, this, [this] { navigateTo(0); });
+    titleRow->addWidget(projects);
+    layout->addLayout(titleRow);
+    auto* context = new QHBoxLayout;
+    auto* summary = new QLabel(page);
+    summary->setObjectName(QStringLiteral("editor_graph_summary"));
+    context->addWidget(summary);
+    context->addStretch();
+    auto* bind = new QPushButton(theme::icon(theme::Icon::Link), QStringLiteral("绑定源文件"), page);
+    bind->setObjectName(QStringLiteral("editor_bind_source"));
+    bind->setAccessibleName(bind->text());
+    bind->setToolTip(bind->text());
+    auto* bindAction = findChild<QAction*>(QStringLiteral("action_bind_source"));
+    connect(bind, &QPushButton::clicked, bindAction, &QAction::trigger);
+    connect(bindAction, &QAction::enabledChanged, bind, &QPushButton::setEnabled);
+    context->addWidget(bind);
+    auto* mode = new QPushButton(QStringLiteral("切换编辑模式"), page);
+    mode->setObjectName(QStringLiteral("editor_toggle_mode"));
+    connect(mode, &QPushButton::clicked, this, [this] {
+        if (temporaryQuickMode_) { openConfiguredEditor(); return; }
+        QString error;
+        if (!setQuickModeEnabled(!quickModeEnabled(), &error)) statusBar()->showMessage(error, 10000);
+    });
+    context->addWidget(mode);
+    auto* enqueue = new QPushButton(QStringLiteral("加入队列"), page);
+    enqueue->setObjectName(QStringLiteral("editor_enqueue_graph"));
+    enqueue->setProperty("role", QStringLiteral("primary"));
+    connect(enqueue, &QPushButton::clicked, findChild<QAction*>(QStringLiteral("action_enqueue_graph")), &QAction::trigger);
+    context->addWidget(enqueue);
+    layout->addLayout(context);
+    editingModes_ = new QStackedWidget(page);
+    editingModes_->setObjectName(QStringLiteral("editing_modes"));
+    auto* editorWindowPage = new QWidget(editingModes_);
+    editorWindowPage->setObjectName(QStringLiteral("editor_window_landing"));
+    auto* editorWindowLayout = new QVBoxLayout(editorWindowPage);
+    editorWindowLayout->setContentsMargins(28, 28, 28, 28);
+    auto* editorWindowMessage = new QLabel(QStringLiteral("节点编辑器已移至独立窗口，可在窗口顶部创建多个编辑页。"), editorWindowPage);
+    editorWindowMessage->setObjectName(QStringLiteral("editor_window_landing_message"));
+    editorWindowMessage->setWordWrap(true);
+    editorWindowMessage->setAlignment(Qt::AlignCenter);
+    editorWindowLayout->addStretch();
+    editorWindowLayout->addWidget(editorWindowMessage);
+    auto* openEditorWindow = new QPushButton(theme::primaryIcon(theme::Icon::External), QStringLiteral("打开节点编辑器窗口"), editorWindowPage);
+    openEditorWindow->setObjectName(QStringLiteral("editor_open_window"));
+    openEditorWindow->setProperty("role", QStringLiteral("primary"));
+    openEditorWindow->setAccessibleName(openEditorWindow->text());
+    connect(openEditorWindow, &QPushButton::clicked, this, [this] { navigateTo(4); });
+    editorWindowLayout->addWidget(openEditorWindow, 0, Qt::AlignHCenter);
+    editorWindowLayout->addStretch();
+    editingModes_->addWidget(editorWindowPage);
+    editingModes_->addWidget(createQuickModePage(editor_, editingModes_, [this] {
+        QString error;
+        if (!temporaryQuickMode_ && !setQuickModeEnabled(false, &error)) { statusBar()->showMessage(error, 10000); return; }
+        openConfiguredEditor();
+    }, taskQueue_));
+    layout->addWidget(editingModes_, 1);
+    auto* hint = new QLabel(editor_->canvas()->panButton() == Qt::LeftButton
+        ? QStringLiteral("双击节点库添加节点 · 拖动端口连接 · 左键平移 · 滚轮缩放")
+        : QStringLiteral("双击节点库添加节点 · 拖动端口连接 · 右键平移 · 滚轮缩放"), page);
+    hint->setObjectName(QStringLiteral("editor_hint"));
+    hint->setProperty("role", QStringLiteral("muted"));
+    hint->setWordWrap(true);
+    layout->addWidget(hint);
     return page;
 }
 
 void MainWindow::createEditorRouter() {
     router_ = new QStackedWidget(this);
     router_->setObjectName(QStringLiteral("editor_router"));
-    router_->addWidget(makePlaceholder(QStringLiteral("项目"), QStringLiteral("媒体项目与最近打开的处理流程。")));
-    router_->addWidget(makePlaceholder(QStringLiteral("队列"), QStringLiteral("排队中的媒体处理任务。")));
-    router_->addWidget(makePlaceholder(QStringLiteral("配置库"), QStringLiteral("保存的处理方案与节点模板。")));
-    router_->addWidget(makePlaceholder(QStringLiteral("设置"), QStringLiteral("应用、编辑器与扩展设置。")));
-    router_->addWidget(makeEditorPage());
-
+    // Reserve the optional plugin slot, so Logs keeps its route across toggles.
+    for (int index = 0; index <= 6; ++index) {
+        if (index == 4) { router_->addWidget(makeEditorPage()); continue; }
+        auto* route = new QWidget(router_);
+        route->setObjectName(QStringLiteral("route_container_%1").arg(index));
+        auto* layout = new QVBoxLayout(route);
+        layout->setContentsMargins(0, 0, 0, 0);
+        router_->addWidget(route);
+    }
     auto* central = new QWidget(this);
     auto* layout = new QHBoxLayout(central);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -416,83 +479,343 @@ void MainWindow::createEditorRouter() {
     setCentralWidget(central);
 }
 
-void MainWindow::createDocks() {
-    propertiesDock_ = new QDockWidget(QStringLiteral("属性"), this);
-    propertiesDock_->setObjectName(QStringLiteral("properties_dock"));
-    propertiesDock_->setFeatures(QDockWidget::DockWidgetClosable | QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
-    propertiesDock_->setWidget(editor_->properties());
-    editor_->properties()->show();
-    addDockWidget(Qt::RightDockWidgetArea, propertiesDock_);
-    propertiesDock_->hide();
+void MainWindow::ensureRoute(int index) {
+    if (index == 4) return;
+    auto* container = router_->widget(index);
+    if (!container || !container->layout() || container->layout()->count()) return;
+    QWidget* page = nullptr;
+    if (index == 0) page = createProjectWorkflowPage(editor_, container, [this] { openConfiguredEditor(); }, taskQueue_, [this] { navigateTo(2); }, [this] { openQuickConfiguredEditor(); });
+    else if (index == 2) page = createConfigurationPage(editor(), container, [this] {
+        navigateTo(4);
+        if (quickEditorActive()) {
+            editorWindow_->show();
+            editorWindow_->raise();
+            editorWindow_->activateWindow();
+        }
+    }, [this] { navigateTo(0); });
+    else if (index == 3) page = createSettingsPage(editor_, container, taskQueue_);
+    else if (index == 1) page = createTaskQueuePage(taskQueue_, editor(), container);
+    else if (index == 5) page = createExtensionPage(container, {});
+    else if (index == 6) page = createLogPage(editor_, container, [this] {
+        navigateTo(3);
+        auto* settings = router_->currentWidget();
+        if (auto* search = settings->findChild<QLineEdit*>("settings_search")) search->clear();
+        if (auto* sections = settings->findChild<QComboBox*>("settings_section")) {
+            sections->setCurrentIndex(sections->findData(QStringLiteral("maintenance")));
+            sections->setFocus(Qt::OtherFocusReason);
+        }
+    });
+    container->layout()->addWidget(page);
+    translateWidgetTree(page);
+}
 
-    toolboxDock_ = editor_->library();
-    addDockWidget(Qt::LeftDockWidgetArea, toolboxDock_);
-    toolboxDock_->hide();
+void MainWindow::trimRouteCache(int activeIndex) {
+    if (activeIndex != 4) {
+        routeCache_.removeAll(activeIndex);
+        routeCache_.append(activeIndex);
+    }
+    const qsizetype retained = noPreload() ? 1 : 2;
+    while (routeCache_.size() > retained) {
+        qsizetype candidate = -1;
+        for (qsizetype position = 0; position < routeCache_.size(); ++position) {
+            const int index = routeCache_.at(position);
+            if (index == activeIndex) continue;
+            auto* route = router_->widget(index);
+            bool pending = false;
+            if (route) for (const auto* widget : route->findChildren<QWidget*>())
+                pending = pending || widget->property("settingsPendingChanges").toBool();
+            if (!pending) { candidate = position; break; }
+        }
+        // Unsaved settings drafts stay resident until saved or explicitly reverted.
+        if (candidate < 0) break;
+        const int index = routeCache_.takeAt(candidate);
+        auto* route = router_->widget(index);
+        if (!route || !route->layout()) continue;
+        while (auto* item = route->layout()->takeAt(0)) {
+            // Keep the editor itself resident; only ancillary pages are rebuilt.
+            if (auto* page = item->widget()) {
+                page->hide();
+                page->setParent(nullptr);
+                page->deleteLater();
+            }
+            delete item;
+        }
+    }
 }
 
 void MainWindow::navigateTo(int index) {
-    if (!router_ || index < 0 || index >= router_->count()) return;
+    if (!router_ || index < 0 || index >= router_->count() || (index == 5 && !pluginsEnabled_)) return;
+    ensureRoute(index);
     router_->setCurrentIndex(index);
+    if (index == 4 && !quickEditorActive() && editorWindow_) {
+        editorWindow_->show();
+        editorWindow_->raise();
+        editorWindow_->activateWindow();
+    }
     if (navigation_) {
         for (int row = 0; row < navigation_->count(); ++row) {
-            if (navigation_->item(row)->data(Qt::UserRole).toInt() == index || (index == 4 && row == 0)) {
+            if (navigation_->item(row)->data(Qt::UserRole).toInt() == index) {
                 const QSignalBlocker blocker(navigation_);
                 navigation_->setCurrentRow(row);
                 break;
             }
         }
     }
-    const auto headings = router_->currentWidget()->findChildren<QLabel*>(QStringLiteral("page_heading"));
-    if (!headings.isEmpty()) setWindowTitle(QStringLiteral("FFmpeg++ - %1").arg(headings.first()->text()));
-    else setWindowTitle(QStringLiteral("FFmpeg++ - 节点编辑器"));
+    const QMap<int, QString> titles{{0, QStringLiteral("项目")}, {1, QStringLiteral("队列")},
+        {2, QStringLiteral("配置库")}, {3, QStringLiteral("设置")}, {5, QStringLiteral("插件")}, {6, QStringLiteral("日志")}};
+    const auto title = index == 4
+        ? (quickEditorActive() ? QStringLiteral("快速模式") : QStringLiteral("节点编辑器"))
+        : titles.value(index, QStringLiteral("项目"));
+    setWindowTitle(QStringLiteral("FFmpeg++ - %1").arg(localize(title)));
+    trimRouteCache(index);
 }
 
-void MainWindow::setZoom(int percentage) {
-    zoom_ = qBound(30, percentage, 200);
-    editor_->canvas()->setZoom(zoom_/100.0);
-    const auto text = QStringLiteral("%1%").arg(zoom_);
-    if (zoomLabel_) zoomLabel_->setText(text);
-    if (auto* toolbarZoom = findChild<QLabel*>(QStringLiteral("toolbar_zoom"))) toolbarZoom->setText(text);
+void MainWindow::updateEditorZoom(double scale) {
+    if (zoomLabel_) zoomLabel_->setText(QStringLiteral("%1%").arg(qRound(scale * 100)));
 }
 
 void MainWindow::toggleNavigation() {
-    navigationCollapsed_ = !navigationCollapsed_;
-    navigationAnimation_->stop();
-    navigationAnimation_->setStartValue(navigationPane_->width());
-    navigationAnimation_->setEndValue(navigationCollapsed_ ? kNavigationCollapsedWidth : kNavigationExpandedWidth);
-    navigationAnimation_->start();
-    const auto labels = navigationCollapsed_
-        ? QStringList{QStringLiteral("项"), QStringLiteral("队"), QStringLiteral("库"), QStringLiteral("设")}
-        : QStringList{QStringLiteral("项目"), QStringLiteral("队列"), QStringLiteral("配置库"), QStringLiteral("设置")};
-    for (int row = 0; row < navigation_->count(); ++row) { auto* item=navigation_->item(row); item->setText(item->data(Qt::UserRole).toInt()==5 ? (navigationCollapsed_?QStringLiteral("插"):QStringLiteral("插件")) : labels.at(row)); }
-    const auto collapseText = navigationCollapsed_ ? QStringLiteral("展开导航") : QStringLiteral("收起导航");
-    collapseNavigationAction_->setText(collapseText);
-    if (auto* button = findChild<QPushButton*>(QStringLiteral("navigation_collapse_button"))) button->setText(collapseText);
+    navigationCollapsed_ = !compactNavigation_;
+    expandNarrowNavigation_ = !navigationCollapsed_ && width() < 940;
+    QSettings().setValue("ui/navigationCollapsed", navigationCollapsed_);
+    updateNavigationWidth();
+}
+
+void MainWindow::updateNavigationWidth() {
+    if (!navigationPane_ || !navigation_ || !collapseNavigationAction_) return;
+    // Automatic compact mode is transient. Resizing must not write preferences.
+    if (width() >= 940) expandNarrowNavigation_ = false;
+    compactNavigation_ = navigationCollapsed_ || (width() < 940 && !expandNarrowNavigation_);
+    const bool shortWindow = height() < 680;
+    auto* layout = navigationPane_->layout();
+    layout->setContentsMargins(12, shortWindow ? 6 : 18, 12, shortWindow ? 6 : 12);
+    layout->setSpacing(shortWindow ? 6 : 14);
+    auto* brand = findChild<QWidget*>("navigation_brand");
+    brand->setVisible(!shortWindow);
+    if (auto* row = qobject_cast<QHBoxLayout*>(brand->layout())) {
+        const auto margin = (kNavigationCollapsedWidth - layout->contentsMargins().left()
+                             - layout->contentsMargins().right() - findChild<QLabel*>("brand_mark")->width()) / 2;
+        row->setContentsMargins(compactNavigation_ ? margin : 4, 0, 0, compactNavigation_ ? 0 : 12);
+    }
+    findChild<QLabel*>("brand_name")->setVisible(!compactNavigation_);
+    findChild<QLabel*>("navigation_section_label")->setVisible(!shortWindow && !compactNavigation_);
+    findChild<QFrame*>("navigation_divider")->setVisible(!shortWindow);
+    findChild<QLabel*>("navigation_footer")->setVisible(!shortWindow && !compactNavigation_);
+    auto* button = findChild<QPushButton*>("navigation_collapse_button");
+    const auto title = localize(compactNavigation_ ? QStringLiteral("展开导航") : QStringLiteral("收起导航"));
+    collapseNavigationAction_->setText(title);
+    button->setText(compactNavigation_ ? QString() : title);
+    button->setAccessibleName(title);
+    button->setToolTip(title);
+    int required = kNavigationExpandedWidth;
+    const int outer = layout->contentsMargins().left() + layout->contentsMargins().right();
+    for (int row = 0; row < navigation_->count(); ++row) {
+        auto* item = navigation_->item(row);
+        const auto text = localize(item->data(Qt::UserRole + 1).toString());
+        item->setText(compactNavigation_ ? QString() : text);
+        item->setToolTip(text);
+        item->setData(Qt::AccessibleTextRole, text);
+        item->setTextAlignment(compactNavigation_ ? Qt::AlignCenter : Qt::AlignLeft | Qt::AlignVCenter);
+        item->setSizeHint(QSize(compactNavigation_ ? 44 : 140, shortWindow ? 42 : 50));
+        required = qMax(required, navigation_->fontMetrics().horizontalAdvance(text) + navigation_->iconSize().width() + 48 + outer);
+    }
+    required = qMax(required, button->sizeHint().width() + outer);
+    if (!shortWindow) {
+        required = qMax(required, findChild<QLabel*>("brand_name")->sizeHint().width() + outer + 42);
+        required = qMax(required, findChild<QLabel*>("navigation_footer")->sizeHint().width() + outer);
+    }
+    navigationPane_->setFixedWidth(compactNavigation_ ? kNavigationCollapsedWidth : required);
+}
+
+void MainWindow::resizeEvent(QResizeEvent* event) {
+    QMainWindow::resizeEvent(event);
+    updateNavigationWidth();
+}
+
+void MainWindow::enqueueEditorGraph(EditorWorkspace* workspace) {
+    if (!workspace || !taskQueue_) return;
+    if (workspace == editor_ && editingModes_->widget(1)->property("quickModeDraftDirty").toBool()) {
+        const auto notice = localize(QStringLiteral("请先在快速模式中应用或放弃草稿，再加入队列。"));
+        statusBar()->showMessage(notice, 10000);
+        editorWindow_->statusBar()->showMessage(notice, 10000);
+        return;
+    }
+    QString error;
+    if (!workspace->mediaId().isEmpty() && !saveProjectMediaGraph(workspace, &error)) {
+        statusBar()->showMessage(error, 10000);
+        return;
+    }
+    const auto ids = taskQueue_->enqueueCurrentSource(workspace, &error);
+    const auto notice = ids.isEmpty() ? error : localize(QStringLiteral("已加入 %1 个任务。")).arg(ids.size());
+    statusBar()->showMessage(notice, 10000);
+    editorWindow_->statusBar()->showMessage(notice, 10000);
+    if (!ids.isEmpty()) navigateTo(1);
+}
+
+void MainWindow::openConfiguredEditor() {
+    temporaryQuickMode_ = false;
+    updateEditingMode();
+    if (editorWindow_) editorWindow_->activateEditor(editor_);
+    navigateTo(4);
+}
+
+void MainWindow::openQuickConfiguredEditor() {
+    temporaryQuickMode_ = !quickModeEnabled();
+    updateEditingMode();
+    navigateTo(4);
+}
+
+bool MainWindow::quickEditorActive() const {
+    return temporaryQuickMode_ || quickModeEnabled();
+}
+
+void MainWindow::updateEditingMode() {
+    const bool quick = quickEditorActive();
+    // Quick mode owns application and admission of its draft. The graph
+    // action cannot queue the previous graph while that draft is on screen.
+    findChild<QAction*>("action_enqueue_graph")->setEnabled(!quick);
+    findChild<QPushButton*>("editor_enqueue_graph")->setVisible(!quick);
+    editingModes_->setCurrentIndex(quick ? 1 : 0);
+    updateEditorHeader();
+    if (auto* title = findChild<QLabel*>(QStringLiteral("editor_title")))
+        title->setText(localize(quick ? QStringLiteral("快速模式") : QStringLiteral("节点编辑器")));
+    updateEditorLayout();
+    if (router_ && router_->currentIndex() == 4)
+        setWindowTitle(QStringLiteral("FFmpeg++ - %1").arg(localize(quick ? QStringLiteral("快速模式") : QStringLiteral("节点编辑器"))));
+}
+
+void MainWindow::showReadyStatus() {
+    statusBar()->showMessage(localize(QStringLiteral("就绪")));
+    showingReady_ = true;
+}
+
+void MainWindow::changeEvent(QEvent* event) {
+    QMainWindow::changeEvent(event);
+    if (event->type() == QEvent::LanguageChange && showingReady_) showReadyStatus();
+    if (event->type() == QEvent::FontChange || event->type() == QEvent::ApplicationFontChange || event->type() == QEvent::LanguageChange) {
+        updateNavigationWidth();
+        updateEditorLayout();
+    }
+}
+
+void MainWindow::updateEditorLayout() {
+    if (!router_ || !editingModes_ || !router_->widget(4)) return;
+    auto* page = router_->widget(4);
+    const auto width = router_->width();
+    const bool narrow = width < 600;
+    auto* bind = page->findChild<QPushButton*>("editor_bind_source");
+    bind->setText(narrow ? QString() : localize(QStringLiteral("绑定源文件")));
+    page->findChild<QPushButton*>("editor_projects")->setVisible(!narrow);
+    auto* summary = page->findChild<QLabel*>("editor_graph_summary");
+    const auto* mode = page->findChild<QPushButton*>("editor_toggle_mode");
+    const auto* enqueue = page->findChild<QPushButton*>("editor_enqueue_graph");
+    const auto needed = bind->sizeHint().width() + mode->sizeHint().width() + enqueue->sizeHint().width()
+                      + summary->sizeHint().width() + 100;
+    summary->setVisible(!narrow && width >= needed);
+    page->findChild<QLabel*>("editor_hint")->setVisible(router_->height() >= 440 && !quickEditorActive());
+}
+
+void MainWindow::updateEditorHeader() {
+    auto* workspace = quickEditorActive() ? editor_ : editor();
+    if (!workspace) return;
+    findChild<QAction*>(QStringLiteral("action_bind_source"))->setEnabled(!workspace->busy());
+    if (auto* document = findChild<QLabel*>(QStringLiteral("editor_document"))) {
+        const auto path = workspace->documentPath();
+        const auto name = path.isEmpty() ? localize(QStringLiteral("未命名图文档")) : QFileInfo(path).fileName();
+        const auto busy = workspace->busy() ? QStringLiteral(" — ") + localize(QStringLiteral("正在处理文件…")) : QString();
+        const auto dirty = !workspace->busy() && workspace->dirty();
+        const auto text = name + busy + (dirty ? QStringLiteral("  • ") + localize(QStringLiteral("未保存")) : QString());
+        documentLabel_->setText(name + busy + (dirty ? QStringLiteral(" — ") + localize(QStringLiteral("未保存更改 *")) : QString()));
+        documentLabel_->setToolTip(path);
+        document->setText(text);
+        document->setToolTip(path.isEmpty() ? text : path);
+        document->setAccessibleName(text);
+    }
+    if (auto* summary = findChild<QLabel*>(QStringLiteral("editor_graph_summary"))) {
+        const auto& graph = workspace->commands()->graph();
+        setLocalizedText(summary, QStringLiteral("%1 个节点  /  %2 条连线"),
+                         {QString::number(graph.nodes.size()), QString::number(graph.connections.size())});
+    }
 }
 
 void MainWindow::setPluginsEnabled(bool enabled) {
+    const bool changed = pluginsEnabled_ != enabled;
     pluginsEnabled_ = enabled;
-    if(!enabled)editor_->refreshPlugins({},false);
+    editorWindow_->setPluginMenuAvailable(enabled);
+    QSettings().setValue("plugins/enabled", enabled);
+    notifyGeneralSettingsChanged();
+    if ((changed || !enabled) && editorWindow_) editorWindow_->refreshPlugins(QSettings().value("plugins/root").toString(), enabled);
     const int existingRow = [&] {
         for (int row = 0; row < navigation_->count(); ++row)
             if (navigation_->item(row)->data(Qt::UserRole).toInt() == 5) return row;
         return -1;
     }();
     if (enabled && existingRow < 0) {
-        auto* item = new QListWidgetItem(navigationCollapsed_?QStringLiteral("插"):QStringLiteral("插件"), navigation_);
+        auto* item = new QListWidgetItem(theme::icon(theme::Icon::Plugin), {}, navigation_);
         item->setData(Qt::UserRole, 5);
-        item->setToolTip(QStringLiteral("插件管理"));
-        router_->addWidget(makePlaceholder(QStringLiteral("插件"), QStringLiteral("管理已安装的插件。")));
+        item->setData(Qt::UserRole + 1, QStringLiteral("插件"));
     } else if (!enabled && existingRow >= 0) {
-        if(router_->currentIndex()==5)navigateTo(4);
+        if (router_->currentIndex() == 5) navigateTo(4);
         delete navigation_->takeItem(existingRow);
-        if (router_->count() > 5) {
-            auto* pluginPage = router_->widget(5);
-            router_->removeWidget(pluginPage);
-            pluginPage->deleteLater();
+        routeCache_.removeAll(5);
+        auto* route = router_->widget(5);
+        if (route && route->layout()) {
+            while (auto* child = route->layout()->takeAt(0)) {
+                if (auto* page = child->widget()) { page->hide(); page->setParent(nullptr); page->deleteLater(); }
+                delete child;
+            }
         }
     }
+    updateNavigationWidth();
 }
-void MainWindow::closeEvent(QCloseEvent* event) { if(editor_->confirmDiscard())event->accept();else event->ignore(); }
+bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == this && event->type() == QEvent::Show && !testAttribute(Qt::WA_Mapped)) {
+        // The workspace fits its initial graph in its own show event.
+        followCanvasFit_ = true;
+    }
+    if (event->type() == QEvent::Resize && watched == router_) updateEditorLayout();
+    if (event->type() == QEvent::Resize && followCanvasFit_ && watched == editor_->canvas()) {
+        editor_->canvas()->fitToContent();
+        followCanvasFit_ = true;
+    }
+    if (watched == qApp && event->type() == QEvent::DynamicPropertyChange) {
+        const auto name = static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName();
+        if (name == "ffmpegpp.uiTheme") {
+            if (auto* mark = navigationPane_->findChild<QLabel*>("brand_mark"))
+                mark->setPixmap(theme::appIcon().pixmap(30, 30));
+        }
+        if (name == "ffmpegpp.generalSettingsRevision") {
+            translateWidgetTree(this);
+            updateEditorHeader();
+            updateEditorLayout();
+            updateNavigationWidth();
+            trimRouteCache(router_->currentIndex());
+            const auto locale = effectivePluginLanguage();
+            if (pluginLocale_ != locale) {
+                pluginLocale_ = locale;
+                if (pluginsEnabled_ && editorWindow_) editorWindow_->refreshPlugins(QSettings().value("plugins/root").toString(), true);
+            }
+        }
+        if (name == "ffmpegppPluginCatalogRevision" && editorWindow_)
+            editorWindow_->refreshPlugins(QSettings().value("plugins/root").toString(), pluginsEnabled_);
+        if (name == editingModeRevisionProperty) {
+            temporaryQuickMode_ = false;
+            updateEditingMode();
+        }
+        if (name == "ffmpegppEditorPreferencesRevision") {
+            if (editorWindow_) editorWindow_->applyPreferencesToDocuments();
+            const auto pan = QSettings().value("editor/panButton", "right").toString();
+            if (auto* hint = findChild<QLabel*>(QStringLiteral("editor_hint")))
+                hint->setText(localize(pan == "left" ? QStringLiteral("双击节点库添加节点 · 拖动端口连接 · 左键平移 · 滚轮缩放") : QStringLiteral("双击节点库添加节点 · 拖动端口连接 · 右键平移 · 滚轮缩放")));
+        }
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
+void MainWindow::closeEvent(QCloseEvent* event) {
+    // Quick confirmation leaves the draft intact if the graph prompt later cancels.
+    if (confirmQuickDraftExit(*editor_) && editorWindow_ && editorWindow_->confirmCloseAllDocuments()) event->accept();
+    else event->ignore();
+}
 
 }

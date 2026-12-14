@@ -586,6 +586,13 @@ void PersistenceService::setAutosaveEnabled(bool enabled) {
     if (!enabled) cancelAutosave();
 }
 
+void PersistenceService::setAutosaveIntervalMs(int intervalMs) {
+    const auto clamped = std::clamp(intervalMs, 1, 300000);
+    if (autosaveIntervalMs_ == clamped) return;
+    autosaveIntervalMs_ = clamped;
+    if (autosaveTimer_.isActive()) autosaveTimer_.start(autosaveIntervalMs_);
+}
+
 bool PersistenceService::clearAutosave() {
     cancelAutosave();
     const QString path = autosavePath();
@@ -595,7 +602,7 @@ bool PersistenceService::clearAutosave() {
 }
 
 void PersistenceService::markDirty() {
-    if (autosaveEnabled_) autosaveTimer_.start(autosaveDelayMs);
+    if (autosaveEnabled_) autosaveTimer_.start(autosaveIntervalMs_);
 }
 
 void PersistenceService::cancelAutosave() {
@@ -612,17 +619,23 @@ Json PersistenceService::autosaveJson() const {
     return result;
 }
 
+void PersistenceService::setAutosaveWrittenCallback(std::function<void(const QString&)> callback) {
+    autosaveWritten_ = std::move(callback);
+}
+
 bool PersistenceService::saveAutosaveNow() {
     autosaveTimer_.stop();
     PersistenceError error;
     const auto errors = validateDocument(graph_);
     if (!errors.empty()) return setError(joinErrors(errors));
     if (graphReadOnly(graph_)) return setError("只读图不写入草稿");
-    if (!writeJsonFile(autosavePath(), autosaveJson(), &error)) {
+    const auto path = autosavePath();
+    if (!writeJsonFile(path, autosaveJson(), &error)) {
         lastError_ = std::move(error);
         return false;
     }
     lastError_ = {};
+    if (autosaveWritten_) autosaveWritten_(path);
     return true;
 }
 

@@ -1,7 +1,18 @@
-add_library(ffmpegpp_app STATIC main_window.cpp editor_workspace.cpp editor_persistence.cpp)
+add_library(ffmpegpp_app STATIC main_window.cpp editor_window.cpp editor_window.h editor_workspace.cpp editor_persistence.cpp workbench_pages.cpp
+    editor_preferences.cpp runtime_settings.cpp maintenance_settings.cpp general_settings.cpp
+    update_settings.cpp ai_settings.cpp ai_provider_store.cpp credential_store.cpp
+    mcp_settings.cpp shell_shortcuts.cpp settings_search.cpp runtime_install.cpp project_media.cpp
+    extension_settings.cpp extension_settings.h task_queue.cpp task_queue.h
+    task_queue_graph.cpp task_queue_worker.cpp quick_mode.cpp quick_mode_page.cpp ai_chat.cpp)
 target_include_directories(ffmpegpp_app PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-find_package(Qt6 REQUIRED COMPONENTS Concurrent)
-target_link_libraries(ffmpegpp_app PUBLIC Qt6::Widgets Qt6::Gui Qt6::Concurrent ffmpegpp_commands ffmpegpp_canvas ffmpegpp_properties ffmpegpp_library ffmpegpp_logic ffmpegpp_persistence ffmpegpp_ui_plugins)
+find_package(Qt6 REQUIRED COMPONENTS Concurrent Network)
+if(UNIX AND NOT APPLE)
+    find_package(Qt6 REQUIRED COMPONENTS DBus)
+    target_link_libraries(ffmpegpp_app PRIVATE Qt6::DBus)
+endif()
+find_package(ZLIB REQUIRED)
+target_link_libraries(ffmpegpp_app PRIVATE ZLIB::ZLIB)
+target_link_libraries(ffmpegpp_app PUBLIC ffmpegpp_theme Qt6::Widgets Qt6::Gui Qt6::Concurrent Qt6::Network ffmpegpp_commands ffmpegpp_canvas ffmpegpp_properties ffmpegpp_library ffmpegpp_logic ffmpegpp_persistence ffmpegpp_ui_plugins)
 target_compile_features(ffmpegpp_app PUBLIC cxx_std_20)
 
 if(BUILD_TESTING)
@@ -19,4 +30,18 @@ if(BUILD_TESTING)
         list(APPEND _editor_environment "FFMPEGPP_LIB=$<TARGET_FILE:ffmpegpp>" "PLUGIN_CATALOG_REAL_ON=$<BOOL:${FFMPEGPP_ENABLE_PLUGINS}>" "FFMPEGPP_PLUGIN_TEST_ROOT=$<TARGET_PROPERTY:ffmpegpp_plugin_fixture,BINARY_DIR>/fixtures/installation")
     endif()
     set_tests_properties(app_editor PROPERTIES ENVIRONMENT "${_editor_environment}" TIMEOUT 180)
+
+    set(_app_test_environment "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1;QT_FONT_DPI=96;FFMPEGPP_RESUME_ARTIFACTS=${FFMPEGPP_RESUME_ARTIFACTS}")
+    if(FFMPEGPP_BUILD_BACKEND)
+        list(APPEND _app_test_environment "FFMPEGPP_LIB=$<TARGET_FILE:ffmpegpp>")
+    endif()
+    foreach(suite IN ITEMS settings workflow)
+        add_executable(ffmpegpp_${suite}_test ${suite}_tests.cpp)
+        target_link_libraries(ffmpegpp_${suite}_test PRIVATE ffmpegpp_app Qt6::Test)
+        if(FFMPEGPP_BUILD_BACKEND)
+            add_dependencies(ffmpegpp_${suite}_test ffmpegpp)
+        endif()
+        add_test(NAME app_${suite} COMMAND ffmpegpp_${suite}_test)
+        set_tests_properties(app_${suite} PROPERTIES ENVIRONMENT "${_app_test_environment}" TIMEOUT 180)
+    endforeach()
 endif()

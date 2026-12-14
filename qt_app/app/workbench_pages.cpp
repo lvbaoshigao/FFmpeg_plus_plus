@@ -1,0 +1,1240 @@
+#include "workbench_pages.h"
+
+#include "canvas_view.h"
+#include "editor_workspace.h"
+#include "icons.h"
+#include "theme.h"
+#include "general_settings.h"
+#include "editor_preferences.h"
+#include "editor_window.h"
+#include "runtime_settings.h"
+#include "maintenance_settings.h"
+#include "update_settings.h"
+#include "ai_settings.h"
+#include "mcp_settings.h"
+#include "shell_shortcuts.h"
+#include "task_queue.h"
+#include "quick_mode.h"
+#include "ai_chat.h"
+#include "extension_settings.h"
+#include "settings_search.h"
+#include "project_media.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QCheckBox>
+#include <QDateTime>
+#include <QDesktopServices>
+#include <QDir>
+#include <QDynamicPropertyChangeEvent>
+#include <QFile>
+#include <QFileInfo>
+#include <QFrame>
+#include <QFormLayout>
+#include <QPainter>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QListWidget>
+#include <QLabel>
+#include <QLineEdit>
+#include <QComboBox>
+#include <QScrollBar>
+#include <QAbstractButton>
+#include <QLocale>
+#include <QMessageBox>
+#include <QMetaObject>
+#include <QPointer>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QSettings>
+#include <QSet>
+#include <QShowEvent>
+#include <QSignalBlocker>
+#include <QStandardPaths>
+#include <QStyle>
+#include <QStringList>
+#include <QUrl>
+#include <QVBoxLayout>
+#include <QTimer>
+#include <QUuid>
+
+#include <algorithm>
+#include <memory>
+#include <utility>
+#include <map>
+#include <stdexcept>
+#include <vector>
+
+namespace ffmpegpp::app {
+namespace {
+
+constexpr auto kRecentDocumentsKey = "workspace/recentDocuments";
+constexpr auto kRecentDocumentsEvent = "ffmpegppRecentDocumentsRevision";
+constexpr auto kGridKey = "editor/showGrid";
+constexpr auto kMinimapKey = "editor/showMinimap";
+constexpr auto kReducedMotionKey = "ui/reducedMotion";
+constexpr auto kReducedMotionEvent = "ffmpegppReducedMotion";
+constexpr int kRecentLimit = 12;
+
+QString canonicalJsonPath(const QString& path) {
+    if (path.isEmpty()) return {};
+    const QFileInfo file(path);
+    if (!file.isFile() || file.suffix().compare(QStringLiteral("json"), Qt::CaseInsensitive) != 0) return {};
+    const auto canonical = file.canonicalFilePath();
+    if (QFileInfo(canonical).suffix().compare(QStringLiteral("json"), Qt::CaseInsensitive) != 0) return {};
+    return canonical;
+}
+
+QStringList recentDocuments() {
+    const auto stored = QSettings().value(QLatin1String(kRecentDocumentsKey)).toStringList();
+    QStringList result;
+    for (const auto& path : stored) {
+        const QFileInfo file(path);
+        if (!file.isAbsolute() || file.suffix().compare(QStringLiteral("json"), Qt::CaseInsensitive) != 0) continue;
+        // Missing files stay visible so moving a document does not silently erase its history.
+        const auto normalized = file.exists() ? canonicalJsonPath(path) : QDir::cleanPath(file.absoluteFilePath());
+        if (normalized.isEmpty() || result.contains(normalized)) continue;
+        result.append(normalized);
+        if (result.size() == kRecentLimit) break;
+    }
+    return result;
+}
+
+QLabel* label(const QString& text, QWidget* parent, const QString& objectName, bool muted = false) {
+    auto* result = new QLabel(text, parent);
+    result->setObjectName(objectName);
+    result->setTextFormat(Qt::PlainText);
+    result->setWordWrap(true);
+    result->setMinimumWidth(0);
+    result->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    if (muted) result->setProperty("role", QStringLiteral("muted"));
+    return result;
+}
+
+QVBoxLayout* pageBody(QScrollArea* page, const QString& title, const QString& detail) {
+    page->setFrameShape(QFrame::NoFrame);
+    page->setWidgetResizable(true);
+    page->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto* content = new QWidget(page);
+    content->setObjectName(QStringLiteral("workbench_page_content"));
+    auto* layout = new QVBoxLayout(content);
+    layout->setContentsMargins(28, 28, 28, 28);
+    layout->setSpacing(20);
+    layout->addWidget(label(title, content, QStringLiteral("page_heading")));
+    layout->addWidget(label(detail, content, QStringLiteral("page_description"), true));
+    page->setWidget(content);
+    return layout;
+}
+
+QVBoxLayout* panel(QVBoxLayout* page, const QString& name, const QString& title, const QString& detail) {
+    auto* frame = new QFrame(page->parentWidget());
+    frame->setObjectName(name);
+    frame->setProperty("role", QStringLiteral("surface"));
+    auto* layout = new QVBoxLayout(frame);
+    layout->setContentsMargins(20, 20, 20, 20);
+    layout->setSpacing(12);
+    layout->addWidget(label(title, frame, QStringLiteral("panel_heading")));
+    if (!detail.isEmpty()) layout->addWidget(label(detail, frame, QStringLiteral("panel_description"), true));
+    page->addWidget(frame);
+    return layout;
+}
+
+QPushButton* button(const QString& text, theme::Icon symbol, QWidget* parent, const QString& objectName, bool primary = false) {
+    auto* result = new QPushButton(primary ? theme::primaryIcon(symbol) : theme::icon(symbol), text, parent);
+    if (primary) result->setProperty("role", QStringLiteral("primary"));
+    result->setObjectName(objectName);
+    result->setAccessibleName(text);
+    return result;
+}
+
+void applyReducedMotion(bool reduced) {
+    for (const auto effect : {Qt::UI_AnimateMenu, Qt::UI_FadeMenu, Qt::UI_AnimateCombo,
+                              Qt::UI_AnimateTooltip, Qt::UI_FadeTooltip}) {
+        QApplication::setEffectEnabled(effect, !reduced);
+    }
+    if (qApp) qApp->setProperty(kReducedMotionEvent, reduced);
+}
+
+void showError(QWidget* parent, const QString& title, const QString& message) {
+    QMessageBox box(QMessageBox::Warning, title, message, QMessageBox::Ok, parent);
+    box.setTextFormat(Qt::PlainText);
+    box.exec();
+}
+
+void clearLayout(QVBoxLayout* layout) {
+    while (const auto item = std::unique_ptr<QLayoutItem>(layout->takeAt(0))) {
+        delete item->widget(); // Qt removes a deleted widget from its parent automatically.
+    }
+}
+
+
+constexpr auto kTemplateIndexKey = "configuration/templates/index";
+constexpr auto kTemplatePrefix = "configuration/templates/";
+constexpr auto kQuickSequenceExtension = "_ffmpegpp_quick_sequence_v1";
+constexpr int kTemplateLimit = 80;
+constexpr int kTemplateNameLimit = 100;
+constexpr int kTemplateIdRole = Qt::UserRole;
+struct GraphTemplate { QString id; QString name; model::PipelineGraph graph; bool valid = true; QString error; };
+QString templateKey(const QString& id) { return QString::fromLatin1(kTemplatePrefix) + id; }
+void removeSourceBindings(model::PipelineNode& node) {
+    if (node.type != model::PipelineStepType::start || node.isGate() || !node.params.is_object()) return;
+    for (const auto* key : {"source_path", "filepath", "filename", "source_metadata", "file_media_type", "media_type"}) node.params.erase(key);
+}
+void removeSourceBindings(model::PipelineGraph& graph) {
+    for (auto& node : graph.nodes) removeSourceBindings(node);
+    graph.extraFields.erase("container_sources"); graph.documentId.reset();
+}
+model::PipelineGraph reusableTemplateGraph(const model::PipelineGraph& original) {
+    auto graph = original.deepCopy();
+    removeSourceBindings(graph);
+    if (!graph.extraFields.contains(kQuickSequenceExtension)) return graph;
+
+    // The executable graph and the quick snapshot must both be unbound.
+    // Rebuild the envelope with the quick-mode serializer, including disabled steps.
+    auto parsed = quickSequenceFromGraph(original);
+    if (!parsed) throw std::runtime_error(parsed.errors.join(QLatin1Char('\n')).toStdString());
+    auto& sequence = *parsed.sequence;
+    removeSourceBindings(sequence.source);
+    sequence.source.params["file_media_type"] = model::mediaTypeName(sequence.mediaType);
+    if (original.documentId == sequence.id.toStdString())
+        sequence.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    graph.extraFields.erase(kQuickSequenceExtension);
+    sequence.originalGraph = std::move(graph);
+    auto reusable = graphFromQuickSequence(sequence);
+    if (!reusable) throw std::runtime_error(reusable.errors.join(QLatin1Char('\n')).toStdString());
+    return std::move(*reusable.graph);
+}
+QList<GraphTemplate> storedTemplates() {
+    QSettings settings; const auto ids = settings.value(QLatin1String(kTemplateIndexKey)).toStringList();
+    QList<GraphTemplate> result; QSet<QString> seen;
+    for (const auto& id : ids) {
+        if (id.isEmpty() || seen.contains(id)) continue; seen.insert(id); GraphTemplate entry; entry.id = id;
+        try {
+            const auto data = model::Json::parse(settings.value(templateKey(id)).toString().toStdString());
+            if (!data.is_object() || data.value("format_version", 0) != 1 || !data.contains("name") || !data.at("name").is_string() || !data.contains("graph") || !data.at("graph").is_object()) throw std::runtime_error("Template format is invalid");
+            entry.name = QString::fromStdString(data.at("name").get<std::string>()).trimmed();
+            if (entry.name.isEmpty()) throw std::runtime_error("Template name is empty");
+            entry.graph = model::PipelineGraph::fromJson(data.at("graph"));
+        } catch (const std::exception& error) { entry.valid = false; entry.error = QString::fromUtf8(error.what()); }
+        result.append(std::move(entry));
+    }
+    return result;
+}
+QString uniqueTemplateName(QString name, const QList<GraphTemplate>& entries) {
+    name = name.trimmed().left(kTemplateNameLimit);
+    if (name.isEmpty()) name = localize(QStringLiteral("未命名模板"));
+    auto exists = [&](const QString& candidate) { return std::any_of(entries.cbegin(), entries.cend(), [&](const auto& entry) { return entry.valid && entry.name.compare(candidate, Qt::CaseInsensitive) == 0; }); };
+    if (!exists(name)) return name; const QString base = name.left(qMax(1, kTemplateNameLimit - 8));
+    for (int suffix = 2; suffix < 10000; ++suffix) { const auto candidate = QStringLiteral("%1 (%2)").arg(base).arg(suffix); if (!exists(candidate)) return candidate; }
+    return QUuid::createUuid().toString(QUuid::WithoutBraces);
+}
+bool persistTemplate(const QString& proposedName, const model::PipelineGraph& source, QString* savedId, QString* error) {
+    const auto name = proposedName.trimmed().left(kTemplateNameLimit);
+    if (name.isEmpty()) { if (error) *error = QStringLiteral("模板名称不能为空。请输入名称后再保存。"); return false; }
+    QSettings settings; const auto previousIds = settings.value(QLatin1String(kTemplateIndexKey)).toStringList();
+    if (previousIds.size() >= kTemplateLimit) { if (error) *error = localizedText(QStringLiteral("模板库已达到 %1 项上限，请删除不再使用的模板。"), {QString::number(kTemplateLimit)}); return false; }
+    const auto problems = persistence::PersistenceService::validateDocument(source);
+    if (!problems.empty()) { if (error) *error = localizedText(QStringLiteral("当前图无法保存为模板：%1"), {QString::fromStdString(problems.front())}); return false; }
+    try {
+        const auto reusable = reusableTemplateGraph(source); const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const model::Json stored{{"format_version", 1}, {"name", name.toStdString()}, {"graph", reusable.toJson()}};
+        auto ids = previousIds; ids.append(id); settings.setValue(templateKey(id), QString::fromStdString(stored.dump())); settings.setValue(QLatin1String(kTemplateIndexKey), ids); settings.sync();
+        if (settings.status() != QSettings::NoError) { settings.remove(templateKey(id)); settings.setValue(QLatin1String(kTemplateIndexKey), previousIds); settings.sync(); if (error) *error = QStringLiteral("模板未能写入设置目录。请检查本机配置目录权限，再重试。"); return false; }
+        if (savedId) *savedId = id; if (error) error->clear(); return true;
+    } catch (const std::exception& exception) { if (error) *error = localizedText(QStringLiteral("模板无法保存：%1"), {QString::fromUtf8(exception.what())}); return false; }
+}
+bool removeStoredTemplate(const QString& id, QString* error) {
+    QSettings settings; const auto previous = settings.value(QLatin1String(kTemplateIndexKey)).toStringList(); auto ids = previous; ids.removeAll(id); const auto old = settings.value(templateKey(id));
+    settings.remove(templateKey(id)); settings.setValue(QLatin1String(kTemplateIndexKey), ids); settings.sync();
+    if (settings.status() == QSettings::NoError) { if (error) error->clear(); return true; }
+    settings.setValue(templateKey(id), old); settings.setValue(QLatin1String(kTemplateIndexKey), previous); settings.sync(); if (error) *error = QStringLiteral("模板删除未能保存。请检查本机配置目录权限，再重试。"); return false;
+}
+bool applyStoredGraph(EditorWorkspace* editor, const GraphTemplate& entry, QString* error) {
+    if (!editor || editor->busy() || editor->documentReadOnly()) {
+        if (error) *error = QStringLiteral("编辑器忙碌或不可用，模板尚未应用。");
+        return false;
+    }
+    auto current = editor->commands()->graph().deepCopy();
+    if (!editor->mediaId().isEmpty() && editor->dirty()) {
+        if (error) *error = QStringLiteral("应用模板前，请先保存或放弃当前图的未保存更改。");
+        return false;
+    }
+    if (entry.graph.extraFields.contains(kQuickSequenceExtension)) {
+        const auto sequence = quickSequenceFromGraph(entry.graph);
+        if (!sequence) { if (error) *error = sequence.errors.join(QLatin1Char('\n')); return false; }
+        if (!applyQuickSequence(editor, *sequence.sequence, error, &current)) return false;
+        if (error) error->clear(); return true;
+    }
+    auto next = entry.graph.deepCopy();
+    const auto sourceNodes = [](model::PipelineGraph& graph) {
+        std::vector<model::PipelineNode*> result;
+        for (auto& node : graph.nodes)
+            if (node.type == model::PipelineStepType::start && !node.isGate()) result.push_back(&node);
+        return result;
+    };
+    const auto live = sourceNodes(current); const auto configured = sourceNodes(next);
+    if (!editor->mediaId().isEmpty() && (live.empty() || configured.size() != live.size())) { if (error) *error = QStringLiteral("此模板的输入节点与当前素材不匹配，原方案已保留。"); return false; }
+    std::map<std::string, std::string> remap;
+    for (std::size_t index = 0; index < std::min(live.size(), configured.size()); ++index) {
+        auto* target = configured[index];
+        const auto* source = live[index];
+        if (target->id != source->id) remap.insert_or_assign(target->id, source->id); target->id = source->id;
+        for (const auto* key : {"source_path", "filepath", "filename", "source_metadata", "file_media_type", "media_type"}) { target->params.erase(key); const auto value = source->params.find(key); if (value != source->params.end()) target->params[key] = *value; }
+    }
+    for (auto& connection : next.connections) { if (const auto it = remap.find(connection.fromNodeId); it != remap.end()) connection.fromNodeId = it->second; if (const auto it = remap.find(connection.toNodeId); it != remap.end()) connection.toNodeId = it->second; }
+    for (auto& block : next.logicBlocks) for (auto& child : block.childNodeIds) if (const auto it = remap.find(child); it != remap.end()) child = it->second;
+    next.documentId = current.documentId; next.extraFields.erase("container_sources");
+    const auto problems = persistence::PersistenceService::validateDocument(next);
+    if (!problems.empty()) { if (error) *error = localizedText(QStringLiteral("模板无法应用：%1"), {QString::fromStdString(problems.front())}); return false; }
+    if (next.toJson() != current.toJson() && !editor->commands()->edit([&](auto& graph) { graph = next; })) { if (error) *error = QStringLiteral("图已变化，模板未应用。请再次选择模板。"); return false; }
+    if (error) error->clear(); return true;
+}
+
+class ConfigurationPage final : public QScrollArea {
+public:
+    ConfigurationPage(EditorWorkspace* editor, QWidget* parent, std::function<void()> openEditor,
+                      std::function<void()> returnToProject)
+        : QScrollArea(parent), editor_(editor), openEditor_(std::move(openEditor)), returnToProject_(std::move(returnToProject)) {
+        setObjectName(QStringLiteral("configuration_page"));
+        setAccessibleName(QStringLiteral("配置库"));
+        auto* body = pageBody(this, QStringLiteral("配置库"),
+                              QStringLiteral("打开已保存的图文档，继续最近的工作，或导入 FPPX 配置。"));
+        status_ = label({}, body->parentWidget(), QStringLiteral("configuration_status"));
+        status_->setAccessibleName(QStringLiteral("配置操作结果"));
+        status_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+        status_->hide();
+        body->addWidget(status_);
+        auto* actions = panel(body, QStringLiteral("configuration_actions"), QStringLiteral("从文件开始"),
+                              QStringLiteral("JSON 保存可编辑的节点图；FPPX 使用现有导入流程。恢复草稿后仍需正式保存。"));
+        open_ = button(QStringLiteral("打开配置…"), theme::Icon::Open, actions->parentWidget(), QStringLiteral("configuration_open"), true);
+        import_ = button(QStringLiteral("导入 FPPX…"), theme::Icon::Import, actions->parentWidget(), QStringLiteral("configuration_import"));
+        restore_ = button(QStringLiteral("恢复上次草稿"), theme::Icon::Clock, actions->parentWidget(), QStringLiteral("configuration_restore_draft"));
+        actions->addWidget(open_);
+        actions->addWidget(import_);
+        actions->addWidget(restore_);
+
+        auto* templates = panel(body, QStringLiteral("configuration_templates_panel"), QStringLiteral("可复用的流程模板"),
+                                QStringLiteral("把当前节点图另存为命名模板。模板不包含素材路径，可复制后重复使用；应用到项目会写回当前素材的独立方案。"));
+        templateName_ = new QLineEdit(templates->parentWidget());
+        templateName_->setObjectName(QStringLiteral("configuration_template_name"));
+        templateName_->setAccessibleName(QStringLiteral("新模板名称"));
+        templateName_->setMaxLength(kTemplateNameLimit);
+        templateName_->setClearButtonEnabled(true);
+        templateName_->setPlaceholderText(QStringLiteral("输入名称，例如：竖屏 H.264 导出"));
+        saveTemplate_ = button(QStringLiteral("从当前图创建模板"), theme::Icon::Save, templates->parentWidget(), QStringLiteral("configuration_template_save"), true);
+        auto* createRow = new QHBoxLayout;
+        createRow->addWidget(templateName_, 1);
+        createRow->addWidget(saveTemplate_);
+        templates->addLayout(createRow);
+        templates_ = new QListWidget(templates->parentWidget());
+        templates_->setObjectName(QStringLiteral("configuration_templates"));
+        templates_->setProperty(general_settings::translationDataProperty, true);
+        templates_->setAccessibleName(QStringLiteral("可复用的流程模板"));
+        templates_->setMinimumHeight(112);
+        templates_->setMaximumHeight(176);
+        templateEmpty_ = label(QStringLiteral("还没有命名模板。填写名称并保存当前流程。"), templates->parentWidget(), QStringLiteral("configuration_templates_empty"), true);
+        templates->addWidget(templateEmpty_);
+        templates->addWidget(templates_);
+        auto* templateActions = new QGridLayout;
+        copyTemplate_ = button(QStringLiteral("复制选中模板"), theme::Icon::Copy, templates->parentWidget(), QStringLiteral("configuration_template_duplicate"));
+        applyTemplate_ = button(QStringLiteral("应用到当前图"), theme::Icon::Check, templates->parentWidget(), QStringLiteral("configuration_template_apply"), true);
+        removeTemplate_ = button(QStringLiteral("删除模板"), theme::Icon::Trash, templates->parentWidget(), QStringLiteral("configuration_template_remove"));
+        templateActions->addWidget(copyTemplate_, 0, 0);
+        templateActions->addWidget(applyTemplate_, 0, 1);
+        templateActions->addWidget(removeTemplate_, 1, 0);
+        templates->addLayout(templateActions);
+        if (returnToProject_) {
+            returnProject_ = button(QStringLiteral("返回项目"), theme::Icon::Projects, templates->parentWidget(), QStringLiteral("configuration_return_project"));
+            templateActions->addWidget(returnProject_, 1, 1);
+            connect(returnProject_, &QPushButton::clicked, this, [this] { if (returnToProject_) returnToProject_(); });
+        }
+        connect(saveTemplate_, &QPushButton::clicked, this, [this] { saveCurrentTemplate(); });
+        connect(copyTemplate_, &QPushButton::clicked, this, [this] { duplicateSelectedTemplate(); });
+        connect(removeTemplate_, &QPushButton::clicked, this, [this] { deleteSelectedTemplate(); });
+        connect(applyTemplate_, &QPushButton::clicked, this, [this] { applySelectedTemplate(); });
+        connect(templates_, &QListWidget::currentItemChanged, this, [this] { updateTemplateAvailability(); });
+
+        auto* recent = panel(body, QStringLiteral("configuration_recent_panel"), QStringLiteral("最近的图文档"),
+                             QStringLiteral("仅记录在本机成功打开或保存的 JSON 文件，最多保留 12 项。"));
+        count_ = label({}, recent->parentWidget(), QStringLiteral("configuration_recent_count"), true);
+        recent->addWidget(count_);
+        auto* list = new QWidget(recent->parentWidget());
+        list->setObjectName(QStringLiteral("configuration_recent_list"));
+        recentLayout_ = new QVBoxLayout(list);
+        recentLayout_->setContentsMargins(0, 0, 0, 0);
+        recentLayout_->setSpacing(16);
+        recent->addWidget(list);
+        body->addStretch();
+
+        connect(open_, &QPushButton::clicked, this, [this] {
+            const auto target = editor_;
+            if (!target || target->busy()) return;
+            const auto navigate = openEditor_;
+            if (navigate) navigate();
+            if (target) target->chooseOpen(); // chooseOpen confirms before replacing a dirty graph.
+        });
+        connect(import_, &QPushButton::clicked, this, [this] {
+            const auto target = editor_;
+            if (!target || !target->confirmDiscard()) return;
+            const auto navigate = openEditor_;
+            if (navigate) navigate();
+            if (target) target->chooseImport(); // chooseImport itself has no discard confirmation.
+        });
+        connect(restore_, &QPushButton::clicked, this, [this] {
+            const auto target = editor_;
+            if (!target || target->busy()) return;
+            const auto navigate = openEditor_;
+            if (navigate) navigate();
+            if (target) target->restoreLastDraft(); // Recovery validates the draft and confirms internally.
+        });
+        if (auto* host = editor ? qobject_cast<EditorWindow*>(editor->window()) : nullptr) {
+            connect(host, &EditorWindow::activeEditorChanged, this, &ConfigurationPage::bindEditor);
+            bindEditor(host->activeEditor());
+        } else {
+            bindEditor(editor);
+        }
+        if (qApp) qApp->installEventFilter(this);
+        refreshRecent();
+        refreshTemplates();
+        connect(templateName_, &QLineEdit::textChanged, this, [this] { updateTemplateAvailability(); });
+    }
+
+protected:
+    void showEvent(QShowEvent* event) override {
+        QScrollArea::showEvent(event);
+        refreshRecent();
+        refreshTemplates();
+    }
+
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (watched == qApp && event->type() == QEvent::DynamicPropertyChange &&
+            static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName() == kRecentDocumentsEvent) {
+            queueRecentRefresh();
+        }
+        return QScrollArea::eventFilter(watched, event);
+    }
+
+private:
+    void showResult(const QString& source, const QStringList& arguments = {}, bool failure = false) {
+        setLocalizedText(status_, source, arguments);
+        status_->setProperty("role", failure ? QStringLiteral("error") : QStringLiteral("muted"));
+        status_->style()->unpolish(status_);
+        status_->style()->polish(status_);
+        status_->show();
+        if (failure && isVisible()) ensureWidgetVisible(status_);
+        if (editor_) emit editor_->message(status_->text());
+    }
+
+    void refreshTemplates(const QString& selectedId = {}) {
+        templateEntries_ = storedTemplates();
+        const QSignalBlocker blocker(templates_);
+        templates_->clear();
+        for (const auto& entry : templateEntries_) {
+            const auto display = entry.valid ? entry.name : localize(QStringLiteral("模板数据无法读取"));
+            auto* item = new QListWidgetItem(display, templates_);
+            item->setData(kTemplateIdRole, entry.id);
+            item->setData(Qt::AccessibleTextRole, display);
+            item->setToolTip(entry.valid
+                ? localizedText(QStringLiteral("%1 个节点 · %2 条连线"), {QString::number(entry.graph.nodes.size()), QString::number(entry.graph.connections.size())})
+                : entry.error);
+            // Keep unreadable records selectable so the user can remove them.
+            if (entry.id == selectedId) templates_->setCurrentItem(item);
+            if (!entry.valid) item->setData(Qt::AccessibleDescriptionRole, entry.error);
+        }
+        templateEmpty_->setVisible(templateEntries_.isEmpty());
+        templates_->setVisible(!templateEntries_.isEmpty());
+        updateTemplateAvailability();
+    }
+
+    const GraphTemplate* selectedTemplate() const {
+        const auto* selected = templates_->currentItem();
+        if (!selected) return nullptr;
+        const auto id = selected->data(kTemplateIdRole).toString();
+        const auto it = std::find_if(templateEntries_.cbegin(), templateEntries_.cend(), [&](const auto& entry) { return entry.id == id; });
+        return it == templateEntries_.cend() ? nullptr : &*it;
+    }
+
+    void updateTemplateAvailability() {
+        if (!templates_ || !saveTemplate_) return;
+        const bool writable = editor_ && !editor_->busy();
+        saveTemplate_->setEnabled(writable && !templateName_->text().trimmed().isEmpty());
+        const auto* entry = selectedTemplate();
+        const bool selected = writable && entry && entry->valid;
+        copyTemplate_->setEnabled(selected);
+        removeTemplate_->setEnabled(writable && entry);
+        applyTemplate_->setEnabled(selected && !editor_->documentReadOnly());
+        if (returnProject_) returnProject_->setEnabled(editor_ && !editor_->busy());
+    }
+
+    void saveCurrentTemplate() {
+        if (!editor_ || editor_->busy()) return;
+        QString id, error;
+        if (!persistTemplate(templateName_->text(), editor_->commands()->graph(), &id, &error)) {
+            showResult(error, {}, true);
+            return;
+        }
+        const auto name = templateName_->text().trimmed().left(kTemplateNameLimit);
+        templateName_->clear();
+        refreshTemplates(id);
+        showResult(QStringLiteral("已保存模板“%1”。模板不包含素材路径。"), {name});
+    }
+
+    void duplicateSelectedTemplate() {
+        const auto* entry = selectedTemplate();
+        if (!entry || !entry->valid || !editor_ || editor_->busy()) return;
+        QString id, error;
+        const auto name = uniqueTemplateName(localizedText(QStringLiteral("%1 副本"), {entry->name}), templateEntries_);
+        if (!persistTemplate(name, entry->graph, &id, &error)) { showResult(error, {}, true); return; }
+        refreshTemplates(id);
+        showResult(QStringLiteral("已创建模板副本“%1”。"), {name});
+    }
+
+    void deleteSelectedTemplate() {
+        const auto* entry = selectedTemplate();
+        if (!entry || !editor_ || editor_->busy()) return;
+        const auto id = entry->id;
+        const auto name = entry->valid ? entry->name : localize(QStringLiteral("模板数据无法读取"));
+        QMessageBox box(QMessageBox::Question, localize(QStringLiteral("删除命名模板")),
+                        localizedText(QStringLiteral("删除模板“%1”？不会改动当前图或素材方案。此操作不可撤销。"), {name}),
+                        QMessageBox::Yes | QMessageBox::Cancel, this);
+        box.setTextFormat(Qt::PlainText);
+        box.setDefaultButton(QMessageBox::Cancel);
+        box.setEscapeButton(QMessageBox::Cancel);
+        if (box.exec() != QMessageBox::Yes) return;
+        QString error;
+        if (!removeStoredTemplate(id, &error)) { showResult(error, {}, true); return; }
+        refreshTemplates();
+        showResult(QStringLiteral("已删除模板“%1”。"), {name});
+    }
+
+    void applySelectedTemplate() {
+        const auto* entry = selectedTemplate();
+        if (!entry || !entry->valid || !editor_ || editor_->busy()) return;
+        const auto name = entry->name;
+        QString error;
+        if (!applyStoredGraph(editor_, *entry, &error)) { showResult(error, {}, true); return; }
+        if (!editor_->mediaId().isEmpty()) {
+            if (!saveProjectMediaGraph(editor_, &error)) {
+                showResult(QStringLiteral("模板已应用到当前素材，但未能保存：%1。请返回编辑器保存或撤销。"), {error}, true);
+                return;
+            }
+            showResult(QStringLiteral("已将模板“%1”应用并保存到当前素材。"), {name});
+            const auto back = returnToProject_;
+            if (back) back();
+            return;
+        }
+        showResult(QStringLiteral("已将模板“%1”应用到当前图，可继续编辑或保存。"), {name});
+    }
+
+    void queueRecentRefresh() {
+        if (recentRefreshQueued_) return;
+        recentRefreshQueued_ = true;
+        // A successful open can record history from inside an item's clicked callback.
+        // Rebuild after that stack unwinds so its sender and captured path stay alive.
+        QMetaObject::invokeMethod(this, [this] {
+            recentRefreshQueued_ = false;
+            refreshRecent();
+        }, Qt::QueuedConnection);
+    }
+
+    void bindEditor(EditorWorkspace* editor) {
+        disconnect(documentConnection_);
+        disconnect(destroyedConnection_);
+        editor_ = editor;
+        if (editor_) {
+            documentConnection_ = connect(editor_, &EditorWorkspace::documentChanged, this, &ConfigurationPage::updateAvailability);
+            destroyedConnection_ = connect(editor_, &QObject::destroyed, this, [this] {
+                editor_.clear();
+                updateAvailability();
+            });
+        }
+        updateAvailability();
+    }
+
+    void updateAvailability() {
+        const bool enabled = editor_ && !editor_->busy();
+        open_->setEnabled(enabled);
+        import_->setEnabled(enabled);
+        restore_->setEnabled(enabled);
+        for (const auto& item : recentButtons_) if (item) item->setEnabled(enabled);
+        updateTemplateAvailability();
+    }
+
+    void openRecent(QString path) {
+        const auto target = editor_;
+        if (!target || target->busy()) return;
+        status_->hide();
+        const QFileInfo file(path);
+        if (!file.exists() || !file.isFile()) {
+            showResult(QStringLiteral("无法打开图文档：文件已移动或删除，请使用“打开配置”重新选择。\n%1"),
+                              {QDir::toNativeSeparators(path)}, true);
+            return;
+        }
+        QFile readable(path);
+        if (!readable.open(QIODevice::ReadOnly)) {
+            showResult(QStringLiteral("无法读取图文档，请检查文件权限。\n%1\n%2"),
+                              {QDir::toNativeSeparators(path), readable.errorString()}, true);
+            return;
+        }
+        readable.close();
+        const auto navigate = openEditor_;
+        QString error;
+        if (target->openDocumentWithPrompt(path, &error)) {
+            if (navigate) navigate();
+        } else if (!error.isEmpty()) {
+            showResult(QStringLiteral("无法打开图文档。\n%1\n%2"), {QDir::toNativeSeparators(path), error}, true);
+        }
+    }
+
+    void refreshRecent() {
+        recentButtons_.clear();
+        clearLayout(recentLayout_);
+        const auto paths = recentDocuments();
+        setLocalizedText(count_, QStringLiteral("%1 / %2 个最近文档"), {QString::number(paths.size()), QString::number(kRecentLimit)});
+        auto* parent = recentLayout_->parentWidget();
+        if (paths.isEmpty()) {
+            recentLayout_->addWidget(label(QStringLiteral("还没有最近的图文档"), parent, QStringLiteral("configuration_empty_heading")));
+            recentLayout_->addWidget(label(QStringLiteral("打开一个 JSON 配置，或在编辑器中保存图文档后，它会显示在这里。"),
+                                            parent, QStringLiteral("configuration_empty_description"), true));
+        }
+        for (const auto& path : paths) {
+            const QFileInfo file(path);
+            auto* row = new QFrame(parent);
+            row->setObjectName(QStringLiteral("recent_document"));
+            row->setProperty("documentPath", path);
+            auto* layout = new QVBoxLayout(row);
+            layout->setContentsMargins(0, 0, 0, 0);
+            layout->setSpacing(6);
+            auto* top = new QHBoxLayout;
+            top->setSpacing(12);
+            auto* name = label(file.fileName(), row, QStringLiteral("recent_document_name"));
+            name->setProperty(general_settings::translationDataProperty, true);
+            top->addWidget(name, 1);
+            auto* open = button(QStringLiteral("打开"), theme::Icon::Open, row, QStringLiteral("recent_document_open"));
+            open->setProperty("documentPath", path);
+            setLocalizedText(open, QStringLiteral("打开 %1"), {file.fileName()}, "accessibleName");
+            top->addWidget(open);
+            layout->addLayout(top);
+            auto* location = label(QDir::toNativeSeparators(path), row, QStringLiteral("recent_document_path"), true);
+            location->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+            location->setProperty(general_settings::translationDataProperty, true);
+            location->setAccessibleName(QStringLiteral("文档路径"));
+            layout->addWidget(location);
+            auto* details = label({}, row, QStringLiteral("recent_document_details"), true);
+            if (!file.isFile()) setLocalizedText(details, QStringLiteral("文件已移动或删除"));
+            else if (!file.isReadable()) setLocalizedText(details, QStringLiteral("当前无法读取，请检查文件权限"));
+            else setLocalizedText(details, QStringLiteral("JSON · %1 · 修改于 %2"),
+                                  {QLocale().formattedDataSize(file.size()), QLocale().toString(file.lastModified(), QLocale::ShortFormat)});
+            layout->addWidget(details);
+            connect(open, &QPushButton::clicked, this, [this, path] { openRecent(path); });
+            recentButtons_.append(open);
+            recentLayout_->addWidget(row);
+        }
+        translateWidgetTree(parent);
+        updateAvailability();
+    }
+
+    QPointer<EditorWorkspace> editor_;
+    QMetaObject::Connection documentConnection_;
+    QMetaObject::Connection destroyedConnection_;
+    std::function<void()> openEditor_;
+    std::function<void()> returnToProject_;
+    QPushButton* returnProject_ = nullptr;
+    QLineEdit* templateName_ = nullptr;
+    QListWidget* templates_ = nullptr;
+    QLabel* templateEmpty_ = nullptr;
+    QPushButton* saveTemplate_ = nullptr;
+    QPushButton* copyTemplate_ = nullptr;
+    QPushButton* applyTemplate_ = nullptr;
+    QPushButton* removeTemplate_ = nullptr;
+    QList<GraphTemplate> templateEntries_;
+    QPushButton* open_ = nullptr;
+    QPushButton* import_ = nullptr;
+    QPushButton* restore_ = nullptr;
+    QLabel* count_ = nullptr;
+    QLabel* status_ = nullptr;
+    QVBoxLayout* recentLayout_ = nullptr;
+    QList<QPointer<QPushButton>> recentButtons_;
+    bool recentRefreshQueued_ = false;
+};
+
+
+class LogPage final : public QWidget {
+public:
+    LogPage(EditorWorkspace* editor, QWidget* parent, std::function<void()> openSettings)
+        : QWidget(parent), service_(maintenanceLogService(editor)), openSettings_(std::move(openSettings)) {
+        setObjectName(QStringLiteral("log_page"));
+        setAccessibleName(QStringLiteral("日志"));
+        auto* layout = new QVBoxLayout(this);
+        layout->setContentsMargins(28, 24, 28, 20);
+        layout->setSpacing(12);
+        layout->addWidget(label(QStringLiteral("应用日志"), this, QStringLiteral("page_heading")));
+        layout->addWidget(label(QStringLiteral("查看本次运行的操作消息和已启用的诊断记录。文本中的路径与错误原文保持不变。"), this, QStringLiteral("page_description"), true));
+        auto* toolbar = new QGridLayout;
+        filter_ = new QLineEdit(this);
+        filter_->setObjectName(QStringLiteral("log_search"));
+        filter_->setAccessibleName(QStringLiteral("筛选日志"));
+        filter_->setPlaceholderText(QStringLiteral("按关键字筛选日志…"));
+        filter_->setClearButtonEnabled(true);
+        toolbar->addWidget(filter_, 0, 0, 1, 2);
+        settings_ = button(QStringLiteral("诊断与存储设置"), theme::Icon::Settings, this, QStringLiteral("log_open_settings"));
+        toolbar->addWidget(settings_, 1, 0);
+        clear_ = button(QStringLiteral("清空当前记录…"), theme::Icon::Trash, this, QStringLiteral("log_clear_current"));
+        toolbar->addWidget(clear_, 1, 1);
+        layout->addLayout(toolbar);
+        summary_ = label({}, this, QStringLiteral("log_summary"), true);
+        summary_->setAccessibleName(QStringLiteral("日志显示状态"));
+        layout->addWidget(summary_);
+        lastError_ = label({}, this, QStringLiteral("log_storage_error"));
+        lastError_->setProperty("role", QStringLiteral("error"));
+        lastError_->hide();
+        layout->addWidget(lastError_);
+        empty_ = label(QStringLiteral("目前没有日志。后续的项目、文件与处理消息会显示在此处。"), this, QStringLiteral("log_empty_state"), true);
+        empty_->setAlignment(Qt::AlignCenter);
+        layout->addWidget(empty_, 1);
+        text_ = new QPlainTextEdit(this);
+        text_->setObjectName(QStringLiteral("log_entries"));
+        text_->setAccessibleName(QStringLiteral("本次运行日志"));
+        text_->setReadOnly(true);
+        text_->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+        text_->setMaximumBlockCount(static_cast<int>(MaintenanceLogService::maximumEntries));
+        layout->addWidget(text_, 1);
+        path_ = label({}, this, QStringLiteral("log_file_path"), true);
+        path_->setProperty(general_settings::translationDataProperty, true);
+        path_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+        layout->addWidget(path_);
+        connect(filter_, &QLineEdit::textChanged, this, [this] { refresh(); });
+        connect(settings_, &QPushButton::clicked, this, [this] { if (openSettings_) openSettings_(); });
+        connect(clear_, &QPushButton::clicked, this, [this] { clearCurrent(); });
+        if (service_) {
+            connect(service_, &MaintenanceLogService::entriesChanged, this, [this] { refresh(); });
+            connect(service_, &MaintenanceLogService::errorOccurred, this, [this](const QString& error) { showStorageError(error); });
+            connect(service_, &MaintenanceLogService::preferencesChanged, this, [this] { refresh(); });
+        }
+        refresh();
+    }
+private:
+    void showStorageError(const QString& error) {
+        if (error.isEmpty()) { lastError_->clear(); lastError_->hide(); return; }
+        setLocalizedText(lastError_, QStringLiteral("日志写入未成功：%1；内存中的记录仍可查看。"), {error});
+        lastError_->setVisible(true);
+    }
+    void refresh() {
+        if (!service_) {
+            setLocalizedText(empty_, QStringLiteral("日志服务当前不可用。请从设置查看维护信息。"));
+            empty_->setVisible(true); text_->hide(); clear_->setEnabled(false); return;
+        }
+        const auto entries = service_->entries();
+        QStringList visible;
+        const auto query = filter_->text().trimmed();
+        for (const auto& line : entries) if (query.isEmpty() || line.contains(query, Qt::CaseInsensitive)) visible.append(line);
+        const bool atEnd = text_->verticalScrollBar()->value() >= text_->verticalScrollBar()->maximum();
+        const int previous = text_->verticalScrollBar()->value();
+        text_->setPlainText(visible.join(QLatin1Char('\n')));
+        const bool hasEntries = !visible.isEmpty();
+        text_->setVisible(hasEntries); empty_->setVisible(!hasEntries);
+        if (!hasEntries) {
+            const auto source = entries.isEmpty() ? QStringLiteral("目前没有日志。后续的项目、文件与处理消息会显示在此处。")
+                                                   : QStringLiteral("没有符合此关键字的日志。清空搜索可显示全部记录。");
+            setLocalizedText(empty_, source);
+        }
+        if (atEnd) text_->verticalScrollBar()->setValue(text_->verticalScrollBar()->maximum());
+        else text_->verticalScrollBar()->setValue(previous);
+        setLocalizedText(summary_, QStringLiteral("显示 %1 条 / 保留 %2 条（最多 %3 条）"),
+                         {QString::number(visible.size()), QString::number(entries.size()), QString::number(MaintenanceLogService::maximumEntries)});
+        clear_->setEnabled(!entries.isEmpty());
+        const auto preferences = service_->preferences();
+        if (preferences.saveLogs) {
+            setLocalizedText(path_, QStringLiteral("日志文件：%1"), {QDir::toNativeSeparators(service_->logFilePath())});
+            path_->setVisible(true);
+        } else {
+            setLocalizedText(path_, QStringLiteral("磁盘日志保存已关闭；当前记录仅保留在本次运行中。"));
+            path_->setVisible(true);
+        }
+        showStorageError(service_->lastError());
+    }
+    void clearCurrent() {
+        if (!service_ || service_->entries().isEmpty()) return;
+        QMessageBox box(QMessageBox::Question, localize(QStringLiteral("清空当前日志")),
+                        localize(QStringLiteral("清空本次运行保留的日志记录？已保存的日志文件不会删除。")),
+                        QMessageBox::Yes | QMessageBox::Cancel, this);
+        box.setTextFormat(Qt::PlainText);
+        box.setDefaultButton(QMessageBox::Cancel);
+        box.setEscapeButton(QMessageBox::Cancel);
+        if (box.exec() == QMessageBox::Yes && service_) service_->clear();
+    }
+    QPointer<MaintenanceLogService> service_;
+    std::function<void()> openSettings_;
+    QLineEdit* filter_ = nullptr;
+    QLabel* summary_ = nullptr;
+    QLabel* lastError_ = nullptr;
+    QLabel* empty_ = nullptr;
+    QLabel* path_ = nullptr;
+    QPlainTextEdit* text_ = nullptr;
+    QPushButton* settings_ = nullptr;
+    QPushButton* clear_ = nullptr;
+};
+
+
+QCheckBox* preference(QVBoxLayout* layout, const QString& name, const QString& title, const QString& detail) {
+    auto* checkbox = new QCheckBox(title, layout->parentWidget());
+    checkbox->setObjectName(name);
+    checkbox->setAccessibleDescription(detail);
+    layout->addWidget(checkbox);
+    layout->addWidget(label(detail, layout->parentWidget(), QStringLiteral("setting_description"), true));
+    return checkbox;
+}
+
+QComboBox* appearanceChoice(QVBoxLayout* layout, const QString& name, const QString& title) {
+    auto* combo = new QComboBox(layout->parentWidget());
+    combo->setObjectName(name);
+    combo->setAccessibleName(title);
+    combo->setProperty(general_settings::translationItemsProperty, true);
+    const auto add = [combo](theme::Mode mode, const QString& text, QColor color) {
+        QPixmap swatch(36, 28);
+        swatch.setDevicePixelRatio(2);
+        swatch.fill(Qt::transparent);
+        QPainter painter(&swatch);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setBrush(color);
+        painter.setPen(QColor(125, 135, 154));
+        painter.drawRoundedRect(QRectF(1, 1, 16, 12), 3, 3);
+        painter.end();
+        combo->addItem(QIcon(swatch), text, theme::modeId(mode));
+    };
+    add(theme::Mode::gray, QStringLiteral("深灰"), QColor(48, 52, 63));
+    add(theme::Mode::black, QStringLiteral("黑色"), Qt::black);
+    add(theme::Mode::light, QStringLiteral("亮色"), Qt::white);
+    auto* form = new QFormLayout;
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    form->addRow(title, combo);
+    layout->addLayout(form);
+    return combo;
+}
+
+class SettingsPage final : public QScrollArea {
+public:
+    SettingsPage(EditorWorkspace* editor, QWidget* parent, TaskQueue* queue) : QScrollArea(parent), editor_(editor) {
+        setObjectName(QStringLiteral("settings_page"));
+        setAccessibleName(QStringLiteral("设置"));
+        auto* body = pageBody(this, QStringLiteral("设置"), QStringLiteral("管理处理环境、编辑器、AI 服务与本机偏好。设置会保存在当前设备。"));
+        body_ = body;
+        search_ = new QLineEdit(body->parentWidget());
+        search_->setObjectName(QStringLiteral("settings_search"));
+        search_->setAccessibleName(QStringLiteral("搜索设置"));
+        search_->setPlaceholderText(QStringLiteral("搜索设置名称、关键词或英文名称…"));
+        search_->setClearButtonEnabled(true);
+        search_->addAction(theme::icon(theme::Icon::Search), QLineEdit::LeadingPosition);
+        body->addWidget(search_);
+        section_ = new QComboBox(body->parentWidget());
+        section_->setObjectName(QStringLiteral("settings_section"));
+        section_->setAccessibleName(QStringLiteral("设置分区"));
+        section_->setProperty(general_settings::translationItemsProperty, true);
+        for (const auto& item : {qMakePair("all", "全部设置"), qMakePair("general", "通用"), qMakePair("processing", "处理环境"), qMakePair("editor", "节点编辑器"), qMakePair("ai", "AI 与 MCP"), qMakePair("maintenance", "存储与诊断"), qMakePair("updates", "版本更新"), qMakePair("extensions", "扩展与技能")})
+            section_->addItem(localize(QString::fromUtf8(item.second)), QString::fromLatin1(item.first));
+        body->addWidget(section_);
+        connect(search_, &QLineEdit::textChanged, this, [this] { filterSections(); });
+        connect(section_, &QComboBox::currentIndexChanged, this, [this] { filterSections(); });
+        auto* appearance = panel(body, QStringLiteral("settings_appearance_panel"), QStringLiteral("界面"),
+                                 QStringLiteral("界面主题用于窗口、菜单和面板。画布背景可在节点编辑器中单独设置。"));
+        interfaceTheme_ = appearanceChoice(appearance, QStringLiteral("settings_interface_theme"), QStringLiteral("界面主题"));
+        motion_ = preference(appearance, QStringLiteral("settings_reduced_motion"), QStringLiteral("减少动态效果"), QStringLiteral("使用即时切换，减少导航等界面的过渡动画。"));
+        trackSection(appearance->parentWidget(), "general", QStringLiteral("外观 界面主题 深灰 黑色 亮色 暗色 减少 动态 效果 动画 appearance interface theme dark gray black light motion animations"));
+        addSection(createGeneralSettingsPanel(editor_, body->parentWidget()), "general", QStringLiteral("语言 language 预加载 preload 插件 plugins 通用 general"));
+        addSection(createRuntimeSettingsPanel(editor_, body->parentWidget()), "processing", QStringLiteral("FFmpeg FFprobe 处理 环境 路径 默认 输出 目录 中间 临时 并发 解析 安装 卸载 选择 检测 probe threads output path runtime intermediate temporary install uninstall environment"));
+        if (queue) addSection(createTaskSettingsPanel(queue, body->parentWidget()), "processing", QStringLiteral("任务 并发 自动 系统 通知 tasks concurrent notification"));
+        addSection(createEditingModeSettingsPanel(body->parentWidget()), "editor", QStringLiteral("编辑 模式 节点 快速 快速模式 editor mode quick mode nodes"));
+        auto* canvas = panel(body, QStringLiteral("settings_canvas_panel"), QStringLiteral("画布显示"),
+                             QStringLiteral("仅更改画布背景，节点保持实心颜色。"));
+        canvasBackground_ = appearanceChoice(canvas, QStringLiteral("settings_canvas_background"), QStringLiteral("画布背景"));
+        grid_ = preference(canvas, QStringLiteral("settings_show_grid"), QStringLiteral("显示网格"), QStringLiteral("辅助对齐节点；隐藏网格后仍保留拖动吸附。"));
+        minimap_ = preference(canvas, QStringLiteral("settings_show_minimap"), QStringLiteral("显示小地图"), QStringLiteral("在画布角落查看整体结构与当前位置。"));
+        trackSection(canvas->parentWidget(), "editor", QStringLiteral("画布背景 画布显示 深灰 黑色 亮色 网格 grid 小地图 minimap 节点编辑器 canvas background gray black light"));
+        editorPreferences_ = createEditorPreferencesPanel(editor_, body->parentWidget());
+        addSection(editorPreferences_, "editor", {});
+        addSection(createShellShortcutSettingsPanel(body->parentWidget()), "general", QStringLiteral("快捷键 全局 导航 项目 队列 shortcuts keyboard navigation projects queue"));
+        addSection(createAiSettingsPanel(body->parentWidget()), "ai", QStringLiteral("AI 提供商 API 密钥 模型 OpenAI Anthropic provider models key proxy"));
+        addSection(createAiBehaviorSettingsPanel(editor_, body->parentWidget()), "ai", QStringLiteral("AI 聊天 权限 工具 读取 写入 自动 批准 思考 标题 提示词 chat access tools approve thinking title prompt"));
+        addSection(createMcpSettingsPanel(editor_, body->parentWidget()), "ai", QStringLiteral("MCP 服务 权限 本地 主机 端口 JSON RPC tools server"));
+        addSection(createMaintenanceSettingsPanel(editor_, body->parentWidget()), "maintenance", QStringLiteral("日志 调试 诊断 缓存 清理 存储 节点 使用 频次 log debug cache cleanup usage"));
+        addSection(createUpdateSettingsPanel(body->parentWidget()), "updates", QStringLiteral("更新 源 版本 Beta 预发布 GitHub 蓝奏云 update source version releases"));
+        addSection(createExtensionSettingsPanel(body->parentWidget()), "extensions", QStringLiteral("插件 市场 仓库 源 技能 导入 Token GitHub plugin market source skills extensions"));
+        auto* environment = panel(body, QStringLiteral("settings_environment_panel"), QStringLiteral("环境与存储"), {});
+        environment->addWidget(label(QStringLiteral("后端库路径"), environment->parentWidget(), QStringLiteral("setting_label")));
+        backend_ = label({}, environment->parentWidget(), QStringLiteral("settings_backend_path"), true);
+        backend_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+        backend_->setAccessibleName(QStringLiteral("后端库路径"));
+        environment->addWidget(backend_);
+        environment->addWidget(label(QStringLiteral("应用数据目录"), environment->parentWidget(), QStringLiteral("setting_label")));
+        dataPath_ = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+        auto* data = label(QDir::toNativeSeparators(dataPath_), environment->parentWidget(), QStringLiteral("settings_data_path"), true);
+        data->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+        data->setAccessibleName(QStringLiteral("应用数据目录"));
+        environment->addWidget(data);
+        auto* openData = button(QStringLiteral("打开数据目录"), theme::Icon::External, environment->parentWidget(), QStringLiteral("settings_open_data_directory"));
+        openData->setEnabled(!dataPath_.isEmpty());
+        environment->addWidget(openData);
+        status_ = label({}, body->parentWidget(), QStringLiteral("settings_status"), true);
+        status_->setAccessibleName(QStringLiteral("设置保存状态"));
+        status_->hide();
+        body->addWidget(status_);
+        trackSection(environment->parentWidget(), "maintenance", QStringLiteral("环境 存储 数据 目录 后端 backend data directory"));
+        empty_ = label(QStringLiteral("没有匹配的设置，试试其他关键词。"), body->parentWidget(), QStringLiteral("settings_empty"), true);
+        body->addWidget(empty_);
+        empty_->hide();
+        body->addStretch();
+
+        connect(interfaceTheme_, &QComboBox::currentIndexChanged, this, [this] {
+            persist(theme::settingsKey, interfaceTheme_->currentData());
+            theme::apply(*qApp, theme::modeFromId(interfaceTheme_->currentData().toString()));
+        });
+        connect(canvasBackground_, &QComboBox::currentIndexChanged, this, [this] {
+            persist("editor/canvasBackground", canvasBackground_->currentData());
+            if (editor_) editor_->canvas()->setBackgroundMode(theme::modeFromId(canvasBackground_->currentData().toString()));
+            notifyEditorPreferencesChanged();
+        });
+        connect(grid_, &QCheckBox::toggled, this, [this](bool value) {
+            persist(kGridKey, value);
+            if (editor_) editor_->canvas()->setGridVisible(value);
+            synchronizeAction("view_toggle_grid", value);
+            notifyEditorPreferencesChanged();
+        });
+        connect(minimap_, &QCheckBox::toggled, this, [this](bool value) {
+            persist(kMinimapKey, value);
+            if (editor_) editor_->canvas()->setMiniMapVisible(value);
+            synchronizeAction("view_toggle_minimap", value);
+            notifyEditorPreferencesChanged();
+        });
+        connect(motion_, &QCheckBox::toggled, this, [this](bool value) {
+            persist(kReducedMotionKey, value);
+            applyReducedMotion(value);
+        });
+        connect(openData, &QPushButton::clicked, this, [this] {
+            if (!QDir().mkpath(dataPath_)) {
+                showError(this, QStringLiteral("无法打开数据目录"), QStringLiteral("无法创建目录，请检查访问权限。\n%1").arg(QDir::toNativeSeparators(dataPath_)));
+            } else if (!QDesktopServices::openUrl(QUrl::fromLocalFile(dataPath_))) {
+                showError(this, QStringLiteral("无法打开数据目录"), QStringLiteral("系统文件管理器未能打开此目录。\n%1").arg(QDir::toNativeSeparators(dataPath_)));
+            }
+        });
+        if (editor_) connect(editor_, &QObject::destroyed, this, [this] {
+            // Clear the observer before touching only the settings page widgets.
+            editor_.clear();
+            canvasBackground_->setEnabled(false);
+            grid_->setEnabled(false);
+            minimap_->setEnabled(false);
+            backend_->setText(QStringLiteral("当前没有可用的编辑器"));
+        });
+        if (qApp) qApp->installEventFilter(this);
+        refresh();
+        filterSections();
+    }
+
+protected:
+    void showEvent(QShowEvent* event) override {
+        QScrollArea::showEvent(event);
+        refresh();
+        translateWidgetTree(this);
+        filterSections();
+    }
+
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (watched == qApp && event->type() == QEvent::DynamicPropertyChange &&
+            static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName() == kReducedMotionEvent) {
+            const QSignalBlocker block(motion_);
+            motion_->setChecked(qApp->property(kReducedMotionEvent).toBool());
+        }
+        return QScrollArea::eventFilter(watched, event);
+    }
+
+private:
+    void trackSection(QWidget* widget, const char* category, const QString& keywords) {
+        sections_.push_back({widget, QString::fromLatin1(category), keywords});
+        // Capture only static search metadata. Never index user edits, provider
+        // names, file paths or diagnostic output from the section widget tree.
+        widget->setProperty("settingsSearchOrder", sections_.size() - 1);
+    }
+
+    void addSection(QWidget* widget, const char* category, const QString& keywords) {
+        body_->addWidget(widget);
+        trackSection(widget, category, keywords);
+    }
+
+    void filterSections() {
+        const auto query = search_->text().simplified();
+        const auto selected = section_->currentData().toString();
+        QList<QPair<int, QWidget*>> ranked;
+        for (const auto& entry : sections_) {
+            const auto document = entry.keywords + QLatin1Char(' ') + entry.widget->property("settingsSearchKeywords").toString();
+            const int score = entry.widget == editorPreferences_ ? filterEditorPreferences(entry.widget, query)
+                                                                 : settingsSearchScore(document, query);
+            const bool visible = score >= 0 && (selected == QStringLiteral("all") || selected == entry.category);
+            entry.widget->setVisible(visible);
+            entry.widget->setProperty("settingsSearchScore", score);
+            entry.widget->setProperty("settingsSearchQuery", visible ? query : QString());
+            if (visible) ranked.append({score, entry.widget});
+        }
+        std::stable_sort(ranked.begin(), ranked.end(), [](const auto& left, const auto& right) { return left.first > right.first; });
+        // The controls precede all sections. Move only panels, preserving their
+        // editors, focus, validation state and all in-flight network operations.
+        int position = body_->indexOf(section_) + 1;
+        for (const auto& entry : ranked) {
+            if (body_->indexOf(entry.second) != position) body_->insertWidget(position, entry.second);
+            ++position;
+        }
+        if (empty_) empty_->setVisible(ranked.isEmpty());
+    }
+
+    void persist(const char* key, const QVariant& value) {
+        QSettings settings;
+        settings.setValue(QLatin1String(key), value);
+        settings.sync();
+        setLocalizedText(status_, settings.status() == QSettings::NoError ? QStringLiteral("设置已保存")
+                          : QStringLiteral("本次设置已在当前窗口生效，但无法写入偏好文件；请检查配置目录权限。"));
+        status_->show();
+    }
+
+
+    QAction* editorDisplayAction(const char* name) const {
+        const auto* actionName = qstrcmp(name, "view_toggle_grid") == 0
+            ? "editor_action_toggle_grid" : "editor_action_toggle_minimap";
+        auto* editorWindow = editor_ ? qobject_cast<EditorWindow*>(editor_->window()) : nullptr;
+        return editorWindow ? editorWindow->findChild<QAction*>(QLatin1String(actionName)) : nullptr;
+    }
+
+    void synchronizeAction(const char* name, bool value) {
+        if (auto* action = editorDisplayAction(name)) {
+            const QSignalBlocker blocker(action);
+            action->setChecked(value);
+        }
+    }
+
+    void bindAction(const char* name, QCheckBox* checkbox, QPointer<QAction>& bound) {
+        auto* action = editorDisplayAction(name);
+        if (bound == action) return;
+        if (bound) disconnect(bound, nullptr, this, nullptr);
+        bound = action;
+        if (!action) return;
+        connect(action, &QAction::toggled, this, [checkbox](bool value) {
+            const QSignalBlocker block(checkbox);
+            checkbox->setChecked(value);
+        });
+    }
+
+    void refresh() {
+        QSettings settings;
+        const auto set = [](QCheckBox* checkbox, bool value) {
+            const QSignalBlocker block(checkbox);
+            checkbox->setChecked(value);
+        };
+        const QSignalBlocker themeBlock(interfaceTheme_);
+        const QSignalBlocker backgroundBlock(canvasBackground_);
+        interfaceTheme_->setCurrentIndex(interfaceTheme_->findData(theme::modeId(theme::savedMode())));
+        const auto background = theme::modeFromId(settings.value(QStringLiteral("editor/canvasBackground")).toString());
+        canvasBackground_->setCurrentIndex(canvasBackground_->findData(theme::modeId(background)));
+        canvasBackground_->setEnabled(!editor_.isNull());
+        if (editor_) editor_->canvas()->setBackgroundMode(background);
+        set(grid_, settings.value(QLatin1String(kGridKey), true).toBool());
+        set(minimap_, settings.value(QLatin1String(kMinimapKey), false).toBool());
+        set(motion_, settings.value(QLatin1String(kReducedMotionKey), false).toBool());
+        const bool enabled = !editor_.isNull();
+        grid_->setEnabled(enabled);
+        minimap_->setEnabled(enabled);
+        if (editor_) {
+            editor_->canvas()->setGridVisible(grid_->isChecked());
+            editor_->canvas()->setMiniMapVisible(minimap_->isChecked());
+            const auto path = editor_->backendPath();
+            backend_->setText(path.isEmpty() ? QStringLiteral("未找到后端库路径") : QDir::toNativeSeparators(path));
+        } else {
+            backend_->setText(QStringLiteral("当前没有可用的编辑器"));
+        }
+        // Actions can be created after this page; showing it binds them without a polling timer.
+        bindAction("view_toggle_grid", grid_, gridAction_);
+        bindAction("view_toggle_minimap", minimap_, minimapAction_);
+        synchronizeAction("view_toggle_grid", grid_->isChecked());
+        synchronizeAction("view_toggle_minimap", minimap_->isChecked());
+        applyReducedMotion(motion_->isChecked());
+    }
+
+    struct Section { QWidget* widget; QString category; QString keywords; };
+    QList<Section> sections_;
+    QVBoxLayout* body_ = nullptr;
+    QLineEdit* search_ = nullptr;
+    QComboBox* section_ = nullptr;
+    QLabel* empty_ = nullptr;
+    QPointer<EditorWorkspace> editor_;
+    QComboBox* interfaceTheme_ = nullptr;
+    QComboBox* canvasBackground_ = nullptr;
+    QCheckBox* grid_ = nullptr;
+    QCheckBox* minimap_ = nullptr;
+    QCheckBox* motion_ = nullptr;
+    QWidget* editorPreferences_ = nullptr;
+    QLabel* backend_ = nullptr;
+    QLabel* status_ = nullptr;
+    QString dataPath_;
+    QPointer<QAction> gridAction_;
+    QPointer<QAction> minimapAction_;
+};
+
+} // namespace
+
+void applySavedMotionPreference() {
+    applyReducedMotion(QSettings().value(QLatin1String(kReducedMotionKey), false).toBool());
+}
+
+QWidget* createConfigurationPage(EditorWorkspace* editor, QWidget* parent,
+                                 std::function<void()> openEditor,
+                                 std::function<void()> returnToProject) {
+    return new ConfigurationPage(editor, parent, std::move(openEditor), std::move(returnToProject));
+}
+
+QWidget* createSettingsPage(EditorWorkspace* editor, QWidget* parent, TaskQueue* queue) {
+    return new SettingsPage(editor, parent, queue);
+}
+
+QWidget* createLogPage(EditorWorkspace* editor, QWidget* parent, std::function<void()> openSettings) {
+    return new LogPage(editor, parent, std::move(openSettings));
+}
+
+const QHash<QString, QString>& shellTranslations() {
+    static const QHash<QString, QString> entries{
+        {QStringLiteral("导航(&N)"), QStringLiteral("&Navigate")},
+        {QStringLiteral("日志"), QStringLiteral("Logs")},
+        {QStringLiteral("媒体项目"), QStringLiteral("Media projects")},
+        {QStringLiteral("加入队列"), QStringLiteral("Add to queue")},
+        {QStringLiteral("加入任务队列"), QStringLiteral("Add to task queue")},
+        {QStringLiteral("请先在快速模式中应用或放弃草稿，再加入队列。"), QStringLiteral("Apply or discard the quick draft before adding a task.")},
+        {QStringLiteral("已加入 %1 个任务。"), QStringLiteral("Added %1 task(s) to the queue.")},
+        {QStringLiteral("切换编辑模式"), QStringLiteral("Switch mode")},
+        {QStringLiteral("主工具栏"), QStringLiteral("Main toolbar")},
+        {QStringLiteral("AI 助手"), QStringLiteral("AI assistant")},
+        {QStringLiteral("显示逻辑线与门"), QStringLiteral("Show logic connections and gates")},
+        {QStringLiteral("新建媒体容器…"), QStringLiteral("New media container…")},
+        {QStringLiteral("选择容器源文件（按编号顺序）"), QStringLiteral("Select container sources in order")},
+        {QStringLiteral("对齐与布局"), QStringLiteral("Alignment and layout")},
+        {QStringLiteral("左对齐"), QStringLiteral("Align left")},
+        {QStringLiteral("水平居中"), QStringLiteral("Center horizontally")},
+        {QStringLiteral("右对齐"), QStringLiteral("Align right")},
+        {QStringLiteral("顶对齐"), QStringLiteral("Align top")},
+        {QStringLiteral("垂直居中"), QStringLiteral("Center vertically")},
+        {QStringLiteral("底对齐"), QStringLiteral("Align bottom")},
+        {QStringLiteral("水平分布"), QStringLiteral("Distribute horizontally")},
+        {QStringLiteral("垂直分布"), QStringLiteral("Distribute vertically")},
+        {QStringLiteral("自动布局"), QStringLiteral("Arrange nodes")},
+        {QStringLiteral("整图任务校验 — 执行计划"), QStringLiteral("Validate graph — Execution plan")},
+        {QStringLiteral("文档保存只检查完整性。本次检查执行计划的节点、连线、逻辑块和部分参数；未知的上游时长、尺寸和运行环境需另行核对。未运行 FFmpeg，也未生成媒体产物。"), QStringLiteral("Saving checks document integrity. This check covers nodes, connections, logic blocks and some parameters. Verify unknown durations, dimensions and runtime settings separately. FFmpeg has not run and no output was created.")},
+        {QStringLiteral("执行计划校验通过：%1 个节点（尚未执行）"), QStringLiteral("Plan validated with %1 nodes. Nothing has run.")},
+        {QStringLiteral("执行计划校验未通过：%1 项错误"), QStringLiteral("Plan validation found %1 errors.")},
+        {QStringLiteral("按回车或双击查看完整结果"), QStringLiteral("Press Enter or double-click for the full result")},
+        {QStringLiteral("正在处理文件…"), QStringLiteral("Processing file…")},
+        {QStringLiteral("未保存更改 *"), QStringLiteral("Unsaved changes *")},
+        {QStringLiteral("未保存"), QStringLiteral("Unsaved")},
+        {QStringLiteral("打开已保存的图文档，继续最近的工作，或导入 FPPX 配置。"), QStringLiteral("Open a saved graph, resume recent work or import FPPX.")},
+        {QStringLiteral("配置操作结果"), QStringLiteral("Configuration result")},
+        {QStringLiteral("从文件开始"), QStringLiteral("Open a file")},
+        {QStringLiteral("JSON 保存可编辑的节点图；FPPX 使用现有导入流程。恢复草稿后仍需正式保存。"), QStringLiteral("Open editable JSON graphs or import FPPX. Save recovered drafts as documents to keep them.")},
+        {QStringLiteral("打开配置…"), QStringLiteral("Open configuration…")},
+        {QStringLiteral("导入 FPPX…"), QStringLiteral("Import FPPX file…")},
+        {QStringLiteral("可复用的流程模板"), QStringLiteral("Reusable flow templates")},
+        {QStringLiteral("把当前节点图另存为命名模板。模板不包含素材路径，可复制后重复使用；应用到项目会写回当前素材的独立方案。"), QStringLiteral("Save a named copy of the graph without media paths. Applying a template to a project saves it as the current item's plan.")},
+        {QStringLiteral("新模板名称"), QStringLiteral("New template name")},
+        {QStringLiteral("输入名称，例如：竖屏 H.264 导出"), QStringLiteral("Name, e.g. Portrait H.264")},
+        {QStringLiteral("从当前图创建模板"), QStringLiteral("Save graph as template")},
+        {QStringLiteral("还没有命名模板。填写名称并保存当前流程。"), QStringLiteral("No templates yet. Name the current graph and save it here.")},
+        {QStringLiteral("复制选中模板"), QStringLiteral("Duplicate template")},
+        {QStringLiteral("应用到当前图"), QStringLiteral("Apply to graph")},
+        {QStringLiteral("删除模板"), QStringLiteral("Delete template")},
+        {QStringLiteral("返回项目"), QStringLiteral("Back to projects")},
+        {QStringLiteral("最近的图文档"), QStringLiteral("Recent graphs")},
+        {QStringLiteral("仅记录在本机成功打开或保存的 JSON 文件，最多保留 12 项。"), QStringLiteral("The last 12 JSON files opened or saved on this device appear here.")},
+        {QStringLiteral("模板数据无法读取"), QStringLiteral("Unreadable template")},
+        {QStringLiteral("%1 个节点 · %2 条连线"), QStringLiteral("%1 nodes · %2 connections")},
+        {QStringLiteral("未命名模板"), QStringLiteral("Untitled template")},
+        {QStringLiteral("模板名称不能为空。请输入名称后再保存。"), QStringLiteral("Enter a template name before saving.")},
+        {QStringLiteral("模板库已达到 %1 项上限，请删除不再使用的模板。"), QStringLiteral("The library has reached its limit of %1 templates. Delete an unused template first.")},
+        {QStringLiteral("当前图无法保存为模板：%1"), QStringLiteral("Cannot save this graph as a template: %1")},
+        {QStringLiteral("模板未能写入设置目录。请检查本机配置目录权限，再重试。"), QStringLiteral("Cannot save the template. Check settings folder permissions and try again.")},
+        {QStringLiteral("模板无法保存：%1"), QStringLiteral("Cannot save template: %1")},
+        {QStringLiteral("模板删除未能保存。请检查本机配置目录权限，再重试。"), QStringLiteral("Cannot delete the template. Check settings folder permissions and try again.")},
+        {QStringLiteral("应用模板前，请先保存或放弃当前图的未保存更改。"), QStringLiteral("Save or discard your unsaved media edits before applying a template.")},
+        {QStringLiteral("编辑器忙碌或不可用，模板尚未应用。"), QStringLiteral("The editor is busy or unavailable. The template was not applied.")},
+        {QStringLiteral("此模板的输入节点与当前素材不匹配，原方案已保留。"), QStringLiteral("Template inputs do not match the current media. The previous graph is unchanged.")},
+        {QStringLiteral("模板无法应用：%1"), QStringLiteral("Cannot apply template: %1")},
+        {QStringLiteral("图已变化，模板未应用。请再次选择模板。"), QStringLiteral("The graph changed. Select the template again to apply it.")},
+        {QStringLiteral("已保存模板“%1”。模板不包含素材路径。"), QStringLiteral("Saved template “%1” without media paths.")},
+        {QStringLiteral("%1 副本"), QStringLiteral("%1 copy")},
+        {QStringLiteral("已创建模板副本“%1”。"), QStringLiteral("Created template copy “%1”.")},
+        {QStringLiteral("删除命名模板"), QStringLiteral("Delete named template")},
+        {QStringLiteral("删除模板“%1”？不会改动当前图或素材方案。此操作不可撤销。"), QStringLiteral("Delete “%1”? The current graph and media plans will stay unchanged. This cannot be undone.")},
+        {QStringLiteral("已删除模板“%1”。"), QStringLiteral("Deleted template “%1”.")},
+        {QStringLiteral("模板已应用到当前素材，但未能保存：%1。请返回编辑器保存或撤销。"), QStringLiteral("Template applied, but the media plan could not be saved: %1. Return to the editor to save or undo.")},
+        {QStringLiteral("已将模板“%1”应用并保存到当前素材。"), QStringLiteral("Applied “%1” and saved the current media plan.")},
+        {QStringLiteral("已将模板“%1”应用到当前图，可继续编辑或保存。"), QStringLiteral("Applied “%1” to the graph. Continue editing or save it.")},
+        {QStringLiteral("无法打开图文档：文件已移动或删除，请使用“打开配置”重新选择。\n%1"), QStringLiteral("The file was moved or deleted. Use Open configuration to locate it.\n%1")},
+        {QStringLiteral("无法读取图文档，请检查文件权限。\n%1\n%2"), QStringLiteral("Cannot read the graph. Check file permissions.\n%1\n%2")},
+        {QStringLiteral("无法打开图文档。\n%1\n%2"), QStringLiteral("Cannot open the graph.\n%1\n%2")},
+        {QStringLiteral("%1 / %2 个最近文档"), QStringLiteral("%1 / %2 recent files")},
+        {QStringLiteral("还没有最近的图文档"), QStringLiteral("No recent graphs")},
+        {QStringLiteral("打开一个 JSON 配置，或在编辑器中保存图文档后，它会显示在这里。"), QStringLiteral("Open a JSON file or save a graph in the editor to see it here.")},
+        {QStringLiteral("打开 %1"), QStringLiteral("Open %1")},
+        {QStringLiteral("JSON · %1 · 修改于 %2"), QStringLiteral("JSON · %1 · Modified %2")},
+        {QStringLiteral("应用日志"), QStringLiteral("Application logs")},
+        {QStringLiteral("查看本次运行的操作消息和已启用的诊断记录。文本中的路径与错误原文保持不变。"), QStringLiteral("Review this session's messages and diagnostics. Paths and errors are shown as recorded.")},
+        {QStringLiteral("筛选日志"), QStringLiteral("Filter logs")},
+        {QStringLiteral("按关键字筛选日志…"), QStringLiteral("Filter logs by keyword…")},
+        {QStringLiteral("诊断与存储设置"), QStringLiteral("Diagnostics and storage")},
+        {QStringLiteral("清空当前记录…"), QStringLiteral("Clear session logs…")},
+        {QStringLiteral("日志显示状态"), QStringLiteral("Log display status")},
+        {QStringLiteral("目前没有日志。后续的项目、文件与处理消息会显示在此处。"), QStringLiteral("No logs yet. Project, file and processing messages will appear here.")},
+        {QStringLiteral("本次运行日志"), QStringLiteral("Session logs")},
+        {QStringLiteral("日志写入未成功：%1；内存中的记录仍可查看。"), QStringLiteral("Could not write logs: %1. In-memory entries are still available.")},
+        {QStringLiteral("日志服务当前不可用。请从设置查看维护信息。"), QStringLiteral("Log service unavailable. Check maintenance information in Settings.")},
+        {QStringLiteral("没有符合此关键字的日志。清空搜索可显示全部记录。"), QStringLiteral("No matching logs. Clear the filter to see all entries.")},
+        {QStringLiteral("显示 %1 条 / 保留 %2 条（最多 %3 条）"), QStringLiteral("Showing %1 of %2 retained entries (limit %3)")},
+        {QStringLiteral("日志文件：%1"), QStringLiteral("Log file: %1")},
+        {QStringLiteral("磁盘日志保存已关闭；当前记录仅保留在本次运行中。"), QStringLiteral("File logging is off. Entries are kept for this session only.")},
+        {QStringLiteral("清空当前日志"), QStringLiteral("Clear current logs")},
+        {QStringLiteral("清空本次运行保留的日志记录？已保存的日志文件不会删除。"), QStringLiteral("Clear all entries from this session? Saved log files will remain on disk.")},
+        {QStringLiteral("导航、项目与队列快捷键"), QStringLiteral("Navigation, project and queue shortcuts")},
+        {QStringLiteral("在相应页面使用；文本框和弹窗优先处理键盘输入。清空可停用该操作。"), QStringLiteral("Shortcuts work on their respective pages. Text fields and dialogs take priority. Clear a shortcut to disable it.")},
+        {QStringLiteral("保存全局快捷键"), QStringLiteral("Save global shortcuts")},
+        {QStringLiteral("恢复默认快捷键"), QStringLiteral("Restore default shortcuts")},
+        {QStringLiteral("快捷键已保存并立即生效。"), QStringLiteral("Shortcuts saved and applied.")},
+        {QStringLiteral("默认值已填入，保存后生效。"), QStringLiteral("Defaults restored. Save to apply them.")},
+        {QStringLiteral("转到项目"), QStringLiteral("Go to projects")},
+        {QStringLiteral("转到队列"), QStringLiteral("Go to queue")},
+        {QStringLiteral("转到配置库"), QStringLiteral("Go to configurations")},
+        {QStringLiteral("转到设置"), QStringLiteral("Go to settings")},
+        {QStringLiteral("转到编辑器"), QStringLiteral("Go to editor")},
+        {QStringLiteral("转到日志"), QStringLiteral("Go to logs")},
+        {QStringLiteral("全选项目"), QStringLiteral("Select all projects")},
+        {QStringLiteral("搜索项目"), QStringLiteral("Search projects")},
+        {QStringLiteral("移除所有项目"), QStringLiteral("Remove all projects")},
+        {QStringLiteral("将已解析项目加入队列"), QStringLiteral("Queue all probed items")},
+        {QStringLiteral("开始所有待处理任务"), QStringLiteral("Start all pending tasks")},
+        {QStringLiteral("停止所有任务"), QStringLiteral("Stop all tasks")},
+        {QStringLiteral("无法写入快捷键设置，请检查配置目录权限。"), QStringLiteral("Cannot save shortcuts. Check settings folder permissions.")},
+    };
+    return entries;
+}
+
+void recordRecentDocument(const QString& path) {
+    const auto canonical = canonicalJsonPath(path);
+    if (canonical.isEmpty()) return;
+    auto paths = recentDocuments();
+    paths.removeAll(canonical);
+    paths.prepend(canonical);
+    while (paths.size() > kRecentLimit) paths.removeLast();
+    QSettings settings;
+    settings.setValue(QLatin1String(kRecentDocumentsKey), paths);
+    settings.sync();
+    if (settings.status() != QSettings::NoError) qWarning("Could not persist recently opened graph documents");
+    if (qApp) {
+        // A revision also refreshes modification metadata when the same first file is saved again.
+        const auto revision = qApp->property(kRecentDocumentsEvent).toULongLong() + 1;
+        qApp->setProperty(kRecentDocumentsEvent, QVariant::fromValue(revision));
+    }
+}
+
+} // namespace ffmpegpp::app

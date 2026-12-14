@@ -82,6 +82,9 @@ public:
     void shutdown() noexcept override;
 
     [[nodiscard]] bool isInitialized() const noexcept;
+    // Changes after each successful init so runtime configuration can be replayed
+    // after recovery without changing the native C ABI.
+    [[nodiscard]] std::uint64_t sessionGeneration() const noexcept;
     [[nodiscard]] std::string libraryPath() const;
 
 private:

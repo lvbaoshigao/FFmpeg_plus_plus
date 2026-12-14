@@ -1,4 +1,7 @@
 #include "canvas_view.h"
+#include "canvas_style.h"
+#include "../theme/theme.h"
+#include <QImage>
 #include <QApplication>
 #include <QDir>
 #include <QElapsedTimer>
@@ -10,6 +13,8 @@
 #include <QSignalSpy>
 #include <QTest>
 #include <QWheelEvent>
+#include <algorithm>
+#include <cmath>
 #include <limits>
 
 using namespace ffmpegpp;
@@ -36,6 +41,38 @@ void move(CanvasView& view, QPoint point, Qt::MouseButtons buttons = Qt::LeftBut
     QApplication::sendEvent(&view, &event);
 }
 bool near(QPointF a, QPointF b) { return QLineF(a, b).length() < 0.00001; }
+double relativeLuminance(const QColor& color) {
+    const auto linear = [](int component) {
+        const double value = component / 255.0;
+        return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * linear(color.red()) + 0.7152 * linear(color.green()) + 0.0722 * linear(color.blue());
+}
+double contrastRatio(const QColor& first, const QColor& second) {
+    const double a = relativeLuminance(first), b = relativeLuminance(second);
+    return ((std::max)(a, b) + 0.05) / ((std::min)(a, b) + 0.05);
+}
+bool containsColor(const QImage& image, const QColor& color) {
+    for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x)
+            if (image.pixelColor(x, y) == color) return true;
+    return false;
+}
+QColor blendOver(const QColor& foreground, const QColor& background) {
+    const int alpha = foreground.alpha();
+    const auto channel = [alpha](int front, int back) { return (front * alpha + back * (255 - alpha) + 127) / 255; };
+    return {channel(foreground.red(), background.red()), channel(foreground.green(), background.green()),
+            channel(foreground.blue(), background.blue())};
+}
+class PaintCountCanvas final : public CanvasView {
+public:
+    int paintCount = 0;
+protected:
+    void paintEvent(QPaintEvent* event) override {
+        ++paintCount;
+        CanvasView::paintEvent(event);
+    }
+};
 }
 class CanvasTests : public QObject {
     Q_OBJECT
@@ -60,9 +97,14 @@ private slots:
         QCOMPARE(view.zoom(), 0.3);
         const PortHit out{"start", "data_out", true, false};
         const auto port = view.worldToViewport(view.portPosition(out));
-        QVERIFY(view.hitPort(port + QPointF(0, -9.9)).has_value());
-        QCOMPARE(view.hitPort(port)->nodeId, QString("start"));
-        QVERIFY(!view.hitPort(port + QPointF(0, -10.1)).has_value());
+        for (double scale : {0.3, 1.0, 2.0}) {
+            view.setViewport({{}, scale});
+            const auto scaledPort = view.worldToViewport(view.portPosition(out));
+            QVERIFY(view.hitPort(scaledPort + QPointF(0, -9.9)).has_value());
+            QCOMPARE(view.hitPort(scaledPort)->nodeId, QString("start"));
+            QVERIFY(!view.hitPort(scaledPort + QPointF(0, -10.1)).has_value());
+        }
+        view.setViewport({{}, 0.3});
         const PortHit gateIn{"gate", "in1", false, true, 1};
         QCOMPARE(view.hitPort(view.worldToViewport(view.portPosition(gateIn)))->port, QString("in1"));
         view.setViewport({{}, 1});
@@ -75,6 +117,11 @@ private slots:
         QVERIFY(!view.hitPort(view.worldToViewport(view.portPosition({"process", "data_in", false, false}))));
         QVERIFY(!view.nodesInRect({0, 0, 1000, 800}).contains("process"));
         QCOMPARE(view.hitBlock({390, 80}), QString("group"));
+        // Folding a block hides the curve, but the outside socket stays occupied.
+        graph.connections.emplace_back("inside", "process", "gate", "control", "ctrl_out", "in1");
+        view.setGraph(graph);
+        QCOMPARE(view.controlSources(gateIn), QStringList{"process"});
+        QVERIFY(view.controlSources({"gate", "in0", false, true, 0}).isEmpty());
         QCOMPARE(view.miniMapRect().size(), QSizeF(200, 140));
         const auto projection = view.miniMapProjection();
         for (QPointF point : {QPointF(-100, 36), QPointF(300, 200), QPointF(900, 800)})
@@ -364,6 +411,24 @@ private slots:
         view.setGraph(nullptr);
         QVERIFY(view.selectedConnection().isEmpty());
     }
+    void idleHoverDoesNotRepaint() {
+        PaintCountCanvas view;
+        view.resize(800, 600);
+        view.setGraph(sample());
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QApplication::processEvents();
+        const int paints = view.paintCount;
+        const auto port = view.worldToViewport(view.portPosition({"start", "data_out", true, false})).toPoint();
+        QTest::mouseMove(&view, port);
+        QApplication::processEvents();
+        QCOMPARE(view.paintCount, paints);
+        QCOMPARE(view.cursor().shape(), Qt::CrossCursor);
+        QTest::mouseMove(&view, {700, 500});
+        QApplication::processEvents();
+        QCOMPARE(view.paintCount, paints);
+        QCOMPARE(view.cursor().shape(), Qt::ArrowCursor);
+    }
     void renderPerformance() {
         CanvasView view;
         view.resize(1440, 900);
@@ -376,17 +441,67 @@ private slots:
         const auto image = view.grab().toImage();
         QCOMPARE(image.size(), QSize(1440, 900));
         QVERIFY(!image.isNull());
+        QCOMPARE(image.pixelColor(view.worldToViewport(view.portPosition({"start", "data_out", true, false})).toPoint()), QColor(102, 165, 237));
+        QCOMPARE(image.pixelColor(view.worldToViewport(view.portPosition({"process", "data_in", false, false})).toPoint()), QColor(102, 165, 237));
+        QCOMPARE(image.pixelColor(view.worldToViewport(view.portPosition({"gate", "ctrl_out", true, true})).toPoint()), QColor(229, 139, 130));
+        // Controls and all canvas selection/logic accents share the same blue token.
+        const auto render = [](CanvasView& canvas) {
+            QImage frame(canvas.size(), QImage::Format_ARGB32_Premultiplied);
+            frame.fill(Qt::transparent);
+            canvas.render(&frame);
+            return frame;
+        };
+        for (const auto mode : {theme::Mode::black, theme::Mode::gray, theme::Mode::light}) {
+            const auto& semantic = theme::semanticColors(mode);
+            QCOMPARE(canvas::style::accent(mode), semantic.accent);
+            QCOMPARE(canvas::style::logicAccent(mode), semantic.accent);
+            QVERIFY(semantic.accent.blue() > semantic.accent.red());
+            QVERIFY(semantic.accent.blue() > semantic.accent.green());
+            QVERIFY(contrastRatio(semantic.accent, QColor(Qt::white)) >= 4.5);
+
+            model::PipelineGraph selectedGraph;
+            selectedGraph.nodes.emplace_back("accent-node", model::PipelineStepType::videoFilter, model::Json::object(), 80, 80);
+            CanvasView selectedCanvas;
+            selectedCanvas.resize(480, 360);
+            selectedCanvas.setBackgroundMode(mode);
+            selectedCanvas.setGraph(selectedGraph);
+            selectedCanvas.setSelection({"accent-node"});
+            QVERIFY(containsColor(render(selectedCanvas), semantic.accent));
+
+            model::PipelineGraph blockGraph;
+            blockGraph.logicBlocks.emplace_back("accent-block", model::LogicBlockType::group, "Block",
+                                                std::vector<std::string>{}, model::Json::object(), 80, 80, 300, 220);
+            CanvasView blockCanvas;
+            blockCanvas.resize(800, 640);
+            blockCanvas.setBackgroundMode(mode);
+            blockCanvas.setGridVisible(false);
+            blockCanvas.setGraph(blockGraph);
+            // At 1x an integer-centered antialiased 1 px stroke straddles two pixels.
+            // At 2x its outer column contains fully covered dashes and unfilled gaps.
+            blockCanvas.setViewport({{}, 2.0});
+            const auto blockFrame = render(blockCanvas);
+            const auto leftEdge = blockCanvas.worldToViewport({80, 140}).toPoint();
+            const auto dashes = blockFrame.copy(leftEdge.x() - 1, leftEdge.y(), 1, 120);
+            QVERIFY(containsColor(dashes, semantic.accent));
+            QVERIFY(containsColor(dashes, canvas::style::background(mode).page));
+            const auto fillPoint = blockCanvas.worldToViewport({200, 180}).toPoint();
+            QCOMPARE(blockFrame.pixelColor(fillPoint),
+                     blendOver(canvas::style::accentWithAlpha(mode, 10), canvas::style::background(mode).page));
+        }
         int varied = 0;
         const auto background = image.pixelColor(20, 20);
         for (int y = 0; y < image.height(); y += 7)
             for (int x = 0; x < image.width(); x += 7) if (image.pixelColor(x, y) != background) ++varied;
         QVERIFY(varied > 500);
+        QCOMPARE(view.accessibleName(), QString("节点画布"));
         const auto directory = QDir::currentPath() + "/qt_app/canvas/artifacts";
         QVERIFY(QDir().mkpath(directory));
         QVERIFY(image.save(directory + "/canvas-1440x900.png"));
         // Pixel evidence for 40-unit thin grid and 160-unit major grid.
         const auto thin = image.pixelColor(40, 610);
         const auto major = image.pixelColor(160, 610);
+        QCOMPARE(image.pixelColor(40, 610), QColor(38, 38, 43));
+        QCOMPARE(image.pixelColor(160, 610), QColor(53, 53, 61));
         QVERIFY(thin != image.pixelColor(41, 610));
         QVERIFY(major != thin);
         // Grid visibility is only a view preference, even with a transformed viewport.
@@ -418,7 +533,7 @@ private slots:
         int gridPixels = 0;
         for (int y = 0; y < hiddenGrid.height(); ++y) {
             for (int x = 0; x < hiddenGrid.width(); ++x) {
-                QCOMPARE(hiddenGrid.pixelColor(x, y), QColor(25, 30, 40));
+                QCOMPARE(hiddenGrid.pixelColor(x, y), QColor(23, 23, 26));
                 if (shownGrid.pixel(x, y) != hiddenGrid.pixel(x, y)) ++gridPixels;
             }
         }
@@ -444,6 +559,21 @@ private slots:
         QCOMPARE(view.hitConnection(portPoint), edgeHit);
         QCOMPARE(selections.size(), 0);
         QCOMPARE(viewports.size(), 0);
+        // Zoom preserves the 40/160 world-space grid spacing.
+        view.setGridVisible(true);
+        for (double scale : {0.3, 0.75, 2.0}) {
+            view.setViewport({{13, 17}, scale});
+            const auto zoomed = view.grab().toImage();
+            const int minorX = qRound(13 + scale * 40 * 3);
+            const int majorX = qRound(13 + scale * 160);
+            QCOMPARE(zoomed.pixelColor(minorX, 580), QColor(38, 38, 43));
+            QCOMPARE(zoomed.pixelColor(majorX, 580), QColor(53, 53, 61));
+        }
+        // A large finite pan must not expand grid iteration past the viewport.
+        view.setViewport({{1.0e12, -1.0e12}, 1.0});
+        QImage pannedFrame(view.size(), QImage::Format_ARGB32_Premultiplied);
+        view.render(&pannedFrame);
+        QCOMPARE(view.zoom(), 1.0);
         QCOMPARE(CanvasView::gridStep, 40.0);
         QCOMPARE(CanvasView::majorGridStep, 160.0);
         model::PipelineGraph large;
