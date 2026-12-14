@@ -44,6 +44,10 @@ static void lifecycle() {
         require(response("unknown").at("success") == false, "broken JSON did not fail");
         require(ffmpegpp_request("{\"action\":\"probe\"}") == -1, "missing correlation id accepted");
         require(response("unknown").at("success") == false, "missing id did not fail");
+        require(ffmpegpp_request("{\"id\":\"unknown\",\"action\":\"ping\"}") == -1, "reserved fallback id accepted");
+        require(response("unknown").at("success") == false, "reserved fallback id did not fail");
+        require(ffmpegpp_request("{\"action\":\"plugin_analyze\",\"params\":{}}") == -1, "analysis without id accepted");
+        require(response("unknown").at("success") == false, "missing analysis id did not fail");
         require(ffmpegpp_request("{\"id\":\"params\",\"action\":\"probe\",\"params\":[]}") == -1, "array params accepted");
         require(response("params").at("success") == false, "invalid params did not fail");
         require(ffmpegpp_request("{\"id\":\"unknown-action\",\"action\":\"not_supported\"}") == 0, "worker request not admitted");

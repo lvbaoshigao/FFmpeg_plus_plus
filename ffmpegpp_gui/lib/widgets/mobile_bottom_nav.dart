@@ -20,9 +20,31 @@ const int settingsNavDestination = 3;
 const int pluginsNavDestination = 5;
 
 /// Shared by the PageView, bottom bar and optional mobile rail.
-List<int> mobileNavOrder({required bool pluginsEnabled}) => pluginsEnabled
-    ? const [0, 1, 2, settingsNavDestination, pluginsNavDestination]
-    : const [0, 1, 2, settingsNavDestination];
+List<int> mobileNavOrder({
+  required bool pluginsEnabled,
+  bool showConfigLibrary = true,
+  bool showPlugins = true,
+}) => [
+  0,
+  1,
+  if (showConfigLibrary) 2,
+  settingsNavDestination,
+  if (pluginsEnabled && showPlugins) pluginsNavDestination,
+];
+
+List<int> mobileNavOrderFor(AppState state) {
+  final config = state.config;
+  return mobileNavOrder(
+    pluginsEnabled: config.pluginsEnabled,
+    showConfigLibrary: config.mobileNavShowConfigLibrary,
+    showPlugins: config.mobileNavShowPlugins,
+  );
+}
+
+int mobileNavIndex(List<int> order, int destination) {
+  final index = order.indexOf(destination);
+  return index < 0 ? order.indexOf(settingsNavDestination) : index;
+}
 
 (TablerGlyph, String) mobileNavItem(int destination, AppStrings strings) =>
     switch (destination) {
@@ -575,19 +597,14 @@ class _MobileNavRailState extends State<MobileNavRail> {
     final look = navGlassLook(scheme, isDark, pal);
     final style = look.style;
 
-    final pluginsEnabled = context.select<AppState, bool>(
-      (state) => state.config.pluginsEnabled,
-    );
+    final order = context.select<AppState, List<int>>(mobileNavOrderFor);
     final hideLabels = context.select<AppState, bool>(
       (state) => state.config.mobileNavHideLabels,
     );
-    final order = mobileNavOrder(pluginsEnabled: pluginsEnabled);
     final items = [
       for (final destination in order) mobileNavItem(destination, s),
     ];
-    final itemToPage = {for (var i = 0; i < order.length; i++) i: order[i]};
-    final selectedItem = order.indexOf(widget.selectedIndex);
-    final itemIdx = selectedItem < 0 ? 0 : selectedItem;
+    final itemIdx = mobileNavIndex(order, widget.selectedIndex);
 
     final itemContentHeight =
         27 + 1 + MediaQuery.textScalerOf(context).scale(11) * 1.1 + 8;
@@ -659,8 +676,7 @@ class _MobileNavRailState extends State<MobileNavRail> {
               );
             }
 
-            void endDrag() =>
-                _endDrag(itemExtent, items.length, pillGap, itemToPage);
+            void endDrag() => _endDrag(itemExtent, pillGap, order);
 
             return SingleChildScrollView(
               primary: false,
@@ -681,7 +697,7 @@ class _MobileNavRailState extends State<MobileNavRail> {
                       pillGap,
                       items.length,
                     );
-                    widget.onSelected(itemToPage[index]!);
+                    widget.onSelected(order[index]);
                   },
                   onLongPressStart: (details) {
                     _longPressActive = true;
@@ -729,9 +745,7 @@ class _MobileNavRailState extends State<MobileNavRail> {
                             SizedBox(
                               height: itemExtent,
                               child: _NavItem(
-                                key: ValueKey(
-                                  'mobile-rail-item-${itemToPage[i]}',
-                                ),
+                                key: ValueKey('mobile-rail-item-${order[i]}'),
                                 glyph: items[i].$1,
                                 label: items[i].$2,
                                 hideLabel: hideLabels,
@@ -739,8 +753,7 @@ class _MobileNavRailState extends State<MobileNavRail> {
                                 selectedColor: selectedColor,
                                 unselectedColor: unselectedColor,
                                 maxWidth: crossExtent,
-                                onActivate: () =>
-                                    widget.onSelected(itemToPage[i]!),
+                                onActivate: () => widget.onSelected(order[i]),
                               ),
                             ),
                           ],
@@ -794,7 +807,7 @@ class _MobileNavRailState extends State<MobileNavRail> {
                     nearest = i;
                   }
                 }
-                widget.onSelected(itemToPage[nearest] ?? 0);
+                widget.onSelected(order[nearest]);
               },
               // ── 长按（按住）：遮罩放大反馈 + 开始抓取，后续移动跟随手指 ──
               onLongPressStart: (d) => setState(() {
@@ -822,7 +835,7 @@ class _MobileNavRailState extends State<MobileNavRail> {
               },
               onLongPressEnd: (_) {
                 _longPressActive = false;
-                _endDrag(itemW, items.length, pillGap, itemToPage);
+                _endDrag(itemW, pillGap, order);
               },
               onLongPressCancel: () {
                 _longPressActive = false;
@@ -850,8 +863,7 @@ class _MobileNavRailState extends State<MobileNavRail> {
                   cons.maxWidth - itemW / 2,
                 );
               },
-              onHorizontalDragEnd: (_) =>
-                  _endDrag(itemW, items.length, pillGap, itemToPage),
+              onHorizontalDragEnd: (_) => _endDrag(itemW, pillGap, order),
               onHorizontalDragCancel: () {
                 // 长按已接管时由长按流程收尾，这里不要复位遮罩（否则先跳回旧项）。
                 if (_longPressActive) return;
@@ -926,30 +938,17 @@ class _MobileNavRailState extends State<MobileNavRail> {
   /// 死区内全部不命中 → target 默认为 0（误跳回首页）。
   /// 现在：先切页（父组件同帧更新 selectedIndex），再复位拖动态；
   /// 目标用最近中心选取，无缝隙死区。
-  void _endDrag(
-    double itemW,
-    int itemCount,
-    double gap,
-    Map<int, int> pageMap,
-  ) {
+  void _endDrag(double itemW, double gap, List<int> order) {
     // 进入「吸附窗口」：app.dart 的 _selectMobileNav 会紧接着对该 PageView 调用
     // animateToPage，此时遮罩必须继续用 260ms 从松手点吸附到目标药丸，而不能切到
     // 「跟随页面」（否则会先弹回旧页面位置 —— 见 _buildMaskFor 的注释）。
     _releasedFromDrag = true;
     final dx = _dragX.value;
     if (dx != null) {
-      int target = 0;
-      var bestDist = double.infinity;
-      for (var i = 0; i < itemCount; i++) {
-        final dist = (dx - _itemCenter(i, itemW, gap)).abs();
-        if (dist < bestDist) {
-          bestDist = dist;
-          target = i;
-        }
-      }
+      final target = _nearestIndex(dx, itemW, gap, order.length);
       // 先通知父组件切换选中页：本帧内 widget.selectedIndex 即更新为新值，
       // 随后的 _dragX=null 复位让遮罩直接从松手点一次动画到新药丸。
-      widget.onSelected(pageMap[target] ?? 0);
+      widget.onSelected(order[target]);
     }
     _dragX.value = null;
   }

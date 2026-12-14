@@ -75,18 +75,28 @@ class PluginRuntimeResult {
 }
 
 abstract class MeteredPluginRuntime implements PluginRuntime {
+  /// [taskId] correlates Node_execute cancellation outside the guest request.
   Future<PluginRuntimeResult> invokeMetered(
     String modulePath,
     String entry,
     Map<String, dynamic> request,
-    PluginLimits limits,
-  );
+    PluginLimits limits, {
+    String? taskId,
+  });
 }
+
+typedef NativePluginRuntimeCallback = Future<Map<String, dynamic>> Function(
+  String modulePath,
+  String entry,
+  Map<String, dynamic> request,
+  PluginLimits limits, {
+  String? taskId,
+});
 
 /// The callback must return the complete backend reply, including success, data
 /// and execution metadata. Never accept timing fields supplied by guest data.
 class NativePluginRuntime implements MeteredPluginRuntime {
-  final PluginRuntimeCallback callback;
+  final NativePluginRuntimeCallback callback;
   const NativePluginRuntime(this.callback);
 
   @override
@@ -102,10 +112,17 @@ class NativePluginRuntime implements MeteredPluginRuntime {
     String modulePath,
     String entry,
     Map<String, dynamic> request,
-    PluginLimits limits,
-  ) async {
+    PluginLimits limits, {
+    String? taskId,
+  }) async {
     final clock = Stopwatch()..start();
-    final reply = await callback(modulePath, entry, request, limits);
+    final reply = await callback(
+      modulePath,
+      entry,
+      request,
+      limits,
+      taskId: taskId,
+    );
     if (reply['success'] != true) {
       throw PluginException.fromBackendReply(reply);
     }

@@ -341,6 +341,25 @@ bool cancelled(const CancelCheck& check) {
     try { return check && check(); } catch (...) { return true; }
 }
 
+std::string validatePluginOutput(const std::string& stagedOutput, const std::string& outputType,
+                                 const CancelCheck& isCancelled) {
+    // Optional maps and complex filter outputs can leave a valid container
+    // without the declared stream, even when FFmpeg exits successfully.
+    const auto probe = probeFile(stagedOutput, isCancelled);
+    if (cancelled(isCancelled)) return "任务已取消";
+    if (!probe.success || !probe.info.contains("streams") || !probe.info.at("streams").is_array())
+        return "Plugin FFmpeg: cannot verify output streams";
+
+    // FFprobe reports single-frame image outputs as video streams too.
+    const std::string required = outputType == "audio" ? "audio" : "video";
+    for (const auto& stream : probe.info.at("streams")) {
+        if (!stream.is_object() || stream.value("codec_type", "") != required) continue;
+        if (required == "video" && stream.value("disposition", json::object()).value("attached_pic", 0)) continue;
+        return {};
+    }
+    return "Plugin FFmpeg: output has no " + required + " stream";
+}
+
 double numericValue(const json& value) {
     try {
         if (value.is_number()) {
@@ -610,10 +629,14 @@ PluginFFmpegPlan buildPluginFFmpegPlan(
             continue;
         }
         if (++i == args.size()) invalid("missing value for option: " + option);
-        const auto& value = args[i];
+        auto& value = args[i];
         if (option == "-c:v") { if (!kVideoCodecs.count(value)) invalid("unsupported video encoder"); }
         else if (option == "-c:a") { if (!kAudioCodecs.count(value)) invalid("unsupported audio encoder"); }
-        else if (option == "-b:v" || option == "-b:a") checkBitrate(value);
+        else if (option == "-b:v" || option == "-b:a") {
+            checkBitrate(value);
+            // The plugin accepts both spellings of mega. FFmpeg reads 'm' as milli.
+            if (value.back() == 'm') value.back() = 'M';
+        }
         else if (option == "-crf") checkNumber(value, 0, 63);
         else if (option == "-q:v") checkNumber(value, 1, 100);
         else if (option == "-preset") { if (!isInWhitelist(value, VALID_PRESETS)) invalid("unsupported encoding preset"); }
@@ -670,11 +693,15 @@ void handlePluginFFmpeg(const json& req, const CancelCheck& isCancelled) {
         const std::set<std::string> keys = {"input", "output", "arguments", "input_type", "output_type"};
         for (auto it = params.begin(); it != params.end(); ++it) if (!keys.count(it.key())) invalid("unknown request parameter: " + it.key());
         const auto files = bindLocalFiles(params.at("input").get<std::string>(), params.at("output").get<std::string>());
+        const auto outputType = params.at("output_type").get<std::string>();
         const auto plan = buildPluginFFmpegPlan(files.first, files.second, params.at("arguments"),
-            params.at("input_type").get<std::string>(), params.at("output_type").get<std::string>());
+            params.at("input_type").get<std::string>(), outputType);
         if (cancelled(isCancelled)) { JsonWriter::reply(id, false, nullptr, "任务已取消"); return; }
-        runFFmpegProcess(id, plan.command, isCancelled, files.second, false,
-            kPluginFFmpegMaxWallTimeSeconds, kPluginFFmpegMaxOutputBytes, true, true);
+        runFFmpegProcessValidated(id, plan.command, isCancelled, files.second, false,
+            kPluginFFmpegMaxWallTimeSeconds, kPluginFFmpegMaxOutputBytes, true, true,
+            [&](const std::string& stagedOutput) {
+                return validatePluginOutput(stagedOutput, outputType, isCancelled);
+            });
     } catch (const std::exception& e) { JsonWriter::reply(id, false, nullptr, e.what()); }
 }
 } // namespace ffmpegpp

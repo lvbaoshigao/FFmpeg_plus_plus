@@ -539,21 +539,25 @@ nlohmann::json invokePlugin(const nlohmann::json& params, const std::function<bo
     const auto queuedAt = Clock::now();
     const auto queueDeadline = queuedAt + std::chrono::milliseconds(kQueueMs);
     runtimeStage = "runtime.queue";
-    std::unique_lock<std::timed_mutex> runtimeLock(runtimeMutex, std::defer_lock);
-    while (true) {
+    const auto checkQueue = [&]() {
         if (isCancelled && isCancelled()) fail("invocation cancelled", "cancelled");
         const auto now = Clock::now();
         if (now >= queueDeadline) fail("runtime queue time limit exceeded", "host_timeout");
+        return now;
+    };
+    std::unique_lock<std::timed_mutex> runtimeLock(runtimeMutex, std::defer_lock);
+    while (true) {
+        const auto now = checkQueue();
         if (runtimeLock.try_lock_until(std::min(queueDeadline, now + std::chrono::milliseconds(10)))) break;
     }
-    const auto setupStarted = Clock::now();
+    // Cancellation or expiry during the final successful wait still belongs to the queue.
+    const auto setupStarted = checkQueue();
     const auto setupDeadline = setupStarted + std::chrono::milliseconds(kSetupMs);
     runtimeStage = "runtime.setup";
     auto checkSetup = [&]() {
         if (isCancelled && isCancelled()) fail("invocation cancelled", "cancelled");
         if (Clock::now() >= setupDeadline) fail("setup time limit exceeded", "host_timeout");
     };
-    checkSetup();
     auto bytes = readModule(path);
     const auto moduleMemoryMax = validateModule(bytes, uint32_t(limits.memoryMb) * 16);
     checkSetup();

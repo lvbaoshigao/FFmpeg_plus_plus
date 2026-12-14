@@ -21,7 +21,8 @@ import 'mobile_bottom_nav.dart'
         appNavigationStaticGlassSettingsOf,
         navGlassPalOf,
         navGlassLook,
-        mobileNavOrder,
+        mobileNavIndex,
+        mobileNavOrderFor,
         mobileNavItem;
 import 'mobile_nav_scope.dart';
 import 'selection_highlight.dart';
@@ -1019,14 +1020,11 @@ class LiquidGlassMobileNav extends StatelessWidget {
       (state) => state.config.language,
     );
     final strings = AppStrings.of(language);
-    final pluginsEnabled = context.select<AppState, bool>(
-      (state) => state.config.pluginsEnabled,
-    );
+    final pageOrder = context.select<AppState, List<int>>(mobileNavOrderFor);
     final hideLabels = context.select<AppState, bool>(
       (state) => state.config.mobileNavHideLabels,
     );
-    final pageOrder = mobileNavOrder(pluginsEnabled: pluginsEnabled);
-    final index = pageOrder.indexOf(selectedIndex);
+    final index = mobileNavIndex(pageOrder, selectedIndex);
     final items = [
       for (final destination in pageOrder) mobileNavItem(destination, strings),
     ];
@@ -1040,7 +1038,7 @@ class LiquidGlassMobileNav extends StatelessWidget {
     final Widget bar;
     if (isMobilePlatform || navStyle == 'liquid') {
       bar = AppLiquidTabBar(
-        currentIndex: index < 0 ? 0 : index,
+        currentIndex: index,
         pageController: pageController,
         onTap: (tabIndex) => onSelected(pageOrder[tabIndex]),
         items: [
@@ -1079,7 +1077,7 @@ class LiquidGlassMobileNav extends StatelessWidget {
               borderRadius: BorderRadius.circular(26),
             ),
             child: _FlatNavBar(
-              selectedIndex: index < 0 ? 0 : index,
+              selectedIndex: index,
               pageController: pageController,
               onTap: (tabIndex) => onSelected(pageOrder[tabIndex]),
               items: items,

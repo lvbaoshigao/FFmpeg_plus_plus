@@ -205,6 +205,8 @@ ProbeResult probeVideo(const std::string& filepath, const std::function<bool()>&
                     if (cover.is_null()) cover = s;
                 } else if (video.is_null()) {
                     video = s;
+                } else {
+                    result.has_multiple_video_streams = true;
                 }
             }
             else if (type == "audio" && audio.is_null()) audio = s;

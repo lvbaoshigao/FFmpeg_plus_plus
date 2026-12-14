@@ -429,7 +429,10 @@ namespace ffmpegpp {
 std::string getFFmpegPath(){return ffmpegTool;}
 std::string getFFprobePath(){return ffprobeTool;}
 ProbeResult probeFile(const std::string&,const std::function<bool()>&){throw std::runtime_error("unbounded probe used");}
-bool runFFmpegProcess(const std::string&,const std::vector<std::string>&,const CancelCheck&,const std::string&,bool,int,std::uint64_t,bool,bool){throw std::runtime_error("output transform used");}
+bool runFFmpegProcessValidated(const std::string&, const std::vector<std::string>&, const CancelCheck&,
+                               const std::string&, bool, int, std::uint64_t, bool, bool, const OutputValidator&) {
+    throw std::runtime_error("output transform used");
+}
 void JsonWriter::send(const json&){}
 void JsonWriter::reply(const std::string&,bool,const json&,const std::string&){}
 }

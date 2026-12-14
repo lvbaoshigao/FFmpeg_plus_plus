@@ -1093,8 +1093,9 @@ class AppState extends ChangeNotifier {
             modulePath,
             entry,
             request,
-            limits,
-          ) async {
+            limits, {
+            taskId,
+          }) async {
             final timeoutSeconds =
                 (nativePluginTransportTimeout(limits).inMilliseconds + 999) ~/
                 1000;
@@ -1103,6 +1104,7 @@ class AppState extends ChangeNotifier {
               entry: entry,
               request: request,
               limits: limits.toJson(),
+              taskId: taskId,
               timeoutSeconds: timeoutSeconds,
             );
           }),
@@ -1611,6 +1613,7 @@ class AppState extends ChangeNotifier {
   void clearAllVideos() {
     final paths = _videos.map((v) => v.filepath).toList();
     _videos.clear();
+    _containers.clear();
     _videoIndexCache = null;
     _probeErrors.clear();
     for (final p in paths) {
@@ -4978,7 +4981,9 @@ class AppState extends ChangeNotifier {
         'output_media_type': outputMediaType,
         'host': executionCapabilities.toRequestHost(),
         'file_context': fileContext.toJson(),
-      }, isCancelled: () => run.isCancelled,
+      },
+        taskId: taskId,
+        isCancelled: () => run.isCancelled,
         analysisContext: !supportsAnalysis || !backend.isAvailable
             ? null : PluginAnalysisContext(
                 taskId: taskId,

@@ -392,6 +392,14 @@ class NativeProcessManager {
     return _doRequest(action, params, timeoutSec);
   }
 
+  /// Shares the task's cancellation ID while retaining the transport timeout.
+  Future<Map<String, dynamic>> requestWithIdAndTimeout(
+    String id,
+    String action,
+    int timeoutSec, [
+    Map<String, dynamic>? params,
+  ]) => _doRequest(action, params, timeoutSec, requestId: id);
+
   Future<Map<String, dynamic>> requestWithId(
     String id,
     String action, [
@@ -437,8 +445,9 @@ class NativeProcessManager {
   Future<Map<String, dynamic>> _doRequest(
     String action,
     Map<String, dynamic>? params,
-    int timeoutSec,
-  ) async {
+    int timeoutSec, {
+    String? requestId,
+  }) async {
     final span = _begin('ffi.request', {
       'action': _actionLabel(action),
       'requestFields': params?.length ?? 0,
@@ -448,14 +457,21 @@ class NativeProcessManager {
     });
     if (!isRunning) {
       span?.finish(success: false, details: {'failureKind': 'unavailable'});
-      return {'success': false, 'error': '后端未启动'};
+      return {'id': ?requestId, 'success': false, 'error': '后端未启动'};
     }
-    // Explicit long-running IDs share this namespace with bounded requests.
-    // Never replace their completer (or diagnostic span) when generating an ID.
+    // All requests share one ID namespace. Never replace a pending completer.
     String id;
-    do {
-      id = 'req_${++_reqCounter}';
-    } while (_pendingCompleters.containsKey(id));
+    if (requestId != null) {
+      id = requestId;
+      if (_pendingCompleters.containsKey(id)) {
+        span?.finish(success: false, details: {'failureKind': 'duplicate_request'});
+        return {'id': id, 'success': false, 'error': '请求 ID 已在使用中'};
+      }
+    } else {
+      do {
+        id = 'req_${++_reqCounter}';
+      } while (_pendingCompleters.containsKey(id));
+    }
     final completer = Completer<Map<String, dynamic>>();
     _pendingCompleters[id] = completer;
     if (span != null) _pendingSpans[id] = span;

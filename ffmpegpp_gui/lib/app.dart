@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart'
     show GlobalCupertinoLocalizations;
+import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/scheduler.dart' show SchedulerPhase;
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
     show GlobalWidgetsLocalizations;
@@ -654,14 +656,15 @@ class _AppShellState extends State<AppShell>
   final _projectPageKey = GlobalKey<ProjectPageState>();
 
   /// All mobile navigation surfaces share the same stable destination order.
-  List<int> get _mobileNavOrder => mobileNavOrder(
-    pluginsEnabled: context.read<AppState>().config.pluginsEnabled,
-  );
+  late List<int> _mobileNavOrder;
 
-  int _effectiveNav(AppState state) =>
-      !state.config.pluginsEnabled && state.selectedNav == pluginsNavDestination
-      ? settingsNavDestination
-      : state.selectedNav;
+  bool _isVisible(int destination, AppState state) => _mobile
+      ? _mobileNavOrder.contains(destination)
+      : destination != pluginsNavDestination || state.config.pluginsEnabled;
+
+  int _effectiveNav(AppState state) => _isVisible(state.selectedNav, state)
+      ? state.selectedNav
+      : settingsNavDestination;
 
   /// 移动端 Tab 翻页控制器：PageView 跟随手指（半程滑动即显示「各半张页面」）。
   late final PageController _mobilePageController;
@@ -674,7 +677,7 @@ class _AppShellState extends State<AppShell>
 
   /// 底部菜单栏是否已被「滑动自动收起」隐藏（内容上滑收起、下滑展开）。
   /// 只在 config.navAutoHide 开启且菜单栏处于「底部」形态时为 true；
-  /// 关闭开关 / 切到侧边导轨 / 下滑时复位（见 [_handleContentScroll]）。
+  /// 换页、关闭开关、切到侧边导轨或下滑时复位。
   bool _navHiddenByScroll = false;
 
   /// 内容区滚动监听：上滑（scrollDelta > 0，元素向上移动）收起菜单栏，
@@ -682,6 +685,10 @@ class _AppShellState extends State<AppShell>
   /// 用 ScrollUpdateNotification 而非 UserScrollNotification：fling 惯性
   /// 滑动期间同样持续产生 update 通知，跟手与惯性阶段行为一致。
   bool _handleContentScroll(ScrollNotification n, bool enabled) {
+    // jumpToPage first ends the old scroll with its old slot number.
+    if (_resetMobilePosition && n.depth == 0 && n.metrics is PageMetrics) {
+      return false;
+    }
     if (n.depth == 0 &&
         n.metrics is PageMetrics &&
         n is ScrollStartNotification &&
@@ -735,13 +742,15 @@ class _AppShellState extends State<AppShell>
     WidgetsBinding.instance.addObserver(this);
     final state = context.read<AppState>();
     _lastPluginsEnabled = state.config.pluginsEnabled;
-    final order = _mobileNavOrder;
+    _mobileNavOrder = mobileNavOrderFor(state);
     _mobilePageController = PageController(
-      initialPage: order
-          .indexOf(_effectiveNav(state))
-          .clamp(0, order.length - 1),
+      initialPage: mobileNavIndex(_mobileNavOrder, state.selectedNav),
     );
     _mobileSwipeOriginPage = _mobilePageController.initialPage.toDouble();
+    _lastNav = state.selectedNav;
+    _listenedState = state;
+    state.addListener(_onNavChanged);
+    _scheduleNavigationSync();
     // 移动端没有窗口管理器，跳过窗口相关初始化。
     // 监听器只用于 onWindowClose（优雅关闭后端 / 子进程）；标题栏的
     // 最大化图标状态由 widgets/window_chrome.dart 自己维护。
@@ -758,14 +767,7 @@ class _AppShellState extends State<AppShell>
       }
       // Only visited destinations are retained; startup does not prewarm pages.
       _lastNoPreload = state.config.noPreload;
-      _lastNav = state.selectedNav;
-      _listenedState = state;
       state.addListener(_onNoPreloadChanged);
-      // 非底部导航触发的页面切换（全局搜索跳转、focusSettingsCard 等直接调用
-      // selectNav）也必须让移动端 PageView 跟过去，否则底部导航高亮切走了、
-      // 可见内容还停在旧 Tab。
-      state.addListener(_onNavChanged);
-      _scheduleNavigationSync();
     });
   }
 
@@ -801,43 +803,71 @@ class _AppShellState extends State<AppShell>
   void _onNavChanged() {
     if (!mounted) return;
     final state = context.read<AppState>();
-    final featureChanged = state.config.pluginsEnabled != _lastPluginsEnabled;
-    if (state.selectedNav == _lastNav && !featureChanged) return;
+    final order = _mobile ? mobileNavOrderFor(state) : _mobileNavOrder;
+    final orderChanged = !listEquals(order, _mobileNavOrder);
+    final featureChanged =
+        !_mobile && state.config.pluginsEnabled != _lastPluginsEnabled;
+    if (state.selectedNav == _lastNav && !orderChanged && !featureChanged) {
+      return;
+    }
+    if (orderChanged) setState(() => _mobileNavOrder = order);
+    // 新页面可能没有可滚动内容，不能等下一次下滑才展开底栏。
+    if (state.selectedNav != _lastNav) _navHiddenByScroll = false;
     _lastNav = state.selectedNav;
     _lastPluginsEnabled = state.config.pluginsEnabled;
     final nav = _effectiveNav(state);
     _pageLru.remove(nav);
     _pageLru.add(nav);
     _schedulePageEviction();
-    _scheduleNavigationSync(resetMobilePosition: featureChanged);
+    _scheduleNavigationSync(
+      resetMobilePosition:
+          _mobile && (orderChanged || nav != state.selectedNav),
+    );
+    // Move before the next layout so the old slot never paints its new page.
+    if (orderChanged &&
+        _mobilePageController.hasClients &&
+        WidgetsBinding.instance.schedulerPhase !=
+            SchedulerPhase.persistentCallbacks) {
+      _jumpToMobilePage(order.indexOf(nav));
+    }
+  }
+
+  void _jumpToMobilePage(int index) {
+    _mobileSwipeOriginPage = index.toDouble();
+    _mobilePageController.jumpToPage(index);
   }
 
   /// Reconcile after layout so a shrinking PageView cannot retain an invalid
   /// page or finish an old swipe into a destination that was just disabled.
   void _scheduleNavigationSync({bool resetMobilePosition = false}) {
-    _resetMobilePosition |= resetMobilePosition;
+    if (resetMobilePosition) {
+      _resetMobilePosition = true;
+      _mobilePageTarget = null;
+      _mobilePageTransition++;
+    }
     if (_navigationSyncScheduled) return;
     _navigationSyncScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _navigationSyncScheduled = false;
       if (!mounted) return;
-      final resetPosition = _resetMobilePosition;
-      _resetMobilePosition = false;
       final state = context.read<AppState>();
-      if (!state.config.pluginsEnabled) {
-        _pageCache[pluginsNavDestination] = null;
-        _pageLru.remove(pluginsNavDestination);
-        _pageKeepAlive[pluginsNavDestination].value = false;
-        if (state.selectedNav == pluginsNavDestination) {
-          state.selectNav(settingsNavDestination);
-        }
+      for (final destination in const [2, pluginsNavDestination]) {
+        if (_isVisible(destination, state)) continue;
+        _pageCache[destination] = null;
+        _pageLru.remove(destination);
+        _pageKeepAlive[destination].value = false;
       }
-      if (!_mobile || !_mobilePageController.hasClients) return;
-      final index = _mobileNavOrder.indexOf(_effectiveNav(state));
-      if (index < 0) return;
-      if (resetPosition) {
-        _mobileSwipeOriginPage = index.toDouble();
-        _mobilePageController.jumpToPage(index);
+      final nav = _effectiveNav(state);
+      if (state.selectedNav != nav) state.selectNav(nav);
+      if (!_mobile || !_mobilePageController.hasClients) {
+        _resetMobilePosition = false;
+        return;
+      }
+      final index = _mobileNavOrder.indexOf(nav);
+      if (_resetMobilePosition) {
+        _jumpToMobilePage(index);
+        _resetMobilePosition = false;
+        _schedulePageEviction();
       } else if (((_mobilePageController.page ?? index.toDouble()) - index)
               .abs() >
           0.0001) {
@@ -1090,8 +1120,10 @@ class _AppShellState extends State<AppShell>
           bindings['project_select_all'] ?? ['Control', 'A'];
       if (_matchesBinding(event, selectAllBinding)) {
         // 无可操作对象时不吞事件（否则 Ctrl+A 在空列表下也永远到不了输入框）
-        if (state.videos.isEmpty) return KeyEventResult.ignored;
-        _projectPageKey.currentState?.selectAll(state.videos);
+        if (state.videos.isEmpty && state.containers.isEmpty) {
+          return KeyEventResult.ignored;
+        }
+        _projectPageKey.currentState?.toggleSelectAll();
         return KeyEventResult.handled;
       }
 
@@ -1124,7 +1156,9 @@ class _AppShellState extends State<AppShell>
       final clearAllBinding =
           bindings['project_clear_all'] ?? ['Control', 'Shift', 'Delete'];
       if (_matchesBinding(event, clearAllBinding)) {
-        if (state.videos.isEmpty) return KeyEventResult.ignored;
+        if (state.videos.isEmpty && state.containers.isEmpty) {
+          return KeyEventResult.ignored;
+        }
         // 破坏性操作必须先确认：项目页按钮走的是带确认的路径，快捷键不该绕过它
         _confirmClearAll(state, s);
         return KeyEventResult.handled;
@@ -1191,6 +1225,11 @@ class _AppShellState extends State<AppShell>
   /// 只负责弹窗，真正的清空放在 dialog 的回调里。
   void _confirmClearAll(AppState state, AppStrings s) {
     final zh = s.isZh;
+    // 弹窗期间异步导入可能完成，即使数量不变也要核对顶层项目 ID。
+    final containerIds = state.containers.map((c) => c.id).toSet();
+    final fileIds = state.standaloneVideos.map((v) => v.id).toSet();
+    final count = containerIds.length + fileIds.length;
+    final items = count == 1 ? '1 item' : 'all $count items';
     showDialog<bool>(
       context: context,
       animationStyle: MediaQuery.disableAnimationsOf(context)
@@ -1205,8 +1244,8 @@ class _AppShellState extends State<AppShell>
           ),
           content: Text(
             zh
-                ? '将从项目列表移除全部 ${state.videos.length} 项（磁盘上的源文件不会被删除）。此操作无法撤销。'
-                : 'This removes all ${state.videos.length} items from the project list '
+                ? '将从项目列表移除全部 $count 项（磁盘上的源文件不会被删除）。此操作无法撤销。'
+                : 'This removes $items from the project list '
                       '(source files on disk are kept). This cannot be undone.',
             style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
           ),
@@ -1224,8 +1263,18 @@ class _AppShellState extends State<AppShell>
       },
     ).then((ok) {
       if (ok != true || !mounted) return;
+      final containers = state.containers;
+      final standalone = state.standaloneVideos;
+      if (containers.isEmpty && standalone.isEmpty) return;
+      if (containers.length != containerIds.length ||
+          standalone.length != fileIds.length ||
+          containers.any((c) => !containerIds.contains(c.id)) ||
+          standalone.any((v) => !fileIds.contains(v.id))) {
+        _confirmClearAll(state, s);
+        return;
+      }
       state.clearAllVideos();
-      _projectPageKey.currentState?.selectAll([]);
+      _projectPageKey.currentState?.clearSelection();
       showToast(
         context,
         s.isZh ? '已删除所有项目' : 'All projects deleted',
@@ -1237,13 +1286,10 @@ class _AppShellState extends State<AppShell>
   @override
   Widget build(BuildContext context) {
     // 用 select 只监听导航索引，避免任何进度/日志 notify 都重建整棵页面树。
-    final selectedNav = context.select<AppState, int>((s) => s.selectedNav);
-    final pluginsEnabled = context.select<AppState, bool>(
-      (state) => state.config.pluginsEnabled,
-    );
-    final nav = !pluginsEnabled && selectedNav == pluginsNavDestination
-        ? settingsNavDestination
-        : selectedNav;
+    final nav = context.select<AppState, int>(_effectiveNav);
+    if (!_mobile) {
+      context.select<AppState, bool>((state) => state.config.pluginsEnabled);
+    }
     // 菜单栏位置设置（'auto' / 'bottom' / 'left' / 'right'）。必须在这里订阅：
     // 主壳原本只 select 了 selectedNav，不订阅本字段的话在设置里改方向不会重排
     // 布局。select 只在该值变化时触发重建，不引入额外重建开销。
@@ -1299,20 +1345,21 @@ class _AppShellState extends State<AppShell>
         size.width,
         size.height,
       );
-      final navHidden =
-          navAutoHide &&
-          placement == MobileNavPlacement.bottom &&
-          _navHiddenByScroll;
+      final onBottom = placement == MobileNavPlacement.bottom;
+      final canAutoHide = navAutoHide && onBottom;
+      if (!canAutoHide) _navHiddenByScroll = false;
       // The package supplies the floating liquid-glass bar at the bottom;
       // keep the existing glass rail for the optional left/right placements.
-      final navBar = placement == MobileNavPlacement.bottom
+      final navBar = onBottom
           ? LiquidGlassMobileNav(
+              key: ValueKey(_mobileNavOrder),
               selectedIndex: nav,
               onSelected: _selectMobileNav,
               pageController: _mobilePageController,
-              hidden: navHidden,
+              hidden: _navHiddenByScroll,
             )
           : MobileNavRail(
+              key: ValueKey(_mobileNavOrder),
               placement: placement,
               selectedIndex: nav,
               onSelected: _selectMobileNav,
@@ -1331,7 +1378,6 @@ class _AppShellState extends State<AppShell>
       // 现在 children 的数量与 runtimeType 恒定，形态差异只体现在 Positioned
       // 的位置参数与 Align 的对齐方向上（都是 parentData / 布局属性，不触发
       // 子树重建），页面的 Element 与 State 全程保留。
-      final bool onBottom = placement == MobileNavPlacement.bottom;
       final bool onLeft = placement == MobileNavPlacement.left;
       // 侧边形态下内容区要让出「导航栏实际占用的宽度」= 外壳内边距 + 胶囊宽度。
       // 两者都取自同一处定义（shellPadding / kMobileNavRailExtent），避免各写
@@ -1346,20 +1392,19 @@ class _AppShellState extends State<AppShell>
       final Widget mobileBody = Stack(
         children: [
           // 槽位 0：内容区。底部形态全屏铺满；侧边形态按方向让出侧向宽度。
-          // 页面区用 PageView：[0,1,2,3] 四个 Tab 滑动全程跟随手指（拖到一半即
+          // 页面区用 PageView：可见 Tab 滑动全程跟随手指（拖到一半即
           // 「各展示一半」），松手由 PageView 决定回弹或翻页；底部导航点击时同步。
           Positioned.fill(
             child: NotificationListener<ScrollNotification>(
               // 滑动自动收起的信号源：各 Tab 内部所有可滚动组件的通知都会冒泡
               // 到这里；只认垂直轴（横向 PageView 翻页 / 横向 chips 不触发）。
-              onNotification: (n) =>
-                  _handleContentScroll(n, navAutoHide && onBottom),
+              onNotification: (n) => _handleContentScroll(n, canAutoHide),
               child: Padding(
                 padding: EdgeInsets.only(
                   left: onLeft ? sideInset : 0,
                   right: (!onBottom && !onLeft) ? sideInset : 0,
                 ),
-                child: _mobilePageView(),
+                child: _mobilePageView(nav),
               ),
             ),
           ),
@@ -1420,7 +1465,8 @@ class _AppShellState extends State<AppShell>
   }
 
   void _showMobilePage(int index) {
-    if (!_mobilePageController.hasClients ||
+    if (_resetMobilePosition ||
+        !_mobilePageController.hasClients ||
         index < 0 ||
         index >= _mobileNavOrder.length) {
       return;
@@ -1429,12 +1475,12 @@ class _AppShellState extends State<AppShell>
         _mobilePageController.position.isScrollingNotifier.value) {
       return;
     }
-    _mobileSwipeOriginPage = index.toDouble();
     final transition = ++_mobilePageTransition;
     if (MediaQuery.disableAnimationsOf(context)) {
       _mobilePageTarget = null;
-      _mobilePageController.jumpToPage(index);
+      _jumpToMobilePage(index);
     } else {
+      _mobileSwipeOriginPage = index.toDouble();
       _mobilePageTarget = index;
       _mobilePageController
           .animateToPage(
@@ -1451,8 +1497,7 @@ class _AppShellState extends State<AppShell>
   }
 
   /// The viewport requests destinations on demand instead of building all tabs.
-  Widget _mobilePageView() {
-    final nav = _effectiveNav(context.read<AppState>());
+  Widget _mobilePageView(int nav) {
     final order = _mobileNavOrder;
     return PageView.builder(
       controller: _mobilePageController,
@@ -1500,7 +1545,7 @@ class _AppShellState extends State<AppShell>
   int? _pendingPageLimit;
 
   Widget _page(int index) {
-    if (index == context.read<AppState>().selectedNav) {
+    if (index == _effectiveNav(context.read<AppState>())) {
       _pageLru.remove(index);
       _pageLru.add(index);
     } else if (!_pageLru.contains(index)) {
@@ -1529,7 +1574,7 @@ class _AppShellState extends State<AppShell>
     _evictScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _evictScheduled = false;
-      if (mounted) _evictStalePages(context.read<AppState>().selectedNav);
+      if (mounted) _evictStalePages(_effectiveNav(context.read<AppState>()));
     });
     // Memory pressure can arrive while the UI is idle with no queued frame.
     WidgetsBinding.instance.ensureVisualUpdate();

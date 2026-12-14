@@ -637,6 +637,7 @@ class PluginManager extends ChangeNotifier {
     String pluginId,
     String entry,
     Map<String, dynamic> request, {
+    String? taskId,
     bool Function()? isCancelled,
     PluginAnalysisContext? analysisContext,
   }) async {
@@ -786,6 +787,7 @@ class PluginManager extends ChangeNotifier {
           manifest.limits,
           budget,
           checkActive,
+          taskId: entry == 'Node_execute' ? taskId : null,
         );
         final hostRequest = response['host_request'];
         if (hostRequest == null) {
@@ -1109,8 +1111,9 @@ class PluginManager extends ChangeNotifier {
     Map<String, dynamic> request,
     PluginLimits limits,
     PluginInvocationBudget budget,
-    void Function() checkActive,
-  ) async {
+    void Function() checkActive, {
+    String? taskId,
+  }) async {
     _checkJsonSize(request);
     final remaining = PluginLimits(
       memoryMb: limits.memoryMb,
@@ -1127,6 +1130,7 @@ class PluginManager extends ChangeNotifier {
             entry,
             _copyJson(request),
             remaining,
+            taskId: taskId,
           ),
           nativePluginTransportTimeout(remaining),
           checkActive,

@@ -3309,6 +3309,12 @@ class AppConfig {
   /// 移动端主导航仅显示图标；提示与读屏仍保留完整目的地名称。
   bool mobileNavHideLabels;
 
+  /// 移动端主导航是否显示配置库入口。
+  bool mobileNavShowConfigLibrary;
+
+  /// 移动端主导航是否显示插件入口，不改变插件总开关 [pluginsEnabled]。
+  bool mobileNavShowPlugins;
+
   /// 移动端子页面底部「悬浮动作按钮」所在侧：'right'（默认）/ 'left'。
   ///
   /// 典型场景是 AI 提供商详情页：底部胶囊切换栏（liquid_glass_tab_bar）
@@ -3459,6 +3465,8 @@ class AppConfig {
     this.glassGpuOnDesktop = false,
     this.mobileNavPlacement = 'auto',
     this.mobileNavHideLabels = false,
+    this.mobileNavShowConfigLibrary = true,
+    this.mobileNavShowPlugins = true,
     this.mobileBottomActionSide = 'right',
     this.highRefreshRate = true,
     this.borderEnabled = false,
@@ -3697,6 +3705,9 @@ class AppConfig {
           : 'auto';
     }(),
     mobileNavHideLabels: _softBool(json['mobile_nav_hide_labels']) ?? false,
+    mobileNavShowConfigLibrary:
+        _softBool(json['mobile_nav_show_config_library']) ?? true,
+    mobileNavShowPlugins: _softBool(json['mobile_nav_show_plugins']) ?? true,
     // 底部动作按钮所在侧：非法/缺失值回退右侧（老配置升级无需迁移步骤）。
     mobileBottomActionSide: () {
       // 不用 as String?：用户手改配置文件时写成数字/布尔会抛 TypeError，
@@ -3811,6 +3822,8 @@ class AppConfig {
     'glass_gpu_on_desktop': glassGpuOnDesktop,
     'mobile_nav_placement': mobileNavPlacement,
     'mobile_nav_hide_labels': mobileNavHideLabels,
+    'mobile_nav_show_config_library': mobileNavShowConfigLibrary,
+    'mobile_nav_show_plugins': mobileNavShowPlugins,
     'mobile_bottom_action_side': mobileBottomActionSide,
     'high_refresh_rate': highRefreshRate,
     'border_enabled': borderEnabled,

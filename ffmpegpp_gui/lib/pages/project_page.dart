@@ -14,6 +14,7 @@ import '../services/file_picker_gate.dart';
 import '../services/fppx2_service.dart';
 import '../services/picked_media_files.dart';
 import '../services/quick_config_pipeline.dart';
+import '../services/saved_config_application.dart';
 import '../theme/app_design_tokens.dart';
 import '../theme/app_semantic_colors.dart';
 import '../theme/app_strings.dart';
@@ -112,10 +113,46 @@ class ProjectPageState extends State<ProjectPage> {
     }
   }
 
-  /// 反选：每个视频/容器的「选中↔未选中」互换。
+  // 只有独立文件和容器是顶层条目，容器成员由 removeContainer 一并处理。
+  void _retainTopLevelSelection(
+    List<VideoFile> standalone,
+    List<FileContainer> containers,
+  ) {
+    if (_selectedIds.isNotEmpty) {
+      _selectedIds.retainAll(standalone.map((v) => v.id));
+    }
+    if (_selectedContainerIds.isNotEmpty) {
+      _selectedContainerIds.retainAll(containers.map((c) => c.id));
+    }
+    _refreshSelectionMode();
+  }
+
+  bool _allSelected(List<VideoFile> standalone, List<FileContainer> containers) =>
+      standalone.every((v) => _selectedIds.contains(v.id)) &&
+      containers.every((c) => _selectedContainerIds.contains(c.id));
+
+  void _selectAll(AppState state, {bool toggle = false}) {
+    final standalone = state.standaloneVideos;
+    final containers = state.containers;
+    if (toggle && _allSelected(standalone, containers)) {
+      _exitSelectionMode();
+      return;
+    }
+    setState(() {
+      _selectedIds
+        ..clear()
+        ..addAll(standalone.map((v) => v.id));
+      _selectedContainerIds
+        ..clear()
+        ..addAll(containers.map((c) => c.id));
+      _selectionMode = true;
+    });
+  }
+
+  /// 反选：仅切换独立文件和容器。
   void _invertSelection(AppState state) {
     setState(() {
-      for (final v in state.videos) {
+      for (final v in state.standaloneVideos) {
         if (!_selectedIds.remove(v.id)) _selectedIds.add(v.id);
       }
       for (final c in state.containers) {
@@ -129,6 +166,7 @@ class ProjectPageState extends State<ProjectPage> {
 
   void _deleteSelected(AppState state) {
     setState(() {
+      _retainTopLevelSelection(state.standaloneVideos, state.containers);
       for (final id in _selectedIds) {
         state.removeVideo(id);
       }
@@ -151,15 +189,9 @@ class ProjectPageState extends State<ProjectPage> {
     setState(() => _searchVisible = true);
   }
 
-  void selectAll(List videos) {
-    setState(() {
-      if (_selectedIds.length == videos.length) {
-        _selectedIds.clear();
-      } else {
-        _selectedIds.addAll(videos.map((v) => v.id));
-      }
-    });
-  }
+  void toggleSelectAll() => _selectAll(context.read<AppState>(), toggle: true);
+
+  void clearSelection() => _exitSelectionMode();
 
   void _onDrop(DropDoneDetails details) {
     if (mounted && _dragging) setState(() => _dragging = false);
@@ -215,6 +247,10 @@ class ProjectPageState extends State<ProjectPage> {
       builder: (context, _, _) {
         final state = context.read<AppState>();
         final s = AppStrings.of(state.config.language);
+        final standalone = state.standaloneVideos;
+        final containers = state.containers;
+        _retainTopLevelSelection(standalone, containers);
+        final allSelected = _allSelected(standalone, containers);
 
         final library = _buildBody(
           context,
@@ -223,6 +259,7 @@ class ProjectPageState extends State<ProjectPage> {
           clr,
           scheme,
           compact: compact,
+          standalone: standalone,
         );
         final content = isMobilePlatform
             ? library
@@ -293,37 +330,14 @@ class ProjectPageState extends State<ProjectPage> {
                             }
                           }),
                         ),
-                        if (state.videos.isNotEmpty ||
-                            state.containers.isNotEmpty)
+                        if (standalone.isNotEmpty || containers.isNotEmpty)
                           IconButton(
                             icon: AppIcon(
-                              _selectedIds.length == state.videos.length &&
-                                      _selectedContainerIds.length ==
-                                          state.containers.length
-                                  ? Icons.deselect
-                                  : Icons.select_all,
+                              allSelected ? Icons.deselect : Icons.select_all,
                               size: 20,
                             ),
-                            tooltip:
-                                _selectedIds.isEmpty &&
-                                    _selectedContainerIds.isEmpty
-                                ? s.selectAll
-                                : s.deselectAll,
-                            onPressed: () => setState(() {
-                              if (_selectedIds.length == state.videos.length &&
-                                  _selectedContainerIds.length ==
-                                      state.containers.length) {
-                                _selectedIds.clear();
-                                _selectedContainerIds.clear();
-                              } else {
-                                _selectedIds.addAll(
-                                  state.videos.map((v) => v.id),
-                                );
-                                _selectedContainerIds.addAll(
-                                  state.containers.map((c) => c.id),
-                                );
-                              }
-                            }),
+                            tooltip: allSelected ? s.deselectAll : s.selectAll,
+                            onPressed: () => _selectAll(state, toggle: true),
                           ),
                         if (_selectedIds.isNotEmpty ||
                             _selectedContainerIds.isNotEmpty)
@@ -546,12 +560,7 @@ class ProjectPageState extends State<ProjectPage> {
           id: 'project_select_all',
           icon: Icons.select_all,
           label: s.selectAll,
-          onTap: () => setState(() {
-            _selectedIds.addAll(state.videos.map((video) => video.id));
-            _selectedContainerIds.addAll(
-              state.containers.map((container) => container.id),
-            );
-          }),
+          onTap: () => _selectAll(state),
         ),
         action(
           id: 'project_invert_selection',
@@ -627,10 +636,7 @@ class ProjectPageState extends State<ProjectPage> {
         ),
         TextButton.icon(
           key: const ValueKey('project_select_all'),
-          onPressed: () => setState(() {
-            _selectedIds.addAll(state.videos.map((v) => v.id));
-            _selectedContainerIds.addAll(state.containers.map((c) => c.id));
-          }),
+          onPressed: () => _selectAll(state),
           style: secondaryStyle,
           icon: const AppIcon(Icons.select_all, size: 20),
           label: Text(s.selectAll),
@@ -680,6 +686,7 @@ class ProjectPageState extends State<ProjectPage> {
     Color clr,
     ColorScheme scheme, {
     required bool compact,
+    required List<VideoFile> standalone,
   }) {
     // 探测进度提示：导入大文件时 ffprobe 可能要数十秒，
     // 顶部贴一个明显的"探测中"提示，避免用户以为卡死而关掉 app 触发 ANR。
@@ -785,7 +792,6 @@ class ProjectPageState extends State<ProjectPage> {
       );
     }
 
-    final standalone = state.standaloneVideos;
     final query = _searchQuery.trim().toLowerCase();
     final filteredStandalone = query.isEmpty
         ? standalone
@@ -1142,7 +1148,15 @@ class ProjectPageState extends State<ProjectPage> {
       );
       return;
     }
-    final fppx = _FppxView.fromImport(imported);
+    final _FppxView fppx;
+    try {
+      fppx = _FppxView.fromImport(imported, isZh: zh);
+    } on TypeError catch (error) {
+      // 旧版快捷配置的参数字段可能不符合当前模型。
+      _showImportError(state, error);
+      return;
+    }
+    final choice = fppx.choice;
 
     if (!mounted) return;
     final scheme = Theme.of(context).colorScheme;
@@ -1155,6 +1169,11 @@ class ProjectPageState extends State<ProjectPage> {
           : null,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlgState) {
+          final targets = state.videos
+              .where(
+                (v) => v.parsed && fppx.detectedMediaTypes.contains(v.fileMediaType),
+              )
+              .toList(growable: false);
           return AppAlertDialog(
             title: Row(
               children: [
@@ -1375,7 +1394,8 @@ class ProjectPageState extends State<ProjectPage> {
                         color: scheme.onSurface,
                       ),
                     ),
-                    if (fppx.detectedMediaTypes.isNotEmpty)
+                    if (fppx.detectedMediaTypes.isNotEmpty &&
+                        fppx.detectedMediaTypes.length < MediaType.values.length)
                       Padding(
                         padding: const EdgeInsets.only(top: 4, bottom: 4),
                         child: Text(
@@ -1386,47 +1406,42 @@ class ProjectPageState extends State<ProjectPage> {
                         ),
                       ),
                     const SizedBox(height: 8),
-                    ...state.videos
-                        .where((v) {
-                          if (!v.parsed) return false;
-                          final configTypes = fppx.detectedMediaTypes;
-                          if (configTypes.isEmpty) return true;
-                          return configTypes.contains(v.fileMediaType);
-                        })
-                        .map(
-                          (v) => CheckboxListTile(
-                            dense: true,
-                            contentPadding: EdgeInsets.zero,
-                            title: Text(
-                              v.filename,
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: scheme.onSurface,
+                    if (targets.isNotEmpty)
+                      Material(
+                        type: MaterialType.transparency,
+                        child: Column(
+                          children: [
+                            for (final v in targets)
+                              CheckboxListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                title: Text(
+                                  v.filename,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: scheme.onSurface,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  v.resolution,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: scheme.outline,
+                                  ),
+                                ),
+                                value: selectedVideos.contains(v.id),
+                                onChanged: (checked) => setDlgState(() {
+                                  if (checked == true) {
+                                    selectedVideos.add(v.id);
+                                  } else {
+                                    selectedVideos.remove(v.id);
+                                  }
+                                }),
                               ),
-                            ),
-                            subtitle: Text(
-                              v.resolution,
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: scheme.outline,
-                              ),
-                            ),
-                            value: selectedVideos.contains(v.id),
-                            onChanged: (checked) => setDlgState(() {
-                              if (checked == true) {
-                                selectedVideos.add(v.id);
-                              } else {
-                                selectedVideos.remove(v.id);
-                              }
-                            }),
-                          ),
+                          ],
                         ),
-                    if (state.videos.where((v) {
-                      if (!v.parsed) return false;
-                      final configTypes = fppx.detectedMediaTypes;
-                      if (configTypes.isEmpty) return true;
-                      return configTypes.contains(v.fileMediaType);
-                    }).isEmpty)
+                      )
+                    else
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 8),
                         child: Text(
@@ -1444,11 +1459,7 @@ class ProjectPageState extends State<ProjectPage> {
                 child: Text(s.cancel),
               ),
               FilledButton(
-                // 无图且非快速模式的配置（旧版 legacy）无法应用到视频 → 禁用应用按钮
-                onPressed:
-                    (selectedVideos.isEmpty ||
-                        !fppx.isCompatible ||
-                        (fppx.graph == null && !fppx.isQuick))
+                onPressed: selectedVideos.isEmpty || choice == null
                     ? null
                     : () async {
                         if (!fppx.isNewFormat && fppx.graph != null) {
@@ -1475,51 +1486,30 @@ class ProjectPageState extends State<ProjectPage> {
                         var appliedCount = 0;
                         for (final vid in selectedVideos) {
                           final video = state.videoById(vid);
-                          if (video == null) continue;
-                          if (fppx.graph != null) {
-                            final graphCopy = fppx.graph!.deepCopy();
-                            for (final n in graphCopy.nodes) {
-                              if (n.type == PipelineStepType.start) {
-                                n.params['file_media_type'] =
-                                    video.fileMediaType.name;
-                              }
-                            }
-                            state.updateVideoPipeline(vid, graphCopy);
-                          } else if (fppx.isQuick) {
-                            // 快速模式：命令参数 → 生成节点图 → 应用
-                            final qc = QuickConfig(
-                              id: 'fppx_quick_import',
-                              fileType: inferQuickFileTypeFromMaps(
-                                fppx.quickItems,
-                              ),
-                              name: '',
-                              items: [
-                                for (final item in fppx.quickItems)
-                                  QuickConfigItem(
-                                    key: item['key'] as String? ?? '',
-                                    params:
-                                        (item['params']
-                                            as Map<String, dynamic>?) ??
-                                        {},
-                                    enabled: item['enabled'] != false,
-                                  ),
-                              ],
-                            );
-                            final result = buildGraphFromQuickConfig(
-                              qc,
-                              isZh: zh,
-                            );
-                            state.updateVideoPipeline(vid, result.graph);
+                          if (video == null || !video.parsed) continue;
+                          // 确认期间目标或插件可能变化，按当前文件重新校验并生成独立图。
+                          final PipelineGraph graph;
+                          try {
+                            graph = choice.prepare(video, isZh: zh);
+                          } catch (_) {
+                            continue;
                           }
+                          state.updateVideoPipeline(vid, graph);
                           appliedCount++;
                         }
                         Navigator.pop(ctx);
+                        final skipped = selectedVideos.length - appliedCount;
+                        final applied = zh
+                            ? '已应用到 $appliedCount 个文件'
+                            : 'Applied to $appliedCount ${appliedCount == 1 ? 'file' : 'files'}';
                         showToast(
                           context,
-                          zh
-                              ? '已应用到 $appliedCount 个视频'
-                              : 'Applied to $appliedCount videos',
-                          type: ToastType.success,
+                          skipped == 0
+                              ? applied
+                              : zh
+                              ? '$applied，跳过 $skipped 个'
+                              : '$applied, skipped $skipped',
+                          type: skipped == 0 ? ToastType.success : ToastType.warning,
                         );
                       },
                 child: Text(
@@ -2057,7 +2047,7 @@ class _FppxView {
   final bool isNewFormat;
   final bool isNodeEditor;
   final bool isQuick;
-  final bool isCompatible;
+  final SavedConfigChoice? choice;
   final PipelineGraph? graph;
   final List<Map<String, dynamic>> quickItems;
   final Set<MediaType> detectedMediaTypes;
@@ -2071,24 +2061,35 @@ class _FppxView {
     required this.isNewFormat,
     required this.isNodeEditor,
     required this.isQuick,
-    required this.isCompatible,
+    required this.choice,
     required this.graph,
     required this.quickItems,
     required this.detectedMediaTypes,
   });
 
-  factory _FppxView.fromImport(FppxImportResult r) {
+  factory _FppxView.fromImport(FppxImportResult r, {required bool isZh}) {
     final graph = r.graph;
-    final types = <MediaType>{};
-    if (graph != null) {
-      for (final n in graph.nodes) {
-        if (n.type == PipelineStepType.start ||
-            n.type == PipelineStepType.output) {
-          continue;
-        }
-        types.addAll(n.inputTypes);
+    SavedConfigChoice? choice;
+    if (r.success && r.errors.isEmpty) {
+      if (graph != null) {
+        choice = SavedConfigChoice.graph('', graph);
+      } else if (r.mode == FppxService.modeQuick) {
+        choice = SavedConfigChoice.quick(
+          QuickConfig(
+            id: 'fppx_quick_import',
+            fileType: inferQuickFileTypeFromMaps(r.quickItems),
+            items: r.quickItems.map(QuickConfigItem.fromJson).toList(),
+          ),
+        );
       }
     }
+    // supports 仅取决于源媒体类型。每次导入按类型验证一次，勾选或同类文件复用结果。
+    final types = <MediaType>{
+      if (choice != null)
+        for (final type in MediaType.values)
+          if (choice.supports(VideoFile(id: '', fileMediaType: type), isZh: isZh))
+            type,
+    };
     final isV2 = r.isNewFormat;
     return _FppxView(
       errors: r.errors,
@@ -2099,8 +2100,7 @@ class _FppxView {
       isNewFormat: r.isNewFormat,
       isNodeEditor: r.mode == FppxService.modeNodeEditor && graph != null,
       isQuick: r.mode == FppxService.modeQuick,
-      // C++ 端校验通过（errors 为空）即可应用；旧版软件版本区间检查也在其中
-      isCompatible: r.success && r.errors.isEmpty,
+      choice: choice,
       graph: graph,
       quickItems: r.quickItems,
       detectedMediaTypes: types,
@@ -2111,7 +2111,10 @@ class _FppxView {
   bool get showLegacyNote => !isNodeEditor && !isQuick;
 
   String detectedMediaLabel(bool isZh) {
-    if (detectedMediaTypes.isEmpty) return isZh ? '通用' : 'Generic';
+    if (detectedMediaTypes.isEmpty) return isZh ? '无' : 'None';
+    if (detectedMediaTypes.length == MediaType.values.length) {
+      return isZh ? '通用' : 'Generic';
+    }
     return detectedMediaTypes
         .map(
           (t) => switch (t) {

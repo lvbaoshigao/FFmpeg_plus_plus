@@ -388,8 +388,15 @@ std::vector<std::string> buildTranscodeCommand(
         try { local_probe = probeVideo(input_path, isCancelled); } catch (...) {}
         input_probe = &local_probe;
     }
-    if (input_pix_fmt.empty() && !audio_only && input_probe && input_probe->success)
-        input_pix_fmt = input_probe->info.value("pix_fmt", "");
+    if (!audio_only && input_probe && input_probe->success) {
+        if (input_pix_fmt.empty()) input_pix_fmt = input_probe->info.value("pix_fmt", "");
+        // 探测值来自首条非封面轨，FFmpeg 自动选轨时可能选中另一条。
+        // 让支持多种位深的软编按实际输入协商，用户指定的 pix_fmt 仍优先。
+        if (input_probe->has_multiple_video_streams) {
+            const auto encoder = resolveEncoder(gpu, video_codec);
+            if (encoder == "libx265" || encoder == "ffv1") input_pix_fmt.clear();
+        }
+    }
 
     std::vector<std::string> cmd = {getFFmpegPath()};
 

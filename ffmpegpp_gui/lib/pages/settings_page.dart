@@ -757,6 +757,15 @@ class _SettingsPageState extends State<SettingsPage> {
             'placement',
             '自动收起',
             'auto-hide',
+            if (isMobilePlatform) ...[
+              '底部菜单栏编辑',
+              'edit bottom navigation',
+              '显示配置库',
+              'show configs',
+              'show config library',
+              '显示插件',
+              'show plugins',
+            ],
             '隐藏菜单栏文字描述',
             '隐藏文字',
             '仅图标',
@@ -1282,6 +1291,8 @@ class _SettingsPageState extends State<SettingsPage> {
         state.config.predictiveBack,
         state.config.useDynamicColor,
         state.config.mobileNavPlacement,
+        state.config.mobileNavShowConfigLibrary,
+        state.config.mobileNavShowPlugins,
         state.config.mobileNavHideLabels,
         state.config.mobileNavLiquidGlassEnabled,
         state.config.mobileTheme,
@@ -3549,6 +3560,50 @@ Widget _buildNavigationAppearance(BuildContext ctx, AppState state) {
           ),
         ],
         onSelected: (v) => state.updateConfig((c) => c..mobileNavPlacement = v),
+      ),
+      ExpansionTile(
+        key: const ValueKey('settings-mobile-nav-edit'),
+        dense: true,
+        tilePadding: EdgeInsets.zero,
+        shape: const Border(),
+        collapsedShape: const Border(),
+        expansionAnimationStyle: MediaQuery.disableAnimationsOf(ctx)
+            ? AnimationStyle.noAnimation
+            : null,
+        leading: const AppIcon(Icons.edit_outlined, size: 18),
+        title: Text(zh ? '底部菜单栏编辑' : 'Edit bottom navigation'),
+        subtitle: Text(
+          zh
+              ? '${s.navProjects}、${s.navQueue}和${s.navSettings}固定显示。'
+              : '${s.navProjects}, ${s.navQueue}, and ${s.navSettings} are always visible.',
+        ),
+        children: [
+          SwitchListTile(
+            key: const ValueKey('settings-mobile-nav-show-config-library'),
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(zh ? '显示配置库' : 'Show Configs'),
+            value: cfg.mobileNavShowConfigLibrary,
+            onChanged: (v) =>
+                state.updateConfig((c) => c..mobileNavShowConfigLibrary = v),
+          ),
+          SwitchListTile(
+            key: const ValueKey('settings-mobile-nav-show-plugins'),
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(zh ? '显示${s.navPlugins}' : 'Show ${s.navPlugins}'),
+            subtitle: cfg.pluginsEnabled
+                ? null
+                : Text(
+                    zh
+                        ? '偏好会保留。启用插件系统后才能显示插件入口。'
+                        : 'Your choice is saved. Enable plugins to make this tab available.',
+                  ),
+            value: cfg.mobileNavShowPlugins,
+            onChanged: (v) =>
+                state.updateConfig((c) => c..mobileNavShowPlugins = v),
+          ),
+        ],
       ),
       SwitchListTile(
         key: const ValueKey('settings-mobile-nav-hide-labels'),

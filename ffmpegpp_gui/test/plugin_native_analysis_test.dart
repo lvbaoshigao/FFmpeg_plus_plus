@@ -92,12 +92,13 @@ void main() {
         root: pluginRoot,
         appVersion: '6.0.0-beta3',
         catalog: PluginNodeCatalog(),
-        runtime: NativePluginRuntime((module, entry, request, limits) async {
+        runtime: NativePluginRuntime((module, entry, request, limits, {taskId}) async {
           final reply = await backend.invokePlugin(
             modulePath: module,
             entry: entry,
             request: request,
             limits: limits.toJson(),
+            taskId: taskId,
             timeoutSeconds:
                 (nativePluginTransportTimeout(limits).inMilliseconds + 999) ~/
                 1000,

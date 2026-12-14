@@ -13,6 +13,7 @@ import 'package:ffmpegpp_gui/plugins/plugin_node_catalog.dart';
 import 'package:ffmpegpp_gui/plugins/plugin_permissions.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/services/backend_client.dart';
+import 'package:ffmpegpp_gui/services/native_bridge.dart';
 import 'package:ffmpegpp_gui/services/native_process.dart';
 import 'package:ffmpegpp_gui/services/task_process_runner.dart';
 import 'package:flutter/foundation.dart' show VoidCallback;
@@ -210,6 +211,28 @@ PluginAnalysisContext context(
   cancel: cancel ?? () {},
   waitUntilResumed: wait,
 );
+
+class _PluginBridge implements NativeBridge {
+  final requests = <Map<String, dynamic>>[];
+  final replies = <String>[];
+  Map<String, dynamic>? Function(Map<String, dynamic>)? respond;
+
+  @override
+  int init() => 0;
+  @override
+  int request(String json) {
+    final message = jsonDecode(json) as Map<String, dynamic>;
+    requests.add(message);
+    final reply = respond?.call(message);
+    if (reply != null) replies.add(jsonEncode({'id': message['id'], ...reply}));
+    return 0;
+  }
+
+  @override
+  String? poll() => replies.isEmpty ? null : replies.removeAt(0);
+  @override
+  void shutdown() {}
+}
 
 class FakeProcess extends NativeProcessManager {
   bool available = true;
@@ -1545,6 +1568,164 @@ void main() {
       },
     );
   }
+  testWidgets('bounded Wasm rejects duplicate IDs and releases them on timeout', (
+    tester,
+  ) async {
+    final bridge = _PluginBridge();
+    final process = NativeProcessManager.withBridgeFactory((_) => bridge);
+    await process.start('test');
+    final backend = BackendClient(process);
+    Future<Map<String, dynamic>> invoke(String entry, {String? taskId}) =>
+        backend.invokePlugin(
+          modulePath: 'plugin.wasm',
+          entry: entry,
+          request: const {},
+          limits: const {},
+          taskId: taskId,
+          timeoutSeconds: 1,
+        );
+    try {
+      // Use a generated-looking ID to exercise the shared request namespace.
+      const owner = 'req_1';
+      final replies = <Map<String, dynamic>>[];
+      unawaited(invoke('Node_execute', taskId: owner).then(replies.add));
+      final duplicate = invoke('Node_execute', taskId: owner);
+      expect(bridge.requests.single['id'], owner);
+      expect((await duplicate)['success'], isFalse);
+      expect(backend.isTaskRunning(owner), isFalse);
+
+      bridge.respond = (_) => {'success': true};
+      final metadata = invoke('Basic_info', taskId: owner);
+      final unbound = invoke('Node_execute');
+      await tester.pump(const Duration(seconds: 1));
+      expect(await metadata, {'id': 'req_2', 'success': true});
+      expect(await unbound, {'id': 'req_3', 'success': true});
+      expect(replies.single['id'], owner);
+      expect(replies.single['success'], isFalse);
+      expect(replies.single['error'], contains('超时'));
+
+      final retry = invoke('Node_execute', taskId: owner);
+      await tester.pump(const Duration(seconds: 1));
+      expect(await retry, {'id': owner, 'success': true});
+    } finally {
+      backend.dispose();
+      process.dispose();
+    }
+  });
+
+  test('AppState cancellation targets every Node_execute transport ID', () async {
+    const owner = 'parent-task';
+    final root = await Directory.systemTemp.createTemp('fpp-plugin-cancel-');
+    addTearDown(() => root.delete(recursive: true));
+    final bridge = _PluginBridge();
+    final process = NativeProcessManager.withBridgeFactory((_) => bridge);
+    addTearDown(process.dispose);
+    await process.start('test');
+    final backend = BackendClient(process);
+    final value = manifest();
+    final plugin = PluginManifest.fromJson(value);
+    final executions = <Map<String, dynamic>>[];
+    final resumed = Completer<void>();
+    bridge.respond = (message) {
+      if (message['action'] == 'probe') {
+        return {'success': true, 'data': {'media_type': 'audio', 'duration': 8}};
+      }
+      if (message['action'] == 'plugin_analyze') return nativeReply();
+      if (message['action'] != 'plugin_invoke') return null;
+      final params = message['params'] as Map;
+      if (params['entry'] == 'Node_execute') {
+        executions.add(message);
+        if (params['request'].containsKey('host_response')) {
+          resumed.complete();
+          return null; // Cancel while resumed Wasm runs.
+        }
+      }
+      return {
+        'success': true,
+        'execution': {'guest_us': 1},
+        'data': switch (params['entry']) {
+          'Basic_info' => plugin.basicInfo.toJson(),
+          'Node_info' => {'nodes': [plugin.nodes.single.toJson()]},
+          'Node_editor_add' => {'fields': <Object>[]},
+          _ => {'host_request': analysisRequest(), 'continuation': null},
+        },
+      };
+    };
+    final manager = PluginManager(
+      root: root,
+      appVersion: '6.0.0-beta3',
+      catalog: PluginNodeCatalog(),
+      runtime: NativePluginRuntime((path, entry, request, limits, {taskId}) {
+        if (entry != 'Node_execute') expect(taskId, isNull);
+        return backend.invokePlugin(
+          modulePath: path,
+          entry: entry,
+          request: request,
+          limits: limits.toJson(),
+          taskId: taskId,
+        );
+      }),
+    );
+    final state = AppState.forPluginTest(
+      manager: manager,
+      backend: backend,
+      capabilities: capabilities(),
+    );
+    addTearDown(state.dispose);
+    state.config
+      ..pluginsEnabled = true
+      ..fluidCloudProgress = false
+      ..islandProgress = false;
+    await manager.initialize();
+    await manager.setFeatureEnabled(true);
+    await manager.installPackage(package(value));
+    await manager.setEnabled(plugin.id, true);
+    await manager.invoke(plugin.id, 'Node_editor_add', {
+      'node_id': 'analyze',
+    }, taskId: owner);
+    expect(bridge.requests.map((r) => r['id']), everyElement(startsWith('req_')));
+
+    final input = File('${root.path}/input.wav')..writeAsStringSync('input');
+    final output = File('${root.path}/output.wav');
+    final runner = TaskProcessRunner();
+    state.setTaskProcessRunnerForTest(runner);
+    state.addTaskForTest(
+      TaskInfo(
+        id: owner,
+        videoId: 'video',
+        filename: 'input.wav',
+        inputPath: input.path,
+        outputPath: output.path,
+        status: TaskStatus.processing,
+        config: TranscodeConfig(),
+      ),
+    );
+    final result = state.runPluginCallForTest(
+      runner.createRun(),
+      owner,
+      appCall(input.path, output.path),
+    );
+    await resumed.future.timeout(const Duration(seconds: 5));
+    expect(backend.isTaskRunning(owner), isFalse);
+    state.cancelTask(owner);
+    final cancel = bridge.requests.last;
+    expect(cancel['action'], 'cancel');
+    expect(cancel['params']['task_ids'], [owner]);
+    expect(executions.map((r) => r['id']), [owner, owner]);
+    for (final request in executions) {
+      expect(jsonEncode(request['params']), isNot(contains(owner)));
+    }
+    bridge.replies.add(
+      jsonEncode({
+        'id': cancel['params']['task_ids'].single,
+        'success': false,
+        'error_code': 'cancelled',
+      }),
+    );
+    expect((await result)['error'], contains('cancelled'));
+    expect(output.existsSync(), isFalse);
+  });
+
   test('actual AppState manager BackendClient binds current input and publishes only staged output', () async {
     final manager = await managerFor(
       (request) async => request.containsKey('host_response')

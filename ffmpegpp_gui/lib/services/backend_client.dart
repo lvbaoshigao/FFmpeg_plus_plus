@@ -55,22 +55,32 @@ class BackendClient {
   /// Execute one bounded plugin export inside the native WASM sandbox.
   /// [timeoutSeconds] is deliberately larger than the per-call guest budget so
   /// the backend watchdog can terminate and serialize the result first.
+  /// [taskId] only correlates cancellation. Wasm has no pausable FFmpeg process.
   Future<Map<String, dynamic>> invokePlugin({
     required String modulePath,
     required String entry,
     required Map<String, dynamic> request,
     required Map<String, dynamic> limits,
+    String? taskId,
     int timeoutSeconds = 10,
-  }) => _traceRequest(
-    'plugin_invoke',
-    () => _process.requestWithTimeout('plugin_invoke', timeoutSeconds.clamp(1, 90), {
+  }) => _traceRequest('plugin_invoke', () {
+    final timeout = timeoutSeconds.clamp(1, 90);
+    final params = {
       'module_path': modulePath,
       'entry': entry,
       'request': request,
       'limits': limits,
-    }),
-    requestFields: 4,
-  );
+    };
+    if (entry == 'Node_execute' && taskId != null && taskId.isNotEmpty) {
+      return _process.requestWithIdAndTimeout(
+        taskId,
+        'plugin_invoke',
+        timeout,
+        params,
+      );
+    }
+    return _process.requestWithTimeout('plugin_invoke', timeout, params);
+  }, requestFields: 4);
 
   // ── 后端正在执行的任务 id ──────────────────────────────────────────────
   // 暂停只允许作用在「确实有一个可冻结的进程」的任务上。仅凭 TaskInfo.status
