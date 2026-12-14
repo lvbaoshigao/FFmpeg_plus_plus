@@ -2,12 +2,6 @@
 # FFmpeg_plus_plus 根级忽略规则
 # ============================================================
 
-# Flutter 工具状态缓存（误提交过，禁止再入库）
-.config/
-
-# 本地 Flutter SDK 源码副本（约 1.7GB），勿提交入库
-.flutter-sdk/
-
 # 通用临时/缓存文件
 *.log
 *.tmp
@@ -31,15 +25,9 @@ skills-lock.json
 .workbuddy/
 
 # ---- 打包暂存目录 ----
-# 根 build/ 是双重身份：既存放已入库的构建脚本（build_all.sh / build_desktop.sh /
-# android/），又是 Inno Setup 与 CI 解压 Flutter bundle 的暂存目录
-# （make/setup.iss 的 SourceRoot = ..\build；CI 里 tar -xzf bundle -C build）。
-# 整目录忽略会误伤脚本，整目录放行又会让 `git add -A` 把整个 bundle（含
-# data/flutter_assets/**）扫进版本库 —— 这里采用「默认忽略 + 显式放行脚本」。
 /build/*
 !/build/README.md
 !/build/build_all.sh
-!/build/build_desktop.sh
 !/build/android/
 !/build/windows/
 /build/windows/*
@@ -72,7 +60,6 @@ __pycache__/
 # ---- 工具误产出的临时文件（曾误提交 wb_an_a1/a2.txt）----
 wb_an_*
 # 本地内存排查脚本和探针，不随应用源码提交。
-/ffmpegpp_gui/tool/memory_*
 
 # ---- 生成的审计报告、验证证据与实验临时产物，不作为源码输入 ----
 # 根项目与子项目统一覆盖；新报告和验证截图请写入这些目录。
@@ -96,8 +83,6 @@ wb_an_*
 **/*[-_]validation[-_]report*.html
 **/*[-_]validation[-_]report*.txt
 /docs/performance/animation-audit-*/
-/ffmpegpp_gui/docs/settings-fonts-models-validation.md
-/ffmpegpp_gui/test/shared_style_matrix.png
 # 收款牌生成过程的预览、重复纹理及验证产物可随时重建。
 /make/payment-qr-model/preview*
 /make/payment-qr-model/render-*.png
@@ -117,7 +102,6 @@ wb_an_*
 **/.cache/
 **/__pycache__/
 **/.pytest_cache/
-**/.dart_tool/
 **/node_modules/
 **/.gradle/
 **/.vitepress/cache/
@@ -129,7 +113,6 @@ wb_an_*
 
 # Build outputs in subprojects (the root /build/ source scripts are handled above)
 /docs/.vitepress/dist/
-/ffmpegpp_gui/build/
 /server_cpp/build*/
 
 # Audit/review-only directories and maintenance reports
@@ -152,55 +135,18 @@ test_*
 *.spec.*
 *Test.kt
 
-# Keep the notification protocol/lifecycle regressions with their implementation.
-!/ffmpegpp_gui/test/
-/ffmpegpp_gui/test/*
-!/ffmpegpp_gui/test/fluid_cloud_progress_test.dart
-!/ffmpegpp_gui/test/island_progress_test.dart
-!/ffmpegpp_gui/test/fluid_cloud_settings_test.dart
-!/ffmpegpp_gui/test/progress_feature_availability_test.dart
-# Keep extension format, lifecycle and settings interaction regressions.
-!/ffmpegpp_gui/test/plugin_language_pack_test.dart
-!/ffmpegpp_gui/test/plugin_language_settings_test.dart
-!/ffmpegpp_gui/test/plugin_extension_lifecycle_test.dart
-!/ffmpegpp_gui/test/settings_icon_mapping_test.dart
-!/ffmpegpp_gui/test/settings_layout_test.dart
-!/ffmpegpp_gui/test/legacy_pipeline_preview_page_test.dart
-!/ffmpegpp_gui/test/node_surface_test.dart
-!/ffmpegpp_gui/test/node_canvas_surface_test.dart
-!/ffmpegpp_gui/test/payment_model_viewer_test.dart
-!/ffmpegpp_gui/test/log_page_test.dart
-!/ffmpegpp_gui/test/plugin_marketplace_page_test.dart
-!/ffmpegpp_gui/test/plugin_extension_marketplace_test.dart
-!/ffmpegpp_gui/test/plugin_icon_pack_test.dart
-!/ffmpegpp_gui/test/plugin_theme_extensions_test.dart
-!/ffmpegpp_gui/test/agent_skill_import_test.dart
-!/ffmpegpp_gui/test/ai_request_route_test.dart
-!/ffmpegpp_gui/test/extension_import_panel_test.dart
-!/ffmpegpp_gui/test/material_consistency_test.dart
-!/ffmpegpp_gui/test/card_glass_optics_test.dart
-!/ffmpegpp_gui/test/plugins_page_test.dart
-# Keep media-analysis protocol, budget and explicit native integration regressions.
-!/ffmpegpp_gui/test/plugin_analysis_test.dart
-!/ffmpegpp_gui/test/plugin_budget_test.dart
-!/ffmpegpp_gui/test/plugin_native_analysis_test.dart
-# Keep wallpaper ownership and empty-session handoff regressions.
-!/ffmpegpp_gui/test/settings_wallpaper_reuse_test.dart
-!/ffmpegpp_gui/test/ai_external_handoff_test.dart
-!/ffmpegpp_gui/android/app/src/test/
-!/ffmpegpp_gui/android/app/src/test/kotlin/com/ffmpegpp/ffmpegpp_gui/ColorOsIntentPayloadTest.kt
-!/ffmpegpp_gui/android/app/src/test/kotlin/com/ffmpegpp/ffmpegpp_gui/XiaomiIslandPayloadTest.kt
+!/android/app/src/test/
+!/android/app/src/test/**
+!/android/app/src/androidTest/
+!/android/app/src/androidTest/**
+!/android/app/src/main/assets/plugin_sdk/*
 
 # These are shipped SDK validation sources, not repository test suites.
 !/plugin_sdk/tools/self_test.mjs
-!/ffmpegpp_gui/assets/plugin_sdk/tools__self_test.mjs
-/ffmpegpp_gui/preview/
 # 可重建的预览脚手架、截图输出与失败对比图（不忽略产品素材）。
-**/.widget_preview/
 **/test-results/
 **/test-artifacts/
 **/test_artifacts/
-**/golden_failures/
 # 浏览器验证报告和本地截图/图片缓存；正式文档图片与应用素材仍入库。
 **/playwright-report/
 **/blob-report/
@@ -216,21 +162,12 @@ test_*
 **/.ruff_cache/
 **/.cxx/
 **/.kotlin/
-**/.pub-cache/
-**/.pub/
-**/.packages
-**/.flutter-plugins
-**/.flutter-plugins-dependencies
 **/compile_commands.json
 *.o
 *.a
 *.so
 *.so.*
 *.dylib
-/ffmpegpp_gui/android/app/src/main/jniLibs/
-/ffmpegpp_gui/android/app/debug/
-/ffmpegpp_gui/android/app/profile/
-/ffmpegpp_gui/android/app/release/
 /server_cpp/docs/*-audit-plan.md
 # Keep local point-in-time backend audit reports out of source commits.
 /server_cpp/docs/backend-audit-*.md

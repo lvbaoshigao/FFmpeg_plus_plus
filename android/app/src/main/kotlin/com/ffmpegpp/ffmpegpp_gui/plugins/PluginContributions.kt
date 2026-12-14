@@ -1,0 +1,124 @@
+package com.ffmpegpp.ffmpegpp_gui
+
+import org.json.JSONObject
+
+private val legacySurfaceKeys = setOf(
+    "mobile_theme", "glass_effect", "menu_style", "card_style", "nav_style", "pill_style", "dropdown_appearance",
+    "selection_indicator_style", "settings_glass_mode", "glass_follow_theme", "glass_blur", "glass_clarity",
+    "glass_highlight", "glass_light_pos", "glass_edge", "theme_tone", "card_opacity", "border_enabled",
+    "border_color", "border_width", "canvas_bg",
+)
+
+/** Project a validated v1 preset once for both preview and application. Card material is independent. */
+internal fun pluginThemeSettings(declaration: JSONObject): Map<String, Any> = buildMap {
+    if (declaration.has("theme_preset") || legacySurfaceKeys.any(declaration::has)) {
+        val style = listOf("glass_effect", "menu_style", "card_style", "nav_style", "pill_style",
+            "dropdown_appearance", "selection_indicator_style").firstOrNull(declaration::has)?.let { declaration.getString(it) }
+        val preset = when {
+            declaration.has("theme_preset") -> declaration.getString("theme_preset")
+            declaration.optString("mobile_theme") == "miuix" -> "miuix"
+            style == "blur" || style == "frosted" -> "frosted"
+            style == null || style == "liquid" || style == "highlight" -> "liquidGlass"
+            else -> "miuix"
+        }
+        val solid = preset == "miuix"
+        val liquid = preset == "liquidGlass"
+        val effect = when { solid -> "none"; liquid -> "liquid"; else -> "blur" }
+        put("themePreset", preset)
+        put("themeStyle", if (solid) "miuix" else "glass")
+        put("mobileTheme", if (solid) "miuix" else "follow")
+        put("mobileNavLiquidGlassEnabled", liquid)
+        put("glassEffect", effect)
+        for (key in listOf("cardStyle", "navStyle", "menuStyle", "pillStyle")) put(key, if (solid) "gray" else effect)
+        put("selectionIndicatorStyle", if (solid) "theme" else effect)
+        put("dropdownAppearance", when { solid -> "gray"; liquid -> "liquid"; else -> "frosted" })
+        put("settingsGlassMode", if (solid) "solid" else "follow")
+        put("glassFollowTheme", false)
+        put("glassBlur", when { solid -> 0.0; liquid -> 16.0; else -> 20.0 })
+        put("glassClarity", when { solid -> 0.0; liquid -> .45; else -> .2 })
+        put("glassHighlight", when { solid -> 0.0; liquid -> 1.0; else -> .35 })
+        put("glassLightPos", 0.0)
+        put("glassEdge", when { solid -> 0.0; liquid -> 1.0; else -> .5 })
+        put("themeTone", .45)
+        put("cardOpacity", 1.0)
+        put("borderEnabled", false)
+        put("borderColor", 0xff9e9e9eL)
+        put("borderWidth", 1.0)
+        if (!declaration.has("card_material") && (declaration.has("card_style") || declaration.has("settings_glass_mode"))) {
+            val material = when (declaration.optString("settings_glass_mode")) {
+                "solid" -> "solid"
+                "frosted" -> "frosted"
+                else -> when (declaration.optString("card_style")) {
+                    "blur" -> "frosted"
+                    "theme", "gray" -> "solid"
+                    "liquid" -> "liquidGlass"
+                    else -> if (solid) "solid" else preset
+                }
+            }
+            put("cardMaterial", material)
+        }
+    }
+    for (name in declaration.keys()) {
+        if (name in legacySurfaceKeys || name == "theme_preset") continue
+        val key = name.replace(Regex("_([a-z])")) { it.groupValues[1].uppercase() }
+        when (name) {
+            "theme_color", "theme_color2" -> put(key, if (declaration.isNull(name)) -1L else declaration.getString(name).drop(1).toLong(16))
+            "dark_mode" -> put("colorMode", if (declaration.getBoolean(name)) "dark" else "light")
+            "font_weight" -> put("fontWeightIndex", declaration.getInt(name))
+            "font_family" -> if (declaration.getString(name) in setOf("sans-serif", "serif", "monospace")) put(key, declaration.getString(name))
+            else -> put(key, declaration.get(name))
+        }
+    }
+    if (declaration.optBoolean("use_theme_color") && !declaration.has("use_dynamic_color")) put("useDynamicColor", false)
+}
+
+private val localePattern = Regex("[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*")
+internal fun pluginLocale(raw: String): String {
+    val tag = raw.replace('_', '-')
+    if (tag.length > 63 || !localePattern.matches(tag)) return "en"
+    return tag.lowercase().split('-').mapIndexed { index, part ->
+        when {
+            index == 0 || !part.all(Char::isLetter) -> part
+            part.length == 2 -> part.uppercase()
+            part.length == 4 -> part.replaceFirstChar { it.uppercaseChar() }
+            else -> part
+        }
+    }.joinToString("-")
+}
+
+private val placeholder = Regex("[{]([A-Za-z][A-Za-z0-9_]*)[}]")
+internal class PluginLanguages(val key: String?, private val packs: List<JSONObject>) {
+    val primary get() = packs.firstOrNull()
+    fun translation(key: String, fallback: String, arguments: Map<String, Any> = emptyMap()): String {
+        val value = packs.firstNotNullOfOrNull { pack ->
+            val strings = pack.getJSONObject("strings")
+            if (strings.has(key)) strings.getString(key) else null
+        } ?: fallback
+        if (arguments.isEmpty()) return value
+        return placeholder.replace(value) { arguments[it.groupValues[1]]?.toString() ?: it.value }
+    }
+}
+
+/** Keep explicit choices bound to their plugin. Legacy bare locales use stable plugin ID order. */
+internal fun pluginLanguages(installed: Map<String, List<JSONObject>>, selection: String): PluginLanguages {
+    val none = PluginLanguages(null, emptyList())
+    if (selection in setOf("", "en", "zh", "system", "auto")) return none
+    val owner = if (selection.startsWith("plugin:")) selection.substringAfter(':').substringBefore('/') else null
+    if (owner != null && owner !in installed) return none
+    val raw = selection.substringAfter('/')
+    if (raw.length > 63 || !localePattern.matches(raw.replace('_', '-'))) return none
+    val ids = installed.keys.sorted()
+    val chain = mutableListOf<JSONObject>()
+    var key: String? = null
+    for (locale in generateSequence(pluginLocale(raw)) { it.substringBeforeLast('-', "").ifEmpty { null } }) {
+        val candidates = if (owner == null) ids else listOf(owner) + (ids - owner)
+        for (id in candidates) {
+            if (owner != null && key == null && owner != id) continue
+            val pack = installed.getValue(id).firstOrNull { pluginLocale(it.getString("locale")) == locale } ?: continue
+            if (key == null) key = "plugin:" + id + "/" + pack.getString("locale")
+            chain += pack
+            break
+        }
+    }
+    return PluginLanguages(key, chain)
+}

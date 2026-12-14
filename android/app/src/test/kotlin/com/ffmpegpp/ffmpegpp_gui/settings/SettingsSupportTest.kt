@@ -1,0 +1,165 @@
+package com.ffmpegpp.ffmpegpp_gui
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SettingsSupportTest {
+    @Test fun searchMatchesAliasesAndPreservesOrder() {
+        val items = listOf(
+            SettingSearchItem("theme", "Appearance", "主题", "外观", listOf("theme", "liquid")),
+            SettingSearchItem("cache", "Advanced", "缓存", "清理", listOf("cache")),
+        )
+        assertEquals(listOf("theme"), filterSettingItems(SettingsQuery("LIQUID"), items).map { it.id })
+        assertEquals(listOf("theme", "cache"), filterSettingItems(SettingsQuery(""), items).map { it.id })
+    }
+
+    @Test fun fuzzyAndAliasMatchesRequireEveryTermAndRankVisibleText() {
+        val items = listOf(
+            SettingSearchItem("wall", "Appearance", "Wallpaper", "", listOf("background")),
+            SettingSearchItem("bg", "Editor", "Background", "", listOf("canvas")),
+        )
+        assertEquals(listOf("bg", "wall"), filterSettingItems(SettingsQuery("background"), items).map { it.id })
+        assertEquals(listOf("bg"), filterSettingItems(SettingsQuery("canvas，壁纸"), items).map { it.id })
+        assertEquals(listOf("wall"), filterSettingItems(SettingsQuery("wallpaepr"), items).map { it.id })
+        assertEquals(emptyList<String>(), filterSettingItems(SettingsQuery("Edtior"), items).map { it.id })
+        assertEquals(listOf(2..10), SettingsQuery("font size").highlights("A Font Size"))
+    }
+
+    @Test fun highlightsMergeOverlappingAndAdjacentMatches() {
+        assertEquals(listOf(0..4, 6..10), SettingsQuery("ass glass").highlights("Glass Glass"))
+        assertEquals(listOf(0..4), SettingsQuery("色 主题 渐变").highlights("渐变主题色"))
+    }
+
+    @Test fun settingsCanBeFoundByFullControlLabelsInEitherLanguage() {
+        val controls = mapOf(
+            "渐变终点颜色" to "theme", "Gradient end color" to "theme", "磨砂玻璃" to "theme",
+            "导航栏液态玻璃" to "navigationStyle", "Liquid glass navigation" to "navigationStyle",
+            "菜单栏位置" to "navigationStyle", "拖动对齐网格" to "nodeEditorStyle", "Zoom controls" to "nodeEditorStyle",
+            "复制所选元素" to "shortcuts", "canvas_paste" to "shortcuts", "Copy selection" to "shortcuts",
+            "最高刷新率" to "display", "解析线程数" to "tasks", "发送测试通知" to "tasks",
+            "启动时检查更新" to "updateSource", "日志保存目录" to "debug", "默认输出目录" to "output",
+        )
+        for (chinese in listOf(true, false)) {
+            val items = settingDestinations.map { it.searchItem(chinese) }
+            for ((label, expected) in controls) {
+                assertTrue(label, filterSettingItems(SettingsQuery(label), items).any { it.id == expected })
+            }
+        }
+    }
+
+    @Test fun invalidSemverIsRejectedAndOrderingDoesNotOverflow() {
+        assertFalse(isReleaseNewer("06.1.1", "1.0.0"))
+        assertFalse(isReleaseNewer("1.0.0-beta.01", "0.9.0"))
+        assertTrue(isReleaseNewer("900000000000.1.1", "1.0.0"))
+        assertEquals(0, compareReleaseVersions("2.1.0-rc001", "2.1.0-rc.1"))
+    }
+
+    @Test fun semverHandlesBetaAndStable() {
+        assertTrue(isReleaseNewer("6.0.0", "6.0.0-beta3"))
+        assertTrue(isReleaseNewer("6.0.0-beta10", "6.0.0-beta9"))
+        assertFalse(isReleaseNewer("v6.0.0-beta2", "6.0.0-beta3"))
+        assertEquals(0, compareReleaseVersions("6.0.0+2", "v6.0.0"))
+    }
+
+    @Test fun refreshRateLabelsIgnoreRoundingNoiseAndInvalidReadings() {
+        assertEquals("120 Hz", refreshRateLabel(119.99f))
+        assertEquals("59.9 Hz", refreshRateLabel(59.94f))
+        assertEquals(null, refreshRateLabel(Float.NaN))
+        assertEquals(null, refreshRateLabel(0f))
+        assertEquals(null, refreshRateLabel(null))
+    }
+
+    @Test fun themePresetsSelectNavigationWithoutChangingCardMaterialOrColors() {
+        val glass = navigationPresetValues("liquidGlass")
+        val frosted = navigationPresetValues("frosted")
+        assertEquals("glass", frosted["themeStyle"])
+        assertEquals("frosted", frosted["themePreset"])
+        assertEquals(false, frosted["mobileNavLiquidGlassEnabled"])
+        assertEquals(20.0, frosted["glassBlur"])
+        assertEquals(true, glass["mobileNavLiquidGlassEnabled"])
+        assertEquals(16.0, glass["glassBlur"])
+        assertEquals("miuix", navigationPresetValues("miuix")["themeStyle"])
+        assertEquals("material", navigationPresetValues("material")["themeStyle"])
+        assertFalse(frosted.containsKey("cardMaterial"))
+        assertFalse(frosted.containsKey("themeColor2"))
+        assertFalse(frosted.containsKey("borderEnabled"))
+    }
+
+    @Test fun canvasClipboardUsesEditorDefaultsAndParticipatesInConflicts() {
+        val copy = shortcutSpecs.single { it.id == "canvas_copy" }
+        val paste = shortcutSpecs.single { it.id == "canvas_paste" }
+        assertEquals(ShortcutContext.Canvas, copy.context)
+        assertEquals(ShortcutContext.Canvas, paste.context)
+        assertEquals(listOf("Control", "C"), copy.default)
+        assertEquals(listOf("Control", "V"), paste.default)
+        assertEquals(copy, shortcutConflict(paste, listOf("Ctrl", "c"), emptyMap()))
+        assertEquals(null, shortcutConflict(paste, copy.default, mapOf(copy.id to emptyList())))
+    }
+
+    @Test fun keyboardConflictsRespectGlobalAndPageScopes() {
+        val project = shortcutSpecs.first { it.id == "project_select_all" }
+        assertEquals(null, shortcutConflict(project, project.default, emptyMap()))
+        assertEquals("nav_queue", shortcutConflict(project, listOf("2", "ctrl"), emptyMap())?.id)
+        assertEquals(null, shortcutConflict(project, emptyList(), emptyMap()))
+        assertEquals(null, shortcutConflict(project, listOf("Control", "2"), mapOf("nav_queue" to emptyList())))
+        assertTrue(shortcutSpecs.all { shortcutConflict(it, it.default, emptyMap()) == null })
+    }
+
+    @Test fun updateFeedsFilterPrereleasesAndUseMatchingMirrorNotes() {
+        val releases = listOf(MobileRelease("2.0.0-beta2", "", "preview"), MobileRelease("1.2.0", "", "notes"),
+            MobileRelease("1.0.0", ""), MobileRelease("3.0.0", "", beta = true), MobileRelease("n/a", ""))
+        assertEquals("1.2.0", eligibleRelease(releases, false)?.tag)
+        assertEquals("3.0.0", eligibleRelease(releases, true)?.tag)
+        assertEquals("notes", mirrorRelease("<SPAN id='filename'>App v1.2.0</span>", releases, false)?.notes)
+        assertEquals(null, mirrorRelease("<span id='filename'>v2.0.0-beta2</span>", releases, false))
+        assertEquals(null, mirrorRelease("no version here", releases, true))
+    }
+
+    @Test fun updateMetadataRejectsUnrelatedUrlsAndInvalidHashes() {
+        assertEquals(null, githubUrl("http://github.com/lvbaoshigao/FFmpeg_plus_plus/releases/a.apk"))
+        assertEquals(null, githubUrl("https://other.example/releases/Android.apk"))
+        val url = REPOSITORY_WEB + "/releases/download/v1.2.3/example.apk"
+        assertEquals(url, githubUrl(url))
+        assertEquals(null, releaseChecksum("short"))
+        assertEquals("a".repeat(64), releaseChecksum("A".repeat(64) + "  example.apk"))
+    }
+
+    @Test fun cleanupSkipsUnrelatedFilesRecentlyUsedAndSymlinkTargets() {
+        val root = java.nio.file.Files.createTempDirectory("cleanups").toFile()
+        try {
+            val cache = root.resolve("cache").apply { mkdir() }
+            val data = root.resolve("data").apply { mkdir() }
+            val old = cache.resolve("preview-1.jpg").apply { createNewFile(); setLastModified(1L) }
+            cache.resolve("node-frame-2.jpg").createNewFile()
+            val media = cache.resolve("project.mp4").apply { createNewFile(); setLastModified(1L) }
+            val font = data.resolve("fonts").apply { mkdir() }.resolve("import.ttf").apply { createNewFile() }
+            java.nio.file.Files.createSymbolicLink(cache.resolve("updates").toPath(), data.toPath())
+            val now = System.currentTimeMillis()
+            assertEquals(listOf(old), cleanupCandidates(cache, data, CleanupScope.Temporary, now))
+            assertEquals(listOf(font), cleanupCandidates(cache, data, CleanupScope.Appearance, now))
+            assertTrue(media.exists())
+        } finally {
+            java.nio.file.Files.deleteIfExists(root.resolve("cache/updates").toPath())
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun categoriesCoverMobileSectionsAndExposeEnglishAndChineseAliases() {
+        assertEquals(SettingsGroup.entries.toSet(), settingDestinations.map { it.group }.toSet())
+        assertEquals(settingDestinations.size, settingDestinations.distinctBy { it.id }.size)
+        val en = settingDestinations.map { it.searchItem(false) }
+        val zh = settingDestinations.map { it.searchItem(true) }
+        for ((query, id) in mapOf("夜间模式" to "theme", "font size" to "font", "自动保存" to "nodeEditorStyle",
+            "oppo 流体云" to "tasks", "hotkey" to "shortcuts", "预加载" to "preload", "github beta" to "updateSource")) {
+            for (catalog in listOf(en, zh)) assertTrue(query, filterSettingItems(SettingsQuery(query), catalog).any { it.id == id })
+        }
+    }
+
+    @Test fun updateFileNameCannotEscapeDownloads() {
+        assertEquals("release.apk", safeUpdateFileName("release.apk"))
+        assertEquals("evil.apk", safeUpdateFileName("../evil"))
+        assertEquals("ffmpegpp-update.apk", safeUpdateFileName("../"))
+    }
+}

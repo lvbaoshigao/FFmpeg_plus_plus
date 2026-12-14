@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Mirror reviewed SDK text resources to one flat Flutter asset directory."""
+"""Mirror reviewed SDK text resources to one flat Android asset directory."""
 import argparse
 import json
 from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-ASSETS = ROOT.parent / "ffmpegpp_gui" / "assets" / "plugin_sdk"
+ASSETS = ROOT.parent / "android" / "app" / "src" / "main" / "assets" / "plugin_sdk"
 PUBLIC_SCHEMAS = ROOT.parent / "docs" / "public" / "schemas"
 SCHEMAS = {
     "schema/manifest.schema.json": "plugin-manifest.schema.json",
@@ -73,10 +73,7 @@ def synchronize(check=False):
     expected["files.json"] = (json.dumps(FILES, indent=2) + "\n").encode("utf-8")
     if len(expected) != len(FILES) + 1:
         raise ValueError("flat SDK asset names collide")
-    # Qt-only checkouts share the SDK and public schemas without a Flutter app.
-    # Never recreate a removed frontend just to synchronize generated resources.
-    has_flutter = (ROOT.parent / "ffmpegpp_gui" / "pubspec.yaml").is_file()
-    targets = {ASSETS / name: data for name, data in expected.items()} if has_flutter else {}
+    targets = {ASSETS / name: data for name, data in expected.items()}
     targets.update({PUBLIC_SCHEMAS / target: public_schema_bytes(source)
                     for source, target in SCHEMAS.items()})
     stale = [str(path.relative_to(ROOT.parent)) for path, data in targets.items()

@@ -1028,20 +1028,13 @@ void handleImageSequence(const json& req, const CancelCheck& isCancelled) {
     cmd.push_back("vfr");
     cmd.push_back("-vf");
     cmd.push_back("scale=trunc(iw/2)*2:trunc(ih/2)*2");
-    cmd.push_back("-pix_fmt");
-    cmd.push_back("yuv420p");
-
     if (params.contains("options") && params["options"].is_object()) {
-        auto enc = buildEncodingParams(params["options"]);
-        // buildEncodingParams 可能再次推入 -pix_fmt（后者覆盖前者，L-4）：
-        // 先剔除重复项，仅保留前面固定的 yuv420p。
-        std::vector<std::string> filtered;
-        for (size_t i = 0; i < enc.size(); ++i) {
-            if (enc[i] == "-pix_fmt" && i + 1 < enc.size()) { ++i; continue; }
-            filtered.push_back(enc[i]);
-        }
-        cmd.insert(cmd.end(), filtered.begin(), filtered.end());
+        // Let each encoder negotiate the sequence format, including MediaCodec and RGB.
+        const auto enc = buildEncodingParams(params["options"], "yuv420p");
+        cmd.insert(cmd.end(), enc.begin(), enc.end());
     } else {
+        cmd.push_back("-pix_fmt");
+        cmd.push_back("yuv420p");
         cmd.push_back("-c:v");
         cmd.push_back("libx264");
         cmd.push_back("-crf");

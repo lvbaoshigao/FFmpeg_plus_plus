@@ -191,9 +191,15 @@ CompressionPlan planCompression(const json& probe, const std::string& ext,
                 if (codec == "hevc") add("-x265-params", "pools=2:frame-threads=2");
                 if (bitrate > 0) { add("-maxrate", target); add("-bufsize", target); }
             } else if (codec == "vp8" || codec == "vp9" || codec == "av1") {
+#ifdef __ANDROID__
+                add("-c", codec + "_mediacodec");
+                add("-pix_fmt", "nv12");
+                add("-b", bitrate > 0 ? target : "8000k");
+#else
                 add("-c", codec == "vp8" ? "libvpx" : codec == "vp9" ? "libvpx-vp9" : "libaom-av1");
                 add("-crf", std::to_string(crf + 7)); add("-b", bitrate > 0 ? target : "0");
                 add("-cpu-used", "4");
+#endif
             } else if ((codec == "mpeg4" || codec == "mpeg2video" || codec == "mpeg1video" || codec == "wmv2" || codec == "flv1") && bitrate > 0) {
                 add("-c", codec); add("-b", target);
             } else continue;
@@ -205,7 +211,10 @@ CompressionPlan planCompression(const json& probe, const std::string& ext,
             } else {
                 const std::map<std::string, std::string> encoders{
                     {"mp3", "libmp3lame"}, {"aac", "aac"}, {"opus", "libopus"},
-                    {"vorbis", "libvorbis"}, {"ac3", "ac3"}, {"eac3", "eac3"}, {"wmav2", "wmav2"}
+#ifndef __ANDROID__
+                    {"vorbis", "libvorbis"},
+#endif
+                    {"ac3", "ac3"}, {"eac3", "eac3"}, {"wmav2", "wmav2"}
                 };
                 auto encoder = encoders.find(codec);
                 if (encoder == encoders.end()) continue;

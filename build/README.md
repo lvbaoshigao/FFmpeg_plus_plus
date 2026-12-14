@@ -1,138 +1,128 @@
-# FFmpeg++ 统一构建脚本
+# FFmpeg++ Android 构建脚本
 
-本目录集中管理 **Windows 桌面端 / Linux 桌面端 / Android 移动端** 的构建脚本。
-默认开发环境将代码放在工作区，将缓存与工具链放在 sdb2；相关路径可通过环境变量配置。
+本目录集中管理 mobile_UI 分支的 Android/Kotlin 构建辅助脚本。Android 应用本体在 android/，使用 Jetpack Compose、Material 3、Gradle Kotlin DSL 和 JNI 后端；本分支不再提供旧 UI 工程或桌面端构建入口。main 分支的跨平台构建说明不适用于这里。
 
 ## 目录结构
 
-```
+~~~text
 build/
-├── build_all.sh            # 一键三端入口（all | desktop | android）
-├── build_desktop.sh        # 桌面端一键构建（server_cpp + flutter build）
-├── android/                # Android 端
-│   ├── env.sh              # 公共环境：自动定位仓库根/缓存根 + 工具链
-│   ├── build_ffmpeg.sh     # 交叉编译内置 ffmpeg/ffprobe + libffmpegpp.so（arm64）
-│   ├── build_apk.sh        # SDK 路径、依赖与 APK；网络/资源失败才重试
-│   ├── gradle_retry.sh     # 保留实际退出码，有界指数退避
-│   ├── gradle-repositories.init.gradle # 主构建与 included build 的仓库策略
-│   └── patch_pubcache.sh   # 按实际 package_config 幂等修补旧插件
-└── windows/                # GitHub Actions 与本地 PowerShell 构建入口
-    ├── setup_msvc.ps1     # 当前 MSVC/SDK 环境与缓存指纹
-    └── build_backend.ps1  # 验证工具链缓存；配置失败立即停止
-```
+├── build_all.sh                    # Android 原生依赖 + APK 的组合入口
+└── android/
+    ├── env.sh                      # 仓库、缓存、SDK 和 NDK 路径
+    ├── build_ffmpeg.sh             # arm64 FFmpeg/ffprobe + C++ JNI 后端
+    ├── build_apk.sh                # 同步 jniLibs 并调用 Gradle
+    ├── gradle_retry.sh             # 仅对暂时性网络/daemon/资源错误重试
+    └── write_keystore_properties.py # CI 签名属性写入辅助
+
+android/
+├── app/build.gradle.kts            # 应用配置、依赖、版本和签名
+├── gradlew                         # Gradle Wrapper（8.14.3）
+└── app/src/main/jniLibs/arm64-v8a/ # 三个 Android 原生产物的暂存位置
+~~~
+
+build_all.sh 当前只服务 Android：参数 android 和 all 都会依次执行原生编译与 APK 打包；没有参数时也执行同一流程。它不会构建桌面平台。
 
 ## 快速开始
 
-```bash
-# 一键构建全部（桌面端 + Android APK）
-build/build_all.sh all
+在 Linux x86_64 宿主、仓库根目录执行。第一次构建需要网络、足够的磁盘空间和可写缓存：
 
-# 只构建 Android APK
-build/build_all.sh android
+~~~sh
+# 分步执行，便于先检查 native dist
+bash build/android/build_ffmpeg.sh
+bash build/android/build_apk.sh release
 
-# 只构建桌面端（自动探测 Linux/Windows）
-build/build_all.sh desktop
+# 或使用 Android 组合入口
+bash build/build_all.sh android
+~~~
 
-# Android 分步：先交叉编译 ffmpeg/后端（只需一次，产物在缓存根/dist/）
-build/android/build_ffmpeg.sh
-# 再构建 APK（自动补齐 jniLibs、自动打 file_picker 补丁、OOM 自动重试）
-build/android/build_apk.sh
-```
+build_ffmpeg.sh 会准备 arm64 的 x264、x265、LAME、Opus、libwebp 和 FFmpeg n8.0，并构建启用插件宿主的 libffmpegpp.so。它把三个文件放到缓存根的 dist/：libffmpegpp.so、libffmpeg.so、libffprobe.so。脚本会检查 Android linker、静态 C++ 运行时、MediaCodec 编码器和必要的二进制标识；失败时不会继续打包。
 
-Android APK 的版本取自 `ffmpegpp_gui/pubspec.yaml` 的 `version`。例如 `6.0.0-beta3+2` 对应
-`versionName=6.0.0-beta3`、`versionCode=2`。打包脚本每次都会同步到 `android/local.properties`，
-覆盖旧版本并在日志中打印；发布新 APK 时应递增 `+` 后的构建号，以支持覆盖升级。
+build_apk.sh 会检查 dist/，把文件复制到 android/app/src/main/jniLibs/arm64-v8a/，再调用 android/gradlew :app:assembleRelease。可传 debug 生成调试 APK：
 
-## GitHub Actions（全部手动触发）
+~~~sh
+bash build/android/build_apk.sh debug
+~~~
 
-检查、构建和文档部署均仅保留 `workflow_dispatch`，push / pull request 不会自动启动工作流。
-工作流提交到默认分支后，在仓库 **Actions → 选择工作流 → Run workflow** 中选择分支并运行。
+Gradle 项目当前配置为 compileSdk/targetSdk 36、minSdk 26、Java/Kotlin JVM 17；Android Gradle Plugin 为 8.13.2，Kotlin 与 Compose 插件为 2.3.10，Gradle Wrapper 为 8.14.3。android/gradle.properties 将 Gradle JVM heap 限制为 1900m、worker 数设为 2；不要把这些配置当作已通过构建的证明。
 
-| 工作流 | 用途 |
-|--------|------|
-| Quality Gate | Flutter 静态分析 |
-| Plugin SDK and Runtime | SDK 资源同步检查、Linux 与 Windows 插件运行时构建 |
-| Debug Build (Manual) | 按 target 构建单个平台；ref 可指定源码分支/tag，留空使用所选分支的本次提交 |
-| Build & Release | 全平台编译 → 独立打包 → 创建草稿 Release |
-| Deploy FFmpeg++ documentation | 检查示例、构建帮助站并部署 GitHub Pages |
+## 版本、产物和测试
 
-调试构建只取消同一平台、同一源码 ref 的上一次运行，不同分支可并行。发布构建保持串行，
-开始编译前会拒绝指向其他提交的同名标签；新发布标签明确绑定本次构建的提交。
-发布的编译/打包 job 继续分离，打包失败时可通过 **Re-run failed jobs** 复用编译产物。
-调试 artifacts 保留 **7 天**，发布流程 artifacts 保留 **14 天**；Release 附件不受此保留期影响。
-所有安装包和 tar.gz 已压缩，上传 artifacts 时不再重复压缩；缺少产物会直接报错。
+应用版本直接写在 android/app/build.gradle.kts：当前 versionName=6.0.0-beta3、versionCode=3。它不再从旧 UI 的包管理文件读取版本。
 
-CI 缓存约定：
+| 变体 | 输出 |
+| --- | --- |
+| Debug | android/app/build/outputs/apk/debug/app-debug.apk |
+| Release | android/app/build/outputs/apk/release/app-release.apk |
 
-- Flutter SDK 与 pub 依赖沿用版本锁定及分离缓存；显式 pub get 后的桌面编译/检查使用 --no-pub。
-- Android FFmpeg 缓存严格匹配 NDK 和构建脚本，只保存安装前缀、FFmpeg/FFprobe 产物及源码归档，
-  不保存解压树、对象目录和日志，也不跨构建脚本版本回退缓存。
-- Android 后端按源码单独缓存动态库与源码摘要，后端改动无需复制整份 FFmpeg 缓存；
-  原生构建成功即按需保存，精确命中时跳过保存，APK 打包失败后也可复用。
-- macOS CMake 缓存绑定 Xcode、Clang、SDK、CMake、源码根与目标架构指纹；Windows 保留 MSVC/SDK 指纹保护。
-- 本次缓存结构调整后 Android/macOS 首次运行需重新填充缓存。桌面编译限时 45–60 分钟，
-  Android 为 90 分钟，打包为 20 分钟，发布上传为 15 分钟。
+Kotlin/JVM 单元测试和 Compose 测试由 Gradle 统一执行：
 
-## Android 发布签名
+~~~sh
+cd android
+./gradlew :app:testDebugUnitTest
+./gradlew :app:lintDebug
+~~~
 
-Release workflow 要求 repository secrets：`ANDROID_KEYSTORE_BASE64`（正式 JKS/keystore 的单行 Base64）、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS` 和 `ANDROID_KEY_PASSWORD`。可在 Linux 用 `base64 -w0 <keystore>` 生成 Base64 值；四项任何一项缺失都会在 Android SDK/NDK 安装和构建前硬失败，不会生成/发布 debug 签名 APK。CI 临时解码到 `RUNNER_TEMP/ffmpegpp-release.jks`，只生成被 `.gitignore` 忽略的 `ffmpegpp_gui/android/key.properties`；成功或失败都会清理两者。签名输入使用 Java Properties 转义写入，不输出密钥内容。
+需要把 C++ 后端接入测试时，CI 使用以下宿主构建和 Gradle 参数；这会编译原生代码，不是轻量静态检查：
 
-本地正式签名时，把 `ffmpegpp_gui/android/key.properties.example` 复制为 `ffmpegpp_gui/android/key.properties` 并填写真实值。建议 keystore 放在 `ffmpegpp_gui/android/` 内（`.jks`/`.keystore` 已忽略）；`storeFile` 路径按 Gradle app 模块解析，可相对写为 `../ffmpegpp-release.jks`。不要提交 keystore 或 `key.properties`。本地/Debug APK 在没有该文件时仍可用 Gradle debug key 供测试，但不可作为发布或应用升级包。
+~~~sh
+cmake -S server_cpp -B android/build/host -G Ninja \
+  -DFFMPEGPP_BUILD_TESTS=ON -DFFMPEGPP_HOST_JNI=ON
+cmake --build android/build/host --parallel 2
+ctest --test-dir android/build/host --output-on-failure
+cd android
+./gradlew -PnativeHostDir="$PWD/build/host" \
+  :app:testDebugUnitTest :app:lintDebug
+~~~
 
-## Linux 音频运行依赖
+通知协议有独立的 Kotlin/JVM 检查入口：
 
-Linux 音频预览使用 `just_audio_media_kit` / libmpv，不依赖 Android/macOS 的
-`just_audio` 原生实现。Ubuntu/Debian 构建机安装 `libmpv-dev`；运行机安装
-`libmpv2`（Ubuntu 24.04 / 新版 Debian）或 `libmpv1`（Ubuntu 22.04）。
-`.deb` 将 mpv 声明为 `Recommends: libmpv2 | libmpv1`：apt 安装会默认带上它，
-而直接 `sudo dpkg -i` 不会因可选音频库缺失而阻止核心后端配置；缺库时音频预览
-会提示安装对应包，视频/图像后端仍可启动。可移植 tar.gz 不携带系统媒体库，
-使用该包时需自行安装对应运行依赖。系统音频服务/可用输出设备仍需正常工作。
-Linux 工程禁用媒体依赖的静态 mimalloc 替换，保留系统分配器，也不额外下载
-mimalloc 源码；这不是音频功能的必需依赖。x64 发布在 Ubuntu 22.04 构建并检查
-该 ABI 基线；ARM64 使用 Ubuntu 24.04 构建和 ABI 基线。不能用新版系统编译的
-二进制替代较旧的基线产物。两架构均检查最终包中后端的加载、依赖和 FFI 启动。
+~~~sh
+bash tool/verify_android_notifications.sh --jvm
+~~~
 
-## 目录与路径配置
+宿主机测试覆盖 JNI 调用。MediaCodec 硬件编码、后台任务和厂商通知还需要在 arm64 设备上验证。
+
+## GitHub Actions
+
+在 GitHub Actions 中打开对应工作流，点击 **Run workflow**，选择 `mobile_UI` 分支再运行。以下三个 Android 工作流沿用默认分支的文件名，推送代码不会自动触发构建。
+
+| 工作流 | 作用 |
+| --- | --- |
+| debug-build.yml | 选择 `android`，`ref` 留空时构建所选提交，上传 arm64 debug APK |
+| build-release.yml | 配置正式签名、编译并上传 arm64 release APK |
+| quality.yml | 插件资源检查、C++ 测试、Android 单元测试和 lint |
+
+Actions 的绿色结果只代表该次工作流的对应检查；不能把本地 debug key 或未验收的 APK 宣称为正式发布。
+
+## Android 环境变量
+
+build/android/env.sh 会从仓库根自动推导路径。需要迁移缓存时，显式设置变量比修改脚本更安全：
 
 | 变量 | 默认值 | 说明 |
-|------|--------|------|
-| `FFMPEGPP_ROOT` | 仓库根（脚本自动推导） | 代码所在位置 |
-| `FFMPEGPP_CACHE` | 与仓库同级的 `android-build/` | 构建缓存根（sdb2） |
-| `JAVA_HOME` | sdb2 `apk_analysis/tools/jdk-21.0.2+13` | JDK |
-| `ANDROID_HOME` | sdb2 `android-sdk` | Android SDK |
-| `GRADLE_USER_HOME` | sdb2 `gradle-home` | Gradle 缓存（转 SSD 时用符号链接保持路径） |
-| `PUB_CACHE` | 保留现有环境值，否则 sdb2 `dart-pub-cache` | pub 依赖缓存；`FFMPEGPP_PUB_CACHE` 可显式覆盖 |
-| `FFMPEGPP_MAVEN_CENTRAL_MIRROR` | Google 托管的 Maven Central 镜像 | 可配置为可信的 HTTPS 镜像，同时保留官方仓库 |
-| `FFMPEGPP_RETRY_MAX_ATTEMPTS` | `5` | Gradle 暂时性失败的总尝试次数，上限 10 |
-| `FFMPEGPP_RETRY_BASE_DELAY` | `20` | 指数退避初值（秒），最多等待 180 秒 |
-| `NDK_HOME` | sdb2 `reversing/tools/ndk/android-ndk-r26d` | 仅供 FFmpeg 与 C++ 后端交叉编译（Android NDK r26d；CI 使用 26.1.10909125） |
+| --- | --- | --- |
+| FFMPEGPP_ROOT | 自动推导的仓库根 | Kotlin Android 工程和后端源码位置 |
+| FFMPEGPP_CACHE | android/build/codec | FFmpeg 源码、日志、prefix、dist 和后端构建缓存 |
+| ANDROID_HOME | ANDROID_SDK_ROOT 或 $HOME/Android/Sdk | Android SDK |
+| NDK_HOME | $ANDROID_HOME/ndk/28.2.13676358 | FFmpeg 与 C++ Android 交叉编译使用的唯一 NDK |
+| GRADLE_USER_HOME | $HOME/.gradle | Gradle Wrapper 和依赖缓存 |
+| JOBS | 2 | 原生 Make/CMake 并行度；按内存调整 |
+| FFMPEGPP_RETRY_MAX_ATTEMPTS | 5 | Gradle 暂时性失败最大尝试次数，上限 10 |
+| FFMPEGPP_RETRY_BASE_DELAY | 20 | 重试退避初值（秒），上限 180 |
 
-> Android 使用两个独立 NDK 版本：`NDK_HOME`（r26d/CI 26.1）编译 FFmpeg 与 `libffmpegpp.so`，
-> Gradle 根据 `ffmpegpp_gui/android/app/build.gradle.kts` 的 `ndkVersion` 使用 NDK 28.2。
-> 两者用途不同；不能把 28.2 与 26.1/r26d 缓存路径互换。
-> x264 源码归档固定到提交并校验 SHA-256；静态库和已链接它的 FFmpeg 均记录来源标记。
-> 从旧 CI 缓存恢复时，标记缺失或不符会触发重建，避免继续打包静态链接旧 x264 的 FFmpeg。
->
-> 开发环境的 sdb2 容量为 20G。该环境中，Gradle 的
-> `caches/9.1.0/{transforms,generated-gradle-jars}` 已迁移至
-> `/media/lvbaoshigao/SSD/ffmpegpp-build-cache/`，并在
-> `GRADLE_USER_HOME/caches/9.1.0/` 的原路径建立符号链接。此配置无需修改脚本，其他环境应按实际存储布局设置。
+原生脚本固定 Android API 26、ABI arm64-v8a 和 Linux x86_64 NDK toolchain 路径。因此不能在 macOS 或 Windows 原生宿主上直接按本入口交叉编译，也不能用 x86_64 模拟器替代 arm64 真机验收。
 
-## 构建产物
+## Release 签名
 
-| 平台 | 产物路径 |
-|------|----------|
-| Android APK | `ffmpegpp_gui/build/app/outputs/flutter-apk/app-release.apk`（arm64-v8a，内置 ffmpeg/ffprobe/后端） |
-| Linux 桌面 | `ffmpegpp_gui/build/linux/x64/release/bundle/` |
-| Windows 桌面 | `ffmpegpp_gui/build/windows/x64/runner/Release/` |
+正式 CI 需要 ANDROID_KEYSTORE_BASE64、ANDROID_KEYSTORE_PASSWORD、ANDROID_KEY_ALIAS 和 ANDROID_KEY_PASSWORD。CI 用 build/android/write_keystore_properties.py 写入临时的 android/key.properties，完成后清理 keystore 和属性文件。
 
-## 注意事项
+本地正式签名：
 
-- Android 的 HTTP 429、暂时性网络故障、daemon 消失或资源不足按指数退避重试；
-  编译/配置错误立即返回真实失败码，最后一次失败后不会再等待。
-- Windows 后端缓存同时绑定编译器路径/版本、SDK、生成器与源码路径。runner
-  更新 MSVC 后不会恢复另一工具链的对象；脚本还会检查旧 CMakeCache 并仅清理已识别的构建目录。
-- 应保持 `org.gradle.configuration-cache` 相关属性不变，以避免构建失败。
-- 桌面端更新机制与安装器不适用于移动端。Android 提供 H.264 / HEVC MediaCodec 编码选项，
-  实际可用性取决于设备、FFmpeg 构建与参数。
+~~~sh
+cp android/key.properties.example android/key.properties
+~~~
+
+填写 keyAlias、keyPassword、storeFile 和 storePassword。android/key.properties 与 keystore 不要提交。没有该文件时，本地 Release 任务会回退到 debug key 并打印警告，仅适合测试。
+
+## 文档边界
+
+Android 入口和版本以 android/app/build.gradle.kts、android/settings.gradle.kts、android/gradle/wrapper/gradle-wrapper.properties 及本目录脚本为准。main 的跨平台/桌面构建文档不定义 mobile_UI 的命令；不要把旧 UI 目录、pub 依赖或 flutter-apk 输出路径带回本分支。

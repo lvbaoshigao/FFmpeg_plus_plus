@@ -2,11 +2,13 @@
 
 <div align="center">
 
-**用快速模式和节点工作流处理视频、音频与图片**
+**面向 Android 的音频、视频与图片处理，以及可复用的可视化节点流程**
 
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-blue?logo=flutter)](https://flutter.dev)
-[![Flutter](https://img.shields.io/badge/Flutter-3.47%2B-02569B?logo=flutter)](https://flutter.dev)
+[![Platform](https://img.shields.io/badge/platform-Android%20arm64-blue?logo=android)](docs/build/android.md)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.3.10-7F52FF?logo=kotlin)](https://kotlinlang.org/)
+[![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose)](https://developer.android.com/jetpack/compose)
 [![C++](https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus)](https://isocpp.org)
+[![FFmpeg](https://img.shields.io/badge/FFmpeg-8.0-007808?logo=ffmpeg)](https://ffmpeg.org)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 简体中文 | [English](README_EN.md)
@@ -15,30 +17,29 @@
 
 </div>
 
-FFmpeg++ 把媒体处理步骤组织成可编辑、可复用的流程。你可以用它压缩体积、转换格式、截取片段、提取音频、烧录字幕、调整画面与声音，也可以保存一套处理方法，再应用给一批素材。
+> **mobile_UI 分支说明：** 本分支是 Android/Kotlin 独立工作树，首选入口为 android/，界面使用 Jetpack Compose 和 Material 3。main 分支保留跨平台产品与桌面端文档；本分支的构建命令、产物和验收以[构建总览](docs/build/index.md)与[Android 构建](docs/build/android.md)为准。
 
-界面使用 Flutter，C++17 原生后端通过 Dart FFI 连接；FFmpeg 执行媒体处理，ffprobe 读取时长、编码和轨道等信息。当前面向 Windows、Linux、macOS 和 Android。
+FFmpeg++ 把媒体处理步骤组织成可编辑、可复用的流程。你可以压缩体积、转换格式、截取片段、提取音频、烧录字幕、调整画面与声音，也可以保存一套处理方法，再应用给一批素材。
 
-> 本手册按当前 `6.0.0-beta3+2` 工作区编写。最新版流程文件为 FPPX V3，兼容读取 legacy / V2；插件系统在 6.0.0 beta 开发阶段引入。已下载安装包的实际能力请核对[版本与迁移](docs/reference/versions.md)。
+Android 应用由 Kotlin 2.3.10、Jetpack Compose 和 Material 3 构成；C++17 原生后端通过 JNI 连接，FFmpeg 执行媒体处理，ffprobe 读取时长、编码和轨道等信息。FFmpeg、ffprobe 与后端以 arm64 原生文件随 APK 打包，不需要另装桌面运行时。
+
+> 本手册按 Android Gradle 配置中的 versionName=6.0.0-beta3、versionCode=3 编写。它描述源代码构建和测试入口，不代表已经生成或正式发布了 APK；发布附件和签名状态请以 [Releases](https://github.com/lvbaoshigao/FFmpeg_plus_plus/releases) 为准。
 
 ## 开始之前
 
-从 [Releases](https://github.com/lvbaoshigao/FFmpeg_plus_plus/releases) 的 Assets 选择对应系统和架构的安装包：
+从 [Releases](https://github.com/lvbaoshigao/FFmpeg_plus_plus/releases) 的 Assets 选择 Android arm64 安装包。源代码构建需要 Linux x86_64 宿主、Android SDK platform 36、NDK 28.2.13676358、JDK 17 或更高版本、CMake、Make、pkg-config 以及下载和解包工具。
 
 | 平台 | 安装包目标 |
 | --- | --- |
-| Windows x64 | `FFmpeg++_v*_setup.exe` |
-| Linux x64 / ARM64 | `ffmpegpp_*_amd64.deb` / `ffmpegpp_*_arm64.deb` |
-| macOS Intel + Apple Silicon | `FFmpeg++_v*_macOS.dmg` |
-| Android arm64，Android 8.0+ | `app-release.apk` |
+| Android arm64-v8a，Android 8.0+ | app-release.apk |
 
-实际附件以该次发布为准。桌面端需要可用的 FFmpeg 与 ffprobe；缺少时可从设置里的 FFmpeg 安装助手处理。Windows 提供 Winget 和 ZIP 导入，Linux 使用 apt / dnf / pacman，macOS 使用 Homebrew。Android 随 APK 打包相关工具。完整步骤见[下载与首次启动](docs/guide/installation.md)。
+实际附件以该次发布为准。APK 已内置相关 FFmpeg 工具；真机处理能力、MediaCodec 编码能力和厂商通知展示仍需在目标 arm64 设备上验证。
 
 一次处理的基本顺序是：
 
-```text
+~~~text
 添加素材 → 等待解析 → 配置并保存 → 加入队列 → 开始处理 → 打开成品检查
-```
+~~~
 
 保存配置和加入队列都不会立即启动转码。第一次可以跟着[截取视频第 2～8 秒](docs/guide/first-task.md)完成练习。
 
@@ -68,17 +69,17 @@ FFmpeg++ 把媒体处理步骤组织成可编辑、可复用的流程。你可�
 
 ## 编写节点文件
 
-FPPX 保存流程，便于交换和复用。当前 GUI 的新版导出为 **V3**，用明确的版本头、manifest 和 CBOR 模块保存完整节点文档。旧 legacy 格式已经由新版取代，软件支持读取与转换，但不再直接编辑旧格式；普通 V2 仍可读取，导出可升级 V3。
+FPPX 保存流程，便于交换和复用。当前导出使用明确的版本头、manifest 和 CBOR 模块保存完整节点文档。旧 legacy 格式已经由新版取代，软件支持读取与转换，但不再直接编辑旧格式；普通 V2 仍可读取，导出可升级 V3。
 
 教程包括图形界面编写、节点与连线字段规范、逻辑块、手写数据封装、格式校验与旧文件迁移。裸 JSON 不能只改后缀就当成 FPPX。完整内容见[编写节点文件](docs/node-files/index.md)。配置文件也不自动包含媒体、字体、字幕或插件程序。
 
 ## 插件与插件市场
 
-**插件系统在 6.0.0 beta 开发阶段引入，目前仍属实验性功能。** 插件可以增加受限 WASM 处理节点，也可以提供主题、壁纸、AI 配置、语言、图标或 Agent 技能等数据扩展，具体由当前宿主能力决定。
+**插件系统仍属实验性功能。** 插件可以增加受限 WASM 处理节点，也可以提供主题、壁纸、AI 配置、语言、图标或 Agent 技能等数据扩展，具体由当前 Android 宿主能力决定。
 
 普通用户可导入本地插件包，检查权限并启用，再到节点编辑器或相关设置中使用。插件市场提供软件源、插件目录、下载和安装入口。使用方法见[本地安装与管理](docs/plugins/usage.md)和[插件市场](docs/plugins/marketplace.md)。
 
-开发者可从[编译第一个插件](docs/plugins/getting-started.md)开始，学习清单、参数表单、处理实现和打包。单独的[软件提供的插件接口全集](docs/plugins/api.md)说明 WASM 入口、宿主调用、操作协议、权限、贡献类型和能力协商；[SDK 文档](docs/plugins/sdk.md)说明构建、验证和发布。
+开发者可从[编译第一个插件](docs/plugins/getting-started.md)开始，学习清单、参数表单、处理实现和打包。[软件提供的插件接口全集](docs/plugins/api.md)说明 WASM 入口、宿主调用、操作协议、权限、贡献类型和能力协商；[SDK 文档](docs/plugins/sdk.md)说明构建、验证和发布。
 
 ## 其他功能
 
@@ -86,37 +87,70 @@ FPPX 保存流程，便于交换和复用。当前 GUI 的新版导出为 **V3**
 - [AI 助手](docs/features/ai.md)：通过已配置的模型理解需求、查询或编辑节点图；需设置模型服务。
 - [MCP 服务](docs/features/mcp.md)：为兼容的外部客户端提供工具和资源，默认关闭。
 - [队列与日志](docs/features/queue.md)：检查任务状态、实际命令、错误和输出。
-- [界面与设置](docs/guide/interface.md)：桌面与触屏布局、外观、快捷键和处理偏好。
+- [界面与设置](docs/guide/interface.md)：Android 触屏布局、主题、动态效果、快捷键、通知和处理偏好。
 
-## 从源码编译
+## Android 界面与运行时
 
-```sh
+Kotlin 界面提供项目、队列、配置库、设置和可选插件入口；设置页支持搜索。主导航会按窗口宽度在底部导航栏与侧边 rail 之间切换，手机上可自动隐藏，平板或横屏可使用侧栏。主题支持明暗模式、强调色、背景、字体、文字缩放和多种 surface 风格；支持预测式返回与高刷新率请求。
+
+- **原生媒体运行时**：libffmpegpp.so 通过 JNI 连接后端；libffmpeg.so 与 libffprobe.so 放在 APK 的 arm64 原生目录并由应用直接执行。
+- **处理队列**：支持批量任务、暂停、继续、取消、持久化结果和后台前台服务通知。
+- **文件交互**：支持 Android 文档 URI、媒体分享导入、配置导入导出、文件预览和分享。
+- **诊断**：日志页、崩溃报告、后端环境检查和非常详细日志均由 Kotlin 设置页控制；分享日志前请检查隐私信息。
+- **通知适配**：普通进度通知、Android Live Update、OPPO 流体云和小米超级岛按设备能力选择路径，具体验收见[通知附录](docs/build/android-notifications.md)。
+
+## 下载与安装
+
+Android arm64 APK 可从 [GitHub Releases](https://github.com/lvbaoshigao/FFmpeg_plus_plus/releases) 的 Assets 获取。安装前确认设备为 Android 8.0（API 26）或更高版本并使用 arm64-v8a；企业或测试环境若禁止未知来源安装，请按设备策略授权。
+
+本地构建的 debug APK 适合开发和测试；没有 android/key.properties 时，Release 任务会回退到 debug key 并打印警告，不能作为正式发布或升级包。正式签名步骤见[Android 构建](docs/build/android.md)。
+
+## 从源码构建
+
+~~~sh
 git clone https://github.com/lvbaoshigao/FFmpeg_plus_plus.git
 cd FFmpeg_plus_plus
-```
+~~~
 
-然后按[编译总览](docs/build/index.md)准备工具链，选择 [Windows](docs/build/windows.md)、[Linux](docs/build/linux.md)、[macOS](docs/build/macos.md)或 [Android](docs/build/android.md)步骤。项目最低声明 Flutter 3.47、Dart 3.13，发布工作流当前锁定 Flutter 3.50.0；只运行 Flutter 不足以替代原生后端和媒体工具的准备。
+Android/Kotlin 首选流程：先阅读[构建总览](docs/build/index.md)，然后按[Android 构建](docs/build/android.md)准备工具链、交叉编译原生产物、打包 APK，并运行 Kotlin/JVM 与设备验收。便捷入口为：
+
+~~~sh
+bash build/build_all.sh android
+~~~
+
+如需分步执行：
+
+~~~sh
+bash build/android/build_ffmpeg.sh
+bash build/android/build_apk.sh release
+~~~
+
+APK 输出为 android/app/build/outputs/apk/release/app-release.apk；debug 输出为 android/app/build/outputs/apk/debug/app-debug.apk。在仓库根目录运行 `cd android && ./gradlew :app:testDebugUnitTest` 可执行单元测试。完整 JNI 验证步骤见[Android 构建](docs/build/android.md)。
+
+## 目录与文档边界
 
 | 目录 | 负责内容 |
 | --- | --- |
-| [ffmpegpp_gui](ffmpegpp_gui/README.md) | Flutter 页面、状态、图编辑、插件管理、AI 与 MCP |
-| [server_cpp](server_cpp/CMakeLists.txt) | C++ 后端、媒体调用、FPPX 编解码和插件运行时 |
+| [android](android/) | Kotlin/Compose Android 应用、JNI 接口、设置、队列、插件、AI、MCP 与通知 |
+| [server_cpp](server_cpp/CMakeLists.txt) | C++17 后端、媒体调用、FPPX 编解码和插件运行时 |
 | [plugin_sdk](plugin_sdk/README.md) | 插件头文件、Schema、示例和构建工具 |
-| [build](build/README.md) | 本地与 CI 构建脚本 |
-| [docs](docs/index.md) | 中文介绍、教程与参考手册 |
+| [build](build/README.md) | Android 原生依赖、APK 和 Gradle 辅助脚本 |
+| [docs](docs/index.md) | 介绍、教程与参考手册 |
 
-只维护文档时不需要构建 Flutter 或 C++：
+本分支删除了旧的独立 UI 工程及其构建入口；不要在本分支使用已不存在的旧 UI 目录、包管理文件或桌面产物路径。若要查阅 Windows、Linux 或 macOS 的跨平台产品文档，请切换到 main 的对应文档；那些说明不定义 mobile_UI 的 Android 构建。
 
-```sh
+只维护文档时不需要构建 APK：
+
+~~~sh
 npm --prefix docs ci
 npm --prefix docs run docs:dev
-```
+~~~
 
 文档构建与验证见[文档维护](docs/deployment/local.md)。
 
 ## 完整阅读目录
 
-[开始之前](docs/guide/introduction.md) → [快速模式](docs/features/quick-config.md) → [节点编辑器](docs/nodes/index.md) → [编写节点文件](docs/node-files/index.md) → [插件](docs/plugins/index.md) → [编写插件](docs/plugins/development.md) → [源码编译](docs/build/index.md) → [术语表](docs/reference/glossary.md)。
+[开始之前](docs/guide/introduction.md) → [快速模式](docs/features/quick-config.md) → [节点编辑器](docs/nodes/index.md) → [编写节点文件](docs/node-files/index.md) → [插件](docs/plugins/index.md) → [编写插件](docs/plugins/development.md) → [Android 构建](docs/build/android.md) → [术语表](docs/reference/glossary.md)。
 
 ## 星标历史
 

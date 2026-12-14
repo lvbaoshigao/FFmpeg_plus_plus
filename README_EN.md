@@ -2,10 +2,11 @@
 
 <div align="center">
 
-**Cross-platform audio, video, and image processing with visual node workflows**
+**Android-first audio, video, and image processing with visual node workflows**
 
-[![Platform](https://img.shields.io/badge/platform-Windows%20|%20Linux%20|%20macOS-blue?logo=flutter)](https://flutter.dev)
-[![Flutter](https://img.shields.io/badge/Flutter-3.47+-02569B?logo=flutter)](https://flutter.dev)
+[![Platform](https://img.shields.io/badge/platform-Android%20arm64-blue?logo=android)](docs/build/android.md)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.3.10-7F52FF?logo=kotlin)](https://kotlinlang.org/)
+[![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose)](https://developer.android.com/jetpack/compose)
 [![C++](https://img.shields.io/badge/C++-17-00599C?logo=cplusplus)](https://isocpp.org)
 [![FFmpeg](https://img.shields.io/badge/FFmpeg-8.0-007808?logo=ffmpeg)](https://ffmpeg.org)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
@@ -16,17 +17,19 @@ English | [简体中文](README.md)
 
 </div>
 
+> **mobile_UI branch:** This checkout is the Android/Kotlin implementation. Start at android/ and use the Android build guide. The main branch retains cross-platform and desktop documentation; its build instructions do not define this branch.
+
 ---
 
 ## Overview
 
-**FFmpeg++** is a cross-platform video, image, and audio processing application with a
-**node editor**. Create and connect `Start → Process → Output` nodes on an infinite canvas;
+**FFmpeg++** is an Android video, image, and audio processing application with a
+**node editor**. The visual workflow remains compatible with the project documentation and FPPX formats. Create and connect `Start → Process → Output` nodes on an infinite canvas;
 the application validates the graph and generates the corresponding `ffmpeg` calls.
 
-The interface uses **Flutter** and Material Design 3. A **C++17** shared library provides the
-native backend through Dart FFI. **FFmpeg** performs media processing, while **ffprobe**
-provides media information.
+The interface uses **Kotlin**, Jetpack Compose, and Material 3. A **C++17** native backend is
+connected through JNI. **FFmpeg** performs media processing, while **ffprobe** provides media
+information; the three arm64 native files are bundled in the APK.
 
 The experimental plugin system can package C/C++ node logic as constrained WebAssembly modules; the host validates and schedules their supported media operations. See the [plugin developer guide](docs/plugins/index.md).
 
@@ -164,21 +167,19 @@ to compatible AI clients and automation workflows:
 
 ### Android
 
-The same codebase also builds for Android (arm64-v8a, Android 8.0+) with touch adaptations:
+The mobile_UI implementation is a Kotlin/Jetpack Compose Android application targeting arm64-v8a and Android 8.0+:
 
-- the sidebar becomes a bottom liquid-glass navigation bar with a draggable selection pill;
-- Android 8.1+ supports Monet dynamic color, deriving a Material You palette from the wallpaper;
-- **ffmpeg / ffprobe are bundled** as static arm64 executables inside the APK — no external
-  dependency to install;
-- H.264 / HEVC MediaCodec encoding options are available; actual support depends on the device, FFmpeg build, and parameters.
+- the adaptive workspace uses a bottom navigation dock on phones and a side rail on wider windows;
+- Material 3 themes, dynamic appearance options, predictive back, and high-refresh-rate requests are handled in Kotlin;
+- ffmpeg / ffprobe are bundled as Android-native executables, together with libffmpegpp.so; no external desktop runtime is required;
+- H.264 / HEVC MediaCodec encoding options are built into the native FFmpeg artifact; actual support depends on the device and parameters.
 
 ### Interface and runtime management
 
 - **Interface**: dark / light themes, accent colors, background images, multiple surface styles
   (liquid glass / blur / solid), fonts and text scale, customizable keyboard shortcuts, Chinese and
   English UI;
-- **FFmpeg install helper**: guided setup — winget on Windows, apt / dnf / pacman on Linux, Homebrew
-  on macOS, plus importing from an existing archive;
+- **Bundled media runtime**: Android ships the native FFmpeg, ffprobe, and C++ backend files inside the arm64 APK;
 - **Editing experience**: canvas auto-layout, undo / redo, autosave, and a debug overlay showing the
   execution plan;
 - **Processing queue**: sequential batch execution, persisted results, per-task cancel and stop-all;
@@ -189,27 +190,13 @@ The same codebase also builds for Android (arm64-v8a, Android 8.0+) with touch a
 
 ## Download and installation
 
-The repository defines release packages for the following platforms:
+This branch provides Android arm64-v8a APKs. Use the [GitHub Releases page](https://github.com/lvbaoshigao/FFmpeg_plus_plus/releases) and choose an app-release.apk asset when one is published. A locally built debug APK is for development and testing, not a formal release.
 
 | Platform | Architecture | Package |
 |----------|--------------|---------|
-| **Windows** | x64 | `FFmpeg++_v*_setup.exe` |
-| **Linux** | x64 | `ffmpegpp_*_amd64.deb` |
-| **Linux** | ARM64 | `ffmpegpp_*_arm64.deb` |
-| **macOS** | Universal (Intel + Apple Silicon) | `FFmpeg++_v*_macOS.dmg` |
-| **Android** | arm64-v8a | `app-release.apk` |
+| Android | arm64-v8a, Android 8.0+ | app-release.apk |
 
-### Release packages
-
-**[GitHub Releases (available installers)](https://github.com/lvbaoshigao/FFmpeg_plus_plus/releases)**
-
-Pick the matching file from the **Assets** section of the release. The Windows installer ships with
-Simplified Chinese, Traditional Chinese and English setup wizards; the `.deb` packages install with
-`sudo dpkg -i` or `sudo apt install ./*.deb`.
-
-> **FFmpeg dependency:** If `ffmpeg` / `ffprobe` are not detected at first launch on desktop,
-> the application provides installation guidance (winget / apt / dnf / pacman / Homebrew) or archive import.
-> The Android package includes these executables.
+The APK bundles the native media tools. Device support for MediaCodec, notifications, and vendor surfaces still needs real-device verification. For Windows, Linux, and macOS product documentation, use the cross-platform documents on the main branch.
 
 ---
 
@@ -227,89 +214,114 @@ Simplified Chinese, Traditional Chinese and English setup wizards; the `.deb` pa
 
 ## Building from source
 
-<details>
-<summary>Requirements, build procedure, and technology stack</summary>
+This mobile_UI checkout is Android/Kotlin first. The source build is deliberately split into a Linux x86_64 native stage and an Android Gradle packaging stage.
 
 ### Architecture
 
-```
-┌──────────────────────────────────┐
-│   Flutter GUI (Dart)             │  ← Material Design 3
-│   Dart FFI ↔ libffmpegpp         │
-├──────────────────────────────────┤
-│   C++17 backend (dll / so / dylib)│  ← shared library, message-queue polling
-│   subprocess → ffmpeg / ffprobe  │
-├──────────────────────────────────┤
-│   FFmpeg / FFprobe               │  ← external process
-└──────────────────────────────────┘
-```
+~~~text
+Kotlin 2.3.10 + Jetpack Compose / Material 3
+        │ JNI transport
+        ▼
+C++17 backend with plugin runtime
+        │ nativeLibraryDir
+        ├── libffmpegpp.so
+        ├── libffmpeg.so     (Android PIE executable)
+        └── libffprobe.so    (Android PIE executable)
+~~~
 
 ### Prerequisites
 
-- [Flutter SDK](https://flutter.dev) 3.47+
-- [CMake](https://cmake.org) 3.20+
-- **Windows**: Visual Studio 2022/2025 with the C++ desktop workload, and
-  [Inno Setup](https://jrsoftware.org/isinfo.php) 6+
-- **Linux**: `cmake g++ libgtk-3-dev pkg-config ninja-build`
-- **macOS**: Xcode Command Line Tools
-- **Android**: Android SDK + NDK 28.2 + JDK 17+
+- Linux x86_64 host for the native cross-build
+- JDK 17 or newer (CI uses JDK 21)
+- Android SDK platform 36, build-tools 35.0.0, platform-tools
+- Android NDK 28.2.13676358
+- CMake, Make, pkg-config, Python 3, curl, tar, gzip, bzip2, xz, unzip, and binutils
 
-### Manual build
+The project uses Gradle Wrapper 8.14.3, Android Gradle Plugin 8.13.2, Kotlin/Compose plugins 2.3.10, Java/Kotlin JVM target 17, compileSdk/targetSdk 36, minSdk 26, and ABI arm64-v8a. The app version is currently 6.0.0-beta3 with version code 3.
 
-```bash
-# 1. Build the C++ backend
-cd server_cpp
-mkdir -p build && cd build
-cmake .. -DCMAKE_BUILD_TYPE=Release
-make -j$(nproc)                 # Linux / macOS
-# Windows: cmake .. -G "NMake Makefiles" && nmake
+### Build steps
 
-# 2. Run the Flutter GUI
-cd ../../ffmpegpp_gui
-flutter pub get
-flutter run -d linux            # or -d windows / -d macos
-```
+From the repository root:
 
-### Build scripts
+~~~sh
+# 1. Build FFmpeg, ffprobe, and the C++ JNI backend
+JOBS=2 bash build/android/build_ffmpeg.sh
 
-Build scripts are maintained in `build/`; see [`build/README.md`](build/README.md):
+# 2. Package a release APK
+bash build/android/build_apk.sh release
+~~~
 
-```bash
-build/build_all.sh all          # desktop + Android APK
-build/build_all.sh desktop      # desktop only
-build/build_all.sh android      # Android APK only
-```
+For a debug APK use bash build/android/build_apk.sh debug. The convenience entry point bash build/build_all.sh android performs both stages; all is an Android-only alias in this branch and does not build desktop targets.
 
-Build outputs:
+The native stage places libffmpegpp.so, libffmpeg.so, and libffprobe.so under FFMPEGPP_CACHE/dist/. The packaging stage copies them into android/app/src/main/jniLibs/arm64-v8a/ and runs :app:assembleRelease or :app:assembleDebug.
 
-| Platform | Path |
-|----------|------|
-| Windows | `ffmpegpp_gui/build/windows/x64/runner/Release/` |
-| Linux | `ffmpegpp_gui/build/linux/x64/release/bundle/` |
-| Android | `ffmpegpp_gui/build/app/outputs/flutter-apk/app-release.apk` |
+### Verification commands
+
+These commands are verification procedures, not pre-recorded results:
+
+~~~sh
+cd android
+./gradlew :app:testDebugUnitTest
+./gradlew :app:lintDebug
+cd ..
+bash tool/verify_android_notifications.sh --jvm
+~~~
+
+The C++ host test path used by CI is:
+
+~~~sh
+cmake -S server_cpp -B android/build/host -G Ninja \
+  -DFFMPEGPP_BUILD_TESTS=ON -DFFMPEGPP_HOST_JNI=ON
+cmake --build android/build/host --parallel 2
+ctest --test-dir android/build/host --output-on-failure
+cd android
+./gradlew -PnativeHostDir="$PWD/build/host" \
+  :app:testDebugUnitTest :app:lintDebug
+~~~
+
+On an arm64 device:
+
+~~~sh
+adb devices
+adb install -r android/app/build/outputs/apk/release/app-release.apk
+~~~
+
+A successful command or APK installation does not replace testing media processing, background execution, notifications, and vendor-specific surfaces on a real device.
+
+### Build outputs and signing
+
+| Variant | Output |
+|---------|--------|
+| Debug | android/app/build/outputs/apk/debug/app-debug.apk |
+| Release | android/app/build/outputs/apk/release/app-release.apk |
+
+For local signing, copy android/key.properties.example to android/key.properties and fill the four keystore fields. Without that file, the local release task falls back to the debug key and prints a warning; do not distribute that artifact as a formal release. CI release signing requires the repository secrets documented in build/README.md.
 
 ### Repository layout
 
-```
+~~~text
 FFmpeg_plus_plus/
-├── ffmpegpp_gui/     # Flutter frontend (UI, state, node editor, MCP server)
-├── server_cpp/       # C++17 backend (command generation, process control, .fppx codec, probing)
-├── build/            # Unified build scripts (desktop / Android)
-├── make/             # Installer script and icon assets
-└── .github/          # GitHub Actions release pipeline
-```
+├── android/       # Kotlin/Compose application, JNI bridge, tests, and native jniLibs
+├── server_cpp/    # C++17 backend, media calls, FPPX codec, and plugin runtime
+├── plugin_sdk/    # Plugin headers, schemas, examples, and tools
+├── build/         # Android native and APK build scripts
+├── docs/          # Product, format, plugin, and build documentation
+└── .github/       # Manual Android quality and packaging workflows
+~~~
 
 ### Technology stack
 
 | Layer | Technology |
 |-------|------------|
-| UI framework | Flutter 3.47 · Material Design 3 |
-| State management | Provider (ChangeNotifier) |
-| Backend | C++17 shared library (dll / so / dylib), loaded via Dart FFI |
-| Processing engine | FFmpeg 8.0 / ffprobe (subprocess) |
-| Audio preview | just_audio (GStreamer on Linux) |
-| Installers | Inno Setup (Windows) · dpkg-deb (Linux) · hdiutil (macOS) |
-| CI/CD | GitHub Actions — Windows / Linux x64 / Linux ARM64 / macOS / Android |
+| UI framework | Kotlin 2.3.10 · Jetpack Compose · Material 3 |
+| Native bridge | JNI transport to the C++17 backend |
+| Processing engine | FFmpeg 8.0 / ffprobe (Android-native executables) |
+| Async/runtime | Kotlin coroutines and Android foreground service |
+| Tests | JUnit, Robolectric, Compose UI tests, C++/CTest checks |
+| Packaging | Gradle Wrapper · Android Gradle Plugin 8.13.2 |
+| CI/CD | GitHub Actions — manual Android debug, release, quality, and documentation workflows |
+
+For Windows, Linux, and macOS cross-platform build instructions, use the main branch documentation. Do not use removed legacy UI directories, package-manager commands, or legacy APK output paths in this branch.
 
 </details>
 
@@ -317,7 +329,7 @@ FFmpeg_plus_plus/
 
 <div align="center">
 
-<sub>Flutter · C++17 · FFmpeg · Code developed with AI assistance and human design and review</sub>
+<sub>Kotlin · Jetpack Compose · C++17 · FFmpeg · Code developed with AI assistance and human design and review</sub>
 
 MIT License — see [LICENSE](LICENSE)
 

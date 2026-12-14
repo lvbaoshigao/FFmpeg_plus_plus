@@ -21,8 +21,8 @@ W, H, R, DEPTH = .094, .139, .009, .004
 PANEL_W, PANEL_H, PANEL_R = .090, .135, .007
 TEX_W, TEX_H = 1024, 1536
 SOURCES = {
-    'wechat': {'path': 'ffmpegpp_gui/rele/wx.png', 'box': (365, 405, 853, 893), 'margin': 60, 'color': '#08b965', 'name': '微信支付', 'english': 'WeChat Pay', 'instruction': '打开微信扫一扫'},
-    'alipay': {'path': 'ffmpegpp_gui/rele/zfb.jpg', 'box': (229, 656, 941, 1368), 'margin': 80, 'color': '#1677ff', 'name': '支付宝', 'english': 'Alipay', 'instruction': '打开支付宝扫一扫'},
+    'wechat': {'path': 'android/app/src/main/assets/about/wechat-pay.png', 'box': (365, 405, 853, 893), 'margin': 60, 'color': '#08b965', 'name': '微信支付', 'english': 'WeChat Pay', 'instruction': '打开微信扫一扫'},
+    'alipay': {'path': 'android/app/src/main/assets/about/alipay.jpg', 'box': (229, 656, 941, 1368), 'margin': 80, 'color': '#1677ff', 'name': '支付宝', 'english': 'Alipay', 'instruction': '打开支付宝扫一扫'},
 }
 
 def font(size, bold=False, latin=False):

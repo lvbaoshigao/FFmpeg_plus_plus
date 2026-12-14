@@ -2,7 +2,7 @@
 
 薄款圆角矩形，银色金属边框，白色哑光面板。正面为微信收款码，背面为支付宝收款码。
 
-[完整模型](payment-qr.glb)内嵌两张 PNG 贴图，可导入支持 glTF 2.0 的软件。模型自身不含地面、灯光和相机。应用中的原生查看器位于“设置 → 关于 → 查看收款码”，详见[应用说明](../../ffmpegpp_gui/docs/payment-model-viewer.md)。
+[完整模型](payment-qr.glb)内嵌两张 PNG 贴图，可导入支持 glTF 2.0 的软件。模型自身不含地面、灯光和相机。应用中的原生查看器位于“设置 → 关于 → 查看收款码”，详见[Android 查看器](../../android/app/src/main/kotlin/com/ffmpegpp/ffmpegpp_gui/logs/PaymentPlaque.kt)。
 
 | 项目 | 规格 |
 | --- | --- |
@@ -19,14 +19,14 @@
 
 ## 调整与重新生成
 
-[模型生成脚本](generate_model.py)需要 Python 3、Pillow，以及 Noto Sans CJK / DejaVu Sans 字体。字体路径在脚本顶部，可按系统调整。原图为[微信收款码](../../ffmpegpp_gui/rele/wx.png)和[支付宝收款码](../../ffmpegpp_gui/rele/zfb.jpg)。
+[模型生成脚本](generate_model.py)需要 Python 3、Pillow，以及 Noto Sans CJK / DejaVu Sans 字体。字体路径在脚本顶部，可按系统调整。原图为[微信收款码](../../android/app/src/main/assets/about/wechat-pay.png)和[支付宝收款码](../../android/app/src/main/assets/about/alipay.jpg)。
 
 在仓库根目录执行：
 
 ```sh
 python3 make/payment-qr-model/generate_model.py
-cp make/payment-qr-model/payment-qr.glb ffmpegpp_gui/assets/models/payment-qr.glb
-sha256sum make/payment-qr-model/payment-qr.glb ffmpegpp_gui/assets/models/payment-qr.glb
+cp make/payment-qr-model/payment-qr.glb android/app/src/main/assets/about/payment-qr.glb
+sha256sum make/payment-qr-model/payment-qr.glb android/app/src/main/assets/about/payment-qr.glb
 ```
 
 生成时输出的独立纹理和模型统计属于本地产物，由仓库忽略规则排除。将 GLB 同步到应用资源后，检查两份文件的 SHA-256 一致。

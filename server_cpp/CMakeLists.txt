@@ -61,6 +61,16 @@ add_library(ffmpegpp SHARED
     ${MINIZ_SOURCES}
 )
 
+# The same UTF-8 bridge can also be exercised by JVM integration tests on Linux.
+option(FFMPEGPP_HOST_JNI "Build JNI adapter for host integration tests" OFF)
+if(ANDROID OR FFMPEGPP_HOST_JNI)
+    target_sources(ffmpegpp PRIVATE src/android_jni.cpp)
+    if(NOT ANDROID)
+        find_package(JNI REQUIRED COMPONENTS JVM)
+        target_include_directories(ffmpegpp PRIVATE ${JNI_INCLUDE_DIRS})
+    endif()
+endif()
+
 target_include_directories(ffmpegpp PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -121,7 +131,7 @@ else()
     )
 endif()
 
-# Keep tests opt-in for Flutter/Android builds that embed this subdirectory.
+# Keep tests opt-in for Android builds that embed this subdirectory.
 option(FFMPEGPP_BUILD_TESTS "Build backend regression tests" OFF)
 if(FFMPEGPP_BUILD_TESTS)
     enable_testing()

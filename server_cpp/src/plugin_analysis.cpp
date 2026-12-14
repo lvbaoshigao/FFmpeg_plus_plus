@@ -256,7 +256,7 @@ std::string toolIdentity(const std::string& path) {
     if (ec) return {};
     const auto time = std::filesystem::last_write_time(p, ec);
     if (ec) return {};
-    return p.u8string() + ":" + std::to_string(bytes) + ":" + std::to_string(time.time_since_epoch().count());
+    return p.u8string() + ":" + std::to_string(bytes) + ":" + std::to_string(static_cast<long long>(time.time_since_epoch().count()));
 }
 struct Probe {
     double duration = 0, start = 0, containerStart = 0, timeBase = 0;

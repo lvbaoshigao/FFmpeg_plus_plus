@@ -1,0 +1,170 @@
+package com.ffmpegpp.ffmpegpp_gui
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import kotlinx.coroutines.async
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class, qualifiers = "w390dp-h844dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class WorkspaceTest {
+    @get:Rule val compose = createComposeRule()
+
+    private lateinit var rootView: View
+
+    private fun launch(): MobileApp {
+        val app = compose.runOnUiThread {
+            val context = RuntimeEnvironment.getApplication()
+            // Unlike PackageManager on a device, Robolectric leaves this field unset.
+            context.applicationInfo.nativeLibraryDir = context.getDir("lib", 0).absolutePath
+            // The actual JNI transport runs in NativeBackendTest, outside the Robolectric classloader.
+            MobileApp(context) { throw UnsatisfiedLinkError("No Android ABI in host renderer") }
+        }
+        compose.waitUntil(15_000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            app.loaded
+        }
+        compose.runOnUiThread { app.put("autoCheckUpdate", false); app.put("language", "zh") }
+        compose.setContent {
+            rootView = LocalView.current
+            MobileTheme(app) { Workspace(app, hardwareAccelerated = false) }
+        }
+        return app
+    }
+
+    private fun capture(name: String) {
+        val output = File("build/reports/ui", name + ".png")
+        checkNotNull(output.parentFile).mkdirs()
+        // PixelCopy waits for a system compositor frame that the host JVM never emits.
+        val bitmap = compose.runOnIdle {
+            Bitmap.createBitmap(rootView.width, rootView.height, Bitmap.Config.ARGB_8888).also {
+                rootView.draw(Canvas(it))
+            }
+        }
+        assertTrue("Expected a populated screen: $name", (0 until bitmap.height step 6).any { y ->
+            (0 until bitmap.width step 6).any { x -> bitmap.getPixel(x, y) != bitmap.getPixel(0, 0) }
+        })
+        output.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun mcpListsToolsAndHonorsProjectPermissions() {
+        val app = launch()
+        fun rpc(method: String, params: JSONObject = JSONObject()): JSONObject {
+            val request = JSONObject().put("jsonrpc", "2.0").put("id", 42)
+                .put("method", method).put("params", params)
+            val result = app.scope.async { checkNotNull(app.mcp.rpc(request)) }
+            compose.waitUntil(10_000) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                result.isCompleted
+            }
+            return kotlinx.coroutines.runBlocking { result.await() }
+        }
+        val names = rpc("tools/list").getJSONObject("result").getJSONArray("tools").objects().map { it.getString("name") }
+        assertTrue(names.containsAll(listOf("add_node", "cancel_tasks", "list_tasks", "probe_video")))
+        assertEquals(names.size, names.toSet().size)
+        compose.runOnIdle {
+            app.media.add(MediaItem("clip", "demo.mp4", "Demo", "video"))
+            app.put("mcpAllowWrite", false)
+            app.put("mcpAllowFsAccess", false)
+        }
+        val read = JSONObject().put("uri", "videos://loaded")
+        assertEquals(-32002, rpc("resources/read", read).getJSONObject("error").getInt("code"))
+        val cancel = JSONObject().put("name", "cancel_tasks")
+        assertTrue(rpc("tools/call", cancel).getJSONObject("result").getBoolean("isError"))
+        compose.runOnIdle { app.put("mcpAllowFsAccess", true) }
+        val content = rpc("resources/read", read).getJSONObject("result").getJSONArray("contents")
+        val media = JSONArray(content.getJSONObject(0).getString("text"))
+        assertEquals("clip", media.getJSONObject(0).getString("id"))
+    }
+
+    @Test fun mainTabsAndAppearanceUseTheSameProject() {
+        val app = launch()
+        compose.onNodeWithContentDescription("项目").assertIsSelected()
+        capture("project-glass")
+        compose.onNodeWithContentDescription("队列").performClick().assertIsSelected()
+        compose.onNodeWithContentDescription("配置库").performClick().assertIsSelected()
+        compose.onNodeWithContentDescription("设置").performClick().assertIsSelected()
+        compose.onNodeWithText("主题与卡片").performClick()
+        compose.onNodeWithText("主题样式").performClick()
+        compose.onNodeWithText("Miuix").performClick()
+        compose.runOnIdle { assertEquals("miuix", app.settings.getString("themeStyle")) }
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.onNodeWithContentDescription("设置").assertIsSelected()
+        capture("settings-miuix")
+        compose.runOnIdle { app.put("colorMode", "dark"); app.put("themeStyle", "material") }
+        compose.onNodeWithContentDescription("设置").assertIsSelected()
+        capture("settings-material-dark")
+        compose.runOnIdle { app.put("pluginsEnabled", true) }
+        compose.onNodeWithContentDescription("插件").performClick().assertIsSelected()
+        compose.runOnIdle { app.put("pluginsEnabled", false) }
+        compose.onNodeWithContentDescription("插件").assertDoesNotExist()
+        compose.onNodeWithContentDescription("设置").assertIsSelected()
+        compose.runOnIdle { app.go("logs") }
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.runOnIdle { assertEquals("settings", app.route) }
+    }
+
+    @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun bottomNavigationRespondsToUserScrollAndCanBePinned() {
+        val app = launch()
+        compose.runOnIdle {
+            app.put("disableAnimations", true)
+            app.put("navAutoHide", true)
+            app.go("settings")
+        }
+        val dock = compose.onNodeWithContentDescription("设置")
+        dock.assertIsSelected()
+        fun scroll(up: Boolean) {
+            compose.onNode(hasScrollToIndexAction()).performTouchInput {
+                if (up) swipeUp() else swipeDown()
+            }
+        }
+        scroll(true)
+        dock.assertDoesNotExist()
+        scroll(false)
+        dock.assertIsSelected()
+        compose.runOnIdle { app.put("navAutoHide", false) }
+        scroll(true)
+        dock.assertIsSelected()
+        capture("settings-compact")
+    }
+
+    @Test @Config(qualifiers = "w900dp-h600dp-land-mdpi")
+    fun wideLayoutAdaptsAndKeepsIndependentGraphs() {
+        val app = launch()
+        compose.runOnIdle {
+            app.put("language", "en")
+            app.put("mobileNavPlacement", "right")
+            app.put("mobileNavHideLabels", true)
+            app.put("fontSize", 22)
+            app.put("colorMode", "dark")
+            app.media.addAll(listOf(MediaItem("a", "a.mp4", "A.mp4", "video"), MediaItem("b", "b.mp4", "B.mp4", "video")))
+            app.activeId = "a"
+            val graph = JSONObject().put("nodes", JSONArray()).put("connections", JSONArray())
+            app.applyGraph(graph, listOf("a", "b"))
+            assertNotSame(app.media[0].graph, app.media[1].graph)
+            assertEquals("a", app.activeId)
+        }
+        compose.onNodeWithContentDescription("Projects").assertIsSelected()
+        compose.onNodeWithContentDescription("Queue").performClick().assertIsSelected()
+        capture("queue-wide")
+        compose.runOnIdle { app.back() }
+        compose.onNodeWithContentDescription("Projects").assertIsSelected()
+    }
+}

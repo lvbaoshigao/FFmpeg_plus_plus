@@ -1,0 +1,235 @@
+package com.ffmpegpp.ffmpegpp_gui
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import org.json.JSONObject
+
+@Composable
+internal fun EditorChoiceRow(options: Map<String, String>, value: String, choose: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { (id, label) ->
+            FilterChip(value == id, { choose(id) }, { Text(label) }, Modifier.heightIn(min = 48.dp))
+        }
+    }
+}
+
+@Composable
+private fun Search(s: EditorSession, query: String, change: (String) -> Unit) {
+    OutlinedTextField(query, change, Modifier.fillMaxWidth(), singleLine = true,
+        label = { Text(s.t("搜索名称、类型或 ID", "Search name, type or ID")) },
+        leadingIcon = { Icon(Icons.Default.Search, null) },
+        trailingIcon = { if (query.isNotEmpty()) IconButton({ change("") }) { Icon(Icons.Default.Clear, s.t("清空", "Clear")) } },
+    )
+}
+
+@Composable
+internal fun EditorToolbox(s: EditorSession) {
+    var query by remember { mutableStateOf("") }
+    var group by remember { mutableStateOf("all") }
+    val settings = s.app.settings
+    val recent = settings.optJSONArray("recentNodeTypes").editorStrings()
+    val favorites = settings.optJSONArray("favoriteNodeTypes").editorStrings()
+    val counts = settings.optJSONObject("nodeUsageCount")
+    var usage by remember { mutableStateOf(settings.optString("editorSort") == "usage") }
+    val groups = linkedMapOf(
+        "all" to s.t("全部", "All"), "favorite" to s.t("收藏", "Favorites"), "recent" to s.t("最近", "Recent"),
+        "generic" to s.t("通用", "General"), "control" to s.t("控制与逻辑", "Control & logic"),
+        "video" to s.t("视频", "Video"), "audio" to s.t("音频", "Audio"), "image" to s.t("图片", "Image"),
+        "container" to s.t("容器", "Container"), "plugin" to s.t("插件", "Plugins"),
+    )
+    val needle = query.trim()
+    val entries = s.catalog.entries.filter {
+        val matches = when (group) {
+            "all" -> true
+            "favorite" -> it.key in favorites
+            "recent" -> it.key in recent
+            else -> it.category == group
+        }
+        matches && listOf(it.zh, it.en, it.key).any { text -> text.contains(needle, ignoreCase = true) }
+    }.sortedWith(compareBy<EditorEntry> { if (group == "recent") recent.indexOf(it.key) else if (it.key in favorites) 0 else 1 }
+        .thenByDescending { if (usage) counts?.optLong(it.key) ?: 0 else 0 }.thenBy { it.en.lowercase() })
+    val dataEdges = s.graph.edges.filter { it.editorKind == "data" && !it.has("fromPort") && !it.has("toPort") }
+    val wire = s.edge?.takeIf { it in dataEdges } ?: dataEdges.singleOrNull { edge ->
+        s.insertAt == null && s.graph.node(edge.editorTo)?.editorType == "output" && when {
+            s.selected.size == 1 -> s.selected.single() == edge.editorFrom || s.selected.single() == edge.editorTo
+            s.selected.isEmpty() -> dataEdges.size == 1 && s.graph.node(edge.editorFrom)?.editorType == "start"
+            else -> false
+        }
+    }
+    var insert by remember { mutableStateOf(wire != null) }
+    val listLayout = settings.optString("nodeEditorElementLayout") == "list"
+    val list = rememberLazyListState()
+    LaunchedEffect(query, group, usage) { list.scrollToItem(0) }
+    LazyColumn(state = list, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            Panel {
+                Search(s, query) { query = it }
+                if (s.clipboard != null && s.insertAt != null) {
+                    TextButton({ s.paste(s.insertAt); s.panel = null }) { Text(s.t("粘贴到此处", "Paste here")) }
+                }
+                EditorChoiceRow(groups, group) { group = it }
+                ToggleRow(s.t("按使用次数排序", "Sort by frequency"), usage) {
+                    usage = it
+                    s.app.put("editorSort", if (it) "usage" else "name")
+                }
+                if (wire != null) ToggleRow(s.t("插入数据连线", "Insert into media wire"), insert,
+                    s.endpoint(wire.editorFrom) + " → " + s.endpoint(wire.editorTo)) { insert = it }
+            }
+        }
+        if (entries.isEmpty()) item { Text(s.t("没有匹配的节点，可更换类别或清空搜索", "No matches. Change category or clear the search.")) }
+        items(entries.chunked(if (listLayout) 1 else 2)) { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { entry ->
+                    val favorite = entry.key in favorites
+                    val add = { s.add(entry, if (insert && entry.category != "control") wire else null) }
+                    val star: @Composable () -> Unit = {
+                        IconButton({ s.favorite(entry.key) }) {
+                            Icon(if (favorite) Icons.Default.Star else Icons.Default.StarBorder,
+                                if (favorite) s.t("取消收藏", "Unfavorite") else s.t("收藏", "Favorite"),
+                                tint = if (favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    if (listLayout) SettingRow(s.t(entry.zh, entry.en), groups[entry.category] + " · " + entry.key, add) { star() }
+                    else Surface(onClick = add, modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Text(s.t(entry.zh, entry.en), Modifier.weight(1f).padding(start = 12.dp, top = 10.dp, bottom = 10.dp),
+                                style = MaterialTheme.typography.labelLarge)
+                            star()
+                        }
+                    }
+                }
+                if (!listLayout && row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+internal fun EditorSession.endpoint(id: String): String {
+    val index = graph.nodes.indexOfFirst { it.editorId == id }
+    return if (index < 0) id else "${index + 1}. ${title(graph.nodes[index])}"
+}
+
+@Composable
+internal fun EditorPreview(s: EditorSession, readOnly: Boolean = false) {
+    val graph = s.graph
+    var query by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf("nodes") }
+    val groups = linkedMapOf(
+        "nodes" to s.t("节点", "Nodes") + " (${graph.nodes.size})",
+        "edges" to s.t("连线", "Wires") + " (${graph.edges.size})",
+        "blocks" to s.t("逻辑块", "Blocks") + " (${graph.blocks.size})",
+        "json" to "JSON",
+    )
+    val list = when (category) {
+        "nodes" -> graph.nodes
+        "blocks" -> graph.blocks
+        "edges" -> graph.edges
+        else -> emptyList()
+    }
+    val failure = remember(graph, s.item.kind) { graphValidationError(graph.document(), s.item.kind) }
+    val visible = list.mapIndexedNotNull { index, row ->
+        val title = when (category) {
+            "nodes" -> s.title(row)
+            "blocks" -> s.blockName(row)
+            else -> s.endpoint(row.editorFrom) + " → " + s.endpoint(row.editorTo)
+        }
+        if (!title.contains(query.trim(), true) && !row.toString().contains(query.trim(), true)) null
+        else Triple(index, row, title)
+    }
+    val state = rememberLazyListState()
+    LaunchedEffect(query, category) { state.scrollToItem(0) }
+    LazyColumn(state = state, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            Panel {
+                Text(failure ?: s.t("图结构检查通过", "Graph structure is valid"),
+                    color = if (failure == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                EditorChoiceRow(groups, category) { category = it }
+                if (category != "json") Search(s, query) { query = it }
+            }
+        }
+        if (category == "json") item { EditorJson(graph.document()) }
+        else if (visible.isEmpty()) item { Text(s.t("没有匹配的项目", "No matching items")) }
+        itemsIndexed(visible) { _, (index, row, title) ->
+            var expanded by remember(category, row.editorId) { mutableStateOf(false) }
+            Panel {
+                val info = when (category) {
+                    "nodes" -> row.editorKey + " · " + s.t("${row.editorParams.length()} 项参数", "${row.editorParams.length()} parameters")
+                    "blocks" -> row.childIds.joinToString { s.endpoint(it) }
+                    else -> if (row.editorKind == "control") s.t("逻辑控制流", "Control flow") else s.t("媒体数据流", "Media flow")
+                }
+                SettingRow("${index + 1}. $title", info, { expanded = !expanded }) {
+                    Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, s.t("明细", "Details"))
+                }
+                if (expanded) EditorJson(row)
+                if (!readOnly) Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    TextButton({
+                        when (category) {
+                            "nodes" -> s.focus(row)
+                            "blocks" -> { s.pickBlock(row.editorId); s.view.lookAt(row.editorFrame(true).center) }
+                            else -> {
+                                s.pickEdge(row.editorId)
+                                s.graph.node(row.editorFrom)?.let { s.view.lookAt(it.editorFrame().center) }
+                            }
+                        }
+                        s.panel = null
+                    }) { Text(s.t("定位", "Locate")) }
+                    TextButton({
+                        when (category) {
+                            "nodes" -> { s.cancelMode(); s.select(row.editorId) }
+                            "blocks" -> s.pickBlock(row.editorId)
+                            else -> s.pickEdge(row.editorId)
+                        }
+                        s.panel = EditorPanel.Properties
+                    }) { Text(s.t("属性", "Properties")) }
+                    if (category == "nodes" && row.editorId !in graph.hidden) {
+                        TextButton({ s.selecting = true; s.select(row.editorId, true) }) {
+                            Text(if (row.editorId in s.selected) s.t("取消选择", "Deselect") else s.t("选中", "Select"))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun EditorJson(row: JSONObject) {
+    SelectionContainer {
+        Text(remember(row) { row.toString(2) }, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+    }
+}
+
+internal fun EditorSession.portTitle(port: EditorPort) = when (port) {
+    EditorPort.In -> t("媒体输入", "Media input")
+    EditorPort.Out -> t("媒体输出", "Media output")
+    EditorPort.Enable -> t("逻辑输入", "Control input")
+    EditorPort.Status -> t("逻辑输出", "Control output")
+}
+
+@Composable
+internal fun ConnectBrowser(s: EditorSession) {
+    val first = s.pending ?: return
+    val opposite = EditorPort.entries.first { it.input != first.port.input && it.kind == first.port.kind }
+    val all = s.graph.nodes.filter { it.editorId != first.id && s.ports.canUse(it, opposite) }
+    LazyColumn(contentPadding = PaddingValues(12.dp)) {
+        item { Text(s.endpoint(first.id) + " · " + s.portTitle(first.port), style = MaterialTheme.typography.titleMedium) }
+        if (all.isEmpty()) item { Text(s.t("请先添加有匹配端口的节点", "Add a node with a matching port first.")) }
+        items(all) { candidate ->
+            SettingRow(s.endpoint(candidate.editorId), s.portTitle(opposite), { s.portTap(WireEnd(candidate.editorId, opposite)) })
+        }
+    }
+}

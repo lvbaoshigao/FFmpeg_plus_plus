@@ -15,7 +15,8 @@ inline std::map<std::string, std::map<std::string, std::string>> GPU_ENCODERS = 
     {"Intel", {{"h264", "h264_qsv"}, {"h265", "hevc_qsv"}, {"av1", "av1_qsv"}}},
     // Android：内置 ffmpeg 以 --enable-mediacodec 构建，硬编走 NDK MediaCodec
     //（无需 JVM/Surface，buffer 模式输出标准 AnnexB → 由 ffmpeg 封装为 mp4）。
-    {"Android", {{"h264", "h264_mediacodec"}, {"h265", "hevc_mediacodec"}}},
+    {"Android", {{"h264", "h264_mediacodec"}, {"h265", "hevc_mediacodec"},
+                 {"vp8", "vp8_mediacodec"}, {"vp9", "vp9_mediacodec"}, {"av1", "av1_mediacodec"}}},
 };
 
 // ═══════════════════════════════════════════════

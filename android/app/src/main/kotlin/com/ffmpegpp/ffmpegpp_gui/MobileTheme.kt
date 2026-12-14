@@ -1,0 +1,161 @@
+package com.ffmpegpp.ffmpegpp_gui
+
+import android.graphics.BitmapFactory
+import android.graphics.Typeface
+import android.os.Build
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+internal enum class Appearance { Glass, Miuix, Material }
+internal val LocalStyle = staticCompositionLocalOf { Appearance.Glass }
+internal val LocalMobile = staticCompositionLocalOf<MobileApp> { error("MobileTheme is missing") }
+
+private fun themeColors(style: Appearance, dark: Boolean): ColorScheme {
+    val miuix = style == Appearance.Miuix
+    if (style == Appearance.Material) return if (dark) darkColorScheme() else lightColorScheme()
+    return if (dark) darkColorScheme(
+        primary = if (miuix) Color(0xFF8EB8FF) else Color(0xFFA9C4FF),
+        onPrimary = Color(0xFF09295B), primaryContainer = Color(0xFF243F70),
+        onPrimaryContainer = Color(0xFFE3EDFF), secondary = Color(0xFF89D7DA),
+        onSecondary = Color(0xFF00373B), background = if (miuix) Color.Black else Color(0xFF0C1321),
+        surface = if (miuix) Color(0xFF19191B) else Color(0xFF192235),
+        surfaceContainer = Color(0xFF232C3F), surfaceVariant = Color(0xFF2D3547),
+        onSurfaceVariant = Color(0xFFC4CDDF), outlineVariant = Color(0xFF424D61),
+        onSurface = Color(0xFFF0F3FC), onBackground = Color(0xFFF0F3FC),
+    ) else lightColorScheme(
+        primary = if (miuix) Color(0xFF0060D3) else Color(0xFF2353B6),
+        onPrimary = Color.White, primaryContainer = Color(0xFFDCE8FF),
+        onPrimaryContainer = Color(0xFF0C3474), secondary = Color(0xFF05666C),
+        onSecondary = Color.White, background = if (miuix) Color(0xFFF4F4F6) else Color(0xFFEDF3FD),
+        surface = Color.White, surfaceContainer = Color(0xFFF3F6FC),
+        surfaceVariant = Color(0xFFE5ECF6), onSurfaceVariant = Color(0xFF48556D),
+        outlineVariant = Color(0xFFC7D1E2), onSurface = Color(0xFF13213A), onBackground = Color(0xFF13213A),
+    )
+}
+
+internal fun contrastInk(color: Color): Color = if (color.luminance() > 0.179f) Color.Black else Color.White
+
+@Composable
+internal fun MobileTheme(app: MobileApp, content: @Composable () -> Unit) {
+    val prefs = app.settings
+    val dark = when (prefs.optString("colorMode")) {
+        "light" -> false
+        "dark" -> true
+        else -> isSystemInDarkTheme()
+    }
+    val style = when (prefs.optString("themeStyle")) {
+        "miuix" -> Appearance.Miuix
+        "material" -> Appearance.Material
+        else -> Appearance.Glass
+    }
+    val context = LocalContext.current
+    val dynamic = prefs.optBoolean("useDynamicColor")
+    val seed = prefs.optLong("themeColor", 0).toInt()
+    val custom = prefs.optBoolean("useThemeColor", seed != 0)
+    val colors = remember(context, style, dark, seed, dynamic, custom) {
+        val base = themeColors(style, dark)
+        if (dynamic && Build.VERSION.SDK_INT >= 31) {
+            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        } else if (custom && seed != 0) {
+            var color = Color(seed).copy(alpha = 1f)
+            // Accent text also appears directly on the page. Preserve legibility
+            // when a user chooses yellow in light mode or navy in dark mode.
+            val ink = if (dark) Color.White else Color.Black
+            repeat(12) {
+                if (if (dark) color.luminance() < .30f else color.luminance() > .15f) color = lerp(color, ink, .14f)
+            }
+            val container = lerp(base.surface, color, if (dark) .26f else .15f)
+            base.copy(primary = color, onPrimary = contrastInk(color), primaryContainer = container,
+                onPrimaryContainer = contrastInk(container))
+        } else base
+    }
+    val fontName = prefs.optString("fontFamily")
+    val family by produceState<FontFamily?>(null, fontName) {
+        value = withContext(Dispatchers.IO) {
+            if (fontName.isBlank()) null else runCatching {
+                if (File(fontName).isFile) FontFamily(Typeface.createFromFile(fontName))
+                else FontFamily(Typeface.create(fontName, Typeface.NORMAL))
+            }.getOrNull()
+        }
+    }
+    val weight = prefs.optInt("fontWeightIndex", 1).coerceIn(0, 4)
+    val type = remember(style, family, weight) {
+        val defaults = Typography()
+        fun TextStyle.styled(title: Boolean = false) = copy(
+            fontFamily = family ?: FontFamily.SansSerif,
+            fontWeight = FontWeight((300 + 100 * weight + if (title) 200 else 0).coerceAtMost(900)),
+        )
+        with(defaults) {
+            copy(displayLarge = displayLarge.styled(true), displayMedium = displayMedium.styled(true),
+                displaySmall = displaySmall.styled(true), headlineLarge = headlineLarge.styled(true),
+                headlineMedium = headlineMedium.styled(true), headlineSmall = headlineSmall.styled(true),
+                titleLarge = titleLarge.styled(true), titleMedium = titleMedium.styled(true),
+                titleSmall = titleSmall.styled(true), bodyLarge = bodyLarge.styled(),
+                bodyMedium = bodyMedium.styled(), bodySmall = bodySmall.styled(),
+                labelLarge = labelLarge.styled(), labelMedium = labelMedium.styled(), labelSmall = labelSmall.styled())
+        }
+    }
+    val density = LocalDensity.current
+    val zoom = prefs.optDouble("fontSize", 17.0).toFloat().coerceIn(12f, 28f) / 17f
+    val shapes = when (style) {
+        Appearance.Glass -> Shapes(small = RoundedCornerShape(14.dp), medium = RoundedCornerShape(20.dp), large = RoundedCornerShape(28.dp))
+        Appearance.Miuix -> Shapes(small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(20.dp))
+        Appearance.Material -> Shapes()
+    }
+    CompositionLocalProvider(LocalStyle provides style, LocalMobile provides app,
+        LocalDensity provides Density(density.density, density.fontScale * zoom)) {
+        MaterialTheme(colorScheme = colors, typography = type, shapes = shapes, content = content)
+    }
+}
+
+@Composable
+internal fun WorkspaceBackdrop(app: MobileApp, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val path = app.settings.optString("backgroundImage")
+    val wallpaper by produceState<ImageBitmap?>(null, path) {
+        value = null
+        if (path.isNotBlank()) value = withContext(Dispatchers.IO) {
+            runCatching {
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true; inSampleSize = 1 }
+                BitmapFactory.decodeFile(path, opts)
+                opts.inJustDecodeBounds = false
+                while (opts.outWidth.toLong() * opts.outHeight / opts.inSampleSize / opts.inSampleSize > 2_000_000)
+                    opts.inSampleSize *= 2
+                BitmapFactory.decodeFile(path, opts)?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    val prefs = app.settings
+    val end = prefs.optLong("themeColor2", -1L)
+    val gradient = end != -1L && prefs.optBoolean("useThemeColor", prefs.optLong("themeColor") != 0L) &&
+        !(Build.VERSION.SDK_INT >= 31 && prefs.optBoolean("useDynamicColor"))
+    val background = if (gradient || LocalStyle.current == Appearance.Glass) {
+        val accent = if (gradient) Color(end.toInt()).copy(alpha = 1f) else colors.secondary
+        Modifier.background(Brush.linearGradient(listOf(lerp(colors.background, colors.primary, .08f),
+            colors.background, lerp(colors.background, accent, if (gradient) .20f else .11f))))
+    } else Modifier.background(colors.background)
+    Box(modifier.fillMaxSize().then(background)) {
+        wallpaper?.let {
+            Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+                alpha = app.settings.optDouble("backgroundOpacity", .28).toFloat().coerceIn(0f, .72f))
+        }
+    }
+}

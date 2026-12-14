@@ -1,0 +1,11 @@
+/.gradle
+/captures/
+/local.properties
+.cxx/
+/build/
+/app/build/
+/.kotlin/
+key.properties
+**/*.keystore
+**/*.jks
+/app/src/main/jniLibs/

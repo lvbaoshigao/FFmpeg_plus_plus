@@ -13,7 +13,7 @@ BUILD="${FFMPEGPP_CACHE}"
 NDK="${NDK_HOME}"
 TOOLCHAIN=$NDK/toolchains/llvm/prebuilt/linux-x86_64
 SYSROOT=$TOOLCHAIN/sysroot
-PREFIX=$SYSROOT/usr/local          # 装在 sysroot 内，pkg-config/链接路径天然正确
+PREFIX=$BUILD/prefix  # Keep the shared NDK read-only; all .pc paths are absolute.
 API=26
 JOBS="${JOBS:-2}"
 
@@ -119,7 +119,7 @@ if [ ! -f "$PREFIX/lib/libx264.a" ] || [ ! -f "$X264_STAMP" ] ||
    [ "$(cat "$X264_STAMP" 2>/dev/null || true)" != "$X264_SOURCE_ID" ]; then
   fetch --sha256 "$X264_SHA256" x264.tar.gz \
     "https://code.videolan.org/videolan/x264/-/archive/$X264_COMMIT/x264-$X264_COMMIT.tar.gz" \
-    "https://github.com/mirror/x264/archive/$X264_COMMIT/x264-$X264_COMMIT.tar.gz"
+    "https://codeload.github.com/mirror/x264/tar.gz/$X264_COMMIT"
   rm -rf x264 && mkdir x264 && tar xf x264.tar.gz -C x264 --strip-components=1
   cd x264
   log "building x264"
@@ -339,7 +339,7 @@ if [ ! -f $PREFIX/bin/ffmpeg ] || ! _ffmpeg_dist_ok; then
   # pkg-config：libs 装在 sysroot 内，PCFILES 用 sysroot 前缀解析
   export PKG_CONFIG=/usr/bin/pkg-config
   export PKG_CONFIG_LIBDIR=$PREFIX/lib/pkgconfig
-  export PKG_CONFIG_SYSROOT_DIR=$SYSROOT
+  export PKG_CONFIG_SYSROOT_DIR=
   # ── 缓存产物预检：binwrap 报 "cached" 不代表库真的躺在 PREFIX 里 ──
   # 直接把 lame.pc 的 Version/Cflags/Libs 打到控制台，configure 一旦报
   # "libmp3lame >= 3.98.3 not found"，无需翻 config.log 就能对出根因
@@ -462,7 +462,7 @@ fi
 # ── 6. 拷贝 ffmpeg/ffprobe 为 dist 产物。
 #    动态 PIE（ET_DYN，带 PT_INTERP → /system/bin/linker64）二进制会被 Android
 #    安装器解压到 nativeLibraryDir（可执行上下文），再由 build_apk.sh 转存到
-#    jniLibs，Dart 侧直接 exec nativeLibraryDir/libffmpeg.so 与 libffprobe.so。──
+#    jniLibs，Android 侧直接 exec nativeLibraryDir/libffmpeg.so 与 libffprobe.so。──
 cp -f $PREFIX/bin/ffmpeg  $BUILD/dist/libffmpeg.so
 cp -f $PREFIX/bin/ffprobe $BUILD/dist/libffprobe.so
 
@@ -530,7 +530,7 @@ else
       -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake \
       -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-${API} \
       -DCMAKE_BUILD_TYPE=Release \
-      -DFFMPEGPP_ENABLE_PLUGINS=ON \
+      -DFFMPEGPP_ENABLE_PLUGINS=ON -DANDROID_STL=c++_static \
       > $BUILD/server_cpp_cmake.log 2>&1 || { tail -30 $BUILD/server_cpp_cmake.log; exit 1; }
   cmake --build $BUILD/server_cpp_build -j$JOBS > $BUILD/server_cpp_make.log 2>&1 \
       || { tail -30 $BUILD/server_cpp_make.log; exit 1; }

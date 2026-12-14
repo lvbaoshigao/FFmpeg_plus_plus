@@ -1,0 +1,360 @@
+package com.ffmpegpp.ffmpegpp_gui
+
+import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
+import androidx.compose.material.icons.automirrored.rounded.ViewSidebar
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+
+@Composable
+fun SettingsPage(app: MobileApp) {
+    var selected by rememberSaveable { mutableStateOf("") }
+    var search by rememberSaveable { mutableStateOf("") }
+    val page = settingDestinations.find { it.id == selected }
+    val focus = LocalFocusManager.current
+    val list = rememberLazyListState()
+    val results = rememberLazyListState()
+    val query = remember(search) { SettingsQuery(search) }
+    val catalog = remember(app.zh) { settingDestinations.map { it.searchItem(app.zh) } }
+    // The first hit of each section is its strongest. Keep the rest of that section beside it.
+    val matches = remember(query, catalog) {
+        filterSettingItems(query, catalog).groupBy { it.section }.values.flatten()
+    }
+    fun back() {
+        focus.clearFocus()
+        if (selected.isNotBlank()) selected = "" else search = ""
+    }
+    fun open(id: String) {
+        focus.clearFocus()
+        when (id) {
+            "ai", "logs", "crash" -> app.go(id)
+            "shortcuts" -> app.go("keys")
+            else -> selected = id
+        }
+    }
+    BackHandler(enabled = page != null || search.isNotEmpty(), onBack = ::back)
+    Column(Modifier.fillMaxSize().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (page != null) {
+            PageHeader(app.t(page.zh, page.en), onBack = ::back)
+            key(page.id) {
+                LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxWidth().weight(1f), contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    item(page.id) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { SettingsDetail(app, page.id) }
+                    }
+                }
+            }
+        } else {
+            PageHeader(app.t("设置", "Settings"))
+            OutlinedTextField(search, { value ->
+                search = value.take(128)
+                results.requestScrollToItem(0)
+            }, modifier = Modifier.widthIn(max = 800.dp).fillMaxWidth().padding(horizontal = 16.dp),
+                shape = MaterialTheme.shapes.medium, singleLine = true,
+                label = { Text(app.t("搜索设置", "Search settings")) },
+                leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                trailingIcon = { if (search.isNotEmpty()) IconButton(onClick = { search = "" }) {
+                    Icon(Icons.Rounded.Close, app.t("清除搜索", "Clear search"))
+                } }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }))
+            LazyColumn(Modifier.widthIn(max = 800.dp).fillMaxWidth().weight(1f),
+                state = if (query.empty) list else results, contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (query.empty) {
+                    items(SettingsGroup.entries, key = { it.name }) { group ->
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(app.t(group.zh, group.en), Modifier.padding(horizontal = 8.dp).semantics { heading() },
+                                color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
+                            Panel {
+                                settingDestinations.filter { it.group == group }.forEachIndexed { index, entry ->
+                                    if (index != 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    DestinationRow(app, entry, query, null) { open(entry.id) }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    item("count") {
+                        Text(if (matches.isEmpty()) app.t("没有匹配的设置，试试“通知”或“壁纸”。", "No settings found. Try notifications or wallpaper.")
+                            else matches.size.toString() + app.t(" 个结果", " results"),
+                            Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    items(matches, key = { it.id }) { match ->
+                        val entry = settingDestinations.first { it.id == match.id }
+                        Panel { DestinationRow(app, entry, query, match) { open(match.id) } }
+                    }
+                    if (matches.isEmpty()) item {
+                        TextButton(onClick = { search = "" }) { Text(app.t("清除搜索", "Clear search")) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DestinationRow(app: MobileApp, entry: SettingDestination, query: SettingsQuery,
+                           match: SettingSearchItem?, open: () -> Unit) {
+    val icon = when (entry.id) {
+        "language" -> Icons.Rounded.Translate
+        "theme" -> Icons.Rounded.Palette
+        "icon_packs" -> Icons.Rounded.Widgets
+        "background" -> Icons.Rounded.Wallpaper
+        "font" -> Icons.Rounded.TextFields
+        "surfaceStyle" -> Icons.Rounded.Animation
+        "navigationStyle" -> Icons.AutoMirrored.Rounded.ViewSidebar
+        "nodeEditorStyle" -> Icons.Rounded.AccountTree
+        "output" -> Icons.Rounded.FolderOpen
+        "tasks" -> Icons.Rounded.Notifications
+        "logs" -> Icons.AutoMirrored.Rounded.ReceiptLong
+        "crash" -> Icons.Rounded.Warning
+        "shortcuts" -> Icons.Rounded.Keyboard
+        "ai" -> Icons.Rounded.AutoAwesome
+        "updateSource" -> Icons.Rounded.SystemUpdate
+        "predictiveBack" -> Icons.Rounded.Swipe
+        "display" -> Icons.Rounded.DisplaySettings
+        "preload" -> Icons.Rounded.ShutterSpeed
+        "debug" -> Icons.Rounded.BugReport
+        "nodeUsage" -> Icons.Rounded.BarChart
+        "cache" -> Icons.Rounded.CleaningServices
+        "plugins" -> Icons.Rounded.Extension
+        else -> Icons.Rounded.Info
+    }
+    val colors = MaterialTheme.colorScheme
+    val mark = SpanStyle(background = colors.primaryContainer, color = colors.onPrimaryContainer, fontWeight = FontWeight.Bold)
+    fun highlight(text: String): AnnotatedString = buildAnnotatedString {
+        append(text)
+        if (match != null) for (range in query.highlights(text)) addStyle(mark, range.first, range.last + 1)
+    }
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = open).padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = colors.primary)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (match != null) Text(highlight(app.t(entry.group.zh, entry.group.en)),
+                style = MaterialTheme.typography.labelMedium, color = colors.primary)
+            Text(highlight(app.t(entry.zh, entry.en)), style = MaterialTheme.typography.bodyLarge)
+            val hint = match?.summary ?: when (entry.id) {
+                "about" -> BuildConfig.VERSION_NAME
+                "language" -> when (app.settings.optString("language", "zh")) {
+                    "zh" -> "简体中文"
+                    "en" -> "English"
+                    "system", "auto" -> app.t("跟随系统", "Follow system")
+                    else -> app.settings.optString("language").substringAfter(':')
+                }
+                else -> app.t(entry.summaryZh, entry.summaryEn)
+            }
+            Text(highlight(hint), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            if (match != null) {
+                val evidence = query.evidence(match)
+                if (evidence.isNotEmpty()) Text(highlight(evidence.joinToString(" · ")), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        Icon(Icons.Rounded.ChevronRight, null, tint = colors.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun SettingsDetail(app: MobileApp, id: String) {
+    when (id) {
+        "language" -> Panel {
+            if (app.settings.optBoolean("pluginsEnabled")) PluginAppearanceRows(app) else {
+                ChoiceSetting(app, "language", app.t("界面语言", "Interface language"), "zh", listOf(
+                    "system" to app.t("跟随系统", "Follow system"), "zh" to "简体中文", "en" to "English"))
+                PluginAccess(app)
+            }
+        }
+        "theme" -> ThemeSettings(app)
+        "icon_packs" -> Panel {
+            PluginAccess(app)
+            PluginAppearanceRows(app)
+        }
+        "background" -> WallpaperSettings(app)
+        "font" -> TypefaceSettings(app)
+        "surfaceStyle" -> Panel {
+            SwitchSetting(app, "disableAnimations", app.t("关闭所有动画效果", "Disable animations"),
+                hint = app.t("减少导航和页面转场动效，保留外观设置。", "Reduce navigation and transition effects while keeping appearance settings."))
+        }
+        "navigationStyle" -> NavigationSettings(app)
+        "nodeEditorStyle" -> EditorSettings(app)
+        "output" -> {
+            SettingDirectory(app, "defaultOutputDir", app.t("默认输出目录", "Default output folder"), File(app.context.filesDir, "outputs").path)
+            SettingDirectory(app, "intermediateDir", app.t("中间文件目录", "Intermediate files"), app.context.cacheDir.path)
+        }
+        "tasks" -> {
+            Panel {
+                val numbers = (1..8).map { it to it.toString() }
+                ChoiceSetting(app, "maxConcurrentTasks", app.t("同时启用任务数", "Concurrent tasks"), 1,
+                    numbers + (0 to app.t("自动（最多 2 个）", "Auto (up to 2)")),
+                    app.t("并发越高，内存与耗电量可能越大。", "Higher concurrency can use more memory and battery."))
+                ChoiceSetting(app, "probeThreads", app.t("解析线程数", "Probe threads"), 1, numbers,
+                    app.t("批量导入时同时解析的文件数。", "Number of files examined at once during import."))
+            }
+            NotificationSettings(app)
+        }
+        "updateSource" -> UpdateSettings(app)
+        "predictiveBack" -> Panel {
+            SwitchSetting(app, "predictiveBack", app.t("预测式返回", "Predictive back"), true,
+                app.t("在支持的系统上跟随手势预览返回，关闭动画后不显示预览。",
+                    "Preview back gestures on supported systems. Disabled when animations are off."))
+        }
+        "display" -> Panel {
+            SwitchSetting(app, "highRefreshRate", app.t("高刷新率", "High refresh rate"), true,
+                app.t("请求当前分辨率支持的最高刷新率。关闭后由系统决定。",
+                    "Request the highest rate at the current resolution. Turn off to let Android decide."))
+            val view = LocalView.current
+            val rate = remember(view) {
+                runCatching {
+                    val display = view.display ?: return@runCatching null
+                    val mode = display.mode
+                    display.supportedModes.filter {
+                        it.physicalWidth == mode.physicalWidth && it.physicalHeight == mode.physicalHeight
+                    }.maxOfOrNull { it.refreshRate }
+                }.getOrNull()
+            }
+            SettingRow(app.t("当前分辨率最高刷新率", "Maximum refresh rate at this resolution"),
+                refreshRateLabel(rate) ?: app.t("无法读取屏幕刷新率", "Refresh rate unavailable"))
+        }
+        "preload" -> Panel {
+            SwitchSetting(app, "noPreload", app.t("关闭预加载", "Disable preloading"),
+                hint = app.t("下次启动时按需加载模块，可减少启动开销。", "Load modules on demand next launch to reduce startup work."))
+        }
+        "debug" -> {
+            Panel {
+                SwitchSetting(app, "debugMode", app.t("调试模式", "Debug mode"))
+                var confirmVerbose by rememberSaveable { mutableStateOf(false) }
+                ToggleRow(app.t("非常详细的日志", "Very verbose logs"), app.settings.optBoolean("veryVerboseLogs"),
+                    app.t("记录操作和后端调用，分享日志前请检查隐私信息。", "Trace operations and backend calls. Review logs before sharing.")) {
+                    if (it) confirmVerbose = true else app.put("veryVerboseLogs", false)
+                }
+                if (confirmVerbose) ConfirmDialog(app.t("开启非常详细的日志？", "Enable very verbose logs?"),
+                    app.t("记录底层操作会增加资源开销和日志体积。建议仅在调试时开启。",
+                        "Tracing low-level operations increases resource usage and log size. Enable only while debugging."),
+                    { confirmVerbose = false }) {
+                    app.put("veryVerboseLogs", true)
+                    confirmVerbose = false
+                }
+                SwitchSetting(app, "saveLogs", app.t("保存日志到文件", "Save logs to disk"))
+                SettingRow(app.t("查看日志", "Open logs"), onClick = { app.go("logs") })
+                SettingRow(app.t("崩溃报告", "Crash report"), onClick = { app.go("crash") })
+            }
+            if (app.settings.optBoolean("saveLogs")) {
+                SettingDirectory(app, "logSavePath", app.t("日志保存目录", "Log folder"), File(app.context.filesDir, "logs").path)
+            }
+        }
+        "nodeUsage" -> NodeUsageSettings(app)
+        "cache" -> StorageCleanup(app)
+        "plugins" -> Panel {
+            PluginAccess(app)
+            if (app.settings.optBoolean("pluginsEnabled")) {
+                SettingRow(app.t("管理插件", "Manage plugins"), onClick = { app.go("plugins") })
+                SettingRow(app.t("插件市场", "Plugin marketplace"), onClick = { app.go("market") })
+            }
+        }
+        "about" -> AboutSettings(app)
+    }
+}
+
+@Composable
+private fun PluginAccess(app: MobileApp) {
+    SwitchSetting(app, "pluginsEnabled", app.t("启用插件", "Enable plugins"),
+        hint = app.t("启用后可管理扩展、语言和图标包。请只安装可信来源的插件。",
+            "Manage extensions, languages and icon packs. Only install trusted plugins."))
+}
+
+@Composable
+private fun NodeUsageSettings(app: MobileApp) {
+    val counts = app.settings.optJSONObject("nodeUsageCount")
+    val records = remember(counts) {
+        counts?.keys()?.asSequence()?.map { it to counts.optLong(it) }?.filter { it.second > 0 }
+            ?.sortedByDescending { it.second }?.toList().orEmpty()
+    }
+    val names = remember(app.zh) { nodeCatalog().associate { it.type to app.t(it.zh, it.en) } }
+    var confirm by rememberSaveable { mutableStateOf(false) }
+    Panel {
+        Text(app.t("用于节点选择器的常用排序。清除后保留收藏和最近使用。",
+            "Used to rank frequently added nodes. Reset keeps favorites and recent nodes."))
+        if (records.isEmpty()) Text(app.t("暂无使用记录", "No usage recorded"))
+        else {
+            TextButton(onClick = { confirm = true }) { Text(app.t("清除节点使用频次", "Reset usage counts")) }
+            records.forEach { (type, count) -> SettingRow(names[type] ?: type) { Text(count.toString()) } }
+        }
+    }
+    if (confirm) ConfirmDialog(app.t("清除节点使用频次", "Reset usage counts"),
+        app.t("此操作无法撤销。", "This cannot be undone."), { confirm = false }) {
+        app.put("nodeUsageCount", JSONObject())
+        confirm = false
+    }
+}
+
+@Composable
+private fun UpdateSettings(app: MobileApp) {
+    Panel {
+        ChoiceSetting(app, "updateSource", app.t("更新源", "Update source"), "automatic", listOf(
+            "automatic" to app.t("自动", "Automatic"), "github" to "GitHub", "lanzou" to app.t("蓝奏云", "Lanzou")),
+            app.t("自动模式优先使用蓝奏云，失败时切换到 GitHub。", "Automatic tries GitHub first, then Lanzou if unavailable."))
+        SwitchSetting(app, "receiveBetaUpdates", app.t("接收测试版更新", "Include prereleases"),
+            hint = app.t("包含功能尚在测试中的版本。", "Include versions still being tested."))
+        SwitchSetting(app, "autoCheckUpdate", app.t("启动时检查更新", "Check for updates on startup"), true)
+        Button(onClick = { checkUpdates(app, false) }) { Text(app.t("检查更新", "Check for updates")) }
+    }
+}
+
+@Composable
+private fun AboutSettings(app: MobileApp) {
+    var sponsor by rememberSaveable { mutableStateOf(false) }
+    val icon by produceState<ImageBitmap?>(null, app) {
+        value = withContext(Dispatchers.IO) { runCatching {
+            app.context.assets.open("about/app-icon.png").use { BitmapFactory.decodeStream(it)?.asImageBitmap() }
+        }.getOrNull() }
+    }
+    Panel {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            icon?.let { Image(it, null, Modifier.size(76.dp).clip(MaterialTheme.shapes.medium)) }
+            Text("FFmpeg++", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
+            Text(BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")")
+        }
+        SettingRow(app.t("检查更新", "Check for updates"), onClick = { checkUpdates(app, false) }) {
+            Icon(Icons.Rounded.SystemUpdate, null)
+        }
+        SettingRow(app.t("发布页", "Releases"), "GitHub", { app.openUrl("$REPOSITORY_WEB/releases") })
+    }
+    Panel {
+        SettingRow("GitHub", "lvbaoshigao/FFmpeg_plus_plus", { app.openUrl(REPOSITORY_WEB) })
+        SettingRow(app.t("作者博客", "Author's blog"), "blog-clstone.netlify.app", { app.openUrl("https://blog-clstone.netlify.app/") })
+        SettingRow(app.t("赞助项目", "Sponsor the project"), onClick = { sponsor = true })
+        SettingRow(app.t("鸣谢与开源许可", "Credits and licenses"), onClick = { app.go("credits") })
+        SettingRow(app.t("广告", "Ads"), onClick = { app.go("ads") })
+    }
+    if (sponsor) SponsorDialog(app) { sponsor = false }
+}

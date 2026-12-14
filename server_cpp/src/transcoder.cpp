@@ -41,6 +41,8 @@ static std::string resolvePixFmt(const std::string& encoder, const std::string& 
         return is10bit ? "p010le" : "nv12";
     }
 
+    if (encoder == "libx264rgb") return "rgb24";
+
     // H.264 不支持 10-bit，强制降级
     if (codec_key == "h264" || encoder.find("264") != std::string::npos) {
         return "yuv420p";
@@ -95,6 +97,7 @@ std::string resolveEncoder(const std::string& gpu, const std::string& codec_key)
         "libx265", "hevc_amf", "hevc_nvenc", "hevc_qsv", "hevc_mediacodec",
         "libaom-av1", "av1_amf", "av1_nvenc", "av1_qsv",
         "libvpx-vp9", "mpeg4", "prores_ks", "ffv1",
+        "libx264rgb", "vp8_mediacodec", "vp9_mediacodec", "av1_mediacodec",
         "aac", "libmp3lame", "libopus", "flac", "libfdk_aac",
     };
     for (auto& v : valid) {
@@ -155,7 +158,8 @@ std::vector<std::string> buildEncodingParams(const json& options, const std::str
                 throw std::runtime_error("不支持的像素格式: " + pf);
             params.push_back("-pix_fmt");
             params.push_back(pf);
-        } else if (!input_pix_fmt.empty() && encoder != "copy") {
+        } else if (encoder != "copy" && (!input_pix_fmt.empty() || encoder == "libx264rgb" ||
+                   encoder.find("mediacodec") != std::string::npos)) {
             std::string out_fmt = resolvePixFmt(encoder, video_codec, input_pix_fmt);
             params.push_back("-pix_fmt");
             params.push_back(out_fmt);

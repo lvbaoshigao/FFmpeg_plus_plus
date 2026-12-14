@@ -1,0 +1,335 @@
+package com.ffmpegpp.ffmpegpp_gui
+
+import android.content.pm.ActivityInfo
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+
+/** Retain history through Activity recreation only. Never keep Activity or Dialog references here. */
+internal class EditorOwner : ViewModel() {
+    var retained: EditorSession? = null
+    var originalOrientation: Int? = null
+}
+
+@Composable
+private fun rememberEditor(app: MobileApp, item: MediaItem, template: Boolean): EditorSession {
+    val activity = LocalActivity.current as? ComponentActivity
+    val owner = remember(activity) { activity?.let { ViewModelProvider(it)[EditorOwner::class.java] } }
+    val session = remember(item.id, template, owner) {
+        owner?.retained?.takeIf { it.item.id == item.id && it.template == template && it.app === app }
+            ?: EditorSession(app, item, template, !template && app.media.none { it.id == item.id },
+                EditorCatalog(nodeCatalog() + app.plugins.nodes()))
+    }
+    val landscape = app.settings.optBoolean("useNodeEditorLandscape", false)
+    DisposableEffect(activity, session) {
+        if (owner != null && activity != null && owner.originalOrientation == null)
+            owner.originalOrientation = activity.requestedOrientation
+        onDispose {
+            if (owner != null && activity != null) {
+                if (activity.isChangingConfigurations) owner.retained = session
+                else {
+                    owner.retained = null
+                    owner.originalOrientation?.let { activity.requestedOrientation = it }
+                    owner.originalOrientation = null
+                }
+            }
+        }
+    }
+    LaunchedEffect(activity, landscape) {
+        if (activity != null) {
+            val requested = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                else owner?.originalOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            if (activity.requestedOrientation != requested) activity.requestedOrientation = requested
+        }
+    }
+    return session
+}
+
+@Composable
+fun EditorPage(app: MobileApp) {
+    val template = app.library.editingTemplate
+    val item = template ?: app.active
+    if (item == null) {
+        Column {
+            PageHeader(app.t("节点编辑器", "Node editor"), null, app::back)
+            Panel(Modifier.padding(16.dp)) {
+                Text(app.t("导入媒体或在配置库中创建工作流。", "Import media or create a workflow in your library."))
+                Button({ app.go("project") }) { Text(app.t("打开项目", "Open project")) }
+                TextButton({ app.go("library") }) { Text(app.t("配置库", "Library")) }
+            }
+        }
+        return
+    }
+    val s = rememberEditor(app, item, template != null)
+    if (item.graph.has("_fppx3_read_only") && item.graph.opt("_fppx3_read_only") != false) {
+        Column(Modifier.fillMaxSize()) {
+            PageHeader(s.t("只读图预览", "Read-only preview"), item.name,
+                { if (s.template) app.library.closeTemplate() else app.back() })
+            EditorPreview(s, readOnly = true)
+        }
+        return
+    }
+    DisposableEffect(s) {
+        app.mcp.editor = s
+        onDispose { if (app.mcp.editor === s) app.mcp.editor = null }
+    }
+    val draft = rememberEditorDraft(s)
+    fun back() {
+        when {
+            s.panel != null -> s.panel = null
+            s.selecting || s.pending != null || s.probe -> s.cancelMode()
+            s.template -> app.library.closeTemplate()
+            else -> app.back()
+        }
+    }
+    BackHandler { back() }
+    val toolbarScale = app.settings.editorScale("editorToolbarScale")
+    Column(Modifier.fillMaxSize().editorKeys(s)) {
+        PageHeader(if (s.template) s.t("编辑配置", "Edit preset") else s.t("节点编辑器", "Node editor"),
+            if (s.batch) s.t("批量编辑 ${s.targets.size} 个文件", "Editing ${s.targets.size} files") else item.name,
+            ::back) {
+            ActionIcon(Icons.AutoMirrored.Filled.Undo, s.t("撤销", "Undo"), s.canUndo, s::undo, toolbarScale)
+            ActionIcon(Icons.AutoMirrored.Filled.Redo, s.t("重做", "Redo"), s.canRedo, s::redo, toolbarScale)
+            ActionIcon(Icons.Default.MoreVert, s.t("更多操作", "More actions"), click = { s.panel = EditorPanel.Options }, scale = toolbarScale)
+        }
+        EditorCanvas(s, Modifier.fillMaxWidth().weight(1f))
+        EditorBar(s)
+    }
+    when (val panel = s.panel) {
+        null -> Unit
+        EditorPanel.Save -> TextEntryDialog(s.t("另存到配置库", "Save copy to library"),
+            s.item.name.substringBeforeLast('.'), { s.panel = null }) { name ->
+            s.app.library.save(name, s.graph.document(), item.kind)
+            s.panel = null
+        }
+        EditorPanel.Reset -> ConfirmDialog(s.t("重置节点图？", "Reset graph?"),
+            s.t("恢复源文件和输出节点，可撤销。", "Restore source and output nodes. You can undo this."), { s.panel = null }) {
+            val document = s.graph.document().apply { remove("nodes"); remove("connections"); remove("logicBlocks") }
+            s.restore(EditorGraph.open(document, if (s.template) "" else s.item.kind).document())
+            s.panel = null
+        }
+        EditorPanel.Delete -> ConfirmDialog(s.t("确认移除", "Confirm removal"), when {
+            s.edge != null -> s.t("断开这条连线？", "Disconnect this wire?")
+            s.block != null -> s.t("解散逻辑块？块内节点将保留。", "Dissolve this block and keep its nodes?")
+            else -> s.t("删除 ${s.selected.size} 个节点及关联连线？", "Delete ${s.selected.size} nodes and their connections?")
+        }, { s.panel = null }, s::deleteSelection)
+        EditorPanel.Recovery -> AlertDialog(onDismissRequest = { s.panel = null },
+            title = { Text(s.t("检测到另一份草稿", "Another draft is available")) },
+            text = { Text(s.t("草稿与当前配置不同。恢复会替换编辑器中的图，可撤销。", "The draft differs from the current graph. You can undo a restore.")) },
+            confirmButton = { TextButton({
+                s.recovery?.let { s.restore(it) }
+                s.recovery = null
+                s.panel = null
+            }) { Text(s.t("恢复草稿", "Restore draft")) } },
+            dismissButton = { TextButton({ draft.discard(); s.panel = null }) { Text(s.t("保留当前图", "Keep current")) } })
+        else -> EditorDialog(s, panel, draft)
+    }
+}
+
+@Composable
+private fun ActionIcon(icon: ImageVector, label: String, enabled: Boolean = true, click: () -> Unit, scale: Float) {
+    IconButton(click, Modifier.size(maxOf(48f, 36f * scale).dp), enabled = enabled) { Icon(icon, label, Modifier.size((24f * scale).dp)) }
+}
+
+@Composable
+private fun ActionIcon(icon: ImageVector, label: String, enabled: Boolean = true, click: () -> Unit) {
+    ActionIcon(icon, label, enabled, click, 1f)
+}
+
+@Composable
+private fun EditorBar(s: EditorSession) {
+    val zoomScale = s.app.settings.editorScale("editorZoomScale")
+    val selection = s.selected
+    val pending = s.pending
+    val block = s.block
+    val edge = s.edge
+    val summary = when {
+        pending != null -> s.t("点按另一端，或从列表选择", "Tap the other port or choose from the list")
+        s.blockType.isNotEmpty() -> s.t("框选或点选处理节点后确认", "Select processing nodes, then confirm")
+        s.selecting -> s.t("已选 ${selection.size} 个节点", "${selection.size} selected")
+        block != null -> s.blockName(block)
+        edge != null -> s.endpoint(edge.editorFrom) + " → " + s.endpoint(edge.editorTo)
+        s.node != null -> s.title(requireNotNull(s.node))
+        selection.isNotEmpty() -> s.t("已选 ${selection.size} 个节点", "${selection.size} selected")
+        s.probe -> s.t("点击节点探测信号和参数", "Tap a node to inspect its signal and parameters")
+        else -> null
+    }
+    Surface(tonalElevation = 2.dp) {
+        Column(Modifier.fillMaxWidth()) {
+            if (summary != null) Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(summary, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (pending != null) TextButton({ s.panel = EditorPanel.Connect }) { Text(s.t("选端口", "Ports")) }
+                if (s.blockType.isNotEmpty()) TextButton(s::finishBlock, enabled = selection.isNotEmpty()) { Text(s.t("确认", "Confirm")) }
+                if (s.node != null || block != null || edge != null)
+                    ActionIcon(Icons.Default.Tune, s.t("属性", "Properties")) { s.panel = EditorPanel.Properties }
+                ActionIcon(Icons.Default.Close, s.t("取消选择", "Deselect")) { s.cancelMode() }
+            }
+            key(s.hasSelection, s.selecting) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    FilledIconButton({ s.tools() }, Modifier.size(48.dp)) { Icon(Icons.Default.Add, s.t("添加节点", "Add node")) }
+                    if (selection.isNotEmpty() || s.selecting) {
+                        ActionIcon(Icons.Default.SelectAll, s.t("全选", "Select all")) { s.selectAll() }
+                        if (!s.selecting) ActionIcon(Icons.Default.Checklist, s.t("多选", "Multi-select")) { s.selecting = true }
+                        ActionIcon(Icons.Default.ContentCopy, s.t("复制", "Copy"), selection.isNotEmpty(), s::copySelected)
+                        if (selection.size >= 2) ActionIcon(Icons.AutoMirrored.Filled.FormatAlignLeft, s.t("对齐", "Align")) { s.panel = EditorPanel.Align }
+                    }
+                    if (s.clipboard != null) ActionIcon(Icons.Default.ContentPaste, s.t("粘贴", "Paste")) { s.paste() }
+                    if (s.hasSelection) ActionIcon(Icons.Default.DeleteOutline, s.t("移除", "Remove")) { s.panel = EditorPanel.Delete }
+                    if (!s.hasSelection && !s.selecting) {
+                        ActionIcon(Icons.Default.Checklist, s.t("框选或多选", "Box or multi-select")) { s.selecting = true }
+                        ActionIcon(Icons.Default.AccountTree, s.t("预览节点图", "Graph preview")) { s.panel = EditorPanel.Preview }
+                    }
+                    ActionIcon(Icons.Default.Remove, s.t("缩小", "Zoom out"), click = { s.view.transform(s.view.center, 1 / 1.25f) }, scale = zoomScale)
+                    TextButton({ s.view.fit(s.graph, s.hideLogic) }) { Text("${(s.view.zoom * 100).toInt()}%") }
+                    ActionIcon(Icons.Default.ZoomIn, s.t("放大", "Zoom in"), click = { s.view.transform(s.view.center, 1.25f) }, scale = zoomScale)
+                    ActionIcon(Icons.Default.FitScreen, s.t("适应屏幕", "Fit screen"), click = { s.view.fit(s.graph, s.hideLogic) }, scale = zoomScale)
+                    ActionIcon(Icons.Default.AutoFixHigh, s.t("自动布局", "Arrange")) { s.arrangeGraph() }
+                }
+            }
+        }
+    }
+}
+
+private fun EditorSession.arrangeGraph() {
+    edit { arrange() }
+    view.fit(graph, hideLogic)
+    panel = null
+}
+
+@Composable
+private fun EditorDialog(s: EditorSession, panel: EditorPanel, draft: EditorDraft) {
+    val heading = when (panel) {
+        EditorPanel.Tools -> s.t("添加节点", "Add node")
+        EditorPanel.Preview -> s.t("节点图预览", "Graph preview")
+        EditorPanel.Properties -> s.t("属性", "Properties")
+        EditorPanel.Connect -> s.t("选择连线端口", "Choose a port")
+        EditorPanel.Align -> s.t("对齐和分布", "Align and distribute")
+        else -> s.t("编辑器操作", "Editor actions")
+    }
+    fun close() {
+        if (panel == EditorPanel.Connect) s.pending = null
+        s.panel = null
+    }
+    Dialog(::close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.safeDrawingPadding().imePadding().padding(8.dp).widthIn(max = 620.dp).fillMaxWidth().fillMaxHeight(.94f),
+            shape = MaterialTheme.shapes.large) {
+            Column {
+                PageHeader(heading, null, ::close)
+                Box(Modifier.fillMaxWidth().weight(1f)) {
+                    when (panel) {
+                        EditorPanel.Tools -> EditorToolbox(s)
+                        EditorPanel.Preview -> EditorPreview(s)
+                        EditorPanel.Connect -> ConnectBrowser(s)
+                        EditorPanel.Align -> AlignPanel(s)
+                        EditorPanel.Properties -> EditorProperties(s)
+                        else -> EditorOptions(s, draft)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlignPanel(s: EditorSession) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp)) {
+        Panel {
+            listOf(
+                Triple("x", "min", s.t("靠左对齐", "Align left")), Triple("x", "center", s.t("水平居中", "Align horizontal centers")),
+                Triple("x", "max", s.t("靠右对齐", "Align right")), Triple("y", "min", s.t("顶部对齐", "Align top")),
+                Triple("y", "center", s.t("垂直居中", "Align vertical centers")), Triple("y", "max", s.t("底部对齐", "Align bottom")),
+                Triple("x", "space", s.t("水平等距", "Distribute horizontally")), Triple("y", "space", s.t("垂直等距", "Distribute vertically")),
+            ).forEach { (axis, mode, label) ->
+                if (mode != "space" || s.selected.size >= 3) SettingRow(label, null, {
+                    s.edit { align(s.selected, axis, mode) }
+                    s.panel = null
+                })
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorOptions(s: EditorSession, draft: EditorDraft) {
+    val app = s.app
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Panel {
+            if (s.batches.size > 1) ToggleRow(s.t("批量编辑", "Edit selected files"), s.batch,
+                s.t("后续修改同步到 ${s.batches.size} 个文件", "Apply subsequent edits to ${s.batches.size} files")) { s.batch = it }
+            SettingRow(s.t("保存当前图", "Save graph"), s.t("编辑已实时同步，保存会清除恢复草稿。", "Edits are live. Save clears the recovery draft."), {
+                s.applyCurrent()
+                draft.discard()
+                s.panel = null
+                app.toast(s.t("已应用节点图", "Graph applied"))
+            }) { Icon(Icons.Default.Save, null) }
+            SettingRow(s.t("另存到配置库", "Save copy to library"), null, { s.panel = EditorPanel.Save }) { Icon(Icons.Default.BookmarkAdd, null) }
+            if (!s.template && !s.container) {
+                SettingRow(s.t("加入处理队列", "Add to queue"), s.t("${s.targets.size} 个文件", "${s.targets.size} files"), {
+                    val document = s.graph.document()
+                    val items = app.media.filter { it.id in s.targets }
+                    val error = items.firstNotNullOfOrNull { graphValidationError(document, it.kind) }
+                    if (error != null) { app.toast(error); s.panel = EditorPanel.Preview }
+                    else if (items.isNotEmpty()) {
+                        s.applyCurrent()
+                        app.queue.enqueue(items.map { it.copy(graph = document.copyJson()) })
+                        app.go("queue")
+                    }
+                }) { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null) }
+                SettingRow(s.t("AI 助手", "AI assistant"), null, {
+                    if (s.revision == 0 && s.item.graph.length() == 0) s.applyCurrent()
+                    draft.discard()
+                    app.go("chat")
+                }) { Icon(Icons.Default.SmartToy, null) }
+                SettingRow(s.t("配置库与导入导出", "Library, import and export"), null, { app.go("library") }) { Icon(Icons.Default.FolderOpen, null) }
+            }
+            if (s.recovery != null) SettingRow(s.t("恢复草稿", "Restore draft"), null, { s.panel = EditorPanel.Recovery })
+        }
+        Panel {
+            SettingRow(s.t("节点图预览", "Graph preview"), s.t("${s.graph.nodes.size} 个节点，${s.graph.edges.size} 条连线", "${s.graph.nodes.size} nodes, ${s.graph.edges.size} wires"),
+                { s.panel = EditorPanel.Preview }) { Icon(Icons.Default.AccountTree, null) }
+            SettingRow(s.t("自动布局", "Arrange"), null, { s.arrangeGraph() }) { Icon(Icons.Default.AutoFixHigh, null) }
+            SettingRow(s.t("定位源文件", "Locate source"), null, {
+                val source = s.graph.nodes.firstOrNull { it.editorType == "start" && it.editorGate.isBlank() }
+                if (source != null) s.focus(source) else app.toast(s.t("没有源节点", "No source node"))
+            }) { Icon(Icons.Default.MyLocation, null) }
+            ToggleRow(s.t("探测模式", "Probe mode"), s.probe) { s.toggleProbe(it) }
+            ToggleRow(s.t("隐藏逻辑门和连线", "Hide gates and control wires"), s.hideLogic) { s.toggleLogic(it) }
+            ToggleRow(s.t("横屏编辑", "Landscape editor"), app.settings.optBoolean("useNodeEditorLandscape")) {
+                app.put("useNodeEditorLandscape", it)
+            }
+            ToggleRow(s.t("显示小地图", "Show minimap"), app.settings.optBoolean("nodeMiniMap", true)) { app.put("nodeMiniMap", it) }
+            ToggleRow(s.t("吸附网格", "Snap to grid"), app.settings.optBoolean("nodeSnap", true)) { app.put("nodeSnap", it) }
+            ToggleRow(s.t("自动保存恢复草稿", "Save recovery drafts"), app.settings.optBoolean("autosaveEnabled", true)) { app.put("autosaveEnabled", it) }
+            SettingRow(s.t("重置节点图", "Reset graph"), null, { s.panel = EditorPanel.Reset }) { Icon(Icons.Default.RestartAlt, null) }
+        }
+        Panel {
+            Text(s.t("画布操作", "Canvas gestures"), style = MaterialTheme.typography.titleMedium)
+            Text(s.t("拖动空白处平移，双指缩放。轻点节点选中，再点一次编辑。长按节点多选，长按空白处添加节点。",
+                "Drag empty space to pan, pinch to zoom. Tap a node twice for properties. Hold a node to multi-select or empty space to add."))
+            Text(s.t("圆形端口传输媒体，方形端口传输控制信号。拖动端口连线，或依次点按实心输出和空心输入。点按连线可插入节点或断开。",
+                "Round ports carry media, square ports carry control signals. Drag or tap a filled output and a hollow input. Tap a wire to insert or disconnect."))
+        }
+    }
+}

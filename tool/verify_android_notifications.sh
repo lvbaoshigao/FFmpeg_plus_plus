@@ -2,14 +2,13 @@
 # Pinned, standalone JVM verification; writes only to the selected temporary cache.
 # FFMPEGPP_KOTLIN_SOURCE_DIR may point at a saved baseline for before/after evidence.
 # --compile-android needs an existing official platform android.jar; never installs an SDK.
-# Set FFMPEGPP_FLUTTER_JAR and FFMPEGPP_ANDROIDX_CORE_JAR to also compile MainActivity.
 # FFMPEGPP_ANDROID_EXTRA_CLASSPATH may supply transitive jars (for example lifecycle-common-jvm).
 set -euo pipefail
 
 VERIFY_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERIFY_CACHE="${FFMPEGPP_KOTLIN_VERIFY_CACHE:-/tmp/ffmpegpp-kotlin-verify}"
-VERIFY_SOURCE_DIR="${FFMPEGPP_KOTLIN_SOURCE_DIR:-$VERIFY_ROOT/ffmpegpp_gui/android/app/src/main/kotlin/com/ffmpegpp/ffmpegpp_gui}"
-VERIFY_TEST_DIR="${FFMPEGPP_KOTLIN_TEST_DIR:-$VERIFY_ROOT/ffmpegpp_gui/android/app/src/test/kotlin/com/ffmpegpp/ffmpegpp_gui}"
+VERIFY_SOURCE_DIR="${FFMPEGPP_KOTLIN_SOURCE_DIR:-$VERIFY_ROOT/android/app/src/main/kotlin/com/ffmpegpp/ffmpegpp_gui}"
+VERIFY_TEST_DIR="${FFMPEGPP_KOTLIN_TEST_DIR:-$VERIFY_ROOT/android/app/src/test/kotlin/com/ffmpegpp/ffmpegpp_gui}"
 VERIFY_MODE="${1:---jvm}"
 case "$VERIFY_MODE" in
   --prepare|--jvm|--compile-android) ;;
@@ -59,14 +58,6 @@ if [[ "$VERIFY_MODE" == --compile-android ]]; then
   for VERIFY_NAME in HyperOsIsland LiveUpdateNotifications ColorOsFluidCloud ColorOsIntentPayload XiaomiIslandPayload XiaomiIslandPresentation; do
     VERIFY_SOURCES+=("$VERIFY_SOURCE_DIR/$VERIFY_NAME.kt")
   done
-  if [[ -n "${FFMPEGPP_FLUTTER_JAR:-}" || -n "${FFMPEGPP_ANDROIDX_CORE_JAR:-}" ]]; then
-    if [[ ! -f "${FFMPEGPP_FLUTTER_JAR:-}" || ! -f "${FFMPEGPP_ANDROIDX_CORE_JAR:-}" ]]; then
-      printf "MainActivity compilation needs both FFMPEGPP_FLUTTER_JAR and FFMPEGPP_ANDROIDX_CORE_JAR.\n" >&2
-      exit 2
-    fi
-    VERIFY_CLASSPATH="$FFMPEGPP_FLUTTER_JAR:$FFMPEGPP_ANDROIDX_CORE_JAR:$VERIFY_CLASSPATH"
-    VERIFY_SOURCES+=("$VERIFY_SOURCE_DIR/MainActivity.kt")
-  fi
   if [[ -n "${FFMPEGPP_ANDROID_EXTRA_CLASSPATH:-}" ]]; then
     VERIFY_CLASSPATH="$FFMPEGPP_ANDROID_EXTRA_CLASSPATH:$VERIFY_CLASSPATH"
   fi
