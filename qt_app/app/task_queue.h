@@ -66,6 +66,7 @@ struct QueueTask {
     TaskStatus status = TaskStatus::pending;
     QString error;
     QString activeRequestId;
+    QString activeStage; // Transient worker detail; intentionally not persisted.
     int completedSteps = 0;
     qint64 outputBytes = 0;
     QDateTime createdAt;

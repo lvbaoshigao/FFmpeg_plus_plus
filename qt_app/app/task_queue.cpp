@@ -7,6 +7,7 @@
 #include "general_settings.h"
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
@@ -17,6 +18,8 @@
 #include <QDynamicPropertyChangeEvent>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
 #include <QSaveFile>
@@ -28,12 +31,14 @@
 #include <QSystemTrayIcon>
 #include <QTableWidget>
 #include <QTimer>
+#include <QItemSelectionModel>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QUuid>
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 #include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 
@@ -210,18 +215,72 @@ public:
         auto* empty = findChild<QLabel*>("task_queue_empty");
         auto* table = findChild<QTableWidget*>("task_queue_table");
         if (!empty || !table) return;
-        empty->setText(applicationLanguage().startsWith("en")
-            ? QStringLiteral("No tasks yet. Save a media plan and add it to the queue, then choose Start all.")
-            : QStringLiteral("尚未添加任务。先在项目中保存方案并加入队列，再选择“全部开始”。"));
-        table->setHorizontalHeaderLabels({localize(QStringLiteral("任务")), localize(QStringLiteral("状态")),
-            localize(QStringLiteral("步骤")), localize(QStringLiteral("输出")), localize(QStringLiteral("详情"))});
+        const bool english = applicationLanguage().startsWith("en");
+        const auto ui = [english](const QString& chinese, const QString& englishText) { return english ? englishText : chinese; };
+        if (auto* search = findChild<QLineEdit*>("task_queue_search")) {
+            search->setPlaceholderText(ui(QStringLiteral("搜索任务、状态、输入或输出路径…"),
+                                          QStringLiteral("Search tasks, status, input or output path…")));
+            search->setAccessibleName(ui(QStringLiteral("搜索队列任务"), QStringLiteral("Search queue tasks")));
+        }
+        if (auto* filter = findChild<QComboBox*>("task_queue_status_filter")) {
+            const QStringList labels {
+                ui(QStringLiteral("全部状态"), QStringLiteral("All statuses")),
+                ui(QStringLiteral("等待开始"), QStringLiteral("Pending")),
+                ui(QStringLiteral("处理中"), QStringLiteral("Running")),
+                ui(QStringLiteral("正在取消"), QStringLiteral("Cancelling")),
+                ui(QStringLiteral("已完成"), QStringLiteral("Completed")),
+                ui(QStringLiteral("失败"), QStringLiteral("Failed")),
+                ui(QStringLiteral("已取消"), QStringLiteral("Cancelled"))
+            };
+            for (int index = 0; index < labels.size() && index < filter->count(); ++index)
+                filter->setItemText(index, labels.at(index));
+        }
+        for (const auto& item : {qMakePair("task_queue_enqueue", qMakePair(QStringLiteral("加入当前源文件"), QStringLiteral("Enqueue current source"))),
+                                 qMakePair("task_queue_start", qMakePair(QStringLiteral("全部开始"), QStringLiteral("Start all"))),
+                                 qMakePair("task_queue_stop", qMakePair(QStringLiteral("全部停止"), QStringLiteral("Stop all"))),
+                                 qMakePair("task_queue_clear", qMakePair(QStringLiteral("清理已结束"), QStringLiteral("Clear finished")))}) {
+            if (auto* button = findChild<QPushButton*>(QLatin1String(item.first))) button->setText(ui(item.second.first, item.second.second));
+        }
+        table->setHorizontalHeaderLabels({ui(QStringLiteral("任务"), QStringLiteral("Task")),
+            ui(QStringLiteral("状态 / 阶段"), QStringLiteral("Status / stage")),
+            ui(QStringLiteral("步骤"), QStringLiteral("Steps")), ui(QStringLiteral("输出"), QStringLiteral("Output")),
+            ui(QStringLiteral("详情"), QStringLiteral("Details"))});
         for (int row = 0; row < table->rowCount(); ++row) {
             auto* item = table->item(row, 1);
             if (!item) continue;
-            const auto status = localize(item->data(Qt::UserRole).toString());
-            item->setText(status);
-            item->setToolTip(status);
+            item->setText(taskStatusDisplay(item->data(Qt::UserRole).toString(),
+                                            item->data(Qt::UserRole + 1).toString()));
+            item->setToolTip(item->text());
         }
+        if (auto* summary = findChild<QLabel*>("task_queue_summary"))
+            summary->setText(taskQueueSummary(summary->property("taskCount").toInt(),
+                summary->property("visibleCount").toInt(), summary->property("pendingCount").toInt(),
+                summary->property("activeCount").toInt(), summary->property("concurrencyLimit").toInt()));
+        if (auto* selection = findChild<QLabel*>("task_queue_selection_summary")) {
+            const int selected = selection->property("selectedCount").toInt();
+            selection->setText(selected == 0
+                ? ui(QStringLiteral("选择任务后可对适用项目执行操作"), QStringLiteral("Select tasks to see available actions"))
+                : ui(QStringLiteral("已选 %1 项 · 可取消 %2 · 可重试 %3 · 可移除 %4"),
+                     QStringLiteral("Selected %1 · cancel %2 · retry %3 · remove %4"))
+                    .arg(selected).arg(selection->property("cancelCount").toInt())
+                    .arg(selection->property("retryCount").toInt()).arg(selection->property("removeCount").toInt()));
+        }
+        for (const auto& item : {qMakePair("task_queue_cancel", qMakePair(QStringLiteral("取消所选（%1）"), QStringLiteral("Cancel selected (%1)"))),
+                                 qMakePair("task_queue_retry", qMakePair(QStringLiteral("重试所选（%1）"), QStringLiteral("Retry selected (%1)"))),
+                                 qMakePair("task_queue_remove", qMakePair(QStringLiteral("移除所选（%1）"), QStringLiteral("Remove selected (%1)")))}) {
+            if (auto* button = findChild<QPushButton*>(QLatin1String(item.first)))
+                button->setText(ui(item.second.first, item.second.second).arg(button->property("eligibleCount").toInt()));
+        }
+        if (auto* open = findChild<QPushButton*>("task_queue_open_output"))
+            open->setText(ui(QStringLiteral("打开输出目录"), QStringLiteral("Open output folder")));
+        bool hasVisibleRows = false;
+        for (int row = 0; row < table->rowCount(); ++row) hasVisibleRows = hasVisibleRows || !table->isRowHidden(row);
+        empty->setText(table->rowCount() == 0
+            ? ui(QStringLiteral("尚未添加任务。先在项目中保存方案并加入队列，再选择“全部开始”。"),
+                 QStringLiteral("No tasks yet. Save a media plan and add it to the queue, then choose Start all."))
+            : ui(QStringLiteral("没有匹配的任务，请调整搜索或状态筛选。"),
+                 QStringLiteral("No tasks match these filters. Adjust the search or status filter.")));
+        Q_UNUSED(hasVisibleRows);
     }
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override {
@@ -273,6 +332,45 @@ QString taskStatusText(TaskStatus s) {
     case TaskStatus::failed: return QStringLiteral("失败"); case TaskStatus::cancelled: return QStringLiteral("已取消");
     }
     return {};
+}
+QString queueUiText(const QString& chinese, const QString& english) {
+    return applicationLanguage().startsWith(QStringLiteral("en")) ? english : chinese;
+}
+QString taskStatusKey(TaskStatus status) {
+    switch (status) {
+    case TaskStatus::pending: return QStringLiteral("pending");
+    case TaskStatus::running: return QStringLiteral("running");
+    case TaskStatus::cancelling: return QStringLiteral("cancelling");
+    case TaskStatus::completed: return QStringLiteral("completed");
+    case TaskStatus::failed: return QStringLiteral("failed");
+    case TaskStatus::cancelled: return QStringLiteral("cancelled");
+    }
+    return {};
+}
+QString taskStageText(const QString& stage) {
+    if (stage == QStringLiteral("probe_source")) return queueUiText(QStringLiteral("探测源文件"), QStringLiteral("Probing source file"));
+    if (stage == QStringLiteral("probe_duration")) return queueUiText(QStringLiteral("读取媒体时长"), QStringLiteral("Reading media duration"));
+    if (stage == QStringLiteral("publish_output")) return queueUiText(QStringLiteral("发布输出文件"), QStringLiteral("Publishing output file"));
+    if (stage == QStringLiteral("transcode")) return queueUiText(QStringLiteral("转码媒体"), QStringLiteral("Transcoding media"));
+    if (stage == QStringLiteral("subtitle")) return queueUiText(QStringLiteral("处理字幕"), QStringLiteral("Processing subtitles"));
+    if (stage == QStringLiteral("extract_frame")) return queueUiText(QStringLiteral("提取视频帧"), QStringLiteral("Extracting video frame"));
+    if (stage == QStringLiteral("media_compress")) return queueUiText(QStringLiteral("压缩媒体"), QStringLiteral("Compressing media"));
+    if (stage == QStringLiteral("remove_metadata")) return queueUiText(QStringLiteral("移除元数据"), QStringLiteral("Removing metadata"));
+    if (stage == QStringLiteral("_file_copy")) return queueUiText(QStringLiteral("复制文件"), QStringLiteral("Copying file"));
+    if (stage == QStringLiteral("_ffmpeg")) return queueUiText(QStringLiteral("运行 FFmpeg"), QStringLiteral("Running FFmpeg"));
+    if (stage.isEmpty()) return {};
+    return queueUiText(QStringLiteral("处理步骤：%1"), QStringLiteral("Processing step: %1")).arg(stage);
+}
+QString taskStatusDisplay(const QString& rawStatus, const QString& stage) {
+    const auto status = localize(rawStatus);
+    if (stage.isEmpty() || (rawStatus != taskStatusText(TaskStatus::running) && rawStatus != taskStatusText(TaskStatus::cancelling)))
+        return status;
+    return queueUiText(QStringLiteral("%1 · %2"), QStringLiteral("%1 · %2")).arg(status, taskStageText(stage));
+}
+QString taskQueueSummary(int total, int shown, int pending, int active, int limit) {
+    return queueUiText(QStringLiteral("共 %1 项 · 显示 %2 · 等待 %3 · 消费中 %4 / %5"),
+                       QStringLiteral("%1 tasks · showing %2 · pending %3 · active %4 / %5"))
+        .arg(total).arg(shown).arg(pending).arg(active).arg(limit);
 }
 struct TaskQueue::Impl {
     struct Running {

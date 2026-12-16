@@ -10,6 +10,7 @@
 class QAction;
 class QCloseEvent;
 class QDockWidget;
+class QHideEvent;
 class QLabel;
 class QMenu;
 class QStackedWidget;
@@ -55,6 +56,7 @@ signals:
 
 protected:
     void closeEvent(QCloseEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
     void changeEvent(QEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
 
@@ -71,6 +73,7 @@ private:
     };
 
     void createDocks();
+    void saveWindowLayout();
     void createActions();
     void createMenus();
     void createToolbar();

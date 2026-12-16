@@ -186,7 +186,7 @@ void buildVNodesFromJson(const json& nodes, std::vector<VNode>& out,
         VNode v;
         v.uuid = uuid;
         v.fileId = idx;
-        std::string gate = n.value("gate", std::string(""));
+        const std::string gate = n.value(n.contains("gate") ? "gate" : "gateType", std::string(""));
         if (type == "unknown") {
             v.isUnknown = true;
             v.typeIdInt = n.value("type_id", static_cast<uint64_t>(0));

@@ -14,6 +14,7 @@ using json = nlohmann::json;
 // 取代旧的全局 std::atomic<bool>& cancel_flag（全局标志会在任务启动时被清零，
 // 导致精确取消失效或误作用于其它任务，见 M-5）。
 using CancelCheck = std::function<bool()>;
+using OutputValidator = std::function<std::string(const std::string& stagedOutput)>;
 
 // 文件日志
 void slog_init();
@@ -68,5 +69,13 @@ bool runFFmpegProcess(const std::string& task_id,
                       std::uint64_t max_output_bytes = 0,
                       bool require_nonempty_output = false,
                       bool cleanup_output_on_failure = false);
+
+bool runFFmpegProcessValidated(const std::string& task_id,
+                      const std::vector<std::string>& cmd,
+                      const CancelCheck& isCancelled,
+                      const std::string& output_path,
+                      bool probeInput, int timeout_sec, std::uint64_t max_output_bytes,
+                      bool require_nonempty_output, bool cleanup_output_on_failure,
+                      const OutputValidator& outputValidator);
 
 } // namespace ffmpegpp

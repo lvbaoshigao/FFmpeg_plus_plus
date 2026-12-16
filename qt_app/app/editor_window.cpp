@@ -17,6 +17,7 @@
 #include <QFileInfo>
 #include <QTextBrowser>
 #include <QHBoxLayout>
+#include <QHideEvent>
 #include <QLabel>
 #include <QListWidget>
 #include <QMenu>
@@ -96,6 +97,24 @@ EditorWindow::EditorWindow(EditorWorkspace* initial, QWidget* owner)
     activateEditor(initial);
 
     statusBar()->setObjectName(QStringLiteral("editor_status_bar"));
+
+    // Restore only after all docks (including the initial document's library) exist.
+    QSettings settings;
+    const auto geometry = settings.value(QStringLiteral("editor/windowGeometry")).toByteArray();
+    if (!geometry.isEmpty()) restoreGeometry(geometry);
+    const auto dockState = settings.value(QStringLiteral("editor/dockState")).toByteArray();
+    if (!dockState.isEmpty()) restoreState(dockState, 1);
+
+    if (auto it = documentUi_.find(activeEditor_); it != documentUi_.end()) {
+        it->propertiesVisible = !propertiesDock_->isHidden();
+        it->libraryVisible = it->libraryDock && !it->libraryDock->isHidden();
+        // AI chats are transient and are not restored with the editor window.
+        it->aiVisible = false;
+    }
+    syncAiDock();
+    syncViewActions();
+    const QSignalBlocker fullScreenBlocker(fullScreenAction_);
+    fullScreenAction_->setChecked(isFullScreen());
 }
 
 EditorWorkspace* EditorWindow::activeEditor() const noexcept {
@@ -103,6 +122,7 @@ EditorWorkspace* EditorWindow::activeEditor() const noexcept {
 }
 
 EditorWindow::~EditorWindow() {
+    saveWindowLayout();
     const auto editors = documentUi_.keys();
     for (auto* editor : editors) {
         if (editor) unregisterDocument(editor);
@@ -996,9 +1016,20 @@ void EditorWindow::validateActiveEditor() {
     dialog->open();
 }
 
+void EditorWindow::saveWindowLayout() {
+    QSettings settings;
+    settings.setValue(QStringLiteral("editor/windowGeometry"), saveGeometry());
+    settings.setValue(QStringLiteral("editor/dockState"), saveState(1));
+}
+
 void EditorWindow::closeEvent(QCloseEvent* event) {
     event->ignore();
     hide();
+}
+
+void EditorWindow::hideEvent(QHideEvent* event) {
+    QMainWindow::hideEvent(event);
+    saveWindowLayout();
 }
 
 } // namespace ffmpegpp::app

@@ -397,26 +397,6 @@ void writeConnBlock(ByteWriter& w, const std::vector<int>& peers) {
 // 0x01 模式：节点图 ↔ 模块 0x03
 // ═══════════════════════════════════════════════
 
-// GUI 节点 JSON → 16B 类型 ID；返回 nullptr 表示未知类型
-const NodeTypeSpec* specForGuiNode(const json& n, uint64_t& unknownId, std::string& err) {
-    std::string type = n.value("type", std::string(""));
-    std::string gate = n.value("gate", std::string(""));
-    unknownId = 0;
-    if (type == "unknown") {
-        unknownId = n.value("type_id", static_cast<uint64_t>(0));
-        if (unknownId == 0) err = "未知节点缺少 type_id";
-        return nullptr;
-    }
-    if (!gate.empty()) {
-        const NodeTypeSpec* g = findGateByName(gate);
-        if (!g) err = "未知的逻辑门类型: " + gate;
-        return g;
-    }
-    const NodeTypeSpec* t = findTypeByName(type);
-    if (!t) err = "未知的节点类型: " + type;
-    return t;
-}
-
 // plaintextStart：本次导出中 0x03 模块【载荷】的绝对文件偏移（= 模块偏移 + 5）。
 // 内层索引记的是绝对偏移（规范 §5.4），故写端必须知道自己的落点。
 void serializeNodeGraph(ByteWriter& out, size_t plaintextStart, const json& graph,
@@ -442,11 +422,8 @@ void serializeNodeGraph(ByteWriter& out, size_t plaintextStart, const json& grap
     recW.u32(static_cast<uint32_t>(vnodes.size()));
     for (size_t i = 0; i < vnodes.size(); ++i) {
         const fd::VNode& v = vnodes[i];
-        uint64_t unknownId = 0;
-        std::string err;
-        const NodeTypeSpec* spec =
-            vnodes[i].isUnknown ? nullptr : specForGuiNode(nodesJson[i], unknownId, err);
-        NodeTypeId tid = v.isUnknown ? makeTypeId(v.typeIdInt) : (spec ? spec->id : NodeTypeId{});
+        // 直接使用校验时解析的类型，保持 gate 和历史 gateType 的判定一致。
+        const NodeTypeId tid = v.isUnknown ? makeTypeId(v.typeIdInt) : v.spec->id;
         recW.raw(tid.data(), 16);
 
         size_t sizePos = recW.pos();

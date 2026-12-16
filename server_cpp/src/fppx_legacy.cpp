@@ -104,7 +104,11 @@ Fppx2Result fppxLegacyExport(const json& params) {
         r.errors.push_back("旧版格式不支持加密，请改用新版存储格式");
         return r;
     }
-    std::string description = params.value("description", std::string(""));
+    const std::string description = params.value("description", std::string(""));
+    if (description.size() > 0xFFFF) {
+        r.errors.push_back("旧版格式描述超过 65535 字节上限");
+        return r;
+    }
     if (!params.contains("graph") || !params["graph"].is_object() ||
         !params["graph"].contains("nodes") || !params["graph"]["nodes"].is_array()) {
         r.errors.push_back("缺少节点图数据 graph.nodes");
@@ -160,11 +164,9 @@ Fppx2Result fppxLegacyExport(const json& params) {
     file.push_back(LEGACY_COMPAT_MAJOR_COUNT);
     file.push_back(LEGACY_MODE_NODE_EDITOR);
     // 描述长度（2B 大端）+ 描述
-    std::string descBytes = description; // UTF-8
-    if (descBytes.size() > 0xFFFF) descBytes.resize(0xFFFF);
-    file.push_back(static_cast<uint8_t>((descBytes.size() >> 8) & 0xFF));
-    file.push_back(static_cast<uint8_t>(descBytes.size() & 0xFF));
-    file.insert(file.end(), descBytes.begin(), descBytes.end());
+    file.push_back(static_cast<uint8_t>((description.size() >> 8) & 0xFF));
+    file.push_back(static_cast<uint8_t>(description.size() & 0xFF));
+    file.insert(file.end(), description.begin(), description.end());
     // 数据长度（4B 大端）+ gzip 数据
     uint32_t dataLen = static_cast<uint32_t>(compressed.size());
     for (int i = 3; i >= 0; --i)
@@ -179,7 +181,8 @@ Fppx2Result fppxLegacyExport(const json& params) {
         return r;
     }
     const Fppx2Result verify = fppxLegacyImport(pending.path());
-    if (!verify.success || verify.mode != r.mode || verify.graph != graph) {
+    if (!verify.success || verify.mode != r.mode || verify.description != description ||
+        verify.graph != graph) {
         r.errors.push_back("旧版导出临时文件自校验失败，原文件未更改");
         return r;
     }
