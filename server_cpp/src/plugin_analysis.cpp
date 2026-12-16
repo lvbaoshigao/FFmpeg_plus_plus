@@ -248,6 +248,31 @@ void sameIdentity(const FileIdentity& file, const std::string& input) {
     const auto now = identity(input);
     if (now.path != file.path || now.size != file.size || now.mtime != file.mtime) fail("stale_invocation");
 }
+#if defined(__SIZEOF_INT128__)
+__extension__ typedef __int128 WideInteger;
+__extension__ typedef unsigned __int128 WideUnsignedInteger;
+std::string wideUnsignedString(WideUnsignedInteger value) {
+    std::string text;
+    do {
+        text.push_back(static_cast<char>('0' + value % 10));
+        value /= 10;
+    } while (value != 0);
+    std::reverse(text.begin(), text.end());
+    return text;
+}
+[[maybe_unused]] std::string fileTimeCountString(WideInteger value) {
+    if (value >= 0) return wideUnsignedString(static_cast<WideUnsignedInteger>(value));
+    const auto magnitude = static_cast<WideUnsignedInteger>(-(value + 1)) + 1;
+    return "-" + wideUnsignedString(magnitude);
+}
+[[maybe_unused]] std::string fileTimeCountString(WideUnsignedInteger value) {
+    return wideUnsignedString(value);
+}
+#endif
+template <typename Rep>
+std::string fileTimeCountString(Rep value) {
+    return std::to_string(value);
+}
 std::string toolIdentity(const std::string& path) {
     std::error_code ec;
     const auto p = std::filesystem::canonical(std::filesystem::u8path(path), ec);
@@ -256,7 +281,7 @@ std::string toolIdentity(const std::string& path) {
     if (ec) return {};
     const auto time = std::filesystem::last_write_time(p, ec);
     if (ec) return {};
-    return p.u8string() + ":" + std::to_string(bytes) + ":" + std::to_string(time.time_since_epoch().count());
+    return p.u8string() + ":" + std::to_string(bytes) + ":" + fileTimeCountString(time.time_since_epoch().count());
 }
 struct Probe {
     double duration = 0, start = 0, containerStart = 0, timeBase = 0;
