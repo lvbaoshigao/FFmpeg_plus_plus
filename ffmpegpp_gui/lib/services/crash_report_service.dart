@@ -275,7 +275,7 @@ class CrashReportService {
     return CrashReport(
       id: '${DateTime.now().microsecondsSinceEpoch}-${_nextId++}',
       timestamp: DateTime.now(),
-      appVersion: '6.0.0-beta3+2',
+      appVersion: '6.0.0-beta3',
       operatingSystem: Platform.operatingSystem,
       operatingSystemVersion: Platform.operatingSystemVersion,
       engineContext: 'Flutter engine (current isolate)',

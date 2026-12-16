@@ -1,6 +1,6 @@
 # SDK 工具、测试与发布
 
-应用导出的源码 SDK 与仓库 plugin_sdk 同源，供当前 **6.0.0-beta3+2** 工作区插件开发。站点已有 .fppplugin/Wasm 下载是独立维护的历史产物，不会因同步源码自动更新。本页说明工具参数与验证边界；编写流程见[开发教程](./development.md)，ABI 见[API](./api.md)。
+应用导出的源码 SDK 与仓库 plugin_sdk 同源，供当前 **6.0.0-beta3** 工作区插件开发。站点已有 .fppplugin/Wasm 下载是独立维护的历史产物，不会因同步源码自动更新。本页说明工具参数与验证边界；编写流程见[开发教程](./development.md)，ABI 见[API](./api.md)。
 
 ## 工作目录和工具依赖
 

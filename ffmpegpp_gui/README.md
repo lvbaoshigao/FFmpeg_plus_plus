@@ -1,6 +1,6 @@
 # FFmpeg++ Flutter 界面
 
-这是 FFmpeg++ 的 Flutter 子项目，包含桌面与 Android 的界面、平台工程、项目编辑、任务管理和扩展入口。当前版本为 **6.0.0-beta3+2**，通过 Dart FFI 加载仓库中的 C++17 后端；后端再调用 FFmpeg / ffprobe 处理媒体。
+这是 FFmpeg++ 的 Flutter 子项目，包含桌面与 Android 的界面、平台工程、项目编辑、任务管理和扩展入口。当前版本为 **6.0.0-beta3**，通过 Dart FFI 加载仓库中的 C++17 后端；后端再调用 FFmpeg / ffprobe 处理媒体。
 
 先阅读[项目介绍](../README.md)与[完整中文手册](../docs/index.md)。第一次构建从[克隆仓库与准备环境](../docs/build/index.md)开始，避免只复制本目录后遗漏后端源码与仓库构建脚本。
 

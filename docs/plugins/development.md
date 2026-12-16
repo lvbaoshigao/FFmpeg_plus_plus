@@ -1,6 +1,6 @@
 # 从最小节点到可分发插件
 
-本教程面向已完成[Audio Gain 入门](./getting-started.md)的作者，按当前 **6.0.0-beta3+2** 实现逐步拆开清单、布局、参数、节点贡献、编译和调试。精确限制统一查[完整 API](./api.md)，纯数据扩展另有[贡献教程](./contributions.md)。
+本教程面向已完成[Audio Gain 入门](./getting-started.md)的作者，按当前 **6.0.0-beta3** 实现逐步拆开清单、布局、参数、节点贡献、编译和调试。精确限制统一查[完整 API](./api.md)，纯数据扩展另有[贡献教程](./contributions.md)。
 
 ## 1. 确定你需要的扩展类型
 

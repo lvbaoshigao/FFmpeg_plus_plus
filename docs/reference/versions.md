@@ -1,12 +1,12 @@
 # 版本与迁移
 
-本手册于 **2026-12-09** 按当前工作区核对：提交 `d3da05c` 与已有的未提交实现，应用版本为 **`6.0.0-beta3+2`**。软件版本、FPPX 文件版本和插件 API 版本是分别管理的标识。安装包实际具有哪些功能，以对应发布内容和运行时能力为准。
+本手册于 **2026-12-09** 按当前工作区核对：提交 `d3da05c` 与已有的未提交实现，应用版本为 **`6.0.0-beta3`**。软件版本、FPPX 文件版本和插件 API 版本是分别管理的标识。安装包实际具有哪些功能，以对应发布内容和运行时能力为准。
 
 ## 先区分这些版本号
 
 | 标识 | 当前含义 | 不能据此推断什么 |
 | --- | --- | --- |
-| `6.0.0-beta3+2` | Flutter 应用版本与构建号 | 不证明该工作区已经上传为 Release |
+| `6.0.0-beta3` | Flutter 应用版本与构建号 | 不证明该工作区已经上传为 Release |
 | `6.0.0-beta3` | 后端、插件宿主和更新比较使用的软件文本版本 | 不等于插件 ABI 或文件格式版本 |
 | FPPX legacy / V2 / V3 | 流程文件的外层容器格式 | 不能从 `.fppx` 扩展名判断是哪一代 |
 | `document_schema_version` | V3 manifest 中的文档结构版本，目前为 1 | 不会把容器切换到其他版本 |
@@ -19,7 +19,7 @@
 
 | 本地已核对的版本或提交 | 范围 |
 | --- | --- |
-| [`6.0.0-beta1`](https://github.com/lvbaoshigao/FFmpeg_plus_plus/tree/6.0.0-beta1)，2026-11-15 | 较早 beta 标签，不含后续插件系统 |
+| [`6.0.0-beta1`](https://github.com/lvbaoshigao/FFmpeg_plus_plus/tree/6.0.0-beta1)，2026-12-16 | 较早 beta 标签，不含后续插件系统 |
 | [`6.0.0-beta2`](https://github.com/lvbaoshigao/FFmpeg_plus_plus/tree/6.0.0-beta2)，2026-11-20 | 仍早于插件系统引入，不能按新版插件教程直接使用 |
 | [`db52359`](https://github.com/lvbaoshigao/FFmpeg_plus_plus/commit/db52359)，2026-11-27 | 引入插件系统、受限 WASM 运行时和 SDK |
 | [`4385928`](https://github.com/lvbaoshigao/FFmpeg_plus_plus/commit/4385928)，2026-12-03 | 当前 V3 实现所在的格式更新 |

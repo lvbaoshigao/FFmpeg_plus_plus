@@ -389,6 +389,6 @@ export default defineConfig({
         } } }
       }
     },
-    footer: { message: '按 6.0.0-beta3+2 工作区编写 · 文件格式与插件能力请查阅“版本与迁移”' }
+    footer: { message: '按 6.0.0-beta3 工作区编写 · 文件格式与插件能力请查阅“版本与迁移”' }
   }
 })
