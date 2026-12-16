@@ -74,6 +74,13 @@ struct QueueTask {
     bool executable = true; // Legacy history without a graph remains display-only.
 };
 
+struct TaskBatchResult {
+    QStringList succeededIds;
+    QStringList skippedIds;
+    QStringList failedIds;
+    QString error;
+};
+
 // GUI-thread service. Workers own value snapshots and shared cancellation state;
 // destruction requests precise cancellation and never shuts down the shared ABI.
 class TaskQueue final : public QObject {
@@ -98,6 +105,9 @@ public:
     bool cancelTask(const QString& id);
     bool retryTask(const QString& id);
     bool removeTask(const QString& id); // Live tasks must settle before removal.
+    [[nodiscard]] TaskBatchResult cancelTasks(const QStringList& ids);
+    [[nodiscard]] TaskBatchResult retryTasks(const QStringList& ids);
+    [[nodiscard]] TaskBatchResult removeTasks(const QStringList& ids);
     void clearFinished();
     bool saveHistory(QString* error = nullptr);
     // Tests can disable actual presentation while still observing the request.

@@ -5,11 +5,15 @@
 #include "runtime_settings.h"
 #include "quick_mode.h"
 #include "task_queue.h"
+#include "workbench_pages.h"
 
 #include <QAction>
 #include <QAbstractButton>
+#include <QAbstractItemView>
 #include <QByteArray>
 #include <QDateTime>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QComboBox>
 #include <QDir>
 #include <QDynamicPropertyChangeEvent>
@@ -21,6 +25,7 @@
 #include <QFutureWatcher>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -43,6 +48,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <queue>
+#include <set>
 #include <exception>
 #include <memory>
 #include <optional>
@@ -99,6 +107,16 @@ struct MediaRecord {
 };
 QString graphKey(const QString& id) { return QStringLiteral("project/mediaGraphs/") + id; }
 constexpr qsizetype maxGraphBytes = 16 * 1024 * 1024;
+
+bool readProjectMediaItems(const QSettings& settings, QJsonArray* items) {
+    if (!items) return false;
+    const auto document = QJsonDocument::fromJson(settings.value(QLatin1String(project_media::itemsKey)).toByteArray());
+    if (document.isNull() || !document.isObject()) return false;
+    const auto value = document.object().value(QStringLiteral("items"));
+    if (!value.isArray()) return false;
+    *items = value.toArray();
+    return true;
+}
 
 const model::PipelineNode* mediaSource(const model::PipelineGraph& graph) {
     const auto source = std::ranges::find_if(graph.nodes, [](const auto& node) {
@@ -210,6 +228,348 @@ QString metadataSummary(const MediaRecord& record) {
     return parts.join(QStringLiteral(" · "));
 }
 
+QString projectMediaText(const QString& source, const QStringList& arguments = {}) {
+    QString translated = localize(source);
+    if (applicationLanguage() == QStringLiteral("en")) {
+        static const QHash<QString, QString> extra = {
+            {QStringLiteral("批量应用模板"), QStringLiteral("Apply template to selected media")},
+            {QStringLiteral("配置模板"), QStringLiteral("Configuration template")},
+            {QStringLiteral("兼容性预览"), QStringLiteral("Compatibility preview")},
+            {QStringLiteral("所选媒体"), QStringLiteral("Selected media")},
+            {QStringLiteral("选择一个模板后，将按页面当前选择的媒体逐条重新校验；不兼容或不可用的目标会跳过。"), QStringLiteral("Choose a template to revalidate each currently selected media item. Unavailable or incompatible targets will be skipped.")},
+            {QStringLiteral("与模板兼容"), QStringLiteral("Compatible with this template")},
+            {QStringLiteral("源文件不可用，将跳过"), QStringLiteral("Source file is unavailable; will be skipped")},
+            {QStringLiteral("源文件已更改，将跳过"), QStringLiteral("Source file has changed; will be skipped")},
+            {QStringLiteral("与模板不兼容，将跳过"), QStringLiteral("Incompatible with this template; will be skipped")},
+            {QStringLiteral("记录已变化，将跳过"), QStringLiteral("Media record changed; will be skipped")},
+            {QStringLiteral("媒体类型无法确认"), QStringLiteral("Could not determine media type")},
+            {QStringLiteral("模板包含容器源，不能用于单条媒体记录"), QStringLiteral("Template contains container sources and cannot be applied to one media record")},
+            {QStringLiteral("模板必须包含且仅包含一个媒体源节点"), QStringLiteral("Template must contain exactly one media source node")},
+            {QStringLiteral("目标图必须包含且仅包含一个媒体源节点"), QStringLiteral("Target graph must contain exactly one media source node")},
+            {QStringLiteral("媒体类型不兼容（模板需要 %1，目标为 %2）"), QStringLiteral("Media type mismatch (template requires %1, target is %2)")},
+            {QStringLiteral("模板包含无法绑定到媒体源的处理节点"), QStringLiteral("Template contains a processing node that is not connected to its media source")},
+            {QStringLiteral("模板节点的媒体类型不兼容（%1 不能处理 %2）"), QStringLiteral("Template node %1 cannot process %2 media")},
+            {QStringLiteral("模板包含未知或未启用的插件节点"), QStringLiteral("Template contains an unknown or disabled plugin node")},
+            {QStringLiteral("模板包含无效的数据连接"), QStringLiteral("Template contains an invalid data connection")},
+            {QStringLiteral("模板的数据流存在循环，不能安全应用"), QStringLiteral("Template has cyclic data flow and cannot be applied safely")},
+            {QStringLiteral("当前编辑器忙碌或只读，将跳过"), QStringLiteral("The active editor is busy or read-only; will be skipped")},
+            {QStringLiteral("当前媒体有未保存修改，将跳过以保护编辑内容"), QStringLiteral("The active media has unsaved edits; it will be skipped to protect them")},
+            {QStringLiteral("当前编辑器图与媒体快照不一致，将跳过"), QStringLiteral("The active editor graph differs from the media snapshot; will be skipped")},
+            {QStringLiteral("媒体图无法读取，原方案已保留"), QStringLiteral("Could not read media graph; the original was kept")},
+            {QStringLiteral("媒体图保存失败，原方案已保留"), QStringLiteral("Could not save media graph; the original was kept")},
+            {QStringLiteral("模板已移除或无法读取，请重新选择"), QStringLiteral("Template was removed or could not be read; choose it again")},
+            {QStringLiteral("所选 %1 项媒体 · 兼容 %2 项 · 其余目标会跳过"), QStringLiteral("%1 media selected · %2 compatible · remaining targets will be skipped")},
+            {QStringLiteral("已将模板“%1”应用并保存到 %2 项媒体；跳过 %3 项。"), QStringLiteral("Applied template “%1” to %2 media items; skipped %3.")},
+            {QStringLiteral("模板包含重复的节点标识"), QStringLiteral("Template contains duplicate node IDs")},
+            {QStringLiteral("应用后的图无法通过结构校验：%1"), QStringLiteral("Applied graph failed structural validation: %1")},
+            {QStringLiteral("生成的图未绑定到目标媒体"), QStringLiteral("The generated graph is not bound to the target media")},
+            {QStringLiteral("生成的图与目标媒体不匹配，原方案已保留"), QStringLiteral("Generated graph does not match the target media; original kept")},
+            {QStringLiteral("媒体图超过 16 MiB，原方案已保留"), QStringLiteral("Media graph exceeds 16 MiB; original kept")},
+            {QStringLiteral("模板必须包含且仅包含一个媒体源节点"), QStringLiteral("Template must contain exactly one media source node")},
+            {QStringLiteral("请选择有效的配置模板。"), QStringLiteral("Choose a valid configuration template.")},
+            {QStringLiteral("模板已不存在或无法读取，请重新选择。"), QStringLiteral("Template no longer exists or could not be read; choose it again.")},
+            {QStringLiteral("请先在项目媒体列表中选择媒体"), QStringLiteral("Select media in the project list first")},
+            {QStringLiteral("当前配置库没有可用模板，请先保存一个流程模板"), QStringLiteral("No reusable templates are available; save a workflow template first")},
+            {QStringLiteral("快速配置草稿未应用，将跳过"), QStringLiteral("Unapplied quick-configuration draft; will be skipped")},
+            {QStringLiteral("与模板不兼容，将跳过"), QStringLiteral("Incompatible with this template; will be skipped")},
+            {QStringLiteral("配置模板无法应用"), QStringLiteral("Configuration template could not be applied")},
+            {QStringLiteral("应用模板"), QStringLiteral("Apply template")},
+            {QStringLiteral("项目媒体记录无法读取，将跳过"), QStringLiteral("Project media record data is invalid; will be skipped")}
+        };
+        const auto found = extra.constFind(source);
+        if (found != extra.cend()) translated = found.value();
+    }
+    QStringList markers;
+    markers.reserve(arguments.size());
+    for (qsizetype index = 1; index <= arguments.size(); ++index) {
+        const auto marker = QStringLiteral("\x1fPM_%1\x1f").arg(index);
+        translated.replace(QStringLiteral("%1").arg(index), marker);
+        markers.append(marker);
+    }
+    for (qsizetype index = 0; index < arguments.size(); ++index)
+        translated.replace(markers.at(index), arguments.at(index));
+    return translated;
+}
+
+QString mediaTypeLabel(model::MediaType type) {
+    switch (type) {
+    case model::MediaType::video: return uiText(QStringLiteral("视频"));
+    case model::MediaType::image: return uiText(QStringLiteral("图片"));
+    case model::MediaType::audio: return uiText(QStringLiteral("音频"));
+    }
+    return {};
+}
+
+std::optional<model::MediaType> probedMediaType(const MediaRecord& record) {
+    const auto type = record.metadata.value(QStringLiteral("media_type")).toString().toStdString();
+    return model::mediaTypeFromName(type);
+}
+
+std::vector<std::size_t> mediaSourceIndices(const model::PipelineGraph& graph) {
+    std::vector<std::size_t> result;
+    for (std::size_t index = 0; index < graph.nodes.size(); ++index) {
+        const auto& node = graph.nodes[index];
+        if (!node.isGate() && node.type == model::PipelineStepType::start) result.push_back(index);
+    }
+    return result;
+}
+
+bool compatibleGraphForMedia(model::PipelineGraph& graph, model::MediaType inputType, QString* error) {
+    if (error) error->clear();
+    if (mediaSourceIndices(graph).size() != 1) {
+        if (error) *error = projectMediaText(QStringLiteral("模板必须包含且仅包含一个媒体源节点"));
+        return false;
+    }
+    std::map<std::string, std::size_t> nodes;
+    std::map<std::string, std::vector<std::string>> incoming;
+    std::map<std::string, std::vector<std::string>> outgoing;
+    std::map<std::string, std::size_t> inDegree;
+    for (std::size_t index = 0; index < graph.nodes.size(); ++index) {
+        const auto& node = graph.nodes[index];
+        if (!nodes.emplace(node.id, index).second) {
+            if (error) *error = projectMediaText(QStringLiteral("模板包含重复的节点标识"));
+            return false;
+        }
+        inDegree.emplace(node.id, 0);
+    }
+    for (const auto& connection : graph.connections) {
+        if (connection.kind != "data") continue;
+        if (!nodes.contains(connection.fromNodeId) || !nodes.contains(connection.toNodeId)) {
+            if (error) *error = projectMediaText(QStringLiteral("模板包含无效的数据连接"));
+            return false;
+        }
+        incoming[connection.toNodeId].push_back(connection.fromNodeId);
+        outgoing[connection.fromNodeId].push_back(connection.toNodeId);
+        ++inDegree[connection.toNodeId];
+    }
+    std::queue<std::string> ready;
+    for (const auto& [id, degree] : inDegree) if (degree == 0) ready.push(id);
+    std::map<std::string, model::MediaType> outputTypes;
+    std::size_t visited = 0;
+    while (!ready.empty()) {
+        auto id = ready.front();
+        ready.pop();
+        ++visited;
+        auto& node = graph.nodes.at(nodes.at(id));
+        const auto parents = incoming[id];
+        if (node.isGate()) {
+            // Logic-only nodes do not participate in media type propagation.
+        } else if (node.type == model::PipelineStepType::start) {
+            outputTypes[id] = inputType;
+        } else if (node.type == model::PipelineStepType::output) {
+            if (!parents.empty()) {
+                const auto parentType = outputTypes.find(parents.front());
+                if (parentType == outputTypes.end()) {
+                    if (error) *error = projectMediaText(QStringLiteral("模板包含无法绑定到媒体源的处理节点"));
+                    return false;
+                }
+                outputTypes[id] = parentType->second;
+            }
+        } else {
+            if (parents.empty()) {
+                if (error) *error = projectMediaText(QStringLiteral("模板包含无法绑定到媒体源的处理节点"));
+                return false;
+            }
+            std::vector<model::MediaType> parentTypes;
+            parentTypes.reserve(parents.size());
+            for (const auto& parent : parents) {
+                const auto parentType = outputTypes.find(parent);
+                if (parentType == outputTypes.end()) {
+                    if (error) *error = projectMediaText(QStringLiteral("模板包含无法绑定到媒体源的处理节点"));
+                    return false;
+                }
+                parentTypes.push_back(parentType->second);
+            }
+            const auto firstType = parentTypes.front();
+            if (node.isGenericMedia()) {
+                const auto sameType = std::ranges::all_of(parentTypes, [firstType](const auto type) { return type == firstType; });
+                const auto supported = model::PipelineNode::genericSupportedKinds().find(node.type);
+                if (!sameType || supported == model::PipelineNode::genericSupportedKinds().end() ||
+                    std::ranges::find(supported->second, firstType) == supported->second.end() ||
+                    (node.mediaKind() && node.mediaKind() != firstType)) {
+                    if (error) *error = projectMediaText(QStringLiteral("模板节点的媒体类型不兼容（%1 不能处理 %2）"),
+                                                        QStringList{QString::fromStdString(model::pipelineTypeName(node.type)), mediaTypeLabel(firstType)});
+                    return false;
+                }
+                node.setGenericMediaType(firstType);
+            } else {
+                const auto accepted = node.inputTypes();
+                if (accepted.empty()) {
+                    if (error) *error = projectMediaText(QStringLiteral("模板包含未知或未启用的插件节点"));
+                    return false;
+                }
+                for (const auto type : parentTypes) {
+                    if (!accepted.contains(type)) {
+                        if (error) *error = projectMediaText(QStringLiteral("模板节点的媒体类型不兼容（%1 不能处理 %2）"),
+                                                            QStringList{QString::fromStdString(model::pipelineTypeName(node.type)), mediaTypeLabel(type)});
+                        return false;
+                    }
+                }
+            }
+            if (const auto outputType = node.outputType()) {
+                outputTypes[id] = *outputType;
+            } else if (std::ranges::all_of(parentTypes, [firstType](const auto type) { return type == firstType; })) {
+                outputTypes[id] = firstType;
+            } else {
+                if (error) *error = projectMediaText(QStringLiteral("模板包含无法绑定到媒体源的处理节点"));
+                return false;
+            }
+        }
+        for (const auto& child : outgoing[id]) {
+            auto& degree = inDegree[child];
+            if (degree > 0 && --degree == 0) ready.push(child);
+        }
+    }
+    if (visited != graph.nodes.size()) {
+        if (error) *error = projectMediaText(QStringLiteral("模板的数据流存在循环，不能安全应用"));
+        return false;
+    }
+    return true;
+}
+
+bool pluginNodesAvailable(const model::PipelineGraph& graph, const EditorWorkspace* editor, QString* error) {
+    for (const auto& node : graph.nodes) {
+        if (node.type != model::PipelineStepType::plugin) continue;
+        if (!editor || !node.params.is_object() || !node.params.contains("_plugin") || !node.params.at("_plugin").is_object()) {
+            if (error) *error = projectMediaText(QStringLiteral("模板包含未知或未启用的插件节点"));
+            return false;
+        }
+        const auto& envelope = node.params.at("_plugin");
+        if (!envelope.contains("id") || !envelope.at("id").is_string() ||
+            !envelope.contains("node") || !envelope.at("node").is_string() ||
+            !envelope.contains("version") || !envelope.at("version").is_string() ||
+            !envelope.contains("schema_version") || !envelope.at("schema_version").is_number_integer()) {
+            if (error) *error = projectMediaText(QStringLiteral("模板包含未知或未启用的插件节点"));
+            return false;
+        }
+        const auto catalog = editor->enabledPluginCatalog();
+        const auto match = std::ranges::find_if(catalog, [&](const auto& plugin) {
+            const auto& definition = plugin.definition;
+            return plugin.pluginId == envelope.at("id").get<std::string>() &&
+                   plugin.nodeId == envelope.at("node").get<std::string>() &&
+                   definition.is_object() && definition.contains("version") &&
+                   definition.contains("schema_version") &&
+                   definition.at("version") == envelope.at("version") &&
+                   definition.at("schema_version") == envelope.at("schema_version");
+        });
+        if (match == catalog.end()) {
+            if (error) *error = projectMediaText(QStringLiteral("模板包含未知或未启用的插件节点"));
+            return false;
+        }
+    }
+    return true;
+}
+
+bool templateCompatibleWithMedia(const model::PipelineGraph& source, model::MediaType type,
+                                 const EditorWorkspace* editor, QString* error) {
+    if (source.extraFields.contains("container_sources")) {
+        if (error) *error = projectMediaText(QStringLiteral("模板包含容器源，不能用于单条媒体记录"));
+        return false;
+    }
+    if (!pluginNodesAvailable(source, editor, error)) return false;
+    const auto quick = quickSequenceFromGraph(source);
+    if (source.extraFields.contains("_ffmpegpp_quick_sequence_v1") && !quick) {
+        if (error) *error = quick.errors.join(QLatin1Char('\n'));
+        return false;
+    }
+    if (quick) {
+        if (quick.sequence->mediaType != type) {
+            if (error) *error = projectMediaText(QStringLiteral("媒体类型不兼容（模板需要 %1，目标为 %2）"),
+                                                QStringList{mediaTypeLabel(quick.sequence->mediaType), mediaTypeLabel(type)});
+            return false;
+        }
+        const auto errors = quickSequenceErrors(*quick.sequence, false);
+        if (!errors.isEmpty()) { if (error) *error = errors.join(QLatin1Char('\n')); return false; }
+        return true;
+    }
+    auto candidate = source.deepCopy();
+    return compatibleGraphForMedia(candidate, type, error);
+}
+
+bool prepareTemplateGraph(const model::PipelineGraph& source, const model::PipelineGraph& current,
+                          const MediaRecord& record, const EditorWorkspace* editor,
+                          model::PipelineGraph* result, QString* error) {
+    if (error) error->clear();
+    if (!result) return false;
+    const auto type = probedMediaType(record);
+    if (!type) { if (error) *error = projectMediaText(QStringLiteral("媒体类型无法确认")); return false; }
+    if (!belongsToMedia(current, record.id, record.path)) {
+        if (error) *error = projectMediaText(QStringLiteral("目标图必须包含且仅包含一个媒体源节点"));
+        return false;
+    }
+    const auto currentSources = mediaSourceIndices(current);
+    if (currentSources.size() != 1) {
+        if (error) *error = projectMediaText(QStringLiteral("目标图必须包含且仅包含一个媒体源节点"));
+        return false;
+    }
+    if (!templateCompatibleWithMedia(source, *type, editor, error)) return false;
+
+    const auto quickTemplate = quickSequenceFromGraph(source);
+    if (quickTemplate) {
+        const auto quickLive = quickSequenceFromGraph(current);
+        if (!quickLive) { if (error) *error = quickLive.errors.join(QLatin1Char('\n')); return false; }
+        auto sequence = *quickTemplate.sequence;
+        const auto& liveSource = quickLive.sequence->source;
+        sequence.source.id = liveSource.id;
+        for (const auto* key : {"source_path", "filepath", "filename", "source_metadata", "file_media_type", "media_type"}) {
+            sequence.source.params.erase(key);
+            if (liveSource.params.contains(key)) sequence.source.params[key] = liveSource.params.at(key);
+        }
+        sequence.mediaType = quickLive.sequence->mediaType;
+        sequence.source.extraFields = liveSource.extraFields;
+        sequence.source.x = liveSource.x;
+        sequence.source.y = liveSource.y;
+        sequence.output.id = quickLive.sequence->output.id;
+        sequence.output.extraFields = quickLive.sequence->output.extraFields;
+        sequence.originalGraph = quickLive.sequence->originalGraph.deepCopy();
+        auto generated = graphFromQuickSequence(sequence);
+        if (!generated) { if (error) *error = generated.errors.join(QLatin1Char('\n')); return false; }
+        *result = std::move(*generated.graph);
+    } else {
+        auto next = source.deepCopy();
+        const auto templateSources = mediaSourceIndices(next);
+        if (templateSources.size() != 1) {
+            if (error) *error = projectMediaText(QStringLiteral("模板必须包含且仅包含一个媒体源节点"));
+            return false;
+        }
+        const auto oldId = next.nodes.at(templateSources.front()).id;
+        const auto newId = current.nodes.at(currentSources.front()).id;
+        next.nodes.at(templateSources.front()).id = newId;
+        for (auto& connection : next.connections) {
+            if (connection.fromNodeId == oldId) connection.fromNodeId = newId;
+            if (connection.toNodeId == oldId) connection.toNodeId = newId;
+        }
+        for (auto& block : next.logicBlocks) {
+            for (auto& child : block.childNodeIds) if (child == oldId) child = newId;
+            if (!block.params.contains("selections") || !block.params["selections"].is_array()) continue;
+            for (auto& selection : block.params["selections"]) {
+                if (selection.is_object() && selection.contains("nodeId") && selection["nodeId"].is_string() &&
+                    selection["nodeId"].get<std::string>() == oldId) selection["nodeId"] = newId;
+            }
+        }
+        next.documentId = current.documentId;
+        QString compatibilityError;
+        if (!compatibleGraphForMedia(next, *type, &compatibilityError)) {
+            if (error) *error = compatibilityError;
+            return false;
+        }
+        *result = std::move(next);
+    }
+    refreshMediaSource(*result, record);
+    result->documentId = current.documentId;
+    const auto validation = persistence::PersistenceService::validateDocument(*result);
+    if (!validation.empty()) {
+        if (error) *error = projectMediaText(QStringLiteral("应用后的图无法通过结构校验：%1"),
+                                             {QString::fromStdString(validation.front())});
+        return false;
+    }
+    if (!belongsToMedia(*result, record.id, record.path)) {
+        if (error) *error = projectMediaText(QStringLiteral("生成的图未绑定到目标媒体"));
+        return false;
+    }
+    return pluginNodesAvailable(*result, editor, error);
+}
+
 class ProjectMediaPage final : public QWidget {
 public:
     ProjectMediaPage(EditorWorkspace* editor, QWidget* parent, std::function<void()> openEditor,
@@ -317,9 +677,13 @@ public:
         open_ = button(QStringLiteral("打开编辑器"), QStringLiteral("project_media_open"), [this] { openRecord(currentId(), openEditor_); });
         openQuick_ = button(QStringLiteral("快速配置"), QStringLiteral("project_media_quick_config"), [this] { openRecord(currentId(), openQuickEditor_); });
         library_ = button(QStringLiteral("应用配置库"), QStringLiteral("project_media_apply_library"), [this] { openRecord(currentId(), openLibrary_); });
+        batchApply_ = button(projectMediaText(QStringLiteral("批量应用模板")), QStringLiteral("project_media_apply_template_batch"), [this] { chooseBatchTemplate(); });
+        batchApply_->setAccessibleName(projectMediaText(QStringLiteral("批量应用模板")));
+        batchApply_->setAccessibleDescription(projectMediaText(QStringLiteral("选择一个模板后，将按页面当前选择的媒体逐条重新校验；不兼容或不可用的目标会跳过。")));
         mediaActions->addWidget(open_, 0, 0);
         mediaActions->addWidget(openQuick_, 0, 1);
         mediaActions->addWidget(library_, 1, 0, 1, 2);
+        mediaActions->addWidget(batchApply_, 2, 0, 1, 2);
         openQuick_->setVisible(static_cast<bool>(openQuickEditor_));
         library_->setVisible(static_cast<bool>(openLibrary_));
         body->addLayout(mediaActions);
@@ -419,7 +783,14 @@ private:
         const auto* item = list_->currentItem();
         return item && !item->isHidden() ? item->data(idRole).toString() : QString();
     }
-    void retranslate() { translateWidgetTree(this); }
+    void retranslate() {
+        translateWidgetTree(this);
+        if (batchApply_) {
+            batchApply_->setText(projectMediaText(QStringLiteral("批量应用模板")));
+            batchApply_->setAccessibleName(projectMediaText(QStringLiteral("批量应用模板")));
+            batchApply_->setAccessibleDescription(projectMediaText(QStringLiteral("选择一个模板后，将按页面当前选择的媒体逐条重新校验；不兼容或不可用的目标会跳过。")));
+        }
+    }
     template<class Callback> QAction* action(const QString& name, const QString& text, Callback callback) {
         auto* result = new QAction(text, this);
         result->setObjectName(name);
@@ -438,6 +809,326 @@ private:
         connect(value, &QAction::changed, result, [value, result] { result->setEnabled(value->isEnabled()); result->setText(value->text()); });
         return result;
     }
+    const MediaRecord* currentRecord(const QString& id) const {
+        const auto found = std::ranges::find_if(records_, [&](const auto& record) { return record.id == id; });
+        return found == records_.end() ? nullptr : &*found;
+    }
+    bool sameRecordSnapshot(const MediaRecord& current, const MediaRecord& snapshot) const {
+        return current.id == snapshot.id && current.path == snapshot.path && current.state == snapshot.state &&
+               current.metadata == snapshot.metadata && current.size == snapshot.size && current.modified == snapshot.modified;
+    }
+    bool mediaRecordStillStored(const MediaRecord& record) const {
+        const QSettings settings;
+        QJsonArray items;
+        if (!readProjectMediaItems(settings, &items)) return false;
+        return std::ranges::any_of(items, [&](const auto& value) {
+            const auto item = value.toObject();
+            return item.value(QStringLiteral("id")).toString() == record.id &&
+                   item.value(QStringLiteral("path")).toString() == record.path &&
+                   item.value(QStringLiteral("state")).toString() == QStringLiteral("ready") &&
+                   item.value(QStringLiteral("metadata")).toObject() == record.metadata &&
+                   item.value(QStringLiteral("size")).toVariant().toLongLong() == record.size &&
+                   item.value(QStringLiteral("modified")).toVariant().toLongLong() == record.modified;
+        });
+    }
+    bool persistGraphSnapshot(const MediaRecord& record, const model::PipelineGraph& graph, QString* error) const {
+        if (error) error->clear();
+        const auto validation = persistence::PersistenceService::validateDocument(graph);
+        if (!validation.empty() || !belongsToMedia(graph, record.id, record.path)) {
+            if (error) *error = projectMediaText(QStringLiteral("生成的图与目标媒体不匹配，原方案已保留"));
+            return false;
+        }
+        const auto bytes = QByteArray::fromStdString(graph.toJson().dump());
+        if (bytes.size() > maxGraphBytes) {
+            if (error) *error = projectMediaText(QStringLiteral("媒体图超过 16 MiB，原方案已保留"));
+            return false;
+        }
+        if (!unchangedFile(record)) {
+            if (error) *error = projectMediaText(QStringLiteral("源文件已更改，将跳过"));
+            return false;
+        }
+        QSettings settings;
+        QJsonArray items;
+        if (!readProjectMediaItems(settings, &items)) {
+            if (error) *error = projectMediaText(QStringLiteral("项目媒体记录无法读取，将跳过"));
+            return false;
+        }
+        const bool stillPresent = std::ranges::any_of(items, [&](const auto& value) {
+            const auto item = value.toObject();
+            return item.value(QStringLiteral("id")).toString() == record.id &&
+                   item.value(QStringLiteral("path")).toString() == record.path &&
+                   item.value(QStringLiteral("state")).toString() == QStringLiteral("ready") &&
+                   item.value(QStringLiteral("metadata")).toObject() == record.metadata &&
+                   item.value(QStringLiteral("size")).toVariant().toLongLong() == record.size &&
+                   item.value(QStringLiteral("modified")).toVariant().toLongLong() == record.modified;
+        });
+        if (!stillPresent) {
+            if (error) *error = projectMediaText(QStringLiteral("记录已变化，将跳过"));
+            return false;
+        }
+        const auto key = graphKey(record.id);
+        const bool hadValue = settings.contains(key);
+        const auto previous = settings.value(key);
+        settings.setValue(key, bytes);
+        settings.sync();
+        if (settings.status() == QSettings::NoError) return true;
+        if (hadValue) settings.setValue(key, previous); else settings.remove(key);
+        settings.sync();
+        if (error) *error = projectMediaText(QStringLiteral("媒体图保存失败，原方案已保留"));
+        return false;
+    }
+
+    void chooseBatchTemplate() {
+        QStringList targetIds;
+        std::vector<MediaRecord> snapshots;
+        for (const auto& record : records_) {
+            if (!selected_.contains(record.id)) continue;
+            targetIds.append(record.id);
+            snapshots.push_back(record);
+        }
+        if (targetIds.isEmpty()) {
+            notice_ = {QStringLiteral("请先在项目媒体列表中选择媒体")};
+            updateStatus();
+            return;
+        }
+        const auto templates = reusableGraphTemplateNames();
+        if (templates.empty()) {
+            notice_ = {QStringLiteral("当前配置库没有可用模板，请先保存一个流程模板")};
+            updateStatus();
+            return;
+        }
+
+        QDialog dialog(this);
+        dialog.setObjectName(QStringLiteral("project_media_batch_template_dialog"));
+        dialog.setWindowTitle(projectMediaText(QStringLiteral("批量应用模板")));
+        dialog.setAccessibleName(projectMediaText(QStringLiteral("批量应用模板")));
+        dialog.setModal(true);
+        dialog.setMinimumSize(460, 420);
+        auto* layout = new QVBoxLayout(&dialog);
+        auto* explanation = new QLabel(projectMediaText(QStringLiteral("选择一个模板后，将按页面当前选择的媒体逐条重新校验；不兼容或不可用的目标会跳过。")), &dialog);
+        explanation->setWordWrap(true);
+        explanation->setTextFormat(Qt::PlainText);
+        explanation->setProperty("role", QStringLiteral("muted"));
+        layout->addWidget(explanation);
+
+        auto* templateCombo = new QComboBox(&dialog);
+        templateCombo->setObjectName(QStringLiteral("project_media_batch_template_choice"));
+        templateCombo->setAccessibleName(projectMediaText(QStringLiteral("配置模板")));
+        templateCombo->setProperty(general_settings::translationDataProperty, true);
+        for (const auto& entry : templates) templateCombo->addItem(entry.second, entry.first);
+        layout->addWidget(templateCombo);
+
+        auto* previewHeading = new QLabel(projectMediaText(QStringLiteral("兼容性预览")), &dialog);
+        previewHeading->setProperty("role", QStringLiteral("heading"));
+        previewHeading->setAccessibleName(projectMediaText(QStringLiteral("兼容性预览")));
+        layout->addWidget(previewHeading);
+        auto* preview = new QListWidget(&dialog);
+        preview->setObjectName(QStringLiteral("project_media_batch_compatibility"));
+        preview->setAccessibleName(projectMediaText(QStringLiteral("所选媒体")));
+        preview->setProperty(general_settings::translationDataProperty, true);
+        preview->setSelectionMode(QAbstractItemView::NoSelection);
+        preview->setWordWrap(true);
+        layout->addWidget(preview, 1);
+        auto* summary = new QLabel(&dialog);
+        summary->setObjectName(QStringLiteral("project_media_batch_summary"));
+        summary->setAccessibleName(projectMediaText(QStringLiteral("兼容性预览")));
+        summary->setWordWrap(true);
+        summary->setTextFormat(Qt::PlainText);
+        layout->addWidget(summary);
+
+        auto* buttons = new QDialogButtonBox(&dialog);
+        auto* apply = buttons->addButton(projectMediaText(QStringLiteral("应用模板")), QDialogButtonBox::AcceptRole);
+        auto* cancel = buttons->addButton(uiText(QStringLiteral("取消")), QDialogButtonBox::RejectRole);
+        apply->setObjectName(QStringLiteral("project_media_batch_apply_confirm"));
+        apply->setAccessibleName(projectMediaText(QStringLiteral("应用模板")));
+        cancel->setObjectName(QStringLiteral("project_media_batch_apply_cancel"));
+        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        layout->addWidget(buttons);
+
+        auto refreshPreview = [this, &targetIds, &snapshots, templateCombo, preview, summary, apply] {
+            const auto templateId = templateCombo->currentData().toString();
+            QString name;
+            QString templateError;
+            model::PipelineGraph templateGraph;
+            const bool templateReady = readReusableGraphTemplate(templateId, &name, &templateGraph, &templateError);
+            preview->clear();
+            int compatible = 0;
+            for (const auto& id : targetIds) {
+                const auto snapshot = std::ranges::find_if(snapshots, [&](const auto& record) { return record.id == id; });
+                const auto* current = currentRecord(id);
+                QString reason;
+                if (snapshot == snapshots.end() || !current || !sameRecordSnapshot(*current, *snapshot)) {
+                    reason = projectMediaText(QStringLiteral("记录已变化，将跳过"));
+                } else if (current->state != QStringLiteral("ready")) {
+                    reason = projectMediaText(QStringLiteral("源文件不可用，将跳过"));
+                } else if (!unchangedFile(*current)) {
+                    reason = projectMediaText(QStringLiteral("源文件已更改，将跳过"));
+                } else if (!mediaRecordStillStored(*current)) {
+                    reason = projectMediaText(QStringLiteral("记录已变化，将跳过"));
+                } else if (!templateReady) {
+                    reason = templateError.isEmpty() ? projectMediaText(QStringLiteral("模板已移除或无法读取，请重新选择")) : templateError;
+                } else if (const auto type = probedMediaType(*current); !type) {
+                    reason = projectMediaText(QStringLiteral("媒体类型无法确认"));
+                } else {
+                    QString compatibilityError;
+                    if (templateCompatibleWithMedia(templateGraph, *type, editor_, &compatibilityError)) {
+                        ++compatible;
+                        reason = projectMediaText(QStringLiteral("与模板兼容"));
+                    } else {
+                        reason = compatibilityError;
+                    }
+                }
+                const auto label = QFileInfo(snapshot == snapshots.end() ? QString() : snapshot->path).fileName();
+                auto* item = new QListWidgetItem(label + QStringLiteral(" · ") + reason, preview);
+                item->setData(Qt::UserRole, id);
+                item->setFlags(Qt::ItemIsEnabled);
+            }
+            summary->setText(projectMediaText(QStringLiteral("所选 %1 项媒体 · 兼容 %2 项 · 其余目标会跳过"),
+                                              {QString::number(targetIds.size()), QString::number(compatible)}));
+            apply->setEnabled(templateReady && compatible > 0);
+        };
+        connect(templateCombo, &QComboBox::currentIndexChanged, &dialog, refreshPreview);
+        refreshPreview();
+        if (dialog.exec() != QDialog::Accepted) return;
+        applySelectedTemplate(templateCombo->currentData().toString(), targetIds, snapshots);
+    }
+
+    void applySelectedTemplate(const QString& templateId, const QStringList& targetIds,
+                               const std::vector<MediaRecord>& snapshots) {
+        QString templateName;
+        QString templateError;
+        model::PipelineGraph templateGraph;
+        std::vector<BatchFailure> failures;
+        int applied = 0;
+        bool recordsChanged = false;
+        const bool templateLoaded = readReusableGraphTemplate(templateId, &templateName, &templateGraph, &templateError);
+
+        auto snapshotFor = [&](const QString& id) -> const MediaRecord* {
+            const auto found = std::ranges::find_if(snapshots, [&](const auto& record) { return record.id == id; });
+            return found == snapshots.end() ? nullptr : &*found;
+        };
+        auto fail = [&](const QString& name, const QString& reason) {
+            failures.push_back({name, reason, true});
+        };
+        for (const auto& id : targetIds) {
+            const auto* snapshot = snapshotFor(id);
+            const auto* record = currentRecord(id);
+            const auto name = QFileInfo(snapshot ? snapshot->path : (record ? record->path : id)).fileName();
+            if (!snapshot || !record || !sameRecordSnapshot(*record, *snapshot)) {
+                fail(name, projectMediaText(QStringLiteral("记录已变化，将跳过")));
+                continue;
+            }
+            if (record->state != QStringLiteral("ready")) {
+                fail(name, projectMediaText(QStringLiteral("源文件不可用，将跳过")));
+                continue;
+            }
+            if (!unchangedFile(*record)) {
+                auto mutableRecord = std::ranges::find_if(records_, [&](const auto& value) { return value.id == id; });
+                if (mutableRecord != records_.end()) {
+                    mutableRecord->state = QStringLiteral("failed");
+                    mutableRecord->metadata = {};
+                    mutableRecord->error = QStringLiteral("源文件已变化或不存在，请重试探测");
+                    mutableRecord->errorIsUi = true;
+                    recordsChanged = true;
+                }
+                fail(name, projectMediaText(QStringLiteral("源文件已更改，将跳过")));
+                continue;
+            }
+            if (!mediaRecordStillStored(*record)) {
+                fail(name, projectMediaText(QStringLiteral("记录已变化，将跳过")));
+                continue;
+            }
+            if (!templateLoaded) {
+                fail(name, templateError.isEmpty()
+                    ? projectMediaText(QStringLiteral("模板已移除或无法读取，请重新选择")) : templateError);
+                continue;
+            }
+            const auto type = probedMediaType(*record);
+            QString compatibilityError;
+            if (!type || !templateCompatibleWithMedia(templateGraph, *type, editor_, &compatibilityError)) {
+                fail(name, type ? compatibilityError : projectMediaText(QStringLiteral("媒体类型无法确认")));
+                continue;
+            }
+
+            QString readError;
+            auto saved = readGraph(QSettings(), *record, &readError);
+            if (!readError.isEmpty()) {
+                fail(name, projectMediaText(QStringLiteral("媒体图无法读取，原方案已保留")) + QStringLiteral("：") + readError);
+                continue;
+            }
+            auto current = saved ? std::move(*saved) : newMediaGraph(*record);
+            refreshMediaSource(current, *record);
+            if (!belongsToMedia(current, id, record->path)) {
+                fail(name, projectMediaText(QStringLiteral("目标图必须包含且仅包含一个媒体源节点")));
+                continue;
+            }
+
+            const bool active = editor_ && editor_->mediaId() == id;
+            if (active) {
+                if (editor_->sourcePath() != record->path) {
+                    fail(name, projectMediaText(QStringLiteral("当前编辑器图与媒体快照不一致，将跳过")));
+                    continue;
+                }
+                if (editor_->busy() || editor_->documentReadOnly()) {
+                    fail(name, projectMediaText(QStringLiteral("当前编辑器忙碌或只读，将跳过")));
+                    continue;
+                }
+                if (editor_->property(pendingQuickDraftProperty).toString() == id) {
+                    fail(name, projectMediaText(QStringLiteral("快速配置草稿未应用，将跳过")));
+                    continue;
+                }
+                if (editor_->dirty()) {
+                    fail(name, projectMediaText(QStringLiteral("当前媒体有未保存修改，将跳过以保护编辑内容")));
+                    continue;
+                }
+                if (editor_->commands()->graph().toJson() != current.toJson()) {
+                    fail(name, projectMediaText(QStringLiteral("当前编辑器图与媒体快照不一致，将跳过")));
+                    continue;
+                }
+            }
+
+            model::PipelineGraph next;
+            QString prepareError;
+            if (!prepareTemplateGraph(templateGraph, current, *record, editor_, &next, &prepareError)) {
+                fail(name, prepareError.isEmpty() ? projectMediaText(QStringLiteral("与模板不兼容，将跳过")) : prepareError);
+                continue;
+            }
+            if (active) {
+                if (next.toJson() == current.toJson()) {
+                    ++applied;
+                    continue;
+                }
+                const bool changed = editor_->commands()->edit(
+                    [&](auto& graph) { graph = next; }, std::string("Apply configuration template"));
+                if (!changed) {
+                    fail(name, projectMediaText(QStringLiteral("媒体图保存失败，原方案已保留")));
+                    continue;
+                }
+                QString saveError;
+                if (!unchangedFile(*record) || !saveProjectMediaGraph(editor_, &saveError)) {
+                    editor_->commands()->undo();
+                    fail(name, saveError.isEmpty()
+                        ? projectMediaText(QStringLiteral("媒体图保存失败，原方案已保留")) : saveError);
+                    continue;
+                }
+                ++applied;
+            } else {
+                QString saveError;
+                if (!persistGraphSnapshot(*record, next, &saveError)) {
+                    fail(name, saveError.isEmpty()
+                        ? projectMediaText(QStringLiteral("媒体图保存失败，原方案已保留")) : saveError);
+                    continue;
+                }
+                ++applied;
+            }
+        }
+        if (recordsChanged) saveRecords();
+        notice_ = {QStringLiteral("已将模板“%1”应用并保存到 %2 项媒体；跳过 %3 项。"),
+                   {templateName, QString::number(applied), QString::number(failures.size())}, std::move(failures)};
+        render();
+    }
+
     void chooseFiles() {
         if (picker_) { picker_->raise(); picker_->activateWindow(); return; }
         picker_ = new QFileDialog(this, uiText(QStringLiteral("添加媒体文件")));
@@ -554,6 +1245,7 @@ private:
         open_->setVisible(visible > 0 && static_cast<bool>(openEditor_));
         openQuick_->setVisible(visible > 0 && static_cast<bool>(openQuickEditor_));
         library_->setVisible(visible > 0 && static_cast<bool>(openLibrary_));
+        batchApply_->setVisible(!records_.empty());
         updateStatus();
     }
     void updateStatus() {
@@ -565,10 +1257,10 @@ private:
         }
         auto text = uiText(QStringLiteral("共 %1 项 · 可用 %2 · 等待探测 %3 · 失败 %4 · 已选 %5"))
             .arg(records_.size()).arg(ready).arg(pending).arg(failed).arg(selected_.size());
-        if (!notice_.source.isEmpty()) text += QLatin1Char('\n') + localizedText(notice_.source, notice_.arguments);
+        if (!notice_.source.isEmpty()) text += QLatin1Char('\n') + projectMediaText(notice_.source, notice_.arguments);
         for (const auto& failure : notice_.failures) {
             text += QLatin1Char('\n') + failure.name + QStringLiteral(" · ") +
-                    (failure.errorIsUi ? uiText(failure.error) : failure.error);
+                    (failure.errorIsUi ? projectMediaText(failure.error) : failure.error);
         }
         if (storageFailed_) text += QStringLiteral("\n") + uiText(QStringLiteral("媒体记录保存失败，请检查设置目录的写入权限。"));
         status_->setText(text);
@@ -585,6 +1277,7 @@ private:
         open_->setEnabled(canOpen && static_cast<bool>(openEditor_));
         openQuick_->setEnabled(canOpen && static_cast<bool>(openQuickEditor_));
         library_->setEnabled(canOpen && static_cast<bool>(openLibrary_));
+        batchApply_->setEnabled(!selected_.isEmpty());
         queueAll_->setEnabled(ready > 0 && queue_);
         retry_->setVisible(failed > 0);
         cancel_->setVisible(pending > 0);
@@ -773,7 +1466,7 @@ private:
     std::function<void()> openEditor_;
     std::function<void()> openLibrary_;
     std::function<void()> openQuickEditor_;
-    QPushButton *open_ = nullptr, *openQuick_ = nullptr, *library_ = nullptr;
+    QPushButton *open_ = nullptr, *openQuick_ = nullptr, *library_ = nullptr, *batchApply_ = nullptr;
     std::vector<MediaRecord> records_;
     QSet<QString> selected_;
     std::shared_ptr<RuntimeRequestContext> request_;

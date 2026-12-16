@@ -249,7 +249,7 @@ static void spawnAuxRequestThread(const std::string& id, std::function<void()> f
     }
     try {
         spawnAuxThread([id, generation, fn = std::move(fn)] {
-            AuxRequestScope requestScope{id, generation};
+            AuxRequestScope requestScope = {id, generation};
             fn();
         });
     } catch (...) {

@@ -104,7 +104,7 @@ RunResult executeTask(const TaskPlan& plan, const QString& id, const std::shared
         // It also cannot advance progress or display a synthetic completed step.
         auto probeContext = std::make_shared<RuntimeRequestContext>(RuntimeRequestContext::Clock::now()+24h);
         state->bindContext(probeContext,id+QStringLiteral("-probe"));
-        { const std::scoped_lock lock(state->mutex); state->stage = QStringLiteral("探测源文件"); }
+        { const std::scoped_lock lock(state->mutex); state->stage = QStringLiteral("probe_source"); }
         auto probe = requestRuntimeAction(backend,plan.runtime,"probe",{{"filepath",plan.inputPath.toStdString()}},24h,probeContext,(id+"-probe").toStdString());
         if (!probe.value("runtime_terminal",true)) { directories.retain(); return {TaskStatus::failed,errorText(probe)+QStringLiteral("；后端终态不确定，保留临时文件，恢复后端后才能继续"),0,false}; }
         check(state); if (!success(probe)) throw std::runtime_error(errorText(probe).toStdString());
@@ -117,9 +117,11 @@ RunResult executeTask(const TaskPlan& plan, const QString& id, const std::shared
             { const std::scoped_lock lock(state->mutex); state->stage = step.action; }
             if (step.params.contains("auto_video_fade_out") || step.params.contains("auto_audio_fade_out")) {
                 const auto intermediate = string(step.params,"input");
+                { const std::scoped_lock lock(state->mutex); state->stage = QStringLiteral("probe_duration"); }
                 const auto durationProbe = requestRuntimeAction(backend,plan.runtime,"probe",{{"filepath",intermediate.toStdString()}},24h,context,(requestId+"-duration").toStdString());
                 if (!durationProbe.value("runtime_terminal",true)) { directories.retain(); return {TaskStatus::failed,errorText(durationProbe),0,false}; }
                 check(state); if (!success(durationProbe)) throw std::runtime_error(errorText(durationProbe).toStdString());
+                { const std::scoped_lock lock(state->mutex); state->stage = step.action; }
                 const auto data = durationProbe.value("data",Json::object());
                 double duration = 0; const auto value = data.find("duration");
                 if (value != data.end()) { if (value->is_number()) duration = value->get<double>();
@@ -149,6 +151,7 @@ RunResult executeTask(const TaskPlan& plan, const QString& id, const std::shared
             state->completed.store(static_cast<int>(index+1));
         }
         check(state);
+        { const std::scoped_lock lock(state->mutex); state->stage = QStringLiteral("publish_output"); }
         const QFileInfo produced(staged); if (!produced.isFile() || produced.size()<=0) throw std::runtime_error("任务没有生成非空输出文件");
         // Qt rename refuses an occupied destination. Never silently replace the
         // source or another application's output created since enqueue.

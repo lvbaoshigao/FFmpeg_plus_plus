@@ -1079,6 +1079,31 @@ private:
 
 } // namespace
 
+std::vector<std::pair<QString, QString>> reusableGraphTemplateNames() {
+    std::vector<std::pair<QString, QString>> result;
+    for (const auto& entry : storedTemplates())
+        if (entry.valid) result.emplace_back(entry.id, entry.name);
+    return result;
+}
+
+bool readReusableGraphTemplate(const QString& id, QString* name,
+                               model::PipelineGraph* graph, QString* error) {
+    if (error) error->clear();
+    if (!graph || id.isEmpty()) {
+        if (error) *error = localize(QStringLiteral("请选择有效的配置模板。"));
+        return false;
+    }
+    const auto entries = storedTemplates();
+    const auto entry = std::ranges::find_if(entries, [&](const auto& value) { return value.id == id; });
+    if (entry == entries.end() || !entry->valid) {
+        if (error) *error = localize(QStringLiteral("模板已不存在或无法读取，请重新选择。"));
+        return false;
+    }
+    *graph = entry->graph.deepCopy();
+    if (name) *name = entry->name;
+    return true;
+}
+
 void applySavedMotionPreference() {
     applyReducedMotion(QSettings().value(QLatin1String(kReducedMotionKey), false).toBool());
 }

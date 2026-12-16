@@ -4,6 +4,10 @@
 #include <QString>
 #include <QHash>
 #include <functional>
+#include <utility>
+#include <vector>
+
+namespace ffmpegpp::model { class PipelineGraph; }
 
 namespace ffmpegpp::app {
 
@@ -11,6 +15,10 @@ class EditorWorkspace;
 class TaskQueue;
 
 void applySavedMotionPreference();
+// Read-only access to the configuration library's reusable graph templates.
+[[nodiscard]] std::vector<std::pair<QString, QString>> reusableGraphTemplateNames();
+[[nodiscard]] bool readReusableGraphTemplate(const QString& id, QString* name,
+                                            model::PipelineGraph* graph, QString* error = nullptr);
 QWidget* createConfigurationPage(EditorWorkspace* editor, QWidget* parent,
                                  std::function<void()> openEditor,
                                  std::function<void()> returnToProject = {});

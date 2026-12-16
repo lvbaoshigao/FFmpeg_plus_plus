@@ -235,10 +235,10 @@ double estimateOutputDuration(double inputDuration, const json& options) {
         if (options.contains("start_time") && options.at("start_time").is_number())
             start = options.at("start_time").get<double>();
         if (options.contains("end_time") && options.at("end_time").is_number())
-            end = std::min(end, options.at("end_time").get<double>());
+            end = (std::min)(end, options.at("end_time").get<double>());
     } catch (...) { return inputDuration; }
     if (!std::isfinite(start) || !std::isfinite(end) || start < 0) return inputDuration;
-    double duration = std::max(0.0, end - start);
+    double duration = (std::max)(0.0, end - start);
 
     const bool audioOnly = options.value("video_codec", std::string("h264")) == "none";
     const char* key = audioOnly ? "af_filters" : "vf_filters";
@@ -269,6 +269,13 @@ double estimateOutputDuration(double inputDuration, const json& options) {
     } catch (...) { return duration; }
     const double estimated = duration * timeScale;
     return std::isfinite(estimated) && estimated >= 0 ? estimated : duration;
+}
+
+int subprocessLimitSeconds(std::chrono::seconds duration) noexcept {
+    const auto count = duration.count();
+    if (count > (std::numeric_limits<int>::max)()) return (std::numeric_limits<int>::max)();
+    if (count < (std::numeric_limits<int>::min)()) return (std::numeric_limits<int>::min)();
+    return static_cast<int>(count);
 }
 }
 
@@ -523,9 +530,10 @@ static bool runFFmpegProcessWithProbe(const std::string& task_id,
                       const std::string& output_path,
                       bool probeInput, const ProbeResult* input_probe,
                       int timeout_sec = 0, std::uint64_t max_output_bytes = 0,
-                      bool require_nonempty_output = false, bool cleanup_output_on_failure = false,
+                      OutputContentPolicy contentPolicy = OutputContentPolicy::AllowEmpty,
                       const OutputValidator& outputValidator = {},
                       double progressDuration = -1.0) {
+    bool require_nonempty_output = contentPolicy == OutputContentPolicy::RequireNonEmpty;
     bool initiallyCancelled = false;
     try { initiallyCancelled = isCancelled && isCancelled(); } catch (...) { initiallyCancelled = true; }
     if (initiallyCancelled) {
@@ -555,9 +563,7 @@ static bool runFFmpegProcessWithProbe(const std::string& task_id,
             ? std::min(max_output_bytes, kPluginFFmpegMaxOutputBytes)
             : kPluginFFmpegMaxOutputBytes;
         require_nonempty_output = true;
-        cleanup_output_on_failure = true;
     }
-    if (max_output_bytes > 0 || require_nonempty_output) cleanup_output_on_failure = true;
 
     double total_duration = input_probe && input_probe->success
         ? input_probe->info.value("duration", 0.0) : 0.0;
@@ -804,20 +810,24 @@ bool runFFmpegProcess(const std::string& task_id,
                       const std::string& output_path,
                       bool probeInput, int timeout_sec, std::uint64_t max_output_bytes,
                       bool require_nonempty_output, bool cleanup_output_on_failure) {
+    // Retain the legacy parameter for caller compatibility; all file outputs are staged,
+    // and OutputFileGuard removes the temporary file on every exit path.
+    (void)cleanup_output_on_failure;
     return runFFmpegProcessWithProbe(task_id, cmd, isCancelled, output_path, probeInput, nullptr,
-        timeout_sec, max_output_bytes, require_nonempty_output, cleanup_output_on_failure);
+        timeout_sec, max_output_bytes,
+        require_nonempty_output ? OutputContentPolicy::RequireNonEmpty : OutputContentPolicy::AllowEmpty);
 }
 
 bool runFFmpegProcessValidated(const std::string& task_id,
                       const std::vector<std::string>& cmd,
                       const CancelCheck& isCancelled,
                       const std::string& output_path,
-                      bool probeInput, int timeout_sec, std::uint64_t max_output_bytes,
-                      bool require_nonempty_output, bool cleanup_output_on_failure,
+                      bool probeInput, std::chrono::seconds processTimeout,
+                      std::uint64_t max_output_bytes,
+                      OutputContentPolicy contentPolicy,
                       const OutputValidator& outputValidator) {
     return runFFmpegProcessWithProbe(task_id, cmd, isCancelled, output_path, probeInput, nullptr,
-        timeout_sec, max_output_bytes, require_nonempty_output, cleanup_output_on_failure,
-        outputValidator);
+        subprocessLimitSeconds(processTimeout), max_output_bytes, contentPolicy, outputValidator);
 }
 
 void handleTranscode(const json& req, const CancelCheck& isCancelled) {
@@ -863,7 +873,7 @@ void handleTranscode(const json& req, const CancelCheck& isCancelled) {
     const double progressDuration = input_probe.success
         ? estimateOutputDuration(input_probe.info.value("duration", 0.0), options) : -1.0;
     runFFmpegProcessWithProbe(req["id"], cmd, isCancelled, output, true, &input_probe,
-        0, 0, false, false, {}, progressDuration);
+        0, 0, OutputContentPolicy::AllowEmpty, {}, progressDuration);
 }
 
 void handleSubtitle(const json& req, const CancelCheck& isCancelled) {
@@ -911,7 +921,7 @@ void handleSubtitle(const json& req, const CancelCheck& isCancelled) {
     const double progressDuration = input_probe.success
         ? estimateOutputDuration(input_probe.info.value("duration", 0.0), progressOptions) : -1.0;
     runFFmpegProcessWithProbe(req["id"], cmd, isCancelled, output, true, &input_probe,
-        0, 0, false, false, {}, progressDuration);
+        0, 0, OutputContentPolicy::AllowEmpty, {}, progressDuration);
 }
 
 void handleExtractFrame(const json& req, const CancelCheck& isCancelled) {
@@ -1234,8 +1244,8 @@ void handleRemoveMetadata(const json& req, const CancelCheck& isCancelled) {
             return std::string();
         };
     }
-    runFFmpegProcessValidated(req["id"], cmd, isCancelled, output, true, 0, 0,
-                              true, true, validator);
+    runFFmpegProcessValidated(req["id"], cmd, isCancelled, output, true, std::chrono::seconds{0}, 0,
+                              OutputContentPolicy::RequireNonEmpty, validator);
 }
 
 // ── FPPX 配置文件（无论成败都把 errors/warnings 结构化带回，GUI 据此弹窗）──

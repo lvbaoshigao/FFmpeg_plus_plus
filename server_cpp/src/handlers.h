@@ -4,6 +4,7 @@
 #include <atomic>
 #include <functional>
 #include <cstdint>
+#include <chrono>
 #include "nlohmann/json.hpp"
 
 namespace ffmpegpp {
@@ -15,6 +16,8 @@ using json = nlohmann::json;
 // 导致精确取消失效或误作用于其它任务，见 M-5）。
 using CancelCheck = std::function<bool()>;
 using OutputValidator = std::function<std::string(const std::string& stagedOutput)>;
+
+enum class OutputContentPolicy { AllowEmpty, RequireNonEmpty };
 
 // 文件日志
 void slog_init();
@@ -74,8 +77,9 @@ bool runFFmpegProcessValidated(const std::string& task_id,
                       const std::vector<std::string>& cmd,
                       const CancelCheck& isCancelled,
                       const std::string& output_path,
-                      bool probeInput, int timeout_sec, std::uint64_t max_output_bytes,
-                      bool require_nonempty_output, bool cleanup_output_on_failure,
+                      bool probeInput, std::chrono::seconds processTimeout,
+                      std::uint64_t max_output_bytes,
+                      OutputContentPolicy contentPolicy,
                       const OutputValidator& outputValidator);
 
 } // namespace ffmpegpp

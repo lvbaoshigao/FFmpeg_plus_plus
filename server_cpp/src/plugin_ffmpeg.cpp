@@ -698,7 +698,8 @@ void handlePluginFFmpeg(const json& req, const CancelCheck& isCancelled) {
             params.at("input_type").get<std::string>(), outputType);
         if (cancelled(isCancelled)) { JsonWriter::reply(id, false, nullptr, "任务已取消"); return; }
         runFFmpegProcessValidated(id, plan.command, isCancelled, files.second, false,
-            kPluginFFmpegMaxWallTimeSeconds, kPluginFFmpegMaxOutputBytes, true, true,
+            std::chrono::seconds{kPluginFFmpegMaxWallTimeSeconds}, kPluginFFmpegMaxOutputBytes,
+            OutputContentPolicy::RequireNonEmpty,
             [&](const std::string& stagedOutput) {
                 return validatePluginOutput(stagedOutput, outputType, isCancelled);
             });
