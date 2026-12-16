@@ -28,7 +28,7 @@ flutter doctor -v
 cmake --version
 ```
 
-当前 pubspec 为 `6.0.0-beta3+2`，要求 Dart `^3.13.0` 与 Flutter `>=3.47.0`；CI 固定 Flutter 3.50.0。终端中可用多套 Flutter 时，确认 PATH 指向预期版本。
+当前 pubspec 为 `6.0.0-beta3`，要求 Dart `^3.13.0` 与 Flutter `>=3.47.0`；CI 固定 Flutter 3.50.0。终端中可用多套 Flutter 时，确认 PATH 指向预期版本。
 
 GUI 依赖解析和 Dart 静态分析：
 

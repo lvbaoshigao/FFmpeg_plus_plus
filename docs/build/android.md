@@ -108,7 +108,7 @@ bash build/android/build_apk.sh
 ffmpegpp_gui/build/app/outputs/flutter-apk/app-release.apk
 ```
 
-当前 `6.0.0-beta3+2` 会被写成 `versionName=6.0.0-beta3`、`versionCode=2`。脚本从 pubspec 同步这个版本，发布升级时要递增构建号。`bash build/build_all.sh android` 等价于本节的 APK 入口，**不包含上一节的原生初次构建**。
+当前 `6.0.0-beta3` 会被写成 `versionName=6.0.0-beta3`、`versionCode=2`。脚本从 pubspec 同步这个版本，发布升级时要递增构建号。`bash build/build_all.sh android` 等价于本节的 APK 入口，**不包含上一节的原生初次构建**。
 
 安装时 Android 会把三个 .so 名称文件解压到 nativeLibraryDir，后端由 FFI 加载，两个工具按可执行程序调用。不要把它们改为普通 Flutter assets 再期待同样的执行权限。
 

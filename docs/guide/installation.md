@@ -14,7 +14,7 @@
 | macOS | `FFmpeg++_v*_macOS.dmg` | 发布流程目标为 Intel + Apple Silicon Universal 包 |
 | Android | `app-release.apk` | 当前为 arm64-v8a，最低 Android 8.0 |
 
-`*` 表示随版本变化的文件名部分。上表说明仓库的打包目标，实际可下载内容以那次 Release 的附件为准。当前手册对应 `6.0.0-beta3+2` 开发源码，旧安装包的菜单或功能可能不同。
+`*` 表示随版本变化的文件名部分。上表说明仓库的打包目标，实际可下载内容以那次 Release 的附件为准。当前手册对应 `6.0.0-beta3` 开发源码，旧安装包的菜单或功能可能不同。
 
 ## 2. 安装并启动
 

@@ -85,7 +85,7 @@ git diff --check -- docs
 
 ### 2026-12-09 文档重写的验证范围
 
-本次按 `6.0.0-beta3+2` 当前工作区核对，使用 Node.js 24.22.3、Python 3.13.5 和 VitePress 1.6.4。四份图 JSON 的教程结构检查通过，SDK 的 35 项源资产与 8 份公开 Schema 镜像一致，文档生产构建通过。另使用实际 Markdown 渲染器检查正文的本地链接、标题锚点和 JSON 代码块。
+本次按 `6.0.0-beta3` 当前工作区核对，使用 Node.js 24.22.3、Python 3.13.5 和 VitePress 1.6.4。四份图 JSON 的教程结构检查通过，SDK 的 35 项源资产与 8 份公开 Schema 镜像一致，文档生产构建通过。另使用实际 Markdown 渲染器检查正文的本地链接、标题锚点和 JSON 代码块。
 
 节点文件教程中的 Python 代码已原样提取执行，截取、波形和控制图均完成 V3 语义往返；新增的[波形图 V3 下载文件](/examples/audio-waveform-v3.fppx)与 JSON 源稿一致。现有 Linux 后端还验证了 legacy 迁移、默认 V2、扩展字段、AES-128/256、口令错误、损坏文件和未知扩展保护；这些检查不运行真实媒体。
 

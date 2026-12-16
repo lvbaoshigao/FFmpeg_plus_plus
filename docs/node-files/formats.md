@@ -14,7 +14,7 @@
 | 加密 | 不支持 | 仅数据模块加密，介绍明文 | 整个模块 body 加密，包括介绍与 manifest |
 | 连接 ID | 图 JSON 内保存 | 读取时可能重建为 `conn_0` 等 | 直接保留完整连接对象和 ID |
 
-应用声明版本 `6.0.0-beta3+2`、容器版本 3、manifest 的 `document_schema_version: 1` 分别承担不同职责。图根自带的 `schemaVersion` 也不能替代任何一个文件头字段。
+应用声明版本 `6.0.0-beta3`、容器版本 3、manifest 的 `document_schema_version: 1` 分别承担不同职责。图根自带的 `schemaVersion` 也不能替代任何一个文件头字段。
 
 ## legacy：冻结的旧结构
 

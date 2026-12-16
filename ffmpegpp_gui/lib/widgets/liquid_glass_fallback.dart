@@ -82,7 +82,7 @@ const OCLiquidGlassSettings kLiquidGlassSettings = OCLiquidGlassSettings(
   // refractStrength（负 = 凹透镜）给水滴折射；spec 给柔和的角部镜面光泽；
   // blurRadiusPx/lightbandStrength 关闭（光带在较高内容上是横向分界线）。
   //
-  // 2026-11-15：spec 从 0.62/48/10 收到 0.40/64/6。原来的角部高光在小面积
+  // 2026-12-16：spec 从 0.62/48/10 收到 0.40/64/6。原来的角部高光在小面积
   // 控件（药丸 / 下拉）上会糊成四块「斜面」，用户反馈「莫名其妙有倒角高光」；
   // 收窄宽度 + 提高聚焦度后只剩一点湿润的光泽。
   refractStrength: -0.10,
@@ -198,7 +198,7 @@ double effectiveGlassSigma(double value) {
 
 /// `ImageFilter.blur` 的进程级实例缓存（所有玻璃表面统一走这里）。
 ///
-/// 为什么必须缓存（2026-11-15 玻璃内存审查）：
+/// 为什么必须缓存（2026-12-16 玻璃内存审查）：
 /// `ui.ImageFilter.blur(...)` 每次调用都会新建一个持有 **native handle** 的
 /// Dart 对象，并向 GC 注册 finalizer。而本项目里所有玻璃件（卡片 / 面板 /
 /// 药丸 / 滑块轨道 / 底栏 / CSD 标题栏）都是在 `build` 里现场构造 filter：

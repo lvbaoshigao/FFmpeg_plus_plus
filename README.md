@@ -19,7 +19,7 @@ FFmpeg++ 把媒体处理步骤组织成可编辑、可复用的流程。你可�
 
 界面使用 Flutter，C++17 原生后端通过 Dart FFI 连接；FFmpeg 执行媒体处理，ffprobe 读取时长、编码和轨道等信息。当前面向 Windows、Linux、macOS 和 Android。
 
-> 本手册按当前 `6.0.0-beta3+2` 工作区编写。最新版流程文件为 FPPX V3，兼容读取 legacy / V2；插件系统在 6.0.0 beta 开发阶段引入。已下载安装包的实际能力请核对[版本与迁移](docs/reference/versions.md)。
+> 本手册按当前 `6.0.0-beta3` 工作区编写。最新版流程文件为 FPPX V3，兼容读取 legacy / V2；插件系统在 6.0.0 beta 开发阶段引入。已下载安装包的实际能力请核对[版本与迁移](docs/reference/versions.md)。
 
 ## 开始之前
 

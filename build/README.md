@@ -39,7 +39,7 @@ build/android/build_ffmpeg.sh
 build/android/build_apk.sh
 ```
 
-Android APK 的版本取自 `ffmpegpp_gui/pubspec.yaml` 的 `version`。例如 `6.0.0-beta3+2` 对应
+Android APK 的版本取自 `ffmpegpp_gui/pubspec.yaml` 的 `version`。例如 `6.0.0-beta3` 对应
 `versionName=6.0.0-beta3`、`versionCode=2`。打包脚本每次都会同步到 `android/local.properties`，
 覆盖旧版本并在日志中打印；发布新 APK 时应递增 `+` 后的构建号，以支持覆盖升级。
 
