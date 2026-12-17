@@ -118,8 +118,9 @@ void copyJpeg(std::FILE* input, std::FILE* output) {
         if (length < 2 || std::fread(segment.data() + 2, 1, length - 2, input) != length - 2)
             throw std::runtime_error("JPEG 段长度无效或数据不完整");
 
-        inScan = marker == 0xda;
-        if (inScan) {
+        const bool dnlContinuesScan = inScan && marker == 0xdc;
+        inScan = marker == 0xda || dnlContinuesScan;
+        if (inScan && marker == 0xda) {
             // SOS carries two selector bytes per component and six fixed bytes.
             if (length < 8 || segment[2] > 4 || length != 6u + 2u * segment[2])
                 throw std::runtime_error("JPEG 扫描头长度无效");

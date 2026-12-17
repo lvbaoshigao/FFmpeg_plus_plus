@@ -1784,6 +1784,7 @@ class AppState extends ChangeNotifier {
       'mpeg',
       'm4v',
       '3gp',
+      'm2ts',
       ...kAudioExts,
     };
     // 异步遍历：大目录（数千文件）下 listSync() 会同步阻塞 UI isolate。

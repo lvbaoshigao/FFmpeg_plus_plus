@@ -97,6 +97,16 @@ void testJpeg() {
         file.verify(clean, "progressive JPEG");
     }
 
+    // DNL defines the line count after the first scan line and scan data resumes.
+    const auto dnl = segment(0xdc, "\0\x10"s);
+    const auto dnlScan = sos + "\x11"s + dnl + "\x22"s;
+    const auto dnlClean = soi + jfif + tables + frame + dnlScan + eoi;
+    file.write(soi + jfif + exif + tables + frame + dnlScan + eoi);
+    error.clear();
+    check(ffmpegpp::stripJpegMetadata(file.staged, error) && error.empty(),
+          "DNL scan failed " + error);
+    file.verify(dnlClean, "DNL scan continuation");
+
     const auto prefix = soi + exif + frame;
     file.reject("", "empty file");
     file.reject("bad" + firstScan + eoi, "missing SOI");

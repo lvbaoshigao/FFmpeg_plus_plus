@@ -6,10 +6,10 @@
 #   build/android/build_apk.sh              # 构建 release APK
 #   环境变量：FFMPEGPP_CACHE / FFMPEGPP_ROOT 可覆盖默认缓存/仓库路径
 #
-# 依赖：FFMPEGPP_CACHE/dist/ 里的 libffmpegpp.so 必须是带 WAMR 的插件后端；
-# libffmpeg.so / libffprobe.so 仍按现有策略从 dist 同步，缺失时保留后续终检行为。
-# 三者由 build/android/build_ffmpeg.sh 生成；插件后端不再静默回退到 tracked jniLibs。
-# 每次构建前会以 dist/ 为准同步到 jniLibs（缺失或内容不一致均覆盖）。
+# 依赖：FFMPEGPP_CACHE/dist/ 下三个原生产物都必须非空，其中 libffmpegpp.so
+# 必须带 WAMR 插件运行时。三者由 build/android/build_ffmpeg.sh 生成；缺少任一个
+# 都立即失败，避免把 git 追踪的旧 jniLibs 二进制打进新 APK。
+# 每次构建前会以 dist/ 为准同步到 jniLibs（内容不一致时覆盖）。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -58,9 +58,13 @@ fi
 # 之前用 cmp -s 比对决定是否 cp，在某些 overlay/union 文件系统（GitHub
 # Actions runner 偶发）会有 false negative，直接无条件 cp -f 更稳。
 for lib in libffmpegpp.so libffmpeg.so libffprobe.so; do
-  if [ ! -f "$FFMPEGPP_CACHE/dist/$lib" ]; then
-    continue
+  if [ ! -s "$FFMPEGPP_CACHE/dist/$lib" ]; then
+    echo "ERROR: 缺少或为空 $FFMPEGPP_CACHE/dist/$lib —— 不会使用 jniLibs 中的旧二进制。" >&2
+    echo "       请先运行 build/android/build_ffmpeg.sh 生成全部原生产物，再重试。" >&2
+    exit 1
   fi
+done
+for lib in libffmpegpp.so libffmpeg.so libffprobe.so; do
   cp -f "$FFMPEGPP_CACHE/dist/$lib" "$JNI_DIR/$lib"
   echo "jniLibs/$lib 已从 dist/ 同步"
 done

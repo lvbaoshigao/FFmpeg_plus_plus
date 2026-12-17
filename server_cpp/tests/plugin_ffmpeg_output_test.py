@@ -123,6 +123,7 @@ class PluginOutputTest(unittest.TestCase):
         self.assertNotIn(b"Exif", result)
         self.assertNotIn(b"GPS-private", result)
         self.assertNotEqual(result, b"previous output")
+        self.assertEqual(reply["data"]["output_size"], len(result))
 
     def test_unavailable_probe(self):
         self.backend.call("missing-probe", "set_paths", dict(ffprobe=str(self.root / "missing-ffprobe")))

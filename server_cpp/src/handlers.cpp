@@ -755,6 +755,21 @@ static bool runFFmpegProcessWithProbe(const std::string& task_id,
             outputValidationError = "FFmpeg output validation failed";
         }
     }
+    // Validators may rewrite staged output (JPEG metadata stripping does an
+    // atomic replacement). Report and publish only the final validated bytes.
+    if (result.exit_code == 0 && outputValidationError.empty() && transactionalOutput) {
+        std::error_code ec;
+        const auto status = std::filesystem::symlink_status(processOutputPath, ec);
+        if (ec || !std::filesystem::is_regular_file(status)) {
+            outputValidationError = "FFmpeg did not create a regular output file";
+        } else {
+            out_size = std::filesystem::file_size(processOutputPath, ec);
+            if (ec) outputValidationError = "cannot inspect FFmpeg output file";
+            else if (out_size == 0) outputValidationError = "FFmpeg created an empty output file";
+            else if (max_output_bytes && out_size > max_output_bytes)
+                outputValidationError = "FFmpeg output exceeded its byte budget";
+        }
+    }
     if (result.exit_code == 0 && outputValidationError.empty() && !outputExceeded) {
         try { wasCancelled = isCancelled && isCancelled(); } catch (...) { wasCancelled = true; }
         if (wasCancelled) {
