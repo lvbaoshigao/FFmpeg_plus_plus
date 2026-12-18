@@ -405,6 +405,7 @@ static void workerLoop() try {
                 }
                 ~TaskIdScope() {
                     try {
+                        Subprocess::setTaskPaused(id, false);
                         Subprocess::setCurrentTaskId("");
                     } catch (...) {}
                 }

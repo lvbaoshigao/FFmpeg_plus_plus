@@ -366,7 +366,7 @@ void ProgressParser::feed(const std::string& line) {
     double new_bitrate = bitrate;
     int new_frame = frame;
 
-    auto t = findRegex(line, R"(time=(\d{2}):(\d{2}):(\d{2})\.(\d+))");
+    auto t = findRegex(line, R"(time=(\d+):(\d{2}):(\d{2})\.(\d+))");
     if (!t.empty()) {
         try {
             double hh = std::stoi(t[1]);
@@ -447,7 +447,7 @@ json ProgressParser::stats() const {
 std::string ProgressParser::fmtTime(double seconds) {
     // 异常/超长时长（ffprobe 或进度解析产生）先钳位，避免 (int) 强转越界为 UB
     if (!std::isfinite(seconds) || seconds < 0) seconds = 0;
-    if (seconds > 359999.0) seconds = 359999.0;
+    if (seconds > 3599999.0) seconds = 3599999.0;
     int total = (int)seconds;
     int h = total / 3600, m = (total % 3600) / 60, s = total % 60;
     char buf[16];

@@ -48,7 +48,7 @@ QString taskQueueSummary(int total, int shown, int pending, int active, int limi
 
 namespace {
 using Json = model::Json;
-bool live(TaskStatus s) { return s == TaskStatus::running || s == TaskStatus::cancelling; }
+bool live(TaskStatus s) { return s == TaskStatus::running || s == TaskStatus::cancelling || s == TaskStatus::uncertain; }
 bool finished(TaskStatus s) { return s == TaskStatus::completed || s == TaskStatus::failed || s == TaskStatus::cancelled; }
 QStringList uniqueTaskIds(const QStringList& ids) {
     QStringList unique;
@@ -135,7 +135,7 @@ QueueTask parseTask(const Json& j) {
     if (pathKey(t.plan.inputPath) == pathKey(t.plan.outputPath)) throw std::runtime_error("任务输出覆盖源文件");
     t.plan.label = qs(j.at("label").get<std::string>()); t.plan.runtime = parseRuntime(j.at("runtime"));
     const auto& status = j.at("status");
-    if (!status.is_number_integer() || status < 0 || status > static_cast<int>(TaskStatus::cancelled))
+    if (!status.is_number_integer() || status < 0 || status > static_cast<int>(TaskStatus::uncertain))
         throw std::runtime_error("任务状态无效");
     t.status = static_cast<TaskStatus>(status.get<int>()); t.error = qs(j.value("error",std::string()));
     const auto graph = j.find("graph");
@@ -143,7 +143,10 @@ QueueTask parseTask(const Json& j) {
         // Old histories contained executable requests without their source graph.
         // Keep useful records, but never execute those untrusted requests/argv.
         t.executable = false;
-        if (!finished(t.status)) t.status = TaskStatus::failed;
+        if (!finished(t.status)) {
+            t.status = TaskStatus::failed;
+            t.finishedAt = QDateTime::currentDateTimeUtc();
+        }
         t.error = QStringLiteral("旧任务缺少可验证的图，请从编辑器重新入队");
     } else {
         try {
@@ -168,6 +171,7 @@ QueueTask parseTask(const Json& j) {
             // recorded actions, and keep independently verified siblings usable.
             t.executable = false;
             t.status = TaskStatus::failed;
+            t.finishedAt = QDateTime::currentDateTimeUtc();
             t.error = QStringLiteral("任务方案无法验证，请重新入队：%1").arg(QString::fromUtf8(e.what()));
         }
     }
@@ -175,6 +179,8 @@ QueueTask parseTask(const Json& j) {
     t.outputBytes = std::max<qint64>(0,j.value("output_bytes",qint64(0)));
     t.createdAt = QDateTime::fromString(qs(j.value("created",std::string())),Qt::ISODateWithMs);
     t.finishedAt = QDateTime::fromString(qs(j.value("finished",std::string())),Qt::ISODateWithMs);
+    if (t.status == TaskStatus::failed && !t.finishedAt.isValid())
+        t.finishedAt = QDateTime::currentDateTimeUtc();
     if (live(t.status)) { t.status = TaskStatus::failed; t.error = QStringLiteral("上次运行被中断，请检查输出后重试"); t.finishedAt = QDateTime::currentDateTimeUtc(); }
     return t;
 }
@@ -241,7 +247,8 @@ public:
                 ui(QStringLiteral("正在取消"), QStringLiteral("Cancelling")),
                 ui(QStringLiteral("已完成"), QStringLiteral("Completed")),
                 ui(QStringLiteral("失败"), QStringLiteral("Failed")),
-                ui(QStringLiteral("已取消"), QStringLiteral("Cancelled"))
+                ui(QStringLiteral("已取消"), QStringLiteral("Cancelled")),
+                ui(QStringLiteral("等待后端确认"), QStringLiteral("Awaiting backend confirmation"))
             };
             for (int index = 0; index < labels.size() && index < filter->count(); ++index)
                 filter->setItemText(index, labels.at(index));
@@ -338,6 +345,7 @@ QString taskStatusText(TaskStatus s) {
     case TaskStatus::pending: return QStringLiteral("等待开始"); case TaskStatus::running: return QStringLiteral("处理中");
     case TaskStatus::cancelling: return QStringLiteral("正在取消"); case TaskStatus::completed: return QStringLiteral("已完成");
     case TaskStatus::failed: return QStringLiteral("失败"); case TaskStatus::cancelled: return QStringLiteral("已取消");
+    case TaskStatus::uncertain: return QStringLiteral("等待后端确认");
     }
     return {};
 }
@@ -352,6 +360,7 @@ QString taskStatusKey(TaskStatus status) {
     case TaskStatus::completed: return QStringLiteral("completed");
     case TaskStatus::failed: return QStringLiteral("failed");
     case TaskStatus::cancelled: return QStringLiteral("cancelled");
+    case TaskStatus::uncertain: return QStringLiteral("uncertain");
     }
     return {};
 }
@@ -564,8 +573,20 @@ void TaskQueue::startAll() {
     bool uncertain = false;
     for (auto i=impl_->running.begin(); i!=impl_->running.end();) {
         if (!i->second.uncertain) { ++i; continue; }
-        if (session != i->second.session) i=impl_->running.erase(i);
-        else { uncertain=true; ++i; }
+        if (session != i->second.session) {
+            const auto id = i->first;
+            i = impl_->running.erase(i);
+            const auto row = impl_->rowFor(id);
+            if (row >= 0 && impl_->tasks[row].status == TaskStatus::uncertain) {
+                impl_->tasks[row].status = TaskStatus::failed;
+                impl_->tasks[row].error = QStringLiteral("后端会话已恢复；上次请求终态未确认，请检查输出后重试");
+                impl_->tasks[row].finishedAt = QDateTime::currentDateTimeUtc();
+                saveHistory();
+            }
+        } else {
+            uncertain = true;
+            ++i;
+        }
     }
     if (uncertain) { emit message(QStringLiteral("后端上次请求的终态尚未确认，请先恢复后端会话再启动队列")); return; }
     for (const auto& task : impl_->tasks)
@@ -820,14 +841,18 @@ void TaskQueue::schedule() {
                 run->second.session=impl_->backend ? impl_->backend->sessionGeneration() : 0; impl_->scheduling=false; }
             auto task=std::find_if(impl_->tasks.begin(),impl_->tasks.end(),[&](const auto& t){return t.id==id;});
             if (task!=impl_->tasks.end()) {
-                task->status=state->cancelled.load() && result.terminal && result.status!=TaskStatus::completed ? TaskStatus::cancelled : result.status;
+                task->status = !result.terminal ? TaskStatus::uncertain
+                    : (state->cancelled.load() && result.status != TaskStatus::completed ? TaskStatus::cancelled : result.status);
                 task->error = result.error;
                 task->outputBytes = result.bytes;
                 task->activeRequestId.clear();
                 task->activeStage.clear();
                 task->completedSteps = state->completed.load();
-                task->finishedAt=QDateTime::currentDateTimeUtc(); const auto snapshot=*task;
-                saveHistory(); emit tasksChanged(); emit taskFinished(id,snapshot.status); notifyFinished(snapshot);
+                if (result.terminal) task->finishedAt = QDateTime::currentDateTimeUtc();
+                else task->finishedAt = {};
+                const auto snapshot=*task;
+                saveHistory(); emit tasksChanged();
+                if (result.terminal) { emit taskFinished(id,snapshot.status); notifyFinished(snapshot); }
             }
             schedule();
         });
@@ -913,7 +938,7 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
     statusFilter->setAccessibleName(QStringLiteral("队列状态筛选"));
     statusFilter->addItem(QStringLiteral("全部状态"), -1);
     for (const auto status : {TaskStatus::pending, TaskStatus::running, TaskStatus::cancelling,
-                              TaskStatus::completed, TaskStatus::failed, TaskStatus::cancelled})
+                              TaskStatus::completed, TaskStatus::failed, TaskStatus::cancelled, TaskStatus::uncertain})
         statusFilter->addItem(taskStatusText(status), static_cast<int>(status));
     filters->addWidget(search, 1);
     filters->addWidget(statusFilter);

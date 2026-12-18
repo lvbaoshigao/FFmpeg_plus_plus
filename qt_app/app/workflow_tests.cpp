@@ -5,6 +5,7 @@
 #include "project_media.h"
 #include "quick_mode.h"
 #include "task_queue.h"
+#include "task_queue_worker.h"
 
 #include <QAction>
 #include <QComboBox>
@@ -727,6 +728,17 @@ private slots:
         QVERIFY(only.plan.sourceGraph == editor.commands()->graph().toJson());
         QVERIFY(only.plan.sourceGraph == Json::parse(settings.value("project/mediaGraphs/workflow-speech").toByteArray().toStdString()));
     }
+    void queuedTaskRejectsChangedMediaType() {
+        auto sequence = volume(0);
+        TaskPlan plan;
+        plan.sourceGraph = graphFromQuickSequence(sequence).graph.value().toJson();
+        const auto match = Json{{"success", true}, {"data", {{"media_type", "audio"}}}};
+        const auto replacement = Json{{"success", true}, {"data", {{"media_type", "video"}}}};
+        QVERIFY(task_detail::taskInputMediaTypeMatches(plan, match));
+        QVERIFY(!task_detail::taskInputMediaTypeMatches(plan, replacement));
+        QVERIFY(!task_detail::taskInputMediaTypeMatches(plan, Json{{"success", true}}));
+    }
+
     void startAllOnlyRunsExistingTasks() {
         QTemporaryDir files;
         const auto graph = graphFromQuickSequence(volume(0)).graph.value();

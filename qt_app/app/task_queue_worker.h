@@ -28,4 +28,6 @@ struct RunResult {
 [[nodiscard]] RunResult executeTask(const TaskPlan&, const QString& id,
                                   const std::shared_ptr<backend::CAbiBackend>&,
                                   const std::shared_ptr<RunState>&);
+// Validates a fresh backend probe against the source media type captured by the plan.
+[[nodiscard]] bool taskInputMediaTypeMatches(const TaskPlan&, const model::Json& probe);
 } // namespace ffmpegpp::app::task_detail

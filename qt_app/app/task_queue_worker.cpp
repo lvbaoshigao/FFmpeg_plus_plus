@@ -19,6 +19,26 @@ struct Cancelled {};
 void check(const std::shared_ptr<RunState>& state) { if (state->cancelled.load()) throw Cancelled{}; }
 bool success(const Json& j) { return j.is_object() && j.contains("success") && j["success"].is_boolean() && j["success"].get<bool>(); }
 QString errorText(const Json& j) { const auto i = j.find("error"); return i != j.end() && i->is_string() ? QString::fromStdString(i->get<std::string>()) : QStringLiteral("后端没有返回有效结果"); }
+} // namespace
+
+bool taskInputMediaTypeMatches(const TaskPlan& plan, const Json& probe) {
+    // Older display-only plans may not carry a source media type. Their graph
+    // was already validated at admission, so only enforce the check when the
+    // saved graph contains an explicit type.
+    const auto graph = model::PipelineGraph::fromJson(plan.sourceGraph);
+    const auto source = std::ranges::find_if(graph.nodes, [](const auto& node) {
+        return node.type == model::PipelineStepType::start && !node.isGate();
+    });
+    if (source == graph.nodes.end() || !source->params.is_object()) return true;
+    const auto expected = source->params.find("file_media_type");
+    if (expected == source->params.end() || !expected->is_string() || expected->get_ref<const std::string&>().empty()) return true;
+    const auto data = probe.is_object() ? probe.find("data") : probe.end();
+    if (data == probe.end() || !data->is_object()) return false;
+    const auto actual = data->find("media_type");
+    return actual != data->end() && actual->is_string() && actual->get_ref<const std::string&>() == expected->get_ref<const std::string&>();
+}
+
+namespace {
 void replacePaths(Json& value, const QString& temp, const QString& final, const QString& staging) {
     if (value.is_string()) {
         auto text = QString::fromStdString(value.get<std::string>());
@@ -108,6 +128,8 @@ RunResult executeTask(const TaskPlan& plan, const QString& id, const std::shared
         auto probe = requestRuntimeAction(backend,plan.runtime,"probe",{{"filepath",plan.inputPath.toStdString()}},24h,probeContext,(id+"-probe").toStdString());
         if (!probe.value("runtime_terminal",true)) { directories.retain(); return {TaskStatus::failed,errorText(probe)+QStringLiteral("；后端终态不确定，保留临时文件，恢复后端后才能继续"),0,false}; }
         check(state); if (!success(probe)) throw std::runtime_error(errorText(probe).toStdString());
+        if (!taskInputMediaTypeMatches(plan, probe))
+            throw std::runtime_error("源文件媒体类型与已保存方案不匹配，请重新探测并入队");
         auto context = std::make_shared<RuntimeRequestContext>(RuntimeRequestContext::Clock::now()+24h);
         for (qsizetype index=0; index<plan.steps.size(); ++index) {
             check(state); auto step = plan.steps[index]; replacePaths(step.params,directories.temp.path(),plan.outputPath,staged);

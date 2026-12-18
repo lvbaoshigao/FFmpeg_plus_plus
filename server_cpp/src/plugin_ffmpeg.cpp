@@ -684,6 +684,7 @@ std::vector<std::string> buildPluginFFmpegCommand(
     return buildPluginFFmpegPlan(input, output, arguments, inputType, outputType).command;
 }
 
+#ifndef FFMPEGPP_PLUGIN_ANALYSIS_TEST
 void handlePluginFFmpeg(const json& req, const CancelCheck& isCancelled) {
     const auto id = req.at("id").get<std::string>();
     try {
@@ -705,4 +706,5 @@ void handlePluginFFmpeg(const json& req, const CancelCheck& isCancelled) {
             });
     } catch (const std::exception& e) { JsonWriter::reply(id, false, nullptr, e.what()); }
 }
+#endif // FFMPEGPP_PLUGIN_ANALYSIS_TEST
 } // namespace ffmpegpp

@@ -32,7 +32,9 @@ struct TaskSettings {
 [[nodiscard]] bool saveTaskSettings(const TaskSettings&, QSettings&, QString* error = nullptr);
 [[nodiscard]] int effectiveTaskConcurrency(int requested) noexcept;
 
-enum class TaskStatus { pending, running, cancelling, completed, failed, cancelled };
+// uncertain means the native backend did not confirm the request terminal.
+// It remains live until a new backend session proves the prior request quiescent.
+enum class TaskStatus { pending, running, cancelling, completed, failed, cancelled, uncertain };
 [[nodiscard]] QString taskStatusText(TaskStatus);
 
 struct TaskStep {

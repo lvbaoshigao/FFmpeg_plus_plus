@@ -7,6 +7,8 @@ if(FFMPEGPP_TEST_FFMPEG AND FFMPEGPP_TEST_FFPROBE)
     target_include_directories(ffmpegpp_plugin_analysis_test PRIVATE ../src ../include)
     target_compile_definitions(ffmpegpp_plugin_analysis_test PRIVATE
         FFMPEGPP_TEST_FFMPEG="${FFMPEGPP_TEST_FFMPEG}" FFMPEGPP_TEST_FFPROBE="${FFMPEGPP_TEST_FFPROBE}")
+    # This test exercises analysis helpers, not the FFmpeg execution handler.
+    target_compile_definitions(ffmpegpp_plugin_analysis_test PRIVATE FFMPEGPP_PLUGIN_ANALYSIS_TEST=1)
     target_link_libraries(ffmpegpp_plugin_analysis_test PRIVATE Threads::Threads)
     add_test(NAME backend_plugin_analysis COMMAND ffmpegpp_plugin_analysis_test)
     set_tests_properties(backend_plugin_analysis PROPERTIES TIMEOUT 120)
