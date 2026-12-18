@@ -152,12 +152,14 @@ fun LibraryPage(app: MobileApp) {
                     }
                     if (entry.description.isNotBlank()) Text(entry.description, maxLines = 3, overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton({ if (entry.editable) edit(entry) else show(LibraryAction.PREVIEW) }, Modifier.weight(1f).heightIn(min = 48.dp)) {
+                    val actionsOnLeft = app.settings.optString("mobileBottomActionSide", "right") == "left"
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp,
+                        if (actionsOnLeft) Alignment.Start else Alignment.End)) {
+                        OutlinedButton({ if (entry.editable) edit(entry) else show(LibraryAction.PREVIEW) }, Modifier.heightIn(min = 48.dp)) {
                             Text(if (entry.editable) app.t("编辑", "Edit") else app.t("预览", "Preview"))
                         }
                         if (!entry.protectedGraph) FilledTonalButton({ show(if (entry.editable) LibraryAction.APPLY else LibraryAction.CONVERT) },
-                            Modifier.weight(1f).heightIn(min = 48.dp)) {
+                            Modifier.heightIn(min = 48.dp)) {
                             Text(if (entry.editable) app.t("应用", "Apply") else app.t("转换", "Convert"))
                         }
                     }

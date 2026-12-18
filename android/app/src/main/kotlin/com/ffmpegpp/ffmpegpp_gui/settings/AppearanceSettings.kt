@@ -180,7 +180,7 @@ internal fun TypefaceSettings(app: MobileApp) {
         AppearanceImport(app, font = true)
         Text(app.t("视频、音频和图片 · FFmpeg++ 2026", "Video, audio and images · FFmpeg++ 2026"),
             style = MaterialTheme.typography.titleMedium)
-        SliderSetting(app, "fontSize", app.t("字号", "Font size"), 17.0, 12f..28f, 16) { it.roundToInt().toString() }
+        SliderSetting(app, "fontSize", app.t("字号", "Font size"), 17.0, 10f..28f, 18) { it.roundToInt().toString() }
         ChoiceSetting(app, "fontWeightIndex", app.t("字重", "Font weight"), 1,
             listOf(0 to app.t("细体", "Light"), 1 to app.t("常规", "Regular"), 2 to app.t("中等", "Medium"),
                 3 to app.t("半粗体", "Semibold"), 4 to app.t("粗体", "Bold")))
@@ -192,7 +192,7 @@ internal fun WallpaperSettings(app: MobileApp) {
     Panel {
         AppearanceImport(app, font = false)
         if (app.settings.optString("backgroundImage").isNotBlank()) {
-            SliderSetting(app, "backgroundOpacity", app.t("壁纸不透明度", "Wallpaper opacity"), .28, 0f.. .72f, 36)
+            SliderSetting(app, "backgroundOpacity", app.t("壁纸不透明度", "Wallpaper opacity"), .28, 0f..1f, 50)
         }
     }
 }

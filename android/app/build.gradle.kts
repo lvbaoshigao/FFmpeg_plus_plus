@@ -1,4 +1,5 @@
 import java.io.FileInputStream
+import java.time.LocalDate
 import java.util.Properties
 
 plugins {
@@ -21,6 +22,7 @@ val oppoFluidCloudServiceId = providers.gradleProperty("oppoFluidCloudServiceId"
 // OS14 needs a real HTTPS image asset in capsule.legacyImg (OPPO Progress template).
 val oppoFluidCloudLegacyIconUrl = providers.gradleProperty("oppoFluidCloudLegacyIconUrl").orNull.orEmpty()
 fun buildConfigString(value: String): String = groovy.json.JsonOutput.toJson(value)
+val buildDate = LocalDate.now().toString()
 
 android {
     namespace = "com.ffmpegpp.ffmpegpp_gui"
@@ -44,6 +46,7 @@ android {
         targetSdk = 36
         versionCode = 3
         versionName = "6.0.0-beta3"
+        buildConfigField("String", "BUILD_DATE", buildConfigString(buildDate))
         buildConfigField("String", "OPPO_FLUID_CLOUD_INTENT_NAME", buildConfigString(oppoFluidCloudIntentName))
         buildConfigField("String", "OPPO_FLUID_CLOUD_LAUNCHER_SERVICE_ID", buildConfigString(oppoFluidCloudLauncherServiceId))
         buildConfigField("String", "OPPO_FLUID_CLOUD_SERVICE_ID", buildConfigString(oppoFluidCloudServiceId))

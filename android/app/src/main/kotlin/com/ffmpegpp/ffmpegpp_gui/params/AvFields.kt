@@ -24,8 +24,8 @@ internal fun ParamForm.AvFields() {
     if (text("video_codec") != "copy") {
         val mediaCodec = video.endsWith("_mediacodec") || text("gpu") == "Android"
         if (mediaCodec) Note(
-            "MediaCodec 仅接受 8 位输入，默认 8 Mbps。CRF 需要设备支持恒定质量模式。",
-            "MediaCodec uses 8-bit input and defaults to 8 Mbps. CRF requires device support for constant quality.",
+            "MediaCodec 仅支持 8 位 NV12/YUV420P，默认输出 NV12；10 位源会转为 8 位并损失位深。默认码率为 8 Mbps。CRF 需要设备支持恒定质量模式。",
+            "MediaCodec accepts 8-bit NV12/YUV420P and defaults to NV12. 10-bit sources are converted to 8-bit, reducing bit depth. The default bitrate is 8 Mbps. CRF requires device support for constant quality.",
         )
         Choice("rate_mode", "码率控制", "Rate control", listOf("keep", "crf", "bitrate"),
             display = { if (it == "bitrate") t("指定码率", "Bitrate") else optionLabel(it) })

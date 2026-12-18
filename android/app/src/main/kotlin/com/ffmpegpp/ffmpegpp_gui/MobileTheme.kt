@@ -114,7 +114,7 @@ internal fun MobileTheme(app: MobileApp, content: @Composable () -> Unit) {
         }
     }
     val density = LocalDensity.current
-    val zoom = prefs.optDouble("fontSize", 17.0).toFloat().coerceIn(12f, 28f) / 17f
+    val zoom = prefs.optDouble("fontSize", 17.0).toFloat().coerceIn(10f, 28f) / 17f
     val shapes = when (style) {
         Appearance.Glass -> Shapes(small = RoundedCornerShape(14.dp), medium = RoundedCornerShape(20.dp), large = RoundedCornerShape(28.dp))
         Appearance.Miuix -> Shapes(small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(20.dp))
@@ -155,7 +155,7 @@ internal fun WorkspaceBackdrop(app: MobileApp, modifier: Modifier = Modifier) {
     Box(modifier.fillMaxSize().then(background)) {
         wallpaper?.let {
             Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
-                alpha = app.settings.optDouble("backgroundOpacity", .28).toFloat().coerceIn(0f, .72f))
+                alpha = app.settings.optDouble("backgroundOpacity", .28).toFloat().coerceIn(0f, 1f))
         }
     }
 }

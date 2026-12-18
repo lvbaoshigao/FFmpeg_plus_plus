@@ -156,8 +156,8 @@ private fun ParamForm.WebmNote() {
         "No VP9, VP8 or AV1 encoder. WebM supports compatible stream copy or audio only. Choose MP4 or MKV to re-encode.")
     else {
         val names = encoders.joinToString { it.substringBefore('_').uppercase() }
-        Note("WebM 可用编码器为 $names（MediaCodec，8 位）。音频请选择自动、Opus 或复制兼容音轨。",
-            "WebM encoders on this device: $names (8-bit MediaCodec). Use Auto, Opus or a compatible audio stream copy.")
+        Note("WebM 可用编码器为 $names（MediaCodec，8 位 NV12）。10 位源会转为 8 位并损失位深。音频请选择自动、Opus 或复制兼容音轨。",
+            "WebM encoders on this device: $names (8-bit MediaCodec with NV12 output). 10-bit sources are converted to 8-bit, reducing bit depth. Use Auto, Opus or a compatible audio stream copy.")
     }
 }
 
@@ -176,8 +176,8 @@ private fun ParamForm.OrderFields(count: Int) {
         val format = text("output_format")
         if (webm.isEmpty()) Note("本机无 VP9、VP8 或 AV1 编码器，无法合成 WebM。",
             "WebM creation requires a VP9, VP8 or AV1 encoder on this device.", format == "webm")
-        else if (format == "webm") Note("自动模式优先使用 VP9，然后是 VP8、AV1，均为 8 位 MediaCodec。",
-            "Auto prefers VP9, then VP8 and AV1 via 8-bit MediaCodec.")
+        else if (format == "webm") Note("WebM 视频使用本机支持的 VP9、VP8 或 AV1 MediaCodec 编码器，输出 8 位 NV12；10 位源会转为 8 位并损失位深。",
+            "WebM video uses an available VP9, VP8 or AV1 MediaCodec encoder and outputs 8-bit NV12. 10-bit sources are converted to 8-bit, reducing bit depth.")
         Choice("video_codec", "视频编码", "Video codec", listOf("auto") + supportedVideoCodecOptions(format),
             value = videoEncoderName(text("video_codec"), text("gpu")))
     }

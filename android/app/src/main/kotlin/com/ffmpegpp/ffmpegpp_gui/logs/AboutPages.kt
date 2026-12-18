@@ -98,6 +98,7 @@ fun CreditsPage(app: MobileApp) {
                     Text(app.t("感谢开源项目与每一位社区贡献者。", "Thank you to the open-source projects and everyone who contributed."))
                     SettingRow(app.t("开源地址", "Project source"), "github.com/lvbaoshigao/FFmpeg_plus_plus",
                         { app.openUrl("https://github.com/lvbaoshigao/FFmpeg_plus_plus") }) { Icon(Icons.AutoMirrored.Filled.OpenInNew, null) }
+                    SettingRow(app.t("编译日期", "Build date"), BuildConfig.BUILD_DATE)
                     SettingRow(app.t("作者博客", "Developer blog"), "blog-clstone.netlify.app",
                         { app.openUrl("https://blog-clstone.netlify.app/") }) { Icon(Icons.AutoMirrored.Filled.OpenInNew, null) }
                     SettingRow(app.t("查看收款码", "View QR codes"), app.t("微信 / 支付宝收款码", "WeChat Pay / Alipay"),

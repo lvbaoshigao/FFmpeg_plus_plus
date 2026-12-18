@@ -375,12 +375,29 @@ class GraphCompilerTest {
         assertThrows(IllegalArgumentException::class.java) { videoDefaults("mov", vp9, all) }
     }
 
+    @Test fun mediaCodecDefaultsToNv12AndRejectsP010FromLegacyParams() {
+        val hardware = setOf("h264_mediacodec")
+        fun map(p: JSONObject) = mapMediaCall(
+            listOf(ExecutionNode(node("a", "avProcess", p))), JSONObject(), "in", "mp4", "video", "video", hardware,
+        ).options()
+
+        val defaults = map(mediaJson("video_codec" to "h264_mediacodec", "gpu" to "Android", "pix_fmt" to "auto"))
+        assertEquals("nv12", defaults.getString("pix_fmt"))
+        val supportedEightBit = map(mediaJson("video_codec" to "h264_mediacodec", "gpu" to "Android", "pix_fmt" to "yuv420p"))
+        assertEquals("yuv420p", supportedEightBit.getString("pix_fmt"))
+        assertThrows(IllegalArgumentException::class.java) {
+            map(mediaJson("video_codec" to "h264_mediacodec", "gpu" to "Android", "pix_fmt" to "p010le"))
+        }
+    }
+
     @Test fun webmUsesSameEncoderForSequenceReverseAndFade() {
         val hardware = setOf("vp8_mediacodec")
         val sequence = node("i", "imageToVideo", mediaJson("output_format" to "webm", "video_codec" to "auto"))
         val call = mapMediaCall(listOf(ExecutionNode(sequence)), mediaJson("input" to "a.png"), "a.png",
             "webm", "image", "video", hardware)
         assertEquals("vp8_mediacodec", call.options().getString("video_codec"))
+        assertEquals("libopus", call.options().getString("audio_codec"))
+        assertEquals("nv12", call.options().getString("pix_fmt"))
         val track = mediaJson("codec_type" to "video", "duration" to 1, "width" to 64, "height" to 64,
             "pix_fmt" to "yuv420p10le", "avg_frame_rate" to "24/1")
         val timeline = MediaTimeline(mediaJson("streams" to JSONArray().put(track)))
