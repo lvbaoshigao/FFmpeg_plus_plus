@@ -283,7 +283,7 @@ QString projectMediaText(const QString& source, const QStringList& arguments = {
     markers.reserve(arguments.size());
     for (qsizetype index = 1; index <= arguments.size(); ++index) {
         const auto marker = QStringLiteral("\x1fPM_%1\x1f").arg(index);
-        translated.replace(QStringLiteral("%1").arg(index), marker);
+        translated.replace(QStringLiteral("%") + QString::number(index), marker);
         markers.append(marker);
     }
     for (qsizetype index = 0; index < arguments.size(); ++index)

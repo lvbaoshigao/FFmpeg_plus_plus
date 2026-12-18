@@ -70,6 +70,7 @@ private slots:
         QSettings settings;
         settings.clear(); settings.sync();
         QCOMPARE(settings.status(), QSettings::NoError);
+        QVERIFY(applyApplicationLanguage("zh"));
     }
     void quickSequenceRoundTrip() {
         QTemporaryDir files;
@@ -1310,12 +1311,12 @@ private slots:
         QVERIFY(queueHint->isHidden() && table->isVisible());
         for (int round = 0; round < 2; ++round) {
             QVERIFY(applyApplicationLanguage("en"));
-            QCOMPARE(table->horizontalHeaderItem(1)->text(), QStringLiteral("Status"));
+            QCOMPARE(table->horizontalHeaderItem(1)->text(), QStringLiteral("Status / stage"));
             QCOMPARE(table->item(0, 1)->text(), QStringLiteral("Pending"));
             QCOMPARE(table->item(0, 0)->text(), file);
             QVERIFY(summary->text().contains("pending"));
             QVERIFY(applyApplicationLanguage("zh"));
-            QCOMPARE(table->horizontalHeaderItem(1)->text(), QStringLiteral("状态"));
+            QCOMPARE(table->horizontalHeaderItem(1)->text(), QStringLiteral("状态 / 阶段"));
             QCOMPARE(table->item(0, 1)->text(), QStringLiteral("等待开始"));
             QCOMPARE(table->item(0, 0)->text(), file);
         }
