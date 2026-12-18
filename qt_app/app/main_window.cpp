@@ -229,7 +229,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         if (id == QStringLiteral("nav_projects")) { navigateTo(0); return true; }
         if (id == QStringLiteral("nav_queue")) { navigateTo(1); return true; }
         if (id == QStringLiteral("nav_configurations")) { navigateTo(2); return true; }
-        if (id == QStringLiteral("nav_settings")) { navigateTo(3); return true; }
+        if (id == QStringLiteral("nav_settings")) { openSettingsWindow(); return true; }
         if (id == QStringLiteral("nav_editor")) { navigateTo(4); return true; }
         if (id == QStringLiteral("nav_logs")) { navigateTo(6); return true; }
         if (id == QStringLiteral("queue_start_all")) { taskQueue_->startAll(); return true; }
@@ -353,6 +353,17 @@ void MainWindow::createNavigation() {
     connect(navigation_, &QListWidget::currentRowChanged, this, [this](int row) {
         if (row < 0) return;
         const int route = navigation_->item(row)->data(Qt::UserRole).toInt();
+        if (route == 3) {
+            openSettingsWindow();
+            const QSignalBlocker blocker(navigation_);
+            for (int previous = 0; previous < navigation_->count(); ++previous) {
+                if (navigation_->item(previous)->data(Qt::UserRole).toInt() == router_->currentIndex()) {
+                    navigation_->setCurrentRow(previous);
+                    break;
+                }
+            }
+            return;
+        }
         if (route == 4 && quickEditorActive()) openConfiguredEditor();
         else navigateTo(route);
     });
@@ -497,13 +508,7 @@ void MainWindow::ensureRoute(int index) {
     else if (index == 1) page = createTaskQueuePage(taskQueue_, editor(), container);
     else if (index == 5) page = createExtensionPage(container, {});
     else if (index == 6) page = createLogPage(editor_, container, [this] {
-        navigateTo(3);
-        auto* settings = router_->currentWidget();
-        if (auto* search = settings->findChild<QLineEdit*>("settings_search")) search->clear();
-        if (auto* sections = settings->findChild<QComboBox*>("settings_section")) {
-            sections->setCurrentIndex(sections->findData(QStringLiteral("maintenance")));
-            sections->setFocus(Qt::OtherFocusReason);
-        }
+        openSettingsWindow(QStringLiteral("maintenance"));
     });
     container->layout()->addWidget(page);
     translateWidgetTree(page);
@@ -663,6 +668,32 @@ void MainWindow::openQuickConfiguredEditor() {
     temporaryQuickMode_ = !quickModeEnabled();
     updateEditingMode();
     navigateTo(4);
+}
+
+void MainWindow::openSettingsWindow(const QString& section) {
+    if (!settingsWindow_) {
+        auto* window = new QWidget(this, Qt::Window);
+        window->setObjectName(QStringLiteral("settings_window"));
+        window->setWindowTitle(QStringLiteral("FFmpeg++ - %1").arg(localize(QStringLiteral("设置"))));
+        window->setWindowIcon(theme::appIcon());
+        window->resize(880, 680);
+        window->setMinimumSize(640, 480);
+        auto* layout = new QVBoxLayout(window);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->addWidget(createSettingsPage(editor_, window, taskQueue_));
+        translateWidgetTree(window);
+        settingsWindow_ = window;
+    }
+    if (!section.isEmpty()) {
+        if (auto* search = settingsWindow_->findChild<QLineEdit*>("settings_search")) search->clear();
+        if (auto* sections = settingsWindow_->findChild<QComboBox*>("settings_section")) {
+            sections->setCurrentIndex(sections->findData(section));
+            sections->setFocus(Qt::OtherFocusReason);
+        }
+    }
+    settingsWindow_->show();
+    settingsWindow_->raise();
+    settingsWindow_->activateWindow();
 }
 
 bool MainWindow::quickEditorActive() const {

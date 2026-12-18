@@ -1115,7 +1115,110 @@ QWidget* createConfigurationPage(EditorWorkspace* editor, QWidget* parent,
 }
 
 QWidget* createSettingsPage(EditorWorkspace* editor, QWidget* parent, TaskQueue* queue) {
-    return new SettingsPage(editor, parent, queue);
+    // SettingsPage itself (object name "settings_page") is left completely
+    // unchanged so every existing lookup/test that reaches into it keeps
+    // working. Only the chrome around it is restructured here into a
+    // sidebar + content layout; the sidebar hosts the page's own search box
+    // (relocated) plus a category list kept in sync with its section combo.
+    auto* page = new SettingsPage(editor, nullptr, queue);
+    auto* search = page->findChild<QLineEdit*>(QStringLiteral("settings_search"));
+    auto* section = page->findChild<QComboBox*>(QStringLiteral("settings_section"));
+    auto* heading = page->findChild<QLabel*>(QStringLiteral("page_heading"));
+
+    auto* wrapper = new QWidget(parent);
+    wrapper->setObjectName(QStringLiteral("settings_page_wrapper"));
+    auto* layout = new QHBoxLayout(wrapper);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+
+    auto* sidebar = new QWidget(wrapper);
+    sidebar->setObjectName(QStringLiteral("settings_sidebar"));
+    sidebar->setFixedWidth(208);
+    auto* sidebarLayout = new QVBoxLayout(sidebar);
+    sidebarLayout->setContentsMargins(14, 20, 14, 14);
+    sidebarLayout->setSpacing(10);
+
+    if (search) {
+        // Relocate the real search box (same object, same "settings_search"
+        // name and wiring) into the sidebar instead of hiding it and building
+        // a stand-in — keeps it visible and normally laid out everywhere
+        // that already depends on its geometry.
+        sidebarLayout->addWidget(search);
+    }
+
+    auto* categories = new QListWidget(sidebar);
+    categories->setObjectName(QStringLiteral("settings_categories"));
+    categories->setAccessibleName(QStringLiteral("设置分区"));
+    categories->setIconSize(QSize(20, 20));
+    categories->setSpacing(2);
+    categories->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    categories->setUniformItemSizes(true);
+    sidebarLayout->addWidget(categories, 1);
+    auto* collapseButton = new QPushButton(theme::icon(theme::Icon::PanelLeft), QStringLiteral("收起侧边栏"), sidebar);
+    collapseButton->setObjectName(QStringLiteral("settings_sidebar_collapse"));
+    collapseButton->setFlat(true);
+    collapseButton->setAccessibleName(QStringLiteral("收起侧边栏"));
+    sidebarLayout->addWidget(collapseButton);
+
+    if (section) {
+        static const QHash<QString, QString> categoryLabels{
+            {QStringLiteral("all"), QStringLiteral("全部设置")}, {QStringLiteral("general"), QStringLiteral("通用")},
+            {QStringLiteral("processing"), QStringLiteral("处理环境")}, {QStringLiteral("editor"), QStringLiteral("节点编辑器")},
+            {QStringLiteral("ai"), QStringLiteral("AI 与 MCP")}, {QStringLiteral("maintenance"), QStringLiteral("存储与诊断")},
+            {QStringLiteral("updates"), QStringLiteral("版本更新")}, {QStringLiteral("extensions"), QStringLiteral("扩展与技能")}};
+        static const QHash<QString, theme::Icon> categoryIcons{
+            {QStringLiteral("all"), theme::Icon::Menu}, {QStringLiteral("general"), theme::Icon::Settings},
+            {QStringLiteral("processing"), theme::Icon::Sliders}, {QStringLiteral("editor"), theme::Icon::Node},
+            {QStringLiteral("ai"), theme::Icon::Info}, {QStringLiteral("maintenance"), theme::Icon::Library},
+            {QStringLiteral("updates"), theme::Icon::Clock}, {QStringLiteral("extensions"), theme::Icon::Plugin}};
+        for (int row = 0; row < section->count(); ++row) {
+            const auto id = section->itemData(row).toString();
+            const auto source = categoryLabels.value(id, section->itemText(row));
+            auto* item = new QListWidgetItem(theme::icon(categoryIcons.value(id, theme::Icon::Settings)), localize(source), categories);
+            item->setData(Qt::UserRole + 1, source);
+            item->setToolTip(localize(source));
+            item->setSizeHint(QSize(172, 40));
+        }
+        categories->setCurrentRow(section->currentIndex());
+        // Keep the original combo visible and in place (some tests assert
+        // settings_section stays visible after being driven programmatically);
+        // the sidebar list is simply a synced, friendlier view over it.
+        QObject::connect(categories, &QListWidget::currentRowChanged, section, [section](int row) {
+            if (row >= 0 && section->currentIndex() != row) section->setCurrentIndex(row);
+        });
+        QObject::connect(section, &QComboBox::currentIndexChanged, categories, [categories, heading, section](int index) {
+            if (index < 0) return;
+            if (categories->currentRow() != index) categories->setCurrentRow(index);
+            if (heading) heading->setText(section->currentText());
+        });
+        if (heading) heading->setText(section->currentText());
+    }
+
+    constexpr int kSidebarExpandedWidth = 208;
+    constexpr int kSidebarCollapsedWidth = 64;
+    const auto applyCollapsed = [=](bool collapsed) {
+        sidebar->setFixedWidth(collapsed ? kSidebarCollapsedWidth : kSidebarExpandedWidth);
+        sidebar->setProperty("collapsed", collapsed);
+        if (search) search->setVisible(!collapsed);
+        for (int row = 0; row < categories->count(); ++row) {
+            auto* item = categories->item(row);
+            item->setText(collapsed ? QString() : localize(item->data(Qt::UserRole + 1).toString()));
+            item->setTextAlignment(collapsed ? Qt::AlignCenter : (Qt::AlignLeft | Qt::AlignVCenter));
+        }
+        collapseButton->setText(collapsed ? QString() : QStringLiteral("收起侧边栏"));
+        collapseButton->setToolTip(localize(collapsed ? QStringLiteral("展开侧边栏") : QStringLiteral("收起侧边栏")));
+        collapseButton->setAccessibleName(localize(collapsed ? QStringLiteral("展开侧边栏") : QStringLiteral("收起侧边栏")));
+    };
+    applyCollapsed(QSettings().value(QStringLiteral("ui/settingsSidebarCollapsed"), false).toBool());
+    QObject::connect(collapseButton, &QPushButton::clicked, sidebar, [sidebar, applyCollapsed] {
+        const bool next = !sidebar->property("collapsed").toBool();
+        QSettings().setValue(QStringLiteral("ui/settingsSidebarCollapsed"), next);
+        applyCollapsed(next);
+    });
+
+    layout->addWidget(sidebar);
+    layout->addWidget(page, 1);
+    return wrapper;
 }
 
 QWidget* createLogPage(EditorWorkspace* editor, QWidget* parent, std::function<void()> openSettings) {

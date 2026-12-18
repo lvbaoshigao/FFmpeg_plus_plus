@@ -1152,7 +1152,8 @@ void translateWidgetTree(QWidget* root) {
                 if (text != translatedText) combo->setItemText(row, translatedText);
             }
         }
-        if (auto* list = qobject_cast<QListWidget*>(object); list && list->objectName() == QLatin1String("main_navigation")
+        if (auto* list = qobject_cast<QListWidget*>(object); list
+            && (list->objectName() == QLatin1String("main_navigation") || list->objectName() == QLatin1String("settings_categories"))
             && !list->property(translationDataProperty).toBool()) {
             for (int row = 0; row < list->count(); ++row) {
                 auto* item = list->item(row);

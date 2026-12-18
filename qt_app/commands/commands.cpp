@@ -432,8 +432,12 @@ QVector<QStringList> GraphCommandStack::autoLayout(QPointF spawnCenter,
     if (layers.isEmpty()) return layers;
 
     QMap<QString, QPointF> positions;
-    constexpr double gapX = 300.0;
-    constexpr double gapY = 100.0;
+    // Matches the canvas's 40px grid unit (see canvas::CanvasView::gridStep) so an
+    // auto-arranged graph lines up cleanly with the grid instead of landing between lines.
+    constexpr double kGridStep = 40.0;
+    constexpr double gapX = kGridStep * 8.0;  // 320
+    constexpr double gapY = kGridStep * 3.0;  // 120
+    const auto snap = [](double value) { return std::round(value / kGridStep) * kGridStep; };
     const double startX = spawnCenter.x() - (static_cast<double>(layers.size()) * gapX) / 2.0;
     for (qsizetype column = 0; column < layers.size(); ++column) {
         const auto& layer = layers.at(column);
@@ -450,7 +454,7 @@ QVector<QStringList> GraphCommandStack::autoLayout(QPointF spawnCenter,
                 return qString(node.id) == id;
             });
             if (it == graph_.nodes.end()) continue;
-            positions.insert(id, QPointF(startX + static_cast<double>(column) * gapX, y));
+            positions.insert(id, QPointF(snap(startX + static_cast<double>(column) * gapX), snap(y)));
             y += nodeSize(*it, nodeSizes).height() + gapY;
         }
     }
