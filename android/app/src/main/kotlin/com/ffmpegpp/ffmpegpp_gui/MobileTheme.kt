@@ -100,10 +100,18 @@ internal fun MobileTheme(app: MobileApp, content: @Composable () -> Unit) {
         }
     }
     val weight = prefs.optInt("fontWeightIndex", 1).coerceIn(0, 4)
+    // MIUI/HyperOS ship their own proprietary font (MiSans), which can't be bundled here.
+    // Absent a user-imported font, nudge Miuix style toward Android's rounder system family
+    // instead of defaulting straight to plain sans — devices without it just keep plain sans.
+    val miuixFallback = remember(style) {
+        if (style == Appearance.Miuix) runCatching {
+            FontFamily(Typeface.create("sans-serif-rounded", Typeface.NORMAL))
+        }.getOrNull() else null
+    }
     val type = remember(style, family, weight) {
         val defaults = Typography()
         fun TextStyle.styled(title: Boolean = false) = copy(
-            fontFamily = family ?: FontFamily.SansSerif,
+            fontFamily = family ?: miuixFallback ?: FontFamily.SansSerif,
             fontWeight = FontWeight((300 + 100 * weight + if (title) 200 else 0).coerceAtMost(900)),
         )
         with(defaults) {

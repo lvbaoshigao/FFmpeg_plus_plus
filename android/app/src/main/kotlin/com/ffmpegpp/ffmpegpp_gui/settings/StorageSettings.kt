@@ -66,7 +66,7 @@ internal fun SettingDirectory(app: MobileApp, name: String, title: String, fallb
         if (!output) Text(app.t("处理服务需要可直接写入的本机路径。", "The service needs a writable local folder."),
             style = MaterialTheme.typography.bodySmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (output) OutlinedButton(onClick = { tree.launch(null) }) { Text(app.t("选择目录", "Pick folder")) }
+            if (output) LiquidOutlinedButton(onClick = { tree.launch(null) }) { Text(app.t("选择目录", "Pick folder")) }
             else app.context.getExternalFilesDir(null)?.let { external ->
                 TextButton(onClick = { store(File(external, if (name == "logSavePath") "logs" else "scratch").path) }) {
                     Text(app.t("使用应用外部存储", "Use app external storage"))
@@ -164,7 +164,7 @@ internal fun AppearanceImport(app: MobileApp, font: Boolean) {
     }
     if (busy) AppLinearProgressIndicator(Modifier.fillMaxWidth())
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(enabled = !busy, onClick = { picker.launch(arrayOf(if (font) "*/*" else "image/*")) }) { Text(label) }
+        LiquidOutlinedButton(enabled = !busy, onClick = { picker.launch(arrayOf(if (font) "*/*" else "image/*")) }) { Text(label) }
         if (path.isNotEmpty()) TextButton(enabled = !busy, onClick = { app.put(key, "") }) { Text(app.t("恢复默认", "Reset")) }
     }
     if (saved.size > 1 || saved.any { it.path != path }) {

@@ -1,6 +1,9 @@
 package com.ffmpegpp.ffmpegpp_gui
 
 import android.os.Build
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -59,6 +62,13 @@ fun PageHeader(title: String, subtitle: String? = null, onBack: (() -> Unit)? = 
 fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val prefs = LocalMobile.current.settings
     val style = LocalStyle.current
+    if (style == Appearance.Miuix) {
+        // Miuix's native settings list has no card chrome: rows sit directly on the page
+        // background, separated by spacing instead of a bordered/tinted surface.
+        Column(modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
+        return
+    }
     val material = prefs.optString("cardMaterial", if (style == Appearance.Glass) "liquidGlass" else "solid")
     val liquidRequested = material == "liquidGlass" || material == "transparentLiquidGlass"
     val backdrop = LocalGlassBackdrop.current
@@ -87,7 +97,10 @@ fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> 
         if (liquid) vibrancy()
         val radius = if (frosted) 10.dp else prefs.optDouble("glassBlur", 14.0).toFloat().coerceIn(0f, 40f).dp
         if (radius > 0.dp) blur(radius.toPx())
-        if (liquid) lens(12.dp.toPx(), 18.dp.toPx(), depthEffect = true)
+        // Settings and other list pages stack many Panels at once; running the refraction/lens
+        // RuntimeShader on every one of them simultaneously is what triggers the RenderThread
+        // SIGSEGV on some GPUs. Panels use blur + vibrancy only; lens stays on the Dock/buttons,
+        // which only ever render one or two glass surfaces at a time.
     }, onDrawSurface = { drawRect(colors.surface.copy(alpha = opacity)) }) else Modifier
     Surface(modifier.fillMaxWidth().then(glassSurface), shape = shape,
         color = if (sampled) Color.Transparent else colors.surface.copy(alpha = opacity), contentColor = colors.onSurface,
@@ -129,6 +142,79 @@ internal fun LiquidActionButton(
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
             content = content)
     }
+}
+
+/** Outlined secondary action with the same glass treatment as [LiquidActionButton], but transparent-filled. */
+@Composable
+internal fun LiquidOutlinedButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val app = LocalMobile.current
+    val prefs = app.settings
+    val material = prefs.optString("cardMaterial", if (LocalStyle.current == Appearance.Glass) "liquidGlass" else "solid")
+    val requested = material == "liquidGlass" || material == "transparentLiquidGlass"
+    val backdrop = LocalGlassBackdrop.current
+    val liquid = requested && backdrop != null && Build.VERSION.SDK_INT >= 33
+    val frosted = material == "frosted" && backdrop != null && Build.VERSION.SDK_INT >= 31
+    if (!liquid && !frosted) {
+        OutlinedButton(onClick = onClick, modifier = modifier.heightIn(min = 48.dp), enabled = enabled, content = content)
+        return
+    }
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(24.dp)
+    Surface(onClick = onClick, modifier = modifier.heightIn(min = 48.dp).drawBackdrop(
+        backdrop = checkNotNull(backdrop), shape = { shape }, effects = {
+            if (liquid) vibrancy()
+            blur(if (liquid) 8.dp.toPx() else 10.dp.toPx())
+            if (liquid) lens(10.dp.toPx(), 16.dp.toPx(), depthEffect = true)
+        }, onDrawSurface = { drawRect(colors.surface.copy(alpha = if (liquid) .58f else .82f)) },
+    ), enabled = enabled, shape = shape, color = Color.Transparent, contentColor = colors.primary,
+        border = BorderStroke(1.dp, colors.outline.copy(alpha = .60f)), tonalElevation = 0.dp) {
+        Row(Modifier.defaultMinSize(minHeight = 48.dp).padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+            content = content)
+    }
+}
+
+/** DropdownMenu surface tinted/edged to match the active card material.
+ *  Deliberately does NOT call [drawBackdrop]: a DropdownMenu's content is hosted in its own Android
+ *  Popup window, and the blur/lens backdrop sampling only works for consumers in the same window as
+ *  the [LocalGlassBackdrop] provider, so attempting it here would misrender or crash. */
+@Composable
+fun GlassDropdownMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val prefs = LocalMobile.current.settings
+    val style = LocalStyle.current
+    val material = prefs.optString("cardMaterial", if (style == Appearance.Glass) "liquidGlass" else "solid")
+    val liquidRequested = material == "liquidGlass" || material == "transparentLiquidGlass"
+    val colors = MaterialTheme.colorScheme
+    val userOpacity = prefs.optDouble("cardOpacity", 1.0).toFloat().coerceIn(.45f, 1f)
+    val opacity = userOpacity * when (material) {
+        "transparentLiquidGlass" -> .80f
+        "liquidGlass" -> .92f
+        "frosted" -> .96f
+        else -> 1f
+    }
+    val shape = MaterialTheme.shapes.medium
+    val edge = if (liquidRequested) BorderStroke(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = .52f),
+        colors.outlineVariant.copy(alpha = .26f), colors.primary.copy(alpha = .12f)))) else null
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        modifier = modifier,
+        shape = shape,
+        containerColor = colors.surfaceContainer.copy(alpha = opacity),
+        border = edge,
+        shadowElevation = if (style == Appearance.Material) 3.dp else 0.dp,
+        content = content,
+    )
 }
 
 
@@ -257,18 +343,48 @@ fun SettingRow(title: String, summary: String? = null, onClick: (() -> Unit)? = 
 }
 
 @Composable
+private fun MiuixSwitch(checked: Boolean, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val motionDisabled = LocalMotionDisabled.current
+    val thumbOffset by animateDpAsState(if (checked) 20.dp else 2.dp,
+        if (motionDisabled) snap() else tween(150), label = "miuix switch thumb")
+    Box(modifier.size(width = 42.dp, height = 24.dp)
+        .background(if (checked) colors.primary else colors.surfaceVariant, CircleShape)) {
+        Box(Modifier.padding(start = thumbOffset, top = 2.dp).size(20.dp).background(Color.White, CircleShape))
+    }
+}
+
+@Composable
 fun ToggleRow(title: String, checked: Boolean, summary: String? = null, onChange: (Boolean) -> Unit) {
+    val miuix = LocalStyle.current == Appearance.Miuix
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).toggleable(checked, role = Role.Switch, onValueChange = onChange),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         RowLabels(title, summary)
-        Switch(checked, onCheckedChange = null)
+        if (miuix) MiuixSwitch(checked) else Switch(checked, onCheckedChange = null)
     }
+}
+
+/** Tinted AlertDialog container matching the active card material. Dialogs host their content in
+ *  their own Android window, so — like [GlassDropdownMenu] — this intentionally skips backdrop blur
+ *  sampling and only tints/opacifies the surface. */
+@Composable
+internal fun glassDialogContainerColor(): Color {
+    val prefs = LocalMobile.current.settings
+    val material = prefs.optString("cardMaterial", if (LocalStyle.current == Appearance.Glass) "liquidGlass" else "solid")
+    val userOpacity = prefs.optDouble("cardOpacity", 1.0).toFloat().coerceIn(.45f, 1f)
+    val opacity = userOpacity * when (material) {
+        "transparentLiquidGlass" -> .84f
+        "liquidGlass" -> .94f
+        "frosted" -> .97f
+        else -> 1f
+    }
+    return MaterialTheme.colorScheme.surfaceContainer.copy(alpha = opacity)
 }
 
 @Composable
 fun ConfirmDialog(title: String, message: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
     val app = LocalMobile.current
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) },
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, containerColor = glassDialogContainerColor(),
         text = { Text(message, Modifier.verticalScroll(rememberScrollState())) },
         confirmButton = { TextButton(onClick = onConfirm) { Text(app.t("确认", "Confirm")) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(app.t("取消", "Cancel")) } })
@@ -278,7 +394,7 @@ fun ConfirmDialog(title: String, message: String, onDismiss: () -> Unit, onConfi
 fun TextEntryDialog(title: String, initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
     val app = LocalMobile.current
     var text by rememberSaveable(initial) { mutableStateOf(initial) }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = {
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, containerColor = glassDialogContainerColor(), text = {
         OutlinedTextField(text, { text = it }, label = { Text(title) }, singleLine = true, modifier = Modifier.fillMaxWidth())
     }, confirmButton = { TextButton(onClick = { onSave(text.trim()) }, enabled = text.isNotBlank()) {
         Text(app.t("保存", "Save"))

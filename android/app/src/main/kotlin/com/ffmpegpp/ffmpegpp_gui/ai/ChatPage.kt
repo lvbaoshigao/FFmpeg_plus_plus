@@ -95,7 +95,7 @@ private fun ChatSelection(c: AiConversation, close: () -> Unit) {
     val profiles = remember(app.settings) { app.settings.aiProfiles().filter { it.enabled } }
     val current = remember(c.route, app.settings) { c.selected() }
     var search by remember { mutableStateOf("") }
-    AlertDialog(close, title = { Text(c.t("选择对话模型", "Choose chat model")) }, text = {
+    AlertDialog(close, containerColor = glassDialogContainerColor(), title = { Text(c.t("选择对话模型", "Choose chat model")) }, text = {
         Column {
             OutlinedTextField(search, { search = it }, label = { Text(c.t("搜索模型", "Search models")) }, singleLine = true)
             LazyColumn(Modifier.heightIn(max = 380.dp)) {
@@ -119,7 +119,7 @@ private fun ChatSelection(c: AiConversation, close: () -> Unit) {
 private fun ChatTools(c: AiConversation, close: () -> Unit) {
     val app = c.app
     val toolModel = "tools" in c.selected()?.second?.capabilities.orEmpty()
-    AlertDialog(close, title = { Text(c.t("会话与工具", "Session and tools")) }, text = {
+    AlertDialog(close, containerColor = glassDialogContainerColor(), title = { Text(c.t("会话与工具", "Session and tools")) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             AiApprovalChoice(app, c.approval) { c.mode = it }
             if (c.mode != null) TextButton({ c.mode = null }) { Text(c.t("跟随全局模式", "Use global mode")) }
@@ -142,7 +142,7 @@ private fun Approval(c: AiConversation, q: AiQuestion) {
     var selecting by remember(q) { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> selecting = false; c.choose(uri, q) }
     fun reject() { q.answer.complete(null) }
-    AlertDialog(::reject, title = { Text(q.title) }, text = {
+    AlertDialog(::reject, containerColor = glassDialogContainerColor(), title = { Text(q.title) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SelectionContainer { Text(q.details) }
             q.preview?.let { graph ->

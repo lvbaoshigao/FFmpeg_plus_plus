@@ -228,7 +228,7 @@ fun QuickPage(app: MobileApp) {
                 }
             } }
             if (edit.live) item("queue") {
-                OutlinedButton({ save(true) }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = enabled) {
+                LiquidOutlinedButton({ save(true) }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = enabled) {
                     Text(app.t("应用并加入队列", "Apply and queue"))
                 }
             }
@@ -238,7 +238,7 @@ fun QuickPage(app: MobileApp) {
         val candidates = remember(pipe, nodes) { pipe.candidates(edit.seed.kind, nodes) }
         var query by rememberSaveable { mutableStateOf("") }
         val visible = candidates.filter { (spec, _) -> listOf(spec.zh, spec.en, spec.type).any { it.contains(query.trim(), true) } }
-        AlertDialog(onDismissRequest = { catalog = false }, title = { Text(app.t("添加处理节点", "Add step")) }, text = {
+        AlertDialog(onDismissRequest = { catalog = false }, containerColor = glassDialogContainerColor(), title = { Text(app.t("添加处理节点", "Add step")) }, text = {
             Column {
                 OutlinedTextField(query, { query = it }, label = { Text(app.t("搜索可用节点", "Search available steps")) },
                     singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -268,7 +268,7 @@ fun QuickPage(app: MobileApp) {
             { queue = null }) { queue = null; edit.save(app, execute) }
     }
     edit.error?.let { message ->
-        AlertDialog(onDismissRequest = { edit.error = null }, title = { Text(app.t("请检查快捷配置", "Check the workflow")) },
+        AlertDialog(onDismissRequest = { edit.error = null }, containerColor = glassDialogContainerColor(), title = { Text(app.t("请检查快捷配置", "Check the workflow")) },
             text = { Text(message, Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = { TextButton({ edit.error = null }) { Text(app.t("继续编辑", "Keep editing")) } })
     }

@@ -52,7 +52,7 @@ internal fun ParamForm.CropFields() {
             Box(Modifier.fillMaxWidth().heightIn(max = 240.dp), contentAlignment = Alignment.Center) {
                 CropCanvas(bitmap, width, height, listOf(rect), false)
             }
-            OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
+            LiquidOutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
                 Text(t("框选区域", "Select area") + " · $width × $height")
             }
             if (open) CropDialog(bitmap, width, height, video, remove) { open = false }
@@ -112,8 +112,8 @@ private fun ParamForm.CropDialog(bitmap: Bitmap, width: Int, height: Int, video:
                 if (regions.isNotEmpty()) {
                     ToggleRow(t("移动选区", "Move an area"), move) { move = it }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton({ regions = regions.dropLast(1); move = false }) { Text(t("撤销选区", "Undo area")) }
-                        OutlinedButton({ regions = emptyList(); move = false }) { Text(t("清空", "Clear all")) }
+                        LiquidOutlinedButton({ regions = regions.dropLast(1); move = false }) { Text(t("撤销选区", "Undo area")) }
+                        LiquidOutlinedButton({ regions = emptyList(); move = false }) { Text(t("清空", "Clear all")) }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

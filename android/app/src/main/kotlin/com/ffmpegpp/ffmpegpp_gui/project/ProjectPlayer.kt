@@ -227,7 +227,7 @@ internal fun ProjectAudioPreview(app: MobileApp, item: MediaItem, startSeconds: 
                 }
             }
         }
-        OutlinedButton(onClick = {
+        LiquidOutlinedButton(onClick = {
             failed = false
             preparing = !active
             active = !active

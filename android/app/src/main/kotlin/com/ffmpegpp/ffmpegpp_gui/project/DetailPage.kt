@@ -89,7 +89,7 @@ fun DetailPage(app: MobileApp) {
                     } else {
                         Text(app.t("媒体信息不完整", "Incomplete media information"), color = MaterialTheme.colorScheme.error)
                         item.info.projectValue("probe_error")?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                        OutlinedButton(onClick = { retryProjectProbe(app, item) }) { Text(app.t("重新探测", "Probe again")) }
+                        LiquidOutlinedButton(onClick = { retryProjectProbe(app, item) }) { Text(app.t("重新探测", "Probe again")) }
                     }
                 }
             }
@@ -198,7 +198,7 @@ private fun ProjectPicture(app: MobileApp, item: MediaItem) {
         Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) { AppCircularProgressIndicator() }
     } else if (bitmap == null) {
         Text(app.t("无法解码此图片。", "This image could not be decoded."))
-        OutlinedButton(onClick = { app.open(File(item.path)) }) { Text(app.t("用其他应用打开", "Open in another app")) }
+        LiquidOutlinedButton(onClick = { app.open(File(item.path)) }) { Text(app.t("用其他应用打开", "Open in another app")) }
     } else {
         Image(bitmap.asImageBitmap(), item.name, Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 380.dp)
             .clip(MaterialTheme.shapes.medium).clickable(onClickLabel = app.t("放大图片", "Enlarge image")) { expanded = true },

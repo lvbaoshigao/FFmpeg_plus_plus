@@ -43,7 +43,7 @@ internal fun PresetExportDialog(app: MobileApp, entry: LibraryPreset, close: () 
     val canEncrypt = format != PresetFormat.LEGACY && (format != PresetFormat.JSON || entry.quick)
     val encrypt = canEncrypt && encrypted
     val cancel = { if (!busy) { transfer.message = null; close() } }
-    AlertDialog(onDismissRequest = cancel, title = { Text(app.t("导出配置", "Export preset")) }, text = {
+    AlertDialog(onDismissRequest = cancel, containerColor = glassDialogContainerColor(), title = { Text(app.t("导出配置", "Export preset")) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (busy) AppLinearProgressIndicator(Modifier.fillMaxWidth())
             val formats = if (entry.editable) PresetFormat.entries else listOf(PresetFormat.LEGACY)
@@ -118,7 +118,7 @@ internal fun LibraryTransferDialogs(app: MobileApp, otherDialogOpen: Boolean, ap
     when (val state = transfer.importing) {
         is PresetImport.Password -> {
             var password by remember { mutableStateOf("") }
-            AlertDialog(onDismissRequest = dismiss, title = { Text(app.t("配置已加密", "Encrypted preset")) }, text = {
+            AlertDialog(onDismissRequest = dismiss, containerColor = glassDialogContainerColor(), title = { Text(app.t("配置已加密", "Encrypted preset")) }, text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     PasswordField(app, app.t("输入口令", "Enter password"), password, !busy) { password = it }
                     if (busy) AppLinearProgressIndicator(Modifier.fillMaxWidth())
@@ -129,7 +129,7 @@ internal fun LibraryTransferDialogs(app: MobileApp, otherDialogOpen: Boolean, ap
             } }, dismissButton = { TextButton(dismiss, enabled = !busy) { Text(app.t("取消", "Cancel")) } })
         }
         is PresetImport.Unknown -> {
-            AlertDialog(onDismissRequest = dismiss, title = { Text(app.t("发现未知节点", "Unknown nodes")) },
+            AlertDialog(onDismissRequest = dismiss, containerColor = glassDialogContainerColor(), title = { Text(app.t("发现未知节点", "Unknown nodes")) },
                 text = { Text(message ?: (state.ids.joinToString() + "\n" + app.t("强制导入后可能无法执行，是否继续？",
                     "Forced imports may not run. Continue?")), Modifier.verticalScroll(rememberScrollState())) },
                 confirmButton = { TextButton({ transfer.retry(force = true) }, enabled = !busy) { Text(app.t("强制导入", "Force import")) } },
@@ -141,7 +141,7 @@ internal fun LibraryTransferDialogs(app: MobileApp, otherDialogOpen: Boolean, ap
             var use by remember { mutableStateOf(false) }
             var saving by remember { mutableStateOf(false) }
             val suggested = library.suggestName(name)
-            AlertDialog(onDismissRequest = { if (!saving) dismiss() }, title = { Text(app.t("导入预览", "Import preview")) }, text = {
+            AlertDialog(onDismissRequest = { if (!saving) dismiss() }, containerColor = glassDialogContainerColor(), title = { Text(app.t("导入预览", "Import preview")) }, text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(app.t("配置名称", "Preset name")) })
                     if (suggested != name.trim()) Text(app.t("将保存为 ", "Will save as ") + suggested)
@@ -165,7 +165,7 @@ internal fun LibraryTransferDialogs(app: MobileApp, otherDialogOpen: Boolean, ap
                 }
             }) { Text(app.t("导入", "Import")) } }, dismissButton = { TextButton(dismiss, enabled = !saving) { Text(app.t("取消", "Cancel")) } })
         }
-        null -> if (message != null) AlertDialog(onDismissRequest = dismiss, title = { Text(app.t("操作失败", "Operation failed")) },
+        null -> if (message != null) AlertDialog(onDismissRequest = dismiss, containerColor = glassDialogContainerColor(), title = { Text(app.t("操作失败", "Operation failed")) },
             text = { Text(message, Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = { TextButton(dismiss) { Text(app.t("关闭", "Close")) } })
     }

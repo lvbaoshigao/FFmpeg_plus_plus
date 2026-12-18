@@ -64,7 +64,7 @@ internal fun ParamForm.Choice(
         SettingRow(title, if (selected) display(value) else value.ifBlank { t("请选择", "Select") }, { open = true }) {
             Icon(Icons.Outlined.ArrowDropDown, null)
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false },
+        GlassDropdownMenu(expanded = open, onDismissRequest = { open = false },
             modifier = Modifier.heightIn(max = 360.dp).widthIn(min = 184.dp, max = 300.dp)) {
             options.forEach { item ->
                 DropdownMenuItem(

@@ -110,10 +110,10 @@ internal fun ParamForm.TimeFields() {
         NumberField("time", "取帧时间", "Frame time", 0, ceiling, time = true,
             step = if (duration > 0) 0.001 else null)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton({ set("time", (time - 1 / fps).coerceAtLeast(0.0)) }, enabled = time > 0) {
+            LiquidOutlinedButton({ set("time", (time - 1 / fps).coerceAtLeast(0.0)) }, enabled = time > 0) {
                 Text(t("上一帧", "Previous frame"))
             }
-            OutlinedButton({ set("time", (time + 1 / fps).coerceAtMost(ceiling)) }, enabled = time < ceiling) {
+            LiquidOutlinedButton({ set("time", (time + 1 / fps).coerceAtMost(ceiling)) }, enabled = time < ceiling) {
                 Text(t("下一帧", "Next frame"))
             }
         }

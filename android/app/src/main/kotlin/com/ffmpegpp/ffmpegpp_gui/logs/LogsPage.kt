@@ -195,7 +195,7 @@ fun LogsPage(app: MobileApp) {
                 IconButton(onClick = { focus.clearFocus(); menu = true }) {
                     Icon(Icons.Default.MoreVert, app.t("日志操作", "Log actions"))
                 }
-                DropdownMenu(menu, { menu = false }) {
+                GlassDropdownMenu(menu, { menu = false }) {
                     @Composable fun action(label: String, enabled: Boolean = true, run: () -> Unit) {
                         DropdownMenuItem({ Text(label) }, { menu = false; run() }, enabled = enabled)
                     }

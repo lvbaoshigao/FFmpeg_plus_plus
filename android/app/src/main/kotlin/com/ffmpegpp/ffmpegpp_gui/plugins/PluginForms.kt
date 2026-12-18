@@ -61,7 +61,7 @@ fun PluginIcon(app: MobileApp, name: String, fallback: ImageVector, description:
 @Composable
 internal fun PluginDialog(app: MobileApp, title: String, onClose: () -> Unit, action: String? = null,
                           enabled: Boolean = true, onAccept: () -> Unit = {}, body: @Composable ColumnScope.() -> Unit) {
-    AlertDialog(onDismissRequest = onClose, title = { Text(title, maxLines = 3) }, text = {
+    AlertDialog(onDismissRequest = onClose, containerColor = glassDialogContainerColor(), title = { Text(title, maxLines = 3) }, text = {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp), content = body)
     }, confirmButton = {
         if (action != null) TextButton(onClick = onAccept, enabled = enabled) { Text(action) }

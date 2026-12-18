@@ -115,7 +115,7 @@ internal fun NotificationSettings(app: MobileApp) {
             if (state("liveUpdatesSupported")) SettingRow(app.t("实时更新权限", "Live Updates access"),
                 label(state("promotedNotificationsAllowed") && state("progressChannelPromotable")), { openSettings(true) })
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(enabled = !busy, onClick = {
+                LiquidOutlinedButton(enabled = !busy, onClick = {
                     test {
                         val route = if (state("colorOs")) ColorOsFluidCloud.postTestNotification(context)
                             else HyperOsIsland.postTestNotification(context)

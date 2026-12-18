@@ -25,7 +25,7 @@ internal fun ProjectMenu(label: String, actions: List<ProjectAction>) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { expanded = true }) { Icon(Icons.Outlined.MoreVert, label) }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        GlassDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             for (action in actions) {
                 DropdownMenuItem(
                     text = { Text(action.title) },

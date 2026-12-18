@@ -110,7 +110,7 @@ private fun ShortcutDialog(app: MobileApp, action: ShortcutSpec, bindings: Map<S
         modifiers = next.dropLast(1)
         key = next.lastOrNull().orEmpty()
     }
-    AlertDialog(onDismissRequest = close, title = { Text(action.label(app)) }, text = {
+    AlertDialog(onDismissRequest = close, containerColor = glassDialogContainerColor(), title = { Text(action.label(app)) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Surface(Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent { ev ->
                 val capture = keyNames(ev.nativeKeyEvent)
