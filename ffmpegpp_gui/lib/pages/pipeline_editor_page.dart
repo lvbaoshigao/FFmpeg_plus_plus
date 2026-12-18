@@ -2549,7 +2549,7 @@ class _PipelineEditorPageState extends State<PipelineEditorPage>
     if (picked?.path == null) return;
     if (!mounted) return;
     final path = picked!.path!;
-    if (!picked.name.endsWith('.fppx')) {
+    if (!picked.name.toLowerCase().endsWith('.fppx')) {
       showToast(
         context,
         zh ? '请选择 .fppx 文件' : 'Please select a .fppx file',

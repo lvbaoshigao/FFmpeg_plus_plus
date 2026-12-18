@@ -1040,7 +1040,7 @@ class ProjectPageState extends State<ProjectPage> {
     }
     if (!mounted || !(route?.isCurrent ?? true) || picked?.path == null) return;
     final name = picked!.name;
-    if (!name.endsWith('.fppx')) {
+    if (!name.toLowerCase().endsWith('.fppx')) {
       if (mounted) {
         showToast(
           context,
