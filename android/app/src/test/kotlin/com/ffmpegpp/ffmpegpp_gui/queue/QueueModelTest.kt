@@ -120,6 +120,31 @@ class QueueModelTest {
         assertFalse(queueNotice(listOf(saving, waiting))!!.canResume)
     }
 
+    @Test fun everyQueueStepGetsItsOwnNativeIdForProgressAndControl() {
+        var next = 0
+        val ids = QueueRequestIds { "native-${++next}" }
+        val first = ids.next()
+        assertEquals("native-1", first)
+        assertEquals(first, ids.current())
+        val second = ids.next()
+        assertEquals("native-2", second)
+        assertNotEquals(first, second)
+        assertEquals(second, ids.current())
+        ids.clear()
+        assertNull(ids.current())
+    }
+
+    @Test fun failedForegroundServiceStartCanBeRetriedForTheNextQueueItem() {
+        val gate = ForegroundServiceRequestGate()
+        assertTrue(gate.begin())
+        assertFalse(gate.begin())
+        gate.reset() // startForegroundService threw for the current item
+        assertTrue(gate.begin())
+        assertFalse(gate.begin())
+        gate.reset() // the queue drained normally
+        assertTrue(gate.begin())
+    }
+
     @Test fun finishedWorkflowStillRecordsOmittedStepsSeparately() {
         val task = QueueTask("steps", item, QueueStatus.DONE, step = 2,
             steps = listOf("plugin_node", "concat", "transcode"), skippedSteps = setOf(1))

@@ -28,6 +28,7 @@ set(SHARED_SOURCES
     src/subprocess.cpp
     src/probe.cpp
     src/transcoder.cpp
+    src/transcoder_pixfmt.cpp
     src/subtitle.cpp
     src/installer.cpp
     src/audit.cpp

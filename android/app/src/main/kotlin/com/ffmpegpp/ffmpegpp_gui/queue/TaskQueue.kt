@@ -9,6 +9,18 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+internal class ForegroundServiceRequestGate {
+    private var requested = false
+
+    fun begin(): Boolean {
+        if (requested) return false
+        requested = true
+        return true
+    }
+
+    fun reset() { requested = false }
+}
+
 /** Owns all state on the Application's main scope, independent of the Activity and its pages. */
 class TaskQueue(val app: MobileApp) {
     private val rows = mutableStateListOf<QueueTask>()
@@ -19,7 +31,7 @@ class TaskQueue(val app: MobileApp) {
     internal var batchPaused by mutableStateOf(false)
         private set
     private var cancelOnLoad = false
-    private var serviceRequested = false
+    private val serviceRequestGate = ForegroundServiceRequestGate()
     internal var batch = uid()
         private set
     private val history = DocumentStore(File(app.context.filesDir, "mobile_queue.json"), 32 shl 20)
@@ -175,12 +187,12 @@ class TaskQueue(val app: MobileApp) {
             running[next.id] = run
             rows[rows.indexOf(next)] = initial
             persist()
-            if (!serviceRequested) {
-                serviceRequested = true
+            if (serviceRequestGate.begin()) {
                 batch = uid()
                 try {
                     app.context.startForegroundService(Intent(app.context, ProcessingService::class.java))
                 } catch (e: Exception) {
+                    serviceRequestGate.reset()
                     app.log(e.message.orEmpty(), "warn", "queue")
                     app.toast(app.t("后台服务不可用，请保持应用在前台", "Keep the app open. Background processing is unavailable."))
                 }
@@ -196,7 +208,7 @@ class TaskQueue(val app: MobileApp) {
         }
         if (running.isEmpty()) {
             if (!batchPaused) drainAll = false
-            serviceRequested = false
+            serviceRequestGate.reset()
         }
     }
 

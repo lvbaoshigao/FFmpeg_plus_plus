@@ -7,6 +7,14 @@ import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicLong
 
+internal class QueueRequestIds(private val create: () -> String = { uid() }) {
+    private var active: String? = null
+
+    fun next(): String = create().also { active = it }
+    fun current(): String? = active
+    fun clear() { active = null }
+}
+
 /** A slot stays owned until its worker has settled and this run's scratch directory is gone. */
 internal class QueueRun(
     private val app: MobileApp,
@@ -15,7 +23,7 @@ internal class QueueRun(
 ) {
     private var task = initial
         set(value) { field = value; changed(value) }
-    private val id = initial.id
+    private val requestIds = QueueRequestIds()
     @Volatile private var cancelled = false
     private var current: MediaCall? = null
     private var worker: Deferred<JSONObject>? = null
@@ -29,8 +37,9 @@ internal class QueueRun(
     }
 
     private suspend fun signal(action: String, local: Boolean): Boolean {
-        if (local) return withContext(Dispatchers.IO) { controlLocalMedia(id, action) }
-        val request = JSONObject().put("task_ids", JSONArray().put(id))
+        val requestId = requestIds.current() ?: return false
+        if (local) return withContext(Dispatchers.IO) { controlLocalMedia(requestId, action) }
+        val request = JSONObject().put("task_ids", JSONArray().put(requestId))
         return app.backend.request(action, request).optBoolean("success")
     }
 
@@ -266,14 +275,15 @@ internal class QueueRun(
                 }
             }
         }
+        val requestId = requestIds.next()
         current = call
         val reply = async {
             checkActive()
             when (call.action) {
-                "local_ffmpeg" -> runLocalMedia(app.context, call, id, onEvent)
+                "local_ffmpeg" -> runLocalMedia(app.context, call, requestId, onEvent)
                 "plugin_node" -> app.plugins.execute(params.getJSONObject("node"), params.getString("input"),
-                    params.getString("output"), id, onEvent)
-                else -> app.backend.request(call.action, params, id, onEvent)
+                    params.getString("output"), requestId, onEvent)
+                else -> app.backend.request(call.action, params, requestId, onEvent)
             }
         }
         worker = reply
@@ -286,6 +296,7 @@ internal class QueueRun(
             current = null
             worker = null
             control?.join()
+            requestIds.clear()
             resumeSignal = null
             if (!cancelled && task.status == QueueStatus.PAUSED) task = task.copy(status = QueueStatus.RUNNING)
         }

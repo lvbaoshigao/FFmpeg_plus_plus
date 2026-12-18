@@ -21,6 +21,13 @@ else()
     message(WARNING "FFmpeg/ffprobe unavailable: real plugin analysis tests are not registered")
 endif()
 
+add_executable(ffmpegpp_pixfmt_codec_regression
+    pixfmt_codec_regression.cpp
+    ../src/transcoder_pixfmt.cpp
+)
+target_include_directories(ffmpegpp_pixfmt_codec_regression PRIVATE ../src)
+add_test(NAME backend_pixfmt_codec COMMAND ffmpegpp_pixfmt_codec_regression)
+
 add_executable(ffmpegpp_queue_json_test
     queue_json_test.cpp
     ../src/message_queues.cpp

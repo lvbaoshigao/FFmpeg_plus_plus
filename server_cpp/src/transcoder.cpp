@@ -1,4 +1,5 @@
 #include "transcoder.h"
+#include "transcoder_pixfmt.h"
 #include "probe.h"
 #include "constants.h"
 #include "installer.h"
@@ -28,59 +29,7 @@ static int checkedInt(const json& value) {
     throw std::runtime_error("数值必须是 int 范围内的整数");
 }
 
-// 根据编码器、编码格式和源像素格式，选择正确的输出像素格式
-// H.264 编码器（libx264/h264_nvenc/h264_amf/h264_qsv）：不支持 10-bit
-// H.265 编码器：libx265 支持 yuv420p10le，硬件编码器支持 p010le
-static std::string resolvePixFmt(const std::string& encoder, const std::string& codec_key, const std::string& input_pix_fmt) {
-    bool is10bit = (input_pix_fmt.find("10") != std::string::npos);
 
-    // Android MediaCodec 硬编：接受 nv12（8-bit）/ p010le（10-bit）输入。
-    // 注意必须放在通用 "264" 判断之前，否则 h264_mediacodec 会被当成
-    // 普通 x264 走 yuv420p 分支，导致编码器不支持的像素格式报错。
-    if (encoder.find("mediacodec") != std::string::npos) {
-        return is10bit ? "p010le" : "nv12";
-    }
-
-    if (encoder == "libx264rgb") return "rgb24";
-
-    // H.264 不支持 10-bit，强制降级
-    if (codec_key == "h264" || encoder.find("264") != std::string::npos) {
-        return "yuv420p";
-    }
-
-    // H.265 硬件编码器
-    if (encoder.find("nvenc") != std::string::npos ||
-        encoder.find("amf") != std::string::npos ||
-        encoder.find("qsv") != std::string::npos) {
-        return is10bit ? "p010le" : "nv12";
-    }
-
-    // libx265：支持 10-bit
-    if (encoder == "libx265") {
-        if (is10bit) {
-            if (input_pix_fmt.find("422") != std::string::npos) return "yuv422p10le";
-            if (input_pix_fmt.find("444") != std::string::npos) return "yuv444p10le";
-            return "yuv420p10le";
-        }
-        return "yuv420p";
-    }
-
-    // [FIX M-19] 其他编码器：按编码器特性选择像素格式，不再一刀切强制 yuv420p。
-    // ProRes 标准 4:2:2；10-bit 源保留位深。
-    if (encoder == "prores_ks") {
-        return is10bit ? "yuv422p10le" : "yuv422p";
-    }
-    // FFV1 无损：保留源位深与色度（10-bit 源用 yuv420p10le，否则 8-bit）。
-    if (encoder == "ffv1") {
-        if (input_pix_fmt.find("422") != std::string::npos)
-            return is10bit ? "yuv422p10le" : "yuv422p";
-        if (input_pix_fmt.find("444") != std::string::npos)
-            return is10bit ? "yuv444p10le" : "yuv444p";
-        return is10bit ? "yuv420p10le" : "yuv420p";
-    }
-    // 其余（mpeg4 / vp9 / av1 等）保持原 8-bit 默认
-    return "yuv420p";
-}
 
 std::string resolveEncoder(const std::string& gpu, const std::string& codec_key) {
     if (codec_key == "copy") return "copy";
@@ -156,6 +105,8 @@ std::vector<std::string> buildEncodingParams(const json& options, const std::str
             }
             if (!isInWhitelist(pf, VALID_PIX_FMTS))
                 throw std::runtime_error("不支持的像素格式: " + pf);
+            if (!supportsPixFmt(encoder, pf))
+                throw std::runtime_error("MediaCodec 编码器不支持像素格式: " + pf);
             params.push_back("-pix_fmt");
             params.push_back(pf);
         } else if (encoder != "copy" && (!input_pix_fmt.empty() || encoder == "libx264rgb" ||
