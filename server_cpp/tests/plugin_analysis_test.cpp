@@ -21,7 +21,7 @@ using namespace ffmpegpp;
 namespace {
 std::string ffmpegTool = FFMPEGPP_TEST_FFMPEG, ffprobeTool = FFMPEGPP_TEST_FFPROBE;
 void require(bool value, const std::string& message) { if (!value) throw std::runtime_error(message); }
-void near(double value, double expected, double tolerance, const char* message) {
+void expectNear(double value, double expected, double tolerance, const char* message) {
     require(std::abs(value-expected) <= tolerance,message);
 }
 void expect(const char* code, const std::function<void()>& run) {
@@ -105,7 +105,7 @@ void requestAndParsers() {
     PluginAudioAnalysisParser out(analysis("loudness"),48000,testSource); out.feed(sampleLine(48000)); loudnorm(out,"-100");
     require(out.finish().at("reason")=="measurement_out_of_range","out-of-range no_result");
     PluginAudioAnalysisParser good(analysis("loudness"),48000,testSource); good.feed(sampleLine(48000)); loudnorm(good);
-    near(good.finish().at("data").at("target_offset"),0.13,0.00001,"target offset preserved");
+    expectNear(good.finish().at("data").at("target_offset"),0.13,0.00001,"target offset preserved");
     for (const auto* value : {"bad","-16 dB"}) {
         PluginAudioAnalysisParser p(analysis("loudness"),48000,testSource); p.feed(sampleLine(48000)); loudnorm(p,value);
         expect("analysis_invalid_measurement",[&]{p.finish();});
@@ -355,7 +355,7 @@ void realMedia(Fixture& f) {
     f.generate("offset.mkv",{"-f","lavfi","-i","color=c=white:s=256x160:r=10:d=4,pad=320:240:32:40:black","-output_ts_offset","7","-c:v","ffv1"});
     f.generate("same-frame.wav",{"-f","lavfi","-i",R"(aevalsrc=if(lt(t\,0.25)\,0\,0.2*sin(2*PI*440*t)):s=48000:d=1)","-c:a","pcm_s16le"});
     const auto sameFrame=run(params(f.path("same-frame.wav"),"silence"));
-    near(sameFrame.at("data").at("trim_start_seconds"),0.25,2.0/48000,"minimum silence start/end in one metadata frame");
+    expectNear(sameFrame.at("data").at("trim_start_seconds"),0.25,2.0/48000,"minimum silence start/end in one metadata frame");
     for (const int rate : {8000,44100,384000}) {
         const auto name="rate-"+std::to_string(rate)+".wav";
         f.generate(name.c_str(),{"-f","lavfi","-i","anullsrc=r="+std::to_string(rate)+":cl=mono:d=2","-c:a","pcm_s16le"});
@@ -364,10 +364,10 @@ void realMedia(Fixture& f) {
     }
     auto loud=run(params(f.path("tone.wav"),"loudness"));
     require(loud.at("status")=="ok","real loudnorm result: "+loud.dump());
-    near(loud.at("data").at("duration_seconds"),3,1.0/48000,"decoded loudness duration");
+    expectNear(loud.at("data").at("duration_seconds"),3,1.0/48000,"decoded loudness duration");
     require(loud.at("data").at("input_i").get<double>() < -10,"loudnorm measured actual signal");
     auto offsetAudio=run(params(f.path("audio-offset.mkv"),"loudness"));
-    near(offsetAudio.at("data").at("duration_seconds"),3,1.0/48000,"audio origin normalized to decoded samples");
+    expectNear(offsetAudio.at("data").at("duration_seconds"),3,1.0/48000,"audio origin normalized to decoded samples");
     auto multi=params(f.path("multi.mka"),"loudness");multi["analysis"]["stream"]["index"]=1;
     require(run(multi).at("status")=="ok","typed stream index selects second audio");
     multi["analysis"]["stream"]["index"]=0;
@@ -376,8 +376,8 @@ void realMedia(Fixture& f) {
     require(no.at("status")=="no_result" && no.at("reason")=="non_finite_measurement","silent loudnorm no_result");
     auto trim=run(params(f.path("edges.wav"),"silence"));
     require(trim.at("status")=="ok","silence edges result: "+trim.dump());
-    near(trim.at("data").at("trim_start_seconds"),1,0.001,"leading silence edge");
-    near(trim.at("data").at("trim_end_seconds"),4,0.001,"trailing silence edge");
+    expectNear(trim.at("data").at("trim_start_seconds"),1,0.001,"leading silence edge");
+    expectNear(trim.at("data").at("trim_end_seconds"),4,0.001,"trailing silence edge");
     auto full=run(params(f.path("silence.wav"),"silence"));
     require(full.at("status")=="all_silent","real all-silent detection");
     for (const char* file:{"tone.wav","stereo.wav"}) {
