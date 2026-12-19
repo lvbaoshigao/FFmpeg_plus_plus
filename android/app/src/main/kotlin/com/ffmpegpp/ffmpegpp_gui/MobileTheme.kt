@@ -31,6 +31,29 @@ internal val LocalMobile = staticCompositionLocalOf<MobileApp> { error("MobileTh
 /** Available only when an accelerated Backdrop layer can safely sample this window. */
 internal val LocalGlassBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
 
+internal data class ControlThemeTokens(
+    val glass: Boolean,
+    val controlCornerDp: Float,
+    val panelCornerDp: Float,
+    val panelTintAlpha: Float,
+    val highlightAlpha: Float,
+)
+
+internal fun controlThemeTokens(style: Appearance) = when (style) {
+    Appearance.Glass -> ControlThemeTokens(
+        glass = true, controlCornerDp = 24f, panelCornerDp = 26f,
+        panelTintAlpha = .86f, highlightAlpha = .24f,
+    )
+    Appearance.Miuix -> ControlThemeTokens(
+        glass = false, controlCornerDp = 18f, panelCornerDp = 22f,
+        panelTintAlpha = .72f, highlightAlpha = .07f,
+    )
+    Appearance.Material -> ControlThemeTokens(
+        glass = false, controlCornerDp = 12f, panelCornerDp = 16f,
+        panelTintAlpha = 1f, highlightAlpha = 0f,
+    )
+}
+
 private fun themeColors(style: Appearance, dark: Boolean): ColorScheme {
     val miuix = style == Appearance.Miuix
     if (style == Appearance.Material) return if (dark) darkColorScheme() else lightColorScheme()
@@ -126,9 +149,18 @@ internal fun MobileTheme(app: MobileApp, content: @Composable () -> Unit) {
     }
     val density = LocalDensity.current
     val zoom = prefs.optDouble("fontSize", 17.0).toFloat().coerceIn(10f, 28f) / 17f
+    val tokens = controlThemeTokens(style)
     val shapes = when (style) {
-        Appearance.Glass -> Shapes(small = RoundedCornerShape(14.dp), medium = RoundedCornerShape(20.dp), large = RoundedCornerShape(28.dp))
-        Appearance.Miuix -> Shapes(small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(20.dp))
+        Appearance.Glass -> Shapes(
+            small = RoundedCornerShape((tokens.controlCornerDp * .67f).dp),
+            medium = RoundedCornerShape((tokens.panelCornerDp * .92f).dp),
+            large = RoundedCornerShape((tokens.panelCornerDp * 1.23f).dp),
+        )
+        Appearance.Miuix -> Shapes(
+            small = RoundedCornerShape((tokens.controlCornerDp * .72f).dp),
+            medium = RoundedCornerShape((tokens.panelCornerDp * .92f).dp),
+            large = RoundedCornerShape((tokens.panelCornerDp * 1.10f).dp),
+        )
         Appearance.Material -> Shapes()
     }
     val motionDisabled = app.settings.optBoolean("disableAnimations") || rememberSystemAnimationsOff()
