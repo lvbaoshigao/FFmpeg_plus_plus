@@ -106,9 +106,17 @@ else()
 endif()
 
 if(MSVC)
-    target_compile_options(ffmpegpp PRIVATE /O2 /W3 /utf-8 /MP12)
+    target_compile_options(ffmpegpp PRIVATE
+        $<$<CONFIG:Release>:/O2>
+        $<$<CONFIG:RelWithDebInfo>:/O2>
+        /W3 /utf-8 /MP12
+    )
 else()
-    target_compile_options(ffmpegpp PRIVATE -O2 -Wall)
+    target_compile_options(ffmpegpp PRIVATE
+        $<$<CONFIG:Release>:-O2>
+        $<$<CONFIG:RelWithDebInfo>:-O2>
+        -Wall
+    )
 endif()
 
 if(WIN32)
