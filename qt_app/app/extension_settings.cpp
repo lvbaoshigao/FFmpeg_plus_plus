@@ -26,6 +26,9 @@
 #include <QLockFile>
 #include <QMessageBox>
 #include <QNetworkAccessManager>
+#include <QNetworkProxy>
+#include <QNetworkProxyFactory>
+#include <QNetworkProxyQuery>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QPlainTextEdit>
@@ -66,6 +69,15 @@ constexpr qint64 moduleLimit = 8 * 1024 * 1024;
 constexpr qint64 manifestLimit = 256 * 1024;
 constexpr qint64 skillImportLimit = 2 * 1024 * 1024;
 constexpr auto credentialService = "ffmpegpp.marketplace";
+
+#ifndef QT_NO_NETWORKPROXY
+class SystemProxyFactory final : public QNetworkProxyFactory {
+public:
+    QList<QNetworkProxy> queryProxy(const QNetworkProxyQuery& query) override {
+        return QNetworkProxyFactory::systemProxyForQuery(query);
+    }
+};
+#endif
 
 [[noreturn]] void fail(const QString& message) { throw std::runtime_error(message.toStdString()); }
 void require(bool ok, const QString& message) { if (!ok) fail(message); }
@@ -715,6 +727,9 @@ struct ExtensionService::State {
     State(ExtensionService* q, QString path, Limits l, QNetworkAccessManager* network)
         : owner(q), root(std::move(path)), limits(l), manager(network ? network : new QNetworkAccessManager(q)) {
         require(limits.requestTimeoutMs > 0 && limits.requestTimeoutMs <= 30000 && limits.jsonBytes > 0 && limits.jsonBytes <= moduleLimit && limits.packageBytes > 0 && limits.packageBytes <= packageLimit, QStringLiteral("网络限制只能比生产默认值更严格。"));
+#ifndef QT_NO_NETWORKPROXY
+        if (!network) manager->setProxyFactory(new SystemProxyFactory);
+#endif
         timer.setSingleShot(true);
         QObject::connect(&timer, &QTimer::timeout, owner, [this] { finish(false, QStringLiteral("插件源请求超时。")); });
     }
@@ -1022,7 +1037,13 @@ public:
             modules_->setRowCount(0); modulesData_ = {}; refreshSources();
         }); });
         connect(sources_, &QComboBox::currentIndexChanged, this, [this] { modules_->setRowCount(0); modulesData_ = {}; catalogSource_.reset(); install_->setEnabled(false); updateSourceActions(); });
-        connect(load_, &QPushButton::clicked, this, [this] { guard([&] { catalogSource_ = selectedSource(); modules_->setRowCount(0); modulesData_ = {}; service_->loadSource(*catalogSource_); }); });
+        connect(load_, &QPushButton::clicked, this, [this] { guard([&] {
+            catalogSource_ = selectedSource();
+            modules_->setRowCount(0);
+            modulesData_ = {};
+            setLocalizedText(status_, QStringLiteral("正在读取所选源索引…"));
+            service_->loadSource(*catalogSource_);
+        }); });
         connect(credential_, &QPushButton::clicked, this, [this] { guard([&] { editCredential(); }); });
         connect(resetWarning_, &QPushButton::clicked, this, [this] { guard([&] { auto next = prefs_; next.hideSourceWarning = false; QSettings settings; saveMarketPreferences(settings, next); prefs_ = next; status_->setText(QStringLiteral("下次添加源时将再次显示警告。")); }); });
         connect(cancel_, &QPushButton::clicked, this, [this] { service_->cancel(); });

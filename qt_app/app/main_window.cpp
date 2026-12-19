@@ -34,8 +34,8 @@
 #include <QKeyEvent>
 #include <QComboBox>
 #include <QLineEdit>
-#include <QLabel>
 #include <QListWidget>
+#include <QLabel>
 #include <QMenuBar>
 #include <QPlainTextEdit>
 #include <QPointer>
@@ -688,7 +688,8 @@ void MainWindow::openSettingsWindow(const QString& section) {
         if (auto* search = settingsWindow_->findChild<QLineEdit*>("settings_search")) search->clear();
         if (auto* sections = settingsWindow_->findChild<QComboBox*>("settings_section")) {
             sections->setCurrentIndex(sections->findData(section));
-            sections->setFocus(Qt::OtherFocusReason);
+            if (auto* categories = settingsWindow_->findChild<QListWidget*>("settings_categories"))
+                categories->setFocus(Qt::OtherFocusReason);
         }
     }
     settingsWindow_->show();

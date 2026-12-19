@@ -5,6 +5,16 @@
 #include <utility>
 #include <atomic>
 
+#ifdef Q_OS_WIN
+#include <QCryptographicHash>
+#include <string>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <wincred.h>
+#endif
+
 #ifdef Q_OS_LINUX
 #include <QDBusArgument>
 #include <QDBusConnection>
@@ -96,6 +106,19 @@ class SystemCredentialBackend final : public CredentialBackend {
         bool valid() const { return !path.path().isEmpty() && path.path() != QStringLiteral("/"); }
         QDBusObjectPath path;
     };
+#elif defined(Q_OS_WIN)
+    static std::wstring targetName(const QString& service, const QString& account) {
+        QByteArray identity = service.toUtf8();
+        identity.append('\0');
+        identity.append(account.toUtf8());
+        const auto digest = QCryptographicHash::hash(identity, QCryptographicHash::Sha256).toHex();
+        return L"FFmpegPlusPlus:" + QString::fromLatin1(digest).toStdWString();
+    }
+
+    static bool windowsFailure(QString* error, const QString& operation) {
+        return fail(error, QStringLiteral("Windows Credential Manager %1 failed (error %2).")
+                    .arg(operation).arg(GetLastError()));
+    }
 #endif
 public:
     bool read(const QString& service, const QString& account, QString* value, QString* error) override {
@@ -113,6 +136,18 @@ public:
         const auto secret = qdbus_cast<FfmpegppSecret>(reply.arguments().first());
         if (secret.value.size() > 1024 * 1024) return fail(error, QStringLiteral("系统凭据记录过大。"));
         if (value) *value = QString::fromUtf8(secret.value);
+        return true;
+#elif defined(Q_OS_WIN)
+        const auto target = targetName(service, account);
+        PCREDENTIALW credential = nullptr;
+        if (!CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &credential)) {
+            if (GetLastError() == ERROR_NOT_FOUND) return true;
+            return windowsFailure(error, QStringLiteral("read"));
+        }
+        const QByteArray bytes(reinterpret_cast<const char*>(credential->CredentialBlob),
+                               static_cast<qsizetype>(credential->CredentialBlobSize));
+        if (value) *value = QString::fromUtf8(bytes);
+        CredFree(credential);
         return true;
 #else
         Q_UNUSED(service) Q_UNUSED(account) Q_UNUSED(value)
@@ -148,6 +183,22 @@ public:
             qdbus_cast<QDBusObjectPath>(reply.arguments().at(1)).path() != QStringLiteral("/"))
             return fail(error, QStringLiteral("系统凭据保存失败；请在系统凭据管理器中确认权限后重试。"));
         return true;
+#elif defined(Q_OS_WIN)
+        QByteArray secret = value.toUtf8();
+        if (secret.size() > CRED_MAX_CREDENTIAL_BLOB_SIZE) {
+            secret.fill('\0');
+            return fail(error, QStringLiteral("凭据超过 Windows Credential Manager 的大小限制。"));
+        }
+        const auto target = targetName(service, account);
+        CREDENTIALW credential{};
+        credential.Type = CRED_TYPE_GENERIC;
+        credential.TargetName = const_cast<LPWSTR>(target.c_str());
+        credential.CredentialBlobSize = static_cast<DWORD>(secret.size());
+        credential.CredentialBlob = reinterpret_cast<LPBYTE>(secret.data());
+        credential.Persist = CRED_PERSIST_LOCAL_MACHINE;
+        const bool saved = CredWriteW(&credential, 0) != FALSE;
+        secret.fill('\0');
+        return saved || windowsFailure(error, QStringLiteral("write"));
 #else
         Q_UNUSED(service) Q_UNUSED(account) Q_UNUSED(value)
         return fail(error, QStringLiteral("此平台尚无可用系统凭据后端；未保存任何明文凭据。"));
@@ -165,6 +216,11 @@ public:
                 return fail(error, QStringLiteral("无法删除系统凭据；请在系统中检查权限。"));
         }
         return true;
+#elif defined(Q_OS_WIN)
+        const auto target = targetName(service, account);
+        if (CredDeleteW(target.c_str(), CRED_TYPE_GENERIC, 0)) return true;
+        if (GetLastError() == ERROR_NOT_FOUND) return true;
+        return windowsFailure(error, QStringLiteral("delete"));
 #else
         Q_UNUSED(service) Q_UNUSED(account)
         return fail(error, QStringLiteral("此平台尚无可用系统凭据后端。"));

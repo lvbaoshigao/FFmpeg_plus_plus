@@ -86,10 +86,8 @@ QListWidget#main_navigation::item { padding: 6px 8px; margin: 2px 0; border: 1px
 QListWidget#settings_categories::item { padding: 6px 8px; margin: 2px 0; border: 1px solid transparent; border-radius: 8px; }
 QListWidget#main_navigation::item:hover { background: @raised; }
 QListWidget#settings_categories::item:hover { background: @raised; }
-QListWidget#main_navigation::item:selected { background: @selected; color: @text; border-left: 3px solid @focus; }
-QListWidget#settings_categories::item:selected { background: @selected; color: @text; border-left: 3px solid @focus; }
-QListWidget#main_navigation::item:focus { border: 1px solid @focus; }
-QListWidget#settings_categories::item:focus { border: 1px solid @focus; }
+QListWidget#main_navigation::item:selected { background: @selected; }
+QListWidget#settings_categories::item:selected { background: @selected; }
 QMenuBar { background: @surface; color: @text; padding: 3px 8px; }
 QMenuBar::item { padding: 5px 10px; border-radius: 6px; }
 QMenuBar::item:selected { background: @raised; }

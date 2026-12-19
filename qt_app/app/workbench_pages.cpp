@@ -835,6 +835,7 @@ public:
         for (const auto& item : {qMakePair("all", "全部设置"), qMakePair("general", "通用"), qMakePair("processing", "处理环境"), qMakePair("editor", "节点编辑器"), qMakePair("ai", "AI 与 MCP"), qMakePair("maintenance", "存储与诊断"), qMakePair("updates", "版本更新"), qMakePair("extensions", "扩展与技能")})
             section_->addItem(localize(QString::fromUtf8(item.second)), QString::fromLatin1(item.first));
         body->addWidget(section_);
+        section_->hide();
         connect(search_, &QLineEdit::textChanged, this, [this] { filterSections(); });
         connect(section_, &QComboBox::currentIndexChanged, this, [this] { filterSections(); });
         auto* appearance = panel(body, QStringLiteral("settings_appearance_panel"), QStringLiteral("界面"),
@@ -1116,10 +1117,8 @@ QWidget* createConfigurationPage(EditorWorkspace* editor, QWidget* parent,
 
 QWidget* createSettingsPage(EditorWorkspace* editor, QWidget* parent, TaskQueue* queue) {
     // SettingsPage itself (object name "settings_page") is left completely
-    // unchanged so every existing lookup/test that reaches into it keeps
-    // working. Only the chrome around it is restructured here into a
-    // sidebar + content layout; the sidebar hosts the page's own search box
-    // (relocated) plus a category list kept in sync with its section combo.
+    // unchanged so existing lookups and filtering keep working. The sidebar
+    // is the visible category selector; the page's section combo is hidden.
     auto* page = new SettingsPage(editor, nullptr, queue);
     auto* search = page->findChild<QLineEdit*>(QStringLiteral("settings_search"));
     auto* section = page->findChild<QComboBox*>(QStringLiteral("settings_section"));
@@ -1180,9 +1179,7 @@ QWidget* createSettingsPage(EditorWorkspace* editor, QWidget* parent, TaskQueue*
             item->setSizeHint(QSize(172, 40));
         }
         categories->setCurrentRow(section->currentIndex());
-        // Keep the original combo visible and in place (some tests assert
-        // settings_section stays visible after being driven programmatically);
-        // the sidebar list is simply a synced, friendlier view over it.
+        // Keep the hidden section model synchronized with the visible sidebar.
         QObject::connect(categories, &QListWidget::currentRowChanged, section, [section](int row) {
             if (row >= 0 && section->currentIndex() != row) section->setCurrentIndex(row);
         });
