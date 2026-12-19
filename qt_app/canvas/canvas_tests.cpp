@@ -1,3 +1,4 @@
+#include "json_qdebug.h"
 #include "canvas_view.h"
 #include "canvas_style.h"
 #include "../theme/theme.h"

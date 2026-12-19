@@ -1,3 +1,4 @@
+#include "json_qdebug.h"
 #include "main_window.h"
 #include "editor_window.h"
 #include "canvas_view.h"
