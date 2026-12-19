@@ -35,6 +35,11 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
+#include <QStackedWidget>
+#include <QApplication>
+#include <QColor>
+#include <QPalette>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QTableWidget>
@@ -43,6 +48,8 @@
 #include <QTemporaryDir>
 #include <QThreadPool>
 #include <QtTest>
+#include <algorithm>
+#include <cmath>
 
 using namespace ffmpegpp::app;
 
@@ -1111,6 +1118,114 @@ private slots:
         QVERIFY(!extensions::loadAgentSkills(settings).first().enabled);
         extensions::setAgentSkillEnabled(settings, sample.id, true);
         QVERIFY(extensions::loadAgentSkills(settings).first().enabled);
+    }
+    void themeSurfacesStayOpaqueAndConsistentAcrossModes() {
+        using namespace ffmpegpp::theme;
+        const auto restore = qScopeGuard([] { applyDark(*qApp); });
+        QSet<QString> styles;
+        QSet<QRgb> windows;
+        auto rule = [](const QString& style, const QString& selector) {
+            const int start = style.indexOf(selector + QStringLiteral(" {"));
+            if (start < 0) return QString();
+            const int end = style.indexOf(QLatin1Char('}'), start);
+            return style.mid(start, end - start);
+        };
+        auto luminance = [](const QColor& color) {
+            auto channel = [](int value) {
+                const double v = value / 255.0;
+                return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+            };
+            return 0.2126 * channel(color.red()) + 0.7152 * channel(color.green()) + 0.0722 * channel(color.blue());
+        };
+        auto contrast = [&luminance](const QColor& a, const QColor& b) {
+            const double first = luminance(a);
+            const double second = luminance(b);
+            return ((std::max)(first, second) + 0.05) / ((std::min)(first, second) + 0.05);
+        };
+        for (auto mode : {Mode::gray, Mode::black, Mode::light}) {
+            apply(*qApp, mode);
+            const auto style = qApp->styleSheet();
+            QVERIFY(!style.isEmpty());
+            QVERIFY(!style.contains(QLatin1Char('@')));
+            QVERIFY(!style.contains(QStringLiteral("rgba("), Qt::CaseInsensitive));
+            const auto palette = qApp->palette();
+            const auto surface = palette.color(QPalette::Base);
+            const auto text = palette.color(QPalette::Text);
+            const auto accent = palette.color(QPalette::Accent);
+            const auto focus = palette.color(QPalette::Link);
+            windows.insert(palette.color(QPalette::Window).rgb());
+            styles.insert(style);
+            QVERIFY2(contrast(text, surface) >= 4.5, qPrintable(modeId(mode)));
+            QVERIFY2(contrast(Qt::white, accent) >= 4.5, qPrintable(modeId(mode)));
+            QVERIFY2(contrast(focus, surface) >= 3.0, qPrintable(modeId(mode)));
+            const auto surfaceRule = rule(style, QStringLiteral("QWidget[role=\"surface\"]"));
+            QVERIFY(surfaceRule.contains(QStringLiteral("background: ")));
+            QVERIFY(surfaceRule.contains(QStringLiteral("border: 1px solid ")));
+            QVERIFY(surfaceRule.contains(QStringLiteral("border-radius: 10px")));
+            const auto selectedRule = rule(style, QStringLiteral("QListWidget#main_navigation::item:selected"));
+            QVERIFY(selectedRule.contains(QStringLiteral("background: ") + semanticColors(mode).selection.name()));
+            QVERIFY(selectedRule.contains(QStringLiteral("border: 1px solid ")));
+            QVERIFY(selectedRule.contains(QStringLiteral("border-radius: 10px")));
+            QVERIFY(!selectedRule.contains(QStringLiteral("border-left")));
+            QVERIFY(rule(style, QStringLiteral("QListWidget#main_navigation::item:focus")).contains(focus.name()));
+            const auto buttonRule = rule(style, QStringLiteral("QPushButton, QToolButton"));
+            QVERIFY(buttonRule.contains(QStringLiteral("border-radius: 8px")));
+            QVERIFY(buttonRule.contains(QStringLiteral("border: 1px solid ")));
+            QVERIFY(rule(style, QStringLiteral("QPushButton:focus, QToolButton:focus")).contains(focus.name()));
+            QVERIFY(rule(style, QStringLiteral("QSlider:focus")).contains(focus.name()));
+            QVERIFY(rule(style, QStringLiteral("QSlider::groove:horizontal")).contains(QStringLiteral("border-radius")));
+            QVERIFY(rule(style, QStringLiteral("QSlider::sub-page:horizontal")).contains(accent.name()));
+            const auto handle = rule(style, QStringLiteral("QSlider::handle:horizontal"));
+            QVERIFY(handle.contains(QStringLiteral("border-radius")));
+            QVERIFY(handle.contains(QStringLiteral("border: 1px solid ")));
+            QVERIFY(rule(style, QStringLiteral("QSplitter::handle")).isEmpty());
+            apply(*qApp, mode);
+            QCOMPARE(qApp->styleSheet(), style);
+        }
+        QCOMPARE(styles.size(), 3);
+        QCOMPARE(windows.size(), 3);
+    }
+    void reducedMotionPreferenceAppliesAndKeepsNavigationInstant() {
+        ffmpegpp::app::MainWindow window;
+        window.show();
+        window.navigateTo(3);
+        QCoreApplication::processEvents();
+        auto* page = window.findChild<QScrollArea*>(QStringLiteral("settings_page"));
+        auto* motion = page ? page->findChild<QCheckBox*>(QStringLiteral("settings_reduced_motion")) : nullptr;
+        auto* router = window.findChild<QStackedWidget*>(QStringLiteral("editor_router"));
+        auto* navigation = window.findChild<QListWidget*>(QStringLiteral("main_navigation"));
+        QVERIFY(page && motion && router && navigation);
+        QVERIFY(!motion->isChecked());
+        // The offscreen platform reports UI effects as unavailable even when
+        // requested, so the persisted preference and the application property
+        // consumed by animations are the observable contract here.
+        motion->setChecked(true);
+        QVERIFY(QSettings().value(QStringLiteral("ui/reducedMotion")).toBool());
+        QVERIFY(qApp->property("ffmpegppReducedMotion").toBool());
+        for (const auto effect : {Qt::UI_AnimateMenu, Qt::UI_FadeMenu, Qt::UI_AnimateCombo,
+                                  Qt::UI_AnimateTooltip, Qt::UI_FadeTooltip})
+            QVERIFY(!QApplication::isEffectEnabled(effect));
+        for (int route : {1, 2, 6, 0}) {
+            window.navigateTo(route);
+            QCOMPARE(router->currentIndex(), route);
+            QVERIFY(navigation->currentItem());
+            QCOMPARE(navigation->currentItem()->data(Qt::UserRole).toInt(), route);
+        }
+        window.navigateTo(3);
+        QCOMPARE(router->currentIndex(), 3);
+        ffmpegpp::app::MainWindow reopened;
+        reopened.show();
+        QVERIFY(qApp->property("ffmpegppReducedMotion").toBool());
+        QCOMPARE(qApp->findChild<QWidget*>(QStringLiteral("settings_reduced_motion")), nullptr);
+        reopened.navigateTo(3);
+        auto* reopenedMotion = reopened.findChild<QCheckBox*>(QStringLiteral("settings_reduced_motion"));
+        QVERIFY(reopenedMotion && reopenedMotion->isChecked());
+        auto* reopenedRouter = reopened.findChild<QStackedWidget*>(QStringLiteral("editor_router"));
+        reopened.navigateTo(0);
+        QCOMPARE(reopenedRouter->currentIndex(), 0);
+        motion->setChecked(false);
+        QVERIFY(!QSettings().value(QStringLiteral("ui/reducedMotion")).toBool());
+        QVERIFY(!qApp->property("ffmpegppReducedMotion").toBool());
     }
 };
 
