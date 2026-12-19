@@ -63,7 +63,7 @@ internal fun ParamForm.PreviewFrame(
         busy = false
     }
     bitmap?.let { content(it) }
-    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (busy) AppLinearProgressIndicator(Modifier.fillMaxWidth())
     else if (bitmap == null) {
         if (item.kind == "audio") Note("音频无内嵌封面。", "No embedded cover art.")
         else TextButton(onClick = { attempt++ }) { Text(t("无法显示预览，点此重试", "Preview unavailable. Retry")) }

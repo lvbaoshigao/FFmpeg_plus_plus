@@ -45,7 +45,7 @@ internal fun PresetExportDialog(app: MobileApp, entry: LibraryPreset, close: () 
     val cancel = { if (!busy) { transfer.message = null; close() } }
     AlertDialog(onDismissRequest = cancel, title = { Text(app.t("导出配置", "Export preset")) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (busy) AppLinearProgressIndicator(Modifier.fillMaxWidth())
             val formats = if (entry.editable) PresetFormat.entries else listOf(PresetFormat.LEGACY)
             for (value in formats) {
                 val title = when (value) {
@@ -121,7 +121,7 @@ internal fun LibraryTransferDialogs(app: MobileApp, otherDialogOpen: Boolean, ap
             AlertDialog(onDismissRequest = dismiss, title = { Text(app.t("配置已加密", "Encrypted preset")) }, text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     PasswordField(app, app.t("输入口令", "Enter password"), password, !busy) { password = it }
-                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (busy) AppLinearProgressIndicator(Modifier.fillMaxWidth())
                     if (message != null) Text(message, color = MaterialTheme.colorScheme.error)
                 }
             }, confirmButton = { Button({ transfer.retry(password) }, enabled = !busy && password.isNotEmpty()) {

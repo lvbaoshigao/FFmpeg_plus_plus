@@ -1,6 +1,9 @@
 package com.ffmpegpp.ffmpegpp_gui
 
+import android.os.Build
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -15,11 +18,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
 
 @Composable
 fun PageHeader(title: String, subtitle: String? = null, onBack: (() -> Unit)? = null,
@@ -45,27 +58,182 @@ fun PageHeader(title: String, subtitle: String? = null, onBack: (() -> Unit)? = 
 @Composable
 fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val prefs = LocalMobile.current.settings
-    val material = prefs.optString("cardMaterial", if (LocalStyle.current == Appearance.Glass) "liquidGlass" else "solid")
-    val glass = material == "liquidGlass" || material == "transparentLiquidGlass"
+    val style = LocalStyle.current
+    val material = prefs.optString("cardMaterial", if (style == Appearance.Glass) "liquidGlass" else "solid")
+    val liquidRequested = material == "liquidGlass" || material == "transparentLiquidGlass"
+    val backdrop = LocalGlassBackdrop.current
+    val liquid = liquidRequested && backdrop != null && Build.VERSION.SDK_INT >= 33
+    // API 31/32 supports blur but not the API 33 RuntimeShader lens pipeline.
+    val frosted = material == "frosted" && backdrop != null && Build.VERSION.SDK_INT >= 31
+    val sampled = liquid || frosted
     val colors = MaterialTheme.colorScheme
-    val opacity = prefs.optDouble("cardOpacity", 1.0).toFloat().coerceIn(.45f, 1f) * when (material) {
-        "transparentLiquidGlass" -> .65f
-        "liquidGlass" -> .83f
+    val userOpacity = prefs.optDouble("cardOpacity", 1.0).toFloat().coerceIn(.45f, 1f)
+    val unsupportedGlass = liquidRequested && !liquid || material == "frosted" && !frosted
+    val opacity = if (unsupportedGlass) 1f else userOpacity * when (material) {
+        "transparentLiquidGlass" -> .72f
+        "liquidGlass" -> .86f
         "frosted" -> .93f
         else -> 1f
     }
+    val shape = MaterialTheme.shapes.medium
     val edge = when {
         prefs.optBoolean("borderEnabled") -> BorderStroke(prefs.optDouble("borderWidth", 1.0).toFloat().coerceIn(.5f, 4f).dp,
             Color(prefs.optLong("borderColor", 0xFF9E9E9E).toInt()))
-        glass -> BorderStroke(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = .52f),
+        liquidRequested -> BorderStroke(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = .52f),
             colors.outlineVariant.copy(alpha = .26f), colors.primary.copy(alpha = .12f))))
         else -> null
     }
-    Surface(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
-        color = colors.surface.copy(alpha = opacity), contentColor = colors.onSurface,
-        border = edge, tonalElevation = if (LocalStyle.current == Appearance.Material) 2.dp else 0.dp) {
+    val glassSurface = if (sampled) Modifier.drawBackdrop(backdrop = checkNotNull(backdrop), shape = { shape }, effects = {
+        if (liquid) vibrancy()
+        val radius = if (frosted) 10.dp else prefs.optDouble("glassBlur", 14.0).toFloat().coerceIn(0f, 40f).dp
+        if (radius > 0.dp) blur(radius.toPx())
+        if (liquid) lens(12.dp.toPx(), 18.dp.toPx(), depthEffect = true)
+    }, onDrawSurface = { drawRect(colors.surface.copy(alpha = opacity)) }) else Modifier
+    Surface(modifier.fillMaxWidth().then(glassSurface), shape = shape,
+        color = if (sampled) Color.Transparent else colors.surface.copy(alpha = opacity), contentColor = colors.onSurface,
+        border = edge, tonalElevation = if (style == Appearance.Material) 2.dp else 0.dp) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
+}
+
+/** Filled secondary action with a readable opaque fallback and a 48dp minimum target. */
+@Composable
+internal fun LiquidActionButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val app = LocalMobile.current
+    val prefs = app.settings
+    val material = prefs.optString("cardMaterial", if (LocalStyle.current == Appearance.Glass) "liquidGlass" else "solid")
+    val requested = material == "liquidGlass" || material == "transparentLiquidGlass"
+    val backdrop = LocalGlassBackdrop.current
+    val liquid = requested && backdrop != null && Build.VERSION.SDK_INT >= 33
+    val frosted = material == "frosted" && backdrop != null && Build.VERSION.SDK_INT >= 31
+    if (!liquid && !frosted) {
+        FilledTonalButton(onClick = onClick, modifier = modifier.heightIn(min = 48.dp), enabled = enabled, content = content)
+        return
+    }
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(24.dp)
+    Surface(onClick = onClick, modifier = modifier.heightIn(min = 48.dp).drawBackdrop(
+        backdrop = checkNotNull(backdrop), shape = { shape }, effects = {
+            if (liquid) vibrancy()
+            blur(if (liquid) 8.dp.toPx() else 10.dp.toPx())
+            if (liquid) lens(10.dp.toPx(), 16.dp.toPx(), depthEffect = true)
+        }, onDrawSurface = { drawRect(colors.secondaryContainer.copy(alpha = if (liquid) (if (enabled) .82f else .52f) else .96f)) },
+    ), enabled = enabled, shape = shape, color = Color.Transparent, contentColor = colors.onSecondaryContainer,
+        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .48f)), tonalElevation = 0.dp) {
+        Row(Modifier.defaultMinSize(minHeight = 48.dp).padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+            content = content)
+    }
+}
+
+
+
+/** Animated busy indicator normally; reduced motion uses a truthful, non-pulsing static marker. */
+@Composable
+internal fun AppLinearProgressIndicator(
+    modifier: Modifier = Modifier,
+    label: String? = null,
+) {
+    val app = LocalMobile.current
+    val motionDisabled = LocalMotionDisabled.current
+    val staticProgress = staticBusyProgress(motionDisabled)
+    val description = label ?: app.t("正在进行", "In progress")
+    val semantics = Modifier.semantics(mergeDescendants = true) {
+        contentDescription = description
+        if (staticProgress != null) {
+            stateDescription = app.t("动画已减少", "Motion reduced")
+            progressBarRangeInfo = ProgressBarRangeInfo(staticProgress, 0f..1f)
+        } else {
+            progressBarRangeInfo = androidx.compose.ui.semantics.ProgressBarRangeInfo.Indeterminate
+        }
+    }
+    if (staticProgress != null) LinearProgressIndicator(progress = { staticProgress }, modifier = modifier.then(semantics))
+    else LinearProgressIndicator(modifier = modifier.then(semantics))
+}
+
+@Composable
+internal fun AppCircularProgressIndicator(
+    modifier: Modifier = Modifier,
+    label: String? = null,
+) {
+    val app = LocalMobile.current
+    val motionDisabled = LocalMotionDisabled.current
+    val staticProgress = staticBusyProgress(motionDisabled)
+    val description = label ?: app.t("正在进行", "In progress")
+    val semantics = Modifier.semantics(mergeDescendants = true) {
+        contentDescription = description
+        if (staticProgress != null) {
+            stateDescription = app.t("动画已减少", "Motion reduced")
+            progressBarRangeInfo = ProgressBarRangeInfo(staticProgress, 0f..1f)
+        } else {
+            progressBarRangeInfo = androidx.compose.ui.semantics.ProgressBarRangeInfo.Indeterminate
+        }
+    }
+    if (staticProgress != null) CircularProgressIndicator(progress = { staticProgress }, modifier = modifier.then(semantics))
+    else CircularProgressIndicator(modifier = modifier.then(semantics))
+}
+
+/** Material slider with lightweight glass-tinted visuals and native interaction semantics. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AppSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    steps: Int = 0,
+    enabled: Boolean = true,
+    onValueChangeFinished: (() -> Unit)? = null,
+    contentDescription: String? = null,
+) {
+    val prefs = LocalMobile.current.settings
+    val material = prefs.optString("cardMaterial", if (LocalStyle.current == Appearance.Glass) "liquidGlass" else "solid")
+    val backdrop = LocalGlassBackdrop.current
+    val liquid = material in setOf("liquidGlass", "transparentLiquidGlass") && backdrop != null && Build.VERSION.SDK_INT >= 33
+    val frosted = material == "frosted" && backdrop != null && Build.VERSION.SDK_INT >= 31
+    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val colors = MaterialTheme.colorScheme
+    val sliderColors = SliderDefaults.colors()
+    val semanticModifier = if (contentDescription == null) modifier else modifier.semantics {
+        this.contentDescription = contentDescription
+    }
+    Slider(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = semanticModifier,
+        enabled = enabled,
+        valueRange = valueRange,
+        steps = steps,
+        onValueChangeFinished = onValueChangeFinished,
+        interactionSource = source,
+        colors = sliderColors,
+        thumb = {
+            if (liquid) {
+                Box(Modifier.size(30.dp).background(colors.primaryContainer.copy(alpha = .90f), CircleShape)
+                    .border(1.dp, colors.outline.copy(alpha = .72f), CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(6.dp).background(colors.primary, CircleShape))
+                }
+            } else SliderDefaults.Thumb(interactionSource = source, colors = sliderColors)
+        },
+        track = { state ->
+            if (liquid || frosted) {
+                val trackShape = RoundedCornerShape(50)
+                val tint = colors.surface.copy(alpha = if (liquid) .86f else .96f)
+                Box(Modifier.fillMaxWidth().height(28.dp)
+                    .background(tint, trackShape)
+                    .border(1.dp, colors.outlineVariant.copy(alpha = .68f), trackShape),
+                    contentAlignment = Alignment.Center) {
+                    SliderDefaults.Track(sliderState = state, modifier = Modifier.fillMaxWidth(), colors = sliderColors)
+                }
+            } else SliderDefaults.Track(sliderState = state, colors = sliderColors)
+        },
+    )
 }
 
 @Composable

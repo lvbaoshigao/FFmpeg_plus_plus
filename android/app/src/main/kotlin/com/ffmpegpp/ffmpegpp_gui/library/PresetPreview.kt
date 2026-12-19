@@ -103,7 +103,7 @@ internal fun ApplyPresetDialog(app: MobileApp, entry: LibraryPreset, close: () -
             item {
                 Text(entry.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                 if (media.isEmpty()) Text(app.t("请先在项目中添加媒体。", "Add media to your project first."))
-                else if (graphs.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
+                else if (graphs.isEmpty()) AppLinearProgressIndicator(Modifier.fillMaxWidth())
                 else {
                     Text(app.t("将替换所选文件的处理流程。", "This replaces the workflows of the selected files."))
                     if (compatible.isNotEmpty()) {

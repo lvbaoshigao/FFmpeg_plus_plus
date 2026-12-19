@@ -64,7 +64,7 @@ fun CrashPage(app: MobileApp) {
         }
         val report = result
         if (report == null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { AppCircularProgressIndicator() }
             return@Column
         }
         val text = report.text

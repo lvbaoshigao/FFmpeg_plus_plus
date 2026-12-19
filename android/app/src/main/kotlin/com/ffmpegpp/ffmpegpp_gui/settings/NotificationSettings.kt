@@ -79,7 +79,7 @@ internal fun NotificationSettings(app: MobileApp) {
             if (it) requestIfNeeded()
         }
         val info = status
-        if (info == null && report.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (info == null && report.isEmpty()) AppLinearProgressIndicator(Modifier.fillMaxWidth())
         if (info != null) {
             fun state(key: String) = info[key] == true
             fun label(good: Boolean) = if (good) app.t("已允许", "Allowed") else app.t("未开启", "Off")
@@ -146,7 +146,7 @@ internal fun NotificationSettings(app: MobileApp) {
                 } }) { Text(app.t("停止测试", "Stop test")) }
             }
         }
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (busy) AppLinearProgressIndicator(Modifier.fillMaxWidth())
         if (report.isNotBlank()) Text(report, style = MaterialTheme.typography.bodyMedium)
         TextButton(onClick = { report = ""; revision++ }) { Text(app.t("刷新状态", "Refresh status")) }
     }

@@ -226,7 +226,7 @@ internal fun AiProviderEditor(app: MobileApp, original: AiProfile, close: () -> 
             }
             return@Column
         }
-        if (!ready) { LinearProgressIndicator(Modifier.fillMaxWidth()); return@Column }
+        if (!ready) { AppLinearProgressIndicator(Modifier.fillMaxWidth()); return@Column }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item { Panel {
                 ToggleRow(app.t("启用提供商", "Enable provider"), p.enabled) { p = p.copy(enabled = it) }
@@ -272,7 +272,7 @@ internal fun AiProviderEditor(app: MobileApp, original: AiProfile, close: () -> 
                 }
             }
         }
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (busy) AppLinearProgressIndicator(Modifier.fillMaxWidth())
         if (message.isNotEmpty()) Box(Modifier.padding(horizontal = 16.dp)) { AiNote(message, error) }
         AiBottomAction(app, app.t("保存提供商", "Save provider"), !busy) { run("save") }
     }

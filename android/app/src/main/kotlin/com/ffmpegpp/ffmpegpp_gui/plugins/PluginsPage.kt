@@ -275,7 +275,7 @@ fun PluginsPage(app: MobileApp) {
                 }
             }
         }
-        if (busy || store.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (busy || store.loading) AppLinearProgressIndicator(Modifier.fillMaxWidth())
         LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (store.errorMessage != null) item { Panel {
                 Text(store.errorMessage.orEmpty(), color = MaterialTheme.colorScheme.error)

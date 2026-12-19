@@ -85,7 +85,7 @@ fun DetailPage(app: MobileApp) {
                 Panel {
                     if (probing) {
                         Text(app.t("正在读取媒体信息…", "Reading media information…"))
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        AppLinearProgressIndicator(Modifier.fillMaxWidth())
                     } else {
                         Text(app.t("媒体信息不完整", "Incomplete media information"), color = MaterialTheme.colorScheme.error)
                         item.info.projectValue("probe_error")?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
@@ -195,7 +195,7 @@ private fun ProjectPicture(app: MobileApp, item: MediaItem) {
     }
     val bitmap = image
     if (loading) {
-        Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) { AppCircularProgressIndicator() }
     } else if (bitmap == null) {
         Text(app.t("无法解码此图片。", "This image could not be decoded."))
         OutlinedButton(onClick = { app.open(File(item.path)) }) { Text(app.t("用其他应用打开", "Open in another app")) }

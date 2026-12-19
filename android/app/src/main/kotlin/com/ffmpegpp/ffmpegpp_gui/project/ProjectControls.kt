@@ -180,7 +180,7 @@ internal fun ProjectImportProgress(app: MobileApp) {
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(app.t("待复制 $copies 项，正在探测 $probes 项", "$copies left to copy, $probes probing"),
                 style = MaterialTheme.typography.bodySmall)
-            LinearProgressIndicator(Modifier.fillMaxWidth())
+            AppLinearProgressIndicator(Modifier.fillMaxWidth())
         }
     }
 }

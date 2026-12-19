@@ -68,7 +68,7 @@ fun LibraryPage(app: MobileApp) {
                 Icon(Icons.Rounded.Add, app.t("新建配置", "New preset"))
             }
         }
-        if (library.loading || transfer.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (library.loading || transfer.busy) AppLinearProgressIndicator(Modifier.fillMaxWidth())
         LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item("controls") {

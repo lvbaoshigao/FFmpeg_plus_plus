@@ -169,7 +169,7 @@ internal fun ParamForm.NumberField(
             supportingText = if (invalid) {{ Text(if (time) t("输入秒数或 时:分:秒.毫秒", "Use seconds or hh:mm:ss.SSS") else bounds) }} else null,
         )
         if (step != null && high > low && high <= 100000) {
-            Slider(
+            AppSlider(
                 value = (drag ?: value.takeIf { it.isFinite() } ?: low).coerceIn(low, high).toFloat(),
                 onValueChange = {
                     val candidate = if (it >= high.toFloat()) high else if (it <= low.toFloat()) low
@@ -181,7 +181,7 @@ internal fun ParamForm.NumberField(
                     drag = null
                 },
                 valueRange = low.toFloat()..high.toFloat(),
-                modifier = Modifier.fillMaxWidth().semantics { contentDescription = title },
+                contentDescription = title,
             )
         }
         if (presets.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -237,5 +237,5 @@ internal fun ParamForm.FileField(name: String, zh: String, en: String, images: B
             }
         }} else null,
         supportingText = if (missing) {{ Text(t("请选择文件", "Choose a file")) }} else null)
-    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (busy) AppLinearProgressIndicator(Modifier.fillMaxWidth())
 }

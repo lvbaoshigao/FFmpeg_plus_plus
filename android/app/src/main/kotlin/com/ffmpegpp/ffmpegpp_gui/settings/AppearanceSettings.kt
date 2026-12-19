@@ -2,11 +2,12 @@ package com.ffmpegpp.ffmpegpp_gui
 
 import android.os.Build
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
@@ -63,8 +64,9 @@ private fun SliderSetting(app: MobileApp, name: String, title: String, default: 
     var local by remember(name, stored) { mutableFloatStateOf(stored.toFloat().coerceIn(range)) }
     Column {
         Text(title + " · " + label(local), style = MaterialTheme.typography.bodyLarge)
-        Slider(local, { local = it }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = title },
-            valueRange = range, steps = divisions - 1, onValueChangeFinished = {
+        AppSlider(value = local, onValueChange = { local = it },
+            modifier = Modifier.fillMaxWidth(), valueRange = range, steps = divisions - 1,
+            contentDescription = title, onValueChangeFinished = {
                 val snapped = range.start + (range.endInclusive - range.start) *
                     (((local - range.start) * divisions / (range.endInclusive - range.start)).roundToInt() / divisions.toFloat())
                 app.put(name, (snapped * 100).roundToInt() / 100.0)
@@ -161,6 +163,10 @@ internal fun ThemeSettings(app: MobileApp) {
         ChoiceSetting(app, "cardMaterial", app.t("卡片材质", "Card material"), if (glass) "liquidGlass" else "solid", listOf(
             "liquidGlass" to app.t("液态玻璃", "Liquid glass"), "transparentLiquidGlass" to app.t("透明的液态玻璃", "Transparent liquid glass"),
             "frosted" to app.t("柔和磨砂", "Frosted"), "solid" to app.t("简洁实心", "Solid")))
+        if (Build.VERSION.SDK_INT < 33) Text(app.t(
+            "液态玻璃卡片、按钮和滑块需要 Android 13 及以上；Android 12 仅支持模糊，其他版本使用不透明表面。",
+            "Liquid Glass cards, buttons and sliders require Android 13+. Android 12 supports blur only; older versions use opaque surfaces."),
+            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         SliderSetting(app, "cardOpacity", app.t("卡片不透明度", "Card opacity"), 1.0, .45f..1f, 11)
         SwitchSetting(app, "borderEnabled", app.t("卡片边框", "Card border"))
         if (app.settings.optBoolean("borderEnabled")) {
@@ -205,9 +211,12 @@ internal fun NavigationSettings(app: MobileApp) {
             "left" to app.t("左侧", "Left"), "right" to app.t("右侧", "Right")),
             app.t("自动模式在宽屏使用左侧导航。", "Auto uses the left edge on wide screens."))
         if (app.settings.optString("themeStyle", "glass") == "glass") {
-            SwitchSetting(app, "mobileNavLiquidGlassEnabled", app.t("导航栏液态玻璃", "Liquid glass navigation"),
+            if (Build.VERSION.SDK_INT >= 33) SwitchSetting(app, "mobileNavLiquidGlassEnabled", app.t("导航栏液态玻璃", "Liquid glass navigation"),
                 fallback = app.settings.optString("themePreset") != "frosted",
-                hint = app.t("在 Android 12 及以上版本使用镜片折射效果。", "Use lens refraction on Android 12 and later."))
+                hint = app.t("Android 13 及以上提供折射；Android 12 仅使用模糊表面。", "Refraction is available on Android 13+; Android 12 uses blur only."))
+            else SettingRow(app.t("玻璃导航降级", "Glass navigation fallback"), if (Build.VERSION.SDK_INT >= 31)
+                app.t("此版本仅使用模糊表面，不启用液态折射。", "This version uses blur only, without liquid refraction.")
+            else app.t("此设备使用不透明普通导航表面。", "This device uses an opaque regular navigation surface."))
         }
         SwitchSetting(app, "mobileNavHideLabels", app.t("隐藏菜单栏文字描述", "Hide navigation labels"))
         SwitchSetting(app, "navAutoHide", app.t("滑动时自动收起底部导航", "Auto-hide bottom navigation"),

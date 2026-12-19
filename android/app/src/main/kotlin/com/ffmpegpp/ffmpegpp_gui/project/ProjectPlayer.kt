@@ -238,7 +238,7 @@ internal fun ProjectAudioPreview(app: MobileApp, item: MediaItem, startSeconds: 
                 else -> app.t("停止试听", "Stop preview")
             })
         }
-        if (active && preparing) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (active && preparing) AppLinearProgressIndicator(Modifier.fillMaxWidth())
         if (!valid || failed) Text(
             if (!valid) app.t("请选择有效的试听范围", "Select a non-empty preview range")
             else app.t("试听失败，请检查文件是否包含音轨。", "Preview failed. Check that this file has an audio track."),
@@ -288,21 +288,22 @@ internal fun ProjectPlayback(app: MobileApp, item: MediaItem) {
                 AndroidView(factory = { context -> TextureView(context).apply { surfaceTextureListener = playback } },
                     modifier = Modifier.aspectRatio(playback.ratio))
             }
-            if (!playback.prepared) CircularProgressIndicator()
+            if (!playback.prepared) AppCircularProgressIndicator()
         }
     } else {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             ProjectThumbnail(app, item, Modifier.size(128.dp))
-            if (!playback.prepared) CircularProgressIndicator()
+            if (!playback.prepared) AppCircularProgressIndicator()
         }
     }
     var dragging by remember(playback) { mutableStateOf<Float?>(null) }
     val duration = playback.duration
     val position = dragging ?: playback.position.toFloat()
     val seekLabel = app.t("播放位置", "Playback position")
-    Slider(value = position.coerceIn(0f, duration.toFloat()),
+    AppSlider(value = position.coerceIn(0f, duration.toFloat()),
         onValueChange = { dragging = it },
-        modifier = Modifier.fillMaxWidth().semantics { contentDescription = seekLabel },
+        modifier = Modifier.fillMaxWidth(),
+        contentDescription = seekLabel,
         valueRange = 0f..duration.coerceAtLeast(1).toFloat(), enabled = duration > 0 && playback.prepared,
         onValueChangeFinished = {
             dragging?.let { playback.seek(it.toInt()); resumeAt = playback.position }
@@ -316,7 +317,7 @@ internal fun ProjectPlayback(app: MobileApp, item: MediaItem) {
         IconButton(onClick = { playback.seek(playback.position - 10_000); resumeAt = playback.position }, enabled = duration > 0) {
             Icon(Icons.Outlined.Replay10, app.t("后退 10 秒", "Back 10 seconds"))
         }
-        FilledIconButton(onClick = playback::toggle, enabled = playback.prepared, modifier = Modifier.size(52.dp)) {
+        LiquidActionButton(onClick = playback::toggle, enabled = playback.prepared, modifier = Modifier.heightIn(min = 52.dp)) {
             if (playback.playing) Icon(Icons.Outlined.Pause, app.t("暂停", "Pause"))
             else Icon(Icons.Outlined.PlayArrow, app.t("播放", "Play"))
         }

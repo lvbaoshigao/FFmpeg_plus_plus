@@ -230,7 +230,7 @@ fun UpdatePrompt(app: MobileApp) {
         else -> "FFmpeg++ " + release.tag
     }) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (checking || progress != null && progress < 0f) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (checking || progress != null && progress < 0f) AppLinearProgressIndicator(Modifier.fillMaxWidth())
             if (progress != null && progress >= 0f) {
                 LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                 Text(app.t("已下载", "Downloaded") + " " + (progress * 100).toInt() + "%")

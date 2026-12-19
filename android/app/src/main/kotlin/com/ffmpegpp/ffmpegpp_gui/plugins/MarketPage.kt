@@ -92,7 +92,7 @@ private fun SourceDialog(app: MobileApp, sources: List<PluginSource>, close: () 
                 }
             }
         }) {
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (busy) AppLinearProgressIndicator(Modifier.fillMaxWidth())
         if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.error)
         when (action) {
             "add" -> {
@@ -237,12 +237,12 @@ fun MarketPage(app: MobileApp) {
             IconButton({ refresh++ }, enabled = !loading && !blocked) { Icon(Icons.Rounded.Refresh, app.t("刷新", "Refresh")) }
             IconButton({ manage = true }, enabled = !blocked) { Icon(Icons.Rounded.Tune, app.t("管理插件源", "Manage sources")) }
         }
-        if (loading || installing) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (loading || installing) AppLinearProgressIndicator(Modifier.fillMaxWidth())
         if (downloading.isNotEmpty()) {
             val (received, total) = progress
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                 if (total > 0) LinearProgressIndicator(progress = { (received.toFloat() / total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-                else LinearProgressIndicator(Modifier.fillMaxWidth())
+                else AppLinearProgressIndicator(Modifier.fillMaxWidth())
                 SettingRow(app.t("正在下载并校验", "Downloading and verifying"), (received / 1024).toString() + " KiB") {
                     TextButton({ download?.cancel() }) { Text(app.t("取消", "Cancel")) }
                 }

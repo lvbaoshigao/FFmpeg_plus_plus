@@ -57,7 +57,7 @@ private fun HistoryBrowser(c: AiConversation, close: () -> Unit) {
                 }
                 OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), singleLine = true,
                     label = { Text(c.t("搜索标题或模型", "Search by title or model")) }, leadingIcon = { Icon(Icons.Rounded.Search, null) })
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (busy) AppLinearProgressIndicator(Modifier.fillMaxWidth())
                 val filtered = entries.orEmpty().filter { it.title.contains(query, true) || it.model.contains(query, true) }
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!busy && filtered.isEmpty()) item { Text(c.t("没有匹配的会话", "No matching chats")) }
@@ -261,7 +261,7 @@ private fun Composer(c: AiConversation, configured: Boolean) {
                     }
                 }
             }
-            if (c.picking) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (c.picking) AppLinearProgressIndicator(Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (left) Submit() else Attach()
                 OutlinedTextField(c.input, { c.input = it }, Modifier.weight(1f), maxLines = 5,
@@ -337,7 +337,7 @@ fun ChatPage(app: MobileApp) {
                 }
                 items(session.messages, key = { it.uid }) { ChatMessage(c, it) }
                 if (c.busy) item { Panel {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    AppLinearProgressIndicator(Modifier.fillMaxWidth())
                     AiNote(c.status)
                     if (c.details.isNotEmpty()) AiNote(c.details.takeLast(420))
                     if (c.partial.isNotEmpty()) Text(c.partial.takeLast(6000))

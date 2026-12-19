@@ -85,7 +85,7 @@ internal fun QueueDetails(app: MobileApp, task: QueueTask, back: () -> Unit, sta
         }
         Column(Modifier.fillMaxSize()) {
             PageHeader(selected.name, queueSize(selected.bytes), { folder = null })
-            if (exporting || children == null && error.isBlank()) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (exporting || children == null && error.isBlank()) AppLinearProgressIndicator(Modifier.fillMaxWidth())
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (error.isNotBlank()) item { Text(error, color = MaterialTheme.colorScheme.error) }
                 if (children?.isEmpty() == true) item { Text(app.t("目录为空", "Folder is empty")) }
@@ -101,7 +101,7 @@ internal fun QueueDetails(app: MobileApp, task: QueueTask, back: () -> Unit, sta
     val sections = listOf("files" to app.t("文件", "Files"), "steps" to app.t("步骤", "Steps"), "logs" to app.t("日志", "Logs"))
     Column(Modifier.fillMaxSize()) {
         PageHeader(app.t("任务详情", "Task details"), task.item.name, back)
-        if (exporting) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (exporting) AppLinearProgressIndicator(Modifier.fillMaxWidth())
         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item("summary") {

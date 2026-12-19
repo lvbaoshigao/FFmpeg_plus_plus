@@ -4,6 +4,7 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -28,7 +29,7 @@ class WorkspaceTest {
 
     private lateinit var rootView: View
 
-    private fun launch(): MobileApp {
+    private fun launch(content: (@Composable (MobileApp) -> Unit)? = null): MobileApp {
         val app = compose.runOnUiThread {
             val context = RuntimeEnvironment.getApplication()
             // Unlike PackageManager on a device, Robolectric leaves this field unset.
@@ -43,7 +44,8 @@ class WorkspaceTest {
         compose.runOnUiThread { app.put("autoCheckUpdate", false); app.put("language", "zh") }
         compose.setContent {
             rootView = LocalView.current
-            MobileTheme(app) { Workspace(app, hardwareAccelerated = false) }
+            if (content == null) MobileTheme(app) { Workspace(app, hardwareAccelerated = false) }
+            else content(app)
         }
         return app
     }
@@ -118,6 +120,50 @@ class WorkspaceTest {
         compose.runOnIdle { app.go("logs") }
         compose.onNodeWithContentDescription("返回").performClick()
         compose.runOnIdle { assertEquals("settings", app.route) }
+    }
+
+    @Test
+    fun reducedMotionKeepsDynamicRouteStackAndPredictiveBackPreference() {
+        val app = launch()
+        compose.runOnIdle {
+            app.put("disableAnimations", true)
+            app.put("predictiveBack", true)
+            app.go("settings")
+            app.go("logs")
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { assertEquals("logs", app.route); assertTrue(app.settings.getBoolean("predictiveBack")) }
+        compose.runOnIdle { app.back() }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("设置").assertIsSelected()
+        compose.runOnIdle { assertEquals("settings", app.route); app.back() }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("项目").assertIsSelected()
+        compose.runOnIdle { assertEquals("project", app.route) }
+    }
+
+    @Test
+    fun reducedMotionBusyIndicatorStaysStaticAndAccessible() {
+        val app = launch { target ->
+            MobileTheme(target) { AppLinearProgressIndicator(label = "Test loading") }
+        }
+        compose.runOnUiThread { app.put("disableAnimations", true) }
+        compose.waitForIdle()
+        val node = compose.onNodeWithContentDescription("Test loading").fetchSemanticsNode()
+        val progress = node.config[androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo]
+        assertEquals(androidx.compose.ui.semantics.ProgressBarRangeInfo(.28f, 0f..1f), progress)
+    }
+
+    @Test
+    fun appearanceSliderRemainsAccessibleAndCommitsItsValue() {
+        val app = launch()
+        compose.onNodeWithContentDescription("设置").performClick()
+        compose.onNodeWithText("主题与卡片").performClick()
+        val opacity = compose.onNodeWithContentDescription("卡片不透明度")
+        opacity.assertExists()
+        opacity.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { setProgress -> setProgress(0.5f) }
+        compose.waitForIdle()
+        compose.runOnIdle { assertTrue(app.settings.optDouble("cardOpacity", 1.0) < 1.0) }
     }
 
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi")

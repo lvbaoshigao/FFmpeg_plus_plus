@@ -62,6 +62,8 @@ class MobileApp internal constructor(val context: Context, loadBackend: () -> Tr
         private set
     var route by mutableStateOf("project")
         private set
+    var lastNavigationWasBack by mutableStateOf(false)
+        private set
     private val backStack = ArrayDeque<String>()
     val media = mutableStateListOf<MediaItem>()
     val selected = mutableStateListOf<String>()
@@ -150,6 +152,7 @@ class MobileApp internal constructor(val context: Context, loadBackend: () -> Tr
 
     fun go(page: String) {
         if (page == route) return
+        lastNavigationWasBack = false
         if (page in mainPages) {
             backStack.clear()
             projectOverride = null
@@ -159,6 +162,7 @@ class MobileApp internal constructor(val context: Context, loadBackend: () -> Tr
     }
 
     fun back() {
+        lastNavigationWasBack = true
         route = backStack.removeLastOrNull() ?: "project"
         if (route in mainPages) projectOverride = null
     }

@@ -92,6 +92,7 @@ private fun ParamForm.SubtitleColorField(name: String, title: String, color: Col
                 }
             }, singleLine = true, label = { Text("#RRGGBB") }, isError = !valid)
             Text(t("色相 ", "Hue ") + h.roundToInt() + "°")
+            // AlertDialog is a separate window; keep native sliders instead of sampling the workspace backdrop.
             Slider(h, { h = it; value = hex() }, valueRange = 0f..360f)
             Text(t("饱和度 ", "Saturation ") + (s * 100).roundToInt() + "%")
             Slider(s, { s = it; value = hex() })

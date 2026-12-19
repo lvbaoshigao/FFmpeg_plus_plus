@@ -161,6 +161,7 @@ fun SponsorDialog(app: MobileApp, onDismiss: () -> Unit) {
     var offset by remember { mutableStateOf(Offset.Zero) }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     val scope = rememberCoroutineScope()
+    val motionDisabled = LocalMotionDisabled.current
     var turn by remember { mutableStateOf<Job?>(null) }
     val pi = Math.PI.toFloat()
     val minZoom = if (modelMode) .65f else 1f
@@ -189,7 +190,7 @@ fun SponsorDialog(app: MobileApp, onDismiss: () -> Unit) {
         pitch = if (reset && modelMode) -.08f else 0f
         val start = yaw
         val delta = ((end - start + 3 * pi) % (2 * pi)) - pi
-        if (!modelMode || app.settings.optBoolean("disableAnimations")) yaw = end
+        if (!modelMode || motionDisabled) yaw = end
         else turn = scope.launch {
             animate(start, start + delta, animationSpec = tween(280)) { angle, _ -> yaw = angle }
             yaw = end
@@ -248,7 +249,7 @@ fun SponsorDialog(app: MobileApp, onDismiss: () -> Unit) {
                     contentAlignment = Alignment.Center) {
                     if (modelMode) {
                         val plaque = model
-                        if (plaque == null) CircularProgressIndicator()
+                        if (plaque == null) AppCircularProgressIndicator()
                         else Canvas(Modifier.fillMaxSize().semantics { contentDescription = label }) {
                             drawIntoCanvas { plaque.draw(it.nativeCanvas, size.width, size.height, yaw, pitch, zoom) }
                         }
@@ -266,7 +267,7 @@ fun SponsorDialog(app: MobileApp, onDismiss: () -> Unit) {
                             bitmap != null -> Image(bitmap, label, Modifier.fillMaxSize().padding(8.dp).graphicsLayer {
                                 scaleX = zoom; scaleY = zoom; translationX = offset.x; translationY = offset.y
                             })
-                            image == null -> CircularProgressIndicator()
+                            image == null -> AppCircularProgressIndicator()
                             else -> Text(app.t("无法加载收款码原图", "Unable to load the QR image"))
                         }
                     }

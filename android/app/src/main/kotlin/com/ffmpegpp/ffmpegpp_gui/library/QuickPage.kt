@@ -166,7 +166,7 @@ fun QuickPage(app: MobileApp) {
                 Text(if (edit.live) app.t("应用", "Apply") else app.t("保存", "Save"))
             }
         }
-        if (edit.saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (edit.saving) AppLinearProgressIndicator(Modifier.fillMaxWidth())
         LazyColumn(Modifier.weight(1f), state = list, contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item("source") {

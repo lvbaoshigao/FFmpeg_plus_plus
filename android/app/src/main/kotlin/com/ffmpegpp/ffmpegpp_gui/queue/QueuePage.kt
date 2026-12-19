@@ -132,7 +132,7 @@ fun QueuePage(app: MobileApp) {
                 }
             }
         }
-        if (queue.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (queue.loading) AppLinearProgressIndicator(Modifier.fillMaxWidth())
         LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -195,8 +195,8 @@ internal fun QueueProgress(app: MobileApp, task: QueueTask) {
     val measured = task.measuredProgress
     if (measured != null) {
         LinearProgressIndicator({ measured }, Modifier.fillMaxWidth())
-    } else if (task.status == QueueStatus.RUNNING && !app.settings.optBoolean("disableAnimations")) {
-        LinearProgressIndicator(Modifier.fillMaxWidth())
+    } else if (task.status == QueueStatus.RUNNING) {
+        AppLinearProgressIndicator(Modifier.fillMaxWidth())
     }
     val line = buildList {
         if (measured != null) add((measured * 100).toInt().toString() + "%")
@@ -256,9 +256,8 @@ internal fun QueueControls(app: MobileApp, task: QueueTask, start: () -> Unit, d
 
 @Composable
 private fun QueueAction(icon: ImageVector, title: String, action: () -> Unit) {
-    FilledTonalButton(onClick = action, modifier = Modifier.heightIn(min = 48.dp)) {
+    LiquidActionButton(onClick = action, modifier = Modifier.heightIn(min = 48.dp)) {
         Icon(icon, null, Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
         Text(title)
     }
 }

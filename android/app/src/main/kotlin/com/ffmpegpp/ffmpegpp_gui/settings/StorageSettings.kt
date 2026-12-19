@@ -162,7 +162,7 @@ internal fun AppearanceImport(app: MobileApp, font: Boolean) {
                 Modifier.fillMaxWidth().height(140.dp).clip(MaterialTheme.shapes.medium), contentScale = ContentScale.Crop)
         }
     }
-    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (busy) AppLinearProgressIndicator(Modifier.fillMaxWidth())
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(enabled = !busy, onClick = { picker.launch(arrayOf(if (font) "*/*" else "image/*")) }) { Text(label) }
         if (path.isNotEmpty()) TextButton(enabled = !busy, onClick = { app.put(key, "") }) { Text(app.t("恢复默认", "Reset")) }
@@ -222,7 +222,7 @@ internal fun StorageCleanup(app: MobileApp) {
             "Remove temporary files older than one day. Imported fonts and wallpapers are a separate choice. Projects, presets and outputs are kept."))
         if (app.queue.storageError.isNotBlank()) Text(app.t("无法读取队列引用，已暂停清理。", "Cleanup paused because queue history is unavailable."),
             color = MaterialTheme.colorScheme.error)
-        else if (busy || groups == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+        else if (busy || groups == null) AppLinearProgressIndicator(Modifier.fillMaxWidth())
         groups?.forEach { (scope, entries) ->
             SettingRow(title(scope), Formatter.formatFileSize(context, entries.sumOf { it.size })) {
                 TextButton(onClick = { selected = scope }, enabled = !busy && entries.isNotEmpty() && app.queue.activeCount == 0) {

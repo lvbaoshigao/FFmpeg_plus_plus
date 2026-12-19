@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.kyant.backdrop.backdrops.LayerBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -27,6 +28,8 @@ import java.io.File
 internal enum class Appearance { Glass, Miuix, Material }
 internal val LocalStyle = staticCompositionLocalOf { Appearance.Glass }
 internal val LocalMobile = staticCompositionLocalOf<MobileApp> { error("MobileTheme is missing") }
+/** Available only when an accelerated Backdrop layer can safely sample this window. */
+internal val LocalGlassBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
 
 private fun themeColors(style: Appearance, dark: Boolean): ColorScheme {
     val miuix = style == Appearance.Miuix
@@ -120,7 +123,9 @@ internal fun MobileTheme(app: MobileApp, content: @Composable () -> Unit) {
         Appearance.Miuix -> Shapes(small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(20.dp))
         Appearance.Material -> Shapes()
     }
+    val motionDisabled = app.settings.optBoolean("disableAnimations") || rememberSystemAnimationsOff()
     CompositionLocalProvider(LocalStyle provides style, LocalMobile provides app,
+        LocalMotionDisabled provides motionDisabled,
         LocalDensity provides Density(density.density, density.fontScale * zoom)) {
         MaterialTheme(colorScheme = colors, typography = type, shapes = shapes, content = content)
     }
