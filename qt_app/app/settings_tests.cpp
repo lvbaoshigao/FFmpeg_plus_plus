@@ -34,6 +34,8 @@
 #include <QTcpSocket>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QTimer>
+#include <QUuid>
 #include <QSettings>
 #include <QStackedWidget>
 #include <QApplication>
@@ -50,6 +52,7 @@
 #include <QtTest>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 using namespace ffmpegpp::app;
 
@@ -113,6 +116,128 @@ private slots:
     void cleanup() {
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
+    }
+    void windowsCredentialManagerRoundTrip() {
+#ifdef Q_OS_WIN
+        const auto service = QStringLiteral("ffmpegpp.settings.test");
+        const auto account = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        struct RestoreBackend {
+            std::shared_ptr<CredentialBackend> previous;
+            ~RestoreBackend() { setCredentialBackendForTesting(std::move(previous)); }
+        };
+        struct RemoveCredential {
+            QString service;
+            QString account;
+            ~RemoveCredential() {
+                QString ignored;
+                (void)removeCredential(service, account, &ignored);
+            }
+        };
+        RestoreBackend restore{setCredentialBackendForTesting({})};
+        RemoveCredential cleanup{service, account};
+
+        QString value;
+        QString error;
+        QVERIFY2(readCredential(service, account, &value, &error), qPrintable(error));
+        QVERIFY(value.isEmpty());
+        QVERIFY2(writeCredential(service, account, QStringLiteral("test-secret"), &error), qPrintable(error));
+        QVERIFY2(readCredential(service, account, &value, &error), qPrintable(error));
+        QCOMPARE(value, QStringLiteral("test-secret"));
+        QVERIFY2(removeCredential(service, account, &error), qPrintable(error));
+        QVERIFY2(readCredential(service, account, &value, &error), qPrintable(error));
+        QVERIFY(value.isEmpty());
+#endif
+    }
+    void extensionSourceLoadsCatalog() {
+        using namespace ffmpegpp::app::extensions;
+        struct FixtureReply final : QNetworkReply {
+            FixtureReply(QNetworkAccessManager::Operation operation, const QNetworkRequest& request, QByteArray body, int status, QObject* parent)
+                : QNetworkReply(parent), payload(std::move(body)), responseStatus(status) {
+                setRequest(request);
+                setUrl(request.url());
+                setOperation(operation);
+                open(QIODevice::ReadOnly);
+            }
+            void respond() {
+                QTimer::singleShot(0, this, [this] {
+                    setAttribute(QNetworkRequest::HttpStatusCodeAttribute, responseStatus);
+                    setHeader(QNetworkRequest::ContentLengthHeader, payload.size());
+                    setFinished(true);
+                    emit readyRead();
+                    emit finished();
+                });
+            }
+            void abort() override {
+                if (isFinished()) return;
+                setError(QNetworkReply::OperationCanceledError, QStringLiteral("canceled"));
+                setFinished(true);
+                emit finished();
+            }
+            qint64 bytesAvailable() const override {
+                return payload.size() + QNetworkReply::bytesAvailable();
+            }
+            qint64 readData(char* buffer, qint64 maxSize) override {
+                if (payload.isEmpty()) return -1;
+                const auto count = qMin<qint64>(maxSize, payload.size());
+                std::memcpy(buffer, payload.constData(), static_cast<size_t>(count));
+                payload.remove(0, count);
+                return count;
+            }
+            QByteArray payload;
+            int responseStatus;
+        };
+        struct FixtureNetwork final : QNetworkAccessManager {
+            QNetworkReply* createRequest(Operation operation, const QNetworkRequest& request, QIODevice*) override {
+                urls << request.url().toString();
+                const bool available = next < responses.size();
+                auto* reply = new FixtureReply(operation, request,
+                    available ? responses.at(next++) : QByteArray("{}"), available ? 200 : 500, this);
+                reply->respond();
+                return reply;
+            }
+            QList<QByteArray> responses;
+            QStringList urls;
+            qsizetype next = 0;
+        } network;
+
+        const QJsonObject module{
+            {QStringLiteral("schema_version"), 1}, {QStringLiteral("id"), QStringLiteral("org.example.fixture")},
+            {QStringLiteral("name"), QStringLiteral("Fixture")}, {QStringLiteral("summary"), QStringLiteral("A fixture plugin")},
+            {QStringLiteral("author"), QJsonObject{{QStringLiteral("name"), QStringLiteral("Fixture author")}}},
+            {QStringLiteral("version"), QStringLiteral("1.0.0")}, {QStringLiteral("license"), QStringLiteral("MIT")},
+            {QStringLiteral("api_version"), 1}, {QStringLiteral("app_version"), QStringLiteral("*")},
+            {QStringLiteral("tags"), QJsonArray{}},
+            {QStringLiteral("source"), QJsonObject{
+                {QStringLiteral("repo"), QStringLiteral("https://github.com/example/plugin.git")},
+                {QStringLiteral("commit"), QString(40, QLatin1Char('a'))},
+                {QStringLiteral("path"), QStringLiteral(".")}}}
+        };
+        const QJsonObject descriptor{
+            {QStringLiteral("schema_version"), 1}, {QStringLiteral("id"), QStringLiteral("org.example.fixture")},
+            {QStringLiteral("name"), QStringLiteral("Fixture source")}, {QStringLiteral("description"), QStringLiteral("Test source")},
+            {QStringLiteral("homepage"), QStringLiteral("https://fixture.invalid")},
+            {QStringLiteral("modules"), QStringLiteral("modules.json")}
+        };
+        const QJsonObject index{
+            {QStringLiteral("schema_version"), 1}, {QStringLiteral("repository"), QStringLiteral("org.example.fixture")},
+            {QStringLiteral("modules"), QJsonArray{module}}
+        };
+        network.responses = {
+            QJsonDocument(descriptor).toJson(QJsonDocument::Compact),
+            QJsonDocument(index).toJson(QJsonDocument::Compact)
+        };
+
+        ExtensionService service(config_.path(), nullptr, &network);
+        QSignalSpy catalog(&service, &ExtensionService::catalogReady);
+        QSignalSpy finished(&service, &ExtensionService::operationFinished);
+        service.loadSource(RepositorySource::parse(QStringLiteral("https://fixture.invalid/repo.json")));
+        QTRY_COMPARE(finished.count(), 1);
+        QVERIFY2(finished.at(0).at(0).toBool(), qPrintable(finished.at(0).at(1).toString()));
+        QCOMPARE(catalog.count(), 1);
+        QCOMPARE(catalog.at(0).at(1).toJsonArray().size(), 1);
+        QCOMPARE(network.urls.size(), 2);
+        QVERIFY(network.urls.at(0).endsWith(QStringLiteral("/repo.json")));
+        QVERIFY(network.urls.at(1).endsWith(QStringLiteral("/modules.json")));
     }
     void readyStatusAndOutputMessages() {
         QVERIFY(applyApplicationLanguage("en"));
@@ -283,6 +408,17 @@ private slots:
                      qPrintable(QStringLiteral("button top %1, height %2, field height %3")
                                 .arg(button->y()).arg(button->height()).arg(search->height())));
         }
+    }
+    void settingsSidebarReplacesSectionSelector() {
+        MainWindow window;
+        window.show();
+        window.navigateTo(3);
+        auto* section = window.findChild<QComboBox*>("settings_section");
+        auto* categories = window.findChild<QListWidget*>("settings_categories");
+        QVERIFY(section && categories);
+        QVERIFY(section->isHidden() && categories->isVisible());
+        categories->setCurrentRow(section->findData("general"));
+        QCOMPARE(section->currentData().toString(), QStringLiteral("general"));
     }
     void independentAppearanceModes() {
         using namespace ffmpegpp::theme;

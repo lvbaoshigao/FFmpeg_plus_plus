@@ -15,6 +15,14 @@ option(FFMPEGPP_BUILD_TESTS "Build shared backend regression tests" ${BUILD_TEST
 if(MSVC)
     add_compile_options(/utf-8)
 endif()
+if(WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    # clang++ on Windows parses the MSVC STL headers directly; those headers
+    # hard-error via static_assert on any Clang version they haven't been
+    # explicitly allow-listed for yet (CI's Clang 20.1.8 vs. a newer MSVC
+    # toolset). This is Microsoft's documented escape hatch for that gate —
+    # it does not change STL behavior, only skips the version check.
+    add_compile_definitions(_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH)
+endif()
 
 if(FFMPEGPP_BUILD_BACKEND)
     add_subdirectory(server_cpp)

@@ -150,7 +150,9 @@ target_include_directories(ffmpegpp_wamr_runtime PUBLIC "${WAMR_ROOT_DIR}/core/i
 # WAMR is embedded as a static library. Suppress MSVC DLL import/export
 # decoration for both API headers and propagate this to host consumers;
 # otherwise wasm_export.h makes them request __imp_wasm_runtime_* symbols.
-if(MSVC)
+# WIN32 (not MSVC) so this also covers clang++ targeting the MSVC ABI on
+# Windows, which CMake identifies as "Clang" rather than "MSVC".
+if(WIN32)
   target_compile_definitions(ffmpegpp_wamr_runtime PUBLIC
     WASM_RUNTIME_API_EXTERN=
     WASM_API_EXTERN=

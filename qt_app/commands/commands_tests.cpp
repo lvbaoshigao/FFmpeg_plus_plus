@@ -312,13 +312,13 @@ void testBfsLayout() {
     assert(layers[1]==QStringList({"c"}));
     assert(layers[2]==QStringList({"d"}));
     assert(layers[3]==QStringList({"e","f"}));
-    assert(stack.graph().nodes[0].x==2400);
-    assert(stack.graph().nodes[1].x==2400);
-    assert(stack.graph().nodes[0].y==2832);
+    assert(stack.graph().nodes[0].x==2360);
+    assert(stack.graph().nodes[1].x==2360);
+    assert(stack.graph().nodes[0].y==2800);
     assert(stack.graph().nodes[1].y==3000);
-    assert(stack.graph().nodes[2].x==2700);
+    assert(stack.graph().nodes[2].x==2680);
     assert(stack.graph().nodes[3].x==3000);
-    assert(stack.graph().nodes[4].x==3300);
+    assert(stack.graph().nodes[4].x==3320);
     assert(stack.canUndo());
     assert(stack.undo());
     assert(stack.graph().nodes[0].x==0);

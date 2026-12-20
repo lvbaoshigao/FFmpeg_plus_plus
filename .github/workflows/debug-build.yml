@@ -57,6 +57,12 @@ jobs:
             if (-not (Test-Path (Join-Path $llvm $tool))) { throw "LLVM tool is missing: $tool" }
           }
           $llvm | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Install ZLIB (vcpkg)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |-
+          C:\vcpkg\vcpkg.exe install zlib:x64-windows
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg zlib installation failed: $LASTEXITCODE" }
       - name: Install macOS media and WASM tools
         if: runner.os == 'macOS'
         run: |-
@@ -77,7 +83,9 @@ jobs:
           FFMPEGPP_DESKTOP_STAGE: ${{ format('{0}/qt-stage', github.workspace) }}
           FFMPEGPP_DESKTOP_EVIDENCE: ${{ format('{0}/artifacts/qt-ci/{1}', github.workspace, matrix.target) }}
           FFMPEGPP_LINUX_ABI_BASELINE: ${{ matrix.baseline }}
-        run: bash build/build_desktop.sh "${{ matrix.desktop }}"
+        run: >-
+          bash build/build_desktop.sh "${{ matrix.desktop }}"
+          ${{ runner.os == 'Windows' && '-DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake' || '' }}
       - name: Package Linux deb and verify extracted installation
         if: runner.os == 'Linux'
         env:

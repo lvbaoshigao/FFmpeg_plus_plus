@@ -1,3 +1,4 @@
+#include "json_qdebug.h"
 #include "property_panel.h"
 #include <QtTest>
 #include <QCheckBox>

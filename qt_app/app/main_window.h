@@ -21,6 +21,7 @@ public:
     ~MainWindow() override;
     void navigateTo(int index);
     void setPluginsEnabled(bool enabled);
+    void openSettingsWindow(const QString& section = {});
     EditorWorkspace* editor() const;
     EditorWindow* editorWindow() const { return editorWindow_; }
 protected:
@@ -56,6 +57,7 @@ private:
     TaskQueue* taskQueue_ = nullptr;
     QStackedWidget* editingModes_ = nullptr;
     QDockWidget* aiDock_ = nullptr;
+    QWidget* settingsWindow_ = nullptr;
     QWidget* navigationPane_ = nullptr;
     QListWidget* navigation_ = nullptr;
     QStackedWidget* router_ = nullptr;

@@ -285,6 +285,7 @@ constexpr auto dictionary = std::to_array<Translation>({
     {"请求已取消；原有配置和模型列表未改变。", "Request cancelled. Settings and models are unchanged."},
     {"系统凭据保存失败；请检查凭据库是否可用并已解锁。", "Cannot save credentials. Check that the system store is available and unlocked."},
     {"选择来源后手动读取索引，或从本地导入插件包。安装和启用均不代表宿主已执行插件。", "Load a source index or import a local package. Installation and activation do not verify host execution."},
+    {"正在读取所选源索引…", "Loading the selected source index…"},
     {"插件安装目录", "Plugin directory"},
     {"回退上一版本…", "Roll back version…"},
     {"插件设置与节点…", "Settings and nodes…"},
@@ -1152,7 +1153,8 @@ void translateWidgetTree(QWidget* root) {
                 if (text != translatedText) combo->setItemText(row, translatedText);
             }
         }
-        if (auto* list = qobject_cast<QListWidget*>(object); list && list->objectName() == QLatin1String("main_navigation")
+        if (auto* list = qobject_cast<QListWidget*>(object); list
+            && (list->objectName() == QLatin1String("main_navigation") || list->objectName() == QLatin1String("settings_categories"))
             && !list->property(translationDataProperty).toBool()) {
             for (int row = 0; row < list->count(); ++row) {
                 auto* item = list->item(row);

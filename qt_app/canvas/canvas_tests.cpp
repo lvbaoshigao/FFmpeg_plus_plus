@@ -1,3 +1,4 @@
+#include "json_qdebug.h"
 #include "canvas_view.h"
 #include "canvas_style.h"
 #include "../theme/theme.h"
@@ -40,7 +41,7 @@ void move(CanvasView& view, QPoint point, Qt::MouseButtons buttons = Qt::LeftBut
     QMouseEvent event(QEvent::MouseMove, QPointF(point), QPointF(view.mapToGlobal(point)), Qt::NoButton, buttons, Qt::NoModifier);
     QApplication::sendEvent(&view, &event);
 }
-bool near(QPointF a, QPointF b) { return QLineF(a, b).length() < 0.00001; }
+bool pointsNear(QPointF a, QPointF b) { return QLineF(a, b).length() < 0.00001; }
 double relativeLuminance(const QColor& color) {
     const auto linear = [](int component) {
         const double value = component / 255.0;
@@ -84,15 +85,15 @@ private slots:
         view.setGraph(graph);
         view.setViewport({{-291.5, 43.75}, 0.7});
         for (QPointF point : {QPointF(-9999, -325), QPointF(), QPointF(231.5, 920.25)})
-            QVERIFY(near(view.viewportToWorld(view.worldToViewport(point)), point));
+            QVERIFY(pointsNear(view.viewportToWorld(view.worldToViewport(point)), point));
         const QPointF anchor(373, 285);
         const auto before = view.viewportToWorld(anchor);
         view.zoomAt(99, anchor);
         QCOMPARE(view.zoom(), 2.0);
-        QVERIFY(near(view.viewportToWorld(anchor), before));
+        QVERIFY(pointsNear(view.viewportToWorld(anchor), before));
         view.zoomAt(-1, anchor);
         QCOMPARE(view.zoom(), 0.3);
-        QVERIFY(near(view.viewportToWorld(anchor), before));
+        QVERIFY(pointsNear(view.viewportToWorld(anchor), before));
         view.setZoom(std::numeric_limits<double>::quiet_NaN());
         QCOMPARE(view.zoom(), 0.3);
         const PortHit out{"start", "data_out", true, false};
@@ -125,7 +126,7 @@ private slots:
         QCOMPARE(view.miniMapRect().size(), QSizeF(200, 140));
         const auto projection = view.miniMapProjection();
         for (QPointF point : {QPointF(-100, 36), QPointF(300, 200), QPointF(900, 800)})
-            QVERIFY(near(projection.toWorld(projection.toMini(point)), point));
+            QVERIFY(pointsNear(projection.toWorld(projection.toMini(point)), point));
         view.setLogicVisible(false);
         QVERIFY(view.hitNode(view.worldToViewport({450, 340})).isEmpty());
         view.fitToContent();
@@ -224,11 +225,11 @@ private slots:
         QWheelEvent wheel(anchor, view.mapToGlobal(anchor.toPoint()), {}, {0, 120}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
         QApplication::sendEvent(&view, &wheel);
         QVERIFY(view.zoom() > 1.0);
-        QVERIFY(near(view.viewportToWorld(anchor), world));
+        QVERIFY(pointsNear(view.viewportToWorld(anchor), world));
         const auto target = view.miniMapRect().center().toPoint();
         const auto expected = view.miniMapProjection().toWorld(QPointF(target));
         QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, target);
-        QVERIFY(near(view.visibleWorldRect().center(), expected));
+        QVERIFY(pointsNear(view.visibleWorldRect().center(), expected));
         view.setViewport({{}, 1});
         QSignalSpy wires(&view, &CanvasView::connectionRequested);
         const PortHit from{"start", "data_out", true, false};
@@ -255,7 +256,7 @@ private slots:
         QVERIFY(drop.isAccepted());
         QCOMPARE(drops.size(), 1);
         QCOMPARE(drops.at(0).at(0).toByteArray(), payload);
-        QVERIFY(near(drops.at(0).at(1).toPointF(), dropWorld));
+        QVERIFY(pointsNear(drops.at(0).at(1).toPointF(), dropWorld));
         QMimeData unrelated;
         unrelated.setText("unrelated");
         QDragEnterEvent badEnter({500, 300}, Qt::CopyAction, &unrelated, Qt::LeftButton, Qt::NoModifier);

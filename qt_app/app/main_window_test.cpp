@@ -1,3 +1,4 @@
+#include "json_qdebug.h"
 #include "main_window.h"
 #include "editor_window.h"
 #include "canvas_view.h"
@@ -18,6 +19,7 @@
 #include "task_queue.h"
 #include <QApplication>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
 #include <QTabWidget>
@@ -873,7 +875,7 @@ private slots:
             QVERIFY(page->isVisible());
             QCOMPARE(editor->dirty(), dirtyCurrent);
             QVERIFY(writer.hasAutosave());
-            QCOMPARE(editor->commands()->graph().toJson(), original);
+            QVERIFY(editor->commands()->graph().toJson() == original);
             QCOMPARE(editor->persistence()->autosavePath(), originalKey);
             QVERIFY(editor->documentPath().isEmpty());
             return;
@@ -884,14 +886,14 @@ private slots:
         const bool restored = answer == QMessageBox::Yes && !wrongIdentity;
         QCOMPARE(editor->dirty(), restored);
         if (restored) {
-            QCOMPARE(editor->commands()->graph().toJson(), draft.toJson());
+            QVERIFY(editor->commands()->graph().toJson() == draft.toJson());
             QVERIFY(editor->commands()->undo());
         } else {
             QVERIFY(!editor->persistence()->autosavePending());
             const auto retained = writer.loadJson(draftPath);
             QVERIFY(retained && retained->graph.toJson() == draft.toJson());
         }
-        QCOMPARE(editor->commands()->graph().toJson(), formal.toJson());
+        QVERIFY(editor->commands()->graph().toJson() == formal.toJson());
     }
 
     void configurationTemplatesAndMissingFiles() {
@@ -982,8 +984,10 @@ private slots:
         QVERIFY(settings->hasFocus());
         QTest::keyClick(settings, Qt::Key_Space);
         auto* section = window.findChild<QComboBox*>("settings_section");
-        QVERIFY(section && section->isVisible());
+        auto* categories = window.findChild<QListWidget*>("settings_categories");
+        QVERIFY(section && section->isHidden() && categories && categories->isVisible());
         QCOMPARE(section->currentData().toString(), QStringLiteral("maintenance"));
+        QCOMPARE(categories->currentRow(), section->currentIndex());
     }
 
     void pluginCatalogRevisionRevokesPreviouslyEnabledCatalog() {

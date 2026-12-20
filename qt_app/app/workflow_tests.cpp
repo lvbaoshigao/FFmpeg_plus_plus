@@ -1,3 +1,4 @@
+#include "json_qdebug.h"
 #include "editor_window.h"
 #include "editor_workspace.h"
 #include "general_settings.h"

@@ -82,11 +82,14 @@ QLabel#brand_name { font-size: 14pt; font-weight: 600; }
 QLabel#editor_document { color: @muted; }
 QLabel#editor_graph_summary, QLabel#navigation_footer { color: @muted; font-size: 10pt; }
 QWidget#navigation_pane { background: @surface; border-right: 1px solid @rim; }
-QListWidget#main_navigation { background: transparent; border: 0; outline: 0; padding: 0; }
-QListWidget#main_navigation::item { padding: 6px 8px; margin: 2px 0; border: 1px solid transparent; border-radius: 10px; }
-QListWidget#main_navigation::item:hover { background: @raised; }
+QWidget#settings_sidebar { background: @surface; border-right: 1px solid @rim; }
+QListWidget#main_navigation, QListWidget#settings_categories { background: transparent; border: 0; outline: 0; padding: 0; }
+QListWidget#main_navigation::item, QListWidget#settings_categories::item { padding: 6px 8px; margin: 2px 0; border: 1px solid transparent; border-radius: 10px; }
+QListWidget#main_navigation::item:hover, QListWidget#settings_categories::item:hover { background: @raised; }
 QListWidget#main_navigation::item:selected { background: @selected; color: @text; border: 1px solid @pillRim; border-radius: 10px; font-weight: 600; }
+QListWidget#settings_categories::item:selected { background: @selected; color: @text; border: 1px solid @pillRim; border-radius: 10px; font-weight: 600; }
 QListWidget#main_navigation::item:focus { border: 1px solid @focus; border-radius: 10px; }
+QListWidget#settings_categories::item:focus { border: 1px solid @focus; border-radius: 10px; }
 QMenuBar { background: @surface; color: @text; padding: 3px 8px; border-bottom: 1px solid @rim; }
 QMenuBar::item { padding: 5px 10px; border-radius: 7px; }
 QMenuBar::item:selected { background: @raised; }
