@@ -83,6 +83,7 @@ private slots:
         for (bool plugins : {false, true, false}) {
             window.setPluginsEnabled(plugins);
             QCOMPARE(navigation->count(), plugins ? 7 : 6);
+            int previousRoute = 0;
             for (const auto& route : routes) {
                 if (route.index == 5 && !plugins) continue;
                 auto* item = itemForRoute(navigation, route.index);
@@ -93,6 +94,17 @@ private slots:
                 QVERIFY(navigation->viewport()->rect().contains(point));
                 QTest::mouseClick(navigation->viewport(), Qt::LeftButton, Qt::NoModifier, point);
                 QCoreApplication::processEvents();
+                if (route.index == 3) {
+                    // Settings opens as a separate top-level window, so the main
+                    // router keeps its page and the navigation selection reverts.
+                    auto* settingsWindow = window.findChild<QWidget*>(QStringLiteral("settings_window"));
+                    QVERIFY(settingsWindow && settingsWindow->isVisible());
+                    auto* page = settingsWindow->findChild<QWidget*>(route.page);
+                    QVERIFY2(page && page->isVisible(), qPrintable(route.page));
+                    QCOMPARE(router->currentIndex(), previousRoute);
+                    QCOMPARE(navigation->currentItem(), itemForRoute(navigation, previousRoute));
+                    continue;
+                }
                 QCOMPARE(router->currentIndex(), route.index);
                 QCOMPARE(navigation->currentItem(), item);
                 QCOMPARE(navigation->selectedItems(), QList<QListWidgetItem*>{item});
@@ -103,6 +115,7 @@ private slots:
                     QVERIFY(editorWindow->isVisible());
                     QCOMPARE(window.editor()->canvas()->window(), static_cast<QWidget*>(editorWindow));
                 }
+                previousRoute = route.index;
             }
         }
     }

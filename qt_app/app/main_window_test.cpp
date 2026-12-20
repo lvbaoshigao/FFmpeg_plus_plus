@@ -560,6 +560,15 @@ private slots:
         for (int key = 0; key < destinations.size(); ++key) {
             navigation->setFocus();
             QTest::keyClick(navigation, static_cast<Qt::Key>(Qt::Key_1 + key), Qt::ControlModifier);
+            if (destinations.at(key) == 3) {
+                // Ctrl+4 opens the separate settings window; the main router
+                // keeps the previous page and the navigation selection.
+                auto* settingsWindow = window.findChild<QWidget*>(QStringLiteral("settings_window"));
+                QVERIFY(settingsWindow && settingsWindow->isVisible());
+                QCOMPARE(router->currentIndex(), 2);
+                QCOMPARE(navigation->currentItem()->data(Qt::UserRole).toInt(), 2);
+                continue;
+            }
             QCOMPARE(router->currentIndex(), destinations.at(key));
             QCOMPARE(navigation->currentItem()->data(Qt::UserRole).toInt(), destinations.at(key));
             QCOMPARE(window.windowTitle(), QStringLiteral("FFmpeg++ - ") + navigation->currentItem()->text());
