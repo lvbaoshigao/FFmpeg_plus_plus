@@ -7,7 +7,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-blue?logo=flutter)](https://flutter.dev)
 [![Flutter](https://img.shields.io/badge/Flutter-3.47%2B-02569B?logo=flutter)](https://flutter.dev)
 [![C++](https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus)](https://isocpp.org)
-[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![License](https://img.shields.io/badge/license-MITNC--1.0-custom)](LICENSE)
 
 简体中文 | [English](README_EN.md)
 
@@ -128,4 +128,4 @@ npm --prefix docs run docs:dev
   </picture>
 </a>
 
-本项目大部分代码通过 AI 协作编写，项目方向、设计取舍与验收由人工负责。项目使用 MIT License，见 [LICENSE](LICENSE)；依赖和媒体工具各自遵循其许可证。
+本项目大部分代码通过 AI 协作编写，项目方向、设计取舍与验收由人工负责。项目采用 MITNC-1.0 自定义源代码可用许可证（非 OSI 批准的开源许可证），排除 Anthropic 及其关联实体/系统，详见 [LICENSE](LICENSE)；依赖和媒体工具各自遵循其许可证。
