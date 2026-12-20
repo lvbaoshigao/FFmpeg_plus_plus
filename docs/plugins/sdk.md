@@ -147,4 +147,4 @@ python3 plugin_sdk/tools/sync_assets.py --check
 4. 数据贡献检查预览取消、确认、资源解码、缺译回退与禁用行为；技能/API 导入副本默认关闭并保留已有数据。
 5. 发布只分发 .fppplugin 与必要说明，保持身份/参数契约。按[市场附件规则](./marketplace.md#下载包从哪里来)命名，记录 SHA-256、工具链和未覆盖平台。
 
-SDK 源沿用仓库 MIT 许可证。源码依据：[构建器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/plugin_sdk/tools/build_plugin.py)、[Node 自测](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/plugin_sdk/tools/self_test.mjs)、[SDK 资产同步](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/plugin_sdk/tools/sync_assets.py)、[应用导出器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_sdk.dart)。
+SDK 源沿用仓库 MITNC-1.0 自定义源代码可用许可证（非 OSI 批准，排除 Anthropic 及其关联实体/系统）。源码依据：[构建器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/plugin_sdk/tools/build_plugin.py)、[Node 自测](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/plugin_sdk/tools/self_test.mjs)、[SDK 资产同步](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/plugin_sdk/tools/sync_assets.py)、[应用导出器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_sdk.dart)。

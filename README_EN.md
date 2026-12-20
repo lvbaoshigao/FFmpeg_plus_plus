@@ -9,7 +9,7 @@
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose)](https://developer.android.com/jetpack/compose)
 [![C++](https://img.shields.io/badge/C++-17-00599C?logo=cplusplus)](https://isocpp.org)
 [![FFmpeg](https://img.shields.io/badge/FFmpeg-8.0-007808?logo=ffmpeg)](https://ffmpeg.org)
-[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![License](https://img.shields.io/badge/license-MITNC--1.0-custom)](LICENSE)
 
 English | [简体中文](README.md)
 
@@ -331,6 +331,6 @@ For Windows, Linux, and macOS cross-platform build instructions, use the main br
 
 <sub>Kotlin · Jetpack Compose · C++17 · FFmpeg · Code developed with AI assistance and human design and review</sub>
 
-MIT License — see [LICENSE](LICENSE)
+MITNC-1.0 is a custom source-available license (not OSI-approved) and excludes Anthropic and its affiliates/systems; see [LICENSE](LICENSE).
 
 </div>
