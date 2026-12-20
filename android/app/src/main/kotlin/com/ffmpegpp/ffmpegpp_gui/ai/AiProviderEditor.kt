@@ -84,7 +84,7 @@ private fun AiModelEditor(app: MobileApp, original: AiModel, provider: AiProfile
     var m by remember { mutableStateOf(original) }
     val numbers = remember { Limits(original.context, original.maxTokens, original.temperature, original.topP) }
     var error by remember { mutableStateOf("") }
-    AlertDialog(close, title = { Text(app.t("模型设置", "Model settings")) }, text = {
+    AlertDialog(close, containerColor = glassDialogContainerColor(), title = { Text(app.t("模型设置", "Model settings")) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             AiField(m.id, app.t("模型 ID", "Model ID")) { m = m.copy(id = it) }
             AiField(m.name, app.t("显示名称", "Display name")) { m = m.copy(name = it) }
@@ -252,7 +252,7 @@ internal fun AiProviderEditor(app: MobileApp, original: AiProfile, close: () -> 
                 AiLabel(app.t("模型", "Models") + " (${p.models.size})")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilledTonalButton({ run("models") }, enabled = !busy) { Text(app.t("获取模型", "Fetch models")) }
-                    OutlinedButton({ model = AiModel("") }, enabled = !busy) { Text(app.t("手动添加", "Add manually")) }
+                    LiquidOutlinedButton({ model = AiModel("") }, enabled = !busy) { Text(app.t("手动添加", "Add manually")) }
                     TextButton({ run("ping") }, enabled = !busy) { Text(if (p.active == null) app.t("测试连接", "Test connection") else app.t("测试对话", "Test chat")) }
                     TextButton({ run("balance") }, enabled = !busy) { Text(app.t("查询余额", "Balance")) }
                 }

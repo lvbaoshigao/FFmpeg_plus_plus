@@ -2,9 +2,10 @@ package com.ffmpegpp.ffmpegpp_gui
 
 /** Search metadata is shared by the category list and its search results. */
 internal enum class SettingsGroup(val zh: String, val en: String) {
-    General("通用", "General"), Appearance("外观", "Appearance"), Processing("处理", "Processing"),
-    Tools("工具", "Tools"), Ai("AI", "AI"), Advanced("高级", "Advanced"),
-    Experimental("实验性功能", "Experimental"), About("关于", "About"),
+    General("通用", "General"), Appearance("外观", "Appearance"), Layout("布局与动效", "Layout and motion"),
+    Processing("处理", "Processing"), Tools("工具", "Tools"), Ai("AI", "AI"),
+    Advanced("高级", "Advanced"), Performance("性能与存储", "Performance and storage"),
+    About("关于", "About"),
 }
 
 internal data class SettingDestination(
@@ -40,14 +41,14 @@ internal val settingDestinations = listOf(
         "导入字体、字号与字重", "Import fonts, size and weight",
         "字体|字号|字重|font|size|weight|typeface|导入|import|大小|ttf|otf|" +
             "界面字体|系统字体|导入字体|Interface font|System font|Font weight|细体|常规|中等|半粗体|粗体|Semibold|Regular|Medium|ttc"),
-    SettingDestination("surfaceStyle", SettingsGroup.Appearance, "动态效果", "Motion",
+    SettingDestination("surfaceStyle", SettingsGroup.Layout, "动态效果", "Motion",
         "转场与动画偏好", "Transitions and animation preferences",
         "动效|动画|动态效果|关闭所有动画效果|关闭动画|disable all animations|animation|motion|reduce motion"),
-    SettingDestination("navigationStyle", SettingsGroup.Appearance, "导航布局", "Navigation layout",
+    SettingDestination("navigationStyle", SettingsGroup.Layout, "导航布局", "Navigation layout",
         "菜单栏、文字与操作按钮位置", "Navigation bar, labels and action side",
         "导航|navigation|导航栏液态玻璃|液态玻璃导航栏|liquid glass navigation|mobileNavLiquidGlassEnabled|侧边栏|sidebar|底部|bottom|位置|placement|自动收起|auto-hide|隐藏菜单栏文字描述|隐藏文字|仅图标|hide navigation labels|hide labels|icons only|右|左|action|side|" +
             "菜单栏位置|滑动时自动收起底部导航|底部操作按钮位置|Navigation location|Auto-hide bottom navigation|Bottom action side"),
-    SettingDestination("nodeEditorStyle", SettingsGroup.Appearance, "节点编辑器", "Node editor",
+    SettingDestination("nodeEditorStyle", SettingsGroup.Layout, "节点编辑器", "Node editor",
         "画布、编辑模式与草稿自动保存", "Canvas, editing mode and draft autosave",
         "节点编辑器|画布|canvas|背景|grid|逻辑门|gate|ansi|iec|ieee|符号|symbol|药丸|pill|大小|size|尺寸|放大镜|zoom|界面|ui|菜单栏|toolbar|缩放|scale|编辑模式|快速模式|edit|mode|classic|蓝图|blueprint|自动保存|草稿|保存间隔|autosave|draft|save|横屏|landscape|元素布局|节点布局|element layout|traditional|list|小地图|网格|吸附|minimap|snap|对齐|逻辑门符号标准|" +
             "默认编辑方式|横屏编辑|自动保存草稿|画布背景|画布小地图|拖动对齐网格|顶部菜单栏大小|缩放按钮大小|传统|列表|透明|灰色|白色|黑色|Default editor|Landscape editor|Quick mode|Save interval|Canvas background|Canvas minimap|Snap to grid|Toolbar size|Zoom controls|Logic gate symbols|Transparent|Gray|White|Black"),
@@ -78,11 +79,11 @@ internal val settingDestinations = listOf(
     SettingDestination("predictiveBack", SettingsGroup.Advanced, "预测式返回", "Predictive back",
         "返回手势与页面预览", "Back gesture and page preview",
         "返回|手势|预测|侧滑|back|gesture|predictive|swipe|返回动画|系统|system"),
-    SettingDestination("display", SettingsGroup.Advanced, "显示", "Display",
+    SettingDestination("display", SettingsGroup.Performance, "显示", "Display",
         "高刷新率与系统默认帧率", "High refresh rate or system default",
         "显示|刷新率|高刷|高刷新率|帧率|流畅|顺滑|display|refresh|rate|hz|high|smooth|fps|120|90|144|60|屏幕|screen|" +
             "当前分辨率最高刷新率|Maximum refresh rate at this resolution"),
-    SettingDestination("preload", SettingsGroup.Advanced, "预加载", "Preload",
+    SettingDestination("preload", SettingsGroup.Performance, "预加载", "Preload",
         "控制启动时加载的内容", "Choose what loads at startup",
         "预加载|预载|preload|启动|startup|launch|性能|performance|CPU|内存|memory|绘制|渲染|render|加载|load|" +
             "关闭预加载|Disable preloading"),
@@ -90,13 +91,13 @@ internal val settingDestinations = listOf(
         "调试模式、详细日志与保存路径", "Debug mode, detailed logging and log folder",
         "调试|日志|诊断|debug|log|logs|非常详细的日志|详细日志|探针|trace|very verbose logs|verbose|diagnostic|保存|save|" +
             "调试模式|保存日志到文件|日志保存目录|查看日志|崩溃报告|Save logs to disk|Log folder|Open logs|Crash report"),
-    SettingDestination("nodeUsage", SettingsGroup.Advanced, "节点使用频次", "Node usage frequency",
+    SettingDestination("nodeUsage", SettingsGroup.Performance, "节点使用频次", "Node usage frequency",
         "查看和清除节点使用统计", "View and reset node usage counts",
         "节点使用频次|节点使用次数|清除节点使用频次|重置节点使用次数|清空|重置|频次重置|使用统计|排序|node|usage|frequency|count|statistics|reset|clear|ranking"),
-    SettingDestination("cache", SettingsGroup.Advanced, "清理缓存", "Clear cache",
+    SettingDestination("cache", SettingsGroup.Performance, "清理缓存", "Clear cache",
         "临时文件、导入的字体与壁纸", "Temporary files, imported fonts and wallpapers",
         "缓存|清除|清理|删除|cache|clear|clean|cleanup|purge|reset"),
-    SettingDestination("plugins", SettingsGroup.Experimental, "插件", "Plugins",
+    SettingDestination("plugins", SettingsGroup.Tools, "插件", "Plugins",
         "启用插件并访问插件管理", "Enable plugins and manage extensions",
         "插件|插件系统|启用插件|实验性功能|plugin|plugins|experimental|webassembly|wasm|sdk|扩展|extension|市场|market|" +
             "管理插件|插件市场|Manage plugins|Plugin marketplace"),

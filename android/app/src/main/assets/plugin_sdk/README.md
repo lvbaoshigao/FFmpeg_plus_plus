@@ -160,7 +160,7 @@ node IDs, parameter meanings, or schema versions for display-only changes.
 
 ## Import and run
 
-1. In FFmpeg++, enable Settings → Experimental features → Plugins.
+1. In FFmpeg++, enable Settings → Tools → Plugins.
 2. Open Plugins from the desktop sidebar or mobile bottom navigation, and import dist/audio-gain.fppplugin.
 3. Read the summary, the first-enable risk warning and, where applicable, the preview stability warning, then enable the plugin. The example requests no file/network permissions.
 4. Open the node editor, add Audio Gain, and connect an audio Start → Audio Gain → Output. Set Gain (dB) to -6, select an output file, and run through the normal task queue.

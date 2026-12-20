@@ -80,7 +80,7 @@ private fun ParamForm.SubtitleColorField(name: String, title: String, color: Col
     fun hex() = String.format(Locale.ROOT, "#%06X", Color.hsv(h, s, v).toArgb() and 0xFFFFFF)
     var value by remember { mutableStateOf(hex()) }
     val valid = value.matches(Regex("#[a-fA-F0-9]{6}"))
-    AlertDialog(onDismissRequest = { show = false }, title = { Text(title) }, text = {
+    AlertDialog(onDismissRequest = { show = false }, containerColor = glassDialogContainerColor(), title = { Text(title) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.fillMaxWidth().height(54.dp).background(Color.hsv(h, s, v), MaterialTheme.shapes.medium))
             OutlinedTextField(value, { raw ->

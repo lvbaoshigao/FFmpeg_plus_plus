@@ -78,7 +78,7 @@ internal fun EditorProperties(s: EditorSession) {
                 EditorJson(edge)
             }
         }
-        OutlinedButton({ s.panel = EditorPanel.Delete }, Modifier.fillMaxWidth()) {
+        LiquidOutlinedButton({ s.panel = EditorPanel.Delete }, Modifier.fillMaxWidth()) {
             Text(when {
                 edge != null -> s.t("断开连线", "Disconnect")
                 block != null -> s.t("解散逻辑块", "Ungroup block")

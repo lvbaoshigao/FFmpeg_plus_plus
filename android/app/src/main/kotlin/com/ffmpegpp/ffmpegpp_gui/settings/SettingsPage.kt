@@ -89,15 +89,16 @@ fun SettingsPage(app: MobileApp) {
                 keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }))
             LazyColumn(Modifier.widthIn(max = 800.dp).fillMaxWidth().weight(1f),
                 state = if (query.empty) list else results, contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                verticalArrangement = Arrangement.spacedBy(if (LocalStyle.current == Appearance.Miuix) 28.dp else 16.dp)) {
                 if (query.empty) {
                     items(SettingsGroup.entries, key = { it.name }) { group ->
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(app.t(group.zh, group.en), Modifier.padding(horizontal = 8.dp).semantics { heading() },
                                 color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
                             Panel {
+                                val miuix = LocalStyle.current == Appearance.Miuix
                                 settingDestinations.filter { it.group == group }.forEachIndexed { index, entry ->
-                                    if (index != 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    if (index != 0 && !miuix) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                     DestinationRow(app, entry, query, null) { open(entry.id) }
                                 }
                             }

@@ -134,7 +134,7 @@ fun EditorPage(app: MobileApp) {
             s.block != null -> s.t("解散逻辑块？块内节点将保留。", "Dissolve this block and keep its nodes?")
             else -> s.t("删除 ${s.selected.size} 个节点及关联连线？", "Delete ${s.selected.size} nodes and their connections?")
         }, { s.panel = null }, s::deleteSelection)
-        EditorPanel.Recovery -> AlertDialog(onDismissRequest = { s.panel = null },
+        EditorPanel.Recovery -> AlertDialog(onDismissRequest = { s.panel = null }, containerColor = glassDialogContainerColor(),
             title = { Text(s.t("检测到另一份草稿", "Another draft is available")) },
             text = { Text(s.t("草稿与当前配置不同。恢复会替换编辑器中的图，可撤销。", "The draft differs from the current graph. You can undo a restore.")) },
             confirmButton = { TextButton({

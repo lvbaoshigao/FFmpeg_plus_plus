@@ -156,7 +156,7 @@ private fun MarketEntry(app: MobileApp, catalog: PluginCatalog, module: MarketMo
         if (!compatible) Text(app.t("需要应用版本 ", "Requires app ") + module.appVersion + " · API " + module.json.getInt("api_version"), color = MaterialTheme.colorScheme.error)
         if (old != null) PluginNote(app.t("已安装 ", "Installed ") + old.manifest.version)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (module.github == null) OutlinedButton({ app.openUrl(module.repo.toString().removeSuffix(".git")) }) { Text(app.t("查看源码", "View source")) }
+            if (module.github == null) LiquidOutlinedButton({ app.openUrl(module.repo.toString().removeSuffix(".git")) }) { Text(app.t("查看源码", "View source")) }
             else Button(download, enabled = available && compatible && newer) {
                 Text(when {
                     downloading -> app.t("下载中", "Downloading")

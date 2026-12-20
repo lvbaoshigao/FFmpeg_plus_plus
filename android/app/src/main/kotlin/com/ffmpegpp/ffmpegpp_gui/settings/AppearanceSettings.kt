@@ -12,6 +12,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -34,8 +36,27 @@ internal fun <T : Any> ChoiceSetting(app: MobileApp, name: String, title: String
     var open by rememberSaveable(name) { mutableStateOf(false) }
     val selected = values.firstOrNull { it.first.toString() == current }
     val summary = listOfNotNull(selected?.second ?: current, hint).joinToString("\n")
-    SettingRow(title, summary, { open = true }) { Icon(Icons.Rounded.ExpandMore, null) }
-    if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text(title) }, text = {
+    val miuix = LocalStyle.current == Appearance.Miuix
+    SettingRow(title, summary, { open = !open }) {
+        if (miuix) Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.UnfoldMore, null)
+        else Icon(Icons.Rounded.ExpandMore, null)
+    }
+    // Miuix expands the choices inline under the row instead of opening a dialog.
+    if (miuix) {
+        if (open) Column(Modifier.fillMaxWidth().padding(start = 16.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+            values.forEach { pair ->
+                val checked = selected == pair
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(checked, role = Role.RadioButton, onClick = {
+                    onSelected(pair.first); open = false
+                }), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    RadioButton(checked, onClick = null)
+                    Text(pair.second, Modifier.weight(1f).padding(vertical = 6.dp))
+                }
+            }
+        }
+        return
+    }
+    if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text(title) }, containerColor = glassDialogContainerColor(), text = {
         Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
             values.forEach { pair ->
                 val checked = selected == pair
@@ -87,7 +108,7 @@ private fun AccentSetting(app: MobileApp, key: String, title: String, fallback: 
         var text by rememberSaveable(current) { mutableStateOf(rgbLabel(current)) }
         val color = text.trim().removePrefix("#").takeIf { it.length == 6 && it.all { c -> c.isDigit() || c.lowercaseChar() in 'a'..'f' } }
             ?.toLongOrNull(16)?.or(0xff000000L)
-        AlertDialog(onDismissRequest = { open = false }, title = { Text(title) }, text = {
+        AlertDialog(onDismissRequest = { open = false }, title = { Text(title) }, containerColor = glassDialogContainerColor(), text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (value in listOf(0xff5e6ad2L, 0xff2353b6L, 0xff087e8bL, 0xff008259L, 0xff669d22L,

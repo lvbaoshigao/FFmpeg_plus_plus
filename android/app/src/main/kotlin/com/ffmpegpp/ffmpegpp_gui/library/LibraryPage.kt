@@ -148,7 +148,7 @@ fun LibraryPage(app: MobileApp) {
                         LiquidActionButton(::create, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                             Text(if (tab) app.t("新建快捷配置", "New quick preset") else app.t("新建节点配置", "New graph"))
                         }
-                        LiquidSecondaryButton(::openPicker, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        LiquidOutlinedButton(::openPicker, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                             Text(app.t("导入配置", "Import presets"))
                         }
                     } else TextButton({ library.search = "" }) { Text(app.t("清除搜索", "Clear search")) }
@@ -226,7 +226,7 @@ fun LibraryPage(app: MobileApp) {
         dialog = LibraryDialog(LibraryAction.APPLY, entry)
     }
     library.error?.let { message ->
-        AlertDialog(onDismissRequest = { library.error = null }, title = { Text(app.t("操作失败", "Operation failed")) },
+        AlertDialog(onDismissRequest = { library.error = null }, containerColor = glassDialogContainerColor(), title = { Text(app.t("操作失败", "Operation failed")) },
             text = { Text(message, Modifier.verticalScroll(rememberScrollState())) }, confirmButton = {
                 TextButton({ library.error = null; library.reload() }) { Text(app.t("重新加载", "Reload")) }
             }, dismissButton = { TextButton({ library.error = null }) { Text(app.t("关闭", "Close")) } })
@@ -259,7 +259,7 @@ private fun PresetDetailsDialog(app: MobileApp, action: LibraryAction, entry: Li
         existing -> app.t("名称与介绍", "Name and description")
         else -> app.t("新建配置", "New preset")
     }
-    AlertDialog(onDismissRequest = { if (!waiting) close() }, title = { Text(title) }, text = {
+    AlertDialog(onDismissRequest = { if (!waiting) close() }, containerColor = glassDialogContainerColor(), title = { Text(title) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(app.t("配置名称", "Name")) })
             if (name.isNotBlank() && unique != name.trim()) Text(app.t("重名，将保存为 ", "Will save as ") + unique)

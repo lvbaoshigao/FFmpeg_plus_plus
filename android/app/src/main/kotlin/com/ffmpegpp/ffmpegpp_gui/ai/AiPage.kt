@@ -178,7 +178,7 @@ fun AiPage(app: MobileApp) {
                     }
                 }
                 skills.getOrNull(selected)?.let { row ->
-                    AlertDialog({ selected = -1 }, title = { Text(row.aiString("name")) }, text = {
+                    AlertDialog({ selected = -1 }, containerColor = glassDialogContainerColor(), title = { Text(row.aiString("name")) }, text = {
                         Text(row.aiString("instructions"), Modifier.verticalScroll(rememberScrollState()))
                     }, confirmButton = { TextButton({
                         app.put("agentSkills", JSONArray(skills.mapIndexed { i, obj -> if (i == selected) obj.copyJson().put("enabled", !obj.optBoolean("enabled")) else obj }))
@@ -189,7 +189,7 @@ fun AiPage(app: MobileApp) {
             } }
         }
     }
-    if (presets) AlertDialog({ presets = false }, title = { Text(app.t("添加提供商", "Add provider")) }, text = {
+    if (presets) AlertDialog({ presets = false }, containerColor = glassDialogContainerColor(), title = { Text(app.t("添加提供商", "Add provider")) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             listOf(AiProfile(name = "OpenAI"), AiProfile(name = "Anthropic", protocol = AiProtocol.Messages, base = "https://api.anthropic.com/v1", context = 200000),
                 AiProfile(name = "DeepSeek", base = "https://api.deepseek.com/v1", context = 64000),
@@ -206,7 +206,7 @@ fun AiPage(app: MobileApp) {
     } }
     prompt?.let { key ->
         var text by remember(key) { mutableStateOf(settings.aiString(key)) }
-        AlertDialog({ prompt = null }, title = { Text(if (key == "aiSystemPrompt") app.t("系统提示词", "System prompt") else app.t("标题提示词", "Title prompt")) }, text = {
+        AlertDialog({ prompt = null }, containerColor = glassDialogContainerColor(), title = { Text(if (key == "aiSystemPrompt") app.t("系统提示词", "System prompt") else app.t("标题提示词", "Title prompt")) }, text = {
             OutlinedTextField(text, { text = it.take(32768) }, modifier = Modifier.fillMaxWidth(), minLines = 4, maxLines = 10,
                 placeholder = { Text(if (key == "aiTitlePrompt") aiTitleInstruction else app.t("留空使用内置提示词", "Leave empty to use the default")) })
         }, confirmButton = { TextButton({ app.put(key, text.trim()); prompt = null }) { Text(app.t("保存", "Save")) } },

@@ -170,7 +170,7 @@ private fun PluginDetails(app: MobileApp, p: InstalledPlugin, run: (suspend () -
         HorizontalDivider()
         for (grant in m.grants) SettingRow(permissionTitle(app, grant),
             if (grant in p.grants) app.t("已授权", "Granted") else app.t("未授权", "Denied"))
-        if (p.enabled) OutlinedButton({ dialog = "enable" }) { Text(app.t("调整权限", "Edit permissions")) }
+        if (p.enabled) LiquidOutlinedButton({ dialog = "enable" }) { Text(app.t("调整权限", "Edit permissions")) }
     }
     if (m.nodes.isNotEmpty()) {
         HorizontalDivider()
@@ -279,7 +279,7 @@ fun PluginsPage(app: MobileApp) {
         LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (store.errorMessage != null) item { Panel {
                 Text(store.errorMessage.orEmpty(), color = MaterialTheme.colorScheme.error)
-                OutlinedButton({ run { store.refresh() } }) { Text(app.t("重试", "Retry")) }
+                LiquidOutlinedButton({ run { store.refresh() } }) { Text(app.t("重试", "Retry")) }
             } }
             if (!store.loading && !store.runtimeReady) item { PluginNote(app.t("原生运行时不可用，仍可使用数据包。", "Wasm is unavailable. Data packs still work.")) }
             if (list.isEmpty() && !store.loading) item { Panel {
@@ -287,7 +287,7 @@ fun PluginsPage(app: MobileApp) {
                 PluginNote(app.t("为工作流添加节点，或安装语言包、图标和主题。只安装可信来源的 .fppplugin 文件。",
                     "Add workflow nodes, translations, icons and themes. Install .fppplugin files from sources you trust."))
                 Button({ app.go("market") }, Modifier.fillMaxWidth(), enabled = !busy) { Text(app.t("浏览插件市场", "Browse marketplace")) }
-                OutlinedButton({ install.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth(), enabled = !busy) { Text(app.t("从文件安装", "Install from file")) }
+                LiquidOutlinedButton({ install.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth(), enabled = !busy) { Text(app.t("从文件安装", "Install from file")) }
                 TextButton({ export.launch("ffmpegpp-plugin-sdk-v1.zip") }) { Text(app.t("导出插件 SDK", "Export plugin SDK")) }
             } }
             if (list.isNotEmpty()) item { OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,

@@ -75,7 +75,7 @@ internal fun PresetPreview(app: MobileApp, entry: LibraryPreset) {
 
 @Composable
 internal fun PresetPreviewDialog(app: MobileApp, entry: LibraryPreset, close: () -> Unit, edit: () -> Unit) {
-    AlertDialog(onDismissRequest = close, title = { Text(entry.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+    AlertDialog(onDismissRequest = close, containerColor = glassDialogContainerColor(), title = { Text(entry.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             PresetPreview(app, entry)
         } }, confirmButton = { if (!entry.protectedGraph) TextButton(edit) { Text(if (entry.editable) app.t("编辑", "Edit") else app.t("转换", "Convert")) } },
@@ -98,7 +98,7 @@ internal fun ApplyPresetDialog(app: MobileApp, entry: LibraryPreset, close: () -
     }
     val compatible = media.filter { graphs[it.kind]?.isSuccess == true }.mapTo(hashSetOf()) { it.id }
     val selected = media.filter { it.id in chosen && it.id in compatible }
-    AlertDialog(onDismissRequest = close, title = { Text(app.t("应用到文件", "Apply to files")) }, text = {
+    AlertDialog(onDismissRequest = close, containerColor = glassDialogContainerColor(), title = { Text(app.t("应用到文件", "Apply to files")) }, text = {
         LazyColumn(Modifier.heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             item {
                 Text(entry.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)

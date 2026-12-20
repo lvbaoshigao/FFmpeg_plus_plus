@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -292,13 +293,16 @@ private fun Dock(app: MobileApp, tabs: List<Destination>, backdrop: LayerBackdro
         }, onDrawSurface = { drawRect(colors.surface.copy(alpha = .74f - clarity * .30f)) })
     } else Modifier.background(if (style == Appearance.Material) colors.surfaceContainer else colors.surface, shape)
     val bar = modifier.padding(inset).then(surface).clip(shape).selectableGroup().padding(4.dp)
+    // Liquid glass cards get a rim-light edge; the dock had none, leaving it looking unfinished next to them.
+    val rim = if (liquid) Modifier.border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = .46f),
+        colors.outlineVariant.copy(alpha = .22f), colors.primary.copy(alpha = .10f))), shape) else Modifier
     if (rail) {
-        Column(bar.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally,
+        Column(bar.then(rim).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
             tabs.forEach { TabButton(app, it, labels, backdrop, liquid, Modifier.fillMaxWidth().heightIn(min = 56.dp)) }
         }
     } else {
-        BoxWithConstraints(bar) {
+        BoxWithConstraints(bar.then(rim)) {
             val selectedIndex = tabs.indexOfFirst { it.route == app.route }.coerceAtLeast(0)
             val tabWidth = if (tabs.isEmpty()) 0.dp else maxWidth / tabs.size
             val pillOffset by animateDpAsState(tabWidth * selectedIndex,
@@ -324,7 +328,8 @@ private fun TabButton(app: MobileApp, tab: Destination, labels: Boolean, backdro
     val active = app.route == tab.route
     val colors = MaterialTheme.colorScheme
     val style = LocalStyle.current
-    val selected = if (style == Appearance.Miuix) Color.Transparent else colors.primaryContainer
+// Miuix uses a neutral capsule behind the active tab; Material keeps its accent pill.
+    val selected = if (style == Appearance.Miuix) colors.surfaceVariant.copy(alpha = .9f) else colors.primaryContainer
     val fill = if (active) selected else Color.Transparent
     val ink = if (!active) colors.onSurfaceVariant else if (style == Appearance.Miuix) colors.primary else colors.onPrimaryContainer
     val queue = if (tab.route == "queue") app.queue else null
