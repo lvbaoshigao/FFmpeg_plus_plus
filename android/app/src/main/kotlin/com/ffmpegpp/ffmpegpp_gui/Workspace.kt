@@ -100,11 +100,7 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
     val cardMaterial = settings.optString("cardMaterial", if (style == Appearance.Glass) "liquidGlass" else "solid")
     val capabilities = backdropCapabilities(Build.VERSION.SDK_INT, hardwareAccelerated)
     val dockBackdrop = main && style == Appearance.Glass && capabilities.blur
-    val cardBackdrop = when (cardMaterial) {
-        "frosted" -> capabilities.blur
-        "liquidGlass", "transparentLiquidGlass" -> capabilities.liquidGlass
-        else -> false
-    }
+    val cardBackdrop = cardBackdropAvailable(style, cardMaterial, capabilities)
     val backdropAvailable = dockBackdrop || cardBackdrop
     val motionDisabled = LocalMotionDisabled.current
     var backProgress by remember { mutableFloatStateOf(0f) }
@@ -178,14 +174,15 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
             }
             val dockHeight by animateDpAsState(if (hidden) 0.dp else size,
                 if (motionDisabled) snap() else tween(180), label = "dock height")
+            // Keep the page viewport fixed while the dock animates; changing content
+            // insets on every frame makes settings/list rows reflow under the gesture.
             val inset = when {
                 !main -> PaddingValues(0.dp)
-                !rail -> PaddingValues(bottom = dockHeight)
+                !rail -> PaddingValues(bottom = size)
                 right -> PaddingValues(end = size)
                 else -> PaddingValues(start = size)
             }
-            Box(Modifier.fillMaxSize().then(if (backdropAvailable) Modifier.layerBackdrop(backdrop) else Modifier)) {
-                WorkspaceBackdrop(app)
+            WorkspaceScene(if (backdropAvailable) backdrop else null, background = { WorkspaceBackdrop(app) }) {
                 val targetPage = WorkspacePageState(app.route, if (app.route in mainPages) "" else app.activeId)
                 AnimatedContent(
                     targetState = targetPage,
@@ -232,6 +229,22 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
                     .offset(y = if (rail) 0.dp else size - dockHeight))
             }
         }
+    }
+}
+
+@Composable
+internal fun WorkspaceScene(
+    backdrop: LayerBackdrop?,
+    background: @Composable () -> Unit,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    Box(Modifier.fillMaxSize()) {
+        // Consumers must be siblings of the recorded background, never its children.
+        // Recording the whole scene includes the consumers in their own sample.
+        Box(Modifier.matchParentSize().then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
+            background()
+        }
+        content()
     }
 }
 
@@ -291,14 +304,11 @@ private fun Dock(app: MobileApp, tabs: List<Destination>, backdrop: LayerBackdro
             val pillOffset by animateDpAsState(tabWidth * selectedIndex,
                 if (LocalMotionDisabled.current) snap() else tween(190), label = "selected glass tab")
             if (liquid && tabs.isNotEmpty()) {
+                // Keep the dock as the only backdrop shader surface. The selected tab uses
+                // the same translucent tint without creating a second sampling layer.
                 Box(Modifier.align(Alignment.TopStart).offset(x = pillOffset + 2.dp, y = if (labels) 4.dp else 7.dp)
                     .size(width = (tabWidth - 4.dp).coerceAtLeast(48.dp), height = if (labels) 36.dp else 34.dp)
-                    .drawBackdrop(backdrop = backdrop, shape = { CircleShape }, effects = {
-                        vibrancy()
-                        blur(4.dp.toPx())
-                        lens(8.dp.toPx(), 14.dp.toPx(), depthEffect = true)
-                    }, onDrawSurface = { drawRect(colors.primaryContainer.copy(alpha = .52f)) })
-                )
+                    .background(colors.primaryContainer.copy(alpha = .52f), CircleShape))
             }
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 tabs.forEach { TabButton(app, it, labels, backdrop, liquid,
@@ -315,23 +325,25 @@ private fun TabButton(app: MobileApp, tab: Destination, labels: Boolean, backdro
     val colors = MaterialTheme.colorScheme
     val style = LocalStyle.current
     val selected = if (style == Appearance.Miuix) Color.Transparent else colors.primaryContainer
-    val motionDisabled = LocalMotionDisabled.current
     val fill = if (active) selected else Color.Transparent
     val ink = if (!active) colors.onSurfaceVariant else if (style == Appearance.Miuix) colors.primary else colors.onPrimaryContainer
     val queue = if (tab.route == "queue") app.queue else null
-    val busy = queue != null && queue.activeCount > 0
-    val determinate = busy && queue!!.progressKnown
+    val busy = (queue?.activeCount ?: 0) > 0
+    val determinateProgress = queue?.takeIf { it.progressKnown }?.progress
+    val determinate = busy && determinateProgress != null
+    val busyProgress = if (busy) busyIndicatorProgress(
+        determinateProgress = determinateProgress,
+        motionDisabled = LocalMotionDisabled.current,
+    ) else null
     val name = when {
-        determinate -> tab.title + " · " + (queue!!.progress * 100).toInt() + "%"
+        determinate -> tab.title + " · " + ((busyProgress ?: 0f) * 100).toInt() + "%"
         busy -> tab.title + app.t(" · 处理中", " · Processing")
         else -> tab.title
     }
     val material = style == Appearance.Material
     val railPill = liquid && active && !sharedIndicator
     val iconSurface = when {
-        railPill -> Modifier.drawBackdrop(backdrop = backdrop, shape = { CircleShape }, effects = {
-            vibrancy(); blur(4.dp.toPx()); lens(8.dp.toPx(), 12.dp.toPx(), depthEffect = true)
-        }, onDrawSurface = { drawRect(colors.primaryContainer.copy(alpha = .52f)) })
+        railPill -> Modifier.background(colors.primaryContainer.copy(alpha = .52f), CircleShape)
         material -> Modifier.background(fill, CircleShape)
         else -> Modifier.background(Color.Transparent, CircleShape)
     }
@@ -351,8 +363,11 @@ private fun TabButton(app: MobileApp, tab: Destination, labels: Boolean, backdro
             CompositionLocalProvider(LocalContentColor provides ink) {
                 PluginIcon(app, glyph, tab.icon, null, Modifier.size(if (busy) 17.dp else 23.dp))
             }
-            if (busy) CircularProgressIndicator(progress = { if (determinate) queue!!.progress.coerceIn(0f, 1f) else .28f },
-                modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
+            if (busy) {
+                val progress = busyProgress
+                if (progress == null) CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
+                else CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
+            }
         }
         if (labels) Text(tab.title, Modifier.clearAndSetSemantics {}, fontSize = 12.sp, lineHeight = 16.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis, color = ink)

@@ -29,7 +29,10 @@ class WorkspaceTest {
 
     private lateinit var rootView: View
 
-    private fun launch(content: (@Composable (MobileApp) -> Unit)? = null): MobileApp {
+    private fun launch(
+        hardwareAccelerated: Boolean = false,
+        content: (@Composable (MobileApp) -> Unit)? = null,
+    ): MobileApp {
         val app = compose.runOnUiThread {
             val context = RuntimeEnvironment.getApplication()
             // Unlike PackageManager on a device, Robolectric leaves this field unset.
@@ -44,7 +47,7 @@ class WorkspaceTest {
         compose.runOnUiThread { app.put("autoCheckUpdate", false); app.put("language", "zh") }
         compose.setContent {
             rootView = LocalView.current
-            if (content == null) MobileTheme(app) { Workspace(app, hardwareAccelerated = false) }
+            if (content == null) MobileTheme(app) { Workspace(app, hardwareAccelerated = hardwareAccelerated) }
             else content(app)
         }
         return app
@@ -93,6 +96,21 @@ class WorkspaceTest {
         val content = rpc("resources/read", read).getJSONObject("result").getJSONArray("contents")
         val media = JSONArray(content.getJSONObject(0).getString("text"))
         assertEquals("clip", media.getJSONObject(0).getString("id"))
+    }
+
+    @Test fun acceleratedGlassNavigationOpensLibraryAndSettings() {
+        // Exercise the accelerated composition path. RuntimeShader pixels still need a
+        // real GPU/device; capturing this path with a software Canvas is unsupported.
+        val app = launch(hardwareAccelerated = true)
+        compose.onNodeWithContentDescription("配置库").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("配置库").assertIsSelected()
+        compose.runOnUiThread { assertEquals("library", app.route) }
+        compose.onNodeWithContentDescription("设置").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("设置").assertIsSelected()
+        compose.onNodeWithText("搜索设置").assertExists()
+        compose.runOnUiThread { assertEquals("settings", app.route) }
     }
 
     @Test fun mainTabsAndAppearanceUseTheSameProject() {
@@ -167,6 +185,26 @@ class WorkspaceTest {
     }
 
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun libraryActionsStackAtCompactWidthAndLargeText() {
+        val app = launch()
+        compose.runOnUiThread { app.put("language", "en"); app.put("fontSize", 28); app.go("library") }
+        val preset = LibraryPreset.fromGraph("A long configuration preset", JSONObject()
+            .put("nodes", JSONArray()).put("connections", JSONArray()), kind = "video")
+        val file = File(app.context.filesDir, "ffmpegpp_gui/config_library.json")
+        checkNotNull(file.parentFile).mkdirs()
+        file.writeText(JSONArray().put(preset.data).toString())
+        compose.runOnUiThread { app.library.reload() }
+        compose.waitUntil(15_000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            app.library.snapshot.entries.any { it.name == preset.name }
+        }
+        compose.waitForIdle()
+        val edit = compose.onNodeWithText("Edit").fetchSemanticsNode().boundsInRoot
+        val apply = compose.onNodeWithText("Apply").fetchSemanticsNode().boundsInRoot
+        assertTrue("Preset actions should stack instead of squeezing at 320dp", apply.top >= edit.bottom)
+    }
+
+    @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
     fun bottomNavigationRespondsToUserScrollAndCanBePinned() {
         val app = launch()
         compose.runOnIdle {
@@ -183,6 +221,8 @@ class WorkspaceTest {
         }
         scroll(true)
         dock.assertDoesNotExist()
+        // Hiding the overlay must not remove or reflow the page content beneath it.
+        compose.onNodeWithText("搜索设置").assertExists()
         scroll(false)
         dock.assertIsSelected()
         compose.runOnIdle { app.put("navAutoHide", false) }

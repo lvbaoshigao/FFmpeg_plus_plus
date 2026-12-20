@@ -31,6 +31,39 @@ internal fun LibraryPreset.summary(app: MobileApp): String {
 }
 
 @Composable
+private fun PresetActions(
+    app: MobileApp,
+    entry: LibraryPreset,
+    compact: Boolean,
+    actionsOnLeft: Boolean,
+    onEditOrPreview: () -> Unit,
+    onApplyOrConvert: (() -> Unit)?,
+) {
+    val secondaryText = if (entry.editable) app.t("编辑", "Edit") else app.t("预览", "Preview")
+    val primaryText = if (entry.editable) app.t("应用", "Apply") else app.t("转换", "Convert")
+    if (compact) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LiquidSecondaryButton(onEditOrPreview, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(secondaryText, maxLines = 1)
+            }
+            if (onApplyOrConvert != null) LiquidActionButton(
+                onApplyOrConvert, Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) { Text(primaryText, maxLines = 1) }
+        }
+    } else {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp,
+            if (actionsOnLeft) Alignment.Start else Alignment.End)) {
+            LiquidSecondaryButton(onEditOrPreview, Modifier.heightIn(min = 48.dp)) {
+                Text(secondaryText, maxLines = 1)
+            }
+            if (onApplyOrConvert != null) LiquidActionButton(
+                onApplyOrConvert, Modifier.heightIn(min = 48.dp),
+            ) { Text(primaryText, maxLines = 1) }
+        }
+    }
+}
+
+@Composable
 fun LibraryPage(app: MobileApp) {
     val library = app.library
     val transfer = library.transfer
@@ -112,10 +145,10 @@ fun LibraryPage(app: MobileApp) {
                         else -> app.t("创建节点图，或导入 FPPX、JSON 配置。", "Build a graph or import an FPPX or JSON file.")
                     }, style = MaterialTheme.typography.titleMedium)
                     if (search.isBlank()) {
-                        Button(::create, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        LiquidActionButton(::create, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                             Text(if (tab) app.t("新建快捷配置", "New quick preset") else app.t("新建节点配置", "New graph"))
                         }
-                        OutlinedButton(::openPicker, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        LiquidSecondaryButton(::openPicker, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                             Text(app.t("导入配置", "Import presets"))
                         }
                     } else TextButton({ library.search = "" }) { Text(app.t("清除搜索", "Clear search")) }
@@ -133,7 +166,7 @@ fun LibraryPage(app: MobileApp) {
                         }
                         Box {
                             IconButton({ menu = true }) { Icon(Icons.Rounded.MoreVert, app.t("更多操作", "More actions")) }
-                            DropdownMenu(menu, { menu = false }) {
+                            GlassDropdownMenu(menu, { menu = false }) {
                                 DropdownMenuItem({ Text(app.t("预览", "Preview")) }, { show(LibraryAction.PREVIEW) })
                                 if (entry.editable) DropdownMenuItem({ Text(app.t("名称与介绍", "Name and description")) }, { show(LibraryAction.EDIT) })
                                 DropdownMenuItem({ Text(app.t("创建副本", "Duplicate")) }, {
@@ -153,15 +186,17 @@ fun LibraryPage(app: MobileApp) {
                     if (entry.description.isNotBlank()) Text(entry.description, maxLines = 3, overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val actionsOnLeft = app.settings.optString("mobileBottomActionSide", "right") == "left"
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp,
-                        if (actionsOnLeft) Alignment.Start else Alignment.End)) {
-                        OutlinedButton({ if (entry.editable) edit(entry) else show(LibraryAction.PREVIEW) }, Modifier.heightIn(min = 48.dp)) {
-                            Text(if (entry.editable) app.t("编辑", "Edit") else app.t("预览", "Preview"))
-                        }
-                        if (!entry.protectedGraph) FilledTonalButton({ show(if (entry.editable) LibraryAction.APPLY else LibraryAction.CONVERT) },
-                            Modifier.heightIn(min = 48.dp)) {
-                            Text(if (entry.editable) app.t("应用", "Apply") else app.t("转换", "Convert"))
-                        }
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        PresetActions(
+                            app = app,
+                            entry = entry,
+                            compact = maxWidth < 360.dp,
+                            actionsOnLeft = actionsOnLeft,
+                            onEditOrPreview = { if (entry.editable) edit(entry) else show(LibraryAction.PREVIEW) },
+                            onApplyOrConvert = if (entry.protectedGraph) null else {
+                                { show(if (entry.editable) LibraryAction.APPLY else LibraryAction.CONVERT) }
+                            },
+                        )
                     }
                 }
             }
@@ -238,7 +273,7 @@ private fun PresetDetailsDialog(app: MobileApp, action: LibraryAction, entry: Li
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
     }, confirmButton = {
-        Button(enabled = name.isNotBlank() && !waiting, onClick = {
+        LiquidActionButton(enabled = name.isNotBlank() && !waiting, onClick = {
             waiting = true
             app.runJob {
                 try {

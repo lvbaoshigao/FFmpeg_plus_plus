@@ -20,6 +20,9 @@ internal fun systemAnimationsOff(durationScale: Float): Boolean = durationScale 
 
 internal fun staticBusyProgress(motionDisabled: Boolean): Float? = if (motionDisabled) .28f else null
 
+internal fun busyIndicatorProgress(determinateProgress: Float?, motionDisabled: Boolean): Float? =
+    determinateProgress?.coerceIn(0f, 1f) ?: staticBusyProgress(motionDisabled)
+
 /** Re-reads the Android animator scale while the app is open, including Settings changes. */
 @Composable
 internal fun rememberSystemAnimationsOff(): Boolean {
@@ -57,6 +60,9 @@ internal fun backdropCapabilities(apiLevel: Int, hardwareAccelerated: Boolean) =
         blur = hardwareAccelerated && apiLevel >= 31,
         liquidGlass = hardwareAccelerated && apiLevel >= 33,
     )
+
+internal fun cardBackdropAvailable(style: Appearance, material: String, capabilities: BackdropCapabilities): Boolean =
+    style == Appearance.Glass && material != "solid" && capabilities.blur
 
 internal fun predictiveBackEnabled(route: String, settingEnabled: Boolean): Boolean =
     route != "project" && settingEnabled

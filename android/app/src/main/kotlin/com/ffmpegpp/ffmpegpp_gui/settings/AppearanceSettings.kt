@@ -164,8 +164,8 @@ internal fun ThemeSettings(app: MobileApp) {
             "liquidGlass" to app.t("液态玻璃", "Liquid glass"), "transparentLiquidGlass" to app.t("透明的液态玻璃", "Transparent liquid glass"),
             "frosted" to app.t("柔和磨砂", "Frosted"), "solid" to app.t("简洁实心", "Solid")))
         if (Build.VERSION.SDK_INT < 33) Text(app.t(
-            "液态玻璃卡片、按钮和滑块需要 Android 13 及以上；Android 12 仅支持模糊，其他版本使用不透明表面。",
-            "Liquid Glass cards, buttons and sliders require Android 13+. Android 12 supports blur only; older versions use opaque surfaces."),
+            "Android 13 及以上启用液态折射与模糊；Android 12 使用磨砂模糊；Android 11 及更低版本使用不透明表面。",
+            "Android 13+ enables liquid refraction and blur; Android 12 uses frosted blur; Android 11 and below use opaque surfaces."),
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         SliderSetting(app, "cardOpacity", app.t("卡片不透明度", "Card opacity"), 1.0, .45f..1f, 11)
         SwitchSetting(app, "borderEnabled", app.t("卡片边框", "Card border"))

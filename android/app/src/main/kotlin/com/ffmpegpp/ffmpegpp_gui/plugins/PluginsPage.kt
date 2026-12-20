@@ -269,7 +269,7 @@ fun PluginsPage(app: MobileApp) {
             IconButton({ app.go("market") }, enabled = !busy) { Icon(Icons.Rounded.Storefront, app.t("插件市场", "Plugin marketplace")) }
             Box {
                 IconButton({ menu = true }, enabled = !busy) { Icon(Icons.Rounded.MoreVert, app.t("更多操作", "More actions")) }
-                DropdownMenu(menu, { menu = false }) {
+                GlassDropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem({ Text(app.t("导出插件 SDK", "Export plugin SDK")) }, { menu = false; export.launch("ffmpegpp-plugin-sdk-v1.zip") })
                     DropdownMenuItem({ Text(app.t("重新加载", "Reload")) }, { menu = false; run { store.refresh() } })
                 }

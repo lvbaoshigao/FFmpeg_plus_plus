@@ -109,7 +109,7 @@ fun QueuePage(app: MobileApp) {
             }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, app.t("队列操作", "Queue actions")) }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                GlassDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     if (!queue.batchPaused && active > 0 && waiting > 0) DropdownMenuItem(text = { Text(app.t("开始全部等待项", "Start all waiting")) },
                         onClick = { menu = false; launch(queue::start) })
                     if (running && paused > 0) DropdownMenuItem(text = { Text(app.t("暂停全部", "Pause all")) },
