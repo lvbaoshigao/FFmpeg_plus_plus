@@ -53,4 +53,4 @@ FPPX encoding and optional AES-128/256 encryption use the shared backend. Drafts
 | [plugin_sdk](plugin_sdk/README.md) | Shared plugin schemas, examples, and build tools |
 | [docs](docs/index.md) | Product documentation and protocol references |
 
-The project uses the [MIT License](LICENSE). Qt, FFmpeg, and other dependencies retain their own licenses and distribution requirements.
+The project uses the custom [MITNC-1.0 source-available license](LICENSE), which is not OSI-approved and excludes Anthropic and its affiliates/systems. Qt, FFmpeg, and other dependencies retain their own licenses and distribution requirements.

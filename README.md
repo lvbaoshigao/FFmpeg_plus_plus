@@ -64,4 +64,4 @@ QT_QPA_PLATFORM=offscreen artifacts/qt-resume/install-debug/bin/ffmpegpp_qt --ba
 | [plugin_sdk](plugin_sdk/README.md) | 插件 Schema、示例和构建工具 |
 | [docs](docs/index.md) | 现有中文产品手册与规则参考 |
 
-项目使用 [MIT License](LICENSE)。Qt、运行库、FFmpeg 和其他依赖分别遵循各自许可证。发布与分发前应按实际安装产物保留相应许可证与告知。
+项目采用 [MITNC-1.0](LICENSE) 自定义源代码可用许可证（非 OSI 批准的开源许可证），排除 Anthropic 及其关联实体/系统。Qt、运行库、FFmpeg 和其他依赖分别遵循各自许可证。发布与分发前应按实际安装产物保留相应许可证与告知。
