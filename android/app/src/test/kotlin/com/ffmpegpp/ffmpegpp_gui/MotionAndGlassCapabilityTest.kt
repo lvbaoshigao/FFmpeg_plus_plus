@@ -26,6 +26,28 @@ class MotionAndGlassCapabilityTest {
         assertFalse(cardBackdropAvailable(Appearance.Glass, "liquidGlass", software))
     }
 
+    @Test fun glassMaterialTracksHardwareAndPlatformSupport() {
+        val modern = backdropCapabilities(35, true)
+        for (material in listOf("liquidGlass", "transparentLiquidGlass")) {
+            assertEquals(GlassEffect.Liquid, glassEffect(material, modern))
+            for (api in 31..32) assertEquals(GlassEffect.Frosted, glassEffect(material, backdropCapabilities(api, true)))
+            assertEquals(GlassEffect.Opaque, glassEffect(material, backdropCapabilities(30, true)))
+            assertEquals(GlassEffect.Opaque, glassEffect(material, backdropCapabilities(35, false)))
+        }
+        assertEquals(GlassEffect.Frosted, glassEffect("frosted", modern))
+        assertEquals(GlassEffect.Opaque, glassEffect("solid", modern))
+        assertFalse(cardBackdropAvailable(Appearance.Glass, "unknown", modern))
+        assertFalse(cardBackdropAvailable(Appearance.Miuix, "liquidGlass", modern))
+    }
+
+    @Test fun wallpaperStrengthIncreasesMonotonicallyAndOnlyGlassUsesTheVeil() {
+        val samples = (0..50).map { wallpaperAlpha(it / 50f, glass = true) }
+        assertEquals(0f, samples.first(), 0f)
+        assertTrue(samples.zipWithNext().all { (a, b) -> a < b })
+        assertTrue(samples.last() <= .25f)
+        assertEquals(1f, wallpaperAlpha(1f, glass = false), 0f)
+    }
+
     @Test fun activeItemChangesDoNotCreatePageTransitionsOrShareSaveableState() {
         val first = WorkspacePageState("detail", "item-a")
         val otherItem = WorkspacePageState("editor", "item-b")

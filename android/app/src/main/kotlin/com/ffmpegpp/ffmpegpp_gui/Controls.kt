@@ -1,6 +1,5 @@
 package com.ffmpegpp.ffmpegpp_gui
 
-import android.os.Build
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.snap
@@ -21,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,10 +33,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.effects.vibrancy
 
 @Composable
 fun PageHeader(title: String, subtitle: String? = null, onBack: (() -> Unit)? = null,
@@ -57,7 +53,7 @@ fun PageHeader(title: String, subtitle: String? = null, onBack: (() -> Unit)? = 
         ) {
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, app.t("返回", "Back"))
         }
-        Column(Modifier.weight(1f).padding(end = 4.dp)) {
+        Column(Modifier.weight(1f).padding(start = if (onBack != null) 8.dp else 0.dp, end = 4.dp)) {
             Text(title, Modifier.semantics { heading() }, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 style = if (large) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge)
             if (!subtitle.isNullOrBlank()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -85,54 +81,38 @@ fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> 
         }
         return
     }
-    val material = prefs.optString("cardMaterial", if (style == Appearance.Glass) "liquidGlass" else "solid")
-    val liquidRequested = material == "liquidGlass" || material == "transparentLiquidGlass"
-    val glassRequested = liquidRequested || material == "frosted"
-    val backdrop = LocalGlassBackdrop.current
-    val liquid = liquidRequested && backdrop != null && Build.VERSION.SDK_INT >= 33
-    // API 31/32 supports blur but not the API 33 RuntimeShader lens pipeline.
-    val frosted = material == "frosted" && backdrop != null && Build.VERSION.SDK_INT >= 31
-    val sampled = liquid || frosted
+    val material = cardMaterial()
+    val source = currentGlassSource()
+    val effect = source?.let { glassEffect(material, it.capabilities) } ?: GlassEffect.Opaque
     val colors = MaterialTheme.colorScheme
-    val userOpacity = prefs.optDouble("cardOpacity", 1.0).toFloat().coerceIn(.45f, 1f)
-    val unsupportedGlass = liquidRequested && !liquid || material == "frosted" && !frosted
-    val opacity = if (unsupportedGlass) 1f else userOpacity * when (material) {
-        "transparentLiquidGlass" -> .72f
-        "liquidGlass" -> .86f
-        "frosted" -> .93f
-        else -> 1f
-    }
     val shape = MaterialTheme.shapes.medium
     val edge = when {
         prefs.optBoolean("borderEnabled") -> BorderStroke(prefs.optDouble("borderWidth", 1.0).toFloat().coerceIn(.5f, 4f).dp,
             Color(prefs.optLong("borderColor", 0xFF9E9E9E).toInt()))
-        glassRequested -> BorderStroke(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = .52f),
-            colors.outlineVariant.copy(alpha = .26f), colors.primary.copy(alpha = .12f))))
+        style == Appearance.Glass && material != "solid" -> BorderStroke(1.dp, glassRim(colors.surface, colors.primary))
         else -> null
     }
-    val glassSurface = if (sampled) Modifier.drawBackdrop(backdrop = checkNotNull(backdrop), shape = { shape }, effects = {
-        if (liquid) vibrancy()
-        val radius = if (frosted) 10.dp else prefs.optDouble("glassBlur", 14.0).toFloat().coerceIn(0f, 40f).dp
-        if (radius > 0.dp) blur(radius.toPx())
-    }, onDrawSurface = {
-        drawRect(colors.surface.copy(alpha = opacity))
-        drawRect(Brush.linearGradient(listOf(
-            Color.White.copy(alpha = .10f), Color.Transparent, colors.primary.copy(alpha = .05f),
-        )))
-    }) else Modifier
-    val staticGlass = if (glassRequested && !sampled) Modifier.background(
-        Brush.linearGradient(listOf(
-            colors.surface.copy(alpha = opacity),
-            colors.primaryContainer.copy(alpha = .38f),
-            colors.surface.copy(alpha = opacity),
-        )),
-        shape,
-    ) else Modifier
-    Surface(modifier.fillMaxWidth().then(staticGlass).then(glassSurface), shape = shape,
-        color = if (sampled || glassRequested && !sampled) Color.Transparent else colors.surface.copy(alpha = opacity),
-        contentColor = colors.onSurface,
+    val opacity = prefs.optDouble("cardOpacity", 1.0).toFloat().coerceIn(.45f, 1f)
+    val alpha = when {
+        material == "solid" -> opacity
+        effect == GlassEffect.Opaque -> 1f
+        effect == GlassEffect.Frosted -> .93f * opacity
+        material == "transparentLiquidGlass" -> .69f * opacity
+        else -> controlThemeTokens(style).panelTintAlpha * opacity
+    }
+    // The default background is a smooth gradient. Skip an offscreen blur layer
+    // per list row unless there is image detail to blur.
+    val sampled = effect != GlassEffect.Opaque && prefs.optString("backgroundImage").isNotBlank()
+    val tint = colors.surface.copy(alpha = alpha)
+    val glass = if (sampled) Modifier.sampleGlass(checkNotNull(source), effect, shape, tint,
+        radius = if (effect == GlassEffect.Frosted) 16.dp else 12.dp) else Modifier
+    val fill = if (sampled) Color.Transparent else tint
+    Surface(modifier.fillMaxWidth().then(glass), shape = shape, color = fill, contentColor = colors.onSurface,
         border = edge, tonalElevation = if (style == Appearance.Material) 2.dp else 0.dp) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+        // A child control must not paint the wallpaper back over its parent panel.
+        CompositionLocalProvider(LocalGlassBackdrop provides null) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+        }
     }
 }
 
@@ -144,62 +124,9 @@ internal fun LiquidActionButton(
     enabled: Boolean = true,
     content: @Composable RowScope.() -> Unit,
 ) {
-    val prefs = LocalMobile.current.settings
-    val style = LocalStyle.current
-    val material = prefs.optString("cardMaterial", if (LocalStyle.current == Appearance.Glass) "liquidGlass" else "solid")
-    val requested = material == "liquidGlass" || material == "transparentLiquidGlass"
-    val backdrop = LocalGlassBackdrop.current
-    val liquid = requested && backdrop != null && Build.VERSION.SDK_INT >= 33
-    val frosted = material == "frosted" && backdrop != null && Build.VERSION.SDK_INT >= 31
-    val colors = MaterialTheme.colorScheme
-    if (style == Appearance.Miuix) {
-        FilledTonalButton(
-            onClick = onClick,
-            modifier = modifier.heightIn(min = 48.dp),
-            enabled = enabled,
-            shape = RoundedCornerShape(controlThemeTokens(style).controlCornerDp.dp),
-            colors = ButtonDefaults.filledTonalButtonColors(
-                containerColor = colors.surfaceContainer,
-                contentColor = colors.primary,
-                disabledContainerColor = colors.surfaceContainer.copy(alpha = .60f),
-                disabledContentColor = colors.onSurface.copy(alpha = .48f),
-            ),
-            content = content,
-        )
-        return
-    }
-    if (!requested && material != "frosted") {
-        FilledTonalButton(onClick = onClick, modifier = modifier.heightIn(min = 48.dp), enabled = enabled, content = content)
-        return
-    }
-    val shape = RoundedCornerShape(controlThemeTokens(style).controlCornerDp.dp)
-    val surfaceModifier = if (liquid || frosted) Modifier.drawBackdrop(
-        backdrop = checkNotNull(backdrop), shape = { shape }, effects = {
-            if (liquid) vibrancy()
-            blur(if (liquid) 8.dp.toPx() else 10.dp.toPx())
-            if (liquid) lens(10.dp.toPx(), 16.dp.toPx(), depthEffect = true)
-        }, onDrawSurface = {
-            drawRect(colors.secondaryContainer.copy(alpha = if (liquid) (if (enabled) .82f else .52f) else .96f))
-            drawRect(Brush.linearGradient(listOf(Color.White.copy(alpha = .16f), Color.Transparent, colors.primary.copy(alpha = .06f))))
-        },
-    ) else Modifier.background(
-        Brush.linearGradient(listOf(
-            colors.secondaryContainer.copy(alpha = if (enabled) .94f else .62f),
-            colors.surface.copy(alpha = if (enabled) .92f else .72f),
-            colors.primaryContainer.copy(alpha = if (enabled) .52f else .28f),
-        )),
-        shape,
-    )
-    Surface(onClick = onClick, modifier = modifier.heightIn(min = 48.dp).then(surfaceModifier),
-        enabled = enabled, shape = shape, color = Color.Transparent, contentColor = colors.onSecondaryContainer,
-        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .48f)), tonalElevation = 0.dp) {
-        Row(Modifier.defaultMinSize(minHeight = 48.dp).padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
-            content = content)
-    }
+    SecondaryAction(onClick, modifier, enabled, outlined = false, content)
 }
 
-/** Outlined secondary action with the same glass treatment as [LiquidActionButton], but transparent-filled. */
 @Composable
 internal fun LiquidOutlinedButton(
     onClick: () -> Unit,
@@ -207,61 +134,63 @@ internal fun LiquidOutlinedButton(
     enabled: Boolean = true,
     content: @Composable RowScope.() -> Unit,
 ) {
-    val prefs = LocalMobile.current.settings
+    SecondaryAction(onClick, modifier, enabled, outlined = true, content)
+}
+
+@Composable
+private fun SecondaryAction(
+    onClick: () -> Unit,
+    modifier: Modifier,
+    enabled: Boolean,
+    outlined: Boolean,
+    content: @Composable RowScope.() -> Unit,
+) {
     val style = LocalStyle.current
-    val material = prefs.optString("cardMaterial", if (LocalStyle.current == Appearance.Glass) "liquidGlass" else "solid")
-    val requested = material == "liquidGlass" || material == "transparentLiquidGlass"
-    val backdrop = LocalGlassBackdrop.current
-    val liquid = requested && backdrop != null && Build.VERSION.SDK_INT >= 33
-    val frosted = material == "frosted" && backdrop != null && Build.VERSION.SDK_INT >= 31
     val colors = MaterialTheme.colorScheme
-    if (style == Appearance.Miuix) {
-        OutlinedButton(
-            onClick = onClick,
-            modifier = modifier.heightIn(min = 48.dp),
-            enabled = enabled,
-            shape = RoundedCornerShape(controlThemeTokens(style).controlCornerDp.dp),
-            colors = ButtonDefaults.outlinedButtonColors(
-                contentColor = colors.primary,
-                disabledContentColor = colors.onSurface.copy(alpha = .48f),
-            ),
-            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .68f)),
-            content = content,
-        )
-        return
-    }
-    if (!requested && material != "frosted") {
-        OutlinedButton(onClick = onClick, modifier = modifier.heightIn(min = 48.dp), enabled = enabled, content = content)
-        return
-    }
+    val material = cardMaterial()
     val shape = RoundedCornerShape(controlThemeTokens(style).controlCornerDp.dp)
-    val surfaceModifier = if (liquid || frosted) Modifier.drawBackdrop(
-        backdrop = checkNotNull(backdrop), shape = { shape }, effects = {
-            if (liquid) vibrancy()
-            blur(if (liquid) 8.dp.toPx() else 10.dp.toPx())
-            if (liquid) lens(10.dp.toPx(), 16.dp.toPx(), depthEffect = true)
-        }, onDrawSurface = {
-            drawRect(colors.surface.copy(alpha = if (liquid) .58f else .82f))
-            drawRect(Brush.linearGradient(listOf(Color.White.copy(alpha = .13f), Color.Transparent, colors.primary.copy(alpha = .04f))))
-        },
-    ) else Modifier.background(
-        Brush.linearGradient(listOf(
-            colors.surface.copy(alpha = .98f),
-            colors.primaryContainer.copy(alpha = .34f),
-            colors.surface.copy(alpha = .92f),
-        )),
-        shape,
-    )
-    Surface(onClick = onClick, modifier = modifier.heightIn(min = 48.dp).then(surfaceModifier),
-        enabled = enabled, shape = shape, color = Color.Transparent, contentColor = colors.primary,
-        border = BorderStroke(1.dp, colors.outline.copy(alpha = .60f)), tonalElevation = 0.dp) {
-        Row(Modifier.defaultMinSize(minHeight = 48.dp).padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
-            content = content)
+    val target = modifier.heightIn(min = 48.dp)
+    if (style == Appearance.Miuix) {
+        if (outlined) OutlinedButton(onClick, target, enabled, shape = shape,
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary,
+                disabledContentColor = colors.onSurface.copy(alpha = .48f)),
+            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .68f)), content = content)
+        else FilledTonalButton(onClick, target, enabled, shape = shape,
+            colors = ButtonDefaults.filledTonalButtonColors(containerColor = colors.surfaceContainer,
+                contentColor = colors.primary, disabledContainerColor = colors.surfaceContainer.copy(alpha = .60f),
+                disabledContentColor = colors.onSurface.copy(alpha = .48f)), content = content)
+        return
+    }
+    if (material == "solid") {
+        if (outlined) OutlinedButton(onClick, target, enabled, content = content)
+        else FilledTonalButton(onClick, target, enabled, content = content)
+        return
+    }
+    val source = currentGlassSource()
+    val effect = source?.let { glassEffect(material, it.capabilities) } ?: GlassEffect.Opaque
+    val sampled = enabled && effect != GlassEffect.Opaque
+    val fill = when {
+        !enabled -> colors.surfaceVariant
+        outlined -> colors.surface
+        else -> lerp(colors.surface, colors.primaryContainer, .74f)
+    }
+    val ink = when {
+        !enabled -> colors.onSurface.copy(alpha = .48f)
+        outlined -> colors.primary
+        else -> colors.onPrimaryContainer
+    }
+    val surface = if (sampled) target.sampleGlass(checkNotNull(source), effect, shape,
+        fill.copy(alpha = if (effect == GlassEffect.Frosted) .94f else .82f), 10.dp, 9.dp) else target
+    Surface(onClick = onClick, modifier = surface, enabled = enabled, shape = shape,
+        color = if (sampled) Color.Transparent else fill, contentColor = ink,
+        border = if (outlined) BorderStroke(1.dp, colors.outline.copy(alpha = if (enabled) .54f else .22f))
+            else BorderStroke(1.dp, glassRim(colors.surface, colors.primary))) {
+        Row(Modifier.defaultMinSize(minHeight = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically, content = content)
     }
 }
 
-/** Compatibility alias for responsive preset actions kept by the local branch. */
 @Composable
 internal fun LiquidSecondaryButton(
     onClick: () -> Unit,
@@ -270,10 +199,7 @@ internal fun LiquidSecondaryButton(
     content: @Composable RowScope.() -> Unit,
 ) = LiquidOutlinedButton(onClick = onClick, modifier = modifier, enabled = enabled, content = content)
 
-/** DropdownMenu surface tinted/edged to match the active card material.
- *  Deliberately does NOT call [drawBackdrop]: a DropdownMenu's content is hosted in its own Android
- *  Popup window, and the blur/lens backdrop sampling only works for consumers in the same window as
- *  the [LocalGlassBackdrop] provider, so attempting it here would misrender or crash. */
+/** Popups have their own window. Keep the surface opaque, including its child controls. */
 @Composable
 fun GlassDropdownMenu(
     expanded: Boolean,
@@ -281,34 +207,19 @@ fun GlassDropdownMenu(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val prefs = LocalMobile.current.settings
-    val style = LocalStyle.current
-    val material = prefs.optString("cardMaterial", if (style == Appearance.Glass) "liquidGlass" else "solid")
-    val liquidRequested = material == "liquidGlass" || material == "transparentLiquidGlass"
     val colors = MaterialTheme.colorScheme
-    val userOpacity = prefs.optDouble("cardOpacity", 1.0).toFloat().coerceIn(.45f, 1f)
-    val opacity = userOpacity * when (material) {
-        "transparentLiquidGlass" -> .80f
-        "liquidGlass" -> .92f
-        "frosted" -> .96f
-        else -> 1f
-    }
-    val shape = MaterialTheme.shapes.medium
-    val edge = if (liquidRequested) BorderStroke(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = .52f),
-        colors.outlineVariant.copy(alpha = .26f), colors.primary.copy(alpha = .12f)))) else null
+    val glass = cardMaterial() != "solid"
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
         modifier = modifier,
-        shape = shape,
-        containerColor = colors.surfaceContainer.copy(alpha = opacity),
-        border = edge,
-        shadowElevation = if (style == Appearance.Material) 3.dp else 0.dp,
+        shape = MaterialTheme.shapes.medium,
+        containerColor = colors.surfaceContainer,
+        border = if (glass) BorderStroke(1.dp, glassRim(colors.surface, colors.primary)) else null,
+        shadowElevation = 4.dp,
         content = content,
     )
 }
-
-
 
 /** Animated busy indicator normally; reduced motion uses a truthful, non-pulsing static marker. */
 @Composable
@@ -381,11 +292,7 @@ internal fun AppSlider(
     contentDescription: String? = null,
 ) {
     val style = LocalStyle.current
-    val prefs = LocalMobile.current.settings
-    val material = prefs.optString("cardMaterial", if (LocalStyle.current == Appearance.Glass) "liquidGlass" else "solid")
-    val backdrop = LocalGlassBackdrop.current
-    val liquid = material in setOf("liquidGlass", "transparentLiquidGlass") && backdrop != null && Build.VERSION.SDK_INT >= 33
-    val frosted = material == "frosted" && backdrop != null && Build.VERSION.SDK_INT >= 31
+    val material = cardMaterial()
     val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val colors = MaterialTheme.colorScheme
     val sliderColors = SliderDefaults.colors()
@@ -395,8 +302,7 @@ internal fun AppSlider(
     val glassSlider = style == Appearance.Glass && (
         material == "liquidGlass" || material == "transparentLiquidGlass" || material == "frosted"
     )
-    val styledThumb = liquid || glassSlider || style == Appearance.Miuix
-    val styledTrack = liquid || frosted || glassSlider || style == Appearance.Miuix
+    val styled = glassSlider || style == Appearance.Miuix
     Slider(
         value = value,
         onValueChange = onValueChange,
@@ -408,7 +314,7 @@ internal fun AppSlider(
         interactionSource = source,
         colors = sliderColors,
         thumb = {
-            if (styledThumb) {
+            if (styled) {
                 val thumbSize = if (style == Appearance.Miuix) 26.dp else 30.dp
                 Box(Modifier.size(thumbSize).background(
                     if (style == Appearance.Miuix) colors.surface else colors.primaryContainer.copy(alpha = .90f),
@@ -420,11 +326,10 @@ internal fun AppSlider(
             } else SliderDefaults.Thumb(interactionSource = source, colors = sliderColors)
         },
         track = { state ->
-            if (styledTrack) {
+            if (styled) {
                 val trackShape = RoundedCornerShape(50)
                 val tint = colors.surface.copy(alpha = when {
                     style == Appearance.Miuix -> .88f
-                    liquid -> .78f
                     else -> .96f
                 })
                 val trackBrush = if (style == Appearance.Miuix) Brush.linearGradient(listOf(tint, tint))
@@ -467,22 +372,22 @@ private fun StyledSwitch(checked: Boolean, modifier: Modifier = Modifier) {
     val motionDisabled = LocalMotionDisabled.current
     val width = if (style == Appearance.Glass) 50.dp else 46.dp
     val height = if (style == Appearance.Glass) 30.dp else 28.dp
-    val thumbSize = if (style == Appearance.Glass) 22.dp else 22.dp
-    val inset = 4.dp
+    val thumbSize = 22.dp
+    val inset = (height - thumbSize) / 2
     val offset by animateDpAsState(if (checked) width - thumbSize - inset else inset,
         if (motionDisabled) snap() else tween(150), label = "styled switch thumb")
     val trackColor = if (checked) colors.primary else colors.surfaceVariant
     Box(modifier.size(width = width, height = height)
         .background(
             if (style == Appearance.Glass && checked) Brush.linearGradient(
-                listOf(colors.primary.copy(alpha = .94f), colors.primaryContainer, colors.primary.copy(alpha = .9f)),
+                listOf(colors.primary, lerp(colors.primary, colors.onPrimary, .07f)),
             ) else Brush.linearGradient(listOf(trackColor, trackColor)),
             CircleShape,
         )
         .border(1.dp, colors.outlineVariant.copy(alpha = if (style == Appearance.Glass) .44f else .30f), CircleShape)) {
         Box(
             Modifier.padding(start = offset, top = inset).size(thumbSize)
-                .background(Color.White, CircleShape)
+                .background(if (style == Appearance.Glass && checked) colors.onPrimary else Color.White, CircleShape)
                 .border(1.dp, colors.onSurface.copy(alpha = .08f), CircleShape),
         )
     }
@@ -499,22 +404,9 @@ fun ToggleRow(title: String, checked: Boolean, summary: String? = null, onChange
     }
 }
 
-/** Tinted AlertDialog container matching the active card material. Dialogs host their content in
- *  their own Android window, so — like [GlassDropdownMenu] — this intentionally skips backdrop blur
- *  sampling and only tints/opacifies the surface. */
+/** Dialog content never samples the workspace, regardless of the card opacity setting. */
 @Composable
-internal fun glassDialogContainerColor(): Color {
-    val prefs = LocalMobile.current.settings
-    val material = prefs.optString("cardMaterial", if (LocalStyle.current == Appearance.Glass) "liquidGlass" else "solid")
-    val userOpacity = prefs.optDouble("cardOpacity", 1.0).toFloat().coerceIn(.45f, 1f)
-    val opacity = userOpacity * when (material) {
-        "transparentLiquidGlass" -> .84f
-        "liquidGlass" -> .94f
-        "frosted" -> .97f
-        else -> 1f
-    }
-    return MaterialTheme.colorScheme.surfaceContainer.copy(alpha = opacity)
-}
+internal fun glassDialogContainerColor(): Color = MaterialTheme.colorScheme.surfaceContainer
 
 @Composable
 fun ConfirmDialog(title: String, message: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {

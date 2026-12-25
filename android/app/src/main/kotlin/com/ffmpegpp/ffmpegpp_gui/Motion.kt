@@ -62,7 +62,7 @@ internal fun backdropCapabilities(apiLevel: Int, hardwareAccelerated: Boolean) =
     )
 
 internal fun cardBackdropAvailable(style: Appearance, material: String, capabilities: BackdropCapabilities): Boolean =
-    style == Appearance.Glass && material != "solid" && capabilities.blur
+    style == Appearance.Glass && glassEffect(material, capabilities) != GlassEffect.Opaque
 
 internal fun predictiveBackEnabled(route: String, settingEnabled: Boolean): Boolean =
     route != "project" && settingEnabled

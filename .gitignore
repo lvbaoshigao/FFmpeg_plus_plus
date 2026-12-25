@@ -192,3 +192,12 @@ test_*
 /qt_app/canvas/artifacts/
 /.qt-build/
 /artifacts/
+
+# Android device captures, UI test reports and local verification exports.
+/screenshots/
+/android/**/screenshots/
+/android/**/artifacts/
+/android/**/reports/
+/android/**/golden_failures/
+/android/app/debug/
+/android/app/release/

@@ -21,7 +21,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -284,20 +283,14 @@ fun ProjectPage(app: MobileApp) {
             contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (visibleIds.isEmpty()) item("empty") {
                 val noMatch = query.isNotEmpty()
-                Column(Modifier.fillParentMaxWidth().padding(horizontal = 24.dp, vertical = 40.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(if (noMatch) Icons.Outlined.SearchOff else Icons.Outlined.VideoLibrary, null, Modifier.size(56.dp),
-                        tint = MaterialTheme.colorScheme.primary)
-                    Text(if (noMatch) app.t("没有匹配的项目", "No matching items")
-                    else app.t("添加视频、音频或图片", "Add video, audio or images"), textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.titleMedium)
-                    if (!noMatch) Text(app.t("可在文件选择器中多选。原文件不会被更改。", "Select multiple files in the picker. Originals are kept intact."),
-                        textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Button(onClick = { if (noMatch) clearSearch() else addFiles() }) {
-                        Text(if (noMatch) app.t("清除搜索", "Clear search") else app.t("添加文件", "Add files"))
-                    }
-                }
+                MediaEmptyState(
+                    artwork = if (noMatch) MediaArtwork.Search else MediaArtwork.Project,
+                    title = if (noMatch) app.t("没有匹配的项目", "No matching items")
+                        else app.t("添加视频、音频或图片", "Add video, audio or images"),
+                    description = if (noMatch) null else app.t("可在文件选择器中多选。原文件不会被更改。",
+                        "Select multiple files in the picker. Originals are kept intact."),
+                    action = if (noMatch) app.t("清除搜索", "Clear search") else app.t("添加文件", "Add files"),
+                ) { if (noMatch) clearSearch() else addFiles() }
             }
             items(shownGroups, key = { it.id }) { group ->
                 val n = group.ids.size

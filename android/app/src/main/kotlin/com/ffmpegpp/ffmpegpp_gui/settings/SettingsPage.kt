@@ -3,6 +3,7 @@ package com.ffmpegpp.ffmpegpp_gui
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -76,17 +77,24 @@ fun SettingsPage(app: MobileApp) {
             }
         } else {
             PageHeader(app.t("设置", "Settings"))
+            val colors = MaterialTheme.colorScheme
+            val glass = LocalStyle.current == Appearance.Glass
             OutlinedTextField(search, { value ->
                 search = value.take(128)
                 results.requestScrollToItem(0)
             }, modifier = Modifier.widthIn(max = 800.dp).fillMaxWidth().padding(horizontal = 16.dp),
                 shape = MaterialTheme.shapes.medium, singleLine = true,
+                colors = if (glass) OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = colors.surface, unfocusedContainerColor = colors.surface.copy(alpha = .78f),
+                    unfocusedBorderColor = colors.outlineVariant.copy(alpha = .62f),
+                ) else OutlinedTextFieldDefaults.colors(),
                 label = { Text(app.t("搜索设置", "Search settings")) },
                 leadingIcon = { Icon(Icons.Rounded.Search, null) },
                 trailingIcon = { if (search.isNotEmpty()) IconButton(onClick = { search = "" }) {
                     Icon(Icons.Rounded.Close, app.t("清除搜索", "Clear search"))
                 } }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }))
+            Spacer(Modifier.height(8.dp))
             LazyColumn(Modifier.widthIn(max = 800.dp).fillMaxWidth().weight(1f),
                 state = if (query.empty) list else results, contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(if (LocalStyle.current == Appearance.Miuix) 28.dp else 16.dp)) {
@@ -98,7 +106,10 @@ fun SettingsPage(app: MobileApp) {
                             Panel {
                                 val miuix = LocalStyle.current == Appearance.Miuix
                                 settingDestinations.filter { it.group == group }.forEachIndexed { index, entry ->
-                                    if (index != 0 && !miuix) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    if (index != 0 && !miuix) HorizontalDivider(
+                                        modifier = if (glass) Modifier.padding(start = 48.dp) else Modifier,
+                                        color = colors.outlineVariant,
+                                    )
                                     DestinationRow(app, entry, query, null) { open(entry.id) }
                                 }
                             }
@@ -159,7 +170,12 @@ private fun DestinationRow(app: MobileApp, entry: SettingDestination, query: Set
     }
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = open).padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = colors.primary)
+        if (LocalStyle.current == Appearance.Glass) {
+            Box(Modifier.size(36.dp).background(colors.primaryContainer, MaterialTheme.shapes.small),
+                contentAlignment = Alignment.Center) {
+                Icon(icon, null, Modifier.size(20.dp), tint = colors.onPrimaryContainer)
+            }
+        } else Icon(icon, null, tint = colors.primary)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (match != null) Text(highlight(app.t(entry.group.zh, entry.group.en)),
                 style = MaterialTheme.typography.labelMedium, color = colors.primary)

@@ -23,7 +23,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.util.Locale
@@ -141,16 +140,14 @@ fun QueuePage(app: MobileApp) {
             } }
             if (monitor) item("monitor") { SystemMonitorPanel(app) }
             if (rows.isEmpty() && !queue.loading) item("empty") {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 48.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(Icons.Outlined.Inbox, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
-                    Text(app.t("队列为空", "Your queue is empty"), style = MaterialTheme.typography.titleLarge)
-                    Text(app.t("从项目选择文件，设置处理流程后加入队列。", "Choose files in Projects, set up a workflow, then add them to the queue."),
-                        textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Button(onClick = { app.go("project") }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(app.t("前往项目", "Go to Projects"))
-                    }
-                }
+                MediaEmptyState(
+                    artwork = MediaArtwork.Queue,
+                    title = app.t("队列为空", "Your queue is empty"),
+                    description = app.t("从项目选择文件，设置处理流程后加入队列。",
+                        "Choose files in Projects, set up a workflow, then add them to the queue."),
+                    action = app.t("前往项目", "Go to Projects"),
+                    centerInViewport = !monitor && queue.storageError.isBlank(),
+                ) { app.go("project") }
             }
             items(rows, key = { "task_" + it.id }) { task ->
                 Panel {

@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import kotlinx.coroutines.async
@@ -229,6 +230,39 @@ class WorkspaceTest {
         scroll(true)
         dock.assertIsSelected()
         capture("settings-compact")
+    }
+
+    @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun fiveGlassTabsKeepFullTouchTargetsAtLargeFontSize() {
+        val app = launch()
+        compose.runOnIdle {
+            app.put("disableAnimations", true)
+            app.put("pluginsEnabled", true)
+            app.put("fontSize", 28)
+            app.put("colorMode", "dark")
+        }
+        val tabs = listOf("项目", "队列", "配置库", "设置", "插件").map { compose.onNodeWithContentDescription(it) }
+        val bounds = tabs.map { it.assertIsDisplayed().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+            .fetchSemanticsNode().boundsInRoot }
+        assertTrue(bounds.zipWithNext().all { (left, right) -> left.right <= right.left })
+        capture("project-compact-dark")
+        tabs.last().performClick().assertIsSelected()
+        compose.runOnIdle { app.put("mobileNavHideLabels", true) }
+        tabs.last().assertIsSelected().assertHeightIsAtLeast(48.dp)
+        tabs.first().performClick().assertIsSelected()
+    }
+
+    @Test @Config(qualifiers = "w900dp-h600dp-land-mdpi")
+    fun switchingGlassRailEdgesRespectsPageBounds() {
+        val app = launch()
+        compose.runOnIdle { app.put("disableAnimations", true); app.put("mobileNavPlacement", "left") }
+        val project = compose.onNodeWithContentDescription("项目")
+        val title = compose.onNodeWithText("项目")
+        assertTrue(project.fetchSemanticsNode().boundsInRoot.right <= title.fetchSemanticsNode().boundsInRoot.left)
+        compose.runOnIdle { app.put("mobileNavPlacement", "right") }
+        assertTrue(project.fetchSemanticsNode().boundsInRoot.left >=
+            compose.onNodeWithContentDescription("项目操作").fetchSemanticsNode().boundsInRoot.right)
+        capture("project-rail")
     }
 
     @Test @Config(qualifiers = "w900dp-h600dp-land-mdpi")

@@ -106,7 +106,7 @@ internal fun ProjectListRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val selectLabel = app.t("选择", "Select") + " " + title
-    Panel(Modifier.clip(MaterialTheme.shapes.large)
+    Panel(Modifier.clip(MaterialTheme.shapes.medium)
         .semantics { if (selecting) selected = checked }
         .combinedClickable(
             role = Role.Button,

@@ -180,11 +180,11 @@ internal fun ThemeSettings(app: MobileApp) {
             }
         }
     }
-    Panel {
-        ChoiceSetting(app, "cardMaterial", app.t("卡片材质", "Card material"), if (glass) "liquidGlass" else "solid", listOf(
+    if (style != "miuix") Panel {
+        if (glass) ChoiceSetting(app, "cardMaterial", app.t("卡片材质", "Card material"), "liquidGlass", listOf(
             "liquidGlass" to app.t("液态玻璃", "Liquid glass"), "transparentLiquidGlass" to app.t("透明的液态玻璃", "Transparent liquid glass"),
             "frosted" to app.t("柔和磨砂", "Frosted"), "solid" to app.t("简洁实心", "Solid")))
-        if (Build.VERSION.SDK_INT < 33) Text(app.t(
+        if (glass && Build.VERSION.SDK_INT < 33) Text(app.t(
             "Android 13 及以上启用液态折射与模糊；Android 12 使用磨砂模糊；Android 11 及更低版本使用不透明表面。",
             "Android 13+ enables liquid refraction and blur; Android 12 uses frosted blur; Android 11 and below use opaque surfaces."),
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
@@ -219,7 +219,12 @@ internal fun WallpaperSettings(app: MobileApp) {
     Panel {
         AppearanceImport(app, font = false)
         if (app.settings.optString("backgroundImage").isNotBlank()) {
-            SliderSetting(app, "backgroundOpacity", app.t("壁纸不透明度", "Wallpaper opacity"), .28, 0f..1f, 50)
+            val glass = LocalStyle.current == Appearance.Glass
+            SliderSetting(app, "backgroundOpacity",
+                if (glass) app.t("壁纸强度", "Wallpaper strength") else app.t("壁纸不透明度", "Wallpaper opacity"),
+                .28, 0f..1f, 50)
+            if (glass) Text(app.t("玻璃主题会淡化壁纸，便于阅读文字。", "The glass theme softens the wallpaper to keep text legible."),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

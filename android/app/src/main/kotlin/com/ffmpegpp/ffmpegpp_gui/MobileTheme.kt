@@ -20,7 +20,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.backdrops.LayerBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -28,9 +27,6 @@ import java.io.File
 internal enum class Appearance { Glass, Miuix, Material }
 internal val LocalStyle = staticCompositionLocalOf { Appearance.Glass }
 internal val LocalMobile = staticCompositionLocalOf<MobileApp> { error("MobileTheme is missing") }
-/** Available only when an accelerated Backdrop layer can safely sample this window. */
-internal val LocalGlassBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
-
 internal data class ControlThemeTokens(
     val glass: Boolean,
     val controlCornerDp: Float,
@@ -61,18 +57,18 @@ private fun themeColors(style: Appearance, dark: Boolean): ColorScheme {
         primary = if (miuix) Color(0xFF8EB8FF) else Color(0xFFA9C4FF),
         onPrimary = Color(0xFF09295B), primaryContainer = Color(0xFF243F70),
         onPrimaryContainer = Color(0xFFE3EDFF), secondary = Color(0xFF89D7DA),
-        onSecondary = Color(0xFF00373B), background = if (miuix) Color.Black else Color(0xFF0C1321),
+        onSecondary = Color(0xFF00373B), background = if (miuix) Color.Black else Color(0xFF0C1320),
         surface = if (miuix) Color(0xFF19191B) else Color(0xFF192235),
         surfaceContainer = Color(0xFF232C3F), surfaceVariant = Color(0xFF2D3547),
         onSurfaceVariant = Color(0xFFC4CDDF), outlineVariant = Color(0xFF424D61),
         onSurface = Color(0xFFF0F3FC), onBackground = Color(0xFFF0F3FC),
     ) else lightColorScheme(
-        primary = if (miuix) Color(0xFF0060D3) else Color(0xFF2353B6),
+        primary = if (miuix) Color(0xFF0060D3) else Color(0xFF174FBA),
         onPrimary = Color.White, primaryContainer = Color(0xFFDCE8FF),
         onPrimaryContainer = Color(0xFF0C3474), secondary = Color(0xFF05666C),
-        onSecondary = Color.White, background = if (miuix) Color(0xFFF4F4F6) else Color(0xFFEDF3FD),
+        onSecondary = Color.White, background = if (miuix) Color(0xFFF4F4F6) else Color(0xFFF3F6FD),
         surface = Color.White, surfaceContainer = Color(0xFFF3F6FC),
-        surfaceVariant = Color(0xFFE5ECF6), onSurfaceVariant = Color(0xFF48556D),
+        surfaceVariant = Color(0xFFE5ECF6), onSurfaceVariant = Color(0xFF3D4E67),
         outlineVariant = Color(0xFFC7D1E2), onSurface = Color(0xFF13213A), onBackground = Color(0xFF13213A),
     )
 }
@@ -171,6 +167,13 @@ internal fun MobileTheme(app: MobileApp, content: @Composable () -> Unit) {
     }
 }
 
+// A single contrast veil protects page text and the recorded background together.
+// The visible wallpaper strength still increases across the whole slider range.
+internal fun wallpaperAlpha(opacity: Float, glass: Boolean): Float {
+    val amount = opacity.coerceIn(0f, 1f)
+    return if (glass) amount / (1f + 4f * amount) else amount
+}
+
 @Composable
 internal fun WorkspaceBackdrop(app: MobileApp, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
@@ -192,15 +195,17 @@ internal fun WorkspaceBackdrop(app: MobileApp, modifier: Modifier = Modifier) {
     val end = prefs.optLong("themeColor2", -1L)
     val gradient = end != -1L && prefs.optBoolean("useThemeColor", prefs.optLong("themeColor") != 0L) &&
         !(Build.VERSION.SDK_INT >= 31 && prefs.optBoolean("useDynamicColor"))
-    val background = if (gradient || LocalStyle.current == Appearance.Glass) {
+    val glass = LocalStyle.current == Appearance.Glass
+    val background = if (gradient || glass) {
         val accent = if (gradient) Color(end.toInt()).copy(alpha = 1f) else colors.secondary
-        Modifier.background(Brush.linearGradient(listOf(lerp(colors.background, colors.primary, .08f),
-            colors.background, lerp(colors.background, accent, if (gradient) .20f else .11f))))
+        Modifier.background(Brush.linearGradient(listOf(lerp(colors.background, colors.primary, .09f),
+            colors.background, lerp(colors.background, accent, if (gradient) .20f else .12f))))
     } else Modifier.background(colors.background)
     Box(modifier.fillMaxSize().then(background)) {
         wallpaper?.let {
+            val opacity = prefs.optDouble("backgroundOpacity", .28).toFloat()
             Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
-                alpha = app.settings.optDouble("backgroundOpacity", .28).toFloat().coerceIn(0f, 1f))
+                alpha = wallpaperAlpha(opacity, glass))
         }
     }
 }

@@ -7,7 +7,9 @@ import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalView
@@ -28,6 +30,22 @@ import org.robolectric.annotation.GraphicsMode
 class GlassBackdropTest {
     @get:Rule val compose = createComposeRule()
     private lateinit var rootView: View
+
+    @Test fun dialogsCannotSampleTheParentWindow() {
+        var hostHasSource = false
+        var dialogHasSource = true
+        compose.setContent {
+            val source = GlassSource(rememberLayerBackdrop(), LocalView.current, backdropCapabilities(31, true))
+            CompositionLocalProvider(LocalGlassBackdrop provides source) {
+                hostHasSource = currentGlassSource() === source
+                Dialog(onDismissRequest = {}) {
+                    dialogHasSource = currentGlassSource() != null
+                    Box(Modifier.fillMaxSize())
+                }
+            }
+        }
+        compose.runOnIdle { assertTrue(hostHasSource && !dialogHasSource) }
+    }
 
     @Test fun recordedBackdropContainsBackgroundButNotForeground() {
         compose.setContent {

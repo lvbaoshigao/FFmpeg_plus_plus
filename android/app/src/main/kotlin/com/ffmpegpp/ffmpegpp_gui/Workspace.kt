@@ -18,6 +18,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -37,11 +38,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -49,10 +53,6 @@ import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.effects.vibrancy
 import kotlinx.coroutines.CancellationException
 
 private data class Destination(val route: String, val icon: ImageVector, val title: String)
@@ -96,13 +96,15 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
     }
     val main = app.route in mainPages
     val holder = rememberSaveableStateHolder()
-    val backdrop = rememberLayerBackdrop()
     val style = LocalStyle.current
-    val cardMaterial = settings.optString("cardMaterial", if (style == Appearance.Glass) "liquidGlass" else "solid")
     val capabilities = backdropCapabilities(Build.VERSION.SDK_INT, hardwareAccelerated)
-    val dockBackdrop = main && style == Appearance.Glass && capabilities.blur
-    val cardBackdrop = cardBackdropAvailable(style, cardMaterial, capabilities)
-    val backdropAvailable = dockBackdrop || cardBackdrop
+    val useCards = cardBackdropAvailable(style, cardMaterial(), capabilities)
+    val useDock = main && style == Appearance.Glass && capabilities.blur
+    val source = if (useDock || useCards) {
+        val layer = rememberLayerBackdrop()
+        val view = LocalView.current
+        remember(layer, view, capabilities) { GlassSource(layer, view, capabilities) }
+    } else null
     val motionDisabled = LocalMotionDisabled.current
     var backProgress by remember { mutableFloatStateOf(0f) }
     var predictiveBackCommitted by remember { mutableStateOf(false) }
@@ -149,16 +151,26 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
         LocalContentColor provides colors.onBackground,
         LocalLayoutDirection provides direction,
         LocalMotionDisabled provides motionDisabled,
-        LocalGlassBackdrop provides if (backdropAvailable) backdrop else null,
+        LocalGlassBackdrop provides if (useCards) source else null,
     ) {
         UpdatePrompt(app)
         BoxWithConstraints(Modifier.fillMaxSize().background(colors.background).safeDrawingPadding()) {
             val placement = settings.optString("mobileNavPlacement", "auto")
+            // safeDrawing includes the IME. Use the window aspect ratio so opening a
+            // keyboard in portrait doesn't move the dock and resize the search field.
+            val window = LocalWindowInfo.current.containerSize
+            val landscape = window.height > 0 && window.width >= window.height * 1.25f
             val rail = main && (placement == "left" || placement == "right" ||
-                (placement == "auto" && (maxWidth >= 700.dp || maxWidth >= maxHeight * 1.25f)))
-            val right = placement == "right"
+                (placement == "auto" && (maxWidth >= 700.dp || landscape)))
+            // Left/right preferences are physical positions. Automatic placement follows reading order.
+            val endRail = if (direction == LayoutDirection.Rtl) placement == "left" else placement == "right"
             val labels = !settings.optBoolean("mobileNavHideLabels")
-            val size = if (labels) 84.dp else 72.dp
+            val density = LocalDensity.current
+            val size = when {
+                !labels -> 72.dp
+                rail -> with(density) { (64.sp.toDp() + 24.dp).coerceIn(88.dp, 132.dp) }
+                else -> with(density) { 68.dp + 16.sp.toDp().coerceAtLeast(16.dp) }
+            }
             // Only user drags affect the bottom dock. Programmatic scrolling does not hide navigation.
             val autoHide = main && !rail && settings.optBoolean("navAutoHide")
             var hidden by remember(autoHide, app.route) { mutableStateOf(false) }
@@ -180,10 +192,10 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
             val inset = when {
                 !main -> PaddingValues(0.dp)
                 !rail -> PaddingValues(bottom = size)
-                right -> PaddingValues(end = size)
+                endRail -> PaddingValues(end = size)
                 else -> PaddingValues(start = size)
             }
-            WorkspaceScene(if (backdropAvailable) backdrop else null, background = { WorkspaceBackdrop(app) }) {
+            WorkspaceScene(source?.layer, background = { WorkspaceBackdrop(app) }) {
                 val targetPage = WorkspacePageState(app.route, if (app.route in mainPages) "" else app.activeId)
                 AnimatedContent(
                     targetState = targetPage,
@@ -224,9 +236,9 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
                 }
             }
             if (main && (rail || dockHeight > 0.dp)) {
-                val align = if (!rail) Alignment.BottomCenter else if (right) Alignment.CenterEnd else Alignment.CenterStart
+                val align = if (!rail) Alignment.BottomCenter else if (endRail) Alignment.CenterEnd else Alignment.CenterStart
                 val bounds = if (rail) Modifier.width(size).fillMaxHeight() else Modifier.widthIn(max = 600.dp).fillMaxWidth().height(size)
-                Dock(app, destinations, backdrop, dockBackdrop, rail, labels, Modifier.align(align).then(bounds)
+                Dock(app, destinations, if (useDock) source else null, rail, labels, Modifier.align(align).then(bounds)
                     .offset(y = if (rail) 0.dp else size - dockHeight))
             }
         }
@@ -273,63 +285,56 @@ private fun Page(app: MobileApp, route: String) {
 }
 
 @Composable
-private fun Dock(app: MobileApp, tabs: List<Destination>, backdrop: LayerBackdrop,
-                 useEffects: Boolean, rail: Boolean, labels: Boolean, modifier: Modifier) {
+private fun Dock(app: MobileApp, tabs: List<Destination>, source: GlassSource?,
+                 rail: Boolean, labels: Boolean, modifier: Modifier) {
     val style = LocalStyle.current
     val colors = MaterialTheme.colorScheme
     val glass = style == Appearance.Glass
     val settings = app.settings
-    val capabilities = backdropCapabilities(Build.VERSION.SDK_INT, useEffects)
-    val liquid = capabilities.liquidGlass && settings.optBoolean("mobileNavLiquidGlassEnabled", settings.optString("themePreset") != "frosted")
-    val inset = if (glass) 8.dp else 0.dp
-    val shape = RoundedCornerShape(if (glass) 34.dp else 0.dp)
-    val surface = if (useEffects) {
-        val blurDp = settings.optDouble("glassBlur", 16.0).toFloat().coerceIn(0f, 48f)
+    val liquid = settings.optBoolean("mobileNavLiquidGlassEnabled", settings.optString("themePreset") != "frosted")
+    val shape = RoundedCornerShape(if (glass) 32.dp else 0.dp)
+    val surface = if (source != null) {
+        val effect = glassEffect(if (liquid) "liquidGlass" else "frosted", source.capabilities)
+        val blur = settings.optDouble("glassBlur", 16.0).toFloat().coerceIn(0f, 48f).dp
         val clarity = settings.optDouble("glassClarity", .45).toFloat().coerceIn(0f, 1f)
-        Modifier.drawBackdrop(backdrop = backdrop, shape = { shape }, effects = {
-            if (liquid) vibrancy()
-            if (blurDp > 0f) blur(blurDp.dp.toPx())
-            if (liquid) lens(14.dp.toPx(), 22.dp.toPx(), depthEffect = true, chromaticAberration = true)
-        }, onDrawSurface = { drawRect(colors.surface.copy(alpha = .74f - clarity * .30f)) })
+        val alpha = if (effect == GlassEffect.Liquid) .88f - clarity * .20f else .94f - clarity * .12f
+        Modifier.sampleGlass(source, effect, shape, colors.surface.copy(alpha = alpha), blur, 12.dp)
     } else Modifier.background(if (style == Appearance.Material) colors.surfaceContainer else colors.surface, shape)
-    val bar = modifier.padding(inset).then(surface).clip(shape).selectableGroup().padding(4.dp)
-    // Liquid glass cards get a rim-light edge; the dock had none, leaving it looking unfinished next to them.
-    val rim = if (liquid) Modifier.border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = .46f),
-        colors.outlineVariant.copy(alpha = .22f), colors.primary.copy(alpha = .10f))), shape) else Modifier
+    val shell = if (glass) Modifier.padding(8.dp).shadow(6.dp, shape, clip = false)
+        .border(1.dp, glassRim(colors.surface, colors.primary), shape) else Modifier
+    val bar = modifier.then(shell).then(surface).clip(shape).selectableGroup().padding(4.dp)
     if (rail) {
-        Column(bar.then(rim).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally,
+        Column(bar.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
-            tabs.forEach { TabButton(app, it, labels, backdrop, liquid, Modifier.fillMaxWidth().heightIn(min = 56.dp)) }
+            tabs.forEach { TabButton(app, it, labels, Modifier.fillMaxWidth().heightIn(min = 56.dp)) }
         }
     } else {
-        BoxWithConstraints(bar.then(rim)) {
-            val selectedIndex = tabs.indexOfFirst { it.route == app.route }.coerceAtLeast(0)
-            val tabWidth = if (tabs.isEmpty()) 0.dp else maxWidth / tabs.size
-            val pillOffset by animateDpAsState(tabWidth * selectedIndex,
-                if (LocalMotionDisabled.current) snap() else tween(190), label = "selected glass tab")
-            if (liquid && tabs.isNotEmpty()) {
-                // Keep the dock as the only backdrop shader surface. The selected tab uses
-                // the same translucent tint without creating a second sampling layer.
-                Box(Modifier.align(Alignment.TopStart).offset(x = pillOffset + 2.dp, y = if (labels) 4.dp else 7.dp)
-                    .size(width = (tabWidth - 4.dp).coerceAtLeast(48.dp), height = if (labels) 36.dp else 34.dp)
-                    .background(colors.primaryContainer.copy(alpha = .52f), CircleShape))
+        BoxWithConstraints(bar) {
+            if (glass && tabs.isNotEmpty()) {
+                // Animate one highlight, sized from the actual tab slot including the scaled label.
+                val index = tabs.indexOfFirst { it.route == app.route }.coerceAtLeast(0)
+                val tabWidth = maxWidth / tabs.size
+                key(tabWidth) {
+                    val offset by animateDpAsState(tabWidth * index,
+                        if (LocalMotionDisabled.current) snap() else tween(190), label = "selected glass tab")
+                    Box(Modifier.offset(x = offset).width(tabWidth).fillMaxHeight()
+                        .background(colors.primaryContainer, RoundedCornerShape(26.dp)))
+                }
             }
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                tabs.forEach { TabButton(app, it, labels, backdrop, liquid,
-                    Modifier.weight(1f).fillMaxHeight(), sharedIndicator = liquid) }
+                tabs.forEach { TabButton(app, it, labels, Modifier.weight(1f).fillMaxHeight(), sharedIndicator = glass) }
             }
         }
     }
 }
 
 @Composable
-private fun TabButton(app: MobileApp, tab: Destination, labels: Boolean, backdrop: LayerBackdrop,
-                      liquid: Boolean, modifier: Modifier, sharedIndicator: Boolean = false) {
+private fun TabButton(app: MobileApp, tab: Destination, labels: Boolean,
+                      modifier: Modifier, sharedIndicator: Boolean = false) {
     val active = app.route == tab.route
     val colors = MaterialTheme.colorScheme
     val style = LocalStyle.current
-// Miuix uses a neutral capsule behind the active tab; Material keeps its accent pill.
-    val selected = if (style == Appearance.Miuix) colors.surfaceVariant.copy(alpha = .9f) else colors.primaryContainer
+    val selected = if (style == Appearance.Miuix) colors.surfaceVariant else colors.primaryContainer
     val fill = if (active) selected else Color.Transparent
     val ink = if (!active) colors.onSurfaceVariant else if (style == Appearance.Miuix) colors.primary else colors.onPrimaryContainer
     val queue = if (tab.route == "queue") app.queue else null
@@ -346,15 +351,11 @@ private fun TabButton(app: MobileApp, tab: Destination, labels: Boolean, backdro
         else -> tab.title
     }
     val material = style == Appearance.Material
-    val railPill = liquid && active && !sharedIndicator
-    val iconSurface = when {
-        railPill -> Modifier.background(colors.primaryContainer.copy(alpha = .52f), CircleShape)
-        material -> Modifier.background(fill, CircleShape)
-        else -> Modifier.background(Color.Transparent, CircleShape)
-    }
-    Column(modifier.clip(CircleShape).background(if (material || sharedIndicator || railPill) Color.Transparent else fill)
+    val iconSurface = if (material) Modifier.background(fill, CircleShape) else Modifier
+    Column(modifier.background(if (material || sharedIndicator) Color.Transparent else fill, RoundedCornerShape(26.dp))
         .selectable(active, role = Role.Tab, onClick = { app.go(tab.route) })
-        .semantics(mergeDescendants = true) { contentDescription = name },
+        .semantics(mergeDescendants = true) { contentDescription = name }
+        .padding(horizontal = 2.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Box(Modifier.widthIn(max = 58.dp).fillMaxWidth().height(if (material) 32.dp else 28.dp)
             .then(iconSurface), contentAlignment = Alignment.Center) {
@@ -374,7 +375,9 @@ private fun TabButton(app: MobileApp, tab: Destination, labels: Boolean, backdro
                 else CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
             }
         }
-        if (labels) Text(tab.title, Modifier.clearAndSetSemantics {}, fontSize = 12.sp, lineHeight = 16.sp,
+        if (labels) Text(tab.title, Modifier.clearAndSetSemantics {}, lineHeight = 16.sp,
+            autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 12.sp, stepSize = .5.sp),
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1, overflow = TextOverflow.Ellipsis, color = ink)
     }
 }
