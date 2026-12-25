@@ -1,12 +1,24 @@
 #!/usr/bin/env python3
-"""Mirror reviewed SDK text resources to one flat Flutter asset directory."""
+"""Mirror SDK resources, public schemas and separate application notices."""
 import argparse
 import json
 from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-ASSETS = ROOT.parent / "ffmpegpp_gui" / "assets" / "plugin_sdk"
+GUI = ROOT.parent / "ffmpegpp_gui"
+ASSETS = GUI / "assets" / "plugin_sdk"
+# The SDK exporter reads FILES only. Native dependencies and the renderer
+# embedded inside liquid_glass_widgets need their own notices in the app.
+ENGINE = GUI / "third_party" / "liquid_glass_widgets" / "lib" / "src" / "engine"
+APP_NOTICES = {
+    "THIRD_PARTY_NOTICES.md": ROOT.parent / "THIRD_PARTY_NOTICES.md",
+    "nlohmann-json.txt": ROOT.parent / "server_cpp/third_party_licenses/nlohmann-json.txt",
+    "miniz.txt": ROOT.parent / "server_cpp/third_party_licenses/miniz.txt",
+    "LICENSE-WAMR": ROOT.parent / "server_cpp/runtime/LICENSE-WAMR",
+    "liquid_glass_widgets_engine/LICENSE": ENGINE / "LICENSE",
+    "liquid_glass_widgets_engine/ATTRIBUTION.md": ENGINE / "ATTRIBUTION.md",
+}
 PUBLIC_SCHEMAS = ROOT.parent / "docs" / "public" / "schemas"
 SCHEMAS = {
     "schema/manifest.schema.json": "plugin-manifest.schema.json",
@@ -69,27 +81,36 @@ def public_schema_bytes(source):
 
 
 def synchronize(check=False):
+    if (ROOT / "LICENSE").read_bytes() != (ROOT.parent / "LICENSE").read_bytes():
+        raise ValueError("plugin_sdk/LICENSE must match the repository LICENSE")
     expected = {name.replace("/", "__"): (ROOT / name).read_bytes() for name in FILES}
     expected["files.json"] = (json.dumps(FILES, indent=2) + "\n").encode("utf-8")
     if len(expected) != len(FILES) + 1:
         raise ValueError("flat SDK asset names collide")
     # Qt-only checkouts share the SDK and public schemas without a Flutter app.
     # Never recreate a removed frontend just to synchronize generated resources.
-    has_flutter = (ROOT.parent / "ffmpegpp_gui" / "pubspec.yaml").is_file()
+    has_flutter = (GUI / "pubspec.yaml").is_file()
     targets = {ASSETS / name: data for name, data in expected.items()} if has_flutter else {}
+    if has_flutter:
+        targets.update({GUI / "assets/licenses" / name: source.read_bytes()
+                        for name, source in APP_NOTICES.items()})
+        # Keep both independently stored Tabler subsets with the same MIT text.
+        targets[GUI / "rele/logic_gates/LICENSE"] = (GUI / "assets/tabler_icons/LICENSE").read_bytes()
     targets.update({PUBLIC_SCHEMAS / target: public_schema_bytes(source)
                     for source, target in SCHEMAS.items()})
-    stale = [str(path.relative_to(ROOT.parent)) for path, data in targets.items()
+    stale = [path for path, data in targets.items()
              if not path.is_file() or path.read_bytes() != data]
     if check:
         if stale:
-            print("Outdated SDK assets:", ", ".join(stale), file=sys.stderr)
+            paths = ", ".join(str(path.relative_to(ROOT.parent)) for path in stale)
+            print("Outdated assets:", paths, file=sys.stderr)
             return 1
     else:
-        for path, data in targets.items():
+        for path in stale:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
+            path.write_bytes(targets[path])
     print("SDK assets:", len(FILES), "sources; public schemas:", len(SCHEMAS),
+          "application notices:", len(APP_NOTICES) + 1 if has_flutter else 0,
           "verified" if check else "synchronized")
     return 0
 

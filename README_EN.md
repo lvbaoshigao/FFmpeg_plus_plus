@@ -8,7 +8,7 @@
 [![Flutter](https://img.shields.io/badge/Flutter-3.47+-02569B?logo=flutter)](https://flutter.dev)
 [![C++](https://img.shields.io/badge/C++-17-00599C?logo=cplusplus)](https://isocpp.org)
 [![FFmpeg](https://img.shields.io/badge/FFmpeg-8.0-007808?logo=ffmpeg)](https://ffmpeg.org)
-[![License](https://img.shields.io/badge/license-MITNC--1.0-custom)](LICENSE)
+[![License](https://img.shields.io/badge/license-MITNC--1.1-custom)](LICENSE)
 
 English | [简体中文](README.md)
 
@@ -319,6 +319,8 @@ FFmpeg_plus_plus/
 
 <sub>Flutter · C++17 · FFmpeg · Code developed with AI assistance and human design and review</sub>
 
-MITNC-1.0 is a custom source-available license (not OSI-approved) and excludes Anthropic and its affiliates/systems; see [LICENSE](LICENSE).
+The original project code and SDK use the source-available [MIT + No Capture 1.1 license](LICENSE) (`LicenseRef-MITNC-1.1`). See Section 2 for exclusions and exceptions.
+
+[Tabler icons and logic gate artwork](ffmpegpp_gui/assets/tabler_icons/VENDOR.md) retain their [MIT license](ffmpegpp_gui/assets/tabler_icons/LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for separately licensed components and attribution.
 
 </div>

@@ -229,4 +229,4 @@ The synchronizer copies the listed files byte for byte, flattens `/` to `__` for
 
 The application exports the indexed assets as a ZIP from its plugin page. A downloaded SDK omits repository maintenance tools; its bundled examples still compile and run their Node validators.
 
-The SDK sources use the repository's custom MITNC-1.0 source-available license (not OSI-approved; excludes Anthropic and its affiliates/systems); see LICENSE.
+The original SDK sources use the source-available MIT + No Capture License (MITNC-1.1). See [LICENSE](LICENSE) for the complete terms. Independent third-party components, including artwork distributed in plugin packs, retain their own licenses.
