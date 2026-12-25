@@ -7,16 +7,15 @@
 
 namespace ffmpegpp::canvas::style {
 // Cards retain their solid media colours on all three backgrounds.
-inline const QColor surface{0x24, 0x24, 0x28};
-inline const QColor raised{0x30, 0x30, 0x35};
-inline const QColor foreground{0xF5, 0xF5, 0xF7};
-inline const QColor muted{0xC5, 0xC5, 0xCE};
-inline const QColor outline{0x4A, 0x4A, 0x52};
+inline const QColor surface{0x24, 0x2c, 0x35};
+inline const QColor raised{0x29, 0x39, 0x49};
+inline const QColor foreground{0xed, 0xf3, 0xfa};
+inline const QColor muted{0xb9, 0xc5, 0xd4};
+inline const QColor outline{0x48, 0x56, 0x66};
 
 inline const QColor controlPort{0xE5, 0x8B, 0x82};
-// Retain a blue logic-port hue for graph snapshots; painted block accents use
-// the active theme token below.
-inline const QColor logic = theme::semanticColors(theme::Mode::gray).accent;
+// Gate symbols sit on dark cards even when the canvas is light.
+inline const QColor logic = theme::semanticColors(theme::Mode::gray).focus;
 
 inline QColor accent(theme::Mode mode) { return theme::semanticColors(mode).accent; }
 inline QColor logicAccent(theme::Mode mode) { return accent(mode); }
@@ -31,9 +30,9 @@ struct Background {
 };
 
 inline const Background& background(theme::Mode mode) {
-    static const Background gray{0x17171a, 0x26262b, 0x35353d, foreground, muted};
-    static const Background black{Qt::black, 0x15161a, 0x2a2c33, foreground, muted};
-    static const Background light{0xf8f9fc, 0xe6e9f0, 0xcbd2df, 0x192135, 0x526079};
+    static const Background gray{0x15191f, 0x1e252c, 0x2a3440, foreground, muted};
+    static const Background black{Qt::black, 0x101418, 0x212831, foreground, muted};
+    static const Background light{0xf8fafc, 0xe9eef3, 0xd3dce6, 0x192135, 0x526079};
     if (mode == theme::Mode::black) return black;
     if (mode == theme::Mode::light) return light;
     return gray;

@@ -55,6 +55,8 @@ public:
         case Icon::Export: box(3,3,18,18); line(12,16,12,6); path({{8,10},{12,6},{16,10}}); line(7,18,17,18); break;
         case Icon::Search: painter->drawEllipse(QPointF(10.5,10.5),6.5,6.5); line(15,15,21,21); break;
         case Icon::Plus: line(5,12,19,12); line(12,5,12,19); break;
+        case Icon::Play: path({{6,4},{20,12},{6,20},{6,4}}); break;
+        case Icon::Stop: box(5,5,14,14,2); break;
         case Icon::Minus: line(5,12,19,12); break;
         case Icon::Fit: path({{3,8},{3,3},{8,3}}); path({{16,3},{21,3},{21,8}}); path({{21,16},{21,21},{16,21}}); path({{8,21},{3,21},{3,16}}); box(8,8,8,8,1); break;
         case Icon::Grid: box(3,3,18,18); line(9,3,9,21); line(15,3,15,21); line(3,9,21,9); line(3,15,21,15); break;

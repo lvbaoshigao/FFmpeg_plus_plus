@@ -272,3 +272,13 @@ test_*
 /qt_app/plugins/VALIDATION.md
 /qt_app/widgets/library/VALIDATION.md
 /qt_app/canvas/artifacts/
+
+# Local Qt builds and generated captures (keep test code and documentation images).
+/build-qt*/
+/cmake-build-*/
+/qt_app/build*/
+/qt_app/**/artifacts/
+/qt_app/**/screenshots/
+/qt_app/**/test-results/
+/qt_app/**/reports/
+/screenshots/

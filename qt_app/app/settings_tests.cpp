@@ -420,6 +420,26 @@ private slots:
         categories->setCurrentRow(section->findData("general"));
         QCOMPARE(section->currentData().toString(), QStringLiteral("general"));
     }
+    void settingsSearchSurvivesResponsiveSidebar() {
+        MainWindow window;
+        window.resize(760, 500);
+        window.show();
+        window.navigateTo(3);
+        auto* sidebar = window.findChild<QWidget*>("settings_sidebar");
+        auto* search = window.findChild<QLineEdit*>("settings_search");
+        auto* toggle = window.findChild<QPushButton*>("settings_sidebar_collapse");
+        QVERIFY(sidebar && search && toggle);
+        QTRY_VERIFY(sidebar->property("collapsed").toBool());
+        QVERIFY(search->isVisible() && !sidebar->isAncestorOf(search));
+        search->setText("editor");
+        window.resize(1280, 720);
+        QTRY_VERIFY(sidebar->isAncestorOf(search) && search->isVisible());
+        toggle->click();
+        QVERIFY(search->isVisible() && !sidebar->isAncestorOf(search));
+        QCOMPARE(search->text(), QStringLiteral("editor"));
+        toggle->click();
+        QVERIFY(sidebar->isAncestorOf(search));
+    }
     void independentAppearanceModes() {
         using namespace ffmpegpp::theme;
         MainWindow window;

@@ -6,6 +6,7 @@
 #include "property_panel.h"
 #include "workbench_pages.h"
 #include "icons.h"
+#include "media_artwork.h"
 #include "general_settings.h"
 #include "editor_preferences.h"
 #include "task_queue.h"
@@ -331,8 +332,8 @@ void MainWindow::createNavigation() {
     navigation_->setObjectName(QStringLiteral("main_navigation"));
     navigation_->setAccessibleName(QStringLiteral("主导航"));
     navigation_->setMinimumWidth(0);
-    navigation_->setIconSize(QSize(22, 22));
-    navigation_->setSpacing(3);
+    navigation_->setIconSize(QSize(20, 20));
+    navigation_->setSpacing(2);
     navigation_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     navigation_->setUniformItemSizes(true);
     layout->addWidget(navigation_, 1);
@@ -370,7 +371,7 @@ void MainWindow::createNavigation() {
     auto* divider = new QFrame(navigationPane_);
     divider->setObjectName(QStringLiteral("navigation_divider"));
     divider->setFrameShape(QFrame::HLine);
-    divider->setFrameShadow(QFrame::Plain);
+    divider->setFixedHeight(1);
     layout->addWidget(divider);
     auto* footer = new QLabel(QStringLiteral("桌面节点工作台"), navigationPane_);
     footer->setObjectName(QStringLiteral("navigation_footer"));
@@ -444,6 +445,7 @@ QWidget* MainWindow::makeEditorPage() {
     editorWindowMessage->setWordWrap(true);
     editorWindowMessage->setAlignment(Qt::AlignCenter);
     editorWindowLayout->addStretch();
+    editorWindowLayout->addWidget(new MediaArtwork(MediaArtwork::Graph, editorWindowPage));
     editorWindowLayout->addWidget(editorWindowMessage);
     auto* openEditorWindow = new QPushButton(theme::primaryIcon(theme::Icon::External), QStringLiteral("打开节点编辑器窗口"), editorWindowPage);
     openEditorWindow->setObjectName(QStringLiteral("editor_open_window"));
@@ -621,7 +623,7 @@ void MainWindow::updateNavigationWidth() {
         item->setToolTip(text);
         item->setData(Qt::AccessibleTextRole, text);
         item->setTextAlignment(compactNavigation_ ? Qt::AlignCenter : Qt::AlignLeft | Qt::AlignVCenter);
-        item->setSizeHint(QSize(compactNavigation_ ? 44 : 140, shortWindow ? 42 : 50));
+        item->setSizeHint(QSize(compactNavigation_ ? 44 : 140, shortWindow ? 42 : 46));
         required = qMax(required, navigation_->fontMetrics().horizontalAdvance(text) + navigation_->iconSize().width() + 48 + outer);
     }
     required = qMax(required, button->sizeHint().width() + outer);

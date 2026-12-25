@@ -5,6 +5,8 @@
 #include "editor_window.h"
 #include "project_media.h"
 #include "general_settings.h"
+#include "media_artwork.h"
+#include "icons.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -14,7 +16,8 @@
 #include <QFileInfo>
 #include <QFrame>
 #include <QFutureWatcher>
-#include <QGridLayout>
+#include <QFormLayout>
+#include <QHBoxLayout>
 #include <QDynamicPropertyChangeEvent>
 #include <QHeaderView>
 #include <QLabel>
@@ -23,6 +26,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QScrollArea>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -37,6 +41,7 @@
 #include <QUuid>
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
+#include <initializer_list>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -207,9 +212,36 @@ QLabel* label(const QString& text, QWidget* parent, const QString& object = {}) 
     auto* w = new QLabel(text,parent); w->setObjectName(object); w->setTextFormat(Qt::PlainText); w->setWordWrap(true);
     w->setMinimumWidth(0); w->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred); return w;
 }
-class QueuePage final : public QFrame {
+// Keep related commands together. Wrap the trailing group based on the actual
+// translated button widths and current font metrics.
+QWidget* queueBar(QWidget* parent, std::initializer_list<QWidget*> left, std::initializer_list<QWidget*> right) {
+    auto* bar = new QWidget(parent);
+    auto* layout = new QFormLayout(bar);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(12);
+    layout->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    layout->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    layout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    auto* leading = new QHBoxLayout;
+    leading->setSpacing(8);
+    for (auto* widget : left) leading->addWidget(widget);
+    auto* trailing = new QHBoxLayout;
+    trailing->setSpacing(8);
+    trailing->addStretch();
+    for (auto* widget : right) trailing->addWidget(widget);
+    layout->setLayout(0, QFormLayout::LabelRole, leading);
+    layout->setLayout(0, QFormLayout::FieldRole, trailing);
+    return bar;
+}
+void queueMessage(QLabel* label, const QString& message) {
+    label->setText(message);
+    label->setVisible(!message.isEmpty());
+}
+class QueuePage final : public QScrollArea {
 public:
-    explicit QueuePage(QWidget* parent) : QFrame(parent) {
+    explicit QueuePage(QWidget* parent) : QScrollArea(parent) {
+        setWidgetResizable(true);
+        setFrameShape(QFrame::NoFrame);
         if (qApp) qApp->installEventFilter(this);
     }
     void setupEnqueue(QPushButton* button, TaskQueue* queue, EditorWorkspace* editor, QLabel* status) {
@@ -217,7 +249,7 @@ public:
         connect(button, &QPushButton::clicked, this, [this, queue, status] {
             if (!editor_) return;
             QString error;
-            if (queue->enqueueCurrentSource(editor_, &error).isEmpty()) status->setText(error);
+            if (queue->enqueueCurrentSource(editor_, &error).isEmpty()) queueMessage(status, error);
         });
         if (auto* host = editor ? qobject_cast<EditorWindow*>(editor->window()) : nullptr) {
             connect(host, &EditorWindow::activeEditorChanged, this, &QueuePage::bindEditor);
@@ -234,8 +266,9 @@ public:
         const bool english = applicationLanguage().startsWith("en");
         const auto ui = [english](const QString& chinese, const QString& englishText) { return english ? englishText : chinese; };
         if (auto* search = findChild<QLineEdit*>("task_queue_search")) {
-            search->setPlaceholderText(ui(QStringLiteral("搜索任务、状态、输入或输出路径…"),
-                                          QStringLiteral("Search tasks, status, input or output path…")));
+            search->setPlaceholderText(ui(QStringLiteral("搜索任务、状态或路径"), QStringLiteral("Search queue")));
+            search->setToolTip(ui(QStringLiteral("搜索任务、状态、输入或输出路径"),
+                                  QStringLiteral("Search tasks, status, input or output path")));
             search->setAccessibleName(ui(QStringLiteral("搜索队列任务"), QStringLiteral("Search queue tasks")));
         }
         if (auto* filter = findChild<QComboBox*>("task_queue_status_filter")) {
@@ -253,7 +286,7 @@ public:
             for (int index = 0; index < labels.size() && index < filter->count(); ++index)
                 filter->setItemText(index, labels.at(index));
         }
-        for (const auto& item : {qMakePair("task_queue_enqueue", qMakePair(QStringLiteral("加入当前源文件"), QStringLiteral("Enqueue current source"))),
+        for (const auto& item : {qMakePair("task_queue_enqueue", qMakePair(QStringLiteral("加入当前源文件"), QStringLiteral("Add current source"))),
                                  qMakePair("task_queue_start", qMakePair(QStringLiteral("全部开始"), QStringLiteral("Start all"))),
                                  qMakePair("task_queue_stop", qMakePair(QStringLiteral("全部停止"), QStringLiteral("Stop all"))),
                                  qMakePair("task_queue_clear", qMakePair(QStringLiteral("清理已结束"), QStringLiteral("Clear finished")))}) {
@@ -263,6 +296,7 @@ public:
             ui(QStringLiteral("状态 / 阶段"), QStringLiteral("Status / stage")),
             ui(QStringLiteral("步骤"), QStringLiteral("Steps")), ui(QStringLiteral("输出"), QStringLiteral("Output")),
             ui(QStringLiteral("详情"), QStringLiteral("Details"))});
+        table->horizontalHeaderItem(2)->setTextAlignment(Qt::AlignCenter);
         for (int row = 0; row < table->rowCount(); ++row) {
             auto* item = table->item(row, 1);
             if (!item) continue;
@@ -292,17 +326,19 @@ public:
         if (auto* open = findChild<QPushButton*>("task_queue_open_output"))
             open->setText(ui(QStringLiteral("打开输出目录"), QStringLiteral("Open output folder")));
         empty->setText(table->rowCount() == 0
-            ? ui(QStringLiteral("尚未添加任务。先在项目中保存方案并加入队列，再选择“全部开始”。"),
-                 QStringLiteral("No tasks yet. Save a media plan and add it to the queue, then choose Start all."))
+            ? ui(QStringLiteral("尚未添加任务"), QStringLiteral("No tasks yet"))
             : ui(QStringLiteral("没有匹配的任务，请调整搜索或状态筛选。"),
                  QStringLiteral("No tasks match these filters. Adjust the search or status filter.")));
+        if (auto* tip = findChild<QLabel*>("task_queue_empty_hint"))
+            tip->setText(ui(QStringLiteral("在项目中将已保存的方案加入队列，再选择“全部开始”。"),
+                            QStringLiteral("Add saved plans from Projects, then choose Start all.")));
     }
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override {
         if (watched == qApp && event->type() == QEvent::DynamicPropertyChange &&
             static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName() == general_settings::revisionProperty)
             retranslate();
-        return QFrame::eventFilter(watched, event);
+        return QScrollArea::eventFilter(watched, event);
     }
 private:
     void bindEditor(EditorWorkspace* editor) {
@@ -386,7 +422,11 @@ QString taskStatusDisplay(const QString& rawStatus, const QString& stage) {
         .arg(status).arg(taskStageText(stage));
 }
 QString taskQueueSummary(int total, int shown, int pending, int active, int limit) {
-    return queueUiText(QStringLiteral("共 %1 项 · 显示 %2 · 等待 %3 · 消费中 %4 / %5"),
+    if (total == shown)
+        return queueUiText(QStringLiteral("共 %1 项 · 等待 %2 · 处理中 %3 / %4"),
+                           QStringLiteral("Total %1 · pending %2 · active %3 / %4"))
+            .arg(total).arg(pending).arg(active).arg(limit);
+    return queueUiText(QStringLiteral("共 %1 项 · 显示 %2 · 等待 %3 · 处理中 %4 / %5"),
                        QStringLiteral("%1 tasks · showing %2 · pending %3 · active %4 / %5"))
         .arg(total).arg(shown).arg(pending).arg(active).arg(limit);
 }
@@ -907,34 +947,36 @@ QWidget* createTaskSettingsPanel(TaskQueue* queue, QWidget* parent) {
 QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget* parent) {
     auto* page = new QueuePage(parent);
     page->setObjectName(QStringLiteral("task_queue_page"));
-    auto* layout = new QVBoxLayout(page);
-    layout->setContentsMargins(20, 20, 20, 20);
+    auto* content = new QWidget(page);
+    auto* layout = new QVBoxLayout(content);
+    page->setWidget(content);
+    layout->setContentsMargins(24, 24, 24, 24);
     layout->setSpacing(12);
-    layout->addWidget(label(QStringLiteral("队列"), page, QStringLiteral("page_heading")));
-
-    auto* summary = label({}, page, QStringLiteral("task_queue_summary"));
-    layout->addWidget(summary);
-    auto* actions = new QGridLayout;
-    int actionIndex = 0;
-    auto button = [&](const QString& text, const QString& name) {
-        auto* result = new QPushButton(text, page);
+    auto* heading = label(QStringLiteral("队列"), content, QStringLiteral("page_heading"));
+    heading->setWordWrap(false);
+    heading->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+    const auto button = [content](const QString& text, const QString& name) {
+        auto* result = new QPushButton(text, content);
         result->setObjectName(name);
-        actions->addWidget(result, actionIndex / 2, actionIndex % 2);
-        ++actionIndex;
         return result;
     };
     auto* enqueue = button(QStringLiteral("加入当前源文件"), QStringLiteral("task_queue_enqueue"));
-    auto* start = button(QStringLiteral("全部开始"), QStringLiteral("task_queue_start"));
+    enqueue->setIcon(theme::icon(theme::Icon::Plus));
     auto* stop = button(QStringLiteral("全部停止"), QStringLiteral("task_queue_stop"));
-    auto* clear = button(QStringLiteral("清理已结束"), QStringLiteral("task_queue_clear"));
-    layout->addLayout(actions);
+    stop->setIcon(theme::icon(theme::Icon::Stop));
+    auto* start = button(QStringLiteral("全部开始"), QStringLiteral("task_queue_start"));
+    start->setProperty("role", QStringLiteral("primary"));
+    start->setIcon(theme::primaryIcon(theme::Icon::Play));
+    layout->addWidget(queueBar(content, {heading}, {enqueue, stop, start}));
 
     auto* filters = new QHBoxLayout;
-    auto* search = new QLineEdit(page);
+    auto* search = new QLineEdit(content);
     search->setObjectName(QStringLiteral("task_queue_search"));
+    search->addAction(theme::icon(theme::Icon::Search), QLineEdit::LeadingPosition);
     search->setClearButtonEnabled(true);
-    auto* statusFilter = new QComboBox(page);
+    auto* statusFilter = new QComboBox(content);
     statusFilter->setObjectName(QStringLiteral("task_queue_status_filter"));
+    statusFilter->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     statusFilter->setAccessibleName(QStringLiteral("队列状态筛选"));
     statusFilter->addItem(QStringLiteral("全部状态"), -1);
     for (const auto status : {TaskStatus::pending, TaskStatus::running, TaskStatus::cancelling,
@@ -944,41 +986,65 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
     filters->addWidget(statusFilter);
     layout->addLayout(filters);
 
-    auto* table = new QTableWidget(0, 5, page);
+    auto* summaryRow = new QHBoxLayout;
+    auto* summary = label({}, content, QStringLiteral("task_queue_summary"));
+    summary->setProperty("role", QStringLiteral("muted"));
+    summaryRow->addWidget(summary, 1);
+    auto* clear = button(QStringLiteral("清理已结束"), QStringLiteral("task_queue_clear"));
+    summaryRow->addWidget(clear);
+    layout->addLayout(summaryRow);
+
+    auto* table = new QTableWidget(0, 5, content);
     table->setObjectName(QStringLiteral("task_queue_table"));
     table->setAccessibleName(QStringLiteral("队列任务"));
-    auto* empty = label({}, page, QStringLiteral("task_queue_empty"));
+    auto* emptyState = new QFrame(content);
+    emptyState->setObjectName(QStringLiteral("task_queue_empty_state"));
+    auto* emptyLayout = new QVBoxLayout(emptyState);
+    emptyLayout->setContentsMargins(20, 20, 20, 20);
+    emptyLayout->setSpacing(10);
+    auto* artwork = new MediaArtwork(MediaArtwork::Queue, emptyState);
+    auto* empty = label({}, emptyState, QStringLiteral("task_queue_empty"));
     empty->setAlignment(Qt::AlignCenter);
-    layout->addWidget(empty, 1);
-    start->setProperty("role", QStringLiteral("primary"));
+    auto* hint = label({}, emptyState, QStringLiteral("task_queue_empty_hint"));
+    hint->setProperty("role", QStringLiteral("muted"));
+    hint->setAlignment(Qt::AlignCenter);
+    emptyLayout->addStretch(4);
+    emptyLayout->addWidget(artwork);
+    emptyLayout->addWidget(empty);
+    emptyLayout->addWidget(hint);
+    emptyLayout->addStretch(5);
+    layout->addWidget(emptyState, 1);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setSelectionMode(QAbstractItemView::ExtendedSelection);
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
-    table->horizontalHeader()->setSectionResizeMode(4, QHeaderView::Stretch);
+    table->setShowGrid(false);
+    table->setAlternatingRowColors(true);
+    table->setWordWrap(false);
+    table->setTextElideMode(Qt::ElideMiddle);
+    table->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    auto* header = table->horizontalHeader();
+    header->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    header->setMinimumSectionSize(header->fontMetrics().horizontalAdvance(QStringLiteral("Details")) + 24);
+    header->setSectionResizeMode(QHeaderView::Stretch);
+    header->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    header->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    table->verticalHeader()->setDefaultSectionSize(std::max(36, table->fontMetrics().height() + 16));
     table->verticalHeader()->hide();
+    table->setMinimumHeight(header->sizeHint().height() + table->verticalHeader()->defaultSectionSize() + 16);
     layout->addWidget(table, 1);
 
-    auto* selectionSummary = label({}, page, QStringLiteral("task_queue_selection_summary"));
+    auto* selectionSummary = label({}, content, QStringLiteral("task_queue_selection_summary"));
+    selectionSummary->setProperty("role", QStringLiteral("muted"));
     layout->addWidget(selectionSummary);
-    auto* selectedActions = new QGridLayout;
-    int selectedIndex = 0;
-    auto selectedButton = [&](const QString& text, const QString& name) {
-        auto* result = new QPushButton(text, page);
-        result->setObjectName(name);
-        selectedActions->addWidget(result, selectedIndex / 2, selectedIndex % 2);
-        ++selectedIndex;
-        return result;
-    };
-    auto* cancel = selectedButton(QStringLiteral("取消所选"), QStringLiteral("task_queue_cancel"));
-    auto* retry = selectedButton(QStringLiteral("重试所选"), QStringLiteral("task_queue_retry"));
-    auto* remove = selectedButton(QStringLiteral("移除所选"), QStringLiteral("task_queue_remove"));
-    auto* open = selectedButton(QStringLiteral("打开输出目录"), QStringLiteral("task_queue_open_output"));
-    layout->addLayout(selectedActions);
-    auto* status = label(queue ? queue->lastError() : QStringLiteral("任务服务尚未就绪"), page, QStringLiteral("task_queue_status"));
+    auto* cancel = button(QStringLiteral("取消所选"), QStringLiteral("task_queue_cancel"));
+    auto* retry = button(QStringLiteral("重试所选"), QStringLiteral("task_queue_retry"));
+    auto* remove = button(QStringLiteral("移除所选"), QStringLiteral("task_queue_remove"));
+    auto* open = button(QStringLiteral("打开输出目录"), QStringLiteral("task_queue_open_output"));
+    open->setIcon(theme::icon(theme::Icon::Open));
+    auto* selectedActions = queueBar(content, {cancel, retry}, {remove, open});
+    layout->addWidget(selectedActions);
+    auto* status = label({}, content, QStringLiteral("task_queue_status"));
+    queueMessage(status, queue ? queue->lastError() : QStringLiteral("任务服务尚未就绪"));
     status->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     layout->addWidget(status);
 
@@ -1034,11 +1100,6 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
         selectionSummary->setProperty("cancelCount", cancelCount);
         selectionSummary->setProperty("retryCount", retryCount);
         selectionSummary->setProperty("removeCount", removeCount);
-        selectionSummary->setText(ids.isEmpty()
-            ? queueUiText(QStringLiteral("选择任务后可对适用项目执行操作"), QStringLiteral("Select tasks to see available actions"))
-            : queueUiText(QStringLiteral("已选 %1 项 · 可取消 %2 · 可重试 %3 · 可移除 %4"),
-                          QStringLiteral("Selected %1 · cancel %2 · retry %3 · remove %4"))
-                .arg(selectedCount).arg(cancelCount).arg(retryCount).arg(removeCount));
         const auto setCountedAction = [](QPushButton* action, int count) {
             action->setProperty("eligibleCount", count);
         };
@@ -1084,6 +1145,7 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
                 auto* item = new QTableWidgetItem(values.at(column));
                 item->setToolTip(values.at(column));
                 if (column == 0) item->setData(Qt::UserRole, task.id);
+                if (column == 2) item->setTextAlignment(Qt::AlignCenter);
                 table->setItem(row, column, item);
             }
             auto* statusItem = table->item(row, 1);
@@ -1096,21 +1158,21 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
                 table->selectionModel()->setCurrentIndex(table->model()->index(row, 0), QItemSelectionModel::NoUpdate);
             ++row;
         }
-        table->setVisible(hasTasks && visible > 0);
-        empty->setVisible(!hasTasks || visible == 0);
-        for (auto* action : {cancel, retry, remove, open}) action->setVisible(hasTasks);
-        empty->setText(!hasTasks
-            ? queueUiText(QStringLiteral("尚未添加任务。先在项目中保存方案并加入队列，再选择“全部开始”。"),
-                          QStringLiteral("No tasks yet. Save a media plan and add it to the queue, then choose Start all."))
-            : queueUiText(QStringLiteral("没有匹配的任务，请调整搜索或状态筛选。"),
-                          QStringLiteral("No tasks match these filters. Adjust the search or status filter.")));
+        table->setVisible(visible > 0);
+        emptyState->setVisible(visible == 0);
+        empty->setVisible(visible == 0);
+        artwork->setVisible(!hasTasks);
+        hint->setVisible(!hasTasks);
+        clear->setVisible(hasTasks);
+        stop->setVisible(hasTasks);
+        selectionSummary->setVisible(visible > 0);
+        selectedActions->setVisible(visible > 0);
         const int taskCount = static_cast<int>(queue->tasks().size());
         summary->setProperty("taskCount", taskCount);
         summary->setProperty("visibleCount", visible);
         summary->setProperty("pendingCount", pending);
         summary->setProperty("activeCount", queue->activeCount());
         summary->setProperty("concurrencyLimit", queue->concurrencyLimit());
-        summary->setText(taskQueueSummary(taskCount, visible, pending, queue->activeCount(), queue->concurrencyLimit()));
         clear->setEnabled(std::ranges::any_of(queue->tasks(), [](const auto& task) { return finished(task.status); }));
         start->setEnabled(pending > 0);
         stop->setEnabled(queue->activeCount() > 0 || (queue->isScheduling() && pending > 0));
@@ -1126,7 +1188,7 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
                                 QStringLiteral("%1: %2 succeeded, %3 skipped, %4 failed."))
             .arg(operation).arg(succeeded).arg(skipped).arg(failed);
         if (!detail.isEmpty()) text += QStringLiteral(" ") + detail;
-        status->setText(text);
+        queueMessage(status, text);
     };
 
     QObject::connect(table, &QTableWidget::itemSelectionChanged, page, updateSelection);
@@ -1135,7 +1197,7 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
     if (queue) {
         QObject::connect(queue, &TaskQueue::tasksChanged, page, [=] { refresh(); updateSelection(); });
         QObject::connect(queue, &TaskQueue::settingsChanged, page, [=] { refresh(); updateSelection(); });
-        QObject::connect(queue, &TaskQueue::message, status, &QLabel::setText);
+        QObject::connect(queue, &TaskQueue::message, status, [status](const QString& text) { queueMessage(status, text); });
         QObject::connect(queue, &QObject::destroyed, page, [=] { page->setEnabled(false); });
         QObject::connect(start, &QPushButton::clicked, queue, &TaskQueue::startAll);
         QObject::connect(stop, &QPushButton::clicked, queue, &TaskQueue::stopAll);
@@ -1197,10 +1259,15 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
         });
         refresh();
     } else {
+        table->hide();
+        selectionSummary->hide();
+        selectedActions->hide();
+        summary->hide();
+        clear->hide();
+        stop->hide();
         page->setEnabled(false);
     }
     updateSelection();
-    page->retranslate();
     return page;
 }
 } // namespace ffmpegpp::app

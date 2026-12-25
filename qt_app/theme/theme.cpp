@@ -20,24 +20,24 @@ void apply(QApplication& application, Mode mode) {
     if (!previous.isValid()) {
         application.setStyle(QStyleFactory::create("Fusion"));
         auto font = application.font();
-        font.setPointSizeF((std::max)(12.0, font.pointSizeF()));
+        font.setPointSizeF((std::max)(11.0, font.pointSizeF()));
         application.setFont(font);
     }
     const bool light = mode == Mode::light;
     const bool black = mode == Mode::black;
-    const QColor page(light ? "#eef1f6" : black ? "#000000" : "#191b21");
-    const QColor surface(light ? "#ffffff" : black ? "#101114" : "#24272f");
-    const QColor raised(light ? "#f1f4f9" : black ? "#202126" : "#323640");
-    const QColor text(light ? "#192135" : "#f4f6fc"), muted(light ? "#526079" : "#bcc4d4");
-    const QColor outline(light ? "#b2bed1" : black ? "#42454e" : "#515867");
+    const QColor page(light ? "#f4f6fa" : black ? "#000000" : "#15191f");
+    const QColor surface(light ? "#ffffff" : black ? "#101216" : "#1d232c");
+    const QColor raised(light ? "#f0f3f8" : black ? "#202126" : "#2a323e");
+    const QColor text(light ? "#192135" : "#edf2f9"), muted(light ? "#526079" : "#a8b5c7");
+    const QColor outline(light ? "#b2bed1" : black ? "#42454e" : "#495565");
     const auto& semantic = semanticColors(mode);
     const auto& accent = semantic.accent;
     const auto& accentHover = semantic.accentHover;
     const auto& focus = semantic.focus;
     const QColor error(light ? "#af2734" : "#ffb4ab");
     const auto& selected = semantic.selection;
-    const QColor hover(light ? "#e5ebf5" : black ? "#2a2d35" : "#3d4351");
-    const QColor disabled(light ? "#748199" : "#929bac");
+    const QColor hover(light ? "#e5ebf5" : black ? "#2a2d35" : "#353f4f");
+    const QColor disabled(light ? "#748199" : "#8392a6");
     QPalette palette;
     palette.setColor(QPalette::Window, page);
     palette.setColor(QPalette::Base, surface);
@@ -76,18 +76,34 @@ QLabel[role="error"] { color: @error; }
 QLabel[role="heading"] { font-weight: 600; }
 QLabel[role="secondary"], QLabel#panel_heading { font-weight: 600; }
 QLabel#panel_heading { font-size: 13pt; }
-QLabel#page_heading { font-size: 21pt; font-weight: 600; }
-QLabel#editor_title { font-size: 16pt; font-weight: 600; }
-QLabel#brand_name { font-size: 14pt; font-weight: 600; }
-QLabel#editor_document { color: @muted; }
+QLabel#page_heading { font-size: 18pt; font-weight: 600; }
+QLabel#editor_title { font-size: 15pt; font-weight: 600; }
+QLabel#brand_name { font-size: 13pt; font-weight: 600; }
+QLabel#editor_document, QLabel#editor_window_landing_message { color: @muted; }
+QLabel#navigation_section_label { font-size: 10pt; font-weight: 600; }
+QFrame#navigation_divider { background: @rim; border: 0; }
+QFrame#project_media_drop, QFrame#task_queue_empty_state, QWidget#editor_window_landing {
+    background: @surface; border: 1px solid @rim; border-radius: 10px;
+}
+QFrame#project_media_drop { border: 1px dashed @outline; }
+QFrame#project_media_drop[dragActive="true"], QListWidget#project_media_list[dragActive="true"] {
+    border: 1px solid @focus; background: @selected;
+}
+QLabel#project_media_empty, QLabel#task_queue_empty { font-size: 14pt; font-weight: 600; }
+QLabel#project_media_status, QLabel#task_queue_selection_summary, QLabel#editor_hint { font-size: 10pt; }
+QStatusBar, QStatusBar QLabel { color: @muted; font-size: 10pt; }
+QLabel#zoom_status { padding: 0 6px; }
+QHeaderView::section { background: @raised; color: @muted; font-weight: 600; border: 0; border-bottom: 1px solid @rim; padding: 6px 9px; }
+QTableView { gridline-color: @rim; }
+QListWidget#project_media_list::item { padding: 9px 12px; }
 QLabel#editor_graph_summary, QLabel#navigation_footer { color: @muted; font-size: 10pt; }
 QWidget#navigation_pane { background: @surface; border-right: 1px solid @rim; }
 QWidget#settings_sidebar { background: @surface; border-right: 1px solid @rim; }
 QListWidget#main_navigation, QListWidget#settings_categories { background: transparent; border: 0; outline: 0; padding: 0; }
 QListWidget#main_navigation::item, QListWidget#settings_categories::item { padding: 6px 8px; margin: 2px 0; border: 1px solid transparent; border-radius: 10px; }
 QListWidget#main_navigation::item:hover, QListWidget#settings_categories::item:hover { background: @raised; }
-QListWidget#main_navigation::item:selected { background: @selected; color: @text; border: 1px solid @pillRim; border-radius: 10px; font-weight: 600; }
-QListWidget#settings_categories::item:selected { background: @selected; color: @text; border: 1px solid @pillRim; border-radius: 10px; font-weight: 600; }
+QListWidget#main_navigation::item:selected { background: @selected; color: @focus; border: 1px solid @pillRim; border-radius: 10px; font-weight: 600; }
+QListWidget#settings_categories::item:selected { background: @selected; color: @focus; border: 1px solid @pillRim; border-radius: 10px; font-weight: 600; }
 QListWidget#main_navigation::item:focus { border: 1px solid @focus; border-radius: 10px; }
 QListWidget#settings_categories::item:focus { border: 1px solid @focus; border-radius: 10px; }
 QMenuBar { background: @surface; color: @text; padding: 3px 8px; border-bottom: 1px solid @rim; }
@@ -100,12 +116,16 @@ QMenu::item:disabled { color: @disabled; }
 QMenu::separator { height: 1px; background: @rim; margin: 5px 8px; }
 QToolBar { background: @surface; border: 0; border-bottom: 1px solid @rim; spacing: 4px; padding: 5px 8px; }
 QToolBar::separator { width: 1px; background: @rim; margin: 6px; }
-QPushButton, QToolButton { background: @raised; color: @text; border: 1px solid @rim; border-radius: 8px; min-height: 22px; padding: 6px 12px; }
-QToolButton { padding: 6px; }
+QPushButton, QToolButton { background: @raised; color: @text; border: 1px solid @rim; border-radius: 8px; min-height: 22px; padding: 5px 12px; }
+QToolButton { padding: 5px; }
 QToolBar QToolButton { background: transparent; border-color: transparent; border-radius: 9px; }
 QToolBar QToolButton:hover { background: @buttonHover; }
 QToolBar QToolButton:checked { background: @selected; border-color: @pillRim; }
 QToolBar QToolButton:focus { border-color: @focus; }
+QToolBar QToolButton:disabled { background: transparent; border-color: transparent; }
+QPushButton#navigation_collapse_button { background: transparent; border-color: transparent; color: @muted; }
+QPushButton#navigation_collapse_button:hover { background: @raised; color: @text; }
+QPushButton#navigation_collapse_button:focus { border-color: @focus; }
 QPushButton:hover, QToolButton:hover { background: @buttonHover; border-color: @outline; }
 QPushButton:pressed, QToolButton:pressed, QToolButton:checked { background: @selected; border-color: @accent; }
 QPushButton:focus, QToolButton:focus { border-color: @focus; }
@@ -115,7 +135,7 @@ QPushButton[role="primary"]:pressed { background: @hover; border-color: @hover; 
 QPushButton[role="primary"]:focus { border-color: white; }
 QPushButton[role="primary"]:disabled { background: @surface; border-color: @rim; color: @disabled; }
 QPushButton:disabled, QToolButton:disabled { background: @surface; border-color: @rim; color: @disabled; }
-QLineEdit, QAbstractSpinBox, QComboBox, QPlainTextEdit, QTextEdit { background: @well; color: @text; border: 1px solid @outline; border-radius: 8px; padding: 6px 9px; selection-background-color: @accent; selection-color: white; }
+QLineEdit, QAbstractSpinBox, QComboBox, QPlainTextEdit, QTextEdit { background: @well; color: @text; border: 1px solid @outline; border-radius: 8px; padding: 5px 9px; selection-background-color: @accent; selection-color: white; }
 QLineEdit, QAbstractSpinBox, QComboBox { min-height: 24px; }
 /* QLineEdit positions embedded search and clear buttons using its own icon metrics. */
 QLineEdit QToolButton { min-height: 0; padding: 0; border: none; background: transparent; }
@@ -123,7 +143,7 @@ QLineEdit QToolButton:hover, QLineEdit QToolButton:pressed, QLineEdit QToolButto
 QLineEdit:focus, QAbstractSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus, QTextEdit:focus { border-color: @focus; }
 QLineEdit:disabled, QAbstractSpinBox:disabled, QComboBox:disabled, QPlainTextEdit:disabled, QTextEdit:disabled { background: @surface; border-color: @rim; color: @disabled; }
 QWidget[invalid="true"] { border-color: @error; }
-QComboBox { padding-right: 24px; }
+QComboBox { padding-right: 26px; }
 QComboBox QAbstractItemView { background: @surface; color: @text; border: 1px solid @outline; selection-background-color: @selected; selection-color: @text; padding: 4px; }
 QAbstractItemView { background: @surface; alternate-background-color: @raised; color: @text; border: 1px solid @rim; border-radius: 10px; selection-background-color: @selected; selection-color: @text; }
 QAbstractItemView:focus { border-color: @focus; }
@@ -167,9 +187,9 @@ QStatusBar::item { border: 0; }
 QToolTip { background: @raised; color: @text; border: 1px solid @outline; padding: 6px; }
 )QSS");
     // Opaque, theme-derived layers: recessed wells, subtle panel rims and tinted selection edges.
-    const QColor rim(light ? "#d0d8e4" : black ? "#262931" : "#363b46");
-    const QColor well(light ? "#e9eef6" : black ? "#0b0c10" : "#1d2027");
-    const QColor pillRim(light ? "#8fb8e6" : black ? "#4a7fae" : "#4d82b3");
+    const QColor rim(light ? "#d0d8e4" : black ? "#262931" : "#323d4b");
+    const QColor well(light ? "#ffffff" : black ? "#0b0c10" : "#181f28");
+    const QColor pillRim(light ? "#b6d1f0" : black ? "#4a7fae" : "#395c82");
     style.replace("@rim", rim.name()).replace("@pillRim", pillRim.name()).replace("@well", well.name());
     style.replace("@page", page.name()).replace("@surface", surface.name()).replace("@raised", raised.name())
          .replace("@text", text.name()).replace("@muted", muted.name()).replace("@outline", outline.name())

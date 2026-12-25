@@ -2,6 +2,8 @@
 
 #include "editor_workspace.h"
 #include "general_settings.h"
+#include "icons.h"
+#include "media_artwork.h"
 #include "runtime_settings.h"
 #include "quick_mode.h"
 #include "task_queue.h"
@@ -19,6 +21,7 @@
 #include <QDynamicPropertyChangeEvent>
 #include <QApplication>
 #include <QDragEnterEvent>
+#include <QDragLeaveEvent>
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -598,14 +601,9 @@ public:
         title->setWordWrap(true);
         title->setMinimumWidth(0);
         title->setProperty("role", QStringLiteral("heading"));
-        body->addWidget(title);
-        auto* detail = new QLabel(QStringLiteral("添加视频、音频或图片，探测完成后点击媒体进入编辑器。也可拖入本地文件。"), this);
-        detail->setWordWrap(true);
-        detail->setTextFormat(Qt::PlainText);
-        detail->setMinimumWidth(0);
-        detail->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        detail->setProperty("role", QStringLiteral("muted"));
-        body->addWidget(detail);
+        auto* header = new QHBoxLayout;
+        header->addWidget(title, 1);
+        body->addLayout(header);
 
         selectAll_ = action(QStringLiteral("project_select_all"), QStringLiteral("全选"), [this] { toggleAll(); });
         searchAction_ = action(QStringLiteral("project_search"), QStringLiteral("搜索"), [this] {
@@ -615,22 +613,24 @@ public:
         clearAll_ = action(QStringLiteral("project_clear_all"), QStringLiteral("移除全部"), [this] { confirmRemoval(false); });
         queueAll_ = action(QStringLiteral("queue_add_all"), QStringLiteral("全部加入队列"), [this] { enqueueReady(); });
 
-        auto* first = new QHBoxLayout;
+        queueButton_ = actionButton(queueAll_);
+        queueButton_->setIcon(theme::icon(theme::Icon::Queue));
+        header->addWidget(queueButton_);
         auto* addMedia = button(QStringLiteral("添加文件"), QStringLiteral("project_media_import"), [this] { chooseFiles(); });
         addMedia->setProperty("role", QStringLiteral("primary"));
-        first->addWidget(addMedia);
-        first->addWidget(actionButton(searchAction_));
-        first->addStretch();
-        first->addWidget(actionButton(queueAll_));
-        body->addLayout(first);
+        addMedia->setIcon(theme::primaryIcon(theme::Icon::Plus));
+        header->addWidget(addMedia);
+
+        auto* tools = new QHBoxLayout;
         search_ = new QLineEdit(this);
         search_->setObjectName(QStringLiteral("project_media_search"));
         search_->setProperty(general_settings::translationDataProperty, true);
         search_->setAccessibleName(QStringLiteral("搜索媒体文件名"));
         search_->setPlaceholderText(QStringLiteral("搜索文件名"));
         search_->setClearButtonEnabled(true);
-        body->addWidget(search_);
-        auto* tools = new QHBoxLayout;
+        searchAction_->setIcon(theme::icon(theme::Icon::Search));
+        search_->addAction(searchAction_, QLineEdit::LeadingPosition);
+        tools->addWidget(search_, 1);
         filter_ = new QComboBox(this);
         filter_->setObjectName(QStringLiteral("project_media_filter"));
         filter_->setProperty(general_settings::translationItemsProperty, true);
@@ -640,34 +640,55 @@ public:
         filter_->addItem(QStringLiteral("音频"), QStringLiteral("audio"));
         filter_->addItem(QStringLiteral("图片"), QStringLiteral("image"));
         tools->addWidget(filter_);
-        tools->addWidget(actionButton(selectAll_));
-        removeSelected_ = button(QStringLiteral("移除所选"), QStringLiteral("project_media_remove_selected"), [this] { confirmRemoval(true); });
-        tools->addWidget(removeSelected_);
-        tools->addWidget(actionButton(clearAll_));
-        tools->addStretch();
         body->addLayout(tools);
+        selectionTools_ = new QWidget(content);
+        auto* selection = new QHBoxLayout(selectionTools_);
+        selection->setContentsMargins(0, 0, 0, 0);
+        selection->addWidget(actionButton(selectAll_));
+        removeSelected_ = button(QStringLiteral("移除所选"), QStringLiteral("project_media_remove_selected"), [this] { confirmRemoval(true); });
+        selection->addWidget(removeSelected_);
+        selection->addStretch();
+        selection->addWidget(actionButton(clearAll_));
+        body->addWidget(selectionTools_);
         list_ = new QListWidget(this);
         list_->setObjectName(QStringLiteral("project_media_list"));
         list_->setProperty(general_settings::translationDataProperty, true);
         list_->setAccessibleName(QStringLiteral("项目媒体列表"));
         list_->setSelectionMode(QAbstractItemView::ExtendedSelection);
         list_->setAlternatingRowColors(true);
+        list_->setIconSize(QSize(24, 24));
         list_->setWordWrap(true);
         list_->setTextElideMode(Qt::ElideMiddle);
         list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         list_->setMinimumHeight(180);
         body->addWidget(list_, 1);
-        empty_ = new QLabel(this);
+        emptyPane_ = new QFrame(content);
+        emptyPane_->setObjectName(QStringLiteral("project_media_drop"));
+        auto* prompt = new QVBoxLayout(emptyPane_);
+        prompt->setContentsMargins(20, 20, 20, 20);
+        prompt->setSpacing(10);
+        prompt->addStretch(4);
+        artwork_ = new MediaArtwork(MediaArtwork::Project, emptyPane_);
+        prompt->addWidget(artwork_);
+        empty_ = new QLabel(emptyPane_);
         empty_->setObjectName(QStringLiteral("project_media_empty"));
         empty_->setWordWrap(true);
         empty_->setTextFormat(Qt::PlainText);
         empty_->setMinimumWidth(0);
         empty_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         empty_->setAlignment(Qt::AlignCenter);
-        body->addWidget(empty_, 1);
+        prompt->addWidget(empty_);
+        instruction_ = new QLabel(QStringLiteral("可一次添加多个文件。解析完成后，打开素材即可编辑处理流程。"), emptyPane_);
+        instruction_->setAlignment(Qt::AlignCenter);
+        instruction_->setWordWrap(true);
+        instruction_->setProperty("role", QStringLiteral("muted"));
+        prompt->addWidget(instruction_);
+        prompt->addStretch(5);
+        body->addWidget(emptyPane_, 1);
         status_ = new QLabel(this);
         status_->setObjectName(QStringLiteral("project_media_status"));
         status_->setWordWrap(true);
+        status_->setProperty("role", QStringLiteral("muted"));
         status_->setProperty(general_settings::translationDataProperty, true);
         status_->setMinimumWidth(0);
         status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -770,14 +791,31 @@ protected:
     }
     void dragEnterEvent(QDragEnterEvent* event) override {
         if (event->mimeData()->hasUrls()) for (const auto& url : event->mimeData()->urls())
-            if (url.isLocalFile() && !extensionKind(url.toLocalFile()).isEmpty()) { event->acceptProposedAction(); return; }
+            if (url.isLocalFile() && !extensionKind(url.toLocalFile()).isEmpty()) {
+                setDragActive(true);
+                event->acceptProposedAction();
+                return;
+            }
+    }
+    void dragLeaveEvent(QDragLeaveEvent* event) override {
+        setDragActive(false);
+        QWidget::dragLeaveEvent(event);
     }
     void dropEvent(QDropEvent* event) override {
+        setDragActive(false);
         QStringList paths;
         for (const auto& url : event->mimeData()->urls()) if (url.isLocalFile()) paths << url.toLocalFile();
         if (importFiles(paths)) event->acceptProposedAction();
     }
 private:
+    void setDragActive(bool active) {
+        for (QWidget* target : {emptyPane_, static_cast<QWidget*>(list_)}) {
+            target->setProperty("dragActive", active);
+            target->style()->unpolish(target);
+            target->style()->polish(target);
+            target->update();
+        }
+    }
     static constexpr int idRole = Qt::UserRole + 3;
     QString currentId() const {
         const auto* item = list_->currentItem();
@@ -1220,7 +1258,11 @@ private:
             item->setData(project_media::metadataRole, QJsonDocument(record.metadata).toJson(QJsonDocument::Compact));
             item->setData(idRole, record.id);
             item->setToolTip(record.path + QLatin1Char('\n') + state);
-            item->setIcon(style()->standardIcon(record.state == QStringLiteral("failed") ? QStyle::SP_MessageBoxWarning : QStyle::SP_FileIcon));
+            const auto kind = mediaKind(record);
+            item->setIcon(theme::icon(record.state == QStringLiteral("failed") ? theme::Icon::Warning :
+                                      record.state == QStringLiteral("pending") ? theme::Icon::Clock :
+                                      kind == QStringLiteral("audio") ? theme::Icon::Audio :
+                                      kind == QStringLiteral("image") ? theme::Icon::Image : theme::Icon::Video));
             item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
             item->setCheckState(selected_.contains(record.id) ? Qt::Checked : Qt::Unchecked);
             item->setSelected(selected_.contains(record.id));
@@ -1239,9 +1281,13 @@ private:
             list_->item(i)->setHidden(!match);
             if (match) ++visible;
         }
-        empty_->setText(uiText(records_.empty() ? QStringLiteral("尚未添加媒体。点击“添加文件”或拖入本地媒体。") : QStringLiteral("没有匹配的媒体，请调整搜索或类型筛选。")));
+        empty_->setText(uiText(records_.empty() ? QStringLiteral("拖入视频、音频或图片") : QStringLiteral("没有匹配的媒体，请调整搜索或类型筛选。")));
         list_->setVisible(visible > 0);
-        empty_->setVisible(visible == 0);
+        emptyPane_->setVisible(visible == 0);
+        artwork_->setVisible(records_.empty());
+        instruction_->setVisible(records_.empty());
+        selectionTools_->setVisible(!records_.empty());
+        queueButton_->setVisible(!records_.empty());
         open_->setVisible(visible > 0 && static_cast<bool>(openEditor_));
         openQuick_->setVisible(visible > 0 && static_cast<bool>(openQuickEditor_));
         library_->setVisible(visible > 0 && static_cast<bool>(openLibrary_));
@@ -1264,6 +1310,7 @@ private:
         }
         if (storageFailed_) text += QStringLiteral("\n") + uiText(QStringLiteral("媒体记录保存失败，请检查设置目录的写入权限。"));
         status_->setText(text);
+        status_->setVisible(!records_.empty() || !notice_.source.isEmpty() || storageFailed_);
         setProperty("probeBusy", running_);
         setProperty("pendingCount", pending);
         setProperty("readyCount", ready);
@@ -1487,6 +1534,11 @@ private:
     QLineEdit* search_ = nullptr;
     QComboBox* filter_ = nullptr;
     QListWidget* list_ = nullptr;
+    QWidget* selectionTools_ = nullptr;
+    QPushButton* queueButton_ = nullptr;
+    QWidget* emptyPane_ = nullptr;
+    MediaArtwork* artwork_ = nullptr;
+    QLabel* instruction_ = nullptr;
     QLabel* empty_ = nullptr;
     QLabel* status_ = nullptr;
     QPushButton* retry_ = nullptr;

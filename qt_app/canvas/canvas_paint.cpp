@@ -7,6 +7,36 @@
 #include <cmath>
 
 namespace ffmpegpp::canvas {
+namespace {
+// A 14-unit glyph makes the media type legible without relying on port colour.
+// Draw directly in world coordinates so lines stay sharp at fractional zoom.
+void paintMediaGlyph(QPainter& painter, QPointF origin, std::optional<model::MediaType> type, QColor color) {
+    painter.save();
+    painter.translate(origin);
+    painter.setPen(QPen(color, 1.35, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.setBrush(Qt::NoBrush);
+    if (type == model::MediaType::video) {
+        painter.drawRoundedRect(QRectF(0.75, 2, 12.5, 10), 2, 2);
+        const QPointF play[] = {{5.5, 4.5}, {9.5, 7}, {5.5, 9.5}};
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(color);
+        painter.drawPolygon(play, 3);
+    } else if (type == model::MediaType::audio) {
+        const QLineF bars[] = {{1, 6, 1, 8}, {4, 3, 4, 11}, {7, 1, 7, 13}, {10, 4, 10, 10}, {13, 6, 13, 8}};
+        painter.drawLines(bars, 5);
+    } else if (type == model::MediaType::image) {
+        painter.drawRoundedRect(QRectF(0.75, 1.5, 12.5, 11), 2, 2);
+        painter.drawPoint(QPointF(4, 4.5));
+        const QPointF peaks[] = {{1, 10.5}, {4.5, 7.5}, {6.5, 9}, {10, 5.5}, {13, 8.5}};
+        painter.drawPolyline(peaks, 5);
+    } else {
+        painter.drawRoundedRect(QRectF(1, 4.5, 12, 8), 2, 2);
+        painter.drawLine(QPointF(3, 1.5), QPointF(11, 1.5));
+    }
+    painter.restore();
+}
+} // namespace
+
 void CanvasView::paintGrid(QPainter& painter) const {
     painter.save();
     painter.resetTransform();
@@ -71,17 +101,30 @@ void CanvasView::paintEvent(QPaintEvent* event) {
         painter.setFont(titleFont_);
         painter.drawStaticText(area.topLeft() + QPointF(10, 6), block.title);
     }
+    // A narrow gap at crossings separates the upper cable from the lower one.
+    // Keep the media colour and control dashes visible inside the selection.
+    const auto cableWidth = (std::max)(2.0, 1.25 / zoom());
+    // On dense graphs, avoid a second stroke for every edge. The selected
+    // cable always gets the separating gap, even at overview zoom.
+    const bool showGaps = zoom() >= 0.6 && edges_.size() <= 128;
+    const QPen gap(bg.page, cableWidth + 2 / zoom());
+    const QPen highlight(style::accent(backgroundMode_), cableWidth + 5 / zoom());
+    // Flat ends keep control dashes separate at low zoom without stroking
+    // a rounded join at every dash along very long control paths.
+    const QPen control(style::onCanvas(style::controlPort, backgroundMode_), cableWidth, Qt::DashLine, Qt::FlatCap);
+    painter.setBrush(Qt::NoBrush);
     for (const auto& edge : edges_) {
         if (edge.hidden || !visible.intersects(edge.bounds)) continue;
         const bool selected = edge.id == selectedConnection_;
-        painter.setBrush(Qt::NoBrush);
         if (selected) {
-            painter.setPen(QPen(style::accent(backgroundMode_), (std::max)(6.0, 5 / zoom()),
-                                edge.control ? Qt::DashLine : Qt::SolidLine));
+            painter.setPen(highlight);
             painter.drawPath(edge.path);
         }
-        painter.setPen(QPen(selected ? bg.page : style::onCanvas(edge.color, backgroundMode_), selected ? 3 : 2,
-                            edge.control ? Qt::DashLine : Qt::SolidLine));
+        if (selected || showGaps) {
+            painter.setPen(gap);
+            painter.drawPath(edge.path);
+        }
+        painter.setPen(edge.control ? control : QPen(style::onCanvas(edge.color, backgroundMode_), cableWidth));
         painter.drawPath(edge.path);
     }
     for (const auto& node : nodes_) {
@@ -101,7 +144,7 @@ void CanvasView::paintEvent(QPaintEvent* event) {
         painter.drawRoundedRect(body, 8, 8);
         painter.setPen(Qt::NoPen);
         painter.setBrush(node.color);
-        painter.drawRoundedRect(QRectF(body.left() + 1, body.top() + 9, 3, body.height() - 18), 1.5, 1.5);
+        painter.drawRoundedRect(QRectF(body.left() + 3, body.top() + 9, 2.5, body.height() - 18), 1.25, 1.25);
         // Dense overview graphs keep their cards and ports without tiny labels.
         // Small graphs retain a screen-sized title below each card.
         if (zoom() >= 0.6) {
@@ -109,17 +152,19 @@ void CanvasView::paintEvent(QPaintEvent* event) {
             if (node.gate && node.gateType) {
                 paintGateSymbol(painter, node, QRectF(body.left() + 10, body.top() + 4, body.width() - 20, 38));
                 painter.setFont(badgeFont_);
-                painter.drawStaticText(body.topLeft() + QPointF(12, 44), node.title);
+                painter.drawStaticText(body.topLeft() + QPointF((body.width() - node.title.size().width()) / 2,
+                                                               50 - node.title.size().height() / 2), node.title);
             } else {
-                painter.setFont(titleFont_);
-                painter.drawStaticText(body.topLeft() + QPointF(12, node.gate ? 10 : 12), node.title);
-                const QPointF badgeOrigin = body.topLeft() + QPointF(12, node.gate ? 37 : 39);
-                painter.setPen(Qt::NoPen);
-                painter.setBrush(selected ? style::surface : style::raised);
-                painter.drawRoundedRect(QRectF(badgeOrigin, node.badge.size() + QSizeF(12, 6)), 4, 4);
+                painter.setFont(node.gate ? badgeFont_ : titleFont_);
+                painter.drawStaticText(body.topLeft() + QPointF(12, 22 - node.title.size().height() / 2), node.title);
+                auto badgeCenter = body.topLeft() + QPointF(12, node.gate ? 44 : 47);
+                if (!node.gate) {
+                    paintMediaGlyph(painter, badgeCenter - QPointF(0, 7), node.media, node.mediaColor);
+                    badgeCenter.rx() += 18;
+                }
                 painter.setFont(badgeFont_);
                 painter.setPen(node.mediaColor);
-                painter.drawStaticText(badgeOrigin + QPointF(6, 3), node.badge);
+                painter.drawStaticText(badgeCenter - QPointF(0, node.badge.size().height() / 2), node.badge);
             }
         } else if (nodes_.size() <= 24) {
             painter.save();
@@ -143,7 +188,9 @@ void CanvasView::paintEvent(QPaintEvent* event) {
     }
     if (gesture_ == Gesture::wire) {
         painter.setBrush(Qt::NoBrush);
-        painter.setPen(QPen(feedback_.isEmpty() ? style::accent(backgroundMode_) : style::onCanvas(style::controlPort, backgroundMode_), 2, Qt::DashLine));
+        painter.setPen(QPen(feedback_.isEmpty() ? theme::semanticColors(backgroundMode_).focus
+                                                : style::onCanvas(style::controlPort, backgroundMode_),
+                            cableWidth, Qt::DashLine, Qt::RoundCap));
         painter.drawPath(wirePath_);
     }
     if (gesture_ == Gesture::box) {

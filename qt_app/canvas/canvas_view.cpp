@@ -54,7 +54,8 @@ CanvasView::CanvasView(QWidget* parent) : QWidget(parent) {
     titleFont_.setPointSizeF(10.5);
     titleFont_.setWeight(QFont::DemiBold);
     badgeFont_ = font();
-    badgeFont_.setPointSizeF(8.5);
+    badgeFont_.setPointSizeF(9);
+    badgeFont_.setWeight(QFont::Medium);
     emptyTitleFont_ = titleFont_;
     emptyTitleFont_.setPointSizeF(14);
     refreshHints();
@@ -411,7 +412,8 @@ void CanvasView::refreshNodeText() {
         const char* key = node.gate ? "逻辑" : node.media == model::MediaType::audio ? "音频" :
                           node.media == model::MediaType::image ? "图片" : node.media == model::MediaType::video ? "视频" : "媒体";
         auto badge = badges.find(key);
-        if (badge == badges.end()) badge = badges.insert(key, cachedText(tr(key), badgeFont_, 126));
+        // Reserve 18 units for the media glyph and gap on the narrowest card.
+        if (badge == badges.end()) badge = badges.insert(key, cachedText(tr(key), badgeFont_, 108));
         node.badge = badge.value();
     }
 }

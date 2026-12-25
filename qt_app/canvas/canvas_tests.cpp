@@ -61,7 +61,10 @@ bool containsColor(const QImage& image, const QColor& color) {
 }
 QColor blendOver(const QColor& foreground, const QColor& background) {
     const int alpha = foreground.alpha();
-    const auto channel = [alpha](int front, int back) { return (front * alpha + back * (255 - alpha) + 127) / 255; };
+    // Format_ARGB32_Premultiplied rounds each contribution before adding it.
+    const auto channel = [alpha](int front, int back) {
+        return (front * alpha + 127) / 255 + (back * (255 - alpha) + 127) / 255;
+    };
     return {channel(foreground.red(), background.red()), channel(foreground.green(), background.green()),
             channel(foreground.blue(), background.blue())};
 }
@@ -452,6 +455,15 @@ private slots:
             canvas.render(&frame);
             return frame;
         };
+        // Media badges and logic symbols always sit on dark cards. They must
+        // remain readable even on the lighter selected surface.
+        for (const auto& card : {canvas::style::surface, canvas::style::raised}) {
+            QVERIFY(contrastRatio(canvas::style::foreground, card) >= 4.5);
+            QVERIFY(contrastRatio(canvas::style::logic, card) >= 4.5);
+            QVERIFY(contrastRatio(canvas::style::mediaPort(std::nullopt), card) >= 4.5);
+            for (auto type : {model::MediaType::video, model::MediaType::audio, model::MediaType::image})
+                QVERIFY(contrastRatio(canvas::style::mediaPort(type), card) >= 4.5);
+        }
         for (const auto mode : {theme::Mode::black, theme::Mode::gray, theme::Mode::light}) {
             const auto& semantic = theme::semanticColors(mode);
             QCOMPARE(canvas::style::accent(mode), semantic.accent);
@@ -459,6 +471,22 @@ private slots:
             QVERIFY(semantic.accent.blue() > semantic.accent.red());
             QVERIFY(semantic.accent.blue() > semantic.accent.green());
             QVERIFY(contrastRatio(semantic.accent, QColor(Qt::white)) >= 4.5);
+
+            const auto& bg = canvas::style::background(mode);
+            QVERIFY(contrastRatio(bg.page, bg.gridMinor) > 1.0);
+            QVERIFY(contrastRatio(bg.page, bg.gridMajor) > contrastRatio(bg.page, bg.gridMinor));
+            CanvasView connections;
+            connections.resize(640, 300);
+            connections.setMiniMapVisible(false);
+            connections.setBackgroundMode(mode);
+            connections.setGraph(sample());
+            const auto midpoint = (connections.portPosition({"start", "data_out", true, false}) +
+                                   connections.portPosition({"process", "data_in", false, false})) / 2;
+            const auto media = canvas::style::onCanvas(canvas::style::mediaPort(model::MediaType::video), mode);
+            QVERIFY(contrastRatio(media, bg.gridMajor) >= 3.0);
+            QCOMPARE(render(connections).pixelColor(midpoint.toPoint()).rgb(), media.rgb());
+            connections.setSelectedConnection("a");
+            QCOMPARE(render(connections).pixelColor(midpoint.toPoint()).rgb(), media.rgb());
 
             model::PipelineGraph selectedGraph;
             selectedGraph.nodes.emplace_back("accent-node", model::PipelineStepType::videoFilter, model::Json::object(), 80, 80);
@@ -501,8 +529,8 @@ private slots:
         // Pixel evidence for 40-unit thin grid and 160-unit major grid.
         const auto thin = image.pixelColor(40, 610);
         const auto major = image.pixelColor(160, 610);
-        QCOMPARE(image.pixelColor(40, 610), QColor(38, 38, 43));
-        QCOMPARE(image.pixelColor(160, 610), QColor(53, 53, 61));
+        QCOMPARE(thin, QColor(30, 37, 44));
+        QCOMPARE(major, QColor(42, 52, 64));
         QVERIFY(thin != image.pixelColor(41, 610));
         QVERIFY(major != thin);
         // Grid visibility is only a view preference, even with a transformed viewport.
@@ -534,7 +562,7 @@ private slots:
         int gridPixels = 0;
         for (int y = 0; y < hiddenGrid.height(); ++y) {
             for (int x = 0; x < hiddenGrid.width(); ++x) {
-                QCOMPARE(hiddenGrid.pixelColor(x, y), QColor(23, 23, 26));
+                QCOMPARE(hiddenGrid.pixelColor(x, y), QColor(21, 25, 31));
                 if (shownGrid.pixel(x, y) != hiddenGrid.pixel(x, y)) ++gridPixels;
             }
         }
@@ -567,8 +595,8 @@ private slots:
             const auto zoomed = view.grab().toImage();
             const int minorX = qRound(13 + scale * 40 * 3);
             const int majorX = qRound(13 + scale * 160);
-            QCOMPARE(zoomed.pixelColor(minorX, 580), QColor(38, 38, 43));
-            QCOMPARE(zoomed.pixelColor(majorX, 580), QColor(53, 53, 61));
+            QCOMPARE(zoomed.pixelColor(minorX, 580), thin);
+            QCOMPARE(zoomed.pixelColor(majorX, 580), major);
         }
         // A large finite pan must not expand grid iteration past the viewport.
         view.setViewport({{1.0e12, -1.0e12}, 1.0});

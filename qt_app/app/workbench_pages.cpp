@@ -38,6 +38,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QComboBox>
+#include <QResizeEvent>
 #include <QScrollBar>
 #include <QAbstractButton>
 #include <QLocale>
@@ -105,23 +106,33 @@ QLabel* label(const QString& text, QWidget* parent, const QString& objectName, b
     auto* result = new QLabel(text, parent);
     result->setObjectName(objectName);
     result->setTextFormat(Qt::PlainText);
-    result->setWordWrap(true);
     result->setMinimumWidth(0);
     result->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    // Word wrap enables height-for-width. Replacing the size policy afterwards
+    // would drop that flag and leave too little space for translated text.
+    result->setWordWrap(true);
     if (muted) result->setProperty("role", QStringLiteral("muted"));
     return result;
 }
 
-QVBoxLayout* pageBody(QScrollArea* page, const QString& title, const QString& detail) {
+QVBoxLayout* pageBody(QScrollArea* page, const QString& title, const QString& detail, QWidget* titleAction = nullptr) {
     page->setFrameShape(QFrame::NoFrame);
     page->setWidgetResizable(true);
     page->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto* content = new QWidget(page);
     content->setObjectName(QStringLiteral("workbench_page_content"));
     auto* layout = new QVBoxLayout(content);
-    layout->setContentsMargins(28, 28, 28, 28);
-    layout->setSpacing(20);
-    layout->addWidget(label(title, content, QStringLiteral("page_heading")));
+    layout->setContentsMargins(24, 24, 24, 24);
+    layout->setSpacing(12);
+    auto* heading = label(title, content, QStringLiteral("page_heading"));
+    if (titleAction) {
+        auto* row = new QHBoxLayout;
+        row->addWidget(heading, 1);
+        row->addWidget(titleAction);
+        layout->addLayout(row);
+    } else {
+        layout->addWidget(heading);
+    }
     layout->addWidget(label(detail, content, QStringLiteral("page_description"), true));
     page->setWidget(content);
     return layout;
@@ -298,8 +309,13 @@ public:
         : QScrollArea(parent), editor_(editor), openEditor_(std::move(openEditor)), returnToProject_(std::move(returnToProject)) {
         setObjectName(QStringLiteral("configuration_page"));
         setAccessibleName(QStringLiteral("配置库"));
+        if (returnToProject_) {
+            returnProject_ = button(QStringLiteral("返回项目"), theme::Icon::Projects, this, QStringLiteral("configuration_return_project"));
+            connect(returnProject_, &QPushButton::clicked, this, [this] { if (returnToProject_) returnToProject_(); });
+        }
         auto* body = pageBody(this, QStringLiteral("配置库"),
-                              QStringLiteral("打开已保存的图文档，继续最近的工作，或导入 FPPX 配置。"));
+                              QStringLiteral("打开已保存的图文档，继续最近的工作，或导入 FPPX 配置。"), returnProject_);
+        body->setSizeConstraint(QLayout::SetMinimumSize);
         status_ = label({}, body->parentWidget(), QStringLiteral("configuration_status"));
         status_->setAccessibleName(QStringLiteral("配置操作结果"));
         status_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
@@ -310,9 +326,25 @@ public:
         open_ = button(QStringLiteral("打开配置…"), theme::Icon::Open, actions->parentWidget(), QStringLiteral("configuration_open"), true);
         import_ = button(QStringLiteral("导入 FPPX…"), theme::Icon::Import, actions->parentWidget(), QStringLiteral("configuration_import"));
         restore_ = button(QStringLiteral("恢复上次草稿"), theme::Icon::Clock, actions->parentWidget(), QStringLiteral("configuration_restore_draft"));
-        actions->addWidget(open_);
-        actions->addWidget(import_);
-        actions->addWidget(restore_);
+        // Let the final command wrap below the leading pair when the translated
+        // labels no longer fit. The scroll area accounts for the extra row.
+        const auto actionRow = [](QVBoxLayout* section, QPushButton* first, QPushButton* second, QPushButton* last) {
+            auto* row = new QFormLayout;
+            row->setRowWrapPolicy(QFormLayout::WrapLongRows);
+            row->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+            row->setSpacing(8);
+            auto* left = new QHBoxLayout;
+            left->setSpacing(8);
+            left->addWidget(first);
+            left->addWidget(second);
+            auto* right = new QHBoxLayout;
+            right->addStretch();
+            right->addWidget(last);
+            row->setLayout(0, QFormLayout::LabelRole, left);
+            row->setLayout(0, QFormLayout::FieldRole, right);
+            section->addLayout(row);
+        };
+        actionRow(actions, open_, import_, restore_);
 
         auto* templates = panel(body, QStringLiteral("configuration_templates_panel"), QStringLiteral("可复用的流程模板"),
                                 QStringLiteral("把当前节点图另存为命名模板。模板不包含素材路径，可复制后重复使用；应用到项目会写回当前素材的独立方案。"));
@@ -336,19 +368,10 @@ public:
         templateEmpty_ = label(QStringLiteral("还没有命名模板。填写名称并保存当前流程。"), templates->parentWidget(), QStringLiteral("configuration_templates_empty"), true);
         templates->addWidget(templateEmpty_);
         templates->addWidget(templates_);
-        auto* templateActions = new QGridLayout;
         copyTemplate_ = button(QStringLiteral("复制选中模板"), theme::Icon::Copy, templates->parentWidget(), QStringLiteral("configuration_template_duplicate"));
-        applyTemplate_ = button(QStringLiteral("应用到当前图"), theme::Icon::Check, templates->parentWidget(), QStringLiteral("configuration_template_apply"), true);
         removeTemplate_ = button(QStringLiteral("删除模板"), theme::Icon::Trash, templates->parentWidget(), QStringLiteral("configuration_template_remove"));
-        templateActions->addWidget(copyTemplate_, 0, 0);
-        templateActions->addWidget(applyTemplate_, 0, 1);
-        templateActions->addWidget(removeTemplate_, 1, 0);
-        templates->addLayout(templateActions);
-        if (returnToProject_) {
-            returnProject_ = button(QStringLiteral("返回项目"), theme::Icon::Projects, templates->parentWidget(), QStringLiteral("configuration_return_project"));
-            templateActions->addWidget(returnProject_, 1, 1);
-            connect(returnProject_, &QPushButton::clicked, this, [this] { if (returnToProject_) returnToProject_(); });
-        }
+        applyTemplate_ = button(QStringLiteral("应用到当前图"), theme::Icon::Check, templates->parentWidget(), QStringLiteral("configuration_template_apply"), true);
+        actionRow(templates, copyTemplate_, removeTemplate_, applyTemplate_);
         connect(saveTemplate_, &QPushButton::clicked, this, [this] { saveCurrentTemplate(); });
         connect(copyTemplate_, &QPushButton::clicked, this, [this] { duplicateSelectedTemplate(); });
         connect(removeTemplate_, &QPushButton::clicked, this, [this] { deleteSelectedTemplate(); });
@@ -442,8 +465,11 @@ private:
             if (entry.id == selectedId) templates_->setCurrentItem(item);
             if (!entry.valid) item->setData(Qt::AccessibleDescriptionRole, entry.error);
         }
-        templateEmpty_->setVisible(templateEntries_.isEmpty());
-        templates_->setVisible(!templateEntries_.isEmpty());
+        const bool hasTemplates = !templateEntries_.isEmpty();
+        templateEmpty_->setVisible(!hasTemplates);
+        templates_->setVisible(hasTemplates);
+        for (auto* action : {copyTemplate_, removeTemplate_, applyTemplate_})
+            action->setVisible(hasTemplates);
         updateTemplateAvailability();
     }
 
@@ -591,6 +617,7 @@ private:
         recentButtons_.clear();
         clearLayout(recentLayout_);
         const auto paths = recentDocuments();
+        count_->setVisible(!paths.isEmpty());
         setLocalizedText(count_, QStringLiteral("%1 / %2 个最近文档"), {QString::number(paths.size()), QString::number(kRecentLimit)});
         auto* parent = recentLayout_->parentWidget();
         if (paths.isEmpty()) {
@@ -814,6 +841,23 @@ QComboBox* appearanceChoice(QVBoxLayout* layout, const QString& name, const QStr
     return combo;
 }
 
+// The editor window and the embedded page have different amounts of space.
+// Re-evaluate only when crossing the breakpoint, preserving a manual toggle.
+class SettingsWrapper final : public QWidget {
+public:
+    using QWidget::QWidget;
+    std::function<void(bool)> setCollapsed;
+protected:
+    void resizeEvent(QResizeEvent* event) override {
+        QWidget::resizeEvent(event);
+        constexpr int compactWidth = 800;
+        const bool compact = event->size().width() < compactWidth;
+        if (!event->oldSize().isValid() || compact != (event->oldSize().width() < compactWidth)) {
+            if (setCollapsed) setCollapsed(compact || QSettings().value("ui/settingsSidebarCollapsed", false).toBool());
+        }
+    }
+};
+
 class SettingsPage final : public QScrollArea {
 public:
     SettingsPage(EditorWorkspace* editor, QWidget* parent, TaskQueue* queue) : QScrollArea(parent), editor_(editor) {
@@ -930,6 +974,15 @@ public:
         if (qApp) qApp->installEventFilter(this);
         refresh();
         filterSections();
+    }
+
+    void placeSearch(QVBoxLayout* sidebar) {
+        // Keep one live search field, including the current query and focus.
+        const bool focused = search_->hasFocus();
+        if (sidebar) sidebar->insertWidget(0, search_);
+        else body_->insertWidget(body_->indexOf(section_), search_);
+        search_->show();
+        if (focused) search_->setFocus();
     }
 
 protected:
@@ -1116,15 +1169,12 @@ QWidget* createConfigurationPage(EditorWorkspace* editor, QWidget* parent,
 }
 
 QWidget* createSettingsPage(EditorWorkspace* editor, QWidget* parent, TaskQueue* queue) {
-    // SettingsPage itself (object name "settings_page") is left completely
-    // unchanged so existing lookups and filtering keep working. The sidebar
-    // is the visible category selector; the page's section combo is hidden.
+    // The sidebar is the visible category selector. The page keeps the section model.
     auto* page = new SettingsPage(editor, nullptr, queue);
-    auto* search = page->findChild<QLineEdit*>(QStringLiteral("settings_search"));
     auto* section = page->findChild<QComboBox*>(QStringLiteral("settings_section"));
     auto* heading = page->findChild<QLabel*>(QStringLiteral("page_heading"));
 
-    auto* wrapper = new QWidget(parent);
+    auto* wrapper = new SettingsWrapper(parent);
     wrapper->setObjectName(QStringLiteral("settings_page_wrapper"));
     auto* layout = new QHBoxLayout(wrapper);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -1132,18 +1182,9 @@ QWidget* createSettingsPage(EditorWorkspace* editor, QWidget* parent, TaskQueue*
 
     auto* sidebar = new QWidget(wrapper);
     sidebar->setObjectName(QStringLiteral("settings_sidebar"));
-    sidebar->setFixedWidth(208);
     auto* sidebarLayout = new QVBoxLayout(sidebar);
     sidebarLayout->setContentsMargins(14, 20, 14, 14);
     sidebarLayout->setSpacing(10);
-
-    if (search) {
-        // Relocate the real search box (same object, same "settings_search"
-        // name and wiring) into the sidebar instead of hiding it and building
-        // a stand-in — keeps it visible and normally laid out everywhere
-        // that already depends on its geometry.
-        sidebarLayout->addWidget(search);
-    }
 
     auto* categories = new QListWidget(sidebar);
     categories->setObjectName(QStringLiteral("settings_categories"));
@@ -1191,26 +1232,31 @@ QWidget* createSettingsPage(EditorWorkspace* editor, QWidget* parent, TaskQueue*
         if (heading) heading->setText(section->currentText());
     }
 
-    constexpr int kSidebarExpandedWidth = 208;
-    constexpr int kSidebarCollapsedWidth = 64;
-    const auto applyCollapsed = [=](bool collapsed) {
+    constexpr int kSidebarExpandedWidth = 224;
+    constexpr int kSidebarCollapsedWidth = 72;
+    wrapper->setCollapsed = [=](bool collapsed) {
+        if (sidebar->property("collapsed").isValid() && sidebar->property("collapsed").toBool() == collapsed) return;
         sidebar->setFixedWidth(collapsed ? kSidebarCollapsedWidth : kSidebarExpandedWidth);
         sidebar->setProperty("collapsed", collapsed);
-        if (search) search->setVisible(!collapsed);
+        sidebarLayout->setContentsMargins(collapsed ? 10 : 14, 20, collapsed ? 10 : 14, 14);
+        page->placeSearch(collapsed ? nullptr : sidebarLayout);
         for (int row = 0; row < categories->count(); ++row) {
             auto* item = categories->item(row);
-            item->setText(collapsed ? QString() : localize(item->data(Qt::UserRole + 1).toString()));
+            const auto text = localize(item->data(Qt::UserRole + 1).toString());
+            item->setText(collapsed ? QString() : text);
+            item->setData(Qt::AccessibleTextRole, text);
+            item->setSizeHint(QSize(collapsed ? 44 : 172, 40));
             item->setTextAlignment(collapsed ? Qt::AlignCenter : (Qt::AlignLeft | Qt::AlignVCenter));
         }
-        collapseButton->setText(collapsed ? QString() : QStringLiteral("收起侧边栏"));
+        collapseButton->setText(collapsed ? QString() : localize(QStringLiteral("收起侧边栏")));
         collapseButton->setToolTip(localize(collapsed ? QStringLiteral("展开侧边栏") : QStringLiteral("收起侧边栏")));
         collapseButton->setAccessibleName(localize(collapsed ? QStringLiteral("展开侧边栏") : QStringLiteral("收起侧边栏")));
     };
-    applyCollapsed(QSettings().value(QStringLiteral("ui/settingsSidebarCollapsed"), false).toBool());
-    QObject::connect(collapseButton, &QPushButton::clicked, sidebar, [sidebar, applyCollapsed] {
+    wrapper->setCollapsed(QSettings().value(QStringLiteral("ui/settingsSidebarCollapsed"), false).toBool());
+    QObject::connect(collapseButton, &QPushButton::clicked, sidebar, [sidebar, wrapper] {
         const bool next = !sidebar->property("collapsed").toBool();
         QSettings().setValue(QStringLiteral("ui/settingsSidebarCollapsed"), next);
-        applyCollapsed(next);
+        wrapper->setCollapsed(next);
     });
 
     layout->addWidget(sidebar);
@@ -1225,6 +1271,8 @@ QWidget* createLogPage(EditorWorkspace* editor, QWidget* parent, std::function<v
 const QHash<QString, QString>& shellTranslations() {
     static const QHash<QString, QString> entries{
         {QStringLiteral("导航(&N)"), QStringLiteral("&Navigate")},
+        {QStringLiteral("展开侧边栏"), QStringLiteral("Expand sidebar")},
+        {QStringLiteral("收起侧边栏"), QStringLiteral("Collapse sidebar")},
         {QStringLiteral("日志"), QStringLiteral("Logs")},
         {QStringLiteral("媒体项目"), QStringLiteral("Media projects")},
         {QStringLiteral("加入队列"), QStringLiteral("Add to queue")},

@@ -11,6 +11,9 @@
 #include <QAction>
 #include <QComboBox>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDragLeaveEvent>
+#include <QMimeData>
 #include <QFileDialog>
 #include <QJsonDocument>
 #include <QLabel>
@@ -1301,17 +1304,36 @@ private slots:
         const auto* queueHint = tasks->findChild<QLabel*>("task_queue_empty");
         QVERIFY(mediaHint && !mediaHint->visibleRegion().isEmpty());
         QVERIFY(queueHint && !queueHint->visibleRegion().isEmpty());
-        const auto* table = tasks->findChild<QTableWidget*>("task_queue_table");
+        auto* table = tasks->findChild<QTableWidget*>("task_queue_table");
         const auto* summary = tasks->findChild<QLabel*>("task_queue_summary");
-        QVERIFY(table && summary);
+        const auto* selection = tasks->findChild<QLabel*>("task_queue_selection_summary");
+        const auto* tip = tasks->findChild<QLabel*>("task_queue_empty_hint");
+        auto* search = tasks->findChild<QLineEdit*>("task_queue_search");
+        QVERIFY(table && summary && selection && tip && search);
+        QVERIFY(selection->isHidden() && tip->isVisible());
         const auto graph = graphFromQuickSequence(volume(0)).graph.value();
         const auto file = QStringLiteral("状态 %1.wav");
         const auto ids = queue.enqueueGraph(graph, files.filePath(file));
         QCOMPARE(ids.size(), 1);
         QCOMPARE(table->rowCount(), 1);
         QVERIFY(queueHint->isHidden() && table->isVisible());
+        table->selectRow(0);
+        QVERIFY(selection->isVisible() && !tip->isVisible());
         for (int round = 0; round < 2; ++round) {
+            const QSize requested = round == 0 ? QSize(688, 431) : QSize(1120, 620);
+            tasks->resize(requested);
             QVERIFY(applyApplicationLanguage("en"));
+            QCoreApplication::processEvents();
+            QCOMPARE(tasks->size(), requested);
+            QCOMPARE(selection->property("selectedCount").toInt(), 1);
+            for (auto name : {"task_queue_enqueue", "task_queue_start", "task_queue_stop", "task_queue_clear",
+                              "task_queue_cancel", "task_queue_retry", "task_queue_remove", "task_queue_open_output"}) {
+                auto* action = tasks->findChild<QPushButton*>(QLatin1String(name));
+                QVERIFY2(action && action->isVisible(), name);
+                QVERIFY2(action->width() >= action->minimumSizeHint().width(), name);
+                const int left = action->mapTo(tasks.get(), QPoint()).x();
+                QVERIFY2(left >= 0 && left + action->width() <= requested.width(), name);
+            }
             QCOMPARE(table->horizontalHeaderItem(1)->text(), QStringLiteral("Status / stage"));
             QCOMPARE(table->item(0, 1)->text(), QStringLiteral("Pending"));
             QCOMPARE(table->item(0, 0)->text(), file);
@@ -1321,8 +1343,51 @@ private slots:
             QCOMPARE(table->item(0, 1)->text(), QStringLiteral("等待开始"));
             QCOMPARE(table->item(0, 0)->text(), file);
         }
+        search->setText(QStringLiteral("no-such-queue-entry"));
+        QVERIFY(queueHint->isVisible() && !tip->isVisible() && !selection->isVisible());
+        search->clear();
+        QVERIFY(table->isVisible() && selection->isVisible());
         QVERIFY(queue.removeTask(ids.first()));
         QVERIFY(!queueHint->isHidden() && table->isHidden());
+        QVERIFY(selection->isHidden() && tip->isVisible());
+    }
+    void projectImportAndFilterStates() {
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        std::unique_ptr<QWidget> page(createProjectWorkflowPage(nullptr, nullptr, {}, nullptr, {}));
+        page->resize(688, 431);
+        page->show();
+        auto* prompt = page->findChild<QWidget*>("project_media_drop");
+        auto* captions = page->findChild<QLabel*>("project_media_empty");
+        auto* list = page->findChild<QListWidget*>("project_media_list");
+        auto* search = page->findChild<QLineEdit*>("project_media_search");
+        auto* shortcut = page->findChild<QAction*>("project_search");
+        auto* selectAll = page->findChild<QPushButton*>("project_select_all_button");
+        QVERIFY(prompt && captions && list && search && shortcut && selectAll);
+        QVERIFY(search->actions().contains(shortcut));
+        QVERIFY(prompt->isVisible() && !selectAll->isVisible());
+        QVERIFY(applyApplicationLanguage("en"));
+        QVERIFY(captions->text().contains("Drop"));
+        QFile file(files.filePath("example.mp4"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.close();
+        QMimeData mime;
+        mime.setUrls({QUrl::fromLocalFile(file.fileName())});
+        QDragEnterEvent enter(QPoint(60, 100), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(page.get(), &enter);
+        QVERIFY(enter.isAccepted() && prompt->property("dragActive").toBool());
+        QDragLeaveEvent leave;
+        QCoreApplication::sendEvent(page.get(), &leave);
+        QVERIFY(!prompt->property("dragActive").toBool());
+        QCOMPARE(importProjectMediaFiles(page.get(), {file.fileName()}), 1);
+        QVERIFY(list->isVisible() && selectAll->isVisible() && !prompt->isVisible());
+        search->setText("no-match");
+        QVERIFY(prompt->isVisible() && !list->isVisible());
+        QVERIFY(!captions->text().contains("Drop"));
+        shortcut->trigger();
+        QCOMPARE(search->selectedText(), search->text());
+        search->clear();
+        QVERIFY(list->isVisible() && !prompt->isVisible());
     }
     void filePickerCancellationLeavesProjectUntouched() {
         EditorWorkspace editor;
