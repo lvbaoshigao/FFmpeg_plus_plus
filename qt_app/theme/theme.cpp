@@ -109,6 +109,19 @@ QListWidget#settings_categories::item:focus { border: 1px solid @focus; border-r
 QMenuBar { background: @surface; color: @text; padding: 3px 8px; border-bottom: 1px solid @rim; }
 QMenuBar::item { padding: 5px 10px; border-radius: 7px; }
 QMenuBar::item:selected { background: @raised; }
+QMenuBar#window_bar { padding: 0 0 0 7px; }
+QMenuBar#window_bar::item { padding: 6px 10px; margin: 3px 0; border-radius: 5px; }
+QMenuBar#window_bar::item:selected { background: @buttonHover; }
+QMenuBar#window_bar::item:pressed { background: @selected; }
+QMenuBar#window_bar QToolButton {
+    padding: 0; min-height: 36px; border: 1px solid transparent; border-radius: 0; background: transparent;
+}
+QMenuBar#window_bar QToolButton:hover { background: @buttonHover; }
+QMenuBar#window_bar QToolButton:pressed { background: @selected; }
+QMenuBar#window_bar QToolButton:focus { border-color: @focus; }
+QMenuBar#window_bar QToolButton#window_close:hover { background: #c42b35; }
+QMenuBar#window_bar QToolButton#window_close:pressed { background: #a81e2b; }
+QFrame#window_controls_divider { background: @outline; border: 0; }
 QMenu { background: @surface; color: @text; border: 1px solid @outline; padding: 6px; }
 QMenu::item { padding: 7px 28px 7px 12px; border-radius: 7px; }
 QMenu::item:selected { background: @selected; color: @text; }
@@ -143,13 +156,19 @@ QLineEdit QToolButton:hover, QLineEdit QToolButton:pressed, QLineEdit QToolButto
 QLineEdit:focus, QAbstractSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus, QTextEdit:focus { border-color: @focus; }
 QLineEdit:disabled, QAbstractSpinBox:disabled, QComboBox:disabled, QPlainTextEdit:disabled, QTextEdit:disabled { background: @surface; border-color: @rim; color: @disabled; }
 QWidget[invalid="true"] { border-color: @error; }
-QComboBox { padding-right: 26px; }
+QComboBox { padding-right: 28px; }
+QComboBox::drop-down { border: 0; width: 25px; subcontrol-origin: padding; subcontrol-position: top right; }
+QComboBox:hover { border-color: @muted; }
 QComboBox QAbstractItemView { background: @surface; color: @text; border: 1px solid @outline; selection-background-color: @selected; selection-color: @text; padding: 4px; }
 QAbstractItemView { background: @surface; alternate-background-color: @raised; color: @text; border: 1px solid @rim; border-radius: 10px; selection-background-color: @selected; selection-color: @text; }
 QAbstractItemView:focus { border-color: @focus; }
 QAbstractItemView::item { padding: 6px; }
 QAbstractItemView::item:hover { background: @raised; }
 QCheckBox { spacing: 9px; padding: 5px 0; }
+QCheckBox::indicator { width: 16px; height: 16px; }
+QCheckBox::indicator:unchecked { background: @well; border: 1px solid @disabled; border-radius: 4px; }
+QCheckBox::indicator:unchecked:hover, QCheckBox::indicator:unchecked:focus { border-color: @focus; background: @selected; }
+QCheckBox::indicator:unchecked:disabled { border-color: @rim; }
 QCheckBox:focus { color: @focus; }
 QCheckBox:disabled { color: @disabled; }
 QTabWidget::pane { border: 1px solid @rim; border-radius: 10px; background: transparent; }

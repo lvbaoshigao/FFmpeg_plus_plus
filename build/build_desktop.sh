@@ -20,16 +20,32 @@ if [ "$TARGET" = windows ]; then
   BUILD_DIR="$(cygpath -u "$BUILD_DIR")"
   STAGE="$(cygpath -u "$STAGE")"
   EVIDENCE="$(cygpath -u "$EVIDENCE")"
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    # Keep Ninja on the x64 toolset validated by setup_msvc.ps1. The plugin SDK
+    # independently locates the WASM tools via CLANG.
+    : "${FPPX_MSVC_COMPILER:?Run setup_msvc.ps1 before building on Windows}"
+    compiler="$(cygpath -m "$FPPX_MSVC_COMPILER")"
+    test -f "$compiler" || { echo "Missing MSVC compiler: $compiler" >&2; exit 1; }
+    export PATH="$(dirname "$(cygpath -u "$compiler")"):$PATH"
+    set -- "$@" "-DCMAKE_C_COMPILER=$compiler" "-DCMAKE_CXX_COMPILER=$compiler"
+  fi
 fi
 CONFIG="${FFMPEGPP_BUILD_TYPE:-Release}"
 PLUGINS="${FFMPEGPP_DESKTOP_PLUGINS:-ON}"
-cmake -S "$ROOT" -B "$BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE="$CONFIG"   -DFFMPEGPP_BUILD_BACKEND=ON -DFFMPEGPP_ENABLE_PLUGINS="$PLUGINS" -DBUILD_TESTING=ON   -DFFMPEGPP_RESUME_ARTIFACTS="$EVIDENCE" -DFFMPEGPP_T3_ARTIFACTS="$EVIDENCE/shell" "$@"
+printf '%s Qt desktop (%s, %s)\n' Configuring "$TARGET" "$CONFIG"
+cmake -S "$ROOT" -B "$BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE="$CONFIG" \
+  -DFFMPEGPP_BUILD_BACKEND=ON -DFFMPEGPP_ENABLE_PLUGINS="$PLUGINS" \
+  -DBUILD_TESTING=ON -DFFMPEGPP_BUILD_TESTS=ON \
+  -DFFMPEGPP_RESUME_ARTIFACTS="$EVIDENCE" -DFFMPEGPP_T3_ARTIFACTS="$EVIDENCE/shell" "$@"
+printf '%s Qt desktop (%s, %s)\n' Building "$TARGET" "$CONFIG"
 cmake --build "$BUILD_DIR" --config "$CONFIG" --parallel 2
 if [ "$TARGET" = windows ]; then
   # Backend regression executables are in server_cpp/tests; Windows has no RPATH.
   export PATH="$BUILD_DIR/server_cpp:$PATH"
 fi
-ctest --test-dir "$BUILD_DIR" -C "$CONFIG" --output-on-failure
+printf '%s Qt desktop (%s, %s)\n' Testing "$TARGET" "$CONFIG"
+ctest --test-dir "$BUILD_DIR" -C "$CONFIG" --output-on-failure --no-tests=error
+printf '%s Qt desktop (%s, %s)\n' Installing "$TARGET" "$CONFIG"
 cmake --install "$BUILD_DIR" --config "$CONFIG" --prefix "$STAGE"
 case "$TARGET" in
   linux)
@@ -38,9 +54,20 @@ case "$TARGET" in
     ;;
   windows)
     DEPLOY_MODE=--release
-    if [ "$CONFIG" = Debug ]; then DEPLOY_MODE=--debug; fi
+    PLATFORM_PLUGIN=qwindows.dll
+    if [ "$CONFIG" = Debug ]; then
+      DEPLOY_MODE=--debug
+      PLATFORM_PLUGIN=qwindowsd.dll
+    fi
     windeployqt "$DEPLOY_MODE" --no-translations --dir "$STAGE/bin" "$STAGE/bin/ffmpegpp_qt.exe"
-    "$STAGE/bin/ffmpegpp_qt.exe" --backend-check
+    test -s "$STAGE/bin/platforms/$PLATFORM_PLUGIN" || { echo "Missing $PLATFORM_PLUGIN in staged application" >&2; exit 1; }
+    WINDOWS_DIR="$(cygpath -u "${SYSTEMROOT:-C:/Windows}")"
+    # An inherited build or Qt SDK path can hide a missing runtime in the installer.
+    for option in --backend-check --smoke-exit; do
+      env -u FFMPEGPP_LIB -u QT_PLUGIN_PATH -u QT_QPA_PLATFORM_PLUGIN_PATH \
+        PATH="$STAGE/bin:$WINDOWS_DIR/System32:$WINDOWS_DIR" QT_QPA_PLATFORM=windows \
+        "$STAGE/bin/ffmpegpp_qt.exe" "$option"
+    done
     ;;
   macos)
     APP="$STAGE/FFmpeg++.app"
@@ -54,12 +81,13 @@ case "$TARGET" in
     install_name_tool -add_rpath "$STAGE/lib/ffmpegpp" "$APP/Contents/MacOS/ffmpegpp_qt"
     install_name_tool -add_rpath "$(qmake -query QT_INSTALL_LIBS)" "$APP/Contents/MacOS/ffmpegpp_qt"
     macdeployqt "$APP" -always-overwrite -libpath="$STAGE/lib/ffmpegpp" -codesign=-
+    test -s "$APP/Contents/PlugIns/platforms/libqcocoa.dylib" || { echo 'Missing Cocoa platform plugin in application bundle' >&2; exit 1; }
     plutil -lint "$APP/Contents/Info.plist"
     codesign --verify --deep --strict "$APP"
     # Check the deployed app without Qt or backend paths inherited from CI.
     for option in --backend-check --smoke-exit; do
       env -u FFMPEGPP_LIB -u DYLD_LIBRARY_PATH -u DYLD_FRAMEWORK_PATH \
-        -u QT_PLUGIN_PATH -u QT_QPA_PLATFORM_PLUGIN_PATH QT_QPA_PLATFORM=offscreen \
+        -u QT_PLUGIN_PATH -u QT_QPA_PLATFORM_PLUGIN_PATH QT_QPA_PLATFORM=cocoa \
         "$APP/Contents/MacOS/ffmpegpp_qt" "$option"
     done
     ;;

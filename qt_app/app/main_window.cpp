@@ -1,4 +1,5 @@
 #include "main_window.h"
+#include "window_bar.h"
 #include "editor_window.h"
 #include "editor_workspace.h"
 #include "canvas_view.h"
@@ -38,6 +39,9 @@
 #include <QListWidget>
 #include <QLabel>
 #include <QMenuBar>
+#include <QMenu>
+#include <QMessageBox>
+#include <QShortcut>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QStylePainter>
@@ -164,7 +168,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     setWindowTitle(QStringLiteral("FFmpeg++"));
     setObjectName(QStringLiteral("ffmpegpp_main_window"));
     setWindowIcon(theme::appIcon());
-    menuBar()->hide();
     applySavedMotionPreference();
     resize(1180, 760);
     setMinimumSize(760, 500);
@@ -176,9 +179,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     createActions();
     createNavigation();
     createEditorRouter();
+    auto* caption = new WindowBar(this);
+    connect(caption, &WindowBar::settingsRequested, this, [this] { openSettingsWindow(); });
     aiDock_ = editorWindow_->findChild<QDockWidget*>(QStringLiteral("ai_chat_dock"));
     connect(editorWindow_, &EditorWindow::enqueueRequested, this, &MainWindow::enqueueEditorGraph);
     connect(editorWindow_, &EditorWindow::navigateRequested, this, &MainWindow::navigateTo);
+    connect(editorWindow_, &EditorWindow::settingsRequested, this, [this] { showSettingsFor(editorWindow_, {}); });
     connect(editorWindow_, &EditorWindow::enablePluginsRequested, this, [this] {
         QSettings settings;
         const auto root = QFileDialog::getExistingDirectory(editorWindow_, localize(QStringLiteral("选择已有插件安装根")),
@@ -265,6 +271,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     translateWidgetTree(this);
     updateEditingMode();
     navigateTo(0);
+    createMenus();
     navigationCollapsed_ = QSettings().value("ui/navigationCollapsed", false).toBool();
     updateNavigationWidth();
 }
@@ -297,6 +304,65 @@ void MainWindow::createActions() {
     connect(enqueue, &QAction::triggered, this, [this] {
         if (!quickEditorActive()) enqueueEditorGraph(editor());
     });
+}
+
+void MainWindow::createMenus() {
+    auto* file = menuBar()->addMenu(QStringLiteral("文件(&F)"));
+    file->setObjectName(QStringLiteral("shell_menu_file"));
+    const auto fileCommand = [this, file](int route, const QString& id, theme::Icon icon, const QString& title) {
+        // Pages can be evicted. Resolve the current page only after navigation.
+        auto* action = file->addAction(theme::icon(icon), title, this, [this, route, id] {
+            navigateTo(route);
+            if (auto* button = router_->currentWidget()->findChild<QPushButton*>(id)) button->click();
+        });
+        action->setObjectName(QStringLiteral("shell_") + id);
+    };
+    fileCommand(0, "project_media_import", theme::Icon::Plus, QStringLiteral("添加文件"));
+    fileCommand(2, "configuration_open", theme::Icon::Open, QStringLiteral("打开配置…"));
+    fileCommand(2, "configuration_import", theme::Icon::Import, QStringLiteral("导入 FPPX…"));
+    file->addSeparator();
+    file->addAction(QStringLiteral("退出"), this, &QWidget::close);
+
+    auto* edit = menuBar()->addMenu(QStringLiteral("编辑(&E)"));
+    edit->setObjectName(QStringLiteral("shell_menu_edit"));
+    auto* search = edit->addAction(theme::icon(theme::Icon::Search), QStringLiteral("搜索项目"), this, [this] {
+        navigateTo(0);
+        if (auto* action = router_->currentWidget()->findChild<QAction*>("project_search")) action->trigger();
+    });
+    search->setObjectName(QStringLiteral("shell_project_search"));
+    auto* separator = edit->addSeparator();
+    edit->addAction(theme::icon(theme::Icon::Settings), QStringLiteral("设置"), this, [this] { openSettingsWindow(); });
+    const auto refreshEdit = [this, edit, separator](int route) {
+        // Use the page's actions directly so enablement and selection text stay in sync.
+        for (auto* action : edit->actions())
+            if (action->parent() != edit) edit->removeAction(action);
+        if (route != 0) return;
+        for (const auto* id : {"project_select_all", "project_clear_all", "queue_add_all"}) {
+            if (auto* action = router_->currentWidget()->findChild<QAction*>(id)) edit->insertAction(separator, action);
+        }
+    };
+    connect(router_, &QStackedWidget::currentChanged, edit, refreshEdit);
+    refreshEdit(router_->currentIndex());
+
+    auto* view = menuBar()->addMenu(QStringLiteral("视图(&V)"));
+    view->setObjectName(QStringLiteral("shell_menu_view"));
+    for (int row = 0; row < navigation_->count(); ++row) {
+        auto* item = navigation_->item(row);
+        const int route = item->data(Qt::UserRole).toInt();
+        if (route == 5) continue;
+        view->addAction(item->icon(), item->data(Qt::UserRole + 1).toString(), this, [this, route] { navigateTo(route); });
+    }
+    view->addSeparator();
+    view->addAction(collapseNavigationAction_);
+
+    auto* help = menuBar()->addMenu(QStringLiteral("帮助(&H)"));
+    help->setObjectName(QStringLiteral("shell_menu_help"));
+    help->addAction(QStringLiteral("版本更新"), this, [this] { openSettingsWindow(QStringLiteral("updates")); });
+    help->addAction(theme::icon(theme::Icon::Info), QStringLiteral("关于 FFmpeg++"), this, [this] {
+        QMessageBox::about(this, localize(QStringLiteral("关于 FFmpeg++")),
+            localize(QStringLiteral("Qt 6 桌面节点编辑器\n创建处理流程，配置媒体参数，保存或交换 FPPX 方案。")));
+    });
+    translateWidgetTree(menuBar());
 }
 
 void MainWindow::createNavigation() {
@@ -349,22 +415,10 @@ void MainWindow::createNavigation() {
     addDestination(QStringLiteral("节点编辑器"), 4, theme::Icon::Node);
     addDestination(QStringLiteral("队列"), 1, theme::Icon::Queue);
     addDestination(QStringLiteral("配置库"), 2, theme::Icon::Library);
-    addDestination(QStringLiteral("设置"), 3, theme::Icon::Settings);
     addDestination(QStringLiteral("日志"), 6, theme::Icon::Info);
     connect(navigation_, &QListWidget::currentRowChanged, this, [this](int row) {
         if (row < 0) return;
         const int route = navigation_->item(row)->data(Qt::UserRole).toInt();
-        if (route == 3) {
-            openSettingsWindow();
-            const QSignalBlocker blocker(navigation_);
-            for (int previous = 0; previous < navigation_->count(); ++previous) {
-                if (navigation_->item(previous)->data(Qt::UserRole).toInt() == router_->currentIndex()) {
-                    navigation_->setCurrentRow(previous);
-                    break;
-                }
-            }
-            return;
-        }
         if (route == 4 && quickEditorActive()) openConfiguredEditor();
         else navigateTo(route);
     });
@@ -555,6 +609,7 @@ void MainWindow::navigateTo(int index) {
     ensureRoute(index);
     router_->setCurrentIndex(index);
     if (index == 4 && !quickEditorActive() && editorWindow_) {
+        editorWindow_->setWindowState(editorWindow_->windowState() & ~Qt::WindowMinimized);
         editorWindow_->show();
         editorWindow_->raise();
         editorWindow_->activateWindow();
@@ -605,6 +660,8 @@ void MainWindow::updateNavigationWidth() {
         row->setContentsMargins(compactNavigation_ ? margin : 4, 0, 0, compactNavigation_ ? 0 : 12);
     }
     findChild<QLabel*>("brand_name")->setVisible(!compactNavigation_);
+    if (auto* caption = qobject_cast<WindowBar*>(menuWidget()))
+        caption->setBrandVisible(!compactNavigation_ && !shortWindow);
     findChild<QLabel*>("navigation_section_label")->setVisible(!shortWindow && !compactNavigation_);
     findChild<QFrame*>("navigation_divider")->setVisible(!shortWindow);
     findChild<QLabel*>("navigation_footer")->setVisible(!shortWindow && !compactNavigation_);
@@ -673,16 +730,29 @@ void MainWindow::openQuickConfiguredEditor() {
 }
 
 void MainWindow::openSettingsWindow(const QString& section) {
+    showSettingsFor(this, section);
+}
+
+void MainWindow::showSettingsFor(QWidget* origin, const QString& section) {
+    settingsOrigin_ = origin;
     if (!settingsWindow_) {
-        auto* window = new QWidget(this, Qt::Window);
+        auto* window = new QMainWindow(this, Qt::Window);
         window->setObjectName(QStringLiteral("settings_window"));
         window->setWindowTitle(QStringLiteral("FFmpeg++ - %1").arg(localize(QStringLiteral("设置"))));
         window->setWindowIcon(theme::appIcon());
         window->resize(880, 680);
         window->setMinimumSize(640, 480);
-        auto* layout = new QVBoxLayout(window);
-        layout->setContentsMargins(0, 0, 0, 0);
-        layout->addWidget(createSettingsPage(editor_, window, taskQueue_));
+        window->setCentralWidget(createSettingsPage(editor_, window, taskQueue_));
+        auto* caption = new WindowBar(window, WindowBar::Mode::Settings);
+        auto* escape = new QShortcut(QKeySequence(Qt::Key_Escape), window);
+        connect(escape, &QShortcut::activated, caption, &WindowBar::backRequested);
+        connect(caption, &WindowBar::backRequested, this, [this] {
+            settingsWindow_->hide(); // Keep unsaved changes when returning to a document.
+            auto* target = settingsOrigin_->isVisible() ? settingsOrigin_ : this;
+            target->setWindowState(target->windowState() & ~Qt::WindowMinimized);
+            target->raise();
+            target->activateWindow();
+        });
         translateWidgetTree(window);
         settingsWindow_ = window;
     }
@@ -694,6 +764,7 @@ void MainWindow::openSettingsWindow(const QString& section) {
                 categories->setFocus(Qt::OtherFocusReason);
         }
     }
+    settingsWindow_->setWindowState(settingsWindow_->windowState() & ~Qt::WindowMinimized);
     settingsWindow_->show();
     settingsWindow_->raise();
     settingsWindow_->activateWindow();

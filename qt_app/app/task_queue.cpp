@@ -23,6 +23,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QMimeDatabase>
 #include <QPointer>
 #include <QPushButton>
 #include <QSaveFile>
@@ -55,6 +56,14 @@ namespace {
 using Json = model::Json;
 bool live(TaskStatus s) { return s == TaskStatus::running || s == TaskStatus::cancelling || s == TaskStatus::uncertain; }
 bool finished(TaskStatus s) { return s == TaskStatus::completed || s == TaskStatus::failed || s == TaskStatus::cancelled; }
+// Display-only history and unknown formats must never launch an associated application.
+bool canOpenMedia(const QueueTask& task) {
+    if (task.status != TaskStatus::completed || !task.executable) return false;
+    const QFileInfo output(task.plan.outputPath);
+    if (!output.isAbsolute() || output.isSymLink() || !output.isFile() || !output.isReadable()) return false;
+    const auto mime = QMimeDatabase().mimeTypeForFile(output, QMimeDatabase::MatchExtension).name();
+    return mime.startsWith("audio/") || mime.startsWith("video/") || mime.startsWith("image/");
+}
 QStringList uniqueTaskIds(const QStringList& ids) {
     QStringList unique;
     std::set<QString> seen;
@@ -312,17 +321,20 @@ public:
             const int selected = selection->property("selectedCount").toInt();
             selection->setText(selected == 0
                 ? ui(QStringLiteral("选择任务后可对适用项目执行操作"), QStringLiteral("Select tasks to see available actions"))
-                : ui(QStringLiteral("已选 %1 项 · 可取消 %2 · 可重试 %3 · 可移除 %4"),
-                     QStringLiteral("Selected %1 · cancel %2 · retry %3 · remove %4"))
-                    .arg(selected).arg(selection->property("cancelCount").toInt())
+                : ui(QStringLiteral("已选 %1 项 · 可开始 %2 · 可取消 %3 · 可重试 %4 · 可移除 %5"),
+                     QStringLiteral("Selected %1 · start %2 · cancel %3 · retry %4 · remove %5"))
+                    .arg(selected).arg(selection->property("startCount").toInt()).arg(selection->property("cancelCount").toInt())
                     .arg(selection->property("retryCount").toInt()).arg(selection->property("removeCount").toInt()));
         }
-        for (const auto& item : {qMakePair("task_queue_cancel", qMakePair(QStringLiteral("取消所选（%1）"), QStringLiteral("Cancel selected (%1)"))),
+        for (const auto& item : {qMakePair("task_queue_start_selected", qMakePair(QStringLiteral("开始所选（%1）"), QStringLiteral("Start selected (%1)"))),
+                                 qMakePair("task_queue_cancel", qMakePair(QStringLiteral("取消所选（%1）"), QStringLiteral("Cancel selected (%1)"))),
                                  qMakePair("task_queue_retry", qMakePair(QStringLiteral("重试所选（%1）"), QStringLiteral("Retry selected (%1)"))),
                                  qMakePair("task_queue_remove", qMakePair(QStringLiteral("移除所选（%1）"), QStringLiteral("Remove selected (%1)")))}) {
             if (auto* button = findChild<QPushButton*>(QLatin1String(item.first)))
                 button->setText(ui(item.second.first, item.second.second).arg(button->property("eligibleCount").toInt()));
         }
+        if (auto* file = findChild<QPushButton*>("task_queue_open_file"))
+            file->setText(ui(QStringLiteral("打开文件"), QStringLiteral("Open file")));
         if (auto* open = findChild<QPushButton*>("task_queue_open_output"))
             open->setText(ui(QStringLiteral("打开输出目录"), QStringLiteral("Open output folder")));
         empty->setText(table->rowCount() == 0
@@ -440,7 +452,7 @@ struct TaskQueue::Impl {
     std::shared_ptr<backend::CAbiBackend> backend;
     QVector<QueueTask> tasks;
     std::map<QString,Running> running;
-    // Only pending tasks selected by an explicit Start all can be dispatched.
+    // Only pending tasks included in a start request can be dispatched.
     std::set<QString> scheduled;
     TaskSettings settings = loadTaskSettings();
     QString historyPath;
@@ -608,7 +620,16 @@ QStringList TaskQueue::enqueueGraph(const model::PipelineGraph& graph, const QSt
     emit tasksChanged();
     emit message(QStringLiteral("已加入 %1 个任务").arg(ids.size())); return ids;
 }
+bool TaskQueue::canStartTask(const QueueTask& task) const {
+    return task.status == TaskStatus::pending && task.executable &&
+           (!impl_->scheduling || !impl_->scheduled.contains(task.id));
+}
 void TaskQueue::startAll() {
+    QStringList ids;
+    for (const auto& task : impl_->tasks) if (canStartTask(task)) ids.push_back(task.id);
+    startTasks(ids);
+}
+void TaskQueue::startTasks(const QStringList& ids) {
     const auto session = impl_->backend ? impl_->backend->sessionGeneration() : 0;
     bool uncertain = false;
     for (auto i=impl_->running.begin(); i!=impl_->running.end();) {
@@ -628,10 +649,21 @@ void TaskQueue::startAll() {
             ++i;
         }
     }
-    if (uncertain) { emit message(QStringLiteral("后端上次请求的终态尚未确认，请先恢复后端会话再启动队列")); return; }
+    if (uncertain) {
+        emit message(queueUiText(QStringLiteral("后端上次请求的终态尚未确认，请先恢复后端会话再启动队列"),
+                                 QStringLiteral("Restore the backend session before starting more tasks.")));
+        return;
+    }
+    // A stopped session may still have pending IDs. Only extend a currently active batch.
+    if (!impl_->scheduling) impl_->scheduled.clear();
+    const std::set<QString> requested(ids.cbegin(), ids.cend());
     for (const auto& task : impl_->tasks)
-        if (task.status == TaskStatus::pending && task.executable) impl_->scheduled.insert(task.id);
-    impl_->scheduling = true; schedule(); emit tasksChanged();
+        if (requested.contains(task.id) && canStartTask(task)) impl_->scheduled.insert(task.id);
+    if (!impl_->scheduled.empty()) {
+        impl_->scheduling = true;
+        schedule();
+    }
+    emit tasksChanged();
 }
 void TaskQueue::stopAll() {
     const bool wasScheduling = impl_->scheduling;
@@ -1036,12 +1068,16 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
     auto* selectionSummary = label({}, content, QStringLiteral("task_queue_selection_summary"));
     selectionSummary->setProperty("role", QStringLiteral("muted"));
     layout->addWidget(selectionSummary);
+    auto* startSelected = button(QStringLiteral("开始所选"), QStringLiteral("task_queue_start_selected"));
+    startSelected->setIcon(theme::icon(theme::Icon::Play));
     auto* cancel = button(QStringLiteral("取消所选"), QStringLiteral("task_queue_cancel"));
     auto* retry = button(QStringLiteral("重试所选"), QStringLiteral("task_queue_retry"));
     auto* remove = button(QStringLiteral("移除所选"), QStringLiteral("task_queue_remove"));
     auto* open = button(QStringLiteral("打开输出目录"), QStringLiteral("task_queue_open_output"));
     open->setIcon(theme::icon(theme::Icon::Open));
-    auto* selectedActions = queueBar(content, {cancel, retry}, {remove, open});
+    auto* openFile = button(QStringLiteral("打开文件"), QStringLiteral("task_queue_open_file"));
+    openFile->setIcon(theme::icon(theme::Icon::External));
+    auto* selectedActions = queueBar(content, {startSelected, cancel, retry}, {remove, open, openFile});
     layout->addWidget(selectedActions);
     auto* status = label({}, content, QStringLiteral("task_queue_status"));
     queueMessage(status, queue ? queue->lastError() : QStringLiteral("任务服务尚未就绪"));
@@ -1071,6 +1107,13 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
         }
         return matches;
     };
+    const auto selectedOutput = [queue](const QStringList& ids) -> const QueueTask* {
+        if (ids.size() != 1 || !queue) return nullptr;
+        const auto task = std::find_if(queue->tasks().cbegin(), queue->tasks().cend(),
+                                      [&](const QueueTask& item) { return item.id == ids.front(); });
+        return task != queue->tasks().cend() && task->status == TaskStatus::completed ? &*task : nullptr;
+    };
+    const auto canStart = [queue](const QueueTask& task) { return queue->canStartTask(task); };
     const auto canCancel = [](const QueueTask& task) {
         return task.status == TaskStatus::pending || task.status == TaskStatus::running;
     };
@@ -1086,30 +1129,30 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
         const auto cancellable = selectedMatching(canCancel);
         const auto retryable = selectedMatching(canRetry);
         const auto removable = selectedMatching(canRemove);
-        int openable = 0;
-        if (ids.size() == 1 && queue) {
-            const auto task = std::find_if(queue->tasks().cbegin(), queue->tasks().cend(),
-                                           [&](const QueueTask& item) { return item.id == ids.front(); });
-            openable = task != queue->tasks().cend() && task->status == TaskStatus::completed ? 1 : 0;
-        }
+        const auto* output = selectedOutput(ids);
+        const int startCount = static_cast<int>(selectedMatching(canStart).size());
         const int selectedCount = static_cast<int>(ids.size());
         const int cancelCount = static_cast<int>(cancellable.size());
         const int retryCount = static_cast<int>(retryable.size());
         const int removeCount = static_cast<int>(removable.size());
         selectionSummary->setProperty("selectedCount", selectedCount);
+        selectionSummary->setProperty("startCount", startCount);
         selectionSummary->setProperty("cancelCount", cancelCount);
         selectionSummary->setProperty("retryCount", retryCount);
         selectionSummary->setProperty("removeCount", removeCount);
         const auto setCountedAction = [](QPushButton* action, int count) {
             action->setProperty("eligibleCount", count);
         };
+        setCountedAction(startSelected, startCount);
+        startSelected->setEnabled(startCount > 0);
         setCountedAction(cancel, cancelCount);
         setCountedAction(retry, retryCount);
         setCountedAction(remove, removeCount);
         cancel->setEnabled(!cancellable.isEmpty());
         retry->setEnabled(!retryable.isEmpty());
         remove->setEnabled(!removable.isEmpty());
-        open->setEnabled(openable == 1);
+        open->setEnabled(output != nullptr);
+        openFile->setEnabled(output && canOpenMedia(*output));
         page->retranslate();
     };
     const auto refresh = [=] {
@@ -1174,7 +1217,7 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
         summary->setProperty("activeCount", queue->activeCount());
         summary->setProperty("concurrencyLimit", queue->concurrencyLimit());
         clear->setEnabled(std::ranges::any_of(queue->tasks(), [](const auto& task) { return finished(task.status); }));
-        start->setEnabled(pending > 0);
+        start->setEnabled(std::ranges::any_of(queue->tasks(), canStart));
         stop->setEnabled(queue->activeCount() > 0 || (queue->isScheduling() && pending > 0));
     };
     const auto confirm = [page](const QString& title, const QString& body) {
@@ -1200,6 +1243,7 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
         QObject::connect(queue, &TaskQueue::message, status, [status](const QString& text) { queueMessage(status, text); });
         QObject::connect(queue, &QObject::destroyed, page, [=] { page->setEnabled(false); });
         QObject::connect(start, &QPushButton::clicked, queue, &TaskQueue::startAll);
+        QObject::connect(startSelected, &QPushButton::clicked, page, [=] { queue->startTasks(selectedIds()); });
         QObject::connect(stop, &QPushButton::clicked, queue, &TaskQueue::stopAll);
         QObject::connect(clear, &QPushButton::clicked, page, [=] {
             QStringList ids;
@@ -1249,14 +1293,23 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
                         static_cast<int>(result.succeededIds.size()), static_cast<int>(result.skippedIds.size()),
                         static_cast<int>(result.failedIds.size()), result.error);
         });
-        QObject::connect(open, &QPushButton::clicked, page, [=] {
-            const auto ids = selectedIds();
-            if (ids.size() != 1) return;
-            const auto task = std::find_if(queue->tasks().cbegin(), queue->tasks().cend(),
-                                           [&](const QueueTask& item) { return item.id == ids.front(); });
-            if (task != queue->tasks().cend() && task->status == TaskStatus::completed)
-                QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(task->plan.outputPath).absolutePath()));
-        });
+        const auto openOutput = [=](bool folder) {
+            const auto* task = selectedOutput(selectedIds());
+            if (!task) return;
+            const QFileInfo file(task->plan.outputPath);
+            if (folder ? !file.absoluteDir().exists() : !canOpenMedia(*task)) {
+                queueMessage(status, queueUiText(QStringLiteral("输出已不可用，请检查文件位置。"),
+                                                 QStringLiteral("Output unavailable. Check the file location.")));
+                updateSelection();
+                return;
+            }
+            const auto path = folder ? file.absolutePath() : file.absoluteFilePath();
+            if (!QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
+                queueMessage(status, queueUiText(QStringLiteral("无法打开输出，请检查系统默认应用。"),
+                                                 QStringLiteral("Unable to open output. Check your default application.")));
+        };
+        QObject::connect(open, &QPushButton::clicked, page, [=] { openOutput(true); });
+        QObject::connect(openFile, &QPushButton::clicked, page, [=] { openOutput(false); });
         refresh();
     } else {
         table->hide();

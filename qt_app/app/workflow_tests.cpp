@@ -10,6 +10,7 @@
 
 #include <QAction>
 #include <QComboBox>
+#include <QDesktopServices>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDragLeaveEvent>
@@ -28,6 +29,7 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QUrl>
 #include <QtTest>
 #include <memory>
 
@@ -57,6 +59,14 @@ bool generateAudio(const QString& path, int seconds = 1) {
         QStringLiteral("sine=frequency=440:sample_rate=44100:duration=%1").arg(seconds), "-c:a", "pcm_s16le", path}) == 0;
 }
 }
+
+class OutputUrlRecorder final : public QObject {
+    Q_OBJECT
+public:
+    QList<QUrl> urls;
+public slots:
+    void record(const QUrl& url) { urls.append(url); }
+};
 
 class WorkflowTests final : public QObject {
     Q_OBJECT
@@ -744,6 +754,96 @@ private slots:
         QVERIFY(!task_detail::taskInputMediaTypeMatches(plan, Json{{"success", true}}));
     }
 
+    void startSelectedOnlyDispatchesVisiblePendingTasks() {
+        QTemporaryDir files;
+        const auto graph = graphFromQuickSequence(volume(0)).graph.value();
+        TaskQueue queue(std::make_shared<backend::CAbiBackend>(), files.filePath("queue.json"));
+        QVERIFY(queue.setSettings({1, false}));
+        for (const auto* name : {"hidden.wav", "take1.wav", "take2.wav", "take3.wav"})
+            QCOMPARE(queue.enqueueGraph(graph, files.filePath(name)).size(), 1);
+        QVERIFY(queue.cancelTask(queue.tasks().last().id));
+        queue.startTasks({});
+        queue.startTasks({QStringLiteral("missing"), queue.tasks().last().id});
+        QVERIFY(!queue.isScheduling());
+        std::unique_ptr<QWidget> page(createTaskQueuePage(&queue, nullptr));
+        auto* table = page->findChild<QTableWidget*>("task_queue_table");
+        auto* search = page->findChild<QLineEdit*>("task_queue_search");
+        auto* start = page->findChild<QPushButton*>("task_queue_start_selected");
+        QVERIFY(table && search && start);
+        QVERIFY(!start->isEnabled());
+        table->selectAll();
+        QCOMPARE(start->property("eligibleCount").toInt(), 3);
+        search->setText(QStringLiteral("take"));
+        QVERIFY(table->isRowHidden(0));
+        QCOMPARE(start->property("eligibleCount").toInt(), 2);
+        QSignalSpy finished(&queue, &TaskQueue::taskFinished);
+        start->click();
+        QVERIFY(!start->isEnabled());
+        QCOMPARE(queue.tasks().at(0).status, TaskStatus::pending);
+        QCOMPARE(queue.tasks().at(1).status, TaskStatus::running);
+        QCOMPARE(queue.tasks().at(2).status, TaskStatus::pending);
+        const auto id = queue.tasks().at(2).id;
+        queue.startTasks({id, id});
+        QTRY_VERIFY(!queue.isScheduling());
+        QCOMPARE(finished.size(), 2);
+        QCOMPARE(queue.tasks().at(0).status, TaskStatus::pending);
+        QCOMPARE(queue.tasks().at(1).status, TaskStatus::failed);
+        QCOMPARE(queue.tasks().at(2).status, TaskStatus::failed);
+        QCOMPARE(queue.tasks().at(3).status, TaskStatus::cancelled);
+    }
+    void completedOutputOpensOneVerifiedLocalFile() {
+        QTemporaryDir files;
+        const auto path = files.filePath("queue.json");
+        const auto graph = graphFromQuickSequence(volume(0)).graph.value();
+        const auto backend = std::make_shared<backend::CAbiBackend>();
+        {
+            TaskQueue queue(backend, path);
+            QCOMPARE(queue.enqueueGraph(graph, files.filePath("clip & 50%.wav")).size(), 1);
+            QCOMPARE(queue.enqueueGraph(graph, files.filePath("pending.wav")).size(), 1);
+        }
+        QFile history(path);
+        QVERIFY(history.open(QIODevice::ReadOnly));
+        auto saved = Json::parse(history.readAll().toStdString());
+        history.close();
+        saved["tasks"][0]["status"] = static_cast<int>(TaskStatus::completed);
+        QVERIFY(history.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        const auto bytes = QByteArray::fromStdString(saved.dump());
+        QCOMPARE(history.write(bytes), bytes.size());
+        history.close();
+        TaskQueue queue(backend, path);
+        QCOMPARE(queue.tasks().size(), 2);
+        QFile file(queue.tasks().first().plan.outputPath);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write("data"), 4);
+        file.close();
+        OutputUrlRecorder receiver;
+        QDesktopServices::setUrlHandler("file", &receiver, "record");
+        const auto cleanup = qScopeGuard([] { QDesktopServices::unsetUrlHandler("file"); });
+        std::unique_ptr<QWidget> page(createTaskQueuePage(&queue, nullptr));
+        auto* table = page->findChild<QTableWidget*>("task_queue_table");
+        auto* open = page->findChild<QPushButton*>("task_queue_open_file");
+        auto* folder = page->findChild<QPushButton*>("task_queue_open_output");
+        auto* status = page->findChild<QLabel*>("task_queue_status");
+        QVERIFY(table && open && folder && status);
+        table->selectRow(1);
+        QVERIFY(!open->isEnabled());
+        table->selectAll();
+        QVERIFY(!open->isEnabled());
+        table->clearSelection();
+        table->selectRow(0);
+        QVERIFY(open->isEnabled());
+        open->click();
+        folder->click();
+        QCOMPARE(receiver.urls.size(), 2);
+        QCOMPARE(receiver.urls.at(0), QUrl::fromLocalFile(file.fileName()));
+        QCOMPARE(receiver.urls.at(1), QUrl::fromLocalFile(QFileInfo(file).absolutePath()));
+        // The output can be removed between selection and activation.
+        QVERIFY(file.remove());
+        open->click();
+        QCOMPARE(receiver.urls.size(), 2);
+        QVERIFY(!open->isEnabled());
+        QVERIFY(status->text().contains(QStringLiteral("输出已不可用")));
+    }
     void startAllOnlyRunsExistingTasks() {
         QTemporaryDir files;
         const auto graph = graphFromQuickSequence(volume(0)).graph.value();
@@ -1327,7 +1427,8 @@ private slots:
             QCOMPARE(tasks->size(), requested);
             QCOMPARE(selection->property("selectedCount").toInt(), 1);
             for (auto name : {"task_queue_enqueue", "task_queue_start", "task_queue_stop", "task_queue_clear",
-                              "task_queue_cancel", "task_queue_retry", "task_queue_remove", "task_queue_open_output"}) {
+                              "task_queue_start_selected", "task_queue_cancel", "task_queue_retry", "task_queue_remove",
+                              "task_queue_open_output", "task_queue_open_file"}) {
                 auto* action = tasks->findChild<QPushButton*>(QLatin1String(name));
                 QVERIFY2(action && action->isVisible(), name);
                 QVERIFY2(action->width() >= action->minimumSizeHint().width(), name);

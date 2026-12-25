@@ -104,6 +104,8 @@ public:
     bool setSettings(const TaskSettings&, QString* error = nullptr);
     [[nodiscard]] QStringList enqueueCurrentSource(EditorWorkspace*, QString* error = nullptr);
     [[nodiscard]] QStringList enqueueGraph(const model::PipelineGraph&, const QString& inputPath, QString* error = nullptr);
+    [[nodiscard]] bool canStartTask(const QueueTask&) const;
+    void startTasks(const QStringList& ids);
     bool cancelTask(const QString& id);
     bool retryTask(const QString& id);
     bool removeTask(const QString& id); // Live tasks must settle before removal.

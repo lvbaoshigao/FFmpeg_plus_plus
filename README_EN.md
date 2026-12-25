@@ -8,13 +8,15 @@ English | [简体中文](README.md)
 
 The Qt application provides the graph canvas, node library, property panels, undo/redo commands, logic gates and blocks, JSON documents, FPPX import/export, automatic drafts, media probing, and validation of an existing local plugin installation. See the [editor parity matrix](qt_app/docs/parity-matrix.md) and [backend client API](qt_app/backend/API.md).
 
-Projects, queue, configuration library, settings, and the plugin page still contain placeholders. Quick configuration, task scheduling and execution, runtime progress and logs, the plugin marketplace, AI/MCP services, updates, and Android integration have not been ported. Static graph checks and output-path previews do not run media jobs. A shared native backend does not make the two applications functionally equivalent: `main` implements substantial execution and service logic in Dart.
+Import local media in Projects, save a workflow for each source, and add it to the queue. Start all waiting tasks or filter the list and choose Start selected. Select a completed task to open its media file or output folder. Execution supports single-source jobs with one or more outputs. Containers, logic blocks, plugin steps and pausing whole jobs remain unsupported.
+
+The workspace has File, Edit, View and Help menus. Use the gear next to the window controls to open Settings. Choose Back or press Esc to return to the workspace or editor.
 
 The existing [product manual](docs/index.md) also describes Flutter features. Use the parity matrix to determine which editor behavior is available in Qt.
 
 ## Build and run
 
-Install CMake 3.21+, Ninja, a C++20 compiler, and Qt 6.8+ with Core, Gui, Widgets, Test, and Concurrent. Linux also needs OpenGL/XKB development libraries. Default regression builds require Python 3, Node.js, a Clang toolchain with wasm32 support, and `wasm-ld`, even when the embedded plugin interpreter is disabled. Install `clang` and `lld` on Linux; use Homebrew LLVM on macOS. Put FFmpeg and ffprobe on PATH for media probing and real media regressions.
+Install CMake 3.21+, Ninja, a C++20 compiler, and Qt 6.8+ with Core, Gui, Widgets, Test, Network, Concurrent and the zlib development package. Linux also needs Qt DBus and OpenGL/XKB development libraries. Default regression builds require Python 3, Node.js, a Clang toolchain with wasm32 support, and `wasm-ld`, even when the embedded plugin interpreter is disabled. Install `clang` and `lld` on Linux; use Homebrew LLVM on macOS. Put FFmpeg and ffprobe on PATH for media probing and real media regressions.
 
 ```sh
 cmake -S . -B .qt-build/debug -G Ninja \

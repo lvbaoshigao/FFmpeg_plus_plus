@@ -1,5 +1,5 @@
 add_library(ffmpegpp_app STATIC main_window.cpp media_artwork.cpp editor_window.cpp editor_window.h editor_workspace.cpp editor_persistence.cpp workbench_pages.cpp
-    editor_preferences.cpp runtime_settings.cpp maintenance_settings.cpp general_settings.cpp
+    window_bar.cpp window_bar.h editor_preferences.cpp runtime_settings.cpp maintenance_settings.cpp general_settings.cpp
     update_settings.cpp ai_settings.cpp ai_provider_store.cpp credential_store.cpp
     mcp_settings.cpp shell_shortcuts.cpp settings_search.cpp runtime_install.cpp project_media.cpp
     extension_settings.cpp extension_settings.h task_queue.cpp task_queue.h

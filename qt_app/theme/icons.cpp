@@ -44,7 +44,22 @@ public:
         case Icon::Projects: box(3,3,7,7); box(14,3,7,7); box(3,14,7,7); box(14,14,7,7); break;
         case Icon::Queue: for (const int y : {6,12,18}) { line(8,y,21,y); painter->drawEllipse(QPointF(3,y),0.6,0.6); } break;
         case Icon::Library: box(5,7,16,14); path({{3,17},{3,3},{17,3}}); line(10,12,16,12); line(10,16,18,16); break;
-        case Icon::Settings: painter->drawEllipse(QPointF(12,12),6,6); painter->drawEllipse(QPointF(12,12),2,2); for(int i=0;i<8;++i) { painter->save(); painter->translate(12,12); painter->rotate(i*45); line(0,-8,0,-10); painter->restore(); } break;
+        case Icon::Settings: {
+            QPainterPath gear;
+            for (int i = 0; i < 8; ++i) {
+                QTransform rotate;
+                rotate.translate(12, 12).rotate(i * 45);
+                if (!i) gear.moveTo(rotate.map(QPointF(-2.3, -7.6)));
+                gear.lineTo(rotate.map(QPointF(-1.6, -10)));
+                gear.lineTo(rotate.map(QPointF(1.6, -10)));
+                gear.lineTo(rotate.map(QPointF(2.3, -7.6)));
+                gear.lineTo(rotate.map(QPointF(3.75, -7)));
+            }
+            gear.closeSubpath();
+            painter->drawPath(gear);
+            painter->drawEllipse(QPointF(12,12),3.2,3.2);
+            break;
+        }
         case Icon::Plugin: path({{4,9},{9,9},{9,6}}); painter->drawArc(QRectF(9,2,6,6),180*16,-270*16); path({{15,6},{15,9},{21,9},{21,15},{18,15}}); painter->drawArc(QRectF(15,15,6,6),90*16,270*16); path({{18,21},{4,21},{4,9}}); break;
         case Icon::NewFile: path({{14,3},{5,3},{5,21},{19,21},{19,8},{14,3},{14,8},{19,8}}); line(9,14,15,14); line(12,11,12,17); break;
         case Icon::Open: path({{3,18},{3,5},{9,5},{11,8},{21,8},{21,11}}); path({{3,20},{6,11},{22,11},{19,20},{3,20}}); break;
@@ -74,6 +89,12 @@ public:
         case Icon::Copy: box(8,8,13,13); path({{4,16},{3,16},{3,3},{16,3},{16,4}}); break;
         case Icon::Trash: line(3,6,21,6); path({{8,6},{8,3},{16,3},{16,6}}); path({{5,6},{6,21},{18,21},{19,6}}); line(10,10,10,17); line(14,10,14,17); break;
         case Icon::Close: line(5,5,19,19); line(19,5,5,19); break;
+        case Icon::WindowClose:
+            if (mode == QIcon::Active) painter->setPen(QPen(Qt::white, 1.7));
+            line(5,5,19,19); line(19,5,5,19); break;
+        case Icon::Minimize: line(5,12,19,12); break;
+        case Icon::Maximize: box(5,5,14,14,0.8); break;
+        case Icon::Restore: box(5,8,11,11,0.8); path({{8,8},{8,5},{19,5},{19,16},{16,16}}); break;
         case Icon::Warning: path({{12,3},{22,21},{2,21},{12,3}}); line(12,9,12,14); painter->drawPoint(QPointF(12,18)); break;
         case Icon::Sliders: line(3,6,8,6); line(12,6,21,6); box(8,3,4,6,1); line(3,18,14,18); line(18,18,21,18); box(14,15,4,6,1); break;
         case Icon::PanelLeft: box(3,3,18,18); line(9,3,9,21); break;

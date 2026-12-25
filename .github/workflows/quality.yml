@@ -25,7 +25,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |-
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++ clang lld nodejs python3 ffmpeg libgl1-mesa-dev libxkbcommon-dev libxcb-cursor0 libxcb-xkb1 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-randr0 libxcb-render-util0
+          sudo apt-get install -y cmake ninja-build g++ clang lld nodejs python3 ffmpeg zlib1g-dev fonts-noto-cjk libgl1-mesa-dev libxkbcommon-dev libxcb-cursor0 libxcb-xkb1 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-randr0 libxcb-render-util0
       - name: Install Qt 6.8.2
         uses: jurplel/install-qt-action@v4
         with:
@@ -43,13 +43,12 @@ jobs:
           git diff --check
           bash -n build/build_desktop.sh
           python3 -m py_compile build/linux/check_bundle.py build/linux/build_deb.py
-      - name: Upload regression evidence
+      - name: Upload CTest logs
         if: always()
         uses: actions/upload-artifact@v6
         with:
           name: quality-${{ matrix.os }}-${{ matrix.plugins }}
-          path: |-
-            artifacts/qt-ci/
-            .qt-build/continue-quality/Testing/
+          include-hidden-files: true
+          path: .qt-build/continue-quality/Testing/Temporary/*.log
           retention-days: 7
-          if-no-files-found: error
+          if-no-files-found: warn

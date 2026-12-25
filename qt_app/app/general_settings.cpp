@@ -388,6 +388,7 @@ constexpr auto dictionary = std::to_array<Translation>({
     {"全选", "Select all"}, {"复制", "Copy"}, {"粘贴", "Paste"},
     {"文件(&F)", "&File"}, {"编辑(&E)", "&Edit"},
     {"视图(&V)", "&View"}, {"帮助(&H)", "&Help"},
+    {"最小化", "Minimize"}, {"最大化", "Maximize"}, {"还原", "Restore"}, {"返回", "Back"},
     {"插件(&P)", "&Plugins"}, {"插件", "Plugins"}, {"插件管理", "Plugin manager"},
     {"绑定源文件…", "Bind source file…"}, {"绑定源文件", "Bind source file"},
     {"绑定任务源文件", "Bind task source file"}, {"校验流程", "Validate flow"},

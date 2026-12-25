@@ -8,7 +8,8 @@ enum class Icon {
     Menu, Projects, Queue, Library, Settings, Plugin, NewFile, Open, Save,
     Undo, Redo, Import, Export, Search, Plus, Minus, Fit, Grid, Info, Check,
     Video, Audio, Image, Node, Link, ChevronLeft, ChevronRight, External,
-    Clock, Copy, Trash, Close, Warning, Sliders, PanelLeft, PanelRight, Play, Stop
+    Clock, Copy, Trash, Close, Warning, Sliders, PanelLeft, PanelRight, Play, Stop,
+    Minimize, Maximize, Restore, WindowClose
 };
 [[nodiscard]] QIcon icon(Icon symbol);
 [[nodiscard]] QIcon primaryIcon(Icon symbol);

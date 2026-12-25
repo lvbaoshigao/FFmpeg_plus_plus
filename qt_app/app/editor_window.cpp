@@ -1,4 +1,5 @@
 #include "editor_window.h"
+#include "window_bar.h"
 
 #include "editor_workspace.h"
 #include "editor_preferences.h"
@@ -69,6 +70,8 @@ EditorWindow::EditorWindow(EditorWorkspace* initial, QWidget* owner)
 
     createDocks();
     createActions();
+    auto* caption = new WindowBar(this);
+    connect(caption, &WindowBar::settingsRequested, this, &EditorWindow::settingsRequested);
     createMenus();
     createToolbar();
 
@@ -839,6 +842,10 @@ void EditorWindow::updatePinnedTabButton() {
 
 void EditorWindow::changeEvent(QEvent* event) {
     QMainWindow::changeEvent(event);
+    if (event->type() == QEvent::WindowStateChange && fullScreenAction_) {
+        const QSignalBlocker blocker(fullScreenAction_);
+        fullScreenAction_->setChecked(isFullScreen());
+    }
     if (event->type() == QEvent::LanguageChange && tabs_) {
         for (int index = 0; index < tabs_->count(); ++index)
             updateTabTitle(qobject_cast<EditorWorkspace*>(tabs_->widget(index)));

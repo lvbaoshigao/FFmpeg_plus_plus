@@ -6,6 +6,8 @@
 build/build_desktop.sh linux   # 本机 Linux；Windows Git Bash / macOS 可省略平台自动选择
 ```
 
+Windows CI 将 setup_msvc.ps1 核验的 x64 编译器传给 CMake，使用 x64-windows-static-md 的 zlib。插件 SDK 通过 CLANG 单独定位 LLVM 工具。
+
 脚本默认 Release、插件 ON、全部 CTest（含共享后端回归）、最多两个编译进程，测试通过后才安装到独立 staging。构建机需要 CMake 3.21+、Ninja、C++20、Qt 6.8.2 的 Widgets/Gui/Test/Concurrent、Python、Node、支持 wasm32 的 Clang 和 wasm-ld。Linux 安装 clang、lld、ffmpeg/ffprobe 和 OpenGL/XKB 开发依赖。Windows 从已配置 MSVC 的 Git Bash 运行；Qt、LLVM 和 FFmpeg 工具目录应在 PATH。macOS 使用 Homebrew LLVM 及 FFmpeg，并通过 macdeployqt 组装、签名和验证 FFmpeg++.app。
 
 | 环境变量 | 默认值或用途 |
@@ -31,9 +33,9 @@ python3 build/linux/check_bundle.py --bundle /绝对路径/extracted/opt/ffmpegp
 
 三个活动桌面工作流都仅由 workflow_dispatch 手动触发：
 
-- Quality Gate：Ubuntu 22.04/24.04 × Debug 插件 OFF/ON 矩阵，覆盖旧版 LLVM 14，执行根构建、全部 CTest、脚本语法和证据归档。
+- Quality Gate：Ubuntu 22.04/24.04 × Debug 插件 OFF/ON 矩阵，覆盖旧版 LLVM 14，执行根构建、全部 CTest 和脚本语法检查，只归档 CTest 日志。
 - Desktop Build (Manual)：选择 Windows、Linux x64、Linux ARM64 或 macOS 及源码 ref，默认编译 Release，只生成 artifacts，保留 7 天。
-- Build & Release：先核对标签对应提交，再分开编译与打包，保留 14 天，最后创建绑定本次提交的草稿 Release。
+- Build & Release：先核对标签对应提交，再分开编译与打包，保留 14 天，最后创建绑定本次提交的草稿 Release。Qt 草稿使用独立的 `qt-<版本号>` 标签，例如 `qt-6.0.0-beta3`。安装包版本号保持不变。遇到同名发布、草稿或指向其他提交的标签会停止，避免覆盖已有版本。
 
 修改工作流不会触发远程构建。本地 Linux 构建/安装检查不能替代 Windows、macOS 或 Linux ARM64 原生运行。当前本地交付及跨平台验证边界见本轮 integration 报告，正式 Release 由独立评审之后的安装任务生成。
 

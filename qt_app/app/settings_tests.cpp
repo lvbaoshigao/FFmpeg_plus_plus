@@ -288,10 +288,13 @@ private slots:
         MainWindow window;
         window.resize(760, 500);
         window.show();
-        auto* fileMenu = window.findChild<QMenu*>("menu_file");
+        auto* fileMenu = window.editorWindow()->findChild<QMenu*>("menu_file");
+        auto* shellFile = window.menuBar()->findChild<QMenu*>("shell_menu_file");
+        auto* gear = window.menuBar()->findChild<QWidget*>("window_settings");
         auto* navigation = window.findChild<QListWidget*>("main_navigation");
-        QVERIFY(fileMenu && navigation);
-        QVERIFY(window.menuBar()->actions().isEmpty());
+        QVERIFY(fileMenu && navigation && shellFile && gear);
+        QVERIFY(window.menuBar()->actions().contains(shellFile->menuAction()));
+        QVERIFY(!window.menuBar()->actions().contains(fileMenu->menuAction()));
         const auto raw = QStringLiteral("保存 %1 /tmp/项目/Logs.wav");
         auto* service = maintenanceLogService(window.editor());
         QVERIFY(service);
@@ -318,7 +321,8 @@ private slots:
             QCoreApplication::processEvents();
             QCOMPARE(window.size(), QSize(760, 500));
             QCOMPARE(fileMenu->title(), QStringLiteral("&File"));
-            QVERIFY(window.menuBar()->actions().isEmpty());
+            QCOMPARE(shellFile->title(), QStringLiteral("&File"));
+            QCOMPARE(gear->accessibleName(), QStringLiteral("Settings"));
             QCOMPARE(navigation->currentItem()->toolTip(), QStringLiteral("Configurations"));
             auto* page = window.findChild<QScrollArea*>("configuration_page");
             QVERIFY(page);
@@ -352,7 +356,8 @@ private slots:
             QVERIFY(applyApplicationLanguage("zh"));
             QCoreApplication::processEvents();
             QCOMPARE(fileMenu->title(), QStringLiteral("文件(&F)"));
-            QVERIFY(window.menuBar()->actions().isEmpty());
+            QCOMPARE(shellFile->title(), QStringLiteral("文件(&F)"));
+            QCOMPARE(gear->accessibleName(), QStringLiteral("设置"));
             QCOMPARE(clear->text(), QStringLiteral("清空当前记录…"));
             QCOMPARE(log->findChild<QLabel*>("log_summary")->text(), QStringLiteral("显示 0 条 / 保留 1 条（最多 1000 条）"));
             QCOMPARE(open->text(), QStringLiteral("打开配置…"));

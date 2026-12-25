@@ -58,7 +58,7 @@ private slots:
         QSettings::setPath(QSettings::IniFormat,QSettings::SystemScope,settingsDirectory_.filePath("system"));
     }
     void init() { QSettings settings; settings.clear(); settings.sync(); QCOMPARE(settings.status(),QSettings::NoError); }
-    void startsOnProjectWorkbenchWithoutShellMenu() {
+    void startsOnProjectWorkbenchWithIndependentMenus() {
         ffmpegpp::app::MainWindow window;
         window.show();
         QCoreApplication::processEvents();
@@ -68,12 +68,17 @@ private slots:
         QVERIFY(router && navigation && editorWindow);
         QCOMPARE(router->currentIndex(), 0);
         QCOMPARE(window.windowTitle(), QStringLiteral("FFmpeg++ - 项目"));
-        QCOMPARE(navigation->count(), 6);
+        QCOMPARE(navigation->count(), 5);
         QVERIFY(navigation->currentItem());
         QCOMPARE(navigation->currentItem()->data(Qt::UserRole).toInt(), 0);
         QCOMPARE(navigation->currentItem()->text(), QStringLiteral("项目"));
-        QVERIFY(!window.menuBar()->isVisible());
-        QVERIFY(window.menuBar()->actions().isEmpty());
+        QVERIFY(window.menuBar()->isVisible());
+        QCOMPARE(window.menuBar()->actions().size(), 4);
+        for (const auto* name : {"shell_menu_file", "shell_menu_edit", "shell_menu_view", "shell_menu_help"}) {
+            auto* menu = window.menuBar()->findChild<QMenu*>(name);
+            QVERIFY(menu && window.menuBar()->actions().contains(menu->menuAction()));
+            QVERIFY(!menu->actions().isEmpty());
+        }
         QVERIFY(editorWindow->isWindow());
         QVERIFY(!editorWindow->isVisible());
         QVERIFY(!window.windowIcon().isNull());
@@ -184,7 +189,7 @@ private slots:
         QVERIFY(file && createTab && toolbar);
         QVERIFY(file->actions().contains(createTab));
         QCOMPARE(toolbar->window(), static_cast<QWidget*>(editorWindow));
-        QVERIFY(window.menuBar()->actions().isEmpty());
+        QVERIFY(!window.menuBar()->actions().contains(file->menuAction()));
 
         const auto primaryGraph = primary->commands()->graph().toJson();
         createTab->trigger();
@@ -259,7 +264,7 @@ private slots:
         QVERIFY(undo && undo->isEnabled());
         undo->trigger();
         QVERIFY(!secondary->dirty());
-        QVERIFY(window.menuBar()->actions().isEmpty());
+        QVERIFY(!window.menuBar()->actions().contains(view->menuAction()));
     }
 
     void undoImportRestoresDocumentDescription() {
@@ -539,13 +544,13 @@ private slots:
         auto* router = window.findChild<QStackedWidget*>("editor_router");
         auto* navigation = window.findChild<QListWidget*>("main_navigation");
         QVERIFY(router && navigation);
-        QVERIFY(window.menuBar()->actions().isEmpty());
+        QVERIFY(window.menuBar()->findChild<QMenu*>("shell_menu_view"));
         auto* editorWindow = window.editorWindow();
         QVERIFY(editorWindow && editorWindow->findChild<QMenu*>("menu_file"));
         QVERIFY(editorWindow->findChild<QMenu*>("menu_edit"));
         window.setPluginsEnabled(true);
-        QCOMPARE(navigation->count(), 7);
-        for (const int route : {1, 2, 3, 6, 0, 4, 5}) {
+        QCOMPARE(navigation->count(), 6);
+        for (const int route : {1, 2, 6, 0, 4, 5}) {
             window.navigateTo(route);
             QCOMPARE(router->currentIndex(), route);
             QVERIFY(navigation->currentItem());

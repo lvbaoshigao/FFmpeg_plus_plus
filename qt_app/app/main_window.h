@@ -34,6 +34,8 @@ private:
     void createNavigation();
     void createEditorRouter();
     void createActions();
+    void createMenus();
+    void showSettingsFor(QWidget* origin, const QString& section);
     void toggleNavigation();
     void updateNavigationWidth();
     void updateEditorHeader();
@@ -58,6 +60,7 @@ private:
     QStackedWidget* editingModes_ = nullptr;
     QDockWidget* aiDock_ = nullptr;
     QWidget* settingsWindow_ = nullptr;
+    QWidget* settingsOrigin_ = nullptr;
     QWidget* navigationPane_ = nullptr;
     QListWidget* navigation_ = nullptr;
     QStackedWidget* router_ = nullptr;

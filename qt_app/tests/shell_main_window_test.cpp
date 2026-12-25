@@ -6,6 +6,8 @@
 #include "canvas_view.h"
 #include <QLabel>
 #include <QToolBar>
+#include <QToolButton>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QStatusBar>
 #include <QScrollBar>
@@ -67,7 +69,8 @@ private slots:
         QCOMPARE(navigation->currentItem()->data(Qt::UserRole).toInt(), 0);
         QCOMPARE(router->currentIndex(), 0);
         QCOMPARE(window.windowTitle(), QStringLiteral("FFmpeg++ - 项目"));
-        QVERIFY(window.menuBar()->actions().isEmpty());
+        QVERIFY(window.menuBar()->isVisible());
+        QCOMPARE(window.menuBar()->actions().size(), 4);
         QVERIFY(editorWindow->isWindow());
         QVERIFY(!editorWindow->isVisible());
         struct Route { int index; QString title; QString page; };
@@ -76,14 +79,13 @@ private slots:
             {4, QStringLiteral("节点编辑器"), "route_editor"},
             {1, QStringLiteral("队列"), "task_queue_page"},
             {2, QStringLiteral("配置库"), "configuration_page"},
-            {3, QStringLiteral("设置"), "settings_page"},
             {6, QStringLiteral("日志"), "log_page"},
             {5, QStringLiteral("插件"), "extension_page"},
         };
         for (bool plugins : {false, true, false}) {
             window.setPluginsEnabled(plugins);
-            QCOMPARE(navigation->count(), plugins ? 7 : 6);
-            int previousRoute = 0;
+            QCOMPARE(navigation->count(), plugins ? 6 : 5);
+            QVERIFY(!itemForRoute(navigation, 3));
             for (const auto& route : routes) {
                 if (route.index == 5 && !plugins) continue;
                 auto* item = itemForRoute(navigation, route.index);
@@ -94,17 +96,6 @@ private slots:
                 QVERIFY(navigation->viewport()->rect().contains(point));
                 QTest::mouseClick(navigation->viewport(), Qt::LeftButton, Qt::NoModifier, point);
                 QCoreApplication::processEvents();
-                if (route.index == 3) {
-                    // Settings opens as a separate top-level window, so the main
-                    // router keeps its page and the navigation selection reverts.
-                    auto* settingsWindow = window.findChild<QWidget*>(QStringLiteral("settings_window"));
-                    QVERIFY(settingsWindow && settingsWindow->isVisible());
-                    auto* page = settingsWindow->findChild<QWidget*>(route.page);
-                    QVERIFY2(page && page->isVisible(), qPrintable(route.page));
-                    QCOMPARE(router->currentIndex(), previousRoute);
-                    QCOMPARE(navigation->currentItem(), itemForRoute(navigation, previousRoute));
-                    continue;
-                }
                 QCOMPARE(router->currentIndex(), route.index);
                 QCOMPARE(navigation->currentItem(), item);
                 QCOMPARE(navigation->selectedItems(), QList<QListWidgetItem*>{item});
@@ -115,9 +106,130 @@ private slots:
                     QVERIFY(editorWindow->isVisible());
                     QCOMPARE(window.editor()->canvas()->window(), static_cast<QWidget*>(editorWindow));
                 }
-                previousRoute = route.index;
             }
         }
+    }
+    void shell_window_controls() {
+        ffmpegpp::app::MainWindow window;
+        window.resize(760, 500);
+        window.show();
+        window.activateWindow();
+        QCoreApplication::processEvents();
+        auto* bar = window.menuBar();
+        auto* router = window.findChild<QStackedWidget*>("editor_router");
+        QVERIFY(router && bar->isVisible() && !bar->isNativeMenuBar());
+        QVERIFY(window.windowFlags().testFlag(Qt::FramelessWindowHint));
+        int right = 0;
+        for (auto* action : bar->actions()) {
+            QVERIFY(!bar->actionGeometry(action).isEmpty());
+            right = qMax(right, bar->actionGeometry(action).right());
+        }
+        for (const auto* id : {"window_minimize", "window_maximize", "window_close", "window_controls_divider", "window_settings"}) {
+            auto* item = bar->findChild<QWidget*>(id);
+            QVERIFY2(item && item->isVisible(), id);
+            const int x = item->mapTo(bar, QPoint()).x();
+            QVERIFY2(x > right, id);
+            right = x + item->width() - 1;
+            QVERIFY(right < bar->width());
+            if (auto* button = qobject_cast<QToolButton*>(item)) {
+                QVERIFY(!button->icon().isNull());
+                QVERIFY(!button->accessibleName().isEmpty());
+                QVERIFY(button->height() >= 36);
+                QVERIFY(qAbs(button->mapTo(bar, button->rect().center()).y() - bar->rect().center().y()) <= 2);
+                QCOMPARE(window.childAt(item->mapTo(&window, item->rect().center())), item);
+            }
+        }
+        const QPoint corner(2, 2);
+        auto* grip = window.childAt(corner);
+        QVERIFY(grip && grip->cursor().shape() == Qt::SizeFDiagCursor);
+        if (QGuiApplication::platformName() == QStringLiteral("offscreen")) {
+            // With no window manager, exercise the client-side fallback.
+            const auto drag = [](QWidget* target, QPoint point, QPoint delta) {
+                const auto global = target->mapToGlobal(point);
+                QTest::mousePress(target, Qt::LeftButton, Qt::NoModifier, point);
+                QMouseEvent move(QEvent::MouseMove, point + delta, global + delta,
+                                 Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(target, &move);
+                QTest::mouseRelease(target, Qt::LeftButton, Qt::NoModifier, point);
+            };
+            const auto before = window.geometry();
+            drag(bar, bar->rect().center(), QPoint(22, 20));
+            QCOMPARE(window.geometry(), before.translated(22, 20));
+            drag(grip, corner, QPoint(-12, -10));
+            QCOMPARE(window.geometry(), before.translated(22, 20).adjusted(-12, -10, 0, 0));
+        }
+        auto* file = bar->findChild<QMenu*>("shell_menu_file");
+        QVERIFY(file);
+        QTest::mouseClick(bar, Qt::LeftButton, Qt::NoModifier, bar->actionGeometry(file->menuAction()).center());
+        QTRY_VERIFY(file->isVisible());
+        QTest::keyClick(file, Qt::Key_Escape);
+        QTRY_VERIFY(!file->isVisible());
+        auto* maximize = bar->findChild<QToolButton*>("window_maximize");
+        QTest::mouseClick(maximize, Qt::LeftButton);
+        QTRY_VERIFY(window.isMaximized());
+        QVERIFY(!grip->isVisible());
+        QCOMPARE(maximize->accessibleName(), ffmpegpp::app::localize(QStringLiteral("还原")));
+        QTest::mouseDClick(bar, Qt::LeftButton, Qt::NoModifier, bar->rect().center());
+        QTRY_VERIFY(!window.isMaximized() && grip->isVisible());
+        QCOMPARE(maximize->accessibleName(), ffmpegpp::app::localize(QStringLiteral("最大化")));
+        QTest::mouseClick(bar->findChild<QToolButton*>("window_minimize"), Qt::LeftButton);
+        QTRY_VERIFY(window.isMinimized());
+        window.showNormal();
+        window.activateWindow();
+
+        auto* edit = bar->findChild<QMenu*>("shell_menu_edit");
+        auto* search = bar->findChild<QAction*>("shell_project_search");
+        QVERIFY(edit && search);
+        QVERIFY(edit->actions().contains(router->currentWidget()->findChild<QAction*>("project_select_all")));
+        window.navigateTo(2);
+        window.navigateTo(6); // Project page may now be evicted.
+        search->trigger();
+        QCOMPARE(router->currentIndex(), 0);
+        QVERIFY(edit->actions().contains(router->currentWidget()->findChild<QAction*>("project_select_all")));
+        auto* projectSearch = router->currentWidget()->findChild<QLineEdit*>("project_media_search");
+        QVERIFY(projectSearch);
+        QTRY_VERIFY(projectSearch->hasFocus());
+        window.navigateTo(1);
+        QTest::mouseClick(bar->findChild<QToolButton*>("window_settings"), Qt::LeftButton);
+        auto* settings = window.findChild<QMainWindow*>("settings_window");
+        QVERIFY(settings && settings->isWindow() && settings->isVisible());
+        auto* page = settings->findChild<QWidget*>("settings_page");
+        QVERIFY(page && page->isVisible());
+        auto* navigation = window.findChild<QListWidget*>("main_navigation");
+        QVERIFY(navigation && navigation->currentItem() == itemForRoute(navigation, 1));
+        auto* back = settings->menuBar()->findChild<QToolButton*>("window_back");
+        auto* input = settings->findChild<QLineEdit*>("settings_search");
+        QVERIFY(back && back->isVisible() && input);
+        QVERIFY(back->height() >= 36);
+        QVERIFY(qAbs(back->mapTo(settings->menuBar(), back->rect().center()).y() - settings->menuBar()->rect().center().y()) <= 2);
+        QVERIFY(!settings->menuBar()->findChild<QToolButton*>("window_settings"));
+        input->setText("FFmpeg");
+        QTest::mouseClick(back, Qt::LeftButton);
+        QTRY_VERIFY(!settings->isVisible() && window.isActiveWindow());
+        QCOMPARE(router->currentIndex(), 1);
+
+        window.navigateTo(4);
+        auto* editor = window.editorWindow();
+        auto* document = window.editor();
+        auto* gear = editor->menuBar()->findChild<QToolButton*>("window_settings");
+        QVERIFY(gear && gear->isVisible());
+        QTest::mouseClick(gear, Qt::LeftButton);
+        QTRY_VERIFY(settings->isActiveWindow());
+        QCOMPARE(input->text(), QStringLiteral("FFmpeg"));
+        QTest::keyClick(settings, Qt::Key_Escape);
+        QTRY_VERIFY(!settings->isVisible() && editor->isActiveWindow());
+        QCOMPARE(window.editor(), document);
+        auto* fullScreen = editor->findChild<QAction*>("editor_action_fullscreen");
+        QVERIFY(fullScreen);
+        fullScreen->trigger();
+        QTRY_VERIFY(editor->isFullScreen());
+        QTest::mouseClick(editor->menuBar()->findChild<QToolButton*>("window_maximize"), Qt::LeftButton);
+        QTRY_VERIFY(!editor->isFullScreen() && !fullScreen->isChecked());
+        QTest::mouseClick(editor->menuBar()->findChild<QToolButton*>("window_close"), Qt::LeftButton);
+        QVERIFY(!editor->isVisible() && window.isVisible());
+        QCOMPARE(window.editor(), document);
+        QTest::mouseClick(bar->findChild<QToolButton*>("window_close"), Qt::LeftButton);
+        QVERIFY(!window.isVisible());
     }
     void shell_plugin_default_hidden() {
         ffmpegpp::app::MainWindow window;
@@ -129,7 +241,7 @@ private slots:
         auto* action = editorWindow->findChild<QAction*>("editor_action_navigate_plugins");
         QVERIFY(action);
         // The optional route keeps an empty slot so Logs always has index 6.
-        QCOMPARE(navigation->count(), 6);
+        QCOMPARE(navigation->count(), 5);
         QCOMPARE(router->count(), 7);
         QVERIFY(!itemForRoute(navigation, 5));
         QVERIFY(!action->isVisible());
@@ -143,9 +255,9 @@ private slots:
         QVERIFY(enable && !enable->isChecked());
         enable->click();
         QVERIFY(ffmpegpp::app::pluginsEnabled());
-        QCOMPARE(navigation->count(), 7);
+        QCOMPARE(navigation->count(), 6);
         window.setPluginsEnabled(true); // Re-enabling must not duplicate the route.
-        QCOMPARE(navigation->count(), 7);
+        QCOMPARE(navigation->count(), 6);
         QVERIFY(itemForRoute(navigation, 5));
         window.navigateTo(4);
         QVERIFY(editorWindow->isVisible());
@@ -168,7 +280,7 @@ private slots:
         QVERIFY(!itemForRoute(navigation, 5));
         QVERIFY(!action->isVisible());
         QVERIFY(!action->isEnabled());
-        QCOMPARE(navigation->count(), 6);
+        QCOMPARE(navigation->count(), 5);
         window.navigateTo(6);
         QCOMPARE(navigation->currentItem(), itemForRoute(navigation, 6));
         QCOMPARE(window.windowTitle(), QStringLiteral("FFmpeg++ - 日志"));
@@ -327,12 +439,23 @@ private slots:
         QVERIFY(navigation && router && summary && zoom);
         for (const auto& language : {QStringLiteral("zh"), QStringLiteral("en")}) {
             QVERIFY(ffmpegpp::app::applyApplicationLanguage(language));
+            window.openSettingsWindow();
+            auto* settings = window.findChild<QMainWindow*>("settings_window");
+            QVERIFY(settings && settings->isVisible());
+            for (const auto& size : {QSize(880, 680), QSize(640, 480)}) {
+                settings->resize(size);
+                QCoreApplication::processEvents();
+                QCOMPARE(settings->size(), size);
+                const auto file = QStringLiteral("%1-settings-%2x%3.png").arg(language).arg(size.width()).arg(size.height());
+                QVERIFY(settings->grab().save(QDir(output).filePath(file)));
+            }
+            settings->close();
             for (const auto& size : {QSize(1180, 760), QSize(760, 500)}) {
                 window.resize(size);
                 // The standalone editor needs 20 extra pixels at the shell's minimum height.
                 const auto editorSize = size.expandedTo(QSize(760, 520));
                 editorWindow->resize(editorSize);
-                for (const auto route : {4, 0, 1, 2, 3, 5, 6}) {
+                for (const auto route : {4, 0, 1, 2, 5, 6}) {
                     window.navigateTo(route);
                     QCoreApplication::processEvents();
                     QCOMPARE(router->currentIndex(), route);

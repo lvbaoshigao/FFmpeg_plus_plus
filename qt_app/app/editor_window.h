@@ -49,6 +49,7 @@ signals:
     void activeEditorChanged(ffmpegpp::app::EditorWorkspace* editor);
     void enqueueRequested(ffmpegpp::app::EditorWorkspace* editor);
     void navigateRequested(int route);
+    void settingsRequested();
     void enablePluginsRequested();
     void disablePluginsRequested();
     void refreshPluginsRequested();

@@ -37,11 +37,21 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.ref || github.sha }}
+      - name: Validate desktop source and package version
+        shell: bash
+        env:
+          PACKAGE_VERSION: ${{ inputs.version }}
+        run: |
+          test -f qt_app/CMakeLists.txt || { echo 'Select a qt-ui-port source revision.' >&2; exit 1; }
+          [[ "$PACKAGE_VERSION" =~ ^[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]] || {
+            echo 'Expected a package version such as 6.0.0-beta3.' >&2
+            exit 1
+          }
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |-
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++ clang lld nodejs python3 ffmpeg libgl1-mesa-dev libxkbcommon-dev libxcb-cursor0 libxcb-xkb1 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-randr0 libxcb-render-util0
+          sudo apt-get install -y cmake ninja-build g++ clang lld nodejs python3 ffmpeg zlib1g-dev fonts-noto-cjk libgl1-mesa-dev libxkbcommon-dev libxcb-cursor0 libxcb-xkb1 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-randr0 libxcb-render-util0
       - name: Set up MSVC
         if: runner.os == 'Windows'
         shell: pwsh
@@ -56,12 +66,12 @@ jobs:
           foreach ($tool in @('clang.exe', 'wasm-ld.exe')) {
             if (-not (Test-Path (Join-Path $llvm $tool))) { throw "LLVM tool is missing: $tool" }
           }
-          $llvm | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - name: Install ZLIB (vcpkg)
+          ("CLANG=" + (Join-Path $llvm 'clang.exe')) | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Install static ZLIB with the MSVC dynamic runtime
         if: runner.os == 'Windows'
         shell: pwsh
         run: |-
-          C:\vcpkg\vcpkg.exe install zlib:x64-windows
+          C:\vcpkg\vcpkg.exe install zlib:x64-windows-static-md
           if ($LASTEXITCODE -ne 0) { throw "vcpkg zlib installation failed: $LASTEXITCODE" }
       - name: Install macOS media and WASM tools
         if: runner.os == 'macOS'
@@ -85,7 +95,7 @@ jobs:
           FFMPEGPP_LINUX_ABI_BASELINE: ${{ matrix.baseline }}
         run: >-
           bash build/build_desktop.sh "${{ matrix.desktop }}"
-          ${{ runner.os == 'Windows' && '-DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake' || '' }}
+          ${{ runner.os == 'Windows' && '-DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-static-md' || '' }}
       - name: Package Linux deb and verify extracted installation
         if: runner.os == 'Linux'
         env:
@@ -127,6 +137,16 @@ jobs:
           else
             tar -czf desktop-bundle.tar.gz -C qt-stage .
           fi
+      - name: Verify installer before uploading the portable bundle
+        shell: bash
+        env:
+          PACKAGE_VERSION: ${{ inputs.version }}
+        run: |
+          case "${{ matrix.desktop }}" in
+            linux) test -s "ffmpegpp_${PACKAGE_VERSION}_${{ matrix.target }}.deb" ;;
+            windows) test -s "dist/FFmpeg++_v${PACKAGE_VERSION}_setup.exe" ;;
+            macos) test -s "FFmpeg++_${PACKAGE_VERSION}_macOS.dmg" ;;
+          esac
       - name: Upload desktop artifacts
         uses: actions/upload-artifact@v6
         with:
