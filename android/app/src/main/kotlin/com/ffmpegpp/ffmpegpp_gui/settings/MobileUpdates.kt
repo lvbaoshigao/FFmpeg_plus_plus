@@ -224,7 +224,7 @@ fun UpdatePrompt(app: MobileApp) {
         Updates.release = null
         Updates.error = ""
     }
-    AlertDialog(onDismissRequest = ::close, containerColor = glassDialogContainerColor(), title = { Text(when {
+    AppAlertDialog(onDismissRequest = ::close, title = { Text(when {
         checking -> app.t("正在检查更新", "Checking for updates")
         release == null -> app.t("检查更新失败", "Update check failed")
         else -> "FFmpeg++ " + release.tag

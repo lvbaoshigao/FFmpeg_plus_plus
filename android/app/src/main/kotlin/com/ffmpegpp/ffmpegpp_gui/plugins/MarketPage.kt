@@ -96,10 +96,10 @@ private fun SourceDialog(app: MobileApp, sources: List<PluginSource>, close: () 
         if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.error)
         when (action) {
             "add" -> {
-                OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), singleLine = true, enabled = !busy,
+                AppTextField(url, { url = it }, Modifier.fillMaxWidth(), singleLine = true, enabled = !busy,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), label = { Text(app.t("仓库地址", "Repository URL")) })
                 PluginNote(app.t("输入 GitHub 仓库主页或 HTTPS repo.json 地址。", "Use a GitHub repository URL or an HTTPS repo.json URL."))
-                OutlinedTextField(ref, { ref = it }, Modifier.fillMaxWidth(), singleLine = true, enabled = !busy,
+                AppTextField(ref, { ref = it }, Modifier.fillMaxWidth(), singleLine = true, enabled = !busy,
                     label = { Text(app.t("GitHub 分支或提交", "GitHub branch or commit")) })
                 if (!hidden) {
                     Text(app.t("第三方源可分发可执行的插件。请核对地址和维护者，避免安装不可信的内容。",
@@ -116,12 +116,12 @@ private fun SourceDialog(app: MobileApp, sources: List<PluginSource>, close: () 
                 Text(current?.key.orEmpty())
                 PluginNote(app.t("令牌由 Android 密钥库加密，仅用于 GitHub API。输入新令牌以替换，留空以清除。",
                     "Encrypted with Android Keystore and only sent to the GitHub API. Enter a replacement or leave blank to remove it."))
-                OutlinedTextField(token, { token = it }, Modifier.fillMaxWidth(), singleLine = true, enabled = !busy,
+                AppTextField(token, { token = it }, Modifier.fillMaxWidth(), singleLine = true, enabled = !busy,
                     visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     label = { Text(app.t("访问令牌", "Access token")) })
             }
             else -> {
-                Button({ action = "add" }, enabled = sources.size < 32) { Text(app.t("添加源", "Add source")) }
+                LiquidPrimaryButton({ action = "add" }, enabled = sources.size < 32) { Text(app.t("添加源", "Add source")) }
                 for (source in sources) {
                     HorizontalDivider()
                     Text(source.url, style = MaterialTheme.typography.titleSmall)
@@ -157,7 +157,7 @@ private fun MarketEntry(app: MobileApp, catalog: PluginCatalog, module: MarketMo
         if (old != null) PluginNote(app.t("已安装 ", "Installed ") + old.manifest.version)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (module.github == null) LiquidOutlinedButton({ app.openUrl(module.repo.toString().removeSuffix(".git")) }) { Text(app.t("查看源码", "View source")) }
-            else Button(download, enabled = available && compatible && newer) {
+            else LiquidPrimaryButton(download, enabled = available && compatible && newer) {
                 Text(when {
                     downloading -> app.t("下载中", "Downloading")
                     !compatible -> app.t("不兼容", "Incompatible")
@@ -234,8 +234,8 @@ fun MarketPage(app: MobileApp) {
     }
     Column(Modifier.fillMaxSize()) {
         PageHeader(app.t("插件市场", "Marketplace"), app.t("插件源 ", "Sources ") + sources.size + app.t(" · 插件 ", " · Plugins ") + entries.size, app::back) {
-            IconButton({ refresh++ }, enabled = !loading && !blocked) { Icon(Icons.Rounded.Refresh, app.t("刷新", "Refresh")) }
-            IconButton({ manage = true }, enabled = !blocked) { Icon(Icons.Rounded.Tune, app.t("管理插件源", "Manage sources")) }
+            LiquidIconButton({ refresh++ }, enabled = !loading && !blocked) { Icon(Icons.Rounded.Refresh, app.t("刷新", "Refresh")) }
+            LiquidIconButton({ manage = true }, enabled = !blocked) { Icon(Icons.Rounded.Tune, app.t("管理插件源", "Manage sources")) }
         }
         if (loading || installing) AppLinearProgressIndicator(Modifier.fillMaxWidth())
         if (downloading.isNotEmpty()) {
@@ -250,9 +250,9 @@ fun MarketPage(app: MobileApp) {
         }
         LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
-                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
+                AppTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
                     label = { Text(app.t("搜索插件、作者或标签", "Search plugins, authors or tags")) }, leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                    trailingIcon = if (query.isNotEmpty()) ({ IconButton({ query = "" }) { Icon(Icons.Rounded.Close, app.t("清空搜索", "Clear search")) } }) else null)
+                    trailingIcon = if (query.isNotEmpty()) ({ LiquidIconButton({ query = "" }) { Icon(Icons.Rounded.Close, app.t("清空搜索", "Clear search")) } }) else null)
                 SettingRow(if (selected.isEmpty()) app.t("全部来源", "All sources") else catalogs[selected]?.name ?: selected,
                     if (selected.isNotBlank()) selected else null, { choose = true }) { Icon(Icons.Rounded.ArrowDropDown, null) }
             }
@@ -293,9 +293,9 @@ fun MarketPage(app: MobileApp) {
         }
     }
     if (choose) PluginDialog(app, app.t("筛选来源", "Filter by source"), { choose = false }) {
-        SettingRow(app.t("全部来源", "All sources"), onClick = { selected = ""; choose = false }) { RadioButton(selected.isEmpty(), null) }
+        SettingRow(app.t("全部来源", "All sources"), onClick = { selected = ""; choose = false }) { AppRadioButton(selected.isEmpty(), null) }
         for (source in sources) SettingRow(catalogs[source.key]?.name ?: source.url, source.key,
-            { selected = source.key; choose = false }) { RadioButton(selected == source.key, null) }
+            { selected = source.key; choose = false }) { AppRadioButton(selected == source.key, null) }
     }
     if (manage) SourceDialog(app, sources, { manage = false }) { catalogs.clear(); refresh++ }
     failure?.let { error -> PluginDialog(app, app.t("下载失败", "Download failed"), { failure = null }) { Text(error) } }

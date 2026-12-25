@@ -94,29 +94,29 @@ fun LibraryPage(app: MobileApp) {
         PageHeader(app.t("配置库", "Presets"), app.active?.let {
             if (app.selected.size > 1) app.t("已选择 ", "Selected: ") + app.selected.size else it.name
         }) {
-            IconButton(onClick = ::openPicker, enabled = !transfer.busy) {
+            LiquidIconButton(onClick = ::openPicker, enabled = !transfer.busy) {
                 Icon(Icons.Rounded.FileOpen, app.t("导入配置", "Import presets"))
             }
-            IconButton(onClick = ::create, enabled = !library.loading) {
+            LiquidIconButton(onClick = ::create, enabled = !library.loading) {
                 Icon(Icons.Rounded.Add, app.t("新建配置", "New preset"))
             }
         }
         if (library.loading || transfer.busy) AppLinearProgressIndicator(Modifier.fillMaxWidth())
-        LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        LazyColumn(contentPadding = workspaceListPadding(top = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item("controls") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (quick in listOf(false, true)) {
                         val name = if (quick) app.t("快捷配置", "Quick") else app.t("节点配置", "Graphs")
-                        FilterChip(tab == quick, { library.quickTab = quick }, {
+                        AppFilterChip(tab == quick, { library.quickTab = quick }, {
                             Text(name + " (" + entries.count { it.quick == quick } + ")")
                         }, Modifier.weight(1f).heightIn(min = 48.dp))
                     }
                 }
-                if (entries.isNotEmpty() || search.isNotBlank()) OutlinedTextField(library.search, { library.search = it },
+                if (entries.isNotEmpty() || search.isNotBlank()) AppTextField(library.search, { library.search = it },
                     Modifier.fillMaxWidth(), singleLine = true, label = { Text(app.t("搜索名称或介绍", "Search presets")) },
                     leadingIcon = { Icon(Icons.Rounded.Search, null) }, trailingIcon = {
-                        if (library.search.isNotEmpty()) IconButton({ library.search = "" }) {
+                        if (library.search.isNotEmpty()) LiquidIconButton({ library.search = "" }) {
                             Icon(Icons.Rounded.Clear, app.t("清除搜索", "Clear search"))
                         }
                     })
@@ -165,7 +165,7 @@ fun LibraryPage(app: MobileApp) {
                             Text(entry.summary(app), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
                         }
                         Box {
-                            IconButton({ menu = true }) { Icon(Icons.Rounded.MoreVert, app.t("更多操作", "More actions")) }
+                            LiquidIconButton({ menu = true }) { Icon(Icons.Rounded.MoreVert, app.t("更多操作", "More actions")) }
                             GlassDropdownMenu(menu, { menu = false }) {
                                 DropdownMenuItem({ Text(app.t("预览", "Preview")) }, { show(LibraryAction.PREVIEW) })
                                 if (entry.editable) DropdownMenuItem({ Text(app.t("名称与介绍", "Name and description")) }, { show(LibraryAction.EDIT) })
@@ -226,7 +226,7 @@ fun LibraryPage(app: MobileApp) {
         dialog = LibraryDialog(LibraryAction.APPLY, entry)
     }
     library.error?.let { message ->
-        AlertDialog(onDismissRequest = { library.error = null }, containerColor = glassDialogContainerColor(), title = { Text(app.t("操作失败", "Operation failed")) },
+        AppAlertDialog(onDismissRequest = { library.error = null }, title = { Text(app.t("操作失败", "Operation failed")) },
             text = { Text(message, Modifier.verticalScroll(rememberScrollState())) }, confirmButton = {
                 TextButton({ library.error = null; library.reload() }) { Text(app.t("重新加载", "Reload")) }
             }, dismissButton = { TextButton({ library.error = null }) { Text(app.t("关闭", "Close")) } })
@@ -259,14 +259,14 @@ private fun PresetDetailsDialog(app: MobileApp, action: LibraryAction, entry: Li
         existing -> app.t("名称与介绍", "Name and description")
         else -> app.t("新建配置", "New preset")
     }
-    AlertDialog(onDismissRequest = { if (!waiting) close() }, containerColor = glassDialogContainerColor(), title = { Text(title) }, text = {
+    AppAlertDialog(onDismissRequest = { if (!waiting) close() }, title = { Text(title) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(app.t("配置名称", "Name")) })
+            AppTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(app.t("配置名称", "Name")) })
             if (name.isNotBlank() && unique != name.trim()) Text(app.t("重名，将保存为 ", "Will save as ") + unique)
-            OutlinedTextField(description, { description = it }, Modifier.fillMaxWidth(), maxLines = 5,
+            AppTextField(description, { description = it }, Modifier.fillMaxWidth(), maxLines = 5,
                 label = { Text(app.t("介绍", "Description")) })
             if (entry == null || asQuick) for (value in presetKinds) {
-                SettingRow(app.presetKind(value), null, { kind = value }) { RadioButton(kind == value, null) }
+                SettingRow(app.presetKind(value), null, { kind = value }) { AppRadioButton(kind == value, null) }
             }
             if (convert) ToggleRow(app.t("保留旧版原件", "Keep legacy preset"), keep,
                 app.t("关闭后，仅在新版保存成功时替换原件。", "If off, the new preset replaces the original after a successful save.")) { keep = it }

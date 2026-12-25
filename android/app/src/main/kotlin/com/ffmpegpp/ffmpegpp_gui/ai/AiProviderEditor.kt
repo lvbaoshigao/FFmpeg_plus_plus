@@ -27,7 +27,7 @@ private fun AiField(value: String, label: String, secret: Boolean = false, lines
     numeric: Boolean = false, change: (String) -> Unit) {
     var visible by remember { mutableStateOf(false) }
     val app = LocalMobile.current
-    OutlinedTextField(value, { change(it.take(16384)) }, Modifier.fillMaxWidth(), label = { Text(label) },
+    AppTextField(value, { change(it.take(16384)) }, Modifier.fillMaxWidth(), label = { Text(label) },
         keyboardOptions = KeyboardOptions(keyboardType = when {
             secret -> KeyboardType.Password
             numeric -> KeyboardType.Decimal
@@ -35,7 +35,7 @@ private fun AiField(value: String, label: String, secret: Boolean = false, lines
         }, autoCorrectEnabled = false), singleLine = lines == 1, minLines = minOf(lines, 2), maxLines = lines,
         visualTransformation = if (secret && !visible) PasswordVisualTransformation() else VisualTransformation.None,
         trailingIcon = if (!secret) null else { {
-            IconButton({ visible = !visible }) {
+            LiquidIconButton({ visible = !visible }) {
                 Icon(if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                     if (visible) app.t("隐藏内容", "Hide value") else app.t("显示内容", "Show value"))
             }
@@ -71,7 +71,7 @@ private fun MultiChoice(app: MobileApp, label: String, choices: List<String>, se
                 "chat" -> "对话"; "vision" -> "视觉"; "tools" -> "工具"; "embedding" -> "嵌入"; "reasoning" -> "推理"
                 "text" -> "文本"; "image" -> "图像"; else -> "语音"
             }
-            FilterChip(key in selected, {
+            AppFilterChip(key in selected, {
                 val next = if (key in selected) selected - key else selected + key
                 if (next.isNotEmpty()) set(next)
             }, { Text(app.t(zh, key.replaceFirstChar(Char::uppercase))) })
@@ -84,7 +84,7 @@ private fun AiModelEditor(app: MobileApp, original: AiModel, provider: AiProfile
     var m by remember { mutableStateOf(original) }
     val numbers = remember { Limits(original.context, original.maxTokens, original.temperature, original.topP) }
     var error by remember { mutableStateOf("") }
-    AlertDialog(close, containerColor = glassDialogContainerColor(), title = { Text(app.t("模型设置", "Model settings")) }, text = {
+    AppAlertDialog(close, title = { Text(app.t("模型设置", "Model settings")) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             AiField(m.id, app.t("模型 ID", "Model ID")) { m = m.copy(id = it) }
             AiField(m.name, app.t("显示名称", "Display name")) { m = m.copy(name = it) }
@@ -111,10 +111,10 @@ private fun AiDiscoveredModels(app: MobileApp, ids: List<String>, close: () -> U
     var selected by remember { mutableStateOf(emptySet<String>()) }
     val shown = remember(ids, query) { ids.filter { it.contains(query.trim(), true) } }
     Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        AppSurface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, dialog = true) {
             Column(Modifier.safeDrawingPadding()) {
                 PageHeader(app.t("选择模型", "Select models"), "${selected.size} / ${ids.size}", close)
-                OutlinedTextField(query, { query = it }, label = { Text(app.t("按 ID 搜索", "Search model IDs")) }, singleLine = true,
+                AppTextField(query, { query = it }, label = { Text(app.t("按 ID 搜索", "Search model IDs")) }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton({ selected = selected + shown }) { Text(app.t("全选匹配项", "Select matches")) }
@@ -122,7 +122,7 @@ private fun AiDiscoveredModels(app: MobileApp, ids: List<String>, close: () -> U
                 }
                 LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp)) {
                     items(shown, key = { it }) { id ->
-                        SettingRow(id, onClick = { selected = if (id in selected) selected - id else selected + id }) { Checkbox(id in selected, null) }
+                        SettingRow(id, onClick = { selected = if (id in selected) selected - id else selected + id }) { SelectionMark(id in selected) }
                     }
                 }
                 AiBottomAction(app, app.t("添加所选模型", "Add selected"), selected.isNotEmpty()) {
@@ -137,7 +137,7 @@ private fun AiDiscoveredModels(app: MobileApp, ids: List<String>, close: () -> U
 private fun AiBottomAction(app: MobileApp, label: String, enabled: Boolean, action: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = if (app.settings.optString("mobileBottomActionSide", "right") == "left") Arrangement.Start else Arrangement.End) {
-        Button(action, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) { Text(label) }
+        LiquidPrimaryButton(action, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) { Text(label) }
     }
 }
 
@@ -251,7 +251,7 @@ internal fun AiProviderEditor(app: MobileApp, original: AiProfile, close: () -> 
             item { Panel {
                 AiLabel(app.t("模型", "Models") + " (${p.models.size})")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilledTonalButton({ run("models") }, enabled = !busy) { Text(app.t("获取模型", "Fetch models")) }
+                    LiquidActionButton({ run("models") }, enabled = !busy) { Text(app.t("获取模型", "Fetch models")) }
                     LiquidOutlinedButton({ model = AiModel("") }, enabled = !busy) { Text(app.t("手动添加", "Add manually")) }
                     TextButton({ run("ping") }, enabled = !busy) { Text(if (p.active == null) app.t("测试连接", "Test connection") else app.t("测试对话", "Test chat")) }
                     TextButton({ run("balance") }, enabled = !busy) { Text(app.t("查询余额", "Balance")) }
@@ -262,12 +262,12 @@ internal fun AiProviderEditor(app: MobileApp, original: AiProfile, close: () -> 
             items(p.models.filter { it.id.contains(filter, true) || it.name.contains(filter, true) }, key = { it.id }) { item ->
                 Panel {
                     SettingRow(item.label, if (item.label == item.id) item.capabilities.joinToString() else item.id,
-                        { model = item }) { RadioButton(p.active == item, { p = p.copy(model = item.id) }, enabled = item.chat) }
+                        { model = item }) { AppRadioButton(p.active == item, { p = p.copy(model = item.id) }, enabled = item.chat) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Switch(item.enabled, { value -> updateModels(p.models.map { if (it == item) it.copy(enabled = value) else it }) })
+                        AppSwitch(item.enabled, { value -> updateModels(p.models.map { if (it == item) it.copy(enabled = value) else it }) })
                         Spacer(Modifier.weight(1f))
-                        IconButton({ model = item }) { Icon(Icons.Rounded.Edit, app.t("编辑模型", "Edit model")) }
-                        IconButton({ updateModels(p.models - item) }) { Icon(Icons.Rounded.DeleteOutline, app.t("移除模型", "Remove model")) }
+                        LiquidIconButton({ model = item }) { Icon(Icons.Rounded.Edit, app.t("编辑模型", "Edit model")) }
+                        LiquidIconButton({ updateModels(p.models - item) }) { Icon(Icons.Rounded.DeleteOutline, app.t("移除模型", "Remove model")) }
                     }
                 }
             }

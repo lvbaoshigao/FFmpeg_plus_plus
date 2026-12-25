@@ -143,7 +143,7 @@ internal val languageKeys: Map<String, String> by lazy {
         "版本" to "aboutVersion",
         "编译日期" to "aboutBuildDate",
         "作者博客" to "aboutBlog",
-        "开源地址" to "aboutGithub",
+        "源码地址" to "aboutGithub",
         "赞助支持" to "aboutSponsor",
         "查看收款码" to "aboutSponsorBtn",
         "博客" to "aboutBlogLink",

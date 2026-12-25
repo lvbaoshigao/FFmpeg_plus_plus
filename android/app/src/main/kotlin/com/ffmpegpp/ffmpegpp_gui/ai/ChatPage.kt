@@ -50,12 +50,12 @@ private fun HistoryBrowser(c: AiConversation, close: () -> Unit) {
     }
     LaunchedEffect(Unit) { work { entries = c.history.list() } }
     Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        AppSurface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, dialog = true) {
             Column(Modifier.safeDrawingPadding()) {
                 PageHeader(c.t("历史会话", "Chat history"), onBack = close) {
-                    IconButton({ delete = "" }, enabled = !busy && !entries.isNullOrEmpty()) { Icon(Icons.Rounded.DeleteSweep, c.t("清空历史", "Clear history")) }
+                    LiquidIconButton({ delete = "" }, enabled = !busy && !entries.isNullOrEmpty()) { Icon(Icons.Rounded.DeleteSweep, c.t("清空历史", "Clear history")) }
                 }
-                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), singleLine = true,
+                AppTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), singleLine = true,
                     label = { Text(c.t("搜索标题或模型", "Search by title or model")) }, leadingIcon = { Icon(Icons.Rounded.Search, null) })
                 if (busy) AppLinearProgressIndicator(Modifier.fillMaxWidth())
                 val filtered = entries.orEmpty().filter { it.title.contains(query, true) || it.model.contains(query, true) }
@@ -65,8 +65,8 @@ private fun HistoryBrowser(c: AiConversation, close: () -> Unit) {
                         SettingRow(row.title, row.model + " · " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(row.time)),
                             { work { c.reset(c.history.load(row.key)); close() } }) {
                             Row {
-                                IconButton({ rename = row }, enabled = !busy) { Icon(Icons.Rounded.Edit, c.t("重命名", "Rename")) }
-                                IconButton({ delete = row.key }, enabled = !busy) { Icon(Icons.Rounded.DeleteOutline, c.t("删除", "Delete")) }
+                                LiquidIconButton({ rename = row }, enabled = !busy) { Icon(Icons.Rounded.Edit, c.t("重命名", "Rename")) }
+                                LiquidIconButton({ delete = row.key }, enabled = !busy) { Icon(Icons.Rounded.DeleteOutline, c.t("删除", "Delete")) }
                             }
                         }
                     } }
@@ -95,9 +95,9 @@ private fun ChatSelection(c: AiConversation, close: () -> Unit) {
     val profiles = remember(app.settings) { app.settings.aiProfiles().filter { it.enabled } }
     val current = remember(c.route, app.settings) { c.selected() }
     var search by remember { mutableStateOf("") }
-    AlertDialog(close, containerColor = glassDialogContainerColor(), title = { Text(c.t("选择对话模型", "Choose chat model")) }, text = {
+    AppAlertDialog(close, title = { Text(c.t("选择对话模型", "Choose chat model")) }, text = {
         Column {
-            OutlinedTextField(search, { search = it }, label = { Text(c.t("搜索模型", "Search models")) }, singleLine = true)
+            AppTextField(search, { search = it }, label = { Text(c.t("搜索模型", "Search models")) }, singleLine = true)
             LazyColumn(Modifier.heightIn(max = 380.dp)) {
                 for (p in profiles) {
                     val matches = p.models.filter { it.chat && (it.id.contains(search, true) || it.label.contains(search, true) || p.name.contains(search, true)) }
@@ -105,7 +105,7 @@ private fun ChatSelection(c: AiConversation, close: () -> Unit) {
                     item { Box(Modifier.padding(vertical = 8.dp)) { AiLabel(p.name) } }
                     items(matches, key = { p.id + ":" + it.id }) { model ->
                         SettingRow(model.label, model.capabilities.joinToString(), { c.route = p.id to model.id; close() }) {
-                            RadioButton(current?.first?.id == p.id && current.second.id == model.id, null)
+                            AppRadioButton(current?.first?.id == p.id && current.second.id == model.id, null)
                         }
                     }
                 }
@@ -119,7 +119,7 @@ private fun ChatSelection(c: AiConversation, close: () -> Unit) {
 private fun ChatTools(c: AiConversation, close: () -> Unit) {
     val app = c.app
     val toolModel = "tools" in c.selected()?.second?.capabilities.orEmpty()
-    AlertDialog(close, containerColor = glassDialogContainerColor(), title = { Text(c.t("会话与工具", "Session and tools")) }, text = {
+    AppAlertDialog(close, title = { Text(c.t("会话与工具", "Session and tools")) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             AiApprovalChoice(app, c.approval) { c.mode = it }
             if (c.mode != null) TextButton({ c.mode = null }) { Text(c.t("跟随全局模式", "Use global mode")) }
@@ -142,7 +142,7 @@ private fun Approval(c: AiConversation, q: AiQuestion) {
     var selecting by remember(q) { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> selecting = false; c.choose(uri, q) }
     fun reject() { q.answer.complete(null) }
-    AlertDialog(::reject, containerColor = glassDialogContainerColor(), title = { Text(q.title) }, text = {
+    AppAlertDialog(::reject, title = { Text(q.title) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SelectionContainer { Text(q.details) }
             q.preview?.let { graph ->
@@ -151,9 +151,9 @@ private fun Approval(c: AiConversation, q: AiQuestion) {
             }
             if (q.ask) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (option in q.choices) FilterChip(option == answer, { answer = option }, { Text(option) })
+                    for (option in q.choices) AppFilterChip(option == answer, { answer = option }, { Text(option) })
                 }
-                OutlinedTextField(answer, { answer = it }, label = { Text(c.t("你的回答", "Your answer")) }, maxLines = 6)
+                AppTextField(answer, { answer = it }, label = { Text(c.t("你的回答", "Your answer")) }, maxLines = 6)
             }
             if (q.pick) AiNote(c.t("将复制所选文件并把本地路径告诉助手。", "The file will be copied and its local path shared with the assistant."))
         }
@@ -172,7 +172,7 @@ private fun ChatMessage(c: AiConversation, message: AiMessage) {
     var expanded by remember(message.uid) { mutableStateOf(!tool) }
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (user) Alignment.End else Alignment.Start) {
-        Surface(shape = MaterialTheme.shapes.medium, color = when {
+        AppSurface(shape = MaterialTheme.shapes.medium, color = when {
             user -> colors.primaryContainer
             error -> colors.errorContainer
             else -> colors.surface
@@ -207,12 +207,12 @@ private fun ChatMessage(c: AiConversation, message: AiMessage) {
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (message.tokens > 0) Text("${message.tokens} tokens", style = MaterialTheme.typography.labelSmall)
-                        if (message.text.isNotBlank()) IconButton({
+                        if (message.text.isNotBlank()) LiquidIconButton({
                             runCatching {
                                 c.app.context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("FFmpeg++", message.text))
                             }.onFailure { c.app.toast(c.t("无法复制，请选择部分文字", "Could not copy. Select a smaller passage")) }
                         }) { Icon(Icons.Rounded.ContentCopy, c.t("复制", "Copy"), Modifier.size(18.dp)) }
-                        if (user && message.text.isNotBlank()) IconButton({ c.input = message.text }, enabled = !c.busy) {
+                        if (user && message.text.isNotBlank()) LiquidIconButton({ c.input = message.text }, enabled = !c.busy) {
                             Icon(Icons.Rounded.Edit, c.t("编辑后重新发送", "Edit and resend"), Modifier.size(18.dp))
                         }
                     }
@@ -228,20 +228,20 @@ private fun Composer(c: AiConversation, configured: Boolean) {
     val left = c.app.settings.optString("mobileBottomActionSide", "right") == "left"
     val canSend = !c.picking && (c.input.isNotBlank() || c.files.isNotEmpty())
     @Composable fun Submit() {
-        FilledIconButton({ if (c.busy) c.stop() else c.send() }, modifier = Modifier.size(48.dp), enabled = c.busy || canSend) {
+        LiquidIconButton({ if (c.busy) c.stop() else c.send() }, modifier = Modifier.size(48.dp), enabled = c.busy || canSend, filled = true) {
             Icon(if (c.busy) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.Send,
                 if (c.busy) c.t("停止生成", "Stop") else c.t("发送", "Send"))
         }
     }
     @Composable fun Attach() {
-        IconButton({ attach.launch(arrayOf("*/*")) }, enabled = !c.busy && !c.picking && c.files.size < 8) {
+        LiquidIconButton({ attach.launch(arrayOf("*/*")) }, enabled = !c.busy && !c.picking && c.files.size < 8) {
             Icon(Icons.Rounded.AttachFile, c.t("添加附件", "Attach files"))
         }
     }
-    Surface(tonalElevation = 4.dp) {
+    AppSurface(tonalElevation = 4.dp) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
             if (!configured) {
-                Button({ c.app.go("ai") }, Modifier.align(if (left) Alignment.Start else Alignment.End)) {
+                LiquidPrimaryButton({ c.app.go("ai") }, Modifier.align(if (left) Alignment.Start else Alignment.End)) {
                     Text(c.t("配置 AI 助手", "Configure assistant"))
                 }
                 return@Column
@@ -256,7 +256,7 @@ private fun Composer(c: AiConversation, configured: Boolean) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(file.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             AiNote(if (sendImage) c.t("发送图片", "Send image") else c.t("仅元数据", "Metadata only"))
-                            IconButton({ c.discard(file) }) { Icon(Icons.Rounded.Close, c.t("移除附件", "Remove file")) }
+                            LiquidIconButton({ c.discard(file) }) { Icon(Icons.Rounded.Close, c.t("移除附件", "Remove file")) }
                         }
                     }
                 }
@@ -264,7 +264,7 @@ private fun Composer(c: AiConversation, configured: Boolean) {
             if (c.picking) AppLinearProgressIndicator(Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (left) Submit() else Attach()
-                OutlinedTextField(c.input, { c.input = it }, Modifier.weight(1f), maxLines = 5,
+                AppTextField(c.input, { c.input = it }, Modifier.weight(1f), maxLines = 5,
                     placeholder = { Text(c.t("描述处理目标", "Describe your edit"), maxLines = 1, overflow = TextOverflow.Ellipsis) })
                 if (left) Attach() else Submit()
             }
@@ -301,9 +301,9 @@ fun ChatPage(app: MobileApp) {
     }
     Column(Modifier.fillMaxSize().imePadding()) {
         PageHeader(session.title.ifBlank { app.t("AI 助手", "AI assistant") }, c.active?.name ?: app.t("未打开画布", "No active canvas"), app::back) {
-            IconButton({ view = "history" }, enabled = canChange) { Icon(Icons.Rounded.History, c.t("历史会话", "Chat history")) }
-            IconButton({ c.reset() }, enabled = canChange) { Icon(Icons.Rounded.Add, c.t("新建对话", "New chat")) }
-            IconButton({ app.go("ai") }, enabled = canChange) { Icon(Icons.Rounded.Settings, c.t("AI 设置", "AI settings")) }
+            LiquidIconButton({ view = "history" }, enabled = canChange) { Icon(Icons.Rounded.History, c.t("历史会话", "Chat history")) }
+            LiquidIconButton({ c.reset() }, enabled = canChange) { Icon(Icons.Rounded.Add, c.t("新建对话", "New chat")) }
+            LiquidIconButton({ app.go("ai") }, enabled = canChange) { Icon(Icons.Rounded.Settings, c.t("AI 设置", "AI settings")) }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton({ view = "models" }, Modifier.weight(1f), enabled = canChange) {
@@ -315,7 +315,7 @@ fun ChatPage(app: MobileApp) {
                 Icon(Icons.Rounded.Tune, null)
                 Text(if (c.approval == "auto") c.t("自动", "Auto") else c.t("询问", "Ask"))
             }
-            if (c.canUndo) IconButton(c::undoLast, enabled = canChange) { Icon(Icons.AutoMirrored.Rounded.Undo, c.t("撤销画布编辑", "Undo edit")) }
+            if (c.canUndo) LiquidIconButton(c::undoLast, enabled = canChange) { Icon(Icons.AutoMirrored.Rounded.Undo, c.t("撤销画布编辑", "Undo edit")) }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -344,9 +344,9 @@ fun ChatPage(app: MobileApp) {
                 } }
                 if (!c.busy && session.tokens > 0) item { AiNote(c.t("会话用量", "Session usage") + " · ${session.tokens} tokens") }
             }
-            if (list.canScrollForward) FilledTonalIconButton({
+            if (list.canScrollForward) LiquidIconButton({
                 follow = true; scope.launch { list.scrollToItem((list.layoutInfo.totalItemsCount - 1).coerceAtLeast(0), Int.MAX_VALUE / 4) }
-            }, Modifier.align(Alignment.BottomCenter)) { Icon(Icons.Rounded.KeyboardArrowDown, c.t("跳到最新消息", "Latest message")) }
+            }, Modifier.align(Alignment.BottomCenter), tonal = true) { Icon(Icons.Rounded.KeyboardArrowDown, c.t("跳到最新消息", "Latest message")) }
         }
         Composer(c, configured)
     }

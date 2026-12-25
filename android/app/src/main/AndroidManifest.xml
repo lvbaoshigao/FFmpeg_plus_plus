@@ -45,5 +45,6 @@
     </application>
     <queries>
         <provider android:authorities="IntelligentIntent" />
+        <provider android:authorities="miui.statusbar.notification.public" />
     </queries>
 </manifest>

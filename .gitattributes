@@ -1,2 +1,19 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Preserve license texts and the LF output checked by sync_assets.py.
+/LICENSE text eol=lf
+/THIRD_PARTY_NOTICES.md text eol=lf
+/server_cpp/runtime/LICENSE-WAMR text eol=lf
+/server_cpp/third_party_licenses/*.txt text eol=lf
+/plugin_sdk/LICENSE text eol=lf
+/plugin_sdk/README.md text eol=lf
+/docs/public/schemas/*.schema.json text eol=lf
+
+# Match the SDK and third-party notices bundled with Android.
+/android/app/src/main/assets/plugin_sdk/LICENSE text eol=lf
+/android/app/src/main/assets/plugin_sdk/README.md text eol=lf
+/android/app/src/main/assets/plugin_sdk/files.json text eol=lf
+/android/app/src/main/assets/licenses/** text eol=lf
+# Preserve the final blank line in the byte-for-byte WAMR license copy.
+/android/app/src/main/assets/licenses/LICENSE-WAMR whitespace=-blank-at-eof

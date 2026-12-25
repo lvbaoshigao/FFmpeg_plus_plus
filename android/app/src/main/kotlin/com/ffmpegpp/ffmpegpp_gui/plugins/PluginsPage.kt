@@ -179,7 +179,7 @@ private fun PluginDetails(app: MobileApp, p: InstalledPlugin, run: (suspend () -
             val id = node.getString("id")
             SettingRow(node.pluginLabel("name", locale), node.pluginStrings("input_types").joinToString(" / ") + " → " + node.getString("output_type"),
                 { dialog = "node:$id" }) {
-                Switch(id !in p.disabledNodes, { value -> execute { app.plugins.setNode(p, id, value) } })
+                AppSwitch(id !in p.disabledNodes, { value -> execute { app.plugins.setNode(p, id, value) } })
             }
             if (dialog == "node:$id") PluginDialog(app, node.pluginLabel("name", locale), close) {
                 PluginNote(id)
@@ -265,10 +265,10 @@ fun PluginsPage(app: MobileApp) {
     BackHandler(expanded.isNotEmpty()) { expanded = "" }
     Column(Modifier.fillMaxSize()) {
         PageHeader(app.t("插件", "Plugins"), app.t("已启用 ", "Enabled ") + list.count { it.enabled && it.verified } + " / " + list.size) {
-            IconButton({ install.launch(arrayOf("*/*")) }, enabled = !busy && !store.loading) { Icon(Icons.Rounded.Add, app.t("从文件安装", "Install from file")) }
-            IconButton({ app.go("market") }, enabled = !busy) { Icon(Icons.Rounded.Storefront, app.t("插件市场", "Plugin marketplace")) }
+            LiquidIconButton({ install.launch(arrayOf("*/*")) }, enabled = !busy && !store.loading) { Icon(Icons.Rounded.Add, app.t("从文件安装", "Install from file")) }
+            LiquidIconButton({ app.go("market") }, enabled = !busy) { Icon(Icons.Rounded.Storefront, app.t("插件市场", "Plugin marketplace")) }
             Box {
-                IconButton({ menu = true }, enabled = !busy) { Icon(Icons.Rounded.MoreVert, app.t("更多操作", "More actions")) }
+                LiquidIconButton({ menu = true }, enabled = !busy) { Icon(Icons.Rounded.MoreVert, app.t("更多操作", "More actions")) }
                 GlassDropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem({ Text(app.t("导出插件 SDK", "Export plugin SDK")) }, { menu = false; export.launch("ffmpegpp-plugin-sdk-v1.zip") })
                     DropdownMenuItem({ Text(app.t("重新加载", "Reload")) }, { menu = false; run { store.refresh() } })
@@ -276,7 +276,7 @@ fun PluginsPage(app: MobileApp) {
             }
         }
         if (busy || store.loading) AppLinearProgressIndicator(Modifier.fillMaxWidth())
-        LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = workspaceListPadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (store.errorMessage != null) item { Panel {
                 Text(store.errorMessage.orEmpty(), color = MaterialTheme.colorScheme.error)
                 LiquidOutlinedButton({ run { store.refresh() } }) { Text(app.t("重试", "Retry")) }
@@ -286,11 +286,11 @@ fun PluginsPage(app: MobileApp) {
                 Text(app.t("添加第一个插件", "Add your first plugin"), style = MaterialTheme.typography.titleLarge)
                 PluginNote(app.t("为工作流添加节点，或安装语言包、图标和主题。只安装可信来源的 .fppplugin 文件。",
                     "Add workflow nodes, translations, icons and themes. Install .fppplugin files from sources you trust."))
-                Button({ app.go("market") }, Modifier.fillMaxWidth(), enabled = !busy) { Text(app.t("浏览插件市场", "Browse marketplace")) }
+                LiquidPrimaryButton({ app.go("market") }, Modifier.fillMaxWidth(), enabled = !busy) { Text(app.t("浏览插件市场", "Browse marketplace")) }
                 LiquidOutlinedButton({ install.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth(), enabled = !busy) { Text(app.t("从文件安装", "Install from file")) }
                 TextButton({ export.launch("ffmpegpp-plugin-sdk-v1.zip") }) { Text(app.t("导出插件 SDK", "Export plugin SDK")) }
             } }
-            if (list.isNotEmpty()) item { OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
+            if (list.isNotEmpty()) item { AppTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
                 label = { Text(app.t("搜索插件、作者或标识符", "Search plugins, authors or IDs")) }, leadingIcon = { Icon(Icons.Rounded.Search, null) }) }
             if (filtered.isEmpty() && list.isNotEmpty()) item { SettingRow(app.t("没有匹配的插件", "No matching plugins"), app.t("清空搜索", "Clear search"), { query = "" }) }
             items(filtered, key = { it.id }) { p ->
@@ -303,7 +303,7 @@ fun PluginsPage(app: MobileApp) {
                             Text(m.info.pluginLabel("Name", locale), style = MaterialTheme.typography.titleMedium)
                             PluginNote("v" + m.version + " · " + if (p.enabled && p.verified) app.t("已启用", "Enabled") else app.t("未启用", "Inactive"))
                         }
-                        Switch(p.enabled, { if (it) grant = p else run { store.disable(p) } }, enabled = !busy && !store.loading)
+                        AppSwitch(p.enabled, { if (it) grant = p else run { store.disable(p) } }, enabled = !busy && !store.loading)
                     }
                     if (p.issue != null) Text(p.issue, color = MaterialTheme.colorScheme.error)
                     if (!open) Text(m.info.pluginLabel("Summary", locale), maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)

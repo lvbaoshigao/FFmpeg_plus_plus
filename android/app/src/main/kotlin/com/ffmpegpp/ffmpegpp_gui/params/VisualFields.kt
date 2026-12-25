@@ -1,7 +1,6 @@
 package com.ffmpegpp.ffmpegpp_gui
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.FilterChip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
@@ -194,7 +193,7 @@ private fun ParamForm.VideoFilters() {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for ((id, label) in filters) key(id) {
             val checked = id in selected
-            FilterChip(checked, { set("presets", JSONArray(if (checked) selected - id else selected + id)) },
+            AppFilterChip(checked, { set("presets", JSONArray(if (checked) selected - id else selected + id)) },
                 { androidx.compose.material3.Text(label) }, Modifier.heightIn(min = 48.dp))
         }
     }

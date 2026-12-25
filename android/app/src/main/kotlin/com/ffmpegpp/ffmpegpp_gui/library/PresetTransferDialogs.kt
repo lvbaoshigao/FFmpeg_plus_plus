@@ -20,10 +20,10 @@ import androidx.compose.ui.unit.dp
 @Composable
 private fun PasswordField(app: MobileApp, label: String, text: String, enabled: Boolean, change: (String) -> Unit) {
     var show by remember { mutableStateOf(false) }
-    OutlinedTextField(text, change, Modifier.fillMaxWidth(), enabled, label = { Text(label) }, singleLine = true,
+    AppTextField(text, change, Modifier.fillMaxWidth(), enabled, label = { Text(label) }, singleLine = true,
         visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-        trailingIcon = { IconButton({ show = !show }) {
+        trailingIcon = { LiquidIconButton({ show = !show }) {
             if (show) Icon(Icons.Rounded.VisibilityOff, app.t("隐藏口令", "Hide password"))
             else Icon(Icons.Rounded.Visibility, app.t("显示口令", "Show password"))
         } })
@@ -43,7 +43,7 @@ internal fun PresetExportDialog(app: MobileApp, entry: LibraryPreset, close: () 
     val canEncrypt = format != PresetFormat.LEGACY && (format != PresetFormat.JSON || entry.quick)
     val encrypt = canEncrypt && encrypted
     val cancel = { if (!busy) { transfer.message = null; close() } }
-    AlertDialog(onDismissRequest = cancel, containerColor = glassDialogContainerColor(), title = { Text(app.t("导出配置", "Export preset")) }, text = {
+    AppAlertDialog(onDismissRequest = cancel, title = { Text(app.t("导出配置", "Export preset")) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (busy) AppLinearProgressIndicator(Modifier.fillMaxWidth())
             val formats = if (entry.editable) PresetFormat.entries else listOf(PresetFormat.LEGACY)
@@ -54,7 +54,7 @@ internal fun PresetExportDialog(app: MobileApp, entry: LibraryPreset, close: () 
                     PresetFormat.LEGACY -> app.t("旧版 FPPX", "Legacy FPPX")
                     PresetFormat.JSON -> "JSON"
                 }
-                SettingRow(title, null, { if (!busy) format = value }) { RadioButton(value == format, null, enabled = !busy) }
+                SettingRow(title, null, { if (!busy) format = value }) { AppRadioButton(value == format, null, enabled = !busy) }
             }
             Text(when {
                 format == PresetFormat.LEGACY -> app.t("旧版仅支持部分节点，无法加密。", "Legacy supports a subset of nodes and no encryption.")
@@ -64,7 +64,7 @@ internal fun PresetExportDialog(app: MobileApp, entry: LibraryPreset, close: () 
                 entry.quick -> app.t("以包含媒体类型的可执行串行图导出。", "Exports an executable graph with the source media type.")
                 else -> app.t("保留完整节点图和扩展数据。", "Preserves the graph and extension data.")
             }, style = MaterialTheme.typography.bodySmall)
-            OutlinedTextField(description, { description = it }, Modifier.fillMaxWidth(), enabled = !busy,
+            AppTextField(description, { description = it }, Modifier.fillMaxWidth(), enabled = !busy,
                 readOnly = !entry.editable, label = { Text(app.t("配置介绍", "Description")) }, maxLines = 4)
             if (canEncrypt) ToggleRow(app.t("口令加密", "Password protection"), encrypted) { if (!busy) encrypted = it }
             if (encrypt) {
@@ -75,11 +75,11 @@ internal fun PresetExportDialog(app: MobileApp, entry: LibraryPreset, close: () 
                 PasswordField(app, app.t("确认口令", "Confirm password"), repeat, !busy) { repeat = it }
                 if (repeat.isNotEmpty() && repeat != password) Text(app.t("两次口令不一致", "Passwords differ"), color = MaterialTheme.colorScheme.error)
                 for (value in listOf(2, 1)) SettingRow(if (value == 2) "AES-256-CBC" else "AES-128-CBC", null,
-                    { if (!busy) algo = value }) { RadioButton(value == algo, null, enabled = !busy) }
+                    { if (!busy) algo = value }) { AppRadioButton(value == algo, null, enabled = !busy) }
             }
             transfer.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
-    }, confirmButton = { Button(enabled = !busy && (!encrypt || password.isNotEmpty() && password == repeat), onClick = {
+    }, confirmButton = { LiquidPrimaryButton(enabled = !busy && (!encrypt || password.isNotEmpty() && password == repeat), onClick = {
         val changed = description != entry.description && entry.editable
         val outgoing = if (changed) entry.changed(description = description) else entry
         transfer.prepareExport(outgoing, format, if (encrypt) password else "", algo) { success ->
@@ -118,18 +118,18 @@ internal fun LibraryTransferDialogs(app: MobileApp, otherDialogOpen: Boolean, ap
     when (val state = transfer.importing) {
         is PresetImport.Password -> {
             var password by remember { mutableStateOf("") }
-            AlertDialog(onDismissRequest = dismiss, containerColor = glassDialogContainerColor(), title = { Text(app.t("配置已加密", "Encrypted preset")) }, text = {
+            AppAlertDialog(onDismissRequest = dismiss, title = { Text(app.t("配置已加密", "Encrypted preset")) }, text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     PasswordField(app, app.t("输入口令", "Enter password"), password, !busy) { password = it }
                     if (busy) AppLinearProgressIndicator(Modifier.fillMaxWidth())
                     if (message != null) Text(message, color = MaterialTheme.colorScheme.error)
                 }
-            }, confirmButton = { Button({ transfer.retry(password) }, enabled = !busy && password.isNotEmpty()) {
+            }, confirmButton = { LiquidPrimaryButton({ transfer.retry(password) }, enabled = !busy && password.isNotEmpty()) {
                 Text(app.t("解密", "Unlock"))
             } }, dismissButton = { TextButton(dismiss, enabled = !busy) { Text(app.t("取消", "Cancel")) } })
         }
         is PresetImport.Unknown -> {
-            AlertDialog(onDismissRequest = dismiss, containerColor = glassDialogContainerColor(), title = { Text(app.t("发现未知节点", "Unknown nodes")) },
+            AppAlertDialog(onDismissRequest = dismiss, title = { Text(app.t("发现未知节点", "Unknown nodes")) },
                 text = { Text(message ?: (state.ids.joinToString() + "\n" + app.t("强制导入后可能无法执行，是否继续？",
                     "Forced imports may not run. Continue?")), Modifier.verticalScroll(rememberScrollState())) },
                 confirmButton = { TextButton({ transfer.retry(force = true) }, enabled = !busy) { Text(app.t("强制导入", "Force import")) } },
@@ -141,16 +141,16 @@ internal fun LibraryTransferDialogs(app: MobileApp, otherDialogOpen: Boolean, ap
             var use by remember { mutableStateOf(false) }
             var saving by remember { mutableStateOf(false) }
             val suggested = library.suggestName(name)
-            AlertDialog(onDismissRequest = { if (!saving) dismiss() }, containerColor = glassDialogContainerColor(), title = { Text(app.t("导入预览", "Import preview")) }, text = {
+            AppAlertDialog(onDismissRequest = { if (!saving) dismiss() }, title = { Text(app.t("导入预览", "Import preview")) }, text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(app.t("配置名称", "Preset name")) })
+                    AppTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(app.t("配置名称", "Preset name")) })
                     if (suggested != name.trim()) Text(app.t("将保存为 ", "Will save as ") + suggested)
                     if (entry.editable && app.media.isNotEmpty()) ToggleRow(app.t("导入后选择应用目标", "Choose files after import"), use) { use = it }
                     state.warnings.forEach { Text(it, color = MaterialTheme.colorScheme.error) }
                     message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     PresetPreview(app, entry)
                 }
-            }, confirmButton = { Button(enabled = !saving && !busy && !library.loading && name.isNotBlank(), onClick = {
+            }, confirmButton = { LiquidPrimaryButton(enabled = !saving && !busy && !library.loading && name.isNotBlank(), onClick = {
                 saving = true
                 app.runJob {
                     try {
@@ -165,7 +165,7 @@ internal fun LibraryTransferDialogs(app: MobileApp, otherDialogOpen: Boolean, ap
                 }
             }) { Text(app.t("导入", "Import")) } }, dismissButton = { TextButton(dismiss, enabled = !saving) { Text(app.t("取消", "Cancel")) } })
         }
-        null -> if (message != null) AlertDialog(onDismissRequest = dismiss, containerColor = glassDialogContainerColor(), title = { Text(app.t("操作失败", "Operation failed")) },
+        null -> if (message != null) AppAlertDialog(onDismissRequest = dismiss, title = { Text(app.t("操作失败", "Operation failed")) },
             text = { Text(message, Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = { TextButton(dismiss) { Text(app.t("关闭", "Close")) } })
     }

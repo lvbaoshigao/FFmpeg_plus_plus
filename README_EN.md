@@ -9,7 +9,7 @@
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose)](https://developer.android.com/jetpack/compose)
 [![C++](https://img.shields.io/badge/C++-17-00599C?logo=cplusplus)](https://isocpp.org)
 [![FFmpeg](https://img.shields.io/badge/FFmpeg-8.0-007808?logo=ffmpeg)](https://ffmpeg.org)
-[![License](https://img.shields.io/badge/license-MITNC--1.0-custom)](LICENSE)
+[![License](https://img.shields.io/badge/license-MITNC--1.1-custom)](LICENSE)
 
 English | [简体中文](README.md)
 
@@ -53,14 +53,14 @@ Node graphs can be inspected, saved, reused, and shared.
 
 ## Interface
 
-### Main Window
+### Projects and navigation
 
-The Projects page is the entry point: the sidebar switches between Projects / Queue /
-Config Library / Settings. Media appears as cards with drag-and-drop import, thumbnail previews and
-automatic ffprobe detection (codec, resolution, duration, bitrate). From a selected file you can open
-the node editor or apply a quick-config preset. Processing tasks use the shared queue.
-Use a file card’s **More → Apply saved configuration** menu to reuse a compatible node or quick-config
-preset for video, audio, or images. Applying a configuration updates only that file’s pipeline; enqueue the file separately to execute it.
+Add files on the Projects page and open a card to edit its workflow. Applying a preset updates that file. Queue the file and start processing when ready.
+
+- **Settings → Navigation layout → Navigation items** controls which shortcuts appear on phones and on the side rail. Projects and Settings stay visible. Queue, Presets and enabled Plugins are optional.
+- **Settings → Theme and cards** offers Liquid glass, Frosted glass, Miuix and Material 3. Try the preview without leaving Settings. Press and drag across the real glass dock to move the lens, then release to switch pages. Disable animation under **Settings → Motion**.
+- Cards follow the theme until you choose a separate material. The glass theme also styles header actions, fields, dialogs, switches and sliders. Hardware-accelerated Android 13+ supports refraction. Android 12 supports blur. Older devices and software rendering use translucent surfaces and highlights.
+- When Queue is hidden, start processing from the Projects menu. Tap the progress pill to see a read-only summary. Restore Queue for task controls. [Notification behavior](docs/build/android-notifications.md) depends on the device and vendor permissions, including Xiaomi HyperOS.
 
 ### Node Editor
 
@@ -241,7 +241,7 @@ The project uses Gradle Wrapper 8.14.3, Android Gradle Plugin 8.13.2, Kotlin/Com
 
 ### Build steps
 
-From the repository root:
+Check out `mobile_UI` and run the following commands from the repository root.
 
 ~~~sh
 # 1. Build FFmpeg, ffprobe, and the C++ JNI backend
@@ -253,7 +253,7 @@ bash build/android/build_apk.sh release
 
 For a debug APK use bash build/android/build_apk.sh debug. The convenience entry point bash build/build_all.sh android performs both stages; all is an Android-only alias in this branch and does not build desktop targets.
 
-The native stage places libffmpegpp.so, libffmpeg.so, and libffprobe.so under FFMPEGPP_CACHE/dist/. The packaging stage copies them into android/app/src/main/jniLibs/arm64-v8a/ and runs :app:assembleRelease or :app:assembleDebug.
+Packaging verifies all three native files and the bundled notices. The native stage places libffmpegpp.so, libffmpeg.so, and libffprobe.so under FFMPEGPP_CACHE/dist/. The packaging stage copies them into android/app/src/main/jniLibs/arm64-v8a/ and runs :app:assembleRelease or :app:assembleDebug.
 
 ### Verification commands
 
@@ -331,6 +331,10 @@ For Windows, Linux, and macOS cross-platform build instructions, use the main br
 
 <sub>Kotlin · Jetpack Compose · C++17 · FFmpeg · Code developed with AI assistance and human design and review</sub>
 
-MITNC-1.0 is a custom source-available license (not OSI-approved) and excludes Anthropic and its affiliates/systems; see [LICENSE](LICENSE).
+The original project code and SDK use the source-available [MIT + No Capture 1.1 license](LICENSE) (`LicenseRef-MITNC-1.1`). See Section 2 for exclusions and exceptions.
+
+This branch does not bundle the Flutter Tabler SVG collection. See [third-party notices](THIRD_PARTY_NOTICES.md) for separately licensed components and attribution.
+
+To read the bundled licenses offline, open Settings → About FFmpeg++ → Credits and licenses → Licenses and notices.
 
 </div>

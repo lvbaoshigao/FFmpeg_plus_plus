@@ -53,7 +53,7 @@ fun KeysPage(app: MobileApp) {
     var reset by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         PageHeader(app.t("快捷键", "Keyboard shortcuts"), onBack = app::back) {
-            IconButton(onClick = { reset = true }) {
+            LiquidIconButton(onClick = { reset = true }) {
                 Icon(Icons.Rounded.Restore, app.t("全部恢复默认", "Restore defaults"))
             }
         }
@@ -110,9 +110,9 @@ private fun ShortcutDialog(app: MobileApp, action: ShortcutSpec, bindings: Map<S
         modifiers = next.dropLast(1)
         key = next.lastOrNull().orEmpty()
     }
-    AlertDialog(onDismissRequest = close, containerColor = glassDialogContainerColor(), title = { Text(action.label(app)) }, text = {
+    AppAlertDialog(onDismissRequest = close, title = { Text(action.label(app)) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Surface(Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent { ev ->
+            AppSurface(Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent { ev ->
                 val capture = keyNames(ev.nativeKeyEvent)
                 if (capture != null) setKeys(capture)
                 capture != null
@@ -127,12 +127,12 @@ private fun ShortcutDialog(app: MobileApp, action: ShortcutSpec, bindings: Map<S
             LaunchedEffect(action) { focus.requestFocus() }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 keyModifiers.forEach { mod ->
-                    FilterChip(selected = mod in modifiers, onClick = {
+                    AppFilterChip(selected = mod in modifiers, onClick = {
                         modifiers = if (mod in modifiers) modifiers - mod else modifiers + mod
                     }, label = { Text(mod) })
                 }
             }
-            OutlinedTextField(key, { key = it.trim().uppercase().take(40) }, singleLine = true,
+            AppTextField(key, { key = it.trim().uppercase().take(40) }, singleLine = true,
                 label = { Text(app.t("主键，例如 A、F2、DEL", "Key, e.g. A, F2 or DEL")) },
                 isError = !valid || conflict != null, modifier = Modifier.fillMaxWidth())
             if (!valid) Text(app.t("请输入有效的 Android 按键名。", "Enter a valid Android key name."), color = MaterialTheme.colorScheme.error)

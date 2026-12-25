@@ -52,7 +52,7 @@ internal fun LazyItemScope.MediaEmptyState(
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Spacer(Modifier.height(20.dp))
-                Button(onClick, Modifier.sizeIn(minWidth = 144.dp, minHeight = 48.dp)) {
+                LiquidPrimaryButton(onClick, Modifier.sizeIn(minWidth = 144.dp, minHeight = 48.dp)) {
                     if (artwork == MediaArtwork.Project) {
                         Icon(Icons.Outlined.Add, null, Modifier.size(ButtonDefaults.IconSize))
                         Spacer(Modifier.width(ButtonDefaults.IconSpacing))

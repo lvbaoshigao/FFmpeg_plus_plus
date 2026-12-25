@@ -165,7 +165,10 @@ fun ProjectPage(app: MobileApp) {
             group.copy(ids = group.ids.mapNotNull(byId::get).sortedWith(compare).map { it.id })
         }
     }
+    val queueHidden = !mobileNavVisible(settings, "queue")
+    val processAction = if (queueHidden) projectProcessAction(app) else null
     val rootActions = buildList {
+        if (processAction != null) add(processAction)
         add(ProjectAction(app.t("全选", "Select all"), Icons.Outlined.SelectAll, visibleIds.isNotEmpty()) { selected = visibleIds })
         add(ProjectAction(app.t("导入配置", "Import configuration"), Icons.Outlined.FileOpen, media.isNotEmpty()) {
             importConfig(if (container == null) media else files)
@@ -191,6 +194,7 @@ fun ProjectPage(app: MobileApp) {
         }
     }
     val selectionActions = buildList {
+        if (processAction != null) add(processAction)
         add(ProjectAction(app.t("全选可见项", "Select all visible"), Icons.Outlined.SelectAll) {
             selected = projectSelection(selected, visibleIds, false)
         })
@@ -238,7 +242,7 @@ fun ProjectPage(app: MobileApp) {
     val keyHandler by rememberUpdatedState<(String) -> Unit> { action ->
         when (action) {
             "search" -> searching = true
-            "select_all" -> selected = projectSelection(selected, visibleIds, false)
+            "select_all" -> selected = toggleVisibleProjects(selected, visibleIds)
             "add" -> addFiles()
             "clear" -> if (media.isNotEmpty() || groups.isNotEmpty()) {
                 dialogs.remove(app, media.map { it.id }.toSet(), groups.map { it.id }.toSet()) { enter(null) }
@@ -255,32 +259,33 @@ fun ProjectPage(app: MobileApp) {
             if (canGoUp) ::up else null
         ) {
             if (selecting) {
-                IconButton(onClick = { app.enqueueProject(fileSelection, groupSelection, byId) }, enabled = targets.isNotEmpty()) {
+                LiquidIconButton(onClick = { app.enqueueProject(fileSelection, groupSelection, byId) }, enabled = targets.isNotEmpty()) {
                     Icon(Icons.AutoMirrored.Outlined.PlaylistAdd, app.t("批量加入队列", "Queue selection"))
                 }
                 ProjectMenu(app.t("批量操作", "Selection actions"), selectionActions)
             } else {
-                IconButton(onClick = { if (searching) clearSearch() else searching = true }) {
+                LiquidIconButton(onClick = { if (searching) clearSearch() else searching = true }) {
                     if (searching) Icon(Icons.Outlined.Close, app.t("关闭搜索", "Close search"))
                     else Icon(Icons.Outlined.Search, app.t("搜索文件和容器", "Search files and containers"))
                 }
-                FilledIconButton(onClick = { addFiles() }) { Icon(Icons.Outlined.Add, app.t("添加文件", "Add files")) }
+                LiquidIconButton(onClick = { addFiles() }, filled = true) { Icon(Icons.Outlined.Add, app.t("添加文件", "Add files")) }
                 ProjectMenu(app.t("项目操作", "Project actions"), rootActions)
             }
+            if (queueHidden) ProjectQueueProgress(app)
         }
         if (searching) {
             val focus = remember { FocusRequester() }
             val manager = LocalFocusManager.current
-            OutlinedTextField(search, { search = it }, Modifier.widthIn(max = 760.dp).fillMaxWidth()
+            AppTextField(search, { search = it }, Modifier.widthIn(max = 760.dp).fillMaxWidth()
                 .padding(horizontal = 12.dp).focusRequester(focus), singleLine = true,
                 label = { Text(app.t("搜索文件和容器", "Search files and containers")) },
-                trailingIcon = { IconButton(onClick = { search = "" }) { Icon(Icons.Outlined.Clear, app.t("清除搜索", "Clear search")) } },
+                trailingIcon = { LiquidIconButton(onClick = { search = "" }) { Icon(Icons.Outlined.Clear, app.t("清除搜索", "Clear search")) } },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { manager.clearFocus() }))
             LaunchedEffect(Unit) { focus.requestFocus() }
         }
         ProjectImportProgress(app)
         LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxWidth().weight(1f), state = listState,
-            contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            contentPadding = workspaceListPadding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (visibleIds.isEmpty()) item("empty") {
                 val noMatch = query.isNotEmpty()
                 MediaEmptyState(

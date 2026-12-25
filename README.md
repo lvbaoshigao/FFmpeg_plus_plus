@@ -9,7 +9,7 @@
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose)](https://developer.android.com/jetpack/compose)
 [![C++](https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus)](https://isocpp.org)
 [![FFmpeg](https://img.shields.io/badge/FFmpeg-8.0-007808?logo=ffmpeg)](https://ffmpeg.org)
-[![License](https://img.shields.io/badge/license-MITNC--1.0-custom)](LICENSE)
+[![License](https://img.shields.io/badge/license-MITNC--1.1-custom)](LICENSE)
 
 简体中文 | [English](README_EN.md)
 
@@ -91,7 +91,13 @@ FPPX 保存流程，便于交换和复用。当前导出使用明确的版本头
 
 ## Android 界面与运行时
 
-Kotlin 界面提供项目、队列、配置库、设置和可选插件入口；设置页支持搜索。主导航会按窗口宽度在底部导航栏与侧边 rail 之间切换，手机上可自动隐藏，平板或横屏可使用侧栏。主题支持明暗模式、强调色、背景、字体、文字缩放和多种 surface 风格；支持预测式返回与高刷新率请求。
+**设置 → 主题与卡片** 可切换液态玻璃、磨砂玻璃、Miuix 和 Material 3。卡片默认跟随主题，也可以单独选实心。玻璃主题统一了底栏、标题栏操作、卡片、输入框、弹窗和开关。Android 13 及以上的硬件加速设备支持折射，Android 12 使用模糊，更低版本和软件渲染使用半透明底色与边缘高光。
+
+- **试用底栏**　按住底栏横拖，选中区域随手指移动并伸缩，松开后切换页面。主题页顶部的预览可以单独试用。需要减少动效时，在“设置 → 动态效果”关闭动画。
+- **定制入口**　在“设置 → 导航布局 → 菜单栏显示项”勾选队列、配置库或已启用的插件。项目和设置始终保留。底栏和横屏侧栏使用同一份选择。
+- **查看任务**　隐藏队列后，可在项目页的更多菜单开始处理。点按右上角进度药丸可查看进度、进行中和等待数量。需要操作单个任务时，重新显示队列。
+
+更多选项见[外观设置](docs/settings/appearance.md)与[队列操作](docs/features/queue.md)。
 
 - **原生媒体运行时**：libffmpegpp.so 通过 JNI 连接后端；libffmpeg.so 与 libffprobe.so 放在 APK 的 arm64 原生目录并由应用直接执行。
 - **处理队列**：支持批量任务、暂停、继续、取消、持久化结果和后台前台服务通知。
@@ -108,7 +114,7 @@ Android arm64 APK 可从 [GitHub Releases](https://github.com/lvbaoshigao/FFmpeg
 ## 从源码构建
 
 ~~~sh
-git clone https://github.com/lvbaoshigao/FFmpeg_plus_plus.git
+git clone --branch mobile_UI https://github.com/lvbaoshigao/FFmpeg_plus_plus.git
 cd FFmpeg_plus_plus
 ~~~
 
@@ -125,7 +131,7 @@ bash build/android/build_ffmpeg.sh
 bash build/android/build_apk.sh release
 ~~~
 
-APK 输出为 android/app/build/outputs/apk/release/app-release.apk；debug 输出为 android/app/build/outputs/apk/debug/app-debug.apk。在仓库根目录运行 `cd android && ./gradlew :app:testDebugUnitTest` 可执行单元测试。完整 JNI 验证步骤见[Android 构建](docs/build/android.md)。
+APK 输出为 android/app/build/outputs/apk/release/app-release.apk；debug 输出为 android/app/build/outputs/apk/debug/app-debug.apk。从仓库根目录运行 `(cd android && ./gradlew :app:testDebugUnitTest :app:lintDebug)` 可执行单元测试和静态检查。打包脚本会核对 APK 内的三个原生程序库和许可证文件。完整 JNI 验证步骤见[Android 构建](docs/build/android.md)。
 
 ## 目录与文档边界
 
@@ -162,4 +168,12 @@ npm --prefix docs run docs:dev
   </picture>
 </a>
 
-本项目大部分代码通过 AI 协作编写，项目方向、设计取舍与验收由人工负责。项目采用 MITNC-1.0 自定义源代码可用许可证（非 OSI 批准的开源许可证），排除 Anthropic 及其关联实体/系统，详见 [LICENSE](LICENSE)；依赖和媒体工具各自遵循其许可证。
+本项目大部分代码通过 AI 协作编写，项目方向、设计取舍与验收由人工负责。
+
+## 许可证
+
+项目原创部分及插件 SDK 采用 [MIT + No Capture 1.1](LICENSE)（`LicenseRef-MITNC-1.1`），属于源代码可用许可。第 2 节规定了适用对象、使用限制和例外。
+
+本分支未打包 Flutter 的 Tabler SVG 图标集。独立第三方资源和依赖按各自许可证分发，适用范围及署名见[第三方声明](THIRD_PARTY_NOTICES.md)。
+
+在「设置 → 关于 FFmpeg++ → 鸣谢与开源许可 → 许可证与声明」中可以离线查看项目许可及随包提供的第三方许可。

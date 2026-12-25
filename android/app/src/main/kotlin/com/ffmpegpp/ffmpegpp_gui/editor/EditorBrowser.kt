@@ -21,17 +21,17 @@ import org.json.JSONObject
 internal fun EditorChoiceRow(options: Map<String, String>, value: String, choose: (String) -> Unit) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach { (id, label) ->
-            FilterChip(value == id, { choose(id) }, { Text(label) }, Modifier.heightIn(min = 48.dp))
+            AppFilterChip(value == id, { choose(id) }, { Text(label) }, Modifier.heightIn(min = 48.dp))
         }
     }
 }
 
 @Composable
 private fun Search(s: EditorSession, query: String, change: (String) -> Unit) {
-    OutlinedTextField(query, change, Modifier.fillMaxWidth(), singleLine = true,
+    AppTextField(query, change, Modifier.fillMaxWidth(), singleLine = true,
         label = { Text(s.t("搜索名称、类型或 ID", "Search name, type or ID")) },
         leadingIcon = { Icon(Icons.Default.Search, null) },
-        trailingIcon = { if (query.isNotEmpty()) IconButton({ change("") }) { Icon(Icons.Default.Clear, s.t("清空", "Clear")) } },
+        trailingIcon = { if (query.isNotEmpty()) LiquidIconButton({ change("") }) { Icon(Icons.Default.Clear, s.t("清空", "Clear")) } },
     )
 }
 
@@ -96,14 +96,14 @@ internal fun EditorToolbox(s: EditorSession) {
                     val favorite = entry.key in favorites
                     val add = { s.add(entry, if (insert && entry.category != "control") wire else null) }
                     val star: @Composable () -> Unit = {
-                        IconButton({ s.favorite(entry.key) }) {
+                        LiquidIconButton({ s.favorite(entry.key) }) {
                             Icon(if (favorite) Icons.Default.Star else Icons.Default.StarBorder,
                                 if (favorite) s.t("取消收藏", "Unfavorite") else s.t("收藏", "Favorite"),
                                 tint = if (favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     if (listLayout) SettingRow(s.t(entry.zh, entry.en), groups[entry.category] + " · " + entry.key, add) { star() }
-                    else Surface(onClick = add, modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.medium,
+                    else AppSurface(onClick = add, modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                             Text(s.t(entry.zh, entry.en), Modifier.weight(1f).padding(start = 12.dp, top = 10.dp, bottom = 10.dp),

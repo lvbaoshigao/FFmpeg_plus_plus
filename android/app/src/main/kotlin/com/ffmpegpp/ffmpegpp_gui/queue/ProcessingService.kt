@@ -9,7 +9,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.os.Build
-import android.os.Bundle
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.conflate
@@ -31,7 +30,8 @@ internal fun queueNotice(rows: List<QueueTask>, batchPaused: Boolean = false): Q
         QueueStatus.CANCELLING -> "cancelling"
         else -> "processing"
     }
-    val percent = focus.measuredProgress?.let { (it * 100).toInt().coerceIn(0, 100) }
+    val percent = if (focus.status == QueueStatus.SAVING) 100
+        else focus.measuredProgress?.let { (it * 100).toInt().coerceIn(0, 100) }
     return QueueNotice(focus.item.name, scene, percent, active.size, rows.count { it.status == QueueStatus.WAITING },
         running?.stats?.speed.orEmpty(), running?.remaining.orEmpty(), running != null && !batchPaused, paused != null || batchPaused)
 }
@@ -68,6 +68,9 @@ class ProcessingService : Service() {
             RESUME -> queue.resumeAll()
             STOP -> queue.cancelAll()
         }
+        // A control action is already in the foreground. Re-posting a bare notification
+        // here would temporarily remove the island (permanently for a no-op action).
+        if (updates?.isActive == true) return START_NOT_STICKY
         HyperOsIsland.ensureChannels(this)
         val initial = queueNotice(queue.tasks, queue.batchPaused)
         // Even a task which finished between startForegroundService and this callback owes
@@ -85,7 +88,7 @@ class ProcessingService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        if (initial == null) finishService() else if (updates?.isActive != true) {
+        if (initial == null) finishService() else {
             updates = app.scope.launch {
                 val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 val context = applicationContext
@@ -97,6 +100,7 @@ class ProcessingService : Service() {
                         return@collect
                     }
                     val island = settings.optBoolean("islandProgress")
+                    if (!island) islandAllowed = null
                     if (island && islandAllowed == null) {
                         islandAllowed = withContext(Dispatchers.IO) { HyperOsIsland.isIslandAvailable(context) }
                     }
@@ -190,16 +194,11 @@ class ProcessingService : Service() {
         }
         // Use the same notification for foreground and HyperOS so there is only one live row.
         if (island && value.scene != "cancelling") {
-            val presentation = XiaomiIslandPresentation.fromProgress(value.name, value.percent ?: 0, value.scene,
-                value.name, number ?: label, detail, value.percent == null, value.pending)
-            val key = "miui.focus.pic_ffmpegpp"
-            val payload = XiaomiIslandPayload.build("ffmpegpp_island_progress", presentation.summaryLabel,
-                presentation.primaryText, presentation.title, key, true, false, 600, 30, false, value.percent, presentation)
-            if (XiaomiIslandPayload.isWithinBudget(payload)) {
-                val pics = Bundle().apply { putParcelable(key, Icon.createWithResource(this@ProcessingService, icon)) }
-                builder.extras.putBundle("miui.focus.pics", pics)
-                builder.extras.putString("miui.focus.param", payload)
-            }
+            val presentation = XiaomiIslandPresentation.fromProgress(
+                value.name, value.percent ?: 0, scene = value.scene,
+                secondaryText = detail, indeterminate = value.percent == null,
+            )
+            HyperOsIsland.attachIsland(this, builder, presentation)
         }
         return builder.build()
     }

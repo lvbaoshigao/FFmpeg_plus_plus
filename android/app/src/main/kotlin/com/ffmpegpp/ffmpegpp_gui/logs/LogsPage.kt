@@ -183,16 +183,16 @@ fun LogsPage(app: MobileApp) {
 
     Column(Modifier.fillMaxSize().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         PageHeader(app.t("日志", "Logs"), summary, ::leave) {
-            IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
+            LiquidIconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
                 Icon(if (searching) Icons.Default.Close else Icons.Default.Search,
                     if (searching) app.t("关闭搜索", "Close search") else app.t("搜索日志", "Search logs"))
             }
-            IconButton(onClick = { follow = !follow }, enabled = filtered.isNotEmpty()) {
+            LiquidIconButton(onClick = { follow = !follow }, enabled = filtered.isNotEmpty()) {
                 Icon(if (follow) Icons.Default.Pause else Icons.Default.VerticalAlignBottom,
                     if (follow) app.t("暂停自动滚动", "Pause auto-scroll") else app.t("跳到最新并跟随", "Jump to latest and follow"))
             }
             Box {
-                IconButton(onClick = { focus.clearFocus(); menu = true }) {
+                LiquidIconButton(onClick = { focus.clearFocus(); menu = true }) {
                     Icon(Icons.Default.MoreVert, app.t("日志操作", "Log actions"))
                 }
                 GlassDropdownMenu(menu, { menu = false }) {
@@ -224,10 +224,10 @@ fun LogsPage(app: MobileApp) {
         }
         if (searching) {
             val requester = remember { FocusRequester() }
-            OutlinedTextField(query, { query = it },
+            AppTextField(query, { query = it },
                 modifier = Modifier.widthIn(max = 1080.dp).fillMaxWidth().padding(horizontal = 16.dp).focusRequester(requester),
                 singleLine = true, label = { Text(app.t("搜索消息、级别或来源", "Search messages, levels or sources")) },
-                trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Default.Clear, app.t("清除搜索", "Clear search")) } },
+                trailingIcon = { if (query.isNotEmpty()) LiquidIconButton(onClick = { query = "" }) { Icon(Icons.Default.Clear, app.t("清除搜索", "Clear search")) } },
             )
             LaunchedEffect(requester) { requester.requestFocus() }
         }
@@ -235,11 +235,11 @@ fun LogsPage(app: MobileApp) {
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             (diagnosticLevels + counts.keys + level).distinct().forEach { key ->
                 val amount = if (key == "all") source.size else counts[key] ?: 0
-                FilterChip(level == key, { level = key; selection = emptySet(); follow = true },
+                AppFilterChip(level == key, { level = key; selection = emptySet(); follow = true },
                     label = { Text("${logLevelLabel(app, key)}  $amount") })
             }
         }
-        Surface(Modifier.widthIn(max = 1080.dp).weight(1f).fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+        AppSurface(Modifier.widthIn(max = 1080.dp).weight(1f).fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
             shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
             LazyColumn(Modifier.fillMaxSize(), state = list, reverseLayout = true) {
                 if (groups.isEmpty()) item {
@@ -273,7 +273,7 @@ fun LogsPage(app: MobileApp) {
     if (monitoring) Dialog(onDismissRequest = { monitoring = false }) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             SystemMonitorPanel(app)
-            FilledTonalButton(onClick = { monitoring = false }, modifier = Modifier.fillMaxWidth()) { Text(app.t("关闭", "Close")) }
+            LiquidActionButton(onClick = { monitoring = false }, modifier = Modifier.fillMaxWidth()) { Text(app.t("关闭", "Close")) }
         }
     }
     details?.let { group ->
@@ -282,8 +282,8 @@ fun LogsPage(app: MobileApp) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(app.t("日志详情 · ${group.entries.size} 条", "Log details · ${group.entries.size}"),
                         Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                    IconButton({ copyLogs(app, group.entries) }) { Icon(Icons.Default.ContentCopy, app.t("复制原始日志", "Copy originals")) }
-                    IconButton({ details = null }) { Icon(Icons.Default.Close, app.t("关闭详情", "Close details")) }
+                    LiquidIconButton({ copyLogs(app, group.entries) }) { Icon(Icons.Default.ContentCopy, app.t("复制原始日志", "Copy originals")) }
+                    LiquidIconButton({ details = null }) { Icon(Icons.Default.Close, app.t("关闭详情", "Close details")) }
                 }
                 LazyColumn(Modifier.weight(1f, fill = false)) {
                     items(group.entries, key = { it.id }) { row ->
@@ -354,7 +354,7 @@ private fun LogRecord(app: MobileApp, group: DiagnosticGroup, selecting: Boolean
                 count -> ToggleableState.On
                 else -> ToggleableState.Indeterminate
             }, onSelect, Modifier.semantics { contentDescription = selectLabel })
-            IconButton(::toggle) { Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, expandLabel) }
+            LiquidIconButton(::toggle) { Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, expandLabel) }
         }
         if (expanded) {
             SelectionContainer {
@@ -362,8 +362,8 @@ private fun LogRecord(app: MobileApp, group: DiagnosticGroup, selecting: Boolean
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                IconButton({ copyLogs(app, group.entries) }) { Icon(Icons.Default.ContentCopy, copyLabel) }
-                IconButton(onDetails) { Icon(Icons.AutoMirrored.Filled.OpenInNew, app.t("查看完整日志", "View full logs")) }
+                LiquidIconButton({ copyLogs(app, group.entries) }) { Icon(Icons.Default.ContentCopy, copyLabel) }
+                LiquidIconButton(onDetails) { Icon(Icons.AutoMirrored.Filled.OpenInNew, app.t("查看完整日志", "View full logs")) }
             }
         }
         HorizontalDivider()

@@ -99,7 +99,7 @@ private fun ParamForm.CropDialog(bitmap: Bitmap, width: Int, height: Int, video:
     var move by remember { mutableStateOf(false) }
     val result = cropResult(width, height, regions, remove)
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxWidth().padding(12.dp), shape = MaterialTheme.shapes.large) {
+        AppSurface(Modifier.fillMaxWidth().padding(12.dp), shape = MaterialTheme.shapes.large, dialog = true) {
             Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Section("在画面上拖动框选", "Drag to select an area")
@@ -118,7 +118,7 @@ private fun ParamForm.CropDialog(bitmap: Bitmap, width: Int, height: Int, video:
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     TextButton(close) { Text(t("取消", "Cancel")) }
-                    Button({ saveCrop(p, width, height, regions, video)?.let(emit); close() }, enabled = result != null) {
+                    LiquidPrimaryButton({ saveCrop(p, width, height, regions, video)?.let(emit); close() }, enabled = result != null) {
                         Text(t("应用", "Apply"))
                     }
                 }

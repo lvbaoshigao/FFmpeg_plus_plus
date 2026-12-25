@@ -118,7 +118,7 @@ internal fun ParamForm.StringField(
     name: String, zh: String, en: String, hint: String? = null, invalid: String? = null,
     change: (String) -> Unit = { set(name, it) },
 ) {
-    OutlinedTextField(value = text(name), onValueChange = change,
+    AppTextField(value = text(name), onValueChange = change,
         modifier = Modifier.fillMaxWidth(), singleLine = true,
         label = { Text(t(zh, en)) }, isError = invalid != null,
         supportingText = if (invalid != null || hint != null) {{ Text(invalid ?: hint.orEmpty()) }} else null)
@@ -153,7 +153,7 @@ internal fun ParamForm.NumberField(
     val bounds = if (high == Int.MAX_VALUE.toDouble()) "≥ " + paramDecimal(low)
         else paramDecimal(low) + " – " + paramDecimal(high)
     Column(modifier) {
-        OutlinedTextField(
+        AppTextField(
             value = drag?.let { format(it) } ?: entry,
             onValueChange = { raw ->
                 entry = raw
@@ -187,7 +187,7 @@ internal fun ParamForm.NumberField(
         if (presets.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             presets.forEach { choice ->
                 val n = choice.toDouble()
-                FilterChip(value == n, { entry = format(n); send(n) }, { Text(format(n)) },
+                AppFilterChip(value == n, { entry = format(n); send(n) }, { Text(format(n)) },
                     Modifier.heightIn(min = 48.dp))
             }
         }
@@ -222,17 +222,17 @@ internal fun ParamForm.FileField(name: String, zh: String, en: String, images: B
         } catch (_: SecurityException) { app.toast(t("目录不可写，请重新选择", "Select a writable folder")) }
     }
     val missing = current.isBlank() && name in listOf("overlay_path", "subtitle_file")
-    OutlinedTextField(value = current, onValueChange = { set(name, it) }, modifier = Modifier.fillMaxWidth(),
+    AppTextField(value = current, onValueChange = { set(name, it) }, modifier = Modifier.fillMaxWidth(),
         label = { Text(title) }, maxLines = 3, enabled = !busy, isError = missing,
         leadingIcon = {
-            IconButton(onClick = {
+            LiquidIconButton(onClick = {
                 try {
                     if (tree) directory.launch(null) else file.launch(arrayOf(if (images) "image/*" else "*/*"))
                 } catch (_: Exception) { app.toast(t("无法打开文件选择器", "Could not open document picker")) }
             }, enabled = !busy) { Icon(Icons.Outlined.FolderOpen, t("选择", "Choose ") + title) }
         },
         trailingIcon = if (current.isNotBlank()) {{
-            IconButton(onClick = { set(name, "") }, enabled = !busy) {
+            LiquidIconButton(onClick = { set(name, "") }, enabled = !busy) {
                 Icon(Icons.Outlined.Clear, t("清除", "Clear ") + title)
             }
         }} else null,

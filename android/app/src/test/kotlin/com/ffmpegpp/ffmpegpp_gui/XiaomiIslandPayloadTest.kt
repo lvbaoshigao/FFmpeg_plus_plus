@@ -52,7 +52,7 @@ class XiaomiIslandPayloadTest {
             assertEquals(63, ring.getInt("progress"))
             assertEquals(value.highlightColor, ring.getString("colorReach"))
             assertTrue(ring.getString("colorUnReach").startsWith("#"))
-            assertFalse(ring.getBoolean("isCCW"))
+            assertTrue(ring.getBoolean("isCCW"))
             assertFalse(ring.has("colorProgress"))
         }
         assertTrue(XiaomiIslandPayload.isWithinBudget(raw))
@@ -204,8 +204,26 @@ class XiaomiIslandPayloadTest {
         assertEquals(raw, String(raw.toByteArray(Charsets.UTF_8), Charsets.UTF_8))
         val parsed = JSONObject(raw).getJSONObject("param_v2")
         assertEquals(value.primaryText, parsed.getJSONObject("baseInfo").getString("title"))
-        assertEquals(value.filename, parsed.getJSONObject("param_island").getJSONObject("bigIslandArea")
-            .getJSONObject("imageTextInfoLeft").getJSONObject("textInfo").getString("content"))
+        assertEquals(value.title, parsed.getJSONObject("baseInfo").getString("content"))
+        assertFalse(parsed.getJSONObject("param_island").toString().contains(emoji))
+    }
+
+    @Test fun summaryAndAlwaysOnDisplayStayShortWithoutPrivateDetailsOrDuplicateStates() {
+        for (scene in XiaomiIslandScene.entries) {
+            val value = XiaomiIslandPresentation.fromProgress("/movies/private.mp4", 48, scene.wireName,
+                secondaryText = "1.2x · 剩余 00:45")
+            val v2 = v2(value)
+            val area = v2.getJSONObject("param_island").getJSONObject("bigIslandArea")
+            val text = area.getJSONObject("imageTextInfoLeft").getJSONObject("textInfo")
+            assertTrue(text.getString("title").length <= 4)
+            assertFalse(text.has("content"))
+            val summary = listOfNotNull(scene.label, value.progress?.let { "$it%" }).joinToString(" ")
+            assertEquals(summary, v2.getString("ticker"))
+            assertEquals(summary, v2.getString("aodTitle"))
+            assertFalse(area.toString().contains("private"))
+            assertTrue(v2.getJSONObject("baseInfo").getString("content").startsWith("private.mp4"))
+            for (key in listOf("tickerPic", "tickerPicDark", "aodPic")) assertEquals(iconKey, v2.getString(key))
+        }
     }
 
     private fun payload(

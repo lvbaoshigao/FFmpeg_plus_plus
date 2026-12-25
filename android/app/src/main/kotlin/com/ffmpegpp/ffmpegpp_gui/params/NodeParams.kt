@@ -216,7 +216,7 @@ private fun ParamForm.CustomFields() {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         palette.forEach { (argb, label) ->
             val selected = if (argb == null) p.isNull("node_color") else argb == p.optLong("node_color")
-            FilterChip(selected, { set("node_color", argb) }, { Text(label) }, modifier = Modifier.heightIn(min = 48.dp),
+            AppFilterChip(selected, { set("node_color", argb) }, { Text(label) }, modifier = Modifier.heightIn(min = 48.dp),
                 leadingIcon = if (argb != null) {{ Box(Modifier.size(16.dp).background(Color(argb), CircleShape)) }} else null)
         }
     }

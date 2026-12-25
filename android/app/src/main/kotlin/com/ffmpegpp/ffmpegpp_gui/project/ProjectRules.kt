@@ -87,6 +87,13 @@ internal fun projectSelection(selected: Collection<String>, visible: Collection<
     return result.toList()
 }
 
+/** Repeating Select All clears just the visible selection, preserving filtered-out items. */
+internal fun toggleVisibleProjects(selected: Collection<String>, visible: Collection<String>): List<String> {
+    val result = selected.toMutableSet()
+    if (result.containsAll(visible)) result.removeAll(visible.toSet()) else result.addAll(visible)
+    return result.toList()
+}
+
 /** Reject traversal, nested files and symlinks. Other import consumers have separate directories. */
 internal fun projectOwnedFile(root: File, candidate: File): Boolean =
     candidate.absoluteFile.parentFile == root.absoluteFile &&

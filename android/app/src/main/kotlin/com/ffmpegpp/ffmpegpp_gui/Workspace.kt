@@ -11,7 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
@@ -28,8 +28,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -37,16 +35,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -55,7 +54,6 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.CancellationException
 
-private data class Destination(val route: String, val icon: ImageVector, val title: String)
 internal data class WorkspacePageState(val route: String, val itemId: String) {
     val saveableKey: String get() = if (route in mainPages) route else "$route/$itemId"
     val transitionKey: String get() = route
@@ -74,6 +72,21 @@ internal fun predictiveBackProgressForPage(
 ): Float = if (outgoingPage?.saveableKey == page.saveableKey) progress.coerceIn(0f, 1f) else 0f
 
 @Composable
+internal fun rememberWorkspaceSource(capabilities: BackdropCapabilities): GlassSource {
+    val layer = rememberLayerBackdrop()
+    val view = LocalView.current
+    return remember(layer, view, capabilities) { GlassSource(layer, view, capabilities) }
+}
+
+private val LocalDockClearance = compositionLocalOf { 0.dp }
+
+// Let rows pass behind the floating dock. Only the end of the scroll range
+// needs space for the dock, the system gesture area and the page's own margin.
+@Composable
+internal fun workspaceListPadding(horizontal: Dp = 16.dp, top: Dp = horizontal, bottom: Dp = top) =
+    PaddingValues(start = horizontal, top = top, end = horizontal, bottom = bottom + LocalDockClearance.current)
+
+@Composable
 internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.current.isHardwareAccelerated) {
     val colors = MaterialTheme.colorScheme
     if (!app.loaded) {
@@ -83,28 +96,17 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
         return
     }
     val settings = app.settings
-    fun nav(key: String, zh: String, en: String): String {
-        val fallback = app.t(zh, en)
-        return if (settings.optString("language").startsWith("plugin:")) app.plugins.text(key, fallback) else fallback
-    }
-    val destinations = buildList {
-        add(Destination("project", Icons.Rounded.VideoLibrary, nav("navProjects", "项目", "Projects")))
-        add(Destination("queue", Icons.Rounded.PendingActions, nav("navQueue", "队列", "Queue")))
-        add(Destination("library", Icons.Rounded.Tune, app.t("配置库", "Presets")))
-        add(Destination("settings", Icons.Rounded.Settings, nav("navSettings", "设置", "Settings")))
-        if (settings.optBoolean("pluginsEnabled")) add(Destination("plugins", Icons.Rounded.Extension, nav("navPlugins", "插件", "Plugins")))
-    }
+    val destinations = mobileDestinations(app).filter { mobileNavVisible(settings, it.route) }
     val main = app.route in mainPages
     val holder = rememberSaveableStateHolder()
     val style = LocalStyle.current
     val capabilities = backdropCapabilities(Build.VERSION.SDK_INT, hardwareAccelerated)
-    val useCards = cardBackdropAvailable(style, cardMaterial(), capabilities)
-    val useDock = main && style == Appearance.Glass && capabilities.blur
-    val source = if (useDock || useCards) {
-        val layer = rememberLayerBackdrop()
-        val view = LocalView.current
-        remember(layer, view, capabilities) { GlassSource(layer, view, capabilities) }
-    } else null
+    val useGlass = style == Appearance.Glass && capabilities.blur
+    val useDock = main && useGlass
+    val source = if (useGlass) rememberWorkspaceSource(capabilities) else null
+    // The dock is a sibling of this second layer. It refracts scrolling cards
+    // without recording its own lens or feeding it back into the cards.
+    val dockSource = if (useDock) rememberWorkspaceSource(capabilities) else null
     val motionDisabled = LocalMotionDisabled.current
     var backProgress by remember { mutableFloatStateOf(0f) }
     var predictiveBackCommitted by remember { mutableStateOf(false) }
@@ -151,10 +153,10 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
         LocalContentColor provides colors.onBackground,
         LocalLayoutDirection provides direction,
         LocalMotionDisabled provides motionDisabled,
-        LocalGlassBackdrop provides if (useCards) source else null,
+        LocalGlassBackdrop provides source,
     ) {
         UpdatePrompt(app)
-        BoxWithConstraints(Modifier.fillMaxSize().background(colors.background).safeDrawingPadding()) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(colors.background)) {
             val placement = settings.optString("mobileNavPlacement", "auto")
             // safeDrawing includes the IME. Use the window aspect ratio so opening a
             // keyboard in portrait doesn't move the dock and resize the search field.
@@ -185,21 +187,27 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
                     }
                 }
             }
-            val dockHeight by animateDpAsState(if (hidden) 0.dp else size,
-                if (motionDisabled) snap() else tween(180), label = "dock height")
-            // Keep the page viewport fixed while the dock animates; changing content
-            // insets on every frame makes settings/list rows reflow under the gesture.
+            val dockVisible by animateFloatAsState(if (hidden) 0f else 1f,
+                if (motionDisabled) snap() else tween(180), label = "dock visibility")
+            val safe = WindowInsets.safeDrawing
+            val floating = main && !rail && style == Appearance.Glass
+            val pageInsets = if (floating) safe.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
+                .union(WindowInsets.ime) else safe
+            val gestureArea = safe.exclude(WindowInsets.ime).asPaddingValues().calculateBottomPadding()
+            // IME space is already removed from the viewport. The remaining bottom
+            // inset follows the last item, staying fixed while the dock animates.
+            val clearance = if (floating) size + gestureArea else 0.dp
             val inset = when {
-                !main -> PaddingValues(0.dp)
+                !main || floating -> PaddingValues(0.dp)
                 !rail -> PaddingValues(bottom = size)
                 endRail -> PaddingValues(end = size)
                 else -> PaddingValues(start = size)
             }
-            WorkspaceScene(source?.layer, background = { WorkspaceBackdrop(app) }) {
+            WorkspaceScene(source?.layer, background = { WorkspaceBackdrop(app) }, dockBackdrop = dockSource?.layer) {
                 val targetPage = WorkspacePageState(app.route, if (app.route in mainPages) "" else app.activeId)
                 AnimatedContent(
                     targetState = targetPage,
-                    modifier = Modifier.fillMaxSize().padding(inset)
+                    modifier = Modifier.fillMaxSize().windowInsetsPadding(pageInsets).padding(inset)
                         .then(if (autoHide) Modifier.nestedScroll(scroll) else Modifier),
                     transitionSpec = {
                         if (!shouldAnimateRouteTransition(initialState, targetState, motionDisabled)) EnterTransition.None togetherWith ExitTransition.None
@@ -231,15 +239,33 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
                         scaleY = scaleX
                         translationX = this.size.width * .12f * progress * if (direction == LayoutDirection.Rtl) -1f else 1f
                     }) {
-                        holder.SaveableStateProvider(page.saveableKey) { Page(app, page.route) }
+                        CompositionLocalProvider(LocalDockClearance provides clearance) {
+                            holder.SaveableStateProvider(page.saveableKey) { Page(app, page.route) }
+                        }
                     }
                 }
             }
-            if (main && (rail || dockHeight > 0.dp)) {
+            if (main && (rail || dockVisible > 0f)) {
                 val align = if (!rail) Alignment.BottomCenter else if (endRail) Alignment.CenterEnd else Alignment.CenterStart
-                val bounds = if (rail) Modifier.width(size).fillMaxHeight() else Modifier.widthIn(max = 600.dp).fillMaxWidth().height(size)
-                Dock(app, destinations, if (useDock) source else null, rail, labels, Modifier.align(align).then(bounds)
-                    .offset(y = if (rail) 0.dp else size - dockHeight))
+                val bounds = when {
+                    rail && style == Appearance.Glass -> Modifier.width(size).wrapContentHeight()
+                    rail -> Modifier.width(size).fillMaxHeight()
+                    floating -> Modifier.widthIn(max = (destinations.size * 86 + 40).dp).fillMaxWidth().height(size)
+                    else -> Modifier.fillMaxWidth().height(size)
+                }
+                // Without hardware blur, moving text can be read through the dock. Fade the
+                // last few rows towards the window edge without intercepting gestures.
+                if (floating && dockSource == null) {
+                    val tint = colors.background
+                    Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(size + gestureArea + 16.dp)
+                        .offset(y = (size + gestureArea + 16.dp) * (1f - dockVisible))
+                        .background(Brush.verticalGradient(
+                            0f to tint.copy(alpha = 0f), .42f to tint.copy(alpha = .47f),
+                            .84f to tint.copy(alpha = .82f), 1f to tint.copy(alpha = .92f),
+                        )))
+                }
+                Dock(app, destinations, dockSource, rail, labels, Modifier.align(align).safeDrawingPadding().then(bounds)
+                    .offset(y = if (rail) 0.dp else (size + gestureArea) * (1f - dockVisible)))
             }
         }
     }
@@ -249,11 +275,11 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
 internal fun WorkspaceScene(
     backdrop: LayerBackdrop?,
     background: @Composable () -> Unit,
+    dockBackdrop: LayerBackdrop? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    Box(Modifier.fillMaxSize()) {
-        // Consumers must be siblings of the recorded background, never its children.
-        // Recording the whole scene includes the consumers in their own sample.
+    Box(Modifier.fillMaxSize().then(if (dockBackdrop != null) Modifier.layerBackdrop(dockBackdrop) else Modifier)) {
+        // Cards only sample the wallpaper. The dock samples the composed page.
         Box(Modifier.matchParentSize().then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
             background()
         }
@@ -285,58 +311,69 @@ private fun Page(app: MobileApp, route: String) {
 }
 
 @Composable
-private fun Dock(app: MobileApp, tabs: List<Destination>, source: GlassSource?,
-                 rail: Boolean, labels: Boolean, modifier: Modifier) {
+internal fun Dock(app: MobileApp, tabs: List<MobileDestination>, source: GlassSource?,
+                 rail: Boolean, labels: Boolean, modifier: Modifier,
+                 route: String = app.route, onSelect: (String) -> Unit = { app.go(it) }) {
     val style = LocalStyle.current
     val colors = MaterialTheme.colorScheme
     val glass = style == Appearance.Glass
     val settings = app.settings
     val liquid = settings.optBoolean("mobileNavLiquidGlassEnabled", settings.optString("themePreset") != "frosted")
-    val shape = RoundedCornerShape(if (glass) 32.dp else 0.dp)
+    if (glass && !rail) {
+        key(tabs.map { it.route }, liquid, LocalLayoutDirection.current) {
+            GlassBottomDock(app, tabs, source, labels, modifier, route, onSelect, liquid)
+        }
+        return
+    }
+    val shape = RoundedCornerShape(if (glass) 34.dp else 0.dp)
     val surface = if (source != null) {
         val effect = glassEffect(if (liquid) "liquidGlass" else "frosted", source.capabilities)
-        val blur = settings.optDouble("glassBlur", 16.0).toFloat().coerceIn(0f, 48f).dp
-        val clarity = settings.optDouble("glassClarity", .45).toFloat().coerceIn(0f, 1f)
-        val alpha = if (effect == GlassEffect.Liquid) .88f - clarity * .20f else .94f - clarity * .12f
+        val blur = settings.glassValue("glassBlur", 16f, 48f).dp
+        val clarity = settings.glassValue("glassClarity", .45f, 1f)
+        val alpha = if (effect == GlassEffect.Liquid) .76f - clarity * .23f else .90f - clarity * .14f
         Modifier.sampleGlass(source, effect, shape, colors.surface.copy(alpha = alpha), blur, 12.dp)
-    } else Modifier.background(if (style == Appearance.Material) colors.surfaceContainer else colors.surface, shape)
+    } else if (glass) Modifier.glassFallback(colors, shape, liquid)
+    else Modifier.background(if (style == Appearance.Material) colors.surfaceContainer else colors.surface, shape)
     val shell = if (glass) Modifier.padding(8.dp).shadow(6.dp, shape, clip = false)
         .border(1.dp, glassRim(colors.surface, colors.primary), shape) else Modifier
     val bar = modifier.then(shell).then(surface).clip(shape).selectableGroup().padding(4.dp)
     if (rail) {
         Column(bar.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
-            tabs.forEach { TabButton(app, it, labels, Modifier.fillMaxWidth().heightIn(min = 56.dp)) }
+            tabs.forEach { TabButton(app, it, labels, Modifier.fillMaxWidth().heightIn(min = 56.dp), route == it.route, onSelect) }
         }
     } else {
-        BoxWithConstraints(bar) {
-            if (glass && tabs.isNotEmpty()) {
-                // Animate one highlight, sized from the actual tab slot including the scaled label.
-                val index = tabs.indexOfFirst { it.route == app.route }.coerceAtLeast(0)
-                val tabWidth = maxWidth / tabs.size
-                key(tabWidth) {
-                    val offset by animateDpAsState(tabWidth * index,
-                        if (LocalMotionDisabled.current) snap() else tween(190), label = "selected glass tab")
-                    Box(Modifier.offset(x = offset).width(tabWidth).fillMaxHeight()
-                        .background(colors.primaryContainer, RoundedCornerShape(26.dp)))
-                }
-            }
-            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                tabs.forEach { TabButton(app, it, labels, Modifier.weight(1f).fillMaxHeight(), sharedIndicator = glass) }
+        Row(bar, verticalAlignment = Alignment.CenterVertically) {
+            tabs.forEach { tab ->
+                TabButton(app, tab, labels, Modifier.weight(1f).fillMaxHeight(), route == tab.route, onSelect)
             }
         }
     }
 }
 
+internal fun glassTabAt(x: Float, width: Int, count: Int, rtl: Boolean): Int {
+    if (width <= 0 || count <= 0 || !x.isFinite()) return -1
+    val physical = (x / width * count).toInt().coerceIn(0, count - 1)
+    return if (rtl) count - 1 - physical else physical
+}
+
 @Composable
-private fun TabButton(app: MobileApp, tab: Destination, labels: Boolean,
-                      modifier: Modifier, sharedIndicator: Boolean = false) {
-    val active = app.route == tab.route
+internal fun TabButton(app: MobileApp, tab: MobileDestination, labels: Boolean,
+                      modifier: Modifier, active: Boolean, onSelect: (String) -> Unit,
+                      motion: DockMotion? = null, index: Int = 0) {
     val colors = MaterialTheme.colorScheme
     val style = LocalStyle.current
     val selected = if (style == Appearance.Miuix) colors.surfaceVariant else colors.primaryContainer
     val fill = if (active) selected else Color.Transparent
-    val ink = if (!active) colors.onSurfaceVariant else if (style == Appearance.Miuix) colors.primary else colors.onPrimaryContainer
+    val glass = style == Appearance.Glass
+    val highlighted = if (motion == null) active else remember(motion, index) {
+        derivedStateOf { motion.emphasis(index) >= .5f }
+    }.value
+    val ink = when {
+        !highlighted -> colors.onSurfaceVariant
+        glass || style == Appearance.Miuix -> colors.primary
+        else -> colors.onPrimaryContainer
+    }
     val queue = if (tab.route == "queue") app.queue else null
     val busy = (queue?.activeCount ?: 0) > 0
     val determinateProgress = queue?.takeIf { it.progressKnown }?.progress
@@ -352,8 +389,15 @@ private fun TabButton(app: MobileApp, tab: Destination, labels: Boolean,
     }
     val material = style == Appearance.Material
     val iconSurface = if (material) Modifier.background(fill, CircleShape) else Modifier
-    Column(modifier.background(if (material || sharedIndicator) Color.Transparent else fill, RoundedCornerShape(26.dp))
-        .selectable(active, role = Role.Tab, onClick = { app.go(tab.route) })
+    // Shape the highlight only. The whole cell remains an accessible tap target.
+    val target = when {
+        glass && active && motion == null -> modifier.glassPill(colors)
+        style == Appearance.Miuix -> modifier.background(fill, RoundedCornerShape(26.dp))
+        else -> modifier
+    }
+    val item = if (motion != null) target.dockSelectable(active) { onSelect(tab.route) }
+        else target.selectable(active, role = Role.Tab, onClick = { onSelect(tab.route) })
+    Column(item
         .semantics(mergeDescendants = true) { contentDescription = name }
         .padding(horizontal = 2.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -366,8 +410,17 @@ private fun TabButton(app: MobileApp, tab: Destination, labels: Boolean,
                 "plugins" -> "layers-intersect"
                 else -> "settings"
             }
-            CompositionLocalProvider(LocalContentColor provides ink) {
-                PluginIcon(app, glyph, tab.icon, null, Modifier.size(if (busy) 17.dp else 23.dp))
+            val icon = Modifier.size(if (busy) 17.dp else if (glass) 25.dp else 23.dp).graphicsLayer {
+                val lift = motion?.lift(index) ?: 0f
+                scaleX = 1f + .14f * lift
+                scaleY = scaleX
+                translationY = -1.6.dp.toPx() * lift
+            }
+            if (glass && app.plugins.icon(glyph) == null) {
+                GlassDockIcon(tab.route, ink, { motion?.emphasis(index) ?: if (active) 1f else 0f },
+                    { motion?.lift(index) ?: 0f }, icon)
+            } else CompositionLocalProvider(LocalContentColor provides ink) {
+                PluginIcon(app, glyph, tab.icon, null, icon)
             }
             if (busy) {
                 val progress = busyProgress
@@ -377,7 +430,7 @@ private fun TabButton(app: MobileApp, tab: Destination, labels: Boolean,
         }
         if (labels) Text(tab.title, Modifier.clearAndSetSemantics {}, lineHeight = 16.sp,
             autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 12.sp, stepSize = .5.sp),
-            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+            fontWeight = if (highlighted) FontWeight.SemiBold else if (glass) FontWeight.Medium else FontWeight.Normal,
             maxLines = 1, overflow = TextOverflow.Ellipsis, color = ink)
     }
 }

@@ -108,7 +108,7 @@ fun QuickPage(app: MobileApp) {
             PageHeader(app.t("快捷配置", "Quick setup"), null, app::back)
             Panel(Modifier.padding(16.dp)) {
                 Text(result.exceptionOrNull()?.message.orEmpty())
-                if (app.active != null) Button(onClick = { app.back(); app.go("editor") }) {
+                if (app.active != null) LiquidPrimaryButton(onClick = { app.back(); app.go("editor") }) {
                     Text(app.t("打开节点编辑器", "Open node editor"))
                 }
             }
@@ -159,7 +159,7 @@ fun QuickPage(app: MobileApp) {
     }
     Column(Modifier.fillMaxSize().imePadding()) {
         PageHeader(app.t("快捷配置", "Quick setup"), app.presetKind(edit.seed.kind) + " · " + edit.name, ::back) {
-            if (edit.live) IconButton(enabled = enabled, onClick = { saveCopy = true }) {
+            if (edit.live) LiquidIconButton(enabled = enabled, onClick = { saveCopy = true }) {
                 Icon(Icons.Rounded.BookmarkAdd, app.t("另存到配置库", "Save a preset"))
             }
             TextButton(enabled = enabled, onClick = { save(false) }) {
@@ -172,9 +172,9 @@ fun QuickPage(app: MobileApp) {
             item("source") {
                 Panel {
                     if (!edit.live) {
-                        OutlinedTextField(edit.name, { edit.name = it; edit.changed() }, Modifier.fillMaxWidth(),
+                        AppTextField(edit.name, { edit.name = it; edit.changed() }, Modifier.fillMaxWidth(),
                             label = { Text(app.t("配置名称", "Preset name")) }, singleLine = true, isError = edit.name.isBlank())
-                        OutlinedTextField(edit.description, { edit.description = it; edit.changed() }, Modifier.fillMaxWidth(),
+                        AppTextField(edit.description, { edit.description = it; edit.changed() }, Modifier.fillMaxWidth(),
                             label = { Text(app.t("介绍", "Description")) }, maxLines = 4)
                     } else {
                         Text(if (edit.targets.size == 1) edit.name else app.t("批量处理 ", "Batch of ") + edit.targets.size,
@@ -204,20 +204,20 @@ fun QuickPage(app: MobileApp) {
                             edit.nodes = nodes.toMutableList().apply { add(i + delta, removeAt(i)) }
                             edit.changed()
                         }
-                        IconButton(enabled = i > 0 && !edit.saving, onClick = { move(-1) }) {
+                        LiquidIconButton(enabled = i > 0 && !edit.saving, onClick = { move(-1) }) {
                             Icon(Icons.Rounded.KeyboardArrowUp, app.t("上移", "Move up") + " " + label)
                         }
-                        IconButton(enabled = i < nodes.lastIndex && !edit.saving, onClick = { move(1) }) {
+                        LiquidIconButton(enabled = i < nodes.lastIndex && !edit.saving, onClick = { move(1) }) {
                             Icon(Icons.Rounded.KeyboardArrowDown, app.t("下移", "Move down") + " " + label)
                         }
-                        IconButton(enabled = !edit.saving, onClick = {
+                        LiquidIconButton(enabled = !edit.saving, onClick = {
                             edit.nodes = nodes.toMutableList().apply { removeAt(i) }; edit.changed()
                         }) { Icon(Icons.Rounded.DeleteOutline, app.t("移除", "Remove") + " " + label) }
                     }
                 }
             }
             item("add") {
-                Button({ catalog = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !edit.saving) {
+                LiquidPrimaryButton({ catalog = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !edit.saving) {
                     Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(8.dp)); Text(app.t("添加处理节点", "Add processing step"))
                 }
             }
@@ -238,9 +238,9 @@ fun QuickPage(app: MobileApp) {
         val candidates = remember(pipe, nodes) { pipe.candidates(edit.seed.kind, nodes) }
         var query by rememberSaveable { mutableStateOf("") }
         val visible = candidates.filter { (spec, _) -> listOf(spec.zh, spec.en, spec.type).any { it.contains(query.trim(), true) } }
-        AlertDialog(onDismissRequest = { catalog = false }, containerColor = glassDialogContainerColor(), title = { Text(app.t("添加处理节点", "Add step")) }, text = {
+        AppAlertDialog(onDismissRequest = { catalog = false }, title = { Text(app.t("添加处理节点", "Add step")) }, text = {
             Column {
-                OutlinedTextField(query, { query = it }, label = { Text(app.t("搜索可用节点", "Search available steps")) },
+                AppTextField(query, { query = it }, label = { Text(app.t("搜索可用节点", "Search available steps")) },
                     singleLine = true, modifier = Modifier.fillMaxWidth())
                 if (visible.isEmpty()) Text(app.t("没有匹配的节点，请检查顺序或搜索词。", "Check the step order or search term."),
                     Modifier.padding(vertical = 12.dp))
@@ -268,7 +268,7 @@ fun QuickPage(app: MobileApp) {
             { queue = null }) { queue = null; edit.save(app, execute) }
     }
     edit.error?.let { message ->
-        AlertDialog(onDismissRequest = { edit.error = null }, containerColor = glassDialogContainerColor(), title = { Text(app.t("请检查快捷配置", "Check the workflow")) },
+        AppAlertDialog(onDismissRequest = { edit.error = null }, title = { Text(app.t("请检查快捷配置", "Check the workflow")) },
             text = { Text(message, Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = { TextButton({ edit.error = null }) { Text(app.t("继续编辑", "Keep editing")) } })
     }

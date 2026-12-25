@@ -29,7 +29,7 @@ internal fun AiNote(text: String, error: Boolean = false) {
 @Composable
 internal fun AiOptions(options: List<Pair<String, String>>, current: String, onChange: (String) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for ((value, label) in options) FilterChip(current == value, { onChange(value) }, { Text(label) })
+        for ((value, label) in options) AppFilterChip(current == value, { onChange(value) }, { Text(label) })
     }
 }
 
@@ -76,8 +76,8 @@ fun AiPage(app: MobileApp) {
     }.sortedBy { it.group.lowercase() } }
     Column(Modifier.fillMaxSize()) {
         PageHeader(app.t("AI 助手", "AI assistant"), profiles.find { it.enabled && it.id == activeId }?.active?.label, app::back) {
-            IconButton({ app.go("chat") }, enabled = enabled) { Icon(Icons.Rounded.ChatBubbleOutline, app.t("打开对话", "Open chat")) }
-            IconButton({ presets = true }) { Icon(Icons.Rounded.Add, app.t("添加提供商", "Add provider")) }
+            LiquidIconButton({ app.go("chat") }, enabled = enabled) { Icon(Icons.Rounded.ChatBubbleOutline, app.t("打开对话", "Open chat")) }
+            LiquidIconButton({ presets = true }) { Icon(Icons.Rounded.Add, app.t("添加提供商", "Add provider")) }
         }
         LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
@@ -93,9 +93,9 @@ fun AiPage(app: MobileApp) {
                     TextButton({ presets = true }) { Icon(Icons.Rounded.Add, null); Text(app.t("添加", "Add")) }
                 }
                 if (profiles.isNotEmpty()) {
-                    OutlinedTextField(query, { query = it }, label = { Text(app.t("搜索提供商、模型或分组", "Find provider, model or group")) },
+                    AppTextField(query, { query = it }, label = { Text(app.t("搜索提供商、模型或分组", "Find provider, model or group")) },
                         leadingIcon = { Icon(Icons.Rounded.Search, null) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    FilterChip(enabledOnly, { enabledOnly = !enabledOnly }, { Text(app.t("仅显示已启用", "Enabled only")) })
+                    AppFilterChip(enabledOnly, { enabledOnly = !enabledOnly }, { Text(app.t("仅显示已启用", "Enabled only")) })
                 }
             }
             if (visible.isEmpty()) item {
@@ -104,7 +104,7 @@ fun AiPage(app: MobileApp) {
                         Text(app.t("先连接一个模型", "Connect a model"), style = MaterialTheme.typography.titleMedium)
                         Text(app.t("选择服务商或填入自己的地址，再获取模型列表。也可以连接本机 Ollama。",
                             "Choose a provider or enter a custom endpoint, then fetch its models. Local Ollama is supported."))
-                        Button({ presets = true }) { Text(app.t("添加提供商", "Add provider")) }
+                        LiquidPrimaryButton({ presets = true }) { Text(app.t("添加提供商", "Add provider")) }
                     } else TextButton({ query = ""; enabledOnly = false }) { Text(app.t("没有匹配项，清除筛选", "No matches. Clear filters")) }
                 }
             }
@@ -112,13 +112,13 @@ fun AiPage(app: MobileApp) {
                 Panel {
                     if (profile.group.isNotBlank()) AiNote(profile.group)
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(activeId == profile.id && profile.enabled, { app.put("activeAiProfileId", profile.id) }, enabled = profile.enabled && profile.active != null)
+                        AppRadioButton(activeId == profile.id && profile.enabled, { app.put("activeAiProfileId", profile.id) }, enabled = profile.enabled && profile.active != null)
                         Column(Modifier.weight(1f)) {
                             Text(profile.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                             AiNote(profile.protocol.label + " · " + profile.models.size + app.t(" 个模型", " models"))
                         }
-                        IconButton({ draft = profile }) { Icon(Icons.Rounded.Edit, app.t("编辑提供商", "Edit provider")) }
-                        IconButton({ delete = profile }) { Icon(Icons.Rounded.DeleteOutline, app.t("删除提供商", "Delete provider")) }
+                        LiquidIconButton({ draft = profile }) { Icon(Icons.Rounded.Edit, app.t("编辑提供商", "Edit provider")) }
+                        LiquidIconButton({ delete = profile }) { Icon(Icons.Rounded.DeleteOutline, app.t("删除提供商", "Delete provider")) }
                     }
                     ToggleRow(profile.active?.label ?: app.t("未配置对话模型", "No chat model"), profile.enabled,
                         if (profile.enabled && activeId == profile.id) app.t("默认提供商", "Default provider") else profile.source.ifBlank { null }) { value ->
@@ -146,7 +146,7 @@ fun AiPage(app: MobileApp) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             for ((key, title) in listOf("save" to app.t("保存", "Save"), "undo_redo" to app.t("撤销和重做", "Undo and redo"),
                                 "error_check" to app.t("错误检查", "Error check"), "clear_all" to app.t("清空画布", "Clear canvas"), "tools" to app.t("其他工具", "Other tools"))) {
-                                FilterChip(key in skip, { app.put("aiAskSkipTools", JSONArray(if (key in skip) skip - key else skip + key)) }, { Text(title) })
+                                AppFilterChip(key in skip, { app.put("aiAskSkipTools", JSONArray(if (key in skip) skip - key else skip + key)) }, { Text(title) })
                             }
                         }
                     }
@@ -172,13 +172,13 @@ fun AiPage(app: MobileApp) {
                 var selected by remember { mutableIntStateOf(-1) }
                 skills.forEachIndexed { index, row ->
                     SettingRow(row.aiString("name"), row.aiString("source"), { selected = index }) {
-                        Switch(row.optBoolean("enabled"), { checked ->
+                        AppSwitch(row.optBoolean("enabled"), { checked ->
                             if (checked) selected = index else app.put("agentSkills", JSONArray(skills.mapIndexed { i, obj -> if (i == index) obj.copyJson().put("enabled", false) else obj }))
                         })
                     }
                 }
                 skills.getOrNull(selected)?.let { row ->
-                    AlertDialog({ selected = -1 }, containerColor = glassDialogContainerColor(), title = { Text(row.aiString("name")) }, text = {
+                    AppAlertDialog({ selected = -1 }, title = { Text(row.aiString("name")) }, text = {
                         Text(row.aiString("instructions"), Modifier.verticalScroll(rememberScrollState()))
                     }, confirmButton = { TextButton({
                         app.put("agentSkills", JSONArray(skills.mapIndexed { i, obj -> if (i == selected) obj.copyJson().put("enabled", !obj.optBoolean("enabled")) else obj }))
@@ -189,7 +189,7 @@ fun AiPage(app: MobileApp) {
             } }
         }
     }
-    if (presets) AlertDialog({ presets = false }, containerColor = glassDialogContainerColor(), title = { Text(app.t("添加提供商", "Add provider")) }, text = {
+    if (presets) AppAlertDialog({ presets = false }, title = { Text(app.t("添加提供商", "Add provider")) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             listOf(AiProfile(name = "OpenAI"), AiProfile(name = "Anthropic", protocol = AiProtocol.Messages, base = "https://api.anthropic.com/v1", context = 200000),
                 AiProfile(name = "DeepSeek", base = "https://api.deepseek.com/v1", context = 64000),
@@ -206,8 +206,8 @@ fun AiPage(app: MobileApp) {
     } }
     prompt?.let { key ->
         var text by remember(key) { mutableStateOf(settings.aiString(key)) }
-        AlertDialog({ prompt = null }, containerColor = glassDialogContainerColor(), title = { Text(if (key == "aiSystemPrompt") app.t("系统提示词", "System prompt") else app.t("标题提示词", "Title prompt")) }, text = {
-            OutlinedTextField(text, { text = it.take(32768) }, modifier = Modifier.fillMaxWidth(), minLines = 4, maxLines = 10,
+        AppAlertDialog({ prompt = null }, title = { Text(if (key == "aiSystemPrompt") app.t("系统提示词", "System prompt") else app.t("标题提示词", "Title prompt")) }, text = {
+            AppTextField(text, { text = it.take(32768) }, modifier = Modifier.fillMaxWidth(), minLines = 4, maxLines = 10,
                 placeholder = { Text(if (key == "aiTitlePrompt") aiTitleInstruction else app.t("留空使用内置提示词", "Leave empty to use the default")) })
         }, confirmButton = { TextButton({ app.put(key, text.trim()); prompt = null }) { Text(app.t("保存", "Save")) } },
             dismissButton = { TextButton({ prompt = null }) { Text(app.t("取消", "Cancel")) } })

@@ -11,6 +11,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -54,19 +56,19 @@ private fun themeColors(style: Appearance, dark: Boolean): ColorScheme {
     val miuix = style == Appearance.Miuix
     if (style == Appearance.Material) return if (dark) darkColorScheme() else lightColorScheme()
     return if (dark) darkColorScheme(
-        primary = if (miuix) Color(0xFF8EB8FF) else Color(0xFFA9C4FF),
+        primary = if (miuix) Color(0xFF8EB8FF) else Color(0xFF91BFFF),
         onPrimary = Color(0xFF09295B), primaryContainer = Color(0xFF243F70),
         onPrimaryContainer = Color(0xFFE3EDFF), secondary = Color(0xFF89D7DA),
-        onSecondary = Color(0xFF00373B), background = if (miuix) Color.Black else Color(0xFF0C1320),
+        onSecondary = Color(0xFF00373B), background = if (miuix) Color.Black else Color(0xFF0D1422),
         surface = if (miuix) Color(0xFF19191B) else Color(0xFF192235),
         surfaceContainer = Color(0xFF232C3F), surfaceVariant = Color(0xFF2D3547),
         onSurfaceVariant = Color(0xFFC4CDDF), outlineVariant = Color(0xFF424D61),
         onSurface = Color(0xFFF0F3FC), onBackground = Color(0xFFF0F3FC),
     ) else lightColorScheme(
-        primary = if (miuix) Color(0xFF0060D3) else Color(0xFF174FBA),
+        primary = if (miuix) Color(0xFF0060D3) else Color(0xFF0958CC),
         onPrimary = Color.White, primaryContainer = Color(0xFFDCE8FF),
         onPrimaryContainer = Color(0xFF0C3474), secondary = Color(0xFF05666C),
-        onSecondary = Color.White, background = if (miuix) Color(0xFFF4F4F6) else Color(0xFFF3F6FD),
+        onSecondary = Color.White, background = if (miuix) Color(0xFFF4F4F6) else Color(0xFFF2F6FF),
         surface = Color.White, surfaceContainer = Color(0xFFF3F6FC),
         surfaceVariant = Color(0xFFE5ECF6), onSurfaceVariant = Color(0xFF3D4E67),
         outlineVariant = Color(0xFFC7D1E2), onSurface = Color(0xFF13213A), onBackground = Color(0xFF13213A),
@@ -108,6 +110,17 @@ internal fun MobileTheme(app: MobileApp, content: @Composable () -> Unit) {
             base.copy(primary = color, onPrimary = contrastInk(color), primaryContainer = container,
                 onPrimaryContainer = contrastInk(container))
         } else base
+    }
+    // Keep thumbnail placeholders and tertiary actions in the same palette, including
+    // when the user supplies their own accent instead of using dynamic colours.
+    val palette = remember(style, colors, dark) {
+        if (style != Appearance.Glass) colors else colors.copy(
+            secondaryContainer = lerp(colors.surface, colors.primary, if (dark) .19f else .12f),
+            onSecondaryContainer = colors.onPrimaryContainer,
+            surfaceContainerHigh = lerp(colors.surface, colors.primary, if (dark) .12f else .06f),
+            surfaceContainerHighest = colors.surfaceVariant,
+            outline = lerp(colors.surface, colors.onSurface, .58f),
+        )
     }
     val fontName = prefs.optString("fontFamily")
     val family by produceState<FontFamily?>(null, fontName) {
@@ -162,8 +175,9 @@ internal fun MobileTheme(app: MobileApp, content: @Composable () -> Unit) {
     val motionDisabled = app.settings.optBoolean("disableAnimations") || rememberSystemAnimationsOff()
     CompositionLocalProvider(LocalStyle provides style, LocalMobile provides app,
         LocalMotionDisabled provides motionDisabled,
+        LocalGlassLighting provides glassLighting(prefs),
         LocalDensity provides Density(density.density, density.fontScale * zoom)) {
-        MaterialTheme(colorScheme = colors, typography = type, shapes = shapes, content = content)
+        MaterialTheme(colorScheme = palette, typography = type, shapes = shapes, content = content)
     }
 }
 
@@ -201,11 +215,52 @@ internal fun WorkspaceBackdrop(app: MobileApp, modifier: Modifier = Modifier) {
         Modifier.background(Brush.linearGradient(listOf(lerp(colors.background, colors.primary, .09f),
             colors.background, lerp(colors.background, accent, if (gradient) .20f else .12f))))
     } else Modifier.background(colors.background)
-    Box(modifier.fillMaxSize().then(background)) {
+    val reflections = if (glass && !gradient && path.isBlank()) Modifier.glassWallpaper(colors) else Modifier
+    Box(modifier.fillMaxSize().then(background).then(reflections)) {
         wallpaper?.let {
             val opacity = prefs.optDouble("backgroundOpacity", .28).toFloat()
             Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
                 alpha = wallpaperAlpha(opacity, glass))
         }
+    }
+}
+
+// Broad, softly coloured waves give the dock and controls something to refract
+// even on a fresh install. Cache the paths, not a full-resolution bitmap.
+private fun Modifier.glassWallpaper(colors: ColorScheme) = drawWithCache {
+    val w = size.width.coerceAtLeast(1f)
+    val h = size.height.coerceAtLeast(1f)
+    val dark = colors.background.luminance() < .5f
+    val azure = if (dark) Color(0xFF3885FF) else Color(0xFF5194FF)
+    val violet = lerp(colors.primary, Color(0xFF9071F5), .64f)
+    val cyan = lerp(colors.secondary, Color(0xFF4BEAF4), .82f)
+    fun glow(tint: Color, x: Float, y: Float, alpha: Float) = Brush.radialGradient(
+        listOf(tint.copy(alpha = alpha), tint.copy(alpha = 0f)),
+        center = Offset(w * x, h * y), radius = size.minDimension.coerceAtLeast(1f) * .87f,
+    )
+    val dawn = glow(cyan, .97f, .06f, if (dark) .13f else .23f)
+    val dusk = glow(violet, .03f, .28f, if (dark) .15f else .16f)
+    val reflection = glow(azure, .68f, .98f, if (dark) .34f else .27f)
+    // Keep the top of the folded bands low so the centre remains a quiet reading area.
+    val back = Path().apply {
+        moveTo(0f, h * .71f)
+        cubicTo(.38f*w, .67f*h, .56f*w, .99f*h, w, .83f*h)
+        lineTo(w, h); lineTo(0f, h); close()
+    }
+    val front = Path().apply {
+        moveTo(0f, .95f*h)
+        cubicTo(.29f*w, 1.02f*h, .52f*w, .77f*h, w, .72f*h)
+        lineTo(w, h); lineTo(0f, h); close()
+    }
+    val backFill = Brush.linearGradient(listOf(violet.copy(alpha = .31f), azure.copy(alpha = .08f),
+        cyan.copy(alpha = .38f)), Offset(0f, .72f*h), Offset(w, h))
+    val frontFill = Brush.linearGradient(listOf(azure.copy(alpha = .47f), violet.copy(alpha = .21f),
+        cyan.copy(alpha = .43f)), Offset(0f, h), Offset(w, .8f*h))
+    val edge = Color.White.copy(alpha = if (dark) .18f else .52f)
+    val stroke = androidx.compose.ui.graphics.drawscope.Stroke(.8.dp.toPx())
+    onDrawBehind {
+        drawRect(dawn); drawRect(dusk); drawRect(reflection)
+        drawPath(back, backFill); drawPath(back, edge, style = stroke)
+        drawPath(front, frontFill); drawPath(front, edge, style = stroke)
     }
 }

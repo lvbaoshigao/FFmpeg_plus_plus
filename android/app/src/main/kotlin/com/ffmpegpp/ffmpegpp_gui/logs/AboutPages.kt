@@ -55,11 +55,16 @@ import kotlinx.coroutines.withContext
 private data class CreditProject(val name: String, val license: String, val zh: String, val en: String, val url: String)
 
 private val nativeCredits = listOf(
+    CreditProject("Backdrop / Shapes", "Apache 2.0", "玻璃材质、折射与导航交互动效参考。",
+        "Glass surfaces, refraction and navigation interaction reference.", "https://github.com/Kyant0/AndroidLiquidGlass"),
+    CreditProject("Material Icons", "Apache 2.0", "Android 操作图标，底栏默认图标由应用自行绘制。",
+        "Android action icons. The default navigation symbols are drawn by the app.", "https://github.com/google/material-design-icons"),
     CreditProject("FFmpeg", "LGPL / GPL", "媒体编解码、滤镜、封装与探测。具体许可取决于编译选项。",
         "Media codecs, filters, containers and probing. The license depends on build options.", "https://ffmpeg.org/legal.html"),
     CreditProject("Kotlin", "Apache 2.0", "原生 Android 应用与协程。", "The Android application and coroutines.", "https://kotlinlang.org/"),
     CreditProject("Jetpack Compose", "Apache 2.0", "Android 界面、Material 3 组件与主题。",
         "Native Android UI, Material 3 components and theming.", "https://developer.android.com/compose"),
+    CreditProject("NanoHTTPD", "BSD-3-Clause", "本地 HTTP 服务。", "Local HTTP server.", "https://github.com/NanoHttpd/nanohttpd"),
 )
 
 private val flutterCredits = listOf(
@@ -79,8 +84,51 @@ private val flutterCredits = listOf(
 )
 
 @Composable
+private fun LicenseDialog(app: MobileApp, onClose: () -> Unit) {
+    val files = listOf(
+        "FFmpeg++ · MITNC-1.1" to "plugin_sdk/LICENSE",
+        app.t("第三方声明", "Third-party notices") to "licenses/THIRD_PARTY_NOTICES.md",
+        "Apache 2.0" to "licenses/Apache-2.0.txt",
+        "NanoHTTPD" to "licenses/nanohttpd.txt",
+        "JSON for Modern C++" to "licenses/nlohmann-json.txt",
+        "miniz" to "licenses/miniz.txt",
+        "WAMR" to "licenses/LICENSE-WAMR",
+    )
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    val document = files.firstOrNull { it.second == selected }
+    AppAlertDialog(
+        onDismissRequest = { if (document == null) onClose() else selected = null },
+        title = { Text(document?.first ?: app.t("许可证与声明", "Licenses and notices")) },
+        text = {
+            key(selected) {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    if (document == null) {
+                        for ((name, path) in files) SettingRow(name, onClick = { selected = path })
+                    } else {
+                        val content by produceState<String?>(null, document.second) {
+                            value = withContext(Dispatchers.IO) {
+                                app.context.assets.open(document.second).bufferedReader().use { it.readText() }
+                            }
+                        }
+                        SelectionContainer { Text(content.orEmpty(), style = MaterialTheme.typography.bodySmall) }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            LiquidActionButton(onClick = onClose) { Text(app.t("关闭", "Close")) }
+        },
+        dismissButton = {
+            if (document != null) TextButton(onClick = { selected = null }) { Text(app.t("返回", "Back")) }
+        },
+    )
+}
+
+@Composable
 fun CreditsPage(app: MobileApp) {
     var sponsorOpen by rememberSaveable { mutableStateOf(false) }
+    var licensesOpen by rememberSaveable { mutableStateOf(false) }
+    if (licensesOpen) LicenseDialog(app) { licensesOpen = false }
     if (sponsorOpen) SponsorDialog(app) { sponsorOpen = false }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         PageHeader(app.t("引用与鸣谢", "Credits"), onBack = app::back)
@@ -96,7 +144,9 @@ fun CreditsPage(app: MobileApp) {
                         Text("FFmpeg++", style = MaterialTheme.typography.titleLarge)
                     }
                     Text(app.t("感谢开源项目与每一位社区贡献者。", "Thank you to the open-source projects and everyone who contributed."))
-                    SettingRow(app.t("开源地址", "Project source"), "github.com/lvbaoshigao/FFmpeg_plus_plus",
+                    SettingRow(app.t("许可证与声明", "Licenses and notices"), "MITNC-1.1",
+                        { licensesOpen = true }) { Icon(Icons.Default.Description, null) }
+                    SettingRow(app.t("源码地址", "Project source"), "github.com/lvbaoshigao/FFmpeg_plus_plus",
                         { app.openUrl("https://github.com/lvbaoshigao/FFmpeg_plus_plus") }) { Icon(Icons.AutoMirrored.Filled.OpenInNew, null) }
                     SettingRow(app.t("编译日期", "Build date"), BuildConfig.BUILD_DATE)
                     SettingRow(app.t("作者博客", "Developer blog"), "blog-clstone.netlify.app",
@@ -106,12 +156,12 @@ fun CreditsPage(app: MobileApp) {
                 }
             }
             for ((title, credits) in listOf(app.t("Android 版", "Android app") to nativeCredits,
-                app.t("原版 Flutter 界面", "Original Flutter interface") to flutterCredits)) {
+                app.t("原版 Flutter 界面（本版未打包）", "Original Flutter interface (not bundled)") to flutterCredits)) {
                 item { Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary) }
                 items(credits, key = { it.name }) { project ->
                     Panel {
                         Text(project.name, style = MaterialTheme.typography.titleMedium)
-                        Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.tertiaryContainer) {
+                        AppSurface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.tertiaryContainer) {
                             Text(project.license, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
                         }
                         Text(app.t(project.zh, project.en), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -216,14 +266,14 @@ fun SponsorDialog(app: MobileApp, onDismiss: () -> Unit) {
         Panel(Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(app.t("赞助支持", "Sponsor"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                IconButton(onDismiss) { Icon(Icons.Default.Close, app.t("关闭", "Close")) }
+                LiquidIconButton(onDismiss) { Icon(Icons.Default.Close, app.t("关闭", "Close")) }
             }
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(app.t("感谢您的支持！", "Thank you for your support!"), textAlign = TextAlign.Center)
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
                     for (front in listOf(true, false)) {
-                        FilterChip(wechat == front, { face(front) }, label = {
+                        AppFilterChip(wechat == front, { face(front) }, label = {
                             Text(if (front) app.t("微信收款码", "WeChat Pay") else app.t("支付宝收款码", "Alipay"))
                         })
                     }
@@ -274,13 +324,13 @@ fun SponsorDialog(app: MobileApp, onDismiss: () -> Unit) {
                     LaunchedEffect(focus) { focus.requestFocus() }
                 }
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-                    IconButton({ transform(1 / 1.15f, Offset.Zero) }, enabled = zoom > minZoom) {
+                    LiquidIconButton({ transform(1 / 1.15f, Offset.Zero) }, enabled = zoom > minZoom) {
                         Icon(Icons.Default.Remove, app.t("缩小", "Zoom out"))
                     }
-                    IconButton({ face(if (modelMode) true else wechat, reset = true) }) {
+                    LiquidIconButton({ face(if (modelMode) true else wechat, reset = true) }) {
                         Icon(Icons.Default.RestartAlt, app.t("重置视图", "Reset view"))
                     }
-                    IconButton({ transform(1.15f, Offset.Zero) }, enabled = zoom < maxZoom) {
+                    LiquidIconButton({ transform(1.15f, Offset.Zero) }, enabled = zoom < maxZoom) {
                         Icon(Icons.Default.Add, app.t("放大", "Zoom in"))
                     }
                 }

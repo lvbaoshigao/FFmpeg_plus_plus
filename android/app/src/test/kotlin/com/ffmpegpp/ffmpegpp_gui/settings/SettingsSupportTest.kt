@@ -1,5 +1,6 @@
 package com.ffmpegpp.ffmpegpp_gui
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -36,6 +37,7 @@ class SettingsSupportTest {
         val controls = mapOf(
             "渐变终点颜色" to "theme", "Gradient end color" to "theme", "磨砂玻璃" to "theme",
             "导航栏液态玻璃" to "navigationStyle", "Liquid glass navigation" to "navigationStyle",
+            "菜单栏显示项" to "navigationStyle", "Hide queue" to "navigationStyle", "Task progress" to "navigationStyle",
             "菜单栏位置" to "navigationStyle", "拖动对齐网格" to "nodeEditorStyle", "Zoom controls" to "nodeEditorStyle",
             "复制所选元素" to "shortcuts", "canvas_paste" to "shortcuts", "Copy selection" to "shortcuts",
             "最高刷新率" to "display", "解析线程数" to "tasks", "发送测试通知" to "tasks",
@@ -69,6 +71,34 @@ class SettingsSupportTest {
         assertEquals(null, refreshRateLabel(Float.NaN))
         assertEquals(null, refreshRateLabel(0f))
         assertEquals(null, refreshRateLabel(null))
+    }
+
+    @Test fun navigationKeepsMandatoryItemsAndRemembersPluginChoiceAcrossDisableAndReload() {
+        val settings = JSONObject().put("mobileNavShowProject", false).put("mobileNavShowSettings", false)
+        for (route in listOf("project", "settings")) {
+            assertEquals(null, mobileNavPreference(route))
+            assertTrue(mobileNavVisible(settings, route))
+        }
+        assertFalse(mobileNavVisible(settings, "plugins"))
+        settings.put("pluginsEnabled", true)
+        for (route in listOf("queue", "library", "plugins")) {
+            assertTrue(mobileNavVisible(settings, route))
+            settings.put(checkNotNull(mobileNavPreference(route)), false)
+        }
+        settings.put("pluginsEnabled", false)
+        val restored = JSONObject(settings.toString()).put("pluginsEnabled", true)
+        for (route in listOf("queue", "library", "plugins")) assertFalse(mobileNavVisible(restored, route))
+        assertTrue(mobileNavVisible(restored.put("mobileNavShowQueue", "invalid"), "queue"))
+    }
+
+    @Test fun importedNavigationPreferencesCanBeOverridden() {
+        val prefs = JSONObject().put("pluginsEnabled", true)
+            .put("mobile_nav_show_config_library", false).put("mobile_nav_show_plugins", false)
+        for (route in listOf("library", "plugins")) {
+            assertFalse(mobileNavVisible(prefs, route))
+            prefs.put(checkNotNull(mobileNavPreference(route)), true)
+            assertTrue(mobileNavVisible(prefs, route))
+        }
     }
 
     @Test fun themePresetsSelectNavigationWithoutChangingCardMaterialOrColors() {

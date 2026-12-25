@@ -28,7 +28,7 @@ internal val settingDestinations = listOf(
     SettingDestination("theme", SettingsGroup.Appearance, "主题与卡片", "Theme and cards",
         "配色、深浅模式与卡片材质", "Accent, light and dark modes, card material",
         "主题|外观|预设|卡片|卡片样式|材质|透明的液态玻璃|高斯模糊|card style|card material|transparent liquid glass|gaussian blur|液态玻璃|柔和磨砂|简洁实心|miuix|liquid|frosted|solid|preset|theme|dark|light|深色|浅色|菜单|下拉菜单|药丸|按钮|dropdown|pill|button|动态取色|边框|透明度|明暗|主题色|渐变主题色|渐变终点颜色|gradient end color|gradient accent|themeColor2|accent|color|border|dynamic|Monet|" +
-            "主题样式|明暗外观|磨砂玻璃|系统动态取色|自定义主题色|卡片不透明度|卡片边框|边框颜色|边框宽度|导航栏模糊|玻璃清晰度|Theme style|Material 3|Frosted glass|Dynamic color|Custom accent|Card opacity|Card border|Border color|Border width|Navigation blur|Glass clarity|跟随系统"),
+            "主题样式|明暗外观|磨砂玻璃|系统动态取色|自定义主题色|卡片不透明度|卡片边框|边框颜色|边框宽度|导航栏模糊|玻璃清晰度|玻璃光效|液态玻璃预览|磨砂玻璃预览|Liquid glass preview|Frosted glass preview|高光强度|高光位置|边缘光强度|Glass lighting|Highlight intensity|Highlight position|Rim intensity|Theme style|Material 3|Frosted glass|Dynamic color|Custom accent|Card opacity|Card border|Border color|Border width|Navigation blur|Glass clarity|跟随系统"),
     SettingDestination("icon_packs", SettingsGroup.Appearance, "图标包与语言包", "Icon and language packs",
         "选择插件提供的界面资源", "Choose resources supplied by plugins",
         "图标|图标包|插件|导入|icon|icons|pack|import|语言包|locale|" +
@@ -45,8 +45,9 @@ internal val settingDestinations = listOf(
         "转场与动画偏好", "Transitions and animation preferences",
         "动效|动画|动态效果|关闭所有动画效果|关闭动画|disable all animations|animation|motion|reduce motion"),
     SettingDestination("navigationStyle", SettingsGroup.Layout, "导航布局", "Navigation layout",
-        "菜单栏、文字与操作按钮位置", "Navigation bar, labels and action side",
+        "菜单栏显示项、文字与操作按钮位置", "Navigation items, labels and action placement",
         "导航|navigation|导航栏液态玻璃|液态玻璃导航栏|liquid glass navigation|mobileNavLiquidGlassEnabled|侧边栏|sidebar|底部|bottom|位置|placement|自动收起|auto-hide|隐藏菜单栏文字描述|隐藏文字|仅图标|hide navigation labels|hide labels|icons only|右|左|action|side|" +
+            "菜单栏显示项|底部菜单|隐藏队列|配置库|插件|任务进度|进度气泡|Navigation items|Hide queue|Presets|Plugins|Task progress|" +
             "菜单栏位置|滑动时自动收起底部导航|底部操作按钮位置|Navigation location|Auto-hide bottom navigation|Bottom action side"),
     SettingDestination("nodeEditorStyle", SettingsGroup.Layout, "节点编辑器", "Node editor",
         "画布、编辑模式与草稿自动保存", "Canvas, editing mode and draft autosave",
@@ -58,7 +59,7 @@ internal val settingDestinations = listOf(
             "默认输出目录|中间文件目录|Default output folder|Intermediate files|选择目录|输入路径|Enter path"),
     SettingDestination("tasks", SettingsGroup.Processing, "任务与通知", "Tasks and notifications",
         "并发、解析线程与系统通知诊断", "Concurrency, probe threads and notification health",
-        "任务|并发|同时|线程|task|concurrent|parallel|thread|解析|probe|通知|notification|OPPO|oppo|流体云|fluid cloud|ColorOS|超级岛|live update|测试|队列|queue|权限|焦点|澎湃|小米|诊断|focus|Xiaomi|HyperOS|progress|permission|" +
+        "任务|并发|同时|线程|task|concurrent|parallel|thread|解析|probe|通知|notification|测试超级岛进度|Test Island progress|OPPO|oppo|流体云|fluid cloud|ColorOS|超级岛|live update|测试|队列|queue|权限|焦点|澎湃|小米|诊断|focus|Xiaomi|HyperOS|progress|permission|" +
             "同时启用任务数|解析线程数|任务完成系统通知|通知权限|系统通知设置|小米超级岛进度|流体云进度|实时更新权限|发送测试通知|测试流体云|测试实时更新|刷新状态|Concurrent tasks|Probe threads|Task completion notifications|System notification settings|HyperOS Island progress|Fluid Cloud progress|Live Updates access|Send test notification|Refresh status"),
     SettingDestination("logs", SettingsGroup.Tools, "日志", "Logs",
         "查看、搜索和导出应用日志", "View, search and export logs",

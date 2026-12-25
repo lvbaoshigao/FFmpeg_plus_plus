@@ -71,7 +71,7 @@ fun DetailPage(app: MobileApp) {
     )
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         PageHeader(item.name, app.projectSummary(item), app::back) {
-            IconButton(onClick = { app.share(source) }) { Icon(Icons.Outlined.Share, app.t("分享", "Share")) }
+            LiquidIconButton(onClick = { app.share(source) }) { Icon(Icons.Outlined.Share, app.t("分享", "Share")) }
             ProjectMenu(app.t("更多操作", "More actions"), options)
         }
         LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxWidth().weight(1f),
@@ -98,7 +98,7 @@ fun DetailPage(app: MobileApp) {
                     val count = item.projectNodeCount
                     Text(if (count == 0) app.t("处理配置", "Processing") else app.t("处理配置 · $count 个节点", "Processing · $count nodes"),
                         style = MaterialTheme.typography.titleMedium)
-                    Button(onClick = ::enqueue, modifier = Modifier.fillMaxWidth()) {
+                    LiquidPrimaryButton(onClick = ::enqueue, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.AutoMirrored.Outlined.PlaylistAdd, null)
                         Spacer(Modifier.width(8.dp))
                         Text(app.t("加入处理队列", "Add to queue"))
@@ -222,11 +222,11 @@ private fun ProjectPicture(app: MobileApp, item: MediaItem) {
                         }.graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = offset.x; translationY = offset.y },
                         contentScale = ContentScale.Fit)
                     Row(Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(8.dp)) {
-                        FilledTonalIconButton(onClick = ::reset) { Icon(Icons.Outlined.ZoomOutMap, app.t("重置缩放", "Reset zoom")) }
-                        FilledTonalIconButton(onClick = { zoom = (zoom * 2).coerceAtMost(8f) }, enabled = zoom < 8f) {
+                        LiquidIconButton(onClick = ::reset, tonal = true) { Icon(Icons.Outlined.ZoomOutMap, app.t("重置缩放", "Reset zoom")) }
+                        LiquidIconButton(onClick = { zoom = (zoom * 2).coerceAtMost(8f) }, enabled = zoom < 8f, tonal = true) {
                             Icon(Icons.Outlined.ZoomIn, app.t("放大", "Zoom in"))
                         }
-                        FilledTonalIconButton(onClick = { expanded = false }) { Icon(Icons.Outlined.Close, app.t("关闭", "Close")) }
+                        LiquidIconButton(onClick = { expanded = false }, tonal = true) { Icon(Icons.Outlined.Close, app.t("关闭", "Close")) }
                     }
                 }
             }

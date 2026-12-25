@@ -93,11 +93,13 @@ internal fun NotificationSettings(app: MobileApp) {
                 app.t("进度通知", "Progress") + " · " + label(state("channelProgressExists") && state("progressChannelEnabled")),
             ).joinToString("\n"), { openSettings() })
             if (state("islandAvailable")) ToggleRow(app.t("小米超级岛进度", "HyperOS Island progress"),
-                app.settings.optBoolean("islandProgress")) {
+                app.settings.optBoolean("islandProgress"), app.t(
+                    "摘要显示状态和进度，展开可查看文件、速度和剩余时间。",
+                    "Show status and progress. Expand for file, speed and time remaining.")) {
                 app.put("islandProgress", it)
                 if (it) requestIfNeeded()
             } else if (state("islandSupported")) SettingRow(app.t("小米超级岛", "HyperOS Island"),
-                if (!state("hasFocusPermission")) app.t("请在系统设置允许焦点通知", "Allow focus notifications in system settings")
+                if (!state("hasFocusPermission")) app.t("需小米开放应用权限，并在系统设置允许焦点通知", "Requires Xiaomi approval and focus notifications in system settings")
                 else app.t("需超级岛协议 3 或更高版本", "Requires Island protocol 3 or later"), { openSettings() })
             if (state("colorOs")) {
                 ToggleRow(app.t("流体云进度", "Fluid Cloud progress"), app.settings.optBoolean("fluidCloudProgress"),
@@ -128,6 +130,16 @@ internal fun NotificationSettings(app: MobileApp) {
                         }
                     }
                 }) { Text(app.t("发送测试通知", "Send test notification")) }
+                if (state("islandAvailable")) {
+                    TextButton(enabled = !busy && app.queue.activeCount == 0, onClick = {
+                        test {
+                            if (HyperOsIsland.previewProgress(context)) app.t(
+                                "已发送 20 秒超级岛进度示例，实际显示由系统决定。",
+                                "20-second progress sample sent. Display depends on HyperOS.")
+                            else result(false)
+                        }
+                    }) { Text(app.t("测试超级岛进度", "Test Island progress")) }
+                }
                 if (state("colorOs")) {
                     TextButton(enabled = !busy, onClick = { test {
                         val data = ColorOsFluidCloud.testFluidCloud(context)

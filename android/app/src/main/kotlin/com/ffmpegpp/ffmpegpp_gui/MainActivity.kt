@@ -55,7 +55,10 @@ class MainActivity : ComponentActivity() {
 
     private fun receive(intent: Intent) {
         if (intent.action == "com.ffmpegpp.ffmpegpp_gui.OPEN_QUEUE") {
-            app.go("queue")
+            app.runJob {
+                snapshotFlow { app.loaded }.first { it }
+                app.go(if (mobileNavVisible(app.settings, "queue")) "queue" else "project")
+            }
             return
         }
         val uris = when (intent.action) {

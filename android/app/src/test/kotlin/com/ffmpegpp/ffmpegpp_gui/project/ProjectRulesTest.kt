@@ -65,6 +65,15 @@ class ProjectRulesTest {
         assertEquals(listOf("hidden", "a", "b", "c"), projectSelection(listOf("hidden", "a"), visible, false))
     }
 
+    @Test fun repeatedSelectAllTogglesVisibleProjectsAndContainersOnly() {
+        val visible = listOf("a", "group", "b", "a")
+        val all = toggleVisibleProjects(listOf("hidden", "a"), visible)
+        assertEquals(listOf("hidden", "a", "group", "b"), all)
+        assertEquals(listOf("hidden"), toggleVisibleProjects(all, visible))
+        assertEquals(all, toggleVisibleProjects(all, emptyList()))
+        assertTrue(toggleVisibleProjects(visible, visible).isEmpty())
+    }
+
     @Test fun moveReindexesWithoutDuplicates() {
         val ids = listOf("a", "b", "c")
         assertEquals(listOf("c", "a", "b"), projectMove(ids, "c", 1))

@@ -58,7 +58,7 @@ fun CrashPage(app: MobileApp) {
     BackHandler(expanded) { expanded = false }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         PageHeader(app.t("崩溃报告", "Crash report"), onBack = app::back) {
-            IconButton({ refresh++ }, enabled = result != null) {
+            LiquidIconButton({ refresh++ }, enabled = result != null) {
                 Icon(Icons.Default.Refresh, app.t("重新读取", "Reload report"))
             }
         }
@@ -95,7 +95,7 @@ fun CrashPage(app: MobileApp) {
                             "Close this report to continue. If the problem returns, attach it to your feedback. Check paths and personal information before sharing.")
                         else -> app.t("应用发生故障时，保存在本机的错误记录会显示在这里。", "A locally saved error report will appear here after a crash.")
                     }, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Button(onClick = app::back, modifier = Modifier.fillMaxWidth()) { Text(app.t("关闭报告", "Close report")) }
+                    LiquidPrimaryButton(onClick = app::back, modifier = Modifier.fillMaxWidth()) { Text(app.t("关闭报告", "Close report")) }
                     if (text != null || report.error) {
                         if (text != null) SettingRow(app.t("复制报告", "Copy report"), onClick = {
                             copyDiagnosticText(app, text, app.t("报告已复制", "Report copied"))

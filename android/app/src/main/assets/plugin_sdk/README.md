@@ -160,7 +160,7 @@ node IDs, parameter meanings, or schema versions for display-only changes.
 
 ## Import and run
 
-1. In FFmpeg++, enable Settings → Tools → Plugins.
+1. In FFmpeg++, enable Settings → Experimental features → Plugins.
 2. Open Plugins from the desktop sidebar or mobile bottom navigation, and import dist/audio-gain.fppplugin.
 3. Read the summary, the first-enable risk warning and, where applicable, the preview stability warning, then enable the plugin. The example requests no file/network permissions.
 4. Open the node editor, add Audio Gain, and connect an audio Start → Audio Gain → Output. Set Gain (dB) to -6, select an output file, and run through the normal task queue.
@@ -216,17 +216,15 @@ Host I/O limits: 128 KiB content per request before Base64 encoding, 2 MiB per w
 
 Treat plugin data as untrusted. Keep credentials out of packages, declare only necessary capabilities, and handle host I/O rejection. Validate the package in the actual application runtime as well as with the bundled Node validator before publishing.
 
-## Embedded SDK assets
+## Android SDK assets
 
-After changing reviewed SDK sources, update the source list in `tools/sync_assets.py` when needed, then regenerate and verify the Flutter assets from the repository root:
+After editing sources in `plugin_sdk/`, update the file list in `tools/sync_assets.py` if needed. Regenerate and verify the assets from the repository root.
 
 ~~~sh
 python3 plugin_sdk/tools/sync_assets.py
 python3 plugin_sdk/tools/sync_assets.py --check
 ~~~
 
-The synchronizer copies the listed files byte for byte, flattens `/` to `__` for Flutter asset names, and generates `ffmpegpp_gui/assets/plugin_sdk/files.json` with the original SDK paths for ZIP export. Include new headers, example source files, build configurations and self-test suites in the list before synchronization. Edit the SDK sources rather than their generated asset copies.
+The synchronizer copies the listed files byte for byte into `android/app/src/main/assets/plugin_sdk/`. It replaces `/` with `__` and records the original paths in `files.json`. The Android plugin page uses that index to rebuild the SDK ZIP, including its LICENSE. App notices under `assets/licenses/` stay outside the SDK ZIP. The script also refreshes the public schemas.
 
-The application exports the indexed assets as a ZIP from its plugin page. A downloaded SDK omits repository maintenance tools; its bundled examples still compile and run their Node validators.
-
-The SDK sources use the repository's custom MITNC-1.0 source-available license (not OSI-approved; excludes Anthropic and its affiliates/systems); see LICENSE.
+The original SDK sources use the source-available MIT + No Capture License (MITNC-1.1). See [LICENSE](LICENSE) for the complete terms. Independent third-party components, including artwork distributed in plugin packs, retain their own licenses.

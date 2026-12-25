@@ -33,72 +33,32 @@ internal object XiaomiIslandPayload {
         }
         val highlight = presentation?.highlightColor ?: HIGHLIGHT
 
-        // ── 大岛（摘要态）A 区：图文组件 1 ─────────────────────────────────
-        //
-        // 结构是 imageTextInfoLeft{ type, picInfo, textInfo }，**不是**
-        // `miui.focus.paramtextInfo`（那个 key 只出现在《开发指南》的展开态示例里，
-        // 摘要态用它会认不出来 → 大岛只剩一个图标）。字段名同理：
-        // 摘要态 textInfo 用 `showHighlightColor`，不是 `useHighLight`。
-        val aZone = JSONObject()
-            .put("type", 1)
-            .put("picInfo", picInfo())
-            .put(
-                "textInfo",
-                JSONObject()
-                    .put("title", presentation?.summaryLabel ?: title)
-                    .put("content", presentation?.filename ?: content)
-                    .put("narrowFont", false)
-                    .put("showHighlightColor", true),
-            )
+        // HyperOS summary template 5 (pId=2143). Each side fits about four Chinese
+        // characters. Keep the filename and telemetry on the expanded card only.
+        val status = presentation?.summaryLabel ?: frontTitle.ifBlank { title }
+        fun text(value: String, emphasized: Boolean) = JSONObject()
+            .put("title", value)
+            .put("narrowFont", !emphasized)
+            .put("showHighlightColor", emphasized)
+        fun ring(percent: Int) = JSONObject()
+            .put("progress", percent)
+            .put("colorReach", highlight)
+            .put("colorUnReach", "#33FFFFFF")
+            .put("isCCW", true) // 12 o'clock
 
-        val bigArea = JSONObject().put("imageTextInfoLeft", aZone)
-
-        // 大岛 B 区 progressTextInfo = 文字 + 圆环（新版模板库 p117–119）。
-        // 展开态底部线性进度在 param_v2.progressInfo，两者不可混用。
+        val left = JSONObject().put("type", 1).put("picInfo", picInfo())
+            .put("textInfo", text(status, true))
+        val bigArea = JSONObject().put("imageTextInfoLeft", left)
+        val smallArea = JSONObject()
         if (pct != null) {
-            bigArea.put(
-                "progressTextInfo",
-                JSONObject()
-                    .put(
-                        "progressInfo",
-                        JSONObject()
-                            .put("progress", pct)
-                            .put("colorReach", highlight)
-                            .put("colorUnReach", "#33FFFFFF")
-                            .put("isCCW", false),
-                    )
-                    .put(
-                        "textInfo",
-                        JSONObject()
-                            .put("title", "$pct%")
-                            .put("content", "")
-                            .put("showHighlightColor", false),
-                    ),
-            )
-        }
-
-        // ── 小岛（摘要态）：进度用「图标 + 外圈环形进度」───────────────────
-        //
-        // combinePicInfo 是小岛唯一能表达进度的组件（模板库 4.3）：
-        // 图标周围一圈环形进度，会随每次 updatable 更新实时变化。
-        // 官方模板库 p111-112：组合图标携带环形进度，不能再并列普通 picInfo。
-        // 结构正确不等于 ROM 必然展示环形进度，仍需真机验证权限与模板策略。
-        val smallArea = if (pct != null) {
-            JSONObject().put(
-                "combinePicInfo",
-                JSONObject()
-                    .put("picInfo", picInfo())
-                    .put(
-                        "progressInfo",
-                        JSONObject()
-                            .put("progress", pct)
-                            .put("colorReach", highlight)
-                            .put("colorUnReach", "#33FFFFFF")
-                            .put("isCCW", false),
-                    ),
-            )
+            bigArea.put("progressTextInfo", JSONObject()
+                .put("progressInfo", ring(pct))
+                .put("textInfo", text("$pct%", false)))
+            smallArea.put("combinePicInfo", JSONObject()
+                .put("picInfo", picInfo()).put("progressInfo", ring(pct)))
         } else {
-            JSONObject().put("picInfo", picInfo())
+            // Template 1 leaves B empty. Do not synthesize a ring for unknown duration.
+            smallArea.put("picInfo", picInfo())
         }
 
         val island = JSONObject()
@@ -121,14 +81,16 @@ internal object XiaomiIslandPayload {
             .put("colorTitle", presentation?.titleColor ?: "#1D5FBF")
             .put("colorTitleDark", highlight)
         if (pct != null) {
-            if (presentation != null) baseInfo.put("subTitle", presentation.summaryLabel)
+            if (presentation != null) baseInfo.put("subTitle", status).put("showDivider", true)
             presentation?.secondaryText?.takeIf { it.isNotBlank() }?.let {
-                baseInfo.put("extraTitle", it)
+                baseInfo.put("extraTitle", it).put("showContentDivider", true)
             }
         } else if (presentation != null && presentation.secondaryText.isNotBlank()) {
             baseInfo.put("content", listOf(presentation.title, presentation.secondaryText).joinToString(" · "))
         }
 
+        // AOD and the status bar stay concise even for unknown progress and results.
+        val summary = listOfNotNull(status, pct?.let { "$it%" }).distinct().joinToString(" ")
         val v2 = JSONObject()
             .put("protocol", 1)
             .put("business", business) // 必填：运营场景统计
@@ -137,8 +99,11 @@ internal object XiaomiIslandPayload {
             .put("enableFloat", false) // 更新时不再抢焦点
             .put("filterWhenNoPermission", false) // 未获焦点权限时保留普通通知
             .put("timeout", timeoutMin) // 单位 min
-            .put("ticker", presentation?.notificationText ?: listOf(frontTitle, content).filter { it.isNotBlank() }.joinToString(" · "))
-            .put("aodTitle", presentation?.let { "${it.summaryLabel} ${it.primaryText}" } ?: title)
+            .put("ticker", summary)
+            .put("tickerPic", iconKey)
+            .put("tickerPicDark", iconKey)
+            .put("aodTitle", summary)
+            .put("aodPic", iconKey)
             .put("param_island", island)
             .put("baseInfo", baseInfo)
             // Explicit light/dark registered keys avoid ROM-dependent default-icon behavior.

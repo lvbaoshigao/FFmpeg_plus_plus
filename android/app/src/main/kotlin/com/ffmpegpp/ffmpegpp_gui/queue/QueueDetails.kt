@@ -86,11 +86,11 @@ internal fun QueueDetails(app: MobileApp, task: QueueTask, back: () -> Unit, sta
         Column(Modifier.fillMaxSize()) {
             PageHeader(selected.name, queueSize(selected.bytes), { folder = null })
             if (exporting || children == null && error.isBlank()) AppLinearProgressIndicator(Modifier.fillMaxWidth())
-            LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(contentPadding = workspaceListPadding(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (error.isNotBlank()) item { Text(error, color = MaterialTheme.colorScheme.error) }
                 if (children?.isEmpty() == true) item { Text(app.t("目录为空", "Folder is empty")) }
                 items(children.orEmpty(), key = { it.location }) { file ->
-                    OutputPanel(app, file, !exporting, { app.openQueueOutput(file) }, { export(file) })
+                    OutputPanel(app, file, !exporting, { app.openQueueOutput(file) }, { export(file) }, parent = selected)
                 }
             }
         }
@@ -102,7 +102,7 @@ internal fun QueueDetails(app: MobileApp, task: QueueTask, back: () -> Unit, sta
     Column(Modifier.fillMaxSize()) {
         PageHeader(app.t("任务详情", "Task details"), task.item.name, back)
         if (exporting) AppLinearProgressIndicator(Modifier.fillMaxWidth())
-        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
+        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = workspaceListPadding(),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item("summary") {
                 Panel {
@@ -129,7 +129,7 @@ internal fun QueueDetails(app: MobileApp, task: QueueTask, back: () -> Unit, sta
             }
             item("sections") {
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for ((id, label) in sections) FilterChip(selected = section == id, onClick = { section = id },
+                    for ((id, label) in sections) AppFilterChip(selected = section == id, onClick = { section = id },
                         modifier = Modifier.heightIn(min = 48.dp), label = { Text(label) })
                 }
             }
@@ -182,7 +182,11 @@ internal fun QueueDetails(app: MobileApp, task: QueueTask, back: () -> Unit, sta
 }
 
 @Composable
-private fun OutputPanel(app: MobileApp, output: QueueOutput, allowExport: Boolean, open: () -> Unit, export: () -> Unit) {
+private fun OutputPanel(
+    app: MobileApp, output: QueueOutput, allowExport: Boolean, open: () -> Unit,
+    export: () -> Unit, parent: QueueOutput? = null,
+) {
+    val folder = remember(output, parent) { output.containingFolder(parent) }
     Panel {
         Text(output.name, style = MaterialTheme.typography.titleMedium)
         SelectionContainer {
@@ -190,13 +194,17 @@ private fun OutputPanel(app: MobileApp, output: QueueOutput, allowExport: Boolea
         }
         Text(queueSize(output.bytes), style = MaterialTheme.typography.labelLarge)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilledTonalButton(onClick = open, modifier = Modifier.heightIn(min = 48.dp)) {
+            LiquidActionButton(onClick = open, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(if (output.directory) app.t("浏览目录", "Browse folder") else app.t("打开", "Open"))
+            }
+            if (folder != null) TextButton(onClick = { app.revealQueueOutput(output, folder) },
+                modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(app.t("打开所在位置", "Show in folder"))
             }
             TextButton(onClick = export, enabled = allowExport, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(app.t("另存为", "Save as"))
             }
-            if (!output.directory) IconButton(onClick = { app.openQueueOutput(output, true) }) {
+            if (!output.directory) LiquidIconButton(onClick = { app.openQueueOutput(output, true) }) {
                 Icon(Icons.Outlined.Share, app.t("分享", "Share") + " · " + output.name)
             }
         }
@@ -208,7 +216,7 @@ private fun CopyPanel(app: MobileApp, title: String, value: String) {
     Panel {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            IconButton(onClick = {
+            LiquidIconButton(onClick = {
                 app.runJob {
                     val clipboard = app.context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     clipboard.setPrimaryClip(ClipData.newPlainText(title, value))

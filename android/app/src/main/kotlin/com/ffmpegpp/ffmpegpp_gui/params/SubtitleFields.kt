@@ -57,7 +57,7 @@ internal fun ParamForm.SubtitleFields() {
     StringField("font_name", "字体名称", "Font family")
     val fonts = listOf("Arial", "Roboto", "Noto Sans", "Noto Sans CJK SC", "serif", "monospace")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        fonts.forEach { label -> FilterChip(font == label, { set("font_name", label) }, { Text(label) },
+        fonts.forEach { label -> AppFilterChip(font == label, { set("font_name", label) }, { Text(label) },
             Modifier.heightIn(min = 48.dp)) }
     }
     NumberField("font_size", "字号", "Font size", 12, 72, integer = true, step = 1.0)
@@ -80,10 +80,10 @@ private fun ParamForm.SubtitleColorField(name: String, title: String, color: Col
     fun hex() = String.format(Locale.ROOT, "#%06X", Color.hsv(h, s, v).toArgb() and 0xFFFFFF)
     var value by remember { mutableStateOf(hex()) }
     val valid = value.matches(Regex("#[a-fA-F0-9]{6}"))
-    AlertDialog(onDismissRequest = { show = false }, containerColor = glassDialogContainerColor(), title = { Text(title) }, text = {
+    AppAlertDialog(onDismissRequest = { show = false }, title = { Text(title) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.fillMaxWidth().height(54.dp).background(Color.hsv(h, s, v), MaterialTheme.shapes.medium))
-            OutlinedTextField(value, { raw ->
+            AppTextField(value, { raw ->
                 value = raw.uppercase()
                 if (value.matches(Regex("#[a-fA-F0-9]{6}"))) {
                     val parsed = FloatArray(3)
@@ -92,12 +92,11 @@ private fun ParamForm.SubtitleColorField(name: String, title: String, color: Col
                 }
             }, singleLine = true, label = { Text("#RRGGBB") }, isError = !valid)
             Text(t("色相 ", "Hue ") + h.roundToInt() + "°")
-            // AlertDialog is a separate window; keep native sliders instead of sampling the workspace backdrop.
-            Slider(h, { h = it; value = hex() }, valueRange = 0f..360f)
+            AppSlider(h, { h = it; value = hex() }, valueRange = 0f..360f)
             Text(t("饱和度 ", "Saturation ") + (s * 100).roundToInt() + "%")
-            Slider(s, { s = it; value = hex() })
+            AppSlider(s, { s = it; value = hex() })
             Text(t("明度 ", "Value ") + (v * 100).roundToInt() + "%")
-            Slider(v, { v = it; value = hex() })
+            AppSlider(v, { v = it; value = hex() })
         }
     }, confirmButton = {
         TextButton(onClick = { set(name, value); show = false }, enabled = valid) { Text(t("应用", "Apply")) }

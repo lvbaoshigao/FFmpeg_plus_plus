@@ -58,7 +58,7 @@ internal fun EditorProperties(s: EditorSession) {
                         SettingRow(s.endpoint(connection.editorFrom) + " → " + s.endpoint(connection.editorTo),
                             if (connection.editorKind == "control") s.t("控制", "Control") else s.t("媒体", "Media"),
                             { s.pickEdge(connection.editorId) }) {
-                            IconButton({ s.edit { edges.removeAll { it.editorId == connection.editorId } } }) {
+                            LiquidIconButton({ s.edit { edges.removeAll { it.editorId == connection.editorId } } }) {
                                 Icon(Icons.Default.LinkOff, s.t("断开连线", "Disconnect"))
                             }
                         }
@@ -73,7 +73,7 @@ internal fun EditorProperties(s: EditorSession) {
             edge != null -> Panel {
                 Text(s.endpoint(edge.editorFrom) + " → " + s.endpoint(edge.editorTo), style = MaterialTheme.typography.titleMedium)
                 if (edge.editorKind == "data" && !edge.has("fromPort") && !edge.has("toPort")) {
-                    FilledTonalButton({ s.tools() }) { Text(s.t("在此处插入节点", "Insert node here")) }
+                    LiquidActionButton({ s.tools() }) { Text(s.t("在此处插入节点", "Insert node here")) }
                 }
                 EditorJson(edge)
             }
@@ -98,7 +98,7 @@ private fun MoveButtons(s: EditorSession, ids: Set<String>) {
             Triple(Icons.Default.ArrowDownward, s.t("向下", "Down"), 0 to 1),
             Triple(Icons.AutoMirrored.Filled.ArrowForwardIos, s.t("向右", "Right"), 1 to 0),
         ).forEach { (icon, label, direction) ->
-            IconButton({ s.edit { move(ids, direction.first * GridStep, direction.second * GridStep) } }) {
+            LiquidIconButton({ s.edit { move(ids, direction.first * GridStep, direction.second * GridStep) } }) {
                 Icon(icon, label)
             }
         }
@@ -179,7 +179,7 @@ private fun TimeFields(s: EditorSession, params: JSONObject, edit: (String, Any)
         DatePickerDialog(context, { _, year, month, day -> edit("tt_date", LocalDate.of(year, month + 1, day).toString()) },
             initial.year, initial.monthValue - 1, initial.dayOfMonth).show()
     }) {
-        if (date.isNotEmpty()) IconButton({ edit("tt_date", "") }) { Icon(Icons.Default.Clear, s.t("每天", "Every day")) }
+        if (date.isNotEmpty()) LiquidIconButton({ edit("tt_date", "") }) { Icon(Icons.Default.Clear, s.t("每天", "Every day")) }
     }
     for (name in listOf("tt_start", "tt_end")) {
         val start = name == "tt_start"
@@ -191,7 +191,7 @@ private fun TimeFields(s: EditorSession, params: JSONObject, edit: (String, Any)
                     edit(name, LocalTime.of(h, m).format(DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)))
                 }, time.hour, time.minute, true).show()
             }) {
-            if (text.isNotEmpty()) IconButton({ edit(name, "") }) { Icon(Icons.Default.Clear, s.t("清空时间", "Clear time")) }
+            if (text.isNotEmpty()) LiquidIconButton({ edit(name, "") }) { Icon(Icons.Default.Clear, s.t("清空时间", "Clear time")) }
         }
     }
     Text(s.t("结束早于开始时，时间段跨越午夜。", "An earlier end time crosses midnight."))
@@ -199,13 +199,13 @@ private fun TimeFields(s: EditorSession, params: JSONObject, edit: (String, Any)
 
 @Composable
 private fun TextFieldRow(label: String, value: String, change: (String) -> Unit) =
-    OutlinedTextField(value, change, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true)
+    AppTextField(value, change, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true)
 
 @Composable
 private fun IntField(label: String, value: Int, range: IntRange, change: (Int) -> Unit) {
     var draft by remember(label) { mutableStateOf(value.toString()) }
     val valid = draft.toIntOrNull()?.let { it in range } == true
-    OutlinedTextField(draft, {
+    AppTextField(draft, {
         draft = it
         it.toIntOrNull()?.takeIf { n -> n in range }?.let(change)
     }, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true, isError = !valid,

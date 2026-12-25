@@ -75,7 +75,7 @@ fun EditorPage(app: MobileApp) {
             PageHeader(app.t("节点编辑器", "Node editor"), null, app::back)
             Panel(Modifier.padding(16.dp)) {
                 Text(app.t("导入媒体或在配置库中创建工作流。", "Import media or create a workflow in your library."))
-                Button({ app.go("project") }) { Text(app.t("打开项目", "Open project")) }
+                LiquidPrimaryButton({ app.go("project") }) { Text(app.t("打开项目", "Open project")) }
                 TextButton({ app.go("library") }) { Text(app.t("配置库", "Library")) }
             }
         }
@@ -134,7 +134,7 @@ fun EditorPage(app: MobileApp) {
             s.block != null -> s.t("解散逻辑块？块内节点将保留。", "Dissolve this block and keep its nodes?")
             else -> s.t("删除 ${s.selected.size} 个节点及关联连线？", "Delete ${s.selected.size} nodes and their connections?")
         }, { s.panel = null }, s::deleteSelection)
-        EditorPanel.Recovery -> AlertDialog(onDismissRequest = { s.panel = null }, containerColor = glassDialogContainerColor(),
+        EditorPanel.Recovery -> AppAlertDialog(onDismissRequest = { s.panel = null },
             title = { Text(s.t("检测到另一份草稿", "Another draft is available")) },
             text = { Text(s.t("草稿与当前配置不同。恢复会替换编辑器中的图，可撤销。", "The draft differs from the current graph. You can undo a restore.")) },
             confirmButton = { TextButton({
@@ -149,7 +149,7 @@ fun EditorPage(app: MobileApp) {
 
 @Composable
 private fun ActionIcon(icon: ImageVector, label: String, enabled: Boolean = true, click: () -> Unit, scale: Float) {
-    IconButton(click, Modifier.size(maxOf(48f, 36f * scale).dp), enabled = enabled) { Icon(icon, label, Modifier.size((24f * scale).dp)) }
+    LiquidIconButton(click, Modifier.size(maxOf(48f, 36f * scale).dp), enabled = enabled) { Icon(icon, label, Modifier.size((24f * scale).dp)) }
 }
 
 @Composable
@@ -175,7 +175,7 @@ private fun EditorBar(s: EditorSession) {
         s.probe -> s.t("点击节点探测信号和参数", "Tap a node to inspect its signal and parameters")
         else -> null
     }
-    Surface(tonalElevation = 2.dp) {
+    AppSurface(tonalElevation = 2.dp) {
         Column(Modifier.fillMaxWidth()) {
             if (summary != null) Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(summary, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -188,7 +188,7 @@ private fun EditorBar(s: EditorSession) {
             key(s.hasSelection, s.selecting) {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    FilledIconButton({ s.tools() }, Modifier.size(48.dp)) { Icon(Icons.Default.Add, s.t("添加节点", "Add node")) }
+                    LiquidIconButton({ s.tools() }, Modifier.size(48.dp), filled = true) { Icon(Icons.Default.Add, s.t("添加节点", "Add node")) }
                     if (selection.isNotEmpty() || s.selecting) {
                         ActionIcon(Icons.Default.SelectAll, s.t("全选", "Select all")) { s.selectAll() }
                         if (!s.selecting) ActionIcon(Icons.Default.Checklist, s.t("多选", "Multi-select")) { s.selecting = true }
@@ -233,8 +233,8 @@ private fun EditorDialog(s: EditorSession, panel: EditorPanel, draft: EditorDraf
         s.panel = null
     }
     Dialog(::close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.safeDrawingPadding().imePadding().padding(8.dp).widthIn(max = 620.dp).fillMaxWidth().fillMaxHeight(.94f),
-            shape = MaterialTheme.shapes.large) {
+        AppSurface(Modifier.safeDrawingPadding().imePadding().padding(8.dp).widthIn(max = 620.dp).fillMaxWidth().fillMaxHeight(.94f),
+            shape = MaterialTheme.shapes.large, dialog = true) {
             Column {
                 PageHeader(heading, null, ::close)
                 Box(Modifier.fillMaxWidth().weight(1f)) {

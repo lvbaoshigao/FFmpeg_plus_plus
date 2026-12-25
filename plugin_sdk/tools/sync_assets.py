@@ -69,11 +69,22 @@ def public_schema_bytes(source):
 
 
 def synchronize(check=False):
+    if (ROOT / "LICENSE").read_bytes() != (ROOT.parent / "LICENSE").read_bytes():
+        raise ValueError("Keep plugin_sdk/LICENSE in sync with the root LICENSE")
     expected = {name.replace("/", "__"): (ROOT / name).read_bytes() for name in FILES}
     expected["files.json"] = (json.dumps(FILES, indent=2) + "\n").encode("utf-8")
     if len(expected) != len(FILES) + 1:
         raise ValueError("flat SDK asset names collide")
     targets = {ASSETS / name: data for name, data in expected.items()}
+    # The Android notices are separate from the exportable SDK manifest.
+    notices = ASSETS.parent / "licenses"
+    # Android-only notices are already stored at their distribution paths.
+    for name in ("Apache-2.0.txt", "nanohttpd.txt"):
+        if not (notices / name).is_file() or not (notices / name).read_bytes().strip():
+            raise ValueError(f"Missing or empty Android license: {name}")
+    for source in ("THIRD_PARTY_NOTICES.md", "server_cpp/runtime/LICENSE-WAMR",
+                   "server_cpp/third_party_licenses/nlohmann-json.txt", "server_cpp/third_party_licenses/miniz.txt"):
+        targets[notices / Path(source).name] = (ROOT.parent / source).read_bytes()
     targets.update({PUBLIC_SCHEMAS / target: public_schema_bytes(source)
                     for source, target in SCHEMAS.items()})
     stale = [str(path.relative_to(ROOT.parent)) for path, data in targets.items()

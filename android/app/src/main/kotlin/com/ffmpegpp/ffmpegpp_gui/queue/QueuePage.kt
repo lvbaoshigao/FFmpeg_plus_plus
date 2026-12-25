@@ -48,6 +48,23 @@ internal fun queueSize(bytes: Long): String = when {
 }
 
 @Composable
+internal fun rememberQueueLauncher(app: MobileApp): (() -> Unit) -> Unit {
+    var asked by rememberSaveable { mutableStateOf(false) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) app.toast(if (mobileNavVisible(app.settings, "queue"))
+            app.t("通知权限已关闭，仍可在队列中查看进度", "Notifications are off. Check progress in the queue.")
+        else app.t("通知权限已关闭，仍可在项目页查看进度", "Notifications are off. Check progress in Projects."))
+    }
+    return { block ->
+        block()
+        if (Build.VERSION.SDK_INT >= 33 && !asked && !HyperOsIsland.notificationsPermissionGranted(app.context)) {
+            asked = true
+            app.runJob { permission.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        }
+    }
+}
+
+@Composable
 fun QueuePage(app: MobileApp) {
     val queue = app.queue
     val rows = queue.tasks.sortedBy { if (it.status.active) 0 else if (it.status.terminal) 2 else 1 }
@@ -61,17 +78,7 @@ fun QueuePage(app: MobileApp) {
     var monitor by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<String?>(null) }
-    var asked by rememberSaveable { mutableStateOf(false) }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (!granted) app.toast(app.t("通知权限已关闭，仍可在队列中查看进度", "Notifications are off. Check progress in the queue."))
-    }
-    fun launch(block: () -> Unit) {
-        block()
-        if (Build.VERSION.SDK_INT >= 33 && !asked && !HyperOsIsland.notificationsPermissionGranted(app.context)) {
-            asked = true
-            app.runJob { permission.launch(Manifest.permission.POST_NOTIFICATIONS) }
-        }
-    }
+    val launch = rememberQueueLauncher(app)
     fun start(task: QueueTask) = launch {
         if (task.status == QueueStatus.WAITING) queue.startOne(task.id) else queue.retry(task.id)
         if (task.status.terminal) detailId = null
@@ -93,21 +100,21 @@ fun QueuePage(app: MobileApp) {
         }
         PageHeader(app.t("处理队列", "Queue"), subtitle) {
             when {
-                queue.batchPaused || paused > 0 -> IconButton(onClick = queue::resumeAll) {
+                queue.batchPaused || paused > 0 -> LiquidIconButton(onClick = queue::resumeAll) {
                     Icon(Icons.Outlined.PlayArrow, app.t("继续全部", "Resume all"), tint = MaterialTheme.colorScheme.primary)
                 }
-                running -> IconButton(onClick = queue::pauseAll) {
+                running -> LiquidIconButton(onClick = queue::pauseAll) {
                     Icon(Icons.Outlined.Pause, app.t("暂停全部", "Pause all"))
                 }
-                waiting > 0 -> FilledIconButton(onClick = { launch(queue::start) }) {
+                waiting > 0 -> LiquidIconButton(onClick = { launch(queue::start) }, filled = true) {
                     Icon(Icons.Outlined.PlayArrow, app.t("开始全部", "Start all"))
                 }
             }
-            if (active > 0 || waiting > 0) IconButton(onClick = { confirm = "stop" }) {
+            if (active > 0 || waiting > 0) LiquidIconButton(onClick = { confirm = "stop" }) {
                 Icon(Icons.Outlined.Stop, app.t("停止全部", "Stop all"), tint = MaterialTheme.colorScheme.error)
             }
             Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, app.t("队列操作", "Queue actions")) }
+                LiquidIconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, app.t("队列操作", "Queue actions")) }
                 GlassDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     if (!queue.batchPaused && active > 0 && waiting > 0) DropdownMenuItem(text = { Text(app.t("开始全部等待项", "Start all waiting")) },
                         onClick = { menu = false; launch(queue::start) })
@@ -133,7 +140,7 @@ fun QueuePage(app: MobileApp) {
         }
         if (queue.loading) AppLinearProgressIndicator(Modifier.fillMaxWidth())
         LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+            contentPadding = workspaceListPadding(top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (queue.storageError.isNotBlank()) item("storage") { Panel {
                 Text(queue.storageError, color = MaterialTheme.colorScheme.error)
@@ -225,7 +232,7 @@ internal fun QueueControls(app: MobileApp, task: QueueTask, start: () -> Unit, d
                 val first = task.outputs.singleOrNull()
                 if (first != null && !first.directory) {
                     QueueAction(Icons.AutoMirrored.Outlined.OpenInNew, app.t("打开", "Open"), { app.openQueueOutput(first) })
-                    IconButton(onClick = { app.openQueueOutput(first, true) }) {
+                    LiquidIconButton(onClick = { app.openQueueOutput(first, true) }) {
                         Icon(Icons.Outlined.Share, app.t("分享", "Share") + " · " + first.name)
                     }
                 } else if (details != null && task.outputs.isNotEmpty()) {
@@ -240,7 +247,7 @@ internal fun QueueControls(app: MobileApp, task: QueueTask, start: () -> Unit, d
                 Text(app.t("停止", "Stop"), color = MaterialTheme.colorScheme.error)
             }
         }
-        if (!task.status.active) IconButton(onClick = { remove = true }) {
+        if (!task.status.active) LiquidIconButton(onClick = { remove = true }) {
             Icon(Icons.Outlined.DeleteOutline, app.t("移除任务", "Remove task") + " · " + task.item.name)
         }
     }

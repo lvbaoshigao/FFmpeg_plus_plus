@@ -314,14 +314,14 @@ internal fun ProjectPlayback(app: MobileApp, item: MediaItem) {
         Text(if (duration > 0) projectTime(duration / 1000.0) else "—", style = MaterialTheme.typography.labelMedium)
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-        IconButton(onClick = { playback.seek(playback.position - 10_000); resumeAt = playback.position }, enabled = duration > 0) {
+        LiquidIconButton(onClick = { playback.seek(playback.position - 10_000); resumeAt = playback.position }, enabled = duration > 0) {
             Icon(Icons.Outlined.Replay10, app.t("后退 10 秒", "Back 10 seconds"))
         }
         LiquidActionButton(onClick = playback::toggle, enabled = playback.prepared, modifier = Modifier.heightIn(min = 52.dp)) {
             if (playback.playing) Icon(Icons.Outlined.Pause, app.t("暂停", "Pause"))
             else Icon(Icons.Outlined.PlayArrow, app.t("播放", "Play"))
         }
-        IconButton(onClick = { playback.seek(playback.position + 10_000); resumeAt = playback.position }, enabled = duration > 0) {
+        LiquidIconButton(onClick = { playback.seek(playback.position + 10_000); resumeAt = playback.position }, enabled = duration > 0) {
             Icon(Icons.Outlined.Forward10, app.t("前进 10 秒", "Forward 10 seconds"))
         }
     }

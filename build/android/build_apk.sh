@@ -30,4 +30,22 @@ case "${1:-release}" in
     *) echo 'Usage: build_apk.sh [debug|release] [gradle options]' >&2; exit 2 ;;
 esac
 ffmpegpp_gradle_retry ./gradlew ":app:assemble$variant" "$@"
-echo "APK: $PWD/app/build/outputs/apk/${variant,,}/app-${variant,,}.apk"
+apk="$PWD/app/build/outputs/apk/${variant,,}/app-${variant,,}.apk"
+# A successful Gradle task alone doesn't guarantee that the APK contains the CLI tools.
+python3 - "$apk" <<'PYTHON'
+import sys
+from pathlib import Path
+from zipfile import ZipFile
+
+with ZipFile(sys.argv[1]) as archive:
+    for notice in ("plugin_sdk/LICENSE", "licenses/THIRD_PARTY_NOTICES.md", "licenses/Apache-2.0.txt",
+                   "licenses/nanohttpd.txt", "licenses/nlohmann-json.txt", "licenses/miniz.txt", "licenses/LICENSE-WAMR"):
+        asset = Path("app/src/main/assets") / notice
+        if not asset.stat().st_size or archive.read("assets/" + notice) != asset.read_bytes():
+            raise SystemExit(f"Missing or altered license in APK: {notice}")
+    for name in ("libffmpegpp.so", "libffmpeg.so", "libffprobe.so"):
+        entry = f"lib/arm64-v8a/{name}"
+        if entry not in archive.namelist() or not archive.getinfo(entry).file_size:
+            raise SystemExit(f"Missing or empty APK payload: {entry}")
+PYTHON
+echo "APK: $apk"

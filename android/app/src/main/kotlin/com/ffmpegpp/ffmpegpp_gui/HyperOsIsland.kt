@@ -256,27 +256,6 @@ object HyperOsIsland {
         }
     }
 
-    /**
-     * `miui.focus.pics`：注册独立的彩色品牌图标 [PIC_KEY]，普通通知仍用单色 smallIcon。
-     *
-     * 岛 JSON 里的 `pic` 只是**键名**，真正的图要在这个 extras Bundle 里给；
-     * 键名没注册时图标区域空白（部分模板会因此整条不展示）。
-     */
-    private fun picsBundle(context: Context): Bundle {
-        val extras = Bundle()
-        try {
-            val pics = Bundle()
-            pics.putParcelable(
-                PIC_KEY,
-                islandIcon(context),
-            )
-            extras.putBundle("miui.focus.pics", pics)
-        } catch (e: Exception) {
-            // 图标注册失败不影响文字内容展示。
-        }
-        return extras
-    }
-
     /** Native template icon: the launcher brand remains legible on light/dark cards. */
     private fun islandIcon(context: Context): Icon {
         cachedIslandIcon?.let { return it }
@@ -353,26 +332,10 @@ object HyperOsIsland {
                 .setSmallIcon(smallIcon(context))
                 .setAutoCancel(true)
                 .setContentIntent(contentIntent(context))
-                .addExtras(picsBundle(context))
 
             if (isIslandAvailable(context)) {
-                addIslandPayload(
-                    builder,
-                    islandJson(
-                        business = "ffmpegpp_task_done",
-                        frontTitle = if (success) "已完成" else "处理失败",
-                        title = title,
-                        content = body,
-                        iconKey = PIC_KEY,
-                        updatable = false,
-                        dismissIsland = false,
-                        islandTimeoutSec = 12,
-                        timeoutMin = 5,
-                        // 完成类通知：首次出现直接展开（一眼看到结果），之后不再抢焦点。
-                        firstFloat = true,
-                        presentation = XiaomiIslandPresentation.fromCompletion(title, body, success),
-                    )
-                )
+                val result = XiaomiIslandPresentation.fromCompletion(title, body, success)
+                attachIsland(context, builder, result, completion = true)
             }
 
             // id 用固定值：同一时刻只保留最新一条「任务完成」，避免队列刷屏
@@ -425,7 +388,6 @@ object HyperOsIsland {
                 .setAutoCancel(presentation.isTerminal)
                 .setShowWhen(false)
                 .setContentIntent(contentIntent(context))
-                .addExtras(picsBundle(context))
             if (!presentation.isTerminal && pct != null) {
                 builder.setProgress(100, pct, false)
             } else if (presentation.scene == XiaomiIslandScene.PROCESSING) {
@@ -446,27 +408,7 @@ object HyperOsIsland {
             }
 
             if (isIslandAvailable(context)) {
-                addIslandPayload(
-                    builder,
-                    islandJson(
-                        business = "ffmpegpp_island_progress",
-                        frontTitle = presentation.summaryLabel,
-                        title = presentation.primaryText,
-                        content = presentation.title,
-                        iconKey = PIC_KEY,
-                        // 更新类通知必须 updatable，否则系统按「一次性通知」处理，
-                        // 后续同 id 的更新会被丢弃或重新弹一次。
-                        updatable = !presentation.isTerminal,
-                        dismissIsland = presentation.isTerminal,
-                        islandTimeoutSec = 600,
-                        timeoutMin = 30,
-                        // ⚠️ 进度卡**不能**首次展开：旧实现设成 true，配合
-                        // updatable 的持续更新，岛会一直停在展开态挡住状态栏。
-                        firstFloat = false,
-                        progress = pct,
-                        presentation = presentation,
-                    )
-                )
+                attachIsland(context, builder, presentation)
             }
 
             nm.notify(PROGRESS_CHANNEL_ID, PROGRESS_NOTIFY_ID, builder.build())
@@ -488,34 +430,53 @@ object HyperOsIsland {
         }
     }
 
-    // ────────────────────────────── 岛 JSON ──────────────────────────────
-
-    /** Oversize focus payloads must degrade to the ordinary notification, not lose it entirely. */
-    private fun addIslandPayload(builder: Notification.Builder, payload: String) {
-        if (XiaomiIslandPayload.isWithinBudget(payload)) {
+    /** Use the same registered bitmap, template and byte budget in the service and preview. */
+    internal fun attachIsland(
+        context: Context,
+        builder: Notification.Builder,
+        value: XiaomiIslandPresentation,
+        completion: Boolean = false,
+        preview: Boolean = false,
+    ): Boolean {
+        val payload = XiaomiIslandPayload.build(
+            business = if (completion) "ffmpegpp_task_done" else "ffmpegpp_island_progress",
+            frontTitle = value.summaryLabel,
+            title = value.primaryText,
+            content = value.title,
+            iconKey = PIC_KEY,
+            updatable = !value.isTerminal,
+            dismissIsland = !completion && value.isTerminal,
+            islandTimeoutSec = when { completion -> 12; preview -> 20; else -> 3600 },
+            timeoutMin = when { completion -> 5; preview -> 1; else -> 720 },
+            firstFloat = completion,
+            presentation = value,
+        )
+        if (!XiaomiIslandPayload.isWithinBudget(payload)) return false
+        return runCatching {
+            val pics = Bundle().apply { putParcelable(PIC_KEY, islandIcon(context)) }
+            builder.extras.putBundle("miui.focus.pics", pics)
             builder.extras.putString("miui.focus.param", payload)
-        }
+            true
+        }.getOrDefault(false)
     }
 
-    /**
-     * miui.focus.param JSON: expanded progress plus big/small island components.
-     * Kept Android-independent in [XiaomiIslandPayload] for JVM regression tests.
-     */
-    private fun islandJson(
-        business: String,
-        frontTitle: String,
-        title: String,
-        content: String,
-        iconKey: String,
-        updatable: Boolean,
-        dismissIsland: Boolean,
-        islandTimeoutSec: Int,
-        timeoutMin: Int,
-        firstFloat: Boolean,
-        progress: Int? = null,
-        presentation: XiaomiIslandPresentation? = null,
-    ): String = XiaomiIslandPayload.build(
-        business, frontTitle, title, content, iconKey, updatable, dismissIsland,
-        islandTimeoutSec, timeoutMin, firstFloat, progress, presentation,
-    )
+    /** Separate id and Android timeout keep the sample out of the real processing session. */
+    fun previewProgress(context: Context): Boolean {
+        if (!canPost(context) || !isIslandAvailable(context)) return false
+        ensureChannels(context)
+        if (!LiveUpdateNotifications.progressChannelEnabled(context)) return false
+        return runCatching {
+            val sample = XiaomiIslandPresentation.fromProgress("示例视频.mp4", 42,
+                secondaryText = "1.8× · 剩余 00:24")
+            val builder = Notification.Builder(context, PROGRESS_CHANNEL_ID)
+                .setSmallIcon(smallIcon(context)).setOnlyAlertOnce(true).setShowWhen(false)
+                .setContentIntent(contentIntent(context)).setContentTitle("FFmpeg++ · 超级岛测试")
+                .setContentText(sample.notificationText).setProgress(100, 42, false)
+                .setCategory(Notification.CATEGORY_PROGRESS).setTimeoutAfter(20_000L)
+            if (!attachIsland(context, builder, sample, preview = true)) return false
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+            manager.notify("ffmpegpp_island_preview", 42, builder.build())
+            true
+        }.getOrDefault(false)
+    }
 }

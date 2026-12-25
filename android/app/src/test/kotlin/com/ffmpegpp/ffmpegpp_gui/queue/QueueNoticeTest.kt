@@ -32,6 +32,9 @@ class QueueNoticeTest {
         assertEquals(2, mixed.count)
         assertEquals(1, mixed.pending)
         assertEquals("2x", mixed.speed)
-        assertEquals("finalizing", queueNotice(listOf(task(QueueStatus.SAVING)))!!.scene)
+        val saving = queueNotice(listOf(task(QueueStatus.SAVING)))!!
+        assertEquals("finalizing", saving.scene)
+        assertEquals(100, saving.percent)
+        assertTrue(saving.speed.isBlank() && saving.remaining.isBlank())
     }
 }

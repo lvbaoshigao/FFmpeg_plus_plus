@@ -26,6 +26,11 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.ref || github.sha }}
+      - name: Verify Android sources and install native build tools
+        run: |
+          test -f android/app/build.gradle.kts || { echo 'Select a mobile_UI source revision.' >&2; exit 1; }
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config curl xz-utils unzip
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -37,12 +42,13 @@ jobs:
           packages: platform-tools
       - run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
       - name: Build FFmpeg, ffprobe and JNI backend
-        run: bash build/android/build_ffmpeg.sh
+        run: NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" bash build/android/build_ffmpeg.sh
         env:
           JOBS: '3'
       - run: bash build/android/build_apk.sh debug
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
+          compression-level: 0
           name: FFmpegPlusPlus-android-arm64-debug-${{ inputs.version || github.run_number }}
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error

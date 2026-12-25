@@ -197,3 +197,46 @@ internal fun MobileApp.openQueueOutput(output: QueueOutput, share: Boolean = fal
         context.startActivity((if (share) Intent.createChooser(view, null) else view).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }
+
+/** A published file is a direct child of the chosen tree, or of a known frame folder.
+ * Provider document IDs are opaque. Never infer their parents by splitting an ID. */
+internal fun QueueOutput.containingFolder(parent: QueueOutput? = null): Uri? {
+    if (directory) return null
+    if (location.startsWith("content://")) {
+        return runCatching {
+            val uri = Uri.parse(location)
+            require(DocumentsContract.isTreeUri(uri) && DocumentsContract.getDocumentId(uri).isNotBlank())
+            val root = DocumentsContract.getTreeDocumentId(uri)
+            if (parent == null) DocumentsContract.buildDocumentUriUsingTree(uri, root)
+            else Uri.parse(parent.location).also {
+                require(parent.directory && it.scheme == "content" && it.authority == uri.authority &&
+                    DocumentsContract.getTreeDocumentId(it) == root && DocumentsContract.getDocumentId(it).isNotBlank())
+            }
+        }.getOrNull()
+    }
+    val folder = File(location).parentFile ?: return null
+    if (!folder.isAbsolute || folder.normalize() != folder) return null
+    val primary = android.os.Environment.getExternalStorageDirectory()
+    val volume = if (folder.startsWith(primary)) primary else {
+        val id = folder.path.removePrefix("/storage/").substringBefore('/')
+        if (!id.matches(Regex("[0-9a-fA-F]{4}-[0-9a-fA-F]{4}"))) return null
+        File("/storage", id)
+    }
+    val relative = folder.relativeTo(volume).path
+    if (relative.substringBefore('/') == "Android") return null
+    val id = if (volume == primary) "primary" else volume.name
+    return DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "$id:$relative")
+}
+
+internal fun MobileApp.revealQueueOutput(output: QueueOutput, folder: Uri) {
+    val intent = Intent(Intent.ACTION_VIEW).setDataAndType(folder, Document.MIME_TYPE_DIR)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    if (output.location.startsWith("content://")) intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    try {
+        context.startActivity(intent)
+    } catch (_: android.content.ActivityNotFoundException) {
+        openQueueOutput(output)
+    } catch (_: SecurityException) {
+        openQueueOutput(output)
+    }
+}

@@ -41,16 +41,16 @@ internal fun McpPage(app: MobileApp) {
                     Text(service.error.ifEmpty { service.endpoint.ifEmpty { app.t("未运行", "Stopped") } },
                         color = if (service.error.isNotBlank()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
                 }
-                OutlinedTextField(host, { host = it }, Modifier.fillMaxWidth(), singleLine = true,
+                AppTextField(host, { host = it }, Modifier.fillMaxWidth(), singleLine = true,
                     label = { Text(app.t("绑定地址", "Bind address")) })
-                OutlinedTextField(port, { port = it.filter(Char::isDigit).take(5) }, Modifier.fillMaxWidth(),
+                AppTextField(port, { port = it.filter(Char::isDigit).take(5) }, Modifier.fillMaxWidth(),
                     singleLine = true, isError = port.toIntOrNull() !in 1024..65535,
                     label = { Text(app.t("端口（1024 到 65535）", "Port (1024–65535)")) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                 Text(app.t("默认仅本机可访问。其他地址仅限可信网络，客户端须使用本次启动的访问令牌。",
                     "Local by default. Use other addresses only on trusted networks. A new access token is required after each restart."),
                     style = MaterialTheme.typography.bodySmall)
-                Button(onClick = { apply(enabled) }, enabled = valid) { Text(app.t("应用设置", "Apply")) }
+                LiquidPrimaryButton(onClick = { apply(enabled) }, enabled = valid) { Text(app.t("应用设置", "Apply")) }
                 if (service.token.isNotBlank()) {
                     Text(app.t("访问令牌（长按复制）", "Access token (hold to copy)"))
                     SelectionContainer { Text(service.token) }

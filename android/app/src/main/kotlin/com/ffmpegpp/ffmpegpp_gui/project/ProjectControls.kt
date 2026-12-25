@@ -24,7 +24,7 @@ internal data class ProjectAction(val title: String, val icon: ImageVector, val 
 internal fun ProjectMenu(label: String, actions: List<ProjectAction>) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { expanded = true }) { Icon(Icons.Outlined.MoreVert, label) }
+        LiquidIconButton(onClick = { expanded = true }) { Icon(Icons.Outlined.MoreVert, label) }
         GlassDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             for (action in actions) {
                 DropdownMenuItem(
@@ -133,7 +133,7 @@ internal fun ProjectListRow(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (item == null) {
-                        Surface(shape = MaterialTheme.shapes.medium, color = scheme.secondaryContainer) {
+                        AppSurface(shape = MaterialTheme.shapes.medium, color = scheme.secondaryContainer) {
                             Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
                                 Icon(Icons.Outlined.Folder, null, Modifier.size(32.dp))
                             }
@@ -142,7 +142,7 @@ internal fun ProjectListRow(
                         ProjectThumbnail(app, item, Modifier.size(width = if (compact) 68.dp else 96.dp, height = 64.dp))
                     }
                     if (stacked) Spacer(Modifier.weight(1f)) else details(Modifier.weight(1f))
-                    if (selecting) Checkbox(checked = checked, onCheckedChange = null)
+                    if (selecting) SelectionMark(checked)
                     else ProjectMenu(app.t("更多操作", "More actions") + " · " + title, more)
                 }
                 if (stacked) details(Modifier.fillMaxWidth())
@@ -160,10 +160,10 @@ internal fun ProjectListRow(
                     Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
                     color = if (nodeCount > 0) scheme.primary else scheme.onSurfaceVariant
                 )
-                if (edit != null) IconButton(onClick = edit) {
+                if (edit != null) LiquidIconButton(onClick = edit) {
                     Icon(Icons.Outlined.Edit, app.t("编辑", "Edit") + " · " + title)
                 }
-                if (enqueue != null) IconButton(onClick = enqueue) {
+                if (enqueue != null) LiquidIconButton(onClick = enqueue) {
                     Icon(Icons.AutoMirrored.Outlined.PlaylistAdd, app.t("加入队列", "Add to queue") + " · " + title, tint = scheme.primary)
                 }
             }

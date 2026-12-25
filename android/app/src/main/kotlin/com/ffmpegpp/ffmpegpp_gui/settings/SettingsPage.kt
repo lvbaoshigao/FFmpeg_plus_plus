@@ -4,7 +4,6 @@ import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -68,7 +67,7 @@ fun SettingsPage(app: MobileApp) {
         if (page != null) {
             PageHeader(app.t(page.zh, page.en), onBack = ::back)
             key(page.id) {
-                LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxWidth().weight(1f), contentPadding = PaddingValues(16.dp),
+                LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxWidth().weight(1f), contentPadding = workspaceListPadding(),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     item(page.id) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { SettingsDetail(app, page.id) }
@@ -79,24 +78,20 @@ fun SettingsPage(app: MobileApp) {
             PageHeader(app.t("设置", "Settings"))
             val colors = MaterialTheme.colorScheme
             val glass = LocalStyle.current == Appearance.Glass
-            OutlinedTextField(search, { value ->
+            AppTextField(search, { value ->
                 search = value.take(128)
                 results.requestScrollToItem(0)
             }, modifier = Modifier.widthIn(max = 800.dp).fillMaxWidth().padding(horizontal = 16.dp),
                 shape = MaterialTheme.shapes.medium, singleLine = true,
-                colors = if (glass) OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = colors.surface, unfocusedContainerColor = colors.surface.copy(alpha = .78f),
-                    unfocusedBorderColor = colors.outlineVariant.copy(alpha = .62f),
-                ) else OutlinedTextFieldDefaults.colors(),
                 label = { Text(app.t("搜索设置", "Search settings")) },
                 leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                trailingIcon = { if (search.isNotEmpty()) IconButton(onClick = { search = "" }) {
+                trailingIcon = { if (search.isNotEmpty()) LiquidIconButton(onClick = { search = "" }) {
                     Icon(Icons.Rounded.Close, app.t("清除搜索", "Clear search"))
                 } }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }))
             Spacer(Modifier.height(8.dp))
             LazyColumn(Modifier.widthIn(max = 800.dp).fillMaxWidth().weight(1f),
-                state = if (query.empty) list else results, contentPadding = PaddingValues(16.dp),
+                state = if (query.empty) list else results, contentPadding = workspaceListPadding(),
                 verticalArrangement = Arrangement.spacedBy(if (LocalStyle.current == Appearance.Miuix) 28.dp else 16.dp)) {
                 if (query.empty) {
                     items(SettingsGroup.entries, key = { it.name }) { group ->
@@ -168,7 +163,7 @@ private fun DestinationRow(app: MobileApp, entry: SettingDestination, query: Set
         append(text)
         if (match != null) for (range in query.highlights(text)) addStyle(mark, range.first, range.last + 1)
     }
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = open).padding(vertical = 6.dp),
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).settingAction(open).padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         if (LocalStyle.current == Appearance.Glass) {
             Box(Modifier.size(36.dp).background(colors.primaryContainer, MaterialTheme.shapes.small),
@@ -342,7 +337,7 @@ private fun UpdateSettings(app: MobileApp) {
         SwitchSetting(app, "receiveBetaUpdates", app.t("接收测试版更新", "Include prereleases"),
             hint = app.t("包含功能尚在测试中的版本。", "Include versions still being tested."))
         SwitchSetting(app, "autoCheckUpdate", app.t("启动时检查更新", "Check for updates on startup"), true)
-        Button(onClick = { checkUpdates(app, false) }) { Text(app.t("检查更新", "Check for updates")) }
+        LiquidPrimaryButton(onClick = { checkUpdates(app, false) }) { Text(app.t("检查更新", "Check for updates")) }
     }
 }
 

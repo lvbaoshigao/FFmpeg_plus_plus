@@ -75,7 +75,7 @@ internal fun PresetPreview(app: MobileApp, entry: LibraryPreset) {
 
 @Composable
 internal fun PresetPreviewDialog(app: MobileApp, entry: LibraryPreset, close: () -> Unit, edit: () -> Unit) {
-    AlertDialog(onDismissRequest = close, containerColor = glassDialogContainerColor(), title = { Text(entry.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+    AppAlertDialog(onDismissRequest = close, title = { Text(entry.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             PresetPreview(app, entry)
         } }, confirmButton = { if (!entry.protectedGraph) TextButton(edit) { Text(if (entry.editable) app.t("编辑", "Edit") else app.t("转换", "Convert")) } },
@@ -98,7 +98,7 @@ internal fun ApplyPresetDialog(app: MobileApp, entry: LibraryPreset, close: () -
     }
     val compatible = media.filter { graphs[it.kind]?.isSuccess == true }.mapTo(hashSetOf()) { it.id }
     val selected = media.filter { it.id in chosen && it.id in compatible }
-    AlertDialog(onDismissRequest = close, containerColor = glassDialogContainerColor(), title = { Text(app.t("应用到文件", "Apply to files")) }, text = {
+    AppAlertDialog(onDismissRequest = close, title = { Text(app.t("应用到文件", "Apply to files")) }, text = {
         LazyColumn(Modifier.heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             item {
                 Text(entry.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
@@ -127,7 +127,7 @@ internal fun ApplyPresetDialog(app: MobileApp, entry: LibraryPreset, close: () -
                 Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).toggleable(checked, enabled, Role.Checkbox) {
                     chosen = if (it) chosen + item.id else chosen - item.id
                 }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Checkbox(checked, null, enabled = enabled)
+                    SelectionMark(checked, enabled)
                     Column(Modifier.weight(1f)) {
                         Text(item.name, maxLines = 3, overflow = TextOverflow.Ellipsis)
                         Text(app.presetKind(item.kind), style = MaterialTheme.typography.bodySmall)
@@ -136,7 +136,7 @@ internal fun ApplyPresetDialog(app: MobileApp, entry: LibraryPreset, close: () -
             }
         }
     }, confirmButton = {
-        Button(enabled = selected.isNotEmpty() || media.isEmpty(), onClick = {
+        LiquidPrimaryButton(enabled = selected.isNotEmpty() || media.isEmpty(), onClick = {
             if (media.isEmpty()) { close(); app.go("project") }
             else runCatching {
                 val targetIds = selected.mapTo(hashSetOf()) { it.id }

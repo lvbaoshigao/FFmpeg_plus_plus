@@ -8,9 +8,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.UnfoldMore
@@ -49,14 +53,14 @@ internal fun <T : Any> ChoiceSetting(app: MobileApp, name: String, title: String
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(checked, role = Role.RadioButton, onClick = {
                     onSelected(pair.first); open = false
                 }), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    RadioButton(checked, onClick = null)
+                    AppRadioButton(checked, onClick = null)
                     Text(pair.second, Modifier.weight(1f).padding(vertical = 6.dp))
                 }
             }
         }
         return
     }
-    if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text(title) }, containerColor = glassDialogContainerColor(), text = {
+    if (open) AppAlertDialog(onDismissRequest = { open = false }, title = { Text(title) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
             values.forEach { pair ->
                 val checked = selected == pair
@@ -64,7 +68,7 @@ internal fun <T : Any> ChoiceSetting(app: MobileApp, name: String, title: String
                     onSelected(pair.first)
                     open = false
                 }), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    RadioButton(checked, onClick = null)
+                    AppRadioButton(checked, onClick = null)
                     Text(pair.second, Modifier.weight(1f).padding(vertical = 8.dp))
                 }
             }
@@ -108,7 +112,7 @@ private fun AccentSetting(app: MobileApp, key: String, title: String, fallback: 
         var text by rememberSaveable(current) { mutableStateOf(rgbLabel(current)) }
         val color = text.trim().removePrefix("#").takeIf { it.length == 6 && it.all { c -> c.isDigit() || c.lowercaseChar() in 'a'..'f' } }
             ?.toLongOrNull(16)?.or(0xff000000L)
-        AlertDialog(onDismissRequest = { open = false }, title = { Text(title) }, containerColor = glassDialogContainerColor(), text = {
+        AppAlertDialog(onDismissRequest = { open = false }, title = { Text(title) }, text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (value in listOf(0xff5e6ad2L, 0xff2353b6L, 0xff087e8bL, 0xff008259L, 0xff669d22L,
@@ -121,7 +125,7 @@ private fun AccentSetting(app: MobileApp, key: String, title: String, fallback: 
                         }
                     }
                 }
-                OutlinedTextField(value = text, onValueChange = { text = it.take(8) }, label = { Text("#RRGGBB") },
+                AppTextField(value = text, onValueChange = { text = it.take(8) }, label = { Text("#RRGGBB") },
                     singleLine = true, isError = color == null, trailingIcon = {
                         color?.let { Box(Modifier.size(24.dp).background(Color(it.toInt()), CircleShape)) }
                     }, supportingText = { if (color == null) Text(app.t("输入 6 位十六进制颜色值", "Enter six hex digits")) })
@@ -142,7 +146,8 @@ private fun AccentSetting(app: MobileApp, key: String, title: String, fallback: 
 // Use the same projection as imported themes, keeping independent card and accent choices.
 internal fun navigationPresetValues(preset: String): Map<String, Any> {
     if (preset == "material") return mapOf("themeStyle" to "material")
-    val navigationKeys = setOf("themeStyle", "themePreset", "mobileNavLiquidGlassEnabled", "glassBlur", "glassClarity")
+    val navigationKeys = setOf("themeStyle", "themePreset", "mobileNavLiquidGlassEnabled",
+        "glassBlur", "glassClarity", "glassHighlight", "glassLightPos", "glassEdge")
     return pluginThemeSettings(JSONObject().put("theme_preset", preset)).filterKeys { it in navigationKeys }
 }
 
@@ -151,12 +156,12 @@ internal fun ThemeSettings(app: MobileApp) {
     val style = app.settings.optString("themeStyle", "glass")
     val glass = style == "glass"
     val liquid = app.settings.optBoolean("mobileNavLiquidGlassEnabled", app.settings.optString("themePreset") != "frosted")
-    val preset = if (!glass) style else if (liquid) "liquidGlass" else "frosted"
+    val preset = if (!glass) style else if (app.settings.optString("themePreset") == "frosted") "frosted" else "liquidGlass"
+    if (glass) GlassNavigationPreview(app, liquid)
     Panel {
         ChoiceSetting(app, "themePreset", app.t("主题样式", "Theme style"), "liquidGlass", listOf(
             "liquidGlass" to app.t("液态玻璃", "Liquid glass"), "frosted" to app.t("磨砂玻璃", "Frosted glass"),
             "miuix" to "Miuix", "material" to "Material 3"), current = preset) { next ->
-            if (!app.settings.has("cardMaterial")) app.put("cardMaterial", if (glass) "liquidGlass" else "solid")
             navigationPresetValues(next).forEach { (key, value) -> app.put(key, value) }
         }
         ChoiceSetting(app, "colorMode", app.t("明暗外观", "Appearance"), "system", listOf(
@@ -181,12 +186,13 @@ internal fun ThemeSettings(app: MobileApp) {
         }
     }
     if (style != "miuix") Panel {
-        if (glass) ChoiceSetting(app, "cardMaterial", app.t("卡片材质", "Card material"), "liquidGlass", listOf(
+        if (glass) ChoiceSetting(app, "cardMaterial", app.t("卡片材质", "Card material"), "follow", listOf(
+            "follow" to app.t("跟随主题", "Follow theme"),
             "liquidGlass" to app.t("液态玻璃", "Liquid glass"), "transparentLiquidGlass" to app.t("透明的液态玻璃", "Transparent liquid glass"),
             "frosted" to app.t("柔和磨砂", "Frosted"), "solid" to app.t("简洁实心", "Solid")))
         if (glass && Build.VERSION.SDK_INT < 33) Text(app.t(
-            "Android 13 及以上启用液态折射与模糊；Android 12 使用磨砂模糊；Android 11 及更低版本使用不透明表面。",
-            "Android 13+ enables liquid refraction and blur; Android 12 uses frosted blur; Android 11 and below use opaque surfaces."),
+            "Android 13 及以上启用液态折射与模糊；Android 12 使用磨砂模糊；Android 11 及更低版本使用静态半透明表面。",
+            "Android 13+ enables liquid refraction and blur; Android 12 uses frosted blur; Android 11 and below use a translucent tint."),
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         SliderSetting(app, "cardOpacity", app.t("卡片不透明度", "Card opacity"), 1.0, .45f..1f, 11)
         SwitchSetting(app, "borderEnabled", app.t("卡片边框", "Card border"))
@@ -195,9 +201,16 @@ internal fun ThemeSettings(app: MobileApp) {
             SliderSetting(app, "borderWidth", app.t("边框宽度", "Border width"), 1.0, .5f..4f, 7) { "$it dp" }
         }
     }
-    if (glass && Build.VERSION.SDK_INT >= 31) Panel {
-        SliderSetting(app, "glassBlur", app.t("导航栏模糊", "Navigation blur"), 16.0, 0f..48f, 24) { it.roundToInt().toString() + " dp" }
-        SliderSetting(app, "glassClarity", app.t("玻璃清晰度", "Glass clarity"), .45, 0f..1f, 20)
+    if (glass) Panel {
+        Text(app.t("玻璃光效", "Glass lighting"), style = MaterialTheme.typography.titleMedium)
+        if (Build.VERSION.SDK_INT >= 31) {
+            SliderSetting(app, "glassBlur", app.t("导航栏模糊", "Navigation blur"), 16.0, 0f..48f, 24) { it.roundToInt().toString() + " dp" }
+            SliderSetting(app, "glassClarity", app.t("玻璃清晰度", "Glass clarity"), .45, 0f..1f, 20)
+        }
+        val light = LocalGlassLighting.current
+        SliderSetting(app, "glassHighlight", app.t("高光强度", "Highlight intensity"), light.highlight.toDouble(), 0f..1.6f, 32)
+        SliderSetting(app, "glassLightPos", app.t("高光位置", "Highlight position"), light.position.toDouble(), 0f..1f, 20)
+        SliderSetting(app, "glassEdge", app.t("边缘光强度", "Rim intensity"), light.edge.toDouble(), 0f..2f, 40)
     }
 }
 
@@ -232,6 +245,48 @@ internal fun WallpaperSettings(app: MobileApp) {
 @Composable
 internal fun NavigationSettings(app: MobileApp) {
     Panel {
+        val colors = MaterialTheme.colorScheme
+        Text(app.t("菜单栏显示项", "Navigation items"), style = MaterialTheme.typography.titleMedium)
+        Text(app.t("底部和侧边菜单共用这些选项。", "These choices apply to both bottom and side navigation."),
+            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        Column {
+            for (tab in mobileDestinations(app)) {
+                val key = mobileNavPreference(tab.route)
+                val checked = mobileNavVisible(app.settings, tab.route)
+                val enabled = key != null && (tab.route != "plugins" || app.settings.optBoolean("pluginsEnabled"))
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(16.dp))
+                    .toggleable(checked, enabled = enabled, role = Role.Checkbox) { value ->
+                        if (key != null) app.put(key, value)
+                    }.padding(vertical = 6.dp, horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    val ink = if (checked) colors.primary else colors.onSurfaceVariant
+                    Box(Modifier.size(36.dp).background(ink.copy(alpha = if (checked) .11f else .07f),
+                        RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                        Icon(tab.icon, null, Modifier.size(20.dp), tint = ink)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(tab.title, style = MaterialTheme.typography.bodyLarge)
+                        if (key != null && !enabled) Text(app.t("启用插件后可选", "Available when plugins are enabled"),
+                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    }
+                    if (key == null) {
+                        Row(Modifier.background(colors.surfaceVariant.copy(alpha = .55f), CircleShape)
+                            .padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(Icons.Outlined.Lock, null, Modifier.size(14.dp), tint = colors.onSurfaceVariant)
+                            Text(app.t("固定显示", "Pinned"), style = MaterialTheme.typography.labelMedium,
+                                color = colors.onSurfaceVariant)
+                        }
+                    } else SelectionMark(checked, enabled)
+                }
+            }
+        }
+        if (!mobileNavVisible(app.settings, "queue")) Text(app.t(
+            "在项目页的更多菜单中开始处理，轻点右上角的进度可查看概况。",
+            "Start tasks from the Projects menu. Tap the progress indicator at the top right for a summary."),
+            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+    }
+    Panel {
         ChoiceSetting(app, "mobileNavPlacement", app.t("菜单栏位置", "Navigation location"), "auto", listOf(
             "auto" to app.t("自动", "Auto"), "bottom" to app.t("底部", "Bottom"),
             "left" to app.t("左侧", "Left"), "right" to app.t("右侧", "Right")),
@@ -242,7 +297,7 @@ internal fun NavigationSettings(app: MobileApp) {
                 hint = app.t("Android 13 及以上提供折射；Android 12 仅使用模糊表面。", "Refraction is available on Android 13+; Android 12 uses blur only."))
             else SettingRow(app.t("玻璃导航降级", "Glass navigation fallback"), if (Build.VERSION.SDK_INT >= 31)
                 app.t("此版本仅使用模糊表面，不启用液态折射。", "This version uses blur only, without liquid refraction.")
-            else app.t("此设备使用不透明普通导航表面。", "This device uses an opaque regular navigation surface."))
+            else app.t("此设备使用静态半透明导航栏。", "This device uses a translucent navigation bar without blur."))
         }
         SwitchSetting(app, "mobileNavHideLabels", app.t("隐藏菜单栏文字描述", "Hide navigation labels"))
         SwitchSetting(app, "navAutoHide", app.t("滑动时自动收起底部导航", "Auto-hide bottom navigation"),

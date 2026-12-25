@@ -61,7 +61,7 @@ fun PluginIcon(app: MobileApp, name: String, fallback: ImageVector, description:
 @Composable
 internal fun PluginDialog(app: MobileApp, title: String, onClose: () -> Unit, action: String? = null,
                           enabled: Boolean = true, onAccept: () -> Unit = {}, body: @Composable ColumnScope.() -> Unit) {
-    AlertDialog(onDismissRequest = onClose, containerColor = glassDialogContainerColor(), title = { Text(title, maxLines = 3) }, text = {
+    AppAlertDialog(onDismissRequest = onClose, title = { Text(title, maxLines = 3) }, text = {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp), content = body)
     }, confirmButton = {
         if (action != null) TextButton(onClick = onAccept, enabled = enabled) { Text(action) }
@@ -89,7 +89,7 @@ private fun PluginFields(app: MobileApp, fields: List<JSONObject>, values: JSONO
                 SettingRow(label, value.toString(), { picker = true }) { Icon(Icons.Rounded.ArrowDropDown, null) }
                 if (picker) PluginDialog(app, label, { picker = false }) {
                     for (option in field.pluginStrings("options")) SettingRow(option, onClick = { picker = false; update(option) }) {
-                        RadioButton(option == value, onClick = null)
+                        AppRadioButton(option == value, onClick = null)
                     }
                 }
             }
@@ -99,7 +99,7 @@ private fun PluginFields(app: MobileApp, fields: List<JSONObject>, values: JSONO
                     field.optString("min", "−∞") + " … " + field.optString("max", "+∞") else ""
                 var text by remember { mutableStateOf(value.toString()) }
                 var invalid by remember { mutableStateOf(false) }
-                OutlinedTextField(text, { incoming ->
+                AppTextField(text, { incoming ->
                     text = incoming.take(16384)
                     val raw: Any? = if (numeric) text.trim().replace(',', '.').toDoubleOrNull() else text
                     val valid = raw?.let { runCatching { pluginValue(field, it) }.getOrNull() }
@@ -206,7 +206,7 @@ fun PluginAppearanceRows(app: MobileApp) {
             for ((id, name) in choices) SettingRow(name, onClick = {
                 app.put(when (group) { "icon_packs" -> "pluginIconPack"; "pluginLanguage" -> group; else -> "language" }, id)
                 mode = ""
-            }) { RadioButton(selected == id, onClick = null) }
+            }) { AppRadioButton(selected == id, onClick = null) }
             TextButton({ mode = ""; app.go("plugins") }) { Text(app.t("管理插件", "Manage plugins")) }
         }
     }

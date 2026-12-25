@@ -23,7 +23,7 @@ jobs:
       - name: Test C++ backend
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg ninja-build
+          sudo apt-get install -y build-essential cmake ffmpeg ninja-build
           cmake -S server_cpp -B android/build/host -G Ninja -DFFMPEGPP_BUILD_TESTS=ON -DFFMPEGPP_HOST_JNI=ON
           cmake --build android/build/host --parallel 2
           ctest --test-dir android/build/host --output-on-failure --no-tests=error
