@@ -1,2 +1,11 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Preserve license texts and the LF output checked by sync_assets.py.
+/LICENSE text eol=lf
+/THIRD_PARTY_NOTICES.md text eol=lf
+/server_cpp/runtime/LICENSE-WAMR text eol=lf
+/server_cpp/third_party_licenses/*.txt text eol=lf
+/plugin_sdk/LICENSE text eol=lf
+/plugin_sdk/README.md text eol=lf
+/docs/public/schemas/*.schema.json text eol=lf

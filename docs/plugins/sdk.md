@@ -135,9 +135,9 @@ python3 plugin_sdk/tools/sync_assets.py
 python3 plugin_sdk/tools/sync_assets.py --check
 ~~~
 
-同步同时生成Flutter扁平资产、原目录索引和公开Schema；SDK资产逐字节复制，公开Schema中的本地$ref按公开文件名重写（例如plugin-media-analysis.schema.json），保持离线相对引用可解析；不要手工修改镜像。应用导出时由 PluginSdk.createArchive 按索引逐字节恢复 ZIP 目录，导出不编译例子，也不更新站点现有包。
+Qt 分支直接使用仓库内的 `plugin_sdk/`。同步脚本检查 SDK 文件清单和许可证，生成站点的公开 Schema。Qt 分支不生成移动端资产目录，分发 SDK 时请保留 `plugin_sdk/LICENSE`。脚本会按公开文件名重写 Schema 的本地 `$ref`，使离线引用可解析。
 
-下载的 SDK 应保留头文件、Schema、构建工具、示例源码/配置/自测、语言 key 参考及图标生成脚本。实际导出后从该目录重新运行构建，才能检查交付的 SDK，而不是仅检查仓库源。
+打包 SDK 时应保留头文件、Schema、构建工具、示例源码与自测、语言 key 参考及图标生成脚本。请从解压后的 SDK 目录重新运行示例构建。
 
 ## 发布前检查
 
@@ -147,4 +147,4 @@ python3 plugin_sdk/tools/sync_assets.py --check
 4. 数据贡献检查预览取消、确认、资源解码、缺译回退与禁用行为；技能/API 导入副本默认关闭并保留已有数据。
 5. 发布只分发 .fppplugin 与必要说明，保持身份/参数契约。按[市场附件规则](./marketplace.md#下载包从哪里来)命名，记录 SHA-256、工具链和未覆盖平台。
 
-SDK 源沿用仓库 MITNC-1.0 自定义源代码可用许可证（非 OSI 批准，排除 Anthropic 及其关联实体/系统）。源码依据：[构建器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/plugin_sdk/tools/build_plugin.py)、[Node 自测](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/plugin_sdk/tools/self_test.mjs)、[SDK 资产同步](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/plugin_sdk/tools/sync_assets.py)、[应用导出器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_sdk.dart)。
+SDK 原创部分采用 MIT + No Capture 1.1（LicenseRef-MITNC-1.1），完整条款随 SDK 的 LICENSE 文件提供。第三方插件及其图标按各自许可证分发。源码依据：[构建器](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/qt-ui-port/plugin_sdk/tools/build_plugin.py)、[Node 自测](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/qt-ui-port/plugin_sdk/tools/self_test.mjs)、[SDK 资产同步](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/qt-ui-port/plugin_sdk/tools/sync_assets.py)。

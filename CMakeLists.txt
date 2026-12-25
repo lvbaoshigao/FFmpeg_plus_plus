@@ -29,3 +29,19 @@ if(FFMPEGPP_BUILD_BACKEND)
 endif()
 
 add_subdirectory(qt_app)
+
+# macOS packages only the .app. Install notices inside it before signing.
+if(APPLE)
+    set(_licenses_dir "FFmpeg++.app/Contents/Resources/licenses")
+else()
+    set(_licenses_dir "licenses")
+endif()
+install(FILES
+    LICENSE
+    THIRD_PARTY_NOTICES.md
+    server_cpp/third_party_licenses/nlohmann-json.txt
+    server_cpp/third_party_licenses/miniz.txt
+    server_cpp/runtime/LICENSE-WAMR
+    DESTINATION "${_licenses_dir}"
+    COMPONENT Licenses
+)

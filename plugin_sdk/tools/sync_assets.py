@@ -69,6 +69,8 @@ def public_schema_bytes(source):
 
 
 def synchronize(check=False):
+    if (ROOT / "LICENSE").read_bytes() != (ROOT.parent / "LICENSE").read_bytes():
+        raise ValueError("Keep plugin_sdk/LICENSE in sync with the root LICENSE")
     expected = {name.replace("/", "__"): (ROOT / name).read_bytes() for name in FILES}
     expected["files.json"] = (json.dumps(FILES, indent=2) + "\n").encode("utf-8")
     if len(expected) != len(FILES) + 1:

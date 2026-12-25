@@ -1,22 +1,47 @@
-# FFmpeg++ · Qt Desktop Node Editor
-
-This branch implements a desktop node editor with Qt 6 Widgets and C++20. It uses the same C ABI, C++17 backend, plugin SDK, and protocol documentation as `main`. The Flutter application remains on `main`.
+# FFmpeg++ · Qt Desktop Workspace
 
 English | [简体中文](README.md)
 
-## Current scope
+Import video, audio, or images in Projects, edit a node graph or a quick configuration, then run your jobs in the queue. Each source has a separate workflow and can produce multiple output files.
 
-The Qt application provides the graph canvas, node library, property panels, undo/redo commands, logic gates and blocks, JSON documents, FPPX import/export, automatic drafts, media probing, and validation of an existing local plugin installation. See the [editor parity matrix](qt_app/docs/parity-matrix.md) and [backend client API](qt_app/backend/API.md).
+The `qt-ui-port` branch uses Qt 6 Widgets and C++20 with the C++17 backend through a C ABI. The Flutter application lives on `main` and the native Android application on `mobile_UI`. See the [Qt feature matrix](qt_app/docs/parity-matrix.md) for current capabilities and execution limits.
 
-Import local media in Projects, save a workflow for each source, and add it to the queue. Start all waiting tasks or filter the list and choose Start selected. Select a completed task to open its media file or output folder. Execution supports single-source jobs with one or more outputs. Containers, logic blocks, plugin steps and pausing whole jobs remain unsupported.
+## Workspace and navigation
 
-The workspace has File, Edit, View and Help menus. Use the gear next to the window controls to open Settings. Choose Back or press Esc to return to the workspace or editor.
+- **Custom title bar** — Use File to add media, open a configuration, or import FPPX. Edit offers project search, View switches pages, and Help opens update checks. Drag an empty area of the title bar to move the window or double-click to maximize or restore it.
+- **Settings** — In both the workspace and the node editor, the top-right controls are Minimize, Maximize or Restore, Close, and Settings. Click the gear to open a separate window with searchable settings for appearance, shortcuts, drafts, and the runtime environment. Select Back or press `Esc` to return to the original window.
+- **Sidebar** — Switch between Projects, Node editor, Queue, Configurations, and logs. Narrow windows automatically switch to icons. The button at the bottom of the sidebar and the View menu let you expand or collapse navigation. The app remembers your manual choice.
 
-The existing [product manual](docs/index.md) also describes Flutter features. Use the parity matrix to determine which editor behavior is available in Qt.
+## From source to output
 
-## Build and run
+1. In Projects, select **Add files** or drop local media into the window. Select a source after probing to edit its workflow.
+2. Connect the source, processing nodes, and outputs in the node editor. For linear workflows, edit the steps in Quick configuration and select **Apply to current graph**. You can undo this step or save the configuration separately.
+3. Select **Validate flow**, check parameters and output paths, then choose **Add to queue**. For a batch, save each source’s workflow and select **Add all to queue** in Projects. Review the number of added tasks and reasons for any skipped sources.
+4. In Queue, select **Start all** or filter the list, select waiting jobs, and choose **Start selected**. Start selected only runs visible, eligible jobs in your selection. You can also cancel, retry, or remove selected jobs. Select a completed job to open the media file or its output folder. After a normal exit, start any remaining waiting jobs manually.
 
-Install CMake 3.21+, Ninja, a C++20 compiler, and Qt 6.8+ with Core, Gui, Widgets, Test, Network, Concurrent and the zlib development package. Linux also needs Qt DBus and OpenGL/XKB development libraries. Default regression builds require Python 3, Node.js, a Clang toolchain with wasm32 support, and `wasm-ld`, even when the embedded plugin interpreter is disabled. Install `clang` and `lld` on Linux; use Homebrew LLVM on macOS. Put FFmpeg and ffprobe on PATH for media probing and real media regressions.
+**Stop all** cancels waiting jobs and requests cancellation of running jobs. Whole-job pause and resume are unavailable. The executor rejects multi-source containers, logic gates and blocks, control connections, plugin steps, and unsupported parameters. Editing, saving, and validating a workflow leave media processing idle.
+
+## Editing and recovery
+
+The node editor opens in a separate window with multiple tabs. Open the node library or properties panel from View to dock, float, or close it. A single click previews a library item. A double click or drag adds it to the canvas. The canvas supports copy, paste, undo, redo, select all, and delete. Text inputs retain their own editing shortcuts.
+
+Save standalone graphs as JSON or exchange FPPX files with optional AES-128/256 encryption through the shared backend. Reopening the same document lets you recover a separate automatic draft. Use the Configurations page to manage templates without source paths, open recent documents, or import FPPX files. AI and MCP are optional. Local editing and processing work offline.
+
+## Local builds
+
+Install CMake 3.21+, Ninja, a C++20 compiler, Qt 6.8+ with Core, Gui, Widgets, Test, Concurrent, and Network, and the zlib development package. Linux also needs Qt DBus and OpenGL/XKB development libraries. Tests require Python 3, Node.js, Clang with wasm32 support, and `wasm-ld`. Put FFmpeg and ffprobe on `PATH` for media probing and tests.
+
+Run the [desktop build script](build/build_desktop.sh) from the repository root on the target operating system. It detects Linux, Windows, or macOS, builds Release with the WASM interpreter enabled by default, runs CTest, installs into the chosen directory, and checks backend connectivity and application startup. On Windows, use Git Bash with MSVC configured. See the [desktop build guide](build/README.md) for platform dependencies and packaging instructions.
+
+```sh
+FFMPEGPP_DESKTOP_STAGE="$PWD/artifacts/qt-stage" bash build/build_desktop.sh
+```
+
+On Linux, run `artifacts/qt-stage/bin/ffmpegpp_qt`. On Windows, run `ffmpegpp_qt.exe` in the same directory. On macOS, open `artifacts/qt-stage/FFmpeg++.app`. Keep the full installation directory or application bundle together. The application locates its backend and Qt plugins relative to the installation. Use `FFMPEGPP_LIB` to override the backend library for development.
+
+### Debugging and testing on Linux
+
+This Debug build enables the backend and disables the WASM interpreter. To enable the interpreter, use a new build directory with `-DFFMPEGPP_ENABLE_PLUGINS=ON`. Plugin use still requires enabling plugins in the UI and validating the installation directory.
 
 ```sh
 cmake -S . -B .qt-build/debug -G Ninja \
@@ -27,26 +52,23 @@ ctest --test-dir .qt-build/debug --output-on-failure --no-tests=error
 .qt-build/debug/qt_app/ffmpegpp_qt
 ```
 
-Use `QT_QPA_PLATFORM=offscreen` without a display. Regression screenshots default to `artifacts/qt` inside the build directory. Set `FFMPEGPP_RESUME_ARTIFACTS` and `FFMPEGPP_T3_ARTIFACTS` at configuration time to override integration and shell evidence directories. Backend regressions default to the `BUILD_TESTING` setting and can be controlled separately with `FFMPEGPP_BUILD_TESTS`.
+CTest uses offscreen rendering. With the commands above, regression screenshots default to `.qt-build/debug/artifacts/qt/`. Set `FFMPEGPP_RESUME_ARTIFACTS` and `FFMPEGPP_T3_ARTIFACTS` at configuration time to override the integration and window test output directories. See [qt_app/tests](qt_app/tests/CMakeLists.txt) for standalone window tests.
 
-To build the bounded WASM interpreter, use a separate build directory with `-DFFMPEGPP_ENABLE_PLUGINS=ON`. Plugin use in the editor remains opt-in and requires an existing validated installation directory; saved display metadata does not authorize plugin execution.
+## GitHub Actions and packages
 
-## Install and package
+Run these workflows manually from Actions. Select the `qt-ui-port` branch.
 
-```sh
-cmake --install .qt-build/debug --prefix "$PWD/qt-stage"
-QT_QPA_PLATFORM=offscreen qt-stage/bin/ffmpegpp_qt --backend-check
-```
+| Workflow | Purpose |
+| --- | --- |
+| [Quality Gate](.github/workflows/quality.yml) | Build and test Debug on Ubuntu 22.04 and 24.04 with plugins both enabled and disabled. |
+| [Desktop Build (Manual)](.github/workflows/debug-build.yml) | Select Windows x64, Linux x64, Linux ARM64, or macOS. Builds Release by default and keeps the portable bundle plus an EXE, DEB, or DMG installer for seven days. |
+| [Build & Release](.github/workflows/build-release.yml) | Check the `qt-<version>` tag, build installers for all four targets, and create a draft release. An existing release or draft with the same tag stops the workflow. |
 
-See the [desktop build and packaging guide](build/README.md) for the root CMake entry point, Linux `.deb`, Windows installer, and macOS application packaging. The application locates the backend relative to its installation; `FFMPEGPP_LIB` provides an explicit development override. Windows, Linux ARM64, and macOS packages require validation on their target runners.
+Validate each package on its target OS. Linux checks the extracted DEB. Windows and macOS run startup checks with the bundled Windows and Cocoa platform plugins respectively. The macOS app uses ad hoc signing. Distribution signing and notarization are separate steps.
 
-The Qt workflows build the Qt application and native library without Flutter. Historical Android scripts and payment-model tools belong to the Flutter implementation and are not used by these workflows.
+## Source and documentation
 
-## Editing workflow
-
-Create or open a graph, add nodes from the node library, connect compatible ports, edit properties, and save JSON or exchange FPPX files. The node library and property docks start collapsed and can be opened from the View menu. A single click previews a library item; a double click or drag adds it. Canvas shortcuts support selection, copy/paste, delete, undo, and redo while text inputs retain their own editing shortcuts.
-
-FPPX encoding and optional AES-128/256 encryption use the shared backend. Drafts are separate from explicit saves. Media containers, logic blocks, and design probes describe and inspect graph structure; they do not provide a Qt task runner.
+The [backend client API](qt_app/backend/API.md) covers requests and lifecycle management. The product manual also describes Flutter features. Refer to the Qt feature matrix above for the desktop implementation.
 
 | Directory | Purpose |
 | --- | --- |
@@ -55,4 +77,6 @@ FPPX encoding and optional AES-128/256 encryption use the shared backend. Drafts
 | [plugin_sdk](plugin_sdk/README.md) | Shared plugin schemas, examples, and build tools |
 | [docs](docs/index.md) | Product documentation and protocol references |
 
-The project uses the custom [MITNC-1.0 source-available license](LICENSE), which is not OSI-approved and excludes Anthropic and its affiliates/systems. Qt, FFmpeg, and other dependencies retain their own licenses and distribution requirements.
+The original project code and SDK use the source-available [MIT + No Capture 1.1 license](LICENSE) (`LicenseRef-MITNC-1.1`). See Section 2 for exclusions and exceptions.
+
+This branch does not bundle the Flutter Tabler SVG collection. See [third-party notices](THIRD_PARTY_NOTICES.md) for separately licensed components and attribution.

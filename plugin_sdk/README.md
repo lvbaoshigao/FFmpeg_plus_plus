@@ -216,17 +216,15 @@ Host I/O limits: 128 KiB content per request before Base64 encoding, 2 MiB per w
 
 Treat plugin data as untrusted. Keep credentials out of packages, declare only necessary capabilities, and handle host I/O rejection. Validate the package in the actual application runtime as well as with the bundled Node validator before publishing.
 
-## Embedded SDK assets
+## Public schemas
 
-After changing reviewed SDK sources, update the source list in `tools/sync_assets.py` when needed, then regenerate and verify the Flutter assets from the repository root:
+This Qt branch uses the SDK directly from the repository. To regenerate and verify the public schemas, run these commands from the repository root.
 
 ~~~sh
 python3 plugin_sdk/tools/sync_assets.py
 python3 plugin_sdk/tools/sync_assets.py --check
 ~~~
 
-The synchronizer copies the listed files byte for byte, flattens `/` to `__` for Flutter asset names, and generates `ffmpegpp_gui/assets/plugin_sdk/files.json` with the original SDK paths for ZIP export. Include new headers, example source files, build configurations and self-test suites in the list before synchronization. Edit the SDK sources rather than their generated asset copies.
+The synchronizer checks the SDK file list and project license and writes schemas to `docs/public/schemas/` with local references adjusted to their public filenames. The Qt checkout does not generate a mobile asset directory. Include `plugin_sdk/LICENSE` when distributing the SDK.
 
-The application exports the indexed assets as a ZIP from its plugin page. A downloaded SDK omits repository maintenance tools; its bundled examples still compile and run their Node validators.
-
-The SDK sources use the repository's custom MITNC-1.0 source-available license (not OSI-approved; excludes Anthropic and its affiliates/systems); see LICENSE.
+The original SDK sources use the source-available MIT + No Capture License (MITNC-1.1). See [LICENSE](LICENSE) for the complete terms. Independent third-party components, including artwork distributed in plugin packs, retain their own licenses.
