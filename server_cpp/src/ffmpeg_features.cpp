@@ -2,6 +2,7 @@
 #include "subprocess.h"
 #include "installer.h"
 #include <sstream>
+#include <filesystem>
 #include <mutex>
 #include <stdexcept>
 
@@ -164,6 +165,33 @@ std::vector<std::string> parseHwAccels(const std::string& output) {
 }
 
 } // namespace
+
+bool needsLegacyVideoSync(const std::string& ffmpeg, const std::function<bool()>& isCancelled) {
+    // Probe option parsing without opening any inputs/outputs. Version banners
+    // may be vendor-specific, and builds can backport individual options.
+    static std::mutex mutex;
+    static std::string cachedPath;
+    static std::filesystem::file_time_type cachedTime;
+    static bool cachedLegacy = false;
+    std::error_code error;
+    const auto modified = std::filesystem::last_write_time(std::filesystem::u8path(ffmpeg), error);
+    if (!error) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (cachedPath == ffmpeg && cachedTime == modified) return cachedLegacy;
+    }
+    const auto result = Subprocess::run({ffmpeg, "-v", "error", "-fps_mode", "vfr", "-version"}, 10, isCancelled);
+    if (isCancelled && isCancelled()) throw std::runtime_error("任务已取消");
+    const bool legacy = result.exit_code != 0 &&
+                        result.stderr_output.find("Unrecognized option 'fps_mode'") != std::string::npos;
+    // A failed or interrupted probe must not poison the cache.
+    if (!error && !result.output_truncated && (legacy || result.exit_code == 0)) {
+        std::lock_guard<std::mutex> lock(mutex);
+        cachedPath = ffmpeg;
+        cachedTime = modified;
+        cachedLegacy = legacy;
+    }
+    return legacy;
+}
 
 json queryFFmpegFeatures(const std::function<bool()>& isCancelled) {
     bool cancelled = false;

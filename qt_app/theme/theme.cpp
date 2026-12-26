@@ -3,12 +3,54 @@
 #include <QApplication>
 #include <QColor>
 #include <QFont>
+#include <QPainter>
 #include <QPalette>
+#include <QProxyStyle>
+#include <QStyleOption>
 #include <QSettings>
 #include <QStyleFactory>
 #include <algorithm>
 
 namespace ffmpegpp::theme {
+namespace {
+// Paint check and mixed states at the device scale with the active palette.
+class WorkbenchStyle final : public QProxyStyle {
+public:
+    WorkbenchStyle() : QProxyStyle(QStyleFactory::create("Fusion")) {}
+
+    void drawPrimitive(PrimitiveElement element, const QStyleOption* option, QPainter* painter,
+                       const QWidget* widget = nullptr) const override {
+        if (element != PE_IndicatorCheckBox) {
+            QProxyStyle::drawPrimitive(element, option, painter, widget);
+            return;
+        }
+        const bool enabled = option->state.testFlag(State_Enabled);
+        const auto group = enabled ? QPalette::Active : QPalette::Disabled;
+        const auto& palette = option->palette;
+        const auto center = QRectF(option->rect).center();
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        painter->translate(center);
+        const bool partial = option->state.testFlag(State_NoChange);
+        const bool marked = partial || option->state.testFlag(State_On);
+        const bool active = enabled && (option->state & (State_MouseOver | State_HasFocus));
+        const auto border = active ? palette.color(QPalette::Link) : palette.color(QPalette::Disabled, QPalette::WindowText);
+        const auto fill = palette.color(group, marked ? QPalette::Highlight : QPalette::Base);
+        const qreal scale = qMin(option->rect.width(), option->rect.height()) / 18.0;
+        painter->scale(scale, scale);
+        painter->setPen(QPen(marked && !active ? fill : border, active ? 1.5 : 1.0));
+        painter->setBrush(fill);
+        painter->drawRoundedRect(QRectF(-8, -8, 16, 16), 4, 4);
+        if (marked) {
+            painter->setPen(QPen(palette.color(group, QPalette::HighlightedText), 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            if (partial) painter->drawLine(QPointF(-4, 0), QPointF(4, 0));
+            else painter->drawPolyline(QPolygonF{{-4, 0}, {-1, 3}, {4.5, -3}});
+        }
+        painter->restore();
+    }
+};
+} // namespace
+
 Mode savedMode() {
     return modeFromId(QSettings().value(QLatin1String(settingsKey)).toString());
 }
@@ -18,7 +60,7 @@ void apply(QApplication& application, Mode mode) {
     const auto previous = application.property(currentMode);
     if (previous.toString() == modeId(mode)) return;
     if (!previous.isValid()) {
-        application.setStyle(QStyleFactory::create("Fusion"));
+        application.setStyle(new WorkbenchStyle);
         auto font = application.font();
         font.setPointSizeF((std::max)(11.0, font.pointSizeF()));
         application.setFont(font);
@@ -71,11 +113,11 @@ QWidget[role="surface"] { background: @surface; border: 1px solid @rim; border-r
 QLabel { background: transparent; }
 QLabel#status_result_summary { border: 1px solid transparent; }
 QLabel#status_result_summary:focus { border-color: @focus; }
-QLabel[role="muted"], QLabel#page_description, QLabel#panel_description, QLabel#panel_empty_state { color: @muted; }
+QLabel[role="muted"], QLabel#page_description, QLabel#panel_description, QLabel#ai_behavior_description, QLabel#panel_empty_state { color: @muted; }
 QLabel[role="error"] { color: @error; }
 QLabel[role="heading"] { font-weight: 600; }
 QLabel[role="secondary"], QLabel#panel_heading { font-weight: 600; }
-QLabel#panel_heading { font-size: 13pt; }
+QLabel#panel_heading, QLabel#ai_heading { font-size: 13pt; font-weight: 600; }
 QLabel#page_heading { font-size: 18pt; font-weight: 600; }
 QLabel#editor_title { font-size: 15pt; font-weight: 600; }
 QLabel#brand_name { font-size: 13pt; font-weight: 600; }
@@ -156,8 +198,9 @@ QLineEdit QToolButton:hover, QLineEdit QToolButton:pressed, QLineEdit QToolButto
 QLineEdit:focus, QAbstractSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus, QTextEdit:focus { border-color: @focus; }
 QLineEdit:disabled, QAbstractSpinBox:disabled, QComboBox:disabled, QPlainTextEdit:disabled, QTextEdit:disabled { background: @surface; border-color: @rim; color: @disabled; }
 QWidget[invalid="true"] { border-color: @error; }
-QComboBox { padding-right: 28px; }
+QComboBox { padding-right: 9px; }
 QComboBox::drop-down { border: 0; width: 25px; subcontrol-origin: padding; subcontrol-position: top right; }
+QComboBox::down-arrow { image: url(:/ffmpegpp/chevron.xpm); width: 10px; height: 6px; }
 QComboBox:hover { border-color: @muted; }
 QComboBox QAbstractItemView { background: @surface; color: @text; border: 1px solid @outline; selection-background-color: @selected; selection-color: @text; padding: 4px; }
 QAbstractItemView { background: @surface; alternate-background-color: @raised; color: @text; border: 1px solid @rim; border-radius: 10px; selection-background-color: @selected; selection-color: @text; }
@@ -165,10 +208,7 @@ QAbstractItemView:focus { border-color: @focus; }
 QAbstractItemView::item { padding: 6px; }
 QAbstractItemView::item:hover { background: @raised; }
 QCheckBox { spacing: 9px; padding: 5px 0; }
-QCheckBox::indicator { width: 16px; height: 16px; }
-QCheckBox::indicator:unchecked { background: @well; border: 1px solid @disabled; border-radius: 4px; }
-QCheckBox::indicator:unchecked:hover, QCheckBox::indicator:unchecked:focus { border-color: @focus; background: @selected; }
-QCheckBox::indicator:unchecked:disabled { border-color: @rim; }
+QCheckBox::indicator { width: 18px; height: 18px; }
 QCheckBox:focus { color: @focus; }
 QCheckBox:disabled { color: @disabled; }
 QTabWidget::pane { border: 1px solid @rim; border-radius: 10px; background: transparent; }

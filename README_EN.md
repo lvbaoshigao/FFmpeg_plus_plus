@@ -10,6 +10,7 @@ The `qt-ui-port` branch uses Qt 6 Widgets and C++20 with the C++17 backend throu
 
 - **Custom title bar** — Use File to add media, open a configuration, or import FPPX. Edit offers project search, View switches pages, and Help opens update checks. Drag an empty area of the title bar to move the window or double-click to maximize or restore it.
 - **Settings** — In both the workspace and the node editor, the top-right controls are Minimize, Maximize or Restore, Close, and Settings. Click the gear to open a separate window with searchable settings for appearance, shortcuts, drafts, and the runtime environment. Select Back or press `Esc` to return to the original window.
+- **Settings in small windows** — AI, chat, MCP, and extension settings use the page scrollbar. Switching categories takes you to the top. The extension source selector sits above its action buttons.
 - **Sidebar** — Switch between Projects, Node editor, Queue, Configurations, and logs. Narrow windows automatically switch to icons. The button at the bottom of the sidebar and the View menu let you expand or collapse navigation. The app remembers your manual choice.
 
 ## From source to output

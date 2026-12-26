@@ -4,6 +4,7 @@
 #include "probe.h"
 #include "plugin_ffmpeg.h"
 #include "transcoder.h"
+#include "transcoder_pixfmt.h"
 #include <fstream>
 #include <filesystem>
 #include "subtitle.h"
@@ -169,34 +170,6 @@ std::string concatFileEntry(const std::string& file) {
     return entry + "'\n";
 }
 
-// 源文件是 10-bit 时，检查构建出的命令是否实际输出 10-bit（-pix_fmt 值为 10le/p010）。
-// 若被降级为 8-bit，则向 warnings 追加相应提示。transcode 与 subtitle 共用，避免重复实现。
-void collect10BitWarnings(std::vector<std::string>& warnings,
-                          const std::vector<std::string>& cmd,
-                          const std::string& input_pix_fmt,
-                          const std::string& gpu,
-                          const std::string& video_codec) {
-    if (input_pix_fmt.find("10") == std::string::npos) return;
-    bool has10bitPixFmt = false;
-    // 只检查 -pix_fmt 后面的值，避免文件路径/其他参数误匹配
-    bool next_is_pix_fmt = false;
-    for (const auto& arg : cmd) {
-        if (arg == "-pix_fmt") { next_is_pix_fmt = true; continue; }
-        if (next_is_pix_fmt) {
-            if (arg.find("10le") != std::string::npos || arg.find("p010") != std::string::npos)
-                has10bitPixFmt = true;
-            next_is_pix_fmt = false;
-        }
-    }
-    if (!has10bitPixFmt) {
-        if (video_codec == "h264") {
-            warnings.push_back("H.264 不支持 10-bit，画质已降级为 8-bit。如需保留 10-bit，请选择 H.265 编码");
-        } else {
-            warnings.push_back("源文件是 10-bit (" + input_pix_fmt + ")，但 " + gpu + " " + video_codec + " 编码器不支持 10-bit 输出，画质将降级为 8-bit");
-        }
-    }
-}
-
 // Reuse exclusive creation, complete-write checks, and scoped ownership from
 // configuration exports. No commit: FFmpeg reads the private temporary file,
 // then its owner removes it on success, cancellation, or any error.
@@ -306,25 +279,19 @@ void slog_init() {
     }
     g_logFile = fopen(logPath, "w");
 #else
-    char logPath[PATH_MAX];
     const char* dataHome = getenv("XDG_DATA_HOME");
     const char* home = getenv("HOME");
-    if (dataHome && dataHome[0]) {
-        snprintf(logPath, sizeof(logPath), "%s/FFmpeg++/server_debug.log", dataHome);
-        char dirPath[PATH_MAX];
-        snprintf(dirPath, sizeof(dirPath), "%s/FFmpeg++", dataHome);
+    std::filesystem::path logPath = "/tmp/FFmpeg++_server_debug.log";
+    if ((dataHome && dataHome[0]) || (home && home[0])) {
+        auto dir = dataHome && dataHome[0] ? std::filesystem::path(dataHome)
+                                          : std::filesystem::path(home) / ".local" / "share";
+        dir /= "FFmpeg++";
         std::error_code logDirectoryError;
-        std::filesystem::create_directories(dirPath, logDirectoryError);
-    } else if (home && home[0]) {
-        char dirPath[PATH_MAX];
-        snprintf(dirPath, sizeof(dirPath), "%s/.local/share/FFmpeg++", home);
-        std::error_code logDirectoryError;
-        std::filesystem::create_directories(dirPath, logDirectoryError);
-        snprintf(logPath, sizeof(logPath), "%s/server_debug.log", dirPath);
-    } else {
-        snprintf(logPath, sizeof(logPath), "/tmp/FFmpeg++_server_debug.log");
+        std::filesystem::create_directories(dir, logDirectoryError);
+        if (logDirectoryError) return;
+        logPath = dir / "server_debug.log";
     }
-    g_logFile = fopen(logPath, "w");
+    g_logFile = fopen(logPath.c_str(), "w");
 #endif
 }
 
@@ -857,11 +824,8 @@ void handleTranscode(const json& req, const CancelCheck& isCancelled) {
     }
 
     std::vector<std::string> warnings;
-    {
-        std::string gpu = options.value("gpu", "CPU");
-        std::string video_codec = options.value("video_codec", "h264");
-        collect10BitWarnings(warnings, cmd, input_pix_fmt, gpu, video_codec);
-    }
+    if (!input_probe.has_multiple_video_streams)
+        collect10BitWarnings(warnings, cmd, input_pix_fmt);
 
     auto cmd_warnings = auditCommand(cmd);
     warnings.insert(warnings.end(), cmd_warnings.begin(), cmd_warnings.end());
@@ -904,11 +868,8 @@ void handleSubtitle(const json& req, const CancelCheck& isCancelled) {
     }
 
     std::vector<std::string> warnings;
-    {
-        std::string gpu = vid_opts.is_object() ? vid_opts.value("gpu", "CPU") : "CPU";
-        std::string video_codec = vid_opts.is_object() ? vid_opts.value("video_codec", "h264") : "h264";
-        collect10BitWarnings(warnings, cmd, input_pix_fmt, gpu, video_codec);
-    }
+    if (!input_probe.has_multiple_video_streams)
+        collect10BitWarnings(warnings, cmd, input_pix_fmt);
 
     auto cmd_warnings = auditCommand(cmd);
     warnings.insert(warnings.end(), cmd_warnings.begin(), cmd_warnings.end());
@@ -998,8 +959,8 @@ void handleConcat(const json& req, const CancelCheck& isCancelled) {
         JsonWriter::reply(req["id"], false, nullptr, "文件列表为空");
         return;
     }
-    // 列表文件按行解析：换行/回车会注入额外行（任意文件包含），单引号无转义机制，
-    // 均须拒绝；输出路径同样走 isPathSafe。
+    // isPathSafe excludes line breaks. concatFileEntry quotes apostrophes
+    // consistently in both the supplied filename and the working directory.
     if (!isPathSafe(output)) {
         JsonWriter::reply(req["id"], false, nullptr, "输出路径包含不安全字符");
         return;
@@ -1007,15 +968,6 @@ void handleConcat(const json& req, const CancelCheck& isCancelled) {
     for (auto& f : files) {
         if (!isPathSafe(f)) {
             JsonWriter::reply(req["id"], false, nullptr, "文件路径包含不安全字符");
-            return;
-        }
-        if (f.find('\'') != std::string::npos) {
-            JsonWriter::reply(req["id"], false, nullptr, "文件路径包含单引号，无法用于 concat 列表");
-            return;
-        }
-        // 额外检查换行符（isPathSafe 已检查，但这里再次确认防止数据注入）
-        if (f.find('\n') != std::string::npos || f.find('\r') != std::string::npos) {
-            JsonWriter::reply(req["id"], false, nullptr, "文件路径包含换行符，无法用于 concat 列表");
             return;
         }
     }
@@ -1118,15 +1070,6 @@ void handleImageSequence(const json& req, const CancelCheck& isCancelled) {
             JsonWriter::reply(req["id"], false, nullptr, "文件路径包含不安全字符");
             return;
         }
-        if (f.find('\'') != std::string::npos) {
-            JsonWriter::reply(req["id"], false, nullptr, "文件路径包含单引号，无法用于 concat 列表");
-            return;
-        }
-        // 额外检查换行符
-        if (f.find('\n') != std::string::npos || f.find('\r') != std::string::npos) {
-            JsonWriter::reply(req["id"], false, nullptr, "文件路径包含换行符");
-            return;
-        }
     }
 
     if (rejectListSourceOverwrite(req["id"], files, output)) return;
@@ -1138,10 +1081,11 @@ void handleImageSequence(const json& req, const CancelCheck& isCancelled) {
     std::ostringstream rate;
     rate.imbue(std::locale::classic());
     rate << std::setprecision(std::numeric_limits<double>::max_digits10) << framerate;
-    // Each image demuxer otherwise defaults to a 1/25 time base, quantizing the
-    // requested durations. Its packet duration also covers the final image, so
-    // repeating that image would add an unwanted extra output frame.
-    const std::string timing = "option framerate " + rate.str() + "\nduration " + duration.str() + "\n";
+    const auto ffmpeg = getFFmpegPath();
+    const bool legacy = needsLegacyVideoSync(ffmpeg, isCancelled);
+    // FFmpeg 4.4 also lacks ffconcat's per-file "option" directive. Regenerate
+    // timestamps with input -r there, avoiding rounding to the default 1/25 s.
+    const std::string timing = legacy ? "" : "option framerate " + rate.str() + "\nduration " + duration.str() + "\n";
     std::string list;
     for (const auto& file : files) list += concatFileEntry(file) + timing;
     std::string writeError;
@@ -1151,26 +1095,25 @@ void handleImageSequence(const json& req, const CancelCheck& isCancelled) {
     }
     const std::string listPath = listCleanup.path();
 
-    std::vector<std::string> cmd = {getFFmpegPath(), "-f", "concat", "-safe", "0", "-i", listPath};
-    // -fps_mode vfr 取代已弃用的 -vsync vfr（新版 ffmpeg 会警告/移除该选项，L-4）
-    cmd.push_back("-fps_mode");
-    cmd.push_back("vfr");
-    cmd.push_back("-vf");
-    cmd.push_back("scale=trunc(iw/2)*2:trunc(ih/2)*2");
-    cmd.push_back("-pix_fmt");
-    cmd.push_back("yuv420p");
-
-    if (params.contains("options") && params["options"].is_object()) {
-        auto enc = buildEncodingParams(params["options"]);
-        // buildEncodingParams 可能再次推入 -pix_fmt（后者覆盖前者，L-4）：
-        // 先剔除重复项，仅保留前面固定的 yuv420p。
-        std::vector<std::string> filtered;
-        for (size_t i = 0; i < enc.size(); ++i) {
-            if (enc[i] == "-pix_fmt" && i + 1 < enc.size()) { ++i; continue; }
-            filtered.push_back(enc[i]);
-        }
-        cmd.insert(cmd.end(), filtered.begin(), filtered.end());
+    std::vector<std::string> cmd{ffmpeg};
+    if (legacy) cmd.insert(cmd.end(), {"-r", rate.str()});
+    cmd.insert(cmd.end(), {"-f", "concat", "-safe", "0", "-i", listPath,
+                           legacy ? "-vsync" : "-fps_mode", "vfr"});
+    const bool hasOptions = params.contains("options") && params["options"].is_object();
+    const bool ffv1 = hasOptions && params["options"].contains("video_codec") &&
+                      params["options"]["video_codec"] == "ffv1";
+    // FFV1 can keep odd dimensions, RGB and alpha. Let FFmpeg select the
+    // matching format from the decoded pictures unless the caller requests one.
+    if (!ffv1) {
+        cmd.push_back("-vf");
+        cmd.push_back("scale=trunc(iw/2)*2:trunc(ih/2)*2");
+    }
+    if (hasOptions) {
+        const auto enc = buildEncodingParams(params["options"], ffv1 ? "" : "yuv420p");
+        cmd.insert(cmd.end(), enc.begin(), enc.end());
     } else {
+        cmd.push_back("-pix_fmt");
+        cmd.push_back("yuv420p");
         cmd.push_back("-c:v");
         cmd.push_back("libx264");
         cmd.push_back("-crf");

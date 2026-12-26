@@ -16,6 +16,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QFrame>
 #include <QGroupBox>
 #include <QGridLayout>
 #include <QHeaderView>
@@ -970,17 +971,44 @@ namespace {
 using namespace extensions;
 class ExtensionPanel final : public QWidget {
 public:
-    explicit ExtensionPanel(QWidget* parent, std::function<void(const QString&)> changed) : QWidget(parent), changed_(std::move(changed)) {
-        setObjectName(QStringLiteral("extensionSettingsPanel"));
+    enum class Placement { Settings, Page };
+    ExtensionPanel(QWidget* parent, Placement placement, std::function<void(const QString&)> changed)
+        : QWidget(parent), changed_(std::move(changed)) {
+        const bool standalone = placement == Placement::Page;
+        setObjectName(standalone ? QStringLiteral("extension_page") : QStringLiteral("extensionSettingsPanel"));
         setProperty(general_settings::searchKeywordsProperty, QStringLiteral("扩展与技能 插件安装 启用 禁用 回退 仓库凭据 plugin install enable disable rollback repository credentials skills"));
         auto* outer = new QVBoxLayout(this);
-        auto* heading = new QLabel(QStringLiteral("插件"), this); heading->setObjectName(QStringLiteral("page_heading")); outer->addWidget(heading);
-        auto* scroll = new QScrollArea(this); scroll->setWidgetResizable(true); outer->addWidget(scroll);
-        auto* body = new QWidget(scroll); auto* layout = new QVBoxLayout(body); scroll->setWidget(body);
+        outer->setContentsMargins(0, 0, 0, 0);
+        auto* body = new QFrame(this);
+        auto* layout = new QVBoxLayout(body);
+        layout->setSpacing(12);
+        auto* heading = new QLabel(QStringLiteral("插件"), body);
+        layout->addWidget(heading);
+        if (standalone) {
+            auto* scroll = new QScrollArea(this);
+            scroll->setWidgetResizable(true);
+            outer->addWidget(scroll);
+            scroll->setWidget(body);
+            heading->setObjectName(QStringLiteral("page_heading"));
+            layout->setContentsMargins(24, 24, 24, 24);
+        } else {
+            // Scrolling belongs to the settings page, including keyboard navigation.
+            outer->addWidget(body);
+            body->setProperty("role", QStringLiteral("surface"));
+            heading->setObjectName(QStringLiteral("panel_heading"));
+            layout->setContentsMargins(20, 20, 20, 20);
+        }
         status_ = new QLabel(body); status_->setWordWrap(true); status_->setTextFormat(Qt::PlainText); status_->setObjectName(QStringLiteral("extensionStatus")); layout->addWidget(status_);
         setLocalizedText(status_, QStringLiteral("选择来源后手动读取索引，或从本地导入插件包。安装和启用均不代表宿主已执行插件。"));
         auto* market = new QGroupBox(QStringLiteral("插件市场"), body); auto* marketLayout = new QVBoxLayout(market); layout->addWidget(market);
-        auto* sourceRow = new QHBoxLayout; sources_ = new QComboBox(market); sources_->setObjectName(QStringLiteral("extensionSource")); sources_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); sources_->setMinimumContentsLength(16); sources_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon); sourceRow->addWidget(sources_, 1);
+        status_->setProperty("role", "muted");
+        sources_ = new QComboBox(market);
+        sources_->setObjectName(QStringLiteral("extensionSource"));
+        sources_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        sources_->setMinimumContentsLength(16);
+        sources_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        marketLayout->addWidget(sources_);
+        auto* sourceRow = new QHBoxLayout;
         add_ = new QPushButton(QStringLiteral("添加源…"), market); add_->setObjectName(QStringLiteral("extensionAddSource")); sourceRow->addWidget(add_);
         removeSource_ = new QPushButton(QStringLiteral("删除源"), market); removeSource_->setObjectName(QStringLiteral("extensionRemoveSource")); sourceRow->addWidget(removeSource_); marketLayout->addLayout(sourceRow);
         auto* actions = new QGridLayout;
@@ -1351,6 +1379,6 @@ private:
     QList<AgentSkill> skillsData_;
 };
 } // namespace
-QWidget* createExtensionSettingsPanel(QWidget* parent) { return new ExtensionPanel(parent, {}); }
-QWidget* createExtensionPage(QWidget* parent, std::function<void(const QString&)> installedRootChanged) { auto* page = new ExtensionPanel(parent, std::move(installedRootChanged)); page->setObjectName(QStringLiteral("extension_page")); return page; }
+QWidget* createExtensionSettingsPanel(QWidget* parent) { return new ExtensionPanel(parent, ExtensionPanel::Placement::Settings, {}); }
+QWidget* createExtensionPage(QWidget* parent, std::function<void(const QString&)> installedRootChanged) { return new ExtensionPanel(parent, ExtensionPanel::Placement::Page, std::move(installedRootChanged)); }
 } // namespace ffmpegpp::app

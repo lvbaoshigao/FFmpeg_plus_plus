@@ -1,6 +1,7 @@
 #include "handlers.h"
 #include "fppx_atomic_file.h"
 #include "installer.h"
+#include "ffmpeg_features.h"
 #include "json_io.h"
 #include "probe.h"
 #include "subprocess.h"
@@ -103,6 +104,7 @@ bool isSinglePageTiff(const fs::path& input) {
 
 struct CompressionPlan {
     std::vector<std::string> args;
+    std::vector<size_t> encodedVideoTracks;
     std::string muxer;
     bool changed = false;
 };
@@ -197,7 +199,7 @@ CompressionPlan planCompression(const json& probe, const std::string& ext,
             } else if ((codec == "mpeg4" || codec == "mpeg2video" || codec == "mpeg1video" || codec == "wmv2" || codec == "flv1") && bitrate > 0) {
                 add("-c", codec); add("-b", target);
             } else continue;
-            add("-fps_mode", "passthrough");
+            plan.encodedVideoTracks.push_back(i);
             plan.changed = true;
         } else if (type == "audio") {
             if (codec == "flac") {
@@ -284,6 +286,14 @@ void handleMediaCompress(const json& req, const CancelCheck& isCancelled) {
         if (plan.changed) {
             command = {getFFmpegPath(), "-hide_banner", "-nostdin", "-y", "-noautorotate", "-i", inputText};
             command.insert(command.end(), plan.args.begin(), plan.args.end());
+            if (!plan.encodedVideoTracks.empty()) {
+                if (needsLegacyVideoSync(command.front(), isCancelled)) {
+                    command.insert(command.end(), {"-vsync", "passthrough"});
+                } else {
+                    for (const auto track : plan.encodedVideoTracks)
+                        command.insert(command.end(), {"-fps_mode:" + std::to_string(track), "passthrough"});
+                }
+            }
             command.push_back(pending.path());
             ProgressParser parser;
             parser.total_duration = number(probe.info.value("format", json::object()), "duration");

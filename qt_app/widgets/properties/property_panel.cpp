@@ -77,14 +77,12 @@ PropertyPanel::PropertyPanel(QWidget* parent) : QWidget(parent) {
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(12, 12, 12, 12);
     layout->setSpacing(8);
-    auto* heading = new QLabel(QStringLiteral("节点属性"), this);
-    heading->setObjectName("panel_heading");
-    layout->addWidget(heading);
-    title_ = new QLabel(QStringLiteral("属性"), this);
+    // The enclosing dock already supplies the Properties caption.
+    title_ = new QLabel(this);
     title_->setObjectName("properties_title");
     title_->setTextFormat(Qt::PlainText);
-    title_->setWordWrap(true);
     title_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    title_->setWordWrap(true);
     auto font = title_->font();
     font.setWeight(QFont::DemiBold);
     title_->setFont(font);
@@ -93,8 +91,8 @@ PropertyPanel::PropertyPanel(QWidget* parent) : QWidget(parent) {
     typeTag_->setObjectName("properties_type_tag");
     typeTag_->setProperty("role", "secondary");
     typeTag_->setTextFormat(Qt::PlainText);
-    typeTag_->setWordWrap(true);
     typeTag_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    typeTag_->setWordWrap(true);
     layout->addWidget(typeTag_);
     hint_ = new QLabel(this);
     hint_->setObjectName("properties_hint");
@@ -149,7 +147,7 @@ std::vector<model::PipelineNode*> PropertyPanel::selectedNodes() const {
 }
 void PropertyPanel::addNodeHeader(const std::vector<model::PipelineNode*>& nodes) {
     const auto* descriptor=model::NodeCatalog::find(nodes.front()->type);
-    title_->setText(nodes.size()==1?(descriptor?QString::fromStdString(descriptor->label):QStringLiteral("未知类型")):QStringLiteral("已选 %1 个节点 · 共同属性").arg(nodes.size()));
+    title_->setText(nodes.size()==1?(descriptor?tr(descriptor->label.c_str()):tr("未知类型")):QStringLiteral("已选 %1 个节点 · 共同属性").arg(nodes.size()));
     QStringList types;
     for (const auto* node : nodes) {
         const auto type = QString::fromStdString(model::pipelineTypeName(node->type));
@@ -181,21 +179,25 @@ void PropertyPanel::rebuild() {
     form_->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     scroll_->setWidget(body_);
     outputPreview_.clear();const auto nodes=selectedNodes();
-    hint_->setText(nodes.size() > 1 ? QStringLiteral("仅显示共同属性；修改会应用到所有选中节点。") : QStringLiteral("修改即时保存到当前图"));
-    title_->setText(QStringLiteral("属性"));
+    hint_->setText(nodes.size() > 1 ? tr("仅显示共同属性；修改会应用到所有选中节点。") : tr("修改即时保存到当前图"));
+    title_->setVisible(!nodes.empty());
+    hint_->setVisible(!nodes.empty());
     typeTag_->setVisible(false);
     status_->setVisible(!nodes.empty());
     if(nodes.empty()) {
-        hint_->setText(QStringLiteral("查看并编辑当前选中节点的参数"));
+        title_->clear();
+        hint_->clear();
         auto* empty = new QWidget(body_);
         empty->setObjectName("panel_empty_state");
         auto* emptyLayout = new QVBoxLayout(empty);
         emptyLayout->setContentsMargins(16, 28, 16, 28);
-        auto* emptyTitle = new QLabel(QStringLiteral("选择节点开始编辑"), empty);
+        auto* emptyTitle = new QLabel(tr("选择节点开始编辑"), empty);
+        emptyTitle->setObjectName("properties_empty_title");
+        emptyTitle->setProperty("role", "heading");
         emptyTitle->setAlignment(Qt::AlignCenter);
         emptyTitle->setWordWrap(true);
         emptyLayout->addWidget(emptyTitle);
-        auto* emptyDescription = new QLabel(QStringLiteral("在画布中选择一个或多个节点，便可调整参数和节点外观。"), empty);
+        auto* emptyDescription = new QLabel(tr("在画布中选择一个或多个节点，便可调整参数和节点外观。"), empty);
         emptyDescription->setProperty("role", "muted");
         emptyDescription->setWordWrap(true);
         emptyDescription->setAlignment(Qt::AlignCenter);
@@ -279,8 +281,11 @@ void PropertyPanel::rebuild() {
     auto* contextHint=new QLabel(body_);contextHint->setObjectName("context_validation_hint");
     contextHint->setProperty("role", "muted");
     contextHint->setWordWrap(true);contextHint->setTextFormat(Qt::PlainText);form_->addRow(contextHint);
-    for (auto* label : body_->findChildren<QLabel*>())
-        label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    for (auto* label : body_->findChildren<QLabel*>()) {
+        auto policy = label->sizePolicy();
+        policy.setHorizontalPolicy(QSizePolicy::Ignored);
+        label->setSizePolicy(policy); // Preserve height-for-width on wrapping labels.
+    }
     rebuilding_=false;updateValidation();
     const auto generation = generation_;
     QTimer::singleShot(0, this, [this, generation, previousScroll, focusedName] {
@@ -466,6 +471,6 @@ void PropertyPanel::updateValidation() {
         label->setText(limitations.join(QLatin1Char('\n')));label->setVisible(!limitations.isEmpty());
     }
     status_->setText(errorCount > 0 ? QStringLiteral("%1 项需要检查 · 请查看字段提示").arg(errorCount)
-        : QStringLiteral("更改即时保存"));
+        : tr("更改即时保存"));
 }
 } // namespace ffmpegpp::widgets

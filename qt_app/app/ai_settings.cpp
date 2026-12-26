@@ -200,9 +200,8 @@ QLabel* makeLabel(const QString& text, QWidget* parent, const char* name, bool m
     auto* label = new QLabel(text, parent);
     label->setObjectName(QLatin1String(name));
     label->setTextFormat(Qt::PlainText);
-    label->setWordWrap(true);
-    label->setMinimumWidth(0);
     label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    label->setWordWrap(true);
     if (muted) label->setProperty("role", QStringLiteral("muted"));
     return label;
 }
@@ -239,24 +238,23 @@ void addField(QFormLayout* form, const QString& text, QWidget* field) {
     column->addWidget(label);
     column->addWidget(field);
     auto* error = makeLabel({}, group, "ai_field_error");
+    error->setProperty("role", "error");
     error->hide();
     column->addWidget(error);
     form->addRow(group);
 }
 
-class AiSettingsPanel final : public QScrollArea {
+class AiSettingsPanel final : public QFrame {
 public:
-    explicit AiSettingsPanel(QWidget* parent) : QScrollArea(parent) {
+    explicit AiSettingsPanel(QWidget* parent) : QFrame(parent) {
         setObjectName(QStringLiteral("ai_settings_panel"));
         setProperty(general_settings::searchKeywordsProperty, QStringLiteral("接口地址 端点 上下文窗口 最大输出 轮换 密钥 请求头 代理 超时 余额 测试连接 endpoint context window max tokens rotation headers proxy timeout balance connection"));
         setAccessibleName(QStringLiteral("AI 提供商设置"));
-        setFrameShape(QFrame::NoFrame);
-        setWidgetResizable(true);
-        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        auto* content = new QWidget(this);
+        setProperty("role", QStringLiteral("surface"));
+        auto* content = this;
         auto* layout = new QVBoxLayout(content);
-        layout->setContentsMargins(0, 0, 0, 0);
-        layout->setSpacing(16);
+        layout->setContentsMargins(20, 20, 20, 20);
+        layout->setSpacing(12);
         layout->addWidget(makeLabel(QStringLiteral("AI 提供商"), content, "ai_heading"));
         layout->addWidget(makeLabel(
             QStringLiteral("管理聊天与 AI 图编辑使用的提供商和模型。保存、启用或选中配置不会发出网络请求。"),
@@ -423,6 +421,7 @@ public:
         auto* saveButtons = new QHBoxLayout;
         save_ = makeButton(QStringLiteral("保存配置"), content, "ai_save_provider");
         revert_ = makeButton(QStringLiteral("还原更改"), content, "ai_revert_provider");
+        save_->setProperty("role", "primary");
         saveButtons->addWidget(save_);
         saveButtons->addWidget(revert_);
         layout->addLayout(saveButtons);
@@ -449,8 +448,6 @@ public:
         status_->setAccessibleName(QStringLiteral("AI 设置操作结果"));
         connectionLayout->addWidget(status_);
         layout->addWidget(connection);
-        layout->addStretch();
-        setWidget(content);
 
         for (auto* edit : {url_, key_, path_, proxy_, timeout_}) {
             connect(edit, &QLineEdit::textChanged, this, [this] { markConnectionDirty(); });
@@ -514,7 +511,7 @@ public:
     }
 
     void changeEvent(QEvent* event) override {
-        QScrollArea::changeEvent(event);
+        QFrame::changeEvent(event);
         if (event->type() != QEvent::LanguageChange || !generationSummary_) return;
         // Only presentation changes here. Rebuilding the model combo would reset
         // its custom ID, cursor and validation state while a draft is being edited.
@@ -993,7 +990,17 @@ private:
             if (error) { setLocalizedText(error, text); error->show(); }
             setLocalizedText(field, text, {}, "accessibleDescription");
             field->setFocus();
-            ensureWidgetVisible(error ? static_cast<QWidget*>(error) : field);
+            // Wait until the error label and any advanced fields have their final geometry.
+            auto* target = error ? error->parentWidget() : field;
+            QTimer::singleShot(0, target, [target] {
+                if (!target->isVisible()) return;
+                for (auto* parent = target->parentWidget(); parent; parent = parent->parentWidget()) {
+                    if (auto* scroll = qobject_cast<QScrollArea*>(parent)) {
+                        scroll->ensureWidgetVisible(target);
+                        break;
+                    }
+                }
+            });
             return std::nullopt;
         };
         if (profile.protocol != QStringLiteral("openai") && profile.protocol != QStringLiteral("anthropic"))

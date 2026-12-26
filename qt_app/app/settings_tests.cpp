@@ -1206,6 +1206,66 @@ private slots:
         QVERIFY(!panel->property("settingsPendingChanges").toBool());
         QCOMPARE(maintenanceLogService(&editor)->preferences().logDirectory, path->text());
     }
+    void providerValidationScrollsToError() {
+        MainWindow window;
+        window.openSettingsWindow(QStringLiteral("ai"));
+        auto* dialog = window.findChild<QMainWindow*>("settings_window");
+        QVERIFY(dialog);
+        dialog->resize(640, 480);
+        auto* page = dialog->findChild<QScrollArea*>("settings_page");
+        auto* field = dialog->findChild<QLineEdit*>("ai_base_url");
+        auto* save = dialog->findChild<QPushButton*>("ai_save_provider");
+        QVERIFY(page && field && save);
+        QTRY_VERIFY(save->isEnabled());
+        field->setText(QStringLiteral("invalid"));
+        page->ensureWidgetVisible(save);
+        save->click();
+        auto* message = field->parentWidget()->findChild<QLabel*>("ai_field_error");
+        QVERIFY(message);
+        QTRY_VERIFY(field->hasFocus());
+        QTRY_VERIFY(message->isVisible() && !message->text().isEmpty());
+        QTRY_VERIFY(message->visibleRegion().contains(message->rect()));
+        QVERIFY(field->visibleRegion().contains(field->rect()));
+        auto* row = field->parentWidget();
+        QTRY_VERIFY(page->viewport()->rect().contains(row->mapTo(page->viewport(), row->rect().topLeft())));
+        capture(*dialog, QStringLiteral("zh-provider-error-640x480"));
+    }
+    void secondarySettingsUseOneScrollArea() {
+        MainWindow window;
+        window.openSettingsWindow();
+        auto* dialog = window.findChild<QMainWindow*>("settings_window");
+        QVERIFY(dialog);
+        auto* page = dialog->findChild<QScrollArea*>("settings_page");
+        auto* section = dialog->findChild<QComboBox*>("settings_section");
+        QVERIFY(page && section);
+        QVERIFY(page->findChildren<QScrollArea*>().isEmpty());
+        for (const auto& language : {QStringLiteral("en"), QStringLiteral("zh")}) {
+            QVERIFY(applyApplicationLanguage(language));
+            for (const auto& size : {QSize(640, 480), QSize(880, 680)}) {
+                dialog->resize(size);
+                for (const auto* category : {"ai", "extensions"}) {
+                    section->setCurrentIndex(section->findData(category));
+                    QCoreApplication::processEvents();
+                    QCOMPARE(dialog->size(), size);
+                    QCOMPARE(page->verticalScrollBar()->value(), 0);
+                    QCOMPARE(page->horizontalScrollBar()->maximum(), 0);
+                    capture(*dialog, QStringLiteral("%1-%2-%3x%4").arg(language, category).arg(size.width()).arg(size.height()));
+                    for (auto* button : page->findChildren<QPushButton*>()) {
+                        if (!button->isVisible()) continue;
+                        fits(button);
+                        const int left = button->mapTo(page->viewport(), QPoint()).x();
+                        QVERIFY2(left >= 0 && left + button->width() <= page->viewport()->width(), qPrintable(button->objectName()));
+                    }
+                    const auto* last = section->currentData() == "ai" ? "mcp_revert" : "extensionDeleteSkill";
+                    auto* action = page->findChild<QPushButton*>(QLatin1String(last));
+                    QVERIFY(action && action->isVisible());
+                    page->ensureWidgetVisible(action);
+                    QVERIFY(page->verticalScrollBar()->value() > 0);
+                    QVERIFY(action->visibleRegion().contains(action->rect()));
+                }
+            }
+        }
+    }
     void localizedSettingsControls() {
         MainWindow window;
         window.resize(760, 500); window.show(); window.navigateTo(3);
@@ -1283,6 +1343,7 @@ private slots:
     void themeSurfacesStayOpaqueAndConsistentAcrossModes() {
         using namespace ffmpegpp::theme;
         const auto restore = qScopeGuard([] { applyDark(*qApp); });
+        QVERIFY(!QImage(QStringLiteral(":/ffmpegpp/chevron.xpm")).isNull());
         QSet<QString> styles;
         QSet<QRgb> windows;
         auto rule = [](const QString& style, const QString& selector) {

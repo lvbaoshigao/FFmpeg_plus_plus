@@ -46,10 +46,27 @@ static void lifecycle() {
         require(response("unknown").at("success") == false, "missing id did not fail");
         require(ffmpegpp_request("{\"id\":\"params\",\"action\":\"probe\",\"params\":[]}") == -1, "array params accepted");
         require(response("params").at("success") == false, "invalid params did not fail");
-        require(ffmpegpp_request("{\"id\":\"unknown-action\",\"action\":\"not_supported\"}") == 0, "worker request not admitted");
-        require(response("unknown-action").at("success") == false, "unsupported action did not fail");
+        require(ffmpegpp_request(R"({"id":"unknown","action":"ping"})") == -1,
+                "reserved fallback id accepted");
+        require(response("unknown").at("success") == false, "reserved id did not fail");
+        require(ffmpegpp_request(R"({"action":"plugin_analyze","params":{}})") == -1,
+                "analysis request admitted without id");
+        require(response("unknown").at("success") == false, "missing analysis id did not fail");
+        for (int retry = 0; retry < 32; ++retry) {
+            require(ffmpegpp_request(R"({"id":"repeat","action":"not_supported"})") == 0,
+                    "request id still in use after terminal reply");
+            require(response("repeat").at("success") == false, "unsupported action did not fail");
+        }
         require(ffmpegpp_request("{\"id\":\"ping\",\"action\":\"ping\"}") == 0, "ping rejected");
         require(response("ping").at("data").at("pong") == true, "ping failed");
+        require(ffmpegpp_request(R"({"id":"empty","action":"cancel","params":{"task_ids":[]}})") == -1,
+                "empty selection interpreted as cancel-all");
+        require(response("empty").at("success") == false, "empty cancellation did not fail");
+        require(ffmpegpp_request(R"({"id":"all","action":"cancel"})") == 0, "cancel-all rejected");
+        require(response("all").at("success") == true, "cancel-all failed");
+        require(ffmpegpp_request(R"({"id":"stop","action":"shutdown"})") == 0, "shutdown rejected");
+        require(response("stop").at("success") == true, "shutdown signal failed");
+        require(ffmpegpp_init() == -1, "a stopping session must not claim to be ready");
         ffmpegpp_shutdown();
         ffmpegpp_shutdown();
         require(ffmpegpp_request("{\"id\":\"after\",\"action\":\"ping\"}") == -1, "request accepted after shutdown");

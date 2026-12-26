@@ -32,7 +32,6 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
-#include <QScrollArea>
 #include <QScrollBar>
 #include <QScopedValueRollback>
 #include <QSettings>
@@ -114,8 +113,8 @@ void notifySettings() {
 QLabel* label(const QString& text, QWidget* parent, const char* name) {
     auto* result = new QLabel(text, parent);
     result->setObjectName(QString::fromLatin1(name)); result->setTextFormat(Qt::PlainText);
-    result->setWordWrap(true); result->setMinimumWidth(0);
     result->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    result->setWordWrap(true);
     return result;
 }
 int tokens(const QString& text) {
@@ -1009,14 +1008,17 @@ QString ChatPanel::editGraph(const QJsonObject& object) {
         (void)stack->edit([&](auto& graph) { graph = candidate; }); return {};
     } catch (...) { return QStringLiteral("图提案结构无效；未修改图。"); }
 }
-class BehaviorPanel final : public QScrollArea {
+class BehaviorPanel final : public QFrame {
 public:
-    BehaviorPanel(EditorWorkspace*, QWidget* parent) : QScrollArea(parent) {
+    BehaviorPanel(EditorWorkspace*, QWidget* parent) : QFrame(parent) {
         setObjectName(QStringLiteral("ai_behavior_settings_panel"));
         setProperty(general_settings::searchKeywordsProperty, QStringLiteral("系统提示词 标题提示词 批准模式 图应用方式 system prompt title prompt approval mode permissions graph mode"));
-        setWidgetResizable(true); setFrameShape(QFrame::NoFrame); setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        auto* content = new QWidget(this); auto* layout = new QVBoxLayout(content); layout->setContentsMargins(20, 20, 20, 20); layout->setSpacing(12);
-        layout->addWidget(label(QStringLiteral("AI 聊天行为"), content, "page_heading"));
+        setProperty("role", QStringLiteral("surface"));
+        auto* content = this;
+        auto* layout = new QVBoxLayout(content);
+        layout->setContentsMargins(20, 20, 20, 20);
+        layout->setSpacing(12);
+        layout->addWidget(label(QStringLiteral("AI 聊天行为"), content, "panel_heading"));
         layout->addWidget(label(QStringLiteral("发送消息才会连接提供商。权限实时生效；技能、提示词、自动批准和白名单都不能授予写入权限。"), content, "ai_behavior_description"));
         const auto b = behavior();
         auto* permissions = new QGroupBox(QStringLiteral("权限与批准"), content); auto* pl = new QVBoxLayout(permissions);
@@ -1044,7 +1046,12 @@ public:
         dl->addWidget(label(QStringLiteral("标题提示词"), content, "ai_title_prompt_label")); title_ = new QPlainTextEdit(b.titlePrompt, content); title_->setObjectName(QStringLiteral("ai_title_prompt")); title_->setMinimumHeight(100); title_->setAccessibleName(QStringLiteral("标题提示词")); dl->addWidget(title_);
         dl->addWidget(label(QStringLiteral("系统提示词"), content, "ai_system_prompt_label")); system_ = new QPlainTextEdit(b.system, content); system_->setObjectName(QStringLiteral("ai_system_prompt")); system_->setMinimumHeight(140); system_->setAccessibleName(QStringLiteral("系统提示词")); dl->addWidget(system_);
         dl->addWidget(label(QStringLiteral("各提示词最多 32 KiB。上下文与输出预算跟随模型详细设置；历史仅按完整回合裁剪。每次发送只读取启用技能作为内容，不增加工具权限。"), content, "ai_budget_explanation")); layout->addWidget(display);
-        status_ = label({}, content, "ai_behavior_status"); layout->addWidget(status_); auto* save = new QPushButton(QStringLiteral("应用 AI 行为设置"), content); save->setObjectName(QStringLiteral("ai_behavior_apply")); layout->addWidget(save); layout->addStretch(); setWidget(content);
+        status_ = label({}, content, "ai_behavior_status");
+        layout->addWidget(status_);
+        auto* save = new QPushButton(QStringLiteral("应用 AI 行为设置"), content);
+        save->setObjectName(QStringLiteral("ai_behavior_apply"));
+        save->setProperty("role", "primary");
+        layout->addWidget(save);
         status_->setProperty(general_settings::translationDataProperty, true);
         loaded_ = draft();
         const auto changed = [this] { setProperty("settingsPendingChanges", draft() != loaded_); };

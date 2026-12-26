@@ -2,7 +2,12 @@
 
 namespace ffmpegpp {
 
-static std::queue<std::string> g_outputQueue;
+struct OutputMessage {
+    std::string line;
+    std::string terminalId;
+    size_t size() const { return line.size() + terminalId.size(); }
+};
+static std::queue<OutputMessage> g_outputQueue;
 static std::mutex g_outputMutex;
 static size_t g_outputBytes = 0;
 // Loss notifications live outside the bounded queue so they cannot themselves
@@ -15,18 +20,19 @@ static std::condition_variable g_inputCv;
 static bool g_inputWake = false;
 static size_t g_inputBytes = 0;
 
-bool pushOutput(const std::string& line) {
-    if (line.size() > kMaxOutputMessageBytes) return false;
+bool pushOutput(const std::string& line, const std::string& terminalId) {
+    if (line.size() > kMaxOutputMessageBytes || terminalId.size() > kMaxOutputQueueBytes - line.size()) return false;
+    const size_t size = line.size() + terminalId.size();
     std::lock_guard<std::mutex> lock(g_outputMutex);
     while (!g_outputQueue.empty() &&
            (g_outputQueue.size() >= kMaxOutputQueueSize ||
-            line.size() > kMaxOutputQueueBytes - g_outputBytes)) {
+            size > kMaxOutputQueueBytes - g_outputBytes)) {
         g_outputBytes -= g_outputQueue.front().size();
         g_outputQueue.pop();
         g_outputLost = true;
     }
-    g_outputQueue.push(line);
-    g_outputBytes += line.size();
+    g_outputQueue.push({line, terminalId});
+    g_outputBytes += size;
     return true;
 }
 
@@ -35,7 +41,8 @@ void markOutputLost() {
     g_outputLost = true;
 }
 
-std::string popOutput() {
+std::string popOutput(std::string* terminalId) {
+    if (terminalId) terminalId->clear();
     std::lock_guard<std::mutex> lock(g_outputMutex);
     if (g_outputLost) {
         std::string notice = "{\"type\":\"transport_error\",\"error\":\"后端响应队列溢出，响应已丢失\"}\n";
@@ -43,10 +50,11 @@ std::string popOutput() {
         return notice;
     }
     if (g_outputQueue.empty()) return "";
-    std::string front = std::move(g_outputQueue.front());
+    auto front = std::move(g_outputQueue.front());
     g_outputQueue.pop();
     g_outputBytes -= front.size();
-    return front;
+    if (terminalId) *terminalId = std::move(front.terminalId);
+    return std::move(front.line);
 }
 
 bool pushInput(const std::string& line) {
@@ -96,7 +104,7 @@ void clearInputQueue() {
 void resetMessageQueues() {
     std::scoped_lock lock(g_inputMutex, g_outputMutex);
     std::queue<std::string>().swap(g_inputQueue);
-    std::queue<std::string>().swap(g_outputQueue);
+    std::queue<OutputMessage>().swap(g_outputQueue);
     g_inputBytes = 0;
     g_outputBytes = 0;
     g_outputLost = false;

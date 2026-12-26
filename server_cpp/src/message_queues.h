@@ -17,8 +17,10 @@ inline constexpr size_t kMaxOutputMessageBytes = 16u * 1024 * 1024;
 
 // C++ → Dart 输出队列；超大单条消息返回 false，积压时丢弃最旧输出。
 // 丢弃后 popOutput 优先返回 transport_error 事件，宿主必须失败全部等待者。
-bool pushOutput(const std::string& line);
-std::string popOutput(); // 非阻塞，空时返回 ""
+// Keep the terminal id with its serialized response so poll need not parse a
+// potentially large graph again. Progress and audit messages carry no id here.
+bool pushOutput(const std::string& line, const std::string& terminalId = {});
+std::string popOutput(std::string* terminalId = nullptr); // 非阻塞，空时返回 ""
 void markOutputLost(); // poll 分配失败等消费后丢失也须通知宿主
 
 // Dart → C++ 输入队列

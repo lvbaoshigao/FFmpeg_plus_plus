@@ -26,7 +26,7 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QRandomGenerator>
-#include <QScrollArea>
+#include <QFrame>
 #include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
@@ -1200,26 +1200,23 @@ QLabel* makeLabel(const QString& value, QWidget* parent, const char* name, bool 
     auto* label = new QLabel(value, parent);
     label->setObjectName(QString::fromLatin1(name));
     label->setTextFormat(Qt::PlainText);
-    label->setWordWrap(true);
-    label->setMinimumWidth(0);
     label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    label->setWordWrap(true);
     if (muted) label->setProperty("role", "muted");
     return label;
 }
 
-class SettingsPanel final : public QScrollArea {
+class SettingsPanel final : public QFrame {
 public:
-    SettingsPanel(EditorWorkspace* editor, QWidget* parent) : QScrollArea(parent), service_(serviceFor(editor)) {
+    SettingsPanel(EditorWorkspace* editor, QWidget* parent) : QFrame(parent), service_(serviceFor(editor)) {
         setObjectName(QStringLiteral("mcp_settings_panel"));
         setProperty(general_settings::searchKeywordsProperty, QStringLiteral("监听地址 访问令牌 认证 文件系统 连接 权限 listen host port token authentication filesystem access permissions"));
-        setWidgetResizable(true);
-        setFrameShape(QFrame::NoFrame);
-        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        auto* content = new QWidget(this);
+        setProperty("role", QStringLiteral("surface"));
+        auto* content = this;
         auto* layout = new QVBoxLayout(content);
         layout->setContentsMargins(20, 20, 20, 20);
-        layout->setSpacing(14);
-        layout->addWidget(makeLabel(QStringLiteral("MCP 服务"), content, "page_heading"));
+        layout->setSpacing(12);
+        layout->addWidget(makeLabel(QStringLiteral("MCP 服务"), content, "panel_heading"));
         layout->addWidget(makeLabel(QStringLiteral("允许外部 AI 客户端通过 HTTP JSON-RPC 访问当前节点图与已绑定队列。默认仅本机；非回环地址强制使用随机访问令牌，服务随编辑器关闭。"), content, "mcp_description", true));
         layout->addWidget(makeLabel(QStringLiteral("无需启用 MCP，也可在节点编辑器中手动编辑流程并通过队列运行任务。"), content, "mcp_offline_hint", true));
         enabled_ = new QCheckBox(QStringLiteral("启用 MCP 服务（应用后监听）"), content);
@@ -1279,8 +1276,6 @@ public:
         supportedLayout->addWidget(supported_);
         supportedLayout->addWidget(makeLabel(QStringLiteral("提供 initialize、ping、tools/list、tools/call、当前节点图资源，以及绑定真实队列后的任务查询、取消和 tasks://all 资源。日志为本次编辑器会话捕获的最近 30 条编辑器/队列消息。插件仅可修改当前启用目录声明的参数值。尚未提供任务提交、聊天工具或 SSE。保存新文档请先在编辑器中选择路径。"), supported, "mcp_subset_notice", true));
         layout->addWidget(supported);
-        layout->addStretch();
-        setWidget(content);
         if (service_) {
             const auto config = static_cast<McpService*>(service_.data())->config();
             enabled_->setChecked(config.enabled);
@@ -1326,11 +1321,11 @@ public:
 protected:
     void hideEvent(QHideEvent* event) override {
         showToken_->setChecked(false);
-        QScrollArea::hideEvent(event);
+        QFrame::hideEvent(event);
     }
     bool eventFilter(QObject* watched, QEvent* event) override {
         if (watched == service_ && event->type() == QEvent::DynamicPropertyChange) refresh();
-        return QScrollArea::eventFilter(watched, event);
+        return QFrame::eventFilter(watched, event);
     }
 private:
     void updatePendingChanges() {

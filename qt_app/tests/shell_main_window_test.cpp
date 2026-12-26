@@ -516,6 +516,10 @@ private slots:
         QVERIFY(dock->isVisible() && properties->isChecked());
         QCOMPARE(canvas->zoom(), 1.25);
         QCOMPARE(editorWindow->size(), QSize(760, 520));
+        auto* emptyTitle = dock->findChild<QLabel*>("properties_empty_title");
+        auto* nodeTitle = dock->findChild<QLabel*>("properties_title");
+        QVERIFY(emptyTitle && emptyTitle->isVisible() && nodeTitle && !nodeTitle->isVisible());
+        QCOMPARE(emptyTitle->text(), QStringLiteral("Select a node to start editing"));
         QVERIFY(editorWindow->grab().save(QDir(output).filePath("editor-properties-760x520.png")));
         QCOMPARE(window.size(), QSize(760, 500));
         QVERIFY(window.grab().save(QDir(output).filePath("shell-properties-760x500.png")));

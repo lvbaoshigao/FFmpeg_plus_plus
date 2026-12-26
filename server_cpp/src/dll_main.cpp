@@ -393,21 +393,14 @@ static void workerLoop() try {
                 return g_cancelledTaskIds.count(reqId) > 0;
             };
 
-            // 把「当前任务 id」绑定到 worker 线程（暂停状态按 id 查询），
-            // 请求结束时必须两件事都收回：
-            //   1) 清空 thread-local id，避免下一次请求（或 probe 辅助线程）误用；
-            //   2) 清掉该 id 的暂停标记 —— 否则同一个任务 id 重跑时会带着
-            //      「已暂停」启动，ffmpeg 一 exec 就被 SIGSTOP，表现为启动即卡死。
+            // Only the owner under g_pendingMutex may clear a pause. The host
+            // may already have polled the reply and paused a new job with this id.
             struct TaskIdScope {
-                std::string id;
-                explicit TaskIdScope(const std::string& taskId) : id(taskId) {
-                    Subprocess::setCurrentTaskId(id);
+                explicit TaskIdScope(const std::string& taskId) {
+                    Subprocess::setCurrentTaskId(taskId);
                 }
                 ~TaskIdScope() {
-                    try {
-                        Subprocess::setTaskPaused(id, false);
-                        Subprocess::setCurrentTaskId("");
-                    } catch (...) {}
+                    try { Subprocess::setCurrentTaskId(""); } catch (...) {}
                 }
                 TaskIdScope(const TaskIdScope&) = delete;
                 TaskIdScope& operator=(const TaskIdScope&) = delete;
@@ -456,7 +449,9 @@ FFMPEGPP_API int ffmpegpp_init() {
     // Include locking in the ABI boundary: no C++ exception may reach FFI.
     try {
         std::lock_guard<std::mutex> lock(g_initMutex);
-        if (g_running.load()) return 0;
+        // JSON shutdown only requests a stop. Until the host joins the old
+        // session with ffmpegpp_shutdown(), no new request can be admitted.
+        if (g_running.load()) return g_shutdownFlag.load() ? -1 : 0;
         // Never overwrite a joinable thread if a previous rollback itself
         // encountered an OS synchronization failure.
         if (g_workerThread.joinable() || g_cancelCleanupThread.joinable()) return -1;
@@ -595,6 +590,10 @@ FFMPEGPP_API int ffmpegpp_request(const char* json_utf8) try {
                 for (const auto& id : ids) appendId(id);
             }
             if (params.contains("task_id")) appendId(params.at("task_id"));
+            // A filtered selection may legitimately be empty. Never widen a
+            // targeted cancellation to all tasks when that happens.
+            if (action == "cancel" && params.contains("task_ids") && controlIds.empty())
+                throw std::invalid_argument("cancel 的 task_ids 不能为空");
         }
 
         if (action == "pause" || action == "resume") {
@@ -839,13 +838,8 @@ FFMPEGPP_API int ffmpegpp_request(const char* json_utf8) try {
     return -1;
 }
 
-static void releaseRequestForPolledTerminal(const std::string& line) noexcept {
+static void releaseRequestForPolledTerminal(const std::string& id) noexcept {
     try {
-        const auto terminal = json::parse(line);
-        if (!terminal.is_object() || !terminal.contains("id") ||
-            !terminal.at("id").is_string() || !terminal.contains("success") ||
-            !terminal.at("success").is_boolean()) return;
-        const auto id = terminal.at("id").get<std::string>();
         std::lock_guard<std::mutex> pendingLock(g_pendingMutex);
         if (g_activeWorkerId == id) {
             Subprocess::setTaskPaused(id, false);
@@ -864,11 +858,12 @@ static void releaseRequestForPolledTerminal(const std::string& line) noexcept {
 }
 
 FFMPEGPP_API char* ffmpegpp_poll() try {
-    std::string line = popOutput();
+    std::string terminalId;
+    std::string line = popOutput(&terminalId);
     if (line.empty()) return nullptr;
     // Release correlation/cancellation ownership before the terminal reply is
     // visible to the host, so consuming a reply makes its id reusable.
-    releaseRequestForPolledTerminal(line);
+    if (!terminalId.empty()) releaseRequestForPolledTerminal(terminalId);
     // strdup 分配的新内存由调用方负责释放（通过 ffmpegpp_free）
     char* result = strdup(line.c_str());
     if (!result) {

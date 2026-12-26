@@ -881,7 +881,10 @@ public:
         body->addWidget(section_);
         section_->hide();
         connect(search_, &QLineEdit::textChanged, this, [this] { filterSections(); });
-        connect(section_, &QComboBox::currentIndexChanged, this, [this] { filterSections(); });
+        connect(section_, &QComboBox::currentIndexChanged, this, [this] {
+            filterSections();
+            verticalScrollBar()->setValue(0);
+        });
         auto* appearance = panel(body, QStringLiteral("settings_appearance_panel"), QStringLiteral("界面"),
                                  QStringLiteral("界面主题用于窗口、菜单和面板。画布背景可在节点编辑器中单独设置。"));
         interfaceTheme_ = appearanceChoice(appearance, QStringLiteral("settings_interface_theme"), QStringLiteral("界面主题"));
