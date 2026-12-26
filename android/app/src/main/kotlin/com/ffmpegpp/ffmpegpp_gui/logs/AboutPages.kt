@@ -37,7 +37,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -199,9 +199,9 @@ fun AdsPage(app: MobileApp) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SponsorDialog(app: MobileApp, onDismiss: () -> Unit) {
-    val configuration = LocalConfiguration.current
-    val compact = configuration.screenWidthDp < 600 || configuration.screenHeightDp < 600 ||
-        LocalDensity.current.fontScale > 1.4f
+    val window = LocalWindowInfo.current.containerSize
+    val density = LocalDensity.current
+    val compact = with(density) { minOf(window.width, window.height).toDp() < 600.dp || fontScale > 1.4f }
     var modelMode by rememberSaveable { mutableStateOf(!compact) }
     var modelFailed by remember { mutableStateOf(false) }
     var wechat by rememberSaveable { mutableStateOf(true) }
@@ -263,89 +263,93 @@ fun SponsorDialog(app: MobileApp, onDismiss: () -> Unit) {
         }
     }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Panel(Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(app.t("赞助支持", "Sponsor"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                LiquidIconButton(onDismiss) { Icon(Icons.Default.Close, app.t("关闭", "Close")) }
-            }
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(app.t("感谢您的支持！", "Thank you for your support!"), textAlign = TextAlign.Center)
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-                    for (front in listOf(true, false)) {
-                        AppFilterChip(wechat == front, { face(front) }, label = {
-                            Text(if (front) app.t("微信收款码", "WeChat Pay") else app.t("支付宝收款码", "Alipay"))
-                        })
-                    }
+        AppSurface(Modifier.safeDrawingPadding().dialogGutters().widthIn(max = 680.dp).fillMaxWidth(),
+            shape = MaterialTheme.shapes.large, dialog = true) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(app.t("赞助支持", "Sponsor"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    LiquidIconButton(onDismiss) { Icon(Icons.Default.Close, app.t("关闭", "Close")) }
                 }
-                val height = (configuration.screenHeightDp * .48f).coerceIn(180f, 420f).dp
-                Box(Modifier.fillMaxWidth().height(height).clip(MaterialTheme.shapes.medium)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh).onSizeChanged { viewport = it }
-                    .focusRequester(focus).onKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
-                        when (event.nativeKeyEvent.keyCode) {
-                            KeyEvent.KEYCODE_SPACE -> face(!wechat)
-                            KeyEvent.KEYCODE_MOVE_HOME -> face(if (modelMode) true else wechat, reset = true)
-                            KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_NUMPAD_ADD, KeyEvent.KEYCODE_EQUALS -> transform(1.15f, Offset.Zero)
-                            KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_NUMPAD_SUBTRACT -> transform(1 / 1.15f, Offset.Zero)
-                            KeyEvent.KEYCODE_DPAD_LEFT -> transform(1f, Offset(-10f, 0f))
-                            KeyEvent.KEYCODE_DPAD_RIGHT -> transform(1f, Offset(10f, 0f))
-                            KeyEvent.KEYCODE_DPAD_UP -> transform(1f, Offset(0f, 12f))
-                            KeyEvent.KEYCODE_DPAD_DOWN -> transform(1f, Offset(0f, -12f))
-                            else -> return@onKeyEvent false
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(app.t("感谢您的支持！", "Thank you for your support!"), textAlign = TextAlign.Center)
+                    val platforms = listOf(app.t("微信收款码", "WeChat Pay"), app.t("支付宝收款码", "Alipay"))
+                    if (LocalStyle.current == Appearance.Glass) {
+                        AppSegments(platforms, if (wechat) 0 else 1) { face(it == 0) }
+                    } else FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                        platforms.forEachIndexed { index, title ->
+                            AppFilterChip(wechat == (index == 0), { face(index == 0) }, label = { Text(title) })
                         }
-                        true
-                    }.focusable().transformable(state = gestures, canPan = { modelMode || zoom > 1f }),
-                    contentAlignment = Alignment.Center) {
-                    if (modelMode) {
-                        val plaque = model
-                        if (plaque == null) AppCircularProgressIndicator()
-                        else Canvas(Modifier.fillMaxSize().semantics { contentDescription = label }) {
-                            drawIntoCanvas { plaque.draw(it.nativeCanvas, size.width, size.height, yaw, pitch, zoom) }
-                        }
-                    } else key(wechat) {
-                        val asset = if (wechat) "about/wechat-pay.png" else "about/alipay.jpg"
-                        val image by produceState<Result<ImageBitmap>?>(null, asset) {
-                            value = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    app.context.assets.open(asset).use { checkNotNull(BitmapFactory.decodeStream(it)).asImageBitmap() }
+                    }
+                    val height = with(density) { (window.height.toDp() * .48f).coerceIn(180.dp, 420.dp) }
+                    Box(Modifier.fillMaxWidth().height(height).clip(MaterialTheme.shapes.medium)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh).onSizeChanged { viewport = it }
+                        .focusRequester(focus).onKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                            when (event.nativeKeyEvent.keyCode) {
+                                KeyEvent.KEYCODE_SPACE -> face(!wechat)
+                                KeyEvent.KEYCODE_MOVE_HOME -> face(if (modelMode) true else wechat, reset = true)
+                                KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_NUMPAD_ADD, KeyEvent.KEYCODE_EQUALS -> transform(1.15f, Offset.Zero)
+                                KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_NUMPAD_SUBTRACT -> transform(1 / 1.15f, Offset.Zero)
+                                KeyEvent.KEYCODE_DPAD_LEFT -> transform(1f, Offset(-10f, 0f))
+                                KeyEvent.KEYCODE_DPAD_RIGHT -> transform(1f, Offset(10f, 0f))
+                                KeyEvent.KEYCODE_DPAD_UP -> transform(1f, Offset(0f, 12f))
+                                KeyEvent.KEYCODE_DPAD_DOWN -> transform(1f, Offset(0f, -12f))
+                                else -> return@onKeyEvent false
+                            }
+                            true
+                        }.focusable().transformable(state = gestures, canPan = { modelMode || zoom > 1f }),
+                        contentAlignment = Alignment.Center) {
+                        if (modelMode) {
+                            val plaque = model
+                            if (plaque == null) AppCircularProgressIndicator()
+                            else Canvas(Modifier.fillMaxSize().semantics { contentDescription = label }) {
+                                drawIntoCanvas { plaque.draw(it.nativeCanvas, size.width, size.height, yaw, pitch, zoom) }
+                            }
+                        } else key(wechat) {
+                            val asset = if (wechat) "about/wechat-pay.png" else "about/alipay.jpg"
+                            val image by produceState<Result<ImageBitmap>?>(null, asset) {
+                                value = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        app.context.assets.open(asset).use { checkNotNull(BitmapFactory.decodeStream(it)).asImageBitmap() }
+                                    }
                                 }
                             }
+                            val bitmap = image?.getOrNull()
+                            when {
+                                bitmap != null -> Image(bitmap, label, Modifier.fillMaxSize().padding(8.dp).graphicsLayer {
+                                    scaleX = zoom; scaleY = zoom; translationX = offset.x; translationY = offset.y
+                                })
+                                image == null -> AppCircularProgressIndicator()
+                                else -> Text(app.t("无法加载收款码原图", "Unable to load the QR image"))
+                            }
                         }
-                        val bitmap = image?.getOrNull()
-                        when {
-                            bitmap != null -> Image(bitmap, label, Modifier.fillMaxSize().padding(8.dp).graphicsLayer {
-                                scaleX = zoom; scaleY = zoom; translationX = offset.x; translationY = offset.y
-                            })
-                            image == null -> AppCircularProgressIndicator()
-                            else -> Text(app.t("无法加载收款码原图", "Unable to load the QR image"))
+                        LaunchedEffect(focus) { focus.requestFocus() }
+                    }
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                        LiquidIconButton({ transform(1 / 1.15f, Offset.Zero) }, enabled = zoom > minZoom) {
+                            Icon(Icons.Default.Remove, app.t("缩小", "Zoom out"))
+                        }
+                        LiquidIconButton({ face(if (modelMode) true else wechat, reset = true) }) {
+                            Icon(Icons.Default.RestartAlt, app.t("重置视图", "Reset view"))
+                        }
+                        LiquidIconButton({ transform(1.15f, Offset.Zero) }, enabled = zoom < maxZoom) {
+                            Icon(Icons.Default.Add, app.t("放大", "Zoom in"))
                         }
                     }
-                    LaunchedEffect(focus) { focus.requestFocus() }
-                }
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-                    LiquidIconButton({ transform(1 / 1.15f, Offset.Zero) }, enabled = zoom > minZoom) {
-                        Icon(Icons.Default.Remove, app.t("缩小", "Zoom out"))
+                    if (!modelFailed) TextButton(onClick = {
+                        turn?.cancel(); modelMode = !modelMode; zoom = 1f; offset = Offset.Zero
+                        yaw = if (wechat) .28f else pi + .28f; pitch = -.08f
+                    }) {
+                        Text(if (modelMode) app.t("查看原图", "View original QR code") else app.t("查看 3D 收款牌", "View 3D plaque"))
                     }
-                    LiquidIconButton({ face(if (modelMode) true else wechat, reset = true) }) {
-                        Icon(Icons.Default.RestartAlt, app.t("重置视图", "Reset view"))
-                    }
-                    LiquidIconButton({ transform(1.15f, Offset.Zero) }, enabled = zoom < maxZoom) {
-                        Icon(Icons.Default.Add, app.t("放大", "Zoom in"))
-                    }
+                    Text(when {
+                        modelFailed -> app.t("收款牌暂时无法显示，已打开原图。", "The model is unavailable. Showing the original QR image.")
+                        modelMode -> app.t("拖动旋转收款牌，双指缩放。", "Drag to rotate the plaque. Pinch to zoom.")
+                        else -> app.t("双指或使用按钮缩放，放大后可拖动查看。", "Pinch or use the buttons to zoom, then drag to pan.")
+                    }, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (!modelFailed) TextButton(onClick = {
-                    turn?.cancel(); modelMode = !modelMode; zoom = 1f; offset = Offset.Zero
-                    yaw = if (wechat) .28f else pi + .28f; pitch = -.08f
-                }) {
-                    Text(if (modelMode) app.t("查看原图", "View original QR code") else app.t("查看 3D 收款牌", "View 3D plaque"))
-                }
-                Text(when {
-                    modelFailed -> app.t("收款牌暂时无法显示，已打开原图。", "The model is unavailable. Showing the original QR image.")
-                    modelMode -> app.t("拖动旋转收款牌，双指缩放。", "Drag to rotate the plaque. Pinch to zoom.")
-                    else -> app.t("双指或使用按钮缩放，放大后可拖动查看。", "Pinch or use the buttons to zoom, then drag to pan.")
-                }, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

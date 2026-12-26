@@ -60,7 +60,9 @@ Add files on the Projects page and open a card to edit its workflow. Applying a 
 - **Settings → Navigation layout → Navigation items** controls which shortcuts appear on phones and on the side rail. Projects and Settings stay visible. Queue, Presets and enabled Plugins are optional.
 - **Settings → Theme and cards** offers Liquid glass, Frosted glass, Miuix and Material 3. Try the preview without leaving Settings. Press and drag across the real glass dock to move the lens, then release to switch pages. Disable animation under **Settings → Motion**.
 - Cards follow the theme until you choose a separate material. The glass theme also styles header actions, fields, dialogs, switches and sliders. Hardware-accelerated Android 13+ supports refraction. Android 12 supports blur. Older devices and software rendering use translucent surfaces and highlights.
-- When Queue is hidden, start processing from the Projects menu. Tap the progress pill to see a read-only summary. Restore Queue for task controls. [Notification behavior](docs/build/android-notifications.md) depends on the device and vendor permissions, including Xiaomi HyperOS.
+- In the glass theme, the top-right actions share a single capsule. Each icon has its own tap target. A highlight follows your finger when motion is enabled.
+- In Presets, switch between Graphs and Quick. Tap Search to filter the list or a preset name to preview it. Edit, Apply and More sit together and move below the name when larger text needs the space.
+- When Queue is hidden, start processing from the Projects menu. Once processing starts, tap the progress ring for a read-only summary. Restore Queue for task controls. [Notification behavior](docs/build/android-notifications.md) depends on the device and vendor permissions, including Xiaomi HyperOS.
 
 ### Node Editor
 

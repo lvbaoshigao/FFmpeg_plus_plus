@@ -4,7 +4,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.OpenableColumns
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -71,8 +70,7 @@ class MainActivity : ComponentActivity() {
             snapshotFlow { app.loaded }.first { it }
             val (configs, media) = withContext(Dispatchers.IO) {
                 uris.partition { uri ->
-                    val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                        ?.use { if (it.moveToFirst()) it.getString(0) else null }
+                    val name = contentResolver.importDisplayName(uri)
                     name.orEmpty().substringAfterLast('.').lowercase() in setOf("json", "fppx", "fppx2", "fppx3")
                 }
             }

@@ -276,7 +276,7 @@ fun PluginsPage(app: MobileApp) {
             }
         }
         if (busy || store.loading) AppLinearProgressIndicator(Modifier.fillMaxWidth())
-        LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = workspaceListPadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = workspaceListPadding(horizontal = 12.dp, top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (store.errorMessage != null) item { Panel {
                 Text(store.errorMessage.orEmpty(), color = MaterialTheme.colorScheme.error)
                 LiquidOutlinedButton({ run { store.refresh() } }) { Text(app.t("重试", "Retry")) }
@@ -286,8 +286,10 @@ fun PluginsPage(app: MobileApp) {
                 Text(app.t("添加第一个插件", "Add your first plugin"), style = MaterialTheme.typography.titleLarge)
                 PluginNote(app.t("为工作流添加节点，或安装语言包、图标和主题。只安装可信来源的 .fppplugin 文件。",
                     "Add workflow nodes, translations, icons and themes. Install .fppplugin files from sources you trust."))
-                LiquidPrimaryButton({ app.go("market") }, Modifier.fillMaxWidth(), enabled = !busy) { Text(app.t("浏览插件市场", "Browse marketplace")) }
-                LiquidOutlinedButton({ install.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth(), enabled = !busy) { Text(app.t("从文件安装", "Install from file")) }
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LiquidPrimaryButton({ app.go("market") }, enabled = !busy) { Text(app.t("浏览插件市场", "Browse marketplace")) }
+                    LiquidOutlinedButton({ install.launch(arrayOf("*/*")) }, enabled = !busy) { Text(app.t("从文件安装", "Install from file")) }
+                }
                 TextButton({ export.launch("ffmpegpp-plugin-sdk-v1.zip") }) { Text(app.t("导出插件 SDK", "Export plugin SDK")) }
             } }
             if (list.isNotEmpty()) item { AppTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,

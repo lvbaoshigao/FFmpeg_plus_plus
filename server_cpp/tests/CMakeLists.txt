@@ -11,6 +11,12 @@ if(FFMPEGPP_TEST_FFMPEG AND FFMPEGPP_TEST_FFPROBE)
     add_test(NAME backend_plugin_analysis COMMAND ffmpegpp_plugin_analysis_test)
     set_tests_properties(backend_plugin_analysis PROPERTIES TIMEOUT 120)
     find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME backend_media_ffi
+            COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/media_processing_ffi.py
+                --library $<TARGET_FILE:ffmpegpp> --ffmpeg ${FFMPEGPP_TEST_FFMPEG} --ffprobe ${FFMPEGPP_TEST_FFPROBE})
+        set_tests_properties(backend_media_ffi PROPERTIES TIMEOUT 60)
+    endif()
     if(Python3_Interpreter_FOUND AND FFMPEGPP_ENABLE_PLUGINS)
         add_test(NAME backend_plugin_analysis_ffi
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/plugin_media_analysis_e2e.py

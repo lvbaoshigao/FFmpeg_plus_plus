@@ -244,6 +244,7 @@ internal fun WallpaperSettings(app: MobileApp) {
 
 @Composable
 internal fun NavigationSettings(app: MobileApp) {
+    val glass = LocalStyle.current == Appearance.Glass
     Panel {
         val colors = MaterialTheme.colorScheme
         Text(app.t("菜单栏显示项", "Navigation items"), style = MaterialTheme.typography.titleMedium)
@@ -254,13 +255,13 @@ internal fun NavigationSettings(app: MobileApp) {
                 val key = mobileNavPreference(tab.route)
                 val checked = mobileNavVisible(app.settings, tab.route)
                 val enabled = key != null && (tab.route != "plugins" || app.settings.optBoolean("pluginsEnabled"))
-                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(16.dp))
+                Row(Modifier.fillMaxWidth().heightIn(min = if (glass) 48.dp else 56.dp).clip(RoundedCornerShape(16.dp))
                     .toggleable(checked, enabled = enabled, role = Role.Checkbox) { value ->
                         if (key != null) app.put(key, value)
                     }.padding(vertical = 6.dp, horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     val ink = if (checked) colors.primary else colors.onSurfaceVariant
-                    Box(Modifier.size(36.dp).background(ink.copy(alpha = if (checked) .11f else .07f),
+                    Box(Modifier.size(if (glass) 32.dp else 36.dp).background(ink.copy(alpha = if (checked) .11f else .07f),
                         RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
                         Icon(tab.icon, null, Modifier.size(20.dp), tint = ink)
                     }

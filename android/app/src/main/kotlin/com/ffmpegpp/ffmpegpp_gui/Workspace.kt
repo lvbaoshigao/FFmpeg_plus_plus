@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -258,14 +259,14 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
                 if (floating && dockSource == null) {
                     val tint = colors.background
                     Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(size + gestureArea + 16.dp)
-                        .offset(y = (size + gestureArea + 16.dp) * (1f - dockVisible))
+                        .offset { IntOffset(0, ((size + gestureArea + 16.dp) * (1f - dockVisible)).roundToPx()) }
                         .background(Brush.verticalGradient(
                             0f to tint.copy(alpha = 0f), .42f to tint.copy(alpha = .47f),
                             .84f to tint.copy(alpha = .82f), 1f to tint.copy(alpha = .92f),
                         )))
                 }
                 Dock(app, destinations, dockSource, rail, labels, Modifier.align(align).safeDrawingPadding().then(bounds)
-                    .offset(y = if (rail) 0.dp else (size + gestureArea) * (1f - dockVisible)))
+                    .offset { IntOffset(0, if (rail) 0 else ((size + gestureArea) * (1f - dockVisible)).roundToPx()) })
             }
         }
     }
@@ -428,9 +429,14 @@ internal fun TabButton(app: MobileApp, tab: MobileDestination, labels: Boolean,
                 else CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
             }
         }
-        if (labels) Text(tab.title, Modifier.clearAndSetSemantics {}, lineHeight = 16.sp,
-            autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 12.sp, stepSize = .5.sp),
-            fontWeight = if (highlighted) FontWeight.SemiBold else if (glass) FontWeight.Medium else FontWeight.Normal,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, color = ink)
+        if (labels) {
+            // Keep the user's scale where it fits. On narrow five-tab docks even
+            // 10sp at the largest scale would abbreviate every English label.
+            val minimum = with(LocalDensity.current) { 11.dp.toSp().value.coerceAtMost(10f).sp }
+            Text(tab.title, Modifier.clearAndSetSemantics {}, lineHeight = 16.sp,
+                autoSize = TextAutoSize.StepBased(minFontSize = minimum, maxFontSize = 12.sp, stepSize = .5.sp),
+                fontWeight = if (highlighted) FontWeight.SemiBold else if (glass) FontWeight.Medium else FontWeight.Normal,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, color = ink)
+        }
     }
 }

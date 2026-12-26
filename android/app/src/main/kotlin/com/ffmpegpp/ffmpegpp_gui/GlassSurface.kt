@@ -9,6 +9,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -91,6 +93,46 @@ internal fun glassRim(surface: Color, accent: Color): Brush {
     ))
 }
 
+// A grazing light forms two bright arcs on opposite sides of the lens. Keep
+// the central area clear. Software Canvas lacks elevation shadows, so use a
+// small stack of feathered contact strokes outside the silhouette there.
+@Composable
+internal fun Modifier.floatingGlassEdge(accelerated: Boolean): Modifier {
+    val colors = MaterialTheme.colorScheme
+    val light = LocalGlassLighting.current
+    val dark = colors.surface.luminance() < .5f
+    val shade = if (dark) Color.Black else colors.onSurface
+    val outer = if (!accelerated) this else shadow(7.dp, CircleShape, clip = false,
+        spotColor = shade.copy(alpha = .42f))
+    return outer.drawWithCache {
+        val width = .85.dp.toPx()
+        val line = Stroke(width)
+        val inset = Offset(width / 2f, width / 2f)
+        val bounds = Size(size.width - width, size.height - width)
+        val corner = CornerRadius(bounds.minDimension.coerceAtLeast(0f) / 2f)
+        val offset = Offset(0f, 2.dp.toPx())
+        val shadow = if (accelerated) emptyList() else List(6) { Stroke(2f * (it + 1).dp.toPx()) }
+        val glint = light.highlight * light.edge * (if (dark) .43f else .96f)
+        val start = Color.White.copy(alpha = (glint * (1f - light.position * .62f)).coerceAtMost(1f))
+        val end = Color.White.copy(alpha = (glint * (.38f + light.position * .62f)).coerceAtMost(1f))
+        val dim = colors.onSurface.copy(alpha = .12f * light.edge)
+        val rim = Brush.linearGradient(0f to start, .30f to end, .58f to dim, .93f to start, 1f to end)
+        val bevel = Brush.verticalGradient(0f to start, .16f to Color.Transparent,
+            .81f to Color.Transparent, .94f to shade.copy(alpha = .12f * light.edge), 1f to end)
+        onDrawWithContent {
+            if (bounds.minDimension > 0f) shadow.forEachIndexed { i, stroke ->
+                drawRoundRect(shade, offset, size, corner,
+                    alpha = (6 - i) * (if (dark) .009f else .0035f), style = stroke)
+            }
+            drawContent()
+            if (bounds.minDimension > 0f) {
+                drawRoundRect(bevel, inset, bounds, corner, alpha = .44f)
+                drawRoundRect(rim, inset, bounds, corner, style = line)
+            }
+        }
+    }
+}
+
 // Software canvas and pre-Android 12 devices cannot blur the page underneath.
 // Keep the label band dense enough to suppress text from a scrolling list and
 // let the page colour show through towards the edges. No extra recording layer.
@@ -99,14 +141,14 @@ internal fun Modifier.glassFallback(colors: ColorScheme, shape: Shape, liquid: B
     val light = LocalGlassLighting.current
     val dark = colors.surface.luminance() < .5f
     val clarity = LocalMobile.current.settings.glassValue("glassClarity", .45f, 1f)
-    val opacity = if (liquid) .95f - clarity * .08f else .96f - clarity * .04f
+    val opacity = if (liquid) .98f - clarity * .06f else .99f - clarity * .02f
     val body = lerp(colors.surface, colors.primary, if (dark) .075f else .035f)
     val shade = lerp(body, colors.primary, if (dark) .06f else .08f)
     val fill = Brush.verticalGradient(
-        0f to body.copy(alpha = opacity - .23f),
-        .25f to body.copy(alpha = opacity + .04f),
-        .72f to colors.surface.copy(alpha = opacity + .04f),
-        1f to shade.copy(alpha = opacity - .20f),
+        0f to body.copy(alpha = opacity - .36f),
+        .15f to body.copy(alpha = opacity),
+        .84f to colors.surface.copy(alpha = opacity),
+        1f to shade.copy(alpha = opacity - .34f),
     )
     val strength = light.highlight * (if (dark) .11f else .47f) * (if (liquid) 1f else .5f)
     val shine = Brush.linearGradient(

@@ -13,6 +13,55 @@ class ProjectStoreTest {
             JSONObject().put("duration", 5), JSONObject().put("original", true))
     }
 
+    @Test fun projectRestoreRejectsCorruptRowsAndAmbiguousMediaIdsBeforeAutosave() {
+        assertEquals(emptyList<MediaItem>(), restoredProject(JSONArray()))
+        val saved = JSONArray(files.map { it.toJson() })
+        assertEquals(files.map { it.id }, restoredProject(saved).map { it.id })
+        for (bad in listOf(JSONObject.NULL, "invalid", files.first().toJson(), files.first().toJson().put("id", " "))) {
+            assertThrows(IllegalArgumentException::class.java) { restoredProject(JSONArray(saved.toString()).put(bad)) }
+        }
+    }
+
+    @Test fun unreadableProjectIsolatesContainersWhileSavingUnrelatedSettings() {
+        val original = ProjectContainer("archive", "Original", listOf("file2", "file1")).toJson()
+            .put("extension", "preserved")
+        val loaded = JSONObject().put("language", "zh").put("projectContainers", JSONArray().put(original))
+        val encode = prepareSettingsEncoder(loaded, projectReadable = false)
+        assertFalse(loaded.has("projectContainers"))
+        val temporary = ProjectContainer("session", "Temporary", listOf("file3"))
+        val edited = loaded.copyJson().put("language", "en").put("projectContainers", JSONArray().put(temporary.toJson()))
+        val saved = JSONObject(encode(edited))
+        assertEquals("en", saved.getString("language"))
+        assertEquals(listOf("file2", "file1"), projectContainers(saved).single().ids)
+        assertEquals("preserved", saved.getJSONArray("projectContainers").getJSONObject(0).getString("extension"))
+        assertEquals("session", projectContainers(edited).single().id)
+    }
+
+    @Test fun unreadableProjectRetainsMissingAndExplicitNullContainerKeys() {
+        val edited = JSONObject().put("projectContainers", JSONArray()).put("language", "en")
+        val missing = prepareSettingsEncoder(JSONObject(), projectReadable = false)
+        assertFalse(JSONObject(missing(edited)).has("projectContainers"))
+        val explicitNull = prepareSettingsEncoder(JSONObject().put("projectContainers", JSONObject.NULL), projectReadable = false)
+        assertEquals(JSONObject.NULL, JSONObject(explicitNull(edited)).get("projectContainers"))
+    }
+
+    @Test fun readableProjectSavesEditedContainers() {
+        val loaded = JSONObject().put("projectContainers", JSONArray().put(ProjectContainer("a", "Original").toJson()))
+        val encode = prepareSettingsEncoder(loaded, projectReadable = true)
+        assertEquals("a", projectContainers(loaded).single().id)
+        val edited = JSONObject().put("projectContainers", JSONArray().put(ProjectContainer("b", "Edited").toJson()))
+        assertEquals("b", projectContainers(JSONObject(encode(edited))).single().id)
+    }
+
+    @Test fun cleanupProtectsSecondaryInputsEvenAfterRemovingTheirProjectRows() {
+        val item = files.first().copy(graph = JSONObject("""{"nodes":[{"params":{"overlay_path":"/local/2.mov"}}]}"""))
+        val container = ProjectContainer("a", "Other workflow", listOf(item.id),
+            JSONObject("""{"nodes":[{"params":{"files":["/local/3.mov","/local/3.mov"]}}]}"""))
+        val settings = JSONObject().put("projectContainers", JSONArray().put(container.toJson()))
+        assertEquals(files.map { it.path }.toSet(), projectReferencedPaths(listOf(item), settings))
+        assertEquals(setOf(item.path), projectReferencedPaths(listOf(files.first()), JSONObject()))
+    }
+
     @Test fun roundTripUsesOneBasedIndexesAndPreservesUnknownGraphFields() {
         val group = ProjectContainer("group", "片段", listOf("file2", "file1"),
             JSONObject("""{"custom":{"extension":123},"nodes":[],"connections":[],"logicBlocks":[]}"""))

@@ -14,6 +14,16 @@ import org.junit.rules.TemporaryFolder
 class ProjectRulesTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun missingProviderMetadataKeepsTheFileNameAndDoesNotAbortTheBatch() {
+        assertEquals("旅行.mp4", importDisplayName("987") { "folder/旅行.mp4" })
+        assertEquals("voice.aac", importDisplayName("primary:Audio/voice.aac") { " " })
+        val names = listOf("movie.mov", "配置.fppx").mapIndexed { i, name ->
+            importDisplayName(name) { if (i == 0) throw UnsupportedOperationException() else null }
+        }
+        assertEquals(listOf("movie.mov", "配置.fppx"), names)
+        assertNull(importDisplayName(null) { null })
+    }
+
     @Test fun pickerUsesFinalExtensionOrMime() {
         assertEquals("image", projectMediaKind("dir.with.dot/封面.TiFF", "application/octet-stream"))
         assertEquals("audio", projectMediaKind("archive.v1/音轨.AC3", "video/mp4"))

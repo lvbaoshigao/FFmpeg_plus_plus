@@ -17,7 +17,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -182,34 +181,19 @@ private fun Modifier.dockShell(
         val opacity = if (blur < 4f) .90f else if (liquid) .62f - .32f * clarity else .84f - .16f * clarity
         Modifier.sampleGlass(source, effect, CircleShape, colors.surface.copy(alpha = opacity), blur.dp, 20.dp)
     }
-    val rim = glassRim(colors.surface, colors.primary)
-    // Software canvases do not draw elevation shadows. A feathered contact edge
-    // keeps the pill legible over light cards and dark wallpapers there as well.
-    val elevation = if (source == null) drawWithCache {
-        val edge = if (dark) Color.Black else colors.onSurface
-        val strokes = List(6) { i -> Stroke((i + 1).dp.toPx() * 2f) }
+    return floatingGlassEdge(source != null).then(base).drawWithCache {
         val corner = CornerRadius(size.minDimension / 2f)
+        val radius = size.height.coerceAtLeast(1f) * 1.35f
+        val strength = light.highlight * if (dark) .16f else .43f
         onDrawBehind {
-            strokes.forEachIndexed { i, stroke ->
-                drawRoundRect(edge, Offset(0f, 2.dp.toPx()), size, corner,
-                    alpha = (6 - i) * (if (dark) .009f else .004f), style = stroke)
+            if (motion.pressure > 0f && strength > 0f) {
+                val p = (motion.position + .5f) / count
+                val centre = Offset(size.width * if (rtl) 1f - p else p, size.height * .34f)
+                val glow = Brush.radialGradient(listOf(Color.White, Color.Transparent), centre, radius)
+                drawRoundRect(glow, cornerRadius = corner, alpha = strength * motion.pressure)
             }
         }
-    } else shadow(9.dp, CircleShape, clip = false, spotColor = colors.onSurface.copy(alpha = .42f))
-    return elevation
-        .border(1.dp, rim, CircleShape).then(base).drawWithCache {
-            val corner = CornerRadius(size.minDimension / 2f)
-            val radius = size.height.coerceAtLeast(1f) * 1.35f
-            val strength = light.highlight * if (dark) .16f else .43f
-            onDrawBehind {
-                if (motion.pressure > 0f && strength > 0f) {
-                    val p = (motion.position + .5f) / count
-                    val centre = Offset(size.width * if (rtl) 1f - p else p, size.height * .34f)
-                    val glow = Brush.radialGradient(listOf(Color.White, Color.Transparent), centre, radius)
-                    drawRoundRect(glow, cornerRadius = corner, alpha = strength * motion.pressure)
-                }
-            }
-        }
+    }
 }
 
 @Composable

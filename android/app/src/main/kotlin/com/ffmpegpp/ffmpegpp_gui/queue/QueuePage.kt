@@ -140,8 +140,8 @@ fun QueuePage(app: MobileApp) {
         }
         if (queue.loading) AppLinearProgressIndicator(Modifier.fillMaxWidth())
         LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = workspaceListPadding(top = 8.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            contentPadding = workspaceListPadding(horizontal = 12.dp, top = 8.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (queue.storageError.isNotBlank()) item("storage") { Panel {
                 Text(queue.storageError, color = MaterialTheme.colorScheme.error)
             } }
@@ -157,7 +157,7 @@ fun QueuePage(app: MobileApp) {
                 ) { app.go("project") }
             }
             items(rows, key = { "task_" + it.id }) { task ->
-                Panel {
+                Panel(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(MaterialTheme.shapes.small)
                         .clickable(role = Role.Button, onClickLabel = app.t("查看任务详情", "View task details")) { detailId = task.id },
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -198,7 +198,7 @@ fun QueuePage(app: MobileApp) {
 internal fun QueueProgress(app: MobileApp, task: QueueTask) {
     val measured = task.measuredProgress
     if (measured != null) {
-        LinearProgressIndicator({ measured }, Modifier.fillMaxWidth())
+        AppLinearProgressIndicator(Modifier.fillMaxWidth(), progress = { measured })
     } else if (task.status == QueueStatus.RUNNING) {
         AppLinearProgressIndicator(Modifier.fillMaxWidth())
     }

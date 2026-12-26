@@ -10,15 +10,18 @@ import org.json.JSONObject
 import java.io.File
 
 internal class ForegroundServiceRequestGate {
-    private var requested = false
+    var batch by mutableStateOf("")
+        private set
 
     fun begin(): Boolean {
-        if (requested) return false
-        requested = true
+        if (batch.isNotEmpty()) return false
+        batch = uid()
         return true
     }
 
-    fun reset() { requested = false }
+    // A notification can linger after the last worker exits. Expire its controls
+    // immediately so that a delayed Stop cannot cancel newly enqueued work.
+    fun reset() { batch = "" }
 }
 
 /** Owns all state on the Application's main scope, independent of the Activity and its pages. */
@@ -32,8 +35,8 @@ class TaskQueue(val app: MobileApp) {
         private set
     private var cancelOnLoad = false
     private val serviceRequestGate = ForegroundServiceRequestGate()
-    internal var batch = uid()
-        private set
+    internal val batch get() = serviceRequestGate.batch
+    internal fun foregroundServiceFailed() = serviceRequestGate.reset()
     private val history = DocumentStore(File(app.context.filesDir, "mobile_queue.json"), 32 shl 20)
     private val snapshots = Channel<List<QueueTask>>(Channel.CONFLATED)
     private var historyReadable = false
@@ -188,11 +191,10 @@ class TaskQueue(val app: MobileApp) {
             rows[rows.indexOf(next)] = initial
             persist()
             if (serviceRequestGate.begin()) {
-                batch = uid()
                 try {
                     app.context.startForegroundService(Intent(app.context, ProcessingService::class.java))
                 } catch (e: Exception) {
-                    serviceRequestGate.reset()
+                    foregroundServiceFailed()
                     app.log(e.message.orEmpty(), "warn", "queue")
                     app.toast(app.t("后台服务不可用，请保持应用在前台", "Keep the app open. Background processing is unavailable."))
                 }
@@ -210,11 +212,6 @@ class TaskQueue(val app: MobileApp) {
             if (!batchPaused) drainAll = false
             serviceRequestGate.reset()
         }
-    }
-
-    suspend fun awaitPluginResume(taskId: String) = withContext(Dispatchers.Main.immediate) {
-        running[taskId]?.waitForResume()
-        Unit
     }
 
     internal fun pause(id: String) { running[id]?.setPaused(true) }

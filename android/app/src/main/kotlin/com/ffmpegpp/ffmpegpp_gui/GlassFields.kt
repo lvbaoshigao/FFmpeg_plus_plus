@@ -9,7 +9,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -82,19 +84,20 @@ internal fun AppFilterChip(
     modifier: Modifier = Modifier,
     leadingIcon: (@Composable () -> Unit)? = null,
 ) {
+    val face = modifier.wrapContentHeight().heightIn(min = 34.dp)
     if (LocalStyle.current != Appearance.Glass) {
-        FilterChip(selected, onClick, label, modifier, leadingIcon = leadingIcon)
+        FilterChip(selected, onClick, label, face, leadingIcon = leadingIcon)
         return
     }
     val colors = MaterialTheme.colorScheme
     val source = remember { MutableInteractionSource() }
-    val tint by animateColorAsState(if (selected) colors.primaryContainer.copy(alpha = .92f)
-        else colors.surface.copy(alpha = .64f), if (LocalMotionDisabled.current) snap() else spring(stiffness = 540f),
+    val tint by animateColorAsState(if (selected) colors.primaryContainer.copy(alpha = .79f)
+        else colors.surface.copy(alpha = .46f), if (LocalMotionDisabled.current) snap() else spring(stiffness = 540f),
         label = "filter selection")
     val rim = if (selected) Brush.linearGradient(listOf(colors.primary.copy(alpha = .46f),
         colors.primary.copy(alpha = .20f))) else glassRim(colors.surface, colors.primary)
-    FilterChip(selected, onClick, label, modifier.glassPress(source), leadingIcon = leadingIcon,
-        shape = CircleShape, border = BorderStroke(1.dp, rim), interactionSource = source,
+    FilterChip(selected, onClick, label, face.glassPress(source, squeeze = true), leadingIcon = leadingIcon,
+        shape = CircleShape, border = BorderStroke(.75.dp, rim), interactionSource = source,
         colors = FilterChipDefaults.filterChipColors(
             containerColor = tint, labelColor = colors.onSurfaceVariant,
             selectedContainerColor = tint,

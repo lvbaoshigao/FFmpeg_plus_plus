@@ -11,6 +11,7 @@ struct ProbeResult {
     bool success = false;
     json info;       // 结构化信息
     std::string error;
+    bool has_multiple_video_streams = false;  // 不含封面，仅供内部选取转码参数
 };
 
 // 探测视频文件信息

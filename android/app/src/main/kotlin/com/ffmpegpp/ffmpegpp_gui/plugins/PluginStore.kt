@@ -252,7 +252,10 @@ class PluginStore(val app: MobileApp) {
         val language = locale
         return withContext(Dispatchers.IO) { runtime.editor(p, node, language, source) }
     }
-    suspend fun execute(node: JSONObject, input: String, output: String, taskId: String, onEvent: (JSONObject) -> Unit): JSONObject {
+    suspend fun execute(
+        node: JSONObject, input: String, output: String, requestId: String,
+        onEvent: (JSONObject) -> Unit, wait: suspend (copying: Boolean) -> Unit,
+    ): JSONObject {
         // A restored queue can be the first consumer when preloading is off.
         if (loading) snapshotFlow { loading }.first { !it }
         val params = node.getJSONObject("params")
@@ -265,11 +268,11 @@ class PluginStore(val app: MobileApp) {
         val epoch = generation
         val lang = locale
         return withContext(Dispatchers.IO) {
-            runtime.execute(p, definition, lang, node, File(input), File(output), taskId, onEvent,
+            runtime.execute(p, definition, lang, node, File(input), File(output), requestId, onEvent,
                 checkLive = {
                     check(feature && generation == epoch && records[p.id] === p) { "插件已停用或改变 / Plugin disabled or changed" }
                     records.checkDependencies(p)
-                }, wait = { app.queue.awaitPluginResume(taskId) })
+                }, wait = wait)
         }
     }
 }

@@ -241,7 +241,7 @@ fun MarketPage(app: MobileApp) {
         if (downloading.isNotEmpty()) {
             val (received, total) = progress
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                if (total > 0) LinearProgressIndicator(progress = { (received.toFloat() / total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                if (total > 0) AppLinearProgressIndicator(progress = { (received.toFloat() / total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                 else AppLinearProgressIndicator(Modifier.fillMaxWidth())
                 SettingRow(app.t("正在下载并校验", "Downloading and verifying"), (received / 1024).toString() + " KiB") {
                     TextButton({ download?.cancel() }) { Text(app.t("取消", "Cancel")) }

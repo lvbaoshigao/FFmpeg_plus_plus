@@ -5,6 +5,32 @@ import org.json.JSONObject
 
 private const val CONTAINERS = "projectContainers"
 
+/** Detach saved containers before publishing settings when their media cannot be loaded.
+ * The session can still edit temporary containers and save unrelated preferences. */
+internal fun prepareSettingsEncoder(loaded: JSONObject, projectReadable: Boolean): (JSONObject) -> String {
+    if (projectReadable) return { it.toString() }
+    val original = loaded.remove(CONTAINERS)
+    return { current ->
+        JSONObject().apply {
+            for (key in current.keys()) if (key != CONTAINERS) put(key, current.get(key))
+            // Preserve unknown fields, explicit JSON null and the absence of this key.
+            if (original != null) put(CONTAINERS, original)
+        }.toString()
+    }
+}
+
+// Media IDs also key selections and container references. Reject partial snapshots
+// so DocumentStore keeps the last file intact if an entry cannot be represented.
+internal fun restoredProject(data: JSONArray): List<MediaItem> {
+    val seen = hashSetOf<String>()
+    return List(data.length()) { index ->
+        val row = requireNotNull(data.optJSONObject(index)) { "Invalid project item at $index" }
+        val id = row.opt("id") as? String
+        require(!id.isNullOrBlank() && seen.add(id)) { "Invalid or duplicate project ID at $index" }
+        MediaItem.fromJson(row)
+    }
+}
+
 internal data class ProjectContainer(
     val id: String,
     val name: String,
@@ -26,6 +52,22 @@ internal fun projectContainers(settings: JSONObject): List<ProjectContainer> =
             .map { it.optString("fileId") }.filter(String::isNotBlank).distinct()
         ProjectContainer(id, record.optString("name"), ids, record.optJSONObject("pipelineGraph") ?: JSONObject())
     }.distinctBy { it.id }
+
+/** Other media and container workflows can still use a removed file as a secondary input. */
+internal fun projectReferencedPaths(media: List<MediaItem>, settings: JSONObject): Set<String> = buildSet {
+    fun collect(value: Any?) {
+        when (value) {
+            is String -> if (value.startsWith('/')) add(value)
+            is JSONObject -> value.keys().forEach { collect(value.opt(it)) }
+            is JSONArray -> for (index in 0 until value.length()) collect(value.opt(index))
+        }
+    }
+    for (item in media) {
+        add(item.path)
+        collect(item.graph)
+    }
+    projectContainers(settings).forEach { collect(it.graph) }
+}
 
 /** Resolve against the current snapshot after the copies finish. Null means the target was removed. */
 internal fun projectImportGroups(

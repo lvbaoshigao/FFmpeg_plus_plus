@@ -277,18 +277,16 @@ std::vector<std::string> buildSubtitleCommand(
         throw std::runtime_error("字幕烧录需要视频编码器，不能使用纯音频模式");
 
     // 探测源像素格式，自动选择输出格式（保留 10-bit）；调用方已探测时复用
-    if (input_pix_fmt.empty()) {
-        if (input_probe) {
-            if (input_probe->success) input_pix_fmt = input_probe->info.value("pix_fmt", "");
-        } else {
-            try {
-                auto probe = probeVideo(input_path, isCancelled);
-                if (probe.success) input_pix_fmt = probe.info.value("pix_fmt", "");
-            } catch (...) {}
-        }
+    ProbeResult local_probe;
+    if (!input_probe && input_pix_fmt.empty()) {
+        try { local_probe = probeVideo(input_path, isCancelled); } catch (...) {}
+        input_probe = &local_probe;
     }
+    if (input_pix_fmt.empty() && input_probe && input_probe->success)
+        input_pix_fmt = input_probe->info.value("pix_fmt", "");
 
-    auto enc_params = buildEncodingParams(vopts, input_pix_fmt);
+    auto enc_params = buildEncodingParams(vopts, input_pix_fmt,
+                                          input_probe && input_probe->has_multiple_video_streams);
     cmd.insert(cmd.end(), enc_params.begin(), enc_params.end());
 
     cmd.push_back("-y");

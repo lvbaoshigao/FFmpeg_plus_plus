@@ -34,7 +34,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -270,22 +269,15 @@ fun LogsPage(app: MobileApp) {
         { clear = false }) {
         app.clearLogs(); closeSelection(); clear = false; follow = true
     }
-    if (monitoring) Dialog(onDismissRequest = { monitoring = false }) {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            SystemMonitorPanel(app)
-            LiquidActionButton(onClick = { monitoring = false }, modifier = Modifier.fillMaxWidth()) { Text(app.t("关闭", "Close")) }
-        }
-    }
+    if (monitoring) AppAlertDialog(onDismissRequest = { monitoring = false },
+        title = { Text(app.t("系统监控", "System monitor")) },
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) { SystemMonitorReadings(app) } },
+        confirmButton = { TextButton({ monitoring = false }) { Text(app.t("关闭", "Close")) } })
     details?.let { group ->
-        Dialog(onDismissRequest = { details = null }) {
-            Panel {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(app.t("日志详情 · ${group.entries.size} 条", "Log details · ${group.entries.size}"),
-                        Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                    LiquidIconButton({ copyLogs(app, group.entries) }) { Icon(Icons.Default.ContentCopy, app.t("复制原始日志", "Copy originals")) }
-                    LiquidIconButton({ details = null }) { Icon(Icons.Default.Close, app.t("关闭详情", "Close details")) }
-                }
-                LazyColumn(Modifier.weight(1f, fill = false)) {
+        AppAlertDialog(onDismissRequest = { details = null },
+            title = { Text(app.t("日志详情 · ${group.entries.size} 条", "Log details · ${group.entries.size}")) },
+            text = {
+                LazyColumn(Modifier.fillMaxWidth()) {
                     items(group.entries, key = { it.id }) { row ->
                         HorizontalDivider()
                         SelectionContainer {
@@ -294,8 +286,12 @@ fun LogsPage(app: MobileApp) {
                         }
                     }
                 }
-            }
-        }
+            },
+            dismissButton = {
+                TextButton({ copyLogs(app, group.entries) }) { Text(app.t("复制原始日志", "Copy originals")) }
+            },
+            confirmButton = { TextButton({ details = null }) { Text(app.t("关闭详情", "Close details")) } },
+        )
     }
 }
 

@@ -15,6 +15,49 @@ internal class QueueRequestIds(private val create: () -> String = { uid() }) {
     fun clear() { active = null }
 }
 
+/** Each queue run owns one gate, including the gaps between plugin host operations. */
+internal class QueuePauseGate {
+    private var resumed: CompletableDeferred<Unit>? = null
+    private var copying = false
+    var waiting = false
+        private set
+
+    fun pause() {
+        if (resumed == null) resumed = CompletableDeferred()
+    }
+
+    fun resume() {
+        val signal = resumed
+        resumed = null
+        signal?.complete(Unit)
+    }
+
+    // Only an explicitly announced Kotlin copy can acknowledge controls locally.
+    // A failed native process signal must still reach the caller as a failure.
+    suspend fun signalIfNeeded(native: suspend () -> Boolean): Boolean = copying || native()
+
+    fun reset() {
+        copying = false
+        resume()
+    }
+
+    suspend fun checkpoint(control: Job?, copying: Boolean = false, checkActive: () -> Unit) {
+        waiting = true
+        try {
+            control?.join()
+            while (true) {
+                checkActive()
+                val signal = resumed ?: break
+                signal.await()
+            }
+            // Keep the previous phase while blocked, including at the end of a copy.
+            this.copying = copying
+        } finally {
+            waiting = false
+        }
+    }
+}
+
 /** A slot stays owned until its worker has settled and this run's scratch directory is gone. */
 internal class QueueRun(
     private val app: MobileApp,
@@ -28,19 +71,20 @@ internal class QueueRun(
     private var current: MediaCall? = null
     private var worker: Deferred<JSONObject>? = null
     private var control: Job? = null
-    private var resumeSignal: CompletableDeferred<Unit>? = null
+    private val pauseGate = QueuePauseGate()
     private var generation = 0
-    private var pluginAtBoundary = false
 
     private fun checkActive() {
         if (cancelled) throw CancellationException("Cancelled")
     }
 
-    private suspend fun signal(action: String, local: Boolean): Boolean {
-        val requestId = requestIds.current() ?: return false
-        if (local) return withContext(Dispatchers.IO) { controlLocalMedia(requestId, action) }
-        val request = JSONObject().put("task_ids", JSONArray().put(requestId))
-        return app.backend.request(action, request).optBoolean("success")
+    private suspend fun signal(action: String, local: Boolean): Boolean = pauseGate.signalIfNeeded {
+        val requestId = requestIds.current() ?: return@signalIfNeeded false
+        if (local) withContext(Dispatchers.IO) { controlLocalMedia(requestId, action) }
+        else {
+            val request = JSONObject().put("task_ids", JSONArray().put(requestId))
+            app.backend.request(action, request).optBoolean("success")
+        }
     }
 
     fun setPaused(paused: Boolean) {
@@ -60,11 +104,8 @@ internal class QueueRun(
             val sent = runCatching { signal(if (paused) "pause" else "resume", call.action == "local_ffmpeg") }
             if (cancelled || task.status != expected || current !== call) return@launch
             // A paused plugin can be waiting between native requests when resume arrives.
-            if (sent.getOrDefault(false) || (!paused && (worker?.isCompleted == true || pluginAtBoundary))) {
-                if (paused) resumeSignal = CompletableDeferred() else {
-                    resumeSignal?.complete(Unit)
-                    resumeSignal = null
-                }
+            if (sent.getOrDefault(false) || (!paused && (worker?.isCompleted == true || pauseGate.waiting))) {
+                if (paused) pauseGate.pause() else pauseGate.resume()
                 val line = if (paused) app.t("已暂停", "Paused") else app.t("已继续", "Resumed")
                 task = task.copy(status = if (paused) QueueStatus.PAUSED else QueueStatus.RUNNING).log(line)
                 app.log(line + " · " + task.item.name, source = "queue")
@@ -77,24 +118,12 @@ internal class QueueRun(
         }
     }
 
-    suspend fun waitForResume() {
-        pluginAtBoundary = current?.action == "plugin_node"
-        try {
-            control?.join()
-            checkActive()
-            resumeSignal?.await()
-            checkActive()
-        } finally {
-            pluginAtBoundary = false
-        }
-    }
-
     fun cancel() {
         if (cancelled || task.status.terminal) return
         cancelled = true
         val wasPaused = task.status == QueueStatus.PAUSED || control?.isActive == true
         task = task.copy(status = QueueStatus.CANCELLING)
-        resumeSignal?.complete(Unit)
+        pauseGate.resume()
         val call = current ?: return
         val activeWorker = worker
         val pendingControl = control
@@ -282,14 +311,18 @@ internal class QueueRun(
             when (call.action) {
                 "local_ffmpeg" -> runLocalMedia(app.context, call, requestId, onEvent)
                 "plugin_node" -> app.plugins.execute(params.getJSONObject("node"), params.getString("input"),
-                    params.getString("output"), requestId, onEvent)
+                    params.getString("output"), requestId, onEvent) { copying ->
+                    // The native ID changes every step and retry. Bind the worker to its
+                    // owning queue run instead of looking it up by this transient ID.
+                    withContext(Dispatchers.Main.immediate) { pauseGate.checkpoint(control, copying, ::checkActive) }
+                }
                 else -> app.backend.request(call.action, params, requestId, onEvent)
             }
         }
         worker = reply
         try {
             val result = reply.await()
-            waitForResume()
+            pauseGate.checkpoint(control, checkActive = ::checkActive)
             result
         } finally {
             generation++
@@ -297,7 +330,7 @@ internal class QueueRun(
             worker = null
             control?.join()
             requestIds.clear()
-            resumeSignal = null
+            pauseGate.reset()
             if (!cancelled && task.status == QueueStatus.PAUSED) task = task.copy(status = QueueStatus.RUNNING)
         }
     }

@@ -11,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
@@ -28,6 +29,11 @@ internal fun AiNote(text: String, error: Boolean = false) {
 
 @Composable
 internal fun AiOptions(options: List<Pair<String, String>>, current: String, onChange: (String) -> Unit) {
+    val index = options.indexOfFirst { it.first == current }
+    if (LocalStyle.current == Appearance.Glass && options.size == 2 && index >= 0) {
+        AppSegments(options.map { it.second }, index) { onChange(options[it].first) }
+        return
+    }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for ((value, label) in options) AppFilterChip(current == value, { onChange(value) }, { Text(label) })
     }
@@ -38,6 +44,19 @@ internal fun AiApprovalChoice(app: MobileApp, mode: String, choose: (String) -> 
     AiOptions(listOf("ask" to app.t("询问", "Ask"), "auto" to app.t("自动", "Auto")), mode, choose)
     if (mode == "auto" && !app.settings.optBoolean("aiAutoExecute"))
         AiNote(app.t("自动执行未开启，修改操作将被阻止。", "Automatic execution is off. Changes will be blocked."), true)
+}
+
+// The keyboard is part of safeDrawing. Inset the glass before drawing its rim so that
+// the model list and chat history keep visible corners above an open keyboard.
+@Composable
+internal fun AiBrowserSheet(content: @Composable ColumnScope.() -> Unit) {
+    val glass = LocalStyle.current == Appearance.Glass
+    val layout = if (glass) Modifier.safeDrawingPadding().padding(8.dp).widthIn(max = 680.dp)
+        .fillMaxWidth().fillMaxHeight(.96f) else Modifier.fillMaxSize()
+    AppSurface(layout, shape = if (glass) MaterialTheme.shapes.large else RectangleShape,
+        color = MaterialTheme.colorScheme.background, dialog = true) {
+        Column(if (glass) Modifier.padding(vertical = 4.dp) else Modifier.safeDrawingPadding(), content = content)
+    }
 }
 
 @Composable
@@ -74,12 +93,14 @@ fun AiPage(app: MobileApp) {
         (!enabledOnly || profile.enabled) && (query.isBlank() || (listOf(profile.name, profile.group, profile.base, profile.protocol.label) +
             profile.models.flatMap { listOf(it.id, it.name) }).any { it.contains(query.trim(), ignoreCase = true) })
     }.sortedBy { it.group.lowercase() } }
-    Column(Modifier.fillMaxSize()) {
+    val glass = LocalStyle.current == Appearance.Glass
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         PageHeader(app.t("AI 助手", "AI assistant"), profiles.find { it.enabled && it.id == activeId }?.active?.label, app::back) {
             LiquidIconButton({ app.go("chat") }, enabled = enabled) { Icon(Icons.Rounded.ChatBubbleOutline, app.t("打开对话", "Open chat")) }
             LiquidIconButton({ presets = true }) { Icon(Icons.Rounded.Add, app.t("添加提供商", "Add provider")) }
         }
-        LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxSize(), state = scroll,
+            contentPadding = PaddingValues(if (glass) 12.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(if (glass) 8.dp else 12.dp)) {
             item {
                 Panel {
                     ToggleRow(app.t("启用 AI 助手", "Enable assistant"), enabled,
@@ -89,13 +110,12 @@ fun AiPage(app: MobileApp) {
             }
             item {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(app.t("提供商", "Providers"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                    TextButton({ presets = true }) { Icon(Icons.Rounded.Add, null); Text(app.t("添加", "Add")) }
+                    Text(app.t("提供商", "Providers"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    if (profiles.isNotEmpty()) AppFilterChip(enabledOnly, { enabledOnly = !enabledOnly }, { Text(app.t("仅显示已启用", "Enabled only")) })
                 }
                 if (profiles.isNotEmpty()) {
                     AppTextField(query, { query = it }, label = { Text(app.t("搜索提供商、模型或分组", "Find provider, model or group")) },
                         leadingIcon = { Icon(Icons.Rounded.Search, null) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    AppFilterChip(enabledOnly, { enabledOnly = !enabledOnly }, { Text(app.t("仅显示已启用", "Enabled only")) })
                 }
             }
             if (visible.isEmpty()) item {

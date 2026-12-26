@@ -40,5 +40,34 @@ int main() {
     if (ffmpegpp::resolvePixFmt("ffv1", "ffv1", "bgra") != "bgra") return 32;
     if (ffmpegpp::resolvePixFmt("ffv1", "ffv1", "yuv444p14le") != "yuv444p14le") return 12;
     if (ffmpegpp::resolvePixFmt("libx264rgb", "h264", "yuv420p") != "rgb24") return 8;
+    if (ffmpegpp::resolvePixFmt("libx265", "h265", "yuv410p") != "yuv420p") return 33;
+    if (ffmpegpp::resolvePixFmt("libx265", "h265", "nv20le") != "yuv420p10le") return 34;
+
+    auto warned = [](const std::string& source, const std::vector<std::string>& args) {
+        std::vector<std::string> warnings;
+        ffmpegpp::collect10BitWarnings(warnings, args, source);
+        return !warnings.empty();
+    };
+    for (auto format : {"yuv420p9le", "yuv420p10le", "yuv420p12le", "gbrp14le", "gray16le", "p016le",
+                        "cuda", "mediacodec", "vaapi", "unknown"}) {
+        if (warned("yuv420p10le", {"ffmpeg", "-i", "input", "-pix_fmt", format, "output"})) return 35;
+    }
+    if (warned("p010le", {"ffmpeg", "-pix_fmt", "nv12", "-i", "input", "-c:v", "copy", "output"})) return 36;
+    if (warned("p010le", {"ffmpeg", "-i", "input", "-pix_fmt", "nv12", "-i", "cover", "-vn", "output"})) return 37;
+    if (warned("yuv410p", {"ffmpeg", "-i", "input", "-pix_fmt", "nv12", "output"})) return 38;
+    if (warned("p010le", {"ffmpeg", "-i", "input", "-pix_fmt", "nv12", "-pix_fmt", "p010le", "output"})) return 39;
+    if (!warned("gbrp10be", {"ffmpeg", "-pix_fmt", "p010le", "-i", "input", "-pix_fmt", "nv12", "output"})) return 40;
+    for (auto format : {"rgba", "argb", "abgr", "bgra"}) {
+        if (ffmpegpp::resolvePixFmt("ffv1", "ffv1", format) != "bgra") return 41;
+    }
+    for (auto format : {"rgba64be", "rgba64le", "bgra64le", "bgra64be"}) {
+        if (ffmpegpp::resolvePixFmt("ffv1", "ffv1", format) != "rgba64le") return 42;
+    }
+    for (auto format : {"p210le", "y210be", "nv20le"}) {
+        if (ffmpegpp::resolvePixFmt("ffv1", "ffv1", format) != "yuv422p10le") return 43;
+    }
+    if (ffmpegpp::resolvePixFmt("ffv1", "ffv1", "p010be") != "yuv420p10le") return 44;
+    if (ffmpegpp::resolvePixFmt("ffv1", "ffv1", "p410le") != "yuv444p10le") return 45;
+    if (ffmpegpp::resolvePixFmt("ffv1", "ffv1", "x2rgb10le") != "gbrp10le") return 46;
     return 0;
 }

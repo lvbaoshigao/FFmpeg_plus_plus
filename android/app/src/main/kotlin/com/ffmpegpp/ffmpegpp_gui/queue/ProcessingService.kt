@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
+import android.net.Uri
 import android.os.Build
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.*
@@ -15,10 +16,10 @@ import kotlinx.coroutines.flow.conflate
 
 internal data class QueueNotice(
     val name: String, val scene: String, val percent: Int?, val count: Int, val pending: Int,
-    val speed: String, val remaining: String, val canPause: Boolean, val canResume: Boolean,
+    val speed: String, val remaining: String, val canPause: Boolean, val canResume: Boolean, val batch: String,
 )
 
-internal fun queueNotice(rows: List<QueueTask>, batchPaused: Boolean = false): QueueNotice? {
+internal fun queueNotice(rows: List<QueueTask>, batchPaused: Boolean = false, batch: String = ""): QueueNotice? {
     val active = rows.filter { it.status.active }
     val running = active.firstOrNull { it.status == QueueStatus.RUNNING }
     val saving = active.firstOrNull { it.status == QueueStatus.SAVING }
@@ -33,7 +34,7 @@ internal fun queueNotice(rows: List<QueueTask>, batchPaused: Boolean = false): Q
     val percent = if (focus.status == QueueStatus.SAVING) 100
         else focus.measuredProgress?.let { (it * 100).toInt().coerceIn(0, 100) }
     return QueueNotice(focus.item.name, scene, percent, active.size, rows.count { it.status == QueueStatus.WAITING },
-        running?.stats?.speed.orEmpty(), running?.remaining.orEmpty(), running != null && !batchPaused, paused != null || batchPaused)
+        running?.stats?.speed.orEmpty(), running?.remaining.orEmpty(), running != null && !batchPaused, paused != null || batchPaused, batch)
 }
 
 internal fun notifyQueueResult(app: MobileApp, title: String, name: String, success: Boolean) {
@@ -63,7 +64,7 @@ class ProcessingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStart = startId
         val queue = app.queue
-        if (intent?.getStringExtra("batch") == queue.batch) when (intent.action) {
+        if (queue.batch.isNotEmpty() && intent?.data?.schemeSpecificPart == queue.batch) when (intent.action) {
             PAUSE -> queue.pauseAll()
             RESUME -> queue.resumeAll()
             STOP -> queue.cancelAll()
@@ -72,7 +73,7 @@ class ProcessingService : Service() {
         // here would temporarily remove the island (permanently for a no-op action).
         if (updates?.isActive == true) return START_NOT_STICKY
         HyperOsIsland.ensureChannels(this)
-        val initial = queueNotice(queue.tasks, queue.batchPaused)
+        val initial = queueNotice(queue.tasks, queue.batchPaused, queue.batch)
         // Even a task which finished between startForegroundService and this callback owes
         // Android an immediate foreground promotion before stopSelf.
         try {
@@ -83,6 +84,7 @@ class ProcessingService : Service() {
                 else -> startForeground(ID, notification)
             }
         } catch (e: Exception) {
+            queue.foregroundServiceFailed()
             app.log(e.message.orEmpty(), "error", "queue")
             app.toast(app.t("后台服务启动失败，请保持应用打开", "Background service unavailable. Keep the app open."))
             stopSelf(startId)
@@ -94,7 +96,11 @@ class ProcessingService : Service() {
                 val context = applicationContext
                 val colorOs = withContext(Dispatchers.IO) { ColorOsFluidCloud.isColorOs() }
                 var islandAllowed: Boolean? = null
-                snapshotFlow { queueNotice(queue.tasks, queue.batchPaused) to app.settings }.conflate().collect { (notice, settings) ->
+                // A new batch can look identical to the one just completed. Its controls
+                // still need fresh PendingIntents, even if the idle snapshot was conflated.
+                snapshotFlow {
+                    queueNotice(queue.tasks, queue.batchPaused, queue.batch) to app.settings
+                }.conflate().collect { (notice, settings) ->
                     if (notice == null) {
                         if (queue.activeCount == 0) finishService()
                         return@collect
@@ -104,6 +110,7 @@ class ProcessingService : Service() {
                     if (island && islandAllowed == null) {
                         islandAllowed = withContext(Dispatchers.IO) { HyperOsIsland.isIslandAvailable(context) }
                     }
+                    if (notice.batch != queue.batch) return@collect
                     runCatching { manager.notify(ID, notification(notice, island && islandAllowed == true)) }
                         .onFailure { app.log(it.message.orEmpty(), "warn", "queue") }
                     if (colorOs && settings.optBoolean("fluidCloudProgress") && notice.scene != "cancelling") {
@@ -164,9 +171,11 @@ class ProcessingService : Service() {
         if (value.pending > 0) add(value.pending.toString() + app.t(" 项等待", " queued"))
     }.joinToString(" · ")
 
-    private fun action(action: String, title: String): Notification.Action {
-        val intent = Intent(this, ProcessingService::class.java).setAction(action).putExtra("batch", app.queue.batch)
-        val pending = PendingIntent.getService(this, app.queue.batch.hashCode(), intent,
+    private fun action(batch: String, action: String, title: String): Notification.Action {
+        // Extras do not distinguish PendingIntents. Use the full batch ID instead of a hash.
+        val intent = Intent(this, ProcessingService::class.java).setAction(action)
+            .setData(Uri.fromParts("ffmpegpp", batch, null))
+        val pending = PendingIntent.getService(this, 0, intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return Notification.Action.Builder(null as Icon?, title, pending).build()
     }
@@ -186,9 +195,9 @@ class ProcessingService : Service() {
         val detail = detail(value)
         builder.setContentTitle(value.name).setContentText(listOfNotNull(label, number, detail.takeIf { it.isNotBlank() }).joinToString(" · "))
         if (value.percent != null || value.canPause) builder.setProgress(100, value.percent ?: 0, value.percent == null)
-        if (value.canPause) builder.addAction(action(PAUSE, app.t("全部暂停", "Pause all")))
-        if (value.canResume) builder.addAction(action(RESUME, app.t("全部继续", "Resume all")))
-        if (value.scene != "cancelling") builder.addAction(action(STOP, app.t("全部停止", "Stop all")))
+        if (value.canPause) builder.addAction(action(value.batch, PAUSE, app.t("全部暂停", "Pause all")))
+        if (value.canResume) builder.addAction(action(value.batch, RESUME, app.t("全部继续", "Resume all")))
+        if (value.scene != "cancelling") builder.addAction(action(value.batch, STOP, app.t("全部停止", "Stop all")))
         if (value.scene == "processing" || value.scene == "finalizing") {
             LiveUpdateNotifications.requestPromotion(builder, number ?: label)
         }

@@ -283,6 +283,18 @@ def main():
             until(lambda: state(pid) is None)
             print("actual FFmpeg pause/resume/re-pause/cancel uses same PID and reaps child", flush=True)
 
+            # Verify cancel-all against both a live child and an admitted queue
+            # entry. Neither cancellation may carry over to the next request.
+            count = len(records())
+            backend.send("stop-active", "plugin_analyze", request(tone))
+            pid = started(count)
+            backend.send("stop-queued", "plugin_analyze", request(queued))
+            require(backend.call("stop-all", "cancel")["success"], "cancel-all not admitted")
+            safe_failure(backend.response("stop-active"), "stop-active", "cancelled")
+            safe_failure(backend.response("stop-queued"), "stop-queued", "cancelled")
+            until(lambda: state(pid) is None)
+            require(len(records()) == count + 1, "cancelled queue request spawned FFmpeg")
+
             count = len(records())
             backend.send("deadline", "plugin_analyze", request(tone, timeout=900))
             pid = started(count)

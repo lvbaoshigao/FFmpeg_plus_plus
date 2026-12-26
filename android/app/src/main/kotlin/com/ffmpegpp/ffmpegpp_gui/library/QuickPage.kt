@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -157,7 +158,8 @@ fun QuickPage(app: MobileApp) {
         }
         return
     }
-    Column(Modifier.fillMaxSize().imePadding()) {
+    val glass = LocalStyle.current == Appearance.Glass
+    Column(Modifier.fillMaxSize().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         PageHeader(app.t("快捷配置", "Quick setup"), app.presetKind(edit.seed.kind) + " · " + edit.name, ::back) {
             if (edit.live) LiquidIconButton(enabled = enabled, onClick = { saveCopy = true }) {
                 Icon(Icons.Rounded.BookmarkAdd, app.t("另存到配置库", "Save a preset"))
@@ -167,8 +169,9 @@ fun QuickPage(app: MobileApp) {
             }
         }
         if (edit.saving) AppLinearProgressIndicator(Modifier.fillMaxWidth())
-        LazyColumn(Modifier.weight(1f), state = list, contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxWidth().weight(1f), state = list,
+            contentPadding = PaddingValues(if (glass) 12.dp else 16.dp),
+            verticalArrangement = Arrangement.spacedBy(if (glass) 8.dp else 12.dp)) {
             item("source") {
                 Panel {
                     if (!edit.live) {
@@ -194,12 +197,14 @@ fun QuickPage(app: MobileApp) {
             itemsIndexed(nodes, key = { i, node -> "step:" + node.editorId + ":" + i }) { i, node ->
                 val label = pipe.spec(node)?.let { app.t(it.zh, it.en) } ?: node.editorType
                 val custom = node.editorParams.presetText("node_name")
-                Panel {
+                @Composable fun Step() {
                     SettingRow((i + 1).toString() + ". " + custom.ifBlank { label },
                         if (custom.isBlank()) null else label, { selected = i }) {
-                        Icon(Icons.Rounded.Tune, app.t("参数", "Parameters"), tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Rounded.Tune, app.t("参数", "Parameters"), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                }
+                @Composable fun Actions() {
+                    Row {
                         fun move(delta: Int) {
                             edit.nodes = nodes.toMutableList().apply { add(i + delta, removeAt(i)) }
                             edit.changed()
@@ -215,10 +220,30 @@ fun QuickPage(app: MobileApp) {
                         }) { Icon(Icons.Rounded.DeleteOutline, app.t("移除", "Remove") + " " + label) }
                     }
                 }
+                Panel(contentPadding = if (glass) PaddingValues(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp) else PaddingValues(16.dp)) {
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val labelWidth = with(LocalDensity.current) { MaterialTheme.typography.bodyLarge.fontSize.toDp() * 7 }
+                        if (glass && maxWidth >= 176.dp + labelWidth) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.weight(1f)) { Step() }
+                                Actions()
+                            }
+                        } else {
+                            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                                Step()
+                                Actions()
+                            }
+                        }
+                    }
+                }
             }
             item("add") {
-                LiquidPrimaryButton({ catalog = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !edit.saving) {
-                    Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(8.dp)); Text(app.t("添加处理节点", "Add processing step"))
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    LiquidPrimaryButton({ catalog = true }, if (glass) Modifier else Modifier.fillMaxWidth(), enabled = !edit.saving) {
+                        Icon(Icons.Rounded.Add, null, Modifier.size(20.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(app.t("添加处理节点", "Add processing step"))
+                    }
                 }
             }
             item("output") { Panel {

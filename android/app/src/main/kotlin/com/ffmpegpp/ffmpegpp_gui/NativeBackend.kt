@@ -95,7 +95,15 @@ class NativeBackend internal constructor(
             val status = bridge.send(payload)
             if (status != 0) {
                 // A rejection may already have a correlated error in the queue.
-                drain(bridge, 4096)
+                try {
+                    drain(bridge, 4096)
+                } catch (failure: Throwable) {
+                    // The inline drain can consume the only overflow marker before the
+                    // poller sees it. Release every waiter, including untimed encodes.
+                    // Initialization has its own failure handler for set_paths.
+                    if (started.isCompleted) fail(failure)
+                    throw failure
+                }
                 if (pending.remove(id) != null) throw IOException("$action rejected ($status)")
             }
             if (poller?.isActive != true && pending.isNotEmpty()) {

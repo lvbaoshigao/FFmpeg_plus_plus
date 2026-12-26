@@ -59,7 +59,7 @@ private fun themeColors(style: Appearance, dark: Boolean): ColorScheme {
         primary = if (miuix) Color(0xFF8EB8FF) else Color(0xFF91BFFF),
         onPrimary = Color(0xFF09295B), primaryContainer = Color(0xFF243F70),
         onPrimaryContainer = Color(0xFFE3EDFF), secondary = Color(0xFF89D7DA),
-        onSecondary = Color(0xFF00373B), background = if (miuix) Color.Black else Color(0xFF0D1422),
+        onSecondary = Color(0xFF00373B), background = if (miuix) Color.Black else Color(0xFF0B101C),
         surface = if (miuix) Color(0xFF19191B) else Color(0xFF192235),
         surfaceContainer = Color(0xFF232C3F), surfaceVariant = Color(0xFF2D3547),
         onSurfaceVariant = Color(0xFFC4CDDF), outlineVariant = Color(0xFF424D61),
@@ -68,7 +68,7 @@ private fun themeColors(style: Appearance, dark: Boolean): ColorScheme {
         primary = if (miuix) Color(0xFF0060D3) else Color(0xFF0958CC),
         onPrimary = Color.White, primaryContainer = Color(0xFFDCE8FF),
         onPrimaryContainer = Color(0xFF0C3474), secondary = Color(0xFF05666C),
-        onSecondary = Color.White, background = if (miuix) Color(0xFFF4F4F6) else Color(0xFFF2F6FF),
+        onSecondary = Color.White, background = if (miuix) Color(0xFFF4F4F6) else Color(0xFFF4F6FC),
         surface = Color.White, surfaceContainer = Color(0xFFF3F6FC),
         surfaceVariant = Color(0xFFE5ECF6), onSurfaceVariant = Color(0xFF3D4E67),
         outlineVariant = Color(0xFFC7D1E2), onSurface = Color(0xFF13213A), onBackground = Color(0xFF13213A),
@@ -212,7 +212,7 @@ internal fun WorkspaceBackdrop(app: MobileApp, modifier: Modifier = Modifier) {
     val glass = LocalStyle.current == Appearance.Glass
     val background = if (gradient || glass) {
         val accent = if (gradient) Color(end.toInt()).copy(alpha = 1f) else colors.secondary
-        Modifier.background(Brush.linearGradient(listOf(lerp(colors.background, colors.primary, .09f),
+        Modifier.background(Brush.linearGradient(listOf(lerp(colors.background, colors.primary, if (gradient) .09f else .055f),
             colors.background, lerp(colors.background, accent, if (gradient) .20f else .12f))))
     } else Modifier.background(colors.background)
     val reflections = if (glass && !gradient && path.isBlank()) Modifier.glassWallpaper(colors) else Modifier
@@ -238,28 +238,46 @@ private fun Modifier.glassWallpaper(colors: ColorScheme) = drawWithCache {
         listOf(tint.copy(alpha = alpha), tint.copy(alpha = 0f)),
         center = Offset(w * x, h * y), radius = size.minDimension.coerceAtLeast(1f) * .87f,
     )
-    val dawn = glow(cyan, .97f, .06f, if (dark) .13f else .23f)
-    val dusk = glow(violet, .03f, .28f, if (dark) .15f else .16f)
+    val dawn = glow(cyan, .92f, .01f, if (dark) .19f else .28f)
+    val dusk = glow(violet, .04f, .25f, if (dark) .11f else .10f)
     val reflection = glow(azure, .68f, .98f, if (dark) .34f else .27f)
-    // Keep the top of the folded bands low so the centre remains a quiet reading area.
+    // Short, translucent folds cross the controls at the edges. The centre
+    // stays quiet so filenames, status labels and graphs remain legible.
+    val top = Path().apply {
+        moveTo(.43f*w, -.02f*h)
+        cubicTo(.71f*w, .01f*h, .73f*w, .16f*h, 1.1f*w, .075f*h)
+        lineTo(1.1f*w, -.02f*h); close()
+    }
+    val topFill = Brush.linearGradient(listOf(
+        violet.copy(alpha = .40f), azure.copy(alpha = .45f), cyan.copy(alpha = .08f),
+    ), Offset(.59f*w, -.03f*h), Offset(.84f*w, .095f*h))
+    val glint = Path().apply {
+        moveTo(.63f*w, -.02f*h)
+        cubicTo(.77f*w, .018f*h, .81f*w, .118f*h, 1.1f*w, .072f*h)
+        lineTo(1.1f*w, -.02f*h); close()
+    }
+    val glintFill = Brush.linearGradient(listOf(Color.White.copy(alpha = if (dark) .05f else .46f),
+        cyan.copy(alpha = .11f), azure.copy(alpha = .34f)), Offset(.73f*w, .08f*h), Offset(.92f*w, -.04f*h))
     val back = Path().apply {
         moveTo(0f, h * .71f)
-        cubicTo(.38f*w, .67f*h, .56f*w, .99f*h, w, .83f*h)
+        cubicTo(.38f*w, .73f*h, .52f*w, 1.07f*h, w, .91f*h)
         lineTo(w, h); lineTo(0f, h); close()
     }
     val front = Path().apply {
-        moveTo(0f, .95f*h)
-        cubicTo(.29f*w, 1.02f*h, .52f*w, .77f*h, w, .72f*h)
+        moveTo(0f, .97f*h)
+        cubicTo(.42f*w, 1.03f*h, .59f*w, .73f*h, w, .72f*h)
         lineTo(w, h); lineTo(0f, h); close()
     }
-    val backFill = Brush.linearGradient(listOf(violet.copy(alpha = .31f), azure.copy(alpha = .08f),
-        cyan.copy(alpha = .38f)), Offset(0f, .72f*h), Offset(w, h))
-    val frontFill = Brush.linearGradient(listOf(azure.copy(alpha = .47f), violet.copy(alpha = .21f),
-        cyan.copy(alpha = .43f)), Offset(0f, h), Offset(w, .8f*h))
+    val backFill = Brush.linearGradient(listOf(violet.copy(alpha = .40f), azure.copy(alpha = .15f),
+        cyan.copy(alpha = .49f)), Offset(0f, .72f*h), Offset(w, h))
+    val frontFill = Brush.linearGradient(listOf(azure.copy(alpha = .64f), violet.copy(alpha = .30f),
+        cyan.copy(alpha = .57f)), Offset(0f, h), Offset(w, .8f*h))
     val edge = Color.White.copy(alpha = if (dark) .18f else .52f)
     val stroke = androidx.compose.ui.graphics.drawscope.Stroke(.8.dp.toPx())
     onDrawBehind {
         drawRect(dawn); drawRect(dusk); drawRect(reflection)
+        drawPath(top, topFill); drawPath(top, edge, style = stroke)
+        drawPath(glint, glintFill); drawPath(glint, edge, style = stroke)
         drawPath(back, backFill); drawPath(back, edge, style = stroke)
         drawPath(front, frontFill); drawPath(front, edge, style = stroke)
     }

@@ -1,5 +1,12 @@
 package com.ffmpegpp.ffmpegpp_gui
 
+import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -132,6 +139,97 @@ class QueueModelTest {
         assertEquals(second, ids.current())
         ids.clear()
         assertNull(ids.current())
+    }
+
+    @Test fun pluginCheckpointsWaitForPauseAcknowledgementAndStayWithTheOwningRun() = runBlocking {
+        val owner = QueuePauseGate()
+        val other = QueuePauseGate()
+        val pendingPause = CompletableDeferred<Unit>()
+        var advanced = false
+        val plugin = launch(start = CoroutineStart.UNDISPATCHED) {
+            owner.checkpoint(pendingPause) {}
+            advanced = true
+        }
+        assertTrue(owner.waiting)
+        owner.pause()
+        pendingPause.complete(Unit)
+        yield()
+        other.checkpoint(null) {}
+        other.resume()
+        assertFalse(advanced)
+        owner.resume()
+        plugin.join()
+        assertTrue(advanced)
+        assertFalse(owner.waiting)
+    }
+
+    @Test fun pluginMediaCopyPausesBetweenChunksWithoutAnActiveNativeRequest() = runBlocking {
+        val gate = QueuePauseGate()
+        val source = ByteArray(800_000) { it.toByte() }
+        val destination = ByteArrayOutputStream()
+        var requested = false
+        var nativeSignals = 0
+        suspend fun signal() = gate.signalIfNeeded { nativeSignals++; false }
+        val copy = launch(start = CoroutineStart.UNDISPATCHED) {
+            copyPluginMedia(source.inputStream(), destination) { copying ->
+                if (!requested && destination.size() > 0) {
+                    requested = true
+                    if (signal()) gate.pause()
+                }
+                gate.checkpoint(null, copying) {}
+            }
+            gate.checkpoint(null) {}
+        }
+        assertTrue(gate.waiting)
+        val stoppedAt = destination.size()
+        assertTrue(stoppedAt in 1 until source.size)
+        yield()
+        assertEquals(stoppedAt, destination.size())
+        assertTrue(signal())
+        gate.resume()
+        copy.join()
+        assertArrayEquals(source, destination.toByteArray())
+        assertEquals(0, nativeSignals)
+        // A following transcode needs a real acknowledgement again.
+        assertFalse(signal())
+        assertEquals(1, nativeSignals)
+    }
+
+    @Test fun failedPluginCopyDoesNotHideNativeControlFailuresOnRetry() = runBlocking {
+        val gate = QueuePauseGate()
+        gate.checkpoint(null, copying = true) {}
+        gate.reset()
+        assertFalse(gate.signalIfNeeded { false })
+        val failure = IllegalStateException("Native control failed")
+        assertSame(failure, runCatching { gate.signalIfNeeded { throw failure } }.exceptionOrNull())
+    }
+
+    @Test fun cancellingAPausedPluginNeverStartsItsNextOperation() = runBlocking {
+        val gate = QueuePauseGate()
+        var cancelled = false
+        gate.pause()
+        val plugin = launch(start = CoroutineStart.UNDISPATCHED) {
+            gate.checkpoint(null) { if (cancelled) throw CancellationException("Stopped") }
+            fail("Cancelled plugin advanced")
+        }
+        cancelled = true
+        gate.resume()
+        plugin.join()
+        assertTrue(plugin.isCancelled)
+        assertFalse(gate.waiting)
+    }
+
+    @Test fun completedBatchExpiresItsControlsEvenBeforeTheNextBatchStarts() {
+        val gate = ForegroundServiceRequestGate()
+        assertTrue(gate.begin())
+        val first = gate.batch
+        assertTrue(first.isNotEmpty())
+        assertFalse(gate.begin())
+        assertEquals(first, gate.batch)
+        gate.reset()
+        assertTrue(gate.batch.isEmpty())
+        assertTrue(gate.begin())
+        assertNotEquals(first, gate.batch)
     }
 
     @Test fun failedForegroundServiceStartCanBeRetriedForTheNextQueueItem() {

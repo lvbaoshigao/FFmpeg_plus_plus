@@ -34,7 +34,7 @@ internal fun QueueDetails(app: MobileApp, task: QueueTask, back: () -> Unit, sta
     var folder by rememberSaveable { mutableStateOf<String?>(null) }
     var exportPath by rememberSaveable { mutableStateOf("") }
     var exportName by rememberSaveable { mutableStateOf("") }
-    var exportBytes by rememberSaveable { mutableStateOf(0L) }
+    var exportBytes by rememberSaveable { mutableLongStateOf(0L) }
     var exporting by remember { mutableStateOf(false) }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val uri = result.data?.data?.takeIf { result.resultCode == Activity.RESULT_OK }
@@ -86,7 +86,7 @@ internal fun QueueDetails(app: MobileApp, task: QueueTask, back: () -> Unit, sta
         Column(Modifier.fillMaxSize()) {
             PageHeader(selected.name, queueSize(selected.bytes), { folder = null })
             if (exporting || children == null && error.isBlank()) AppLinearProgressIndicator(Modifier.fillMaxWidth())
-            LazyColumn(contentPadding = workspaceListPadding(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(contentPadding = workspaceListPadding(horizontal = 12.dp, top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (error.isNotBlank()) item { Text(error, color = MaterialTheme.colorScheme.error) }
                 if (children?.isEmpty() == true) item { Text(app.t("目录为空", "Folder is empty")) }
                 items(children.orEmpty(), key = { it.location }) { file ->
@@ -102,11 +102,11 @@ internal fun QueueDetails(app: MobileApp, task: QueueTask, back: () -> Unit, sta
     Column(Modifier.fillMaxSize()) {
         PageHeader(app.t("任务详情", "Task details"), task.item.name, back)
         if (exporting) AppLinearProgressIndicator(Modifier.fillMaxWidth())
-        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = workspaceListPadding(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = workspaceListPadding(horizontal = 12.dp, top = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item("summary") {
                 Panel {
-                    Text(task.item.name, style = MaterialTheme.typography.titleLarge)
+                    SelectionContainer { Text(task.item.name, style = MaterialTheme.typography.titleMedium) }
                     Text(task.label(app), style = MaterialTheme.typography.titleMedium,
                         color = if (task.status == QueueStatus.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
                     QueueProgress(app, task)
@@ -128,9 +128,8 @@ internal fun QueueDetails(app: MobileApp, task: QueueTask, back: () -> Unit, sta
                 }
             }
             item("sections") {
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for ((id, label) in sections) AppFilterChip(selected = section == id, onClick = { section = id },
-                        modifier = Modifier.heightIn(min = 48.dp), label = { Text(label) })
+                AppSegments(sections.map { it.second }, sections.indexOfFirst { it.first == section }.coerceAtLeast(0)) {
+                    section = sections[it].first
                 }
             }
             when (section) {

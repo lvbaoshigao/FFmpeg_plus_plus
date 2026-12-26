@@ -63,25 +63,27 @@ fun SettingsPage(app: MobileApp) {
         }
     }
     BackHandler(enabled = page != null || search.isNotEmpty(), onBack = ::back)
+    val glass = LocalStyle.current == Appearance.Glass
+    val margin = if (glass) 12.dp else 16.dp
     Column(Modifier.fillMaxSize().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         if (page != null) {
             PageHeader(app.t(page.zh, page.en), onBack = ::back)
             key(page.id) {
-                LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxWidth().weight(1f), contentPadding = workspaceListPadding(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxWidth().weight(1f),
+                    contentPadding = workspaceListPadding(horizontal = margin, top = if (glass) 6.dp else margin, bottom = margin)) {
                     item(page.id) {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { SettingsDetail(app, page.id) }
+                        Column(verticalArrangement = Arrangement.spacedBy(if (glass) 8.dp else 12.dp)) { SettingsDetail(app, page.id) }
                     }
                 }
             }
         } else {
             PageHeader(app.t("设置", "Settings"))
             val colors = MaterialTheme.colorScheme
-            val glass = LocalStyle.current == Appearance.Glass
+            val groupPadding = if (glass) PaddingValues(horizontal = 14.dp, vertical = 6.dp) else PaddingValues(16.dp)
             AppTextField(search, { value ->
                 search = value.take(128)
                 results.requestScrollToItem(0)
-            }, modifier = Modifier.widthIn(max = 800.dp).fillMaxWidth().padding(horizontal = 16.dp),
+            }, modifier = Modifier.widthIn(max = 800.dp).fillMaxWidth().padding(horizontal = margin),
                 shape = MaterialTheme.shapes.medium, singleLine = true,
                 label = { Text(app.t("搜索设置", "Search settings")) },
                 leadingIcon = { Icon(Icons.Rounded.Search, null) },
@@ -89,23 +91,25 @@ fun SettingsPage(app: MobileApp) {
                     Icon(Icons.Rounded.Close, app.t("清除搜索", "Clear search"))
                 } }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }))
-            Spacer(Modifier.height(8.dp))
+            if (!glass) Spacer(Modifier.height(8.dp))
             LazyColumn(Modifier.widthIn(max = 800.dp).fillMaxWidth().weight(1f),
-                state = if (query.empty) list else results, contentPadding = workspaceListPadding(),
+                state = if (query.empty) list else results, contentPadding = workspaceListPadding(horizontal = margin),
                 verticalArrangement = Arrangement.spacedBy(if (LocalStyle.current == Appearance.Miuix) 28.dp else 16.dp)) {
                 if (query.empty) {
                     items(SettingsGroup.entries, key = { it.name }) { group ->
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(app.t(group.zh, group.en), Modifier.padding(horizontal = 8.dp).semantics { heading() },
                                 color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
-                            Panel {
+                            Panel(contentPadding = groupPadding) {
                                 val miuix = LocalStyle.current == Appearance.Miuix
-                                settingDestinations.filter { it.group == group }.forEachIndexed { index, entry ->
-                                    if (index != 0 && !miuix) HorizontalDivider(
-                                        modifier = if (glass) Modifier.padding(start = 48.dp) else Modifier,
-                                        color = colors.outlineVariant,
-                                    )
-                                    DestinationRow(app, entry, query, null) { open(entry.id) }
+                                Column(verticalArrangement = Arrangement.spacedBy(if (glass) 0.dp else 8.dp)) {
+                                    settingDestinations.filter { it.group == group }.forEachIndexed { index, entry ->
+                                        if (index != 0 && !miuix) HorizontalDivider(
+                                            modifier = if (glass) Modifier.padding(start = 44.dp) else Modifier,
+                                            color = if (glass) colors.outlineVariant.copy(alpha = .65f) else colors.outlineVariant,
+                                        )
+                                        DestinationRow(app, entry, query, null) { open(entry.id) }
+                                    }
                                 }
                             }
                         }
@@ -118,7 +122,7 @@ fun SettingsPage(app: MobileApp) {
                     }
                     items(matches, key = { it.id }) { match ->
                         val entry = settingDestinations.first { it.id == match.id }
-                        Panel { DestinationRow(app, entry, query, match) { open(match.id) } }
+                        Panel(contentPadding = groupPadding) { DestinationRow(app, entry, query, match) { open(match.id) } }
                     }
                     if (matches.isEmpty()) item {
                         TextButton(onClick = { search = "" }) { Text(app.t("清除搜索", "Clear search")) }
@@ -163,15 +167,16 @@ private fun DestinationRow(app: MobileApp, entry: SettingDestination, query: Set
         append(text)
         if (match != null) for (range in query.highlights(text)) addStyle(mark, range.first, range.last + 1)
     }
+    val glass = LocalStyle.current == Appearance.Glass
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).settingAction(open).padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (LocalStyle.current == Appearance.Glass) {
-            Box(Modifier.size(36.dp).background(colors.primaryContainer, MaterialTheme.shapes.small),
+        if (glass) {
+            Box(Modifier.size(32.dp).background(colors.primary.copy(alpha = .10f), MaterialTheme.shapes.small),
                 contentAlignment = Alignment.Center) {
-                Icon(icon, null, Modifier.size(20.dp), tint = colors.onPrimaryContainer)
+                Icon(icon, null, Modifier.size(19.dp), tint = colors.primary)
             }
         } else Icon(icon, null, tint = colors.primary)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (glass) 1.dp else 4.dp)) {
             if (match != null) Text(highlight(app.t(entry.group.zh, entry.group.en)),
                 style = MaterialTheme.typography.labelMedium, color = colors.primary)
             Text(highlight(app.t(entry.zh, entry.en)), style = MaterialTheme.typography.bodyLarge)

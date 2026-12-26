@@ -80,8 +80,9 @@ internal fun ProjectQueueProgress(app: MobileApp) {
             .clip(CircleShape).clickable(role = Role.Button) { open = true }
             .clearAndSetSemantics { contentDescription = label; stateDescription = description },
             contentAlignment = Alignment.Center) {
-            val pill = if (LocalStyle.current == Appearance.Glass) Modifier.glassPill(colors)
-                else Modifier.background(colors.primaryContainer, CircleShape)
+            // The toolbar already provides a lens and a rim. Only the activity
+            // ring and its label belong inside the shared control.
+            val pill = if (LocalHeaderAction.current) Modifier else Modifier.background(colors.primaryContainer, CircleShape)
                     .border(1.dp, colors.primary.copy(alpha = .42f), CircleShape)
             Row(pill.heightIn(min = 38.dp)
                 .padding(horizontal = if (compact) 9.dp else 12.dp, vertical = 6.dp),
@@ -113,9 +114,7 @@ internal fun ProjectQueueProgress(app: MobileApp) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(description, style = MaterialTheme.typography.titleMedium, color = colors.primary)
                         progress.percent?.let { percent ->
-                            LinearProgressIndicator(progress = { percent / 100f },
-                                modifier = Modifier.fillMaxWidth().height(6.dp),
-                                trackColor = colors.primary.copy(alpha = .13f), drawStopIndicator = {})
+                            AppLinearProgressIndicator(Modifier.fillMaxWidth().height(6.dp), progress = { percent / 100f })
                         }
                         val active = progress.active
                         val waiting = progress.waiting

@@ -285,7 +285,7 @@ fun ProjectPage(app: MobileApp) {
         }
         ProjectImportProgress(app)
         LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxWidth().weight(1f), state = listState,
-            contentPadding = workspaceListPadding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            contentPadding = workspaceListPadding(12.dp, top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (visibleIds.isEmpty()) item("empty") {
                 val noMatch = query.isNotEmpty()
                 MediaEmptyState(

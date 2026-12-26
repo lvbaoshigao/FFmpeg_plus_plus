@@ -1,6 +1,7 @@
 package com.ffmpegpp.ffmpegpp_gui
 
 import android.graphics.Bitmap
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -25,7 +26,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import com.kyant.backdrop.backdrops.layerBackdrop
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import org.json.JSONObject
@@ -208,9 +211,14 @@ private fun ProjectPicture(app: MobileApp, item: MediaItem) {
             var zoom by remember { mutableFloatStateOf(1f) }
             var offset by remember { mutableStateOf(Offset.Zero) }
             fun reset() { zoom = 1f; offset = Offset.Zero }
+            // The photo lives in a separate window. Sample its zoomed image
+            // directly, never the activity or the controls floating above it.
+            val capabilities = backdropCapabilities(Build.VERSION.SDK_INT, LocalView.current.isHardwareAccelerated)
+            val photo = if (LocalStyle.current == Appearance.Glass && capabilities.blur) rememberWorkspaceSource(capabilities) else null
             Surface(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize()) {
                     Image(bitmap.asImageBitmap(), item.name, Modifier.fillMaxSize()
+                        .then(if (photo == null) Modifier else Modifier.layerBackdrop(photo.layer))
                         .pointerInput(Unit) { detectTapGestures(onDoubleTap = { if (zoom > 1f) reset() else zoom = 2f }) }
                         .pointerInput(Unit) {
                             detectTransformGestures { _, pan, scale, _ ->
@@ -221,12 +229,14 @@ private fun ProjectPicture(app: MobileApp, item: MediaItem) {
                             }
                         }.graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = offset.x; translationY = offset.y },
                         contentScale = ContentScale.Fit)
-                    Row(Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(8.dp)) {
-                        LiquidIconButton(onClick = ::reset, tonal = true) { Icon(Icons.Outlined.ZoomOutMap, app.t("重置缩放", "Reset zoom")) }
-                        LiquidIconButton(onClick = { zoom = (zoom * 2).coerceAtMost(8f) }, enabled = zoom < 8f, tonal = true) {
-                            Icon(Icons.Outlined.ZoomIn, app.t("放大", "Zoom in"))
+                    CompositionLocalProvider(LocalGlassBackdrop provides photo) {
+                        HeaderCapsule(Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(8.dp), overMedia = true) {
+                            LiquidIconButton(onClick = ::reset, tonal = true) { Icon(Icons.Outlined.ZoomOutMap, app.t("重置缩放", "Reset zoom")) }
+                            LiquidIconButton(onClick = { zoom = (zoom * 2).coerceAtMost(8f) }, enabled = zoom < 8f, tonal = true) {
+                                Icon(Icons.Outlined.ZoomIn, app.t("放大", "Zoom in"))
+                            }
+                            LiquidIconButton(onClick = { expanded = false }, tonal = true) { Icon(Icons.Outlined.Close, app.t("关闭", "Close")) }
                         }
-                        LiquidIconButton(onClick = { expanded = false }, tonal = true) { Icon(Icons.Outlined.Close, app.t("关闭", "Close")) }
                     }
                 }
             }

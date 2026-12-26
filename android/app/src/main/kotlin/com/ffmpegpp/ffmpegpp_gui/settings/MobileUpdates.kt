@@ -232,7 +232,7 @@ fun UpdatePrompt(app: MobileApp) {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (checking || progress != null && progress < 0f) AppLinearProgressIndicator(Modifier.fillMaxWidth())
             if (progress != null && progress >= 0f) {
-                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                AppLinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                 Text(app.t("已下载", "Downloaded") + " " + (progress * 100).toInt() + "%")
             }
             if (Updates.error.isNotEmpty()) Text(Updates.error, color = MaterialTheme.colorScheme.error)

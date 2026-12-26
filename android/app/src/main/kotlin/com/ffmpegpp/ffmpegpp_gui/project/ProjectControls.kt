@@ -114,7 +114,7 @@ internal fun ProjectListRow(
             onLongClickLabel = selectLabel,
             onLongClick = toggle,
             onClick = if (selecting) toggle else open
-        )) {
+        ), contentPadding = PaddingValues(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 6.dp)) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val compact = maxWidth < 340.dp
             val stacked = maxWidth < 260.dp || (compact && LocalDensity.current.fontScale > 1.3f)
@@ -139,7 +139,7 @@ internal fun ProjectListRow(
                             }
                         }
                     } else {
-                        ProjectThumbnail(app, item, Modifier.size(width = if (compact) 68.dp else 96.dp, height = 64.dp))
+                        ProjectThumbnail(app, item, Modifier.size(width = if (compact) 58.dp else 84.dp, height = 54.dp))
                     }
                     if (stacked) Spacer(Modifier.weight(1f)) else details(Modifier.weight(1f))
                     if (selecting) SelectionMark(checked)

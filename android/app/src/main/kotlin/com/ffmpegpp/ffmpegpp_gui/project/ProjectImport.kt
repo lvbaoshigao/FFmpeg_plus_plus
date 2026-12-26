@@ -29,11 +29,14 @@ internal object ProjectImports {
 
 fun importMedia(app: MobileApp, uris: List<Uri>) = importProjectFiles(app, uris, null)
 
-private fun ContentResolver.displayName(uri: Uri): String? = runCatching {
+// A provider may permit streaming a document but omit or reject DISPLAY_NAME.
+// Keep a failed metadata lookup local to that file in multi-share imports.
+internal fun ContentResolver.importDisplayName(uri: Uri): String? = importDisplayName(uri.lastPathSegment) {
     query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-        if (cursor.moveToFirst()) cursor.getString(0) else null
-    }?.substringAfterLast('/')?.substringAfterLast('\\')?.trim()?.takeIf { it.isNotEmpty() }
-}.getOrNull()
+        val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+        if (column >= 0 && cursor.moveToFirst()) cursor.getString(column) else null
+    }
+}
 
 internal fun importProjectFolder(app: MobileApp, tree: Uri) {
     app.runJob {
@@ -56,7 +59,7 @@ internal fun importProjectFolder(app: MobileApp, tree: Uri) {
                     found.add(file to DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(0)))
                 }
             }
-            resolver.displayName(folderUri) to found.sortedBy { it.first.lowercase() }.map { it.second }
+            resolver.importDisplayName(folderUri) to found.sortedBy { it.first.lowercase() }.map { it.second }
         }
         if (files.isEmpty()) {
             app.toast(app.t("文件夹内未找到可用媒体", "No media found in this folder"))
@@ -82,10 +85,10 @@ internal fun importProjectFiles(app: MobileApp, uris: List<Uri>, containerId: St
                 try {
                     val (name, mime) = withContext(Dispatchers.IO) {
                         val resolver = app.context.contentResolver
-                        resolver.displayName(uri) to runCatching { resolver.getType(uri) }.getOrNull()
+                        resolver.importDisplayName(uri) to runCatching { resolver.getType(uri) }.getOrNull()
                     }
                     fileName = name
-                    val file = app.importFile(uri, MEDIA_FOLDER)
+                    val file = app.importFile(uri, MEDIA_FOLDER, name)
                     copies.add(file)
                     val size = withContext(Dispatchers.IO) { file.length() }
                     require(size > 0) { app.t("空文件", "Empty file") }
@@ -229,6 +232,10 @@ internal fun removeProjectItems(app: MobileApp, ids: Set<String>, groups: Set<St
 
 /** Queue history may still support retries. Sweep protected copies only when the user asks later. */
 internal fun cleanProjectCopies(app: MobileApp) {
+    if (!app.projectReferencesReadable) {
+        app.toast(app.t("无法读取项目或容器记录，已保留所有副本", "Project or containers unavailable. All copies have been kept."))
+        return
+    }
     app.runJob {
         if (ProjectImports.pending > 0) {
             app.toast(app.t("请在导入结束后清理", "Wait for imports to finish before cleaning up"))
@@ -242,12 +249,17 @@ internal fun cleanProjectCopies(app: MobileApp) {
 }
 
 private suspend fun discardProjectFiles(app: MobileApp, files: List<File>): Int {
-    val retained = app.media.mapTo(mutableSetOf()) { it.path }
+    if (!app.projectReferencesReadable) return 0
+    val media = app.media.toList()
+    val retained = media.mapTo(mutableSetOf()) { it.path }
     val candidates = files.distinct().filter { it.path !in retained && !app.queue.isInputInUse(it.path) }
+    if (candidates.isEmpty()) return 0
+    val settings = app.settings
     return withContext(Dispatchers.IO) {
+        val referenced = projectReferencedPaths(media, settings)
         val root = File(app.context.filesDir.canonicalFile, MEDIA_FOLDER)
         candidates.count { file ->
-            runCatching { projectOwnedFile(root, file) && file.delete() }.getOrDefault(false)
+            file.path !in referenced && runCatching { projectOwnedFile(root, file) && file.delete() }.getOrDefault(false)
         }
     }
 }

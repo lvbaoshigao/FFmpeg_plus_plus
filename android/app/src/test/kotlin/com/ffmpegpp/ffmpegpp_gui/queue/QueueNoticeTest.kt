@@ -20,6 +20,14 @@ class QueueNoticeTest {
         assertFalse(queueNotice(listOf(running), batchPaused = true)!!.canPause)
     }
 
+    @Test fun sameFileInANewBatchRefreshesTheNotificationActions() {
+        val rows = listOf(task(QueueStatus.RUNNING))
+        val first = queueNotice(rows, batch = "first")!!
+        val next = queueNotice(rows, batch = "second")!!
+        assertNotEquals(first, next)
+        assertEquals(first.copy(batch = next.batch), next)
+    }
+
     @Test fun foregroundFocusPrefersActiveWorkAndDisappearsWhenNoWorkersRemain() {
         val waiting = task(QueueStatus.WAITING)
         val finished = task(QueueStatus.DONE)

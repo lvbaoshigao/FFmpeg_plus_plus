@@ -1,20 +1,34 @@
 package com.ffmpegpp.ffmpegpp_gui
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FileOpen
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
@@ -31,34 +45,88 @@ internal fun LibraryPreset.summary(app: MobileApp): String {
 }
 
 @Composable
-private fun PresetActions(
+private fun PresetTabs(app: MobileApp, entries: List<LibraryPreset>, quickTab: Boolean, select: (Boolean) -> Unit) {
+    val quickCount = remember(entries) { entries.count { it.quick } }
+    val graphs = app.t("节点配置", "Graphs") + " (" + (entries.size - quickCount) + ")"
+    val quick = app.t("快捷配置", "Quick") + " ($quickCount)"
+    AppSegments(listOf(graphs, quick), if (quickTab) 1 else 0) { select(it == 1) }
+}
+
+@Composable
+private fun PresetRow(
     app: MobileApp,
     entry: LibraryPreset,
-    compact: Boolean,
-    actionsOnLeft: Boolean,
-    onEditOrPreview: () -> Unit,
-    onApplyOrConvert: (() -> Unit)?,
+    edit: () -> Unit,
+    show: (LibraryAction) -> Unit,
 ) {
-    val secondaryText = if (entry.editable) app.t("编辑", "Edit") else app.t("预览", "Preview")
-    val primaryText = if (entry.editable) app.t("应用", "Apply") else app.t("转换", "Convert")
-    if (compact) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            LiquidSecondaryButton(onEditOrPreview, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(secondaryText, maxLines = 1)
-            }
-            if (onApplyOrConvert != null) LiquidActionButton(
-                onApplyOrConvert, Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            ) { Text(primaryText, maxLines = 1) }
+    val left = app.settings.optString("mobileBottomActionSide", "right") == "left"
+    val actionsFirst = left != (LocalLayoutDirection.current == LayoutDirection.Rtl)
+    val preview = app.t("预览", "Preview")
+    val colors = MaterialTheme.colorScheme
+    var menu by remember { mutableStateOf(false) }
+    fun open(action: LibraryAction) { menu = false; show(action) }
+
+    @Composable fun Summary(modifier: Modifier) {
+        Column(modifier.heightIn(min = 48.dp).clickable(onClickLabel = preview) { open(LibraryAction.PREVIEW) }
+            .padding(horizontal = 8.dp), verticalArrangement = Arrangement.Center) {
+            Text(entry.name.ifBlank { app.t("未命名配置", "Untitled preset") }, style = MaterialTheme.typography.titleMedium,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(entry.summary(app), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            if (entry.description.isNotBlank()) Text(entry.description, style = MaterialTheme.typography.bodySmall,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant)
         }
-    } else {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp,
-            if (actionsOnLeft) Alignment.Start else Alignment.End)) {
-            LiquidSecondaryButton(onEditOrPreview, Modifier.heightIn(min = 48.dp)) {
-                Text(secondaryText, maxLines = 1)
+    }
+    @Composable fun Actions() {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            LiquidIconButton(onClick = { if (entry.editable) edit() else open(LibraryAction.PREVIEW) }) {
+                if (entry.editable) Icon(Icons.Outlined.Edit, app.t("编辑", "Edit"), Modifier.size(20.dp))
+                else Icon(Icons.Outlined.Visibility, preview, Modifier.size(20.dp))
             }
-            if (onApplyOrConvert != null) LiquidActionButton(
-                onApplyOrConvert, Modifier.heightIn(min = 48.dp),
-            ) { Text(primaryText, maxLines = 1) }
+            if (!entry.protectedGraph) TextButton(
+                onClick = { open(if (entry.editable) LibraryAction.APPLY else LibraryAction.CONVERT) },
+                contentPadding = PaddingValues(horizontal = 4.dp), modifier = Modifier.widthIn(max = 116.dp).heightIn(min = 48.dp),
+            ) {
+                Text(if (entry.editable) app.t("应用", "Apply") else app.t("转换", "Convert"), style = MaterialTheme.typography.titleSmall)
+            }
+            Box {
+                LiquidIconButton({ menu = true }) {
+                    Icon(Icons.Rounded.MoreHoriz, app.t("更多操作", "More actions"), Modifier.size(20.dp))
+                }
+                GlassDropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem({ Text(preview) }, { open(LibraryAction.PREVIEW) })
+                    if (entry.editable) DropdownMenuItem({ Text(app.t("名称与介绍", "Name and description")) }, { open(LibraryAction.EDIT) })
+                    DropdownMenuItem({ Text(app.t("创建副本", "Duplicate")) }, {
+                        menu = false
+                        app.runJob {
+                            val copy = app.library.store(entry.changed(entry.name + app.t(" (副本)", " (copy)"), asCopy = true))
+                            app.toast(app.t("已复制：", "Duplicated: ") + copy.name)
+                        }
+                    })
+                    if (!entry.quick && entry.editable) DropdownMenuItem({ Text(app.t("另存为快捷配置", "Save as quick preset")) },
+                        { open(LibraryAction.QUICK_COPY) })
+                    if (!entry.protectedGraph) DropdownMenuItem({ Text(app.t("导出", "Export")) }, { open(LibraryAction.EXPORT) })
+                    DropdownMenuItem({ Text(app.t("删除", "Delete"), color = MaterialTheme.colorScheme.error) }, { open(LibraryAction.DELETE) })
+                }
+            }
+        }
+    }
+    Panel(contentPadding = PaddingValues(horizontal = 6.dp, vertical = 9.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // Allow room for two icons, an action label and readable metadata. With large
+            // type move the action strip below the name, keeping the controls side by side.
+            val summaryWidth = with(LocalDensity.current) { MaterialTheme.typography.bodySmall.fontSize.toDp() * 10 }
+            if (maxWidth < 156.dp + summaryWidth) {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = if (actionsFirst) Alignment.Start else Alignment.End) {
+                    Summary(Modifier.fillMaxWidth())
+                    Actions()
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (actionsFirst) Actions()
+                    Summary(Modifier.weight(1f))
+                    if (!actionsFirst) Actions()
+                }
+            }
         }
     }
 }
@@ -70,6 +138,21 @@ fun LibraryPage(app: MobileApp) {
     val entries = library.snapshot.entries
     val tab = library.quickTab
     val search = library.search.trim()
+    val list = rememberLazyListState()
+    // Keep the query across destinations, but only focus a newly opened field.
+    var emptySearchOpen by remember { mutableStateOf(false) }
+    val searching = emptySearchOpen || library.search.isNotEmpty()
+    fun updateSearch(value: String) {
+        emptySearchOpen = value.isEmpty()
+        library.search = value
+        list.requestScrollToItem(0)
+    }
+    fun closeSearch() {
+        emptySearchOpen = false
+        library.search = ""
+        list.requestScrollToItem(0)
+    }
+    BackHandler(enabled = searching && app.route == "library", onBack = ::closeSearch)
     val visible = remember(entries, tab, search) { entries.filter { it.quick == tab &&
         (it.name.contains(search, true) || it.description.contains(search, true) || it.kind.contains(search, true)) } }
     var dialog by remember { mutableStateOf<LibraryDialog?>(null) }
@@ -90,36 +173,45 @@ fun LibraryPage(app: MobileApp) {
             else -> library.openTemplate(entry)
         }
     }
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         PageHeader(app.t("配置库", "Presets"), app.active?.let {
             if (app.selected.size > 1) app.t("已选择 ", "Selected: ") + app.selected.size else it.name
         }) {
+            if (entries.isNotEmpty() || searching) LiquidIconButton(onClick = {
+                if (searching) closeSearch() else emptySearchOpen = true
+            }) {
+                if (searching) Icon(Icons.Rounded.Close, app.t("关闭搜索", "Close search"))
+                else Icon(Icons.Rounded.Search, app.t("搜索名称或介绍", "Search presets"))
+            }
             LiquidIconButton(onClick = ::openPicker, enabled = !transfer.busy) {
-                Icon(Icons.Rounded.FileOpen, app.t("导入配置", "Import presets"))
+                Icon(Icons.Outlined.FileOpen, app.t("导入配置", "Import presets"))
             }
             LiquidIconButton(onClick = ::create, enabled = !library.loading) {
                 Icon(Icons.Rounded.Add, app.t("新建配置", "New preset"))
             }
         }
         if (library.loading || transfer.busy) AppLinearProgressIndicator(Modifier.fillMaxWidth())
-        LazyColumn(contentPadding = workspaceListPadding(top = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item("controls") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (quick in listOf(false, true)) {
-                        val name = if (quick) app.t("快捷配置", "Quick") else app.t("节点配置", "Graphs")
-                        AppFilterChip(tab == quick, { library.quickTab = quick }, {
-                            Text(name + " (" + entries.count { it.quick == quick } + ")")
-                        }, Modifier.weight(1f).heightIn(min = 48.dp))
+        if (searching) {
+            val focus = remember { FocusRequester() }
+            val manager = LocalFocusManager.current
+            AppTextField(library.search, ::updateSearch, Modifier.widthIn(max = 760.dp).fillMaxWidth()
+                .padding(horizontal = 12.dp).focusRequester(focus), singleLine = true,
+                label = { Text(app.t("搜索名称或介绍", "Search presets")) }, trailingIcon = {
+                    if (library.search.isNotEmpty()) LiquidIconButton({ updateSearch("") }) {
+                        Icon(Icons.Rounded.Clear, app.t("清除搜索", "Clear search"))
                     }
+                }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { manager.clearFocus() }))
+            LaunchedEffect(Unit) { if (emptySearchOpen) focus.requestFocus() }
+        }
+        LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxWidth().weight(1f), state = list,
+            contentPadding = workspaceListPadding(horizontal = 12.dp, top = 4.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item("controls") {
+                PresetTabs(app, entries, tab) { quick ->
+                    library.quickTab = quick
+                    list.requestScrollToItem(0)
                 }
-                if (entries.isNotEmpty() || search.isNotBlank()) AppTextField(library.search, { library.search = it },
-                    Modifier.fillMaxWidth(), singleLine = true, label = { Text(app.t("搜索名称或介绍", "Search presets")) },
-                    leadingIcon = { Icon(Icons.Rounded.Search, null) }, trailingIcon = {
-                        if (library.search.isNotEmpty()) LiquidIconButton({ library.search = "" }) {
-                            Icon(Icons.Rounded.Clear, app.t("清除搜索", "Clear search"))
-                        }
-                    })
             }
             val snapshot = library.snapshot
             if (snapshot.failure != null || snapshot.damaged > 0) item("warning") {
@@ -145,60 +237,17 @@ fun LibraryPage(app: MobileApp) {
                         else -> app.t("创建节点图，或导入 FPPX、JSON 配置。", "Build a graph or import an FPPX or JSON file.")
                     }, style = MaterialTheme.typography.titleMedium)
                     if (search.isBlank()) {
-                        LiquidActionButton(::create, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                            Text(if (tab) app.t("新建快捷配置", "New quick preset") else app.t("新建节点配置", "New graph"))
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            LiquidActionButton(::create, enabled = !library.loading) {
+                                Text(if (tab) app.t("新建快捷配置", "New quick preset") else app.t("新建节点配置", "New graph"))
+                            }
+                            TextButton(::openPicker, enabled = !transfer.busy) { Text(app.t("导入配置", "Import presets")) }
                         }
-                        LiquidOutlinedButton(::openPicker, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                            Text(app.t("导入配置", "Import presets"))
-                        }
-                    } else TextButton({ library.search = "" }) { Text(app.t("清除搜索", "Clear search")) }
+                    } else TextButton({ updateSearch("") }) { Text(app.t("清除搜索", "Clear search")) }
                 }
             }
             items(visible, key = { "entry:" + it.quick + it.id }) { entry ->
-                var menu by remember { mutableStateOf(false) }
-                fun show(action: LibraryAction) { menu = false; dialog = LibraryDialog(action, entry) }
-                Panel {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f).clickable { show(LibraryAction.PREVIEW) }.heightIn(min = 52.dp)) {
-                            Text(entry.name.ifBlank { app.t("未命名配置", "Untitled preset") }, style = MaterialTheme.typography.titleMedium,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(entry.summary(app), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
-                        }
-                        Box {
-                            LiquidIconButton({ menu = true }) { Icon(Icons.Rounded.MoreVert, app.t("更多操作", "More actions")) }
-                            GlassDropdownMenu(menu, { menu = false }) {
-                                DropdownMenuItem({ Text(app.t("预览", "Preview")) }, { show(LibraryAction.PREVIEW) })
-                                if (entry.editable) DropdownMenuItem({ Text(app.t("名称与介绍", "Name and description")) }, { show(LibraryAction.EDIT) })
-                                DropdownMenuItem({ Text(app.t("创建副本", "Duplicate")) }, {
-                                    menu = false
-                                    app.runJob {
-                                        val copy = library.store(entry.changed(entry.name + app.t(" (副本)", " (copy)"), asCopy = true))
-                                        app.toast(app.t("已复制：", "Duplicated: ") + copy.name)
-                                    }
-                                })
-                                if (!entry.quick && entry.editable) DropdownMenuItem({ Text(app.t("另存为快捷配置", "Save as quick preset")) },
-                                    { show(LibraryAction.QUICK_COPY) })
-                                if (!entry.protectedGraph) DropdownMenuItem({ Text(app.t("导出", "Export")) }, { show(LibraryAction.EXPORT) })
-                                DropdownMenuItem({ Text(app.t("删除", "Delete"), color = MaterialTheme.colorScheme.error) }, { show(LibraryAction.DELETE) })
-                            }
-                        }
-                    }
-                    if (entry.description.isNotBlank()) Text(entry.description, maxLines = 3, overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    val actionsOnLeft = app.settings.optString("mobileBottomActionSide", "right") == "left"
-                    BoxWithConstraints(Modifier.fillMaxWidth()) {
-                        PresetActions(
-                            app = app,
-                            entry = entry,
-                            compact = maxWidth < 360.dp,
-                            actionsOnLeft = actionsOnLeft,
-                            onEditOrPreview = { if (entry.editable) edit(entry) else show(LibraryAction.PREVIEW) },
-                            onApplyOrConvert = if (entry.protectedGraph) null else {
-                                { show(if (entry.editable) LibraryAction.APPLY else LibraryAction.CONVERT) }
-                            },
-                        )
-                    }
-                }
+                PresetRow(app, entry, edit = { edit(entry) }) { dialog = LibraryDialog(it, entry) }
             }
             if (entries.isNotEmpty()) item("reload") {
                 TextButton(library::reload, Modifier.fillMaxWidth(), enabled = !library.loading) { Text(app.t("重新加载", "Reload library")) }

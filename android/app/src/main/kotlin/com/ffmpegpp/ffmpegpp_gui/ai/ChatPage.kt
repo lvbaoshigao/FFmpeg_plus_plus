@@ -21,6 +21,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -50,27 +51,25 @@ private fun HistoryBrowser(c: AiConversation, close: () -> Unit) {
     }
     LaunchedEffect(Unit) { work { entries = c.history.list() } }
     Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        AppSurface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, dialog = true) {
-            Column(Modifier.safeDrawingPadding()) {
-                PageHeader(c.t("历史会话", "Chat history"), onBack = close) {
-                    LiquidIconButton({ delete = "" }, enabled = !busy && !entries.isNullOrEmpty()) { Icon(Icons.Rounded.DeleteSweep, c.t("清空历史", "Clear history")) }
-                }
-                AppTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), singleLine = true,
-                    label = { Text(c.t("搜索标题或模型", "Search by title or model")) }, leadingIcon = { Icon(Icons.Rounded.Search, null) })
-                if (busy) AppLinearProgressIndicator(Modifier.fillMaxWidth())
-                val filtered = entries.orEmpty().filter { it.title.contains(query, true) || it.model.contains(query, true) }
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!busy && filtered.isEmpty()) item { Text(c.t("没有匹配的会话", "No matching chats")) }
-                    items(filtered, key = { it.key }) { row -> Panel {
-                        SettingRow(row.title, row.model + " · " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(row.time)),
-                            { work { c.reset(c.history.load(row.key)); close() } }) {
-                            Row {
-                                LiquidIconButton({ rename = row }, enabled = !busy) { Icon(Icons.Rounded.Edit, c.t("重命名", "Rename")) }
-                                LiquidIconButton({ delete = row.key }, enabled = !busy) { Icon(Icons.Rounded.DeleteOutline, c.t("删除", "Delete")) }
-                            }
+        AiBrowserSheet {
+            PageHeader(c.t("历史会话", "Chat history"), onBack = close) {
+                LiquidIconButton({ delete = "" }, enabled = !busy && !entries.isNullOrEmpty()) { Icon(Icons.Rounded.DeleteSweep, c.t("清空历史", "Clear history")) }
+            }
+            AppTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), singleLine = true,
+                label = { Text(c.t("搜索标题或模型", "Search by title or model")) }, leadingIcon = { Icon(Icons.Rounded.Search, null) })
+            if (busy) AppLinearProgressIndicator(Modifier.fillMaxWidth())
+            val filtered = entries.orEmpty().filter { it.title.contains(query, true) || it.model.contains(query, true) }
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!busy && filtered.isEmpty()) item { Text(c.t("没有匹配的会话", "No matching chats")) }
+                items(filtered, key = { it.key }) { row -> Panel(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+                    SettingRow(row.title, row.model + " · " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(row.time)),
+                        { work { c.reset(c.history.load(row.key)); close() } }) {
+                        Row {
+                            LiquidIconButton({ rename = row }, enabled = !busy) { Icon(Icons.Rounded.Edit, c.t("重命名", "Rename")) }
+                            LiquidIconButton({ delete = row.key }, enabled = !busy) { Icon(Icons.Rounded.DeleteOutline, c.t("删除", "Delete")) }
                         }
-                    } }
-                }
+                    }
+                } }
             }
         }
         rename?.let { row -> TextEntryDialog(c.t("重命名会话", "Rename chat"), row.title, { rename = null }) { title ->
@@ -238,8 +237,10 @@ private fun Composer(c: AiConversation, configured: Boolean) {
             Icon(Icons.Rounded.AttachFile, c.t("添加附件", "Attach files"))
         }
     }
-    AppSurface(tonalElevation = 4.dp) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
+    val glass = LocalStyle.current == Appearance.Glass
+    val layout = if (glass) Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp) else Modifier
+    AppSurface(layout, shape = if (glass) MaterialTheme.shapes.large else RectangleShape, tonalElevation = 4.dp) {
+        Column(Modifier.fillMaxWidth().padding(if (glass) PaddingValues(4.dp) else PaddingValues(horizontal = 10.dp, vertical = 8.dp))) {
             if (!configured) {
                 LiquidPrimaryButton({ c.app.go("ai") }, Modifier.align(if (left) Alignment.Start else Alignment.End)) {
                     Text(c.t("配置 AI 助手", "Configure assistant"))

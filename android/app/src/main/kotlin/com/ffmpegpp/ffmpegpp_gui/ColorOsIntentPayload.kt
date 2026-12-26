@@ -100,7 +100,7 @@ internal object ColorOsIntentPayload {
             .put("primary", primaryJson(title, details, value.titleColor, value.highlightColor))
         if (hasProgress) {
             entity.put("secondaryData", JSONObject().put("type", "PROGRESS")
-                .put("progress", value.progress!!.coerceIn(0, 100)))
+                .put("progress", value.progress.coerceIn(0, 100)))
         }
         return baseIntent(config, actionStatus).put("intentEntity", entity).toString()
     }

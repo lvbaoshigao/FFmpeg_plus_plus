@@ -48,14 +48,21 @@ static void queueBoundaries() {
 static void jsonResponses() {
     const json data = {{"text", std::string("invalid\xff", 8)}, {"values", {1, 2, 3}}};
     JsonWriter::reply("quoted\"id", true, data);
-    const auto line = popOutput();
+    std::string terminalId;
+    const auto line = popOutput(&terminalId);
+    require(terminalId == "quoted\"id", "terminal id missing");
     const auto expected = json({{"id", "quoted\"id"}, {"success", true}, {"data", data}})
         .dump(-1, ' ', false, json::error_handler_t::replace);
     require(json::parse(line) == json::parse(expected), "reply semantics or UTF-8 replacement changed");
     require(line.back() == '\n', "reply delimiter missing");
 
+    JsonWriter::progress("active", {{"ratio", 0.5}});
+    require(!popOutput(&terminalId).empty() && terminalId.empty(), "progress released a request id");
+    JsonWriter::send({{"id", "plugin"}, {"success", true}});
+    require(!popOutput(&terminalId).empty() && terminalId == "plugin", "plugin terminal id missing");
     JsonWriter::send({{"id", "large"}, {"data", std::string(kMaxOutputMessageBytes, 'x')}});
-    const auto rejected = json::parse(popOutput());
+    const auto rejected = json::parse(popOutput(&terminalId));
+    require(terminalId == "large", "failure terminal id missing");
     require(rejected.at("id") == "large" && rejected.at("success") == false, "oversize reply lost correlation");
     require(popOutput().empty(), "partial oversize JSON escaped");
 

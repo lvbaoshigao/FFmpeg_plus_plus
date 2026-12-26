@@ -111,23 +111,33 @@ private fun AiDiscoveredModels(app: MobileApp, ids: List<String>, close: () -> U
     var selected by remember { mutableStateOf(emptySet<String>()) }
     val shown = remember(ids, query) { ids.filter { it.contains(query.trim(), true) } }
     Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        AppSurface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, dialog = true) {
-            Column(Modifier.safeDrawingPadding()) {
-                PageHeader(app.t("选择模型", "Select models"), "${selected.size} / ${ids.size}", close)
-                AppTextField(query, { query = it }, label = { Text(app.t("按 ID 搜索", "Search model IDs")) }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton({ selected = selected + shown }) { Text(app.t("全选匹配项", "Select matches")) }
-                    TextButton({ selected = emptySet() }) { Text(app.t("清空", "Clear")) }
-                }
-                LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp)) {
-                    items(shown, key = { it }) { id ->
-                        SettingRow(id, onClick = { selected = if (id in selected) selected - id else selected + id }) { SelectionMark(id in selected) }
+        AiBrowserSheet {
+            @Composable fun Header() = PageHeader(app.t("选择模型", "Select models"), "${selected.size} / ${ids.size}", close)
+            // With a landscape keyboard even a fixed heading may leave no room for results.
+            BoxWithConstraints(Modifier.weight(1f)) {
+                val scrollHeader = maxHeight < 160.dp
+                Column(Modifier.fillMaxSize()) {
+                    if (!scrollHeader) Header()
+                    LazyColumn(Modifier.weight(1f)) {
+                        if (scrollHeader) item { Header() }
+                        item(key = 0) {
+                            AppTextField(query, { query = it }, label = { Text(app.t("按 ID 搜索", "Search model IDs")) }, singleLine = true,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                            FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                                TextButton({ selected = selected + shown }) { Text(app.t("全选匹配项", "Select matches")) }
+                                TextButton({ selected = emptySet() }) { Text(app.t("清空", "Clear")) }
+                            }
+                        }
+                        items(shown, key = { it }) { id ->
+                            Box(Modifier.padding(horizontal = 16.dp)) {
+                                SettingRow(id, onClick = { selected = if (id in selected) selected - id else selected + id }) { SelectionMark(id in selected) }
+                            }
+                        }
                     }
                 }
-                AiBottomAction(app, app.t("添加所选模型", "Add selected"), selected.isNotEmpty()) {
-                    apply(selected.map { AiModel(it) })
-                }
+            }
+            AiBottomAction(app, app.t("添加所选模型", "Add selected"), selected.isNotEmpty()) {
+                apply(selected.map { AiModel(it) })
             }
         }
     }

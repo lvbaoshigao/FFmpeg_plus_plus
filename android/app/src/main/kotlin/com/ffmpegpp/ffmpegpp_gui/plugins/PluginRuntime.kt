@@ -1,6 +1,8 @@
 package com.ffmpegpp.ffmpegpp_gui
 
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
@@ -100,7 +102,7 @@ internal class PluginRuntime(private val backend: NativeBackend, private val dis
             .put("video_codec", known("codec") ?: JSONObject.NULL).put("audio_codec", known("audio_codec") ?: JSONObject.NULL)
     }
     suspend fun execute(plugin: InstalledPlugin, definition: JSONObject, locale: String, node: JSONObject, input: File, output: File,
-                        id: String, onEvent: (JSONObject) -> Unit, checkLive: () -> Unit, wait: suspend () -> Unit): JSONObject {
+                        id: String, onEvent: (JSONObject) -> Unit, checkLive: () -> Unit, wait: suspend (copying: Boolean) -> Unit): JSONObject {
         val context = currentCoroutineContext()
         fun stat() = Files.readAttributes(input.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
         val initial = stat()
@@ -113,7 +115,7 @@ internal class PluginRuntime(private val backend: NativeBackend, private val dis
             check(current.isRegularFile && current.size() == initial.size() && initial.lastModifiedTime() == current.lastModifiedTime() &&
                 initial.fileKey() == current.fileKey() && canonical == input.canonicalFile) { "输入文件已变化 / Input changed" }
         }
-        suspend fun checkpoint() { active(); wait(); active() }
+        suspend fun checkpoint(copying: Boolean = false) { active(); wait(copying); active() }
         suspend fun inspect(file: File, role: String): JSONObject {
             checkpoint()
             val info = try { backend.request("probe", JSONObject().put("filepath", file.path)).optJSONObject("data") }
@@ -165,13 +167,7 @@ internal class PluginRuntime(private val backend: NativeBackend, private val dis
                 "media.copy" -> {
                     require(result.length() == 1 && kind == outputType)
                     input.inputStream().use { sourceStream -> staged.outputStream().use { destination ->
-                        val buffer = ByteArray(256 * 1024)
-                        while (true) {
-                            checkpoint()
-                            val count = sourceStream.read(buffer)
-                            if (count < 0) break
-                            destination.write(buffer, 0, count)
-                        }
+                        copyPluginMedia(sourceStream, destination, ::checkpoint)
                     } }
                     JSONObject().put("success", true)
                 }
@@ -196,6 +192,19 @@ internal class PluginRuntime(private val backend: NativeBackend, private val dis
             Files.move(staged.toPath(), output.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             return reply
         } finally { staged.delete() }
+    }
+}
+
+/** media.copy has no native process. Check queue controls between bounded writes. */
+internal suspend fun copyPluginMedia(
+    input: InputStream, output: OutputStream, checkpoint: suspend (copying: Boolean) -> Unit,
+) {
+    val buffer = ByteArray(256 * 1024)
+    while (true) {
+        checkpoint(true)
+        val count = input.read(buffer)
+        if (count < 0) return
+        output.write(buffer, 0, count)
     }
 }
 

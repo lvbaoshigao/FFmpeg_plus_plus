@@ -99,24 +99,28 @@ private fun ParamForm.CropDialog(bitmap: Bitmap, width: Int, height: Int, video:
     var move by remember { mutableStateOf(false) }
     val result = cropResult(width, height, regions, remove)
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        AppSurface(Modifier.fillMaxWidth().padding(12.dp), shape = MaterialTheme.shapes.large, dialog = true) {
-            Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Section("在画面上拖动框选", "Drag to select an area")
-                Box(Modifier.fillMaxWidth().heightIn(max = 390.dp), contentAlignment = Alignment.Center) {
-                    CropCanvas(bitmap, width, height, regions, remove, move, video) { regions = it }
-                }
-                if (result == null) Note("请选择边缘，并保留有效画面。", "Select an edge and leave a visible area.", true)
-                else Text("(" + result.x + ", " + result.y + ")   " + result.w + " × " + result.h + " px")
-                if (video && !remove) Note("多个选区将合并为包围它们的矩形。", "The output spans all selected areas.")
-                if (regions.isNotEmpty()) {
-                    ToggleRow(t("移动选区", "Move an area"), move) { move = it }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LiquidOutlinedButton({ regions = regions.dropLast(1); move = false }) { Text(t("撤销选区", "Undo area")) }
-                        LiquidOutlinedButton({ regions = emptyList(); move = false }) { Text(t("清空", "Clear all")) }
+        AppSurface(Modifier.safeDrawingPadding().dialogGutters().widthIn(max = 720.dp).fillMaxWidth(),
+            shape = MaterialTheme.shapes.large, dialog = true) {
+            // Keep Apply and Cancel visible while the preview and selection options scroll.
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Section("在画面上拖动框选", "Drag to select an area")
+                    Box(Modifier.fillMaxWidth().heightIn(max = 390.dp), contentAlignment = Alignment.Center) {
+                        CropCanvas(bitmap, width, height, regions, remove, move, video) { regions = it }
+                    }
+                    if (result == null) Note("请选择边缘，并保留有效画面。", "Select an edge and leave a visible area.", true)
+                    else Text("(" + result.x + ", " + result.y + ")   " + result.w + " × " + result.h + " px")
+                    if (video && !remove) Note("多个选区将合并为包围它们的矩形。", "The output spans all selected areas.")
+                    if (regions.isNotEmpty()) {
+                        ToggleRow(t("移动选区", "Move an area"), move) { move = it }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LiquidOutlinedButton({ regions = regions.dropLast(1); move = false }) { Text(t("撤销选区", "Undo area")) }
+                            LiquidOutlinedButton({ regions = emptyList(); move = false }) { Text(t("清空", "Clear all")) }
+                        }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                     TextButton(close) { Text(t("取消", "Cancel")) }
                     LiquidPrimaryButton({ saveCrop(p, width, height, regions, video)?.let(emit); close() }, enabled = result != null) {
                         Text(t("应用", "Apply"))

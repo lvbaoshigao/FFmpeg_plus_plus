@@ -55,7 +55,8 @@ std::string resolveEncoder(const std::string& gpu, const std::string& codec_key)
     throw std::runtime_error("不支持的编码器: " + codec_key);
 }
 
-std::vector<std::string> buildEncodingParams(const json& options, const std::string& input_pix_fmt) {
+std::vector<std::string> buildEncodingParams(const json& options, const std::string& input_pix_fmt,
+                                             bool has_multiple_video_streams) {
     // 视频编码器类型检查
     std::string video_codec;
     try {
@@ -109,11 +110,15 @@ std::vector<std::string> buildEncodingParams(const json& options, const std::str
                 throw std::runtime_error("MediaCodec 编码器不支持像素格式: " + pf);
             params.push_back("-pix_fmt");
             params.push_back(pf);
-        } else if (encoder != "copy" && (!input_pix_fmt.empty() || encoder == "libx264rgb" ||
-                   encoder.find("mediacodec") != std::string::npos)) {
-            std::string out_fmt = resolvePixFmt(encoder, video_codec, input_pix_fmt);
-            params.push_back("-pix_fmt");
-            params.push_back(out_fmt);
+        } else if (encoder != "copy") {
+            // Probe describes the first video track. FFmpeg can select another
+            // one, so let capable encoders negotiate with the selected frames.
+            const bool negotiate = has_multiple_video_streams && (encoder == "libx265" || encoder == "ffv1");
+            if (!negotiate && (!input_pix_fmt.empty() || encoder == "libx264rgb" ||
+                               encoder.find("mediacodec") != std::string::npos)) {
+                params.push_back("-pix_fmt");
+                params.push_back(resolvePixFmt(encoder, video_codec, input_pix_fmt));
+            }
         }
 
         if (options.contains("resolution") && !options["resolution"].is_null()) {
@@ -513,7 +518,8 @@ std::vector<std::string> buildTranscodeCommand(
     }
 
     // 编码参数
-    auto enc_params = buildEncodingParams(options, input_pix_fmt);
+    auto enc_params = buildEncodingParams(options, input_pix_fmt,
+                                          input_probe && input_probe->has_multiple_video_streams);
     cmd.insert(cmd.end(), enc_params.begin(), enc_params.end());
 
     // 视频滤镜（如变速 setpts）— 纯音频模式跳过

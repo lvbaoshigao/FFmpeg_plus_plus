@@ -27,9 +27,9 @@ class NativeBackendTest {
             val id = input.getString("id")
             val action = input.getString("action")
             if (action == "hold") { pending.complete(Unit); return 0 }
-            if (action == "overflow") {
+            if (action == "overflow" || action == "rejected_overflow") {
                 messages.add(JSONObject().put("type", "transport_error").toString().encodeToByteArray())
-                return 0
+                return if (action == "overflow") 0 else -1
             }
             if (action == "transcode") messages.add(JSONObject().put("type", "progress").put("task_id", id)
                 .put("progress", 42).toString().encodeToByteArray())
@@ -62,14 +62,18 @@ class NativeBackendTest {
         assertTrue(transport.stopped.isCompleted)
     }
 
-    @Test fun rejectsDuplicateAndFailsAllPendingWhenResponsesAreLost() = runBlocking {
+    @Test fun rejectsDuplicateAndFailsAllPendingWhenResponsesAreLost() = expectTransportFailure("overflow")
+
+    @Test fun overflowWhileDrainingARejectedRequestReleasesOtherWaiters() = expectTransportFailure("rejected_overflow")
+
+    private fun expectTransportFailure(action: String) = runBlocking {
         val transport = Loopback()
         val backend = NativeBackend(this, tmp.root, tmp.root, {}) { transport }
         withTimeout(5000) {
             val held = async { runCatching { backend.request("hold", id = "held") } }
             transport.pending.await()
             assertTrue(runCatching { backend.request("ping", id = "held") }.isFailure)
-            assertTrue(runCatching { backend.request("overflow") }.isFailure)
+            assertTrue(runCatching { backend.request(action) }.isFailure)
             assertTrue(held.await().isFailure)
             assertFalse(backend.ready)
         }

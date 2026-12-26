@@ -51,7 +51,7 @@ void failureReply(const std::string& id, const std::string& error) {
     const auto replyId = id.size() <= 1024 ? id : std::string("unknown");
     pushOutput(json({{"id", replyId}, {"success", false},
                      {"error", error.substr(0, 4096)}}).dump(
-                         -1, ' ', false, json::error_handler_t::replace) + "\n");
+                         -1, ' ', false, json::error_handler_t::replace) + "\n", replyId);
 }
 
 std::string responseId(const json& obj) {
@@ -69,7 +69,8 @@ void JsonWriter::send(const json& obj) try {
         const auto output = std::make_shared<BoundedOutput>();
         appendJson(output, obj);
         output->write_character('\n');
-        if (pushOutput(output->line())) return;
+        const bool terminal = obj.contains("success") && obj.at("success").is_boolean();
+        if (pushOutput(output->line(), terminal ? responseId(obj) : std::string{})) return;
     } catch (const ResponseLimit&) {
         // No partially serialized response is ever put on the message queue.
     } catch (const fppx_detail::ImportResourceError& error) {
@@ -103,7 +104,7 @@ void JsonWriter::reply(const std::string& id, bool success,
             appendJson(output, error);
         }
         output->literal("}\n");
-        if (pushOutput(output->line())) return;
+        if (pushOutput(output->line(), id)) return;
     } catch (const ResponseLimit&) {
         // Keep the same correlated size error as send().
     } catch (const fppx_detail::ImportResourceError& resourceError) {

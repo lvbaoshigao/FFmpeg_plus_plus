@@ -2,6 +2,7 @@ package com.ffmpegpp.ffmpegpp_gui
 
 import java.io.File
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 
 private val imageExtensions = setOf(
     "png", "jpg", "jpeg", "bmp", "webp", "tiff", "tif", "gif", "heif", "heic", "avif", "jxl"
@@ -14,6 +15,14 @@ private val videoExtensions = setOf(
     "mp4", "avi", "mkv", "mov", "flv", "wmv", "webm", "m4v", "mpg", "mpeg", "3gp", "ts",
     "m2ts", "mts", "rmvb", "mxf", "vob", "3g2", "ogv", "f4v", "m2v", "h264", "hevc", "h265"
 )
+
+internal fun importDisplayName(pathSegment: String?, query: () -> String?): String? {
+    fun leaf(raw: String?) = raw?.substringAfterLast('/')?.substringAfterLast('\\')?.trim()?.takeIf { it.isNotEmpty() }
+    val name = try { query() }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { null }
+    return leaf(name) ?: leaf(pathSegment)
+}
 
 /** The picker may return a generic MIME type or a name without an extension. */
 internal fun projectMediaKind(name: String, mime: String?): String? {

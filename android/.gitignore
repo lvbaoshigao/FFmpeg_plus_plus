@@ -9,3 +9,8 @@ key.properties
 **/*.keystore
 **/*.jks
 /app/src/main/jniLibs/
+# Legacy Robolectric media fixtures created relative to the app module.
+/app/cover.jpg
+/app/cover.png
+/app/lake.mp4
+/app/waves.wav

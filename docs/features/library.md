@@ -12,11 +12,13 @@
 | 文件卡片“应用配置库” | 给当前文件应用兼容模板 |
 | 项目页“导入配置” | 读取外部 FPPX，再选文件应用 |
 
-节点配置条目可以重命名、复制、编辑、导出或删除。已有快捷配置条目提供编辑、导出和删除，并支持 JSON 导入与导出，可完整保留配置项、禁用状态、节点顺序及输入输出设置。当前“新建配置”创建节点图；项目快捷向导保存只更新文件流程。画布中的保存入口见[节点图保存](/nodes/saving)。
+在 Android 上先选“节点配置”或“快捷配置”，右上角的加号会按所选类型新建配置。点放大镜可按名称、介绍或媒体类型查找。关闭搜索会清除筛选。
+
+点条目名称可预览配置。可编辑的条目提供编辑和应用操作。点“更多操作”可创建副本、导出或删除。旧版节点图可先转换，含不支持的扩展时只提供适用的只读操作。大字号下，操作按钮会移到名称下方。画布中的保存入口见[节点图保存](/nodes/saving)。
 
 ## 新建并应用节点配置
 
-1. 打开配置库，点击新建并填写名称。
+1. 打开配置库，选择“节点配置”，点右上角的加号并填写名称。
 2. 新建节点配置使用当前新版 V3。保存和导出检查文档结构，允许先保存未完成图；应用到素材和运行时另做执行校验。legacy 旧格式仍可读取，但须先转换为新版副本再编辑；普通 V2 可继续编辑，保存后更新为 V3。
 3. 进入编辑器配置节点并保存。模板没有当前媒体时，依赖真实文件的预览可能不可用。
 4. 返回项目页，在已解析文件的“更多”菜单中选择“应用配置库”。
@@ -50,10 +52,9 @@ legacy 的只读预览及转换方式见[版本与迁移](../reference/versions.
 
 > **用户须妥善保管口令。** 本教程不提供遗忘口令的恢复方法。共享配置前，应与接收方确认软件版本及外部依赖。应用配置时，应优先检查兼容列表，避免依赖强制导入绕过兼容性提示。
 
-### 实现依据
+### Android 实现
 
-- [新建格式、旧版转换与导出](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/config_library_page.dart)：`_openEditor`、`_convertEntry`、`_ExportOptions`
-- [模板深拷贝、类型及校验](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/saved_config_application.dart)
-- [导出与加密](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/config_library_page.dart)
-- [串行快捷配置导出](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/config_library_page.dart)
-- [项目导入目标与应用条件](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/project_page.dart)
+- [配置列表、搜索与应用](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/mobile_UI/android/app/src/main/kotlin/com/ffmpegpp/ffmpegpp_gui/library/LibraryPage.kt)
+- [模板管理](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/mobile_UI/android/app/src/main/kotlin/com/ffmpegpp/ffmpegpp_gui/library/ConfigLibrary.kt)
+- [配置导入导出](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/mobile_UI/android/app/src/main/kotlin/com/ffmpegpp/ffmpegpp_gui/library/PresetExchange.kt)
+- [快捷配置与节点图转换](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/mobile_UI/android/app/src/main/kotlin/com/ffmpegpp/ffmpegpp_gui/library/QuickPipeline.kt)

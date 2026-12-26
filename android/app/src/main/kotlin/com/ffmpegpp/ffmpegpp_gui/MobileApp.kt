@@ -4,7 +4,6 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.compose.runtime.*
@@ -65,6 +64,9 @@ class MobileApp internal constructor(val context: Context, loadBackend: () -> Tr
     var lastNavigationWasBack by mutableStateOf(false)
         private set
     private val backStack = ArrayDeque<String>()
+    // Both the media list and the containers stored in settings may reference local copies.
+    internal var projectReferencesReadable = false
+        private set
     val media = mutableStateListOf<MediaItem>()
     val selected = mutableStateListOf<String>()
     var activeId by mutableStateOf("")
@@ -93,24 +95,32 @@ class MobileApp internal constructor(val context: Context, loadBackend: () -> Tr
         }
         scope.launch {
             val legacy = File(context.filesDir, "ffmpegpp_gui/settings.json")
-            val (config, files) = withContext(disk) {
+            val (savedSettings, files) = withContext(disk) {
                 val prefs = runCatching {
                     preferences.load { JSONObject(it) } ?: if (legacy.isFile && legacy.length() <= 4 shl 20)
                         importPreferences(JSONObject(legacy.readText())) else JSONObject()
-                }.onFailure { log(it.message.orEmpty(), "error", "settings") }.getOrDefault(JSONObject())
+                }.onFailure { log(it.message.orEmpty(), "error", "settings") }.getOrNull()
                 val items = runCatching {
-                    project.load { text -> JSONArray(text).objects().map(MediaItem::fromJson) }
-                }.onFailure { log(it.message.orEmpty(), "error", "project") }.getOrNull().orEmpty()
+                    project.load { text -> restoredProject(JSONArray(text)) }.orEmpty()
+                }.onFailure { log(it.message.orEmpty(), "error", "project") }.getOrNull()
                 prefs to items
             }
+            projectReferencesReadable = files != null && savedSettings != null
+            val config = savedSettings ?: JSONObject()
+            val encodeSettings = prepareSettingsEncoder(config, projectReadable = files != null)
             settings = config
             backend.trace = { action, millis, pending ->
                 if (settings.optBoolean("veryVerboseLogs")) {
                     log("$action · $millis ms · $pending pending", "debug", "backend")
                 }
             }
-            media.addAll(files)
-            activeId = files.firstOrNull()?.id.orEmpty()
+            if (files != null) {
+                media.addAll(files)
+                activeId = files.firstOrNull()?.id.orEmpty()
+            } else {
+                toast(t("项目记录读取失败，已保留原文件。本次项目更改无法保存。",
+                    "Could not load project. The original file was preserved. Changes will not be saved."))
+            }
             val crashTime = File(context.filesDir, "last_crash.txt").lastModified()
             if (crashTime > settings.optLong("lastCrashShown")) {
                 put("lastCrashShown", crashTime)
@@ -122,8 +132,15 @@ class MobileApp internal constructor(val context: Context, loadBackend: () -> Tr
                 library
                 if (settings.optBoolean("pluginsEnabled")) plugins
             }
-            persist(preferences, { settings }) { it.toString() }
-            persist(project, { media.toList() }) { items -> JSONArray(items.map { it.toJson() }).toString() }
+            if (savedSettings != null) {
+                persist(preferences, { settings }, encodeSettings)
+            } else {
+                toast(t("设置读取失败，已保留原文件。本次设置更改无法保存。",
+                    "Could not load settings. The original file was preserved. Changes will not be saved."))
+            }
+            if (files != null) {
+                persist(project, { media.toList() }) { items -> JSONArray(items.map { it.toJson() }).toString() }
+            }
             runJob {
                 val data = backend.request("check_env").optJSONObject("data")
                 log(data?.optString("ffmpeg_version")?.ifBlank { null } ?: "FFmpeg++", source = "backend")
@@ -214,17 +231,14 @@ class MobileApp internal constructor(val context: Context, loadBackend: () -> Tr
         }
     }
 
-    suspend fun importFile(uri: Uri, folder: String = "imports"): File = withContext(Dispatchers.IO) {
+    suspend fun importFile(uri: Uri, folder: String = "imports", displayName: String? = null): File = withContext(Dispatchers.IO) {
         require(uri.scheme == "content") { t("请选择文档", "Select a document") }
         val root = context.filesDir.canonicalFile
         val directory = File(root, folder).canonicalFile
         require(directory.path.startsWith(root.path + File.separator))
         directory.mkdirs()
         val resolver = context.contentResolver
-        val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-            if (it.moveToFirst()) it.getString(0) else null
-        }
-        val safeName = safeFileName(name)
+        val safeName = safeFileName(displayName ?: resolver.importDisplayName(uri))
         var dest = File(directory, safeName)
         while (!dest.createNewFile()) dest = File(directory, uid().take(8) + "_" + safeName)
         try {

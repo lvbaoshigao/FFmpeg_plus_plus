@@ -161,6 +161,14 @@ private class SystemSampler {
 
 @Composable
 internal fun SystemMonitorPanel(app: MobileApp) {
+    Panel {
+        Text(app.t("系统监控", "System monitor"), style = MaterialTheme.typography.titleMedium)
+        SystemMonitorReadings(app)
+    }
+}
+
+@Composable
+internal fun SystemMonitorReadings(app: MobileApp) {
     val foreground = LocalWindowInfo.current.isWindowFocused
     val sample by produceState(SystemReading(), app.context, foreground) {
         if (!foreground) return@produceState
@@ -172,8 +180,7 @@ internal fun SystemMonitorPanel(app: MobileApp) {
             first = false
         }
     }
-    Panel {
-        Text(app.t("系统监控", "System monitor"), style = MaterialTheme.typography.titleMedium)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MonitorValue(if (sample.application) app.t("应用 CPU", "App CPU") else app.t("系统 CPU", "System CPU"), sample.cpu)
         val memory = sample.memory
         val memPercent = memory?.let { (used, total) -> used * 100.0 / total }
@@ -193,6 +200,6 @@ private fun MonitorValue(label: String, percent: Double?, detail: String? = null
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
         Text(percent?.let { "%.1f%%".format(Locale.ROOT, it) } ?: "—", style = MaterialTheme.typography.labelLarge)
     }
-    if (percent != null) LinearProgressIndicator(progress = { (percent / 100).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+    if (percent != null) AppLinearProgressIndicator(progress = { (percent / 100).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
     if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }

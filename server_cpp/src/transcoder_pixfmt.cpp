@@ -1,6 +1,50 @@
 #include "transcoder_pixfmt.h"
+#include <algorithm>
+#include <iterator>
+#include <string_view>
 
 namespace ffmpegpp {
+
+namespace {
+// Component depths from ffprobe -show_pixel_formats. A substring match would
+// classify 8-bit yuv410p as 10-bit and miss formats such as nv20le.
+bool isTenBit(std::string_view format) {
+    if (format.size() < 3) return false;
+    const auto endian = format.substr(format.size() - 2);
+    if (endian != "le" && endian != "be") return false;
+    format.remove_suffix(2);
+    static constexpr std::string_view known[] = {
+        "yuv420p10", "yuv422p10", "yuv440p10", "yuv444p10", "yuva420p10", "yuva422p10", "yuva444p10",
+        "gbrp10", "gbrap10", "gray10", "p010", "p210", "p410", "y210", "x2rgb10", "x2bgr10", "nv20", "xv30",
+    };
+    return std::find(std::begin(known), std::end(known), format) != std::end(known);
+}
+} // namespace
+
+void collect10BitWarnings(std::vector<std::string>& warnings,
+                          const std::vector<std::string>& cmd,
+                          const std::string& input_pix_fmt) {
+    if (!isTenBit(input_pix_fmt)) return;
+    // Input options end at each -i. Skip filenames and use the final output
+    // selection, including re-encoding forced by filters on a copy request.
+    std::string output;
+    for (size_t i = 1; i + 2 < cmd.size(); ++i) {
+        if (cmd[i] == "-i") {
+            output.clear();
+            ++i;
+        } else if (cmd[i] == "-pix_fmt") {
+            output = cmd[++i];
+        }
+    }
+    // Only warn for explicitly known 8-bit destinations. Unknown hardware
+    // surfaces, stream copies and audio-only commands have no known depth.
+    static constexpr std::string_view eightBit[] = {
+        "yuv420p", "yuv422p", "yuv444p", "yuv410p", "yuv411p", "yuv440p", "nv12", "nv21",
+        "rgb24", "bgr24", "rgba", "bgra", "bgr0", "gray", "ya8", "gbrp", "gbrap", "yuva420p", "yuva422p", "yuva444p",
+    };
+    if (std::find(std::begin(eightBit), std::end(eightBit), output) != std::end(eightBit))
+        warnings.push_back("源文件是 10-bit (" + input_pix_fmt + ")，当前输出像素格式 " + output + " 将降至 8-bit");
+}
 
 bool supportsPixFmt(const std::string& encoder, const std::string& pix_fmt) {
     if (encoder.find("mediacodec") != std::string::npos)
@@ -10,7 +54,7 @@ bool supportsPixFmt(const std::string& encoder, const std::string& pix_fmt) {
 
 std::string resolvePixFmt(const std::string& encoder, const std::string& codec_key,
                           const std::string& input_pix_fmt) {
-    const bool is10bit = input_pix_fmt.find("10") != std::string::npos;
+    const bool is10bit = isTenBit(input_pix_fmt);
 
     // Android MediaCodec's software-frame path only accepts 8-bit YUV420P/NV12.
     // Converting 10-bit input to NV12 is intentionally lossy; the UI exposes this
@@ -50,17 +94,27 @@ std::string resolvePixFmt(const std::string& encoder, const std::string& codec_k
         // Let the encoder reject unsupported variants instead of silently stripping data.
         if (input_pix_fmt.rfind("yuva", 0) == 0 || input_pix_fmt.rfind("gbr", 0) == 0 ||
             input_pix_fmt.rfind("gray", 0) == 0 || input_pix_fmt == "ya8" ||
-            input_pix_fmt == "rgb48le" || input_pix_fmt == "rgba64le" || input_pix_fmt == "bgra")
+            input_pix_fmt == "rgb48le" || input_pix_fmt == "rgba64le")
             return input_pix_fmt;
+        if (input_pix_fmt == "rgba" || input_pix_fmt == "argb" || input_pix_fmt == "abgr" || input_pix_fmt == "bgra")
+            return "bgra";
+        if (input_pix_fmt == "rgba64be" || input_pix_fmt == "bgra64le" || input_pix_fmt == "bgra64be")
+            return "rgba64le";
 
         // FFV1's packed RGB input is bgr0. FFmpeg converts RGB24/BGR24 and the
         // zero-padded RGB aliases to this layout without changing color channels.
         if (input_pix_fmt == "rgb24" || input_pix_fmt == "bgr24" || input_pix_fmt == "bgr0" ||
-            input_pix_fmt == "0rgb" || input_pix_fmt == "rgb0")
+            input_pix_fmt == "0rgb" || input_pix_fmt == "0bgr" || input_pix_fmt == "rgb0")
             return "bgr0";
-        // P010 is 10-bit 4:2:0 stored semi-planar; FFV1 accepts its planar equivalent.
-        if (input_pix_fmt == "p010le") return "yuv420p10le";
-        if (input_pix_fmt == "p016le") return "yuv420p16le";
+        // Preserve the bit depth and chroma of packed and semi-planar sources.
+        if (is10bit) {
+            const auto layout = std::string_view(input_pix_fmt).substr(0, input_pix_fmt.size() - 2);
+            if (layout == "p010") return "yuv420p10le";
+            if (layout == "p210" || layout == "nv20" || layout == "y210") return "yuv422p10le";
+            if (layout == "p410" || layout == "xv30") return "yuv444p10le";
+            if (layout == "x2rgb10" || layout == "x2bgr10") return "gbrp10le";
+        }
+        if (input_pix_fmt == "p016le" || input_pix_fmt == "p016be") return "yuv420p16le";
 
         // FFV1 supports multiple planar YUV depths. Keeping only a 10-bit flag
         // silently converted 9/12/14/16-bit sources to 8-bit during “lossless” encoding.

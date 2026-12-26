@@ -144,6 +144,16 @@ class WorkspaceTest {
         compose.onNodeWithText("引用与鸣谢").assertIsDisplayed()
     }
 
+    @Test fun cleanupProtectsProjectFilesWhenContainerSettingsCannotBeRead() {
+        val settings = File(RuntimeEnvironment.getApplication().filesDir, "mobile_settings.json")
+        settings.writeText("{broken")
+        val app = launch { state -> MobileTheme(state) { StorageCleanup(state) } }
+        assertFalse(app.projectReferencesReadable)
+        compose.onNodeWithText("无法读取项目或容器引用，已暂停清理。").assertIsDisplayed()
+        compose.onNodeWithText("清理").assertDoesNotExist()
+        assertEquals("{broken", settings.readText())
+    }
+
     @Test fun navigationPreferencesKeepRequiredTabsAndRespectPluginAvailability() {
         val app = launch()
         compose.runOnIdle { app.put("disableAnimations", true) }
@@ -445,11 +455,11 @@ class WorkspaceTest {
             app.put("disableAnimations", true)
             app.put("pluginsEnabled", true)
             app.put("mobileNavLiquidGlassEnabled", true)
-            val lake = MediaItem("lake", "lake.mp4", "湖畔日出.mp4", "video", JSONObject()
+            val lake = MediaItem("lake", File(app.context.cacheDir, "lake.mp4").path, "湖畔日出.mp4", "video", JSONObject()
                 .put("resolution", "3840×2160").put("duration", 83).put("size_mb", 418), video)
-            val waves = MediaItem("waves", "waves.wav", "潮汐环境音.wav", "audio", JSONObject()
+            val waves = MediaItem("waves", File(app.context.cacheDir, "waves.wav").path, "潮汐环境音.wav", "audio", JSONObject()
                 .put("duration", 57).put("size_mb", 11), audio)
-            val cover = MediaItem("cover", "cover.jpg", "封面.jpg", "image", JSONObject()
+            val cover = MediaItem("cover", File(app.context.cacheDir, "cover.jpg").path, "封面.jpg", "image", JSONObject()
                 .put("resolution", "1920×1080").put("size_mb", 2))
             app.media.addAll(listOf(lake, waves, cover))
             val rows = app.queue.tasks as MutableList<QueueTask>
@@ -457,7 +467,7 @@ class WorkspaceTest {
                 stats = QueueStats(speed = "1.8×", remaining = "00:27")))
             rows.add(QueueTask("sound", waves))
             rows.add(QueueTask("poster", cover, QueueStatus.DONE,
-                outputs = listOf(QueueOutput("cover.png", "封面.png", 2_000_000))))
+                outputs = listOf(QueueOutput(File(app.context.cacheDir, "cover.png").path, "封面.png", 2_000_000))))
         }
         for (mode in listOf("light", "dark")) {
             compose.runOnIdle { app.put("colorMode", mode) }
@@ -469,7 +479,10 @@ class WorkspaceTest {
                 compose.runOnIdle { assertEquals(tab.route, app.route) }
                 capture("glass-" + tab.route + suffix)
                 if (tab.route == "library") {
+                    compose.onNodeWithText("搜索名称或介绍").assertDoesNotExist()
+                    compose.onNodeWithContentDescription("搜索名称或介绍").performClick()
                     compose.onNodeWithText("搜索名称或介绍").assertIsDisplayed()
+                    compose.onNodeWithContentDescription("关闭搜索").performClick()
                     compose.onNodeWithContentDescription("新建配置").performClick()
                     val field = compose.onNodeWithText("配置名称").assertIsDisplayed().fetchSemanticsNode()
                     capture("glass-dialog" + suffix, (field.root as ViewRootForTest).view)
@@ -480,15 +493,76 @@ class WorkspaceTest {
     }
 
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
-    fun libraryActionsStackAtCompactWidthAndLargeText() {
+    fun libraryActionsStayInlineAtCompactWidthAndLargeText() {
         val app = launch()
         compose.runOnUiThread { app.put("language", "en"); app.put("fontSize", 28); app.go("library") }
         loadPresets(app, LibraryPreset.fromGraph("A long configuration preset", JSONObject()
             .put("nodes", JSONArray()).put("connections", JSONArray()), kind = "video"))
         compose.waitForIdle()
-        val edit = compose.onNodeWithText("Edit").fetchSemanticsNode().boundsInRoot
-        val apply = compose.onNodeWithText("Apply").fetchSemanticsNode().boundsInRoot
-        assertTrue("Preset actions should stack instead of squeezing at 320dp", apply.top >= edit.bottom)
+        val edit = compose.onNodeWithContentDescription("Edit").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val apply = compose.onNodeWithText("Apply").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val more = compose.onNodeWithContentDescription("More actions").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(edit.right <= apply.left && apply.right <= more.left)
+        assertEquals(edit.center.y, apply.center.y, 1f)
+        assertEquals(more.center.y, apply.center.y, 1f)
+        capture("library-compact")
+        compose.runOnIdle { app.put("mobileBottomActionSide", "left") }
+        val shifted = compose.onNodeWithContentDescription("Edit").fetchSemanticsNode().boundsInRoot
+        assertTrue("The entire strip should move to the left", shifted.left < edit.left)
+    }
+
+    @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun sharedToolbarKeepsActionsIndependentAndTaskSectionsReachable() {
+        val app = launch()
+        compose.runOnIdle {
+            val item = MediaItem("clip", "lake.mp4", "湖畔日出.mp4", "video")
+            (app.queue.tasks as MutableList<QueueTask>).add(QueueTask("job", item, QueueStatus.RUNNING))
+            app.go("queue")
+        }
+        val controls = listOf("暂停全部", "停止全部", "队列操作").map {
+            compose.onNodeWithContentDescription(it).assertTouchWidthIsEqualTo(48.dp)
+                .assertTouchHeightIsEqualTo(48.dp).fetchSemanticsNode().touchBoundsInRoot
+        }
+        assertTrue(controls.zipWithNext().all { (a, b) -> a.right <= b.left })
+        compose.onRoot().performTouchInput { swipe(controls.first().center, controls[1].center, 180) }
+        compose.onNodeWithText("停止全部任务？").assertDoesNotExist()
+        compose.onNodeWithContentDescription("停止全部").performClick()
+        compose.onNodeWithText("停止全部任务？").assertIsDisplayed()
+        compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithText("湖畔日出.mp4").performClick()
+        compose.onNodeWithText("文件").assertIsSelected()
+        compose.onNodeWithText("步骤").performClick().assertIsSelected()
+        compose.onNodeWithText("任务启动后显示处理步骤").assertIsDisplayed()
+        compose.onNodeWithText("日志").performClick().assertIsSelected()
+        compose.onNodeWithText("尚无处理日志").assertIsDisplayed()
+    }
+
+    @Test fun presetTabsSearchAndReadOnlyActionsRemainAccessible() {
+        val app = launch()
+        compose.runOnIdle { app.put("disableAnimations", true); app.go("library") }
+        loadPresets(app,
+            LibraryPreset.fromGraph("演示", JSONObject(), "video", description = "高清输出"),
+            LibraryPreset.fromGraph("只读", JSONObject().put("_fppx3_read_only", true), "audio"),
+        )
+        compose.onNodeWithText("节点配置 (2)").assertIsSelected()
+        compose.onNodeWithText("快捷配置 (0)").performClick().assertIsSelected()
+        compose.onNodeWithText("新建快捷配置").assertIsDisplayed()
+        compose.onNodeWithText("节点配置 (2)").performClick().assertIsSelected()
+        compose.onNodeWithContentDescription("搜索名称或介绍").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("只")
+        compose.onNodeWithText("只读").assertIsDisplayed()
+        compose.onNodeWithContentDescription("预览").assertIsDisplayed()
+        compose.onNodeWithContentDescription("编辑").assertDoesNotExist()
+        compose.onNodeWithText("转换").assertDoesNotExist()
+        compose.onNodeWithText("应用").assertDoesNotExist()
+        compose.onNodeWithContentDescription("清除搜索").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("高清")
+        compose.onNodeWithText("演示").assertIsDisplayed()
+        compose.onNodeWithText("只读").assertDoesNotExist()
+        compose.onNodeWithContentDescription("关闭搜索").performClick()
+        compose.onNodeWithText("只读").assertIsDisplayed()
+        compose.onNodeWithText("应用").performClick()
+        compose.onNodeWithText("应用到文件").assertIsDisplayed()
     }
 
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
@@ -541,7 +615,7 @@ class WorkspaceTest {
         }
         val title = compose.onNodeWithText("0 个文件").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val buttons = listOf("搜索文件和容器", "添加文件", "项目操作", "任务进度").map {
-            // Material icon buttons draw at 40dp inside a 48dp interactive region.
+            // Each action keeps its own 48dp target inside the shared capsule.
             compose.onNodeWithContentDescription(it).assertIsDisplayed().assertTouchWidthIsEqualTo(48.dp)
                 .assertTouchHeightIsEqualTo(48.dp).fetchSemanticsNode().touchBoundsInRoot
         }

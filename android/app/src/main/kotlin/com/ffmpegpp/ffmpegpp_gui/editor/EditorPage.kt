@@ -20,6 +20,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -149,7 +150,10 @@ fun EditorPage(app: MobileApp) {
 
 @Composable
 private fun ActionIcon(icon: ImageVector, label: String, enabled: Boolean = true, click: () -> Unit, scale: Float) {
-    LiquidIconButton(click, Modifier.size(maxOf(48f, 36f * scale).dp), enabled = enabled) { Icon(icon, label, Modifier.size((24f * scale).dp)) }
+    val size = if (LocalStyle.current == Appearance.Glass) 21f else 24f
+    LiquidIconButton(click, Modifier.size(maxOf(48f, 36f * scale).dp), enabled = enabled) {
+        Icon(icon, label, Modifier.size((size * scale).dp))
+    }
 }
 
 @Composable
@@ -175,7 +179,9 @@ private fun EditorBar(s: EditorSession) {
         s.probe -> s.t("点击节点探测信号和参数", "Tap a node to inspect its signal and parameters")
         else -> null
     }
-    AppSurface(tonalElevation = 2.dp) {
+    val glass = LocalStyle.current == Appearance.Glass
+    val toolbar = if (glass) Modifier.padding(start = 8.dp, end = 8.dp, bottom = 6.dp) else Modifier
+    AppSurface(toolbar, shape = if (glass) MaterialTheme.shapes.medium else RectangleShape, tonalElevation = 2.dp) {
         Column(Modifier.fillMaxWidth()) {
             if (summary != null) Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(summary, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -186,7 +192,7 @@ private fun EditorBar(s: EditorSession) {
                 ActionIcon(Icons.Default.Close, s.t("取消选择", "Deselect")) { s.cancelMode() }
             }
             key(s.hasSelection, s.selecting) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = if (glass) 4.dp else 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     LiquidIconButton({ s.tools() }, Modifier.size(48.dp), filled = true) { Icon(Icons.Default.Add, s.t("添加节点", "Add node")) }
                     if (selection.isNotEmpty() || s.selecting) {

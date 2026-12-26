@@ -21,8 +21,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
 
 @Composable
@@ -183,25 +181,15 @@ internal fun StorageCleanup(app: MobileApp) {
     val context = app.context
     suspend fun protectedPaths(): Set<String> {
         val media = app.media.toList()
+        val settings = app.settings
         val queue = app.queue.tasks.toList()
         return withContext(Dispatchers.Default) {
-            val paths = mutableSetOf<String>()
-            fun collect(value: Any?) {
-                when (value) {
-                    is String -> if (value.startsWith('/')) paths.add(value)
-                    is JSONObject -> value.keys().forEach { collect(value.opt(it)) }
-                    is JSONArray -> for (index in 0 until value.length()) collect(value.opt(index))
-                }
-            }
-            for (item in media + queue.map { it.item }) {
-                paths += item.path
-                collect(item.graph)
-            }
+            val paths = projectReferencedPaths(media + queue.map { it.item }, settings).toMutableSet()
             queue.forEach { task -> task.outputs.forEach { paths += it.location } }
             paths
         }
     }
-    val blocked = app.queue.loading || app.queue.storageError.isNotBlank()
+    val blocked = !app.projectReferencesReadable || app.queue.loading || app.queue.storageError.isNotBlank()
     val groups by produceState<Map<CleanupScope, List<CleanupEntry>>?>(null, revision, blocked) {
         value = null
         if (blocked) return@produceState
@@ -220,7 +208,9 @@ internal fun StorageCleanup(app: MobileApp) {
     Panel {
         Text(app.t("仅清理一天前生成的临时文件。外观素材可单独清理，项目、配置库和输出文件会保留。",
             "Remove temporary files older than one day. Imported fonts and wallpapers are a separate choice. Projects, presets and outputs are kept."))
-        if (app.queue.storageError.isNotBlank()) Text(app.t("无法读取队列引用，已暂停清理。", "Cleanup paused because queue history is unavailable."),
+        if (!app.projectReferencesReadable) Text(app.t("无法读取项目或容器引用，已暂停清理。",
+            "Cleanup paused because project or container references are unavailable."), color = MaterialTheme.colorScheme.error)
+        else if (app.queue.storageError.isNotBlank()) Text(app.t("无法读取队列引用，已暂停清理。", "Cleanup paused because queue history is unavailable."),
             color = MaterialTheme.colorScheme.error)
         else if (busy || groups == null) AppLinearProgressIndicator(Modifier.fillMaxWidth())
         groups?.forEach { (scope, entries) ->

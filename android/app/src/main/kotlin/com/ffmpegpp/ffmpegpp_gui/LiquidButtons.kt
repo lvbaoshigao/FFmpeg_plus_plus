@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -15,6 +16,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -31,12 +33,13 @@ import androidx.compose.ui.unit.dp
 internal val LocalHeaderAction = staticCompositionLocalOf { false }
 
 // Only observe the pointer. Click, cancellation, keyboard and accessibility remain
-// owned by the Material control. Reading position in draw avoids recomposing rows.
+// owned by the clickable control. Reading position in draw avoids recomposing rows.
 @Composable
 internal fun Modifier.glassPress(
     source: MutableInteractionSource,
     enabled: Boolean = true,
     shape: Shape = CircleShape,
+    squeeze: Boolean = false,
 ): Modifier {
     if (!enabled || LocalStyle.current != Appearance.Glass || LocalMotionDisabled.current) return this
     val pressed by source.collectIsPressedAsState()
@@ -69,8 +72,10 @@ internal fun Modifier.glassPress(
         val limit = 3.dp.toPx()
         translationX = (drag.x * .055f).coerceIn(-limit, limit) * progress
         translationY = (drag.y * .055f).coerceIn(-limit, limit) * progress
-        scaleX = 1f + progress * (limit / size.width.coerceAtLeast(1f)).coerceAtMost(.06f)
-        scaleY = 1f + progress * (limit / size.height.coerceAtLeast(1f)).coerceAtMost(.07f)
+        val spread = if (squeeze) 8.dp.toPx() else limit
+        val rise = if (squeeze) -limit else limit
+        scaleX = 1f + progress * (spread / size.width.coerceAtLeast(1f)).coerceAtMost(.06f)
+        scaleY = 1f + progress * (rise / size.height.coerceAtLeast(1f)).coerceIn(-.07f, .07f)
     }.drawWithCache {
         val outline = shape.createOutline(size, layoutDirection, this)
         onDrawWithContent {
@@ -95,7 +100,9 @@ internal fun Modifier.settingAction(onClick: () -> Unit): Modifier {
 }
 
 @Composable
-internal fun Modifier.glassButtonFace(tint: Color, enabled: Boolean, primary: Boolean = false): Modifier {
+internal fun Modifier.glassButtonFace(
+    tint: Color, enabled: Boolean, primary: Boolean = false, outlined: Boolean = false,
+): Modifier {
     val colors = MaterialTheme.colorScheme
     if (!enabled) return background(colors.onSurface.copy(alpha = .08f), CircleShape)
     val light = LocalGlassLighting.current
@@ -105,13 +112,60 @@ internal fun Modifier.glassButtonFace(tint: Color, enabled: Boolean, primary: Bo
         val effect = glassEffect(if (frosted) "frosted" else "liquidGlass", source.capabilities)
         sampleGlass(source, effect, CircleShape, tint, if (frosted) 12.dp else 5.dp, 9.dp)
     }
-    val shine = .13f * light.highlight
+    val shine = .14f * light.highlight
     val glaze = Brush.verticalGradient(
         0f to Color.White.copy(alpha = shine * (1f - light.position)),
-        .52f to Color.Transparent,
-        1f to lerp(colors.primary.copy(alpha = if (primary) .15f else .06f), Color.White.copy(alpha = shine), light.position),
+        .28f to Color.Transparent,
+        .72f to Color.Transparent,
+        1f to lerp(colors.primary.copy(alpha = if (primary) .12f else .045f), Color.White.copy(alpha = shine), light.position),
     )
-    return base.background(glaze, CircleShape).border(1.dp, glassRim(colors.surface, colors.primary), CircleShape)
+    val rim = if (outlined) Brush.linearGradient(listOf(
+        colors.primary.copy(alpha = (.13f + .11f * light.position) * light.edge),
+        colors.primary.copy(alpha = (.24f - .11f * light.position) * light.edge),
+    )) else glassRim(colors.surface, colors.primary)
+    return base.background(glaze, CircleShape).border(.75.dp, rim, CircleShape)
+}
+
+internal enum class ActionTone { Primary, Tonal, Outlined }
+
+// Keep the hit area fixed while the glass stretches. Let wrapped labels and
+// larger font scales expand the face without shrinking or clipping the text.
+@Composable
+internal fun GlassTextButton(
+    onClick: () -> Unit,
+    modifier: Modifier,
+    enabled: Boolean,
+    tone: ActionTone,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val source = remember { MutableInteractionSource() }
+    val colors = MaterialTheme.colorScheme
+    val primary = tone == ActionTone.Primary
+    val tint = when (tone) {
+        ActionTone.Primary -> colors.primary.copy(alpha = .94f)
+        ActionTone.Tonal -> colors.primaryContainer.copy(alpha = .67f)
+        ActionTone.Outlined -> colors.surface.copy(alpha = .44f)
+    }
+    val ink = when {
+        !enabled -> colors.onSurface.copy(alpha = .48f)
+        primary -> colors.onPrimary
+        tone == ActionTone.Outlined -> colors.primary
+        else -> colors.onPrimaryContainer
+    }
+    CompositionLocalProvider(LocalContentColor provides ink, LocalTextStyle provides MaterialTheme.typography.labelLarge) {
+        Row(
+            modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+                .wrapContentHeight().heightIn(min = if (primary) 38.dp else 36.dp)
+                .glassPress(source, enabled, squeeze = true)
+                .glassButtonFace(tint, enabled, primary, outlined = tone == ActionTone.Outlined)
+                .clip(CircleShape).indication(source, ripple())
+                .padding(horizontal = if (primary) 16.dp else 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (primary) 0.dp else 6.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
+    }
 }
 
 @Composable
@@ -121,17 +175,9 @@ internal fun LiquidPrimaryButton(
     enabled: Boolean = true,
     content: @Composable RowScope.() -> Unit,
 ) {
-    if (LocalStyle.current != Appearance.Glass) {
-        Button(onClick, modifier, enabled, content = content)
-        return
-    }
-    val source = remember { MutableInteractionSource() }
-    val colors = MaterialTheme.colorScheme
-    Button(onClick, modifier.heightIn(min = 48.dp).glassPress(source, enabled)
-        .glassButtonFace(colors.primary.copy(alpha = .95f), enabled, primary = true), enabled,
-        shape = CircleShape, interactionSource = source,
-        colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = colors.onPrimary,
-            disabledContainerColor = Color.Transparent), content = content)
+    if (LocalStyle.current == Appearance.Glass) GlassTextButton(onClick, modifier, enabled, ActionTone.Primary, content)
+    else Button(onClick, modifier.wrapContentHeight().heightIn(min = 38.dp), enabled,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp), content = content)
 }
 
 @Composable
@@ -158,14 +204,22 @@ internal fun LiquidIconButton(
         tonal -> colors.surface.copy(alpha = .89f)
         else -> colors.surface.copy(alpha = .57f)
     }
-    // Give header actions a 40dp face inside the standard 48dp hit area. Avoid a
-    // second background on inline icons inside text fields or dense toolbars.
-    IconButton(onClick, modifier.glassPress(source, enabled), enabled, interactionSource = source) {
-        if (filled || tonal || LocalHeaderAction.current) {
-            val ink = if (!enabled) LocalContentColor.current else if (filled) colors.onPrimary else colors.onSurface
-            Box(Modifier.size(40.dp).glassButtonFace(tint, enabled, filled), contentAlignment = Alignment.Center) {
-                CompositionLocalProvider(LocalContentColor provides ink, content = content)
+    val grouped = LocalHeaderAction.current
+    IconButton(onClick, modifier.glassPress(source, enabled && !grouped), enabled, interactionSource = source) {
+        when {
+            grouped -> {
+                val ink = if (enabled && filled) colors.primary else LocalContentColor.current
+                CompositionLocalProvider(LocalContentColor provides ink) {
+                    Box(Modifier.graphicsLayer { scaleX = .88f; scaleY = .88f }) { content() }
+                }
             }
-        } else content()
+            filled || tonal -> {
+                val ink = if (!enabled) LocalContentColor.current else if (filled) colors.onPrimary else colors.onSurface
+                Box(Modifier.size(38.dp).glassButtonFace(tint, enabled, filled), contentAlignment = Alignment.Center) {
+                    CompositionLocalProvider(LocalContentColor provides ink, content = content)
+                }
+            }
+            else -> content()
+        }
     }
 }

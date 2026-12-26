@@ -44,11 +44,13 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 
 @Composable
 fun PageHeader(title: String, subtitle: String? = null, onBack: (() -> Unit)? = null,
-               actions: @Composable RowScope.() -> Unit = {}) {
+               actions: (@Composable RowScope.() -> Unit)? = null) {
+    val glass = LocalStyle.current == Appearance.Glass
     val large = LocalStyle.current == Appearance.Miuix && onBack == null
     val app = LocalMobile.current
-    Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 64.dp)
-        .padding(start = if (onBack == null) 20.dp else 4.dp, end = 8.dp, top = if (large) 16.dp else 4.dp, bottom = 4.dp),
+    Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = if (glass) 56.dp else 64.dp)
+        .padding(start = if (onBack == null) 20.dp else 4.dp, end = if (glass) 10.dp else 8.dp,
+            top = if (large) 16.dp else 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) LiquidIconButton(
             onClick = onBack, tonal = LocalStyle.current == Appearance.Glass,
@@ -63,12 +65,16 @@ fun PageHeader(title: String, subtitle: String? = null, onBack: (() -> Unit)? = 
             if (!subtitle.isNullOrBlank()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        CompositionLocalProvider(LocalHeaderAction provides true) { actions() }
+        if (actions != null) HeaderCapsule(actions = actions)
     }
 }
 
 @Composable
-fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+fun Panel(
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(16.dp),
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val prefs = LocalMobile.current.settings
     val style = LocalStyle.current
     if (style == Appearance.Miuix) {
@@ -81,7 +87,7 @@ fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> 
             contentColor = colors.onSurface,
             border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .24f)),
         ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+            Column(Modifier.padding(contentPadding), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
         }
         return
     }
@@ -125,7 +131,7 @@ fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> 
         border = edge, tonalElevation = if (style == Appearance.Material) 2.dp else 0.dp) {
         // A child control must not paint the wallpaper back over its parent panel.
         CompositionLocalProvider(LocalGlassBackdrop provides null) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+            Column(Modifier.padding(contentPadding), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
         }
     }
 }
@@ -162,37 +168,26 @@ private fun SecondaryAction(
     val style = LocalStyle.current
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(controlThemeTokens(style).controlCornerDp.dp)
-    val target = modifier.heightIn(min = 48.dp)
+    // Material keeps its own 48dp interactive area around the smaller face.
+    val target = modifier.wrapContentHeight().heightIn(min = 36.dp)
+    val inset = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
     if (style == Appearance.Miuix) {
-        if (outlined) OutlinedButton(onClick, target, enabled, shape = shape,
+        if (outlined) OutlinedButton(onClick, target, enabled, shape = shape, contentPadding = inset,
             colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary,
                 disabledContentColor = colors.onSurface.copy(alpha = .48f)),
             border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .68f)), content = content)
-        else FilledTonalButton(onClick, target, enabled, shape = shape,
+        else FilledTonalButton(onClick, target, enabled, shape = shape, contentPadding = inset,
             colors = ButtonDefaults.filledTonalButtonColors(containerColor = colors.surfaceContainer,
                 contentColor = colors.primary, disabledContainerColor = colors.surfaceContainer.copy(alpha = .60f),
                 disabledContentColor = colors.onSurface.copy(alpha = .48f)), content = content)
         return
     }
     if (style == Appearance.Material) {
-        if (outlined) OutlinedButton(onClick, target, enabled, content = content)
-        else FilledTonalButton(onClick, target, enabled, content = content)
+        if (outlined) OutlinedButton(onClick, target, enabled, contentPadding = inset, content = content)
+        else FilledTonalButton(onClick, target, enabled, contentPadding = inset, content = content)
         return
     }
-    val source = remember { MutableInteractionSource() }
-    val fill = if (outlined) colors.surface.copy(alpha = .56f) else colors.primaryContainer.copy(alpha = .87f)
-    val ink = when {
-        !enabled -> colors.onSurface.copy(alpha = .48f)
-        outlined -> colors.primary
-        else -> colors.onPrimaryContainer
-    }
-    Surface(onClick = onClick, modifier = target.glassPress(source, enabled).glassButtonFace(fill, enabled),
-        enabled = enabled, interactionSource = source, shape = CircleShape, color = Color.Transparent, contentColor = ink,
-        border = if (outlined) BorderStroke(1.dp, colors.primary.copy(alpha = if (enabled) .24f else .10f)) else null) {
-        Row(Modifier.defaultMinSize(minHeight = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically, content = content)
-    }
+    GlassTextButton(onClick, modifier, enabled, if (outlined) ActionTone.Outlined else ActionTone.Tonal, content)
 }
 
 @Composable
@@ -212,7 +207,7 @@ fun GlassDropdownMenu(
 ) {
     val shape = MaterialTheme.shapes.medium
     val glass = LocalStyle.current == Appearance.Glass
-    CompositionLocalProvider(LocalGlassBackdrop provides null) {
+    CompositionLocalProvider(LocalGlassBackdrop provides null, LocalHeaderAction provides false) {
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = onDismissRequest,
@@ -230,7 +225,15 @@ fun GlassDropdownMenu(
 internal fun AppLinearProgressIndicator(
     modifier: Modifier = Modifier,
     label: String? = null,
+    progress: (() -> Float)? = null,
 ) {
+    val colors = MaterialTheme.colorScheme
+    if (progress != null) {
+        LinearProgressIndicator(progress = progress, modifier = modifier,
+            color = colors.primary, trackColor = colors.primary.copy(alpha = .13f), strokeCap = StrokeCap.Round,
+            drawStopIndicator = {})
+        return
+    }
     val app = LocalMobile.current
     val motionDisabled = LocalMotionDisabled.current
     val staticProgress = staticBusyProgress(motionDisabled)
@@ -244,7 +247,6 @@ internal fun AppLinearProgressIndicator(
             progressBarRangeInfo = androidx.compose.ui.semantics.ProgressBarRangeInfo.Indeterminate
         }
     }
-    val colors = MaterialTheme.colorScheme
     if (staticProgress != null) LinearProgressIndicator(
         progress = { staticProgress }, modifier = modifier.then(semantics),
         color = colors.primary, trackColor = colors.surfaceVariant.copy(alpha = .72f), strokeCap = StrokeCap.Round,
