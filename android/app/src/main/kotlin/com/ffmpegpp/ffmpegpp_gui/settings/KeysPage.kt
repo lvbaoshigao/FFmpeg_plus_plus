@@ -20,6 +20,17 @@ import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
 
+@Composable
+internal fun PageShortcuts(app: MobileApp, context: ShortcutContext, onAction: (String) -> Unit) {
+    val handle by rememberUpdatedState(onAction)
+    LaunchedEffect(app, context) {
+        app.pageShortcuts.collect { action ->
+            // AnimatedContent keeps the outgoing page mounted during transitions.
+            if (action.context == context && context.route == app.route) handle(action.id)
+        }
+    }
+}
+
 private fun ShortcutSpec.label(app: MobileApp) = app.t(zh, en)
 private fun prettyKey(key: String): String = when (key) {
     "DEL" -> "Backspace"
@@ -27,7 +38,7 @@ private fun prettyKey(key: String): String = when (key) {
     else -> key
 }
 
-private fun keyNames(event: KeyEvent): List<String>? {
+internal fun shortcutKeys(event: KeyEvent): List<String>? {
     if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0 || KeyEvent.isModifierKey(event.keyCode) ||
         event.isSystem || event.keyCode == KeyEvent.KEYCODE_UNKNOWN) return null
     return buildList {
@@ -63,7 +74,9 @@ fun KeysPage(app: MobileApp) {
                     val heading = when (section) {
                         ShortcutContext.Global -> app.t("全局", "Global")
                         ShortcutContext.Project -> app.t("项目", "Projects")
-                        ShortcutContext.Canvas -> app.t("节点画布", "Node canvas")
+                        ShortcutContext.Queue -> app.t("处理队列", "Queue")
+                        ShortcutContext.Library -> app.t("配置库", "Presets")
+                        ShortcutContext.Canvas -> app.t("节点编辑器", "Node editor")
                     }
                     Text(heading, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                     shortcutSpecs.filter { it.context == section }.forEach { spec ->
@@ -105,7 +118,7 @@ private fun ShortcutDialog(app: MobileApp, action: ShortcutSpec, bindings: Map<S
     val name = normalizedKey(key)
     val code = KeyEvent.keyCodeFromString("KEYCODE_" + name)
     val valid = key.isEmpty() || code != KeyEvent.KEYCODE_UNKNOWN && !KeyEvent.isModifierKey(code) &&
-        code !in listOf(KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_POWER, KeyEvent.KEYCODE_HOME)
+        !KeyEvent(KeyEvent.ACTION_DOWN, code).isSystem
     fun setKeys(next: List<String>) {
         modifiers = next.dropLast(1)
         key = next.lastOrNull().orEmpty()
@@ -113,7 +126,7 @@ private fun ShortcutDialog(app: MobileApp, action: ShortcutSpec, bindings: Map<S
     AppAlertDialog(onDismissRequest = close, title = { Text(action.label(app)) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             AppSurface(Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent { ev ->
-                val capture = keyNames(ev.nativeKeyEvent)
+                val capture = shortcutKeys(ev.nativeKeyEvent)
                 if (capture != null) setKeys(capture)
                 capture != null
             }.focusable(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.primaryContainer) {

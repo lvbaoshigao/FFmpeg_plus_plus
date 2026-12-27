@@ -3,7 +3,7 @@ package com.ffmpegpp.ffmpegpp_gui
 /** Search metadata is shared by the category list and its search results. */
 internal enum class SettingsGroup(val zh: String, val en: String) {
     General("通用", "General"), Appearance("外观", "Appearance"), Layout("布局与动效", "Layout and motion"),
-    Processing("处理", "Processing"), Tools("工具", "Tools"), Ai("AI", "AI"),
+    Processing("处理", "Processing"), Shortcuts("快捷键", "Keyboard shortcuts"), Tools("工具", "Tools"), Ai("AI", "AI"),
     Advanced("高级", "Advanced"), Performance("性能与存储", "Performance and storage"),
     About("关于", "About"),
 }
@@ -67,8 +67,8 @@ internal val settingDestinations = listOf(
     SettingDestination("crash", SettingsGroup.Tools, "崩溃报告", "Crash report",
         "上次崩溃与设备诊断", "Last crash and device diagnostics",
         "崩溃|错误|堆栈|crash|report|monitor|CPU|GPU|内存|stacktrace"),
-    SettingDestination("shortcuts", SettingsGroup.Tools, "快捷键", "Keyboard shortcuts",
-        "全局、项目与画布按键", "Global, project and canvas bindings",
+    SettingDestination("shortcuts", SettingsGroup.Shortcuts, "自定义快捷键", "Customize shortcuts",
+        "全局导航、项目、队列、配置库与节点编辑器", "Navigation, projects, queue, presets and node editor",
         "快捷键|键位|按键|热键|shortcut|keybinding|keyboard|hotkey|key|外接键盘|hotkeys"),
     SettingDestination("ai", SettingsGroup.Ai, "AI 助手与 MCP", "AI assistant and MCP",
         "提供商、模型与工具权限", "Providers, models and tool permissions",

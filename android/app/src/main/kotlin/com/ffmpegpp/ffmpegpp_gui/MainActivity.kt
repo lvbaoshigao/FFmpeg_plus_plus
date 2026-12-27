@@ -86,37 +86,19 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (event.repeatCount == 0 && app.loaded) {
-            val key = KeyEvent.keyCodeToString(keyCode).removePrefix("KEYCODE_")
-            val held = buildSet {
-                if (event.isCtrlPressed) add("CONTROL")
-                if (event.isShiftPressed) add("SHIFT")
-                if (event.isAltPressed) add("ALT")
-                if (event.isMetaPressed) add("META")
-                add(key)
-            }
-            val bindings = app.settings.optJSONObject("keyBindings")
-            fun matches(id: String): Boolean {
-                val custom = bindings?.optJSONArray(id)
-                val keys = if (custom == null) shortcutSpecs.first { it.id == id }.default
-                    else List(custom.length()) { custom.optString(it) }
-                return keys.map(::normalizedKey).toSet() == held
-            }
-            when {
-                matches("nav_projects") -> app.go("project")
-                matches("nav_queue") -> app.go("queue")
-                matches("nav_settings") -> app.go("settings")
-                matches("queue_add_all") -> app.queue.enqueue(app.media.toList())
-                matches("queue_start_all") -> app.queue.start()
-                matches("queue_stop_all") -> app.queue.cancelAll()
-                app.route == "project" && matches("project_select_all") -> projectShortcut("select_all")
-                app.route == "project" && matches("project_search") -> projectShortcut("search")
-                app.route == "project" && matches("project_add") -> projectShortcut("add")
-                app.route == "project" && matches("project_clear_all") -> projectShortcut("clear")
-                else -> return super.onKeyDown(keyCode, event)
-            }
-            return true
+        if (!app.loaded || currentFocus?.onCheckIsTextEditor() == true) return super.onKeyDown(keyCode, event)
+        val held = shortcutKeys(event)?.map(::normalizedKey)?.toSet() ?: return super.onKeyDown(keyCode, event)
+        val action = shortcutAction(app.route, app.settings.optJSONObject("keyBindings"), held)
+            ?: return super.onKeyDown(keyCode, event)
+        when (action.id) {
+            "nav_projects" -> app.go("project")
+            "nav_queue" -> app.go("queue")
+            "nav_library" -> app.go("library")
+            "nav_settings" -> app.go("settings")
+            // The focused canvas handles its own actions, and only while its panels are closed.
+            else -> if (action.context == ShortcutContext.Canvas) return super.onKeyDown(keyCode, event)
+                else app.pageShortcuts.tryEmit(action)
         }
-        return super.onKeyDown(keyCode, event)
+        return true
     }
 }

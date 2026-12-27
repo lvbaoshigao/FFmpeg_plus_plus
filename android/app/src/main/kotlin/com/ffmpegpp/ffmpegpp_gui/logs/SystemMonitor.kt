@@ -8,10 +8,16 @@ import android.os.Process
 import android.os.SystemClock
 import android.system.Os
 import android.system.OsConstants
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -134,7 +140,7 @@ private class SystemSampler {
     private var processBaseline: Pair<Long, Long>? = null
     private var processOnly = false
 
-    fun read(context: Context): SystemReading {
+    fun read(context: Context, details: Boolean): SystemReading {
         val current = if (appOnly) null else readCpuTicks()
         val load = if (current != null) {
             val percent = cpuPercent(baseline, current)
@@ -155,7 +161,7 @@ private class SystemSampler {
             if (previous == null || previous.first >= uptime || previous.second > clock) null
             else (100.0 * (clock - previous.second) / (uptime - previous.first) / cores).coerceIn(0.0, 100.0)
         }
-        return SystemReading(load, appOnly, readMemory(context), readGpuPercent(), gpuRenderer)
+        return SystemReading(load, appOnly, readMemory(context), readGpuPercent(), if (details) gpuRenderer else null)
     }
 }
 
@@ -168,18 +174,66 @@ internal fun SystemMonitorPanel(app: MobileApp) {
 }
 
 @Composable
-internal fun SystemMonitorReadings(app: MobileApp) {
+private fun rememberSystemReading(app: MobileApp, details: Boolean): State<SystemReading> {
     val foreground = LocalWindowInfo.current.isWindowFocused
-    val sample by produceState(SystemReading(), app.context, foreground) {
+    return produceState(SystemReading(), app.context, foreground, details) {
         if (!foreground) return@produceState
         val sampler = SystemSampler()
         var first = true
         while (isActive) {
-            value = withContext(Dispatchers.IO) { sampler.read(app.context) }
+            value = withContext(Dispatchers.IO) { sampler.read(app.context, details) }
             delay(if (first) 400L else 2_000L)
             first = false
         }
     }
+}
+
+// The queue composes either the summary or the full panel. Only the expanded
+// monitor queries the GPU model, which requires creating an EGL context.
+@Composable
+internal fun QueueMonitorSummary(app: MobileApp, expand: () -> Unit) {
+    val reading by rememberSystemReading(app, details = false)
+    val open = app.t("展开系统监控", "Expand system monitor")
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp).clip(MaterialTheme.shapes.small)
+        .clickable(role = Role.Button, onClickLabel = open, onClick = expand).padding(horizontal = 8.dp)) {
+        val stacked = maxWidth < with(LocalDensity.current) { 364.sp.toDp() }
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            val cpu = if (reading.application) app.t("应用 CPU", "App CPU") else "CPU"
+            ResourceValue(cpu, compactPercent(reading.cpu), stacked, Modifier.weight(1f))
+            ResourceValue(app.t("内存", "RAM"), compactMemory(reading.memory?.first), stacked, Modifier.weight(1f))
+            ResourceValue("GPU", compactPercent(reading.gpu), stacked, Modifier.weight(1f))
+        }
+    }
+}
+
+internal fun compactPercent(value: Double?): String = value?.takeIf { it in 0.0..100.0 }
+    ?.let { "%.0f%%".format(Locale.ROOT, it) } ?: "—"
+
+internal fun compactMemory(used: Long?): String = used?.takeIf { it >= 0L }
+    ?.let { "%.1f GiB".format(Locale.ROOT, it / 1073741824.0) } ?: "—"
+
+@Composable
+private fun ResourceValue(label: String, value: String, stacked: Boolean, modifier: Modifier) {
+    val name = @Composable {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    val amount = @Composable {
+        Text(value, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+    }
+    if (stacked) Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        name()
+        amount()
+    } else Row(modifier, verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+        name()
+        amount()
+    }
+}
+
+@Composable
+internal fun SystemMonitorReadings(app: MobileApp) {
+    val sample by rememberSystemReading(app, details = true)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MonitorValue(if (sample.application) app.t("应用 CPU", "App CPU") else app.t("系统 CPU", "System CPU"), sample.cpu)
         val memory = sample.memory

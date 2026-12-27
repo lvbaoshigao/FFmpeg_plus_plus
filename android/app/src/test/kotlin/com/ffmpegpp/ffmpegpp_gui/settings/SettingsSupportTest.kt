@@ -1,5 +1,6 @@
 package com.ffmpegpp.ffmpegpp_gui
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -135,6 +136,26 @@ class SettingsSupportTest {
         assertEquals(null, shortcutConflict(project, emptyList(), emptyMap()))
         assertEquals(null, shortcutConflict(project, listOf("Control", "2"), mapOf("nav_queue" to emptyList())))
         assertTrue(shortcutSpecs.all { shortcutConflict(it, it.default, emptyMap()) == null })
+    }
+
+    @Test fun shortcutsResolveOnlyOnTheirPageAndKeepSavedOverrides() {
+        val ctrlF = setOf("CONTROL", "F")
+        val ctrlA = setOf("CONTROL", "SHIFT", "A")
+        assertEquals("project_search", shortcutAction("project", null, ctrlF)?.id)
+        assertEquals("library_search", shortcutAction("library", null, ctrlF)?.id)
+        assertEquals(null, shortcutAction("queue", null, ctrlF))
+        assertEquals("queue_add_all", shortcutAction("project", null, ctrlA)?.id)
+        assertEquals("canvas_deselect", editorAction(null, ctrlA))
+        assertEquals(null, shortcutAction("editor", null, setOf("CONTROL", "SHIFT", "S")))
+        assertEquals("queue_toggle_pause", shortcutAction("queue", null, setOf("CONTROL", "SHIFT", "P"))?.id)
+        val custom = JSONObject().put("library_search", JSONArray())
+            .put("queue_start_all", JSONArray(listOf("Ctrl", "m")))
+            .put("project_search", JSONArray(listOf("Ctrl", "3")))
+        assertEquals(null, shortcutAction("library", custom, ctrlF))
+        assertEquals("queue_start_all", shortcutAction("queue", custom, setOf("CONTROL", "M"))?.id)
+        assertEquals("project_search", shortcutAction("project", custom, setOf("CONTROL", "3"))?.id)
+        assertEquals("nav_library", shortcutAction("queue", custom, setOf("CONTROL", "3"))?.id)
+        assertEquals(SettingsGroup.Shortcuts, settingDestinations.single { it.id == "shortcuts" }.group)
     }
 
     @Test fun updateFeedsFilterPrereleasesAndUseMatchingMirrorNotes() {

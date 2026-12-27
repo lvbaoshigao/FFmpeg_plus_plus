@@ -193,6 +193,61 @@ class WorkspaceTest {
         compose.runOnIdle { assertEquals("project", app.route) }
     }
 
+    @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun queueSummaryAndPageShortcutsCoexistOnSmallScreens() {
+        val app = launch()
+        compose.runOnIdle {
+            app.put("disableAnimations", true)
+            app.put("fontSize", 22)
+            val item = MediaItem("clip", "lake.mp4", "湖畔日出.mp4", "video")
+            (app.queue.tasks as MutableList<QueueTask>).add(QueueTask("job", item, QueueStatus.WAITING))
+            app.go("queue")
+        }
+        fun send(key: String, shift: Boolean = false) {
+            compose.runOnIdle {
+                val keys = if (shift) setOf("CONTROL", "SHIFT", key) else setOf("CONTROL", key)
+                val spec = checkNotNull(shortcutAction(app.route, null, keys))
+                assertTrue(app.pageShortcuts.tryEmit(spec))
+            }
+            compose.waitForIdle()
+        }
+        val metrics = listOf("CPU", "内存", "GPU").map { label ->
+            compose.onNodeWithText(label, substring = true, useUnmergedTree = true).assertIsDisplayed()
+                .fetchSemanticsNode().boundsInRoot
+        }
+        assertTrue(metrics.zipWithNext().all { (a, b) -> a.right <= b.left })
+        capture("queue-summary")
+        send("X", shift = true)
+        compose.onNodeWithText("停止全部任务？").assertIsDisplayed()
+        compose.onNodeWithText("取消").performClick()
+        send("M")
+        compose.onNodeWithText("系统监控").assertIsDisplayed()
+        send("M")
+        compose.onNodeWithText("系统监控").assertDoesNotExist()
+        compose.runOnIdle { app.go("library") }
+        send("F")
+        compose.onNodeWithText("搜索名称或介绍").assertIsDisplayed()
+        compose.runOnIdle { app.go("project") }
+        send("F")
+        compose.onNodeWithText("搜索文件和容器").assertIsDisplayed()
+    }
+
+    @Test fun shortcutsPageShowsBindingsByContext() {
+        val app = launch()
+        compose.runOnIdle {
+            app.put("disableAnimations", true)
+            app.go("keys")
+        }
+        compose.onNodeWithText("转到配置库").assertIsDisplayed()
+        val list = compose.onNode(hasScrollToIndexAction())
+        list.performScrollToIndex(ShortcutContext.Queue.ordinal)
+        compose.onNodeWithText("暂停或继续全部任务").assertIsDisplayed()
+        compose.onNodeWithText("显示或隐藏系统监控").assertIsDisplayed()
+        capture("shortcuts-queue")
+        list.performScrollToIndex(ShortcutContext.Canvas.ordinal)
+        compose.onNodeWithText("自动布局").assertIsDisplayed()
+    }
+
     @Test fun glassDockDragPreviewsThenCommitsOnlyVisibleItems() {
         val app = launch()
         compose.runOnIdle {

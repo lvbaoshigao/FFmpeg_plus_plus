@@ -63,6 +63,8 @@ Add files on the Projects page and open a card to edit its workflow. Applying a 
 - In the glass theme, the top-right actions share a single capsule. Each icon has its own tap target. A highlight follows your finger when motion is enabled.
 - In Presets, switch between Graphs and Quick. Tap Search to filter the list or a preset name to preview it. Edit, Apply and More sit together and move below the name when larger text needs the space.
 - When Queue is hidden, start processing from the Projects menu. Once processing starts, tap the progress ring for a read-only summary. Restore Queue for task controls. [Notification behavior](docs/build/android-notifications.md) depends on the device and vendor permissions, including Xiaomi HyperOS.
+- **Queue** shows CPU use, memory in use and GPU use. Tap the readings for details. If system counters are restricted, **App CPU** indicates app-only usage. A dash means the device did not report a value.
+- **Settings → Keyboard shortcuts → Customize shortcuts** groups hardware keyboard actions by page. Ctrl+F searches Projects or Presets, and Ctrl+3 opens Presets. In Queue, Ctrl+Shift+P pauses or resumes tasks and Ctrl+M toggles the system monitor. In the node editor, Ctrl+0 fits the graph to the screen and Ctrl+L arranges nodes.
 
 ### Node Editor
 

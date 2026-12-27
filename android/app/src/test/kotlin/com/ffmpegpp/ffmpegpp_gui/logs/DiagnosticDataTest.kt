@@ -82,6 +82,16 @@ class DiagnosticDataTest {
         assertNull(parseCpuTicks("cpu 9223372036854775807 1 2 3"))
     }
 
+    @Test fun compactQueueMetricsKeepZeroDistinctFromUnavailableReadings() {
+        assertEquals("0%", compactPercent(0.0))
+        assertEquals("99%", compactPercent(98.6))
+        assertEquals("—", compactPercent(null))
+        assertEquals("—", compactPercent(Double.NaN))
+        assertEquals("—", compactPercent(-1.0))
+        assertEquals("—", compactMemory(null))
+        assertEquals("1.5 GiB", compactMemory(1536L shl 20))
+    }
+
     @Test fun parsesAppProcessCountersAndVendorGpuFormatsWithoutFabricatingMissingData() {
         assertEquals(50L, processCpuTicks("123 (ff mpeg)) R 1 2 3 4 5 6 7 8 9 10 30 20 0 0"))
         assertNull(processCpuTicks("broken"))

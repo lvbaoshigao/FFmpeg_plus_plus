@@ -142,6 +142,7 @@ fun LibraryPage(app: MobileApp) {
     // Keep the query across destinations, but only focus a newly opened field.
     var emptySearchOpen by remember { mutableStateOf(false) }
     val searching = emptySearchOpen || library.search.isNotEmpty()
+    val focus = remember { FocusRequester() }
     fun updateSearch(value: String) {
         emptySearchOpen = value.isEmpty()
         library.search = value
@@ -163,6 +164,15 @@ fun LibraryPage(app: MobileApp) {
         runCatching { picker.launch(arrayOf("*/*")) }.onFailure { library.error = app.t("无法打开文件选择器", "File picker unavailable") }
     }
     fun create() { dialog = LibraryDialog(LibraryAction.CREATE) }
+    PageShortcuts(app, ShortcutContext.Library) { action ->
+        if (dialog == null && transfer.importing == null && !transfer.busy && !transfer.picking) {
+            when (action) {
+                "library_search" -> if (searching) focus.requestFocus() else emptySearchOpen = true
+                "library_import" -> openPicker()
+                "library_new" -> if (!library.loading) create()
+            }
+        }
+    }
     fun edit(entry: LibraryPreset) {
         when {
             !entry.editable -> dialog = LibraryDialog(LibraryAction.CONVERT, entry)
@@ -192,7 +202,6 @@ fun LibraryPage(app: MobileApp) {
         }
         if (library.loading || transfer.busy) AppLinearProgressIndicator(Modifier.fillMaxWidth())
         if (searching) {
-            val focus = remember { FocusRequester() }
             val manager = LocalFocusManager.current
             AppTextField(library.search, ::updateSearch, Modifier.widthIn(max = 760.dp).fillMaxWidth()
                 .padding(horizontal = 12.dp).focusRequester(focus), singleLine = true,

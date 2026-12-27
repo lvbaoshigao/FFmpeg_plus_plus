@@ -89,6 +89,19 @@ fun QueuePage(app: MobileApp) {
         key(selected.id) { QueueDetails(app, selected, { detailId = null }, { start(selected) }) }
         return
     }
+    fun toggleMonitor() {
+        monitor = !monitor
+        if (monitor) list.requestScrollToItem(0)
+    }
+    PageShortcuts(app, ShortcutContext.Queue) { action ->
+        if (menu || confirm != null || queue.loading) return@PageShortcuts
+        when (action) {
+            "queue_start_all" -> if (waiting > 0 && !queue.batchPaused) launch(queue::start)
+            "queue_stop_all" -> if (active > 0 || waiting > 0) confirm = "stop"
+            "queue_toggle_pause" -> if (queue.batchPaused || paused > 0) queue.resumeAll() else if (running) queue.pauseAll()
+            "queue_monitor" -> toggleMonitor()
+        }
+    }
     Column(Modifier.fillMaxSize()) {
         val subtitle = when {
             queue.loading -> app.t("正在读取记录", "Loading history")
@@ -124,8 +137,7 @@ fun QueuePage(app: MobileApp) {
                         else app.t("显示系统监控", "Show system monitor")) },
                         leadingIcon = { Icon(Icons.Outlined.Memory, null) }, onClick = {
                             menu = false
-                            monitor = !monitor
-                            if (monitor) app.runJob { list.scrollToItem(0) }
+                            toggleMonitor()
                         })
                     DropdownMenuItem(text = { Text(app.t("清除已结束任务", "Clear finished tasks")) },
                         leadingIcon = { Icon(Icons.Outlined.CleaningServices, null) }, enabled = finished > 0 && !queue.loading,
@@ -138,6 +150,7 @@ fun QueuePage(app: MobileApp) {
                 }
             }
         }
+        if (!monitor) QueueMonitorSummary(app, ::toggleMonitor)
         if (queue.loading) AppLinearProgressIndicator(Modifier.fillMaxWidth())
         LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = workspaceListPadding(horizontal = 12.dp, top = 8.dp, bottom = 16.dp),

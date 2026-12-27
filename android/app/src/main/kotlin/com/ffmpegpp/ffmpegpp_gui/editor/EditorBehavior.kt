@@ -1,6 +1,5 @@
 package com.ffmpegpp.ffmpegpp_gui
 
-import android.view.KeyEvent
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.onKeyEvent
 import org.json.JSONObject
@@ -31,22 +30,10 @@ internal fun EditorGraph.probeValue(end: WireEnd, ports: EditorPorts): String {
     }
 }
 
-private val editorDefaults = linkedMapOf(
-    "canvas_copy" to listOf("Control", "C"), "canvas_paste" to listOf("Control", "V"),
-).apply {
-    shortcutSpecs.filter { it.context == ShortcutContext.Canvas }.forEach { put(it.id, it.default) }
-}
-
 internal fun editorAction(config: JSONObject?, held: Set<String>): String? {
-    if (held.isEmpty()) return null
-    // Explicit overrides take priority over legacy copy/paste defaults. An empty array unbinds.
-    val custom = editorDefaults.keys.firstOrNull { id ->
-        config?.optJSONArray(id)?.editorStrings()?.map(::normalizedKey)?.toSet() == held
-    }
-    if (custom != null) return custom
-    return editorDefaults.entries.firstOrNull { (id, keys) ->
-        config?.optJSONArray(id) == null && keys.map(::normalizedKey).toSet() == held
-    }?.key ?: when {
+    val action = shortcutAction("editor", config, held)
+    if (action != null) return action.id.takeIf { action.context == ShortcutContext.Canvas }
+    return when {
         held == setOf("CONTROL", "Y") && config?.optJSONArray("canvas_redo") == null -> "canvas_redo"
         held == setOf("ESCAPE") -> "cancel"
         held == setOf("ENTER") -> "properties"
@@ -55,18 +42,13 @@ internal fun editorAction(config: JSONObject?, held: Set<String>): String? {
 }
 
 internal fun Modifier.editorKeys(s: EditorSession) = onKeyEvent { event ->
-    val key = event.nativeKeyEvent
-    if (s.panel != null || key.action != KeyEvent.ACTION_DOWN || key.repeatCount != 0 ||
-        KeyEvent.isModifierKey(key.keyCode) || key.isSystem) return@onKeyEvent false
-    val held = buildSet {
-        if (key.isCtrlPressed) add("CONTROL")
-        if (key.isShiftPressed) add("SHIFT")
-        if (key.isAltPressed) add("ALT")
-        if (key.isMetaPressed) add("META")
-        add(KeyEvent.keyCodeToString(key.keyCode).removePrefix("KEYCODE_"))
-    }
+    if (s.panel != null) return@onKeyEvent false
+    val held = shortcutKeys(event.nativeKeyEvent)?.map(::normalizedKey)?.toSet() ?: return@onKeyEvent false
     when (editorAction(s.app.settings.optJSONObject("keyBindings"), held)) {
         "canvas_select_all" -> s.selectAll()
+        "canvas_deselect" -> s.clear()
+        "canvas_fit" -> s.view.fit(s.graph, s.hideLogic)
+        "canvas_arrange" -> s.arrangeGraph()
         "canvas_copy" -> s.copySelected()
         "canvas_paste" -> s.paste()
         "canvas_undo" -> s.undo()

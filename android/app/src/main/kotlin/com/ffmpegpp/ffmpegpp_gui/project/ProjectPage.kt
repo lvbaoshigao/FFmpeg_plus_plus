@@ -23,11 +23,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import java.io.File
-import kotlinx.coroutines.flow.MutableSharedFlow
-
-private val projectKeys = MutableSharedFlow<String>(extraBufferCapacity = 4)
-
-fun projectShortcut(action: String) { projectKeys.tryEmit(action) }
 
 private fun MobileApp.enqueueProject(items: List<MediaItem>, groups: List<ProjectContainer>, byId: Map<String, MediaItem>) {
     val requests = items.toMutableList()
@@ -67,6 +62,7 @@ fun ProjectPage(app: MobileApp) {
     var selected by rememberSaveable { mutableStateOf(listOf<String>()) }
     val checked = remember(selected) { selected.toSet() }
     val selecting = selected.isNotEmpty()
+    val focus = remember { FocusRequester() }
     var searching by rememberSaveable { mutableStateOf(false) }
     var search by rememberSaveable { mutableStateOf("") }
     val query = search.trim()
@@ -239,17 +235,19 @@ fun ProjectPage(app: MobileApp) {
         }
         if (ids.isNotEmpty()) app.activeId = ids.first()
     }
-    val keyHandler by rememberUpdatedState<(String) -> Unit> { action ->
+    PageShortcuts(app, ShortcutContext.Project) { action ->
+        if (dialogs.confirm != null || dialogs.entry != null) return@PageShortcuts
         when (action) {
-            "search" -> searching = true
-            "select_all" -> selected = toggleVisibleProjects(selected, visibleIds)
-            "add" -> addFiles()
-            "clear" -> if (media.isNotEmpty() || groups.isNotEmpty()) {
+            "project_search" -> if (searching) focus.requestFocus() else searching = true
+            "project_invert" -> selected = projectSelection(selected, visibleIds, true)
+            "project_select_all" -> selected = toggleVisibleProjects(selected, visibleIds)
+            "project_add" -> addFiles()
+            "queue_add_all" -> app.enqueueProject(files, if (container == null) groups else emptyList(), byId)
+            "project_clear_all" -> if (container == null && (media.isNotEmpty() || groups.isNotEmpty())) {
                 dialogs.remove(app, media.map { it.id }.toSet(), groups.map { it.id }.toSet()) { enter(null) }
             }
         }
     }
-    LaunchedEffect(Unit) { projectKeys.collect { keyHandler(it) } }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         val count = selected.size
         val total = if (container == null) media.size else files.size
@@ -274,7 +272,6 @@ fun ProjectPage(app: MobileApp) {
             if (queueHidden) ProjectQueueProgress(app)
         }
         if (searching) {
-            val focus = remember { FocusRequester() }
             val manager = LocalFocusManager.current
             AppTextField(search, { search = it }, Modifier.widthIn(max = 760.dp).fillMaxWidth()
                 .padding(horizontal = 12.dp).focusRequester(focus), singleLine = true,

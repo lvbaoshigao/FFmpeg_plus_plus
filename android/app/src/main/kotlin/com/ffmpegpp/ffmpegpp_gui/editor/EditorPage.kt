@@ -218,7 +218,7 @@ private fun EditorBar(s: EditorSession) {
     }
 }
 
-private fun EditorSession.arrangeGraph() {
+internal fun EditorSession.arrangeGraph() {
     edit { arrange() }
     view.fit(graph, hideLogic)
     panel = null

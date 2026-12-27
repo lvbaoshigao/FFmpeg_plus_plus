@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.conflate
 import org.json.JSONArray
 import org.json.JSONObject
@@ -40,6 +41,7 @@ class MobileApplication : Application() {
 internal val mainPages = listOf("project", "queue", "library", "settings", "plugins")
 
 class MobileApp internal constructor(val context: Context, loadBackend: () -> Transport = { NativeTransport }) {
+    internal val pageShortcuts = MutableSharedFlow<ShortcutSpec>(extraBufferCapacity = 4)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val disk = Dispatchers.IO.limitedParallelism(1)
     private val preferences = DocumentStore(File(context.filesDir, "mobile_settings.json"), 8 shl 20)

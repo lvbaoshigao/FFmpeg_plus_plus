@@ -255,13 +255,15 @@ def main():
                 return [json.loads(x) for x in marker.read_text().splitlines()] if marker.exists() else []
 
             def state(pid):
-                status = Path("/proc") / str(pid) / "stat"
-                if sys.platform.startswith("linux"):
-                    return status.read_text().split(") ", 1)[1][0] if status.exists() else None
                 try:
+                    if sys.platform.startswith("linux"):
+                        # A reaped child can disappear before open (ENOENT) or
+                        # between open and read (ESRCH). Keep other errors visible.
+                        status = Path("/proc") / str(pid) / "stat"
+                        return status.read_text().rsplit(") ", 1)[1][0]
                     os.kill(pid, 0)
                     return "alive"
-                except ProcessLookupError:
+                except (FileNotFoundError, ProcessLookupError):
                     return None
 
             def started(count):
