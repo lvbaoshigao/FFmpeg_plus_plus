@@ -81,6 +81,8 @@ The application validates the graph before executing the generated FFmpeg calls.
 
 The basic workflow is **create nodes → connect nodes → execute the task**.
 
+Drop an ungrouped processing node inside an expanded logic block to add it. One undo restores both the position and the previous membership. Audio previews and exports use the same clip range, including in presets from earlier Qt releases.
+
 ### Step 1 — Place nodes
 
 Add processing nodes through the toolbar or context menu. Every pipeline starts with a **Start**

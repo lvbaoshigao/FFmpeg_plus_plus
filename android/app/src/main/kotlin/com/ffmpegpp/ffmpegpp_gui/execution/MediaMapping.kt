@@ -270,12 +270,21 @@ private fun videoFilter(p: JSONObject) = buildList {
     eq("contrast", 1.0, 0.0, 4.0)
     eq("saturation", 1.0, 0.0, 3.0)
     eq("gamma", 1.0, 0.1, 10.0)
-    if ("hue" in enabled) add("hue=h=${p.graphNumber("hue_degrees", 0.0, -180.0, 180.0).fixed(1)}")
-    if ("vignette" in enabled) add("vignette=angle=${p.graphNumber("vignette_angle", 0.6283, 0.0, Math.PI).fixed(4)}")
+    if ("hue" in enabled) {
+        val degrees = p.graphNumber("hue_degrees", 0.0, -180.0, 180.0)
+        if (degrees != 0.0) add("hue=h=${degrees.fixed(1)}")
+    }
+    if ("vignette" in enabled) {
+        val angle = p.graphNumber("vignette_angle", 0.62831853, 0.0, Math.PI)
+        if (angle > 0) add("vignette=angle=${angle.fixed(4)}")
+    }
     if ("denoise" in enabled) {
         val strength = p.graphNumber("denoise_strength", 6.0, 0.0, 30.0).fixed(2)
         add("hqdn3d=luma_spatial=$strength:chroma_spatial=$strength")
     }
-    if ("sharpen" in enabled) add("unsharp=luma_msize_x=5:luma_msize_y=5:luma_amount=${p.graphNumber("unsharp_amount", 1.0, 0.0, 5.0).fixed(3)}")
+    if ("sharpen" in enabled) {
+        val amount = p.graphNumber("unsharp_amount", 1.0, 0.0, 5.0)
+        if (amount > 0) add("unsharp=luma_msize_x=5:luma_msize_y=5:luma_amount=${amount.fixed(3)}")
+    }
     if ("grayscale" in enabled) add("hue=s=0")
 }.joinToString(",").ifEmpty { "null" }

@@ -26,7 +26,7 @@ internal fun audioOptions(op: String, p: JSONObject, ext: String): JSONObject {
     when (op) {
         "extractAudio" -> {
             options.put("audio_codec", requireSupportedAudioCodec(p.graphText("audio_codec", "copy"), ext))
-            if (p.graphText("extract_mode") == "clip") {
+            if (requireNotNull(p.audioExtractionMode()) { "未知音频提取模式 / Unknown audio extraction mode" } == "clip") {
                 val start = p.graphSeconds("start_time") ?: 0.0
                 val end = p.graphSeconds("end_time")
                 require(end == null || end > start) { "提取音频时间范围无效 / Invalid audio interval" }

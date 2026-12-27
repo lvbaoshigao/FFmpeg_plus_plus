@@ -33,6 +33,13 @@ internal fun JSONObject.paramString(key: String, fallback: String = ""): String 
 internal fun JSONObject.paramNumber(key: String, fallback: Double = 0.0) =
     optDouble(key, fallback).takeIf { it.isFinite() } ?: fallback
 
+/** Qt originally wrote range for audio clips. Frame extraction still uses range. */
+internal fun JSONObject.audioExtractionMode(): String? = when (paramString("extract_mode", "full")) {
+    "full" -> "full"
+    "clip", "range" -> "clip"
+    else -> null
+}
+
 /** Merge missing defaults on editing only. Reading or dismissing a form must not mutate a graph. */
 internal fun formParams(type: String, input: JSONObject, info: JSONObject?, reset: Boolean = false): JSONObject {
     val media = input.paramString("media_type")
@@ -46,6 +53,7 @@ internal fun formParams(type: String, input: JSONObject, info: JSONObject?, rese
     for (key in source.keys()) {
         if (!reset || key in paramCommonKeys || key == "media_type") p.put(key, source.get(key))
     }
+    if (editor == "extractAudio") p.audioExtractionMode()?.let { p.put("extract_mode", it) }
     val duration = info?.paramNumber("duration") ?: 0.0
     val end = when (editor) {
         "frame" -> "range_end"
@@ -202,7 +210,10 @@ internal fun parseParamTime(text: String): Double? {
 
 internal fun audioPreviewRange(p: JSONObject, duration: Double): Pair<Double, Double> {
     val length = duration.takeIf { it.isFinite() && it > 0 }
-    if (p.paramString("extract_mode") != "clip") return 0.0 to (length ?: 30.0)
+    when (p.audioExtractionMode()) {
+        "full" -> return 0.0 to (length ?: 30.0)
+        null -> return Double.NaN to Double.NaN
+    }
     val limit = length ?: Double.MAX_VALUE
     fun point(key: String, default: Double): Double {
         val raw = p.paramString(key)

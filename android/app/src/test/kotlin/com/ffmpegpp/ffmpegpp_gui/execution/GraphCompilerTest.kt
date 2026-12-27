@@ -302,6 +302,22 @@ class GraphCompilerTest {
         }
     }
 
+    @Test fun genericVideoFiltersUseCanonicalOrderAndSkipNeutralAdjustments() {
+        fun filter(type: String, params: JSONObject): String = compile(chain(node("v", type, params)))
+            .single().options().getJSONArray("vf_filters").getString(0)
+        val p = mediaJson("media_type" to "video", "presets" to JSONArray(listOf("sharpen", "hue", "vignette",
+            "brightness", "saturation", "gamma", "contrast")), "vignette_angle" to 0, "unsharp_amount" to 0)
+        for (type in listOf("mediaColor", "mediaSharpen", "videoFilter")) assertEquals("null", filter(type, p))
+        p.put("presets", JSONArray(listOf("grayscale", "contrast", "hue", "brightness", "contrast", "sharpen")))
+            .put("eq_contrast", 4).put("eq_brightness", -0.25).put("hue_degrees", 30).put("unsharp_amount", 1.25)
+        val before = p.toString()
+        for (type in listOf("mediaColor", "mediaSharpen", "videoFilter")) {
+            assertEquals("eq=brightness=-0.250,eq=contrast=4.000,hue=h=30.0," +
+                "unsharp=luma_msize_x=5:luma_msize_y=5:luma_amount=1.250,hue=s=0", filter(type, p))
+        }
+        assertEquals(before, p.toString())
+    }
+
     @Test fun filtersUseDecimalPointInAnyLocaleAndRespectClampValues() {
         val old = Locale.getDefault()
         try {
@@ -329,13 +345,38 @@ class GraphCompilerTest {
     }
 
     @Test fun importedTimestampsUseTheSameUnitsAndBoundsAsTheEditor() {
-        val p = mediaJson("extract_mode" to "clip", "start_time" to "00:01:02,25", "end_time" to "1:07.5")
-        val opts = compile(chain(node("e", "extractAudio", p))).single().options()
-        assertEquals(62.25, opts.getDouble("start_time"), 0.0)
-        assertEquals(67.5, opts.getDouble("end_time"), 0.0)
+        for (mode in listOf("clip", "range")) {
+            val p = mediaJson("extract_mode" to mode, "start_time" to "00:01:02,25", "end_time" to "1:07.5")
+            val original = p.toString()
+            val form = formParams("extractAudio", p, null)
+            assertEquals("clip", form.getString("extract_mode"))
+            for (values in listOf(p, form)) {
+                val opts = compile(chain(node("e", "extractAudio", values))).single().options()
+                val interval = opts.getDouble("start_time") to opts.getDouble("end_time")
+                assertEquals(62.25 to 67.5, interval)
+                assertEquals(interval, audioPreviewRange(values, 120.0))
+            }
+            assertEquals(original, p.toString())
+            p.put("end_time", 60)
+            assertThrows(IllegalArgumentException::class.java) { compile(chain(node("e", "extractAudio", p))) }
+        }
         assertThrows(IllegalArgumentException::class.java) {
             compile(chain(node("c", "clip", mediaJson("start_time" to "00:60:00"))))
         }
+    }
+
+    @Test fun unknownAudioExtractionModeNeverFallsBackToFullTrack() {
+        val p = mediaJson("extract_mode" to "all", "start_time" to 1.25, "end_time" to 2.5)
+        val doc = chain(node("e", "extractAudio", p))
+        assertNotNull(graphValidationError(doc, "video"))
+        assertThrows(IllegalArgumentException::class.java) { compile(doc) }
+        assertTrue(audioPreviewRange(formParams("extractAudio", p, null), 10.0).first.isNaN())
+        p.put("extract_mode", "full")
+        val full = compile(chain(node("e", "extractAudio", p))).single().options()
+        assertFalse(full.has("start_time") || full.has("end_time"))
+        assertEquals(0.0 to 10.0, audioPreviewRange(p, 10.0))
+        p.put("extract_mode", "range")
+        assertEquals("range", formParams("frame", p, null).getString("extract_mode"))
     }
 
     @Test fun orderedContainerFilesAndPerIndexSelection() {

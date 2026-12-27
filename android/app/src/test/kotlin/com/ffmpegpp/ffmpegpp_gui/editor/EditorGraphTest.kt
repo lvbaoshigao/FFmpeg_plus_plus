@@ -150,6 +150,75 @@ class EditorGraphTest {
         assertEquals(x + 80f, block.editorX, .01f)
     }
 
+    @Test fun multiDropUsesOriginalFramesAndUndoesPositionAndMembershipTogether() {
+        val g = graph()
+        val a = g.nodeOf("clip")
+        val b = g.nodeOf("speed", 600f)
+        val loop = g.addBlock("loop", setOf(a.editorId))
+        val group = g.addBlock("group", setOf(b.editorId))
+        val first = g.nodeOf("videoFade", 120f, 400f)
+        val second = g.nodeOf("videoReverse", 600f, 400f)
+        val outside = g.nodeOf("clip", 160f, 400f)
+        val ids = setOf(first.editorId, second.editorId, outside.editorId)
+        val history = EditorHistory(g)
+        history.edit {
+            // First center hits the right boundary. Expanding the loop early would also catch outside.
+            assertEquals(mapOf(first.editorId to loop, second.editorId to group), dropNodes(ids, 0f, -400f))
+        }
+        val dropped = history.current
+        assertEquals(listOf(a.editorId, first.editorId), dropped.block(loop)!!.childIds)
+        assertEquals(listOf(b.editorId, second.editorId), dropped.block(group)!!.childIds)
+        assertEquals(360f, dropped.block(loop)!!.editorFrame(true).width, .01f)
+        assertTrue(ids.all { dropped.node(it)!!.editorY == 0f })
+        history.undo()
+        assertFalse(history.canUndo)
+        assertEquals(listOf(a.editorId), history.current.block(loop)!!.childIds)
+        assertEquals(listOf(b.editorId), history.current.block(group)!!.childIds)
+        assertTrue(ids.all { history.current.node(it)!!.editorY == 400f })
+        history.redo()
+        assertSame(dropped, history.current)
+    }
+
+    @Test fun dropSkipsCollapsedBlocksAndUsesFirstExpandedMatchOnly() {
+        val g = graph()
+        val blocks = listOf("group", "selectiveLoop", "condition").map { type ->
+            g.block(g.addBlock(type, setOf(g.nodeOf("speed").editorId)))!!
+        }
+        blocks.first().editorParams.put("collapsed", true)
+        val id = g.nodeOf("clip", 400f).editorId
+        // Land on the folded header, which lies within the two open blocks as well.
+        val joined = g.dropNodes(setOf(id), -400f, -96f)
+        assertEquals(mapOf(id to blocks[1].editorId), joined)
+        assertEquals(listOf(blocks[1]), blocks.filter { id in it.childIds })
+        assertFalse(id in g.hidden)
+    }
+
+    @Test fun dragKeepsExistingOwnersAndExcludesSourcesOutputsAndGates() {
+        val g = graph()
+        val owned = g.nodeOf("speed")
+        val target = g.nodeOf("clip", 400f)
+        val destination = g.addBlock("condition", setOf(target.editorId))
+        val origin = g.addBlock("loop", setOf(owned.editorId))
+        val selection = setOf(owned.editorId, g.nodeOf("start").editorId, g.nodeOf("output").editorId,
+            g.gate("const0").editorId, g.add("clip", JSONObject(), 0f, 0f, "and").editorId)
+        assertTrue(g.dropNodes(selection, 400f, 0f).isEmpty())
+        assertEquals(listOf(owned.editorId), g.block(origin)!!.childIds)
+        assertEquals(listOf(target.editorId), g.block(destination)!!.childIds)
+        assertEquals(380f, g.block(origin)!!.editorX, .01f)
+    }
+
+    @Test fun automaticMovesAndSubThresholdDropsDoNotAdoptNodes() {
+        val g = graph()
+        val owner = g.nodeOf("speed")
+        g.addBlock("loop", setOf(owner.editorId))
+        val id = g.nodeOf("clip", 400f).editorId
+        g.move(setOf(id), -400f, 0f)
+        assertTrue(g.dropNodes(setOf(id), 0f, 0f).isEmpty())
+        assertTrue(g.dropNodes(setOf(id), .3f, .3f).isEmpty())
+        assertEquals(listOf(owner.editorId), g.blocks.single().childIds)
+        assertEquals(setOf(id), g.dropNodes(setOf(id), .5f, 0f).keys)
+    }
+
     @Test fun layoutAndDistributionKeepConnectedNodesInOrder() {
         val g = graph()
         val nodes = List(3) { g.nodeOf("clip") }

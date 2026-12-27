@@ -237,6 +237,16 @@ internal class EditorSession(
         view.fit(graph, hideLogic)
     }
     fun saved() { checkpoint = revision }
+    fun finishDrag(ids: Set<String>, delta: Offset) {
+        if (ids.isEmpty() || delta == Offset.Zero) return
+        var joined = emptyMap<String, String>()
+        if (!edit { joined = dropNodes(ids, delta.x, delta.y) } || joined.isEmpty()) return
+        val names = joined.values.distinct().mapNotNull(graph::block).map(::blockName).distinct()
+            .joinToString(t("、", ", "))
+        val count = joined.size
+        val label = if (count == 1) "1 node" else "$count nodes"
+        app.toast(t("已将 $count 个节点加入「$names」，可撤销", "Added $label to $names. You can undo this."))
+    }
     fun copySelected() {
         if (selected.isEmpty()) return
         clipboard = graph.selection(selected)

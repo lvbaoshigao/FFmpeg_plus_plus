@@ -307,6 +307,31 @@ internal class EditorGraph private constructor(private val root: JSONObject) {
         reframe()
     }
 
+    /** Only a user drop changes membership. Test every center against the same pre-drop frames. */
+    fun dropNodes(ids: Set<String>, dx: Float, dy: Float): Map<String, String> {
+        val joined = mutableMapOf<String, String>()
+        if (blocks.isNotEmpty() && dx * dx + dy * dy >= .25f) {
+            val members = blocks.flatMapTo(hashSetOf()) { it.childIds }
+            val targets = blocks.filter {
+                !it.editorCollapsed && it.editorType in editorBlockTypes && it.optJSONArray("childNodeIds") != null
+            }.map { it to it.editorFrame(true) }
+            for (node in nodes) {
+                val id = node.editorId
+                if (id !in ids || id in members || !node.editorMovableIntoBlock) continue
+                val x = node.editorX + dx + CardWidth / 2
+                val y = node.editorY + dy + CardHeight / 2
+                val target = targets.firstOrNull { (_, frame) ->
+                    x in frame.left..frame.right && y in frame.top..frame.bottom
+                }?.first ?: continue
+                target.getJSONArray("childNodeIds").put(id)
+                members.add(id)
+                joined[id] = target.editorId
+            }
+        }
+        move(ids, dx, dy)
+        return joined
+    }
+
     fun align(ids: Set<String>, axis: String, mode: String) {
         val sorted = nodes.filter { it.editorId in ids }.sortedBy { if (axis == "x") it.editorX else it.editorY }
         if (sorted.size < 2) return

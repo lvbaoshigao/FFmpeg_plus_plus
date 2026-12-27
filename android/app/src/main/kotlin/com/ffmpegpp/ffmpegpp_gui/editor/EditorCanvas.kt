@@ -286,9 +286,7 @@ private fun Modifier.canvasGestures(scene: EditorScene, update: (CanvasDrag) -> 
                     session.clear()
                     session.selected = scene.nodes.filter { box.overlaps(it.editorFrame()) }.map { it.editorId }.toSet()
                 }
-                preview.ids.isNotEmpty() && preview.delta != Offset.Zero -> session.edit {
-                    move(preview.ids, preview.delta.x, preview.delta.y)
-                }
+                else -> session.finishDrag(preview.ids, preview.delta)
             }
         } finally { update(CanvasDrag()) }
     }

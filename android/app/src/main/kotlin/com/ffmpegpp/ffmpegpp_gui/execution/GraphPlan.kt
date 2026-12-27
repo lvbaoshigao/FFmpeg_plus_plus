@@ -110,6 +110,9 @@ internal class ExecutionNode(val json: JSONObject) {
         if (type == "mediaCompress") require(params.graphText("level", "balanced") in setOf("light", "balanced", "strong")) {
             "$id 压缩级别无效 / Invalid compression level"
         }
+        if (type == "extractAudio") requireNotNull(params.audioExtractionMode()) {
+            "$id 未知音频提取模式 / Unknown audio extraction mode"
+        }
         if (operation == "videoCrop" || operation == "imageCrop") {
             require(params.optInt("crop_w") > 0 && params.optInt("crop_h") > 0 &&
                 params.optInt("crop_x") >= 0 && params.optInt("crop_y") >= 0) {
