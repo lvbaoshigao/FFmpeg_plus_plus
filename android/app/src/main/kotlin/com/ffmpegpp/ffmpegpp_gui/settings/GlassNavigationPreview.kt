@@ -1,6 +1,5 @@
 package com.ffmpegpp.ffmpegpp_gui
 
-import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
@@ -15,21 +14,20 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.backdrops.layerBackdrop
 
 /** A separate sample lets the user try navigation without leaving the settings page. */
 @Composable
 internal fun GlassNavigationPreview(app: MobileApp, liquid: Boolean) {
-    val capabilities = backdropCapabilities(Build.VERSION.SDK_INT, LocalView.current.isHardwareAccelerated)
-    val source = if (capabilities.blur) rememberWorkspaceSource(capabilities) else null
+    // Inherit the workspace render path, but record the sample in its own layer.
+    val source = currentGlassSource()?.let { rememberWorkspaceSource(it.capabilities) }
     val tabs = mobileDestinations(app).filter { mobileNavVisible(app.settings, it.route) }
         .map { it.copy(title = app.t("预览", "Preview ") + it.title) }
     var selected by rememberSaveable { mutableStateOf("project") }
     val route = selected.takeIf { id -> tabs.any { it.route == id } } ?: "project"
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(if (liquid) app.t("液态玻璃预览", "Liquid glass preview") else app.t("磨砂玻璃预览", "Frosted glass preview"),
+        Text(if (liquid) app.t("液态玻璃预览", "Liquid glass preview") else app.t("导航栏预览", "Navigation preview"),
             Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.titleMedium)
         Box(Modifier.fillMaxWidth().height(144.dp).clip(MaterialTheme.shapes.medium), contentAlignment = Alignment.Center) {
             // Sample artwork and lens are siblings. Never record a lens into its own source.

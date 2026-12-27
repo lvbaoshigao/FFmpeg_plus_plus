@@ -168,6 +168,16 @@ node IDs, parameter meanings, or schema versions for display-only changes.
 
 IsLogic=true permits the existing enable/status control connection; it does not turn this media node into a logic gate. v1 media nodes have one data input and one data output. Missing/disabled plugins retain graph data but cannot execute.
 
+## Monet themes (Material 3)
+
+~~~sh
+python3 tools/build_plugin.py --example examples/material-theme --output dist/material-theme.fppplugin
+~~~
+
+The [Material Studio example](examples/material-theme/manifest.json) provides Jade and Dusk without a module or permissions. On Android, select a verified theme in **Plugins → Manage plugin → Themes and wallpapers**. Check the colors and type sample, then expand **Review changes** for individual preferences. **Apply** saves the requested settings together. **Cancel** leaves the current appearance intact.
+
+Use `"theme_preset": "material"` on hosts that support this preset. Older schemas reject it. The Android host maps legacy miuix to Monet and frosted to the liquid glass theme with frosted surfaces. On Android, declaring `theme_color` enables custom colors unless `use_theme_color` is false. Explicit `use_dynamic_color: true` takes priority on Android 12 and later. Glass settings stay available when switching back. On Android, `canvas_bg` changes the node editor canvas independently of the selected preset.
+
 ## Theme and AI data example
 
 ~~~sh
@@ -194,7 +204,7 @@ python3 tools/build_plugin.py --example examples/icon-pack --output /tmp/icon-pa
 - **字符串参考：** [key 清单](reference/language-strings.json)来自宿主 AppStrings String getter；另有 aiModelCount/aiSearchResultsCount 使用 {n}，aiSearchingHint/aiNoSearchResultsHint 使用 {q}。插件启用后语言自动进入设置，缺译使用内置 fallback，禁用后恢复内置语言。同一 locale 按 pluginId 排序首个包优先。AppStrings 之外仍有硬编码 UI，不承诺全界面覆盖。
 - **图标：** [图标 Schema](schema/icon-pack.schema.json)和[示例清单](examples/icon-pack/manifest.json)支持 string 或最多 32 项 locale map 名称；每名称 1–120 字符、无控制符。pack id 匹配 ^[a-z][a-z0-9_-]*$、最多 64 字符；icons 1–128 项，key 为不带 .svg 的 TablerGlyph 文件名、最多 64 字符。仅静态 PNG/JPEG/WebP，每图 512 KiB、每边至多 1024 像素、每包按条目累计 4 MiB。未替换 glyph 使用内置图标。先运行[标准库小图生成脚本](examples/icon-pack/make_icons.py)，再构建；builder 自动收集所有引用图片和主题 wallpaper，拒绝缺失、穿越、符号链接、大小写冲突与超预算资源。
 - **技能：** [技能 Schema](schema/agent-skills.schema.json)和[示例](examples/agent-skills/manifest.json)使用 ffmpegpp.agent-skills、schema_version=1、id/name/skills。每包 1–32 条，各项 id/name/instructions 必需、description 可选；id 最多 128 UTF-8 字节且匹配 ^[a-zA-Z0-9][a-zA-Z0-9._:-]*$；name 最多 256 UTF-8 字节，description 最多 4096，instructions 每条 32 KiB、合计 128 KiB，均禁 NUL。包内不允许 enabled，导入为宿主独立副本且默认禁用。启用仅附加 AI 提示词，不执行脚本或扩大工具权限；设置也支持单独 SKILL.md/ZIP 与现有 ffmpegpp.ai-config JSON 导入。
-- **主题：** [主题 Schema](schema/theme.schema.json)新增 theme_preset、card_material、dark_mode、font_size、font_weight_index/font_weight、font_family、disable_animations、use_dynamic_color、nav_auto_hide 和移动导航选项，values 最多 64 项。旧 glass/border/style 微调会归一到完整预设，预览显示 normalizations。字体大小 12–24，字重索引整数 0–4。wallpaper 资源自动打包，但仍受单文件 8 MiB 与宿主实际解码预算限制。
+- **主题：** [主题 Schema](schema/theme.schema.json)支持 theme_preset（液态玻璃 liquidGlass、莫奈 material）、card_material、dark_mode、font_size、font_weight_index/font_weight、font_family、disable_animations、use_dynamic_color、nav_auto_hide 和移动导航选项，values 最多 64 项。旧 glass/border/style 微调会归一到完整预设，预览时可查看生效的设置。字体大小 12–24，字重索引整数 0–4。wallpaper 资源自动打包，但仍受单文件 8 MiB 与宿主实际解码预算限制。
 
 先运行图标生成脚本，再执行标准库回归：
 

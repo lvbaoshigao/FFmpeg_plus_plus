@@ -94,19 +94,18 @@ fun SettingsPage(app: MobileApp) {
             if (!glass) Spacer(Modifier.height(8.dp))
             LazyColumn(Modifier.widthIn(max = 800.dp).fillMaxWidth().weight(1f),
                 state = if (query.empty) list else results, contentPadding = workspaceListPadding(horizontal = margin),
-                verticalArrangement = Arrangement.spacedBy(if (LocalStyle.current == Appearance.Miuix) 28.dp else 16.dp)) {
+                verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 if (query.empty) {
                     items(SettingsGroup.entries, key = { it.name }) { group ->
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(app.t(group.zh, group.en), Modifier.padding(horizontal = 8.dp).semantics { heading() },
                                 color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
                             Panel(contentPadding = groupPadding) {
-                                val miuix = LocalStyle.current == Appearance.Miuix
                                 Column(verticalArrangement = Arrangement.spacedBy(if (glass) 0.dp else 8.dp)) {
                                     settingDestinations.filter { it.group == group }.forEachIndexed { index, entry ->
-                                        if (index != 0 && !miuix) HorizontalDivider(
+                                        if (index != 0) HorizontalDivider(
                                             modifier = if (glass) Modifier.padding(start = 44.dp) else Modifier,
-                                            color = if (glass) colors.outlineVariant.copy(alpha = .65f) else colors.outlineVariant,
+                                            color = colors.outlineVariant.copy(alpha = if (glass) .65f else .48f),
                                         )
                                         DestinationRow(app, entry, query, null) { open(entry.id) }
                                     }

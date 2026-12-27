@@ -269,13 +269,19 @@ class WorkspaceTest {
         compose.runOnIdle { assertEquals("settings", app.route) }
     }
 
-    @Test fun animatedGlassDockTracksTouchAndCommitsOnlyOnRelease() {
+    @Test fun animatedGlassDockTracksTouchAndCommitsOnlyOnRelease() =
+        checkDockMotion("light", showPlugins = true)
+
+    @Test fun darkGlassDockSettlesAtTheLastVisibleTab() =
+        checkDockMotion("dark", showPlugins = false)
+
+    private fun checkDockMotion(mode: String, showPlugins: Boolean) {
         val app = launch()
         compose.runOnIdle {
-            app.put("colorMode", "light")
+            app.put("colorMode", mode)
             app.put("mobileNavLiquidGlassEnabled", true)
             app.put("disableAnimations", false)
-            app.put("pluginsEnabled", true)
+            app.put("pluginsEnabled", showPlugins)
         }
         val project = compose.onNodeWithContentDescription("项目")
         val settings = compose.onNodeWithContentDescription("设置")
@@ -291,6 +297,7 @@ class WorkspaceTest {
         // Set FFPP_CAPTURE_DOCK_MOTION=1 to export a frame every 32 ms. Only allocate
         // the bottom strip of the real workspace, with room for the overshooting lens.
         val record = System.getenv("FFPP_CAPTURE_DOCK_MOTION") == "1"
+        val folder = if (mode == "dark") "motion-dark/" else "motion/"
         val strip = with(compose.density) { 132.dp.roundToPx() }
         val clock = compose.mainClock
         var frame = 0
@@ -298,7 +305,7 @@ class WorkspaceTest {
             if (!record) return clock.advanceTimeBy(frames * 32L)
             repeat(frames) {
                 clock.advanceTimeBy(32L)
-                capture("motion/" + (frame++).toString().padStart(3, '0'), bottomPixels = strip)
+                capture(folder + (frame++).toString().padStart(3, '0'), bottomPixels = strip)
             }
         }
         clock.autoAdvance = false
@@ -425,14 +432,23 @@ class WorkspaceTest {
         compose.onNodeWithContentDescription("设置").performClick().assertIsSelected()
         compose.onNodeWithText("主题与卡片").performClick()
         compose.onNodeWithText("主题样式").performClick()
-        compose.onNodeWithText("Miuix").performClick()
-        compose.runOnIdle { assertEquals("miuix", app.settings.getString("themeStyle")) }
+        compose.onNodeWithText("Miuix").assertDoesNotExist()
+        compose.onNodeWithText("磨砂玻璃").assertDoesNotExist()
+        val monet = compose.onNodeWithText("莫奈").assertIsDisplayed()
+        capture("theme-choices", (monet.fetchSemanticsNode().root as ViewRootForTest).view)
+        monet.performClick()
+        compose.runOnIdle { assertEquals("material", app.settings.getString("themeStyle")) }
+        compose.onNodeWithText("系统动态取色").assertIsOn()
+        compose.onNodeWithText("自定义主题色").assertDoesNotExist()
+        compose.onNodeWithText("系统动态取色").performClick().assertIsOff()
+        compose.onNodeWithText("自定义主题色").assertIsDisplayed()
+        compose.onNodeWithText("系统动态取色").performClick().assertIsOn()
         compose.onNodeWithContentDescription("返回").performClick()
         compose.onNodeWithContentDescription("设置").assertIsSelected()
-        capture("settings-miuix")
-        compose.runOnIdle { app.put("colorMode", "dark"); app.put("themeStyle", "material") }
+        capture("settings-monet")
+        compose.runOnIdle { app.put("colorMode", "dark") }
         compose.onNodeWithContentDescription("设置").assertIsSelected()
-        capture("settings-material-dark")
+        capture("settings-monet-dark")
         compose.runOnIdle { app.put("pluginsEnabled", true) }
         compose.onNodeWithContentDescription("插件").performClick().assertIsSelected()
         compose.runOnIdle { app.put("pluginsEnabled", false) }

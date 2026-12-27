@@ -37,7 +37,7 @@ class MotionAndGlassCapabilityTest {
         assertEquals(GlassEffect.Frosted, glassEffect("frosted", modern))
         assertEquals(GlassEffect.Opaque, glassEffect("solid", modern))
         assertFalse(cardBackdropAvailable(Appearance.Glass, "unknown", modern))
-        assertFalse(cardBackdropAvailable(Appearance.Miuix, "liquidGlass", modern))
+        assertFalse(cardBackdropAvailable(Appearance.Material, "liquidGlass", modern))
     }
 
     @Test fun wallpaperStrengthIncreasesMonotonicallyAndOnlyGlassUsesTheVeil() {

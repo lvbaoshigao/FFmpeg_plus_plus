@@ -15,6 +15,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -25,8 +26,9 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import org.json.JSONObject
 
-internal enum class Appearance { Glass, Miuix, Material }
+internal enum class Appearance { Glass, Material }
 internal val LocalStyle = staticCompositionLocalOf { Appearance.Glass }
 internal val LocalMobile = staticCompositionLocalOf<MobileApp> { error("MobileTheme is missing") }
 internal data class ControlThemeTokens(
@@ -42,10 +44,6 @@ internal fun controlThemeTokens(style: Appearance) = when (style) {
         glass = true, controlCornerDp = 24f, panelCornerDp = 26f,
         panelTintAlpha = .86f, highlightAlpha = .24f,
     )
-    Appearance.Miuix -> ControlThemeTokens(
-        glass = false, controlCornerDp = 18f, panelCornerDp = 22f,
-        panelTintAlpha = .72f, highlightAlpha = .07f,
-    )
     Appearance.Material -> ControlThemeTokens(
         glass = false, controlCornerDp = 12f, panelCornerDp = 16f,
         panelTintAlpha = 1f, highlightAlpha = 0f,
@@ -53,22 +51,21 @@ internal fun controlThemeTokens(style: Appearance) = when (style) {
 }
 
 private fun themeColors(style: Appearance, dark: Boolean): ColorScheme {
-    val miuix = style == Appearance.Miuix
     if (style == Appearance.Material) return if (dark) darkColorScheme() else lightColorScheme()
     return if (dark) darkColorScheme(
-        primary = if (miuix) Color(0xFF8EB8FF) else Color(0xFF91BFFF),
+        primary = Color(0xFF91BFFF),
         onPrimary = Color(0xFF09295B), primaryContainer = Color(0xFF243F70),
         onPrimaryContainer = Color(0xFFE3EDFF), secondary = Color(0xFF89D7DA),
-        onSecondary = Color(0xFF00373B), background = if (miuix) Color.Black else Color(0xFF0B101C),
-        surface = if (miuix) Color(0xFF19191B) else Color(0xFF192235),
+        onSecondary = Color(0xFF00373B), background = Color(0xFF0B101C),
+        surface = Color(0xFF192235),
         surfaceContainer = Color(0xFF232C3F), surfaceVariant = Color(0xFF2D3547),
         onSurfaceVariant = Color(0xFFC4CDDF), outlineVariant = Color(0xFF424D61),
         onSurface = Color(0xFFF0F3FC), onBackground = Color(0xFFF0F3FC),
     ) else lightColorScheme(
-        primary = if (miuix) Color(0xFF0060D3) else Color(0xFF0958CC),
+        primary = Color(0xFF0958CC),
         onPrimary = Color.White, primaryContainer = Color(0xFFDCE8FF),
         onPrimaryContainer = Color(0xFF0C3474), secondary = Color(0xFF05666C),
-        onSecondary = Color.White, background = if (miuix) Color(0xFFF4F4F6) else Color(0xFFF4F6FC),
+        onSecondary = Color.White, background = Color(0xFFF4F6FC),
         surface = Color.White, surfaceContainer = Color(0xFFF3F6FC),
         surfaceVariant = Color(0xFFE5ECF6), onSurfaceVariant = Color(0xFF3D4E67),
         outlineVariant = Color(0xFFC7D1E2), onSurface = Color(0xFF13213A), onBackground = Color(0xFF13213A),
@@ -77,24 +74,33 @@ private fun themeColors(style: Appearance, dark: Boolean): ColorScheme {
 
 internal fun contrastInk(color: Color): Color = if (color.luminance() > 0.179f) Color.Black else Color.White
 
+// A fresh Monet selection follows the system palette unless the user already chose an accent.
+internal fun JSONObject.usesDynamicColor(api: Int): Boolean {
+    if (api < 31) return false
+    val custom = optLong("themeColor") != 0L && optBoolean("useThemeColor", true)
+    return optBoolean("useDynamicColor", optString("themeStyle") == "material" && !custom)
+}
+
+private fun JSONObject.fontZoom() = optDouble("fontSize", 17.0).toFloat().coerceIn(10f, 28f) / 17f
+
 @Composable
-internal fun MobileTheme(app: MobileApp, content: @Composable () -> Unit) {
-    val prefs = app.settings
+internal fun MobileTheme(app: MobileApp, preview: JSONObject? = null, content: @Composable () -> Unit) {
+    val prefs = preview ?: app.settings
     val dark = when (prefs.optString("colorMode")) {
         "light" -> false
         "dark" -> true
         else -> isSystemInDarkTheme()
     }
     val style = when (prefs.optString("themeStyle")) {
-        "miuix" -> Appearance.Miuix
         "material" -> Appearance.Material
         else -> Appearance.Glass
     }
     val context = LocalContext.current
-    val dynamic = prefs.optBoolean("useDynamicColor")
+    val configuration = LocalConfiguration.current
+    val dynamic = prefs.usesDynamicColor(Build.VERSION.SDK_INT)
     val seed = prefs.optLong("themeColor", 0).toInt()
     val custom = prefs.optBoolean("useThemeColor", seed != 0)
-    val colors = remember(context, style, dark, seed, dynamic, custom) {
+    val colors = remember(context, configuration, style, dark, seed, dynamic, custom) {
         val base = themeColors(style, dark)
         if (dynamic && Build.VERSION.SDK_INT >= 31) {
             if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
@@ -107,8 +113,17 @@ internal fun MobileTheme(app: MobileApp, content: @Composable () -> Unit) {
                 if (if (dark) color.luminance() < .30f else color.luminance() > .15f) color = lerp(color, ink, .14f)
             }
             val container = lerp(base.surface, color, if (dark) .26f else .15f)
-            base.copy(primary = color, onPrimary = contrastInk(color), primaryContainer = container,
+            val accent = base.copy(primary = color, onPrimary = contrastInk(color), primaryContainer = container,
                 onPrimaryContainer = contrastInk(container))
+            if (style == Appearance.Glass) accent else {
+                // Tint Material surfaces and tonal controls with the chosen accent, including plugin colors.
+                val secondary = lerp(base.surface, color, if (dark) .21f else .10f)
+                accent.copy(surfaceTint = color, secondaryContainer = secondary,
+                    onSecondaryContainer = contrastInk(secondary),
+                    surfaceContainer = lerp(base.surfaceContainer, color, .025f),
+                    surfaceContainerHigh = lerp(base.surfaceContainerHigh, color, .045f),
+                    surfaceContainerHighest = lerp(base.surfaceContainerHighest, color, .065f))
+            }
         } else base
     }
     // Keep thumbnail placeholders and tertiary actions in the same palette, including
@@ -132,18 +147,10 @@ internal fun MobileTheme(app: MobileApp, content: @Composable () -> Unit) {
         }
     }
     val weight = prefs.optInt("fontWeightIndex", 1).coerceIn(0, 4)
-    // MIUI/HyperOS ship their own proprietary font (MiSans), which can't be bundled here.
-    // Absent a user-imported font, nudge Miuix style toward Android's rounder system family
-    // instead of defaulting straight to plain sans — devices without it just keep plain sans.
-    val miuixFallback = remember(style) {
-        if (style == Appearance.Miuix) runCatching {
-            FontFamily(Typeface.create("sans-serif-rounded", Typeface.NORMAL))
-        }.getOrNull() else null
-    }
-    val type = remember(style, family, weight) {
+    val type = remember(family, weight) {
         val defaults = Typography()
         fun TextStyle.styled(title: Boolean = false) = copy(
-            fontFamily = family ?: miuixFallback ?: FontFamily.SansSerif,
+            fontFamily = family ?: FontFamily.SansSerif,
             fontWeight = FontWeight((300 + 100 * weight + if (title) 200 else 0).coerceAtMost(900)),
         )
         with(defaults) {
@@ -157,7 +164,8 @@ internal fun MobileTheme(app: MobileApp, content: @Composable () -> Unit) {
         }
     }
     val density = LocalDensity.current
-    val zoom = prefs.optDouble("fontSize", 17.0).toFloat().coerceIn(10f, 28f) / 17f
+    // A nested preview inherits the host's zoom. Replace that factor, keeping the system font scale.
+    val zoom = prefs.fontZoom() / if (preview == null) 1f else app.settings.fontZoom()
     val tokens = controlThemeTokens(style)
     val shapes = when (style) {
         Appearance.Glass -> Shapes(
@@ -165,14 +173,9 @@ internal fun MobileTheme(app: MobileApp, content: @Composable () -> Unit) {
             medium = RoundedCornerShape((tokens.panelCornerDp * .92f).dp),
             large = RoundedCornerShape((tokens.panelCornerDp * 1.23f).dp),
         )
-        Appearance.Miuix -> Shapes(
-            small = RoundedCornerShape((tokens.controlCornerDp * .72f).dp),
-            medium = RoundedCornerShape((tokens.panelCornerDp * .92f).dp),
-            large = RoundedCornerShape((tokens.panelCornerDp * 1.10f).dp),
-        )
         Appearance.Material -> Shapes()
     }
-    val motionDisabled = app.settings.optBoolean("disableAnimations") || rememberSystemAnimationsOff()
+    val motionDisabled = prefs.optBoolean("disableAnimations") || rememberSystemAnimationsOff()
     CompositionLocalProvider(LocalStyle provides style, LocalMobile provides app,
         LocalMotionDisabled provides motionDisabled,
         LocalGlassLighting provides glassLighting(prefs),
@@ -208,7 +211,7 @@ internal fun WorkspaceBackdrop(app: MobileApp, modifier: Modifier = Modifier) {
     val prefs = app.settings
     val end = prefs.optLong("themeColor2", -1L)
     val gradient = end != -1L && prefs.optBoolean("useThemeColor", prefs.optLong("themeColor") != 0L) &&
-        !(Build.VERSION.SDK_INT >= 31 && prefs.optBoolean("useDynamicColor"))
+        !prefs.usesDynamicColor(Build.VERSION.SDK_INT)
     val glass = LocalStyle.current == Appearance.Glass
     val background = if (gradient || glass) {
         val accent = if (gradient) Color(end.toInt()).copy(alpha = 1f) else colors.secondary

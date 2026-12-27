@@ -172,6 +172,7 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
             val size = when {
                 !labels -> 72.dp
                 rail -> with(density) { (64.sp.toDp() + 24.dp).coerceIn(88.dp, 132.dp) }
+                style == Appearance.Glass -> with(density) { 72.dp + 16.sp.toDp().coerceAtLeast(16.dp) }
                 else -> with(density) { 68.dp + 16.sp.toDp().coerceAtLeast(16.dp) }
             }
             // Only user drags affect the bottom dock. Programmatic scrolling does not hide navigation.
@@ -251,7 +252,7 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
                 val bounds = when {
                     rail && style == Appearance.Glass -> Modifier.width(size).wrapContentHeight()
                     rail -> Modifier.width(size).fillMaxHeight()
-                    floating -> Modifier.widthIn(max = (destinations.size * 86 + 40).dp).fillMaxWidth().height(size)
+                    floating -> Modifier.widthIn(max = (destinations.size * 74 + 40).dp).fillMaxWidth().height(size)
                     else -> Modifier.fillMaxWidth().height(size)
                 }
                 // Without hardware blur, moving text can be read through the dock. Fade the
@@ -334,7 +335,7 @@ internal fun Dock(app: MobileApp, tabs: List<MobileDestination>, source: GlassSo
         val alpha = if (effect == GlassEffect.Liquid) .76f - clarity * .23f else .90f - clarity * .14f
         Modifier.sampleGlass(source, effect, shape, colors.surface.copy(alpha = alpha), blur, 12.dp)
     } else if (glass) Modifier.glassFallback(colors, shape, liquid)
-    else Modifier.background(if (style == Appearance.Material) colors.surfaceContainer else colors.surface, shape)
+    else Modifier.background(colors.surfaceContainer, shape)
     val shell = if (glass) Modifier.padding(8.dp).shadow(6.dp, shape, clip = false)
         .border(1.dp, glassRim(colors.surface, colors.primary), shape) else Modifier
     val bar = modifier.then(shell).then(surface).clip(shape).selectableGroup().padding(4.dp)
@@ -364,15 +365,15 @@ internal fun TabButton(app: MobileApp, tab: MobileDestination, labels: Boolean,
                       motion: DockMotion? = null, index: Int = 0) {
     val colors = MaterialTheme.colorScheme
     val style = LocalStyle.current
-    val selected = if (style == Appearance.Miuix) colors.surfaceVariant else colors.primaryContainer
-    val fill = if (active) selected else Color.Transparent
+    val fill = if (active) colors.primaryContainer else Color.Transparent
     val glass = style == Appearance.Glass
     val highlighted = if (motion == null) active else remember(motion, index) {
         derivedStateOf { motion.emphasis(index) >= .5f }
     }.value
     val ink = when {
+        glass && !highlighted -> colors.onSurface
         !highlighted -> colors.onSurfaceVariant
-        glass || style == Appearance.Miuix -> colors.primary
+        glass -> colors.primary
         else -> colors.onPrimaryContainer
     }
     val queue = if (tab.route == "queue") app.queue else null
@@ -391,11 +392,7 @@ internal fun TabButton(app: MobileApp, tab: MobileDestination, labels: Boolean,
     val material = style == Appearance.Material
     val iconSurface = if (material) Modifier.background(fill, CircleShape) else Modifier
     // Shape the highlight only. The whole cell remains an accessible tap target.
-    val target = when {
-        glass && active && motion == null -> modifier.glassPill(colors)
-        style == Appearance.Miuix -> modifier.background(fill, RoundedCornerShape(26.dp))
-        else -> modifier
-    }
+    val target = if (glass && active && motion == null) modifier.glassPill(colors) else modifier
     val item = if (motion != null) target.dockSelectable(active) { onSelect(tab.route) }
         else target.selectable(active, role = Role.Tab, onClick = { onSelect(tab.route) })
     Column(item
@@ -413,7 +410,7 @@ internal fun TabButton(app: MobileApp, tab: MobileDestination, labels: Boolean,
             }
             val icon = Modifier.size(if (busy) 17.dp else if (glass) 25.dp else 23.dp).graphicsLayer {
                 val lift = motion?.lift(index) ?: 0f
-                scaleX = 1f + .14f * lift
+                scaleX = 1f + .17f * lift
                 scaleY = scaleX
                 translationY = -1.6.dp.toPx() * lift
             }
@@ -436,7 +433,9 @@ internal fun TabButton(app: MobileApp, tab: MobileDestination, labels: Boolean,
             Text(tab.title, Modifier.clearAndSetSemantics {}, lineHeight = 16.sp,
                 autoSize = TextAutoSize.StepBased(minFontSize = minimum, maxFontSize = 12.sp, stepSize = .5.sp),
                 fontWeight = if (highlighted) FontWeight.SemiBold else if (glass) FontWeight.Medium else FontWeight.Normal,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, color = ink)
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                // The selected label sits outside the colored icon container.
+                color = if (material && active) colors.onSurface else ink)
         }
     }
 }

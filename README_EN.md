@@ -58,13 +58,19 @@ Node graphs can be inspected, saved, reused, and shared.
 Add files on the Projects page and open a card to edit its workflow. Applying a preset updates that file. Queue the file and start processing when ready.
 
 - **Settings → Navigation layout → Navigation items** controls which shortcuts appear on phones and on the side rail. Projects and Settings stay visible. Queue, Presets and enabled Plugins are optional.
-- **Settings → Theme and cards** offers Liquid glass, Frosted glass, Miuix and Material 3. Try the preview without leaving Settings. Press and drag across the real glass dock to move the lens, then release to switch pages. Disable animation under **Settings → Motion**.
+- **Settings → Theme and cards** offers **Liquid glass** and **Monet**. Both support system, light and dark modes. Switching preserves custom colors and glass settings.
+- **Monet** defaults to system colors on Android 12 and later unless you have chosen a custom accent or turned off dynamic color. Turn off **Dynamic color** to edit the accent or gradient. Older Android versions use the built-in palette and also support custom colors.
+- **Liquid glass** offers a live preview. Cards can use a separate frosted or solid finish. Press and drag across the glass dock to move the lens, then release to switch pages. Disable animation under **Settings → Motion**.
 - Cards follow the theme until you choose a separate material. The glass theme also styles header actions, fields, dialogs, switches and sliders. Hardware-accelerated Android 13+ supports refraction. Android 12 supports blur. Older devices and software rendering use translucent surfaces and highlights.
 - In the glass theme, the top-right actions share a single capsule. Each icon has its own tap target. A highlight follows your finger when motion is enabled.
 - In Presets, switch between Graphs and Quick. Tap Search to filter the list or a preset name to preview it. Edit, Apply and More sit together and move below the name when larger text needs the space.
 - When Queue is hidden, start processing from the Projects menu. Once processing starts, tap the progress ring for a read-only summary. Restore Queue for task controls. [Notification behavior](docs/build/android-notifications.md) depends on the device and vendor permissions, including Xiaomi HyperOS.
 - **Queue** shows CPU use, memory in use and GPU use. Tap the readings for details. If system counters are restricted, **App CPU** indicates app-only usage. A dash means the device did not report a value.
 - **Settings → Keyboard shortcuts → Customize shortcuts** groups hardware keyboard actions by page. Ctrl+F searches Projects or Presets, and Ctrl+3 opens Presets. In Queue, Ctrl+Shift+P pauses or resumes tasks and Ctrl+M toggles the system monitor. In the node editor, Ctrl+0 fits the graph to the screen and Ctrl+L arranges nodes.
+
+### Plugin themes
+
+Tap **Details** on a marketplace card to see its full version, tags and compatibility. The [Material Studio example](plugin_sdk/examples/material-theme/manifest.json) provides a light Jade palette and a dark Dusk palette. Enable the plugin, open **Manage plugin → Themes and wallpapers** and select a palette. Review colors and typography before tapping **Apply**.
 
 ### Node Editor
 
@@ -176,7 +182,7 @@ to compatible AI clients and automation workflows:
 The mobile_UI implementation is a Kotlin/Jetpack Compose Android application targeting arm64-v8a and Android 8.0+:
 
 - the adaptive workspace uses a bottom navigation dock on phones and a side rail on wider windows;
-- Material 3 themes, dynamic appearance options, predictive back, and high-refresh-rate requests are handled in Kotlin;
+- Liquid glass, Monet, dynamic color, predictive back, and high-refresh-rate requests are handled in Kotlin.
 - ffmpeg / ffprobe are bundled as Android-native executables, together with libffmpegpp.so; no external desktop runtime is required;
 - H.264 / HEVC MediaCodec encoding options are built into the native FFmpeg artifact; actual support depends on the device and parameters.
 

@@ -36,7 +36,7 @@ class SettingsSupportTest {
 
     @Test fun settingsCanBeFoundByFullControlLabelsInEitherLanguage() {
         val controls = mapOf(
-            "渐变终点颜色" to "theme", "Gradient end color" to "theme", "磨砂玻璃" to "theme",
+            "渐变终点颜色" to "theme", "Gradient end color" to "theme", "磨砂玻璃" to "theme", "莫奈" to "theme", "Monet" to "theme",
             "导航栏液态玻璃" to "navigationStyle", "Liquid glass navigation" to "navigationStyle",
             "菜单栏显示项" to "navigationStyle", "Hide queue" to "navigationStyle", "Task progress" to "navigationStyle",
             "菜单栏位置" to "navigationStyle", "拖动对齐网格" to "nodeEditorStyle", "Zoom controls" to "nodeEditorStyle",
@@ -104,18 +104,16 @@ class SettingsSupportTest {
 
     @Test fun themePresetsSelectNavigationWithoutChangingCardMaterialOrColors() {
         val glass = navigationPresetValues("liquidGlass")
-        val frosted = navigationPresetValues("frosted")
-        assertEquals("glass", frosted["themeStyle"])
-        assertEquals("frosted", frosted["themePreset"])
-        assertEquals(false, frosted["mobileNavLiquidGlassEnabled"])
-        assertEquals(20.0, frosted["glassBlur"])
-        assertEquals(true, glass["mobileNavLiquidGlassEnabled"])
-        assertEquals(16.0, glass["glassBlur"])
-        assertEquals("miuix", navigationPresetValues("miuix")["themeStyle"])
-        assertEquals("material", navigationPresetValues("material")["themeStyle"])
-        assertFalse(frosted.containsKey("cardMaterial"))
-        assertFalse(frosted.containsKey("themeColor2"))
-        assertFalse(frosted.containsKey("borderEnabled"))
+        val monet = navigationPresetValues("material")
+        assertEquals(mapOf("themeStyle" to "glass", "themePreset" to "liquidGlass"), glass)
+        assertEquals(mapOf("themeStyle" to "material", "themePreset" to "material"), monet)
+        val custom = JSONObject().put("cardMaterial", "solid").put("glassBlur", 30.0)
+            .put("useDynamicColor", false).put("mobileNavLiquidGlassEnabled", false)
+        val restored = custom.withChanges(monet).withChanges(glass)
+        assertEquals("solid", restored.getString("cardMaterial"))
+        assertEquals(30.0, restored.getDouble("glassBlur"), .01)
+        assertFalse(restored.getBoolean("mobileNavLiquidGlassEnabled"))
+        assertFalse(restored.getBoolean("useDynamicColor"))
     }
 
     @Test fun canvasClipboardUsesEditorDefaultsAndParticipatesInConflicts() {

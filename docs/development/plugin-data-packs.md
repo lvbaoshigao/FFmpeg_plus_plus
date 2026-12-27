@@ -135,7 +135,8 @@ Explain the selected streams, output format and expected tradeoffs before execut
 
 | 字段 | 接受值 |
 | --- | --- |
-| theme_preset | liquidGlass / frosted / miuix |
+| theme_preset | liquidGlass（液态玻璃） / material（莫奈）。兼容旧值 frosted、miuix |
+| canvas_bg | global / gray / black / white |
 | card_material | liquidGlass / transparentLiquidGlass / frosted / solid |
 | dark_mode、disable_animations、use_dynamic_color、nav_auto_hide、mobile_nav_hide_labels | bool |
 | font_size | 12–24 的有限数值 |
@@ -144,7 +145,9 @@ Explain the selected streams, output format and expected tradeoffs before execut
 | mobile_nav_placement | auto / bottom / left / right |
 | mobile_bottom_action_side | left / right |
 
-保留强调色、渐变、background_opacity 与既有 token。旧 glass/border/style 微调由宿主归一为完整预设，预览的 normalizations 会显示请求值与有效值；检查差异后再确认应用。wallpaper 仍是 {"path":"wallpaper/background.png"}，应声明 theme_wallpaper.v1，静态 PNG/JPEG/WebP 单文件至多 8 MiB、源图至多 32 兆像素，宿主继续执行实际解码和优化。
+在 Android 上，选择莫奈会保留玻璃参数供切回时使用。单独声明 canvas_bg 只修改节点画布。提供 theme_color 时默认启用自定义配色，显式设置 use_dynamic_color 为 true 会在 Android 12 及以上优先应用动态配色。旧版玻璃与边框参数会归一为完整预设。用户可在预览中展开“查看设置变更”，确认后再应用。
+
+wallpaper 仍是 {"path":"wallpaper/background.png"}，应声明 theme_wallpaper.v1，静态 PNG/JPEG/WebP 单文件至多 8 MiB、源图至多 32 兆像素，宿主继续执行实际解码和优化。
 
 ## 验证与交付
 
@@ -164,4 +167,4 @@ python3 plugin_sdk/tools/sync_assets.py
 python3 plugin_sdk/tools/sync_assets.py --check
 ~~~
 
-同步会生成 Flutter 资产和公开 Schema。不要手改 docs/public/schemas。检查导出的 SDK 包含新 schema、示例、语言 key 参考和图标生成脚本，再使用导出的文件重新构建；历史站点 .fppplugin 下载不会随同步自动重编译。
+同步会生成 Android 内置资源和公开 Schema。不要手改 docs/public/schemas。检查导出的 SDK 包含新 schema、示例、语言 key 参考和图标生成脚本，再使用导出的文件重新构建；历史站点 .fppplugin 下载不会随同步自动重编译。

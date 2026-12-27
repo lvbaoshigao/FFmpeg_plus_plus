@@ -27,8 +27,8 @@ internal val settingDestinations = listOf(
             "界面语言|简体中文|跟随系统|插件显示语言|语言包|Interface language|Follow system|Plugin display language|Language packs"),
     SettingDestination("theme", SettingsGroup.Appearance, "主题与卡片", "Theme and cards",
         "配色、深浅模式与卡片材质", "Accent, light and dark modes, card material",
-        "主题|外观|预设|卡片|卡片样式|材质|透明的液态玻璃|高斯模糊|card style|card material|transparent liquid glass|gaussian blur|液态玻璃|柔和磨砂|简洁实心|miuix|liquid|frosted|solid|preset|theme|dark|light|深色|浅色|菜单|下拉菜单|药丸|按钮|dropdown|pill|button|动态取色|边框|透明度|明暗|主题色|渐变主题色|渐变终点颜色|gradient end color|gradient accent|themeColor2|accent|color|border|dynamic|Monet|" +
-            "主题样式|明暗外观|磨砂玻璃|系统动态取色|自定义主题色|卡片不透明度|卡片边框|边框颜色|边框宽度|导航栏模糊|玻璃清晰度|玻璃光效|液态玻璃预览|磨砂玻璃预览|Liquid glass preview|Frosted glass preview|高光强度|高光位置|边缘光强度|Glass lighting|Highlight intensity|Highlight position|Rim intensity|Theme style|Material 3|Frosted glass|Dynamic color|Custom accent|Card opacity|Card border|Border color|Border width|Navigation blur|Glass clarity|跟随系统"),
+        "主题|外观|预设|卡片|卡片样式|材质|透明的液态玻璃|高斯模糊|card style|card material|transparent liquid glass|gaussian blur|液态玻璃|柔和磨砂|简洁实心|莫奈|liquid|frosted|solid|preset|theme|dark|light|深色|浅色|菜单|下拉菜单|药丸|按钮|dropdown|pill|button|动态取色|边框|透明度|明暗|主题色|渐变主题色|渐变终点颜色|gradient end color|gradient accent|themeColor2|accent|color|border|dynamic|Monet|" +
+            "主题样式|明暗外观|磨砂玻璃|系统动态取色|自定义主题色|卡片不透明度|卡片边框|边框颜色|边框宽度|导航栏模糊|玻璃清晰度|玻璃光效|液态玻璃预览|导航栏预览|Liquid glass preview|Navigation preview|高光强度|高光位置|边缘光强度|Glass lighting|Highlight intensity|Highlight position|Rim intensity|Theme style|Material 3|Frosted glass|Dynamic color|Custom accent|Card opacity|Card border|Border color|Border width|Navigation blur|Glass clarity|跟随系统"),
     SettingDestination("icon_packs", SettingsGroup.Appearance, "图标包与语言包", "Icon and language packs",
         "选择插件提供的界面资源", "Choose resources supplied by plugins",
         "图标|图标包|插件|导入|icon|icons|pack|import|语言包|locale|" +

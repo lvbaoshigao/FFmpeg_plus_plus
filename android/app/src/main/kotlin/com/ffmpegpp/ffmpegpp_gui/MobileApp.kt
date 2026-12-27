@@ -38,6 +38,13 @@ class MobileApplication : Application() {
     }
 }
 
+internal fun JSONObject.withChanges(changes: Map<String, Any>): JSONObject {
+    val next = JSONObject()
+    for (key in keys()) next.put(key, get(key))
+    for ((key, value) in changes) next.put(key, value)
+    return next
+}
+
 internal val mainPages = listOf("project", "queue", "library", "settings", "plugins")
 
 class MobileApp internal constructor(val context: Context, loadBackend: () -> Transport = { NativeTransport }) {
@@ -99,7 +106,7 @@ class MobileApp internal constructor(val context: Context, loadBackend: () -> Tr
             val legacy = File(context.filesDir, "ffmpegpp_gui/settings.json")
             val (savedSettings, files) = withContext(disk) {
                 val prefs = runCatching {
-                    preferences.load { JSONObject(it) } ?: if (legacy.isFile && legacy.length() <= 4 shl 20)
+                    preferences.load { JSONObject(it).normalizeAppearance() } ?: if (legacy.isFile && legacy.length() <= 4 shl 20)
                         importPreferences(JSONObject(legacy.readText())) else JSONObject()
                 }.onFailure { log(it.message.orEmpty(), "error", "settings") }.getOrNull()
                 val items = runCatching {
@@ -161,12 +168,13 @@ class MobileApp internal constructor(val context: Context, loadBackend: () -> Tr
         }
     }
 
-    fun put(key: String, value: Any) {
-        val next = JSONObject()
-        for (k in settings.keys()) next.put(k, settings.get(k))
-        next.put(key, value)
-        settings = next
-        if (key == "pluginsEnabled" && value == false && route in listOf("plugins", "market")) go("settings")
+    fun put(key: String, value: Any) = putSettings(mapOf(key to value))
+
+    // Publish a complete preset in one snapshot. Observers must not see half-applied themes.
+    internal fun putSettings(changes: Map<String, Any>) {
+        if (changes.isEmpty()) return
+        settings = settings.withChanges(changes)
+        if (changes["pluginsEnabled"] == false && route in listOf("plugins", "market")) go("settings")
     }
 
     fun go(page: String) {

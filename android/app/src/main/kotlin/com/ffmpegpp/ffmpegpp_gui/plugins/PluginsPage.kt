@@ -3,7 +3,9 @@ package com.ffmpegpp.ffmpegpp_gui
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -14,6 +16,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +28,48 @@ import org.json.JSONObject
 @Composable
 internal fun PluginNote(text: String) {
     Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+internal fun PluginSearch(app: MobileApp, value: String, hint: String, onChange: (String) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val fill = if (LocalStyle.current == Appearance.Glass) colors.surface.copy(alpha = .72f)
+        else colors.surfaceContainerHighest
+    OutlinedTextField(value, onChange, Modifier.fillMaxWidth().semantics { contentDescription = hint },
+        singleLine = true, shape = CircleShape,
+        placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        leadingIcon = { Icon(Icons.Rounded.Search, null) },
+        trailingIcon = if (value.isEmpty()) null else ({
+            LiquidIconButton({ onChange("") }) { Icon(Icons.Rounded.Close, app.t("清空搜索", "Clear search")) }
+        }),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = fill, unfocusedContainerColor = fill,
+            unfocusedBorderColor = Color.Transparent, focusedBorderColor = colors.primary,
+        ),
+    )
+}
+
+@Composable
+internal fun PluginCard(name: String, version: String, supporting: String, icon: @Composable () -> Unit,
+                        content: @Composable ColumnScope.() -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Panel(contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 8.dp), filled = true) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Surface(Modifier.size(36.dp), shape = CircleShape, color = colors.primaryContainer,
+                contentColor = colors.onPrimaryContainer) {
+                Box(contentAlignment = Alignment.Center) { icon() }
+            }
+            Column(Modifier.weight(1f)) {
+                Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (supporting.isNotBlank()) Text(supporting, style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text("v$version", Modifier.widthIn(max = 94.dp).background(colors.onSurface.copy(alpha = .055f), CircleShape)
+                .padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        content()
+    }
 }
 
 @Composable
@@ -103,6 +150,56 @@ private fun GrantDialog(app: MobileApp, p: InstalledPlugin, close: () -> Unit, a
 }
 
 @Composable
+internal fun PluginThemePreview(app: MobileApp, values: JSONObject) {
+    val settings = remember(values) { pluginThemeSettings(values) }
+    val current = app.settings
+    val preview = remember(current, settings) { current.withChanges(settings) }
+    val changes = remember(current, settings) {
+        settings.filter { (key, value) -> !pluginEqual(current.opt(key), value) }.toSortedMap()
+    }
+    var expanded by remember(values) { mutableStateOf(false) }
+    MobileTheme(app, preview) {
+        val colors = MaterialTheme.colorScheme
+        val style = when (LocalStyle.current) {
+            Appearance.Material -> app.t("莫奈", "Monet")
+            Appearance.Glass -> app.t("液态玻璃", "Liquid glass")
+        }
+        Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
+            color = colors.surfaceContainerHigh, contentColor = colors.onSurface) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(style, style = MaterialTheme.typography.titleMedium)
+                Text(app.t("视频、音频和图片", "Video, audio and images"), style = MaterialTheme.typography.bodyMedium)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.Palette, null, Modifier.size(20.dp), tint = colors.primary)
+                    Text(app.t("主题色", "Accent color"), Modifier.background(colors.primary, CircleShape)
+                        .padding(horizontal = 12.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium, color = colors.onPrimary)
+                }
+            }
+        }
+    }
+    if (values.has("font_family") && "fontFamily" !in settings) {
+        PluginNote(app.t("字体不可用，保留当前字体。", "Font unavailable. The current font will be kept."))
+    }
+    if (changes.isNotEmpty()) {
+        SettingRow(app.t("查看设置变更", "Review changes") + " (" + changes.size + ")", onClick = { expanded = !expanded }) {
+            Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
+        }
+        if (expanded) {
+            fun display(key: String, value: Any?) = when {
+                value == null -> "–"
+                key == "themeColor2" && value is Number && value.toLong() == -1L -> app.t("关闭", "Off")
+                key in setOf("themeColor", "themeColor2", "borderColor") && value is Number && value.toLong() >= 0L ->
+                    "#" + value.toLong().toString(16).padStart(8, '0').uppercase()
+                else -> value.toString()
+            }
+            PluginNote(changes.entries.joinToString("\n") { (key, value) ->
+                key + "   " + display(key, current.opt(key)) + " → " + display(key, value)
+            })
+        }
+    }
+}
+
+@Composable
 private fun PackDialog(app: MobileApp, p: InstalledPlugin, group: String, pack: JSONObject,
                        close: () -> Unit, accept: (Boolean) -> Unit) {
     var wallpaper by remember { mutableStateOf(pack.has("wallpaper")) }
@@ -113,15 +210,7 @@ private fun PackDialog(app: MobileApp, p: InstalledPlugin, group: String, pack: 
         when (group) {
             "themes" -> {
                 val values = pack.getJSONObject("values")
-                val settings = pluginThemeSettings(values)
-                Text(app.t("将应用以下设置。旧版外观选项已转换为主题预设。", "Applies the settings below. Legacy styles are converted to a preset."))
-                if (values.has("font_family") && "fontFamily" !in settings) {
-                    PluginNote(app.t("字体不可用，保留当前字体。", "Font unavailable. The current font will be kept."))
-                }
-                val changes = settings.toSortedMap().mapNotNull { (key, value) ->
-                    if (pluginEqual(app.settings.opt(key), value)) null else key + "   " + app.settings.optString(key, "–") + " → " + value
-                }
-                if (changes.isNotEmpty()) PluginNote(changes.joinToString("\n"))
+                PluginThemePreview(app, values)
                 pack.optJSONObject("wallpaper")?.let {
                     PluginImage(p.build, it.getString("path"), Modifier.fillMaxWidth().height(148.dp), wallpaper = true)
                     ToggleRow(app.t("同时应用壁纸副本", "Also apply a copy of the wallpaper"), wallpaper) { value -> wallpaper = value }
@@ -292,25 +381,27 @@ fun PluginsPage(app: MobileApp) {
                 }
                 TextButton({ export.launch("ffmpegpp-plugin-sdk-v1.zip") }) { Text(app.t("导出插件 SDK", "Export plugin SDK")) }
             } }
-            if (list.isNotEmpty()) item { AppTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
-                label = { Text(app.t("搜索插件、作者或标识符", "Search plugins, authors or IDs")) }, leadingIcon = { Icon(Icons.Rounded.Search, null) }) }
+            if (list.isNotEmpty()) item {
+                PluginSearch(app, query, app.t("搜索插件、作者或标识符", "Search plugins, authors or IDs")) { query = it }
+            }
             if (filtered.isEmpty() && list.isNotEmpty()) item { SettingRow(app.t("没有匹配的插件", "No matching plugins"), app.t("清空搜索", "Clear search"), { query = "" }) }
             items(filtered, key = { it.id }) { p ->
                 val m = p.manifest
                 val open = expanded == p.id
-                Panel {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        PluginImage(p.build, m.info.optString("Icon"), Modifier.size(36.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(m.info.pluginLabel("Name", locale), style = MaterialTheme.typography.titleMedium)
-                            PluginNote("v" + m.version + " · " + if (p.enabled && p.verified) app.t("已启用", "Enabled") else app.t("未启用", "Inactive"))
-                        }
-                        AppSwitch(p.enabled, { if (it) grant = p else run { store.disable(p) } }, enabled = !busy && !store.loading)
-                    }
+                val name = m.info.pluginLabel("Name", locale)
+                val state = if (p.enabled && p.verified) app.t("已启用", "Enabled") else app.t("未启用", "Inactive")
+                PluginCard(name, m.version, state, icon = {
+                    PluginImage(p.build, m.info.optString("Icon"), Modifier.size(24.dp))
+                }) {
                     if (p.issue != null) Text(p.issue, color = MaterialTheme.colorScheme.error)
                     if (!open) Text(m.info.pluginLabel("Summary", locale), maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                    SettingRow(if (open) app.t("收起详情", "Hide details") else app.t("管理插件", "Manage plugin"), onClick = { expanded = if (open) "" else p.id }) {
-                        Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        TextButton({ expanded = if (open) "" else p.id }, Modifier.weight(1f, fill = false)) {
+                            Text(if (open) app.t("收起详情", "Hide details") else app.t("管理插件", "Manage plugin"), Modifier.weight(1f, fill = false))
+                            Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
+                        }
+                        AppSwitch(p.enabled, { if (it) grant = p else run { store.disable(p) } },
+                            Modifier.semantics { contentDescription = name }, enabled = !busy && !store.loading)
                     }
                     if (open) PluginDetails(app, p, ::run)
                 }

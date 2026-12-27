@@ -1,0 +1,42 @@
+{
+  "format_version": 1,
+  "id": "org.ffmpegpp.examples.material-theme",
+  "api_version": 1,
+  "app_version": ">=6.0.0-beta3 <7.0.0",
+  "Basic_info": {
+    "Name": "Material Studio",
+    "Version": "1.0.0",
+    "IsPreview": true,
+    "Summary": "Two Material color palettes for FFmpeg++. No code or permissions required."
+  },
+  "themes": [
+    {
+      "kind": "ffmpegpp.theme",
+      "schema_version": 1,
+      "id": "jade",
+      "name": {"zh": "青玉", "en": "Jade"},
+      "values": {
+        "theme_preset": "material",
+        "theme_color": "#FF006A61",
+        "theme_color2": "#FF53647A",
+        "use_theme_color": true,
+        "dark_mode": false,
+        "canvas_bg": "white"
+      }
+    },
+    {
+      "kind": "ffmpegpp.theme",
+      "schema_version": 1,
+      "id": "dusk",
+      "name": {"zh": "暮色", "en": "Dusk"},
+      "values": {
+        "theme_preset": "material",
+        "theme_color": "#FFC8B7FF",
+        "theme_color2": null,
+        "use_theme_color": true,
+        "dark_mode": true,
+        "canvas_bg": "gray"
+      }
+    }
+  ]
+}

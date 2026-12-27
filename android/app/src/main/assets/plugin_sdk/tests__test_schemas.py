@@ -81,6 +81,17 @@ class SchemaTest(unittest.TestCase):
                 bad["values"][key] = value
                 self.assertFalse(validator.is_valid(bad))
 
+    def test_material_theme_in_sdk_and_public_schema(self):
+        theme = {"kind": "ffmpegpp.theme", "schema_version": 1, "id": "jade", "name": "Jade",
+                 "values": {"theme_preset": "material", "theme_color": "#FF006A61", "theme_color2": None,
+                            "use_theme_color": True, "dark_mode": False, "canvas_bg": "white"}}
+        for name, (_, validators) in self.schema_trees.items():
+            with self.subTest(tree=name):
+                validator = validators["theme.schema.json"]
+                validator.validate(theme)
+                for key, value in (("theme_preset", "unsupported"), ("theme_color", "#33006A61"), ("stylesheet", "x")):
+                    self.assertFalse(validator.is_valid({**theme, "values": {**theme["values"], key: value}}))
+
     def test_media_analysis_fixture_shapes_and_legacy_io(self):
         response_validator = self.validators["node-execute-response.schema.json"]
         context_validator = self.validators["request.schema.json"]

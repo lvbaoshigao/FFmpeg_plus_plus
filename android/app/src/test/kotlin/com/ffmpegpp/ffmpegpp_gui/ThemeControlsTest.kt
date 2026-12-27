@@ -1,5 +1,6 @@
 package com.ffmpegpp.ffmpegpp_gui
 
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,10 +29,40 @@ class ThemeControlsTest {
         assertEquals(-1f, dockPosition(Float.NaN, 320, 2, false), .001f)
     }
 
+    @Test fun liftedLensStretchesInEitherDirectionAndSettlesWithoutResidualSize() {
+        val centre = mutableFloatStateOf(1f)
+        val tail = mutableFloatStateOf(1f)
+        val press = mutableFloatStateOf(1f)
+        val lens = DockMotion(centre, tail, press, true)
+        assertEquals(.5f, lens.pivot(3, false), .001f)
+        centre.floatValue = 0f
+        val first = lens.pivot(3, false)
+        assertTrue(first < .5f)
+        assertEquals(1f - first, lens.pivot(3, true), .001f)
+        centre.floatValue = 3f
+        assertEquals(first, lens.pivot(3, true), .001f)
+        centre.floatValue = 1f
+        val heldWidth = lens.widthScale
+        val heldHeight = lens.heightScale
+        assertTrue(heldWidth > 1f && heldHeight > 1f)
+        tail.floatValue = 0f
+        assertTrue(lens.widthScale > heldWidth && lens.heightScale < heldHeight)
+        val moving = lens.widthScale
+        tail.floatValue = 2f
+        assertEquals(moving, lens.widthScale, .001f)
+        val still = DockMotion(centre, tail, press, false)
+        assertEquals(1f, still.widthScale, .001f)
+        assertEquals(1f, still.heightScale, .001f)
+        tail.floatValue = 1f
+        press.floatValue = 0f
+        assertEquals(1f, lens.widthScale, .001f)
+        assertEquals(1f, lens.heightScale, .001f)
+    }
+
     @Test fun glassLightingRespectsPresetsAndBoundsMalformedSettings() {
         assertEquals(GlassLighting(), glassLighting(JSONObject()))
         for (preset in listOf("liquidGlass", "frosted")) {
-            val values = navigationPresetValues(preset)
+            val values = pluginThemeSettings(JSONObject().put("theme_preset", preset))
             val expected = if (preset == "frosted") GlassLighting(.35f, 0f, .5f) else GlassLighting()
             assertEquals(expected, glassLighting(JSONObject(values)))
             assertEquals(expected, glassLighting(JSONObject().put("themePreset", preset)))
@@ -66,16 +97,18 @@ class ThemeControlsTest {
         assertTrue(tokens.highlightAlpha > 0f)
     }
 
-    @Test
-    fun miuixControlsUseRoundedTonalSurfacesWithoutGlassRefraction() {
-        val tokens = controlThemeTokens(Appearance.Miuix)
-
-        assertFalse(tokens.glass)
-        assertTrue(tokens.controlCornerDp >= 16f)
-        assertTrue(tokens.panelCornerDp >= tokens.controlCornerDp)
-        assertTrue(tokens.panelTintAlpha < 1f)
-        assertTrue(tokens.highlightAlpha in 0f..0.1f)
-        assertTrue(tokens.highlightAlpha < controlThemeTokens(Appearance.Glass).highlightAlpha)
+    @Test fun monetDefaultsToDynamicColorOnlyOnSupportedDevicesWithoutUserAccent() {
+        val prefs = JSONObject(navigationPresetValues("material"))
+        assertTrue(prefs.usesDynamicColor(31))
+        assertFalse(prefs.usesDynamicColor(30))
+        prefs.put("themeColor", 0xFF347777L)
+        assertFalse(prefs.usesDynamicColor(35))
+        prefs.put("useDynamicColor", true)
+        assertTrue(prefs.usesDynamicColor(35))
+        assertFalse(prefs.usesDynamicColor(30))
+        prefs.put("useDynamicColor", false).put("useThemeColor", false)
+        assertFalse(prefs.usesDynamicColor(35))
+        assertFalse(JSONObject(navigationPresetValues("liquidGlass")).usesDynamicColor(35))
     }
 
     @Test

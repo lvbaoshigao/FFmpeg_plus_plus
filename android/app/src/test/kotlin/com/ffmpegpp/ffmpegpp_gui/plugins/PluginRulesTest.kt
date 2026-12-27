@@ -145,16 +145,54 @@ class PluginRulesTest {
         val legacy = JSONObject().put("menu_style", "blur").put("card_style", "gray").put("font_weight", 3)
             .put("dark_mode", true).put("font_family", "/not-an-installed-font")
         val frosted = pluginThemeSettings(legacy)
-        assertEquals("frosted", frosted["themePreset"])
+        assertEquals("liquidGlass", frosted["themePreset"])
+        assertEquals(false, frosted["mobileNavLiquidGlassEnabled"])
+        assertEquals("frosted", pluginThemeSettings(JSONObject().put("theme_preset", "frosted"))["cardMaterial"])
         assertEquals("solid", frosted["cardMaterial"])
         assertEquals(20.0, frosted["glassBlur"])
         assertEquals("dark", frosted["colorMode"])
         assertEquals(3, frosted["fontWeightIndex"])
         assertFalse(frosted.containsKey("fontFamily"))
         val explicit = pluginThemeSettings(legacy.put("theme_preset", "miuix").put("card_material", "transparentLiquidGlass"))
-        assertEquals("miuix", explicit["themeStyle"])
+        assertEquals("material", explicit["themeStyle"])
+        assertEquals("material", explicit["themePreset"])
+        assertFalse(explicit.containsKey("glassBlur"))
         assertEquals("transparentLiquidGlass", explicit["cardMaterial"])
         assertTrue(pluginThemeSettings(JSONObject()).isEmpty())
+    }
+
+    @Test fun themeIdsAndLocalizedLabelsAreUnambiguousAcrossHosts() {
+        val json = pluginJson(demo("material-theme")) as JSONObject
+        val theme = json.pluginItems("themes").first()
+        theme.put("id", "invalid name")
+        assertThrows(IllegalArgumentException::class.java) { PluginManifest(json, schemas) }
+        theme.put("id", "jade")
+        theme.put("name", JSONObject().put("zh_Hant", "青玉").put("zh-hant", "翡翠"))
+        assertThrows(IllegalArgumentException::class.java) { PluginManifest(json, schemas) }
+    }
+
+    @Test fun materialThemesValidateAndKeepIndependentPreferences() {
+        val pack = parse(demo("material-theme"))
+        val values = pack.json.pluginItems("themes").first().getJSONObject("values")
+        val old = JSONObject().put("themeStyle", "glass").put("glassBlur", 22.0).put("cardMaterial", "frosted")
+            .put("useThemeColor", false).put("useDynamicColor", true)
+        val applied = old.withChanges(pluginThemeSettings(values))
+        assertEquals("material", applied.getString("themeStyle"))
+        assertEquals("light", applied.getString("colorMode"))
+        assertEquals("white", applied.getString("canvasBg"))
+        val canvasOnly = pluginThemeSettings(JSONObject().put("canvas_bg", "gray"))
+        assertEquals(mapOf("canvasBg" to "gray"), canvasOnly)
+        assertEquals(22.0, applied.getDouble("glassBlur"), .001)
+        assertEquals("frosted", applied.getString("cardMaterial"))
+        assertFalse(applied.getBoolean("useDynamicColor"))
+        assertEquals("glass", old.getString("themeStyle"))
+        assertEquals("material", importPreferences(JSONObject().put("theme_preset", "material")).getString("themeStyle"))
+        val patch = JSONObject().put("theme_color", "#FF367669")
+        assertTrue(old.withChanges(pluginThemeSettings(patch)).getBoolean("useThemeColor"))
+        assertTrue(old.withChanges(pluginThemeSettings(patch.put("use_dynamic_color", true))).getBoolean("useDynamicColor"))
+        assertFalse(old.withChanges(pluginThemeSettings(patch.put("use_theme_color", false))).getBoolean("useThemeColor"))
+        values.put("theme_preset", "unknown")
+        assertThrows(IllegalArgumentException::class.java) { PluginManifest(pack.json, schemas) }
     }
 
     @Test fun languageSelectionUsesCanonicalTagsParentsAndSinglePassArguments() {

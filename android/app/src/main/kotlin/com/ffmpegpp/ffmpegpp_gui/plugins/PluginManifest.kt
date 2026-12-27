@@ -175,6 +175,10 @@ internal class PluginManifest(val json: JSONObject, schemas: PluginSchemas) {
             require(pack.getJSONObject("strings").toString().toByteArray().size <= 192 * 1024) { "Language strings exceed 192 KiB" }
         }
         for (pack in json.pluginItems("themes")) {
+            require(pack.pluginText("id").matches(Regex("[A-Za-z0-9][A-Za-z0-9._:-]*"))) { "Invalid theme ID" }
+            pack.optJSONObject("name")?.pluginNames()?.let { tags ->
+                require(tags.map(::localeTag).distinct().size == tags.size) { "Duplicate theme name locale" }
+            }
             val values = pack.optJSONObject("values") ?: continue
             if (values.has("font_weight") && values.has("font_weight_index"))
                 require(values.getInt("font_weight") == values.getInt("font_weight_index")) { "Conflicting font weight aliases" }

@@ -41,6 +41,25 @@ class NativeBackendTest {
         }
     }
 
+    @Test fun legacyAppearanceMapsToTwoStylesAndKeepsExplicitSettings() {
+        val glass = JSONObject().put("themePreset", "frosted").put("cardMaterial", "follow").put("glassBlur", 9)
+            .put("mobileNavLiquidGlassEnabled", true).normalizeAppearance()
+        assertEquals("glass", glass.getString("themeStyle"))
+        assertEquals("liquidGlass", glass.getString("themePreset"))
+        assertEquals("frosted", glass.getString("cardMaterial"))
+        assertEquals(9, glass.getInt("glassBlur"))
+        assertTrue(glass.getBoolean("mobileNavLiquidGlassEnabled"))
+        val stable = glass.toString()
+        assertEquals(stable, glass.normalizeAppearance().toString())
+        val imported = importPreferences(JSONObject().put("theme_preset", "frosted").put("card_material", "solid"))
+        assertEquals("solid", imported.getString("cardMaterial"))
+        assertFalse(imported.getBoolean("mobileNavLiquidGlassEnabled"))
+        val monet = JSONObject().put("themeStyle", "miuix").put("themeColor", 42).normalizeAppearance()
+        assertEquals("material", monet.getString("themeStyle"))
+        assertEquals(42, monet.getInt("themeColor"))
+        assertEquals(0, JSONObject().normalizeAppearance().length())
+    }
+
     @Test fun matchesConcurrentRequestsAndProgressWithoutLosingUnicode() = runBlocking {
         val transport = Loopback()
         val backend = NativeBackend(this, tmp.root, tmp.root, {}) { transport }
@@ -96,7 +115,8 @@ class NativeBackendTest {
         assertFalse(prefs.getBoolean("mcpAllowFsAccess"))
         assertEquals(3, prefs.getInt("fontWeightIndex"))
         assertEquals(3, prefs.getInt("maxConcurrentTasks"))
-        assertEquals("miuix", prefs.getString("themeStyle"))
+        assertEquals("material", prefs.getString("themeStyle"))
+        assertEquals("material", prefs.getString("themePreset"))
         assertFalse(prefs.toString().contains("removed"))
         val clip = MediaItem(uid(), "clip.mp4", "示例", "video", graph = JSONObject().put("future", true))
         assertTrue(MediaItem.fromJson(clip.toJson()).graph.getBoolean("future"))

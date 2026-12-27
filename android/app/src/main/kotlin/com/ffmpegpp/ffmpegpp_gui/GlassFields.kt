@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -54,17 +55,31 @@ internal fun AppTextField(
     singleLine: Boolean = false,
     maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
     minLines: Int = 1,
-    shape: Shape = OutlinedTextFieldDefaults.shape,
+    shape: Shape = MaterialTheme.shapes.medium,
 ) {
-    val glass = LocalStyle.current == Appearance.Glass
     val colors = MaterialTheme.colorScheme
+    if (LocalStyle.current == Appearance.Material) {
+        // Keep labels inside the filled field, with an indicator for focus and errors.
+        TextField(
+            value, onValueChange, modifier, enabled, readOnly, label = label, placeholder = placeholder,
+            leadingIcon = leadingIcon, trailingIcon = trailingIcon, supportingText = supportingText,
+            isError = isError, visualTransformation = visualTransformation, keyboardOptions = keyboardOptions,
+            keyboardActions = keyboardActions, singleLine = singleLine, maxLines = maxLines, minLines = minLines,
+            shape = shape, colors = TextFieldDefaults.colors(
+                focusedContainerColor = colors.surfaceContainerHighest,
+                unfocusedContainerColor = colors.surfaceContainerHighest,
+                unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent,
+            ),
+        )
+        return
+    }
     OutlinedTextField(
         value, onValueChange, modifier, enabled, readOnly, label = label, placeholder = placeholder,
         leadingIcon = leadingIcon, trailingIcon = trailingIcon, supportingText = supportingText,
         isError = isError, visualTransformation = visualTransformation, keyboardOptions = keyboardOptions,
         keyboardActions = keyboardActions, singleLine = singleLine, maxLines = maxLines, minLines = minLines,
-        shape = if (glass) MaterialTheme.shapes.medium else shape,
-        colors = if (glass) OutlinedTextFieldDefaults.colors(
+        shape = MaterialTheme.shapes.medium,
+        colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = colors.surface.copy(alpha = .90f),
             unfocusedContainerColor = lerp(colors.surface, colors.primary, .045f).copy(alpha = .66f),
             unfocusedBorderColor = colors.onSurfaceVariant.copy(alpha = .34f),
@@ -72,7 +87,7 @@ internal fun AppTextField(
             focusedLeadingIconColor = colors.primary,
             errorContainerColor = colors.errorContainer.copy(alpha = .38f),
             disabledContainerColor = colors.surfaceVariant.copy(alpha = .42f),
-        ) else OutlinedTextFieldDefaults.colors(),
+        ),
     )
 }
 
@@ -85,11 +100,12 @@ internal fun AppFilterChip(
     leadingIcon: (@Composable () -> Unit)? = null,
 ) {
     val face = modifier.wrapContentHeight().heightIn(min = 34.dp)
-    if (LocalStyle.current != Appearance.Glass) {
-        FilterChip(selected, onClick, label, face, leadingIcon = leadingIcon)
+    val colors = MaterialTheme.colorScheme
+    if (LocalStyle.current == Appearance.Material) {
+        FilterChip(selected, onClick, label, face, leadingIcon = leadingIcon, border = null,
+            colors = FilterChipDefaults.filterChipColors(containerColor = colors.surfaceContainerHighest))
         return
     }
-    val colors = MaterialTheme.colorScheme
     val source = remember { MutableInteractionSource() }
     val tint by animateColorAsState(if (selected) colors.primaryContainer.copy(alpha = .79f)
         else colors.surface.copy(alpha = .46f), if (LocalMotionDisabled.current) snap() else spring(stiffness = 540f),

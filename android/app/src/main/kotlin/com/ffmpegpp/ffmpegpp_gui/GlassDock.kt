@@ -61,6 +61,16 @@ internal class DockMotion(
     // tension when the finger pauses, even if there is no new pointer event.
     val stretch get() = if (animated) (position - trailing.value).coerceIn(-1f, 1f) else 0f
     val pressure get() = if (animated) maxOf(press.value, abs(stretch) * .65f).coerceIn(0f, 1f) else 0f
+    // Fast travel lengthens the capsule and flattens its top and bottom. As the
+    // trailing spring settles, the raised lens returns to its rounder shape.
+    val widthScale get() = 1f + pressure * .31f + abs(stretch) * .34f
+    val heightScale get() = 1f + pressure * .40f - abs(stretch) * .21f
+    fun pivot(lastIndex: Int, rtl: Boolean): Float {
+        // Keep the wider lens inside the screen near the physical ends of the dock.
+        val edge = (position - .5f).coerceIn(-.5f, 0f) +
+            (position - lastIndex + .5f).coerceIn(0f, .5f)
+        return .5f + (if (rtl) -edge else edge) * .48f
+    }
     fun emphasis(index: Int) = (1f - abs(index - position)).coerceIn(0f, 1f)
     fun lift(index: Int) = pressure * emphasis(index)
 }
@@ -88,16 +98,19 @@ internal fun GlassBottomDock(
     var touch by remember { mutableStateOf<Float?>(null) }
     var dragging by remember { mutableStateOf(false) }
     val target = touch ?: selected.coerceAtLeast(0).toFloat()
-    val centre = animateFloatAsState(target, if (reduced || dragging) snap() else
-        spring(dampingRatio = .76f, stiffness = 510f, visibilityThreshold = .001f), label = "dock centre")
+    val centre = animateFloatAsState(target, when {
+        reduced -> snap()
+        dragging -> spring(dampingRatio = .88f, stiffness = 1450f, visibilityThreshold = .001f)
+        else -> spring(dampingRatio = .73f, stiffness = 525f, visibilityThreshold = .001f)
+    }, label = "dock centre")
     val trailing = animateFloatAsState(target, if (reduced || !liquid) snap() else
-        spring(dampingRatio = .91f, stiffness = 270f, visibilityThreshold = .002f), label = "dock trailing edge")
+        spring(dampingRatio = .84f, stiffness = 245f, visibilityThreshold = .002f), label = "dock trailing edge")
     val press = animateFloatAsState(if (touch != null) 1f else 0f, if (reduced || !liquid) snap() else
-        spring(dampingRatio = .68f, stiffness = 410f, visibilityThreshold = .001f), label = "dock pressure")
+        spring(dampingRatio = .73f, stiffness = 490f, visibilityThreshold = .001f), label = "dock pressure")
     val motion = remember(centre, trailing, press, reduced, liquid) {
         DockMotion(centre, trailing, press, liquid && !reduced)
     }
-    val gesture = if (!liquid) Modifier else Modifier.pointerInput(tabs.size, route) {
+    val gesture = if (!liquid) Modifier else Modifier.pointerInput(tabs, route, rtl) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             val start = glassTabAt(down.position.x, size.width, tabs.size, rtl)
@@ -135,31 +148,31 @@ internal fun GlassBottomDock(
     val glass = liquid && source?.capabilities?.liquidGlass == true
     val face = if (glass && !reduced) rememberLayerBackdrop() else null
     val backdrop = if (face != null && source != null) rememberCombinedBackdrop(source.layer, face) else null
-    val pad = if (labels) 10.dp else 8.dp
+    val pad = if (labels) 12.dp else 8.dp
     Box(modifier.padding(horizontal = if (labels) 16.dp else 8.dp, vertical = pad)) {
-        // As in Kyant0's LiquidBottomTabs, the shell samples the scene and the
-        // moving lens samples the shell. Keep glyphs above both for legibility.
-        val drift = Modifier.graphicsLayer {
-            translationX = (if (rtl) -1 else 1) * motion.stretch * 3.dp.toPx()
-            val expansion = motion.pressure * 8.dp.toPx() / size.width.coerceAtLeast(1f)
-            scaleX = 1f + expansion
-            scaleY = scaleX
-        }
-        Spacer(Modifier.matchParentSize().then(drift)
-            .then(if (face != null) Modifier.layerBackdrop(face) else Modifier)
-            .dockShell(source, liquid, motion, tabs.size, rtl))
-        BoxWithConstraints(Modifier.fillMaxSize().padding(4.dp).then(gesture).selectableGroup()) {
-            val cellWidth = constraints.maxWidth.toFloat() / tabs.size
-            if (visible) {
-                Spacer(Modifier.fillMaxWidth(1f / tabs.size).fillMaxHeight()
-                    .offset { IntOffset((motion.position * cellWidth).roundToInt(), 0) }
-                    .dockLens(backdrop, motion))
-            }
-            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+        // Record the shell and the real tab row once. A separate, non-interactive
+        // lens samples both so icons and labels refract at its edges. Capturing
+        // the lens itself would introduce a render-layer dependency cycle.
+        Box(Modifier.matchParentSize().then(if (face != null) Modifier.layerBackdrop(face) else Modifier)) {
+            Spacer(Modifier.matchParentSize().graphicsLayer {
+                translationX = (if (rtl) -1 else 1) * motion.stretch * 4.dp.toPx()
+                scaleX = 1f + motion.pressure * 14.dp.toPx() / size.width.coerceAtLeast(1f)
+                scaleY = 1f + motion.pressure * .045f
+            }.dockShell(source, liquid, motion, tabs.size, rtl))
+            Row(Modifier.fillMaxSize().padding(4.dp).then(gesture).selectableGroup(),
+                verticalAlignment = Alignment.CenterVertically) {
                 tabs.forEachIndexed { i, tab ->
                     TabButton(app, tab, labels, Modifier.weight(1f).fillMaxHeight(), route == tab.route,
                         onSelect, if (visible) motion else null, i)
                 }
+            }
+        }
+        if (visible) {
+            BoxWithConstraints(Modifier.fillMaxSize().padding(4.dp)) {
+                val cell = constraints.maxWidth.toFloat() / tabs.size
+                Spacer(Modifier.fillMaxWidth(1f / tabs.size).fillMaxHeight()
+                    .offset { IntOffset((motion.position * cell).roundToInt(), 0) }
+                    .dockLens(backdrop, motion, tabs.lastIndex, rtl))
             }
         }
     }
@@ -178,8 +191,8 @@ private fun Modifier.dockShell(
         val clarity = settings.glassValue("glassClarity", .45f, 1f)
         val blur = settings.glassValue("glassBlur", 16f, 48f)
         // Suppress legible text from scrolling rows when the user sets blur to zero.
-        val opacity = if (blur < 4f) .90f else if (liquid) .62f - .32f * clarity else .84f - .16f * clarity
-        Modifier.sampleGlass(source, effect, CircleShape, colors.surface.copy(alpha = opacity), blur.dp, 20.dp)
+        val opacity = if (blur < 4f) .90f else if (liquid) .52f - .35f * clarity else .84f - .16f * clarity
+        Modifier.sampleGlass(source, effect, CircleShape, colors.surface.copy(alpha = opacity), blur.dp, 24.dp)
     }
     return floatingGlassEdge(source != null).then(base).drawWithCache {
         val corner = CornerRadius(size.minDimension / 2f)
@@ -197,24 +210,23 @@ private fun Modifier.dockShell(
 }
 
 @Composable
-private fun Modifier.dockLens(backdrop: Backdrop?, motion: DockMotion): Modifier {
+private fun Modifier.dockLens(backdrop: Backdrop?, motion: DockMotion, lastIndex: Int, rtl: Boolean): Modifier {
     val colors = MaterialTheme.colorScheme
     val dark = colors.surface.luminance() < .5f
     val light = LocalGlassLighting.current
     val scale: GraphicsLayerScope.() -> Unit = {
-        val p = motion.pressure
-        val stretch = abs(motion.stretch)
-        scaleX = 1f + p * .18f + stretch * .19f
-        scaleY = 1f + p * .24f - stretch * .10f
+        transformOrigin = TransformOrigin(motion.pivot(lastIndex, rtl), .5f)
+        scaleX = motion.widthScale
+        scaleY = motion.heightScale
     }
     val optical = if (backdrop == null) graphicsLayer(scale).drawWithCache {
         val corner = CornerRadius(size.minDimension / 2f)
-        val edge = if (dark) Color.Black else colors.primary
+        val edge = if (dark) Color.Black else colors.onSurface
         val strokes = List(4) { Stroke((it + 1).dp.toPx() * 2f) }
         onDrawBehind {
             if (motion.pressure > 0f) strokes.forEachIndexed { i, stroke ->
                 drawRoundRect(edge, Offset(0f, 1.dp.toPx()), size, corner,
-                    alpha = motion.pressure * (4 - i) * .012f, style = stroke)
+                    alpha = motion.pressure * (4 - i) * .008f, style = stroke)
             }
         }
     } else drawBackdrop(
@@ -229,23 +241,31 @@ private fun Modifier.dockLens(backdrop: Backdrop?, motion: DockMotion): Modifier
         shadow = { Shadow(radius = 12.dp, alpha = motion.pressure) },
         innerShadow = { InnerShadow(radius = 6.dp, alpha = .56f * motion.pressure) },
     )
-    val tint = lerp(colors.onSurface, colors.primary, .68f)
-    val rim = glassRim(colors.surface, colors.primary)
+    val shade = if (dark) Color.White else colors.onSurface
+    val glint = (light.highlight * light.edge).coerceAtMost(1f)
     return optical.drawWithCache {
         val corner = CornerRadius(size.minDimension / 2f)
         val line = .9.dp.toPx()
         val bounds = Size(size.width - line, size.height - line)
         val stroke = Stroke(width = line)
-        val fill = Brush.linearGradient(listOf(tint.copy(alpha = if (dark) .26f else .115f),
-            colors.primary.copy(alpha = if (dark) .18f else .073f)))
-        val reflected = Brush.verticalGradient(listOf(Color.White.copy(alpha = if (dark) .12f else .44f),
-            Color.Transparent, colors.primary.copy(alpha = .13f)))
+        val rim = Brush.linearGradient(0f to Color.White, .32f to Color.White.copy(alpha = .25f),
+            .65f to colors.primary.copy(alpha = .24f), 1f to Color.White)
+        // Software rendering cannot bend the content beyond the dock. Shade only
+        // the curved ends of the lens and keep the centre clear over the labels.
+        val reflected = if (backdrop == null) {
+            val tint = if (dark) Color.Black else colors.primary
+            val band = tint.copy(alpha = if (dark) .42f else .13f)
+            Brush.verticalGradient(0f to Color.White.copy(alpha = .42f), .035f to band,
+                .12f to band, .18f to Color.Transparent, .82f to Color.Transparent,
+                .90f to band, .97f to band, 1f to Color.White.copy(alpha = .38f))
+        } else Brush.verticalGradient(0f to Color.White.copy(alpha = .20f),
+            .14f to Color.Transparent, .81f to Color.Transparent, 1f to colors.primary.copy(alpha = .16f))
         onDrawBehind {
             val p = motion.pressure
-            drawRoundRect(fill, cornerRadius = corner, alpha = 1f - p * .62f)
+            drawRoundRect(shade, cornerRadius = corner, alpha = (if (dark) .105f else .08f) * (1f - .76f * p))
             if (bounds.minDimension > 0f && p > 0f) {
-                drawRoundRect(reflected, cornerRadius = corner, alpha = p)
-                drawRoundRect(rim, Offset(line / 2, line / 2), bounds, corner, alpha = p, style = stroke)
+                drawRoundRect(reflected, cornerRadius = corner, alpha = p * glint)
+                drawRoundRect(rim, Offset(line / 2, line / 2), bounds, corner, alpha = p * glint * .78f, style = stroke)
             }
         }
     }

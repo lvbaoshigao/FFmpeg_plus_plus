@@ -16,8 +16,6 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -40,26 +38,7 @@ internal fun <T : Any> ChoiceSetting(app: MobileApp, name: String, title: String
     var open by rememberSaveable(name) { mutableStateOf(false) }
     val selected = values.firstOrNull { it.first.toString() == current }
     val summary = listOfNotNull(selected?.second ?: current, hint).joinToString("\n")
-    val miuix = LocalStyle.current == Appearance.Miuix
-    SettingRow(title, summary, { open = !open }) {
-        if (miuix) Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.UnfoldMore, null)
-        else Icon(Icons.Rounded.ExpandMore, null)
-    }
-    // Miuix expands the choices inline under the row instead of opening a dialog.
-    if (miuix) {
-        if (open) Column(Modifier.fillMaxWidth().padding(start = 16.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
-            values.forEach { pair ->
-                val checked = selected == pair
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(checked, role = Role.RadioButton, onClick = {
-                    onSelected(pair.first); open = false
-                }), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    AppRadioButton(checked, onClick = null)
-                    Text(pair.second, Modifier.weight(1f).padding(vertical = 6.dp))
-                }
-            }
-        }
-        return
-    }
+    SettingRow(title, summary, { open = true }) { Icon(Icons.Rounded.ExpandMore, null) }
     if (open) AppAlertDialog(onDismissRequest = { open = false }, title = { Text(title) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
             values.forEach { pair ->
@@ -131,10 +110,9 @@ private fun AccentSetting(app: MobileApp, key: String, title: String, fallback: 
                     }, supportingText = { if (color == null) Text(app.t("输入 6 位十六进制颜色值", "Enter six hex digits")) })
             }
         }, confirmButton = { TextButton(enabled = color != null, onClick = {
-            color?.let { app.put(key, it) }
-            if (key == "themeColor") {
-                app.put("useDynamicColor", false)
-                app.put("useThemeColor", true)
+            color?.let {
+                if (key == "themeColor") app.putSettings(mapOf(key to it, "useDynamicColor" to false, "useThemeColor" to true))
+                else app.put(key, it)
             }
             open = false
         }) { Text(app.t("应用", "Apply")) } }, dismissButton = {
@@ -143,32 +121,27 @@ private fun AccentSetting(app: MobileApp, key: String, title: String, fallback: 
     }
 }
 
-// Use the same projection as imported themes, keeping independent card and accent choices.
-internal fun navigationPresetValues(preset: String): Map<String, Any> {
-    if (preset == "material") return mapOf("themeStyle" to "material")
-    val navigationKeys = setOf("themeStyle", "themePreset", "mobileNavLiquidGlassEnabled",
-        "glassBlur", "glassClarity", "glassHighlight", "glassLightPos", "glassEdge")
-    return pluginThemeSettings(JSONObject().put("theme_preset", preset)).filterKeys { it in navigationKeys }
-}
+// Switching the visual style must preserve glass tuning, navigation and user accents.
+internal fun navigationPresetValues(preset: String): Map<String, Any> =
+    pluginThemeSettings(JSONObject().put("theme_preset", preset)).filterKeys { it == "themeStyle" || it == "themePreset" }
 
 @Composable
 internal fun ThemeSettings(app: MobileApp) {
-    val style = app.settings.optString("themeStyle", "glass")
-    val glass = style == "glass"
+    val glass = LocalStyle.current == Appearance.Glass
     val liquid = app.settings.optBoolean("mobileNavLiquidGlassEnabled", app.settings.optString("themePreset") != "frosted")
-    val preset = if (!glass) style else if (app.settings.optString("themePreset") == "frosted") "frosted" else "liquidGlass"
+    val preset = if (glass) "liquidGlass" else "material"
+    val dynamic = app.settings.usesDynamicColor(Build.VERSION.SDK_INT)
     if (glass) GlassNavigationPreview(app, liquid)
     Panel {
         ChoiceSetting(app, "themePreset", app.t("主题样式", "Theme style"), "liquidGlass", listOf(
-            "liquidGlass" to app.t("液态玻璃", "Liquid glass"), "frosted" to app.t("磨砂玻璃", "Frosted glass"),
-            "miuix" to "Miuix", "material" to "Material 3"), current = preset) { next ->
-            navigationPresetValues(next).forEach { (key, value) -> app.put(key, value) }
+            "liquidGlass" to app.t("液态玻璃", "Liquid glass"), "material" to app.t("莫奈", "Monet")), current = preset) { next ->
+            app.putSettings(navigationPresetValues(next))
         }
         ChoiceSetting(app, "colorMode", app.t("明暗外观", "Appearance"), "system", listOf(
             "system" to app.t("跟随系统", "System"), "light" to app.t("浅色", "Light"), "dark" to app.t("深色", "Dark")))
         if (Build.VERSION.SDK_INT >= 31) SwitchSetting(app, "useDynamicColor", app.t("系统动态取色", "Dynamic color"),
-            hint = app.t("跟随系统壁纸配色。", "Use your system wallpaper colors."))
-        if (Build.VERSION.SDK_INT < 31 || !app.settings.optBoolean("useDynamicColor")) {
+            fallback = dynamic, hint = app.t("跟随系统壁纸配色。", "Use your system wallpaper colors."))
+        if (!dynamic) {
             val custom = app.settings.optBoolean("useThemeColor", app.settings.optLong("themeColor") != 0L)
             ToggleRow(app.t("自定义主题色", "Custom accent"), custom) {
                 if (it && app.settings.optLong("themeColor") == 0L) app.put("themeColor", 0xff5e6ad2L)
@@ -185,7 +158,7 @@ internal fun ThemeSettings(app: MobileApp) {
             }
         }
     }
-    if (style != "miuix") Panel {
+    Panel {
         if (glass) ChoiceSetting(app, "cardMaterial", app.t("卡片材质", "Card material"), "follow", listOf(
             "follow" to app.t("跟随主题", "Follow theme"),
             "liquidGlass" to app.t("液态玻璃", "Liquid glass"), "transparentLiquidGlass" to app.t("透明的液态玻璃", "Transparent liquid glass"),
@@ -292,7 +265,7 @@ internal fun NavigationSettings(app: MobileApp) {
             "auto" to app.t("自动", "Auto"), "bottom" to app.t("底部", "Bottom"),
             "left" to app.t("左侧", "Left"), "right" to app.t("右侧", "Right")),
             app.t("自动模式在宽屏使用左侧导航。", "Auto uses the left edge on wide screens."))
-        if (app.settings.optString("themeStyle", "glass") == "glass") {
+        if (glass) {
             if (Build.VERSION.SDK_INT >= 33) SwitchSetting(app, "mobileNavLiquidGlassEnabled", app.t("导航栏液态玻璃", "Liquid glass navigation"),
                 fallback = app.settings.optString("themePreset") != "frosted",
                 hint = app.t("Android 13 及以上提供折射；Android 12 仅使用模糊表面。", "Refraction is available on Android 13+; Android 12 uses blur only."))

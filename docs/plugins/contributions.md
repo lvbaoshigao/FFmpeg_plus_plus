@@ -46,13 +46,19 @@ data-only 的 --self-test 表示验证声明及引用资源，没有隐藏的 Wa
 {
   "kind":"ffmpegpp.theme","schema_version":1,"id":"my-blue",
   "name":{"zh":"我的蓝色主题","en":"My Blue"},
-  "values":{"theme_preset":"frosted","theme_color":"#FF3870B8","font_size":14}
+  "values":{"theme_preset":"liquidGlass","card_material":"frosted","theme_color":"#FF3870B8","font_size":14}
 }
 ~~~
 
-主题可选择已有的液态玻璃、磨砂或 Miuix 预设、卡片材质、亮暗模式、字体显示、动态取色、动画与导航选项。字体名选择宿主已有字体，不安装字体。完整 token、数值边界和兼容字段见[主题 API](./api.md#主题预设)。
+主题可选择液态玻璃或莫奈预设，以及卡片材质、亮暗模式、字体显示、动态取色、动画与导航选项。字体名选择宿主已有字体，不安装字体。完整 token、数值边界和兼容字段见[主题 API](./api.md#主题预设)。
 
-旧 glass/border/style 微调会归一到完整预设。导入预览的 normalizations 展示声明值与有效值；写新主题优先用完整 theme_preset/card_material，确认后检查实际外观，不能宣称每个旧微调值都独立保留。
+旧值 miuix 映射到莫奈，frosted 映射到液态玻璃下的磨砂材质。新主题优先使用 `theme_preset` 和 `card_material`。运行下面的命令可以构建内含两种莫奈配色的纯主题包。
+
+~~~sh
+python3 tools/build_plugin.py --example examples/material-theme --output dist/material-theme.fppplugin
+~~~
+
+导入并启用 Material Studio 后，在“管理插件 → 主题和壁纸”中点“青玉”或“暮色”，查看配色与文字样例。展开“查看设置变更”可对比当前值和应用后的值。取消预览会保留当前设置。
 
 需要壁纸时，把一张静态 PNG/JPEG/WebP 放在该示例目录的 assets 内，并在主题对象增加：
 

@@ -1,6 +1,5 @@
 package com.ffmpegpp.ffmpegpp_gui
 
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -46,11 +44,10 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 fun PageHeader(title: String, subtitle: String? = null, onBack: (() -> Unit)? = null,
                actions: (@Composable RowScope.() -> Unit)? = null) {
     val glass = LocalStyle.current == Appearance.Glass
-    val large = LocalStyle.current == Appearance.Miuix && onBack == null
     val app = LocalMobile.current
     Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = if (glass) 56.dp else 64.dp)
         .padding(start = if (onBack == null) 20.dp else 4.dp, end = if (glass) 10.dp else 8.dp,
-            top = if (large) 16.dp else 4.dp, bottom = 4.dp),
+            top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) LiquidIconButton(
             onClick = onBack, tonal = LocalStyle.current == Appearance.Glass,
@@ -61,7 +58,7 @@ fun PageHeader(title: String, subtitle: String? = null, onBack: (() -> Unit)? = 
         }
         Column(Modifier.weight(1f).padding(start = if (onBack != null) 8.dp else 0.dp, end = 4.dp)) {
             Text(title, Modifier.semantics { heading() }, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                style = if (large) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge)
+                style = MaterialTheme.typography.titleLarge)
             if (!subtitle.isNullOrBlank()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
@@ -73,24 +70,11 @@ fun PageHeader(title: String, subtitle: String? = null, onBack: (() -> Unit)? = 
 fun Panel(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(16.dp),
+    filled: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val prefs = LocalMobile.current.settings
     val style = LocalStyle.current
-    if (style == Appearance.Miuix) {
-        val colors = MaterialTheme.colorScheme
-        val tokens = controlThemeTokens(style)
-        Surface(
-            modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
-            shape = RoundedCornerShape(tokens.panelCornerDp.dp),
-            color = colors.surfaceContainer.copy(alpha = tokens.panelTintAlpha),
-            contentColor = colors.onSurface,
-            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .24f)),
-        ) {
-            Column(Modifier.padding(contentPadding), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
-        }
-        return
-    }
     val material = cardMaterial()
     val source = currentGlassSource()
     val effect = source?.let { glassEffect(material, it.capabilities) } ?: GlassEffect.Opaque
@@ -99,7 +83,7 @@ fun Panel(
     val edge = when {
         prefs.optBoolean("borderEnabled") -> BorderStroke(prefs.glassValue("borderWidth", 1f, 4f).coerceAtLeast(.5f).dp,
             Color(prefs.optLong("borderColor", 0xFF9E9E9E).toInt()))
-        style == Appearance.Glass && material != "solid" -> BorderStroke(1.dp, glassRim(colors.surface, colors.primary))
+        !filled && style == Appearance.Glass && material != "solid" -> BorderStroke(1.dp, glassRim(colors.surface, colors.primary))
         else -> null
     }
     val opacity = prefs.glassValue("cardOpacity", 1f, 1f).coerceAtLeast(.45f)
@@ -110,7 +94,8 @@ fun Panel(
         "liquidGlass" -> .72f - clarity * .22f
         else -> 1f
     } * opacity
-    val tint = colors.surface.copy(alpha = alpha)
+    val base = if (filled && style == Appearance.Material) colors.surfaceContainerHigh else colors.surface
+    val tint = base.copy(alpha = alpha)
     // Refract only floating controls. Cards sample the background once, with no
     // nested lens, even when the user has not selected a photo wallpaper.
     val layer = when {
@@ -166,22 +151,9 @@ private fun SecondaryAction(
     content: @Composable RowScope.() -> Unit,
 ) {
     val style = LocalStyle.current
-    val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(controlThemeTokens(style).controlCornerDp.dp)
     // Material keeps its own 48dp interactive area around the smaller face.
     val target = modifier.wrapContentHeight().heightIn(min = 36.dp)
     val inset = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-    if (style == Appearance.Miuix) {
-        if (outlined) OutlinedButton(onClick, target, enabled, shape = shape, contentPadding = inset,
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary,
-                disabledContentColor = colors.onSurface.copy(alpha = .48f)),
-            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .68f)), content = content)
-        else FilledTonalButton(onClick, target, enabled, shape = shape, contentPadding = inset,
-            colors = ButtonDefaults.filledTonalButtonColors(containerColor = colors.surfaceContainer,
-                contentColor = colors.primary, disabledContainerColor = colors.surfaceContainer.copy(alpha = .60f),
-                disabledContentColor = colors.onSurface.copy(alpha = .48f)), content = content)
-        return
-    }
     if (style == Appearance.Material) {
         if (outlined) OutlinedButton(onClick, target, enabled, contentPadding = inset, content = content)
         else FilledTonalButton(onClick, target, enabled, contentPadding = inset, content = content)
@@ -331,10 +303,6 @@ internal fun AppSlider(
                     } else 0f
                     LiquidThumb(track, held, enabled, Modifier.size(38.dp, 24.dp), stretch)
                 }
-                Appearance.Miuix -> Box(Modifier.size(26.dp).background(colors.surface, CircleShape)
-                    .border(1.dp, colors.outline.copy(alpha = .46f), CircleShape), contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(8.dp).background(colors.primary, CircleShape))
-                }
                 Appearance.Material -> SliderDefaults.Thumb(interactionSource = source, colors = sliderColors)
             }
         },
@@ -348,12 +316,6 @@ internal fun AppSlider(
                         Spacer(Modifier.fillMaxWidth(state.coercedValueAsFraction).fillMaxHeight()
                             .background(active, CircleShape))
                     }
-                }
-                Appearance.Miuix -> Box(Modifier.fillMaxWidth().height(24.dp)
-                    .background(colors.surface.copy(alpha = .88f), CircleShape)
-                    .border(1.dp, colors.outlineVariant.copy(alpha = .42f), CircleShape),
-                    contentAlignment = Alignment.Center) {
-                    SliderDefaults.Track(sliderState = state, modifier = Modifier.fillMaxWidth(), colors = sliderColors)
                 }
                 Appearance.Material -> SliderDefaults.Track(sliderState = state, colors = sliderColors)
             }
@@ -405,19 +367,6 @@ internal fun SelectionMark(checked: Boolean, enabled: Boolean = true) {
 }
 
 @Composable
-private fun MiuixSwitch(checked: Boolean) {
-    val colors = MaterialTheme.colorScheme
-    val offset by animateDpAsState(if (checked) 21.dp else 3.dp,
-        if (LocalMotionDisabled.current) snap() else tween(150), label = "styled switch thumb")
-    Box(Modifier.size(46.dp, 28.dp)
-        .background(if (checked) colors.primary else colors.surfaceVariant, CircleShape)
-        .border(1.dp, colors.outlineVariant.copy(alpha = .30f), CircleShape)) {
-        Box(Modifier.padding(start = offset, top = 3.dp).size(22.dp).background(Color.White, CircleShape)
-            .border(1.dp, colors.onSurface.copy(alpha = .08f), CircleShape))
-    }
-}
-
-@Composable
 fun ToggleRow(title: String, checked: Boolean, summary: String? = null, onChange: (Boolean) -> Unit) {
     val source = remember { MutableInteractionSource() }
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp)
@@ -426,7 +375,6 @@ fun ToggleRow(title: String, checked: Boolean, summary: String? = null, onChange
         RowLabels(title, summary)
         when (LocalStyle.current) {
             Appearance.Glass -> LiquidSwitch(checked, onChange, source)
-            Appearance.Miuix -> MiuixSwitch(checked)
             Appearance.Material -> Switch(checked, onCheckedChange = null)
         }
     }

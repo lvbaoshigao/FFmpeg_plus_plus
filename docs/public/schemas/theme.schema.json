@@ -255,7 +255,8 @@
           "enum": [
             "liquidGlass",
             "frosted",
-            "miuix"
+            "miuix",
+            "material"
           ]
         },
         "card_material": {

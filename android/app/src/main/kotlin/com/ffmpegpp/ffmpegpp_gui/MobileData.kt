@@ -52,8 +52,29 @@ internal fun importPreferences(old: JSONObject): JSONObject {
         current.put(target, old.get(key))
     }
     if (old.has("dark_mode")) current.put("colorMode", if (old.optBoolean("dark_mode")) "dark" else "light")
-    if (old.has("theme_preset")) current.put("themeStyle", if (old.optString("theme_preset") == "miuix") "miuix" else "glass")
-    return current
+    return current.normalizeAppearance()
+}
+
+// Both native settings and imported Flutter preferences may predate the two
+// available styles. Keep the user's explicit surface and animation choices.
+internal fun JSONObject.normalizeAppearance(): JSONObject = apply {
+    val preset = optString("themePreset")
+    val style = optString("themeStyle")
+    if (preset.isBlank() && style.isBlank() && optString("mobileTheme") != "miuix") return@apply
+    val monet = when (style) {
+        "material", "miuix" -> true
+        "glass" -> false
+        else -> preset == "miuix" || preset == "material" || (preset.isBlank() && optString("mobileTheme") == "miuix")
+    }
+    if (!monet && (preset == "frosted" || style == "frosted")) {
+        if (optString("cardMaterial", "follow") == "follow") put("cardMaterial", "frosted")
+        if (!has("mobileNavLiquidGlassEnabled")) put("mobileNavLiquidGlassEnabled", false)
+        if (!has("glassHighlight")) put("glassHighlight", .35)
+        if (!has("glassEdge")) put("glassEdge", .5)
+    }
+    put("themeStyle", if (monet) "material" else "glass")
+    put("themePreset", if (monet) "material" else "liquidGlass")
+    if (optString("mobileTheme") == "miuix") put("mobileTheme", "follow")
 }
 
 /** A failed read never permits an empty automatic write over the last good data. */

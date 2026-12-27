@@ -307,6 +307,29 @@ std::vector<std::string> buildEncodingParams(const json& options, const std::str
     return params;
 }
 
+void appendClipOptions(std::vector<std::string>& cmd, const json& options) {
+    const auto time = [&](const char* key) {
+        const auto& value = options.at(key);
+        if (!value.is_number()) throw std::runtime_error(std::string(key) + " 必须是数字");
+        const auto seconds = value.get<double>();
+        if (!std::isfinite(seconds) || seconds < 0)
+            throw std::runtime_error(std::string(key) + " 必须是有效的非负数");
+        return seconds;
+    };
+    const bool hasStart = options.contains("start_time") && !options.at("start_time").is_null();
+    const bool hasEnd = options.contains("end_time") && !options.at("end_time").is_null();
+    if (!hasStart && !hasEnd) return;
+    // A seek beyond EOF otherwise succeeds with a header-only output file.
+    cmd.insert(cmd.end(), {"-abort_on", "empty_output"});
+    const auto start = hasStart ? time("start_time") : 0.0;
+    if (hasStart) cmd.insert(cmd.end(), {"-ss", std::to_string(start)});
+    if (hasEnd) {
+        const auto end = time("end_time");
+        if (end <= start) throw std::runtime_error("结束时间必须大于开始时间");
+        cmd.insert(cmd.end(), {"-t", std::to_string(end - start)});
+    }
+}
+
 std::vector<std::string> buildTranscodeCommand(
     const std::string& input_path,
     const std::string& output_path,
@@ -368,21 +391,7 @@ std::vector<std::string> buildTranscodeCommand(
         cmd.push_back("mediacodec");
     }
 
-    // 片段截取：-ss 放在 -i 之前（input seeking，更快）
-    if (options.contains("start_time") && !options["start_time"].is_null()) {
-        double start_time;
-        try {
-            start_time = options["start_time"].get<double>();
-        } catch (...) {
-            throw std::runtime_error("start_time 必须是数字");
-        }
-        if (!std::isfinite(start_time) || start_time < 0) {
-            throw std::runtime_error("start_time 必须是有效的非负数");
-        }
-        cmd.push_back("-ss");
-        cmd.push_back(std::to_string(start_time));
-    }
-
+    appendClipOptions(cmd, options);
     cmd.push_back("-i");
     cmd.push_back(input_path);
 
@@ -406,39 +415,6 @@ std::vector<std::string> buildTranscodeCommand(
         cmd.push_back("-i");
         cmd.push_back(ov);
         hasOverlayInput = true;
-    }
-
-    // 片段截取结束时间（-ss 在 -i 前时用 -t duration，避免时间戳重置问题）
-    if (options.contains("end_time") && !options["end_time"].is_null()) {
-        double end_time;
-        try {
-            end_time = options["end_time"].get<double>();
-        } catch (...) {
-            throw std::runtime_error("end_time 必须是数字");
-        }
-        if (!std::isfinite(end_time) || end_time < 0) {
-            throw std::runtime_error("end_time 必须是有效的非负数");
-        }
-        if (options.contains("start_time") && !options["start_time"].is_null()) {
-            double start_time;
-            try {
-                start_time = options["start_time"].get<double>();
-            } catch (...) {
-                throw std::runtime_error("start_time 必须是数字");
-            }
-            double duration = end_time - start_time;
-            if (!(duration > 0)) {
-                // 旧实现只在 duration > 0 时才加 -t/-to：end_time <= start_time 时
-                // 命令里既没有 -t 也没有 -to，ffmpeg 会从 -ss 一路编码到文件末尾，
-                // 用户要 5 秒片段却拿到几分钟成品，且 success=true 毫无提示。
-                throw std::runtime_error("结束时间必须大于开始时间");
-            }
-            cmd.push_back("-t");
-            cmd.push_back(std::to_string(duration));
-        } else {
-            cmd.push_back("-to");
-            cmd.push_back(std::to_string(end_time));
-        }
     }
 
     // 纯音频模式：保留封面（attached_pic）和元数据

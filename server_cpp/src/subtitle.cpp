@@ -223,6 +223,9 @@ std::vector<std::string> buildSubtitleCommand(
     cmd.push_back("-i");
     cmd.push_back(input_path);
 
+    // Seek on the output side so subtitles render against the original timeline.
+    appendClipOptions(cmd, video_options);
+
     // 构建视频滤镜链：先追加外部 vf_filters（如 setpts），再追加字幕滤镜
     std::string sub_filter = buildSubtitleFilter(input_path, subtitle_options);
     std::string vf = sub_filter;
@@ -289,7 +292,7 @@ std::vector<std::string> buildSubtitleCommand(
                                           input_probe && input_probe->has_multiple_video_streams);
     cmd.insert(cmd.end(), enc_params.begin(), enc_params.end());
 
-    cmd.push_back("-y");
+    cmd.push_back(vopts.value("overwrite", true) ? "-y" : "-n");
     cmd.push_back(output_path);
     return cmd;
 }

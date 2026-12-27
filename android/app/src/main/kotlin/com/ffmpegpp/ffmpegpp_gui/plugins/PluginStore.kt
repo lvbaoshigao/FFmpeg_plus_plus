@@ -227,8 +227,8 @@ class PluginStore(val app: MobileApp) {
                     }
                 }
                 checkCurrent(p)
-                pluginThemeSettings(pack.getJSONObject("values")).forEach { (key, value) -> app.put(key, value) }
-                wallpaper?.let { app.put("backgroundImage", it.path) }
+                val changes = pluginThemeSettings(pack.getJSONObject("values"))
+                app.putSettings(if (wallpaper == null) changes else changes + ("backgroundImage" to wallpaper.path))
             }
             else -> error("Unknown contribution")
         }

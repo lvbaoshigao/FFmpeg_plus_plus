@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.*
@@ -148,29 +149,43 @@ private fun MarketEntry(app: MobileApp, catalog: PluginCatalog, module: MarketMo
     val compatible = module.compatible(BuildConfig.VERSION_NAME)
     val newer = old == null || old.manifest.semVer < module.semVer
     var details by remember { mutableStateOf(false) }
-    Panel {
-        Text(module.name, style = MaterialTheme.typography.titleMedium)
-        PluginNote("v" + module.version + " · " + module.author + " · " + catalog.name)
-        Text(module.summary, style = MaterialTheme.typography.bodyMedium)
-        if (module.tags.isNotEmpty()) PluginNote(module.tags.joinToString("   ") { "#$it" })
+    PluginCard(module.name, module.version, module.author + " · " + catalog.name, icon = {
+        val glyph = when {
+            "audio" in module.tags -> Icons.Rounded.GraphicEq
+            "video" in module.tags -> Icons.Rounded.Movie
+            "image" in module.tags -> Icons.Rounded.Photo
+            "theme" in module.tags -> Icons.Rounded.Palette
+            "language" in module.tags -> Icons.Rounded.Translate
+            else -> Icons.Rounded.Extension
+        }
+        Icon(glyph, null, Modifier.size(20.dp))
+    }) {
+        Text(module.summary, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
         if (!compatible) Text(app.t("需要应用版本 ", "Requires app ") + module.appVersion + " · API " + module.json.getInt("api_version"), color = MaterialTheme.colorScheme.error)
         if (old != null) PluginNote(app.t("已安装 ", "Installed ") + old.manifest.version)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (module.github == null) LiquidOutlinedButton({ app.openUrl(module.repo.toString().removeSuffix(".git")) }) { Text(app.t("查看源码", "View source")) }
-            else LiquidPrimaryButton(download, enabled = available && compatible && newer) {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, androidx.compose.ui.Alignment.End)) {
+            TextButton({ details = true }) { Text(app.t("详情", "Details")) }
+            if (module.github == null) LiquidActionButton({ app.openUrl(module.repo.toString().removeSuffix(".git")) }) { Text(app.t("查看源码", "View source")) }
+            else LiquidActionButton(download, enabled = available && compatible && newer) {
+                if (compatible && newer && !downloading) {
+                    Icon(Icons.Rounded.Download, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                }
                 Text(when {
                     downloading -> app.t("下载中", "Downloading")
                     !compatible -> app.t("不兼容", "Incompatible")
                     !newer -> app.t("已安装", "Installed")
                     old != null -> app.t("下载更新", "Download update")
-                    else -> app.t("下载安装包", "Download")
+                    else -> app.t("下载", "Download")
                 })
             }
-            TextButton({ details = true }) { Text(app.t("来源和详情", "Source and details")) }
         }
     }
     if (details) PluginDialog(app, module.name, { details = false }) {
-        Text(module.id)
+        Text(module.id + "  v" + module.version)
+        Text(module.summary)
+        PluginNote(module.author + " · " + catalog.name)
+        if (module.tags.isNotEmpty()) PluginNote(module.tags.joinToString("   ") { "#$it" })
         PluginNote(catalog.source.key)
         Text(module.license + " · API " + module.json.getInt("api_version"))
         PluginNote(app.t("适用版本  ", "App version  ") + module.appVersion)
@@ -185,7 +200,12 @@ private fun MarketEntry(app: MobileApp, catalog: PluginCatalog, module: MarketMo
 }
 
 @Composable
-fun MarketPage(app: MobileApp) {
+fun MarketPage(app: MobileApp) = MarketPage(app) { source ->
+    app.plugins.market.catalog(source, app.plugins.vault.read(source))
+}
+
+@Composable
+internal fun MarketPage(app: MobileApp, loadCatalog: suspend (PluginSource) -> PluginCatalog) {
     val store = app.plugins
     val scope = rememberCoroutineScope()
     val sources = remember(app.settings) { marketSources(app) }
@@ -217,7 +237,7 @@ fun MarketPage(app: MobileApp) {
                 sources.forEach { source -> launch {
                     gate.withPermit {
                         try {
-                            val result = withContext(Dispatchers.IO) { store.market.catalog(source, store.vault.read(source)) }
+                            val result = withContext(Dispatchers.IO) { loadCatalog(source) }
                             catalogs[source.key] = result
                         } catch (e: CancellationException) { throw e }
                         catch (e: Exception) { errors[source.key] = e.message ?: e.javaClass.simpleName }
@@ -248,11 +268,9 @@ fun MarketPage(app: MobileApp) {
                 }
             }
         }
-        LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
-                AppTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
-                    label = { Text(app.t("搜索插件、作者或标签", "Search plugins, authors or tags")) }, leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                    trailingIcon = if (query.isNotEmpty()) ({ LiquidIconButton({ query = "" }) { Icon(Icons.Rounded.Close, app.t("清空搜索", "Clear search")) } }) else null)
+                PluginSearch(app, query, app.t("搜索插件、作者或标签", "Search plugins, authors or tags")) { query = it }
                 SettingRow(if (selected.isEmpty()) app.t("全部来源", "All sources") else catalogs[selected]?.name ?: selected,
                     if (selected.isNotBlank()) selected else null, { choose = true }) { Icon(Icons.Rounded.ArrowDropDown, null) }
             }

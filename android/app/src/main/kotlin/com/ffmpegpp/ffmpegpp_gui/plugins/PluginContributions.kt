@@ -6,7 +6,7 @@ private val legacySurfaceKeys = setOf(
     "mobile_theme", "glass_effect", "menu_style", "card_style", "nav_style", "pill_style", "dropdown_appearance",
     "selection_indicator_style", "settings_glass_mode", "glass_follow_theme", "glass_blur", "glass_clarity",
     "glass_highlight", "glass_light_pos", "glass_edge", "theme_tone", "card_opacity", "border_enabled",
-    "border_color", "border_width", "canvas_bg",
+    "border_color", "border_width",
 )
 
 /** Project a validated v1 preset once for both preview and application. Card material is independent. */
@@ -16,46 +16,46 @@ internal fun pluginThemeSettings(declaration: JSONObject): Map<String, Any> = bu
             "dropdown_appearance", "selection_indicator_style").firstOrNull(declaration::has)?.let { declaration.getString(it) }
         val preset = when {
             declaration.has("theme_preset") -> declaration.getString("theme_preset")
-            declaration.optString("mobile_theme") == "miuix" -> "miuix"
+            declaration.optString("mobile_theme") == "miuix" -> "material"
             style == "blur" || style == "frosted" -> "frosted"
             style == null || style == "liquid" || style == "highlight" -> "liquidGlass"
-            else -> "miuix"
+            else -> "material"
         }
-        val solid = preset == "miuix"
-        val liquid = preset == "liquidGlass"
-        val effect = when { solid -> "none"; liquid -> "liquid"; else -> "blur" }
-        put("themePreset", preset)
-        put("themeStyle", if (solid) "miuix" else "glass")
-        put("mobileTheme", if (solid) "miuix" else "follow")
-        put("mobileNavLiquidGlassEnabled", liquid)
-        put("glassEffect", effect)
-        for (key in listOf("cardStyle", "navStyle", "menuStyle", "pillStyle")) put(key, if (solid) "gray" else effect)
-        put("selectionIndicatorStyle", if (solid) "theme" else effect)
-        put("dropdownAppearance", when { solid -> "gray"; liquid -> "liquid"; else -> "frosted" })
-        put("settingsGlassMode", if (solid) "solid" else "follow")
-        put("glassFollowTheme", false)
-        put("glassBlur", when { solid -> 0.0; liquid -> 16.0; else -> 20.0 })
-        put("glassClarity", when { solid -> 0.0; liquid -> .45; else -> .2 })
-        put("glassHighlight", when { solid -> 0.0; liquid -> 1.0; else -> .35 })
-        put("glassLightPos", 0.0)
-        put("glassEdge", when { solid -> 0.0; liquid -> 1.0; else -> .5 })
-        put("themeTone", .45)
-        put("cardOpacity", 1.0)
+        val monet = preset == "material" || preset == "miuix"
+        put("themePreset", if (monet) "material" else "liquidGlass")
+        put("themeStyle", if (monet) "material" else "glass")
+        put("mobileTheme", "follow")
         put("borderEnabled", false)
-        put("borderColor", 0xff9e9e9eL)
-        put("borderWidth", 1.0)
-        if (!declaration.has("card_material") && (declaration.has("card_style") || declaration.has("settings_glass_mode"))) {
-            val material = when (declaration.optString("settings_glass_mode")) {
-                "solid" -> "solid"
-                "frosted" -> "frosted"
-                else -> when (declaration.optString("card_style")) {
-                    "blur" -> "frosted"
-                    "theme", "gray" -> "solid"
-                    "liquid" -> "liquidGlass"
-                    else -> if (solid) "solid" else preset
+        // A Monet preset must not reset the user's stored glass adjustments.
+        if (!monet) {
+            val liquid = preset != "frosted"
+            val effect = if (liquid) "liquid" else "blur"
+            put("mobileNavLiquidGlassEnabled", liquid)
+            put("glassEffect", effect)
+            for (key in listOf("cardStyle", "navStyle", "menuStyle", "pillStyle", "selectionIndicatorStyle")) put(key, effect)
+            put("dropdownAppearance", if (liquid) "liquid" else "frosted")
+            put("settingsGlassMode", "follow")
+            put("glassFollowTheme", false)
+            put("glassBlur", if (liquid) 16.0 else 20.0)
+            put("glassClarity", if (liquid) .45 else .2)
+            put("glassHighlight", if (liquid) 1.0 else .35)
+            put("glassLightPos", 0.0)
+            put("glassEdge", if (liquid) 1.0 else .5)
+            put("themeTone", .45)
+            put("cardOpacity", 1.0)
+            if (!declaration.has("card_material")) {
+                val material = when (declaration.optString("settings_glass_mode")) {
+                    "solid" -> "solid"
+                    "frosted" -> "frosted"
+                    else -> when (declaration.optString("card_style")) {
+                        "blur" -> "frosted"
+                        "theme", "gray" -> "solid"
+                        "liquid" -> "liquidGlass"
+                        else -> if (!liquid) "frosted" else null
+                    }
                 }
+                if (material != null) put("cardMaterial", material)
             }
-            put("cardMaterial", material)
         }
     }
     for (name in declaration.keys()) {
@@ -69,7 +69,10 @@ internal fun pluginThemeSettings(declaration: JSONObject): Map<String, Any> = bu
             else -> put(key, declaration.get(name))
         }
     }
-    if (declaration.optBoolean("use_theme_color") && !declaration.has("use_dynamic_color")) put("useDynamicColor", false)
+    // Supplying an accent should work even after the user previously disabled custom colors.
+    val custom = declaration.optBoolean("use_theme_color", declaration.has("theme_color"))
+    if (custom && declaration.has("theme_color")) put("useThemeColor", true)
+    if (custom && !declaration.has("use_dynamic_color")) put("useDynamicColor", false)
 }
 
 private val localePattern = Regex("[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*")
