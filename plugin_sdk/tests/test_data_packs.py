@@ -31,7 +31,7 @@ def example(name):
 
 class DataPackTest(unittest.TestCase):
     def test_examples_build_without_a_compiler_or_node(self):
-        for name in ("theme-ai", "language-ja", "language-zh-hant", "agent-skills", "icon-pack"):
+        for name in ("material-theme", "theme-ai", "language-ja", "language-zh-hant", "agent-skills", "icon-pack"):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
                 output = Path(temporary) / "example.fppplugin"
                 builder.build(SDK / "examples" / name, output, clang="missing-clang", self_test=True)

@@ -4,6 +4,18 @@
 
 ## 1. 从最接近的 SDK 示例开始
 
+### Qt 莫奈配色
+
+在 `plugin_sdk` 目录中运行以下命令可生成含浅色「青玉」和深色「暮色」的主题包。纯主题只需 Python，包内只有 `manifest.json`。
+
+~~~sh
+python3 tools/build_plugin.py --example examples/material-theme --output dist/material-theme.fppplugin --self-test
+~~~
+
+从「本地插件」导入并启用后，在插件详情或「设置 → 通用 → 插件主题」中预览配色。选择「应用主题」后，可从「莫奈取色」切换系统强调色、内置颜色和已保存的插件配色。插件升级和回退后都要重新启用。Qt 支持的配色字段见[主题预设](./api.md#主题预设)。下文的玻璃、壁纸、AI 和其他数据包示例适用于支持相应功能的宿主。
+
+### 其他数据包示例
+
 从插件页“新建插件 · 导出 SDK”导出并解压，或进入仓库 plugin_sdk。以下命令均在 **SDK 根目录**执行，只需 Python 3.9+：
 
 ~~~sh

@@ -12,12 +12,15 @@ from plugin_media_analysis_e2e import Backend, require
 class MediaBackend(Backend):
     def __init__(self, library):
         self.warnings = {}
+        self.totals = {}
         super().__init__(library)
 
     def poll(self):
         value = super().poll()
         if value and value.get("type") == "audit":
             self.warnings[value["task_id"]] = value["warnings"]
+        if value and value.get("type") == "progress" and "total_time" in value:
+            self.totals.setdefault(value["task_id"], value["total_time"])
         return value
 
 
@@ -73,6 +76,51 @@ def verify(args, backend, root):
     require(result["success"], str(result))
     require(("-fps_mode:0" if modern else "-vsync") in result["data"]["command"], "wrong compression sync option")
     require(int(video(compressed)["nb_read_frames"]) == 25, "compression changed frame count")
+
+    # Trim and speed changes must use the output timeline for progress. A failed
+    # seek may leave a nonempty container header even though no frames exist.
+    timeline = root / "timeline.mkv"
+    subprocess.run([args.ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=s=64x48:r=2:d=4",
+                    "-c:v", "ffv1", str(timeline)], check=True)
+    output = root / "trimmed.mkv"
+    for name, options in [("clip", dict(start_time=1, end_time=3)),
+                          ("speed-qt", dict(vf_filters=["setpts=PTS/2"])),
+                          ("speed-mobile", dict(vf_filters=["setpts=0.5*PTS"]))]:
+        reply = backend.call(name, "transcode", dict(input=str(timeline), output=str(output),
+                                                    options=dict(video_codec="ffv1", **options)))
+        require(reply["success"], str(reply))
+        require(backend.totals.get(name) == "00:00:02", str(backend.totals))
+        if name == "clip":
+            require(int(video(output)["nb_read_frames"]) == 4, "incorrect clip length")
+    # An explicit null selects the default codec, just like an omitted field.
+    # Check the initial progress even on builds that lack the default libx264.
+    result = backend.call("default-codec", "transcode", dict(input=str(timeline), output=str(output),
+                                                             options=dict(video_codec=None)))
+    require(backend.totals.get("default-codec") == "00:00:04", str(result))
+    output.write_bytes(b"previous output")
+    for name, options in [("past-end", dict(start_time=10)), ("empty", dict(end_time=0)),
+                          ("no-overwrite", dict(overwrite=False))]:
+        reply = backend.call(name, "transcode", dict(input=str(timeline), output=str(output),
+                                                    options=dict(video_codec="ffv1", **options)))
+        require(not reply["success"] and output.read_bytes() == b"previous output", str(reply))
+    require(not list(root.glob("fppx-tmp-*")), "failed clip left a temporary output")
+
+    # Minimal FFmpeg builds may omit the optional libass subtitle filter.
+    filters = subprocess.check_output([args.ffmpeg, "-hide_banner", "-filters"], stderr=subprocess.STDOUT)
+    if any(b"subtitles" in line.split() and b"V->V" in line.split() for line in filters.splitlines()):
+        subtitle = root / "caption.srt"
+        subtitle.write_text("1\n00:00:01,000 --> 00:00:02,000\nCaption\n", encoding="utf-8")
+        for overwrite in [False, True]:
+            name = "subtitle-" + str(overwrite)
+            result = backend.call(name, "subtitle", dict(input=str(timeline), output=str(output),
+                subtitle_options=dict(subtitle_file=str(subtitle)),
+                video_options=dict(video_codec="ffv1", start_time=1, end_time=3, overwrite=overwrite)))
+            require(result["success"] == overwrite, str(result))
+            if not overwrite:
+                require(output.read_bytes() == b"previous output", "subtitle replaced an existing file")
+            else:
+                require(int(video(output)["nb_read_frames"]) == 4, "subtitle ignored the clip range")
+                require(backend.totals.get(name) == "00:00:02", str(backend.totals))
 
     audio = root / "audio.wav"
     result = backend.call("audio", "transcode", dict(input=str(original), output=str(audio),

@@ -253,6 +253,7 @@
         },
         "theme_preset": {
           "enum": [
+            "material",
             "liquidGlass",
             "frosted",
             "miuix"

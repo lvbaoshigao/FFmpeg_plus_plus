@@ -196,6 +196,12 @@ python3 tools/build_plugin.py --example examples/icon-pack --output /tmp/icon-pa
 - **技能：** [技能 Schema](schema/agent-skills.schema.json)和[示例](examples/agent-skills/manifest.json)使用 ffmpegpp.agent-skills、schema_version=1、id/name/skills。每包 1–32 条，各项 id/name/instructions 必需、description 可选；id 最多 128 UTF-8 字节且匹配 ^[a-zA-Z0-9][a-zA-Z0-9._:-]*$；name 最多 256 UTF-8 字节，description 最多 4096，instructions 每条 32 KiB、合计 128 KiB，均禁 NUL。包内不允许 enabled，导入为宿主独立副本且默认禁用。启用仅附加 AI 提示词，不执行脚本或扩大工具权限；设置也支持单独 SKILL.md/ZIP 与现有 ffmpegpp.ai-config JSON 导入。
 - **主题：** [主题 Schema](schema/theme.schema.json)新增 theme_preset、card_material、dark_mode、font_size、font_weight_index/font_weight、font_family、disable_animations、use_dynamic_color、nav_auto_hide 和移动导航选项，values 最多 64 项。旧 glass/border/style 微调会归一到完整预设，预览显示 normalizations。字体大小 12–24，字重索引整数 0–4。wallpaper 资源自动打包，但仍受单文件 8 MiB 与宿主实际解码预算限制。
 
+Qt 桌面端统一使用莫奈配色。制作主题包可从 [Material Studio](examples/material-theme/manifest.json) 示例开始。Qt 接受 `theme_preset`（仅 `material`）、`theme_color`、`theme_color2`、`use_theme_color`、`dark_mode` 和 `canvas_bg`。桌面端会拒绝包含其他主题字段、壁纸或 AI 目录的包。打包命令在 SDK 根目录运行。
+
+~~~sh
+python3 tools/build_plugin.py --example examples/material-theme --output dist/material-theme.fppplugin --self-test
+~~~
+
 先运行图标生成脚本，再执行标准库回归：
 
 ~~~sh

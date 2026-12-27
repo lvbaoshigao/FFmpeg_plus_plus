@@ -1,4 +1,4 @@
-# Current enabled node catalog host
+# Qt plugin catalog and declarative themes
 
 Link `ffmpegpp_ui_plugins` and include `plugins/plugin_catalog_service.h`. The namespace is `ffmpegpp::plugins`. The target supports root add_subdirectory and standalone configuration. It reuses the existing BackendClient and original native plugin_capabilities, plugin_set_root and plugin_invoke actions. It adds no backend interface or interpreter.
 
@@ -18,15 +18,47 @@ The application exposes `ffmpegpp::app::extensions::moduleStatus(module, install
 
 Use `canInstall(status)` to enable the action for a fresh install or an update. `ExtensionService::installModule` rechecks the local version before requesting any release files. The installer verifies the package identity and version under the existing installation policy. New packages remain disabled until the user grants the requested permissions. The `app_settings` suite covers these paths with a simulated repository and an isolated installation directory.
 
+## Monet colors
+
+Qt uses one Monet color system. The shared preset ID remains `material`. A plugin supplies seed colors for this system. Qt takes the initial system accent from its platform palette before installing the application style, with Ocean blue as a fallback. Users can instead select a built-in color under **Settings → General → Monet color source**. Switching to a built-in color preserves the last plugin seeds so the user can switch back.
+
+The desktop computes tonal scales in CIELAB with the sRGB D65 white point. It reduces chroma to fit the display gamut while preserving hue and lightness. This desktop algorithm generates the page, panel, foreground, action and selection colors. Exact shades can differ from Android's system palette. The preview and the running interface use the same `monetPalette` function.
+
+The [Material Studio example](../../plugin_sdk/examples/material-theme/manifest.json) contains two palettes and localized names. From the repository root, build an importable package with the SDK.
+
+~~~sh
+python3 plugin_sdk/tools/build_plugin.py --example plugin_sdk/examples/material-theme --output /tmp/material-theme.fppplugin --self-test
+~~~
+
+Import the package from the installed plugins view and explicitly enable it. Open **Plugin themes** in plugin details or **Settings → General**. Applying a preset copies its colors and optional modes to local preferences. The host derives readable text, focus and selection tones from those colors. **Reset colors** removes saved plugin colors and restores the system accent. It preserves the canvas and interface modes. A missing background keeps the previous canvas setting, and 'global' copies the resulting interface mode once. No plugin needs to run when the application restarts.
+
+A theme-only package can omit both `module` and `Node_info`. It needs no permissions, network connection, extra capability or WASM runtime. A mixed package still has to pass every check for its nodes and dependencies.
+
+The manifest can declare up to 64 `themes`. Each entry has `kind` set to `ffmpegpp.theme`, `schema_version` set to 1, an ID unique within the package, a name and at least one entry in `values`. Names accept plain text or a map of 1–32 locale tags to names. The host resolves the full locale, then its parents, English and finally an available translation. Qt accepts the following subset of the [shared schema](../../plugin_sdk/schema/theme.schema.json).
+
+| Field | Accepted values |
+| --- | --- |
+| `theme_preset` | `material` |
+| `theme_color` | Opaque `#FFRRGGBB` |
+| `theme_color2` | Opaque `#FFRRGGBB` or `null` |
+| `use_theme_color`, `dark_mode` | Boolean |
+| `canvas_bg` | `global`, `gray`, `black` or `white` |
+
+Omitted fields keep their current values. Providing `theme_color` enables custom colors unless the same declaration sets `use_theme_color` to `false`. Turning custom colors off preserves both seeds for later use. The secondary color accents the home screen's configuration card on Qt and sets the gradient endpoint on Android. A `null` value for `theme_color2` clears only the secondary color. The preview swatches show the tones adjusted for the resulting background.
+
+Qt rejects unsupported fields and presets, including mobile surface controls, fonts, wallpapers and arbitrary stylesheets. An unsupported contribution prevents activation of the entire package. In particular, the SDK's `theme-ai` example targets hosts that implement additional capabilities.
+
+When the user enables the plugin system, call `ffmpegpp::app::extensions::enabledPluginThemes(root, locale)` to read the available declarations. This function checks the stored manifests, package files, grants, settings and dependency graph without invoking WASM or applying any settings. Treat a validation error as an unavailable selection. Before applying a preview, re-read the list for the active root and match `pluginId`, `directory` and `id`. Upgrades and rollbacks start disabled. Disabling or removing a package revokes its declarations from the next lookup.
+
 ## Validation boundary
 
 Registry format_version=1 and boolean record.enabled are authoritative, together with granted_permissions and disabled_nodes. Registry/package version directories must be unique. Manifest and module paths are bounded, portable relative paths. Files and all path components reject symbolic links and special files; the explicit root and its ancestors also reject links. Registry is bounded to 8 MiB/256 plugins, manifest JSON to 256 KiB, module to 8 MiB, JSON nesting to 64, and duplicate JSON object keys are rejected. Disk manifest must equal the registry manifest and SHA-256 of module bytes must equal module_sha256, both before and after metadata verification. Registry bytes must remain unchanged throughout validation.
 
 Active manifests validate format/API, semantic versions (including prerelease and arbitrarily large version components), app comparator ranges, supported capabilities, node schema, defaults, I/O, selectors, limits, settings, permission origins and exact granted permission set. Enabled dependencies must exist, match version constraints, be acyclic and independently pass verification. Failed dependencies prevent dependent publication. Per-plugin errors exclude that plugin and its dependents; registry structural errors and runtime capability/root failures produce an empty catalog. Disabled plugins and disabled nodes never publish. A malformed graph or arbitrary manifest enabled flag cannot authorize entries.
 
-The native runtime must advertise available=true and API 1. Basic_info and Node_info run from the checked installed module under declared backend limits. Basic_info compares canonical host metadata. Node_info must contain exactly the same node IDs and canonical declarations, allowing node order differences but no duplicate IDs. Metadata responses cannot request host continuations through this service. No file/network permission is executed here.
+For enabled packages with modules, the native runtime must advertise available=true and API 1. Basic_info and Node_info run from the checked installed module under declared backend limits. Basic_info compares canonical host metadata. Node_info must contain exactly the same node IDs and canonical declarations, allowing node order differences but no duplicate IDs. Metadata responses cannot request host continuations through this service. No file/network permission is executed here.
 
-This minimal host supports the node-related settings/default_color/file_context/optional_output/connection_rules v1 capability declarations. Nonempty theme, AI, language, icon and agent-skill contributions, or their required capabilities, are rejected with capability_unavailable because this host does not validate/apply those contribution systems. They cannot silently authorize a mixed package. The full plugin manager, marketplace, install/update/rollback UI, extension contribution host and plugin task execution remain outside this module. Availability does not claim successful media execution.
+The node catalog supports the settings/default_color/file_context/optional_output/connection_rules v1 capability declarations. Nonempty AI, language, icon pack and agent-skill contributions and unsupported required capabilities such as `theme_wallpaper.v1` produce `capability_unavailable`. The catalog's node entries describe editor availability. Plugin task execution is outside its scope.
 
 The installation root is trusted host registry state, not guest-writable private plugin data. Hashes detect package changes against the registry; they are not signatures and cannot authenticate an attacker who can replace the registry and package together. The service revalidates when asked and fails closed for changes it observes; the existing native backend remains responsible for safe module opening and execution limits.
 

@@ -32,6 +32,7 @@
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
@@ -45,6 +46,7 @@
 #include <QSettings>
 #include <QStackedWidget>
 #include <QApplication>
+#include <QDataStream>
 #include <QColor>
 #include <QPalette>
 #include <QScopeGuard>
@@ -131,6 +133,47 @@ struct FixtureNetwork final : QNetworkAccessManager {
     qsizetype next = 0;
 };
 
+QJsonObject fixtureThemeManifest(QString version = QStringLiteral("1.0.0")) {
+    const QJsonObject values{{"theme_preset", "material"}, {"theme_color", "#FF006A61"}, {"theme_color2", "#FFA2E8D3"},
+                             {"use_theme_color", true}, {"dark_mode", false}, {"canvas_bg", "white"}};
+    const QJsonObject theme{{"kind", "ffmpegpp.theme"}, {"schema_version", 1}, {"id", "jade"},
+                            {"name", QJsonObject{{"zh", "青玉"}, {"en", "Jade"}}}, {"values", values}};
+    return {{"format_version", 1}, {"id", "org.example.tones"}, {"api_version", 1}, {"app_version", "*"},
+            {"Basic_info", QJsonObject{{"Name", "Studio"}, {"Version", version}, {"IsPreview", false}, {"Summary", "Colors"}}},
+            {"themes", QJsonArray{theme}}};
+}
+
+// A single stored ZIP entry exercises the same import path as a local .fppplugin.
+QByteArray fixtureThemePackage(const QJsonObject& manifest) {
+    const auto data = QJsonDocument(manifest).toJson(QJsonDocument::Compact);
+    const auto name = QByteArrayLiteral("manifest.json");
+    const quint32 size = quint32(data.size());
+    quint32 crc = 0xffffffffu;
+    for (unsigned char byte : data) {
+        crc ^= byte;
+        for (int bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320u : 0u);
+    }
+    QByteArray bytes;
+    QDataStream zip(&bytes, QIODevice::WriteOnly);
+    zip.setByteOrder(QDataStream::LittleEndian);
+    const auto header = [&] {
+        zip << quint16(20) << quint16(0) << quint16(0) << quint32(0) << quint32(~crc)
+            << size << size << quint16(name.size()) << quint16(0);
+    };
+    zip << quint32(0x04034b50);
+    header();
+    zip.writeRawData(name.constData(), name.size());
+    zip.writeRawData(data.constData(), data.size());
+    const auto directory = quint32(bytes.size());
+    zip << quint32(0x02014b50) << quint16(20);
+    header();
+    zip << quint16(0) << quint16(0) << quint16(0) << quint32(0) << quint32(0);
+    zip.writeRawData(name.constData(), name.size());
+    const auto directorySize = quint32(bytes.size()) - directory;
+    zip << quint32(0x06054b50) << quint32(0) << quint16(1) << quint16(1) << directorySize << directory << quint16(0);
+    return bytes;
+}
+
 QJsonObject fixtureModule() {
     return {
         {QStringLiteral("schema_version"), 1}, {QStringLiteral("id"), QStringLiteral("org.example.fixture")},
@@ -146,12 +189,73 @@ QJsonObject fixtureModule() {
     };
 }
 
-void capture(QWidget& window, const QString& name) {
+QJsonObject fixtureDescriptor() {
+    return {
+        {QStringLiteral("schema_version"), 1}, {QStringLiteral("id"), QStringLiteral("org.example.fixture")},
+        {QStringLiteral("name"), QStringLiteral("Fixture source")}, {QStringLiteral("description"), QStringLiteral("Test source")},
+        {QStringLiteral("homepage"), QStringLiteral("https://fixture.invalid")},
+        {QStringLiteral("modules"), QStringLiteral("modules.json")}
+    };
+}
+
+QJsonObject fixtureIndex(const QJsonObject& module) {
+    return {
+        {QStringLiteral("schema_version"), 1}, {QStringLiteral("repository"), QStringLiteral("org.example.fixture")},
+        {QStringLiteral("modules"), QJsonArray{module}}
+    };
+}
+
+extensions::MarketPreferences prepareMarketplace(QSettings& settings, FixtureNetwork& network) {
+    using namespace ffmpegpp::app::extensions;
+    const auto module = fixtureModule();
+    const auto descriptor = fixtureDescriptor();
+    const auto index = fixtureIndex(module);
+    MarketPreferences prefs;
+    prefs.unchecked.insert(prefs.sources.first().key());
+    prefs.sources << RepositorySource::parse(QStringLiteral("https://fixture.invalid/repo.json"))
+                  << RepositorySource::parse(QStringLiteral("https://mirror.invalid/repo.json"));
+    prefs.names.insert(prefs.sources.at(1).key(), QStringLiteral("音频工具"));
+    prefs.names.insert(prefs.sources.at(2).key(), QStringLiteral("社区插件"));
+    saveMarketPreferences(settings, prefs);
+    const QStringList names{QStringLiteral("音量增益"), QStringLiteral("响度标准化"), QStringLiteral("分轨导出"),
+        QStringLiteral("字幕时间轴"), QStringLiteral("封面提取"), QStringLiteral("画幅裁剪")};
+    const QStringList descriptions{QStringLiteral("精确调整音轨的分贝增益。"), QStringLiteral("统一不同片段的播放响度。"), QStringLiteral("将所选声道分别导出为音频文件。"),
+        QStringLiteral("根据偏移量批量调整字幕时间。"), QStringLiteral("从视频中提取指定帧作为封面。"), QStringLiteral("选择输出比例，裁去多余边缘。")};
+    for (int source = 0; source < 2; ++source) {
+        QJsonArray modules;
+        for (int i = source * 3; i < source * 3 + 3; ++i) {
+            auto item = module;
+            item["id"] = QStringLiteral("org.example.module%1").arg(i % 3);
+            item["name"] = names.at(i);
+            item["summary"] = descriptions.at(i);
+            item["version"] = QStringLiteral("1.%1.0").arg(i);
+            item["app_version"] = QStringLiteral(">=5.%1.0").arg(i);
+            if (i == 0) item["tags"] = QJsonArray{"gain"};
+            if (i == 4) item["author"] = QJsonObject{{"name", "Poster Lab"}};
+            if (i == 5) item["api_version"] = 2;
+            modules.append(item);
+        }
+        auto data = index;
+        data["modules"] = modules;
+        network.responses << QJsonDocument(descriptor).toJson() << QJsonDocument(data).toJson();
+    }
+    return prefs;
+}
+
+void capture(QWidget& window, const QString& name, QMenu* popup = nullptr) {
     const QString base = qEnvironmentVariable("FFMPEGPP_RESUME_ARTIFACTS");
     if (base.isEmpty()) return;
     const auto directory = QDir(base).filePath("settings");
     QVERIFY(QDir().mkpath(directory));
-    QVERIFY(window.grab().save(QDir(directory).filePath(name + ".png")));
+    auto image = window.grab();
+    if (popup) {
+        // QMenu has a separate native window. Include that live surface at its
+        // actual position, even with the offscreen Qt platform plugin.
+        QVERIFY(popup->isVisible());
+        QPainter painter(&image);
+        painter.drawPixmap(window.mapFromGlobal(popup->mapToGlobal(QPoint())), popup->grab());
+    }
+    QVERIFY(image.save(QDir(directory).filePath(name + ".png")));
 }
 
 void fits(QPushButton* button) {
@@ -300,20 +404,336 @@ private slots:
         resetPluginSettings(root.path(), id);
         QCOMPARE(pluginDetails(root.path(), id).settings.value("limit").toInt(), 1);
     }
+    void extensionThemePackageLifecycle() {
+        using namespace ffmpegpp::app::extensions;
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto first = fixtureThemePackage(fixtureThemeManifest());
+        QVERIFY(inspectPluginPackage(first).requestedPermissions.isEmpty());
+        const auto id = installPluginPackage(root.path(), first);
+        QVERIFY(enabledPluginThemes(root.path()).isEmpty());
+        setPluginEnabled(root.path(), id, true);
+        const auto themes = enabledPluginThemes(root.path(), "zh-Hans-CN");
+        QCOMPARE(themes.size(), 1);
+        QCOMPARE(themes.front().name, QStringLiteral("青玉"));
+        QCOMPARE(themes.front().values.value("theme_color").toString(), QStringLiteral("#FF006A61"));
+        QCOMPARE(enabledPluginThemes(root.path(), "fr").front().name, QStringLiteral("Jade"));
+        QCOMPARE(installPluginPackage(root.path(), fixtureThemePackage(fixtureThemeManifest("1.1.0"))), id);
+        QVERIFY(enabledPluginThemes(root.path()).isEmpty());
+        setPluginEnabled(root.path(), id, true);
+        QVERIFY(enabledPluginThemes(root.path()).front().directory != themes.front().directory);
+        rollbackPlugin(root.path(), id);
+        QVERIFY(enabledPluginThemes(root.path()).isEmpty());
+        setPluginEnabled(root.path(), id, true);
+        QCOMPARE(enabledPluginThemes(root.path()).front().directory, themes.front().directory);
+        QFile file(root.filePath("packages/" + themes.front().directory + "/manifest.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("{}");
+        file.close();
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error, (void)enabledPluginThemes(root.path()));
+        setPluginEnabled(root.path(), id, false);
+        QVERIFY(enabledPluginThemes(root.path()).isEmpty());
+        removePlugin(root.path(), id);
+        QVERIFY(installedPlugins(root.path()).isEmpty());
+    }
+
+    void materialPluginPreviewIsExplicitAndRejectsStalePackages() {
+        using namespace ffmpegpp::app::extensions;
+        using namespace ffmpegpp::theme;
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        QSettings settings;
+        settings.setValue("plugins/root", root.path());
+        const auto restore = qScopeGuard([] {
+            QSettings().clear();
+            applyDark(*qApp);
+        });
+        applyDark(*qApp);
+        const auto id = installPluginPackage(root.path(), fixtureThemePackage(fixtureThemeManifest()));
+        setPluginEnabled(root.path(), id, true);
+        QVERIFY(setPluginsEnabledPreference(true));
+        MainWindow window;
+        window.show();
+        window.openSettingsWindow();
+        auto* preferences = window.findChild<QMainWindow*>("settings_window");
+        QVERIFY(preferences && preferences->isVisible());
+        auto* button = preferences->findChild<QPushButton*>("settings_plugin_themes");
+        auto* reset = window.findChild<QPushButton*>("settings_reset_colors");
+        QVERIFY(button && reset && button->isVisible() && !reset->isVisible());
+        const auto before = qApp->palette().color(QPalette::Accent);
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            QTimer::singleShot(0, &window, [&] {
+                auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                const auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+                auto* choices = dialog->findChild<QComboBox*>("pluginThemeChoice");
+                auto* accept = dialog->findChild<QPushButton*>("pluginThemeApply");
+                QVERIFY(choices && accept && accept->isEnabled());
+                QCOMPARE(choices->count(), 1);
+                QVERIFY(choices->currentText().contains(QStringLiteral("青玉")));
+                QCOMPARE(qApp->palette().color(QPalette::Accent), before);
+                if (attempt == 0) {
+                    capture(*dialog, "plugin-theme-jade");
+                    return;
+                }
+                if (attempt == 1) setPluginEnabled(root.path(), id, false);
+                accept->click();
+                if (attempt == 1) QVERIFY(dialog->isVisible() && !accept->isEnabled());
+            });
+            button->click();
+            if (attempt != 2) {
+                QVERIFY(!settings.contains(primaryKey));
+                QCOMPARE(qApp->palette().color(QPalette::Accent), before);
+            }
+            if (attempt == 1) setPluginEnabled(root.path(), id, true);
+        }
+        QCOMPARE(savedMode(), Mode::light);
+        QCOMPARE(settings.value(primaryKey).toString(), QStringLiteral("#006a61"));
+        QCOMPARE(settings.value(secondaryKey).toString(), QStringLiteral("#a2e8d3"));
+        QCOMPARE(settings.value("editor/canvasBackground").toString(), QStringLiteral("light"));
+        QCOMPARE(window.editor()->canvas()->backgroundMode(), Mode::light);
+        QVERIFY(reset->isVisible());
+        const auto jade = qApp->palette().color(QPalette::Accent);
+        QVERIFY(jade != before);
+        auto* source = preferences->findChild<QComboBox*>("settings_monet_source");
+        QVERIFY(source && source->currentData().toString() == "custom");
+        QCoreApplication::processEvents();
+        capture(*preferences, "settings-jade");
+        source->setCurrentIndex(source->findData("violet"));
+        QVERIFY(!savedSeeds().enabled && savedSeeds().primary.isValid());
+        QCOMPARE(qApp->palette().color(QPalette::Accent), monetPalette(Mode::light, savedSeeds()).accent);
+        QVERIFY(qApp->palette().color(QPalette::Accent) != jade);
+        source->setCurrentIndex(source->findData("custom"));
+        QCOMPARE(qApp->palette().color(QPalette::Accent), jade);
+        reset->click();
+        QVERIFY(!settings.contains(sourceKey) && !settings.contains(useColorsKey));
+        QVERIFY(!settings.contains(primaryKey) && !settings.contains(secondaryKey));
+        QCOMPARE(qApp->palette().color(QPalette::Accent), monetPalette(Mode::light, savedSeeds()).accent);
+        QVERIFY(!reset->isVisible());
+    }
+
+    void partialThemePresetsPreserveUndeclaredColors() {
+        using namespace ffmpegpp::app::extensions;
+        using namespace ffmpegpp::theme;
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        QSettings settings;
+        const auto restore = qScopeGuard([] { QSettings().clear(); applyDark(*qApp); });
+        settings.setValue("plugins/root", root.path());
+        settings.setValue(primaryKey, "#006a61");
+        settings.setValue(secondaryKey, "#a2e8d3");
+        settings.setValue(useColorsKey, false);
+        QVERIFY(setPluginsEnabledPreference(true));
+        MainWindow window;
+        window.show();
+        window.openSettingsWindow();
+        auto* themes = window.findChild<QPushButton*>("settings_plugin_themes");
+        QVERIFY(themes);
+        const QList<QJsonObject> patches{{{"dark_mode", false}}, {{"theme_color", "#FF123456"}},
+            {{"theme_color2", QJsonValue::Null}}, {{"use_theme_color", false}}};
+        int index = 0;
+        for (auto patch : patches) {
+            auto manifest = fixtureThemeManifest(QStringLiteral("1.0.%1").arg(index));
+            auto theme = manifest.value("themes").toArray().first().toObject();
+            theme.insert("values", patch);
+            manifest.insert("themes", QJsonArray{theme});
+            const auto id = installPluginPackage(root.path(), fixtureThemePackage(manifest));
+            setPluginEnabled(root.path(), id, true);
+            QTimer::singleShot(0, &window, [&] {
+                auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                const auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+                auto* accept = dialog->findChild<QPushButton*>("pluginThemeApply");
+                QVERIFY(accept && accept->isEnabled());
+                accept->click();
+                QVERIFY(!dialog->isVisible());
+            });
+            themes->click();
+            QCOMPARE(savedMode(), Mode::light);
+            QCOMPARE(savedSeeds().primary, QColor(index == 0 ? "#006a61" : "#123456"));
+            QCOMPARE(savedSeeds().secondary, index < 2 ? QColor("#a2e8d3") : QColor{});
+            QCOMPARE(savedSeeds().enabled, index == 1 || index == 2);
+            ++index;
+        }
+    }
+
+    void extensionBrowserFollowsExternalChanges() {
+        using namespace ffmpegpp::app::extensions;
+        FixtureNetwork network;
+        QTemporaryDir root, other;
+        QVERIFY(root.isValid() && other.isValid());
+        QSettings settings;
+        settings.setValue("plugins/root", root.path());
+        const auto id = installPluginPackage(root.path(), fixtureThemePackage(fixtureThemeManifest()));
+        std::unique_ptr<QWidget> browser(createExtensionPage(nullptr, {}, &network));
+        browser->resize(900, 540);
+        browser->show();
+        const auto change = [] {
+            constexpr auto name = "ffmpegppPluginCatalogRevision";
+            qApp->setProperty(name, qApp->property(name).toULongLong() + 1);
+        };
+        const auto state = [&] {
+            for (auto* item : browser->findChildren<QCheckBox*>("extensionTogglePlugin"))
+                if (item->isVisible()) return item->isChecked() ? 1 : 0;
+            return -1;
+        };
+        QTRY_COMPARE(state(), 0);
+        setPluginEnabled(root.path(), id, true);
+        change();
+        QTRY_COMPARE(state(), 1);
+        capture(*browser, "installed-themes");
+        settings.setValue("plugins/root", other.path());
+        change();
+        QTRY_COMPARE(state(), -1);
+        QCOMPARE(browser->findChild<ExtensionService*>()->installedRoot(), other.path());
+        settings.setValue("plugins/root", root.path());
+        change();
+        QTRY_COMPARE(state(), 1);
+        removePlugin(root.path(), id);
+        change();
+        QTRY_COMPARE(state(), -1);
+        QVERIFY(network.urls.isEmpty());
+    }
+
+    void marketplaceWindowCaption() {
+        using namespace ffmpegpp::app::extensions;
+        using ffmpegpp::theme::Mode;
+        FixtureNetwork network;
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        QSettings settings;
+        settings.setValue("plugins/root", root.path());
+        const auto prefs = prepareMarketplace(settings, network);
+        const auto restore = qScopeGuard([] {
+            applyApplicationLanguage("zh");
+            ffmpegpp::theme::applyDark(*qApp);
+        });
+        MainWindow window(nullptr, &network);
+        window.move(0, 0);
+        window.show();
+        window.activateWindow();
+        auto* bar = window.menuBar();
+        auto* view = bar->findChild<QMenu*>("shell_menu_view");
+        auto* market = bar->findChild<QAction*>("shell_marketplace");
+        auto* sources = bar->findChild<QMenu*>("shell_menu_sources");
+        auto* back = bar->findChild<QToolButton*>("shell_back");
+        auto* gear = bar->findChild<QToolButton*>("window_settings");
+        QVERIFY(view && market && sources && back && gear);
+        QVERIFY(!market->isVisible() && !sources->menuAction()->isVisible());
+        gear->click();
+        auto* preferences = window.findChild<QMainWindow*>("settings_window");
+        QVERIFY(preferences && preferences->isVisible());
+        auto* enable = preferences->findChild<QCheckBox*>("settings_plugins_enabled");
+        auto* returnToShell = preferences->menuBar()->findChild<QToolButton*>("window_back");
+        QVERIFY(enable && !enable->isChecked() && returnToShell);
+        enable->click();
+        returnToShell->click();
+        QTRY_VERIFY(window.isActiveWindow());
+        QVERIFY(view->actions().contains(market) && market->isVisible());
+        market->trigger();
+        auto* browser = window.findChild<QWidget*>("extension_page");
+        QVERIFY(browser && browser->isVisible());
+        auto* tab = browser->findChild<QToolButton*>("extensionMarket");
+        auto* load = browser->findChild<QPushButton*>("extensionPrimary");
+        QVERIFY(tab && tab->isChecked() && load && load->isEnabled());
+        QVERIFY(network.urls.isEmpty());
+        load->click();
+        const auto cardCount = [browser] {
+            int visible = 0;
+            for (auto* card : browser->findChildren<QFrame*>("extensionCard"))
+                if (card->isVisible()) ++visible;
+            return visible;
+        };
+        QTRY_COMPARE(cardCount(), 6);
+        gear->click();
+        QVERIFY(preferences->isVisible());
+        returnToShell->click();
+        QTRY_VERIFY(window.isActiveWindow());
+        QVERIFY(tab->isChecked() && cardCount() == 6);
+        for (const auto mode : {Mode::gray, Mode::light}) {
+            ffmpegpp::theme::apply(*qApp, mode);
+            for (const auto size : {QSize(1100, 570), QSize(760, 500)}) {
+                window.resize(size);
+                QCoreApplication::processEvents();
+                QCOMPARE(window.size(), size);
+                QTRY_COMPARE(cardCount(), 6);
+                QVERIFY(bar->isVisible() && !bar->isNativeMenuBar() && back->isVisible());
+                QVERIFY(sources->menuAction()->isVisible() && !view->menuAction()->isVisible());
+                const auto rect = bar->actionGeometry(sources->menuAction());
+                QVERIFY(!rect.isEmpty() && bar->rect().contains(rect));
+                QVERIFY(back->mapTo(bar, back->rect().topRight()).x() < rect.left());
+                int right = rect.right();
+                for (const auto* name : {"window_settings", "window_minimize", "window_maximize", "window_close"}) {
+                    auto* button = bar->findChild<QToolButton*>(name);
+                    QVERIFY(button && button->isVisible());
+                    const QRect control(button->mapTo(bar, QPoint()), button->size());
+                    QVERIFY(right < control.left() && bar->rect().contains(control));
+                    right = control.right();
+                }
+                const auto filename = QStringLiteral("marketplace-%1-%2").arg(ffmpegpp::theme::modeId(mode)).arg(size.width());
+                capture(window, filename);
+                QTest::mouseClick(bar, Qt::LeftButton, {}, rect.center());
+                QTRY_VERIFY(sources->isVisible());
+                const auto actions = sources->actions();
+                QCOMPARE(actions.size(), 5);
+                for (int i = 0; i < prefs.sources.size(); ++i) {
+                    const auto key = prefs.sources[i].key();
+                    QCOMPARE(actions[i]->data().toString(), key);
+                    QVERIFY(actions[i]->isCheckable() && actions[i]->isEnabled());
+                    QCOMPARE(actions[i]->isChecked(), !prefs.unchecked.contains(key));
+                }
+                QCOMPARE(actions.last()->objectName(), QStringLiteral("extensionAddSource"));
+                capture(window, filename + "-sources", sources);
+                QTest::keyClick(sources, Qt::Key_Escape);
+                QTRY_VERIFY(!sources->isVisible());
+            }
+        }
+        QVERIFY(applyApplicationLanguage("en"));
+        QCOMPARE(sources->title(), QStringLiteral("Sources(&S)"));
+        // QTranslator posts LanguageChange, which replaces cards on the next event loop.
+        QCoreApplication::processEvents();
+        QTRY_COMPARE(cardCount(), 6);
+        window.activateWindow();
+        QTRY_VERIFY(window.isActiveWindow());
+        window.setFocus();
+        // Give the keyboard-opened popup a known pointer origin, even on
+        // platforms that have not received any native mouse events yet.
+        const auto origin = bar->actionGeometry(sources->menuAction()).center();
+        QTest::mouseMove(window.windowHandle(), bar->mapTo(&window, origin));
+        QTest::keyClick(&window, Qt::Key_S);
+        QTRY_VERIFY(sources->isVisible());
+        QCOMPARE(sources->actions().last()->text(), QStringLiteral("Add source…"));
+        capture(window, "marketplace-en-sources", sources);
+        auto* audioSource = sources->actions().at(1);
+        const auto itemCenter = sources->actionGeometry(audioSource).center();
+        QVERIFY(audioSource->isChecked() && audioSource->isEnabled());
+        QCOMPARE(sources->actionAt(itemCenter), audioSource);
+        QSignalSpy toggled(audioSource, &QAction::triggered);
+        QVERIFY(QTest::qWaitForWindowExposed(sources));
+        QTest::mouseMove(sources->windowHandle(), itemCenter);
+        QTRY_COMPARE(sources->activeAction(), audioSource);
+        QTest::mouseClick(sources->windowHandle(), Qt::LeftButton, {}, itemCenter);
+        QTRY_COMPARE(toggled.size(), 1);
+        QTRY_VERIFY(loadMarketPreferences(settings).unchecked.contains(prefs.sources[1].key()));
+        QCOMPARE(network.urls.size(), 4);
+        back->click();
+        QVERIFY(!sources->menuAction()->isVisible() && sources->actions().isEmpty());
+        QVERIFY(view->menuAction()->isVisible());
+        market->trigger();
+        gear->click();
+        enable->click();
+        QVERIFY(!market->isVisible() && !sources->menuAction()->isVisible());
+        QVERIFY(!window.findChild<QWidget*>("extension_page"));
+        QVERIFY(!window.editorWindow()->isVisible());
+        QCOMPARE(network.urls.size(), 4);
+    }
+
     void extensionSourceLoadsCatalog() {
         using namespace ffmpegpp::app::extensions;
         FixtureNetwork network;
         const auto module = fixtureModule();
-        const QJsonObject descriptor{
-            {QStringLiteral("schema_version"), 1}, {QStringLiteral("id"), QStringLiteral("org.example.fixture")},
-            {QStringLiteral("name"), QStringLiteral("Fixture source")}, {QStringLiteral("description"), QStringLiteral("Test source")},
-            {QStringLiteral("homepage"), QStringLiteral("https://fixture.invalid")},
-            {QStringLiteral("modules"), QStringLiteral("modules.json")}
-        };
-        const QJsonObject index{
-            {QStringLiteral("schema_version"), 1}, {QStringLiteral("repository"), QStringLiteral("org.example.fixture")},
-            {QStringLiteral("modules"), QJsonArray{module}}
-        };
+        const auto descriptor = fixtureDescriptor();
+        const auto index = fixtureIndex(module);
         network.responses = {
             QJsonDocument(descriptor).toJson(QJsonDocument::Compact),
             QJsonDocument(index).toJson(QJsonDocument::Compact)
@@ -332,35 +752,8 @@ private slots:
         QVERIFY(network.urls.at(1).endsWith(QStringLiteral("/modules.json")));
 
         QSettings settings;
-        MarketPreferences prefs;
-        prefs.unchecked.insert(prefs.sources.first().key());
-        prefs.sources << RepositorySource::parse(QStringLiteral("https://fixture.invalid/repo.json"))
-                      << RepositorySource::parse(QStringLiteral("https://mirror.invalid/repo.json"));
-        prefs.names.insert(prefs.sources.at(1).key(), QStringLiteral("音频工具"));
-        prefs.names.insert(prefs.sources.at(2).key(), QStringLiteral("社区插件"));
-        saveMarketPreferences(settings, prefs);
+        const auto prefs = prepareMarketplace(settings, network);
         QVERIFY(loadMarketPreferences(settings) == prefs);
-        const QStringList names{QStringLiteral("音量增益"), QStringLiteral("响度标准化"), QStringLiteral("分轨导出"),
-            QStringLiteral("字幕时间轴"), QStringLiteral("封面提取"), QStringLiteral("画幅裁剪")};
-        const QStringList descriptions{QStringLiteral("精确调整音轨的分贝增益。"), QStringLiteral("统一不同片段的播放响度。"), QStringLiteral("将所选声道分别导出为音频文件。"),
-            QStringLiteral("根据偏移量批量调整字幕时间。"), QStringLiteral("从视频中提取指定帧作为封面。"), QStringLiteral("选择输出比例，裁去多余边缘。")};
-        for (int source = 0; source < 2; ++source) {
-            QJsonArray modules;
-            for (int i = source * 3; i < source * 3 + 3; ++i) {
-                auto item = module;
-                item["id"] = QStringLiteral("org.example.module%1").arg(i % 3);
-                item["name"] = names.at(i);
-                item["summary"] = descriptions.at(i);
-                item["app_version"] = QStringLiteral(">=5.%1.0").arg(i);
-                if (i == 0) item["tags"] = QJsonArray{"gain"};
-                if (i == 4) item["author"] = QJsonObject{{"name", "Poster Lab"}};
-                if (i == 5) item["api_version"] = 2;
-                modules.append(item);
-            }
-            auto data = index;
-            data["modules"] = modules;
-            network.responses << QJsonDocument(descriptor).toJson() << QJsonDocument(data).toJson();
-        }
         std::unique_ptr<QWidget> browser(createExtensionPage(nullptr, {}, &network));
         browser->resize(1070, 570);
         browser->show();
@@ -381,6 +774,24 @@ private slots:
             return shown;
         };
         QTRY_COMPARE(count(), 6);
+        for (auto* card : browser->findChildren<QFrame*>("extensionCard")) {
+            if (!card->isVisible()) continue;
+            auto* version = card->findChild<QLabel*>("extensionVersion");
+            auto* description = card->findChild<QLabel*>("extensionSummary");
+            QVERIFY(version && description);
+            QVERIFY(version->height() <= 24);
+            QVERIFY(version->fontMetrics().height() < description->fontMetrics().height());
+            QVERIFY(version->height() >= version->fontMetrics().height() + 3);
+            QVERIFY(version->width() >= version->fontMetrics().horizontalAdvance(version->text()) + 12);
+            QVERIFY(version->y() >= 14 && card->width() - version->geometry().right() >= 16);
+            QVERIFY(description->x() >= 16);
+            auto* install = card->findChild<QToolButton*>("extensionInstallModule");
+            QVERIFY(install && install->width() == install->height() && install->height() == 36);
+            if (install->isEnabled()) {
+                QVERIFY(version->text().startsWith("1."));
+                QVERIFY(version->toolTip().contains(">=5."));
+            }
+        }
         capture(*browser, "zh-marketplace");
         {
             const auto restoreTheme = qScopeGuard([] { ffmpegpp::theme::applyDark(*qApp); });
@@ -1975,6 +2386,17 @@ private slots:
             apply(*qApp, mode);
             const auto style = qApp->styleSheet();
             QVERIFY(!style.isEmpty());
+            const auto initial = qApp->palette();
+            apply(*qApp, mode);
+            QCOMPARE(qApp->palette().color(QPalette::Accent), initial.color(QPalette::Accent));
+            for (const auto seed : {Qt::white, Qt::yellow, Qt::black, Qt::magenta}) {
+                const auto tones = monetPalette(mode, MaterialSeeds{QColor(seed), QColor(seed)});
+                QVERIFY(contrast(tones.text, tones.surface) >= 4.5);
+                QVERIFY(contrast(tones.muted, tones.raised) >= 4.5);
+                QVERIFY(contrast(tones.focus, tones.selection) >= 4.5);
+                QVERIFY(contrast(Qt::white, tones.accent) >= 4.5);
+                QVERIFY(contrast(tones.supporting, tones.surface) >= 4.5);
+            }
             QVERIFY(!style.contains(QLatin1Char('@')));
             QVERIFY(!style.contains(QStringLiteral("rgba("), Qt::CaseInsensitive));
             QVERIFY(rule(style, QStringLiteral("QComboBox::down-arrow")).contains(QStringLiteral(":/ffmpegpp/chevron.png")));
@@ -1990,17 +2412,17 @@ private slots:
             QVERIFY2(contrast(focus, surface) >= 3.0, qPrintable(modeId(mode)));
             const auto surfaceRule = rule(style, QStringLiteral("QWidget[role=\"surface\"]"));
             QVERIFY(surfaceRule.contains(QStringLiteral("background: ")));
-            QVERIFY(surfaceRule.contains(QStringLiteral("border: 1px solid ")));
-            QVERIFY(surfaceRule.contains(QStringLiteral("border-radius: 10px")));
+            QVERIFY(surfaceRule.contains(QStringLiteral("border: none")));
+            QVERIFY(surfaceRule.contains(QStringLiteral("border-radius: 16px")));
             const auto selectedRule = rule(style, QStringLiteral("QListWidget#main_navigation::item:selected"));
-            QVERIFY(selectedRule.contains(QStringLiteral("background: ") + semanticColors(mode).selection.name()));
-            QVERIFY(selectedRule.contains(QStringLiteral("border: 1px solid ")));
-            QVERIFY(selectedRule.contains(QStringLiteral("border-radius: 10px")));
+            QVERIFY(selectedRule.contains(QStringLiteral("background: ") + monetPalette(mode, savedSeeds()).selection.name()));
+            QVERIFY(selectedRule.contains(QStringLiteral("border: 1px solid transparent")));
+            QVERIFY(selectedRule.contains(QStringLiteral("border-radius: 16px")));
             QVERIFY(!selectedRule.contains(QStringLiteral("border-left")));
             QVERIFY(rule(style, QStringLiteral("QListWidget#main_navigation::item:focus")).contains(focus.name()));
             const auto buttonRule = rule(style, QStringLiteral("QPushButton, QToolButton"));
-            QVERIFY(buttonRule.contains(QStringLiteral("border-radius: 8px")));
-            QVERIFY(buttonRule.contains(QStringLiteral("border: 1px solid ")));
+            QVERIFY(buttonRule.contains(QStringLiteral("border-radius: 16px")));
+            QVERIFY(buttonRule.contains(QStringLiteral("border: 1px solid transparent")));
             QVERIFY(rule(style, QStringLiteral("QPushButton:focus, QToolButton:focus")).contains(focus.name()));
             QVERIFY(rule(style, QStringLiteral("QSlider:focus")).contains(focus.name()));
             QVERIFY(rule(style, QStringLiteral("QSlider::groove:horizontal")).contains(QStringLiteral("border-radius")));

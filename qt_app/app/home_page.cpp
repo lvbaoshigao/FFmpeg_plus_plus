@@ -46,17 +46,16 @@ private:
         QPainter p(this);
         p.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
         const auto pal = palette();
-        const bool light = pal.base().color().lightness() > 128;
-        const QColor accent = tasks_ ? pal.link().color() : QColor(light ? "#08786c" : "#5ad2ba");
+        const QColor accent = tasks_ ? pal.link().color() : pal.linkVisited().color();
         const auto bounds = QRectF(rect()).adjusted(1.5, 1.5, -1.5, -1.5);
         const bool hot = underMouse() || hasFocus();
         const auto base = pal.base().color();
         QPainterPath clip;
-        clip.addRoundedRect(bounds, 16, 16);
+        clip.addRoundedRect(bounds, 24, 24);
         p.fillPath(clip, base);
         QLinearGradient wash(bounds.topLeft(), bounds.bottomRight());
-        wash.setColorAt(0, tint(accent, isDown() ? 36 : hot ? 18 : 3));
-        wash.setColorAt(1, tint(accent, isDown() ? 74 : hot ? 50 : 26));
+        wash.setColorAt(0, tint(accent, isDown() ? 48 : hot ? 32 : 16));
+        wash.setColorAt(1, tint(accent, isDown() ? 66 : hot ? 46 : 30));
         p.fillPath(clip, wash);
         p.save();
         p.setClipPath(clip);
@@ -106,7 +105,8 @@ private:
             p.drawPolyline(QPolygonF{{28,0},{32,4},{40,-4}});
         }
         p.restore();
-        p.setPen(QPen(hot ? accent : tint(accent, light ? 64 : 76), hasFocus() ? 2 : 1));
+        if (!hasFocus()) return;
+        p.setPen(QPen(accent, 2));
         p.setBrush(Qt::NoBrush);
         p.drawPath(clip);
     }

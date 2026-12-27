@@ -213,8 +213,8 @@ public:
         shell->setSpacing(0);
         shell->setContentsMargins(0, 0, 0, 0);
         auto* body = new QHBoxLayout;
-        body->setContentsMargins(16, 16, 16, 0);
-        body->setSpacing(16);
+        body->setContentsMargins(20, 20, 20, 0);
+        body->setSpacing(20);
         shell->addLayout(body, 1);
         auto* rail = new QVBoxLayout;
         rail->setSpacing(12);
@@ -223,7 +223,7 @@ public:
         search_->setCheckable(true);
         rail->addWidget(search_, 0, Qt::AlignHCenter);
         auto* tabs = new QFrame(this);
-        tabs->setProperty("role", "surface");
+        tabs->setObjectName(QStringLiteral("extensionRail"));
         auto* tabsLayout = new QVBoxLayout(tabs);
         tabsLayout->setContentsMargins(4, 4, 4, 4);
         tabsLayout->setSpacing(4);
@@ -238,13 +238,17 @@ public:
         rail->addWidget(tabs);
         rail->addStretch();
         auto* center = new QVBoxLayout;
-        center->setSpacing(10);
+        center->setSpacing(16);
         body->addLayout(center, 1);
         auto* header = new QHBoxLayout;
         center->addLayout(header);
         heading_ = new MarketLabel(this);
-        heading_->setObjectName(QStringLiteral("panel_heading"));
-        header->addWidget(heading_, 1);
+        heading_->setObjectName(QStringLiteral("extensionHeading"));
+        heading_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+        header->addWidget(heading_);
+        count_ = new QLabel(this);
+        count_->setObjectName(QStringLiteral("extensionCount"));
+        header->addWidget(count_, 1);
         field_ = new QLineEdit(this);
         field_->setObjectName(QStringLiteral("extensionSearchField"));
         field_->setClearButtonEnabled(true);
@@ -262,11 +266,10 @@ public:
         auto* content = new QWidget(scroll_);
         grid_ = new QGridLayout(content);
         grid_->setContentsMargins(0, 0, 4, 8);
-        grid_->setSpacing(12);
+        grid_->setSpacing(16);
         grid_->setAlignment(Qt::AlignTop);
         scroll_->setWidget(content);
         center->addWidget(scroll_, 1);
-        scroll_->viewport()->installEventFilter(this);
         empty_ = new QWidget(this);
         auto* blank = new QVBoxLayout(empty_);
         blank->setAlignment(Qt::AlignCenter);
@@ -290,7 +293,7 @@ public:
         blank->addWidget(primary_, 0, Qt::AlignHCenter);
         center->addWidget(empty_, 1);
         auto* footer = new QHBoxLayout;
-        footer->setContentsMargins(16, 8, 16, 8);
+        footer->setContentsMargins(24, 10, 24, 12);
         footer->setSpacing(8);
         shell->addLayout(footer);
         status_ = new MarketLabel(this);
@@ -316,6 +319,7 @@ public:
         connect(market_, &QToolButton::clicked, this, [this] { setMarket(true); });
         connect(search_, &QToolButton::toggled, this, [this](bool open) {
             heading_->setVisible(!open);
+            count_->setVisible(!open);
             field_->setVisible(open);
             if (open) field_->setFocus(); else field_->clear();
         });
@@ -336,10 +340,20 @@ public:
         });
         syncStore();
         retranslate();
+        // Settings lives in a separate window. Returning to the browser does
+        // not send it a show event. Coalesce external changes, and never
+        // replace a service from inside one of its own signal handlers.
+        syncTimer_.setSingleShot(true);
+        connect(&syncTimer_, &QTimer::timeout, this, [this] {
+            if (!isVisible() || service_->busy() || QApplication::activeModalWidget()) return;
+            if (catalogRevision_ != catalogRevision() || service_->installedRoot() != configuredRoot()) syncStore();
+            else syncSources();
+        });
+        qApp->installEventFilter(this);
     }
+    ~ExtensionBrowser() override { qApp->removeEventFilter(this); }
     void populate(QMenu* menu) {
-        menu->installEventFilter(this);
-        connect(menu, &QMenu::aboutToHide, this, [this, menu] { menu->removeEventFilter(this); }, Qt::SingleShotConnection);
+        sourceMenu_ = menu;
         menu->setToolTipsVisible(true);
         if (!service_->busy()) syncSources();
         const bool available = sourcesValid_ && !service_->busy();
@@ -368,14 +382,19 @@ public:
     }
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override {
-        if (watched == scroll_->viewport() && event->type() == QEvent::Resize) layoutCards();
-        if (auto* menu = qobject_cast<QMenu*>(watched); menu && !service_->busy() &&
-                (event->type() == QEvent::ContextMenu || (event->type() == QEvent::MouseButtonPress &&
-                    static_cast<QMouseEvent*>(event)->button() == Qt::RightButton))) {
-            const auto pos = event->type() == QEvent::ContextMenu ? static_cast<QContextMenuEvent*>(event)->pos()
+        const auto type = event->type();
+        if ((type == QEvent::DynamicPropertyChange && watched == qApp &&
+             static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName() == "ffmpegppPluginCatalogRevision") ||
+            (type == QEvent::WindowActivate && watched == window())) syncTimer_.start();
+        if (type == QEvent::Resize && watched == scroll_->viewport()) layoutCards();
+        if (type == QEvent::ContextMenu || (type == QEvent::MouseButtonPress &&
+                    static_cast<QMouseEvent*>(event)->button() == Qt::RightButton)) {
+            auto* menu = sourceMenu_.data();
+            if (!menu || watched != menu || !menu->isVisible() || service_->busy()) return false;
+            const auto pos = type == QEvent::ContextMenu ? static_cast<QContextMenuEvent*>(event)->pos()
                 : static_cast<QMouseEvent*>(event)->position().toPoint();
             auto* item = menu->actionAt(pos);
-            if (!item && event->type() == QEvent::ContextMenu) item = menu->activeAction();
+            if (!item && type == QEvent::ContextMenu) item = menu->activeAction();
             if (!item || !item->isCheckable()) return false;
             for (const auto& source : std::as_const(prefs_.sources)) if (source.key() == item->data().toString()) {
                 const auto point = menu->mapToGlobal(pos);
@@ -398,6 +417,7 @@ private:
     static QToolButton* tool(QWidget* parent, const char* id, Icon icon) {
         auto* button = new QToolButton(parent);
         button->setObjectName(QString::fromLatin1(id));
+        button->setProperty("extensionAction", true);
         button->setIcon(theme::icon(icon));
         button->setIconSize(QSize(18, 18));
         button->setFixedSize(36, 36);
@@ -459,6 +479,9 @@ private:
         return QSettings().value(QStringLiteral("plugins/root"),
             QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/plugins")).toString();
     }
+    static qulonglong catalogRevision() {
+        return qApp->property("ffmpegppPluginCatalogRevision").toULongLong();
+    }
     void syncStore() {
         const auto root = configuredRoot();
         if (!service_ || service_->installedRoot() != root) {
@@ -500,6 +523,7 @@ private:
         if (!storeError_ && sourcesValid_) showCount();
     }
     void loadInstalled() {
+        catalogRevision_ = catalogRevision();
         installed_.clear();
         try { installed_ = installedPlugins(service_->installedRoot()); storeError_ = false; }
         catch (const std::exception& e) { storeError_ = true; status_->setValue(errorText(e)); }
@@ -535,6 +559,7 @@ private:
         return QStringLiteral("%1/%2 · ").arg(totalSources_ - pending_.size()).arg(totalSources_);
     }
     void operation(bool running) {
+        if (!running) syncTimer_.start(); // Pick up changes deferred during network operations.
         setProperty("settingsPendingChanges", running);
         cancel_->setVisible(running);
         progress_->setVisible(running);
@@ -547,6 +572,7 @@ private:
         syncStore();
         if (!market_->isChecked()) {
             const auto warning = publishExtensionChange(service_->installedRoot(), false, changed_);
+            catalogRevision_ = catalogRevision();
             if (!warning.isEmpty()) status_->setValue(warning);
             return;
         }
@@ -634,7 +660,8 @@ private:
         const bool market = market_->isChecked();
         const auto pages = (results_.size() + pageSize - 1) / pageSize;
         const auto title = market ? marketText("插件市场", "Plugin marketplace") : marketText("本地插件", "Installed plugins");
-        heading_->setValue(title + QStringLiteral("    %1").arg(results_.size()));
+        heading_->setValue(title);
+        count_->setText(QString::number(results_.size()));
         import_->setVisible(!market);
         label(refresh_, market ? marketText("从所选软件源读取索引", "Load selected sources") : marketText("刷新目录", "Refresh folder"));
         previous_->setVisible(pages > 1);
@@ -705,37 +732,51 @@ private:
         const auto summary = market ? module.value("summary").toString() : plugin->summary;
         card->setProperty("pluginId", id);
         auto* layout = new QVBoxLayout(card);
-        layout->setContentsMargins(16, 14, 14, 12);
-        layout->setSpacing(9);
+        layout->setContentsMargins(18, 16, 16, 14);
+        layout->setSpacing(12);
         auto* header = new QHBoxLayout;
         layout->addLayout(header);
+        header->setSpacing(10);
         auto* icon = new QLabel(card);
-        icon->setPixmap(artwork(plugin));
+        auto image = artwork(plugin);
         icon->setAlignment(Qt::AlignCenter);
         icon->setFixedSize(36, 36);
-        if (!plugin || plugin->icon.isEmpty()) icon->setStyleSheet(QStringLiteral("background: palette(alternate-base); border-radius: 9px"));
+        if (!plugin || plugin->icon.isEmpty()) {
+            const auto color = palette().color(QPalette::Link);
+            QPainter ink(&image);
+            ink.setCompositionMode(QPainter::CompositionMode_SourceIn);
+            ink.fillRect(image.rect(), color);
+            ink.end();
+            icon->setStyleSheet(QStringLiteral("background: palette(alternate-base); border-radius: 12px"));
+        }
+        icon->setPixmap(image);
         header->addWidget(icon);
         auto* title = new MarketLabel(card);
-        title->setProperty("role", "heading");
+        title->setObjectName(QStringLiteral("extensionTitle"));
         title->setValue(name);
         header->addWidget(title, 1);
         const auto status = market ? moduleStatus(module, installed_) : ModuleStatus::AlreadyInstalled;
-        const auto badge = market ? module.value("app_version").toString() : plugin->version;
+        const auto badge = market ? module.value("version").toString() : plugin->version;
         auto* version = new QLabel(card);
         version->setObjectName(QStringLiteral("extensionVersion"));
         version->setProperty(general_settings::translationDataProperty, true);
         version->setTextFormat(Qt::PlainText);
-        const auto requirement = badge == QStringLiteral("*") ? marketText("不限版本", "Any version") : badge;
-        const auto display = market && status != ModuleStatus::Installable ? moduleStatusText(status) : requirement;
-        version->setStyleSheet(QStringLiteral("background: palette(alternate-base); color: palette(link); border-radius: 8px; padding: 3px 8px; font-size: 10pt"));
-        version->setText(version->fontMetrics().elidedText(display, Qt::ElideRight, 110));
+        const auto appVersion = module.value("app_version").toString();
+        const auto requirement = appVersion == QStringLiteral("*") ? marketText("不限版本", "Any version") : appVersion;
+        const auto display = market && status != ModuleStatus::Installable ? moduleStatusText(status) : badge;
+        // Measure after the label-small rule is active. AlignTop prevents the
+        // badge from stretching to the artwork height on the same row.
+        version->ensurePolished();
+        version->setAlignment(Qt::AlignCenter);
+        version->setText(version->fontMetrics().elidedText(display, Qt::ElideRight, 92));
         version->setAccessibleName(display);
-        version->setToolTip(market ? moduleStatusText(status) + QStringLiteral(" · API %1 · ").arg(module.value("api_version").toInteger()) +
-                             marketText("主程序版本要求 · ", "App requirement · ") + requirement
-                           : marketText("版本 · ", "Version · ") + requirement);
-        header->addWidget(version);
+        const auto versionText = marketText("版本 · ", "Version · ") + badge;
+        version->setToolTip(market ? versionText + QStringLiteral(" · ") + moduleStatusText(status) +
+                            QStringLiteral(" · API %1\n").arg(module.value("api_version").toInteger()) +
+                            marketText("主程序版本要求 · ", "App requirement · ") + requirement : versionText);
+        header->addWidget(version, 0, Qt::AlignTop);
         auto* description = new MarketLabel(card);
-        description->setProperty("role", "muted");
+        description->setObjectName(QStringLiteral("extensionSummary"));
         description->setValue(summary.trimmed().isEmpty() ? marketText("无描述", "No description") : summary);
         layout->addWidget(description);
         auto* footer = new QHBoxLayout;
@@ -746,7 +787,7 @@ private:
         if (market) {
             const auto entry = entries_.at(index);
             auto* origin = new MarketLabel(card);
-            origin->setProperty("role", "muted");
+            origin->setObjectName(QStringLiteral("extensionOrigin"));
             origin->setValue(sourceName(prefs_, entry.source));
             origin->setToolTip(entry.source.key());
             footer->addWidget(origin, 1);
@@ -768,7 +809,7 @@ private:
             connect(enabled, &QCheckBox::clicked, this, [this, plugin = *plugin, enabled] {
                 enabled->setChecked(plugin.enabled);
                 if (!plugin.enabled && !confirm(marketText("启用插件", "Enable plugin"),
-                        marketText("主机可能执行 %1 的 WASM 模块。请确认授予以下权限：", "The host may execute the WASM module for %1. Grant the following permissions?").arg(plugin.name)
+                        marketText("启用 %1 后，主机可以加载其主题或运行包内的 WASM 模块。请核对权限：", "Enable %1 to make its themes or WASM module available. Grant the following permissions?").arg(plugin.name)
                         + QStringLiteral("\n\n") + permissions(plugin))) return;
                 editPlugin(plugin, [&] { setPluginEnabled(service_->installedRoot(), plugin.id, !plugin.enabled,
                     plugin.enabled ? QStringList{} : plugin.requestedPermissions); });
@@ -813,17 +854,25 @@ private:
             service_->installModule(entry.source, m);
         } catch (const std::exception& e) { status_->setValue(errorText(e)); }
     }
+    void requireCurrent(const InstalledPlugin& plugin) const {
+        const auto root = configuredRoot();
+        require(root == service_->installedRoot(), marketText("安装目录已更改，请刷新后重试。", "Installation folder changed. Refresh and try again."));
+        const auto current = installedPlugins(root);
+        require(std::any_of(current.begin(), current.end(), [&](const auto& p) {
+            return p.id == plugin.id && p.directory == plugin.directory && p.enabled == plugin.enabled;
+        }), marketText("插件已更改，请刷新后重试。", "Plugin changed. Refresh and try again."));
+    }
     template<typename Edit> void editPlugin(const InstalledPlugin& plugin, Edit action) {
         try {
-            const auto current = installedPlugins(service_->installedRoot());
-            require(configuredRoot() == service_->installedRoot() && std::any_of(current.begin(), current.end(), [&](const auto& p) {
-                return p.id == plugin.id && p.directory == plugin.directory && p.enabled == plugin.enabled;
-            }), marketText("插件已更改，请刷新后重试。", "Plugin changed. Refresh and try again."));
+            requireCurrent(plugin);
             action();
             committed();
         } catch (const std::exception& e) { status_->setValue(errorText(e)); }
     }
-    void localDetails(const InstalledPlugin& plugin) {
+    void localDetails(InstalledPlugin plugin) {
+        // Applying a theme may recreate the card while its dialog is open.
+        try { requireCurrent(plugin); }
+        catch (const std::exception& e) { syncStore(); status_->setValue(errorText(e)); return; }
         QDialog dialog(this);
         dialog.setWindowTitle(marketText("插件详情", "Plugin details"));
         auto* layout = new QVBoxLayout(&dialog);
@@ -836,7 +885,22 @@ private:
         auto* configure = buttons->addButton(marketText("设置与节点…", "Settings and nodes…"), QDialogButtonBox::ActionRole);
         auto* remove = buttons->addButton(marketText("删除…", "Remove…"), QDialogButtonBox::DestructiveRole);
         auto* rollback = buttons->addButton(marketText("回退…", "Roll back…"), QDialogButtonBox::ActionRole);
-        try { rollback->setEnabled(pluginDetails(service_->installedRoot(), plugin.id).hasRollback); }
+        try {
+            const auto details = pluginDetails(service_->installedRoot(), plugin.id);
+            rollback->setEnabled(details.hasRollback);
+            if (!details.manifest.value("themes").toArray().isEmpty()) {
+                if (details.manifest.value("Node_info").toArray().isEmpty() && !details.manifest.contains("settings"))
+                    configure->hide();
+                auto* themes = buttons->addButton(marketText("插件主题…", "Plugin themes…"), QDialogButtonBox::ActionRole);
+                themes->setEnabled(plugin.enabled);
+                themes->setObjectName("extensionPluginThemes");
+                if (!plugin.enabled) text->appendPlainText(marketText("启用插件后可预览和应用主题。", "Enable this plugin to preview and apply themes."));
+                connect(themes, &QPushButton::clicked, &dialog, [&] {
+                    try { requireCurrent(plugin); showPluginThemes(&dialog, plugin.id); }
+                    catch (const std::exception& e) { text->appendPlainText(errorText(e)); }
+                });
+            }
+        }
         catch (const std::exception& e) { text->appendPlainText(errorText(e)); rollback->setEnabled(false); configure->setEnabled(false); }
         layout->addWidget(buttons);
         connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
@@ -846,7 +910,10 @@ private:
         dialog.resize(560, 320);
         switch (dialog.exec()) {
         case 1:
-            try { configureInstalled(this, service_->installedRoot(), plugin, [this] { committed(); }); }
+            try {
+                requireCurrent(plugin);
+                configureInstalled(this, service_->installedRoot(), plugin, [this] { committed(); });
+            }
             catch (const std::exception& e) { status_->setValue(errorText(e)); }
             break;
         case 2:
@@ -874,6 +941,9 @@ private:
         } catch (const std::exception& e) { status_->setValue(errorText(e)); }
     }
     std::function<void(const QString&)> changed_;
+    QTimer syncTimer_;
+    qulonglong catalogRevision_ = 0;
+    QPointer<QMenu> sourceMenu_;
     QPointer<QNetworkAccessManager> manager_;
     ExtensionService* service_ = nullptr;
     MarketPreferences prefs_;
@@ -891,6 +961,7 @@ private:
     QToolButton *search_, *local_, *market_, *refresh_, *import_, *cancel_, *previous_, *next_;
     QLineEdit* field_;
     MarketLabel *heading_, *status_;
+    QLabel* count_;
     QLabel *page_, *prompt_, *help_, *emptyIcon_;
     QPushButton* primary_;
     QWidget* empty_;

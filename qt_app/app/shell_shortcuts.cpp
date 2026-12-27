@@ -44,7 +44,7 @@ bool reserved(int scope, const QKeySequence& key) {
     if (scope == settingsShortcutScope || (stroke.keyboardModifiers() != Qt::NoModifier &&
         stroke.keyboardModifiers() != Qt::AltModifier)) return false;
     // Match the visible menu mnemonics, including Qt's native Alt+letter.
-    const auto letters = scope == editorShortcutScope ? u"FEVPH" : scope == 5 ? u"SV" :
+    const auto letters = scope == editorShortcutScope ? u"FEVPH" : scope == 5 ? u"S" :
                          scope == -1 ? u"FEVAS" : scope == 0 || scope == 1 ? u"FEV" : u"FEVA";
     return stroke.key() >= Qt::Key_A && stroke.key() <= Qt::Key_Z &&
            QStringView(letters).contains(QChar(static_cast<ushort>(stroke.key())));

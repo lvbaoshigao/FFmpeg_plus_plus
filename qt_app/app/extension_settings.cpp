@@ -1,3 +1,4 @@
+#include "plugin_theme.h"
 #include "extension_settings.h"
 #include "credential_store.h"
 #include "general_settings.h"
@@ -23,6 +24,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QDynamicPropertyChangeEvent>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -452,6 +454,34 @@ Json settingsValues(const Json& manifest, const Json& saved, bool reconcile = fa
     if (!reconcile) for (const auto& [key, value] : saved.items()) { (void)value; require(known.contains(QString::fromStdString(key)), QStringLiteral("未知插件设置字段。")); }
     require(out.dump().size() <= 65536, QStringLiteral("插件设置总量超过 64 KiB。")); return out;
 }
+// Both activation and theme discovery must verify the same dependency closure.
+// A package's registry flag alone does not make its contributions available.
+void verifyEnabled(const fs::path& root, const Json& records, const Json& record, const QString& appVersion,
+                   std::set<std::string>& visited, std::set<std::string>& visiting) {
+    const auto id = record.at("version").at("manifest").at("id").get<std::string>();
+    if (visited.contains(id)) return;
+    require(visiting.insert(id).second, QStringLiteral("插件依赖循环。"));
+    require(record.at("enabled").get<bool>(), QStringLiteral("依赖插件尚未启用。"));
+    const auto manifest = diskManifest(root, record.at("version"), appVersion);
+    (void)settingsValues(manifest, record.value("settings", Json::object()));
+    auto needed = grants(manifest);
+    QStringList saved;
+    for (const auto& g : record.at("granted_permissions")) saved << str(g, 2048);
+    saved.sort();
+    needed.sort();
+    require(saved == needed, QStringLiteral("依赖插件权限尚未授予。"));
+    for (const auto& d : manifest.value("dependencies", Json::array())) {
+        const auto dependency = std::find_if(records.cbegin(), records.cend(), [&](const Json& p) {
+            return p.at("version").at("manifest").at("id") == d.at("id");
+        });
+        require(dependency != records.cend() && dependency->at("enabled").get<bool>(), QStringLiteral("缺少或禁用了依赖插件。"));
+        verifyEnabled(root, records, *dependency, appVersion, visited, visiting);
+        require(validation::versionMatches(dependency->at("version").at("manifest").at("Basic_info").at("Version").get<std::string>(),
+                                           d.at("version").get<std::string>()), QStringLiteral("依赖版本不匹配。"));
+    }
+    visiting.erase(id);
+    visited.insert(id);
+}
 QString commitPackage(const QString& input, const InspectedPackage& package) {
     const auto root = rootPath(input, true); const auto lock = lockRoot(root);
     auto r = registry(root);
@@ -673,28 +703,44 @@ QList<InstalledPlugin> installedPlugins(const QString& input) {
     }
     return out;
 }
+QList<PluginTheme> enabledPluginThemes(const QString& input, const QString& locale) {
+    if (input.isEmpty()) return {};
+    const auto path = pathFs(input);
+    noLinks(path);
+    if (!fs::exists(path)) return {};
+    const auto root = rootPath(input, false);
+    const auto snapshot = registry(root);
+    const auto& records = snapshot.at("plugins");
+    std::set<std::string> visited, visiting;
+    QList<PluginTheme> themes;
+    for (const auto& record : records) {
+        const auto& version = record.at("version");
+        const auto& manifest = version.at("manifest");
+        if (!record.at("enabled").get<bool>() || !manifest.contains("themes")) continue;
+        verifyEnabled(root, records, record, QString::fromLatin1(plugins::hostVersion), visited, visiting);
+        for (const auto& theme : manifest.at("themes")) {
+            themes << PluginTheme{str(manifest.at("id"), 128), str(manifest.at("Basic_info").at("Name"), 120),
+                                  str(version.at("directory"), 38), str(theme.at("id"), 128),
+                                  QString::fromStdString(validation::themeName(theme.at("name"), locale.toStdString())),
+                                  objectQt(theme.at("values"))};
+        }
+    }
+    if (!themes.isEmpty()) require(registry(root) == snapshot, QStringLiteral("插件已变化，请刷新后重试。"));
+    return themes;
+}
 QString installPluginPackage(const QString& root, const QByteArray& bytes, const QJsonObject& expected, const QString& appVersion) { return commitPackage(root, inspectPluginPackage(bytes, expected, appVersion)); }
 void setPluginEnabled(const QString& input, const QString& id, bool enabled, const QStringList& explicitGrants, const QString& appVersion) {
     const auto root = rootPath(input, false); const auto lock = lockRoot(root); auto r = registry(root); auto& list = r["plugins"];
     auto it = std::find_if(list.begin(), list.end(), [&](const Json& p) { return p["version"]["manifest"]["id"] == id.toStdString(); }); require(it != list.end(), QStringLiteral("插件不存在。"));
     if (enabled) {
-        const auto m = diskManifest(root, (*it)["version"], appVersion); (void)settingsValues(m, it->value("settings", Json::object())); auto requested = grants(m); auto actual = explicitGrants; actual.sort(); requested.sort();
+        auto requested = grants(it->at("version").at("manifest"));
+        auto actual = explicitGrants;
+        actual.sort();
+        requested.sort();
         require(actual == requested, QStringLiteral("启用必须明确授予所有且仅声明的权限。"));
         (*it)["enabled"] = true; (*it)["granted_permissions"] = Json::array(); for (const auto& g : actual) (*it)["granted_permissions"].push_back(g.toStdString());
         std::set<std::string> visiting, visited;
-        std::function<void(const Json&)> verify = [&](const Json& record) {
-            const auto manifest = diskManifest(root, record["version"], appVersion); const auto key = manifest["id"].get<std::string>();
-            require(!visiting.contains(key), QStringLiteral("插件依赖循环。")); if (visited.contains(key)) return; visiting.insert(key);
-            require(record["enabled"].get<bool>(), QStringLiteral("依赖插件尚未启用。"));
-            auto needed = grants(manifest); QStringList saved; for (const auto& g : record["granted_permissions"]) saved << str(g, 2048); saved.sort(); needed.sort(); require(saved == needed, QStringLiteral("依赖插件权限尚未授予。"));
-            for (const auto& d : manifest.value("dependencies", Json::array())) {
-                const auto dependency = std::find_if(list.cbegin(), list.cend(), [&](const Json& p) { return p["version"]["manifest"]["id"] == d["id"]; });
-                require(dependency != list.cend() && (*dependency)["enabled"].get<bool>(), QStringLiteral("缺少或禁用了依赖插件。"));
-                require(validation::versionMatches((*dependency)["version"]["manifest"]["Basic_info"]["Version"].get<std::string>(), d["version"].get<std::string>()), QStringLiteral("依赖版本不匹配。")); verify(*dependency);
-            }
-            visiting.erase(key); visited.insert(key);
-        };
-        verify(*it);
+        verifyEnabled(root, list, *it, appVersion, visited, visiting);
     } else {
         (*it)["enabled"] = false; (*it)["granted_permissions"] = Json::array(); disableDependents(list, id);
     }
@@ -1245,7 +1291,7 @@ public:
         }); });
         connect(togglePlugin_, &QPushButton::clicked, this, [this] { guard([&] {
             const auto plugin = selectedPlugin();
-            if (!plugin.enabled && !confirm(QStringLiteral("启用插件"), QStringLiteral("启用 %1 后主机可能执行其 WASM 模块。\n请明确授权以下权限：\n%2").arg(plugin.name, plugin.requestedPermissions.isEmpty() ? QStringLiteral("无额外权限") : plugin.requestedPermissions.join('\n')))) return;
+            if (!plugin.enabled && !confirm(QStringLiteral("启用插件"), QStringLiteral("启用 %1 后，主机可以加载其主题或运行包内的 WASM 模块。\n请明确授权以下权限：\n%2").arg(plugin.name, plugin.requestedPermissions.isEmpty() ? QStringLiteral("无额外权限") : plugin.requestedPermissions.join('\n')))) return;
             setPluginEnabled(root_->text(), plugin.id, !plugin.enabled, plugin.enabled ? QStringList{} : plugin.requestedPermissions); notifyChanged(true); refreshInstalled();
         }); });
         connect(deletePlugin_, &QPushButton::clicked, this, [this] { guard([&] {

@@ -46,7 +46,15 @@ Save standalone graphs as JSON or exchange FPPX files with optional AES-128/256 
 
 Turn on **Enable plugins** in Settings and open **View → Plugins** in the workspace. Use **Installed plugins** to search your local collection or import a `.fppplugin` file. New installations are disabled by default. Review permissions before enabling a plugin. Validated plugin nodes are available in the editor once enabled. The queue cannot execute them yet.
 
-Select one or more entries in **Sources**, then choose **Load plugins** in **Plugin marketplace** to fetch the indexes. You can add a GitHub repository or a `repo.json` file served over HTTPS. Right-click a custom source to edit or remove it. The default source cannot be removed. Search the marketplace by plugin, author, or tag. The marketplace checks the installed version and host and API compatibility before downloading. See the [plugin API](qt_app/plugins/API.md).
+Open **View → Plugin marketplace**. Click **Sources (S)** in the title bar or press S to select one or more sources, then choose **Load plugins** to fetch their indexes. You can add a GitHub repository or a `repo.json` file served over HTTPS. Right-click a custom source to edit or remove it. The default source cannot be removed. Search the marketplace by plugin, author, or tag. The marketplace checks the installed version and host and API compatibility before downloading. See the [plugin API](qt_app/plugins/API.md).
+
+The small tag in the upper right corner of each marketplace card shows the required host version.
+
+## Monet colors
+
+The desktop uses a single Monet color system. Open **Settings → General → Monet color source** to choose System accent, Ocean blue, Jade, Violet or Amber. The default reads the accent Qt supplies at startup and falls back to Ocean blue if unavailable. Restart the app after changing your system accent. Light, Dark gray and Black modes share the selected colors. The node canvas has a separate background setting.
+
+Import and enable the [sample theme pack](plugin_sdk/examples/material-theme/manifest.json), then open **Settings → General → Plugin themes** or the plugin details to preview and apply a palette. You can switch back to **Plugin palette** even after disabling the plugin. **Reset colors** clears the saved plugin colors and restores the system accent, keeping the interface and canvas modes.
 
 ## Local builds
 

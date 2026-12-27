@@ -17,6 +17,7 @@
 #include "quick_mode.h"
 #include "ai_chat.h"
 #include "extension_settings.h"
+#include "plugin_theme.h"
 #include "settings_search.h"
 #include "project_media.h"
 
@@ -366,12 +367,16 @@ public:
             auto* row = new QFormLayout;
             row->setRowWrapPolicy(QFormLayout::WrapLongRows);
             row->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-            row->setSpacing(8);
+            // Count the gap in the trailing group's minimum width so the
+            // form wraps before either button loses space to the column gap.
+            row->setHorizontalSpacing(0);
+            row->setVerticalSpacing(8);
             auto* left = new QHBoxLayout;
             left->setSpacing(8);
             left->addWidget(first);
             left->addWidget(second);
             auto* right = new QHBoxLayout;
+            right->setContentsMargins(8, 0, 0, 0);
             right->setSpacing(8);
             right->addStretch();
             right->addWidget(third);
@@ -905,11 +910,21 @@ QCheckBox* preference(QVBoxLayout* layout, const QString& name, const QString& t
     return checkbox;
 }
 
-QComboBox* appearanceChoice(QVBoxLayout* layout, const QString& name, const QString& title) {
+QComboBox* appearanceField(QVBoxLayout* layout, const QString& name, const QString& title) {
     auto* combo = new QComboBox(layout->parentWidget());
     combo->setObjectName(name);
     combo->setAccessibleName(title);
     combo->setProperty(general_settings::translationItemsProperty, true);
+    auto* form = new QFormLayout;
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    form->addRow(title, combo);
+    layout->addLayout(form);
+    return combo;
+}
+
+QComboBox* appearanceChoice(QVBoxLayout* layout, const QString& name, const QString& title) {
+    auto* combo = appearanceField(layout, name, title);
     const auto add = [combo](theme::Mode mode, const QString& text, QColor color) {
         QPixmap swatch(36, 28);
         swatch.setDevicePixelRatio(2);
@@ -925,12 +940,22 @@ QComboBox* appearanceChoice(QVBoxLayout* layout, const QString& name, const QStr
     add(theme::Mode::gray, QStringLiteral("深灰"), QColor(48, 52, 63));
     add(theme::Mode::black, QStringLiteral("黑色"), Qt::black);
     add(theme::Mode::light, QStringLiteral("亮色"), Qt::white);
-    auto* form = new QFormLayout;
-    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
-    form->addRow(title, combo);
-    layout->addLayout(form);
     return combo;
+}
+
+QIcon monetSwatch(const theme::MonetPalette& tones) {
+    QPixmap sample(56, 36);
+    sample.setDevicePixelRatio(2);
+    sample.fill(Qt::transparent);
+    QPainter painter(&sample);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(tones.supporting);
+    painter.drawEllipse(QRectF(11, 1, 16, 16));
+    painter.setBrush(tones.focus);
+    painter.drawEllipse(QRectF(1, 1, 16, 16));
+    painter.end();
+    return QIcon(sample);
 }
 
 // The editor window and the embedded page have different amounts of space.
@@ -978,8 +1003,41 @@ public:
             verticalScrollBar()->setValue(0);
         });
         auto* appearance = panel(body, QStringLiteral("settings_appearance_panel"), QStringLiteral("界面"),
-                                 QStringLiteral("界面主题用于窗口、菜单和面板。画布背景可在节点编辑器中单独设置。"));
-        interfaceTheme_ = appearanceChoice(appearance, QStringLiteral("settings_interface_theme"), QStringLiteral("界面主题"));
+                                 QStringLiteral("莫奈根据启动时的系统强调色或所选颜色为窗口、菜单和面板配色。画布背景可单独设置。"));
+        interfaceTheme_ = appearanceChoice(appearance, QStringLiteral("settings_interface_theme"), QStringLiteral("明暗模式"));
+        monetSource_ = appearanceField(appearance, QStringLiteral("settings_monet_source"), QStringLiteral("莫奈取色"));
+        monetSource_->setIconSize(QSize(28, 18));
+        monetSource_->addItem(QStringLiteral("系统强调色"), "system");
+        monetSource_->addItem(QStringLiteral("海蓝"), "blue");
+        monetSource_->addItem(QStringLiteral("青绿"), "jade");
+        monetSource_->addItem(QStringLiteral("鸢紫"), "violet");
+        monetSource_->addItem(QStringLiteral("琥珀"), "amber");
+        auto* paletteRow = new QHBoxLayout;
+        pluginThemes_ = new QPushButton(QStringLiteral("插件主题…"), appearance->parentWidget());
+        pluginThemes_->setObjectName("settings_plugin_themes");
+        resetColors_ = new QPushButton(QStringLiteral("恢复默认配色"), appearance->parentWidget());
+        resetColors_->setObjectName("settings_reset_colors");
+        paletteRow->addWidget(pluginThemes_);
+        paletteRow->addWidget(resetColors_);
+        paletteRow->addStretch();
+        appearance->addLayout(paletteRow);
+        connect(pluginThemes_, &QPushButton::clicked, this, [this] {
+            showPluginThemes(this);
+            refresh();
+        });
+        connect(monetSource_, &QComboBox::currentIndexChanged, this, [this] {
+            const auto source = monetSource_->currentData().toString();
+            if (source == "custom") saveColors({{theme::useColorsKey, true}});
+            else {
+                // Switching sources leaves the last imported palette available.
+                const bool hasCustom = monetSource_->findData("custom") >= 0;
+                saveColors({{theme::sourceKey, source}, {theme::useColorsKey, hasCustom ? QVariant(false) : QVariant{}}});
+            }
+        });
+        connect(resetColors_, &QPushButton::clicked, this, [this] {
+            saveColors({{theme::sourceKey, QVariant{}}, {theme::primaryKey, QVariant{}},
+                        {theme::secondaryKey, QVariant{}}, {theme::useColorsKey, QVariant{}}});
+        });
         motion_ = preference(appearance, QStringLiteral("settings_reduced_motion"), QStringLiteral("减少动态效果"), QStringLiteral("使用即时切换，减少导航等界面的过渡动画。"));
         trackSection(appearance->parentWidget(), "general");
         addSection(createGeneralSettingsPanel(editor_, body->parentWidget()), "general");
@@ -1028,6 +1086,7 @@ public:
         connect(interfaceTheme_, &QComboBox::currentIndexChanged, this, [this] {
             persist(theme::settingsKey, interfaceTheme_->currentData());
             theme::apply(*qApp, theme::modeFromId(interfaceTheme_->currentData().toString()));
+            refreshColors();
         });
         connect(canvasBackground_, &QComboBox::currentIndexChanged, this, [this] {
             persist("editor/canvasBackground", canvasBackground_->currentData());
@@ -1093,6 +1152,9 @@ protected:
             const QSignalBlocker block(motion_);
             motion_->setChecked(qApp->property(kReducedMotionEvent).toBool());
         }
+        if (watched == qApp && event->type() == QEvent::DynamicPropertyChange &&
+            static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName() == general_settings::pluginsEnabledProperty)
+            pluginThemes_->setVisible(pluginsEnabled());
         return QScrollArea::eventFilter(watched, event);
     }
 
@@ -1168,12 +1230,46 @@ private:
         });
     }
 
+    void saveColors(const QVariantMap& changes) {
+        if (theme::saveAppearanceSettings(changes)) {
+            theme::apply(*qApp, theme::savedMode());
+            status_->hide();
+        } else {
+            setLocalizedText(status_, QStringLiteral("无法保存配色，请检查配置目录权限。"));
+            status_->show();
+        }
+        refreshColors();
+    }
+
+    void refreshColors() {
+        const QSignalBlocker block(monetSource_);
+        const auto mode = theme::savedMode();
+        auto seeds = theme::savedSeeds();
+        const bool hasCustom = seeds.primary.isValid() || seeds.secondary.isValid();
+        const int custom = monetSource_->findData("custom");
+        if (hasCustom && custom < 0) monetSource_->addItem(localize(QStringLiteral("插件配色")), "custom");
+        if (!hasCustom && custom >= 0) monetSource_->removeItem(custom);
+        const auto source = QSettings().value(theme::sourceKey, "system").toString();
+        const int base = monetSource_->findData(source == "custom" ? QStringLiteral("system") : source);
+        monetSource_->setCurrentIndex(hasCustom && seeds.enabled ? monetSource_->findData("custom") : qMax(0, base));
+        resetColors_->setVisible(hasCustom || base > 0 || !seeds.enabled);
+        for (int i = 0; i < monetSource_->count(); ++i) {
+            const auto id = monetSource_->itemData(i).toString();
+            auto option = seeds;
+            option.enabled = id == "custom";
+            if (!option.enabled) option.base = theme::monetSeed(id);
+            monetSource_->setItemIcon(i, monetSwatch(theme::monetPalette(mode, option)));
+        }
+    }
+
     void refresh() {
         QSettings settings;
         const auto set = [](QCheckBox* checkbox, bool value) {
             const QSignalBlocker block(checkbox);
             checkbox->setChecked(value);
         };
+        pluginThemes_->setVisible(pluginsEnabled());
+        refreshColors();
         const QSignalBlocker themeBlock(interfaceTheme_);
         const QSignalBlocker backgroundBlock(canvasBackground_);
         interfaceTheme_->setCurrentIndex(interfaceTheme_->findData(theme::modeId(theme::savedMode())));
@@ -1210,7 +1306,10 @@ private:
     QComboBox* section_ = nullptr;
     QLabel* empty_ = nullptr;
     QPointer<EditorWorkspace> editor_;
+    QPushButton* pluginThemes_ = nullptr;
+    QPushButton* resetColors_ = nullptr;
     QComboBox* interfaceTheme_ = nullptr;
+    QComboBox* monetSource_ = nullptr;
     QComboBox* canvasBackground_ = nullptr;
     QCheckBox* grid_ = nullptr;
     QCheckBox* minimap_ = nullptr;
@@ -1485,6 +1584,9 @@ const QHash<QString, QString>& shellTranslations() {
         {QStringLiteral("磁盘日志保存已关闭；当前记录仅保留在本次运行中。"), QStringLiteral("File logging is off. Entries are kept for this session only.")},
         {QStringLiteral("清空当前日志"), QStringLiteral("Clear current logs")},
         {QStringLiteral("清空本次运行保留的日志记录？已保存的日志文件不会删除。"), QStringLiteral("Clear all entries from this session? Saved log files will remain on disk.")},
+        {QStringLiteral("插件主题…"), QStringLiteral("Plugin themes…")},
+        {QStringLiteral("恢复默认配色"), QStringLiteral("Reset colors")},
+        {QStringLiteral("无法保存配色，请检查配置目录权限。"), QStringLiteral("Cannot save the palette. Check settings folder permissions.")},
         {QStringLiteral("主界面"), QStringLiteral("Home")},
         {QStringLiteral("保存为模板"), QStringLiteral("Save as template")},
         {QStringLiteral("保存更改"), QStringLiteral("Save changes")},

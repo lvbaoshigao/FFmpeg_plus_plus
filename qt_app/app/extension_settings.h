@@ -89,6 +89,18 @@ enum class ModuleStatus { Installable, UpdateAvailable, AlreadyInstalled, Incomp
 }
 [[nodiscard]] InspectedPackage inspectPluginPackage(const QByteArray&, const QJsonObject& expectedModule = {}, const QString& appVersion = QString::fromLatin1(plugins::hostVersion));
 [[nodiscard]] QList<InstalledPlugin> installedPlugins(const QString& root);
+struct PluginTheme {
+    QString pluginId;
+    QString pluginName;
+    QString directory;
+    QString id;
+    QString name;
+    QJsonObject values;
+};
+// Returns validated declarations only, without invoking WASM or changing the UI.
+// Call only while plugins are enabled. Check the directory and both IDs again
+// when applying a preview, since an upgrade changes the directory.
+[[nodiscard]] QList<PluginTheme> enabledPluginThemes(const QString& root, const QString& locale = QStringLiteral("en"));
 // Installation validates ZIP, manifest, declared assets and quotas, and writes a
 // catalog-compatible registry. It never invokes plugin code; all installs and
 // upgrades start disabled with no permission grants. No unsigned package is

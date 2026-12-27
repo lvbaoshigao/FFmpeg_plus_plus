@@ -256,14 +256,17 @@ namespace ffmpegpp::plugins  {
                 root=fs::canonical(root);
                 auto registryBytes=bounded(checkedPath(root,"registry.json"),8*1024*1024);
                 auto all=records(parse(registryBytes),options);
-                auto caps=call(backend,"plugin_capabilities",Json::object());
-                require(caps.value("available",false)&&caps.value("api_version",0)==hostApiVersion,"Backend plugin runtime is unavailable","runtime_unavailable");
-                active();
-                require(call(backend,"plugin_set_root", {
-                    {
-                        "root",pathUtf8(root)
-                    }
-                }).value("configured",false),"Backend root configuration failed","runtime_failure");
+                // An installation of declarative themes has no guest metadata to invoke.
+                if (std::any_of(all.begin(), all.end(), [](const auto& item) {
+                        return item.second.enabled && item.second.manifest.contains("module");
+                    })) {
+                    auto caps = call(backend, "plugin_capabilities", Json::object());
+                    require(caps.value("available", false) && caps.value("api_version", 0) == hostApiVersion,
+                            "Backend plugin runtime is unavailable", "runtime_unavailable");
+                    active();
+                    require(call(backend, "plugin_set_root", {{"root", pathUtf8(root)}}).value("configured", false),
+                            "Backend root configuration failed", "runtime_failure");
+                }
                 std::map<std::string,int> state;
                 std::function<bool(const std::string&)> verify;
                 verify=[&](const std::string& id) {

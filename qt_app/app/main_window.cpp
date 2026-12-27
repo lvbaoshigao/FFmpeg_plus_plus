@@ -45,6 +45,7 @@
 #include <QMenuBar>
 #include <QMenu>
 #include <QMessageBox>
+#include <QNetworkAccessManager>
 #include <QShortcut>
 #include <QPlainTextEdit>
 #include <QPointer>
@@ -172,7 +173,8 @@ constexpr int kNavigationExpandedWidth = 212;
 constexpr int kNavigationCollapsedWidth = 72;
 }
 
-MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
+MainWindow::MainWindow(QWidget* parent, QNetworkAccessManager* marketplaceNetwork)
+    : QMainWindow(parent), marketplaceNetwork_(marketplaceNetwork) {
     setWindowTitle(QStringLiteral("FFmpeg++"));
     setObjectName(QStringLiteral("ffmpegpp_main_window"));
     setWindowIcon(theme::appIcon());
@@ -210,7 +212,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(caption, &WindowBar::settingsRequested, this, [this] { openSettingsWindow(); });
     aiDock_ = editorWindow_->findChild<QDockWidget*>(QStringLiteral("ai_chat_dock"));
     connect(editorWindow_, &EditorWindow::enqueueRequested, this, &MainWindow::enqueueEditorGraph);
-    connect(editorWindow_, &EditorWindow::navigateRequested, this, &MainWindow::navigateTo);
+    connect(editorWindow_, &EditorWindow::navigateRequested, this, [this](int route) {
+        navigateTo(route);
+        // The standalone editor can obscure the entire workspace, including
+        // the Sources menu. Bring the requested window forward with its tabs intact.
+        if (router_->currentIndex() != route) return;
+        setWindowState(windowState() & ~Qt::WindowMinimized);
+        show();
+        raise();
+        activateWindow();
+    });
     connect(editorWindow_, &EditorWindow::settingsRequested, this, [this] { showSettingsFor(editorWindow_, {}); });
     connect(editorWindow_, &EditorWindow::enablePluginsRequested, this, [this] {
         QSettings settings;
@@ -278,6 +289,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         // Page contents may have been evicted and recreated since the last key press.
         auto* scope = router_->currentIndex() == kHome ? static_cast<QWidget*>(menuBar()) : current;
         if (!scope) return false;
+        if (id == "extensionSearchField") {
+            auto* toggle = scope->findChild<QToolButton*>("extensionSearch");
+            if (toggle && toggle->isEnabled()) toggle->setChecked(true);
+        }
         if (auto* field = scope->findChild<QLineEdit*>(id); field && field->isVisible() && field->isEnabled()) {
             field->setFocus(Qt::ShortcutFocusReason);
             field->selectAll();
@@ -470,6 +485,14 @@ void MainWindow::createMenus() {
     auto* plugins = view->addAction(theme::icon(theme::Icon::Plugin), QStringLiteral("插件"), this, [this] { navigateTo(5); });
     plugins->setObjectName("shell_plugins");
     plugins->setVisible(pluginsEnabled_);
+    auto* marketplace = view->addAction(theme::icon(theme::Icon::Market), QStringLiteral("插件市场"), this, [this] {
+        if (!pluginsEnabled_) return;
+        navigateTo(5);
+        auto* tab = router_->currentWidget()->findChild<QToolButton*>("extensionMarket");
+        if (tab && !tab->isChecked()) tab->click();
+    });
+    marketplace->setObjectName("shell_marketplace");
+    marketplace->setVisible(pluginsEnabled_);
     view->addSeparator();
     auto* sidebar = view->addAction(QStringLiteral("显示侧边栏"));
     sidebar->setObjectName("shell_show_sidebar");
@@ -491,7 +514,7 @@ void MainWindow::createMenus() {
         QMessageBox::about(this, localize(QStringLiteral("致谢与引用")),
             localize(QStringLiteral("FFmpeg++ 使用 FFmpeg 处理音视频，使用 Qt 构建桌面界面。第三方组件与授权详见安装包中的 THIRD_PARTY_NOTICES.md。")));
     });
-    const auto refreshShell = [this, left, tasks, queue, sources, sidebar, file, edit, help](int index) {
+    const auto refreshShell = [this, left, tasks, queue, sources, sidebar, file, edit, view, help](int index) {
         const bool home = index == kHome;
         const bool workflow = index == 0 || index == 1;
         const bool market = index == 5;
@@ -501,11 +524,15 @@ void MainWindow::createMenus() {
         queue->setChecked(index == 1);
         left->setVisible(!home);
         sources->menuAction()->setVisible(market);
-        if (!market) sources->clear();
+        if (!market) {
+            sources->close();
+            sources->clear();
+        }
         if (auto* caption = qobject_cast<WindowBar*>(menuWidget()))
             caption->setCaptionVisible(!workflow);
         file->menuAction()->setVisible(!market);
         edit->menuAction()->setVisible(!market);
+        view->menuAction()->setVisible(!market);
         help->menuAction()->setVisible(!market && !workflow);
         if (auto* caption = qobject_cast<WindowBar*>(menuWidget())) caption->setCenterVisible(home);
         navigationPane_->setVisible(!home && sidebar->isChecked());
@@ -748,7 +775,7 @@ void MainWindow::ensureRoute(int index) {
     }, [this] { navigateTo(0); });
     else if (index == 3) page = createSettingsPage(editor_, container, taskQueue_);
     else if (index == 1) page = createTaskQueuePage(taskQueue_, editor(), container);
-    else if (index == 5) page = createExtensionPage(container, {});
+    else if (index == 5) page = createExtensionPage(container, {}, marketplaceNetwork_);
     else if (index == 6) page = createLogPage(editor_, container, [this] {
         openSettingsWindow(QStringLiteral("maintenance"));
     });
@@ -1051,6 +1078,7 @@ void MainWindow::setPluginsEnabled(bool enabled) {
     const bool changed = pluginsEnabled_ != enabled;
     pluginsEnabled_ = enabled;
     if (auto* action = findChild<QAction*>("shell_plugins")) action->setVisible(enabled);
+    if (auto* action = findChild<QAction*>("shell_marketplace")) action->setVisible(enabled);
     editorWindow_->setPluginMenuAvailable(enabled);
     QSettings().setValue("plugins/enabled", enabled);
     notifyGeneralSettingsChanged();
@@ -1065,7 +1093,8 @@ void MainWindow::setPluginsEnabled(bool enabled) {
         item->setData(Qt::UserRole, 5);
         item->setData(Qt::UserRole + 1, QStringLiteral("插件"));
     } else if (!enabled && existingRow >= 0) {
-        if (router_->currentIndex() == 5) navigateTo(4);
+        if (router_->currentIndex() == 5)
+            navigateTo(editorWindow_->isVisible() && !(settingsWindow_ && settingsWindow_->isVisible()) ? 4 : kHome);
         delete navigation_->takeItem(existingRow);
         routeCache_.removeAll(5);
         auto* route = router_->widget(5);

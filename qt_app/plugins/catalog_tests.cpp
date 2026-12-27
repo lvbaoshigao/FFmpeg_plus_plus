@@ -191,7 +191,62 @@ void publicationRecheck() {
               "publication rechecks already verified dependency " + target);
     }
 }
+void themeContributions() {
+    const Json names{{"en", "Jade"}, {"zh", "青玉"}, {"zh_Hant", "青玉繁體"}};
+    const Json values{{"theme_preset", "material"}, {"theme_color", "#FF006a61"}, {"theme_color2", nullptr},
+                      {"use_theme_color", true}, {"dark_mode", false}, {"canvas_bg", "white"}};
+    const Json theme{{"kind", "ffmpegpp.theme"}, {"schema_version", 1}, {"id", "jade"}, {"name", names}, {"values", values}};
+    check(plugins::detail::themeName(names, "zh-HANT-TW") == "青玉繁體" &&
+          plugins::detail::themeName(names, "zh_CN") == "青玉" &&
+          plugins::detail::themeName(names, "fr") == "Jade", "theme names resolve by locale, parent language and English");
+
+    Fixture fixture;
+    fixture.manifest()["themes"] = Json::array({theme});
+    fixture.save();
+    ScriptBackend backend(fixture.manifest());
+    plugins::CatalogService service;
+    const auto mixed = service.refresh(&backend, fixture.options());
+    check(mixed.entries.size() == 1 && mixed.diagnostics.empty() && backend.invokes == 2,
+          "theme and nodes in one package retain full runtime metadata checks");
+    fixture.manifest().erase("module");
+    fixture.manifest().erase("Node_info");
+    fixture.record()["version"].erase("module_sha256");
+    fixture.save();
+    const auto pure = service.refresh(nullptr, fixture.options());
+    check(pure.entries.empty() && pure.diagnostics.empty(), "theme-only package needs no runtime and publishes no nodes");
+
+    const auto rejected = [&](const std::string& message, const std::function<void(Json&)>& mutate,
+                              const std::string& code = "invalid_manifest") {
+        negative(message, [&](Fixture& x) {
+            auto bad = theme;
+            mutate(bad);
+            x.manifest()["themes"] = Json::array({bad});
+        }, code);
+    };
+    rejected("theme schema version", [](Json& t) { t["schema_version"] = 2; });
+    rejected("theme ID is a stable token", [](Json& t) { t["id"] = "../jade"; });
+    rejected("theme names reject controls", [](Json& t) { t["name"]["en"] = "Jade\n"; });
+    rejected("duplicate normalized locale", [](Json& t) { t["name"]["ZH-hant"] = "Jade"; });
+    rejected("empty theme values", [](Json& t) { t["values"] = Json::object(); });
+    rejected("nonopaque primary color", [](Json& t) { t["values"]["theme_color"] = "#44006A61"; });
+    rejected("invalid secondary color", [](Json& t) { t["values"]["theme_color2"] = "red"; });
+    rejected("strict bool", [](Json& t) { t["values"]["dark_mode"] = 1; });
+    rejected("unsupported canvas color", [](Json& t) { t["values"]["canvas_bg"] = "blue"; });
+    rejected("arbitrary QSS", [](Json& t) { t["values"]["qss"] = "QLabel {}"; }, "capability_unavailable");
+    rejected("unsupported preset", [](Json& t) { t["values"]["theme_preset"] = "liquidGlass"; }, "capability_unavailable");
+    rejected("unsupported wallpaper", [](Json& t) { t["wallpaper"] = {{"path", "wall.png"}}; }, "capability_unavailable");
+    negative("duplicate theme ID", [&](Fixture& x) { x.manifest()["themes"] = Json::array({theme, theme}); }, "invalid_manifest");
+    negative("unsupported contribution in mixed package", [&](Fixture& x) {
+        x.manifest()["themes"] = Json::array({theme});
+        x.manifest()["ai_configs"] = Json::array({Json::object()});
+    }, "capability_unavailable");
+    negative("unsupported wallpaper capability", [&](Fixture& x) {
+        x.manifest()["themes"] = Json::array({theme});
+        x.manifest()["required_capabilities"] = {"theme_wallpaper.v1"};
+    }, "capability_unavailable");
+}
 void controlled() {
+    themeContributions();
     Fixture f;
     ScriptBackend b(f.manifest());
     plugins::CatalogService service;

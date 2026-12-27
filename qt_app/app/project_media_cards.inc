@@ -116,10 +116,8 @@ public:
         const auto active = hover ? layout.hit(cursor) : Hit::None;
         p->save();
         p->setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing | QPainter::SmoothPixmapTransform);
-        auto rim = palette.color(QPalette::Mid);
-        rim.setAlpha(hover ? 210 : 100);
-        p->setPen(QPen(checked || focus ? accent : rim, focus ? 1.5 : 1));
-        p->setBrush(palette.base());
+        p->setPen(checked || focus ? QPen(accent, focus ? 1.5 : 1) : QPen(Qt::NoPen));
+        p->setBrush(hover ? palette.alternateBase() : palette.base());
         p->drawRoundedRect(QRectF(card).adjusted(.5, .5, -.5, -.5), 12, 12);
         if (checked) {
             auto tint = palette.color(QPalette::Highlight);

@@ -2,6 +2,7 @@
 
 #include "appearance.h"
 #include <QColor>
+#include <QVariantMap>
 
 class QApplication;
 
@@ -18,14 +19,36 @@ struct SemanticColors {
 [[nodiscard]] inline const SemanticColors& semanticColors(Mode mode) {
     // Keep white foreground text legible while the same blue remains visible on
     // black and gray canvas backgrounds. Selection surfaces use restrained tints.
-    static const SemanticColors black{QColor("#256bc6"), QColor("#1d5ebb"), QColor("#86c2ff"), QColor("#142c46")};
-    static const SemanticColors gray{QColor("#2269ca"), QColor("#195dbd"), QColor("#80baff"), QColor("#203c5c")};
-    static const SemanticColors light{QColor("#185fc1"), QColor("#104ea2"), QColor("#154f9f"), QColor("#dfedff")};
+    static const SemanticColors black{QColor("#155dc0"), QColor("#0e50ac"), QColor("#a8c7fa"), QColor("#12345f")};
+    static const SemanticColors gray{QColor("#155dc0"), QColor("#0e50ac"), QColor("#a8c7fa"), QColor("#1b3965")};
+    static const SemanticColors light{QColor("#0b57d0"), QColor("#0842a0"), QColor("#0b57d0"), QColor("#d3e3fd")};
     if (mode == Mode::black) return black;
     if (mode == Mode::light) return light;
     return gray;
 }
 
+// The desktop has one Monet palette. Canvas markers keep their independent
+// semantic roles above, including when the canvas and window modes differ.
+inline constexpr auto sourceKey = "ui/monetSource";
+inline constexpr auto primaryKey = "ui/materialPrimary";
+inline constexpr auto secondaryKey = "ui/materialSecondary";
+inline constexpr auto useColorsKey = "ui/useMaterialColors";
+struct MaterialSeeds {
+    QColor primary, secondary;
+    bool enabled = true;
+    QColor base = QColor("#1a73e8");
+    bool operator==(const MaterialSeeds&) const = default;
+    [[nodiscard]] QColor activePrimary() const { return enabled && primary.isValid() ? primary : base; }
+    [[nodiscard]] QColor activeSecondary() const { return enabled ? secondary : QColor{}; }
+};
+struct MonetPalette {
+    QColor page, surface, raised, text, muted, outline;
+    QColor accent, accentHover, focus, selection, supporting;
+};
+[[nodiscard]] QColor monetSeed(QStringView source);
+[[nodiscard]] MonetPalette monetPalette(Mode mode, const MaterialSeeds& seeds);
+[[nodiscard]] MaterialSeeds savedSeeds();
+[[nodiscard]] bool saveAppearanceSettings(const QVariantMap& changes);
 [[nodiscard]] Mode savedMode();
 void apply(QApplication& application, Mode mode);
 inline void applyDark(QApplication& application) { apply(application, Mode::gray); }

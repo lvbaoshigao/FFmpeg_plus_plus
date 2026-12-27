@@ -435,6 +435,14 @@ private slots:
         QTest::keyClick(&window, Qt::Key_F);
         QVERIFY(!QApplication::activePopupWidget());
         check(&window, "shell_menu_sources", Qt::Key_S);
+        auto* search = window.findChild<QLineEdit*>("extensionSearchField");
+        QVERIFY(search && search->isHidden());
+        window.setFocus();
+        QTest::keyClick(&window, Qt::Key_F, Qt::ControlModifier);
+        QTRY_VERIFY(search->hasFocus());
+        QTest::keyClicks(search, "sources");
+        QCOMPARE(search->text(), QStringLiteral("sources"));
+        QVERIFY(!QApplication::activePopupWidget());
         window.navigateTo(4);
         auto* editor = window.editorWindow();
         QTRY_VERIFY(editor->isActiveWindow());
@@ -446,6 +454,14 @@ private slots:
         check(editor, "menu_help", Qt::Key_H);
         auto* fit = editor->findChild<QAction*>("editor_action_fit");
         QVERIFY(fit && fit->shortcuts().contains(QKeySequence("Ctrl+0")));
+        auto* pluginsAction = editor->findChild<QAction*>("editor_action_navigate_plugins");
+        QVERIFY(pluginsAction && pluginsAction->isEnabled());
+        pluginsAction->trigger();
+        QTRY_VERIFY(window.isActiveWindow());
+        QVERIFY(editor->isVisible() && search->isVisible());
+        QCOMPARE(search->text(), QStringLiteral("sources"));
+        window.setFocus();
+        check(&window, "shell_menu_sources", Qt::Key_S);
     }
 
     void configurationTemplatesTrackTabChanges() {

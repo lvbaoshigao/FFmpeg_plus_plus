@@ -45,9 +45,11 @@ struct Translation { const char* zh; const char* en; };
 constexpr auto dictionary = std::to_array<Translation>({
     {"扩展与技能", "Extensions and skills"},
     {"默认（1.2 秒）", "Default (1.2 seconds)"},
-    {"界面主题", "Interface theme"}, {"画布背景", "Canvas background"}, {"画布显示", "Canvas display"},
+    {"明暗模式", "Color mode"}, {"画布背景", "Canvas background"}, {"画布显示", "Canvas display"},
     {"深灰", "Dark gray"}, {"黑色", "Black"}, {"亮色", "Light"},
-    {"界面主题用于窗口、菜单和面板。画布背景可在节点编辑器中单独设置。", "Applies to windows, menus and panels. Set the canvas background separately under Node editor."},
+    {"莫奈取色", "Monet color source"}, {"系统强调色", "System accent"}, {"插件配色", "Plugin palette"},
+    {"海蓝", "Ocean blue"}, {"青绿", "Jade"}, {"鸢紫", "Violet"}, {"琥珀", "Amber"},
+    {"莫奈根据启动时的系统强调色或所选颜色为窗口、菜单和面板配色。画布背景可单独设置。", "Monet colors windows, menus and panels using the system accent at startup or a color you choose. Set the canvas background separately."},
     {"仅更改画布背景，节点保持实心颜色。", "Changes only the canvas background. Node cards keep their solid colors."},
     {"草稿保存间隔", "Draft save interval"},
     {"拖动对齐网格", "Snap to grid"},
@@ -985,7 +987,10 @@ public:
             showSaveStatus(setPluginLanguage(pluginLanguage_->currentData().toString()));
         });
         connect(plugins_, &QCheckBox::toggled, this, [this](bool enabled) {
-            auto* mainWindow = qobject_cast<MainWindow*>(window());
+            // Settings and the editor can both be top-level windows owned by the workspace.
+            MainWindow* mainWindow = nullptr;
+            for (auto* owner = window(); owner && !mainWindow; owner = owner->parentWidget())
+                mainWindow = qobject_cast<MainWindow*>(owner);
             if (!mainWindow && editor_) mainWindow = qobject_cast<MainWindow*>(editor_->window());
             if (mainWindow) mainWindow->setPluginsEnabled(enabled);
             showSaveStatus(setPluginsEnabledPreference(enabled));

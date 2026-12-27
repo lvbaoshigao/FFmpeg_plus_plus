@@ -213,7 +213,7 @@ double estimateOutputDuration(double inputDuration, const json& options) {
     if (!std::isfinite(start) || !std::isfinite(end) || start < 0) return inputDuration;
     double duration = (std::max)(0.0, end - start);
 
-    const bool audioOnly = options.value("video_codec", std::string("h264")) == "none";
+    const bool audioOnly = options.contains("video_codec") && options.at("video_codec") == "none";
     const char* key = audioOnly ? "af_filters" : "vf_filters";
     if (!options.contains(key) || !options.at(key).is_array()) return duration;
     double timeScale = 1.0;
@@ -229,13 +229,15 @@ double estimateOutputDuration(double inputDuration, const json& options) {
                 }
             }
         } else {
-            static const std::regex setpts(R"(setpts=([0-9]+(?:\.[0-9]+)?)\*PTS)");
+            // Qt emits PTS/speed, mobile emits reciprocal*PTS.
+            static const std::regex setpts(R"(setpts=(?:([0-9]+(?:\.[0-9]+)?)\*PTS|PTS/([0-9]+(?:\.[0-9]+)?)))");
             for (const auto& filter : options.at(key)) {
                 if (!filter.is_string()) continue;
                 const auto text = filter.get<std::string>();
                 for (std::sregex_iterator it(text.begin(), text.end(), setpts), last; it != last; ++it) {
-                    const double factor = std::stod((*it)[1].str());
-                    if (std::isfinite(factor) && factor > 0) timeScale *= factor;
+                    const bool divide = (*it)[2].matched;
+                    const double factor = std::stod((*it)[divide ? 2 : 1].str());
+                    if (std::isfinite(factor) && factor > 0) timeScale *= divide ? 1.0 / factor : factor;
                 }
             }
         }

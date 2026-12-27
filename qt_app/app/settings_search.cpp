@@ -161,7 +161,8 @@ const QList<IndexedPanel>& panels() {
                 QString::fromUtf8(alternate)}, QString::fromLatin1(parent)});
         };
         add("settings_appearance_panel", "界面", "Interface",
-            "外观 界面主题 深灰 黑色 亮色 暗色 减少动态效果 动画 appearance interface theme dark gray black light reduced motion animations",
+            "外观 界面主题 插件主题 插件配色 莫奈取色 系统强调色 海蓝 青绿 鸢紫 琥珀 明暗模式 深灰 黑色 亮色 暗色 减少动态效果 动画 "
+            "monet material system accent color source ocean blue jade violet amber plugin themes palette color mode appearance interface theme dark gray black light reduced motion animations",
             "通用", "General");
         add("settings_language_panel", "语言", "Language",
             "应用语言 界面语言 插件语言 跟随 中文 英文 interface application language plugin language locale follow Chinese English zh en",

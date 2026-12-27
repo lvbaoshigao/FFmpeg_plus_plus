@@ -135,7 +135,7 @@ Explain the selected streams, output format and expected tradeoffs before execut
 
 | 字段 | 接受值 |
 | --- | --- |
-| theme_preset | liquidGlass / frosted / miuix |
+| theme_preset | material / liquidGlass / frosted / miuix。Qt 的莫奈配色沿用 material，详见[配色字段](../plugins/api.md#主题预设) |
 | card_material | liquidGlass / transparentLiquidGlass / frosted / solid |
 | dark_mode、disable_animations、use_dynamic_color、nav_auto_hide、mobile_nav_hide_labels | bool |
 | font_size | 12–24 的有限数值 |

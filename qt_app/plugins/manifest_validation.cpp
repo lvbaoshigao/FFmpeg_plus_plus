@@ -5,6 +5,7 @@
 #include <QString>
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <regex>
 #include <sstream>
 namespace ffmpegpp::plugins::detail  {
@@ -355,6 +356,69 @@ namespace ffmpegpp::plugins::detail  {
         }
         return out;
     }
+    std::string themeName(const Json& name, const std::string& locale) {
+        const auto plain = [](const Json& value) {
+            const auto s = text(value, 128);
+            require(std::none_of(s.begin(), s.end(), [](unsigned char c) { return c < 32 || c == 127; }),
+                    "Theme name must be plain text");
+            return QString::fromStdString(s).trimmed().toStdString();
+        };
+        if (name.is_string()) return plain(name);
+        require(name.is_object() && !name.empty() && name.size() <= 32, "Expected 1 to 32 theme names");
+        static const std::regex tagPattern(R"(^[A-Za-z]{2,8}([-_][A-Za-z0-9]{1,8})*$)");
+        const auto normalize = [](const std::string& tag) {
+            return QString::fromStdString(tag).replace('_', '-').toLower().toStdString();
+        };
+        std::map<std::string, std::string> names;
+        for (const auto& [tag, value] : name.items()) {
+            require(tag.size() <= 63 && std::regex_match(tag, tagPattern), "Invalid theme name locale");
+            require(names.emplace(normalize(tag), plain(value)).second, "Duplicate theme name locale");
+        }
+        auto tag = locale.size() <= 63 && std::regex_match(locale, tagPattern) ? normalize(locale) : "en";
+        for (;;) {
+            if (const auto it = names.find(tag); it != names.end()) return it->second;
+            const auto separator = tag.rfind('-');
+            if (separator == std::string::npos) break;
+            tag.resize(separator);
+        }
+        return names.contains("en") ? names.at("en") : names.begin()->second;
+    }
+    namespace {
+        void themes(const Json& declarations) {
+            array(declarations, 64);
+            std::set<std::string> ids;
+            static const std::regex idPattern(R"(^[A-Za-z0-9][A-Za-z0-9._:-]*$)");
+            static const std::regex colorPattern(R"(^#[Ff]{2}[0-9A-Fa-f]{6}$)");
+            for (const auto& theme : declarations) {
+                require(!theme.contains("wallpaper"), "Qt does not support plugin wallpapers", "capability_unavailable");
+                keys(theme, {"kind", "schema_version", "id", "name", "values"});
+                require(theme.at("kind") == "ffmpegpp.theme", "Expected an ffmpegpp.theme declaration");
+                integer(theme.at("schema_version"), 1, 1);
+                const auto id = text(theme.at("id"), 128);
+                require(std::regex_match(id, idPattern) && ids.insert(id).second, "Invalid or duplicate theme ID");
+                themeName(theme.at("name"), "en");
+                const auto& values = theme.at("values");
+                require(values.is_object() && !values.empty() && values.size() <= 64, "Expected 1 to 64 theme values");
+                for (const auto& [key, value] : values.items()) {
+                    if (key == "theme_color" || key == "theme_color2") {
+                        if (key == "theme_color2" && value.is_null()) continue;
+                        require(value.is_string() && std::regex_match(text(value, 9), colorPattern),
+                                "Expected an opaque #FFRRGGBB theme color");
+                    } else if (key == "use_theme_color" || key == "dark_mode") {
+                        boolean(value);
+                    } else if (key == "canvas_bg") {
+                        require(value == "global" || value == "gray" || value == "black" || value == "white",
+                                "Invalid canvas background");
+                    } else if (key == "theme_preset") {
+                        require(value == "material", "Qt supports only the material theme preset", "capability_unavailable");
+                    } else {
+                        const auto field = key.size() <= 64 && std::regex_match(key, idPattern) ? ": " + key : "";
+                        throw Error("capability_unavailable", "Unsupported Qt theme field" + field);
+                    }
+                }
+            }
+        }
+    }
     void manifest(const Json& m,const std::string& app) {
         keys(m, {
             "format_version","id","api_version","app_version","Basic_info","module","Node_info","permissions","limits","dependencies","settings","required_capabilities","themes","ai_configs","language_packs","icon_packs","skill_packs","languages"
@@ -364,8 +428,9 @@ namespace ffmpegpp::plugins::detail  {
         identifier(m.at("id"),true);
         basic(m.at("Basic_info"));
         require(versionMatches(app,text(m.at("app_version"),1024)),"Application version incompatible","app_incompatible");
+        if (m.contains("themes")) themes(m["themes"]);
         for(auto k: {
-            "themes","ai_configs","language_packs","icon_packs","skill_packs","languages"
+            "ai_configs","language_packs","icon_packs","skill_packs","languages"
         })if(m.contains(k))  {
             array(m[k],64);
             require(m[k].empty(),std::string("Contribution unavailable in node catalog host: ")+k,"capability_unavailable");

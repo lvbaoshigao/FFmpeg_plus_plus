@@ -2,11 +2,13 @@
 
 #include <QMainWindow>
 #include <QMetaObject>
+#include <QPointer>
 #include <QString>
 
 class QAction;
 class QLabel;
 class QListWidget;
+class QNetworkAccessManager;
 class QStackedWidget;
 class QDockWidget;
 
@@ -18,7 +20,7 @@ class EditorWindow;
 class MainWindow final : public QMainWindow {
     Q_OBJECT
 public:
-    explicit MainWindow(QWidget* parent = nullptr);
+    explicit MainWindow(QWidget* parent = nullptr, QNetworkAccessManager* marketplaceNetwork = nullptr);
     ~MainWindow() override;
     void navigateTo(int index);
     void setPluginsEnabled(bool enabled);
@@ -76,6 +78,7 @@ private:
     bool compactNavigation_ = false;
     bool expandNarrowNavigation_ = false;
     bool pluginsEnabled_ = false;
+    QPointer<QNetworkAccessManager> marketplaceNetwork_;
     QString pluginLocale_;
     bool temporaryQuickMode_ = false;
     bool followCanvasFit_ = true;

@@ -14,6 +14,8 @@ void identifier(const Json&, bool plugin = false);
 void relativePath(const std::string&);
 Json basic(Json);
 Json node(Json);
+// Validate every translation, then resolve the locale as in the v1 contribution host.
+std::string themeName(const Json& name, const std::string& locale);
 void manifest(const Json&, const std::string& appVersion);
 bool versionMatches(const std::string&, const std::string&);
 std::set<std::string> requiredGrants(const Json&);

@@ -539,20 +539,26 @@ crop 的 N 个取样时刻为 D*(i+0.5)/N。每点 seek 后取第一帧，最多
 
 ### 主题预设
 
+Qt 桌面端统一使用[莫奈配色](./contributions.md#qt-莫奈配色)，跨端预设 ID 沿用 `material`。它支持下表中的 `theme_preset`（仅 `material`）、`theme_color`、`theme_color2`、`use_theme_color`、`dark_mode` 和 `canvas_bg`。若使用其他主题字段、壁纸或 Qt 未实现的数据贡献，桌面端会拒绝整个包。普通配色无需声明额外能力。
+
+Qt 只更新声明的设置。只改明暗或画布时，已保存的颜色和开关保持不变。`theme_color` 会自动启用自定义配色，除非同时声明 `use_theme_color: false`。关闭开关会保留颜色，以便之后重新启用。`theme_color2` 控制首页配置卡片的强调色，在 Android 上用作渐变终点。设为 `null` 只会清除次色。预览与应用使用同一套明度计算，窗口、面板、按钮和焦点会从种子色生成不同色阶。桌面端使用 CIELAB 计算色阶，与 Android 系统色板可能略有不同。
+
+在 Qt 中，`canvas_bg: global` 会在应用时将画布背景设为本次选择的界面模式。之后更改界面模式不会联动画布。「恢复默认配色」会清除保存的种子色，恢复启动时读取的系统强调色，保留明暗模式和画布背景。
+
 manifest.themes 的每个对象只接受 kind、schema_version、id、name、values、wallpaper：kind=ffmpegpp.theme，schema_version=1。id 为至多 128 字符稳定标识，匹配 ^[A-Za-z0-9][A-Za-z0-9._:-]*$；name 为至多 128 字符非空字符串或 1–32 项 locale 名称映射，禁止控制符。名称按完整 locale、父标签、en、首项回退。
 
 values 最多 64 项，无 wallpaper 时至少一项；只允许下表，非法颜色、范围或未知键拒绝：
 
 | 字段 | 值 |
 | --- | --- |
-| theme_preset | liquidGlass / frosted / miuix |
+| theme_preset | material / liquidGlass / frosted / miuix |
 | card_material | liquidGlass / transparentLiquidGlass / frosted / solid |
 | use_theme_color、glass_follow_theme、border_enabled、dark_mode、disable_animations、use_dynamic_color、nav_auto_hide、mobile_nav_hide_labels | bool |
 | font_size | 有限数值 12..24 |
 | font_weight_index、font_weight | 整数 0..4；后者为兼容别名，同时给出必须相同 |
 | font_family | 非空、至多 120 字符、无控制符；使用宿主已有字体 |
 | mobile_nav_placement、mobile_bottom_action_side | 前者 auto/bottom/left/right，后者 left/right |
-| theme_color、theme_color2 | #AARRGGBB，AA 必须 FF；theme_color2 可 null 表示取消渐变 |
+| theme_color、theme_color2 | #AARRGGBB，AA 必须 FF。theme_color2 可用 null 清除次色 |
 | border_color | #AARRGGBB |
 | card_style、nav_style、pill_style、menu_style | theme / liquid / blur / gray |
 | glass_effect | liquid / blur / none |
@@ -569,7 +575,7 @@ values 最多 64 项，无 wallpaper 时至少一项；只允许下表，非法�
 ~~~json
 {"kind":"ffmpegpp.theme","schema_version":1,"id":"blue",
  "name":{"zh":"蓝色主题","en":"Blue"},
- "values":{"theme_preset":"frosted","theme_color":"#FF3870B8","font_size":14}}
+ "values":{"theme_preset":"material","theme_color":"#FF3870B8","use_theme_color":true}}
 ~~~
 
 ### 壁纸与移动主题
