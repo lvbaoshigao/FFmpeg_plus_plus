@@ -296,10 +296,27 @@ public:
                 filter->setItemText(index, labels.at(index));
         }
         for (const auto& item : {qMakePair("task_queue_enqueue", qMakePair(QStringLiteral("加入当前源文件"), QStringLiteral("Add current source"))),
-                                 qMakePair("task_queue_start", qMakePair(QStringLiteral("全部开始"), QStringLiteral("Start all"))),
+                                 qMakePair("task_queue_start", qMakePair(QStringLiteral("启动所有"), QStringLiteral("Start all"))),
                                  qMakePair("task_queue_stop", qMakePair(QStringLiteral("全部停止"), QStringLiteral("Stop all"))),
-                                 qMakePair("task_queue_clear", qMakePair(QStringLiteral("清理已结束"), QStringLiteral("Clear finished")))}) {
+                                 qMakePair("task_queue_clear", qMakePair(QStringLiteral("清理已结束"), QStringLiteral("Clear finished"))),
+                                 qMakePair("task_queue_clear_all", qMakePair(QStringLiteral("清空队列"), QStringLiteral("Clear queue")))}) {
             if (auto* button = findChild<QPushButton*>(QLatin1String(item.first))) button->setText(ui(item.second.first, item.second.second));
+        }
+        if (auto* clear = findChild<QPushButton*>("task_queue_clear_all")) {
+            clear->setToolTip(clear->isEnabled()
+                ? ui(QStringLiteral("移除所有任务记录，保留源文件和输出文件。"),
+                     QStringLiteral("Remove all tasks and keep source and output files."))
+                : ui(QStringLiteral("请先停止队列，等待所有任务结束。"),
+                     QStringLiteral("Stop the queue and wait for all tasks to finish first.")));
+        }
+        if (auto* pause = findChild<QPushButton*>("task_queue_pause")) {
+            const bool paused = pause->property("paused").toBool();
+            pause->setText(paused ? ui(QStringLiteral("继续队列"), QStringLiteral("Resume queue"))
+                                  : ui(QStringLiteral("暂停所有"), QStringLiteral("Pause all")));
+            pause->setToolTip(paused
+                ? ui(QStringLiteral("只继续暂停前已启动的任务。"), QStringLiteral("Resume only the batch that was paused."))
+                : ui(QStringLiteral("当前步骤完成后暂停。最后一步完成的任务会正常保存。"),
+                     QStringLiteral("Pause after the current step. Tasks on their last step will finish and save.")));
         }
         table->setHorizontalHeaderLabels({ui(QStringLiteral("任务"), QStringLiteral("Task")),
             ui(QStringLiteral("状态 / 阶段"), QStringLiteral("Status / stage")),
@@ -313,10 +330,22 @@ public:
                                             item->data(Qt::UserRole + 1).toString()));
             item->setToolTip(item->text());
         }
-        if (auto* summary = findChild<QLabel*>("task_queue_summary"))
-            summary->setText(taskQueueSummary(summary->property("taskCount").toInt(),
-                summary->property("visibleCount").toInt(), summary->property("pendingCount").toInt(),
-                summary->property("activeCount").toInt(), summary->property("concurrencyLimit").toInt()));
+        if (auto* summary = findChild<QLabel*>("task_queue_summary")) {
+            if (summary->property("paused").toBool()) {
+                auto text = ui(QStringLiteral("队列已暂停 · 处理中 %1 · 已暂停 %2 · 等待 %3"),
+                               QStringLiteral("Queue paused · running %1 · paused %2 · pending %3"))
+                    .arg(summary->property("finishingSteps").toInt()).arg(summary->property("pausedCount").toInt())
+                    .arg(summary->property("pendingCount").toInt());
+                if (summary->property("finishingSteps").toInt() > 0)
+                    text += ui(QStringLiteral("\n当前步骤完成后暂停。最后一步完成的任务会正常保存。"),
+                               QStringLiteral("\nCurrent steps will finish. Tasks on their last step will save."));
+                summary->setText(text);
+            } else {
+                summary->setText(taskQueueSummary(summary->property("taskCount").toInt(),
+                    summary->property("visibleCount").toInt(), summary->property("pendingCount").toInt(),
+                    summary->property("activeCount").toInt(), summary->property("concurrencyLimit").toInt()));
+            }
+        }
         if (auto* selection = findChild<QLabel*>("task_queue_selection_summary")) {
             const int selected = selection->property("selectedCount").toInt();
             selection->setText(selected == 0
@@ -342,8 +371,8 @@ public:
             : ui(QStringLiteral("没有匹配的任务，请调整搜索或状态筛选。"),
                  QStringLiteral("No tasks match these filters. Adjust the search or status filter.")));
         if (auto* tip = findChild<QLabel*>("task_queue_empty_hint"))
-            tip->setText(ui(QStringLiteral("在项目中将已保存的方案加入队列，再选择“全部开始”。"),
-                            QStringLiteral("Add saved plans from Projects, then choose Start all.")));
+            tip->setText(ui(QStringLiteral("在任务页将已保存的方案加入队列，再选择“启动所有”。"),
+                            QStringLiteral("Add saved plans from Tasks, then choose Start all.")));
     }
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override {
@@ -413,6 +442,7 @@ QString taskStatusKey(TaskStatus status) {
     return {};
 }
 QString taskStageText(const QString& stage) {
+    if (stage == QStringLiteral("paused")) return queueUiText(QStringLiteral("已暂停"), QStringLiteral("Paused"));
     if (stage == QStringLiteral("probe_source")) return queueUiText(QStringLiteral("探测源文件"), QStringLiteral("Probing source file"));
     if (stage == QStringLiteral("probe_duration")) return queueUiText(QStringLiteral("读取媒体时长"), QStringLiteral("Reading media duration"));
     if (stage == QStringLiteral("publish_output")) return queueUiText(QStringLiteral("发布输出文件"), QStringLiteral("Publishing output file"));
@@ -428,6 +458,8 @@ QString taskStageText(const QString& stage) {
 }
 QString taskStatusDisplay(const QString& rawStatus, const QString& stage) {
     const auto status = localize(rawStatus);
+    if (stage == QStringLiteral("paused"))
+        return rawStatus == taskStatusText(TaskStatus::running) ? taskStageText(stage) : status;
     if (stage.isEmpty() || (rawStatus != taskStatusText(TaskStatus::running) && rawStatus != taskStatusText(TaskStatus::cancelling)))
         return status;
     return queueUiText(QStringLiteral("%1 · %2"), QStringLiteral("%1 · %2"))
@@ -454,6 +486,18 @@ struct TaskQueue::Impl {
     std::map<QString,Running> running;
     // Only pending tasks included in a start request can be dispatched.
     std::set<QString> scheduled;
+    bool scheduling = false;
+    bool paused = false;
+    void setPaused(bool value) {
+        paused = value;
+        for (const auto& [id, run] : running) run.state->setPaused(value);
+    }
+    void settleIfIdle() {
+        if (running.empty() && scheduled.empty()) {
+            scheduling = false;
+            paused = false;
+        }
+    }
     TaskSettings settings = loadTaskSettings();
     QString historyPath;
     QString lastError;
@@ -472,6 +516,7 @@ struct TaskQueue::Impl {
         }
         if (!unschedule.isEmpty()) scheduled.erase(unschedule);
         tasks.swap(staged);
+        settleIfIdle();
         emit queue.tasksChanged();
         return true;
     }
@@ -489,7 +534,6 @@ struct TaskQueue::Impl {
         task.finishedAt = now;
         task.error = QStringLiteral("任务已取消");
     }
-    bool scheduling = false;
     bool presentation = true;
     QSystemTrayIcon* tray = nullptr;
     QTimer* progress = nullptr;
@@ -575,7 +619,8 @@ const QVector<QueueTask>& TaskQueue::tasks() const noexcept { return impl_->task
 TaskSettings TaskQueue::settings() const noexcept { return impl_->settings; }
 int TaskQueue::activeCount() const noexcept { return static_cast<int>(impl_->running.size()); }
 int TaskQueue::concurrencyLimit() const noexcept { return effectiveTaskConcurrency(impl_->settings.maxConcurrentTasks); }
-bool TaskQueue::isScheduling() const noexcept { return impl_->scheduling; }
+bool TaskQueue::isScheduling() const noexcept { return impl_->scheduling && !impl_->paused; }
+bool TaskQueue::isPaused() const noexcept { return impl_->paused; }
 QString TaskQueue::lastError() const { return impl_->lastError; }
 QString TaskQueue::historyPath() const { return impl_->historyPath; }
 std::shared_ptr<backend::CAbiBackend> TaskQueue::runtimeBackend() const { return impl_->backend; }
@@ -627,7 +672,19 @@ bool TaskQueue::canStartTask(const QueueTask& task) const {
 void TaskQueue::startAll() {
     QStringList ids;
     for (const auto& task : impl_->tasks) if (canStartTask(task)) ids.push_back(task.id);
+    if (isPaused()) resumeScheduling();
     startTasks(ids);
+}
+void TaskQueue::pauseScheduling() {
+    if (!isScheduling()) return;
+    impl_->setPaused(true);
+    emit tasksChanged();
+}
+void TaskQueue::resumeScheduling() {
+    if (!isPaused()) return;
+    impl_->setPaused(false);
+    schedule();
+    emit tasksChanged();
 }
 void TaskQueue::startTasks(const QStringList& ids) {
     const auto session = impl_->backend ? impl_->backend->sessionGeneration() : 0;
@@ -666,8 +723,9 @@ void TaskQueue::startTasks(const QStringList& ids) {
     emit tasksChanged();
 }
 void TaskQueue::stopAll() {
-    const bool wasScheduling = impl_->scheduling;
+    const bool wasScheduling = impl_->scheduling || impl_->paused;
     impl_->scheduling = false;
+    impl_->paused = false; // cancelRunning wakes paused workers without starting a new step.
     impl_->scheduled.clear();
     // Issued worker cancellations cannot be rolled back. Keep them visible even
     // when saving the pending cancellations fails, and never dispatch more work.
@@ -774,6 +832,7 @@ TaskBatchResult TaskQueue::cancelTasks(const QStringList& requestedIds) {
                 emit message(failure);
             } else {
                 for (const auto& id : stagedIds) impl_->scheduled.erase(id);
+                impl_->settleIfIdle();
                 impl_->tasks.swap(staged);
                 result.succeededIds += stagedIds;
                 emit tasksChanged();
@@ -871,6 +930,7 @@ TaskBatchResult TaskQueue::removeTasks(const QStringList& requestedIds) {
         return result;
     }
     for (const auto& id : eligibleIds) impl_->scheduled.erase(id);
+    impl_->settleIfIdle();
     impl_->tasks.swap(staged);
     result.succeededIds = eligibleIds;
     emit tasksChanged();
@@ -890,8 +950,8 @@ bool TaskQueue::saveHistory(QString* error) {
     return false;
 }
 void TaskQueue::schedule() {
-    if (!impl_->scheduling) return;
-    while (impl_->scheduling && activeCount() < concurrencyLimit() && !impl_->scheduled.empty()) {
+    // A tasksChanged observer may pause this batch synchronously after any dispatch.
+    while (isScheduling() && activeCount() < concurrencyLimit() && !impl_->scheduled.empty()) {
         auto task = std::find_if(impl_->tasks.begin(), impl_->tasks.end(), [this](const auto& t) {
             return t.status == TaskStatus::pending && impl_->scheduled.contains(t.id);
         });
@@ -911,6 +971,7 @@ void TaskQueue::schedule() {
             if (result.terminal) impl_->running.erase(run);
             else { run->second.uncertain=true; run->second.watcher=nullptr;
                 run->second.session=impl_->backend ? impl_->backend->sessionGeneration() : 0; impl_->scheduling=false; }
+            impl_->settleIfIdle();
             auto task=std::find_if(impl_->tasks.begin(),impl_->tasks.end(),[&](const auto& t){return t.id==id;});
             if (task!=impl_->tasks.end()) {
                 task->status = !result.terminal ? TaskStatus::uncertain
@@ -933,7 +994,7 @@ void TaskQueue::schedule() {
         watcher->setFuture(QtConcurrent::run(&task_detail::workerPool(),[plan,runId,sharedBackend,state]{return task_detail::executeTask(plan,runId,sharedBackend,state);}));
         saveHistory(); emit tasksChanged();
     }
-    if (impl_->running.empty() && impl_->scheduled.empty()) impl_->scheduling = false;
+    impl_->settleIfIdle();
 }
 void TaskQueue::setSystemNotificationPresentationEnabled(bool enabled) { impl_->presentation=enabled; if (!enabled && impl_->tray) impl_->tray->hide(); }
 bool TaskQueue::systemNotificationAvailable() { return QSystemTrayIcon::isSystemTrayAvailable() && QSystemTrayIcon::supportsMessages(); }
@@ -996,10 +1057,12 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
     enqueue->setIcon(theme::icon(theme::Icon::Plus));
     auto* stop = button(QStringLiteral("全部停止"), QStringLiteral("task_queue_stop"));
     stop->setIcon(theme::icon(theme::Icon::Stop));
-    auto* start = button(QStringLiteral("全部开始"), QStringLiteral("task_queue_start"));
+    auto* pause = button(QStringLiteral("暂停所有"), QStringLiteral("task_queue_pause"));
+    pause->setIcon(theme::icon(theme::Icon::Pause));
+    auto* start = button(QStringLiteral("启动所有"), QStringLiteral("task_queue_start"));
     start->setProperty("role", QStringLiteral("primary"));
     start->setIcon(theme::primaryIcon(theme::Icon::Play));
-    layout->addWidget(queueBar(content, {heading}, {enqueue, stop, start}));
+    layout->addWidget(queueBar(content, {heading, enqueue}, {stop, pause, start}));
 
     auto* filters = new QHBoxLayout;
     auto* search = new QLineEdit(content);
@@ -1024,6 +1087,9 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
     summaryRow->addWidget(summary, 1);
     auto* clear = button(QStringLiteral("清理已结束"), QStringLiteral("task_queue_clear"));
     summaryRow->addWidget(clear);
+    auto* clearAll = button(QStringLiteral("清空队列"), QStringLiteral("task_queue_clear_all"));
+    clearAll->setIcon(theme::icon(theme::Icon::Trash));
+    summaryRow->addWidget(clearAll);
     layout->addLayout(summaryRow);
 
     auto* table = new QTableWidget(0, 5, content);
@@ -1123,6 +1189,10 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
         return !output.exists() && !output.isSymLink();
     };
     const auto canRemove = [](const QueueTask& task) { return !live(task.status); };
+    const auto canClearAll = [queue, canRemove] {
+        return queue && !queue->tasks().isEmpty() && !queue->isScheduling() && !queue->isPaused() &&
+               queue->activeCount() == 0 && std::ranges::all_of(queue->tasks(), canRemove);
+    };
 
     const auto updateSelection = [=] {
         const auto ids = selectedIds();
@@ -1130,7 +1200,7 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
         const auto retryable = selectedMatching(canRetry);
         const auto removable = selectedMatching(canRemove);
         const auto* output = selectedOutput(ids);
-        const int startCount = static_cast<int>(selectedMatching(canStart).size());
+        const int startCount = queue && !queue->isPaused() ? static_cast<int>(selectedMatching(canStart).size()) : 0;
         const int selectedCount = static_cast<int>(ids.size());
         const int cancelCount = static_cast<int>(cancellable.size());
         const int retryCount = static_cast<int>(retryable.size());
@@ -1168,10 +1238,16 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
         const bool hasTasks = !queue->tasks().isEmpty();
         int row = 0;
         int pending = 0;
+        int paused = 0;
+        int finishingSteps = 0;
         int visible = 0;
         table->setRowCount(static_cast<int>(queue->tasks().size()));
         for (const auto& task : queue->tasks()) {
             if (task.status == TaskStatus::pending) ++pending;
+            if (task.status == TaskStatus::running && queue->isPaused()) {
+                if (task.activeStage == QStringLiteral("paused")) ++paused;
+                else ++finishingSteps;
+            }
             const auto rawStatus = taskStatusText(task.status);
             const auto stageLabel = taskStageText(task.activeStage);
             const QString searchable = QStringList {task.id, task.plan.label, taskStatusKey(task.status), rawStatus,
@@ -1207,6 +1283,8 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
         artwork->setVisible(!hasTasks);
         hint->setVisible(!hasTasks);
         clear->setVisible(hasTasks);
+        clearAll->setVisible(hasTasks);
+        clearAll->setEnabled(canClearAll());
         stop->setVisible(hasTasks);
         selectionSummary->setVisible(visible > 0);
         selectedActions->setVisible(visible > 0);
@@ -1216,14 +1294,24 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
         summary->setProperty("pendingCount", pending);
         summary->setProperty("activeCount", queue->activeCount());
         summary->setProperty("concurrencyLimit", queue->concurrencyLimit());
+        summary->setProperty("paused", queue->isPaused());
+        summary->setProperty("pausedCount", paused);
+        summary->setProperty("finishingSteps", finishingSteps);
         clear->setEnabled(std::ranges::any_of(queue->tasks(), [](const auto& task) { return finished(task.status); }));
-        start->setEnabled(std::ranges::any_of(queue->tasks(), canStart));
-        stop->setEnabled(queue->activeCount() > 0 || (queue->isScheduling() && pending > 0));
+        start->setEnabled(queue->isPaused() || std::ranges::any_of(queue->tasks(), canStart));
+        pause->setEnabled(queue->isScheduling() || queue->isPaused());
+        if (pause->property("paused").toBool() != queue->isPaused()) {
+            pause->setProperty("paused", queue->isPaused());
+            pause->setIcon(theme::icon(queue->isPaused() ? theme::Icon::Play : theme::Icon::Pause));
+        }
+        stop->setEnabled(queue->activeCount() > 0 || ((queue->isScheduling() || queue->isPaused()) && pending > 0));
     };
     const auto confirm = [page](const QString& title, const QString& body) {
         QMessageBox box(QMessageBox::Question, title, body, QMessageBox::Yes | QMessageBox::Cancel, page);
         box.setDefaultButton(QMessageBox::Cancel);
         box.setEscapeButton(QMessageBox::Cancel);
+        box.button(QMessageBox::Yes)->setText(queueUiText(QStringLiteral("确认"), QStringLiteral("Confirm")));
+        box.button(QMessageBox::Cancel)->setText(queueUiText(QStringLiteral("取消"), QStringLiteral("Cancel")));
         return box.exec() == QMessageBox::Yes;
     };
     const auto reportBatch = [status](const QString& operation, int succeeded, int skipped, int failed, const QString& detail) {
@@ -1243,21 +1331,39 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
         QObject::connect(queue, &TaskQueue::message, status, [status](const QString& text) { queueMessage(status, text); });
         QObject::connect(queue, &QObject::destroyed, page, [=] { page->setEnabled(false); });
         QObject::connect(start, &QPushButton::clicked, queue, &TaskQueue::startAll);
+        QObject::connect(pause, &QPushButton::clicked, queue, [queue] {
+            if (queue->isPaused()) queue->resumeScheduling();
+            else queue->pauseScheduling();
+        });
         QObject::connect(startSelected, &QPushButton::clicked, page, [=] { queue->startTasks(selectedIds()); });
         QObject::connect(stop, &QPushButton::clicked, queue, &TaskQueue::stopAll);
-        QObject::connect(clear, &QPushButton::clicked, page, [=] {
+        const auto clearTasks = [=](bool all) {
+            if (all && !canClearAll()) return;
+            // Confirm a snapshot of the queue, independent of table filters. Tasks
+            // added while the dialog is open must not be part of this deletion.
             QStringList ids;
-            for (const auto& task : queue->tasks()) if (finished(task.status)) ids.push_back(task.id);
+            for (const auto& task : queue->tasks()) if (all || finished(task.status)) ids.push_back(task.id);
             if (ids.isEmpty()) return;
-            const auto question = queueUiText(QStringLiteral("将移除 %1 项已结束任务，此操作不可撤销。是否继续？"),
-                                              QStringLiteral("Remove %1 finished tasks? This cannot be undone."))
-                .arg(static_cast<int>(ids.size()));
-            if (!confirm(queueUiText(QStringLiteral("确认清理队列"), QStringLiteral("Confirm queue cleanup")), question)) return;
+            const auto question = all
+                ? queueUiText(QStringLiteral("将移除全部 %1 项任务，包括尚未开始和被筛选隐藏的任务。源文件和输出文件会保留。此操作不可撤销，是否继续？"),
+                              QStringLiteral("Remove all %1 tasks, including pending and filtered-out tasks? Source and output files will be kept. This cannot be undone."))
+                : queueUiText(QStringLiteral("将移除 %1 项已结束任务，此操作不可撤销。是否继续？"),
+                              QStringLiteral("Remove %1 finished tasks? This cannot be undone."));
+            const auto operation = all ? queueUiText(QStringLiteral("清空队列"), QStringLiteral("Clear queue"))
+                                       : queueUiText(QStringLiteral("清理已结束"), QStringLiteral("Clear finished"));
+            const QPointer<TaskQueue> guard(queue);
+            if (!confirm(operation, question.arg(ids.size())) || !guard) return;
+            if (all && !canClearAll()) {
+                queueMessage(status, queueUiText(QStringLiteral("队列状态已改变，未清空任务。"),
+                                                 QStringLiteral("Queue state changed. No tasks were removed.")));
+                return;
+            }
             const auto result = queue->removeTasks(ids);
-            reportBatch(queueUiText(QStringLiteral("清理已结束"), QStringLiteral("Clear finished")),
-                        static_cast<int>(result.succeededIds.size()), static_cast<int>(result.skippedIds.size()),
+            reportBatch(operation, static_cast<int>(result.succeededIds.size()), static_cast<int>(result.skippedIds.size()),
                         static_cast<int>(result.failedIds.size()), result.error);
-        });
+        };
+        QObject::connect(clear, &QPushButton::clicked, page, [clearTasks] { clearTasks(false); });
+        QObject::connect(clearAll, &QPushButton::clicked, page, [clearTasks] { clearTasks(true); });
         page->setupEnqueue(enqueue, queue, editor, status);
 
         QObject::connect(cancel, &QPushButton::clicked, page, [=] {
@@ -1317,6 +1423,7 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
         selectedActions->hide();
         summary->hide();
         clear->hide();
+        clearAll->hide();
         stop->hide();
         page->setEnabled(false);
     }

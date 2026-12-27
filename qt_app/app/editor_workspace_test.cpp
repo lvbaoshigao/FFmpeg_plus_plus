@@ -88,8 +88,11 @@ private slots:
         e->canvas()->centerOn({100000,-100000});e->newDocument();
         for(const auto& node:e->commands()->graph().nodes)QVERIFY(e->canvas()->visibleWorldRect().contains(e->canvas()->nodeRect(QString::fromStdString(node.id))));
         const auto viewport = e->canvas()->viewport();
+        auto* sidebar = w.findChild<QAction*>("shell_show_sidebar");
+        QVERIFY(sidebar && !sidebar->isChecked());
+        sidebar->trigger();
         auto* nav = w.findChild<QListWidget*>("main_navigation");
-        QVERIFY(nav && rowForRoute(nav, 1) >= 0 && rowForRoute(nav, 4) >= 0);
+        QVERIFY(nav && nav->isVisible() && rowForRoute(nav, 1) >= 0 && rowForRoute(nav, 4) >= 0);
         nav->setCurrentRow(rowForRoute(nav, 1));
         nav->setCurrentRow(rowForRoute(nav, 4));
         QCOMPARE(e->canvas()->viewport().offset,viewport.offset);QCOMPARE(e->canvas()->zoom(),viewport.scale);
@@ -113,7 +116,13 @@ private slots:
         w.show();
         auto* nav = w.findChild<QListWidget*>("main_navigation");
         auto* editorWindow = w.editorWindow();
-        QVERIFY(nav && nav->currentItem() && editorWindow);
+        QVERIFY(nav && !nav->currentItem() && !nav->isVisible() && editorWindow);
+        auto* tasks = w.findChild<QPushButton*>("home_tasks");
+        auto* sidebar = w.findChild<QAction*>("shell_show_sidebar");
+        QVERIFY(tasks && tasks->isVisible() && sidebar && !sidebar->isChecked());
+        tasks->click();
+        sidebar->trigger();
+        QVERIFY(nav->isVisible() && nav->currentItem());
         QCOMPARE(nav->currentItem()->data(Qt::UserRole).toInt(), 0);
         QVERIFY(!editorWindow->isVisible());
         const auto graph = w.editor()->commands()->graph().toJson();
@@ -1612,6 +1621,7 @@ private slots:
         app::MainWindow w;
         w.resize(width, 900);
         w.show();
+        w.navigateTo(2);
         QTest::qWait(20);
         auto* e = w.editor();
         auto* status = w.statusBar();

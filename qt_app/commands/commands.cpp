@@ -1,5 +1,7 @@
 #include "commands.hpp"
 
+#include <QRectF>
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -27,11 +29,6 @@ QSet<QString> selectableNodeIds(const model::PipelineGraph& graph) {
     return result;
 }
 
-bool isHorizontal(GraphCommandStack::Alignment alignment) {
-    return alignment == GraphCommandStack::Alignment::left ||
-           alignment == GraphCommandStack::Alignment::right ||
-           alignment == GraphCommandStack::Alignment::horizontalCenter;
-}
 } // namespace
 
 GraphCommandStack::GraphCommandStack(QObject* parent) : QObject(parent) {
@@ -60,8 +57,7 @@ void GraphCommandStack::setGraph(const model::PipelineGraph& graph, bool clearHi
         description_ = std::move(description);
         undo_.clear();
         redo_.clear();
-        clipboardNodes_.clear();
-        clipboardConnections_.clear();
+        clipboard_ = {};
         pasteRound_ = 0;
     }
     selection_.intersect(selectableNodeIds(graph_));
@@ -131,53 +127,53 @@ bool GraphCommandStack::restoreSnapshot(SnapshotStack& source, SnapshotStack& de
     return true;
 }
 
-bool GraphCommandStack::copySelection() {
-    if (selection_.isEmpty()) return false;
-    clipboardNodes_.clear();
-    clipboardConnections_.clear();
-
+GraphCommandStack::SelectionSnapshot GraphCommandStack::snapshotSelection() const {
+    SelectionSnapshot snapshot;
     for (const auto& node : graph_.nodes) {
-        if (selection_.contains(qString(node.id))) clipboardNodes_.push_back(node.deepCopy());
-    }
-    if (clipboardNodes_.empty()) {
-        pasteRound_ = 0;
-        refreshActions();
-        return false;
+        if (selection_.contains(qString(node.id))) snapshot.nodes.push_back(node.deepCopy());
     }
     for (const auto& edge : graph_.connections) {
-        if (selection_.contains(qString(edge.fromNodeId)) &&
-            selection_.contains(qString(edge.toNodeId))) {
-            clipboardConnections_.push_back(edge.deepCopy());
-        }
+        if (selection_.contains(qString(edge.fromNodeId)) && selection_.contains(qString(edge.toNodeId)))
+            snapshot.connections.push_back(edge.deepCopy());
     }
+    return snapshot;
+}
+
+bool GraphCommandStack::copySelection() {
+    if (selection_.isEmpty()) return false;
+    clipboard_ = snapshotSelection();
     pasteRound_ = 0;
     refreshActions();
     return true;
 }
 
 bool GraphCommandStack::pasteSelection(std::optional<QPointF> targetTopLeft) {
-    if (readOnly_ || clipboardNodes_.empty()) return false;
-
-    double minX = clipboardNodes_.front().x;
-    double minY = clipboardNodes_.front().y;
-    for (const auto& node : clipboardNodes_) {
-        minX = std::min(minX, node.x);
-        minY = std::min(minY, node.y);
-    }
-
-    QPointF delta;
+    if (readOnly_ || clipboard_.nodes.empty()) return false;
     if (targetTopLeft) {
-        delta = *targetTopLeft - QPointF(minX, minY);
-    } else {
-        ++pasteRound_;
-        delta = QPointF(40.0 * pasteRound_, 40.0 * pasteRound_);
+        double minX = clipboard_.nodes.front().x;
+        double minY = clipboard_.nodes.front().y;
+        for (const auto& node : clipboard_.nodes) {
+            minX = std::min(minX, node.x);
+            minY = std::min(minY, node.y);
+        }
+        return insertCopies(clipboard_, *targetTopLeft - QPointF(minX, minY));
     }
+    ++pasteRound_;
+    return insertCopies(clipboard_, QPointF(40.0 * pasteRound_, 40.0 * pasteRound_));
+}
 
+bool GraphCommandStack::duplicateSelection() {
+    if (readOnly_ || selection_.isEmpty()) return false;
+    // Duplicate moves one grid step without replacing the clipboard or advancing its paste offset.
+    return insertCopies(snapshotSelection(), QPointF(40.0, 40.0));
+}
+
+bool GraphCommandStack::insertCopies(const SelectionSnapshot& snapshot, QPointF delta) {
     QSet<QString> usedNodeIds = graphNodeIds(graph_);
     QMap<QString, QString> idMap;
     std::vector<model::PipelineNode> newNodes;
-    newNodes.reserve(clipboardNodes_.size());
-    for (const auto& source : clipboardNodes_) {
+    newNodes.reserve(snapshot.nodes.size());
+    for (const auto& source : snapshot.nodes) {
         auto clone = source.copy();
         while (usedNodeIds.contains(qString(clone.id))) clone = source.copy();
         clone.x += delta.x();
@@ -190,8 +186,8 @@ bool GraphCommandStack::pasteSelection(std::optional<QPointF> targetTopLeft) {
     QSet<QString> usedConnectionIds;
     for (const auto& edge : graph_.connections) usedConnectionIds.insert(qString(edge.id));
     std::vector<model::Connection> newConnections;
-    newConnections.reserve(clipboardConnections_.size());
-    for (const auto& edge : clipboardConnections_) {
+    newConnections.reserve(snapshot.connections.size());
+    for (const auto& edge : snapshot.connections) {
         const auto from = idMap.value(qString(edge.fromNodeId));
         const auto to = idMap.value(qString(edge.toNodeId));
         if (from.isEmpty() || to.isEmpty()) continue;
@@ -228,6 +224,8 @@ bool GraphCommandStack::deleteSelection() {
         std::erase_if(graph.connections, [&](const model::Connection& edge) {
             return deleted.contains(qString(edge.fromNodeId)) || deleted.contains(qString(edge.toNodeId));
         });
+        // The old membership still identifies which blocks were affected.
+        refitBlocks(graph, deleted, {});
         for (auto& block : graph.logicBlocks) {
             if (const auto selections = block.params.find("selections"); selections != block.params.end() && selections->is_array()) {
                 auto& values = *selections;
@@ -239,29 +237,9 @@ bool GraphCommandStack::deleteSelection() {
                 }
                 values = std::move(kept);
             }
-            const auto removed = std::erase_if(block.childNodeIds, [&](const std::string& child) {
+            std::erase_if(block.childNodeIds, [&](const std::string& child) {
                 return deleted.contains(qString(child));
             });
-            if (removed == 0 || block.childNodeIds.empty()) continue;
-            double left = std::numeric_limits<double>::infinity();
-            double top = std::numeric_limits<double>::infinity();
-            double right = -std::numeric_limits<double>::infinity();
-            double bottom = -std::numeric_limits<double>::infinity();
-            for (const auto& node : graph.nodes) {
-                if (std::find(block.childNodeIds.begin(), block.childNodeIds.end(), node.id) == block.childNodeIds.end()) continue;
-                const auto size = nodeSize(node, {});
-                left = std::min(left, node.x);
-                top = std::min(top, node.y);
-                right = std::max(right, node.x + size.width());
-                bottom = std::max(bottom, node.y + size.height());
-            }
-            if (!std::isfinite(left) || !std::isfinite(top)) continue;
-            constexpr double padding = 20.0;
-            constexpr double header = 20.0;
-            block.x = left - padding;
-            block.y = top - padding - header;
-            block.width = right - left + 2 * padding;
-            block.height = bottom - top + 2 * padding + header;
         }
         std::erase_if(graph.logicBlocks, [](const model::LogicBlock& block) {
             return block.childNodeIds.empty();
@@ -289,6 +267,50 @@ QSizeF GraphCommandStack::nodeSize(const model::PipelineNode& node,
     return QSizeF(width, 68.0);
 }
 
+void GraphCommandStack::refitBlocks(model::PipelineGraph& graph, const QSet<QString>& affected,
+                                    const QMap<QString, QSizeF>& sizes) const {
+    if (affected.isEmpty() || graph.logicBlocks.empty()) return;
+    QHash<QString, QRectF> rects;
+    rects.reserve(graph.nodes.size());
+    for (const auto& node : graph.nodes)
+        rects.insert(qString(node.id), QRectF(QPointF(node.x, node.y), nodeSize(node, sizes)));
+    for (auto& block : graph.logicBlocks) {
+        bool changed = false;
+        QRectF bounds;
+        for (const auto& child : block.childNodeIds) {
+            const auto id = qString(child);
+            changed = changed || affected.contains(id);
+            // Deleted members have no rectangle and do not affect the union.
+            bounds = bounds.united(rects.value(id));
+        }
+        if (!changed || bounds.isEmpty()) continue;
+        bounds.adjust(-20, -40, 20, 20); // Include the block header above the nodes.
+        block.x = bounds.x();
+        block.y = bounds.y();
+        block.width = bounds.width();
+        block.height = bounds.height();
+    }
+}
+
+bool GraphCommandStack::moveNodes(const QMap<QString, QPointF>& positions,
+                                  const QMap<QString, QSizeF>& nodeSizes) {
+    if (positions.isEmpty()) return false;
+    for (const auto& point : positions)
+        if (!std::isfinite(point.x()) || !std::isfinite(point.y())) return false;
+    return edit([&](model::PipelineGraph& graph) {
+        QSet<QString> moved;
+        for (auto& node : graph.nodes) {
+            const auto id = qString(node.id);
+            const auto position = positions.constFind(id);
+            if (position == positions.cend() || (node.x == position->x() && node.y == position->y())) continue;
+            node.x = position->x();
+            node.y = position->y();
+            moved.insert(id);
+        }
+        refitBlocks(graph, moved, nodeSizes);
+    });
+}
+
 bool GraphCommandStack::alignSelection(Alignment alignment,
                                        const QMap<QString, QSizeF>& nodeSizes) {
     std::vector<model::PipelineNode*> nodes;
@@ -311,27 +333,21 @@ bool GraphCommandStack::alignSelection(Alignment alignment,
     const double centerX = (left + right) / 2.0;
     const double centerY = (top + bottom) / 2.0;
 
-    return edit([&](model::PipelineGraph& graph) {
-        for (auto& node : graph.nodes) {
-            if (!selection_.contains(qString(node.id))) continue;
-            const auto size = nodeSize(node, nodeSizes);
-            if (isHorizontal(alignment)) {
-                switch (alignment) {
-                case Alignment::left: node.x = left; break;
-                case Alignment::right: node.x = right - size.width(); break;
-                case Alignment::horizontalCenter: node.x = centerX - size.width() / 2.0; break;
-                default: break;
-                }
-            } else {
-                switch (alignment) {
-                case Alignment::top: node.y = top; break;
-                case Alignment::bottom: node.y = bottom - size.height(); break;
-                case Alignment::verticalCenter: node.y = centerY - size.height() / 2.0; break;
-                default: break;
-                }
-            }
+    QMap<QString, QPointF> positions;
+    for (const auto* node : nodes) {
+        const auto size = nodeSize(*node, nodeSizes);
+        QPointF point(node->x, node->y);
+        switch (alignment) {
+        case Alignment::left: point.setX(left); break;
+        case Alignment::right: point.setX(right - size.width()); break;
+        case Alignment::horizontalCenter: point.setX(centerX - size.width() / 2.0); break;
+        case Alignment::top: point.setY(top); break;
+        case Alignment::bottom: point.setY(bottom - size.height()); break;
+        case Alignment::verticalCenter: point.setY(centerY - size.height() / 2.0); break;
         }
-    });
+        positions.insert(qString(node->id), point);
+    }
+    return moveNodes(positions, nodeSizes);
 }
 
 bool GraphCommandStack::distributeSelection(Distribution direction,
@@ -356,25 +372,16 @@ bool GraphCommandStack::distributeSelection(Distribution direction,
         used += horizontal ? size.width() : size.height();
     }
     const double gap = (end - start - used) / static_cast<double>(nodes.size() - 1);
-    const QMap<QString, double> positions = [&] {
-        QMap<QString, double> result;
-        double cursor = start;
-        for (const auto* node : nodes) {
-            result.insert(qString(node->id), cursor);
-            const auto size = nodeSize(*node, nodeSizes);
-            cursor += (horizontal ? size.width() : size.height()) + gap;
-        }
-        return result;
-    }();
-
-    return edit([&](model::PipelineGraph& graph) {
-        for (auto& node : graph.nodes) {
-            const auto id = qString(node.id);
-            if (!positions.contains(id)) continue;
-            if (horizontal) node.x = positions.value(id);
-            else node.y = positions.value(id);
-        }
-    });
+    QMap<QString, QPointF> positions;
+    double cursor = start;
+    // Keep both anchors exact, even with fractional sizes and gaps.
+    for (std::size_t i = 0; i + 1 < nodes.size(); ++i) {
+        const auto* node = nodes[i];
+        if (i > 0) positions.insert(qString(node->id), horizontal ? QPointF(cursor, node->y) : QPointF(node->x, cursor));
+        const auto size = nodeSize(*node, nodeSizes);
+        cursor += (horizontal ? size.width() : size.height()) + gap;
+    }
+    return moveNodes(positions, nodeSizes);
 }
 
 QVector<QStringList> GraphCommandStack::calculateLayoutLayers() const {
@@ -429,8 +436,11 @@ QVector<QStringList> GraphCommandStack::layoutLayers() const { return calculateL
 QVector<QStringList> GraphCommandStack::autoLayout(QPointF spawnCenter,
                                                     const QMap<QString, QSizeF>& nodeSizes) {
     const auto layers = calculateLayoutLayers();
-    if (layers.isEmpty()) return layers;
+    if (layers.isEmpty() || readOnly_) return layers;
 
+    QHash<QString, double> heights;
+    heights.reserve(graph_.nodes.size());
+    for (const auto& node : graph_.nodes) heights.insert(qString(node.id), nodeSize(node, nodeSizes).height());
     QMap<QString, QPointF> positions;
     // Matches the canvas's 40px grid unit (see canvas::CanvasView::gridStep) so an
     // auto-arranged graph lines up cleanly with the grid instead of landing between lines.
@@ -442,68 +452,85 @@ QVector<QStringList> GraphCommandStack::autoLayout(QPointF spawnCenter,
     for (qsizetype column = 0; column < layers.size(); ++column) {
         const auto& layer = layers.at(column);
         double layerHeight = 0.0;
-        for (const auto& id : layer) {
-            auto it = std::find_if(graph_.nodes.begin(), graph_.nodes.end(), [&](const auto& node) {
-                return qString(node.id) == id;
-            });
-            if (it != graph_.nodes.end()) layerHeight += nodeSize(*it, nodeSizes).height();
-        }
+        for (const auto& id : layer) layerHeight += heights.value(id);
         double y = spawnCenter.y() - (layerHeight + static_cast<double>(layer.size()) * gapY) / 2.0;
         for (const auto& id : layer) {
-            auto it = std::find_if(graph_.nodes.begin(), graph_.nodes.end(), [&](const auto& node) {
-                return qString(node.id) == id;
-            });
-            if (it == graph_.nodes.end()) continue;
             positions.insert(id, QPointF(snap(startX + static_cast<double>(column) * gapX), snap(y)));
-            y += nodeSize(*it, nodeSizes).height() + gapY;
+            y += heights.value(id) + gapY;
         }
     }
-
-    (void)edit([&](model::PipelineGraph& graph) {
-        for (auto& node : graph.nodes) {
-            const auto id = qString(node.id);
-            if (!positions.contains(id)) continue;
-            const auto point = positions.value(id);
-            node.x = point.x();
-            node.y = point.y();
-        }
-    });
+    moveNodes(positions, nodeSizes);
     emit fitRequested();
     return layers;
 }
 
-void GraphCommandStack::createActions() {
-    const auto add = [this](const QString& id, const QString& label, const QStringList& shortcuts) {
-        auto* item = new QAction(label, this);
-        item->setObjectName(id);
-        item->setShortcutContext(Qt::WidgetShortcut);
-        QList<QKeySequence> keys;
-        for (const auto& key : shortcuts) keys.push_back(QKeySequence(key));
-        item->setShortcuts(keys);
-        actions_.insert(id, item);
-        return item;
+namespace {
+struct CanvasCommand {
+    QString id;
+    QString label;
+    QList<QKeySequence> defaults;
+};
+
+// Menus, the settings page and live canvas actions all use the same definitions.
+const QList<CanvasCommand>& canvasCommands() {
+    static const QList<CanvasCommand> commands{
+        {QStringLiteral("selectAll"), QStringLiteral("全选"), {QKeySequence("Ctrl+A")}},
+        {QStringLiteral("deselect"), QStringLiteral("取消选择"), {QKeySequence("Ctrl+Shift+A")}},
+        {QStringLiteral("copy"), QStringLiteral("复制"), {QKeySequence("Ctrl+C")}},
+        {QStringLiteral("paste"), QStringLiteral("粘贴"), {QKeySequence("Ctrl+V")}},
+        {QStringLiteral("duplicate"), QStringLiteral("创建副本"), {QKeySequence("Ctrl+D")}},
+        {QStringLiteral("delete"), QStringLiteral("删除"), {QKeySequence("Delete")}},
+        {QStringLiteral("undo"), QStringLiteral("撤销"), {QKeySequence("Ctrl+Z")}},
+        {QStringLiteral("redo"), QStringLiteral("重做"), {QKeySequence("Ctrl+Shift+Z"), QKeySequence("Ctrl+Y")}},
+        {QStringLiteral("fit"), QStringLiteral("适应画布"), {QKeySequence("Ctrl+0")}},
+        {QStringLiteral("hideLogic"), QStringLiteral("隐藏逻辑部分"), {}},
+        {QStringLiteral("probeMode"), QStringLiteral("端口探测"), {}},
+        {QStringLiteral("align_left"), QStringLiteral("左对齐"), {QKeySequence("Alt+Left")}},
+        {QStringLiteral("align_hcenter"), QStringLiteral("水平居中"), {}},
+        {QStringLiteral("align_right"), QStringLiteral("右对齐"), {QKeySequence("Alt+Right")}},
+        {QStringLiteral("align_top"), QStringLiteral("顶对齐"), {QKeySequence("Alt+Up")}},
+        {QStringLiteral("align_vcenter"), QStringLiteral("垂直居中"), {}},
+        {QStringLiteral("align_bottom"), QStringLiteral("底对齐"), {QKeySequence("Alt+Down")}},
+        {QStringLiteral("distribute_h"), QStringLiteral("水平分布"), {QKeySequence("Alt+Shift+H")}},
+        {QStringLiteral("distribute_v"), QStringLiteral("垂直分布"), {QKeySequence("Alt+Shift+V")}},
+        {QStringLiteral("auto_layout"), QStringLiteral("自动布局"), {QKeySequence("Ctrl+L")}},
     };
+    return commands;
+}
+} // namespace
 
-    // Qt maps ControlModifier to the Command key on macOS. Keep exact combinations
-    // so additional Shift/Alt/Meta modifiers cannot trigger graph edits.
-    auto* selectAllAction = add(QStringLiteral("selectAll"), QStringLiteral("全选"), {QStringLiteral("Ctrl+A")});
-    auto* copyAction = add(QStringLiteral("copy"), QStringLiteral("复制"), {QStringLiteral("Ctrl+C")});
-    auto* pasteAction = add(QStringLiteral("paste"), QStringLiteral("粘贴"), {QStringLiteral("Ctrl+V")});
-    auto* deleteAction = add(QStringLiteral("delete"), QStringLiteral("删除"), {QStringLiteral("Delete")});
-    auto* undoAction = add(QStringLiteral("undo"), QStringLiteral("撤销"), {QStringLiteral("Ctrl+Z")});
-    auto* redoAction = add(QStringLiteral("redo"), QStringLiteral("重做"), {QStringLiteral("Ctrl+Shift+Z"), QStringLiteral("Ctrl+Y")});
-    auto* fitAction = add(QStringLiteral("fit"), QStringLiteral("适应画布"), {QStringLiteral("F")});
-    auto* hideLogicAction = add(QStringLiteral("hideLogic"), QStringLiteral("隐藏逻辑部分"), {});
-    hideLogicAction->setCheckable(true);
-    add(QStringLiteral("probeMode"), QStringLiteral("端口探测"), {})->setCheckable(true);
-
-    connect(selectAllAction, &QAction::triggered, this, &GraphCommandStack::selectAll);
-    connect(copyAction, &QAction::triggered, this, [this] { copySelection(); });
-    connect(pasteAction, &QAction::triggered, this, [this] { pasteSelection(); });
-    connect(deleteAction, &QAction::triggered, this, [this] { deleteSelection(); });
-    connect(undoAction, &QAction::triggered, this, [this] { undo(); });
-    connect(redoAction, &QAction::triggered, this, [this] { redo(); });
-    connect(fitAction, &QAction::triggered, this, &GraphCommandStack::fitRequested);
+void GraphCommandStack::createActions() {
+    for (const auto& command : canvasCommands()) {
+        auto* item = new QAction(command.label, this);
+        item->setObjectName(command.id);
+        item->setShortcutContext(Qt::WidgetShortcut);
+        item->setShortcuts(command.defaults);
+        actions_.insert(command.id, item);
+    }
+    action(QStringLiteral("hideLogic"))->setCheckable(true);
+    action(QStringLiteral("probeMode"))->setCheckable(true);
+    action(QStringLiteral("duplicate"))->setAutoRepeat(false);
+    connect(action(QStringLiteral("selectAll")), &QAction::triggered, this, &GraphCommandStack::selectAll);
+    connect(action(QStringLiteral("deselect")), &QAction::triggered, this, [this] { setSelection({}); });
+    connect(action(QStringLiteral("copy")), &QAction::triggered, this, [this] { copySelection(); });
+    connect(action(QStringLiteral("paste")), &QAction::triggered, this, [this] { pasteSelection(); });
+    connect(action(QStringLiteral("duplicate")), &QAction::triggered, this, [this] { duplicateSelection(); });
+    connect(action(QStringLiteral("delete")), &QAction::triggered, this, [this] { deleteSelection(); });
+    connect(action(QStringLiteral("undo")), &QAction::triggered, this, [this] { undo(); });
+    connect(action(QStringLiteral("redo")), &QAction::triggered, this, [this] { redo(); });
+    connect(action(QStringLiteral("fit")), &QAction::triggered, this, &GraphCommandStack::fitRequested);
+    const auto align = [this](const QString& id, Alignment direction) {
+        connect(action(id), &QAction::triggered, this, [this, direction] { alignSelection(direction); });
+    };
+    align(QStringLiteral("align_left"), Alignment::left);
+    align(QStringLiteral("align_hcenter"), Alignment::horizontalCenter);
+    align(QStringLiteral("align_right"), Alignment::right);
+    align(QStringLiteral("align_top"), Alignment::top);
+    align(QStringLiteral("align_vcenter"), Alignment::verticalCenter);
+    align(QStringLiteral("align_bottom"), Alignment::bottom);
+    connect(action(QStringLiteral("distribute_h")), &QAction::triggered, this, [this] { distributeSelection(Distribution::horizontal); });
+    connect(action(QStringLiteral("distribute_v")), &QAction::triggered, this, [this] { distributeSelection(Distribution::vertical); });
+    connect(action(QStringLiteral("auto_layout")), &QAction::triggered, this, [this] { autoLayout(); });
     refreshActions();
 }
 
@@ -511,26 +538,20 @@ QAction* GraphCommandStack::action(const QString& name) const { return actions_.
 
 QList<QAction*> GraphCommandStack::actions() const {
     QList<QAction*> result;
-    for (const auto& name : {QStringLiteral("selectAll"), QStringLiteral("copy"), QStringLiteral("paste"),
-                             QStringLiteral("delete"), QStringLiteral("undo"), QStringLiteral("redo"), QStringLiteral("fit"),
-                             QStringLiteral("hideLogic"), QStringLiteral("probeMode")}) {
-        if (auto* item = actions_.value(name, nullptr)) result.push_back(item);
-    }
+    for (const auto& command : canvasCommands()) result.push_back(action(command.id));
     return result;
 }
 
 GraphCommandStack::ShortcutBindings GraphCommandStack::defaultShortcutBindings() {
-    return {
-        {QStringLiteral("selectAll"), {QKeySequence(QStringLiteral("Ctrl+A"))}},
-        {QStringLiteral("copy"), {QKeySequence(QStringLiteral("Ctrl+C"))}},
-        {QStringLiteral("paste"), {QKeySequence(QStringLiteral("Ctrl+V"))}},
-        {QStringLiteral("delete"), {QKeySequence(QStringLiteral("Delete"))}},
-        {QStringLiteral("undo"), {QKeySequence(QStringLiteral("Ctrl+Z"))}},
-        {QStringLiteral("redo"), {QKeySequence(QStringLiteral("Ctrl+Shift+Z")), QKeySequence(QStringLiteral("Ctrl+Y"))}},
-        {QStringLiteral("fit"), {QKeySequence(QStringLiteral("F"))}},
-        {QStringLiteral("hideLogic"), {}},
-        {QStringLiteral("probeMode"), {}}
-    };
+    ShortcutBindings bindings;
+    for (const auto& command : canvasCommands()) bindings.insert(command.id, command.defaults);
+    return bindings;
+}
+
+QMap<QString, QString> GraphCommandStack::shortcutLabels() {
+    QMap<QString, QString> labels;
+    for (const auto& command : canvasCommands()) labels.insert(command.id, command.label);
+    return labels;
 }
 
 QStringList GraphCommandStack::shortcutBindingErrors(const ShortcutBindings& bindings) {
@@ -591,9 +612,17 @@ void GraphCommandStack::refreshActions() {
     if (auto* undoAction = action(QStringLiteral("undo"))) undoAction->setEnabled(canUndo());
     if (auto* redoAction = action(QStringLiteral("redo"))) redoAction->setEnabled(canRedo());
     if (auto* copyAction = action(QStringLiteral("copy"))) copyAction->setEnabled(!selection_.isEmpty());
-    if (auto* pasteAction = action(QStringLiteral("paste"))) pasteAction->setEnabled(!readOnly_ && !clipboardNodes_.empty());
+    if (auto* pasteAction = action(QStringLiteral("paste"))) pasteAction->setEnabled(!readOnly_ && !clipboard_.nodes.empty());
     if (auto* deleteAction = action(QStringLiteral("delete"))) deleteAction->setEnabled(!readOnly_ && !selection_.isEmpty());
     if (auto* selectAction = action(QStringLiteral("selectAll"))) selectAction->setEnabled(!graph_.nodes.empty());
+    action(QStringLiteral("deselect"))->setEnabled(!selection_.isEmpty());
+    action(QStringLiteral("duplicate"))->setEnabled(!readOnly_ && !selection_.isEmpty());
+    for (const auto& id : {QStringLiteral("align_left"), QStringLiteral("align_hcenter"), QStringLiteral("align_right"),
+                           QStringLiteral("align_top"), QStringLiteral("align_vcenter"), QStringLiteral("align_bottom")})
+        action(id)->setEnabled(!readOnly_ && selection_.size() >= 2);
+    action(QStringLiteral("distribute_h"))->setEnabled(!readOnly_ && selection_.size() >= 3);
+    action(QStringLiteral("distribute_v"))->setEnabled(!readOnly_ && selection_.size() >= 3);
+    action(QStringLiteral("auto_layout"))->setEnabled(!readOnly_ && !graph_.nodes.empty());
 }
 
 } // namespace ffmpegpp::commands

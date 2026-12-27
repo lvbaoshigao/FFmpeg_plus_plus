@@ -1,7 +1,10 @@
 #pragma once
 
+#include <QList>
 #include <QString>
 #include <QStringList>
+
+class QWidget;
 
 namespace ffmpegpp::app {
 
@@ -14,6 +17,19 @@ struct SettingsSearchDocument {
     QString section;
     QString alternateSection;
 };
+
+struct SettingsSearchHit {
+    QString panelId;
+    QString title;
+    int score;
+    QString section;
+};
+
+// Uses only the static panel index. No settings widgets need to exist.
+[[nodiscard]] QList<SettingsSearchHit> searchSettingsPanels(const QString& query);
+[[nodiscard]] QString settingsPanelKeywords(const QString& panelId);
+// Return the best score and filter any nested groups on an existing page.
+[[nodiscard]] int filterSettingsPanel(QWidget* panel, const QString& query);
 
 // Case/width/diacritic folding and punctuation normalization. Known compound
 // aliases stay together; remaining terms use AND semantics. Terms are unique.

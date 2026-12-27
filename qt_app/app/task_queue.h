@@ -88,6 +88,7 @@ struct TaskBatchResult {
 class TaskQueue final : public QObject {
     Q_OBJECT
     Q_PROPERTY(int activeCount READ activeCount NOTIFY tasksChanged)
+    Q_PROPERTY(bool paused READ isPaused NOTIFY tasksChanged)
     Q_PROPERTY(int concurrencyLimit READ concurrencyLimit NOTIFY settingsChanged)
 public:
     explicit TaskQueue(EditorWorkspace*, QObject* parent = nullptr);
@@ -98,6 +99,7 @@ public:
     [[nodiscard]] int activeCount() const noexcept;
     [[nodiscard]] int concurrencyLimit() const noexcept;
     [[nodiscard]] bool isScheduling() const noexcept;
+    [[nodiscard]] bool isPaused() const noexcept;
     [[nodiscard]] QString lastError() const;
     [[nodiscard]] QString historyPath() const;
     [[nodiscard]] std::shared_ptr<backend::CAbiBackend> runtimeBackend() const;
@@ -120,6 +122,10 @@ public:
     [[nodiscard]] static bool systemNotificationAvailable();
 public slots:
     void startAll();
+    // Keep the active batch and intermediate files. In-flight steps can finish
+    // and publish final outputs. Only resume the requested batch on continuation.
+    void pauseScheduling();
+    void resumeScheduling();
     void stopAll(); // Cancels this queue only; never sends an unscoped ABI cancel.
 signals:
     void tasksChanged();

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QWidget>
+#include <QStringList>
 #include <QString>
 #include <QHash>
 #include <functional>
@@ -28,6 +29,7 @@ QWidget* createLogPage(EditorWorkspace* editor, QWidget* parent,
 // Pure built-in page vocabulary shared with the application translator.
 [[nodiscard]] const QHash<QString, QString>& shellTranslations();
 
+[[nodiscard]] QStringList recentGraphPaths();
 // Call only after a JSON graph document was successfully opened or saved.
 // Keeps at most 12 canonical local paths; it never opens a document.
 void recordRecentDocument(const QString& path);

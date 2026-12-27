@@ -7,6 +7,10 @@
 #include "quick_mode.h"
 #include "task_queue.h"
 #include "task_queue_worker.h"
+#include "theme.h"
+
+#include <QMenu>
+#include <QPainter>
 
 #include <QAction>
 #include <QComboBox>
@@ -690,7 +694,7 @@ private slots:
         auto* batch = project->findChild<QAction*>("queue_add_all");
         QVERIFY(list && batch);
         list->setCurrentRow(0);
-        project->findChild<QPushButton*>("project_media_open")->click();
+        project->findChild<QAction*>("project_media_open")->trigger();
         QString error;
         QVERIFY2(applyQuickSequence(&editor, volume(4), &error), qPrintable(error));
         QVERIFY2(saveProjectMediaGraph(&editor, &error), qPrintable(error));
@@ -790,6 +794,62 @@ private slots:
         QCOMPARE(queue.tasks().at(1).status, TaskStatus::failed);
         QCOMPARE(queue.tasks().at(2).status, TaskStatus::failed);
         QCOMPARE(queue.tasks().at(3).status, TaskStatus::cancelled);
+    }
+    void clearQueueConfirmsWholeSnapshotAndPreservesFiles() {
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        const auto path = files.filePath("queue.json");
+        const auto graph = graphFromQuickSequence(volume(0)).graph.value();
+        const auto backend = std::make_shared<backend::CAbiBackend>();
+        TaskQueue queue(backend, path);
+        std::unique_ptr<QWidget> page(createTaskQueuePage(&queue, nullptr));
+        page->show();
+        auto* clear = page->findChild<QPushButton*>("task_queue_clear_all");
+        auto* finished = page->findChild<QPushButton*>("task_queue_clear");
+        auto* search = page->findChild<QLineEdit*>("task_queue_search");
+        QVERIFY(clear && finished && search && clear->isHidden());
+        QFile source(files.filePath("first.wav"));
+        QVERIFY(source.open(QIODevice::WriteOnly));
+        source.close();
+        QCOMPARE(queue.enqueueGraph(graph, source.fileName()).size(), 1);
+        QVERIFY(clear->isVisible() && clear->isEnabled() && !finished->isEnabled());
+        QCOMPARE(queue.enqueueGraph(graph, files.filePath("second.wav")).size(), 1);
+        QVERIFY(queue.cancelTask(queue.tasks().last().id));
+        QVERIFY(finished->isEnabled());
+        QFile output(queue.tasks().last().plan.outputPath);
+        QVERIFY(output.open(QIODevice::WriteOnly));
+        output.close();
+        search->setText("first.wav");
+        QStringList prompts, added;
+        bool cancelIsDefault = true;
+        QTimer response;
+        connect(&response, &QTimer::timeout, &response, [&] {
+            auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (!box) return;
+            prompts << box->text();
+            cancelIsDefault &= box->defaultButton() == box->button(QMessageBox::Cancel);
+            if (prompts.size() == 2) added = queue.enqueueGraph(graph, files.filePath("later.wav"));
+            if (auto* button = box->button(prompts.size() == 1 ? QMessageBox::Cancel : QMessageBox::Yes)) button->click();
+            else box->reject();
+        });
+        response.start(5);
+        clear->click();
+        QCOMPARE(prompts.size(), 1);
+        QVERIFY(prompts.front().contains(QStringLiteral("全部 2 项任务")));
+        QCOMPARE(queue.tasks().size(), 2);
+        clear->click();
+        QCOMPARE(added.size(), 1);
+        QCOMPARE(queue.tasks().size(), 1);
+        QCOMPARE(queue.tasks().front().id, added.front());
+        QVERIFY(clear->isVisible() && clear->isEnabled());
+        clear->click();
+        response.stop();
+        QCOMPARE(prompts.size(), 3);
+        QVERIFY(cancelIsDefault);
+        QVERIFY(clear->isHidden() && queue.tasks().isEmpty());
+        QVERIFY(source.exists() && output.exists());
+        TaskQueue restored(backend, path);
+        QVERIFY(restored.lastError().isEmpty() && restored.tasks().isEmpty());
     }
     void completedOutputOpensOneVerifiedLocalFile() {
         QTemporaryDir files;
@@ -1409,7 +1469,8 @@ private slots:
         const auto* selection = tasks->findChild<QLabel*>("task_queue_selection_summary");
         const auto* tip = tasks->findChild<QLabel*>("task_queue_empty_hint");
         auto* search = tasks->findChild<QLineEdit*>("task_queue_search");
-        QVERIFY(table && summary && selection && tip && search);
+        auto* clearAll = tasks->findChild<QPushButton*>("task_queue_clear_all");
+        QVERIFY(table && summary && selection && tip && search && clearAll);
         QVERIFY(selection->isHidden() && tip->isVisible());
         const auto graph = graphFromQuickSequence(volume(0)).graph.value();
         const auto file = QStringLiteral("状态 %1.wav");
@@ -1426,7 +1487,8 @@ private slots:
             QCoreApplication::processEvents();
             QCOMPARE(tasks->size(), requested);
             QCOMPARE(selection->property("selectedCount").toInt(), 1);
-            for (auto name : {"task_queue_enqueue", "task_queue_start", "task_queue_stop", "task_queue_clear",
+            QCOMPARE(clearAll->text(), QStringLiteral("Clear queue"));
+            for (auto name : {"task_queue_enqueue", "task_queue_start", "task_queue_stop", "task_queue_clear", "task_queue_clear_all",
                               "task_queue_start_selected", "task_queue_cancel", "task_queue_retry", "task_queue_remove",
                               "task_queue_open_output", "task_queue_open_file"}) {
                 auto* action = tasks->findChild<QPushButton*>(QLatin1String(name));
@@ -1464,7 +1526,10 @@ private slots:
         auto* search = page->findChild<QLineEdit*>("project_media_search");
         auto* shortcut = page->findChild<QAction*>("project_search");
         auto* selectAll = page->findChild<QPushButton*>("project_select_all_button");
-        QVERIFY(prompt && captions && list && search && shortcut && selectAll);
+        auto* invert = page->findChild<QAction*>("project_invert_selection");
+        auto* invertButton = page->findChild<QPushButton*>("project_invert_selection_button");
+        QVERIFY(prompt && captions && list && search && shortcut && selectAll && invert && invertButton);
+        QVERIFY(!invert->isEnabled() && !invertButton->isVisible());
         QVERIFY(search->actions().contains(shortcut));
         QVERIFY(prompt->isVisible() && !selectAll->isVisible());
         QVERIFY(applyApplicationLanguage("en"));
@@ -1481,7 +1546,24 @@ private slots:
         QCoreApplication::sendEvent(page.get(), &leave);
         QVERIFY(!prompt->property("dragActive").toBool());
         QCOMPARE(importProjectMediaFiles(page.get(), {file.fileName()}), 1);
-        QVERIFY(list->isVisible() && selectAll->isVisible() && !prompt->isVisible());
+        QVERIFY(list->isVisible() && !selectAll->isVisible() && !prompt->isVisible());
+        auto* mode = page->findChild<QPushButton*>("project_media_select");
+        QVERIFY(mode && mode->isVisible());
+        mode->click();
+        QVERIFY(selectAll->isVisible());
+        selectAll->click();
+        QCOMPARE(list->item(0)->checkState(), Qt::Checked);
+        QVERIFY(invert->isEnabled() && invertButton->isVisible());
+        QCOMPARE(invertButton->text(), QStringLiteral("Invert"));
+        invertButton->click();
+        QVERIFY(!mode->isChecked() && !invertButton->isVisible());
+        QCOMPARE(list->item(0)->checkState(), Qt::Unchecked);
+        invert->trigger();
+        QVERIFY(mode->isChecked() && invertButton->isVisible());
+        QCOMPARE(list->item(0)->checkState(), Qt::Checked);
+        mode->click();
+        QCOMPARE(list->item(0)->checkState(), Qt::Unchecked);
+        QVERIFY(!selectAll->isVisible());
         search->setText("no-match");
         QVERIFY(prompt->isVisible() && !list->isVisible());
         QVERIFY(!captions->text().contains("Drop"));
@@ -1489,6 +1571,198 @@ private slots:
         QCOMPARE(search->selectedText(), search->text());
         search->clear();
         QVERIFY(list->isVisible() && !prompt->isVisible());
+    }
+    void cardLayoutSelectionAndDeletion() {
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        theme::apply(*qApp, theme::Mode::gray);
+        Json items = Json::array();
+        const QStringList names{QStringLiteral("晨间访谈.wav"), QStringLiteral("海岸线.png"),
+            QStringLiteral("片头混剪.mp4"), QStringLiteral("声音素材 · 第三段.wav"),
+            QStringLiteral("封面设计.png"), QStringLiteral("离线代理 · 预告片.mov"),
+            QStringLiteral("现场录音.wav"), QStringLiteral("背景图.png"), QStringLiteral("延时摄影.mp4")};
+        for (const auto& name : names) {
+            const auto path = files.filePath(name);
+            const auto index = static_cast<int>(items.size());
+            const auto kind = index % 3;
+            if (kind == 1) {
+                QImage image(320, 180, QImage::Format_RGB32);
+                QLinearGradient sky(0, 0, 320, 180);
+                sky.setColorAt(0, QColor::fromHsv(index * 31, 165, 235));
+                sky.setColorAt(1, QColor::fromHsv(210, 205, 143));
+                QPainter p(&image);
+                p.fillRect(image.rect(), sky);
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor(255, 244, 190));
+                p.drawEllipse(150 + index * 8, 40, 38, 38);
+                p.setBrush(QColor(0, 20, 50, 110));
+                p.drawEllipse(-50, 90, 370, 200);
+                p.end();
+                QVERIFY(image.save(path));
+            } else {
+                QFile file(path);
+                QVERIFY(file.open(QIODevice::WriteOnly));
+            }
+            const QFileInfo info(path);
+            const auto id = QStringLiteral("fixture-%1").arg(index);
+            Json metadata{{"media_type", kind == 0 ? "audio" : kind == 1 ? "image" : "video"},
+                          {"codec", kind == 0 ? "pcm" : kind == 1 ? "png" : "h264"}};
+            if (kind != 1) metadata["duration"] = 145 + index * 37;
+            if (kind != 0) metadata["resolution"] = kind == 1 ? "320×180" : "1920×1080";
+            items.push_back({{"id", id.toStdString()}, {"path", info.canonicalFilePath().toStdString()},
+                             {"state", "ready"}, {"metadata", metadata}, {"size", info.size()},
+                             {"modified", info.lastModified().toMSecsSinceEpoch()}});
+            if (kind == 0) {
+                auto graph = graphFromQuickSequence(volume(index)).graph.value();
+                graph.documentId = id.toStdString();
+                graph.nodes.front().params["source_path"] = info.canonicalFilePath().toStdString();
+                QSettings().setValue("project/mediaGraphs/" + id, QByteArray::fromStdString(graph.toJson().dump()));
+            }
+        }
+        QSettings().setValue(project_media::itemsKey, QByteArray::fromStdString(Json{{"version", 1}, {"items", items}}.dump()));
+        MainWindow window;
+        window.resize(1120, 660);
+        window.show();
+        window.navigateTo(0);
+        auto* page = window.findChild<QWidget*>("project_media_page");
+        auto* list = window.findChild<QListWidget*>("project_media_list");
+        auto* mode = window.findChild<QPushButton*>("project_media_select");
+        auto* all = window.findChild<QPushButton*>("project_select_all_button");
+        auto* start = window.findChild<QPushButton*>("project_media_start");
+        auto* menu = window.findChild<QMenu*>("project_media_card_menu");
+        QVERIFY(page && list && mode && all && start && menu);
+        QTRY_VERIFY(page->isVisible() && list->isVisible());
+        QCOMPARE(list->count(), names.size());
+        const auto rect = [&](int row) { return list->visualItemRect(list->item(row)); };
+        QTRY_VERIFY(rect(0).isValid() && rect(1).left() > rect(0).right());
+        auto save = [&window](const QString& name) {
+            const auto root = qEnvironmentVariable("FFMPEGPP_RESUME_ARTIFACTS");
+            if (root.isEmpty()) return;
+            const QDir path(QDir(root).filePath("tasks"));
+            QVERIFY(QDir().mkpath(path.path()));
+            QVERIFY(window.grab().save(path.filePath(name + ".png")));
+        };
+        // A themed scrollbar can be narrower than Qt's native metric. Make
+        // sure IconMode still lays out a full row after a resize.
+        const auto fillsRow = [&] {
+            int column = 0;
+            while (column + 1 < list->count() && rect(column + 1).top() == rect(0).top()) ++column;
+            const auto gap = list->viewport()->width() - rect(column).right() - 1;
+            return gap >= 0 && gap <= list->style()->pixelMetric(QStyle::PM_ScrollBarExtent) + column + 1;
+        };
+        QTest::qWait(150);
+        QTRY_VERIFY(fillsRow());
+        save("cards");
+        mode->click();
+        QCoreApplication::processEvents();
+        QVERIFY(all->isVisible() && !start->isEnabled());
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, rect(0).center());
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, rect(2).center());
+        QCOMPARE(list->selectedItems().size(), 2);
+        QCOMPARE(list->item(0)->checkState(), Qt::Checked);
+        QVERIFY(start->isEnabled());
+        QCOMPARE(start->accessibleName(), QStringLiteral("开始选中"));
+        save("selection");
+        auto* invert = page->findChild<QPushButton*>("project_invert_selection_button");
+        auto* search = page->findChild<QLineEdit*>("project_media_search");
+        QVERIFY(invert && search);
+        search->setText(names.first());
+        QVERIFY(!list->item(0)->isHidden() && list->item(1)->isHidden());
+        invert->click();
+        search->clear();
+        QCOMPARE(list->selectedItems().size(), list->count() - 2);
+        for (int i = 0; i < list->count(); ++i)
+            QCOMPARE(list->item(i)->checkState(), (i == 0 || i == 2) ? Qt::Unchecked : Qt::Checked);
+        invert->click();
+        QCOMPARE(list->selectedItems().size(), 2);
+        all->click(); QCOMPARE(list->selectedItems().size(), list->count());
+        all->click(); QVERIFY(list->selectedItems().isEmpty());
+        mode->click();
+        QVERIFY(applyApplicationLanguage("en"));
+        QCOMPARE(start->accessibleName(), QStringLiteral("Start all"));
+        theme::apply(*qApp, theme::Mode::light);
+        window.resize(760, 500);
+        QCoreApplication::processEvents();
+        QTRY_VERIFY(fillsRow());
+        for (int row = 0; row < list->count(); ++row)
+            QVERIFY(rect(row).left() >= 0 && rect(row).right() < list->viewport()->width());
+        save("cards-light");
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, rect(0).bottomRight() - QPoint(70, 29));
+        QTRY_VERIFY(menu->isVisible());
+        QVERIFY(menu->actions().contains(page->findChild<QAction*>("project_media_node_file")));
+        QCOMPARE(page->findChild<QAction*>("project_media_open")->text(), QStringLiteral("Edit in node editor"));
+        menu->close();
+        const auto trash = rect(0).bottomLeft() + QPoint(30, -29);
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, trash);
+        QCOMPARE(list->count(), names.size());
+        QVERIFY(QSettings().contains("project/mediaGraphs/fixture-0"));
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, trash);
+        QCOMPARE(list->count(), names.size() - 1);
+        QVERIFY(!QSettings().contains("project/mediaGraphs/fixture-0"));
+        QVERIFY(QSettings().contains("project/mediaGraphs/fixture-3"));
+        QVERIFY(QFileInfo::exists(files.filePath(names.first())));
+        theme::apply(*qApp, theme::Mode::gray);
+    }
+    void nodeFileAppliesToCurrentMediaOnly() {
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        Json items = Json::array();
+        for (const auto& id : {QStringLiteral("one"), QStringLiteral("two")}) {
+            QFile input(files.filePath(id + ".wav"));
+            QVERIFY(input.open(QIODevice::WriteOnly));
+            input.close();
+            const QFileInfo source(input);
+            items.push_back({{"id", id.toStdString()}, {"path", source.canonicalFilePath().toStdString()}, {"state", "ready"},
+                {"metadata", {{"media_type", "audio"}}}, {"size", source.size()}, {"modified", source.lastModified().toMSecsSinceEpoch()}});
+        }
+        QSettings settings;
+        settings.setValue(project_media::itemsKey, QByteArray::fromStdString(Json{{"version", 1}, {"items", items}}.dump()));
+        EditorWorkspace editor;
+        int manual = 0;
+        TaskQueue queue(editor.runtimeBackend(), files.filePath("queue.json"));
+        std::unique_ptr<QWidget> page(createProjectWorkflowPage(&editor, nullptr, [] {}, &queue, {}, {}, [&] { ++manual; }));
+        page->resize(720, 440);
+        page->show();
+        auto* list = page->findChild<QListWidget*>("project_media_list");
+        auto* apply = page->findChild<QAction*>("project_media_node_file");
+        auto* open = page->findChild<QAction*>("project_media_open");
+        QVERIFY(list && apply && open);
+        list->setCurrentRow(1);
+        const auto graph = graphFromQuickSequence(volume(-1));
+        QVERIFY(graph.graph.has_value());
+        const auto path = files.filePath(QStringLiteral("减弱音量.json"));
+        QVERIFY(editor.persistence()->saveJson(path, *graph.graph));
+        apply->trigger();
+        auto* picker = page->findChild<QFileDialog*>("project_media_node_picker");
+        QVERIFY(picker);
+        bool accepted = false;
+        QTimer::singleShot(0, page.get(), [&] {
+            auto* preview = page->findChild<QDialog*>("project_media_batch_template_dialog");
+            if (!preview) return;
+            auto* submit = preview->findChild<QPushButton*>("project_media_batch_apply_confirm");
+            if (!submit || !submit->isEnabled()) { preview->reject(); return; }
+            accepted = true;
+            submit->click();
+        });
+        emit picker->fileSelected(path);
+        picker->reject();
+        QVERIFY(accepted);
+        QVERIFY(!settings.contains("project/mediaGraphs/one"));
+        QVERIFY2(settings.contains("project/mediaGraphs/two"), qPrintable(page->findChild<QLabel*>("project_media_status")->text()));
+        QVERIFY(queue.tasks().empty());
+        list->setCurrentRow(1);
+        open->trigger();
+        QCOMPARE(manual, 1);
+        QCOMPARE(editor.mediaId(), QStringLiteral("two"));
+        QCOMPARE(editor.sourcePath(), QFileInfo(files.filePath("two.wav")).canonicalFilePath());
+        QCOMPARE(editor.commands()->graph().nodes.size(), 3u);
+        QVERIFY(!editor.dirty());
+        const auto first = list->visualItemRect(list->item(0));
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, first.bottomLeft() + QPoint(158, -29));
+        QCOMPARE(manual, 2);
+        QCOMPARE(editor.mediaId(), QStringLiteral("one"));
+        QCOMPARE(editor.commands()->graph().nodes.size(), 2u);
+        QVERIFY(!settings.contains("project/mediaGraphs/one"));
     }
     void filePickerCancellationLeavesProjectUntouched() {
         EditorWorkspace editor;
@@ -1586,7 +1860,7 @@ private slots:
         auto page = project(10);
         const auto open = [&] {
             page->findChild<QListWidget*>("project_media_list")->setCurrentRow(0);
-            page->findChild<QPushButton*>("project_media_open")->click();
+            page->findChild<QAction*>("project_media_open")->trigger();
         };
         open();
         QCOMPARE(editor.mediaId(), id);
@@ -1716,7 +1990,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(page->property("readyCount").toInt(), 3, 15000);
         auto open = [&](int row, const char* button) {
             page->findChild<QListWidget*>("project_media_list")->setCurrentRow(row);
-            page->findChild<QPushButton*>(button)->click();
+            page->findChild<QAction*>(button)->trigger();
         };
         open(0, "project_media_open");
         QCOMPARE(opened, 1);
@@ -1754,9 +2028,24 @@ private slots:
         QCOMPARE(queue.tasks().at(1).plan.outputPath, files.filePath("outputs/second_out.wav"));
         QCOMPARE(queue.tasks().first().plan.runtime.intermediateDir, runtime.intermediateDir);
         QVERIFY(queue.setSettings({2, false}));
-        queue.startAll();
+        // The project action reuses the two existing snapshots, leaving an
+        // unrelated plan from another workflow untouched.
+        const auto unrelated = queue.enqueueGraph(graphFromQuickSequence(volume(1)).graph.value(), c);
+        QCOMPARE(unrelated.size(), 1);
+        auto* start = page->findChild<QPushButton*>("project_media_start");
+        QVERIFY(start && start->isEnabled());
+        start->click();
+        QCOMPARE(queue.tasks().size(), 3);
         QCOMPARE(queue.activeCount(), 2);
+        QCOMPARE(start->accessibleName(), QStringLiteral("暂停全部"));
+        start->click();
+        QVERIFY(queue.isPaused());
+        QCOMPARE(start->accessibleName(), QStringLiteral("继续任务"));
+        start->click();
+        QVERIFY(!queue.isPaused());
         QTRY_VERIFY_WITH_TIMEOUT(!queue.isScheduling(), 30000);
+        QCOMPARE(queue.tasks().last().status, TaskStatus::pending);
+        QVERIFY(queue.removeTask(unrelated.first()));
         for (const auto& task : queue.tasks()) {
             QVERIFY2(task.status == TaskStatus::completed, qPrintable(task.error));
             QVERIFY(task.outputBytes > 0);

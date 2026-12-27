@@ -33,6 +33,7 @@ public:
     [[nodiscard]] EditorWorkspace* activeEditor() const noexcept;
 
     [[nodiscard]] EditorWorkspace* createDocumentTab();
+    [[nodiscard]] EditorWorkspace* openProjectTab(const QString& path, QString* error);
     void activateEditor(EditorWorkspace* editor);
     [[nodiscard]] bool confirmCloseAllDocuments();
     void refreshPlugins(const QString& root, bool enabled);
@@ -93,8 +94,8 @@ private:
     void syncAiDock();
     void syncFileActions();
     void validateActiveEditor();
-    QAction* addWindowAction(const QString& text, const QString& name,
-                             const QKeySequence& shortcut = {});
+    void refreshWindowShortcuts();
+    QAction* addWindowAction(const QString& text, const QString& name);
     QAction* createCommandAction(const QString& key);
 
     QPointer<EditorWorkspace> pinnedEditor_;

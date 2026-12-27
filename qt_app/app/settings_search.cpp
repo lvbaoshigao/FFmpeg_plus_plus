@@ -1,8 +1,10 @@
 #include "settings_search.h"
+#include "general_settings.h"
 
 #include <QHash>
 #include <QRegularExpression>
 #include <QStringView>
+#include <QWidget>
 
 #include <algorithm>
 #include <array>
@@ -138,6 +140,85 @@ int score(const QList<WeightedField>& fields, const QStringList& terms) {
     }
     return total;
 }
+
+// Use the same static documents for the home search and the settings page.
+// Nested cards are individual destinations. Their parent takes the best score
+// of its children, so terms from unrelated cards cannot produce a false match.
+struct IndexedPanel {
+    QString id;
+    SettingsSearchDocument document;
+    QString parent;
+};
+
+const QList<IndexedPanel>& panels() {
+    static const QList<IndexedPanel> entries = [] {
+        QList<IndexedPanel> result;
+        const auto add = [&result](const char* id, const char* title, const char* english,
+                                   const char* keywords, const char* section, const char* alternate,
+                                   const char* parent = "") {
+            result.append({QString::fromLatin1(id), {QString::fromUtf8(title), QString::fromUtf8(english),
+                QString::fromUtf8(keywords).split(QLatin1Char('|')), QString::fromUtf8(section),
+                QString::fromUtf8(alternate)}, QString::fromLatin1(parent)});
+        };
+        add("settings_appearance_panel", "界面", "Interface",
+            "外观 界面主题 深灰 黑色 亮色 暗色 减少动态效果 动画 appearance interface theme dark gray black light reduced motion animations",
+            "通用", "General");
+        add("settings_language_panel", "语言", "Language",
+            "应用语言 界面语言 插件语言 跟随 中文 英文 interface application language plugin language locale follow Chinese English zh en",
+            "通用", "General", "settings_general_panel");
+        add("settings_behavior_panel", "行为", "Behavior",
+            "高级 实验 启用插件系统 关闭预加载 缓存 advanced experimental plugins enable disable preload cache lifecycle",
+            "通用", "General", "settings_general_panel");
+        add("settings_about_panel", "关于与常用链接", "About and useful links",
+            "开源地址 博客 版本发布 更新 version source GitHub repository blog links releases updates",
+            "通用", "General", "settings_general_panel");
+        add("settings_runtime_panel", "FFmpeg 与文件路径", "FFmpeg and file paths",
+            "FFmpeg 路径 FFprobe 默认输出目录 中间文件目录 临时 批量源探测并行数 并发 解析 安装 卸载 选择 检测 硬件加速 下载 "
+            "probe threads default output directory path runtime intermediate temporary install uninstall environment hardware acceleration download",
+            "处理环境", "Processing tools");
+        add("settings_task_panel", "任务队列与通知", "Task queue and notifications",
+            "最大并行任务数 并发 自动 系统通知 托盘 tasks concurrent concurrency system notification tray",
+            "处理环境", "Processing tools");
+        add("settings_editing_mode_panel", "编辑模式", "Editing mode",
+            "默认编辑方式 节点模式 快速模式 快速配置 default editor mode quick mode configuration nodes", "节点编辑器", "Node editor");
+        add("settings_canvas_panel", "画布显示", "Canvas display",
+            "节点|node|画布背景 深灰 黑色 亮色 显示网格 显示小地图 grid minimap canvas background gray black light", "节点编辑器", "Node editor");
+        add("settings_interaction_panel", "鼠标与吸附", "Mouse and snapping",
+            "拖动画布按键 平移 框选 拖动对齐网格 左键 右键 滚轮 缩放 canvas mouse pan selection snap grid zoom drag",
+            "节点编辑器", "Node editor", "settings_editor_preferences");
+        add("settings_node_style_panel", "节点与逻辑门", "Nodes and logic gates",
+            "节点库排列 传统 列表 元素布局 逻辑门符号标准 node library layout list traditional logic gate symbols ansi ieee iec",
+            "节点编辑器", "Node editor", "settings_editor_preferences");
+        add("settings_recovery_panel", "本地草稿", "Local drafts",
+            "自动保存恢复草稿 草稿保存间隔 autosave draft interval recovery", "节点编辑器", "Node editor", "settings_editor_preferences");
+        add("settings_shell_shortcuts", "快捷键", "Keyboard shortcuts",
+            "自定义快捷键 键盘 热键 主界面 导航 节点编辑器 画布快捷键 全选 反选 复制 粘贴 删除 撤销 重做 适应画布 自动布局 对齐 分布 隐藏逻辑 端口探测 "
+            "搜索素材 任务 队列 启动 暂停 停止 配置库 插件 日志 keyboard shortcuts hotkeys canvas editor navigation task queue presets plugins "
+            "select copy paste duplicate delete undo redo fit arrange align logic probe", "快捷键", "Keyboard shortcuts");
+        add("ai_settings_panel", "AI 提供商", "AI providers",
+            "API 密钥 模型 接口地址 端点 上下文窗口 最大输出 轮换 请求头 代理 超时 余额 测试连接 "
+            "OpenAI Anthropic provider models api key endpoint context window max tokens rotation headers proxy timeout balance connection",
+            "AI 与 MCP", "AI and MCP");
+        add("ai_behavior_settings_panel", "AI 聊天行为", "AI chat behavior",
+            "助手 权限 工具 读取 写入 自动批准 思考 系统提示词 标题提示词 批准模式 图应用方式 "
+            "chat access tools approve thinking system prompt title prompt approval mode permissions graph mode", "AI 与 MCP", "AI and MCP");
+        add("mcp_settings_panel", "MCP 服务", "MCP service",
+            "本地 主机 端口 JSON RPC 监听地址 访问令牌 认证 文件系统 连接 权限 tools server listen host port token authentication filesystem access permissions",
+            "AI 与 MCP", "AI and MCP");
+        add("maintenance_settings_panel", "诊断与维护", "Diagnostics and maintenance",
+            "诊断与日志 调试 日志保存目录 非常详细的日志 清理缓存 节点使用频次 重置使用次数 缩略图 波形 "
+            "logs directory debug verbose cache cleanup node usage frequency thumbnails", "存储与诊断", "Storage and diagnostics");
+        add("update_settings_panel", "版本与更新", "Version and updates",
+            "检查更新来源 更新源 Beta 预发布 GitHub 蓝奏云 update source version releases", "版本更新", "Updates");
+        add("extensionSettingsPanel", "插件", "Plugins",
+            "插件市场 软件源 插件安装 启用 禁用 回退 仓库凭据 技能 导入 Token GitHub plugin market source skills extensions install enable disable rollback repository credentials",
+            "扩展与技能", "Extensions and skills");
+        add("settings_environment_panel", "环境与存储", "Environment and storage",
+            "应用数据目录 后端库路径 backend library path application data directory", "存储与诊断", "Storage and diagnostics");
+        return result;
+    }();
+    return entries;
+}
 } // namespace
 
 QStringList settingsSearchTerms(const QString& query) {
@@ -185,5 +266,40 @@ bool settingsSearchMatches(const QString& document, const QString& query) {
 
 bool settingsSearchMatches(const SettingsSearchDocument& document, const QString& query) {
     return settingsSearchScore(document, query) >= 0;
+}
+
+QList<SettingsSearchHit> searchSettingsPanels(const QString& query) {
+    QList<SettingsSearchHit> hits;
+    const bool english = applicationLanguage() == QStringLiteral("en");
+    for (const auto& panel : panels()) {
+        const int score = settingsSearchScore(panel.document, query);
+        if (score >= 0) hits.append({panel.id, english ? panel.document.alternateTitle : panel.document.title, score,
+                                     english ? panel.document.alternateSection : panel.document.section});
+    }
+    std::stable_sort(hits.begin(), hits.end(), [](const auto& a, const auto& b) { return a.score > b.score; });
+    return hits;
+}
+
+QString settingsPanelKeywords(const QString& panelId) {
+    for (const auto& panel : panels()) {
+        if (panel.id != panelId) continue;
+        const auto& doc = panel.document;
+        return doc.title + QLatin1Char(' ') + doc.alternateTitle + QLatin1Char(' ') + doc.keywords.join(QLatin1Char(' '));
+    }
+    return {};
+}
+
+int filterSettingsPanel(QWidget* panel, const QString& query) {
+    int best = -1;
+    for (const auto& entry : panels()) {
+        if (entry.id == panel->objectName()) return settingsSearchScore(entry.document, query);
+        if (entry.parent != panel->objectName()) continue;
+        if (auto* group = panel->findChild<QWidget*>(entry.id, Qt::FindDirectChildrenOnly)) {
+            const int score = settingsSearchScore(entry.document, query);
+            group->setVisible(score >= 0);
+            best = (std::max)(best, score);
+        }
+    }
+    return best;
 }
 } // namespace ffmpegpp::app

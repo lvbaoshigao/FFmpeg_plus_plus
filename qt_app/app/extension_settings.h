@@ -1,5 +1,6 @@
 #pragma once
 
+#include "plugins/host_version.h"
 #include <QByteArray>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -7,11 +8,13 @@
 #include <QMap>
 #include <QObject>
 #include <QPointer>
+#include <QSet>
 #include <QStringList>
 #include <QUrl>
 #include <functional>
 #include <memory>
 
+class QMenu;
 class QNetworkAccessManager;
 class QSettings;
 class QWidget;
@@ -40,6 +43,10 @@ struct RepositorySource {
 struct MarketPreferences {
     QList<RepositorySource> sources{RepositorySource::parse(QString::fromLatin1(defaultRepository))};
     bool hideSourceWarning = false;
+    // UI metadata never enters the canonical repository key or credential account.
+    QMap<QString, QString> names;
+    QSet<QString> unchecked;
+    bool operator==(const MarketPreferences&) const = default;
 };
 [[nodiscard]] MarketPreferences loadMarketPreferences(QSettings&);
 void saveMarketPreferences(QSettings&, const MarketPreferences&);
@@ -70,15 +77,24 @@ struct InstalledPlugin {
     QString directory;
     bool enabled = false;
     QStringList requestedPermissions;
+    QString summary;
+    QString icon;
 };
-[[nodiscard]] InspectedPackage inspectPluginPackage(const QByteArray&, const QJsonObject& expectedModule = {}, const QString& appVersion = QStringLiteral("6.0.0-beta2"));
+// Offline eligibility for a marketplace result. A newer release still needs
+// full package, permission and capability validation before it can run.
+enum class ModuleStatus { Installable, UpdateAvailable, AlreadyInstalled, IncompatibleApi, IncompatibleApp, SourceOnly, Invalid };
+[[nodiscard]] ModuleStatus moduleStatus(const QJsonObject& module, const QList<InstalledPlugin>& installed);
+[[nodiscard]] constexpr bool canInstall(ModuleStatus status) {
+    return status == ModuleStatus::Installable || status == ModuleStatus::UpdateAvailable;
+}
+[[nodiscard]] InspectedPackage inspectPluginPackage(const QByteArray&, const QJsonObject& expectedModule = {}, const QString& appVersion = QString::fromLatin1(plugins::hostVersion));
 [[nodiscard]] QList<InstalledPlugin> installedPlugins(const QString& root);
 // Installation validates ZIP, manifest, declared assets and quotas, and writes a
 // catalog-compatible registry. It never invokes plugin code; all installs and
 // upgrades start disabled with no permission grants. No unsigned package is
 // represented as having an authenticated signature.
-[[nodiscard]] QString installPluginPackage(const QString& root, const QByteArray&, const QJsonObject& expectedModule = {}, const QString& appVersion = QStringLiteral("6.0.0-beta2"));
-void setPluginEnabled(const QString& root, const QString& id, bool enabled, const QStringList& explicitGrants = {}, const QString& appVersion = QStringLiteral("6.0.0-beta2"));
+[[nodiscard]] QString installPluginPackage(const QString& root, const QByteArray&, const QJsonObject& expectedModule = {}, const QString& appVersion = QString::fromLatin1(plugins::hostVersion));
+void setPluginEnabled(const QString& root, const QString& id, bool enabled, const QStringList& explicitGrants = {}, const QString& appVersion = QString::fromLatin1(plugins::hostVersion));
 void removePlugin(const QString& root, const QString& id);
 struct PluginDetails {
     QJsonObject manifest;
@@ -87,8 +103,8 @@ struct PluginDetails {
     QString directory;
     bool hasRollback = false;
 };
-[[nodiscard]] PluginDetails pluginDetails(const QString& root, const QString& id, const QString& appVersion = QStringLiteral("6.0.0-beta2"));
-void rollbackPlugin(const QString& root, const QString& id, const QString& appVersion = QStringLiteral("6.0.0-beta2"));
+[[nodiscard]] PluginDetails pluginDetails(const QString& root, const QString& id, const QString& appVersion = QString::fromLatin1(plugins::hostVersion));
+void rollbackPlugin(const QString& root, const QString& id, const QString& appVersion = QString::fromLatin1(plugins::hostVersion));
 void setPluginNodeEnabled(const QString& root, const QString& id, const QString& nodeId, bool enabled, const QString& expectedDirectory = {});
 // A stale open dialog cannot overwrite the settings of an upgraded package.
 void updatePluginSettings(const QString& root, const QString& id, const QJsonObject& patch, const QString& expectedDirectory = {});
@@ -113,10 +129,13 @@ public:
     void loadSource(const RepositorySource&);
     void installModule(const RepositorySource&, const QJsonObject& module);
     void cancel();
+    enum class Stage { Connecting, Catalog, Compatibility, Download, Installing, Release, Checksum, Manifest, Module, Icon };
+    Q_ENUM(Stage)
 signals:
     void catalogReady(const QJsonObject& descriptor, const QJsonArray& modules);
     void operationFinished(bool success, const QString& message);
     void busyChanged(bool busy);
+    void stageChanged(Stage stage);
     void downloadProgress(qint64 received, qint64 total);
     void installedRootChanged(const QString& root);
 private:
@@ -133,5 +152,8 @@ namespace ffmpegpp::app {
 // The optional callback is for additional embedding consumers; do not attach a
 // duplicate refresh when the embedding MainWindow observes the property.
 [[nodiscard]] QWidget* createExtensionSettingsPanel(QWidget* parent);
-[[nodiscard]] QWidget* createExtensionPage(QWidget* parent, std::function<void(const QString&)> installedRootChanged);
+[[nodiscard]] QWidget* createExtensionPage(QWidget* parent, std::function<void(const QString&)> installedRootChanged,
+                                            QNetworkAccessManager* manager = nullptr);
+// Call from QMenu::aboutToShow with the live extension page. No requests are made.
+void populateExtensionSourceMenu(QWidget* page, QMenu* menu);
 } // namespace ffmpegpp::app

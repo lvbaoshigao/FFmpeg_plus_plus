@@ -51,9 +51,12 @@ public:
 
     bool copySelection();
     bool pasteSelection(std::optional<QPointF> targetTopLeft = std::nullopt);
+    bool duplicateSelection();
     bool deleteSelection();
     void selectAll();
 
+    // Keep enclosing frames and moved nodes together in one undo step.
+    bool moveNodes(const QMap<QString, QPointF>& positions, const QMap<QString, QSizeF>& nodeSizes = {});
     bool alignSelection(Alignment alignment, const QMap<QString, QSizeF>& nodeSizes = {});
     bool distributeSelection(Distribution direction, const QMap<QString, QSizeF>& nodeSizes = {});
     [[nodiscard]] QVector<QStringList> layoutLayers() const;
@@ -67,6 +70,7 @@ public:
 
     using ShortcutBindings = QMap<QString, QList<QKeySequence>>;
     [[nodiscard]] static ShortcutBindings defaultShortcutBindings();
+    [[nodiscard]] static QMap<QString, QString> shortcutLabels();
     // Missing actions retain their defaults; an empty list explicitly disables one.
     [[nodiscard]] static QStringList shortcutBindingErrors(const ShortcutBindings& bindings);
     [[nodiscard]] ShortcutBindings shortcutBindings() const;
@@ -82,11 +86,19 @@ private:
         model::PipelineGraph graph;
         std::string description;
     };
+    struct SelectionSnapshot {
+        std::vector<model::PipelineNode> nodes;
+        std::vector<model::Connection> connections;
+    };
+    [[nodiscard]] SelectionSnapshot snapshotSelection() const;
+    bool insertCopies(const SelectionSnapshot& snapshot, QPointF delta);
     using SnapshotStack = std::vector<Snapshot>;
     bool restoreSnapshot(SnapshotStack& source, SnapshotStack& destination);
     void refreshActions();
     [[nodiscard]] QSizeF nodeSize(const model::PipelineNode& node,
                                   const QMap<QString, QSizeF>& sizes) const;
+    void refitBlocks(model::PipelineGraph& graph, const QSet<QString>& affected,
+                     const QMap<QString, QSizeF>& sizes) const;
     [[nodiscard]] QVector<QStringList> calculateLayoutLayers() const;
     void createActions();
 
@@ -95,8 +107,7 @@ private:
     SnapshotStack undo_;
     SnapshotStack redo_;
     QSet<QString> selection_;
-    std::vector<model::PipelineNode> clipboardNodes_;
-    std::vector<model::Connection> clipboardConnections_;
+    SelectionSnapshot clipboard_;
     int pasteRound_ = 0;
     bool readOnly_ = false;
     QHash<QString, QAction*> actions_;

@@ -386,10 +386,10 @@ constexpr auto dictionary = std::to_array<Translation>({
     {"导出 FPPX...", "Export FPPX..."}, {"退出", "Exit"},
     {"撤销", "Undo"}, {"重做", "Redo"}, {"删除", "Delete"},
     {"全选", "Select all"}, {"复制", "Copy"}, {"粘贴", "Paste"},
-    {"文件(&F)", "&File"}, {"编辑(&E)", "&Edit"},
-    {"视图(&V)", "&View"}, {"帮助(&H)", "&Help"},
+    {"文件(&F)", "File(&F)"}, {"编辑(&E)", "Edit(&E)"},
+    {"视图(&V)", "View(&V)"}, {"帮助(&H)", "Help(&H)"},
     {"最小化", "Minimize"}, {"最大化", "Maximize"}, {"还原", "Restore"}, {"返回", "Back"},
-    {"插件(&P)", "&Plugins"}, {"插件", "Plugins"}, {"插件管理", "Plugin manager"},
+    {"插件(&P)", "Plugins(&P)"}, {"插件", "Plugins"}, {"插件管理", "Plugin manager"},
     {"绑定源文件…", "Bind source file…"}, {"绑定源文件", "Bind source file"},
     {"绑定任务源文件", "Bind task source file"}, {"校验流程", "Validate flow"},
     {"检查执行计划的节点、连线和参数（不执行媒体处理）", "Check the execution plan nodes, connections, and parameters (without processing media)"},
@@ -398,7 +398,7 @@ constexpr auto dictionary = std::to_array<Translation>({
     {"全屏", "Full screen"}, {"快捷键", "Keyboard shortcuts"},
     {"关于 FFmpeg++", "About FFmpeg++"}, {"编辑工具栏", "Editor toolbar"},
     {"缩小画布", "Zoom out"}, {"放大画布", "Zoom in"},
-    {"主导航", "Main navigation"}, {"项目", "Projects"}, {"队列", "Queue"},
+    {"主导航", "Main navigation"}, {"项目", "Project"}, {"队列", "Queue"},
     {"配置库", "Configurations"}, {"设置", "Settings"},
     {"桌面节点工作台", "Desktop node workbench"},
     {"收起导航", "Collapse navigation"}, {"展开导航", "Expand navigation"},
@@ -693,7 +693,7 @@ constexpr auto dictionary = std::to_array<Translation>({
     {"全部停止", "Stop all"},
     {"清理已结束", "Clear finished"},
     {"队列任务", "Queued tasks"},
-    {"任务", "Task"},
+    {"任务", "Tasks"},
     {"状态", "Status"},
     {"步骤", "Steps"},
     {"输出", "Output"},
@@ -892,12 +892,12 @@ QLabel* makeLabel(const QString& source, QWidget* parent, const QString& name, b
     return label;
 }
 
-QVBoxLayout* makeSection(QVBoxLayout* page, const QString& name, const QString& title, const QString& keywords) {
+QVBoxLayout* makeSection(QVBoxLayout* page, const QString& name, const QString& title) {
     auto* frame = new QFrame(page->parentWidget());
     frame->setObjectName(name);
     frame->setProperty("role", QStringLiteral("surface"));
     frame->setProperty("generalSettingsSection", true);
-    frame->setProperty(searchKeywordsProperty, keywords);
+    frame->setProperty(searchKeywordsProperty, settingsPanelKeywords(name));
     auto* layout = new QVBoxLayout(frame);
     layout->setContentsMargins(20, 20, 20, 20);
     layout->setSpacing(12);
@@ -933,15 +933,13 @@ public:
         auto* page = new QVBoxLayout(this);
         page->setContentsMargins(0, 0, 0, 0);
         page->setSpacing(20);
-        auto* language = makeSection(page, QStringLiteral("settings_language_panel"), QStringLiteral("语言"),
-            QStringLiteral("语言 界面 应用 插件语言 插件 跟随 中文 英文 language interface application plugin language locale follow Chinese English zh en"));
+        auto* language = makeSection(page, QStringLiteral("settings_language_panel"), QStringLiteral("语言"));
         applicationLanguage_ = languageChoice(language, QStringLiteral("settings_language_menu"), QStringLiteral("应用语言"), false);
         language->addWidget(makeLabel(QStringLiteral("语言切换立即应用于已支持的界面文字。"), language->parentWidget(), QStringLiteral("setting_description"), true));
         pluginLanguage_ = languageChoice(language, QStringLiteral("settings_plugin_language_menu"), QStringLiteral("插件语言"), true);
         language->addWidget(makeLabel(QStringLiteral("插件语言独立于界面语言；跟随应用时使用当前应用语言。"), language->parentWidget(), QStringLiteral("setting_description"), true));
 
-        auto* behavior = makeSection(page, QStringLiteral("settings_behavior_panel"), QStringLiteral("行为"),
-            QStringLiteral("行为 高级 实验 插件 启用 关闭 预加载 缓存 页面 behavior advanced experimental plugins enable disable preload cache lifecycle"));
+        auto* behavior = makeSection(page, QStringLiteral("settings_behavior_panel"), QStringLiteral("行为"));
         plugins_ = new QCheckBox(localize(QStringLiteral("启用插件系统")), behavior->parentWidget());
         plugins_->setObjectName(QStringLiteral("settings_plugins_enabled"));
         plugins_->setAccessibleDescription(localize(QStringLiteral("实验性插件")));
@@ -952,8 +950,7 @@ public:
         behavior->addWidget(noPreload_);
         behavior->addWidget(makeLabel(QStringLiteral("始终按需创建辅助页面。开启后，仅保留最近访问的 1 个辅助页面，关闭时最多保留 2 个。返回未保留的页面时会重新创建；编辑器始终保留。"), behavior->parentWidget(), QStringLiteral("setting_description"), true));
 
-        auto* about = makeSection(page, QStringLiteral("settings_about_panel"), QStringLiteral("关于与常用链接"),
-            QStringLiteral("关于 版本 开源 地址 博客 常用 链接 发布 更新 about version source GitHub repository blog links releases updates"));
+        auto* about = makeSection(page, QStringLiteral("settings_about_panel"), QStringLiteral("关于与常用链接"));
         about->addWidget(makeLabel(QStringLiteral("FFmpeg++ · Qt 桌面界面"), about->parentWidget(), QStringLiteral("setting_label")));
         about->addWidget(makeLabel(QStringLiteral("在系统浏览器中打开项目与发布信息。"), about->parentWidget(), QStringLiteral("setting_description"), true));
         addLink(about, QStringLiteral("settings_about_github"), QStringLiteral("开源地址"), QUrl(QStringLiteral("https://github.com/lvbaoshigao/FFmpeg_plus_plus")));
@@ -1200,16 +1197,7 @@ QWidget* createGeneralSettingsPanel(EditorWorkspace* editor, QWidget* parent) {
 }
 
 void filterGeneralSettingsPanel(QWidget* panel, const QString& query) {
-    if (!panel) return;
-    bool anyVisible = false;
-    for (auto* section : panel->findChildren<QFrame*>(QString(), Qt::FindDirectChildrenOnly)) {
-        if (!section->property("generalSettingsSection").toBool()) continue;
-        const auto keywords = section->property(searchKeywordsProperty).toString();
-        const bool matches = settingsSearchMatches(keywords, query);
-        section->setVisible(matches);
-        anyVisible = anyVisible || matches;
-    }
-    panel->setVisible(anyVisible);
+    if (panel) panel->setVisible(filterSettingsPanel(panel, query) >= 0);
 }
 
 } // namespace ffmpegpp::app

@@ -1,5 +1,6 @@
 #pragma once
 #include "backend_client.h"
+#include "host_version.h"
 #include <nlohmann/json.hpp>
 #include <cstdint>
 #include <mutex>
@@ -10,7 +11,7 @@ namespace ffmpegpp::plugins {
 struct CatalogOptions {
     bool featureEnabled = false;
     std::string root;
-    std::string appVersion = "6.0.0-beta2";
+    std::string appVersion = hostVersion;
     std::string locale = "en";
 };
 struct Diagnostic { std::string pluginId; std::string code; std::string message; };

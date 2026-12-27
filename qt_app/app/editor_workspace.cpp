@@ -110,7 +110,12 @@ EditorWorkspace::EditorWorkspace(QWidget* parent, std::shared_ptr<backend::CAbiB
     connect(&commands_, &commands::GraphCommandStack::fitRequested, canvas_, &canvas::CanvasView::fitToContent);
     connect(canvas_, &canvas::CanvasView::selectionChanged, &commands_, &commands::GraphCommandStack::setSelection);
     connect(canvas_, &canvas::CanvasView::selectedConnectionChanged, this, [this](const QString& id) {
-        commands_.action("delete")->setEnabled(!documentReadOnly() && (!id.isEmpty() || !commands_.selection().isEmpty()));
+        const bool hasSelection = !id.isEmpty() || !commands_.selection().isEmpty();
+        commands_.action("delete")->setEnabled(!documentReadOnly() && hasSelection);
+        commands_.action("deselect")->setEnabled(hasSelection);
+    });
+    connect(commands_.action("deselect"), &QAction::triggered, this, [this] {
+        canvas_->setSelectedConnection({});
     });
     connect(commands_.action("delete"), &QAction::triggered, this, [this]{const auto edge=canvas_->selectedConnection();if(!edge.isEmpty())(void)commands_.edit([&](auto& graph){std::erase_if(graph.connections,[&](const auto& c){return qs(c.id)==edge;});});});
     connect(canvas_, &canvas::CanvasView::viewportChanged, this, [this] { library_->setSceneCenter(canvas_->visibleWorldRect().center()); });
@@ -119,7 +124,7 @@ EditorWorkspace::EditorWorkspace(QWidget* parent, std::shared_ptr<backend::CAbiB
     });
     connect(library_, &widgets::NodeLibraryPanel::nodeRequested, this, [this](const QString& type, const QVariantMap& params, QPointF p) { const auto request=library_->activeCreationRequestId(); const bool ok=createNode(type,params,p); library_->confirmCreation(request,ok); });
     connect(canvas_, &canvas::CanvasView::nodesMoveRequested, this, [this](const QMap<QString,QPointF>& positions) {
-        (void)commands_.edit([&](auto& graph) { for (auto& node : graph.nodes) if (positions.contains(qs(node.id))) { const auto p=positions.value(qs(node.id)); node.x=p.x(); node.y=p.y(); } });
+        (void)commands_.moveNodes(positions);
     });
     connect(canvas_, &canvas::CanvasView::blockMoveRequested, this, [this](const QString& id,QPointF d) {
         (void)commands_.edit([&](auto& g) { const auto r=logic::LogicBlockController::moveInGraph(g,id.toStdString(),d.x(),d.y()); if(!r) emit message(qs(r.reason)); });
@@ -693,7 +698,7 @@ void EditorWorkspace::refreshPlugins(const QString& root,bool enabled) {
     setPluginCatalog({});catalogService_->clear();
     if(!enabled){emit message(tr("插件已停用，缓存快照不提供编辑或连接资格"));emit operationFinished(true);return;}
     const auto backend=backend_;const auto provider=catalogService_;
-    plugins::CatalogOptions options;options.featureEnabled=true;options.root=root.toStdString();options.appVersion="6.0.0-beta3";options.locale=effectivePluginLanguage().toStdString();
+    plugins::CatalogOptions options;options.featureEnabled=true;options.root=root.toStdString();options.locale=effectivePluginLanguage().toStdString();
     const auto runtime = loadRuntimeSettings();
     background(this,[backend,provider,options,runtime]{
         const auto configured = configureRuntimeBackend(backend, runtime);

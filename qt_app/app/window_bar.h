@@ -14,12 +14,16 @@ public:
     enum class Mode { Workspace, Settings };
     explicit WindowBar(QMainWindow* owner, Mode mode = Mode::Workspace);
     void setBrandVisible(bool visible);
+    void setCaptionVisible(bool visible);
+    void setCenterWidget(QWidget* widget);
+    void setCenterVisible(bool visible);
 
 signals:
     void settingsRequested();
     void backRequested();
 
 protected:
+    bool event(QEvent*) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
@@ -31,12 +35,17 @@ private:
     class ResizeHandle;
     void toggleMaximized();
     void updateFrame(bool stateChanged);
+    QRect captionArea() const;
+    void updateCenter();
+    QWidget* center_ = nullptr;
+    bool centerVisible_ = false;
     QToolButton* maximize_ = nullptr;
     QList<ResizeHandle*> handles_;
     QPoint dragOffset_;
     bool pressed_ = false;
     bool moving_ = false;
     bool brandVisible_ = false;
+    bool captionVisible_ = true;
 };
 
 } // namespace ffmpegpp::app

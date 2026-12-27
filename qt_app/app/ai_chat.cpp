@@ -2,6 +2,7 @@
 #include "ai_provider_store.h"
 #include "editor_workspace.h"
 #include "general_settings.h"
+#include "settings_search.h"
 #include "node_form_schema.h"
 
 #include <QAction>
@@ -1012,7 +1013,7 @@ class BehaviorPanel final : public QFrame {
 public:
     BehaviorPanel(EditorWorkspace*, QWidget* parent) : QFrame(parent) {
         setObjectName(QStringLiteral("ai_behavior_settings_panel"));
-        setProperty(general_settings::searchKeywordsProperty, QStringLiteral("系统提示词 标题提示词 批准模式 图应用方式 system prompt title prompt approval mode permissions graph mode"));
+        setProperty(general_settings::searchKeywordsProperty, settingsPanelKeywords(objectName()));
         setProperty("role", QStringLiteral("surface"));
         auto* content = this;
         auto* layout = new QVBoxLayout(content);

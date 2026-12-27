@@ -2,31 +2,48 @@
 
 English | [简体中文](README.md)
 
-Import video, audio, or images in Projects, edit a node graph or a quick configuration, then run your jobs in the queue. Each source has a separate workflow and can produce multiple output files.
+Open **Tasks** from the home screen to import video, audio, or images. Use a node graph or Quick configuration to save a workflow for each source. Run the batch in the queue to produce one or more output files per source.
 
 The `qt-ui-port` branch uses Qt 6 Widgets and C++20 with the C++17 backend through a C ABI. The Flutter application lives on `main` and the native Android application on `mobile_UI`. See the [Qt feature matrix](qt_app/docs/parity-matrix.md) for current capabilities and execution limits.
 
 ## Workspace and navigation
 
-- **Custom title bar** — Use File to add media, open a configuration, or import FPPX. Edit offers project search, View switches pages, and Help opens update checks. Drag an empty area of the title bar to move the window or double-click to maximize or restore it.
-- **Settings** — In both the workspace and the node editor, the top-right controls are Minimize, Maximize or Restore, Close, and Settings. Click the gear to open a separate window with searchable settings for appearance, shortcuts, drafts, and the runtime environment. Select Back or press `Esc` to return to the original window.
-- **Settings in small windows** — AI, chat, MCP, and extension settings use the page scrollbar. Switching categories takes you to the top. The extension source selector sits above its action buttons.
-- **Sidebar** — Switch between Projects, Node editor, Queue, Configurations, and logs. Narrow windows automatically switch to icons. The button at the bottom of the sidebar and the View menu let you expand or collapse navigation. The app remembers your manual choice.
+- **Home** — Choose **Tasks** to import and process media or **Presets** to open Configurations. Select a project under **Recent files** or choose **Open…** to browse for a JSON graph. The About menu includes version information and acknowledgments.
+- **Home search** — Click the search field in the title bar or press `Ctrl+K`. Type a partial name or keyword, use `/settings node` to find settings, or use `/recent intro` to search recent files. Type `/` to list commands. Press `Tab` to complete, use the arrow keys to navigate, and press Enter to open the file or settings panel. Press `Esc` to dismiss.
+- **Menu keys** — Press the letter in parentheses to open any visible menu, such as `F` for File, `E` for Edit, or `V` for View. Text inputs and popups keep keyboard focus. Fit canvas defaults to `Ctrl+0`. Click a drop-down option to change it. Scrolling the page keeps the current value.
+- **Create and open** — **File → New → Task…** opens the media picker. Processing waits until you start it. **File → New → Project** creates a tab in the separate node editor. **File → Open project…** and **Recently opened** switch to the existing tab if the project is already open.
+- **Navigation** — Use the **Tasks** and **Queue** tabs to switch between the two pages. Click the back arrow at the top left or choose **View → Back to home**. The sidebar is hidden by default. Enable **View → Show sidebar** to use it, then collapse it to icons if needed. The app remembers your choice and always hides the sidebar on the home screen.
+- **Settings and shortcuts** — Click the gear to the left of Minimize, then choose **Keyboard shortcuts**. Pick a page, find an action or key, record a shortcut and save. Clear a binding to disable it, restore one action or reset just the current page. Separate pages can reuse keys. Ctrl+N creates a project on Home and a tab in the editor. Workspace navigation keys apply across workspace pages. See the [shortcut guide in Chinese](docs/reference/shortcuts.md).
+- **Bulk actions** — Press Ctrl+I in Tasks to invert selection, including filtered items. Ctrl+P pauses or resumes the queue. When idle, you can confirm clearing all queue entries. Source and output files stay on disk.
 
 ## From source to output
 
-1. In Projects, select **Add files** or drop local media into the window. Select a source after probing to edit its workflow.
-2. Connect the source, processing nodes, and outputs in the node editor. For linear workflows, edit the steps in Quick configuration and select **Apply to current graph**. You can undo this step or save the configuration separately.
-3. Select **Validate flow**, check parameters and output paths, then choose **Add to queue**. For a batch, save each source’s workflow and select **Add all to queue** in Projects. Review the number of added tasks and reasons for any skipped sources.
-4. In Queue, select **Start all** or filter the list, select waiting jobs, and choose **Start selected**. Start selected only runs visible, eligible jobs in your selection. You can also cancel, retry, or remove selected jobs. Select a completed job to open the media file or its output folder. After a normal exit, start any remaining waiting jobs manually.
+1. In Tasks, click the import icon or drop local media onto the page. Once probing finishes, filter by name or type. Press `Ctrl+F` to search.
+2. Apply a JSON node file from a media card or choose **Edit** on the card or **More actions → Edit in node editor** to connect the source, processing nodes, and outputs. Use **Edit nodes** to change an existing workflow. To apply a template or node file to a batch, choose **Select tasks**, select the files, and click **Apply template to selected media**. Choose a template or node file and review the compatibility preview. **Apply and save** replaces the workflow for each compatible file.
+3. For a linear workflow, use **More actions → Quick configuration** on the card. Choose **Save media plan and queue** to submit the current source. **Save as template** only saves a reusable configuration. In the node editor, choose **Validate flow** and check output paths before adding the job to the queue.
+4. Click Play on a card to start one job, or start the selected workflows or all eligible workflows from Tasks. To queue jobs for later, use **More actions → Add to queue** or **Edit → Add all to queue** (`Ctrl+Shift+A`). If the app skips a source, check the reason and save edits, resolve pending drafts, or recheck the source file as needed.
 
-**Stop all** cancels waiting jobs and requests cancellation of running jobs. Whole-job pause and resume are unavailable. The executor rejects multi-source containers, logic gates and blocks, control connections, plugin steps, and unsupported parameters. Editing, saving, and validating a workflow leave media processing idle.
+## Queue controls
+
+- **Start all** (`Ctrl+Shift+S`) runs all eligible waiting jobs, including those outside the paused batch. After filtering, **Start selected** runs only the visible, eligible jobs in your selection.
+- **Pause all** stops the queue from starting new jobs. Running FFmpeg steps finish first. Jobs then wait with their progress and intermediate files intact. Jobs on their final step finish and save their output. **Resume queue** continues only the paused batch. The start button on the Tasks page also changes to pause or resume as the queue runs.
+- **Stop all** (`Ctrl+Shift+X`) cancels waiting jobs and requests cancellation of running jobs. You can cancel, retry, or remove individual jobs. Select a completed job to open its output file or folder.
+
+Pause lasts for the current session. After restarting the app, start any remaining waiting jobs manually. Check the output of interrupted jobs before retrying them.
+
+The executor rejects multi-source containers, logic gates and blocks, control connections, plugin nodes, and unsupported nodes or parameters. Editing, saving, validating, probing ports, and previewing paths do not start media processing.
 
 ## Editing and recovery
 
 The node editor opens in a separate window with multiple tabs. Open the node library or properties panel from View to dock, float, or close it. A single click previews a library item. A double click or drag adds it to the canvas. The canvas supports copy, paste, undo, redo, select all, and delete. Text inputs retain their own editing shortcuts.
 
 Save standalone graphs as JSON or exchange FPPX files with optional AES-128/256 encryption through the shared backend. Reopening the same document lets you recover a separate automatic draft. Use the Configurations page to manage templates without source paths, open recent documents, or import FPPX files. AI and MCP are optional. Local editing and processing work offline.
+
+## Plugins and sources
+
+Turn on **Enable plugins** in Settings and open **View → Plugins** in the workspace. Use **Installed plugins** to search your local collection or import a `.fppplugin` file. New installations are disabled by default. Review permissions before enabling a plugin. Validated plugin nodes are available in the editor once enabled. The queue cannot execute them yet.
+
+Select one or more entries in **Sources**, then choose **Load plugins** in **Plugin marketplace** to fetch the indexes. You can add a GitHub repository or a `repo.json` file served over HTTPS. Right-click a custom source to edit or remove it. The default source cannot be removed. Search the marketplace by plugin, author, or tag. The marketplace checks the installed version and host and API compatibility before downloading. See the [plugin API](qt_app/plugins/API.md).
 
 ## Local builds
 

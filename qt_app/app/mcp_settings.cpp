@@ -3,6 +3,7 @@
 #include "canvas_view.h"
 #include "editor_workspace.h"
 #include "general_settings.h"
+#include "settings_search.h"
 #include "node_form_schema.h"
 #include "runtime_settings.h"
 #include "task_queue.h"
@@ -1210,7 +1211,7 @@ class SettingsPanel final : public QFrame {
 public:
     SettingsPanel(EditorWorkspace* editor, QWidget* parent) : QFrame(parent), service_(serviceFor(editor)) {
         setObjectName(QStringLiteral("mcp_settings_panel"));
-        setProperty(general_settings::searchKeywordsProperty, QStringLiteral("监听地址 访问令牌 认证 文件系统 连接 权限 listen host port token authentication filesystem access permissions"));
+        setProperty(general_settings::searchKeywordsProperty, settingsPanelKeywords(objectName()));
         setProperty("role", QStringLiteral("surface"));
         auto* content = this;
         auto* layout = new QVBoxLayout(content);

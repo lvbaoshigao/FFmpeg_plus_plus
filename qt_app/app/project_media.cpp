@@ -3,7 +3,17 @@
 #include "editor_workspace.h"
 #include "general_settings.h"
 #include "icons.h"
-#include "media_artwork.h"
+#include <QCache>
+#include <QContextMenuEvent>
+#include <QHelpEvent>
+#include <QImageReader>
+#include <QMenu>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QProcess>
+#include <QStyledItemDelegate>
+#include <QToolTip>
 #include "runtime_settings.h"
 #include "quick_mode.h"
 #include "task_queue.h"
@@ -235,6 +245,36 @@ QString projectMediaText(const QString& source, const QStringList& arguments = {
     QString translated = localize(source);
     if (applicationLanguage() == QStringLiteral("en")) {
         static const QHash<QString, QString> extra = {
+            {QStringLiteral("或点击图标选择文件"), QStringLiteral("Or click the icon to choose files")},
+            {QStringLiteral("共 %1 项"), QStringLiteral("%1 items")},
+            {QStringLiteral("已选 %1 项"), QStringLiteral("%1 selected")},
+            {QStringLiteral("等待探测 %1 项"), QStringLiteral("%1 pending")},
+            {QStringLiteral("失败 %1 项"), QStringLiteral("%1 failed")},
+            {QStringLiteral("已选择"), QStringLiteral("Selected")},
+            {QStringLiteral("选择"), QStringLiteral("Select")},
+            {QStringLiteral("选择模式"), QStringLiteral("Select tasks")},
+            {QStringLiteral("反选"), QStringLiteral("Invert")},
+            {QStringLiteral("反转全部素材的选择状态，包括被筛选隐藏的素材。"), QStringLiteral("Invert selection for all media, including filtered-out items.")},
+            {QStringLiteral("退出选择模式"), QStringLiteral("Exit selection mode")},
+            {QStringLiteral("再次点击确认移除"), QStringLiteral("Click again to remove")},
+            {QStringLiteral("开始任务"), QStringLiteral("Start task")},
+            {QStringLiteral("更多操作"), QStringLiteral("More actions")},
+            {QStringLiteral("编辑节点"), QStringLiteral("Edit nodes")},
+            {QStringLiteral("手动编辑"), QStringLiteral("Edit in node editor")},
+            {QStringLiteral("应用节点文件…"), QStringLiteral("Apply node file…")},
+            {QStringLiteral("节点文件 (*.json)"), QStringLiteral("Node files (*.json)")},
+            {QStringLiteral("节点文件不可用，原方案已保留"), QStringLiteral("Cannot use this node file. The original workflow was retained.")},
+            {QStringLiteral("选择节点文件"), QStringLiteral("Choose a node file")},
+            {QStringLiteral("节点文件…"), QStringLiteral("Node file…")},
+            {QStringLiteral("开始选中"), QStringLiteral("Start selected")},
+            {QStringLiteral("暂停全部"), QStringLiteral("Pause all")},
+            {QStringLiteral("继续任务"), QStringLiteral("Resume tasks")},
+            {QStringLiteral("当前步骤完成后暂停，最后一步完成的任务会正常保存。"), QStringLiteral("Pause after the current step. Tasks on their last step will finish and save.")},
+            {QStringLiteral("应用节点文件"), QStringLiteral("Apply node file")},
+            {QStringLiteral("添加到队列"), QStringLiteral("Add to queue")},
+            {QStringLiteral("应用并保存"), QStringLiteral("Apply and save")},
+            {QStringLiteral("选择模板或节点文件，确认后将替换并保存兼容媒体的方案。"), QStringLiteral("Choose a template or node file. Applying replaces and saves the workflow of each compatible file.")},
+
             {QStringLiteral("批量应用模板"), QStringLiteral("Apply template to selected media")},
             {QStringLiteral("配置模板"), QStringLiteral("Configuration template")},
             {QStringLiteral("兼容性预览"), QStringLiteral("Compatibility preview")},
@@ -268,15 +308,8 @@ QString projectMediaText(const QString& source, const QStringList& arguments = {
             {QStringLiteral("生成的图未绑定到目标媒体"), QStringLiteral("The generated graph is not bound to the target media")},
             {QStringLiteral("生成的图与目标媒体不匹配，原方案已保留"), QStringLiteral("Generated graph does not match the target media; original kept")},
             {QStringLiteral("媒体图超过 16 MiB，原方案已保留"), QStringLiteral("Media graph exceeds 16 MiB; original kept")},
-            {QStringLiteral("模板必须包含且仅包含一个媒体源节点"), QStringLiteral("Template must contain exactly one media source node")},
-            {QStringLiteral("请选择有效的配置模板。"), QStringLiteral("Choose a valid configuration template.")},
-            {QStringLiteral("模板已不存在或无法读取，请重新选择。"), QStringLiteral("Template no longer exists or could not be read; choose it again.")},
             {QStringLiteral("请先在项目媒体列表中选择媒体"), QStringLiteral("Select media in the project list first")},
-            {QStringLiteral("当前配置库没有可用模板，请先保存一个流程模板"), QStringLiteral("No reusable templates are available; save a workflow template first")},
             {QStringLiteral("快速配置草稿未应用，将跳过"), QStringLiteral("Unapplied quick-configuration draft; will be skipped")},
-            {QStringLiteral("与模板不兼容，将跳过"), QStringLiteral("Incompatible with this template; will be skipped")},
-            {QStringLiteral("配置模板无法应用"), QStringLiteral("Configuration template could not be applied")},
-            {QStringLiteral("应用模板"), QStringLiteral("Apply template")},
             {QStringLiteral("项目媒体记录无法读取，将跳过"), QStringLiteral("Project media record data is invalid; will be skipped")}
         };
         const auto found = extra.constFind(source);
@@ -573,12 +606,16 @@ bool prepareTemplateGraph(const model::PipelineGraph& source, const model::Pipel
     return pluginNodesAvailable(*result, editor, error);
 }
 
+#include "project_media_cards.inc"
+
 class ProjectMediaPage final : public QWidget {
 public:
     ProjectMediaPage(EditorWorkspace* editor, QWidget* parent, std::function<void()> openEditor,
-                     TaskQueue* queue, std::function<void()> openLibrary, std::function<void()> openQuickEditor)
+                     TaskQueue* queue, std::function<void()> openLibrary, std::function<void()> openQuickEditor,
+                     std::function<void()> openNodeEditor)
         : QWidget(parent), editor_(editor), queue_(queue), openEditor_(std::move(openEditor)),
-          openLibrary_(std::move(openLibrary)), openQuickEditor_(std::move(openQuickEditor)) {
+          openLibrary_(std::move(openLibrary)), openQuickEditor_(std::move(openQuickEditor)),
+          openNodeEditor_(openNodeEditor ? std::move(openNodeEditor) : openEditor_) {
         setObjectName(QStringLiteral("project_media_page"));
         setAcceptDrops(true);
         auto* outer = new QVBoxLayout(this);
@@ -593,35 +630,23 @@ public:
         auto* body = new QVBoxLayout(content);
         scroll->setWidget(content);
         outer->addWidget(scroll);
-        body->setContentsMargins(24, 24, 24, 24);
-        body->setSpacing(12);
-        auto* title = new QLabel(QStringLiteral("项目"), this);
-        title->setObjectName(QStringLiteral("page_heading"));
-        title->setTextFormat(Qt::PlainText);
-        title->setWordWrap(true);
-        title->setMinimumWidth(0);
-        title->setProperty("role", QStringLiteral("heading"));
-        auto* header = new QHBoxLayout;
-        header->addWidget(title, 1);
-        body->addLayout(header);
-
+        body->setContentsMargins(14, 14, 14, 6);
+        body->setSpacing(8);
         selectAll_ = action(QStringLiteral("project_select_all"), QStringLiteral("全选"), [this] { toggleAll(); });
+        invert_ = action(QStringLiteral("project_invert_selection"), QStringLiteral("反选"), [this] { invertSelection(); });
         searchAction_ = action(QStringLiteral("project_search"), QStringLiteral("搜索"), [this] {
+            toolbar_->show();
             search_->setFocus(Qt::ShortcutFocusReason);
             search_->selectAll();
         });
         clearAll_ = action(QStringLiteral("project_clear_all"), QStringLiteral("移除全部"), [this] { confirmRemoval(false); });
         queueAll_ = action(QStringLiteral("queue_add_all"), QStringLiteral("全部加入队列"), [this] { enqueueReady(); });
-
-        queueButton_ = actionButton(queueAll_);
-        queueButton_->setIcon(theme::icon(theme::Icon::Queue));
-        header->addWidget(queueButton_);
-        auto* addMedia = button(QStringLiteral("添加文件"), QStringLiteral("project_media_import"), [this] { chooseFiles(); });
-        addMedia->setProperty("role", QStringLiteral("primary"));
-        addMedia->setIcon(theme::primaryIcon(theme::Icon::Plus));
-        header->addWidget(addMedia);
-
-        auto* tools = new QHBoxLayout;
+        queueAll_->setIcon(theme::icon(theme::Icon::Queue));
+        clearAll_->setIcon(theme::icon(theme::Icon::Trash));
+        toolbar_ = new QWidget(content);
+        auto* tools = new QHBoxLayout(toolbar_);
+        tools->setContentsMargins(6, 0, 6, 0);
+        tools->setSpacing(8);
         search_ = new QLineEdit(this);
         search_->setObjectName(QStringLiteral("project_media_search"));
         search_->setProperty(general_settings::translationDataProperty, true);
@@ -630,7 +655,9 @@ public:
         search_->setClearButtonEnabled(true);
         searchAction_->setIcon(theme::icon(theme::Icon::Search));
         search_->addAction(searchAction_, QLineEdit::LeadingPosition);
-        tools->addWidget(search_, 1);
+        search_->setMinimumWidth(64);
+        search_->setMaximumWidth(300);
+        tools->addWidget(search_, 2);
         filter_ = new QComboBox(this);
         filter_->setObjectName(QStringLiteral("project_media_filter"));
         filter_->setProperty(general_settings::translationItemsProperty, true);
@@ -640,36 +667,85 @@ public:
         filter_->addItem(QStringLiteral("音频"), QStringLiteral("audio"));
         filter_->addItem(QStringLiteral("图片"), QStringLiteral("image"));
         tools->addWidget(filter_);
-        body->addLayout(tools);
+        tools->addStretch(1);
+        auto* addMedia = tool(QStringLiteral("project_media_add"), theme::Icon::Plus, [this] { chooseFiles(); });
+        addMedia->setToolTip(QStringLiteral("添加文件"));
+        addMedia->setAccessibleName(QStringLiteral("添加文件"));
+        tools->addWidget(addMedia);
+        more_ = tool(QStringLiteral("project_media_actions"), theme::Icon::More, [this] {
+            auto* menu = new QMenu(this);
+            menu->setAttribute(Qt::WA_DeleteOnClose);
+            menu->addAction(queueAll_);
+            menu->addAction(clearAll_);
+            menu->popup(more_->mapToGlobal(more_->rect().bottomLeft()));
+        });
+        tools->addWidget(more_);
+        mode_ = tool(QStringLiteral("project_media_select"), theme::Icon::Select, [] {});
+        mode_->setCheckable(true);
+        tools->addWidget(mode_);
+        start_ = tool(QStringLiteral("project_media_start"), theme::Icon::Play, [this] {
+            if (!queue_) return;
+            if (queue_->isPaused()) queue_->resumeScheduling();
+            else if (queue_->isScheduling()) queue_->pauseScheduling();
+            else if (!mode_->isChecked() || !selected_.isEmpty()) enqueueReady(mode_->isChecked() ? selected_ : QSet<QString>{}, true);
+        });
+        start_->setProperty("role", QStringLiteral("primary"));
+        tools->addWidget(start_);
+        body->addWidget(toolbar_);
         selectionTools_ = new QWidget(content);
         auto* selection = new QHBoxLayout(selectionTools_);
-        selection->setContentsMargins(0, 0, 0, 0);
-        selection->addWidget(actionButton(selectAll_));
-        removeSelected_ = button(QStringLiteral("移除所选"), QStringLiteral("project_media_remove_selected"), [this] { confirmRemoval(true); });
+        selection->setContentsMargins(6, 0, 6, 0);
+        auto* toggle = button(selectAll_->text(), QStringLiteral("project_select_all_button"), [this] { selectAll_->trigger(); });
+        connect(selectAll_, &QAction::changed, toggle, [this, toggle] { toggle->setText(selectAll_->text()); });
+        selection->addWidget(toggle);
+        auto* invert = button(invert_->text(), QStringLiteral("project_invert_selection_button"), [this] { invert_->trigger(); });
+        connect(invert_, &QAction::changed, invert, [this, invert] {
+            invert->setText(invert_->text());
+            invert->setToolTip(invert_->toolTip());
+            invert->setEnabled(invert_->isEnabled());
+        });
+        selection->addWidget(invert);
+        removeSelected_ = tool(QStringLiteral("project_media_remove_selected"), theme::Icon::Trash, [this] { confirmRemoval(true); });
+        removeSelected_->setToolTip(QStringLiteral("移除所选"));
+        removeSelected_->setAccessibleName(QStringLiteral("移除所选"));
         selection->addWidget(removeSelected_);
         selection->addStretch();
-        selection->addWidget(actionButton(clearAll_));
+        batchApply_ = button({}, QStringLiteral("project_media_apply_template_batch"), [this] { chooseBatchTemplate(selected_); });
+        selection->addWidget(batchApply_);
         body->addWidget(selectionTools_);
-        list_ = new QListWidget(this);
+        list_ = new media_cards::Grid(this);
         list_->setObjectName(QStringLiteral("project_media_list"));
         list_->setProperty(general_settings::translationDataProperty, true);
         list_->setAccessibleName(QStringLiteral("项目媒体列表"));
-        list_->setSelectionMode(QAbstractItemView::ExtendedSelection);
-        list_->setAlternatingRowColors(true);
-        list_->setIconSize(QSize(24, 24));
-        list_->setWordWrap(true);
-        list_->setTextElideMode(Qt::ElideMiddle);
-        list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        list_->setMinimumHeight(180);
+        confirmationTimer_.setSingleShot(true);
+        connect(&confirmationTimer_, &QTimer::timeout, this, [this] {
+            list_->cards->confirming.clear();
+            list_->viewport()->update();
+        });
+        list_->onAction = [this](const QString& id, media_cards::Hit hit, QPoint position) { cardAction(id, hit, position); };
         body->addWidget(list_, 1);
+        connect(mode_, &QPushButton::toggled, this, [this](bool selecting) {
+            list_->cards->selecting = selecting;
+            list_->cards->confirming.clear();
+            const QSignalBlocker guard(list_);
+            list_->setSelectionMode(selecting ? QAbstractItemView::MultiSelection : QAbstractItemView::SingleSelection);
+            if (!selecting) { selected_.clear(); saveDraft(); }
+            syncSelection();
+        });
         emptyPane_ = new QFrame(content);
         emptyPane_->setObjectName(QStringLiteral("project_media_drop"));
         auto* prompt = new QVBoxLayout(emptyPane_);
         prompt->setContentsMargins(20, 20, 20, 20);
         prompt->setSpacing(10);
         prompt->addStretch(4);
-        artwork_ = new MediaArtwork(MediaArtwork::Project, emptyPane_);
-        prompt->addWidget(artwork_);
+        artwork_ = tool(QStringLiteral("project_media_import"), theme::Icon::Upload, [this] { chooseFiles(); });
+        artwork_->setAccessibleName(QStringLiteral("添加媒体文件"));
+        artwork_->setToolTip(QStringLiteral("添加媒体文件"));
+        artwork_->setIconSize({68, 68});
+        artwork_->setFixedSize(104, 104);
+        artwork_->setStyleSheet(QStringLiteral("QPushButton { background: transparent; border-radius: 24px; border: 1px solid transparent; padding: 0; }"
+                                               "QPushButton:hover, QPushButton:focus { background: palette(alternate-base); border-color: palette(mid); }"));
+        prompt->addWidget(artwork_, 0, Qt::AlignHCenter);
         empty_ = new QLabel(emptyPane_);
         empty_->setObjectName(QStringLiteral("project_media_empty"));
         empty_->setWordWrap(true);
@@ -678,7 +754,7 @@ public:
         empty_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         empty_->setAlignment(Qt::AlignCenter);
         prompt->addWidget(empty_);
-        instruction_ = new QLabel(QStringLiteral("可一次添加多个文件。解析完成后，打开素材即可编辑处理流程。"), emptyPane_);
+        instruction_ = new QLabel(emptyPane_);
         instruction_->setAlignment(Qt::AlignCenter);
         instruction_->setWordWrap(true);
         instruction_->setProperty("role", QStringLiteral("muted"));
@@ -687,6 +763,7 @@ public:
         body->addWidget(emptyPane_, 1);
         status_ = new QLabel(this);
         status_->setObjectName(QStringLiteral("project_media_status"));
+        status_->setContentsMargins(6, 0, 6, 0);
         status_->setWordWrap(true);
         status_->setProperty("role", QStringLiteral("muted"));
         status_->setProperty(general_settings::translationDataProperty, true);
@@ -694,20 +771,21 @@ public:
         status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         status_->setTextFormat(Qt::PlainText);
         body->addWidget(status_);
-        auto* mediaActions = new QGridLayout;
-        open_ = button(QStringLiteral("打开编辑器"), QStringLiteral("project_media_open"), [this] { openRecord(currentId(), openEditor_); });
-        openQuick_ = button(QStringLiteral("快速配置"), QStringLiteral("project_media_quick_config"), [this] { openRecord(currentId(), openQuickEditor_); });
-        library_ = button(QStringLiteral("应用配置库"), QStringLiteral("project_media_apply_library"), [this] { openRecord(currentId(), openLibrary_); });
-        batchApply_ = button(projectMediaText(QStringLiteral("批量应用模板")), QStringLiteral("project_media_apply_template_batch"), [this] { chooseBatchTemplate(); });
-        batchApply_->setAccessibleName(projectMediaText(QStringLiteral("批量应用模板")));
-        batchApply_->setAccessibleDescription(projectMediaText(QStringLiteral("选择一个模板后，将按页面当前选择的媒体逐条重新校验；不兼容或不可用的目标会跳过。")));
-        mediaActions->addWidget(open_, 0, 0);
-        mediaActions->addWidget(openQuick_, 0, 1);
-        mediaActions->addWidget(library_, 1, 0, 1, 2);
-        mediaActions->addWidget(batchApply_, 2, 0, 1, 2);
-        openQuick_->setVisible(static_cast<bool>(openQuickEditor_));
-        library_->setVisible(static_cast<bool>(openLibrary_));
-        body->addLayout(mediaActions);
+        cardMenu_ = new QMenu(this);
+        cardMenu_->setObjectName(QStringLiteral("project_media_card_menu"));
+        applyFile_ = cardMenu_->addAction(theme::icon(theme::Icon::Open), QString(), this, [this] { chooseNodeFile({currentId()}); });
+        applyFile_->setObjectName(QStringLiteral("project_media_node_file"));
+        open_ = cardMenu_->addAction(theme::icon(theme::Icon::Node), QString(), this, [this] { openRecord(currentId(), openNodeEditor_); });
+        open_->setObjectName(QStringLiteral("project_media_open"));
+        openQuick_ = cardMenu_->addAction(theme::icon(theme::Icon::Sliders), QStringLiteral("快速配置"), this, [this] { openRecord(currentId(), openQuickEditor_); });
+        openQuick_->setObjectName(QStringLiteral("project_media_quick_config"));
+        library_ = cardMenu_->addAction(theme::icon(theme::Icon::Library), QStringLiteral("应用配置库"), this, [this] { openRecord(currentId(), openLibrary_); });
+        library_->setObjectName(QStringLiteral("project_media_apply_library"));
+        cardMenu_->addSeparator();
+        addOne_ = cardMenu_->addAction(theme::icon(theme::Icon::Queue), QString(), this, [this] { enqueueReady({currentId()}); });
+        playOne_ = cardMenu_->addAction(theme::icon(theme::Icon::Play), QString(), this, [this] { startRecord(currentId()); });
+        cardMenu_->addSeparator();
+        cardMenu_->addAction(theme::icon(theme::Icon::Trash), QStringLiteral("移除记录"), this, [this] { confirmRemoval(true, {currentId()}); });
         auto* bottom = new QHBoxLayout;
         retry_ = button(QStringLiteral("重试失败项目"), QStringLiteral("project_media_retry"), [this] {
             for (auto& record : records_) if (record.state == QStringLiteral("failed")) {
@@ -723,9 +801,12 @@ public:
 
         loadRecords();
         loadDraft();
+        if (!selected_.isEmpty()) mode_->setChecked(true);
+        else list_->setSelectionMode(QAbstractItemView::SingleSelection);
         connect(search_, &QLineEdit::textChanged, this, [this] { applyFilter(); saveDraft(); });
         connect(filter_, &QComboBox::currentIndexChanged, this, [this] { applyFilter(); saveDraft(); });
         connect(list_, &QListWidget::itemSelectionChanged, this, [this] {
+            if (!mode_->isChecked()) return;
             const QSignalBlocker blocker(list_);
             for (int i = 0; i < list_->count(); ++i) {
                 auto* item = list_->item(i);
@@ -744,7 +825,10 @@ public:
             saveDraft(); updateStatus();
         });
         connect(list_, &QListWidget::currentItemChanged, this, [this] { updateStatus(); });
-        connect(list_, &QListWidget::itemActivated, this, [this](QListWidgetItem* item) { openRecord(item->data(idRole).toString(), openEditor_); });
+        connect(list_, &QListWidget::itemActivated, this, [this](QListWidgetItem* item) {
+            if (!mode_->isChecked()) openRecord(item->data(idRole).toString(), openEditor_);
+        });
+        if (queue_) connect(queue_, &TaskQueue::tasksChanged, this, [this] { updateStatus(); });
         if (queue_) connect(queue_, &QObject::destroyed, this, [this] { queue_ = nullptr; updateStatus(); });
         if (editor_) {
             connect(editor_, &QObject::destroyed, this, [this] { editor_ = nullptr; cancelProbe(); updateStatus(); });
@@ -775,9 +859,21 @@ public:
             records_.push_back(std::move(record));
             ++added;
         }
-        if (added) notice_ = {QStringLiteral("已添加 %1 个媒体文件"), {QString::number(added)}};
+        if (added) {
+            notice_ = {QStringLiteral("已添加 %1 个媒体文件"), {QString::number(added)}};
+            // A restored filter must not make a just-added media file disappear.
+            const QSignalBlocker searchGuard(search_), filterGuard(filter_);
+            search_->clear();
+            filter_->setCurrentIndex(0);
+            saveDraft();
+        }
         else notice_ = {QStringLiteral("没有新增媒体；重复、非媒体或不存在的文件已跳过")};
         saveRecords(); render(); startPending();
+        if (added && list_->count() >= added) {
+            auto* first = list_->item(list_->count() - added);
+            list_->setCurrentItem(first, QItemSelectionModel::NoUpdate);
+            list_->scrollToItem(first);
+        }
         return added;
     }
 protected:
@@ -816,13 +912,22 @@ private:
             target->update();
         }
     }
-    static constexpr int idRole = Qt::UserRole + 3;
+    static constexpr int idRole = media_cards::idRole;
     QString currentId() const {
         const auto* item = list_->currentItem();
         return item && !item->isHidden() ? item->data(idRole).toString() : QString();
     }
     void retranslate() {
         translateWidgetTree(this);
+        instruction_->setText(projectMediaText(QStringLiteral("或点击图标选择文件")));
+        open_->setText(projectMediaText(QStringLiteral("手动编辑")));
+        applyFile_->setText(projectMediaText(QStringLiteral("应用节点文件…")));
+        addOne_->setText(projectMediaText(QStringLiteral("添加到队列")));
+        playOne_->setText(projectMediaText(QStringLiteral("开始任务")));
+        more_->setToolTip(projectMediaText(QStringLiteral("更多操作")));
+        more_->setAccessibleName(more_->toolTip());
+        invert_->setText(projectMediaText(QStringLiteral("反选")));
+        invert_->setToolTip(projectMediaText(QStringLiteral("反转全部素材的选择状态，包括被筛选隐藏的素材。")));
         if (batchApply_) {
             batchApply_->setText(projectMediaText(QStringLiteral("批量应用模板")));
             batchApply_->setAccessibleName(projectMediaText(QStringLiteral("批量应用模板")));
@@ -842,9 +947,13 @@ private:
         connect(result, &QPushButton::clicked, this, std::move(callback));
         return result;
     }
-    QPushButton* actionButton(QAction* value) {
-        auto* result = button(value->text(), value->objectName() + QStringLiteral("_button"), [value] { value->trigger(); });
-        connect(value, &QAction::changed, result, [value, result] { result->setEnabled(value->isEnabled()); result->setText(value->text()); });
+    template<class Callback> QPushButton* tool(const QString& name, theme::Icon symbol, Callback callback) {
+        auto* result = button({}, name, std::move(callback));
+        result->setFixedSize(38, 36);
+        result->setIcon(theme::icon(symbol));
+        result->setIconSize({19, 19});
+        result->setCursor(Qt::PointingHandCursor);
+        result->setStyleSheet(QStringLiteral("QPushButton { padding: 4px; }"));
         return result;
     }
     const MediaRecord* currentRecord(const QString& id) const {
@@ -916,11 +1025,70 @@ private:
         return false;
     }
 
-    void chooseBatchTemplate() {
+    void cardAction(const QString& id, media_cards::Hit hit, QPoint global) {
+        using media_cards::Hit;
+        const auto* record = currentRecord(id);
+        if (!record || confirmation_) return;
+        const bool confirm = list_->cards->confirming == id;
+        list_->cards->confirming.clear();
+        confirmationTimer_.stop();
+        list_->viewport()->update();
+        switch (hit) {
+        case Hit::Remove:
+            if (confirm) removeRecords({id});
+            else {
+                list_->cards->confirming = id;
+                confirmationTimer_.start(4000);
+            }
+            break;
+        case Hit::Edit: openRecord(id, openNodeEditor_); break;
+        case Hit::More: cardMenu_->popup(global); break;
+        case Hit::Play: startRecord(id); break;
+        case Hit::Configure:
+            if (confirm) break;
+            if (record->state != QStringLiteral("ready")) break;
+            if (QSettings().contains(graphKey(id))) openRecord(id, openNodeEditor_);
+            else chooseNodeFile({id});
+            break;
+        case Hit::None: break;
+        }
+    }
+    void startRecord(const QString& id) {
+        const auto* record = currentRecord(id);
+        if (!record || record->state != QStringLiteral("ready") || !queue_ || queue_->isPaused()) return;
+        if (!QSettings().contains(graphKey(id))) {
+            cardMenu_->popup(list_->viewport()->mapToGlobal(list_->visualItemRect(list_->currentItem()).center()));
+            return;
+        }
+        enqueueReady({id}, true);
+    }
+    void chooseNodeFile(const QSet<QString>& targets) {
+        if (targets.empty() || targets.contains(QString())) return;
+        if (picker_) { picker_->raise(); picker_->activateWindow(); return; }
+        picker_ = new QFileDialog(this, projectMediaText(QStringLiteral("选择节点文件")));
+        picker_->setObjectName(QStringLiteral("project_media_node_picker"));
+        picker_->setAttribute(Qt::WA_DeleteOnClose);
+        picker_->setFileMode(QFileDialog::ExistingFile);
+        picker_->setNameFilter(projectMediaText(QStringLiteral("节点文件 (*.json)")));
+        connect(picker_, &QFileDialog::fileSelected, this, [this, targets](const QString& path) {
+            if (path.isEmpty()) return;
+            persistence::PersistenceService reader;
+            const auto document = QFileInfo(path).size() <= maxGraphBytes ? reader.loadJson(path) : std::nullopt;
+            if (!document || document->readOnly || document->formatVersion > 3 || !hasProcessingNodes(document->graph)) {
+                notice_ = {QStringLiteral("节点文件不可用，原方案已保留")};
+                updateStatus();
+                return;
+            }
+            chooseBatchTemplate(targets, &document->graph, QFileInfo(path).fileName());
+        });
+        picker_->open();
+    }
+    void chooseBatchTemplate(const QSet<QString>& targets, const model::PipelineGraph* file = nullptr,
+                             const QString& filename = {}) {
         QStringList targetIds;
         std::vector<MediaRecord> snapshots;
         for (const auto& record : records_) {
-            if (!selected_.contains(record.id)) continue;
+            if (!targets.contains(record.id)) continue;
             targetIds.append(record.id);
             snapshots.push_back(record);
         }
@@ -930,20 +1098,16 @@ private:
             return;
         }
         const auto templates = reusableGraphTemplateNames();
-        if (templates.empty()) {
-            notice_ = {QStringLiteral("当前配置库没有可用模板，请先保存一个流程模板")};
-            updateStatus();
-            return;
-        }
+        if (!file && templates.empty()) { chooseNodeFile(targets); return; }
 
         QDialog dialog(this);
         dialog.setObjectName(QStringLiteral("project_media_batch_template_dialog"));
-        dialog.setWindowTitle(projectMediaText(QStringLiteral("批量应用模板")));
-        dialog.setAccessibleName(projectMediaText(QStringLiteral("批量应用模板")));
+        dialog.setWindowTitle(projectMediaText(file ? QStringLiteral("应用节点文件") : QStringLiteral("批量应用模板")));
+        dialog.setAccessibleName(dialog.windowTitle());
         dialog.setModal(true);
         dialog.setMinimumSize(460, 420);
         auto* layout = new QVBoxLayout(&dialog);
-        auto* explanation = new QLabel(projectMediaText(QStringLiteral("选择一个模板后，将按页面当前选择的媒体逐条重新校验；不兼容或不可用的目标会跳过。")), &dialog);
+        auto* explanation = new QLabel(projectMediaText(QStringLiteral("选择模板或节点文件，确认后将替换并保存兼容媒体的方案。")), &dialog);
         explanation->setWordWrap(true);
         explanation->setTextFormat(Qt::PlainText);
         explanation->setProperty("role", QStringLiteral("muted"));
@@ -953,8 +1117,13 @@ private:
         templateCombo->setObjectName(QStringLiteral("project_media_batch_template_choice"));
         templateCombo->setAccessibleName(projectMediaText(QStringLiteral("配置模板")));
         templateCombo->setProperty(general_settings::translationDataProperty, true);
-        for (const auto& entry : templates) templateCombo->addItem(entry.second, entry.first);
+        if (file) templateCombo->addItem(filename);
+        else for (const auto& entry : templates) templateCombo->addItem(entry.second, entry.first);
         layout->addWidget(templateCombo);
+        auto* browse = new QPushButton(projectMediaText(QStringLiteral("选择节点文件")), &dialog);
+        browse->setVisible(!file);
+        layout->addWidget(browse);
+        connect(browse, &QPushButton::clicked, &dialog, [&dialog] { dialog.done(2); });
 
         auto* previewHeading = new QLabel(projectMediaText(QStringLiteral("兼容性预览")), &dialog);
         previewHeading->setProperty("role", QStringLiteral("heading"));
@@ -975,21 +1144,21 @@ private:
         layout->addWidget(summary);
 
         auto* buttons = new QDialogButtonBox(&dialog);
-        auto* apply = buttons->addButton(projectMediaText(QStringLiteral("应用模板")), QDialogButtonBox::AcceptRole);
+        auto* apply = buttons->addButton(projectMediaText(QStringLiteral("应用并保存")), QDialogButtonBox::AcceptRole);
         auto* cancel = buttons->addButton(uiText(QStringLiteral("取消")), QDialogButtonBox::RejectRole);
         apply->setObjectName(QStringLiteral("project_media_batch_apply_confirm"));
-        apply->setAccessibleName(projectMediaText(QStringLiteral("应用模板")));
+        apply->setAccessibleName(apply->text());
         cancel->setObjectName(QStringLiteral("project_media_batch_apply_cancel"));
         connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
         connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
         layout->addWidget(buttons);
 
-        auto refreshPreview = [this, &targetIds, &snapshots, templateCombo, preview, summary, apply] {
+        auto refreshPreview = [this, &targetIds, &snapshots, templateCombo, preview, summary, apply, file] {
             const auto templateId = templateCombo->currentData().toString();
             QString name;
             QString templateError;
             model::PipelineGraph templateGraph;
-            const bool templateReady = readReusableGraphTemplate(templateId, &name, &templateGraph, &templateError);
+            const bool templateReady = file || readReusableGraphTemplate(templateId, &name, &templateGraph, &templateError);
             preview->clear();
             int compatible = 0;
             for (const auto& id : targetIds) {
@@ -1010,7 +1179,7 @@ private:
                     reason = projectMediaText(QStringLiteral("媒体类型无法确认"));
                 } else {
                     QString compatibilityError;
-                    if (templateCompatibleWithMedia(templateGraph, *type, editor_, &compatibilityError)) {
+                    if (templateCompatibleWithMedia(file ? *file : templateGraph, *type, editor_, &compatibilityError)) {
                         ++compatible;
                         reason = projectMediaText(QStringLiteral("与模板兼容"));
                     } else {
@@ -1028,19 +1197,23 @@ private:
         };
         connect(templateCombo, &QComboBox::currentIndexChanged, &dialog, refreshPreview);
         refreshPreview();
-        if (dialog.exec() != QDialog::Accepted) return;
-        applySelectedTemplate(templateCombo->currentData().toString(), targetIds, snapshots);
+        const auto answer = dialog.exec();
+        if (answer == 2) { chooseNodeFile(targets); return; }
+        if (answer != QDialog::Accepted) return;
+        applySelectedTemplate(templateCombo->currentData().toString(), targetIds, snapshots, file, filename);
     }
 
     void applySelectedTemplate(const QString& templateId, const QStringList& targetIds,
-                               const std::vector<MediaRecord>& snapshots) {
-        QString templateName;
+                               const std::vector<MediaRecord>& snapshots,
+                               const model::PipelineGraph* file, const QString& filename) {
+        QString templateName = filename;
         QString templateError;
         model::PipelineGraph templateGraph;
         std::vector<BatchFailure> failures;
         int applied = 0;
         bool recordsChanged = false;
-        const bool templateLoaded = readReusableGraphTemplate(templateId, &templateName, &templateGraph, &templateError);
+        if (file) templateGraph = *file;
+        const bool templateLoaded = file || readReusableGraphTemplate(templateId, &templateName, &templateGraph, &templateError);
 
         auto snapshotFor = [&](const QString& id) -> const MediaRecord* {
             const auto found = std::ranges::find_if(snapshots, [&](const auto& record) { return record.id == id; });
@@ -1167,6 +1340,7 @@ private:
         render();
     }
 
+public:
     void chooseFiles() {
         if (picker_) { picker_->raise(); picker_->activateWindow(); return; }
         picker_ = new QFileDialog(this, uiText(QStringLiteral("添加媒体文件")));
@@ -1177,6 +1351,7 @@ private:
         connect(picker_, &QFileDialog::filesSelected, this, [this](const QStringList& paths) { importFiles(paths); });
         picker_->open();
     }
+private:
     void loadRecords() {
         const auto root = QJsonDocument::fromJson(QSettings().value(QLatin1String(project_media::itemsKey)).toByteArray()).object();
         if (root.value(QStringLiteral("version")).toInt() != 1) return;
@@ -1248,6 +1423,7 @@ private:
     void render() {
         const QSignalBlocker blocker(list_);
         const auto current = currentId();
+        const QSettings settings;
         list_->clear();
         for (const auto& record : records_) {
             const auto state = record.state == QStringLiteral("pending") ? uiText(QStringLiteral("等待探测…")) :
@@ -1259,11 +1435,18 @@ private:
             item->setData(idRole, record.id);
             item->setToolTip(record.path + QLatin1Char('\n') + state);
             const auto kind = mediaKind(record);
+            const bool ready = record.state == QStringLiteral("ready");
+            item->setData(media_cards::configuredRole, settings.contains(graphKey(record.id)));
+            item->setData(media_cards::durationRole, ready ? media_cards::durationText(record) : QString());
+            item->setData(media_cards::detailsRole, ready ? media_cards::detailsText(record) : state);
+            if (ready && record.size > 0 && kind != QStringLiteral("audio")) {
+                item->setData(media_cards::thumbnailRole, record.id + QLatin1Char('/') + QString::number(record.modified) + QLatin1Char('/') + QString::number(record.size));
+            }
             item->setIcon(theme::icon(record.state == QStringLiteral("failed") ? theme::Icon::Warning :
                                       record.state == QStringLiteral("pending") ? theme::Icon::Clock :
                                       kind == QStringLiteral("audio") ? theme::Icon::Audio :
                                       kind == QStringLiteral("image") ? theme::Icon::Image : theme::Icon::Video));
-            item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+            item->setFlags(item->flags() & ~(Qt::ItemIsUserCheckable | Qt::ItemIsDragEnabled | Qt::ItemIsDropEnabled));
             item->setCheckState(selected_.contains(record.id) ? Qt::Checked : Qt::Unchecked);
             item->setSelected(selected_.contains(record.id));
             if (record.id == current) list_->setCurrentItem(item, QItemSelectionModel::NoUpdate);
@@ -1286,12 +1469,11 @@ private:
         emptyPane_->setVisible(visible == 0);
         artwork_->setVisible(records_.empty());
         instruction_->setVisible(records_.empty());
-        selectionTools_->setVisible(!records_.empty());
-        queueButton_->setVisible(!records_.empty());
-        open_->setVisible(visible > 0 && static_cast<bool>(openEditor_));
+        toolbar_->setVisible(!records_.empty() || !query.isEmpty() || !kind.isEmpty() || search_->hasFocus());
+        open_->setVisible(visible > 0 && static_cast<bool>(openNodeEditor_));
         openQuick_->setVisible(visible > 0 && static_cast<bool>(openQuickEditor_));
         library_->setVisible(visible > 0 && static_cast<bool>(openLibrary_));
-        batchApply_->setVisible(!records_.empty());
+        if (records_.empty()) mode_->setChecked(false);
         updateStatus();
     }
     void updateStatus() {
@@ -1301,8 +1483,11 @@ private:
             pending += record.state == QStringLiteral("pending");
             failed += record.state == QStringLiteral("failed");
         }
-        auto text = uiText(QStringLiteral("共 %1 项 · 可用 %2 · 等待探测 %3 · 失败 %4 · 已选 %5"))
-            .arg(records_.size()).arg(ready).arg(pending).arg(failed).arg(selected_.size());
+        QStringList counts{projectMediaText(QStringLiteral("共 %1 项"), {QString::number(records_.size())})};
+        if (mode_->isChecked()) counts << projectMediaText(QStringLiteral("已选 %1 项"), {QString::number(selected_.size())});
+        if (pending) counts << projectMediaText(QStringLiteral("等待探测 %1 项"), {QString::number(pending)});
+        if (failed) counts << projectMediaText(QStringLiteral("失败 %1 项"), {QString::number(failed)});
+        auto text = counts.join(QStringLiteral(" · "));
         if (!notice_.source.isEmpty()) text += QLatin1Char('\n') + projectMediaText(notice_.source, notice_.arguments);
         for (const auto& failure : notice_.failures) {
             text += QLatin1Char('\n') + failure.name + QStringLiteral(" · ") +
@@ -1316,12 +1501,31 @@ private:
         setProperty("readyCount", ready);
         setProperty("failedCount", failed);
         selectAll_->setEnabled(!records_.empty());
+        invert_->setEnabled(!records_.empty() && !confirmation_);
         selectAll_->setText(uiText(!records_.empty() && selected_.size() == static_cast<qsizetype>(records_.size()) ? QStringLiteral("取消全选") : QStringLiteral("全选")));
         clearAll_->setEnabled(!records_.empty() && !confirmation_);
         removeSelected_->setEnabled(!selected_.empty() && !confirmation_);
         const auto* current = list_->currentItem();
         const bool canOpen = editor_ && current && !current->isHidden() && current->data(project_media::stateRole) == QStringLiteral("ready");
-        open_->setEnabled(canOpen && static_cast<bool>(openEditor_));
+        const bool selecting = mode_->isChecked();
+        const bool paused = queue_ && queue_->isPaused();
+        const bool scheduling = queue_ && queue_->isScheduling();
+        selectionTools_->setVisible(selecting && !records_.empty());
+        mode_->setEnabled(!records_.empty());
+        mode_->setToolTip(projectMediaText(selecting ? QStringLiteral("退出选择模式") : QStringLiteral("选择模式")));
+        mode_->setAccessibleName(mode_->toolTip());
+        start_->setIcon(theme::primaryIcon(scheduling ? theme::Icon::Pause : theme::Icon::Play));
+        start_->setAccessibleName(projectMediaText(paused ? QStringLiteral("继续任务") : scheduling ? QStringLiteral("暂停全部") :
+                                               selecting ? QStringLiteral("开始选中") : QStringLiteral("全部开始")));
+        start_->setToolTip(start_->accessibleName() + (scheduling ? QStringLiteral("\n") + projectMediaText(QStringLiteral("当前步骤完成后暂停，最后一步完成的任务会正常保存。")) : QString()));
+        start_->setEnabled(queue_ && (paused || scheduling || (ready > 0 && (!selecting || !selected_.empty()))));
+        list_->cards->hasQueue = queue_ && !paused;
+        list_->cards->hasManualEditor = editor_ && static_cast<bool>(openNodeEditor_);
+        list_->viewport()->update();
+        applyFile_->setEnabled(canOpen);
+        addOne_->setEnabled(canOpen && queue_);
+        playOne_->setEnabled(canOpen && queue_ && !paused && current->data(media_cards::configuredRole).toBool());
+        open_->setEnabled(canOpen && static_cast<bool>(openNodeEditor_));
         openQuick_->setEnabled(canOpen && static_cast<bool>(openQuickEditor_));
         library_->setEnabled(canOpen && static_cast<bool>(openLibrary_));
         batchApply_->setEnabled(!selected_.isEmpty());
@@ -1331,16 +1535,38 @@ private:
         retry_->setEnabled(failed > 0 && editor_ && !running_);
         cancel_->setEnabled(pending > 0);
     }
+    void syncSelection() {
+        const QSignalBlocker guard(list_);
+        for (int i = 0; i < list_->count(); ++i) {
+            auto* item = list_->item(i);
+            const bool checked = selected_.contains(item->data(idRole).toString());
+            item->setSelected(checked);
+            item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
+        }
+        updateStatus();
+    }
+    // Both actions address all top-level media, including search-hidden items.
     void toggleAll() {
         if (selected_.size() == static_cast<qsizetype>(records_.size())) selected_.clear();
         else for (const auto& record : records_) selected_.insert(record.id);
-        // Flutter's global select-all toggles all records, including search-hidden items.
-        saveDraft(); render();
+        saveDraft();
+        if (mode_->isChecked()) syncSelection();
+        else mode_->setChecked(true);
     }
-    void confirmRemoval(bool selectedOnly) {
+    void invertSelection() {
+        for (const auto& record : records_)
+            if (!selected_.remove(record.id)) selected_.insert(record.id);
+        if (selected_.isEmpty()) {
+            mode_->setChecked(false);
+            return;
+        }
+        saveDraft();
+        if (mode_->isChecked()) syncSelection();
+        else mode_->setChecked(true);
+    }
+    void confirmRemoval(bool selectedOnly, QSet<QString> ids = {}) {
         if (confirmation_) { confirmation_->raise(); return; }
-        QSet<QString> ids;
-        for (const auto& record : records_) if (!selectedOnly || selected_.contains(record.id)) ids.insert(record.id);
+        if (ids.empty()) for (const auto& record : records_) if (!selectedOnly || selected_.contains(record.id)) ids.insert(record.id);
         if (ids.empty()) return;
         confirmation_ = new QMessageBox(QMessageBox::Question, uiText(selectedOnly ? QStringLiteral("移除所选媒体") : QStringLiteral("移除全部媒体")),
             QString(), QMessageBox::Yes | QMessageBox::Cancel, this);
@@ -1354,21 +1580,23 @@ private:
         confirmation_->setAttribute(Qt::WA_DeleteOnClose);
         connect(confirmation_, &QMessageBox::finished, this, [this, ids](int result) {
             confirmation_ = nullptr;
-            if (result == QMessageBox::Yes) {
-                std::erase_if(records_, [&](const auto& record) { return ids.contains(record.id); });
-                QSettings snapshots;
-                for (const auto& id : ids) snapshots.remove(graphKey(id));
-                snapshots.sync();
-                if (snapshots.status() != QSettings::NoError) storageFailed_ = true;
-                selected_.subtract(ids);
-                const bool anyPending = std::ranges::any_of(records_, [](const auto& record) { return record.state == QStringLiteral("pending"); });
-                if (!anyPending && request_) request_->cancel();
-                notice_ = {QStringLiteral("已移除媒体记录，源文件保留")};
-                saveRecords(); saveDraft(); render();
-            } else updateStatus();
+            if (result == QMessageBox::Yes) removeRecords(ids);
+            else updateStatus();
         });
         confirmation_->open();
         updateStatus();
+    }
+    void removeRecords(const QSet<QString>& ids) {
+        std::erase_if(records_, [&](const auto& record) { return ids.contains(record.id); });
+        QSettings snapshots;
+        for (const auto& id : ids) snapshots.remove(graphKey(id));
+        snapshots.sync();
+        if (snapshots.status() != QSettings::NoError) storageFailed_ = true;
+        selected_.subtract(ids);
+        const bool anyPending = std::ranges::any_of(records_, [](const auto& record) { return record.state == QStringLiteral("pending"); });
+        if (!anyPending && request_) request_->cancel();
+        notice_ = {QStringLiteral("已移除媒体记录，源文件保留")};
+        saveRecords(); saveDraft(); render();
     }
     void startPending() {
         if (running_) return;
@@ -1471,11 +1699,14 @@ private:
         }
         route(); // Routing may delete the page.
     }
-    void enqueueReady() {
+    void enqueueReady(const QSet<QString>& targets = {}, bool start = false) {
+        if (!queue_ || (start && queue_->isPaused())) return;
+        QStringList runnable;
         QSettings settings;
         std::vector<BatchFailure> failures;
         int added = 0;
         for (auto& record : records_) {
+            if (!targets.empty() && !targets.contains(record.id)) continue;
             if (record.state != QStringLiteral("ready")) continue;
             const auto name = QFileInfo(record.path).fileName();
             if (!unchangedFile(record)) {
@@ -1497,11 +1728,26 @@ private:
                 failures.push_back({name, error, true});
             } else if (graph && queue_) {
                 refreshMediaSource(*graph, record);
+                if (start) {
+                    // Reuse the pending snapshot for this exact graph. Do not
+                    // accidentally dispatch unrelated plans already in the queue.
+                    const auto snapshot = graph->toJson();
+                    bool existing = false;
+                    for (const auto& task : queue_->tasks()) {
+                        if (task.plan.inputPath != record.path || task.plan.sourceGraph != snapshot) continue;
+                        if (queue_->canStartTask(task)) { runnable.append(task.id); existing = true; }
+                        else if (task.status == TaskStatus::pending || task.status == TaskStatus::running ||
+                                 task.status == TaskStatus::cancelling || task.status == TaskStatus::uncertain) existing = true;
+                    }
+                    if (existing) continue;
+                }
                 const auto ids = queue_->enqueueGraph(*graph, record.path, &error);
+                if (start) runnable.append(ids);
                 added += ids.size();
                 if (!error.isEmpty()) failures.push_back({name, error, false});
             }
         }
+        if (start && !runnable.empty()) queue_->startTasks(runnable);
         saveRecords();
         notice_ = {QStringLiteral("已加入 %1 个任务 · 跳过 %2 项"),
                    {QString::number(added), QString::number(failures.size())}, std::move(failures)};
@@ -1513,7 +1759,12 @@ private:
     std::function<void()> openEditor_;
     std::function<void()> openLibrary_;
     std::function<void()> openQuickEditor_;
-    QPushButton *open_ = nullptr, *openQuick_ = nullptr, *library_ = nullptr, *batchApply_ = nullptr;
+    std::function<void()> openNodeEditor_;
+    QMenu* cardMenu_ = nullptr;
+    QAction *open_ = nullptr, *openQuick_ = nullptr, *library_ = nullptr;
+    QAction *applyFile_ = nullptr, *addOne_ = nullptr, *playOne_ = nullptr;
+    QPushButton *batchApply_ = nullptr, *mode_ = nullptr, *start_ = nullptr, *more_ = nullptr;
+    QTimer confirmationTimer_;
     std::vector<MediaRecord> records_;
     QSet<QString> selected_;
     std::shared_ptr<RuntimeRequestContext> request_;
@@ -1533,11 +1784,11 @@ private:
     } notice_;
     QLineEdit* search_ = nullptr;
     QComboBox* filter_ = nullptr;
-    QListWidget* list_ = nullptr;
+    media_cards::Grid* list_ = nullptr;
     QWidget* selectionTools_ = nullptr;
-    QPushButton* queueButton_ = nullptr;
+    QWidget* toolbar_ = nullptr;
     QWidget* emptyPane_ = nullptr;
-    MediaArtwork* artwork_ = nullptr;
+    QPushButton* artwork_ = nullptr;
     QLabel* instruction_ = nullptr;
     QLabel* empty_ = nullptr;
     QLabel* status_ = nullptr;
@@ -1545,6 +1796,7 @@ private:
     QPushButton* cancel_ = nullptr;
     QPushButton* removeSelected_ = nullptr;
     QAction* selectAll_ = nullptr;
+    QAction* invert_ = nullptr;
     QAction* searchAction_ = nullptr;
     QAction* clearAll_ = nullptr;
     QAction* queueAll_ = nullptr;
@@ -1559,8 +1811,9 @@ QWidget* createProjectMediaPage(EditorWorkspace* editor, QWidget* parent, std::f
     return createProjectWorkflowPage(editor, parent, std::move(openEditor), nullptr, {});
 }
 QWidget* createProjectWorkflowPage(EditorWorkspace* editor, QWidget* parent, std::function<void()> openEditor,
-                                   TaskQueue* queue, std::function<void()> openLibrary, std::function<void()> openQuickEditor) {
-    return new ProjectMediaPage(editor, parent, std::move(openEditor), queue, std::move(openLibrary), std::move(openQuickEditor));
+                                   TaskQueue* queue, std::function<void()> openLibrary, std::function<void()> openQuickEditor,
+                     std::function<void()> openNodeEditor) {
+    return new ProjectMediaPage(editor, parent, std::move(openEditor), queue, std::move(openLibrary), std::move(openQuickEditor), std::move(openNodeEditor));
 }
 bool saveProjectMediaGraph(EditorWorkspace* editor, QString* error) {
     if (error) error->clear();
@@ -1620,6 +1873,9 @@ QString projectMediaQueueError(EditorWorkspace* editor) {
         return {};
     }
     return uiText(QStringLiteral("项目媒体已移除，当前图仍可另存为文档"));
+}
+void chooseProjectMediaFiles(QWidget* page) {
+    if (auto* mediaPage = dynamic_cast<ProjectMediaPage*>(page)) mediaPage->chooseFiles();
 }
 int importProjectMediaFiles(QWidget* page, const QStringList& paths) {
     auto* mediaPage = dynamic_cast<ProjectMediaPage*>(page);

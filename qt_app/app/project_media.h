@@ -19,8 +19,8 @@ inline constexpr auto itemsKey = "project/mediaItems";
 inline constexpr auto draftKey = "project/mediaDraft";
 } // namespace project_media
 
-// The four named QActions belong to the returned page and have no shortcuts;
-// the shell routes project_select_all/project_search/project_clear_all/queue_add_all.
+// Task QActions belong to the returned page. The shell owns their shortcuts,
+// including project_select_all and project_invert_selection.
 // openEditor owns quick-mode routing; the page binds the source before calling it.
 [[nodiscard]] QWidget* createProjectMediaPage(
     EditorWorkspace* editor, QWidget* parent, std::function<void()> openEditor,
@@ -31,7 +31,7 @@ inline constexpr auto draftKey = "project/mediaDraft";
 [[nodiscard]] QWidget* createProjectWorkflowPage(
     EditorWorkspace* editor, QWidget* parent, std::function<void()> openEditor,
     TaskQueue* queue, std::function<void()> openLibrary,
-    std::function<void()> openQuickEditor = {});
+    std::function<void()> openQuickEditor = {}, std::function<void()> openNodeEditor = {});
 
 // Synchronously commit the current project-media graph before queue admission.
 // Ordinary editor documents have no media snapshot and are unaffected.
@@ -40,6 +40,9 @@ inline constexpr auto draftKey = "project/mediaDraft";
 // Nonempty if the active project graph has not been durably saved for a
 // probed, unchanged source. Ordinary documents need no media snapshot.
 [[nodiscard]] QString projectMediaQueueError(EditorWorkspace* editor);
+
+// Use the same non-blocking picker for the window menu and the drop area.
+void chooseProjectMediaFiles(QWidget* page);
 
 // GUI-thread import entry shared by the file picker and local file drops.
 // Returns the number of new records; unsupported, missing and duplicate files

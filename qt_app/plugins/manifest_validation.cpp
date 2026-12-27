@@ -1,4 +1,5 @@
 #include "manifest_validation.h"
+#include "host_version.h"
 #include "model/model.hpp"
 #include <QUrl>
 #include <QString>
@@ -359,7 +360,7 @@ namespace ffmpegpp::plugins::detail  {
             "format_version","id","api_version","app_version","Basic_info","module","Node_info","permissions","limits","dependencies","settings","required_capabilities","themes","ai_configs","language_packs","icon_packs","skill_packs","languages"
         });
         integer(m.at("format_version"),1,1);
-        integer(m.at("api_version"),1,1);
+        integer(m.at("api_version"),hostApiVersion,hostApiVersion);
         identifier(m.at("id"),true);
         basic(m.at("Basic_info"));
         require(versionMatches(app,text(m.at("app_version"),1024)),"Application version incompatible","app_incompatible");

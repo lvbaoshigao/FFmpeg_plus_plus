@@ -13,6 +13,7 @@
 #endif
 #include <cassert>
 #include <iostream>
+#include <limits>
 #include <set>
 
 using namespace ffmpegpp::commands;
@@ -200,6 +201,38 @@ void testRepeatedPasteAndDeleteReferences() {
     assert(stack.graph().toJson() == beforeDelete);
 }
 
+void testDuplicateDoesNotReplaceClipboard() {
+    auto graph = graphWithNodes(3);
+    graph.connections.emplace_back("inner", "node-0", "node-1");
+    graph.connections.emplace_back("outer", "node-1", "node-2");
+    graph.nodes[2].params["source"] = "clipboard";
+    GraphCommandStack stack(std::move(graph));
+    stack.setSelection({"node-2"});
+    assert(stack.copySelection());
+    assert(stack.pasteSelection());
+    stack.setSelection({"node-0", "node-1"});
+    const auto before = stack.graph().toJson();
+    stack.action("duplicate")->trigger();
+    const auto& current = stack.graph();
+    assert(current.nodes.size() == 6 && current.connections.size() == 3);
+    assert(current.nodes[4].x == 40 && current.nodes[4].y == 40);
+    assert(current.nodes[5].x == 50 && current.nodes[5].y == 45);
+    assert(current.connections.back().fromNodeId == current.nodes[4].id);
+    assert(current.connections.back().toNodeId == current.nodes[5].id);
+    assert(stack.selection() == QSet<QString>({QString::fromStdString(current.nodes[4].id),
+                                               QString::fromStdString(current.nodes[5].id)}));
+    assert(stack.undo() && stack.graph().toJson() == before);
+    assert(stack.redo());
+    assert(stack.pasteSelection());
+    assert(current.nodes.size() == 7 && current.nodes.back().params.at("source") == "clipboard");
+    assert(current.nodes.back().x == 100 && current.nodes.back().y == 90);
+    stack.setReadOnly(true);
+    assert(!stack.duplicateSelection() && !stack.action("duplicate")->isEnabled());
+    assert(stack.action("deselect")->isEnabled());
+    stack.action("deselect")->trigger();
+    assert(stack.selection().isEmpty());
+}
+
 void testCollapsedSelection() {
     auto graph = graphWithNodes(3);
     graph.logicBlocks.emplace_back("block", LogicBlockType::group, "折叠分组",
@@ -267,6 +300,52 @@ void testAlignmentAndDistribution() {
     assert(dist.graph().nodes[0].y==0);
     assert(dist.graph().nodes[1].y==145);
     assert(dist.graph().nodes[2].y==300);
+}
+
+void testMoveAndLayoutUpdateAffectedFrames() {
+    auto graph = graphWithNodes(4);
+    graph.nodes[2].x = 300;
+    graph.logicBlocks.emplace_back("first", LogicBlockType::loop, "Loop",
+        std::vector<std::string>{"node-0", "node-1"}, Json{{"count", 4}}, -20, -40, 286, 133);
+    graph.logicBlocks.emplace_back("second", LogicBlockType::group, "Other",
+        std::vector<std::string>{"node-3"}, Json{{"collapsed", true}}, 0, -40, 300, 200);
+    GraphCommandStack stack(graph);
+    const auto changedFrame = [&] { return stack.graph().logicBlocks.front(); };
+    const auto original = graph.toJson();
+    const auto untouched = graph.logicBlocks.back().toJson();
+    assert(!stack.moveNodes({{"node-0", {0, 0}}}));
+    assert(!stack.moveNodes({{"node-0", {75, 50}}, {"node-1", {std::numeric_limits<double>::infinity(), 0}}}));
+    assert(stack.graph().toJson() == original && !stack.canUndo());
+    assert(stack.moveNodes({{"node-0", {-100, 80}}}));
+    assert(changedFrame().x == -120 && changedFrame().width == 386);
+    assert(changedFrame().y == -35 && changedFrame().height == 203);
+    assert(stack.graph().logicBlocks.back().toJson() == untouched);
+    assert(stack.undo() && stack.graph().toJson() == original);
+
+    stack.selectAll();
+    stack.action("align_right")->trigger();
+    assert(changedFrame().x == 280 && changedFrame().width == 276);
+    assert(stack.graph().logicBlocks.back().toJson() == untouched);
+    assert(stack.undo() && stack.graph().toJson() == original);
+    stack.action("distribute_h")->trigger();
+    assert(stack.graph().nodes[1].x == 150);
+    assert(changedFrame().x == -20 && changedFrame().width == 426);
+    assert(stack.undo() && stack.graph().toJson() == original);
+
+    int fits = 0;
+    QObject::connect(&stack, &GraphCommandStack::fitRequested, &stack, [&] { ++fits; });
+    stack.action("auto_layout")->trigger();
+    assert(fits == 1 && stack.undoCount() == 1);
+    assert(changedFrame().x == stack.graph().nodes[0].x - 20);
+    assert(changedFrame().y == stack.graph().nodes[0].y - 40);
+    assert(changedFrame().params.at("count") == 4);
+    const auto& folded = stack.graph().logicBlocks.back();
+    assert(folded.x == stack.graph().nodes[3].x - 20 && folded.params.at("collapsed") == true);
+    assert(stack.undo() && stack.graph().toJson() == original);
+    stack.setReadOnly(true);
+    assert(!stack.moveNodes({{"node-0", {90, 90}}}));
+    stack.autoLayout();
+    assert(fits == 1 && stack.graph().toJson() == original);
 }
 
 void testDefaultCanvasSizes() {
@@ -366,6 +445,7 @@ void testKeyboardFocusAndModifiers() {
     assert(stack.graph().toJson() == beforePaste);
     QTest::keyClick(&canvas, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
     assert(stack.graph().toJson() == pasted);
+    stack.selectAll();
     const auto undoCount = stack.undoCount();
     const auto selection = stack.selection();
     for (auto* input : {&siblingText, &childText}) {
@@ -381,6 +461,10 @@ void testKeyboardFocusAndModifiers() {
         QTest::keyClick(input, Qt::Key_Z, Qt::ControlModifier);
         QTest::keyClick(input, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
         QTest::keyClick(input, Qt::Key_Delete);
+        QTest::keyClick(input, Qt::Key_D, Qt::ControlModifier);
+        QTest::keyClick(input, Qt::Key_L, Qt::ControlModifier);
+        QTest::keyClick(input, Qt::Key_Left, Qt::AltModifier);
+        QTest::keyClick(input, Qt::Key_A, Qt::ControlModifier | Qt::ShiftModifier);
         assert(stack.graph().toJson() == pasted);
         assert(stack.undoCount() == undoCount);
         assert(stack.selection() == selection);
@@ -410,9 +494,67 @@ void testKeyboardFocusAndModifiers() {
     assert(stack.graph().nodes.size() == 4);
 }
 
+void testCustomCanvasShortcuts() {
+    GraphCommandStack stack(graphWithNodes(3));
+    QWidget canvas;
+    canvas.setFocusPolicy(Qt::StrongFocus);
+    canvas.addActions(stack.actions());
+    canvas.show();
+    canvas.activateWindow();
+    canvas.setFocus();
+    QApplication::processEvents();
+    assert(QApplication::focusWidget() == &canvas);
+    assert(!stack.action("align_left")->isEnabled());
+    stack.setSelection({"node-0", "node-1"});
+    assert(stack.action("align_left")->isEnabled() && !stack.action("distribute_h")->isEnabled());
+    QTest::keyClick(&canvas, Qt::Key_Left, Qt::AltModifier);
+    assert(stack.graph().nodes[1].x == 0);
+    assert(stack.undo());
+    stack.selectAll();
+    assert(stack.action("distribute_h")->isEnabled() && stack.action("distribute_v")->isEnabled());
+    QTest::keyClick(&canvas, Qt::Key_A, Qt::ControlModifier | Qt::ShiftModifier);
+    assert(stack.selection().isEmpty());
+    assert(!stack.action("duplicate")->isEnabled() && !stack.action("deselect")->isEnabled());
+
+    GraphCommandStack::ShortcutBindings custom{{"duplicate", {QKeySequence("Ctrl+A")}}};
+    QStringList errors;
+    assert(!stack.setShortcutBindings(custom, &errors) && !errors.isEmpty());
+    assert(stack.shortcutBindings() == GraphCommandStack::defaultShortcutBindings());
+    custom["duplicate"] = {QKeySequence("Ctrl+J")};
+    custom["auto_layout"] = {};
+    assert(stack.setShortcutBindings(custom, &errors) && errors.isEmpty());
+    stack.setSelection({"node-1"});
+    QTest::keyClick(&canvas, Qt::Key_D, Qt::ControlModifier);
+    QTest::keyClick(&canvas, Qt::Key_L, Qt::ControlModifier);
+    assert(stack.undoCount() == 0);
+    QTest::keyClick(&canvas, Qt::Key_J, Qt::ControlModifier);
+    assert(stack.undoCount() == 1 && stack.graph().nodes.size() == 4);
+    assert(!stack.action("paste")->isEnabled());
+    assert(stack.setShortcutBindings({}));
+    QTest::keyClick(&canvas, Qt::Key_L, Qt::ControlModifier);
+    assert(stack.undoCount() == 2);
+    stack.selectAll();
+    stack.setReadOnly(true);
+    for (const auto* id : {"align_right", "align_hcenter", "align_vcenter", "align_bottom", "align_top",
+                           "align_left", "distribute_h", "distribute_v", "auto_layout", "duplicate"})
+        assert(!stack.action(id)->isEnabled());
+    QTest::keyClick(&canvas, Qt::Key_D, Qt::ControlModifier);
+    assert(stack.undoCount() == 2);
+}
+
 void testActions() {
     GraphCommandStack stack(graphWithNodes(2));
-    assert(stack.actions().size()==9);
+    const auto labels = GraphCommandStack::shortcutLabels();
+    const auto defaults = GraphCommandStack::defaultShortcutBindings();
+    assert(stack.actions().size() == labels.size() && labels.keys() == defaults.keys());
+    assert(stack.shortcutBindings() == defaults);
+    for (const auto* item : stack.actions()) {
+        assert(item->shortcutContext() == Qt::WidgetShortcut);
+        assert(!item->text().isEmpty() && item->text() == labels.value(item->objectName()));
+    }
+    assert(hasShortcut(stack.action("deselect"), QKeySequence("Ctrl+Shift+A")));
+    assert(hasShortcut(stack.action("duplicate"), QKeySequence("Ctrl+D")));
+    assert(hasShortcut(stack.action("auto_layout"), QKeySequence("Ctrl+L")));
     assert(stack.action("probeMode")->isCheckable());
     assert(stack.action("probeMode")->shortcuts().isEmpty());
     assert(stack.action("hideLogic")->isCheckable());
@@ -424,7 +566,7 @@ void testActions() {
     assert(hasShortcut(stack.action("undo"),QKeySequence("Ctrl+Z")));
     assert(hasShortcut(stack.action("redo"),QKeySequence("Ctrl+Shift+Z")));
     assert(hasShortcut(stack.action("redo"),QKeySequence("Ctrl+Y")));
-    assert(hasShortcut(stack.action("fit"),QKeySequence("F")));
+    assert(hasShortcut(stack.action("fit"),QKeySequence("Ctrl+0")));
     stack.action("selectAll")->trigger();
     assert(stack.selection().size()==2);
     stack.action("copy")->trigger();
@@ -444,12 +586,15 @@ int main(int argc,char** argv) {
     testClipboardAndDelete();
     testWholeGraphSnapshots();
     testRepeatedPasteAndDeleteReferences();
+    testDuplicateDoesNotReplaceClipboard();
     testCollapsedSelection();
     testAlignmentAndDistribution();
+    testMoveAndLayoutUpdateAffectedFrames();
     testDefaultCanvasSizes();
     testBfsLayout();
     testActions();
     testKeyboardFocusAndModifiers();
+    testCustomCanvasShortcuts();
     std::cout << "commands history/clipboard/alignment/BFS/actions: PASS\n";
     return 0;
 }

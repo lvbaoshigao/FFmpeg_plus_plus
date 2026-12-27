@@ -1,7 +1,7 @@
-add_library(ffmpegpp_app STATIC main_window.cpp media_artwork.cpp editor_window.cpp editor_window.h editor_workspace.cpp editor_persistence.cpp workbench_pages.cpp
+add_library(ffmpegpp_app STATIC home_page.cpp home_search.cpp main_window.cpp media_artwork.cpp editor_window.cpp editor_window.h editor_workspace.cpp editor_persistence.cpp workbench_pages.cpp
     window_bar.cpp window_bar.h editor_preferences.cpp runtime_settings.cpp maintenance_settings.cpp general_settings.cpp
     update_settings.cpp ai_settings.cpp ai_provider_store.cpp credential_store.cpp
-    mcp_settings.cpp shell_shortcuts.cpp settings_search.cpp runtime_install.cpp project_media.cpp
+    mcp_settings.cpp shell_shortcuts.cpp shortcut_settings.cpp settings_search.cpp runtime_install.cpp project_media.cpp
     extension_settings.cpp extension_settings.h task_queue.cpp task_queue.h
     task_queue_graph.cpp task_queue_worker.cpp quick_mode.cpp quick_mode_page.cpp ai_chat.cpp)
 target_include_directories(ffmpegpp_app PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -47,4 +47,8 @@ if(BUILD_TESTING)
         add_test(NAME app_${suite} COMMAND ffmpegpp_${suite}_test)
         set_tests_properties(app_${suite} PROPERTIES ENVIRONMENT "${_app_test_environment}" TIMEOUT 180)
     endforeach()
+    add_executable(ffmpegpp_task_pause_test task_pause_test.cpp)
+    target_link_libraries(ffmpegpp_task_pause_test PRIVATE ffmpegpp_app Qt6::Test)
+    add_test(NAME app_task_pause COMMAND ffmpegpp_task_pause_test)
+    set_tests_properties(app_task_pause PROPERTIES ENVIRONMENT "${_app_test_environment}" TIMEOUT 60)
 endif()

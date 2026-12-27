@@ -40,6 +40,10 @@ public:
         };
         const auto box = [painter](qreal x,qreal y,qreal w,qreal h,qreal r=2) { painter->drawRoundedRect(QRectF(x,y,w,h),r,r); };
         switch (symbol_) {
+        case Icon::Keyboard:
+            box(2,5,20,14,2);
+            for (int y : {9,12}) for (int x : {6,10,14,18}) line(x-0.3,y,x+0.3,y);
+            line(8,15,16,15); break;
         case Icon::Menu: for (const int y : {6,12,18}) line(4,y,20,y); break;
         case Icon::Projects: box(3,3,7,7); box(14,3,7,7); box(3,14,7,7); box(14,14,7,7); break;
         case Icon::Queue: for (const int y : {6,12,18}) { line(8,y,21,y); painter->drawEllipse(QPointF(3,y),0.6,0.6); } break;
@@ -72,6 +76,20 @@ public:
         case Icon::Plus: line(5,12,19,12); line(12,5,12,19); break;
         case Icon::Play: path({{6,4},{20,12},{6,20},{6,4}}); break;
         case Icon::Stop: box(5,5,14,14,2); break;
+        case Icon::Pause: line(8,5,8,19); line(16,5,16,19); break;
+        case Icon::More:
+            painter->setBrush(painter->pen().color()); painter->setPen(Qt::NoPen);
+            for (const int x : {5,12,19}) painter->drawEllipse(QPointF(x,12),1.55,1.55);
+            break;
+        case Icon::Upload: path({{4,15},{4,20},{20,20},{20,15}}); line(12,15,12,3); path({{6,9},{12,3},{18,9}}); break;
+        case Icon::Refresh:
+            painter->drawArc(QRectF(4,4,16,16), 35*16, 275*16);
+            path({{19,3},{19,8},{14,8}}); break;
+        case Icon::Market:
+            path({{4,12},{4,21},{20,21},{20,12}}); path({{3,9},{5,4},{19,4},{21,9}});
+            for (const int x : {3,9,15}) painter->drawArc(QRectF(x,6,6,6),0,-180*16);
+            line(9,9,10,4); line(15,9,14,4); path({{10,21},{10,16},{14,16},{14,21}}); break;
+        case Icon::Select: box(3,3,18,18,5); path({{7,12},{10,15},{17,8}}); break;
         case Icon::Minus: line(5,12,19,12); break;
         case Icon::Fit: path({{3,8},{3,3},{8,3}}); path({{16,3},{21,3},{21,8}}); path({{21,16},{21,21},{16,21}}); path({{8,21},{3,21},{3,16}}); box(8,8,8,8,1); break;
         case Icon::Grid: box(3,3,18,18); line(9,3,9,21); line(15,3,15,21); line(3,9,21,9); line(3,15,21,15); break;
@@ -103,8 +121,20 @@ public:
         painter->restore();
     }
     QPixmap pixmap(const QSize& size, QIcon::Mode mode, QIcon::State state) override {
-        QPixmap result(size); result.fill(Qt::transparent);
-        QPainter painter(&result); paint(&painter,QRect(QPoint(),size),mode,state);
+        if (size.isEmpty()) return {};
+        // Smooth the small, diagonal strokes before compositing on any theme.
+        const int factor = qMax(size.width(), size.height()) <= 48 ? 3 : 1;
+        QPixmap result(size * factor);
+        result.fill(Qt::transparent);
+        QPainter painter(&result);
+        paint(&painter, result.rect(), mode, state);
+        painter.end();
+        return factor == 1 ? result : result.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    }
+    QPixmap scaledPixmap(const QSize& size, QIcon::Mode mode, QIcon::State state, qreal scale) override {
+        // Qt 6.8+ supplies the requested logical size. Rasterize at device resolution.
+        auto result = pixmap(size * scale, mode, state);
+        result.setDevicePixelRatio(scale);
         return result;
     }
 private:

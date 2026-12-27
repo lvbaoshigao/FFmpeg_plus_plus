@@ -13,11 +13,8 @@
 #include <QDynamicPropertyChangeEvent>
 #include <QFormLayout>
 #include <QFrame>
-#include <QHBoxLayout>
-#include <QKeySequenceEdit>
 #include <QLabel>
 #include <QPointer>
-#include <QPushButton>
 #include <QSettings>
 #include <QShowEvent>
 #include <QSignalBlocker>
@@ -36,21 +33,6 @@ QString shortcutKey(const QString& id) { return QStringLiteral("editor/shortcuts
 bool supportedInterval(int seconds) {
     return seconds == EditorPreferences::automaticInterval ||
            std::ranges::find(autosaveIntervals, seconds) != autosaveIntervals.end();
-}
-QStringList windowShortcutConflicts(const Stack::ShortcutBindings& bindings) {
-    QList<QKeySequence> reserved;
-    for (const auto key : {QKeySequence::New, QKeySequence::Open, QKeySequence::Save,
-                           QKeySequence::SaveAs, QKeySequence::FullScreen})
-        reserved.append(QKeySequence::keyBindings(key));
-    const auto globalBindings = readShellShortcuts();
-    for (const auto& definition : shellShortcutDefinitions())
-        if (definition.route == -1) reserved.append(globalBindings.value(definition.id));
-    QStringList errors;
-    for (auto it = bindings.cbegin(); it != bindings.cend(); ++it)
-        for (const auto& sequence : it.value()) if (reserved.contains(sequence))
-            errors.push_back(QStringLiteral("%1：快捷键与窗口操作冲突：%2")
-                .arg(it.key(), sequence.toString(QKeySequence::NativeText)));
-    return errors;
 }
 QLabel* textLabel(const QString& text, QWidget* parent, const char* name, bool muted = false) {
     auto* label = new QLabel(text, parent);
@@ -75,11 +57,11 @@ public:
         auto* layout = new QVBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(20);
-        const auto group = [this, layout](const char* name, const QString& heading, const QString& keywords) {
+        const auto group = [this, layout](const char* name, const QString& heading) {
             auto* frame = new QFrame(this);
             frame->setObjectName(QLatin1String(name));
             frame->setProperty("role", QStringLiteral("surface"));
-            frame->setProperty(general_settings::searchKeywordsProperty, keywords);
+            frame->setProperty(general_settings::searchKeywordsProperty, settingsPanelKeywords(frame->objectName()));
             auto* rows = new QVBoxLayout(frame);
             rows->setContentsMargins(20, 20, 20, 20);
             rows->setSpacing(12);
@@ -87,8 +69,7 @@ public:
             layout->addWidget(frame);
             return rows;
         };
-        auto* interaction = group("settings_interaction_panel", tr("鼠标与吸附"),
-            QStringLiteral("画布 鼠标 平移 框选 按键 拖动 网格 吸附 对齐 canvas mouse pan selection snap grid"));
+        auto* interaction = group("settings_interaction_panel", tr("鼠标与吸附"));
         snap_ = new QCheckBox(tr("拖动对齐网格"), this);
         snap_->setObjectName(QStringLiteral("settings_snap_to_grid"));
         snap_->setAccessibleDescription(tr("拖动节点和逻辑块时对齐 40 像素网格；关闭后可精确摆放。"));
@@ -106,8 +87,7 @@ public:
         interaction->addLayout(pointerForm);
         interaction->addWidget(textLabel(tr("中键或 Shift 加选择键也可平移。滚轮以光标为中心缩放，右键单击打开菜单。"), this, "setting_description", true));
 
-        auto* nodes = group("settings_node_style_panel", tr("节点与逻辑门"),
-            QStringLiteral("节点库排列 传统 列表 元素布局 逻辑门符号标准 node library layout list traditional logic gate symbols ansi ieee iec"));
+        auto* nodes = group("settings_node_style_panel", tr("节点与逻辑门"));
         auto* nodeForm = new QFormLayout;
         nodeForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
         nodeForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
@@ -125,8 +105,7 @@ public:
         nodeForm->addRow(tr("逻辑门符号标准"), gateStandard_);
         nodes->addLayout(nodeForm);
 
-        auto* recovery = group("settings_recovery_panel", tr("本地草稿"),
-            QStringLiteral("本地 草稿 自动保存 保存间隔 恢复 autosave draft interval recovery"));
+        auto* recovery = group("settings_recovery_panel", tr("本地草稿"));
         autosave_ = new QCheckBox(tr("自动保存恢复草稿"), this);
         autosave_->setObjectName(QStringLiteral("settings_autosave_enabled"));
         recovery->addWidget(autosave_);
@@ -147,48 +126,6 @@ public:
         for (auto* combo : {pan_, elementLayout_, interval_})
             combo->setProperty(general_settings::translationItemsProperty, true);
 
-        auto* shortcuts = group("settings_canvas_shortcuts", tr("画布快捷键"),
-            QStringLiteral("画布快捷键 键盘 全选 复制 粘贴 删除 撤销 重做 适应画布 隐藏逻辑 端口探测 canvas shortcuts keyboard select copy paste delete undo redo fit logic probe"));
-        shortcuts->addWidget(textLabel(tr("画布获得焦点时生效。录入组合键后点应用，清空可禁用。Esc 取消当前手势。"), this, "setting_description", true));
-        auto* shortcutForm = new QFormLayout;
-        shortcutForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-        shortcutForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
-        for (const auto& id : actionIds()) {
-            auto* row = new QWidget(this);
-            auto* rowLayout = new QHBoxLayout(row);
-            rowLayout->setContentsMargins(0, 0, 0, 0);
-            auto* capture = new QKeySequenceEdit(row);
-            capture->setObjectName(QStringLiteral("settings_shortcut_") + id);
-            capture->setMaximumSequenceLength(1);
-            capture->setClearButtonEnabled(true);
-            capture->setAccessibleName(actionLabel(id));
-            auto* apply = new QPushButton(tr("应用"), row);
-            apply->setObjectName(QStringLiteral("settings_shortcut_apply_") + id);
-            apply->setAccessibleName(tr("应用%1快捷键").arg(actionLabel(id)));
-            rowLayout->addWidget(capture, 1);
-            rowLayout->addWidget(apply);
-            shortcutForm->addRow(actionLabel(id), row);
-            captures_.insert(id, capture);
-            connect(capture, &QKeySequenceEdit::keySequenceChanged, this, [this, id] {
-                pending_.insert(id);
-                setProperty("settingsPendingChanges", true);
-            });
-            connect(apply, &QPushButton::clicked, this, [this, id, capture] {
-                auto preferences = readEditorPreferences();
-                const auto sequence = capture->keySequence();
-                preferences.shortcuts[id] = sequence.isEmpty() ? QList<QKeySequence>{} : QList<QKeySequence>{sequence};
-                if (commit(preferences)) {
-                    pending_.remove(id);
-                    setProperty("settingsPendingChanges", !pending_.isEmpty());
-                }
-            });
-        }
-        shortcuts->addLayout(shortcutForm);
-        alternatives_ = textLabel({}, this, "settings_shortcut_alternatives", true);
-        shortcuts->addWidget(alternatives_);
-        auto* reset = new QPushButton(tr("恢复默认快捷键"), this);
-        reset->setObjectName(QStringLiteral("settings_shortcuts_reset"));
-        shortcuts->addWidget(reset, 0, Qt::AlignLeft);
         status_ = textLabel({}, this, "settings_editor_preferences_status");
         status_->setAccessibleName(tr("节点偏好保存状态"));
         status_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
@@ -226,15 +163,6 @@ public:
             preferences.elementLayout = elementLayout_->currentData().toString();
             commit(preferences);
         });
-        connect(reset, &QPushButton::clicked, this, [this] {
-            auto preferences = readEditorPreferences();
-            preferences.shortcuts = Stack::defaultShortcutBindings();
-            if (commit(preferences)) {
-                pending_.clear();
-                setProperty("settingsPendingChanges", false);
-                refresh();
-            }
-        });
         if (workspace_) connect(workspace_, &QObject::destroyed, this, [this] {
             workspace_.clear();
             setEnabled(false);
@@ -258,18 +186,6 @@ protected:
         return QFrame::eventFilter(watched, event);
     }
 private:
-    static QStringList actionIds() {
-        return {QStringLiteral("selectAll"), QStringLiteral("copy"), QStringLiteral("paste"), QStringLiteral("delete"),
-                QStringLiteral("undo"), QStringLiteral("redo"), QStringLiteral("fit"), QStringLiteral("hideLogic"), QStringLiteral("probeMode")};
-    }
-    QString actionLabel(const QString& id) const {
-        if (workspace_) if (auto* action = workspace_->commands()->action(id)) return action->text();
-        const QMap<QString, QString> labels{{QStringLiteral("selectAll"), tr("全选")}, {QStringLiteral("copy"), tr("复制")},
-            {QStringLiteral("paste"), tr("粘贴")}, {QStringLiteral("delete"), tr("删除")}, {QStringLiteral("undo"), tr("撤销")},
-            {QStringLiteral("redo"), tr("重做")}, {QStringLiteral("fit"), tr("适应画布")}, {QStringLiteral("hideLogic"), tr("隐藏逻辑部分")},
-            {QStringLiteral("probeMode"), tr("端口探测")}};
-        return labels.value(id, id);
-    }
     bool commit(const EditorPreferences& preferences) {
         QStringList errors;
         QSettings settings;
@@ -302,31 +218,16 @@ private:
         pan_->setCurrentIndex(preferences.panButton == Qt::LeftButton ? 1 : 0);
         gateStandard_->setCurrentIndex(gateStandard_->findData(preferences.gateStandard));
         elementLayout_->setCurrentIndex(elementLayout_->findData(preferences.elementLayout));
-        QStringList alternatives;
-        for (auto it = captures_.cbegin(); it != captures_.cend(); ++it) {
-            const auto bindings = preferences.shortcuts.value(it.key());
-            const QSignalBlocker blocker(it.value());
-            if (!pending_.contains(it.key()))
-                it.value()->setKeySequence(bindings.isEmpty() ? QKeySequence{} : bindings.front());
-            QStringList additional;
-            for (qsizetype i = 1; i < bindings.size(); ++i) additional.push_back(bindings[i].toString(QKeySequence::NativeText));
-            if (!additional.isEmpty()) alternatives.push_back(tr("%1还可使用 %2").arg(actionLabel(it.key()), additional.join(QStringLiteral(" / "))));
-        }
-        alternatives_->setText(alternatives.join(QStringLiteral("；")));
-        alternatives_->setVisible(!alternatives.isEmpty());
         if (!warnings.isEmpty()) { status_->setText(warnings.join(QChar(QChar::LineFeed))); status_->show(); }
         setEnabled(!workspace_.isNull());
     }
     QPointer<EditorWorkspace> workspace_;
-    QSet<QString> pending_;
     QCheckBox* autosave_ = nullptr;
     QComboBox* interval_ = nullptr;
     QComboBox* pan_ = nullptr;
     QComboBox* gateStandard_ = nullptr;
     QComboBox* elementLayout_ = nullptr;
     QCheckBox* snap_ = nullptr;
-    QMap<QString, QKeySequenceEdit*> captures_;
-    QLabel* alternatives_ = nullptr;
     QLabel* status_ = nullptr;
     bool refreshQueued_ = false;
 };
@@ -355,29 +256,19 @@ EditorPreferences readEditorPreferences(QSettings& settings, QStringList* warnin
     const auto layout = settings.value(QStringLiteral("editor/elementLayout"), QStringLiteral("traditional")).toString();
     if (layout == QStringLiteral("traditional") || layout == QStringLiteral("list")) preferences.elementLayout = layout;
     else problems.push_back(QStringLiteral("节点库排列无效，当前使用传统排列。"));
-    auto bindings = preferences.shortcuts;
-    for (auto it = bindings.begin(); it != bindings.end(); ++it) {
-        const auto key = shortcutKey(it.key());
-        if (!settings.contains(key)) continue;
-        QList<QKeySequence> sequences;
-        for (const auto& value : settings.value(key).toStringList())
-            sequences.push_back(QKeySequence::fromString(value, QKeySequence::PortableText));
-        it.value() = std::move(sequences);
-    }
-    auto shortcutErrors = Stack::shortcutBindingErrors(bindings);
-    shortcutErrors.append(windowShortcutConflicts(bindings));
-    if (shortcutErrors.isEmpty()) preferences.shortcuts = std::move(bindings);
-    else {
-        problems.push_back(QStringLiteral("已存快捷键无效，当前使用默认绑定；可在下方重新设置。"));
-        problems.append(shortcutErrors);
-    }
+    const auto all = readShellShortcuts(settings);
+    for (auto it = preferences.shortcuts.begin(); it != preferences.shortcuts.end(); ++it)
+        it.value() = all.value(QStringLiteral("canvas.") + it.key());
     if (warnings) *warnings = problems;
     return preferences;
 }
 EditorPreferences readEditorPreferences() { QSettings settings; return readEditorPreferences(settings); }
 QStringList editorPreferenceErrors(const EditorPreferences& preferences) {
     auto errors = Stack::shortcutBindingErrors(preferences.shortcuts);
-    errors.append(windowShortcutConflicts(preferences.shortcuts));
+    auto all = readShellShortcuts();
+    for (auto it = preferences.shortcuts.cbegin(); it != preferences.shortcuts.cend(); ++it)
+        all.insert(QStringLiteral("canvas.") + it.key(), it.value());
+    errors.append(shellShortcutErrors(all));
     if (preferences.gateStandard != QStringLiteral("ansi") && preferences.gateStandard != QStringLiteral("iec"))
         errors.push_back(QStringLiteral("逻辑门符号标准必须为 ANSI/IEEE 或 IEC。"));
     if (preferences.elementLayout != QStringLiteral("traditional") && preferences.elementLayout != QStringLiteral("list"))
@@ -441,15 +332,7 @@ void applyEditorPreferences(EditorWorkspace* workspace, const EditorPreferences&
 }
 void reloadEditorPreferences(EditorWorkspace* workspace) { applyEditorPreferences(workspace, readEditorPreferences()); }
 int filterEditorPreferences(QWidget* panel, const QString& query) {
-    int best = -1;
-    for (auto* group : panel->findChildren<QFrame*>(QString(), Qt::FindDirectChildrenOnly)) {
-        const auto keywords = group->property(general_settings::searchKeywordsProperty);
-        if (!keywords.isValid()) continue;
-        const auto score = settingsSearchScore(QStringLiteral("节点编辑器 editor ") + keywords.toString(), query);
-        group->setVisible(score >= 0);
-        best = std::max(best, score);
-    }
-    return best;
+    return filterSettingsPanel(panel, query);
 }
 QWidget* createEditorPreferencesPanel(EditorWorkspace* workspace, QWidget* parent) {
     return new EditorPreferencesPanel(workspace, parent);

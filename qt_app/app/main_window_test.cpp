@@ -1,5 +1,6 @@
 #include "json_qdebug.h"
 #include "main_window.h"
+#include "general_settings.h"
 #include "editor_window.h"
 #include "canvas_view.h"
 #include "icons.h"
@@ -16,6 +17,7 @@
 #include <QScrollArea>
 #include <QScopeGuard>
 #include <QToolBar>
+#include <QToolButton>
 #include "task_queue.h"
 #include <QApplication>
 #include <QLineEdit>
@@ -58,7 +60,7 @@ private slots:
         QSettings::setPath(QSettings::IniFormat,QSettings::SystemScope,settingsDirectory_.filePath("system"));
     }
     void init() { QSettings settings; settings.clear(); settings.sync(); QCOMPARE(settings.status(),QSettings::NoError); }
-    void startsOnProjectWorkbenchWithIndependentMenus() {
+    void startsOnHomeWithIndependentMenus() {
         ffmpegpp::app::MainWindow window;
         window.show();
         QCoreApplication::processEvents();
@@ -66,19 +68,26 @@ private slots:
         auto* navigation = window.findChild<QListWidget*>(QStringLiteral("main_navigation"));
         auto* editorWindow = window.editorWindow();
         QVERIFY(router && navigation && editorWindow);
-        QCOMPARE(router->currentIndex(), 0);
-        QCOMPARE(window.windowTitle(), QStringLiteral("FFmpeg++ - 项目"));
+        QCOMPARE(router->currentIndex(), 7);
+        QCOMPARE(window.windowTitle(), QStringLiteral("FFmpeg++"));
+        auto* home = window.findChild<QWidget*>("home_page");
+        QVERIFY(home && home->isVisible());
+        QCOMPARE(router->currentWidget(), home);
         QCOMPARE(navigation->count(), 5);
-        QVERIFY(navigation->currentItem());
-        QCOMPARE(navigation->currentItem()->data(Qt::UserRole).toInt(), 0);
-        QCOMPARE(navigation->currentItem()->text(), QStringLiteral("项目"));
+        QVERIFY(!navigation->isVisible());
+        QVERIFY(!navigation->currentItem());
+        QVERIFY(navigation->selectedItems().isEmpty());
         QVERIFY(window.menuBar()->isVisible());
-        QCOMPARE(window.menuBar()->actions().size(), 4);
+        int visibleMenus = 0;
+        for (auto* action : window.menuBar()->actions()) if (action->isVisible()) ++visibleMenus;
+        QCOMPARE(visibleMenus, 4);
         for (const auto* name : {"shell_menu_file", "shell_menu_edit", "shell_menu_view", "shell_menu_help"}) {
             auto* menu = window.menuBar()->findChild<QMenu*>(name);
             QVERIFY(menu && window.menuBar()->actions().contains(menu->menuAction()));
+            QVERIFY(menu->menuAction()->isVisible());
             QVERIFY(!menu->actions().isEmpty());
         }
+        QVERIFY(window.menuBar()->findChild<QMenu*>("shell_menu_help")->title().contains(QStringLiteral("关于")));
         QVERIFY(editorWindow->isWindow());
         QVERIFY(!editorWindow->isVisible());
         QVERIFY(!window.windowIcon().isNull());
@@ -100,6 +109,343 @@ private slots:
         QVERIFY(!editorWindow->findChild<QAction*>(QStringLiteral("editor_action_selectAll"))->shortcut().isEmpty());
         QVERIFY(!window.findChild<QDockWidget*>(QStringLiteral("properties_dock"))->isVisible());
         QVERIFY(!window.findChild<QDockWidget*>(QStringLiteral("node_library_dock"))->isVisible());
+    }
+
+    void homeAndTaskNavigationPreserveSidebarPreference() {
+        using ffmpegpp::app::MainWindow;
+        {
+            MainWindow window;
+            window.show();
+            auto* router = window.findChild<QStackedWidget*>("editor_router");
+            auto* navigation = window.findChild<QListWidget*>("main_navigation");
+            auto* pane = window.findChild<QWidget*>("navigation_pane");
+            auto* sidebar = window.findChild<QAction*>("shell_show_sidebar");
+            auto* view = window.menuBar()->findChild<QMenu*>("shell_menu_view");
+            QVERIFY(router && navigation && pane && sidebar && view);
+            QVERIFY(view->actions().contains(sidebar));
+            QVERIFY(sidebar->isCheckable() && !sidebar->isChecked());
+            QVERIFY(!pane->isVisible());
+            auto* tasks = window.findChild<QPushButton*>("home_tasks");
+            QVERIFY(tasks && tasks->isVisible() && tasks->isEnabled());
+            QTest::mouseClick(tasks, Qt::LeftButton);
+            QCOMPARE(router->currentIndex(), 0);
+            QCOMPARE(window.windowTitle(), QStringLiteral("FFmpeg++ - 任务"));
+            QVERIFY(navigation->currentItem());
+            QCOMPARE(navigation->currentItem()->data(Qt::UserRole).toInt(), 0);
+            QCOMPARE(navigation->currentItem()->text(), QStringLiteral("任务"));
+            QVERIFY(!pane->isVisible());
+            QVERIFY(!window.statusBar()->isVisible());
+            auto* toQueue = window.findChild<QToolButton*>("shell_queue");
+            auto* toTasks = window.findChild<QToolButton*>("shell_tasks");
+            QVERIFY(toQueue && toQueue->isVisible() && toQueue->isEnabled());
+            QVERIFY(toTasks && toTasks->isVisible());
+            QVERIFY(toTasks->isChecked() && !toQueue->isChecked());
+            QTest::mouseClick(toTasks, Qt::LeftButton);
+            QVERIFY(toTasks->isChecked());
+            QTest::mouseClick(toQueue, Qt::LeftButton);
+            QVERIFY(!toTasks->isChecked() && toQueue->isChecked());
+            QCOMPARE(router->currentIndex(), 1);
+            QVERIFY(!window.statusBar()->isVisible());
+            QVERIFY(!pane->isVisible());
+            QVERIFY(toTasks->isVisible() && toTasks->isEnabled());
+            QTest::mouseClick(toTasks, Qt::LeftButton);
+            QCOMPARE(router->currentIndex(), 0);
+            sidebar->trigger();
+            QVERIFY(sidebar->isChecked() && pane->isVisible());
+            QVERIFY(QSettings().value("ui/showSidebar").toBool());
+            auto* back = window.findChild<QToolButton*>("shell_back");
+            QVERIFY(back && back->isVisible());
+            QTest::mouseClick(back, Qt::LeftButton);
+            QCOMPARE(router->currentIndex(), 7);
+            QCOMPARE(window.windowTitle(), QStringLiteral("FFmpeg++"));
+            QVERIFY(!pane->isVisible() && sidebar->isChecked());
+            QVERIFY(!navigation->currentItem() && navigation->selectedItems().isEmpty());
+            auto* configs = window.findChild<QPushButton*>("home_configurations");
+            QVERIFY(configs && configs->isVisible() && configs->isEnabled());
+            QTest::mouseClick(configs, Qt::LeftButton);
+            QCOMPARE(router->currentIndex(), 2);
+            QVERIFY(pane->isVisible());
+            QVERIFY(window.statusBar()->isVisible());
+            QVERIFY(!toTasks->isVisible() && !toQueue->isVisible());
+        }
+        MainWindow reopened;
+        reopened.show();
+        auto* sidebar = reopened.findChild<QAction*>("shell_show_sidebar");
+        auto* pane = reopened.findChild<QWidget*>("navigation_pane");
+        QVERIFY(sidebar && sidebar->isChecked() && pane && !pane->isVisible());
+        reopened.navigateTo(1);
+        QVERIFY(pane->isVisible());
+        sidebar->trigger();
+        QVERIFY(!pane->isVisible());
+        QVERIFY(!QSettings().value("ui/showSidebar", true).toBool());
+    }
+
+    void newTaskAndNewProjectUseSeparateWorkflows() {
+        using namespace ffmpegpp::app;
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        MainWindow window;
+        window.show();
+        auto* router = window.findChild<QStackedWidget*>("editor_router");
+        auto* editor = window.editorWindow();
+        auto* initial = window.editor();
+        auto* menu = window.menuBar()->findChild<QMenu*>("shell_menu_new");
+        auto* task = window.menuBar()->findChild<QAction*>("shell_new_task");
+        auto* project = window.menuBar()->findChild<QAction*>("shell_new_project");
+        QVERIFY(menu && task && project && router && editor && initial);
+        QVERIFY(menu->actions().contains(task) && menu->actions().contains(project));
+        QVERIFY(initial->createNode("audioVolume", {}, QPointF(310, 210)));
+        const auto graph = initial->commands()->graph().toJson();
+        task->trigger();
+        QCOMPARE(router->currentIndex(), 0);
+        auto* picker = window.findChild<QFileDialog*>("project_media_picker");
+        QVERIFY(picker && picker->isVisible());
+        QCOMPARE(picker->fileMode(), QFileDialog::ExistingFiles);
+        picker->reject();
+        QCOMPARE(editor->tabs()->count(), 1);
+        QVERIFY(!editor->isVisible());
+        window.navigateTo(7);
+        project->trigger();
+        QVERIFY(editor->isVisible());
+        auto* created = editor->activeEditor();
+        QVERIFY(created && created != initial);
+        QVERIFY(created->documentPath().isEmpty() && created->mediaId().isEmpty());
+        QVERIFY(initial->dirty() && initial->commands()->graph().toJson() == graph);
+        const auto path = files.filePath(QStringLiteral("音量 & 混音.json"));
+        QSignalSpy saved(created, &EditorWorkspace::operationFinished);
+        created->saveDocument(path);
+        QTRY_COMPARE_WITH_TIMEOUT(saved.count(), 1, 10000);
+        QVERIFY(saved.first().first().toBool());
+        editor->hide();
+        editor->activateEditor(initial);
+        auto* file = window.findChild<QAbstractButton*>("home_recent_file");
+        QVERIFY(file);
+        QTRY_VERIFY(file->isVisible());
+        QCOMPARE(file->text(), QFileInfo(path).fileName());
+        QTest::mouseClick(file, Qt::LeftButton);
+        QVERIFY(editor->isVisible());
+        QCOMPARE(editor->activeEditor(), created);
+        QCOMPARE(editor->tabs()->count(), 2);
+        editor->hide();
+        editor->activateEditor(initial);
+        auto* recent = window.menuBar()->findChild<QMenu*>("shell_menu_recent");
+        QVERIFY(recent);
+        recent->popup(window.mapToGlobal(QPoint(90, 60)));
+        QTRY_VERIFY(recent->isVisible());
+        QCOMPARE(recent->actions().size(), 1);
+        QCOMPARE(recent->actions().first()->data().toString(), QFileInfo(path).canonicalFilePath());
+        recent->hide();
+        recent->actions().first()->trigger();
+        QCOMPARE(editor->activeEditor(), created);
+        QCOMPARE(editor->tabs()->count(), 2);
+        const auto another = files.filePath("copy.json");
+        QVERIFY(QFile::copy(path, another));
+        QString error;
+        auto* copy = editor->openProjectTab(another, &error);
+        QVERIFY2(copy && copy != created, qPrintable(error));
+        QCOMPARE(editor->tabs()->count(), 3);
+        QVERIFY(!editor->openProjectTab(files.filePath("missing.json"), &error));
+        QVERIFY(!error.isEmpty());
+        QCOMPARE(editor->activeEditor(), copy);
+        QCOMPARE(editor->tabs()->count(), 3);
+        QVERIFY(initial->dirty() && initial->commands()->graph().toJson() == graph);
+    }
+
+    void recentFilesFitHomeAtBothWindowSizes() {
+        QStringList paths;
+        const auto folder = QDir(QDir::rootPath()).filePath(QStringLiteral("Studio/Projects/"));
+        for (const auto* name : {"海岸线 · 预告片", "晨间访谈 · 音量平衡", "片头动画 · 透明通道", "现场录音 · 降噪", "Archives"})
+            paths << folder + QString::fromUtf8(name) + QStringLiteral(".json");
+        QSettings().setValue("workspace/recentDocuments", paths);
+        ffmpegpp::app::MainWindow window;
+        window.show();
+        auto* home = window.findChild<QWidget*>("home_page");
+        auto* tasks = window.findChild<QPushButton*>("home_tasks");
+        QVERIFY(home && tasks);
+        for (const auto size : {QSize(1180,760), QSize(760,500), QSize(1180,760)}) {
+            window.resize(size);
+            QCoreApplication::processEvents();
+            QCOMPARE(window.size(), size);
+            int count = 0;
+            for (auto* button : home->findChildren<QAbstractButton*>("home_recent_file")) {
+                if (!button->isVisible()) continue;
+                const QRect box(button->mapTo(home, QPoint()), button->size());
+                QVERIFY(home->rect().contains(box));
+                QVERIFY(box.height() >= 50); // Both the file name and its directory must fit.
+                QVERIFY(box.right() < tasks->mapTo(home, QPoint()).x());
+                ++count;
+            }
+            QCOMPARE(count, size.height() == 500 ? 3 : 4);
+            const auto out = qEnvironmentVariable("FFMPEGPP_RESUME_ARTIFACTS");
+            if (!out.isEmpty()) {
+                const QDir dir(QDir(out).filePath("home"));
+                QVERIFY(QDir().mkpath(dir.path()));
+                QVERIFY(window.grab().save(dir.filePath(QStringLiteral("recent-%1.png").arg(size.width()))));
+            }
+        }
+    }
+
+    void homeSearchCommandsAndResults() {
+        using namespace ffmpegpp::app;
+        const auto base = QDir(QDir::rootPath()).filePath("Studio/Projects/");
+        QSettings().setValue("workspace/recentDocuments", QStringList{
+            base + QStringLiteral("海岸线 · 预告片.json"), base + QStringLiteral("晨间访谈 · 音量平衡.json"),
+            base + QStringLiteral("片头动画 · 透明通道.json"), base + QStringLiteral("现场录音 · 降噪.json"),
+            base + QStringLiteral("节点处理.json"), base + "Podcast Mix.json"});
+        MainWindow window;
+        window.show();
+        window.activateWindow();
+        QTRY_VERIFY(window.isActiveWindow());
+        auto* input = window.menuBar()->findChild<QLineEdit*>("home_search");
+        auto* results = window.findChild<QListWidget*>("home_search_results");
+        auto* gear = window.menuBar()->findChild<QWidget*>("window_settings");
+        QVERIFY(input && results && gear);
+        QVERIFY(!window.findChild<QWidget*>("settings_window"));
+        for (const auto size : {QSize(1180,760), QSize(760,500), QSize(1180,760)}) {
+            window.resize(size);
+            QCoreApplication::processEvents();
+            QVERIFY(input->isVisible());
+            QVERIFY(input->geometry().right() < gear->mapTo(window.menuBar(), QPoint()).x());
+            for (auto* action : window.menuBar()->actions()) if (action->isVisible())
+                QVERIFY(window.menuBar()->actionGeometry(action).right() < input->x());
+            if (size.width() == 1180) QVERIFY(qAbs(input->geometry().center().x()-window.width()/2) < 2);
+            QTest::mouseClick(input, Qt::LeftButton);
+            QTRY_VERIFY(input->hasFocus());
+            input->clear();
+            QTest::keyClicks(input, "/set");
+            QTRY_VERIFY(results->isVisible());
+            QCOMPARE(results->count(), 1);
+            QCOMPARE(results->item(0)->text(), QStringLiteral("/settings"));
+            QTest::keyClick(input, Qt::Key_Tab);
+            QCOMPARE(input->text(), QStringLiteral("/settings "));
+            input->insert(QStringLiteral("节点"));
+            QCoreApplication::processEvents();
+            QVERIFY(results->count() >= 2);
+            QVERIFY(!results->findItems(QStringLiteral("节点与逻辑门"), Qt::MatchExactly).isEmpty());
+            QVERIFY(!results->findItems(QStringLiteral("画布显示"), Qt::MatchExactly).isEmpty());
+            QVERIFY(results->findItems(QStringLiteral(".json"), Qt::MatchEndsWith).isEmpty());
+            QVERIFY(window.rect().contains(results->geometry()));
+            QVERIFY(results->y() >= window.menuBar()->height());
+            QVERIFY(!window.findChild<QWidget*>("settings_window"));
+            const auto out = qEnvironmentVariable("FFMPEGPP_RESUME_ARTIFACTS");
+            if (!out.isEmpty()) {
+                const QDir dir(QDir(out).filePath("home"));
+                QVERIFY(QDir().mkpath(dir.path()));
+                QVERIFY(window.grab().save(dir.filePath(QStringLiteral("search-%1.png").arg(size.width()))));
+            }
+        }
+        input->setText(QStringLiteral("/settigns shorcuts"));
+        QVERIFY(!results->findItems(QStringLiteral("快捷键"), Qt::MatchContains).isEmpty());
+        input->setText(QStringLiteral("/rec 海预"));
+        QCOMPARE(results->count(), 1);
+        QVERIFY(results->item(0)->text().contains(QStringLiteral("海岸线")));
+        input->setText(QStringLiteral("/recent podcats"));
+        QCOMPARE(results->item(0)->text(), QStringLiteral("Podcast Mix.json"));
+        input->setText(QStringLiteral("节点"));
+        QVERIFY(!results->findItems(QStringLiteral("节点处理.json"), Qt::MatchExactly).isEmpty());
+        QVERIFY(!results->findItems(QStringLiteral("节点与逻辑门"), Qt::MatchExactly).isEmpty());
+        QTest::keyClick(input, Qt::Key_Escape);
+        QVERIFY(!results->isVisible() && input->text().isEmpty());
+        QTest::keyClick(&window, Qt::Key_K, Qt::ControlModifier);
+        QTRY_VERIFY(input->hasFocus());
+        input->setText(QStringLiteral("/settings 节点"));
+        auto* node = results->findItems(QStringLiteral("节点与逻辑门"), Qt::MatchExactly).value(0);
+        QVERIFY(node);
+        QTest::mouseClick(results->viewport(), Qt::LeftButton, {}, results->visualItemRect(node).center());
+        auto* settings = window.findChild<QMainWindow*>("settings_window");
+        QVERIFY(settings && settings->isVisible() && !results->isVisible());
+        QCOMPARE(settings->findChild<QLineEdit*>("settings_search")->text(), QStringLiteral("节点"));
+        auto* panel = settings->findChild<QFrame*>("settings_node_style_panel");
+        QTRY_VERIFY(panel && panel->isVisible() && !panel->visibleRegion().isEmpty());
+        const auto out = qEnvironmentVariable("FFMPEGPP_RESUME_ARTIFACTS");
+        if (!out.isEmpty()) {
+            QCoreApplication::processEvents();
+            QVERIFY(settings->grab().save(QDir(out).filePath("home/node-settings.png")));
+        }
+        settings->hide();
+        window.navigateTo(0);
+        QVERIFY(!input->isVisible() && !results->isVisible());
+    }
+
+    void homeSearchOpensRecentProject() {
+        using namespace ffmpegpp::app;
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        MainWindow window;
+        window.show();
+        window.activateWindow();
+        auto* saved = window.editor();
+        QSignalSpy done(saved, &EditorWorkspace::operationFinished);
+        saved->saveDocument(files.filePath("Podcast master.json"));
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 10000);
+        QVERIFY(done.first().first().toBool());
+        auto* input = window.menuBar()->findChild<QLineEdit*>("home_search");
+        QVERIFY(input);
+        input->setFocus();
+        QTRY_VERIFY(input->hasFocus());
+        QTest::keyClicks(input, "/recent pcm");
+        QTest::keyClick(input, Qt::Key_Tab);
+        QCOMPARE(input->text(), QStringLiteral("/recent Podcast master.json"));
+        QTest::keyClick(input, Qt::Key_Return);
+        QTRY_VERIFY(window.editorWindow()->isVisible());
+        QCOMPARE(window.editor(), saved);
+        QCOMPARE(window.editorWindow()->tabs()->count(), 1);
+    }
+
+    void menuLettersRespectTextAndActiveWindow() {
+        using namespace ffmpegpp::app;
+        MainWindow window;
+        window.show();
+        window.activateWindow();
+        QTRY_VERIFY(window.isActiveWindow());
+        const auto check = [](QMainWindow* target, const QString& name, Qt::Key key) {
+            auto* menu = target->menuBar()->findChild<QMenu*>(name);
+            QVERIFY(menu && menu->menuAction()->isVisible());
+            QVERIFY(menu->title().contains(QStringLiteral("(&%1)").arg(QChar(static_cast<char16_t>(key)))));
+            auto* focus = target->focusWidget();
+            QTest::keyClick(focus ? focus : target, key);
+            QTRY_VERIFY_WITH_TIMEOUT(menu->isVisible(), 1000);
+            QTest::keyClick(menu, Qt::Key_Escape);
+            QTRY_VERIFY(!menu->isVisible());
+        };
+        const auto menus = [&] {
+            check(&window, "shell_menu_file", Qt::Key_F);
+            check(&window, "shell_menu_edit", Qt::Key_E);
+            check(&window, "shell_menu_view", Qt::Key_V);
+            check(&window, "shell_menu_help", Qt::Key_A);
+        };
+        menus();
+        QVERIFY(applyApplicationLanguage("en"));
+        menus();
+        QVERIFY(applyApplicationLanguage("zh"));
+        auto* input = window.menuBar()->findChild<QLineEdit*>("home_search");
+        QVERIFY(input);
+        input->setFocus();
+        QTRY_VERIFY(input->hasFocus());
+        QTest::keyClicks(input, "fevasph");
+        QCOMPARE(input->text(), QStringLiteral("fevasph"));
+        QVERIFY(!QApplication::activePopupWidget());
+        QTest::keyClick(input, Qt::Key_Escape);
+        QTemporaryDir plugins;
+        QVERIFY(plugins.isValid());
+        QSettings().setValue("plugins/root", plugins.path());
+        window.setPluginsEnabled(true);
+        window.navigateTo(5);
+        window.setFocus();
+        QTest::keyClick(&window, Qt::Key_F);
+        QVERIFY(!QApplication::activePopupWidget());
+        check(&window, "shell_menu_sources", Qt::Key_S);
+        window.navigateTo(4);
+        auto* editor = window.editorWindow();
+        QTRY_VERIFY(editor->isActiveWindow());
+        editor->activeEditor()->canvas()->setFocus();
+        check(editor, "menu_file", Qt::Key_F);
+        check(editor, "menu_edit", Qt::Key_E);
+        check(editor, "menu_view", Qt::Key_V);
+        check(editor, "menu_plugins", Qt::Key_P);
+        check(editor, "menu_help", Qt::Key_H);
+        auto* fit = editor->findChild<QAction*>("editor_action_fit");
+        QVERIFY(fit && fit->shortcuts().contains(QKeySequence("Ctrl+0")));
     }
 
     void configurationTemplatesTrackTabChanges() {
@@ -124,6 +470,59 @@ private slots:
         window.editorWindow()->activateEditor(primary);
         apply->click();
         QCOMPARE(primary->commands()->graph().nodes.size(), size_t(3));
+    }
+
+    void taskLibraryAppliesToMediaWhileAnotherProjectIsActive() {
+        using namespace ffmpegpp::app;
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        QFile source(files.filePath("voice.wav"));
+        QVERIFY(source.open(QIODevice::WriteOnly));
+        QVERIFY(source.write(QByteArray::fromHex("524946462600000057415645666d74201000000001000100401f0000803e00000200100064617461020000000000")) > 0);
+        source.close();
+        const QFileInfo file(source);
+        const ffmpegpp::model::Json item{{"id", "library-media"}, {"path", file.canonicalFilePath().toStdString()},
+            {"state", "ready"}, {"metadata", {{"media_type", "audio"}}}, {"size", file.size()},
+            {"modified", file.lastModified().toMSecsSinceEpoch()}};
+        const ffmpegpp::model::Json project{{"version", 1}, {"items", {item}}};
+        QSettings().setValue(project_media::itemsKey, QByteArray::fromStdString(project.dump()));
+
+        MainWindow window;
+        window.show();
+        auto* media = window.editor();
+        auto* other = window.editorWindow()->createDocumentTab();
+        QVERIFY(other->createNode("audioVolume", {}, QPointF(310, 210)));
+        window.navigateTo(2);
+        auto* name = window.findChild<QLineEdit*>("configuration_template_name");
+        auto* save = window.findChild<QPushButton*>("configuration_template_save");
+        QVERIFY(name && save);
+        name->setText("Voice");
+        save->click();
+        QVERIFY(other->createNode("audioVolume", {}, QPointF(510, 210)));
+        const auto unsaved = other->commands()->graph().toJson();
+
+        window.navigateTo(0);
+        auto* list = window.findChild<QListWidget*>("project_media_list");
+        auto* library = window.findChild<QAction*>("project_media_apply_library");
+        QVERIFY(list && library);
+        list->setCurrentRow(0);
+        QCOMPARE(window.editor(), other);
+        library->trigger();
+        QCOMPARE(window.editor(), media);
+        QCOMPARE(media->mediaId(), QStringLiteral("library-media"));
+        auto* templates = window.findChild<QListWidget*>("configuration_templates");
+        auto* apply = window.findChild<QPushButton*>("configuration_template_apply");
+        QVERIFY(templates && apply && templates->isVisible());
+        QCOMPARE(templates->count(), 1);
+        templates->setCurrentRow(0);
+        QVERIFY(apply->isEnabled());
+        apply->click();
+        QCOMPARE(media->commands()->graph().nodes.size(), size_t(3));
+        QCOMPARE(media->sourcePath(), file.canonicalFilePath());
+        QCOMPARE(QSettings().value("project/mediaGraphs/library-media").toByteArray(),
+                 QByteArray::fromStdString(media->commands()->graph().toJson().dump()));
+        QVERIFY(!media->dirty());
+        QVERIFY(other->dirty() && other->commands()->graph().toJson() == unsaved);
     }
 
     void reducedMotionAppliesBeforeVisitingSettings() {
@@ -160,6 +559,10 @@ private slots:
         ffmpegpp::app::MainWindow window;
         window.resize(800, 740);
         window.show();
+        window.navigateTo(0);
+        auto* sidebar = window.findChild<QAction*>("shell_show_sidebar");
+        QVERIFY(sidebar && !sidebar->isChecked());
+        sidebar->trigger();
         QCoreApplication::processEvents();
         auto* pane = window.findChild<QWidget*>("navigation_pane");
         auto* mark = window.findChild<QLabel*>("brand_mark");
@@ -518,25 +921,28 @@ private slots:
         QVERIFY(!action->isChecked() && dock->isHidden());
     }
 
-    void clickingProjectsFromEditorOpensMediaList() {
+    void clickingTasksFromEditorOpensMediaList() {
+        QSettings().setValue("ui/showSidebar", true);
         ffmpegpp::app::MainWindow window;
         window.show();
         window.navigateTo(4);
         QCoreApplication::processEvents();
         auto* navigation = window.findChild<QListWidget*>(QStringLiteral("main_navigation"));
         auto* router = window.findChild<QStackedWidget*>(QStringLiteral("editor_router"));
-        QVERIFY(navigation && router);
+        QVERIFY(navigation && navigation->isVisible() && router);
         QCOMPARE(router->currentIndex(), 4);
         QVERIFY(window.editorWindow()->isVisible());
         const auto matches = navigation->model()->match(navigation->model()->index(0, 0), Qt::UserRole, 0, 1, Qt::MatchExactly);
         QCOMPARE(matches.size(), 1);
-        auto* projects = navigation->item(matches.first().row());
-        QTest::mouseClick(navigation->viewport(), Qt::LeftButton, Qt::NoModifier, navigation->visualItemRect(projects).center());
+        auto* tasks = navigation->item(matches.first().row());
+        QTest::mouseClick(navigation->viewport(), Qt::LeftButton, Qt::NoModifier, navigation->visualItemRect(tasks).center());
         QCOMPARE(router->currentIndex(), 0);
-        QCOMPARE(window.windowTitle(), QStringLiteral("FFmpeg++ - 项目"));
+        QCOMPARE(window.windowTitle(), QStringLiteral("FFmpeg++ - 任务"));
+        QVERIFY(window.editorWindow()->isVisible());
     }
 
     void navigationAndShortcutsFollowRouteIds() {
+        QSettings().setValue("ui/showSidebar", true);
         ffmpegpp::app::MainWindow window;
         window.show();
         window.activateWindow();
@@ -553,6 +959,7 @@ private slots:
         for (const int route : {1, 2, 6, 0, 4, 5}) {
             window.navigateTo(route);
             QCOMPARE(router->currentIndex(), route);
+            QVERIFY(navigation->isVisible());
             QVERIFY(navigation->currentItem());
             QCOMPARE(navigation->currentItem()->data(Qt::UserRole).toInt(), route);
             QCOMPARE(window.windowTitle(), QStringLiteral("FFmpeg++ - ") + navigation->currentItem()->text());
@@ -665,13 +1072,13 @@ private slots:
         QCoreApplication::processEvents();
         auto* queue = window.findChild<TaskQueue*>();
         auto* list = window.findChild<QListWidget*>("project_media_list");
-        auto* quick = window.findChild<QPushButton*>("project_media_quick_config");
-        auto* scroll = window.findChild<QScrollArea*>("project_media_scroll");
+        auto* quick = window.findChild<QAction*>("project_media_quick_config");
+        auto* menu = window.findChild<QMenu*>("project_media_card_menu");
         auto* modes = window.findChild<QStackedWidget*>("editing_modes");
         auto* toolbar = window.findChild<QToolBar*>("main_toolbar");
         auto* plain = window.findChild<QPushButton*>("editor_enqueue_graph");
         auto* action = window.findChild<QAction*>("action_enqueue_graph");
-        QVERIFY(queue && list && quick && scroll && modes && toolbar && plain && action);
+        QVERIFY(queue && list && quick && menu && modes && toolbar && plain && action);
         QVERIFY(queue->tasks().isEmpty());
         const auto cleanup = qScopeGuard([queue] {
             const auto tasks = queue->tasks();
@@ -680,8 +1087,22 @@ private slots:
         QCOMPARE(list->count(), 1);
         list->setCurrentRow(0);
         QVERIFY(quick->isEnabled());
-        scroll->ensureWidgetVisible(quick);
-        QTest::mouseClick(quick, Qt::LeftButton);
+        const auto bounds = list->visualItemRect(list->item(0));
+        const auto more = bounds.bottomRight() - QPoint(70, 29);
+        QVERIFY(list->viewport()->rect().contains(more));
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, more);
+        QTRY_VERIFY(menu->isVisible());
+        QVERIFY(menu->actions().contains(quick));
+        const auto entry = menu->actionGeometry(quick).center();
+        QCOMPARE(menu->actionAt(entry), quick);
+        QSignalSpy activated(quick, &QAction::triggered);
+        // Offscreen popups have no native pointer grab. Navigate the real
+        // action list by keyboard after opening the card menu with the mouse.
+        for (int i = 0; i < menu->actions().size() && menu->activeAction() != quick; ++i)
+            QTest::keyClick(menu, Qt::Key_Down);
+        QCOMPARE(menu->activeAction(), quick);
+        QTest::keyClick(menu, Qt::Key_Return);
+        QCOMPARE(activated.size(), 1);
         QCOMPARE(primary->mediaId(), QStringLiteral("shell-media"));
         QCOMPARE(modes->currentIndex(), 1);
         QCOMPARE(window.windowTitle(), QStringLiteral("FFmpeg++ - 快速模式"));
@@ -710,6 +1131,8 @@ private slots:
         QVERIFY(draftName);
         draftName->selectAll();
         QTest::keyClicks(draftName, "Speech");
+        QCOMPARE(draftName->text(), QStringLiteral("Speech"));
+        QVERIFY(!QApplication::activePopupWidget());
         QVERIFY(page->property("quickModeDraftDirty").toBool());
         QVERIFY(!plain->isVisible() && !action->isEnabled());
         action->trigger();
@@ -1028,6 +1451,7 @@ private slots:
                 ffmpegpp::app::MainWindow window;
                 window.resize(width, width == 760 ? 500 : width == 1180 ? 760 : 900);
                 window.show();
+                window.navigateTo(2);
                 QCoreApplication::processEvents();
                 auto* editor = window.editor();
                 QVERIFY(editor->createNode("audioVolume", {}, QPointF(300, 300)));
@@ -1113,18 +1537,22 @@ private slots:
         QCoreApplication::processEvents();
         auto* router = window.findChild<QStackedWidget*>(QStringLiteral("editor_router"));
         auto* modes = window.findChild<QStackedWidget*>(QStringLiteral("editing_modes"));
-        auto* focus = window.findChild<QPushButton*>(QStringLiteral("editor_bind_source"));
+        auto* focus = window.findChild<QPushButton*>(QStringLiteral("home_tasks"));
         auto* queue = window.findChild<ffmpegpp::app::TaskQueue*>();
         QVERIFY(router && modes && focus && queue);
         QVERIFY(queue->tasks().isEmpty());
         QVERIFY(!queue->isScheduling());
         QVERIFY(!window.findChild<QWidget*>(QStringLiteral("ai_chat_panel")));
+        QCOMPARE(router->currentIndex(), 7);
+        QVERIFY(focus->isVisible());
         focus->setFocus();
         QTest::keyClick(focus, Qt::Key_1, Qt::ControlModifier);
         QCOMPARE(router->currentIndex(), 0);
         QVERIFY(window.findChild<QWidget*>(QStringLiteral("project_media_page")));
         auto* search = window.findChild<QLineEdit*>(QStringLiteral("project_media_search"));
         QVERIFY(search);
+        QTest::keyClick(&window, Qt::Key_F, Qt::ControlModifier);
+        QTRY_VERIFY(search->isVisible() && search->hasFocus());
         search->setText(QStringLiteral("keep this draft"));
         search->setFocus();
         QTest::keyClick(search, Qt::Key_2, Qt::ControlModifier);

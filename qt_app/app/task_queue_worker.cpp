@@ -5,6 +5,7 @@
 #include <QFileInfo>
 #include <QProcess>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QThreadPool>
 #include <QUuid>
@@ -96,11 +97,37 @@ QThreadPool& workerPool() {
 
 void RunState::cancel() noexcept {
     cancelled.store(true);
-    const std::scoped_lock lock(mutex); if (context) context->cancel();
+    {
+        const std::scoped_lock lock(mutex);
+        if (context) context->cancel();
+    }
+    resumed_.notify_one();
 }
-void RunState::bindContext(std::shared_ptr<RuntimeRequestContext> next, const QString& id) {
-    const std::scoped_lock lock(mutex); context = std::move(next); requestId = id;
-    if (cancelled.load() && context) context->cancel();
+void RunState::setPaused(bool paused) {
+    {
+        const std::scoped_lock lock(mutex);
+        paused_ = paused;
+    }
+    if (!paused) resumed_.notify_one();
+}
+std::shared_ptr<RuntimeRequestContext> RunState::beginStep(const QString& id, const QString& action) {
+    std::unique_lock lock(mutex);
+    if (paused_ && !cancelled.load()) {
+        context.reset();
+        requestId.clear();
+        stage = QStringLiteral("paused");
+        // Keep the task's private directories alive, but let other queues use
+        // our pool slot while waiting. Cancellation also wakes this worker.
+        auto& pool = workerPool();
+        pool.releaseThread();
+        const auto reclaim = qScopeGuard([&pool] { pool.reserveThread(); });
+        resumed_.wait(lock, [this] { return !paused_ || cancelled.load(); });
+    }
+    if (cancelled.load()) throw Cancelled{};
+    requestId = id;
+    stage = action;
+    context = std::make_shared<RuntimeRequestContext>(RuntimeRequestContext::Clock::now() + 24h);
+    return context;
 }
 
 RunResult executeTask(const TaskPlan& plan, const QString& id, const std::shared_ptr<backend::CAbiBackend>& backend,
@@ -117,33 +144,22 @@ RunResult executeTask(const TaskPlan& plan, const QString& id, const std::shared
         Directories directories(paths.tempDirectory,output.absolutePath());
         if (!directories.temp.isValid() || !directories.output.isValid()) throw std::runtime_error("无法创建任务独占临时目录");
         const auto staged = QDir(directories.output.path()).filePath(QStringLiteral("result.")+output.suffix());
-        // Probe with the same runtime/lease path used by source selection. A task
-        // context lives for one native request; cancellation between requests is
-        // captured by bindContext before admission.
-        // A failed probe has no private workdir or staged artifact to preserve.
-        // It also cannot advance progress or display a synthetic completed step.
-        auto probeContext = std::make_shared<RuntimeRequestContext>(RuntimeRequestContext::Clock::now()+24h);
-        state->bindContext(probeContext,id+QStringLiteral("-probe"));
-        { const std::scoped_lock lock(state->mutex); state->stage = QStringLiteral("probe_source"); }
+        // Each request gets a fresh deadline after any pause between steps.
+        const auto probeContext = state->beginStep(id + QStringLiteral("-probe"), QStringLiteral("probe_source"));
         auto probe = requestRuntimeAction(backend,plan.runtime,"probe",{{"filepath",plan.inputPath.toStdString()}},24h,probeContext,(id+"-probe").toStdString());
         if (!probe.value("runtime_terminal",true)) { directories.retain(); return {TaskStatus::failed,errorText(probe)+QStringLiteral("；后端终态不确定，保留临时文件，恢复后端后才能继续"),0,false}; }
         check(state); if (!success(probe)) throw std::runtime_error(errorText(probe).toStdString());
         if (!taskInputMediaTypeMatches(plan, probe))
             throw std::runtime_error("源文件媒体类型与已保存方案不匹配，请重新探测并入队");
-        auto context = std::make_shared<RuntimeRequestContext>(RuntimeRequestContext::Clock::now()+24h);
         for (qsizetype index=0; index<plan.steps.size(); ++index) {
             check(state); auto step = plan.steps[index]; replacePaths(step.params,directories.temp.path(),plan.outputPath,staged);
             const auto requestId = id+QStringLiteral("-%1-").arg(index)+QUuid::createUuid().toString(QUuid::WithoutBraces);
-            context = std::make_shared<RuntimeRequestContext>(RuntimeRequestContext::Clock::now()+24h);
-            state->bindContext(context,requestId);
-            { const std::scoped_lock lock(state->mutex); state->stage = step.action; }
             if (step.params.contains("auto_video_fade_out") || step.params.contains("auto_audio_fade_out")) {
                 const auto intermediate = string(step.params,"input");
-                { const std::scoped_lock lock(state->mutex); state->stage = QStringLiteral("probe_duration"); }
+                const auto context = state->beginStep(requestId + QStringLiteral("-duration"), QStringLiteral("probe_duration"));
                 const auto durationProbe = requestRuntimeAction(backend,plan.runtime,"probe",{{"filepath",intermediate.toStdString()}},24h,context,(requestId+"-duration").toStdString());
                 if (!durationProbe.value("runtime_terminal",true)) { directories.retain(); return {TaskStatus::failed,errorText(durationProbe),0,false}; }
                 check(state); if (!success(durationProbe)) throw std::runtime_error(errorText(durationProbe).toStdString());
-                { const std::scoped_lock lock(state->mutex); state->stage = step.action; }
                 const auto data = durationProbe.value("data",Json::object());
                 double duration = 0; const auto value = data.find("duration");
                 if (value != data.end()) { if (value->is_number()) duration = value->get<double>();
@@ -158,6 +174,7 @@ RunResult executeTask(const TaskPlan& plan, const QString& id, const std::shared
                     step.params.erase(key);
                 }
             }
+            const auto context = state->beginStep(requestId, step.action);
             if (step.action == "_file_copy") copyFile(string(step.params,"input"),string(step.params,"output"),state);
             else if (step.action == "_ffmpeg") {
                 QStringList args; for (const auto& a : step.params.at("args")) args << QString::fromStdString(a.get<std::string>());

@@ -1,6 +1,7 @@
 #include "ai_settings.h"
 #include "ai_provider_store.h"
 #include "general_settings.h"
+#include "settings_search.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -248,7 +249,7 @@ class AiSettingsPanel final : public QFrame {
 public:
     explicit AiSettingsPanel(QWidget* parent) : QFrame(parent) {
         setObjectName(QStringLiteral("ai_settings_panel"));
-        setProperty(general_settings::searchKeywordsProperty, QStringLiteral("接口地址 端点 上下文窗口 最大输出 轮换 密钥 请求头 代理 超时 余额 测试连接 endpoint context window max tokens rotation headers proxy timeout balance connection"));
+        setProperty(general_settings::searchKeywordsProperty, settingsPanelKeywords(objectName()));
         setAccessibleName(QStringLiteral("AI 提供商设置"));
         setProperty("role", QStringLiteral("surface"));
         auto* content = this;

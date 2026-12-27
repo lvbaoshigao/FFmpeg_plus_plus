@@ -310,7 +310,7 @@ public:
         setObjectName(QStringLiteral("configuration_page"));
         setAccessibleName(QStringLiteral("配置库"));
         if (returnToProject_) {
-            returnProject_ = button(QStringLiteral("返回项目"), theme::Icon::Projects, this, QStringLiteral("configuration_return_project"));
+            returnProject_ = button(QStringLiteral("返回任务"), theme::Icon::Projects, this, QStringLiteral("configuration_return_project"));
             connect(returnProject_, &QPushButton::clicked, this, [this] { if (returnToProject_) returnToProject_(); });
         }
         auto* body = pageBody(this, QStringLiteral("配置库"),
@@ -347,7 +347,7 @@ public:
         actionRow(actions, open_, import_, restore_);
 
         auto* templates = panel(body, QStringLiteral("configuration_templates_panel"), QStringLiteral("可复用的流程模板"),
-                                QStringLiteral("把当前节点图另存为命名模板。模板不包含素材路径，可复制后重复使用；应用到项目会写回当前素材的独立方案。"));
+                                QStringLiteral("把当前节点图另存为命名模板。模板不包含素材路径，可复制后重复使用；应用到任务会写回当前素材的独立方案。"));
         templateName_ = new QLineEdit(templates->parentWidget());
         templateName_->setObjectName(QStringLiteral("configuration_template_name"));
         templateName_->setAccessibleName(QStringLiteral("新模板名称"));
@@ -876,7 +876,7 @@ public:
         section_->setObjectName(QStringLiteral("settings_section"));
         section_->setAccessibleName(QStringLiteral("设置分区"));
         section_->setProperty(general_settings::translationItemsProperty, true);
-        for (const auto& item : {qMakePair("all", "全部设置"), qMakePair("general", "通用"), qMakePair("processing", "处理环境"), qMakePair("editor", "节点编辑器"), qMakePair("ai", "AI 与 MCP"), qMakePair("maintenance", "存储与诊断"), qMakePair("updates", "版本更新"), qMakePair("extensions", "扩展与技能")})
+        for (const auto& item : {qMakePair("all", "全部设置"), qMakePair("general", "通用"), qMakePair("processing", "处理环境"), qMakePair("editor", "节点编辑器"), qMakePair("shortcuts", "快捷键"), qMakePair("ai", "AI 与 MCP"), qMakePair("maintenance", "存储与诊断"), qMakePair("updates", "版本更新"), qMakePair("extensions", "扩展与技能")})
             section_->addItem(localize(QString::fromUtf8(item.second)), QString::fromLatin1(item.first));
         body->addWidget(section_);
         section_->hide();
@@ -889,26 +889,25 @@ public:
                                  QStringLiteral("界面主题用于窗口、菜单和面板。画布背景可在节点编辑器中单独设置。"));
         interfaceTheme_ = appearanceChoice(appearance, QStringLiteral("settings_interface_theme"), QStringLiteral("界面主题"));
         motion_ = preference(appearance, QStringLiteral("settings_reduced_motion"), QStringLiteral("减少动态效果"), QStringLiteral("使用即时切换，减少导航等界面的过渡动画。"));
-        trackSection(appearance->parentWidget(), "general", QStringLiteral("外观 界面主题 深灰 黑色 亮色 暗色 减少 动态 效果 动画 appearance interface theme dark gray black light motion animations"));
-        addSection(createGeneralSettingsPanel(editor_, body->parentWidget()), "general", QStringLiteral("语言 language 预加载 preload 插件 plugins 通用 general"));
-        addSection(createRuntimeSettingsPanel(editor_, body->parentWidget()), "processing", QStringLiteral("FFmpeg FFprobe 处理 环境 路径 默认 输出 目录 中间 临时 并发 解析 安装 卸载 选择 检测 probe threads output path runtime intermediate temporary install uninstall environment"));
-        if (queue) addSection(createTaskSettingsPanel(queue, body->parentWidget()), "processing", QStringLiteral("任务 并发 自动 系统 通知 tasks concurrent notification"));
-        addSection(createEditingModeSettingsPanel(body->parentWidget()), "editor", QStringLiteral("编辑 模式 节点 快速 快速模式 editor mode quick mode nodes"));
+        trackSection(appearance->parentWidget(), "general");
+        addSection(createGeneralSettingsPanel(editor_, body->parentWidget()), "general");
+        addSection(createRuntimeSettingsPanel(editor_, body->parentWidget()), "processing");
+        if (queue) addSection(createTaskSettingsPanel(queue, body->parentWidget()), "processing");
+        addSection(createEditingModeSettingsPanel(body->parentWidget()), "editor");
         auto* canvas = panel(body, QStringLiteral("settings_canvas_panel"), QStringLiteral("画布显示"),
                              QStringLiteral("仅更改画布背景，节点保持实心颜色。"));
         canvasBackground_ = appearanceChoice(canvas, QStringLiteral("settings_canvas_background"), QStringLiteral("画布背景"));
         grid_ = preference(canvas, QStringLiteral("settings_show_grid"), QStringLiteral("显示网格"), QStringLiteral("辅助对齐节点；隐藏网格后仍保留拖动吸附。"));
         minimap_ = preference(canvas, QStringLiteral("settings_show_minimap"), QStringLiteral("显示小地图"), QStringLiteral("在画布角落查看整体结构与当前位置。"));
-        trackSection(canvas->parentWidget(), "editor", QStringLiteral("画布背景 画布显示 深灰 黑色 亮色 网格 grid 小地图 minimap 节点编辑器 canvas background gray black light"));
-        editorPreferences_ = createEditorPreferencesPanel(editor_, body->parentWidget());
-        addSection(editorPreferences_, "editor", {});
-        addSection(createShellShortcutSettingsPanel(body->parentWidget()), "general", QStringLiteral("快捷键 全局 导航 项目 队列 shortcuts keyboard navigation projects queue"));
-        addSection(createAiSettingsPanel(body->parentWidget()), "ai", QStringLiteral("AI 提供商 API 密钥 模型 OpenAI Anthropic provider models key proxy"));
-        addSection(createAiBehaviorSettingsPanel(editor_, body->parentWidget()), "ai", QStringLiteral("AI 聊天 权限 工具 读取 写入 自动 批准 思考 标题 提示词 chat access tools approve thinking title prompt"));
-        addSection(createMcpSettingsPanel(editor_, body->parentWidget()), "ai", QStringLiteral("MCP 服务 权限 本地 主机 端口 JSON RPC tools server"));
-        addSection(createMaintenanceSettingsPanel(editor_, body->parentWidget()), "maintenance", QStringLiteral("日志 调试 诊断 缓存 清理 存储 节点 使用 频次 log debug cache cleanup usage"));
-        addSection(createUpdateSettingsPanel(body->parentWidget()), "updates", QStringLiteral("更新 源 版本 Beta 预发布 GitHub 蓝奏云 update source version releases"));
-        addSection(createExtensionSettingsPanel(body->parentWidget()), "extensions", QStringLiteral("插件 市场 仓库 源 技能 导入 Token GitHub plugin market source skills extensions"));
+        trackSection(canvas->parentWidget(), "editor");
+        addSection(createEditorPreferencesPanel(editor_, body->parentWidget()), "editor");
+        addSection(createShellShortcutSettingsPanel(body->parentWidget()), "shortcuts");
+        addSection(createAiSettingsPanel(body->parentWidget()), "ai");
+        addSection(createAiBehaviorSettingsPanel(editor_, body->parentWidget()), "ai");
+        addSection(createMcpSettingsPanel(editor_, body->parentWidget()), "ai");
+        addSection(createMaintenanceSettingsPanel(editor_, body->parentWidget()), "maintenance");
+        addSection(createUpdateSettingsPanel(body->parentWidget()), "updates");
+        addSection(createExtensionSettingsPanel(body->parentWidget()), "extensions");
         auto* environment = panel(body, QStringLiteral("settings_environment_panel"), QStringLiteral("环境与存储"), {});
         environment->addWidget(label(QStringLiteral("后端库路径"), environment->parentWidget(), QStringLiteral("setting_label")));
         backend_ = label({}, environment->parentWidget(), QStringLiteral("settings_backend_path"), true);
@@ -928,7 +927,7 @@ public:
         status_->setAccessibleName(QStringLiteral("设置保存状态"));
         status_->hide();
         body->addWidget(status_);
-        trackSection(environment->parentWidget(), "maintenance", QStringLiteral("环境 存储 数据 目录 后端 backend data directory"));
+        trackSection(environment->parentWidget(), "maintenance");
         empty_ = label(QStringLiteral("没有匹配的设置，试试其他关键词。"), body->parentWidget(), QStringLiteral("settings_empty"), true);
         body->addWidget(empty_);
         empty_->hide();
@@ -1006,16 +1005,16 @@ protected:
     }
 
 private:
-    void trackSection(QWidget* widget, const char* category, const QString& keywords) {
-        sections_.push_back({widget, QString::fromLatin1(category), keywords});
+    void trackSection(QWidget* widget, const char* category) {
+        sections_.push_back({widget, QString::fromLatin1(category)});
         // Capture only static search metadata. Never index user edits, provider
         // names, file paths or diagnostic output from the section widget tree.
         widget->setProperty("settingsSearchOrder", sections_.size() - 1);
     }
 
-    void addSection(QWidget* widget, const char* category, const QString& keywords) {
+    void addSection(QWidget* widget, const char* category) {
         body_->addWidget(widget);
-        trackSection(widget, category, keywords);
+        trackSection(widget, category);
     }
 
     void filterSections() {
@@ -1023,9 +1022,7 @@ private:
         const auto selected = section_->currentData().toString();
         QList<QPair<int, QWidget*>> ranked;
         for (const auto& entry : sections_) {
-            const auto document = entry.keywords + QLatin1Char(' ') + entry.widget->property("settingsSearchKeywords").toString();
-            const int score = entry.widget == editorPreferences_ ? filterEditorPreferences(entry.widget, query)
-                                                                 : settingsSearchScore(document, query);
+            const int score = filterSettingsPanel(entry.widget, query);
             const bool visible = score >= 0 && (selected == QStringLiteral("all") || selected == entry.category);
             entry.widget->setVisible(visible);
             entry.widget->setProperty("settingsSearchScore", score);
@@ -1114,7 +1111,7 @@ private:
         applyReducedMotion(motion_->isChecked());
     }
 
-    struct Section { QWidget* widget; QString category; QString keywords; };
+    struct Section { QWidget* widget; QString category; };
     QList<Section> sections_;
     QVBoxLayout* body_ = nullptr;
     QLineEdit* search_ = nullptr;
@@ -1126,7 +1123,6 @@ private:
     QCheckBox* grid_ = nullptr;
     QCheckBox* minimap_ = nullptr;
     QCheckBox* motion_ = nullptr;
-    QWidget* editorPreferences_ = nullptr;
     QLabel* backend_ = nullptr;
     QLabel* status_ = nullptr;
     QString dataPath_;
@@ -1205,11 +1201,13 @@ QWidget* createSettingsPage(EditorWorkspace* editor, QWidget* parent, TaskQueue*
 
     if (section) {
         static const QHash<QString, QString> categoryLabels{
+            {QStringLiteral("shortcuts"), QStringLiteral("快捷键")},
             {QStringLiteral("all"), QStringLiteral("全部设置")}, {QStringLiteral("general"), QStringLiteral("通用")},
             {QStringLiteral("processing"), QStringLiteral("处理环境")}, {QStringLiteral("editor"), QStringLiteral("节点编辑器")},
             {QStringLiteral("ai"), QStringLiteral("AI 与 MCP")}, {QStringLiteral("maintenance"), QStringLiteral("存储与诊断")},
             {QStringLiteral("updates"), QStringLiteral("版本更新")}, {QStringLiteral("extensions"), QStringLiteral("扩展与技能")}};
         static const QHash<QString, theme::Icon> categoryIcons{
+            {QStringLiteral("shortcuts"), theme::Icon::Keyboard},
             {QStringLiteral("all"), theme::Icon::Menu}, {QStringLiteral("general"), theme::Icon::Settings},
             {QStringLiteral("processing"), theme::Icon::Sliders}, {QStringLiteral("editor"), theme::Icon::Node},
             {QStringLiteral("ai"), theme::Icon::Info}, {QStringLiteral("maintenance"), theme::Icon::Library},
@@ -1273,11 +1271,30 @@ QWidget* createLogPage(EditorWorkspace* editor, QWidget* parent, std::function<v
 
 const QHash<QString, QString>& shellTranslations() {
     static const QHash<QString, QString> entries{
+        {QStringLiteral("配置"), QStringLiteral("Presets")},
+        {QStringLiteral("任务…"), QStringLiteral("Task…")},
+        {QStringLiteral("打开项目…"), QStringLiteral("Open project…")},
+        {QStringLiteral("导入媒体与管理队列"), QStringLiteral("Import files and manage the queue")},
+        {QStringLiteral("管理节点图与模板"), QStringLiteral("Manage graphs and templates")},
+        {QStringLiteral("音视频处理与节点编辑"), QStringLiteral("Media processing and node editing")},
+        {QStringLiteral("最近文件"), QStringLiteral("Recent files")},
+        {QStringLiteral("打开…"), QStringLiteral("Open…")},
+        {QStringLiteral("打开或保存节点项目后，最近文件会显示在这里。"), QStringLiteral("Projects you open or save will appear here.")},
+        {QStringLiteral("返回首页"), QStringLiteral("Back to home")},
+        {QStringLiteral("显示侧边栏"), QStringLiteral("Show sidebar")},
+        {QStringLiteral("搜索最近文件和设置"), QStringLiteral("Find files or settings")},
+        {QStringLiteral("输入 / 查看命令，按 Tab 补全"), QStringLiteral("Type / for commands and press Tab to complete")},
+        {QStringLiteral("搜索结果"), QStringLiteral("Search results")},
+        {QStringLiteral("软件源(&S)"), QStringLiteral("Sources(&S)")},
+        {QStringLiteral("关于(&A)"), QStringLiteral("About(&A)")},
+        {QStringLiteral("版本信息"), QStringLiteral("Version information")},
+        {QStringLiteral("致谢与引用"), QStringLiteral("Acknowledgments")},
+        {QStringLiteral("FFmpeg++ 使用 FFmpeg 处理音视频，使用 Qt 构建桌面界面。第三方组件与授权详见安装包中的 THIRD_PARTY_NOTICES.md。"), QStringLiteral("FFmpeg++ uses FFmpeg for media processing and Qt for the desktop interface. See THIRD_PARTY_NOTICES.md in the installation package for third-party components and licenses.")},
         {QStringLiteral("导航(&N)"), QStringLiteral("&Navigate")},
         {QStringLiteral("展开侧边栏"), QStringLiteral("Expand sidebar")},
         {QStringLiteral("收起侧边栏"), QStringLiteral("Collapse sidebar")},
         {QStringLiteral("日志"), QStringLiteral("Logs")},
-        {QStringLiteral("媒体项目"), QStringLiteral("Media projects")},
+        {QStringLiteral("媒体任务"), QStringLiteral("Media tasks")},
         {QStringLiteral("加入队列"), QStringLiteral("Add to queue")},
         {QStringLiteral("加入任务队列"), QStringLiteral("Add to task queue")},
         {QStringLiteral("请先在快速模式中应用或放弃草稿，再加入队列。"), QStringLiteral("Apply or discard the quick draft before adding a task.")},
@@ -1313,7 +1330,7 @@ const QHash<QString, QString>& shellTranslations() {
         {QStringLiteral("打开配置…"), QStringLiteral("Open configuration…")},
         {QStringLiteral("导入 FPPX…"), QStringLiteral("Import FPPX file…")},
         {QStringLiteral("可复用的流程模板"), QStringLiteral("Reusable flow templates")},
-        {QStringLiteral("把当前节点图另存为命名模板。模板不包含素材路径，可复制后重复使用；应用到项目会写回当前素材的独立方案。"), QStringLiteral("Save a named copy of the graph without media paths. Applying a template to a project saves it as the current item's plan.")},
+        {QStringLiteral("把当前节点图另存为命名模板。模板不包含素材路径，可复制后重复使用；应用到任务会写回当前素材的独立方案。"), QStringLiteral("Save a named copy of the graph without media paths. Applying a template to a task saves it as the current item's plan.")},
         {QStringLiteral("新模板名称"), QStringLiteral("New template name")},
         {QStringLiteral("输入名称，例如：竖屏 H.264 导出"), QStringLiteral("Name, e.g. Portrait H.264")},
         {QStringLiteral("从当前图创建模板"), QStringLiteral("Save graph as template")},
@@ -1321,7 +1338,7 @@ const QHash<QString, QString>& shellTranslations() {
         {QStringLiteral("复制选中模板"), QStringLiteral("Duplicate template")},
         {QStringLiteral("应用到当前图"), QStringLiteral("Apply to graph")},
         {QStringLiteral("删除模板"), QStringLiteral("Delete template")},
-        {QStringLiteral("返回项目"), QStringLiteral("Back to projects")},
+        {QStringLiteral("返回任务"), QStringLiteral("Back to tasks")},
         {QStringLiteral("最近的图文档"), QStringLiteral("Recent graphs")},
         {QStringLiteral("仅记录在本机成功打开或保存的 JSON 文件，最多保留 12 项。"), QStringLiteral("The last 12 JSON files opened or saved on this device appear here.")},
         {QStringLiteral("模板数据无法读取"), QStringLiteral("Unreadable template")},
@@ -1372,22 +1389,52 @@ const QHash<QString, QString>& shellTranslations() {
         {QStringLiteral("磁盘日志保存已关闭；当前记录仅保留在本次运行中。"), QStringLiteral("File logging is off. Entries are kept for this session only.")},
         {QStringLiteral("清空当前日志"), QStringLiteral("Clear current logs")},
         {QStringLiteral("清空本次运行保留的日志记录？已保存的日志文件不会删除。"), QStringLiteral("Clear all entries from this session? Saved log files will remain on disk.")},
-        {QStringLiteral("导航、项目与队列快捷键"), QStringLiteral("Navigation, project and queue shortcuts")},
-        {QStringLiteral("在相应页面使用；文本框和弹窗优先处理键盘输入。清空可停用该操作。"), QStringLiteral("Shortcuts work on their respective pages. Text fields and dialogs take priority. Clear a shortcut to disable it.")},
-        {QStringLiteral("保存全局快捷键"), QStringLiteral("Save global shortcuts")},
+        {QStringLiteral("主界面"), QStringLiteral("Home")},
+        {QStringLiteral("保存为模板"), QStringLiteral("Save as template")},
+        {QStringLiteral("保存更改"), QStringLiteral("Save changes")},
+        {QStringLiteral("切换设置侧边栏"), QStringLiteral("Toggle settings sidebar")},
+        {QStringLiteral("创建副本"), QStringLiteral("Duplicate")},
+        {QStringLiteral("刷新插件"), QStringLiteral("Refresh plugins")},
+        {QStringLiteral("反选素材"), QStringLiteral("Invert media selection")},
+        {QStringLiteral("取消选择"), QStringLiteral("Deselect")},
+        {QStringLiteral("导入…"), QStringLiteral("Import…")},
+        {QStringLiteral("导出…"), QStringLiteral("Export…")},
+        {QStringLiteral("工作台各页共用导航键。独立的编辑器和设置窗口可复用这些按键。"), QStringLiteral("Navigation keys work across the workspace. The editor and settings windows can use the same keys independently.")},
+        {QStringLiteral("工作台导航"), QStringLiteral("Workspace navigation")},
+        {QStringLiteral("开始所选"), QStringLiteral("Start selected")},
+        {QStringLiteral("快捷键作用页面"), QStringLiteral("Shortcut scope")},
+        {QStringLiteral("按页面设置快捷键"), QStringLiteral("Page shortcuts")},
+        {QStringLiteral("搜索任务"), QStringLiteral("Search tasks")},
+        {QStringLiteral("搜索插件"), QStringLiteral("Search plugins")},
+        {QStringLiteral("搜索操作或按键"), QStringLiteral("Find an action or key")},
+        {QStringLiteral("搜索日志"), QStringLiteral("Search logs")},
+        {QStringLiteral("撤销应用"), QStringLiteral("Undo application")},
+        {QStringLiteral("新建任务"), QStringLiteral("New task")},
+        {QStringLiteral("新建项目"), QStringLiteral("New project")},
+        {QStringLiteral("暂停或继续队列"), QStringLiteral("Pause or resume queue")},
+        {QStringLiteral("本地插件"), QStringLiteral("Local plugins")},
+        {QStringLiteral("没有匹配的操作"), QStringLiteral("No matching actions")},
+        {QStringLiteral("添加媒体"), QStringLiteral("Add media")},
+        {QStringLiteral("清空队列"), QStringLiteral("Clear queue")},
+        {QStringLiteral("点击键位后按下组合键，清空可停用。不同页面可使用相同的键位。"), QStringLiteral("Click a field and press a shortcut. Clear it to disable it. Different pages can reuse a shortcut.")},
+        {QStringLiteral("移除所选素材"), QStringLiteral("Remove selected media")},
+        {QStringLiteral("重置本页"), QStringLiteral("Reset page")},
+        {QStringLiteral("%1 最多保留五个备选键。"), QStringLiteral("%1 can have up to five alternative shortcuts.")},
+        {QStringLiteral("%1 的按键 %2 无效或已由菜单和系统保留。"), QStringLiteral("The key %2 for %1 is invalid or reserved for menus and system actions.")},
+        {QStringLiteral("%1 同时分配给了「%2」和「%3」。"), QStringLiteral("%1 is assigned to both “%2” and “%3”.")},
         {QStringLiteral("恢复默认快捷键"), QStringLiteral("Restore default shortcuts")},
         {QStringLiteral("快捷键已保存并立即生效。"), QStringLiteral("Shortcuts saved and applied.")},
         {QStringLiteral("默认值已填入，保存后生效。"), QStringLiteral("Defaults restored. Save to apply them.")},
-        {QStringLiteral("转到项目"), QStringLiteral("Go to projects")},
+        {QStringLiteral("转到任务"), QStringLiteral("Go to tasks")},
         {QStringLiteral("转到队列"), QStringLiteral("Go to queue")},
         {QStringLiteral("转到配置库"), QStringLiteral("Go to configurations")},
         {QStringLiteral("转到设置"), QStringLiteral("Go to settings")},
         {QStringLiteral("转到编辑器"), QStringLiteral("Go to editor")},
         {QStringLiteral("转到日志"), QStringLiteral("Go to logs")},
-        {QStringLiteral("全选项目"), QStringLiteral("Select all projects")},
-        {QStringLiteral("搜索项目"), QStringLiteral("Search projects")},
-        {QStringLiteral("移除所有项目"), QStringLiteral("Remove all projects")},
-        {QStringLiteral("将已解析项目加入队列"), QStringLiteral("Queue all probed items")},
+        {QStringLiteral("全选素材"), QStringLiteral("Select all media")},
+        {QStringLiteral("搜索素材"), QStringLiteral("Search media")},
+        {QStringLiteral("移除所有素材"), QStringLiteral("Remove all media")},
+        {QStringLiteral("将已解析素材加入队列"), QStringLiteral("Queue all probed items")},
         {QStringLiteral("开始所有待处理任务"), QStringLiteral("Start all pending tasks")},
         {QStringLiteral("停止所有任务"), QStringLiteral("Stop all tasks")},
         {QStringLiteral("无法写入快捷键设置，请检查配置目录权限。"), QStringLiteral("Cannot save shortcuts. Check settings folder permissions.")},
@@ -1395,6 +1442,7 @@ const QHash<QString, QString>& shellTranslations() {
     return entries;
 }
 
+QStringList recentGraphPaths() { return recentDocuments(); }
 void recordRecentDocument(const QString& path) {
     const auto canonical = canonicalJsonPath(path);
     if (canonical.isEmpty()) return;

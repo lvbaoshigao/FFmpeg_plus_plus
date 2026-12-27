@@ -1,6 +1,7 @@
 #pragma once
 #include "task_queue.h"
 #include <atomic>
+#include <condition_variable>
 #include <functional>
 #include <mutex>
 
@@ -17,7 +18,11 @@ struct RunState {
     QString stage;
     std::shared_ptr<RuntimeRequestContext> context;
     void cancel() noexcept;
-    void bindContext(std::shared_ptr<RuntimeRequestContext>, const QString& id);
+    void setPaused(bool paused);
+    [[nodiscard]] std::shared_ptr<RuntimeRequestContext> beginStep(const QString& id, const QString& action);
+private:
+    bool paused_ = false;
+    std::condition_variable resumed_;
 };
 struct RunResult {
     TaskStatus status = TaskStatus::failed;

@@ -1,5 +1,8 @@
 #include "editor_window.h"
 #include "window_bar.h"
+#include "shell_shortcuts.h"
+#include <QApplication>
+#include <QKeyEvent>
 
 #include "editor_workspace.h"
 #include "editor_preferences.h"
@@ -74,6 +77,8 @@ EditorWindow::EditorWindow(EditorWorkspace* initial, QWidget* owner)
     connect(caption, &WindowBar::settingsRequested, this, &EditorWindow::settingsRequested);
     createMenus();
     createToolbar();
+    refreshWindowShortcuts();
+    qApp->installEventFilter(this);
 
     auto* bar = tabs_->tabBar();
     bar->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -125,6 +130,7 @@ EditorWorkspace* EditorWindow::activeEditor() const noexcept {
 }
 
 EditorWindow::~EditorWindow() {
+    if (qApp) qApp->removeEventFilter(this);
     saveWindowLayout();
     const auto editors = documentUi_.keys();
     for (auto* editor : editors) {
@@ -160,17 +166,11 @@ void EditorWindow::createDocks() {
     aiDock_->hide();
     // The shared dock's built-in toggle bypasses lazy creation and targets every chat.
     aiDock_->toggleViewAction()->setVisible(false);
-    aiDock_->installEventFilter(this);
 }
 
-QAction* EditorWindow::addWindowAction(const QString& text, const QString& name,
-                                       const QKeySequence& shortcut) {
+QAction* EditorWindow::addWindowAction(const QString& text, const QString& name) {
     auto* action = new QAction(text, this);
     action->setObjectName(name);
-    if (!shortcut.isEmpty()) {
-        action->setShortcut(shortcut);
-        action->setShortcutContext(Qt::WindowShortcut);
-    }
     addAction(action);
     return action;
 }
@@ -186,23 +186,23 @@ QAction* EditorWindow::createCommandAction(const QString& key) {
 }
 
 void EditorWindow::createActions() {
-    newTabAction_ = addWindowAction(QStringLiteral("新建标签"), QStringLiteral("editor_action_new_tab"), QKeySequence::New);
+    newTabAction_ = addWindowAction(QStringLiteral("新建标签"), QStringLiteral("editor_action_new_tab"));
     newTabAction_->setIcon(theme::icon(theme::Icon::NewFile));
     connect(newTabAction_, &QAction::triggered, this, [this] { (void)createDocumentTab(); });
 
-    openAction_ = addWindowAction(QStringLiteral("打开…"), QStringLiteral("editor_action_open"), QKeySequence::Open);
+    openAction_ = addWindowAction(QStringLiteral("打开…"), QStringLiteral("editor_action_open"));
     openAction_->setIcon(theme::icon(theme::Icon::Open));
     connect(openAction_, &QAction::triggered, this, [this] {
         if (activeEditor_) activeEditor_->chooseOpen();
     });
 
-    saveAction_ = addWindowAction(QStringLiteral("保存"), QStringLiteral("editor_action_save"), QKeySequence::Save);
+    saveAction_ = addWindowAction(QStringLiteral("保存"), QStringLiteral("editor_action_save"));
     saveAction_->setIcon(theme::icon(theme::Icon::Save));
     connect(saveAction_, &QAction::triggered, this, [this] {
         if (activeEditor_) activeEditor_->chooseSave();
     });
 
-    saveAsAction_ = addWindowAction(QStringLiteral("另存为…"), QStringLiteral("editor_action_save_as"), QKeySequence::SaveAs);
+    saveAsAction_ = addWindowAction(QStringLiteral("另存为…"), QStringLiteral("editor_action_save_as"));
     saveAsAction_->setIcon(theme::icon(theme::Icon::Save));
     connect(saveAsAction_, &QAction::triggered, this, [this] {
         if (activeEditor_) activeEditor_->chooseSave(true);
@@ -225,7 +225,7 @@ void EditorWindow::createActions() {
         if (activeEditor_) activeEditor_->restoreLastDraft();
     });
 
-    closeWindowAction_ = addWindowAction(QStringLiteral("隐藏编辑器窗口"), QStringLiteral("editor_action_hide_window"), QKeySequence::Close);
+    closeWindowAction_ = addWindowAction(QStringLiteral("隐藏编辑器窗口"), QStringLiteral("editor_action_hide_window"));
     connect(closeWindowAction_, &QAction::triggered, this, [this] { close(); });
 
     enqueueAction_ = addWindowAction(QStringLiteral("加入任务队列"), QStringLiteral("editor_action_enqueue"));
@@ -240,6 +240,8 @@ void EditorWindow::createActions() {
     auto* remove = createCommandAction(QStringLiteral("delete"));
     remove->setIcon(theme::icon(theme::Icon::Trash));
     createCommandAction(QStringLiteral("selectAll"));
+    createCommandAction(QStringLiteral("deselect"));
+    createCommandAction(QStringLiteral("duplicate"));
     auto* copy = createCommandAction(QStringLiteral("copy"));
     copy->setIcon(theme::icon(theme::Icon::Copy));
     createCommandAction(QStringLiteral("paste"));
@@ -313,7 +315,7 @@ void EditorWindow::createActions() {
         syncAiDock();
     });
 
-    fullScreenAction_ = addWindowAction(QStringLiteral("全屏"), QStringLiteral("editor_action_fullscreen"), QKeySequence::FullScreen);
+    fullScreenAction_ = addWindowAction(QStringLiteral("全屏"), QStringLiteral("editor_action_fullscreen"));
     fullScreenAction_->setCheckable(true);
     connect(fullScreenAction_, &QAction::toggled, this, [this](bool enabled) {
         if (enabled) showFullScreen(); else showNormal();
@@ -370,45 +372,18 @@ void EditorWindow::createMenus() {
     for (const auto& key : {QStringLiteral("undo"), QStringLiteral("redo"), QStringLiteral("delete")})
         editMenu->addAction(commandActions_.value(key));
     editMenu->addSeparator();
-    for (const auto& key : {QStringLiteral("selectAll"), QStringLiteral("copy"), QStringLiteral("paste")})
+    for (const auto& key : {QStringLiteral("selectAll"), QStringLiteral("deselect"), QStringLiteral("copy"), QStringLiteral("paste"), QStringLiteral("duplicate")})
         editMenu->addAction(commandActions_.value(key));
     editMenu->addSeparator();
     auto* layoutMenu = editMenu->addMenu(QStringLiteral("对齐与布局"));
     layoutMenu->setObjectName(QStringLiteral("editor_layout_menu"));
-    using Stack = commands::GraphCommandStack;
-    const auto align = [this, layoutMenu](const QString& label, Stack::Alignment alignment) {
-        return layoutMenu->addAction(label, this, [this, alignment] {
-            if (activeEditor_) activeEditor_->commands()->alignSelection(alignment);
-        });
-    };
-    align(QStringLiteral("左对齐"), Stack::Alignment::left)->setObjectName(QStringLiteral("editor_action_align_left"));
-    align(QStringLiteral("水平居中"), Stack::Alignment::horizontalCenter);
-    align(QStringLiteral("右对齐"), Stack::Alignment::right);
-    align(QStringLiteral("顶对齐"), Stack::Alignment::top);
-    align(QStringLiteral("垂直居中"), Stack::Alignment::verticalCenter);
-    align(QStringLiteral("底对齐"), Stack::Alignment::bottom);
-    layoutMenu->addSeparator();
-    layoutMenu->addAction(QStringLiteral("水平分布"), this, [this] {
-        if (activeEditor_) activeEditor_->commands()->distributeSelection(Stack::Distribution::horizontal);
-    });
-    layoutMenu->addAction(QStringLiteral("垂直分布"), this, [this] {
-        if (activeEditor_) activeEditor_->commands()->distributeSelection(Stack::Distribution::vertical);
-    });
-    layoutMenu->addSeparator();
-    layoutMenu->addAction(QStringLiteral("自动布局"), this, [this] {
-        if (!activeEditor_) return;
-        activeEditor_->commands()->autoLayout();
-        activeEditor_->canvas()->fitToContent();
-    })->setObjectName(QStringLiteral("editor_action_auto_layout"));
-    connect(layoutMenu, &QMenu::aboutToShow, this, [this, layoutMenu] {
-        const bool editable = activeEditor_ && !activeEditor_->documentReadOnly();
-        const auto count = editable ? activeEditor_->commands()->selection().size() : 0;
-        int required = 2;
-        for (auto* action : layoutMenu->actions()) {
-            if (action->isSeparator()) { required = required == 2 ? 3 : 0; continue; }
-            action->setEnabled(editable && count >= required);
-        }
-    });
+    for (const auto* id : {"align_left", "align_hcenter", "align_right", "align_top", "align_vcenter", "align_bottom",
+                           "", "distribute_h", "distribute_v", "", "auto_layout"}) {
+        if (!*id) { layoutMenu->addSeparator(); continue; }
+        auto* action = createCommandAction(QString::fromLatin1(id));
+        action->setParent(layoutMenu);
+        layoutMenu->addAction(action);
+    }
     auto* validateAction = addWindowAction(QStringLiteral("校验流程"),
                                            QStringLiteral("editor_action_validate_graph"));
     validateAction->setIcon(theme::icon(theme::Icon::Check));
@@ -606,6 +581,25 @@ EditorWorkspace* EditorWindow::createDocumentTab() {
     return editor;
 }
 
+EditorWorkspace* EditorWindow::openProjectTab(const QString& path, QString* error) {
+    if (error) error->clear();
+    // A recent project may already be open, including through a symlink.
+    const QFileInfo file(path);
+    for (int i = 0; i < tabs_->count(); ++i) {
+        auto* tab = qobject_cast<EditorWorkspace*>(tabs_->widget(i));
+        if (tab && !tab->documentPath().isEmpty() && QFileInfo(tab->documentPath()) == file) {
+            activateEditor(tab);
+            return tab;
+        }
+    }
+    const QPointer<EditorWorkspace> previous = activeEditor_;
+    auto* target = createDocumentTab();
+    if (target->openDocumentWithPrompt(path, error)) return target;
+    (void)closeDocumentTab(tabs_->indexOf(target));
+    if (previous) activateEditor(previous);
+    return nullptr;
+}
+
 void EditorWindow::activateEditor(EditorWorkspace* editor) {
     if (editor) {
         const int index = tabs_->indexOf(editor);
@@ -762,7 +756,18 @@ void EditorWindow::setPluginMenuAvailable(bool enabled) {
     findChild<QAction*>("editor_action_disable_plugins")->setEnabled(enabled);
 }
 
+void EditorWindow::refreshWindowShortcuts() {
+    const auto shortcuts = readShellShortcuts();
+    for (auto* action : actions()) {
+        const auto name = action->objectName();
+        if (!name.startsWith("editor_action_") || !shortcuts.contains(name)) continue;
+        action->setShortcuts(shortcuts.value(name));
+        action->setAutoRepeat(false);
+    }
+}
+
 void EditorWindow::applyPreferencesToDocuments() {
+    refreshWindowShortcuts();
     const auto preferences = readEditorPreferences();
     for (auto& document : documentUi_)
         if (document.editor) ffmpegpp::app::applyEditorPreferences(document.editor, preferences);
@@ -820,6 +825,14 @@ void EditorWindow::syncAiDock() {
 }
 
 bool EditorWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (event->type() == QEvent::ShortcutOverride) {
+        auto* target = qobject_cast<QWidget*>(watched);
+        if (target && target->window() == this && (isTextInput(target) || isTextInput(QApplication::focusWidget()))) {
+            // Keep document actions out of property values, AI chat and search fields.
+            event->accept();
+            return true;
+        }
+    }
     if (watched == aiDock_ && event->type() == QEvent::Close) {
         // Only explicit dismissal stops the current turn. Hiding a tab or re-docking does not.
         auto it = documentUi_.find(activeEditor_);
@@ -892,6 +905,7 @@ void EditorWindow::syncCommandAction(const QString& key) {
     action->setCheckable(source->isCheckable());
     action->setChecked(source->isChecked());
     action->setShortcuts(source->shortcuts());
+    action->setAutoRepeat(source->autoRepeat());
     action->setShortcutContext(Qt::WindowShortcut);
     action->setToolTip(source->toolTip().isEmpty() ? action->text() : localize(source->toolTip()));
 }

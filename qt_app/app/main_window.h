@@ -11,6 +11,7 @@ class QStackedWidget;
 class QDockWidget;
 
 namespace ffmpegpp::app {
+class HomePage;
 class EditorWorkspace;
 class TaskQueue;
 class EditorWindow;
@@ -32,6 +33,8 @@ protected:
 
 private:
     void createNavigation();
+    void openRecentProject(QString path);
+    void showNodeEditor(EditorWorkspace* target);
     void createEditorRouter();
     void createActions();
     void createMenus();
@@ -61,6 +64,7 @@ private:
     QDockWidget* aiDock_ = nullptr;
     QWidget* settingsWindow_ = nullptr;
     QWidget* settingsOrigin_ = nullptr;
+    HomePage* home_ = nullptr;
     QWidget* navigationPane_ = nullptr;
     QListWidget* navigation_ = nullptr;
     QStackedWidget* router_ = nullptr;

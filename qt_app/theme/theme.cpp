@@ -1,8 +1,12 @@
 #include "theme.h"
 
+#include <QAbstractItemView>
 #include <QApplication>
 #include <QColor>
+#include <QComboBox>
 #include <QFont>
+#include <QKeyEvent>
+#include <QKeySequence>
 #include <QPainter>
 #include <QPalette>
 #include <QProxyStyle>
@@ -13,6 +17,58 @@
 
 namespace ffmpegpp::theme {
 namespace {
+// Filter the combo and its own popup only. Menus, search suggestions and
+// independent list views keep their normal keyboard navigation.
+class ComboInputFilter final : public QObject {
+public:
+    using QObject::QObject;
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        const auto type = event->type();
+        if (type != QEvent::Wheel && type != QEvent::ShortcutOverride &&
+            type != QEvent::KeyPress && type != QEvent::InputMethod) return false;
+        auto* combo = qobject_cast<QComboBox*>(watched);
+        if (type == QEvent::Wheel) {
+            if (!combo) return false;
+            // Qt propagates ignored wheel events to the enclosing scroll area.
+            // Wheels sent to the open list's viewport never reach this branch.
+            event->ignore();
+            return true;
+        }
+        const bool popup = !combo;
+        if (popup) {
+            auto* widget = qobject_cast<QWidget*>(watched);
+            auto* window = widget ? widget->window() : nullptr;
+            if (!window || window->windowType() != Qt::Popup) return false;
+            combo = qobject_cast<QComboBox*>(window->parentWidget());
+            if (!combo || combo->view()->window() != window) return false;
+        }
+        if (type == QEvent::InputMethod) {
+            if (!popup && combo->isEditable()) return false;
+            event->accept(); // Non-editable combos also use IME commits for type-ahead.
+            return true;
+        }
+        // An open combo commits Return, F4 and Alt+Down during ShortcutOverride,
+        // before the key press reaches the list. Keep other app shortcuts intact.
+        if (!popup && type == QEvent::ShortcutOverride) return false;
+        auto* key = static_cast<QKeyEvent*>(event);
+        const auto code = key->key();
+        if (code == Qt::Key_Escape || key->matches(QKeySequence::Cancel)) return false;
+        if (code == Qt::Key_Tab || code == Qt::Key_Backtab) {
+            if (!popup || type != QEvent::KeyPress) return false;
+            combo->hidePopup();
+        } else if (code != Qt::Key_Up && code != Qt::Key_Down && code != Qt::Key_PageUp &&
+                   code != Qt::Key_PageDown && code != Qt::Key_F4 && code != Qt::Key_Select &&
+                   code != Qt::Key_Enter && code != Qt::Key_Return) {
+            if (!popup && combo->isEditable()) return false;
+            if (code != Qt::Key_Home && code != Qt::Key_End && code != Qt::Key_Left &&
+                code != Qt::Key_Right && code != Qt::Key_Space &&
+                (key->text().isEmpty() || !key->text().front().isPrint())) return false;
+        }
+        event->accept();
+        return true;
+    }
+};
+
 // Paint check and mixed states at the device scale with the active palette.
 class WorkbenchStyle final : public QProxyStyle {
 public:
@@ -60,9 +116,11 @@ void apply(QApplication& application, Mode mode) {
     const auto previous = application.property(currentMode);
     if (previous.toString() == modeId(mode)) return;
     if (!previous.isValid()) {
+        application.installEventFilter(new ComboInputFilter(&application));
         application.setStyle(new WorkbenchStyle);
         auto font = application.font();
         font.setPointSizeF((std::max)(11.0, font.pointSizeF()));
+        font.setStyleStrategy(QFont::PreferAntialias);
         application.setFont(font);
     }
     const bool light = mode == Mode::light;
@@ -127,17 +185,17 @@ QFrame#navigation_divider { background: @rim; border: 0; }
 QFrame#project_media_drop, QFrame#task_queue_empty_state, QWidget#editor_window_landing {
     background: @surface; border: 1px solid @rim; border-radius: 10px;
 }
-QFrame#project_media_drop { border: 1px dashed @outline; }
+QFrame#project_media_drop, QListWidget#project_media_list { background: transparent; border: none; padding: 0; }
 QFrame#project_media_drop[dragActive="true"], QListWidget#project_media_list[dragActive="true"] {
     border: 1px solid @focus; background: @selected;
 }
 QLabel#project_media_empty, QLabel#task_queue_empty { font-size: 14pt; font-weight: 600; }
 QLabel#project_media_status, QLabel#task_queue_selection_summary, QLabel#editor_hint { font-size: 10pt; }
-QStatusBar, QStatusBar QLabel { color: @muted; font-size: 10pt; }
-QLabel#zoom_status { padding: 0 6px; }
+QStatusBar, QStatusBar QLabel { color: @muted; font-size: 9pt; }
+QLabel#zoom_status { padding: 0 3px; }
 QHeaderView::section { background: @raised; color: @muted; font-weight: 600; border: 0; border-bottom: 1px solid @rim; padding: 6px 9px; }
 QTableView { gridline-color: @rim; }
-QListWidget#project_media_list::item { padding: 9px 12px; }
+QListWidget#project_media_list::item { padding: 0; background: transparent; }
 QLabel#editor_graph_summary, QLabel#navigation_footer { color: @muted; font-size: 10pt; }
 QWidget#navigation_pane { background: @surface; border-right: 1px solid @rim; }
 QWidget#settings_sidebar { background: @surface; border-right: 1px solid @rim; }
@@ -160,6 +218,8 @@ QMenuBar#window_bar QToolButton {
 }
 QMenuBar#window_bar QToolButton:hover { background: @buttonHover; }
 QMenuBar#window_bar QToolButton:pressed { background: @selected; }
+QMenuBar#window_bar QToolButton[routeTab="true"] { padding: 0 12px; border: none; border-bottom: 2px solid transparent; }
+QMenuBar#window_bar QToolButton[routeTab="true"]:checked { color: @focus; border-bottom-color: @focus; font-weight: 600; }
 QMenuBar#window_bar QToolButton:focus { border-color: @focus; }
 QMenuBar#window_bar QToolButton#window_close:hover { background: #c42b35; }
 QMenuBar#window_bar QToolButton#window_close:pressed { background: #a81e2b; }
@@ -198,9 +258,12 @@ QLineEdit QToolButton:hover, QLineEdit QToolButton:pressed, QLineEdit QToolButto
 QLineEdit:focus, QAbstractSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus, QTextEdit:focus { border-color: @focus; }
 QLineEdit:disabled, QAbstractSpinBox:disabled, QComboBox:disabled, QPlainTextEdit:disabled, QTextEdit:disabled { background: @surface; border-color: @rim; color: @disabled; }
 QWidget[invalid="true"] { border-color: @error; }
+QLineEdit#home_search { min-height: 0; padding: 1px 5px; border-radius: 7px; font-size: 10pt; }
+QLineEdit#home_search QToolButton { min-height: 0; padding: 0; border: 0; background: transparent; }
+QListWidget#home_search_results { background: @surface; border: 1px solid @outline; border-radius: 9px; padding: 6px; outline: none; }
 QComboBox { padding-right: 9px; }
 QComboBox::drop-down { border: 0; width: 25px; subcontrol-origin: padding; subcontrol-position: top right; }
-QComboBox::down-arrow { image: url(:/ffmpegpp/chevron.xpm); width: 10px; height: 6px; }
+QComboBox::down-arrow { image: url(:/ffmpegpp/chevron.png); width: 10px; height: 6px; }
 QComboBox:hover { border-color: @muted; }
 QComboBox QAbstractItemView { background: @surface; color: @text; border: 1px solid @outline; selection-background-color: @selected; selection-color: @text; padding: 4px; }
 QAbstractItemView { background: @surface; alternate-background-color: @raised; color: @text; border: 1px solid @rim; border-radius: 10px; selection-background-color: @selected; selection-color: @text; }
@@ -241,7 +304,7 @@ QDockWidget { color: @text; background: @surface; }
 QDockWidget::title { background: @surface; padding: 10px 12px; border-bottom: 1px solid @rim; }
 QMainWindow::separator { background: @rim; width: 4px; height: 4px; }
 QMainWindow::separator:hover { background: @accent; }
-QStatusBar { background: @surface; color: @muted; border-top: 1px solid @rim; padding: 3px 8px; }
+QStatusBar { background: @surface; color: @muted; border-top: 1px solid @rim; padding: 0 4px; }
 QStatusBar::item { border: 0; }
 QToolTip { background: @raised; color: @text; border: 1px solid @outline; padding: 6px; }
 )QSS");

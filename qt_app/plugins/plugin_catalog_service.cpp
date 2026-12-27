@@ -257,7 +257,7 @@ namespace ffmpegpp::plugins  {
                 auto registryBytes=bounded(checkedPath(root,"registry.json"),8*1024*1024);
                 auto all=records(parse(registryBytes),options);
                 auto caps=call(backend,"plugin_capabilities",Json::object());
-                require(caps.value("available",false)&&caps.value("api_version",0)==1,"Backend plugin runtime is unavailable","runtime_unavailable");
+                require(caps.value("available",false)&&caps.value("api_version",0)==hostApiVersion,"Backend plugin runtime is unavailable","runtime_unavailable");
                 active();
                 require(call(backend,"plugin_set_root", {
                     {
@@ -290,7 +290,7 @@ namespace ffmpegpp::plugins  {
                         if(r.manifest.contains("module")) {
                             Json request =  {
                                 {
-                                    "api_version", 1
+                                    "api_version", hostApiVersion
                                 },  {
                                     "plugin_id", id
                                 },  {

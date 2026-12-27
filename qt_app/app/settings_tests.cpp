@@ -12,13 +12,18 @@
 #include "maintenance_settings.h"
 #include "mcp_settings.h"
 #include "settings_search.h"
+#include "shell_shortcuts.h"
+#include <QKeySequenceEdit>
 #include "task_queue.h"
 #include "theme.h"
 #include "update_settings.h"
 #include "workbench_pages.h"
 
 #include <QCheckBox>
+#include <QDialogButtonBox>
 #include <QComboBox>
+#include <QIcon>
+#include <QInputMethodEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -28,6 +33,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QPlainTextEdit>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QMessageBox>
 #include <QTcpServer>
@@ -50,6 +56,7 @@
 #include <QTemporaryDir>
 #include <QThreadPool>
 #include <QtTest>
+#include <QtTest/qtestwheel.h>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -73,6 +80,71 @@ public:
     QHash<QString, QString> entries;
     bool denyWrites = false;
 };
+
+struct FixtureReply final : QNetworkReply {
+    FixtureReply(QNetworkAccessManager::Operation operation, const QNetworkRequest& request, QByteArray body, int status, QObject* parent)
+        : QNetworkReply(parent), payload(std::move(body)), responseStatus(status) {
+        setRequest(request);
+        setUrl(request.url());
+        setOperation(operation);
+        open(QIODevice::ReadOnly);
+    }
+    void respond() {
+        QTimer::singleShot(0, this, [this] {
+            setAttribute(QNetworkRequest::HttpStatusCodeAttribute, responseStatus);
+            setHeader(QNetworkRequest::ContentLengthHeader, payload.size());
+            setFinished(true);
+            emit readyRead();
+            emit finished();
+        });
+    }
+    void abort() override {
+        if (isFinished()) return;
+        setError(QNetworkReply::OperationCanceledError, QStringLiteral("canceled"));
+        setFinished(true);
+        emit finished();
+    }
+    qint64 bytesAvailable() const override {
+        return payload.size() + QNetworkReply::bytesAvailable();
+    }
+    qint64 readData(char* buffer, qint64 maxSize) override {
+        if (payload.isEmpty()) return -1;
+        const auto count = qMin<qint64>(maxSize, payload.size());
+        std::memcpy(buffer, payload.constData(), static_cast<size_t>(count));
+        payload.remove(0, count);
+        return count;
+    }
+    QByteArray payload;
+    int responseStatus;
+};
+struct FixtureNetwork final : QNetworkAccessManager {
+    QNetworkReply* createRequest(Operation operation, const QNetworkRequest& request, QIODevice*) override {
+        urls << request.url().toString();
+        const bool available = next < responses.size();
+        auto* reply = new FixtureReply(operation, request,
+            available ? responses.at(next++) : QByteArray("{}"), available ? 200 : 500, this);
+        reply->respond();
+        return reply;
+    }
+    QList<QByteArray> responses;
+    QStringList urls;
+    qsizetype next = 0;
+};
+
+QJsonObject fixtureModule() {
+    return {
+        {QStringLiteral("schema_version"), 1}, {QStringLiteral("id"), QStringLiteral("org.example.fixture")},
+        {QStringLiteral("name"), QStringLiteral("Fixture")}, {QStringLiteral("summary"), QStringLiteral("A fixture plugin")},
+        {QStringLiteral("author"), QJsonObject{{QStringLiteral("name"), QStringLiteral("Fixture author")}}},
+        {QStringLiteral("version"), QStringLiteral("1.0.0")}, {QStringLiteral("license"), QStringLiteral("MIT")},
+        {QStringLiteral("api_version"), 1}, {QStringLiteral("app_version"), QStringLiteral("*")},
+        {QStringLiteral("tags"), QJsonArray{}},
+        {QStringLiteral("source"), QJsonObject{
+            {QStringLiteral("repo"), QStringLiteral("https://github.com/example/plugin.git")},
+            {QStringLiteral("commit"), QString(40, QLatin1Char('a'))},
+            {QStringLiteral("path"), QStringLiteral(".")}}}
+    };
+}
 
 void capture(QWidget& window, const QString& name) {
     const QString base = qEnvironmentVariable("FFMPEGPP_RESUME_ARTIFACTS");
@@ -148,70 +220,90 @@ private slots:
         QVERIFY(value.isEmpty());
 #endif
     }
+    void extensionModuleEligibility() {
+        using namespace ffmpegpp::app::extensions;
+        auto module = fixtureModule();
+        module["app_version"] = ">=6.0.0-beta3 <7.0.0";
+        QCOMPARE(moduleStatus(module, {}), ModuleStatus::Installable);
+        InstalledPlugin local;
+        local.id = module.value("id").toString();
+        local.version = "1.0.0-rc.1";
+        QCOMPARE(moduleStatus(module, {local}), ModuleStatus::UpdateAvailable);
+        for (const auto* version : {"1.0.0", "1.0.0+another", "1.0.1", "99999999999999999999.0.0"}) {
+            local.version = QString::fromLatin1(version);
+            QCOMPARE(moduleStatus(module, {local}), ModuleStatus::AlreadyInstalled);
+        }
+        local.version = "broken";
+        QCOMPARE(moduleStatus(module, {local}), ModuleStatus::Invalid);
+        auto source = module.value("source").toObject();
+        source["repo"] = "https://example.org/repo.git";
+        auto sourceOnly = module;
+        sourceOnly["source"] = source;
+        QCOMPARE(moduleStatus(sourceOnly, {}), ModuleStatus::SourceOnly);
+        module["api_version"] = 2;
+        QCOMPARE(moduleStatus(module, {}), ModuleStatus::IncompatibleApi);
+        module["api_version"] = 1;
+        module["app_version"] = "<6.0.0-beta3";
+        QCOMPARE(moduleStatus(module, {}), ModuleStatus::IncompatibleApp);
+        module["app_version"] = "bad";
+        QCOMPARE(moduleStatus(module, {}), ModuleStatus::Invalid);
+    }
+    void extensionPinnedModuleUsesHostVersion() {
+        using namespace ffmpegpp::app::extensions;
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        FixtureNetwork network;
+        ExtensionService service(root.path(), nullptr, &network);
+        QSignalSpy finished(&service, &ExtensionService::operationFinished);
+        const auto source = RepositorySource::parse(QStringLiteral("https://fixture.invalid/repo.json"));
+        auto module = fixtureModule();
+        module["app_version"] = "<6.0.0-beta3";
+        service.installModule(source, module);
+        QVERIFY(!service.busy() && network.urls.isEmpty());
+        QCOMPARE(finished.size(), 1);
+        QVERIFY(!finished.takeFirst().first().toBool());
+
+        // This mock release has no ready-made archive. Exercise the pinned
+        // manifest/module path and installation APIs without executing the WASM.
+        module["app_version"] = ">=6.0.0-beta3 <7.0.0";
+        const auto id = module.value("id").toString();
+        const QJsonObject node{{"id", "gain"}, {"name", "Gain"}, {"fun", ""}, {"IsLogic", false},
+            {"IO", QJsonObject{{"inputs", 1}, {"outputs", 1}}}, {"output_type", "audio"}};
+        const QJsonObject field{{"key", "limit"}, {"label", "Limit"}, {"type", "integer"}, {"default", 1}};
+        const QJsonObject manifest{{"format_version", 1}, {"api_version", 1}, {"id", id}, {"app_version", module.value("app_version")},
+            {"Basic_info", QJsonObject{{"Name", "Fixture"}, {"Summary", "Test"}, {"Version", "1.0.0"}, {"IsPreview", false}}},
+            {"module", "plugin.wasm"}, {"Node_info", QJsonArray{node}}, {"required_capabilities", QJsonArray{"settings.v1"}},
+            {"settings", QJsonObject{{"schema_version", 1}, {"fields", QJsonArray{field}}}}};
+        network.responses << QByteArrayLiteral(R"({"tag_name":"v1.0.0","assets":[]})")
+                          << QJsonDocument(manifest).toJson() << QByteArray::fromHex("0061736d01000000");
+        service.installModule(source, module);
+        QTRY_COMPARE(finished.size(), 1);
+        const auto result = finished.takeFirst();
+        QVERIFY2(result.first().toBool(), qPrintable(result.at(1).toString()));
+        QCOMPARE(network.urls.size(), 3);
+        QVERIFY(network.urls.at(1).endsWith(QString(40, 'a') + "/manifest.json"));
+        const auto installed = installedPlugins(root.path());
+        QCOMPARE(installed.size(), 1);
+        QVERIFY(!installed.first().enabled);
+        QCOMPARE(moduleStatus(module, installed), ModuleStatus::AlreadyInstalled);
+        service.installModule(source, module);
+        QVERIFY(!service.busy());
+        QCOMPARE(finished.size(), 1);
+        QVERIFY(!finished.takeFirst().first().toBool());
+        QCOMPARE(network.urls.size(), 3);
+        setPluginEnabled(root.path(), id, true);
+        setPluginNodeEnabled(root.path(), id, "gain", false);
+        updatePluginSettings(root.path(), id, QJsonObject{{"limit", 3}});
+        const auto details = pluginDetails(root.path(), id);
+        QCOMPARE(details.disabledNodes, QStringList{QStringLiteral("gain")});
+        QCOMPARE(details.settings.value("limit").toInt(), 3);
+        resetPluginSettings(root.path(), id);
+        QCOMPARE(pluginDetails(root.path(), id).settings.value("limit").toInt(), 1);
+    }
     void extensionSourceLoadsCatalog() {
         using namespace ffmpegpp::app::extensions;
-        struct FixtureReply final : QNetworkReply {
-            FixtureReply(QNetworkAccessManager::Operation operation, const QNetworkRequest& request, QByteArray body, int status, QObject* parent)
-                : QNetworkReply(parent), payload(std::move(body)), responseStatus(status) {
-                setRequest(request);
-                setUrl(request.url());
-                setOperation(operation);
-                open(QIODevice::ReadOnly);
-            }
-            void respond() {
-                QTimer::singleShot(0, this, [this] {
-                    setAttribute(QNetworkRequest::HttpStatusCodeAttribute, responseStatus);
-                    setHeader(QNetworkRequest::ContentLengthHeader, payload.size());
-                    setFinished(true);
-                    emit readyRead();
-                    emit finished();
-                });
-            }
-            void abort() override {
-                if (isFinished()) return;
-                setError(QNetworkReply::OperationCanceledError, QStringLiteral("canceled"));
-                setFinished(true);
-                emit finished();
-            }
-            qint64 bytesAvailable() const override {
-                return payload.size() + QNetworkReply::bytesAvailable();
-            }
-            qint64 readData(char* buffer, qint64 maxSize) override {
-                if (payload.isEmpty()) return -1;
-                const auto count = qMin<qint64>(maxSize, payload.size());
-                std::memcpy(buffer, payload.constData(), static_cast<size_t>(count));
-                payload.remove(0, count);
-                return count;
-            }
-            QByteArray payload;
-            int responseStatus;
-        };
-        struct FixtureNetwork final : QNetworkAccessManager {
-            QNetworkReply* createRequest(Operation operation, const QNetworkRequest& request, QIODevice*) override {
-                urls << request.url().toString();
-                const bool available = next < responses.size();
-                auto* reply = new FixtureReply(operation, request,
-                    available ? responses.at(next++) : QByteArray("{}"), available ? 200 : 500, this);
-                reply->respond();
-                return reply;
-            }
-            QList<QByteArray> responses;
-            QStringList urls;
-            qsizetype next = 0;
-        } network;
-
-        const QJsonObject module{
-            {QStringLiteral("schema_version"), 1}, {QStringLiteral("id"), QStringLiteral("org.example.fixture")},
-            {QStringLiteral("name"), QStringLiteral("Fixture")}, {QStringLiteral("summary"), QStringLiteral("A fixture plugin")},
-            {QStringLiteral("author"), QJsonObject{{QStringLiteral("name"), QStringLiteral("Fixture author")}}},
-            {QStringLiteral("version"), QStringLiteral("1.0.0")}, {QStringLiteral("license"), QStringLiteral("MIT")},
-            {QStringLiteral("api_version"), 1}, {QStringLiteral("app_version"), QStringLiteral("*")},
-            {QStringLiteral("tags"), QJsonArray{}},
-            {QStringLiteral("source"), QJsonObject{
-                {QStringLiteral("repo"), QStringLiteral("https://github.com/example/plugin.git")},
-                {QStringLiteral("commit"), QString(40, QLatin1Char('a'))},
-                {QStringLiteral("path"), QStringLiteral(".")}}}
-        };
+        FixtureNetwork network;
+        const auto module = fixtureModule();
         const QJsonObject descriptor{
             {QStringLiteral("schema_version"), 1}, {QStringLiteral("id"), QStringLiteral("org.example.fixture")},
             {QStringLiteral("name"), QStringLiteral("Fixture source")}, {QStringLiteral("description"), QStringLiteral("Test source")},
@@ -238,12 +330,284 @@ private slots:
         QCOMPARE(network.urls.size(), 2);
         QVERIFY(network.urls.at(0).endsWith(QStringLiteral("/repo.json")));
         QVERIFY(network.urls.at(1).endsWith(QStringLiteral("/modules.json")));
+
+        QSettings settings;
+        MarketPreferences prefs;
+        prefs.unchecked.insert(prefs.sources.first().key());
+        prefs.sources << RepositorySource::parse(QStringLiteral("https://fixture.invalid/repo.json"))
+                      << RepositorySource::parse(QStringLiteral("https://mirror.invalid/repo.json"));
+        prefs.names.insert(prefs.sources.at(1).key(), QStringLiteral("音频工具"));
+        prefs.names.insert(prefs.sources.at(2).key(), QStringLiteral("社区插件"));
+        saveMarketPreferences(settings, prefs);
+        QVERIFY(loadMarketPreferences(settings) == prefs);
+        const QStringList names{QStringLiteral("音量增益"), QStringLiteral("响度标准化"), QStringLiteral("分轨导出"),
+            QStringLiteral("字幕时间轴"), QStringLiteral("封面提取"), QStringLiteral("画幅裁剪")};
+        const QStringList descriptions{QStringLiteral("精确调整音轨的分贝增益。"), QStringLiteral("统一不同片段的播放响度。"), QStringLiteral("将所选声道分别导出为音频文件。"),
+            QStringLiteral("根据偏移量批量调整字幕时间。"), QStringLiteral("从视频中提取指定帧作为封面。"), QStringLiteral("选择输出比例，裁去多余边缘。")};
+        for (int source = 0; source < 2; ++source) {
+            QJsonArray modules;
+            for (int i = source * 3; i < source * 3 + 3; ++i) {
+                auto item = module;
+                item["id"] = QStringLiteral("org.example.module%1").arg(i % 3);
+                item["name"] = names.at(i);
+                item["summary"] = descriptions.at(i);
+                item["app_version"] = QStringLiteral(">=5.%1.0").arg(i);
+                if (i == 0) item["tags"] = QJsonArray{"gain"};
+                if (i == 4) item["author"] = QJsonObject{{"name", "Poster Lab"}};
+                if (i == 5) item["api_version"] = 2;
+                modules.append(item);
+            }
+            auto data = index;
+            data["modules"] = modules;
+            network.responses << QJsonDocument(descriptor).toJson() << QJsonDocument(data).toJson();
+        }
+        std::unique_ptr<QWidget> browser(createExtensionPage(nullptr, {}, &network));
+        browser->resize(1070, 570);
+        browser->show();
+        browser->findChild<QToolButton*>("extensionMarket")->click();
+        QCoreApplication::processEvents();
+        QCOMPARE(network.urls.size(), 2); // Routing and switching tabs never access the network.
+        auto* transport = browser->findChild<ExtensionService*>();
+        QSignalSpy stages(transport, &ExtensionService::stageChanged);
+        browser->findChild<QPushButton*>("extensionPrimary")->click();
+        QTRY_VERIFY(!transport->busy());
+        QCOMPARE(stages.size(), 4);
+        QCOMPARE(network.urls.size(), 6);
+        QVERIFY(network.urls.at(2).contains("fixture.invalid"));
+        QVERIFY(network.urls.at(4).contains("mirror.invalid"));
+        const auto count = [&] {
+            int shown = 0;
+            for (auto* card : browser->findChildren<QFrame*>("extensionCard")) if (card->isVisible()) ++shown;
+            return shown;
+        };
+        QTRY_COMPARE(count(), 6);
+        capture(*browser, "zh-marketplace");
+        {
+            const auto restoreTheme = qScopeGuard([] { ffmpegpp::theme::applyDark(*qApp); });
+            ffmpegpp::theme::apply(*qApp, ffmpegpp::theme::Mode::light);
+            QCoreApplication::processEvents();
+            QTRY_COMPARE(count(), 6);
+            capture(*browser, "zh-marketplace-light");
+        }
+        browser->findChild<QToolButton*>("extensionSearch")->click();
+        auto* filter = browser->findChild<QLineEdit*>("extensionSearchField");
+        filter->setText(QStringLiteral("GAIN"));
+        QTRY_COMPARE(count(), 1);
+        filter->setText(QStringLiteral("poster lab"));
+        QTRY_COMPARE(count(), 1);
+        filter->setText(QStringLiteral("画幅裁剪"));
+        QTRY_COMPARE(count(), 1);
+        for (auto* card : browser->findChildren<QFrame*>("extensionCard")) {
+            if (!card->isVisible()) continue;
+            QVERIFY(!card->findChild<QToolButton*>("extensionInstallModule")->isEnabled());
+            QCOMPARE(card->findChild<QLabel*>("extensionVersion")->text(), QStringLiteral("API 不兼容"));
+        }
+        filter->setText(QStringLiteral("字幕"));
+        QTRY_COMPARE(count(), 1);
+        filter->setText(QStringLiteral("org.example.module0"));
+        QTRY_COMPARE(count(), 2); // Matching IDs in different catalogs are intentionally distinct.
+        filter->clear();
+        browser->resize(640, 480);
+        QTRY_COMPARE(count(), 6);
+        const auto* viewport = browser->findChild<QScrollArea*>();
+        QTRY_VERIFY(viewport->verticalScrollBar()->maximum() > 0);
+        for (auto* card : browser->findChildren<QFrame*>("extensionCard")) {
+            if (!card->isVisible()) continue;
+            QVERIFY(viewport->viewport()->width() > card->geometry().right());
+            QVERIFY(card->height() >= card->minimumSizeHint().height());
+            QVERIFY(card->rect().contains(card->findChild<QToolButton*>("extensionInstallModule")->geometry()));
+        }
+        capture(*browser, "zh-marketplace-640");
+        QMenu menu;
+        populateExtensionSourceMenu(browser.get(), &menu);
+        menu.actions().at(1)->trigger();
+        QCOMPARE(count(), 0);
+        QVERIFY(loadMarketPreferences(settings).unchecked.contains(prefs.sources.at(1).key()));
+        QCOMPARE(network.urls.size(), 6);
+
+        QJsonArray batch;
+        for (int i = 0; i < 25; ++i) {
+            auto item = module;
+            item["id"] = QStringLiteral("org.example.plugin%1").arg(i);
+            batch.append(item);
+        }
+        auto data = index;
+        data["modules"] = batch;
+        network.responses << QJsonDocument(descriptor).toJson() << QJsonDocument(data).toJson();
+        auto* refresh = browser->findChild<QToolButton*>("extensionRefresh");
+        refresh->click();
+        QTRY_COMPARE(count(), 24);
+        browser->findChild<QToolButton*>("extensionNext")->click();
+        QTRY_COMPARE(count(), 1);
+        browser->findChild<QToolButton*>("extensionPrevious")->click();
+        QTRY_COMPARE(count(), 24);
+        QCOMPARE(network.urls.size(), 8);
+
+        // Cancel the first request before its reply arrives. The second source must stay idle.
+        menu.actions().at(1)->trigger();
+        refresh->click();
+        QVERIFY(transport->busy());
+        browser->findChild<QToolButton*>("extensionCancelRequest")->click();
+        QCoreApplication::processEvents();
+        QVERIFY(!transport->busy() && refresh->isEnabled());
+        QCOMPARE(network.urls.size(), 9);
+        QCOMPARE(count(), 0);
+        auto* status = browser->findChild<QLabel*>("extensionStatus");
+        QVERIFY(status->accessibleName().contains(QStringLiteral("已取消")));
+        QCOMPARE(browser->findChild<QLabel*>("extensionEmpty")->text(), QStringLiteral("已取消读取"));
+        browser->findChild<QToolButton*>("extensionLocal")->click();
+        browser->findChild<QToolButton*>("extensionMarket")->click();
+        QVERIFY(status->accessibleName().contains("0/2"));
+        QVERIFY(status->accessibleName().contains(QStringLiteral("已取消")));
+
+        // One working catalog plus an unavailable mirror. Retain the good cards
+        // and the failure state even after leaving and reopening the marketplace.
+        network.responses << QJsonDocument(descriptor).toJson() << QJsonDocument(index).toJson();
+        refresh->click();
+        QTRY_VERIFY(!transport->busy());
+        QTRY_COMPARE(count(), 1);
+        browser->findChild<QToolButton*>("extensionLocal")->click();
+        browser->findChild<QToolButton*>("extensionMarket")->click();
+        QTRY_COMPARE(count(), 1);
+        QVERIFY(status->accessibleName().contains("1/2"));
+        QVERIFY(status->accessibleName().contains(QStringLiteral("失败")));
+
+        // The release descriptor and checksum file must never report a package
+        // download percentage. Reject a bad checksum before any installation.
+        const QJsonObject package{{"name", "fixture.fppplugin"}, {"size", 1}, {"browser_download_url", "https://fixture.invalid/package"}};
+        const QJsonObject checksum{{"name", "fixture.fppplugin.sha256"}, {"size", 64}, {"browser_download_url", "https://fixture.invalid/digest"}};
+        const QJsonObject release{{"tag_name", "v1.0.0"}, {"assets", QJsonArray{package, checksum}}};
+        network.responses << QJsonDocument(release).toJson() << QByteArray("x") << QByteArray(64, '0');
+        auto* progress = browser->findChild<QProgressBar*>();
+        QList<int> maxima;
+        QStringList descriptionsSeen;
+        connect(transport, &ExtensionService::downloadProgress, this, [&] {
+            maxima << progress->maximum();
+            descriptionsSeen << status->accessibleName();
+        });
+        QTimer::singleShot(0, browser.get(), [] {
+            auto* dialog = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            dialog->button(QMessageBox::Yes)->click();
+        });
+        for (auto* button : browser->findChildren<QToolButton*>("extensionInstallModule"))
+            if (button->isVisible()) { button->click(); break; }
+        QTRY_VERIFY(!transport->busy());
+        QCOMPARE(maxima, QList<int>({0, 100, 0}));
+        QVERIFY(!descriptionsSeen.first().contains('%'));
+        QVERIFY(descriptionsSeen.at(1).contains("100%"));
+        QVERIFY(!descriptionsSeen.last().contains('%'));
+        QVERIFY(status->accessibleName().contains("SHA-256"));
+        QVERIFY(progress->isHidden() && refresh->isEnabled());
+    }
+    void extensionSourceMenuAndEditor() {
+        using namespace ffmpegpp::app::extensions;
+        QSettings settings;
+        settings.setValue(marketPreferencesKey, QByteArrayLiteral(R"({"version":1,"hide_source_warning":false,"sources":[]})"));
+        std::unique_ptr<QWidget> browser(createExtensionPage(nullptr, {}));
+        browser->show();
+        QMenu menu;
+        populateExtensionSourceMenu(browser.get(), &menu);
+        QCOMPARE(menu.actions().size(), 3);
+        QVERIFY(menu.actions().first()->isChecked());
+        const auto secret = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        QTimer::singleShot(0, browser.get(), [&] {
+            auto* dialog = browser->findChild<QDialog*>("extensionSourceEditor");
+            QVERIFY(dialog);
+            QTimer::singleShot(3000, dialog, &QDialog::reject);
+            dialog->findChild<QLineEdit*>("extensionSourceName")->setText("A & B");
+            auto* url = dialog->findChild<QLineEdit*>("extensionSourceUrl");
+            auto* key = dialog->findChild<QLineEdit*>("extensionSourceKey");
+            url->setText("https://fixture.invalid/repo.json");
+            QVERIFY(!key->isEnabled());
+            url->setText("https://github.com/example/catalog");
+            QVERIFY(key->isEnabled());
+            QCOMPARE(key->echoMode(), QLineEdit::Password);
+            capture(*dialog, "zh-extension-source");
+            key->setText(secret);
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();
+        });
+        menu.actions().last()->trigger();
+        const auto prefs = loadMarketPreferences(settings);
+        QCOMPARE(prefs.sources.size(), 2);
+        QCOMPARE(prefs.names.value(prefs.sources.last().key()), QStringLiteral("A & B"));
+        QVERIFY(!settings.value(marketPreferencesKey).toByteArray().contains(secret.toUtf8()));
+        QCOMPARE(credentials_->entries.size(), 1);
+        populateExtensionSourceMenu(browser.get(), &menu);
+        QCOMPARE(menu.actions().at(1)->text(), QStringLiteral("A && B"));
+
+        // Another branch of the same repository shares its credential. Neither
+        // a stale editor nor a failed keyring write may replace the existing key.
+        const auto changedKey = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        auto latest = prefs;
+        latest.hideSourceWarning = true;
+        for (bool conflict : {true, false}) {
+            credentials_->denyWrites = !conflict;
+            populateExtensionSourceMenu(browser.get(), &menu);
+            QTimer::singleShot(0, browser.get(), [&] {
+                auto* dialog = browser->findChild<QDialog*>("extensionSourceEditor");
+                QVERIFY(dialog);
+                QTimer::singleShot(5000, dialog, &QDialog::reject);
+                dialog->findChild<QLineEdit*>("extensionSourceUrl")->setText("https://github.com/example/catalog");
+                dialog->findChild<QLineEdit*>("extensionSourceRef")->setText("preview");
+                dialog->findChild<QLineEdit*>("extensionSourceKey")->setText(changedKey);
+                if (conflict) saveMarketPreferences(settings, latest);
+                dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();
+                QTRY_VERIFY_WITH_TIMEOUT(dialog->isEnabled(), 2000);
+                const auto error = dialog->findChild<QLabel*>("extensionSourceError")->text();
+                QVERIFY(!error.isEmpty() && !error.contains(changedKey));
+                dialog->reject();
+            });
+            menu.actions().last()->trigger();
+            QVERIFY(loadMarketPreferences(settings) == latest);
+            QVERIFY(credentials_->entries.size() == 1 && credentials_->entries.cbegin().value() == secret);
+            QVERIFY(!settings.value(marketPreferencesKey).toByteArray().contains(changedKey.toUtf8()));
+        }
+        credentials_->denyWrites = false;
+        const auto damaged = QByteArrayLiteral("{\"version\":1,\"hide_source_warning\":false,\"sources\":[{\"location\":\"https://fixture.invalid/repo.json\",\"ref\":\"main\",\"selected\":\"no\"}]}");
+        settings.setValue(marketPreferencesKey, damaged);
+        populateExtensionSourceMenu(browser.get(), &menu);
+        QVERIFY(!menu.actions().last()->isEnabled());
+        QCOMPARE(settings.value(marketPreferencesKey).toByteArray(), damaged);
+    }
+    void extensionInstalledCards() {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        QSettings().setValue("plugins/root", root.path());
+        QJsonArray list;
+        const QStringList names{QStringLiteral("音量增益"), QStringLiteral("响度标准化"), QStringLiteral("封面提取"), QStringLiteral("分轨导出")};
+        const QStringList summaries{QStringLiteral("调整音轨增益"), QStringLiteral("统一片段播放响度"), QStringLiteral("从视频中提取封面"), QStringLiteral("分离并导出多声道音频")};
+        for (int i = 0; i < names.size(); ++i) {
+            const QJsonObject basic{{"Name", names.at(i)}, {"Summary", summaries.at(i)}, {"Version", QStringLiteral("1.%1.0").arg(i)}};
+            const QJsonObject manifest{{"id", QStringLiteral("org.example.plugin%1").arg(i)}, {"Basic_info", basic}};
+            const QJsonObject version{{"manifest", manifest}, {"directory", "v_" + QUuid::createUuid().toString(QUuid::WithoutBraces)}};
+            list.append(QJsonObject{{"version", version}, {"enabled", i % 2 == 0}, {"granted_permissions", QJsonArray{}}});
+        }
+        QFile registry(root.filePath("registry.json"));
+        QVERIFY(registry.open(QIODevice::WriteOnly));
+        registry.write(QJsonDocument(QJsonObject{{"format_version", 1}, {"plugins", list}}).toJson());
+        registry.close();
+        std::unique_ptr<QWidget> browser(createExtensionPage(nullptr, {}));
+        browser->resize(892, 508);
+        browser->show();
+        QCoreApplication::processEvents();
+        capture(*browser, "zh-plugins-local");
+        QCheckBox* first = nullptr;
+        for (auto* toggle : browser->findChildren<QCheckBox*>("extensionTogglePlugin"))
+            if (toggle->isVisible()) { first = toggle; break; }
+        QVERIFY(first && first->isChecked());
+        first->click();
+        QVERIFY(!extensions::installedPlugins(root.path()).first().enabled);
+        QVERIFY(applyApplicationLanguage("en"));
+        QCoreApplication::processEvents();
+        QCOMPARE(browser->findChild<QToolButton*>("extensionSearch")->accessibleName(), QStringLiteral("Search plugins"));
     }
     void readyStatusAndOutputMessages() {
         QVERIFY(applyApplicationLanguage("en"));
         MainWindow window;
         window.resize(760, 500);
         window.show();
+        window.navigateTo(2);
         auto* bar = window.statusBar();
         auto* summary = bar->findChild<QLabel*>("status_result_summary");
         auto* queue = window.findChild<TaskQueue*>();
@@ -320,8 +684,8 @@ private slots:
             window.navigateTo(2);
             QCoreApplication::processEvents();
             QCOMPARE(window.size(), QSize(760, 500));
-            QCOMPARE(fileMenu->title(), QStringLiteral("&File"));
-            QCOMPARE(shellFile->title(), QStringLiteral("&File"));
+            QCOMPARE(fileMenu->title(), QStringLiteral("File(&F)"));
+            QCOMPARE(shellFile->title(), QStringLiteral("File(&F)"));
             QCOMPARE(gear->accessibleName(), QStringLiteral("Settings"));
             QCOMPARE(navigation->currentItem()->toolTip(), QStringLiteral("Configurations"));
             auto* page = window.findChild<QScrollArea*>("configuration_page");
@@ -412,6 +776,155 @@ private slots:
             QVERIFY2(qAbs(button->geometry().center().y() - search->rect().center().y()) <= 1,
                      qPrintable(QStringLiteral("button top %1, height %2, field height %3")
                                 .arg(button->y()).arg(button->height()).arg(search->height())));
+        }
+    }
+    void shortcutScopesPreserveLegacyBindings() {
+        QSettings settings;
+        settings.setValue("editor/shortcuts/fit", QStringList{"F"});
+        settings.setValue("editor/shortcuts/probeMode", QStringList{"Ctrl+D"});
+        settings.setValue("shortcuts/project_search", QStringList{"Ctrl+I"});
+        settings.setValue("shortcuts/queue_stop_all", QStringList{});
+        auto all = readShellShortcuts(settings);
+        QCOMPARE(all.value("canvas.fit").value(0), QKeySequence("Ctrl+0"));
+        QCOMPARE(all.value("canvas.probeMode").value(0), QKeySequence("Ctrl+D"));
+        QVERIFY(all.value("canvas.duplicate").isEmpty());
+        QCOMPARE(all.value("project_search").value(0), QKeySequence("Ctrl+I"));
+        QVERIFY(all.value("project_invert_selection").isEmpty());
+        QVERIFY(all.value("queue_stop_all").isEmpty());
+        QCOMPARE(readEditorPreferences(settings).shortcuts.value("probeMode").first(), QKeySequence("Ctrl+D"));
+        QVERIFY(shellShortcutErrors(all).isEmpty());
+        all["editor_action_save"] = {QKeySequence("Ctrl+I")}; // Tasks own this key in a separate window.
+        QVERIFY(shellShortcutErrors(all).isEmpty());
+        all["editor_action_save"] = {QKeySequence("Ctrl+D")};
+        QVERIFY(!shellShortcutErrors(all).isEmpty());
+        all["editor_action_save"] = {QKeySequence("Ctrl+S")};
+        all["home_search"] = {QKeySequence("F")};
+        QVERIFY(!writeShellShortcuts(all));
+        all["home_search"] = {QKeySequence("Ctrl+1")};
+        QVERIFY(!writeShellShortcuts(all));
+        QCOMPARE(readShellShortcuts().value("home_search").first(), QKeySequence("Ctrl+K"));
+    }
+    void scopedShortcutsUpdateOpenWindows() {
+        MainWindow window;
+        window.show();
+        auto* editor = window.editorWindow();
+        auto* first = window.editor();
+        auto* second = editor->createDocumentTab();
+        window.openSettingsWindow("shortcuts");
+        auto* settings = window.findChild<QMainWindow*>("settings_window");
+        QVERIFY(settings);
+        auto* section = settings->findChild<QComboBox*>("settings_section");
+        auto* scopes = settings->findChild<QComboBox*>("shortcut_scope");
+        auto* save = settings->findChild<QPushButton*>("shell_shortcuts_save");
+        auto* reset = settings->findChild<QPushButton*>("shell_shortcuts_reset");
+        auto* status = settings->findChild<QLabel*>("shell_shortcuts_status");
+        auto* filter = settings->findChild<QLineEdit*>("shortcut_filter");
+        auto* shortcuts = settings->findChild<QFrame*>("settings_shell_shortcuts");
+        QVERIFY(section && scopes && save && reset && status && filter && shortcuts);
+        QCOMPARE(section->currentData().toString(), QStringLiteral("shortcuts"));
+        QCOMPARE(scopes->currentData().toInt(), 7);
+        QTRY_VERIFY(scopes->isVisible() && !scopes->visibleRegion().isEmpty());
+        QVERIFY(!settings->findChild<QWidget*>("settings_editor_preferences")->isVisible());
+        capture(*settings, "shortcuts-home");
+        auto* home = settings->findChild<QKeySequenceEdit*>("shortcut_home_search");
+        QVERIFY(home && home->isVisible());
+        home->setFocus();
+        QTest::keyClick(home, Qt::Key_N, Qt::ControlModifier);
+        QTRY_VERIFY(status->text().contains("Ctrl+N") && !save->isEnabled());
+        home->setKeySequence(QKeySequence("Ctrl+J"));
+        QVERIFY(save->isEnabled());
+        scopes->setCurrentIndex(scopes->findData(editorShortcutScope));
+        auto* fit = settings->findChild<QKeySequenceEdit*>("shortcut_canvas.fit");
+        auto* undo = settings->findChild<QKeySequenceEdit*>("shortcut_canvas.undo");
+        auto* grid = settings->findChild<QKeySequenceEdit*>("shortcut_editor_action_toggle_grid");
+        QVERIFY(fit && undo && grid);
+        filter->setText(QStringLiteral("画布"));
+        QVERIFY(!fit->isHidden() && !fit->parentWidget()->isHidden());
+        QVERIFY(undo->parentWidget()->isHidden());
+        fit->setKeySequence(QKeySequence("Ctrl+J"));
+        grid->setKeySequence(QKeySequence("Ctrl+J"));
+        QVERIFY(!save->isEnabled());
+        grid->setKeySequence(QKeySequence("Ctrl+K"));
+        QVERIFY(save->isEnabled());
+        save->click();
+        QVERIFY(!shortcuts->property("settingsPendingChanges").toBool());
+        QCOMPARE(readShellShortcuts().value("home_search").first(), QKeySequence("Ctrl+J"));
+        for (auto* document : {first, second}) {
+            QCOMPARE(document->commands()->action("fit")->shortcut(), QKeySequence("Ctrl+J"));
+            QCOMPARE(document->commands()->action("redo")->shortcuts().size(), 2);
+        }
+        QCOMPARE(editor->findChild<QAction*>("editor_action_toggle_grid")->shortcut(), QKeySequence("Ctrl+K"));
+        QCOMPARE(editor->findChild<QAction*>("editor_action_fit")->shortcut(), QKeySequence("Ctrl+J"));
+        settings->hide();
+        window.activateWindow();
+        auto* tasks = window.findChild<QPushButton*>("home_tasks");
+        auto* field = window.findChild<QLineEdit*>("home_search");
+        QVERIFY(tasks && field);
+        tasks->setFocus();
+        QTRY_VERIFY(tasks->hasFocus());
+        QTest::keyClick(tasks, Qt::Key_K, Qt::ControlModifier);
+        QVERIFY(!field->hasFocus());
+        QTest::keyClick(tasks, Qt::Key_J, Qt::ControlModifier);
+        QTRY_VERIFY(field->hasFocus());
+        window.navigateTo(4);
+        editor->activateWindow();
+        second->canvas()->setFocus();
+        QTRY_VERIFY(second->canvas()->hasFocus());
+        const auto previous = second->canvas()->gridVisible();
+        QTest::keyClick(second->canvas(), Qt::Key_K, Qt::ControlModifier);
+        QCOMPARE(second->canvas()->gridVisible(), !previous);
+        QLineEdit property(editor);
+        property.show();
+        property.setFocus();
+        QTRY_VERIFY(property.hasFocus());
+        QTest::keyClick(&property, Qt::Key_K, Qt::ControlModifier);
+        QCOMPARE(second->canvas()->gridVisible(), !previous);
+        property.hide();
+        window.openSettingsWindow("shortcuts");
+        reset->click();
+        QVERIFY(save->isEnabled());
+        save->click();
+        QCOMPARE(readShellShortcuts().value("home_search").first(), QKeySequence("Ctrl+J"));
+        QCOMPARE(editor->findChild<QAction*>("editor_action_fit")->shortcut(), QKeySequence("Ctrl+0"));
+        QCoreApplication::processEvents();
+        capture(*settings, "shortcuts-editor");
+        settings->resize(640,480);
+        QVERIFY(applyApplicationLanguage("en"));
+        QCoreApplication::processEvents();
+        QCOMPARE(scopes->currentText(), QStringLiteral("Node editor"));
+        fits(save);
+        fits(reset);
+        auto* page = settings->findChild<QScrollArea*>("settings_page");
+        QVERIFY(page && !page->horizontalScrollBar()->maximum());
+        QVERIFY(page->findChildren<QScrollArea*>().isEmpty());
+        capture(*settings, "shortcuts-small");
+        filter->clear();
+        // Wait for the expanded list to reach the outer page before scrolling.
+        QTRY_VERIFY(page->verticalScrollBar()->maximum() > page->viewport()->height());
+        auto* last = settings->findChild<QKeySequenceEdit*>("shortcut_canvas.undo");
+        QVERIFY(last && last->isVisible());
+        page->ensureWidgetVisible(last);
+        QTRY_VERIFY(last->visibleRegion().contains(last->rect()));
+        QCOMPARE(page->horizontalScrollBar()->maximum(), 0);
+        QVERIFY(applyApplicationLanguage("zh"));
+    }
+    void sameShortcutFollowsCurrentPage() {
+        MainWindow window;
+        window.show();
+        window.activateWindow();
+        for (const auto& [route, target] : QList<QPair<int, QString>>{
+                {0, "project_media_search"}, {1, "task_queue_search"}, {6, "log_search"}}) {
+            window.navigateTo(route);
+            auto* field = window.findChild<QLineEdit*>(target);
+            QVERIFY(field);
+            auto* back = window.findChild<QToolButton*>("shell_back");
+            QVERIFY(back);
+            back->setFocus();
+            QTRY_VERIFY(back->hasFocus());
+            QTest::keyClick(back, Qt::Key_F, Qt::ControlModifier);
+            QTRY_VERIFY(field->hasFocus());
+            QTest::keyClicks(field, "Speech");
+            QCOMPARE(field->text(), QStringLiteral("Speech"));
         }
     }
     void settingsSidebarReplacesSectionSelector() {
@@ -1340,10 +1853,104 @@ private slots:
         extensions::setAgentSkillEnabled(settings, sample.id, true);
         QVERIFY(extensions::loadAgentSkills(settings).first().enabled);
     }
+    void comboSelectionRequiresClick() {
+        QScrollArea page;
+        page.resize(340, 180);
+        auto* content = new QWidget;
+        content->resize(260, 800);
+        auto* combo = new QComboBox(content);
+        combo->setGeometry(15, 20, 200, 40);
+        combo->addItems({"Alpha", "Bravo", "Charlie"});
+        for (int i = 0; i < 60; ++i) combo->addItem(QString::number(i));
+        combo->setMaxVisibleItems(6);
+        combo->setCurrentIndex(1);
+        page.setWidget(content);
+        page.show();
+        combo->setFocus();
+        QTRY_VERIFY(combo->isVisible() && page.verticalScrollBar()->maximum() > 0);
+        QSignalSpy changed(combo, &QComboBox::currentIndexChanged);
+        QSignalSpy activated(combo, &QComboBox::activated);
+        QTest::wheelEvent(page.windowHandle(), combo->mapTo(&page, combo->rect().center()), {0, -120});
+        QTRY_VERIFY(page.verticalScrollBar()->value() > 0);
+        page.verticalScrollBar()->setValue(0);
+        for (auto key : {Qt::Key_Down, Qt::Key_Up, Qt::Key_Home, Qt::Key_End, Qt::Key_PageDown,
+                         Qt::Key_PageUp, Qt::Key_Space, Qt::Key_F4, Qt::Key_A})
+            QTest::keyClick(combo, key);
+        QTest::keyClick(combo, Qt::Key_Down, Qt::AltModifier);
+        QInputMethodEvent input;
+        input.setCommitString("Charlie");
+        QApplication::sendEvent(combo, &input);
+        auto* list = combo->view();
+        QVERIFY(!list->isVisible());
+        QVERIFY(changed.isEmpty() && activated.isEmpty());
+
+        QTest::mouseClick(combo, Qt::LeftButton);
+        QTRY_VERIFY(list->isVisible());
+        const auto before = list->verticalScrollBar()->value();
+        auto* viewport = list->viewport();
+        QTest::wheelEvent(list->window()->windowHandle(), viewport->mapTo(list->window(), viewport->rect().center()), {0, -120});
+        QTRY_VERIFY(list->verticalScrollBar()->value() > before);
+        const auto hovered = list->model()->index(2, 0);
+        list->setCurrentIndex(hovered);
+        for (auto key : {Qt::Key_Up, Qt::Key_Home, Qt::Key_End, Qt::Key_A, Qt::Key_Space,
+                         Qt::Key_Return, Qt::Key_Enter, Qt::Key_F4})
+            QTest::keyClick(list, key);
+        QTest::keyClick(list, Qt::Key_Down, Qt::AltModifier);
+        QCOMPARE(list->currentIndex(), hovered);
+        QVERIFY(list->isVisible());
+        QTest::keyClick(list, Qt::Key_Escape);
+        QTRY_VERIFY(!list->isVisible());
+        QVERIFY(changed.isEmpty() && activated.isEmpty());
+        QCOMPARE(combo->currentIndex(), 1);
+
+        combo->showPopup();
+        QTRY_VERIFY(list->isVisible());
+        list->scrollTo(hovered);
+        const auto point = list->visualRect(hovered).center();
+        QVERIFY(viewport->rect().contains(point));
+        QTest::mouseMove(viewport, point);
+        QTest::mouseClick(viewport, Qt::LeftButton, Qt::NoModifier, point);
+        QTRY_COMPARE(combo->currentIndex(), 2);
+        QCOMPARE(changed.size(), 1);
+        QCOMPARE(activated.size(), 1);
+    }
+    void editableComboRetainsTextEditing() {
+        QComboBox combo;
+        combo.setEditable(true);
+        combo.setInsertPolicy(QComboBox::NoInsert);
+        combo.addItems({"Alpha", "Bravo"});
+        combo.show();
+        combo.setFocus();
+        QSignalSpy changed(&combo, &QComboBox::currentIndexChanged);
+        combo.lineEdit()->selectAll();
+        QTest::keyClicks(&combo, "my model");
+        QTest::keyClick(&combo, Qt::Key_Home);
+        QTest::keyClicks(&combo, "test-");
+        QTest::keyClick(&combo, Qt::Key_End);
+        QInputMethodEvent input;
+        input.setCommitString(QStringLiteral("一"));
+        QApplication::sendEvent(&combo, &input);
+        for (auto key : {Qt::Key_Down, Qt::Key_Up, Qt::Key_PageUp, Qt::Key_PageDown, Qt::Key_F4})
+            QTest::keyClick(&combo, key);
+        QVERIFY(!combo.view()->isVisible());
+        QVERIFY(changed.isEmpty());
+        QCOMPARE(combo.currentText(), QStringLiteral("test-my model一"));
+    }
     void themeSurfacesStayOpaqueAndConsistentAcrossModes() {
         using namespace ffmpegpp::theme;
         const auto restore = qScopeGuard([] { applyDark(*qApp); });
-        QVERIFY(!QImage(QStringLiteral(":/ffmpegpp/chevron.xpm")).isNull());
+        const QIcon chevron(QStringLiteral(":/ffmpegpp/chevron.png"));
+        for (qreal ratio : {1.0, 1.25, 1.5, 2.0, 3.0, 4.0}) {
+            const auto image = chevron.pixmap(QSize(10, 6), ratio).toImage();
+            QCOMPARE(image.size(), QSize(10, 6) * ratio);
+            bool softEdge = false;
+            for (int y = 0; y < image.height(); ++y)
+                for (int x = 0; x < image.width(); ++x) {
+                    const auto alpha = qAlpha(image.pixel(x, y));
+                    if (alpha > 0 && alpha < 255) softEdge = true;
+                }
+            QVERIFY(softEdge);
+        }
         QSet<QString> styles;
         QSet<QRgb> windows;
         auto rule = [](const QString& style, const QString& selector) {
@@ -1370,6 +1977,7 @@ private slots:
             QVERIFY(!style.isEmpty());
             QVERIFY(!style.contains(QLatin1Char('@')));
             QVERIFY(!style.contains(QStringLiteral("rgba("), Qt::CaseInsensitive));
+            QVERIFY(rule(style, QStringLiteral("QComboBox::down-arrow")).contains(QStringLiteral(":/ffmpegpp/chevron.png")));
             const auto palette = qApp->palette();
             const auto surface = palette.color(QPalette::Base);
             const auto text = palette.color(QPalette::Text);

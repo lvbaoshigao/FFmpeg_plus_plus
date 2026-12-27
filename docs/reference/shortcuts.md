@@ -1,58 +1,44 @@
-# 快捷键与作用范围
+# Qt 桌面快捷键
 
-下表列出源码中的默认绑定。已有配置可能保留用户修改过的绑定，实际值以设置页为准。默认表使用 Control；在 macOS 上，不能假定所有 Ctrl 绑定均自动替换为 Command。
+点击窗口右上角齿轮，进入「设置 → 快捷键」。也可以在首页搜索框输入 "/settings 快捷键" 进入该分类。
 
-## 修改方法
+1. 选择作用页面，按操作名或键位筛选。
+2. 点击键位框，按下新的组合键。清空键位可以停用操作。行末箭头恢复该项默认值，「重置本页」只恢复当前分组。
+3. 可以在多个分组间切换后一起保存。同一页面的冲突会显示两个操作的名称，改好后点击「保存更改」。新键位立即应用到已经打开的标签页。
 
-1. 在桌面端进入设置 → 编辑器 → 快捷键。
-2. 点击目标条目或其编辑按钮，按下所需组合键。
-3. 核对捕获结果与冲突提示后确认。
-4. 清空不再需要的绑定后，条目显示“未设置”。
+任务页和节点编辑器都能使用 Ctrl+A。任务页选中素材，节点编辑器选中节点。工作台导航同时作用于首页、任务、队列、配置库、快速配置、插件和日志，因此在这些页面中参与冲突检查。独立编辑器、设置窗口各自使用独立的绑定。输入框、组合键录入框和弹窗优先处理键盘输入。
 
-每个组合最多录入 5 个按键，绑定冲突按操作上下文分组检查。项目全选与画布全选均可绑定 Ctrl+A，因为两者作用于不同页面；同一上下文中的重复绑定可能产生冲突。
+## 工作台
 
-## 主窗口与项目页
-
-| 默认组合 | 动作 | 作用范围 |
+| 页面 | 常用默认键 | 操作 |
 | --- | --- | --- |
-| Ctrl+1 | 跳转项目页 | 主窗口导航 |
-| Ctrl+2 | 跳转队列页 | 主窗口导航 |
-| Ctrl+4 | 跳转设置页 | 主窗口导航 |
-| Ctrl+A | 全选项目文件 | 项目页 |
-| Ctrl+F | 打开项目搜索 | 项目页 |
-| Ctrl+Shift+A | 把已解析文件全部加入队列 | 项目页；不等同于运行容器合并 |
-| Ctrl+Shift+Delete | 删除所有项目 | 项目页，会先确认 |
-| Ctrl+Shift+S | 开始等待任务 | 队列页 |
-| Ctrl+Shift+X | 停止所有任务 | 队列页，有任务处理时 |
+| 首页 | Ctrl+K、Ctrl+T、Ctrl+N、Ctrl+O | 搜索、新建任务、新建节点项目、打开项目 |
+| 工作台导航 | Alt+Home、Ctrl+1 至 Ctrl+7 | 返回首页，依次打开任务、队列、配置库、设置、编辑器、日志、插件。插件入口需要先启用插件系统 |
+| 任务 | Ctrl+O、Ctrl+F、Ctrl+A、Ctrl+I | 导入媒体、搜索、全选或取消全选、反选。反选包括筛选隐藏项 |
+| 任务 | Delete、Ctrl+Shift+Delete、Ctrl+Shift+A | 确认移除所选、确认移除全部、将已解析素材加入队列 |
+| 队列 | Ctrl+F、Ctrl+Shift+S、Ctrl+P、Ctrl+Shift+X | 搜索、启动所有、暂停或继续、全部停止 |
+| 队列 | Ctrl+Enter、Ctrl+R、Ctrl+O | 开始所选、重试所选、打开输出目录 |
+| 配置库 | Ctrl+O、Ctrl+Shift+I、Ctrl+D、Ctrl+Enter、Ctrl+Shift+R | 打开、导入 FPPX、复制模板、应用、恢复草稿 |
+| 快速配置 | Ctrl+S、Ctrl+Enter、Ctrl+O、Ctrl+Shift+E、Ctrl+Z、Ctrl+Shift+Z | 保存为模板、应用、导入、导出、撤销应用、重做 |
+| 插件 | Ctrl+F、F5、Ctrl+L、Ctrl+M | 搜索、刷新、本地插件、插件市场 |
+| 日志 | Ctrl+F、Ctrl+逗号 | 搜索、打开诊断与存储设置 |
+| 设置 | Ctrl+F、Ctrl+B | 搜索设置、切换侧栏 |
 
-> **执行应用快捷操作前，应先移出文本输入焦点。** 搜索框、命名框等处于文本编辑状态时，主窗口优先将按键交给文本编辑；此时 Ctrl+A 用于选择文本。
+清空队列默认没有快捷键。清空前需要确认，包含待处理和被筛选隐藏的任务，保留源文件与输出文件。运行或暂停时无法清空。
 
-## 节点画布
+## 节点编辑器
 
-| 默认组合/鼠标 | 动作 |
+| 默认键 | 操作 |
 | --- | --- |
-| Ctrl+A | 选中所有画布元素 |
-| Delete | 删除选中元素 |
-| Ctrl+Z | 撤销 |
-| Ctrl+Shift+Z | 重做 |
-| 鼠标右键 | 默认平移按钮 |
-| 鼠标左键 | 默认框选按钮 |
-| 未设置 | 探测模式快捷键，需自行配置 |
-| 未设置 | 隐藏逻辑部分快捷键，需自行配置 |
+| Ctrl+N、Ctrl+O、Ctrl+S、Ctrl+Shift+S、Ctrl+W | 新建标签、打开、保存、另存为、隐藏编辑器 |
+| Ctrl+Shift+I、Ctrl+Shift+E、F6、Ctrl+Enter | 导入 FPPX、导出 FPPX、校验流程、入队 |
+| Ctrl+1、Ctrl+2、Ctrl+3 | 切换节点库、属性面板、AI 助手 |
+| Ctrl+A、Ctrl+Shift+A、Delete | 全选、取消选择、删除 |
+| Ctrl+C、Ctrl+V、Ctrl+D | 复制、粘贴、创建副本 |
+| Ctrl+Z、Ctrl+Shift+Z 或 Ctrl+Y | 撤销、重做 |
+| Ctrl+0、Ctrl+=、Ctrl+-、Ctrl+G、Ctrl+M、F11 | 适应画布、放大、缩小、切换网格、小地图、全屏 |
+| Alt+方向键、Alt+Shift+H、Alt+Shift+V、Ctrl+L | 向对应边缘对齐、水平分布、垂直分布、自动布局 |
 
-设置页可以保存鼠标平移与框选按钮，但当前画布仍按右键平移、左键框选直接判断，重绑定可能不生效。全选、复制和粘贴也仍以 A/C/V 判断，不支持任意按键替换；撤销、重做、探测和隐藏逻辑线使用可配置匹配器。macOS 的自定义组合应明确选择 Meta/Cmd 并验证。
+水平居中、垂直居中、端口探测和隐藏逻辑部分可自行绑定。画布平移按键在「设置 → 节点编辑器」中独立设置。菜单标注的字母和 Esc 保留给当前窗口的菜单与取消操作。界面按本机平台显示组合键。
 
-画布焦点、弹窗与输入框均影响按键分发；具体边界见[画布操作](../nodes/canvas.md)。
-
-探测模式的用法及其与实际执行的区别见[预览与校验](/nodes/preview-validation)。移动端主要通过触摸与页面按钮操作，具体入口以对应平台说明为准。
-
-## 操作注意事项
-
-首次使用时，可先熟悉 Ctrl+F、Ctrl+Z 与导航快捷键。执行批量入队、清空或停止操作前，应确认当前上下文，并区分项目页“全部文件入队”与容器批处理规则。
-
-### 实现依据
-
-- [完整默认键表](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/models/models.dart)
-- [绑定编辑、清空与冲突提示](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/keybinding_page.dart)
-- [录入上限与确认](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/keybinding_page.dart)
-- [输入框保护及项目/队列作用域](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/app.dart)
+[按页面定义](../../qt_app/app/shell_shortcuts.cpp) · [画布命令](../../qt_app/commands/commands.cpp) · [画布操作](../nodes/canvas.md)
