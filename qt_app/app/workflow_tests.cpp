@@ -26,8 +26,11 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QProcess>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTableWidget>
@@ -504,6 +507,82 @@ private slots:
         QVERIFY(task.plan.sourceGraph == before);
         QVERIFY(task.plan.steps.last().params.at("options").at("vf_filters").at(0) == "crop=400:360:240:0");
     }
+    void genericVideoPresetsAreOrderedAndAppliedOnce() {
+        model::PipelineGraph graph;
+        graph.nodes.emplace_back("source", Type::start, Json{{"file_media_type", "video"}});
+        graph.nodes.emplace_back("scale", Type::mediaScale, Json{{"media_type", "video"}, {"scale_mode", "width"}, {"scale_width", 640}});
+        graph.nodes.emplace_back("rotate", Type::mediaRotate, Json{{"media_type", "video"}, {"flip", "both"}, {"rotate", "90"}});
+        graph.nodes.emplace_back("color", Type::mediaColor, Json{{"media_type", "video"}, {"presets", {"grayscale", "hue", "contrast", "brightness", "contrast"}},
+            {"eq_contrast", 4}, {"eq_brightness", -.25}, {"hue_degrees", 30}});
+        graph.nodes.emplace_back("sharp", Type::mediaSharpen, Json{{"media_type", "video"}, {"presets", {"sharpen", "denoise"}}, {"unsharp_amount", 1.25}});
+        graph.nodes.emplace_back("neutral", Type::videoFilter, Json{{"presets", {"brightness", "saturation", "hue", "sharpen", "vignette", "gamma"}},
+            {"vignette_angle", 0}, {"unsharp_amount", 0}});
+        graph.nodes.emplace_back("sink", Type::output);
+        graph.connections = {{"a", "source", "scale"}, {"b", "scale", "rotate"}, {"c", "rotate", "color"},
+                             {"d", "color", "sharp"}, {"e", "sharp", "neutral"}, {"f", "neutral", "sink"}};
+        const auto before = graph.toJson();
+        const auto compiled = compileTaskGraph(graph, "/data/in.mp4", {});
+        QVERIFY2(compiled.ok(), qPrintable(compiled.errors.join('\n')));
+        const auto& steps = compiled.plans.first().steps;
+        QCOMPARE(steps.size(), 5);
+        const auto filter = [&](int index) {
+            return QString::fromStdString(steps.at(index).params.at("options").at("vf_filters").at(0).get<std::string>());
+        };
+        QCOMPARE(filter(0), "scale=640:-2");
+        QCOMPARE(filter(1), "hflip,vflip,transpose=1");
+        QCOMPARE(filter(2), "eq=brightness=-0.250,eq=contrast=4.000,hue=h=30.0,hue=s=0");
+        QCOMPARE(filter(3), "hqdn3d=luma_spatial=6.00:chroma_spatial=6.00,unsharp=luma_msize_x=5:luma_msize_y=5:luma_amount=1.250");
+        QCOMPARE(filter(4), "null");
+        QVERIFY(graph.toJson() == before && compiled.plans.first().sourceGraph == before);
+        graph.nodes.at(3).params["presets"].push_back("unsupported");
+        QVERIFY(!compileTaskGraph(graph, "/data/in.mp4", {}).ok());
+    }
+    void nativeVideoTransformAndAudioRange() {
+        if (!canRunNative()) QSKIP("Requires FFMPEGPP_LIB and FFmpeg tools");
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        const auto input = files.filePath("sample.mp4");
+        QCOMPARE(QProcess::execute("ffmpeg", {"-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=6:duration=4",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=4", "-c:v", "mpeg4", "-c:a", "aac", input}), 0);
+        model::PipelineGraph graph;
+        graph.nodes.emplace_back("source", Type::start, Json{{"file_media_type", "video"}});
+        graph.nodes.emplace_back("turn", Type::mediaRotate, Json{{"media_type", "video"}, {"flip", "hflip"}, {"rotate", "90"}});
+        graph.nodes.emplace_back("mono", Type::mediaColor, Json{{"media_type", "video"}, {"presets", {"grayscale"}}});
+        graph.nodes.emplace_back("video", Type::output, Json{{"naming_mode", "suffix"}, {"naming_value", "_mono"}});
+        graph.nodes.emplace_back("extract", Type::extractAudio, Json{{"extract_mode", "range"}, {"start_time", "00:00:01.250"},
+            {"end_time", "00:02,5"}, {"audio_codec", "aac"}});
+        graph.nodes.emplace_back("audio", Type::output);
+        graph.connections = {{"a", "source", "turn"}, {"b", "turn", "mono"}, {"c", "mono", "video"},
+                             {"d", "source", "extract"}, {"e", "extract", "audio"}};
+        TaskQueue queue(std::make_shared<backend::CAbiBackend>(), files.filePath("queue.json"));
+        QString error;
+        const auto ids = queue.enqueueGraph(graph, input, &error);
+        QVERIFY2(ids.size() == 2, qPrintable(error));
+        queue.startAll();
+        QTRY_VERIFY_WITH_TIMEOUT(!queue.isScheduling(), 30000);
+        for (const auto& task : queue.tasks()) {
+            QVERIFY2(task.status == TaskStatus::completed, qPrintable(task.error));
+            const auto result = probeRuntimePath(queue.runtimeBackend(), task.plan.outputPath, task.plan.runtime);
+            QVERIFY2(result.at("success") == true, result.dump().c_str());
+            const auto& data = result.at("data");
+            if (task.plan.outputNodeId == "audio") {
+                QVERIFY(data.at("media_type") == "audio");
+                QVERIFY2(qAbs(data.at("duration").get<double>() - 1.25) < 0.1, data.dump().c_str());
+                continue;
+            }
+            QCOMPARE(task.plan.outputNodeId, "video");
+            QVERIFY2(data.at("width") == 96 && data.at("height") == 128, data.dump().c_str());
+            QProcess decode;
+            decode.start("ffmpeg", {"-nostdin", "-v", "error", "-i", task.plan.outputPath, "-frames:v", "1", "-pix_fmt", "yuv420p", "-f", "rawvideo", "pipe:1"});
+            QVERIFY(decode.waitForFinished(10000));
+            QCOMPARE(decode.exitCode(), 0);
+            const auto frame = decode.readAllStandardOutput();
+            constexpr int pixels = 96 * 128;
+            QCOMPARE(frame.size(), pixels * 3 / 2);
+            // Both chroma planes must be neutral on the grayscale output.
+            for (int i = pixels; i < frame.size(); ++i) QVERIFY(qAbs(static_cast<unsigned char>(frame[i]) - 128) <= 2);
+        }
+    }
     void transformedCropDoesNotReuseSourceDimensions() {
         model::PipelineGraph graph;
         graph.nodes.emplace_back("source", Type::start, Json{{"source_metadata", {{"width", 320}, {"height", 180}}}});
@@ -672,6 +751,41 @@ private slots:
         QCOMPARE(options.at("end_time").get<double>(), 2.5);
         graph.graph->nodes.at(1).params["end_time"] = 1;
         QVERIFY(!compileTaskGraph(*graph.graph, "/data/a.mp4", {}).ok());
+    }
+    void importedAudioExtractionMatchesEditorAndQuickMode() {
+        EditorWorkspace editor;
+        auto sequence = emptyQuickSequence(Media::video);
+        sequence.steps.push_back({createQuickConfigNode(Type::extractAudio, Media::video).value()});
+        auto& params = sequence.steps.front().node.params;
+        for (const auto* mode : {"clip", "range"}) {
+            params = {{"extract_mode", mode}, {"start_time", "00:01:02,25"}, {"end_time", "1:07.5"}};
+            auto built = graphFromQuickSequence(sequence);
+            QVERIFY2(built, qPrintable(built.errors.join('\n')));
+            auto& graph = *built.graph;
+            const auto before = graph.toJson();
+            editor.commands()->setGraph(graph);
+            QVERIFY2(editor.taskValidationErrors().isEmpty(), qPrintable(editor.taskValidationErrors().join('\n')));
+            const auto compiled = compileTaskGraph(graph, "/data/in.mp4", {});
+            QVERIFY2(compiled.ok(), qPrintable(compiled.errors.join('\n')));
+            const auto& plan = compiled.plans.first();
+            const auto& options = plan.steps.first().params.at("options");
+            QVERIFY(options.at("start_time") == 62.25 && options.at("end_time") == 67.5);
+            QVERIFY(plan.sourceGraph == before && graph.toJson() == before && editor.commands()->graph().toJson() == before);
+            auto& audio = graph.nodes.at(1).params;
+            for (const auto* invalid : {"00:60:00", "01:02.25", "nan", "-1", "1:2:3:4"}) {
+                audio["end_time"] = invalid;
+                QVERIFY(!compileTaskGraph(graph, "/data/in.mp4", {}).ok());
+            }
+            audio["extract_mode"] = "all";
+            audio["end_time"] = 68;
+            QVERIFY(!compileTaskGraph(graph, "/data/in.mp4", {}).ok());
+            audio["extract_mode"] = "full";
+            audio["end_time"] = "";
+            const auto full = compileTaskGraph(graph, "/data/in.mp4", {});
+            QVERIFY2(full.ok(), qPrintable(full.errors.join('\n')));
+            const auto& fullOptions = full.plans.first().steps.first().params.at("options");
+            QVERIFY(!fullOptions.contains("start_time") && !fullOptions.contains("end_time"));
+        }
     }
     void quickAdmissionGuards() {
         QTemporaryDir files;
@@ -1272,6 +1386,40 @@ private slots:
         QCOMPARE(queue.tasks().first().status, TaskStatus::cancelled);
         // The failed cancellation left the second job scheduled. Its input is missing.
         QCOMPARE(queue.tasks().last().status, TaskStatus::failed);
+    }
+    void savedVideoFiltersRequireExactReconstruction() {
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        auto backend = std::make_shared<backend::CAbiBackend>();
+        const auto path = files.filePath("queue.json");
+        model::PipelineGraph graph;
+        graph.nodes.emplace_back("src", Type::start, Json{{"file_media_type", "video"}});
+        graph.nodes.emplace_back("fx", Type::videoFilter, Json{{"presets", {"grayscale", "contrast", "hue", "contrast"}}, {"eq_contrast", 2}});
+        graph.nodes.emplace_back("out", Type::output);
+        graph.connections = {{"a", "src", "fx"}, {"b", "fx", "out"}};
+        {
+            TaskQueue queue(backend, path);
+            for (const auto& name : {"current.mp4", "previous.mp4", "invalid.mp4"})
+                QCOMPARE(queue.enqueueGraph(graph, files.filePath(name)).size(), 1);
+        }
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        auto history = Json::parse(file.readAll().toStdString());
+        file.close();
+        const auto legacy = "hue=s=0,eq=contrast=2,hue=h=0,eq=contrast=2";
+        for (int i : {1, 2}) history["tasks"][i]["steps"][0]["params"]["options"]["vf_filters"][0] = legacy;
+        history["tasks"][2]["steps"][0]["params"]["input"] = files.filePath("other.mp4").toStdString();
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        const auto bytes = QByteArray::fromStdString(history.dump());
+        QCOMPARE(file.write(bytes), bytes.size());
+        file.close();
+        TaskQueue restored(backend, path);
+        QCOMPARE(restored.tasks().size(), 3);
+        const auto& tasks = restored.tasks();
+        QVERIFY(tasks[0].executable && tasks[1].executable);
+        QVERIFY(tasks[0].plan.steps.first().params.at("options").at("vf_filters").at(0) == "eq=contrast=2.000,hue=s=0");
+        QVERIFY(tasks[1].plan.steps.first().params.at("options").at("vf_filters").at(0) == legacy);
+        QVERIFY(!tasks[2].executable && tasks[2].status == TaskStatus::failed);
     }
     void damagedHistoryRecordsPreserveValidTasks() {
         QTemporaryDir files;
@@ -2058,6 +2206,114 @@ private slots:
         QFile first(queue.tasks().first().plan.outputPath), second(queue.tasks().back().plan.outputPath);
         QVERIFY(first.open(QIODevice::ReadOnly) && second.open(QIODevice::ReadOnly));
         QVERIFY(first.readAll() != second.readAll());
+    }
+    void queueDetailsFollowTaskAcrossRefreshes() {
+        theme::apply(*qApp, theme::Mode::gray);
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        const auto historyPath = files.filePath("history.json");
+        const auto backend = std::make_shared<backend::CAbiBackend>();
+        const auto source = QDir::root().filePath(QStringLiteral("Studio/Inputs/夜航 · 片头.wav"));
+        const auto longName = QString(145, 'x') + " & 80%.wav";
+        // Fixture history only. None of the paths below are created or executed.
+        {
+            auto sequence = volume(2);
+            for (const auto type : {Type::audioNormalize, Type::audioFade})
+                sequence.steps.push_back({createQuickConfigNode(type, Media::audio).value(), true});
+            const auto graph = graphFromQuickSequence(sequence).graph.value();
+            TaskQueue queue(backend, historyPath);
+            for (const auto& input : {files.filePath("other.wav"), source, files.filePath(longName)})
+                QCOMPARE(queue.enqueueGraph(graph, input).size(), 1);
+        }
+        QFile history(historyPath);
+        QVERIFY(history.open(QIODevice::ReadOnly));
+        auto saved = Json::parse(history.readAll().toStdString());
+        history.close();
+        auto& done = saved["tasks"][1];
+        done["status"] = static_cast<int>(TaskStatus::completed);
+        done["completed_steps"] = 3;
+        done["output_bytes"] = 8912896;
+        done["created"] = "2026-12-19T14:12:06.000Z";
+        done["finished"] = "2026-12-19T14:12:24.000Z";
+        auto& failed = saved["tasks"][2];
+        failed["status"] = static_cast<int>(TaskStatus::failed);
+        // A verified plan rebuilds its label from the source file.
+        failed["label"] = "<b>ignored</b>";
+        failed["error"] = "<a href='file:///example'>Test</a>";
+        QVERIFY(history.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        const auto bytes = QByteArray::fromStdString(saved.dump());
+        QCOMPARE(history.write(bytes), bytes.size());
+        history.close();
+        TaskQueue queue(backend, historyPath);
+        QCOMPARE(queue.tasks().size(), 3);
+        const auto otherId = queue.tasks().first().id;
+        const auto failedId = queue.tasks().last().id;
+        std::unique_ptr<QWidget> page(createTaskQueuePage(&queue, nullptr));
+        page->resize(688, 431);
+        page->show();
+        auto* table = page->findChild<QTableWidget*>("task_queue_table");
+        auto* details = page->findChild<QPushButton*>("task_queue_details");
+        auto* search = page->findChild<QLineEdit*>("task_queue_search");
+        QVERIFY(table && search && details && !details->isEnabled());
+        table->selectAll();
+        QVERIFY(!details->isEnabled());
+        table->clearSelection();
+        table->selectRow(1);
+        QVERIFY(details->isEnabled());
+        details->click();
+        auto* dialog = page->findChild<QDialog*>("task_queue_detail_dialog");
+        QVERIFY(dialog && dialog->isVisible() && !dialog->isModal());
+        auto* title = dialog->findChild<QLabel*>("task_detail_title");
+        auto* status = dialog->findChild<QLabel*>("task_detail_status");
+        auto* input = dialog->findChild<QLabel*>("task_detail_input");
+        auto* size = dialog->findChild<QLabel*>("task_detail_size");
+        auto* error = dialog->findChild<QLabel*>("task_detail_error");
+        auto* steps = dialog->findChild<QTableWidget*>("task_detail_steps");
+        auto* progress = dialog->findChild<QProgressBar*>("task_detail_progress");
+        auto* scroll = dialog->findChild<QScrollArea*>();
+        QVERIFY(title && status && input && size && error && steps && progress && scroll);
+        QCOMPARE(input->text(), QDir::toNativeSeparators(source));
+        QCOMPARE(status->text(), QStringLiteral("已完成"));
+        QCOMPARE(progress->value(), 3);
+        QCOMPARE(steps->rowCount(), 3);
+        QCOMPARE(steps->item(2, 1)->text(), QStringLiteral("已完成"));
+        QVERIFY(steps->item(0, 0)->text().contains(QStringLiteral("调整音量")));
+        QVERIFY(size->text() != QStringLiteral("—") && error->isHidden());
+        QCoreApplication::processEvents();
+        const auto root = qEnvironmentVariable("FFMPEGPP_RESUME_ARTIFACTS");
+        if (!root.isEmpty()) {
+            const QDir folder(QDir(root).filePath("tasks"));
+            QVERIFY(QDir().mkpath(folder.path()));
+            QVERIFY(dialog->grab().save(folder.filePath("detail.png")));
+        }
+        QVERIFY(applyApplicationLanguage("en"));
+        QCOMPARE(details->text(), QStringLiteral("Task details"));
+        QCOMPARE(status->text(), QStringLiteral("Completed"));
+        QVERIFY(steps->item(0, 0)->text().contains("Audio Volume"));
+        table->cellActivated(2, 0);
+        QCOMPARE(title->text(), longName);
+        QCOMPARE(title->textFormat(), Qt::PlainText);
+        QCOMPARE(error->textFormat(), Qt::PlainText);
+        QVERIFY(error->isVisible() && error->text().startsWith("<a href="));
+        dialog->resize(360, 290);
+        QCoreApplication::processEvents();
+        QCOMPARE(scroll->horizontalScrollBar()->maximum(), 0);
+        QVERIFY(scroll->verticalScrollBar()->maximum() > 0);
+        search->setText("other.wav");
+        QVERIFY(!details->isEnabled());
+        QVERIFY(queue.removeTask(otherId));
+        QCOMPARE(title->text(), longName);
+        QVERIFY(queue.retryTask(failedId));
+        QCOMPARE(status->text(), QStringLiteral("Pending"));
+        QCOMPARE(progress->value(), 0);
+        QVERIFY(error->isHidden());
+        QVERIFY(queue.cancelTask(failedId));
+        QCOMPARE(status->text(), QStringLiteral("Cancelled"));
+        QVERIFY(queue.removeTask(failedId));
+        QCOMPARE(title->text(), QStringLiteral("Task removed"));
+        QVERIFY(!input->isVisible() && !steps->isVisible() && !error->isVisible());
+        QVERIFY(applyApplicationLanguage("zh"));
+        QCOMPARE(title->text(), QStringLiteral("任务已移除"));
     }
 };
 

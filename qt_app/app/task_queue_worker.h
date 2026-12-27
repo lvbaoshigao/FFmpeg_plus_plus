@@ -33,6 +33,9 @@ struct RunResult {
 [[nodiscard]] RunResult executeTask(const TaskPlan&, const QString& id,
                                   const std::shared_ptr<backend::CAbiBackend>&,
                                   const std::shared_ptr<RunState>&);
+// Rebuild the former Qt filter ordering from a validated graph. The caller
+// must still compare the entire reconstructed plan against the saved steps.
+[[nodiscard]] bool rebuildLegacyVideoFilters(TaskPlan& plan);
 // Validates a fresh backend probe against the source media type captured by the plan.
 [[nodiscard]] bool taskInputMediaTypeMatches(const TaskPlan&, const model::Json& probe);
 } // namespace ffmpegpp::app::task_detail

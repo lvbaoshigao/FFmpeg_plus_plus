@@ -11,23 +11,29 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDesktopServices>
+#include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFont>
 #include <QFrame>
 #include <QFutureWatcher>
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QHash>
 #include <QDynamicPropertyChangeEvent>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocale>
 #include <QMessageBox>
 #include <QMimeDatabase>
 #include <QPointer>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -50,6 +56,7 @@
 namespace ffmpegpp::app {
 
 QString taskStatusDisplay(const QString& rawStatus, const QString& stage);
+QString taskStageText(const QString& stage);
 QString taskQueueSummary(int total, int shown, int pending, int active, int limit);
 
 namespace {
@@ -172,7 +179,10 @@ QueueTask parseTask(const Json& j) {
             if (selected == compiled.plans.end() || !reservedVariant(selected->outputPath,t.plan.outputPath))
                 throw std::runtime_error("持久化输出不属于图的输出计划");
             auto verified = *selected; setFinalOutput(verified,t.plan.outputPath);
-            if (planSteps(verified) != j.at("steps")) throw std::runtime_error("持久化动作或参数与图不匹配");
+            const auto& recorded = j.at("steps");
+            if (planSteps(verified) != recorded &&
+                (!task_detail::rebuildLegacyVideoFilters(verified) || planSteps(verified) != recorded))
+                throw std::runtime_error("持久化动作或参数与图不匹配");
             // A history file is not authority to select an arbitrary executable.
             // Use the current saved tool selection after process restart; live/pending
             // tasks in this process retain their original pinned absolute paths.
@@ -246,12 +256,208 @@ void queueMessage(QLabel* label, const QString& message) {
     label->setText(message);
     label->setVisible(!message.isEmpty());
 }
+
+// The table is rebuilt on every queue notification. Only retain the task ID,
+// never a row, an item or a pointer into the queue's replaceable snapshot.
+class QueueDetails final : public QDialog {
+public:
+    QueueDetails(TaskQueue* queue, QWidget* parent) : QDialog(parent), queue_(queue) {
+        setObjectName(QStringLiteral("task_queue_detail_dialog"));
+        setWindowTitle(QStringLiteral("任务详情"));
+        resize(590, 510);
+        auto* layout = new QVBoxLayout(this);
+        layout->setContentsMargins(18, 16, 18, 14);
+        layout->setSpacing(10);
+        scroll_ = new QScrollArea(this);
+        scroll_->setWidgetResizable(true);
+        scroll_->setFrameShape(QFrame::NoFrame);
+        layout->addWidget(scroll_, 1);
+        auto* body = new QWidget(scroll_);
+        auto* content = new QVBoxLayout(body);
+        content->setContentsMargins(2, 2, 6, 2);
+        content->setSpacing(10);
+        scroll_->setWidget(body);
+        const auto field = [](QWidget* parent, const char* name) {
+            auto* value = label({}, parent, QString::fromLatin1(name));
+            value->setProperty(general_settings::translationDataProperty, true);
+            value->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+            return value;
+        };
+        title_ = field(body, "task_detail_title");
+        auto font = title_->font();
+        font.setPointSizeF(14);
+        font.setWeight(QFont::DemiBold);
+        title_->setFont(font);
+        content->addWidget(title_);
+        auto* statusRow = new QHBoxLayout;
+        status_ = field(body, "task_detail_status");
+        count_ = new QLabel(body);
+        count_->setProperty("role", "muted");
+        statusRow->addWidget(status_, 1);
+        statusRow->addWidget(count_);
+        content->addLayout(statusRow);
+        progress_ = new QProgressBar(body);
+        progress_->setObjectName(QStringLiteral("task_detail_progress"));
+        progress_->setAccessibleName(QStringLiteral("处理步骤"));
+        progress_->setTextVisible(false);
+        progress_->setFixedHeight(6);
+        progress_->setStyleSheet(QStringLiteral("QProgressBar { border: 0; border-radius: 3px; background: palette(mid); }"
+                                               "QProgressBar::chunk { border-radius: 3px; background: palette(highlight); }"));
+        content->addWidget(progress_);
+        error_ = field(body, "task_detail_error");
+        error_->setProperty("role", "error");
+        content->addWidget(error_);
+        files_ = new QFrame(body);
+        files_->setProperty("role", "surface");
+        auto* form = new QFormLayout(files_);
+        form->setContentsMargins(16, 14, 16, 14);
+        form->setHorizontalSpacing(20);
+        form->setVerticalSpacing(8);
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        const auto addField = [&](const QString& caption, const char* name) {
+            auto* key = new QLabel(caption, files_);
+            key->setProperty("role", "muted");
+            auto* value = field(files_, name);
+            key->setBuddy(value);
+            form->addRow(key, value);
+            return value;
+        };
+        input_ = addField(QStringLiteral("源文件"), "task_detail_input");
+        output_ = addField(QStringLiteral("输出文件"), "task_detail_output");
+        size_ = addField(QStringLiteral("输出大小"), "task_detail_size");
+        created_ = addField(QStringLiteral("入队时间"), "task_detail_created");
+        finished_ = addField(QStringLiteral("结束时间"), "task_detail_finished");
+        content->addWidget(files_);
+        steps_ = new QTableWidget(0, 2, body);
+        steps_->setObjectName(QStringLiteral("task_detail_steps"));
+        steps_->setAccessibleName(QStringLiteral("处理步骤"));
+        steps_->setHorizontalHeaderLabels({QStringLiteral("处理步骤"), QStringLiteral("状态")});
+        steps_->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        steps_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+        steps_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+        steps_->verticalHeader()->hide();
+        steps_->verticalHeader()->setDefaultSectionSize(steps_->fontMetrics().height() + 16);
+        steps_->setMinimumHeight(steps_->horizontalHeader()->sizeHint().height() + 2 * steps_->verticalHeader()->defaultSectionSize() + 12);
+        steps_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
+        steps_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        steps_->setSelectionBehavior(QAbstractItemView::SelectRows);
+        steps_->setWordWrap(false);
+        steps_->setShowGrid(false);
+        steps_->setAlternatingRowColors(true);
+        content->addWidget(steps_, 1);
+        auto* close = new QPushButton(QStringLiteral("关闭"), this);
+        layout->addWidget(close, 0, Qt::AlignRight);
+        connect(close, &QPushButton::clicked, this, &QDialog::accept);
+        connect(queue, &TaskQueue::tasksChanged, this, [this] { if (isVisible()) refresh(); });
+        connect(queue, &QObject::destroyed, this, &QDialog::reject);
+        connect(this, &QDialog::finished, this, [this] { id_.clear(); });
+    }
+
+    void inspect(const QString& id) {
+        if (id.isEmpty()) return;
+        id_ = id;
+        language_.clear();
+        translateWidgetTree(this);
+        refresh();
+        scroll_->verticalScrollBar()->setValue(0);
+        show();
+        raise();
+        activateWindow();
+    }
+
+    void refresh() {
+        if (!queue_ || id_.isEmpty()) return;
+        const auto& tasks = queue_->tasks();
+        const auto task = std::find_if(tasks.cbegin(), tasks.cend(), [this](const QueueTask& t) { return t.id == id_; });
+        const bool found = task != tasks.cend();
+        title_->setText(found ? task->plan.label : localize(QStringLiteral("任务已移除")));
+        files_->setVisible(found);
+        status_->setVisible(found);
+        const bool hasSteps = found && !task->plan.steps.empty();
+        count_->setVisible(hasSteps);
+        progress_->setVisible(hasSteps);
+        steps_->setVisible(hasSteps);
+        queueMessage(error_, found && task->error != QStringLiteral("任务已取消") ? task->error : QString());
+        if (!found) return;
+        const auto& plan = task->plan;
+        const auto when = [](const QDateTime& time) {
+            return time.isValid() ? time.toLocalTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")) : QStringLiteral("—");
+        };
+        const auto status = taskStatusDisplay(taskStatusText(task->status), task->activeStage);
+        // Notifications also cover unrelated tasks. Keep selections and scroll
+        // positions intact and avoid walking long plans on every such update.
+        if (language_ == applicationLanguage() && status_->text() == status && progress_->value() == task->completedSteps)
+            return;
+        status_->setText(status);
+        input_->setText(QDir::toNativeSeparators(plan.inputPath));
+        output_->setText(QDir::toNativeSeparators(plan.outputPath));
+        size_->setText(task->status == TaskStatus::completed && task->outputBytes > 0
+            ? QLocale().formattedDataSize(task->outputBytes, 1) : QStringLiteral("—"));
+        created_->setText(when(task->createdAt));
+        finished_->setText(when(task->finishedAt));
+        const int total = static_cast<int>(plan.steps.size());
+        count_->setText(QStringLiteral("%1 / %2").arg(task->completedSteps).arg(total));
+        progress_->setMaximum(std::max(1, total));
+        progress_->setValue(task->completedSteps);
+        if (language_ != applicationLanguage()) {
+            language_ = applicationLanguage();
+            loadSteps(plan);
+        }
+        const auto complete = localize(QStringLiteral("已完成"));
+        const auto remaining = localize(ffmpegpp::app::finished(task->status) ? QStringLiteral("未完成") : QStringLiteral("等待开始"));
+        for (int row = 0; row < total; ++row) {
+            auto* item = steps_->item(row, 1);
+            if (row < task->completedSteps) item->setText(complete);
+            else if (row == task->completedSteps && live(task->status)
+                     && task->activeStage == plan.steps.at(row).action)
+                item->setText(localize(taskStatusText(task->status)));
+            else item->setText(remaining);
+        }
+    }
+private:
+    void loadSteps(const TaskPlan& plan) {
+        // Read only the built-in node types from the verified graph. Never show
+        // raw arguments, temporary paths or the contents of node parameters.
+        QHash<QString, QString> labels;
+        const auto nodes = plan.sourceGraph.find("nodes");
+        if (nodes != plan.sourceGraph.end() && nodes->is_array()) {
+            for (const auto& node : *nodes) {
+                if (const auto* descriptor = model::NodeCatalog::find(node.at("type").get<std::string>()))
+                    labels.insert(qs(node.at("id").get<std::string>()), localize(qs(descriptor->label)));
+            }
+        }
+        steps_->setHorizontalHeaderLabels({localize(QStringLiteral("处理步骤")), localize(QStringLiteral("状态"))});
+        steps_->setRowCount(static_cast<int>(plan.steps.size()));
+        for (int row = 0; row < steps_->rowCount(); ++row) {
+            const auto& step = plan.steps.at(row);
+            const auto name = step.action == QStringLiteral("_file_copy") ? taskStageText(step.action)
+                : labels.value(step.nodeId, taskStageText(step.action));
+            auto* item = new QTableWidgetItem(QStringLiteral("%1    %2").arg(row + 1, 2, 10, QLatin1Char('0')).arg(name));
+            item->setToolTip(name);
+            steps_->setItem(row, 0, item);
+            steps_->setItem(row, 1, new QTableWidgetItem);
+        }
+        steps_->scrollToTop();
+    }
+    QPointer<TaskQueue> queue_;
+    QString id_, language_;
+    QScrollArea* scroll_;
+    QLabel *title_, *status_, *count_, *error_, *input_, *output_, *size_, *created_, *finished_;
+    QFrame* files_;
+    QProgressBar* progress_;
+    QTableWidget* steps_;
+};
+
 class QueuePage final : public QScrollArea {
 public:
     explicit QueuePage(QWidget* parent) : QScrollArea(parent) {
         setWidgetResizable(true);
         setFrameShape(QFrame::NoFrame);
         if (qApp) qApp->installEventFilter(this);
+    }
+    void inspect(TaskQueue* queue, const QString& id) {
+        if (!details_) details_ = new QueueDetails(queue, this);
+        details_->inspect(id);
     }
     void setupEnqueue(QPushButton* button, TaskQueue* queue, EditorWorkspace* editor, QLabel* status) {
         enqueue_ = button;
@@ -377,8 +583,10 @@ public:
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override {
         if (watched == qApp && event->type() == QEvent::DynamicPropertyChange &&
-            static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName() == general_settings::revisionProperty)
+            static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName() == general_settings::revisionProperty) {
             retranslate();
+            if (details_) details_->refresh();
+        }
         return QScrollArea::eventFilter(watched, event);
     }
 private:
@@ -396,6 +604,7 @@ private:
         enqueue_->setEnabled(editor_ && !editor_->busy() && !editor_->sourcePath().isEmpty());
     }
     QPushButton* enqueue_ = nullptr;
+    QueueDetails* details_ = nullptr;
     QPointer<EditorWorkspace> editor_;
     QMetaObject::Connection documentConnection_;
     QMetaObject::Connection destroyedConnection_;
@@ -1133,7 +1342,12 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
 
     auto* selectionSummary = label({}, content, QStringLiteral("task_queue_selection_summary"));
     selectionSummary->setProperty("role", QStringLiteral("muted"));
-    layout->addWidget(selectionSummary);
+    auto* details = button(QStringLiteral("任务详情"), QStringLiteral("task_queue_details"));
+    details->setIcon(theme::icon(theme::Icon::Info));
+    auto* selectionRow = new QHBoxLayout;
+    selectionRow->addWidget(selectionSummary, 1);
+    selectionRow->addWidget(details);
+    layout->addLayout(selectionRow);
     auto* startSelected = button(QStringLiteral("开始所选"), QStringLiteral("task_queue_start_selected"));
     startSelected->setIcon(theme::icon(theme::Icon::Play));
     auto* cancel = button(QStringLiteral("取消所选"), QStringLiteral("task_queue_cancel"));
@@ -1202,6 +1416,7 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
         const auto* output = selectedOutput(ids);
         const int startCount = queue && !queue->isPaused() ? static_cast<int>(selectedMatching(canStart).size()) : 0;
         const int selectedCount = static_cast<int>(ids.size());
+        details->setEnabled(selectedCount == 1);
         const int cancelCount = static_cast<int>(cancellable.size());
         const int retryCount = static_cast<int>(retryable.size());
         const int removeCount = static_cast<int>(removable.size());
@@ -1287,6 +1502,7 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
         clearAll->setEnabled(canClearAll());
         stop->setVisible(hasTasks);
         selectionSummary->setVisible(visible > 0);
+        details->setVisible(visible > 0);
         selectedActions->setVisible(visible > 0);
         const int taskCount = static_cast<int>(queue->tasks().size());
         summary->setProperty("taskCount", taskCount);
@@ -1326,6 +1542,14 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
     QObject::connect(search, &QLineEdit::textChanged, page, [=] { refresh(); updateSelection(); });
     QObject::connect(statusFilter, QOverload<int>::of(&QComboBox::currentIndexChanged), page, [=] { refresh(); updateSelection(); });
     if (queue) {
+        QObject::connect(details, &QPushButton::clicked, queue, [=] {
+            const auto ids = selectedIds();
+            if (ids.size() == 1) page->inspect(queue, ids.first());
+        });
+        QObject::connect(table, &QTableWidget::cellActivated, queue, [=](int row, int) {
+            if (table->isRowHidden(row)) return;
+            if (const auto* item = table->item(row, 0)) page->inspect(queue, item->data(Qt::UserRole).toString());
+        });
         QObject::connect(queue, &TaskQueue::tasksChanged, page, [=] { refresh(); updateSelection(); });
         QObject::connect(queue, &TaskQueue::settingsChanged, page, [=] { refresh(); updateSelection(); });
         QObject::connect(queue, &TaskQueue::message, status, [status](const QString& text) { queueMessage(status, text); });
@@ -1420,6 +1644,7 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
     } else {
         table->hide();
         selectionSummary->hide();
+        details->hide();
         selectedActions->hide();
         summary->hide();
         clear->hide();

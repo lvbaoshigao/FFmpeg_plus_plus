@@ -1333,6 +1333,159 @@ private slots:
         QVERIFY(editor->commands()->graph().toJson() == formal.toJson());
     }
 
+    void configurationTemplateRenamePreservesData() {
+        using namespace ffmpegpp::app;
+        using ffmpegpp::model::Json;
+        QSettings settings;
+        const auto key = QStringLiteral("configuration/templates/demo");
+        const auto index = QStringLiteral("configuration/templates/index");
+        const auto raw = QStringLiteral(R"({"format_version":1,"id":"demo","name":"Podcast","graph":{"nodes":[],"connections":[],"custom":[7,8]},"future":{"flag":true}})");
+        settings.setValue(index, QStringList{"demo"});
+        settings.setValue(key, raw);
+        MainWindow window;
+        window.resize(760, 500);
+        window.show();
+        window.navigateTo(2);
+        window.activateWindow();
+        QTRY_VERIFY(window.isActiveWindow());
+        auto* page = window.findChild<QScrollArea*>("configuration_page");
+        auto* list = window.findChild<QListWidget*>("configuration_templates");
+        auto* rename = window.findChild<QPushButton*>("configuration_template_rename");
+        auto* draft = window.findChild<QLineEdit*>("configuration_template_name");
+        QVERIFY(page && list && rename && draft);
+        list->setCurrentRow(0);
+        QVERIFY(rename->isEnabled());
+        draft->setText("Other draft");
+        const auto graph = window.editor()->commands()->graph().toJson();
+        for (const auto* lang : {"en", "zh"}) {
+            QVERIFY(applyApplicationLanguage(lang));
+            QCoreApplication::processEvents();
+            QCOMPARE(page->horizontalScrollBar()->maximum(), 0);
+            for (const auto* id : {"rename", "duplicate", "remove", "apply"}) {
+                auto* button = page->findChild<QPushButton*>(QStringLiteral("configuration_template_") + id);
+                QVERIFY(button && button->isVisible());
+                page->ensureWidgetVisible(button);
+                QVERIFY(button->visibleRegion().contains(button->rect()));
+                QVERIFY(button->width() >= button->minimumSizeHint().width());
+            }
+        }
+        page->ensureWidgetVisible(rename);
+        QTest::mouseClick(rename, Qt::LeftButton);
+        auto* dialog = page->findChild<QDialog*>("configuration_template_rename_dialog");
+        QVERIFY(dialog && dialog->isVisible());
+        auto* input = dialog->findChild<QLineEdit*>("configuration_template_rename_input");
+        auto* submit = dialog->findChild<QPushButton*>("configuration_template_rename_save");
+        QVERIFY(input && submit);
+        QCOMPARE(input->text(), QStringLiteral("Podcast"));
+        input->setText("   ");
+        QVERIFY(!submit->isEnabled());
+        input->setText("Cancel this");
+        QTest::keyClick(input, Qt::Key_Escape);
+        QTRY_VERIFY(!page->findChild<QDialog*>("configuration_template_rename_dialog"));
+        QCOMPARE(settings.value(key).toString(), raw);
+        window.activateWindow();
+        list->setFocus();
+        QTRY_VERIFY(list->hasFocus());
+        QTest::keyClick(list, Qt::Key_F2);
+        dialog = page->findChild<QDialog*>("configuration_template_rename_dialog");
+        QVERIFY(dialog && dialog->isVisible());
+        input = dialog->findChild<QLineEdit*>("configuration_template_rename_input");
+        QVERIFY(input);
+        const auto name = QStringLiteral("音频 %1 & Mix");
+        input->setText("  " + name + "  ");
+        QTest::keyClick(input, Qt::Key_Return);
+        QTRY_VERIFY(!page->findChild<QDialog*>("configuration_template_rename_dialog"));
+        QCOMPARE(settings.value(index).toStringList(), QStringList{"demo"});
+        QCOMPARE(list->count(), 1);
+        QVERIFY(list->currentItem());
+        QCOMPARE(list->currentItem()->data(Qt::UserRole).toString(), QStringLiteral("demo"));
+        QCOMPARE(list->currentItem()->text(), name);
+        QCOMPARE(draft->text(), QStringLiteral("Other draft"));
+        QVERIFY(window.editor()->commands()->graph().toJson() == graph);
+        auto updated = Json::parse(settings.value(key).toString().toStdString());
+        QCOMPARE(updated.erase("updated_at"), std::size_t(1));
+        auto expected = Json::parse(raw.toStdString());
+        expected["name"] = name.toStdString();
+        QVERIFY(updated == expected);
+    }
+
+    void configurationTemplateRenameHandlesInvalidOrChangedRecords() {
+        QSettings settings;
+        const auto key = QStringLiteral("configuration/templates/demo");
+        settings.setValue("configuration/templates/index", QStringList{"bad", "demo"});
+        settings.setValue("configuration/templates/bad", "broken");
+        settings.setValue(key, QStringLiteral(R"({"format_version":1,"name":"Before","graph":{}})"));
+        ffmpegpp::app::MainWindow window;
+        window.show();
+        window.navigateTo(2);
+        auto* list = window.findChild<QListWidget*>("configuration_templates");
+        auto* rename = window.findChild<QPushButton*>("configuration_template_rename");
+        QVERIFY(list && rename);
+        list->setCurrentRow(0);
+        QVERIFY(!rename->isEnabled());
+        list->setCurrentRow(1);
+        rename->click();
+        auto* input = window.findChild<QLineEdit*>("configuration_template_rename_input");
+        auto* error = window.findChild<QLabel*>("configuration_template_rename_error");
+        QVERIFY(input && error);
+        const auto changed = QStringLiteral(R"({"format_version":1,"name":"Other change","graph":{}})");
+        settings.setValue(key, changed);
+        input->setText("New name");
+        QTest::keyClick(input, Qt::Key_Return);
+        QVERIFY(error->isVisible());
+        QCOMPARE(settings.value(key).toString(), changed);
+        QCOMPARE(list->currentItem()->text(), QStringLiteral("Other change"));
+        QCOMPARE(settings.value("configuration/templates/bad").toString(), QStringLiteral("broken"));
+    }
+
+    void configurationTemplateRenameSurvivesWriteFailure() {
+        const auto raw = QStringLiteral(R"({"format_version":1,"name":"Before","graph":{}})");
+        const auto key = QStringLiteral("configuration/templates/demo");
+        QSettings().setValue("configuration/templates/index", QStringList{"demo"});
+        QSettings().setValue(key, raw);
+        ffmpegpp::app::MainWindow window;
+        window.show();
+        window.navigateTo(2);
+        auto* list = window.findChild<QListWidget*>("configuration_templates");
+        auto* rename = window.findChild<QPushButton*>("configuration_template_rename");
+        QVERIFY(list && rename);
+        list->setCurrentRow(0);
+        rename->click();
+        auto* input = window.findChild<QLineEdit*>("configuration_template_rename_input");
+        auto* submit = window.findChild<QPushButton*>("configuration_template_rename_save");
+        auto* error = window.findChild<QLabel*>("configuration_template_rename_error");
+        QVERIFY(input && submit && error);
+        input->setText("Retry this");
+        {
+            // Fail the settings write deterministically, including on elevated CI runners.
+            const auto format = QSettings::registerFormat("renamefail",
+                [](QIODevice& file, QSettings::SettingsMap& values) {
+                    values["configuration/templates/index"] = QStringList{"demo"};
+                    values["configuration/templates/demo"] = QString::fromUtf8(file.readAll());
+                    return true;
+                }, [](QIODevice&, const QSettings::SettingsMap&) { return false; });
+            QVERIFY(format != QSettings::InvalidFormat);
+            QSettings::setPath(format, QSettings::UserScope, settingsDirectory_.path());
+            const auto reset = qScopeGuard([] { QSettings::setDefaultFormat(QSettings::IniFormat); });
+            QSettings::setDefaultFormat(format);
+            QFile seed(QSettings().fileName());
+            QVERIFY(QDir().mkpath(QFileInfo(seed).absolutePath()));
+            QVERIFY(seed.open(QIODevice::WriteOnly));
+            QVERIFY(seed.write(raw.toUtf8()) > 0);
+            seed.close();
+            QSettings current;
+            current.sync();
+            QCOMPARE(current.value(key).toString(), raw);
+            submit->click();
+            QVERIFY(error->isVisible());
+            QCOMPARE(input->text(), QStringLiteral("Retry this"));
+            QCOMPARE(current.value(key).toString(), raw);
+            QCOMPARE(list->currentItem()->text(), QStringLiteral("Before"));
+        }
+        submit->click();
+        QCOMPARE(list->currentItem()->text(), QStringLiteral("Retry this"));
+    }
+
     void configurationTemplatesAndMissingFiles() {
         QTemporaryDir files;
         const auto path = files.filePath(QString(130, QLatin1Char('x')) + QStringLiteral("%1 未保存.json"));

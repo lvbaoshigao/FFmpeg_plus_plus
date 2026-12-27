@@ -19,7 +19,8 @@ panel->setContainerNumbers(QList<qint64>{2, 7, 42}); // 实际完整编号集合
 字段与错误合同：
 
 - `concatMedia` / `imageToVideo` 的 `order_mode=index` 不要求手填；`manual` 使用原有 `manual_order` 英文逗号整数编号字符串，原文即时回写，不改成数组。提示空输入、语法/整数溢出、重复、无效编号、缺失编号，列出具体编号。只有已知完整集合时才能确认集合相等；未知时显示校验限制，不显示“编号有效”。
-- `clip` / `extractAudio(range)` 的 `start_time` / `end_time`，以及 `frame(single)` 的 `time`、`frame(range)` 的 `range_start` / `range_end` 保持数字秒；非负、结束必须严格大于开始，已知源时长时不得超出。时长端点允许等于 duration，与原 Flutter clamp 上界一致。没有假定 86400 秒源上限。
+- `clip` 和 `extractAudio(clip)` 的 `start_time`、`end_time`，以及 `frame(single)` 的 `time`、`frame(range)` 的 `range_start` 和 `range_end` 使用非负秒数。结束必须晚于开始，已知源时长时允许等于时长，不能超出。没有假定 86400 秒上限。
+- 提取音频时，旧 Qt 文档的 `range` 与主线的 `clip` 都表示截取片段。起止时间也能读取 `mm:ss` 或 `hh:mm:ss.sss`，支持点号和逗号小数。查看或入队保留原图，编辑时间后使用 `clip` 和数字秒。完整音轨模式 `full` 忽略隐藏的起止时间。
 - `imageCrop` / `videoCrop` / `mediaCrop` 保留 `crop_x/y/w/h` 像素整数；坐标非负、宽高正，分别按已知宽高检查 `x+w` / `y+h`。`videoCrop.frame_number` 从 0 开始且小于已知精确 frameCount；未知不使用假定帧数。原 `regions` JSON 数组继续使用每项 `x/y/w/h`，校验形状、有限正尺寸和已知轴边界，不重算或转换后端参数。
 - 错误在 `error_<field>` 和控件 tooltip 即时显示，多选时保留所有节点错误并带节点 id。`context_validation_hint` 说明未知时长/帧数/尺寸/容器集合的限制。普通 index 模式不显示手动顺序限制。
 

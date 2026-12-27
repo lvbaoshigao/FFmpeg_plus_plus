@@ -25,6 +25,8 @@
 #include <QCheckBox>
 #include <QDateTime>
 #include <QDesktopServices>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QDynamicPropertyChangeEvent>
 #include <QFile>
@@ -186,7 +188,14 @@ constexpr auto kQuickSequenceExtension = "_ffmpegpp_quick_sequence_v1";
 constexpr int kTemplateLimit = 80;
 constexpr int kTemplateNameLimit = 100;
 constexpr int kTemplateIdRole = Qt::UserRole;
-struct GraphTemplate { QString id; QString name; model::PipelineGraph graph; bool valid = true; QString error; };
+struct GraphTemplate {
+    QString id;
+    QString name;
+    QString stored;
+    model::PipelineGraph graph;
+    bool valid = true;
+    QString error;
+};
 QString templateKey(const QString& id) { return QString::fromLatin1(kTemplatePrefix) + id; }
 void removeSourceBindings(model::PipelineNode& node) {
     if (node.type != model::PipelineStepType::start || node.isGate() || !node.params.is_object()) return;
@@ -222,11 +231,14 @@ QList<GraphTemplate> storedTemplates() {
     for (const auto& id : ids) {
         if (id.isEmpty() || seen.contains(id)) continue; seen.insert(id); GraphTemplate entry; entry.id = id;
         try {
-            const auto data = model::Json::parse(settings.value(templateKey(id)).toString().toStdString());
+            entry.stored = settings.value(templateKey(id)).toString();
+            const auto data = model::Json::parse(entry.stored.toStdString());
             if (!data.is_object() || data.value("format_version", 0) != 1 || !data.contains("name") || !data.at("name").is_string() || !data.contains("graph") || !data.at("graph").is_object()) throw std::runtime_error("Template format is invalid");
             entry.name = QString::fromStdString(data.at("name").get<std::string>()).trimmed();
             if (entry.name.isEmpty()) throw std::runtime_error("Template name is empty");
             entry.graph = model::PipelineGraph::fromJson(data.at("graph"));
+            const auto problems = persistence::PersistenceService::validateDocument(entry.graph);
+            if (!problems.empty()) throw std::runtime_error(problems.front());
         } catch (const std::exception& error) { entry.valid = false; entry.error = QString::fromUtf8(error.what()); }
         result.append(std::move(entry));
     }
@@ -254,6 +266,27 @@ bool persistTemplate(const QString& proposedName, const model::PipelineGraph& so
         if (settings.status() != QSettings::NoError) { settings.remove(templateKey(id)); settings.setValue(QLatin1String(kTemplateIndexKey), previousIds); settings.sync(); if (error) *error = QStringLiteral("模板未能写入设置目录。请检查本机配置目录权限，再重试。"); return false; }
         if (savedId) *savedId = id; if (error) error->clear(); return true;
     } catch (const std::exception& exception) { if (error) *error = localizedText(QStringLiteral("模板无法保存：%1"), {QString::fromUtf8(exception.what())}); return false; }
+}
+QString renameStoredTemplate(const QString& id, const QString& expected, const QString& name) {
+    QSettings settings;
+    settings.sync();
+    const auto writeError = QStringLiteral("模板未能写入设置目录。请检查本机配置目录权限，再重试。");
+    if (settings.status() != QSettings::NoError) return writeError;
+    const auto key = templateKey(id);
+    const auto previous = settings.value(key);
+    if (!settings.value(QLatin1String(kTemplateIndexKey)).toStringList().contains(id) || previous.toString() != expected)
+        return QStringLiteral("模板已更改或移除，请关闭窗口并重新选择。");
+
+    // Edit the original envelope in place. Rebuilding the graph would rewrite source and extension fields.
+    auto data = model::Json::parse(expected.toStdString());
+    data["name"] = name.toStdString();
+    data["updated_at"] = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs).toStdString();
+    settings.setValue(key, QString::fromStdString(data.dump()));
+    settings.sync();
+    if (settings.status() == QSettings::NoError) return {};
+    settings.setValue(key, previous);
+    settings.sync();
+    return writeError;
 }
 bool removeStoredTemplate(const QString& id, QString* error) {
     QSettings settings; const auto previous = settings.value(QLatin1String(kTemplateIndexKey)).toStringList(); auto ids = previous; ids.removeAll(id); const auto old = settings.value(templateKey(id));
@@ -326,9 +359,10 @@ public:
         open_ = button(QStringLiteral("打开配置…"), theme::Icon::Open, actions->parentWidget(), QStringLiteral("configuration_open"), true);
         import_ = button(QStringLiteral("导入 FPPX…"), theme::Icon::Import, actions->parentWidget(), QStringLiteral("configuration_import"));
         restore_ = button(QStringLiteral("恢复上次草稿"), theme::Icon::Clock, actions->parentWidget(), QStringLiteral("configuration_restore_draft"));
-        // Let the final command wrap below the leading pair when the translated
+        // Let the final commands wrap below the leading pair when the translated
         // labels no longer fit. The scroll area accounts for the extra row.
-        const auto actionRow = [](QVBoxLayout* section, QPushButton* first, QPushButton* second, QPushButton* last) {
+        const auto actionRow = [](QVBoxLayout* section, QPushButton* first, QPushButton* second,
+                                  QPushButton* third, QPushButton* fourth = nullptr) {
             auto* row = new QFormLayout;
             row->setRowWrapPolicy(QFormLayout::WrapLongRows);
             row->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
@@ -338,8 +372,10 @@ public:
             left->addWidget(first);
             left->addWidget(second);
             auto* right = new QHBoxLayout;
+            right->setSpacing(8);
             right->addStretch();
-            right->addWidget(last);
+            right->addWidget(third);
+            if (fourth) right->addWidget(fourth);
             row->setLayout(0, QFormLayout::LabelRole, left);
             row->setLayout(0, QFormLayout::FieldRole, right);
             section->addLayout(row);
@@ -368,11 +404,14 @@ public:
         templateEmpty_ = label(QStringLiteral("还没有命名模板。填写名称并保存当前流程。"), templates->parentWidget(), QStringLiteral("configuration_templates_empty"), true);
         templates->addWidget(templateEmpty_);
         templates->addWidget(templates_);
+        renameTemplate_ = button(QStringLiteral("重命名"), theme::Icon::Keyboard, templates->parentWidget(), QStringLiteral("configuration_template_rename"));
+        renameTemplate_->setAccessibleName(QStringLiteral("重命名模板"));
         copyTemplate_ = button(QStringLiteral("复制选中模板"), theme::Icon::Copy, templates->parentWidget(), QStringLiteral("configuration_template_duplicate"));
         removeTemplate_ = button(QStringLiteral("删除模板"), theme::Icon::Trash, templates->parentWidget(), QStringLiteral("configuration_template_remove"));
         applyTemplate_ = button(QStringLiteral("应用到当前图"), theme::Icon::Check, templates->parentWidget(), QStringLiteral("configuration_template_apply"), true);
-        actionRow(templates, copyTemplate_, removeTemplate_, applyTemplate_);
+        actionRow(templates, renameTemplate_, copyTemplate_, removeTemplate_, applyTemplate_);
         connect(saveTemplate_, &QPushButton::clicked, this, [this] { saveCurrentTemplate(); });
+        connect(renameTemplate_, &QPushButton::clicked, this, [this] { renameSelectedTemplate(); });
         connect(copyTemplate_, &QPushButton::clicked, this, [this] { duplicateSelectedTemplate(); });
         connect(removeTemplate_, &QPushButton::clicked, this, [this] { deleteSelectedTemplate(); });
         connect(applyTemplate_, &QPushButton::clicked, this, [this] { applySelectedTemplate(); });
@@ -468,7 +507,7 @@ private:
         const bool hasTemplates = !templateEntries_.isEmpty();
         templateEmpty_->setVisible(!hasTemplates);
         templates_->setVisible(hasTemplates);
-        for (auto* action : {copyTemplate_, removeTemplate_, applyTemplate_})
+        for (auto* action : {renameTemplate_, copyTemplate_, removeTemplate_, applyTemplate_})
             action->setVisible(hasTemplates);
         updateTemplateAvailability();
     }
@@ -487,6 +526,7 @@ private:
         saveTemplate_->setEnabled(writable && !templateName_->text().trimmed().isEmpty());
         const auto* entry = selectedTemplate();
         const bool selected = writable && entry && entry->valid;
+        renameTemplate_->setEnabled(selected);
         copyTemplate_->setEnabled(selected);
         removeTemplate_->setEnabled(writable && entry);
         applyTemplate_->setEnabled(selected && !editor_->documentReadOnly());
@@ -504,6 +544,57 @@ private:
         templateName_->clear();
         refreshTemplates(id);
         showResult(QStringLiteral("已保存模板“%1”。模板不包含素材路径。"), {name});
+    }
+
+    void renameSelectedTemplate() {
+        const auto* entry = selectedTemplate();
+        if (!entry || !entry->valid || !editor_ || editor_->busy()) return;
+        auto* dialog = new QDialog(this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->setObjectName(QStringLiteral("configuration_template_rename_dialog"));
+        dialog->setWindowTitle(localize(QStringLiteral("重命名模板")));
+        dialog->setMinimumWidth(340);
+        auto* layout = new QVBoxLayout(dialog);
+        layout->setContentsMargins(20, 16, 20, 16);
+        layout->setSpacing(12);
+        auto* input = new QLineEdit(entry->name, dialog);
+        input->setObjectName(QStringLiteral("configuration_template_rename_input"));
+        input->setAccessibleName(localize(QStringLiteral("新模板名称")));
+        input->setMaxLength(kTemplateNameLimit);
+        input->selectAll();
+        layout->addWidget(input);
+        auto* error = label({}, dialog, QStringLiteral("configuration_template_rename_error"));
+        error->setProperty("role", QStringLiteral("error"));
+        error->hide();
+        layout->addWidget(error);
+        auto* buttons = new QDialogButtonBox(dialog);
+        auto* save = buttons->addButton(localize(QStringLiteral("保存")), QDialogButtonBox::AcceptRole);
+        save->setObjectName(QStringLiteral("configuration_template_rename_save"));
+        save->setDefault(true);
+        save->setProperty("role", QStringLiteral("primary"));
+        buttons->addButton(localize(QStringLiteral("取消")), QDialogButtonBox::RejectRole);
+        layout->addWidget(buttons);
+        connect(input, &QLineEdit::textChanged, save, [save](const QString& text) {
+            save->setEnabled(!text.trimmed().isEmpty());
+        });
+        connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+        connect(buttons, &QDialogButtonBox::accepted, dialog,
+                [this, dialog, input, error, id = entry->id, previous = entry->name, stored = entry->stored] {
+            const auto name = input->text().trimmed();
+            if (name.isEmpty()) return;
+            if (name == previous) { dialog->accept(); return; }
+            const auto problem = renameStoredTemplate(id, stored, name);
+            refreshTemplates(id);
+            if (!problem.isEmpty()) {
+                setLocalizedText(error, problem);
+                error->show();
+                input->setFocus();
+                return;
+            }
+            dialog->accept();
+            showResult(QStringLiteral("模板已重命名为“%1”。"), {name});
+        });
+        dialog->open();
     }
 
     void duplicateSelectedTemplate() {
@@ -672,6 +763,7 @@ private:
     QListWidget* templates_ = nullptr;
     QLabel* templateEmpty_ = nullptr;
     QPushButton* saveTemplate_ = nullptr;
+    QPushButton* renameTemplate_ = nullptr;
     QPushButton* copyTemplate_ = nullptr;
     QPushButton* applyTemplate_ = nullptr;
     QPushButton* removeTemplate_ = nullptr;
@@ -1336,6 +1428,10 @@ const QHash<QString, QString>& shellTranslations() {
         {QStringLiteral("从当前图创建模板"), QStringLiteral("Save graph as template")},
         {QStringLiteral("还没有命名模板。填写名称并保存当前流程。"), QStringLiteral("No templates yet. Name the current graph and save it here.")},
         {QStringLiteral("复制选中模板"), QStringLiteral("Duplicate template")},
+        {QStringLiteral("重命名"), QStringLiteral("Rename")},
+        {QStringLiteral("重命名模板"), QStringLiteral("Rename template")},
+        {QStringLiteral("模板已更改或移除，请关闭窗口并重新选择。"), QStringLiteral("The template changed or was removed. Close this dialog and select it again.")},
+        {QStringLiteral("模板已重命名为“%1”。"), QStringLiteral("Renamed template to “%1”.")},
         {QStringLiteral("应用到当前图"), QStringLiteral("Apply to graph")},
         {QStringLiteral("删除模板"), QStringLiteral("Delete template")},
         {QStringLiteral("返回任务"), QStringLiteral("Back to tasks")},

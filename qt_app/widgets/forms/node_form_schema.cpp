@@ -26,6 +26,22 @@ FormField choice(const char* key, const char* label, const char* value, const QS
 }
 FormField flag(const char* key,const char* label,bool value=false) {return text(key,label,value,K::boolean);}
 FormField when(FormField f, const char* key, QStringList values) {f.conditionKey=QString::fromUtf8(key);f.conditionValues=std::move(values);return f;}
+
+// Imported audio ranges may store seconds, mm:ss or hh:mm:ss with fractional seconds.
+std::optional<double> audioTimestamp(QString text) {
+    const auto parts = text.replace(',', '.').split(':');
+    if (parts.size() > 3) return std::nullopt;
+    double seconds = 0;
+    for (qsizetype i = 0; i < parts.size(); ++i) {
+        bool ok = false;
+        const double component = i + 1 == parts.size() ? parts[i].toDouble(&ok) : parts[i].toInt(&ok);
+        if (!ok || !std::isfinite(component) || component < 0 || (i > 0 && component >= 60))
+            return std::nullopt;
+        seconds = seconds * 60 + component;
+    }
+    return seconds;
+}
+
 const std::map<T,Fields>& schemas() {
     static const auto result=[] {
         std::map<T,Fields> s;
@@ -45,7 +61,11 @@ const std::map<T,Fields>& schemas() {
         s[T::audioVolume]={num("volume_db","音量增益 (dB)",0,-30,30)};
         s[T::audioCompressor]={num("threshold","阈值 (dB)",-20,-60,0),num("ratio","压缩比",3,1,20),num("attack","启动时间 (ms)",10,0.1,200),num("release","释放时间 (ms)",100,10,1000),num("makeup","补偿增益（倍）",4,1,16),num("knee","软拐点",2.8,1,10)};
         s[T::audioMetadata]={text("cover_path","封面路径","",K::file),flag("remove_cover","移除封面"),text("lyrics_path","歌词路径","",K::file),flag("remove_lyrics","移除歌词")};
-        s[T::extractAudio]=s[T::audioConvert]; s[T::extractAudio][0].defaultValue="copy"; s[T::extractAudio].insert(s[T::extractAudio].begin(),{choice("extract_mode","提取范围","full",{"full","range"}),when(num("start_time","开始时间 (秒)",0,0,86400),"extract_mode",{"range"}),when(num("end_time","结束时间 (秒)",1,0,86400),"extract_mode",{"range"})});
+        s[T::extractAudio]=s[T::audioConvert]; s[T::extractAudio][0].defaultValue="copy";
+        s[T::extractAudio].insert(s[T::extractAudio].begin(), {
+            choice("extract_mode","提取范围","full",{"full","clip"}),
+            when(num("start_time","开始时间 (秒)",0,0,86400),"extract_mode",{"clip"}),
+            when(num("end_time","结束时间 (秒)",1,0,86400),"extract_mode",{"clip"})});
         s[T::concatMedia]={choice("mode","合并模式","copy",{"copy","reencode"}),choice("order_mode","文件顺序","index",{"index","manual"}),when(text("manual_order","手动编号顺序（逗号分隔）"),"order_mode",{"manual"})};
         s[T::imageToVideo]={num("framerate","序列帧率",30,1,60),choice("order_mode","图片顺序","index",{"index","manual"}),when(text("manual_order","手动编号顺序（逗号分隔）"),"order_mode",{"manual"}),choice("output_format","视频格式","mp4",{"mp4","mkv","avi","webm"}),choice("video_codec","视频编码器","h264",{"h264","h265","vp9"})};
         s[T::imageCrop]=crop; s[T::videoCrop]=crop;
@@ -124,7 +144,16 @@ J NodeFormSchema::value(const model::PipelineNode& node,const FormField& field) 
         if(node.params.contains("values") && node.params["values"].is_object()) {const auto key=field.key.substr(7); if(node.params["values"].contains(key))return node.params["values"][key];}
         return field.defaultValue;
     }
-    const auto it=node.params.find(field.key); return it==node.params.end()?field.defaultValue:*it;
+    const auto it=node.params.find(field.key);
+    if (it == node.params.end()) return field.defaultValue;
+    if (node.type == T::extractAudio && it->is_string()) {
+        // Read older Qt documents without changing the graph or the frame node's range mode.
+        if (field.key == "extract_mode" && *it == "range") return "clip";
+        if (field.key == "start_time" || field.key == "end_time") {
+            if (const auto seconds = audioTimestamp(jsonDisplayText(*it))) return *seconds;
+        }
+    }
+    return *it;
 }
 QString jsonDisplayText(const J& value) {return value.is_string()?QString::fromStdString(value.get<std::string>()):QString::fromStdString(value.dump());}
 QString NodeFormSchema::validate(const FormField& f,const J& value) {

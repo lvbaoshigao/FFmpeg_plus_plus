@@ -91,11 +91,13 @@ const QList<ShellShortcutDefinition>& shellShortcutDefinitions() {
         add(1, "task_queue_pause", "暂停或继续队列", "Ctrl+P");
         add(1, "queue_stop_all", "停止所有任务", "Ctrl+Shift+X");
         add(1, "task_queue_start_selected", "开始所选", "Ctrl+Return");
+        add(1, "task_queue_details", "任务详情", "Ctrl+D");
         add(1, "task_queue_retry", "重试所选", "Ctrl+R");
         add(1, "task_queue_open_output", "打开输出目录", "Ctrl+O");
         add(1, "task_queue_clear_all", "清空队列");
         add(2, "configuration_open", "打开配置…", "Ctrl+O");
         add(2, "configuration_import", "导入 FPPX…", "Ctrl+Shift+I");
+        add(2, "configuration_template_rename", "重命名模板", "F2");
         add(2, "configuration_template_duplicate", "复制选中模板", "Ctrl+D");
         add(2, "configuration_template_apply", "应用到当前图", "Ctrl+Return");
         add(2, "configuration_restore_draft", "恢复上次草稿", "Ctrl+Shift+R");
@@ -122,6 +124,7 @@ const QList<ShellShortcutDefinition>& shellShortcutDefinitions() {
         add(editorShortcutScope, "editor_action_hide_window", "隐藏编辑器窗口", "Ctrl+W");
         add(editorShortcutScope, "editor_action_enqueue", "加入任务队列", "Ctrl+Return");
         add(editorShortcutScope, "editor_action_validate_graph", "校验流程", "F6");
+        add(editorShortcutScope, "editor_action_go_to_source", "定位源节点", "Ctrl+Home");
         add(editorShortcutScope, "editor_action_zoom_in", "放大画布", "Ctrl+=");
         add(editorShortcutScope, "editor_action_zoom_out", "缩小画布", "Ctrl+-");
         add(editorShortcutScope, "editor_action_toggle_grid", "显示网格", "Ctrl+G");

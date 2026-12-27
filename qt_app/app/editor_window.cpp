@@ -393,6 +393,11 @@ void EditorWindow::createMenus() {
     auto* viewMenu = menuBar()->addMenu(QStringLiteral("视图(&V)"));
     viewMenu->setObjectName(QStringLiteral("menu_view"));
     viewMenu->addAction(commandActions_.value(QStringLiteral("fit")));
+    auto* goToSource = addWindowAction(QStringLiteral("定位源节点"), QStringLiteral("editor_action_go_to_source"));
+    connect(goToSource, &QAction::triggered, this, [this] {
+        if (activeEditor_) activeEditor_->goToSource();
+    });
+    viewMenu->addAction(goToSource);
     viewMenu->addAction(findChild<QAction*>(QStringLiteral("editor_action_zoom_in")));
     viewMenu->addAction(findChild<QAction*>(QStringLiteral("editor_action_zoom_out")));
     viewMenu->addAction(QStringLiteral("重置缩放"), this, [this] {

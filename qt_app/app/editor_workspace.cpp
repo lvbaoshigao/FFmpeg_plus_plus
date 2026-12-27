@@ -106,6 +106,7 @@ EditorWorkspace::EditorWorkspace(QWidget* parent, std::shared_ptr<backend::CAbiB
         if (!enabled) QToolTip::hideText();
     });
     connect(&commands_, &commands::GraphCommandStack::graphChanged, this, &EditorWorkspace::syncGraph);
+    connect(this, &EditorWorkspace::documentIdentityChanged, this, [this] { sourceAnchorIndex_ = 0; });
     connect(&commands_, &commands::GraphCommandStack::selectionChanged, this, &EditorWorkspace::syncSelection);
     connect(&commands_, &commands::GraphCommandStack::fitRequested, canvas_, &canvas::CanvasView::fitToContent);
     connect(canvas_, &canvas::CanvasView::selectionChanged, &commands_, &commands::GraphCommandStack::setSelection);
@@ -217,6 +218,19 @@ void EditorWorkspace::syncSelection() {
     commands_.action("delete")->setEnabled(!documentReadOnly() &&
                                            (!canvas_->selectedConnection().isEmpty() || !commands_.selection().isEmpty()));
     if(!propertyCommit_) properties_->setSelectedNodeIds(commands_.selection().values());
+}
+void EditorWorkspace::goToSource() {
+    std::vector<QString> sources;
+    for (const auto& node : commands_.graph().nodes) {
+        if (node.type == model::PipelineStepType::start && !node.isGate()) sources.push_back(qs(node.id));
+    }
+    if (sources.empty()) {
+        emit message(localize(QStringLiteral("没有源文件节点")));
+        return;
+    }
+    const auto& id = sources[sourceAnchorIndex_++ % sources.size()];
+    canvas_->centerOn(canvas_->nodeRect(id).center());
+    commands_.setSelection({id});
 }
 bool EditorWorkspace::createNode(const QString& type,const QVariantMap& params,QPointF p) {
     if (documentReadOnly()) { emit message(tr("只读文档不能编辑")); return false; }

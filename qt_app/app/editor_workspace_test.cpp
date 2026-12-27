@@ -3,6 +3,8 @@
 #include "editor_window.h"
 #include "editor_workspace.h"
 #include "editor_preferences.h"
+#include "general_settings.h"
+#include "shell_shortcuts.h"
 #include "project_media.h"
 #include <QFileDialog>
 #include <QJsonDocument>
@@ -96,6 +98,84 @@ private slots:
         nav->setCurrentRow(rowForRoute(nav, 1));
         nav->setCurrentRow(rowForRoute(nav, 4));
         QCOMPARE(e->canvas()->viewport().offset,viewport.offset);QCOMPARE(e->canvas()->zoom(),viewport.scale);
+    }
+    void goToSourceCyclesPerTabWithoutEditing() {
+        app::MainWindow w;
+        QVERIFY(showEditor(w));
+        auto* host = w.editorWindow();
+        QVERIFY(QTest::qWaitForWindowActive(host));
+        auto* action = host->findChild<QAction*>("editor_action_go_to_source");
+        auto* menu = host->findChild<QMenu*>("menu_view");
+        QVERIFY(action && menu && menu->actions().contains(action));
+        QCOMPARE(action->shortcut(), QKeySequence("Ctrl+Home"));
+        auto* first = host->activeEditor();
+        auto* stack = first->commands();
+        auto* canvas = first->canvas();
+        const auto addSources = [](auto& graph) {
+            graph.nodes.emplace_back("gate", model::PipelineStepType::start, model::Json::object(), 450, 20, "const1");
+            graph.nodes.emplace_back("another", model::PipelineStepType::start, model::Json::object(), -4000, 3200);
+        };
+        QVERIFY(stack->edit(addSources));
+        QVERIFY(first->createNode("audioVolume", {}, {400, 320}));
+        QVERIFY(stack->undo());
+        const auto before = stack->graph().toJson();
+        stack->selectAll();
+        canvas->setViewport({{0, 0}, 1.25});
+        canvas->setFocus();
+        QTRY_VERIFY(canvas->hasFocus());
+        QTest::keyClick(canvas, Qt::Key_Home, Qt::ControlModifier);
+        QCOMPARE(stack->selection(), QSet<QString>{"start"});
+        QCOMPARE(canvas->visibleWorldRect().center(), canvas->nodeRect("start").center());
+
+        auto* second = host->createDocumentTab();
+        QVERIFY(second->commands()->edit(addSources));
+        action->trigger();
+        QCOMPARE(second->commands()->selection(), QSet<QString>{"start"});
+        host->activateEditor(first);
+        action->trigger();
+        QCOMPARE(stack->selection(), QSet<QString>{"another"});
+        QCOMPARE(canvas->selection(), stack->selection());
+        QCOMPARE(canvas->visibleWorldRect().center(), canvas->nodeRect("another").center());
+        QCOMPARE(canvas->zoom(), 1.25);
+        QCOMPARE(second->commands()->selection(), QSet<QString>{"start"});
+
+        QVERIFY(app::writeShellShortcuts({{action->objectName(), {QKeySequence("F9")}}}));
+        QCOMPARE(action->shortcut(), QKeySequence("F9"));
+        canvas->setFocus();
+        QTRY_VERIFY(canvas->hasFocus());
+        QTest::keyClick(canvas, Qt::Key_Home, Qt::ControlModifier);
+        QCOMPARE(stack->selection(), QSet<QString>{"another"});
+        QTest::keyClick(canvas, Qt::Key_F9);
+        QCOMPARE(stack->selection(), QSet<QString>{"start"});
+        QCOMPARE(stack->graph().toJson(), before);
+        QCOMPARE(stack->undoCount(), 1);
+        QCOMPARE(stack->redoCount(), 1);
+        QVERIFY(first->dirty());
+
+        first->newDocument();
+        QVERIFY(stack->edit(addSources));
+        action->trigger();
+        QCOMPARE(stack->selection(), QSet<QString>{"start"});
+        QVERIFY(stack->undo());
+        action->trigger();
+        QVERIFY(!first->dirty());
+        QCOMPARE(stack->redoCount(), 1);
+    }
+    void goToSourceWithoutSourcesPreservesViewAndSelection() {
+        app::EditorWorkspace editor;
+        auto* stack = editor.commands();
+        QVERIFY(stack->edit([](auto& graph) { graph.nodes.front().gateType = "const1"; }));
+        stack->setSelection({"output"});
+        auto* canvas = editor.canvas();
+        canvas->setViewport({{115, -60}, 1.5});
+        const auto view = canvas->visibleWorldRect();
+        QSignalSpy messages(&editor, &app::EditorWorkspace::message);
+        editor.goToSource();
+        QCOMPARE(messages.size(), 1);
+        QCOMPARE(messages.first().first().toString(), app::localize(QStringLiteral("没有源文件节点")));
+        QCOMPARE(canvas->visibleWorldRect(), view);
+        QCOMPARE(stack->selection(), QSet<QString>{"output"});
+        QCOMPARE(stack->undoCount(), 1);
     }
     void mimeDropUsesWorldCoordinates(){
         app::MainWindow w;

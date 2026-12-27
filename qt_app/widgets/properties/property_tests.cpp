@@ -123,6 +123,34 @@ private slots:
             QVERIFY(panel.findChild<QLabel*>("context_validation_hint")->text().isEmpty());
         }
     }
+    void importedAudioRangeShowsTheSelectedClipWithoutEditing() {
+        PipelineGraph graph({PipelineNode("audio", PipelineStepType::extractAudio,
+            {{"extract_mode", "range"}, {"start_time", "00:01:02,25"}, {"end_time", "1:07.5"}})});
+        const auto initial = graph.toJson();
+        PropertyPanel panel;
+        panel.setGraph(&graph);
+        panel.setSelectedNodeIds({"audio"});
+        auto* mode = panel.findChild<QComboBox*>("field_extract_mode");
+        auto* start = panel.findChild<QLineEdit*>("field_start_time");
+        auto* end = panel.findChild<QLineEdit*>("field_end_time");
+        auto* error = panel.findChild<QLabel*>("error_end_time");
+        QVERIFY(mode && start && end && error);
+        QCOMPARE(mode->currentData().toString(), QString("clip"));
+        QCOMPARE(mode->findData("range"), -1);
+        QCOMPARE(start->text(), QString("62.25"));
+        QCOMPARE(end->text(), QString("67.5"));
+        QVERIFY(error->text().isEmpty());
+        QCOMPARE(graph.toJson(), initial);
+        end->setText("00:60:00");
+        QVERIFY(!error->text().isEmpty());
+        end->setText("00:01:01");
+        QVERIFY(error->text().contains("大于"));
+        end->setText("00:01:08.750");
+        QVERIFY(error->text().isEmpty());
+        QCOMPARE(graph.nodes.front().params.at("extract_mode"), Json("clip"));
+        QCOMPARE(graph.nodes.front().params.at("end_time"), Json(68.75));
+        QCOMPARE(graph.nodes.front().params.at("start_time"), Json("00:01:02,25"));
+    }
     void sourceTimeContext() {
         PipelineGraph graph({PipelineNode("clip",PipelineStepType::clip), PipelineNode("frame",PipelineStepType::frame),
                              PipelineNode("audio",PipelineStepType::extractAudio,{{"extract_mode","range"}})});

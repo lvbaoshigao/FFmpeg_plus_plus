@@ -45,6 +45,7 @@ public:
     bool createNode(const QString&, const QVariantMap&, QPointF);
     bool connectPorts(const canvas::PortHit&, const canvas::PortHit&);
     bool createBlock(model::LogicBlockType);
+    void goToSource();
     QString designProbe() const;
     [[nodiscard]] QString probePort(const canvas::PortHit& port) const;
     [[nodiscard]] QStringList taskValidationErrors() const;
@@ -117,6 +118,7 @@ private:
     quint64 catalogGeneration_ = 0;
     bool initializing_ = true;
     bool fitOnShow_ = true;
+    std::size_t sourceAnchorIndex_ = 0;
     std::shared_ptr<RuntimeRequestContext> sourceProbe_;
     quint64 sourceGeneration_ = 0;
     std::string sourceContext_;

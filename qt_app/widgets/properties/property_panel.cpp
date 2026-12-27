@@ -22,6 +22,7 @@ namespace ffmpegpp::widgets {
 namespace {
 using J=model::Json;
 QString optionLabel(const QString& option) {
+    if (option == "clip") return QStringLiteral("截取片段");
     static const std::map<QString,QString> labels{{"keep","保持原样"},{"suffix","添加后缀"},{"custom","自定义"},{"video","视频"},{"audio","音频"},{"image","图片"},{"external","外挂字幕"},{"embedded","内嵌字幕"},{"index","按编号"},{"manual","手动"},{"copy","流复制"},{"reencode","重新编码"},{"full","完整"},{"range","范围"},{"single","单帧"},{"all","全部"},{"none","不启用"},{"light","轻度"},{"balanced","均衡"},{"strong","强力"},{"brightness","亮度"},{"contrast","对比度"},{"saturation","饱和度"},{"gamma","伽马"},{"hue","色相"},{"vignette","暗角"},{"denoise","降噪"},{"sharpen","锐化"},{"grayscale","黑白"}};
     const auto i=labels.find(option);return i==labels.end()?option:i->second;
 }
@@ -59,6 +60,8 @@ QString sectionLabel(ParameterSection section) {
 }
 
 QString fieldHelp(const FormField& field) {
+    if (field.conditionKey == "extract_mode" && field.conditionValues.contains("clip"))
+        return QStringLiteral("输入秒数或时:分:秒.毫秒");
     if (field.key == "node_name") return QStringLiteral("留空使用默认节点名称");
     if (field.key == "node_color") return QStringLiteral("留空使用节点默认颜色");
     if (field.key == "manual_order") return QStringLiteral("按顺序输入容器编号，使用英文逗号分隔，例如 42,2,7");
@@ -393,7 +396,14 @@ void PropertyPanel::writeField(const FormField& field,const J& value) {
         if(node->type==model::PipelineStepType::unknown)continue;
         if(field.key=="media_type")node->setGenericMediaType(*model::mediaTypeFromName(value.get<std::string>()));
         else if(field.key.starts_with("values/")){const auto p=pluginDefinitions_.find(node->id);if(p!=pluginDefinitions_.end()&&p->second.editable){if(!node->params.contains("values")||!node->params["values"].is_object())node->params["values"]=J::object();node->params["values"][field.key.substr(7)]=value;}}
-        else {node->params[field.key]=value;if(field.key=="naming_mode"&&value=="suffix"&&!node->params.contains("naming_value"))node->params["naming_value"]="_processed";}
+        else {
+            node->params[field.key]=value;
+            if (node->type == model::PipelineStepType::extractAudio && (field.key == "start_time" || field.key == "end_time")) {
+                node->params[field.key] = NodeFormSchema::value(*node, field);
+                if (node->params.value("extract_mode", J()) == "range") node->params["extract_mode"] = "clip";
+            }
+            if(field.key=="naming_mode"&&value=="suffix"&&!node->params.contains("naming_value"))node->params["naming_value"]="_processed";
+        }
     }
     updateOutputPreview(nodes);updateValidation();emit parametersChanged(ids);
     if(field.kind==FieldKind::choice||field.kind==FieldKind::boolean)QTimer::singleShot(0,this,[this,generation]{if(generation==generation_)rebuild();});

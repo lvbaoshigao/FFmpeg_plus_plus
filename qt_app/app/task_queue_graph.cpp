@@ -1,4 +1,5 @@
 #include "task_queue.h"
+#include "task_queue_worker.h"
 #include "editor_workspace.h"
 #include "logic.hpp"
 #include "persistence.h"
@@ -120,10 +121,10 @@ Type effectiveType(const Node& n) {
     switch (n.type) {
     case Type::mediaConvert: return *media == model::MediaType::video ? Type::avProcess : *media == model::MediaType::audio ? Type::audioConvert : Type::imageConvert;
     case Type::mediaCrop: return *media == model::MediaType::image ? Type::imageCrop : Type::videoCrop;
-    case Type::mediaScale: if (*media == model::MediaType::image) return Type::imageScale; break;
-    case Type::mediaRotate: if (*media == model::MediaType::image) return Type::imageRotate; break;
-    case Type::mediaColor: if (*media == model::MediaType::image) return Type::imageAdjust; break;
-    case Type::mediaSharpen: if (*media == model::MediaType::image) return Type::imageSharpen; break;
+    case Type::mediaScale: return *media == model::MediaType::video ? Type::videoGeometry : Type::imageScale;
+    case Type::mediaRotate: return *media == model::MediaType::video ? Type::videoGeometry : Type::imageRotate;
+    case Type::mediaColor: return *media == model::MediaType::video ? Type::videoFilter : Type::imageAdjust;
+    case Type::mediaSharpen: return *media == model::MediaType::video ? Type::videoFilter : Type::imageSharpen;
     case Type::mediaOverlay: return *media == model::MediaType::image ? Type::unknown : Type::videoOverlay;
     default: break;
     }
@@ -151,23 +152,47 @@ QString geometryFilter(const Json& p) {
     else if (rotate != "none") throw std::runtime_error("旋转模式不支持");
     return filters.isEmpty() ? "null" : filters.join(',');
 }
-QString colorFilter(const Json& p) {
+QString colorFilter(const Json& p, bool legacy = false) {
     const auto presets = p.value("presets",Json::array());
     if (!presets.is_array()) throw std::runtime_error("presets 必须为数组");
-    QStringList filters;
+    // The document stores a selection, not a sequence of filters. Apply each
+    // preset once in the same order as the mobile and Flutter executors.
+    std::set<std::string> enabled;
     for (const auto& item : presets) {
         if (!item.is_string()) throw std::runtime_error("滤镜预设无效");
-        const auto s = item.get<std::string>();
-        if (s == "brightness") filters << "eq=brightness=" + f(num(p,"eq_brightness",0,-1,1));
-        else if (s == "contrast") filters << "eq=contrast=" + f(num(p,"eq_contrast",1,0,3));
-        else if (s == "saturation") filters << "eq=saturation=" + f(num(p,"eq_saturation",1,0,3));
-        else if (s == "gamma") filters << "eq=gamma=" + f(num(p,"eq_gamma",1,.1,10));
-        else if (s == "hue") filters << "hue=h=" + f(num(p,"hue_degrees",0,-180,180));
-        else if (s == "vignette") filters << "vignette=angle=" + f(num(p,"vignette_angle",.62831853,0,3.14159265));
-        else if (s == "denoise") { const auto v = f(num(p,"denoise_strength",6,0,30)); filters << "hqdn3d=luma_spatial="+v+":chroma_spatial="+v; }
-        else if (s == "sharpen") filters << "unsharp=luma_msize_x=5:luma_msize_y=5:luma_amount="+f(num(p,"unsharp_amount",1,0,5));
-        else if (s == "grayscale") filters << "hue=s=0";
-        else throw std::runtime_error("未知视频滤镜预设: " + s);
+        enabled.insert(item.get<std::string>());
+    }
+    QStringList filters;
+    std::map<std::string, QString> previous;
+    const auto emitFilter = [&](const char* preset, const QString& filter) {
+        if (legacy) previous.emplace(preset, filter);
+        else filters << filter;
+    };
+    const auto adjustment = [&](const char* preset, const char* key, double fallback, double low, double high,
+                                double neutral, int precision, const QString& prefix) {
+        if (!enabled.erase(preset)) return;
+        const auto value = num(p, key, fallback, low, high);
+        if (legacy || value != neutral)
+            emitFilter(preset, prefix + (legacy ? f(value) : QString::number(value, 'f', precision)));
+    };
+    adjustment("brightness", "eq_brightness", 0, -1, 1, 0, 3, "eq=brightness=");
+    adjustment("contrast", "eq_contrast", 1, 0, legacy ? 3 : 4, 1, 3, "eq=contrast=");
+    adjustment("saturation", "eq_saturation", 1, 0, 3, 1, 3, "eq=saturation=");
+    adjustment("gamma", "eq_gamma", 1, .1, 10, 1, 3, "eq=gamma=");
+    adjustment("hue", "hue_degrees", 0, -180, 180, 0, 1, "hue=h=");
+    adjustment("vignette", "vignette_angle", .62831853, 0, 3.14159265, 0, 4, "vignette=angle=");
+    if (enabled.erase("denoise")) {
+        const auto amount = num(p, "denoise_strength", 6, 0, 30);
+        const auto strength = legacy ? f(amount) : QString::number(amount, 'f', 2);
+        emitFilter("denoise", "hqdn3d=luma_spatial=" + strength + ":chroma_spatial=" + strength);
+    }
+    adjustment("sharpen", "unsharp_amount", 1, 0, 5, 0, 3, "unsharp=luma_msize_x=5:luma_msize_y=5:luma_amount=");
+    if (enabled.erase("grayscale")) emitFilter("grayscale", "hue=s=0");
+    if (!enabled.empty()) throw std::runtime_error("未知视频滤镜预设: " + *enabled.begin());
+    if (legacy) {
+        // Older pending tasks kept duplicate entries, neutral values and the
+        // original selection order. Only reconstruct them when loading history.
+        for (const auto& item : presets) filters << previous.at(item.get_ref<const std::string&>());
     }
     return filters.isEmpty() ? "null" : filters.join(',');
 }
@@ -213,7 +238,7 @@ TaskStep makeStep(const Node& n, const QString& input, const QString& output) {
         if (str(p,"sample_rate","keep") != "keep") o["sample_rate"] = num(p,"sample_rate",44100,1,768000);
         if (type == Type::extractAudio) {
             const auto mode = str(p,"extract_mode","full");
-            if (mode == "range" || mode == "clip") {
+            if (mode == "clip") {
                 const auto start = num(p,"start_time",0,0);
                 if (!p.contains("end_time")) throw std::runtime_error("提取范围需要结束时间");
                 const auto end = num(p,"end_time",0,0);
@@ -309,6 +334,21 @@ TaskStep makeStep(const Node& n, const QString& input, const QString& output) {
 }
 } // namespace
 
+bool task_detail::rebuildLegacyVideoFilters(TaskPlan& plan) {
+    std::map<QString, TaskStep*> steps;
+    for (auto& step : plan.steps) steps.emplace(step.nodeId, &step);
+    bool changed = false;
+    for (const auto& node : plan.sourceGraph.at("nodes")) {
+        if (node.at("type") != "videoFilter") continue;
+        const auto match = steps.find(QString::fromStdString(node.at("id").get<std::string>()));
+        if (match == steps.end()) continue;
+        const auto filter = colorFilter(node.at("params"), true);
+        match->second->params.at("options").at("vf_filters") = Json::array({filter.toStdString()});
+        changed = true;
+    }
+    return changed;
+}
+
 widgets::SourceMediaMetadata taskOutputMetadata(const Node& node, widgets::SourceMediaMetadata input) {
     if (node.type == Type::start) {
         widgets::SourceMediaMetadata source;
@@ -382,7 +422,7 @@ TaskCompileResult compileTaskGraph(const model::PipelineGraph& graph, const QStr
         if (n.type == Type::unknown || n.type == Type::plugin) fail(QStringLiteral("当前 Qt 消费者不支持节点：%1 (%2)").arg(QString::fromStdString(model::pipelineTypeName(n.type)),QString::fromStdString(n.id)));
         if (!n.extraFields.empty()) fail(QStringLiteral("节点 %1 含未知扩展字段，不能安全执行").arg(QString::fromStdString(n.id)));
         const auto fields = widgets::NodeFormSchema::fields(n);
-        for (const auto& [key, value] : n.params.items()) {
+        for (auto&& [key, value] : n.params.items()) {
             const bool appearance = key == "node_name" || key == "node_color";
             const bool sourceData = n.type == Type::start &&
                 (key == "source_path" || key == "filepath" || key == "filename" || key == "file_media_type" || key == "source_metadata");
@@ -392,6 +432,11 @@ TaskCompileResult compileTaskGraph(const model::PipelineGraph& graph, const QStr
             if (sourceData && (key == "source_metadata" ? !value.is_object() : !value.is_string()))
                 fail(QStringLiteral("源节点参数类型无效：%1").arg(QString::fromStdString(key)));
             if (field != fields.end()) {
+                if (n.type == Type::extractAudio) {
+                    // Use the editor's interpretation of imported time strings and legacy modes.
+                    if (!activeTaskField(n, *field, fields, {})) continue;
+                    value = widgets::NodeFormSchema::value(n, *field);
+                }
                 const bool legacyTrim = n.type == Type::audioSilenceTrim && key == "mode" && (value == "leading" || value == "trailing");
                 if (legacyTrim) continue;
                 const auto error = widgets::NodeFormSchema::validate(*field, value);

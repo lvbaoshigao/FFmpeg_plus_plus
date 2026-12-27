@@ -23,8 +23,11 @@ The `qt-ui-port` branch uses Qt 6 Widgets and C++20 with the C++17 backend throu
 3. For a linear workflow, use **More actions → Quick configuration** on the card. Choose **Save media plan and queue** to submit the current source. **Save as template** only saves a reusable configuration. In the node editor, choose **Validate flow** and check output paths before adding the job to the queue.
 4. Click Play on a card to start one job, or start the selected workflows or all eligible workflows from Tasks. To queue jobs for later, use **More actions → Add to queue** or **Edit → Add all to queue** (`Ctrl+Shift+A`). If the app skips a source, check the reason and save edits, resolve pending drafts, or recheck the source file as needed.
 
+Generic video nodes support scaling, flipping, rotation, color correction, sharpening and denoising. Audio extraction accepts time ranges from both Flutter and older Qt workflows.
+
 ## Queue controls
 
+- **Task details** — Double-click a job or select one and press Ctrl+D to follow its steps, paths, output size, timestamps and errors. Changing the queue filter keeps the same job open.
 - **Start all** (`Ctrl+Shift+S`) runs all eligible waiting jobs, including those outside the paused batch. After filtering, **Start selected** runs only the visible, eligible jobs in your selection.
 - **Pause all** stops the queue from starting new jobs. Running FFmpeg steps finish first. Jobs then wait with their progress and intermediate files intact. Jobs on their final step finish and save their output. **Resume queue** continues only the paused batch. The start button on the Tasks page also changes to pause or resume as the queue runs.
 - **Stop all** (`Ctrl+Shift+X`) cancels waiting jobs and requests cancellation of running jobs. You can cancel, retry, or remove individual jobs. Select a completed job to open its output file or folder.
@@ -35,9 +38,9 @@ The executor rejects multi-source containers, logic gates and blocks, control co
 
 ## Editing and recovery
 
-The node editor opens in a separate window with multiple tabs. Open the node library or properties panel from View to dock, float, or close it. A single click previews a library item. A double click or drag adds it to the canvas. The canvas supports copy, paste, undo, redo, select all, and delete. Text inputs retain their own editing shortcuts.
+The node editor opens in a separate window with multiple tabs. Press Ctrl+Home to cycle through the sources in the current tab without changing zoom. Open the node library or properties panel from View to dock, float, or close it. A single click previews a library item. A double click or drag adds it to the canvas. The canvas supports copy, paste, undo, redo, select all, and delete. Text inputs retain their own editing shortcuts.
 
-Save standalone graphs as JSON or exchange FPPX files with optional AES-128/256 encryption through the shared backend. Reopening the same document lets you recover a separate automatic draft. Use the Configurations page to manage templates without source paths, open recent documents, or import FPPX files. AI and MCP are optional. Local editing and processing work offline.
+Save standalone graphs as JSON or exchange FPPX files with optional AES-128/256 encryption through the shared backend. Reopening the same document lets you recover a separate automatic draft. Use the Configurations page to manage templates without source paths, open recent documents, or import FPPX files. Select a template and press F2 to rename it in place. AI and MCP are optional. Local editing and processing work offline.
 
 ## Plugins and sources
 

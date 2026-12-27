@@ -17,8 +17,8 @@
 | 任务 | Ctrl+O、Ctrl+F、Ctrl+A、Ctrl+I | 导入媒体、搜索、全选或取消全选、反选。反选包括筛选隐藏项 |
 | 任务 | Delete、Ctrl+Shift+Delete、Ctrl+Shift+A | 确认移除所选、确认移除全部、将已解析素材加入队列 |
 | 队列 | Ctrl+F、Ctrl+Shift+S、Ctrl+P、Ctrl+Shift+X | 搜索、启动所有、暂停或继续、全部停止 |
-| 队列 | Ctrl+Enter、Ctrl+R、Ctrl+O | 开始所选、重试所选、打开输出目录 |
-| 配置库 | Ctrl+O、Ctrl+Shift+I、Ctrl+D、Ctrl+Enter、Ctrl+Shift+R | 打开、导入 FPPX、复制模板、应用、恢复草稿 |
+| 队列 | Ctrl+Enter、Ctrl+R、Ctrl+O、Ctrl+D | 开始所选、重试所选、打开输出目录、查看单项任务详情 |
+| 配置库 | Ctrl+O、Ctrl+Shift+I、F2、Ctrl+D、Ctrl+Enter、Ctrl+Shift+R | 打开、导入 FPPX、重命名模板、复制模板、应用、恢复草稿 |
 | 快速配置 | Ctrl+S、Ctrl+Enter、Ctrl+O、Ctrl+Shift+E、Ctrl+Z、Ctrl+Shift+Z | 保存为模板、应用、导入、导出、撤销应用、重做 |
 | 插件 | Ctrl+F、F5、Ctrl+L、Ctrl+M | 搜索、刷新、本地插件、插件市场 |
 | 日志 | Ctrl+F、Ctrl+逗号 | 搜索、打开诊断与存储设置 |
@@ -36,6 +36,7 @@
 | Ctrl+A、Ctrl+Shift+A、Delete | 全选、取消选择、删除 |
 | Ctrl+C、Ctrl+V、Ctrl+D | 复制、粘贴、创建副本 |
 | Ctrl+Z、Ctrl+Shift+Z 或 Ctrl+Y | 撤销、重做 |
+| Ctrl+Home | 依次定位当前标签页的源节点，保持缩放比例 |
 | Ctrl+0、Ctrl+=、Ctrl+-、Ctrl+G、Ctrl+M、F11 | 适应画布、放大、缩小、切换网格、小地图、全屏 |
 | Alt+方向键、Alt+Shift+H、Alt+Shift+V、Ctrl+L | 向对应边缘对齐、水平分布、垂直分布、自动布局 |
 
