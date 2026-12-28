@@ -16,7 +16,6 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -25,6 +24,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -103,12 +103,14 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
     val style = LocalStyle.current
     val capabilities = backdropCapabilities(Build.VERSION.SDK_INT, hardwareAccelerated)
     val useGlass = style == Appearance.Glass && capabilities.blur
-    val useDock = main && useGlass
+    val recordPage = useGlass && (main || app.route == "detail" || app.route == "logs")
     val source = if (useGlass) rememberWorkspaceSource(capabilities) else null
     // The dock is a sibling of this second layer. It refracts scrolling cards
     // without recording its own lens or feeding it back into the cards.
-    val dockSource = if (useDock) rememberWorkspaceSource(capabilities) else null
+    val dockSource = if (recordPage) rememberWorkspaceSource(capabilities) else null
     val motionDisabled = LocalMotionDisabled.current
+    val view = LocalView.current
+    val menuHost = remember(view) { FloatingMenuHost(view) }
     var backProgress by remember { mutableFloatStateOf(0f) }
     var predictiveBackCommitted by remember { mutableStateOf(false) }
     // Hold the gesture transform on this saveable identity until its AnimatedContent exit disposes.
@@ -155,6 +157,7 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
         LocalLayoutDirection provides direction,
         LocalMotionDisabled provides motionDisabled,
         LocalGlassBackdrop provides source,
+        LocalFloatingMenuHost provides menuHost,
     ) {
         UpdatePrompt(app)
         BoxWithConstraints(Modifier.fillMaxSize().background(colors.background)) {
@@ -172,8 +175,7 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
             val size = when {
                 !labels -> 72.dp
                 rail -> with(density) { (64.sp.toDp() + 24.dp).coerceIn(88.dp, 132.dp) }
-                style == Appearance.Glass -> with(density) { 72.dp + 16.sp.toDp().coerceAtLeast(16.dp) }
-                else -> with(density) { 68.dp + 16.sp.toDp().coerceAtLeast(16.dp) }
+                else -> with(density) { 72.dp + 16.sp.toDp().coerceAtLeast(16.dp) }
             }
             // Only user drags affect the bottom dock. Programmatic scrolling does not hide navigation.
             val autoHide = main && !rail && settings.optBoolean("navAutoHide")
@@ -192,16 +194,16 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
             val dockVisible by animateFloatAsState(if (hidden) 0f else 1f,
                 if (motionDisabled) snap() else tween(180), label = "dock visibility")
             val safe = WindowInsets.safeDrawing
-            val floating = main && !rail && style == Appearance.Glass
+            val floating = main && !rail
             val pageInsets = if (floating) safe.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
                 .union(WindowInsets.ime) else safe
             val gestureArea = safe.exclude(WindowInsets.ime).asPaddingValues().calculateBottomPadding()
             // IME space is already removed from the viewport. The remaining bottom
             // inset follows the last item, staying fixed while the dock animates.
             val clearance = if (floating) size + gestureArea else 0.dp
+            val modal = if (menuHost.menu?.open == true) Modifier.semantics { hideFromAccessibility() } else Modifier
             val inset = when {
-                !main || floating -> PaddingValues(0.dp)
-                !rail -> PaddingValues(bottom = size)
+                !rail -> PaddingValues(0.dp)
                 endRail -> PaddingValues(end = size)
                 else -> PaddingValues(start = size)
             }
@@ -209,7 +211,7 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
                 val targetPage = WorkspacePageState(app.route, if (app.route in mainPages) "" else app.activeId)
                 AnimatedContent(
                     targetState = targetPage,
-                    modifier = Modifier.fillMaxSize().windowInsetsPadding(pageInsets).padding(inset)
+                    modifier = Modifier.fillMaxSize().then(modal).windowInsetsPadding(pageInsets).padding(inset)
                         .then(if (autoHide) Modifier.nestedScroll(scroll) else Modifier),
                     transitionSpec = {
                         if (!shouldAnimateRouteTransition(initialState, targetState, motionDisabled)) EnterTransition.None togetherWith ExitTransition.None
@@ -252,12 +254,11 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
                 val bounds = when {
                     rail && style == Appearance.Glass -> Modifier.width(size).wrapContentHeight()
                     rail -> Modifier.width(size).fillMaxHeight()
-                    floating -> Modifier.widthIn(max = (destinations.size * 74 + 40).dp).fillMaxWidth().height(size)
-                    else -> Modifier.fillMaxWidth().height(size)
+                    else -> Modifier.widthIn(max = (destinations.size * 74 + 40).dp).fillMaxWidth().height(size)
                 }
                 // Without hardware blur, moving text can be read through the dock. Fade the
                 // last few rows towards the window edge without intercepting gestures.
-                if (floating && dockSource == null) {
+                if (floating && style == Appearance.Glass && dockSource == null) {
                     val tint = colors.background
                     Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(size + gestureArea + 16.dp)
                         .offset { IntOffset(0, ((size + gestureArea + 16.dp) * (1f - dockVisible)).roundToPx()) }
@@ -266,9 +267,10 @@ internal fun Workspace(app: MobileApp, hardwareAccelerated: Boolean = LocalView.
                             .84f to tint.copy(alpha = .82f), 1f to tint.copy(alpha = .92f),
                         )))
                 }
-                Dock(app, destinations, dockSource, rail, labels, Modifier.align(align).safeDrawingPadding().then(bounds)
+                Dock(app, destinations, dockSource, rail, labels, Modifier.align(align).then(modal).safeDrawingPadding().then(bounds)
                     .offset { IntOffset(0, if (rail) 0 else ((size + gestureArea) * (1f - dockVisible)).roundToPx()) })
             }
+            FloatingMenuLayer(dockSource)
         }
     }
 }
@@ -320,10 +322,10 @@ internal fun Dock(app: MobileApp, tabs: List<MobileDestination>, source: GlassSo
     val colors = MaterialTheme.colorScheme
     val glass = style == Appearance.Glass
     val settings = app.settings
-    val liquid = settings.optBoolean("mobileNavLiquidGlassEnabled", settings.optString("themePreset") != "frosted")
-    if (glass && !rail) {
-        key(tabs.map { it.route }, liquid, LocalLayoutDirection.current) {
-            GlassBottomDock(app, tabs, source, labels, modifier, route, onSelect, liquid)
+    val liquid = glass && settings.optBoolean("mobileNavLiquidGlassEnabled", settings.optString("themePreset") != "frosted")
+    if (!rail) {
+        key(tabs.map { it.route }, style, liquid, LocalLayoutDirection.current) {
+            FloatingBottomDock(app, tabs, source, labels, modifier, route, onSelect, liquid)
         }
         return
     }
@@ -339,17 +341,9 @@ internal fun Dock(app: MobileApp, tabs: List<MobileDestination>, source: GlassSo
     val shell = if (glass) Modifier.padding(8.dp).shadow(6.dp, shape, clip = false)
         .border(1.dp, glassRim(colors.surface, colors.primary), shape) else Modifier
     val bar = modifier.then(shell).then(surface).clip(shape).selectableGroup().padding(4.dp)
-    if (rail) {
-        Column(bar.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
-            tabs.forEach { TabButton(app, it, labels, Modifier.fillMaxWidth().heightIn(min = 56.dp), route == it.route, onSelect) }
-        }
-    } else {
-        Row(bar, verticalAlignment = Alignment.CenterVertically) {
-            tabs.forEach { tab ->
-                TabButton(app, tab, labels, Modifier.weight(1f).fillMaxHeight(), route == tab.route, onSelect)
-            }
-        }
+    Column(bar.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
+        tabs.forEach { TabButton(app, it, labels, Modifier.fillMaxWidth().heightIn(min = 56.dp), route == it.route, onSelect) }
     }
 }
 
@@ -365,7 +359,8 @@ internal fun TabButton(app: MobileApp, tab: MobileDestination, labels: Boolean,
                       motion: DockMotion? = null, index: Int = 0) {
     val colors = MaterialTheme.colorScheme
     val style = LocalStyle.current
-    val fill = if (active) colors.primaryContainer else Color.Transparent
+    val dual = style == Appearance.Material && app.settings.optBoolean("useMonetPair")
+    val fill = if (!active) Color.Transparent else if (dual) colors.secondaryContainer else colors.primaryContainer
     val glass = style == Appearance.Glass
     val highlighted = if (motion == null) active else remember(motion, index) {
         derivedStateOf { motion.emphasis(index) >= .5f }
@@ -374,6 +369,7 @@ internal fun TabButton(app: MobileApp, tab: MobileDestination, labels: Boolean,
         glass && !highlighted -> colors.onSurface
         !highlighted -> colors.onSurfaceVariant
         glass -> colors.primary
+        dual -> colors.onSecondaryContainer
         else -> colors.onPrimaryContainer
     }
     val queue = if (tab.route == "queue") app.queue else null
@@ -390,11 +386,12 @@ internal fun TabButton(app: MobileApp, tab: MobileDestination, labels: Boolean,
         else -> tab.title
     }
     val material = style == Appearance.Material
-    val iconSurface = if (material) Modifier.background(fill, CircleShape) else Modifier
+    // The rail highlights only the icon. Floating tabs share a sliding background.
+    val iconSurface = if (material && motion == null) Modifier.background(fill, CircleShape) else Modifier
     // Shape the highlight only. The whole cell remains an accessible tap target.
     val target = if (glass && active && motion == null) modifier.glassPill(colors) else modifier
-    val item = if (motion != null) target.dockSelectable(active) { onSelect(tab.route) }
-        else target.selectable(active, role = Role.Tab, onClick = { onSelect(tab.route) })
+    val item = if (glass && motion != null) target.dockSelectable(active) { onSelect(tab.route) }
+        else target.rowSelectable(active, role = Role.Tab, shape = CircleShape) { onSelect(tab.route) }
     Column(item
         .semantics(mergeDescendants = true) { contentDescription = name }
         .padding(horizontal = 2.dp, vertical = 4.dp),
@@ -434,8 +431,7 @@ internal fun TabButton(app: MobileApp, tab: MobileDestination, labels: Boolean,
                 autoSize = TextAutoSize.StepBased(minFontSize = minimum, maxFontSize = 12.sp, stepSize = .5.sp),
                 fontWeight = if (highlighted) FontWeight.SemiBold else if (glass) FontWeight.Medium else FontWeight.Normal,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
-                // The selected label sits outside the colored icon container.
-                color = if (material && active) colors.onSurface else ink)
+                color = if (material && active && motion == null) colors.onSurface else ink)
         }
     }
 }

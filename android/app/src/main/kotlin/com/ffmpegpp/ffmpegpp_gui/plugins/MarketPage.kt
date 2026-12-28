@@ -214,7 +214,6 @@ internal fun MarketPage(app: MobileApp, loadCatalog: suspend (PluginSource) -> P
     var refresh by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(false) }
     var manage by rememberSaveable { mutableStateOf(false) }
-    var choose by remember { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     var download by remember { mutableStateOf<Job?>(null) }
@@ -271,8 +270,11 @@ internal fun MarketPage(app: MobileApp, loadCatalog: suspend (PluginSource) -> P
         LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 PluginSearch(app, query, app.t("搜索插件、作者或标签", "Search plugins, authors or tags")) { query = it }
-                SettingRow(if (selected.isEmpty()) app.t("全部来源", "All sources") else catalogs[selected]?.name ?: selected,
-                    if (selected.isNotBlank()) selected else null, { choose = true }) { Icon(Icons.Rounded.ArrowDropDown, null) }
+                val all = app.t("全部来源", "All sources")
+                val options = listOf("" to all) + sources.map { it.key to (catalogs[it.key]?.name ?: it.url) }
+                ChoiceDropdown(app.t("筛选来源", "Filter by source"), options,
+                    options.firstOrNull { it.first == selected }, label = { it.second }, fallback = all,
+                    detail = { it.first }, hint = selected.takeIf { it.isNotEmpty() }) { selected = it.first }
             }
             for (source in visible) {
                 val catalog = catalogs[source.key]
@@ -309,11 +311,6 @@ internal fun MarketPage(app: MobileApp, loadCatalog: suspend (PluginSource) -> P
                 }
             }
         }
-    }
-    if (choose) PluginDialog(app, app.t("筛选来源", "Filter by source"), { choose = false }) {
-        SettingRow(app.t("全部来源", "All sources"), onClick = { selected = ""; choose = false }) { AppRadioButton(selected.isEmpty(), null) }
-        for (source in sources) SettingRow(catalogs[source.key]?.name ?: source.url, source.key,
-            { selected = source.key; choose = false }) { AppRadioButton(selected == source.key, null) }
     }
     if (manage) SourceDialog(app, sources, { manage = false }) { catalogs.clear(); refresh++ }
     failure?.let { error -> PluginDialog(app, app.t("下载失败", "Download failed"), { failure = null }) { Text(error) } }

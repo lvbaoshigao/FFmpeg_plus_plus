@@ -1,6 +1,7 @@
 package com.ffmpegpp.ffmpegpp_gui
 
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
@@ -22,6 +24,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -96,29 +102,75 @@ fun EditorPage(app: MobileApp) {
         onDispose { if (app.mcp.editor === s) app.mcp.editor = null }
     }
     val draft = rememberEditorDraft(s)
+    fun closePanel() {
+        if (s.panel == EditorPanel.Connect) s.pending = null
+        s.panel = null
+    }
     fun back() {
         when {
-            s.panel != null -> s.panel = null
+            s.panel != null -> closePanel()
             s.selecting || s.pending != null || s.probe -> s.cancelMode()
             s.template -> app.library.closeTemplate()
             else -> app.back()
         }
     }
     BackHandler { back() }
-    val toolbarScale = app.settings.editorScale("editorToolbarScale")
-    Column(Modifier.fillMaxSize().editorKeys(s)) {
-        PageHeader(if (s.template) s.t("编辑配置", "Edit preset") else s.t("节点编辑器", "Node editor"),
-            if (s.batch) s.t("批量编辑 ${s.targets.size} 个文件", "Editing ${s.targets.size} files") else item.name,
-            ::back) {
-            ActionIcon(Icons.AutoMirrored.Filled.Undo, s.t("撤销", "Undo"), s.canUndo, s::undo, toolbarScale)
-            ActionIcon(Icons.AutoMirrored.Filled.Redo, s.t("重做", "Redo"), s.canRedo, s::redo, toolbarScale)
-            ActionIcon(Icons.Default.MoreVert, s.t("更多操作", "More actions"), click = { s.panel = EditorPanel.Options }, scale = toolbarScale)
+    val title = if (s.template) s.t("编辑配置", "Edit preset") else s.t("节点编辑器", "Node editor")
+    val subtitle = if (s.batch) s.t("批量编辑 ${s.targets.size} 个文件", "Editing ${s.targets.size} files") else item.name
+    // A soft keyboard can leave a portrait device wider than the visible content.
+    // Only change the editor layout when the actual window is in landscape.
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    BoxWithConstraints(Modifier.fillMaxSize().editorKeys(s)) {
+        val wide = landscape && maxWidth >= 480.dp
+        val inline = wide && maxWidth >= 560.dp
+        val panel = s.panel?.takeIf { it in editorSheets }
+        val side = panel?.takeIf { inline }
+        val headingWidth = (maxWidth - 680.dp).coerceIn(96.dp, 180.dp)
+        val panelWidth = (maxWidth * .46f).coerceIn(312.dp, 460.dp)
+        val rotateInHeader = maxWidth >= 380.dp
+        Row(Modifier.fillMaxSize()) {
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                if (wide) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        LiquidIconButton(::back, Modifier.size(48.dp), tonal = true) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, s.t("返回", "Back"))
+                        }
+                        val caption = if (side == null) Modifier.width(headingWidth) else Modifier.weight(1f)
+                        Column(caption.padding(horizontal = 6.dp)) {
+                            Text(title, Modifier.semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.titleMedium)
+                            Text(s.selectionSummary() ?: subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (side == null) {
+                            EditorActions(s, Modifier.weight(1f), includeSelection = true)
+                            HeaderCapsule { HeaderActions(s, rotateInHeader = true) }
+                        } else RotateEditor(s)
+                    }
+                } else {
+                    PageHeader(title, subtitle, ::back) { HeaderActions(s, rotateInHeader) }
+                }
+                EditorCanvas(s, Modifier.fillMaxWidth().weight(1f), if (side != null) ::closePanel else null)
+                if (!wide) EditorBar(s, rotateInHeader)
+            }
+            if (side != null) {
+                AppSurface(Modifier.width(panelWidth).fillMaxHeight().padding(6.dp),
+                    shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+                    EditorSheet(s, side, draft, ::closePanel, compact = true)
+                }
+            }
         }
-        EditorCanvas(s, Modifier.fillMaxWidth().weight(1f))
-        EditorBar(s)
+        if (panel != null && !inline) {
+            Dialog(::closePanel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+                AppSurface(Modifier.safeDrawingPadding().imePadding().padding(8.dp).widthIn(max = 620.dp).fillMaxWidth().fillMaxHeight(.94f),
+                    shape = MaterialTheme.shapes.large, dialog = true) {
+                    EditorSheet(s, panel, draft, ::closePanel, compact = false)
+                }
+            }
+        }
     }
-    when (val panel = s.panel) {
-        null -> Unit
+    when (s.panel) {
         EditorPanel.Save -> TextEntryDialog(s.t("另存到配置库", "Save copy to library"),
             s.item.name.substringBeforeLast('.'), { s.panel = null }) { name ->
             s.app.library.save(name, s.graph.document(), item.kind)
@@ -144,7 +196,7 @@ fun EditorPage(app: MobileApp) {
                 s.panel = null
             }) { Text(s.t("恢复草稿", "Restore draft")) } },
             dismissButton = { TextButton({ draft.discard(); s.panel = null }) { Text(s.t("保留当前图", "Keep current")) } })
-        else -> EditorDialog(s, panel, draft)
+        else -> Unit
     }
 }
 
@@ -162,58 +214,95 @@ private fun ActionIcon(icon: ImageVector, label: String, enabled: Boolean = true
 }
 
 @Composable
-private fun EditorBar(s: EditorSession) {
-    val zoomScale = s.app.settings.editorScale("editorZoomScale")
+private fun RotateEditor(s: EditorSession) {
+    val locked = s.app.settings.optBoolean("useNodeEditorLandscape")
+    ActionIcon(if (locked) Icons.Default.ScreenLockLandscape else Icons.Default.ScreenRotation,
+        if (locked) s.t("跟随系统方向", "Follow system rotation") else s.t("横屏编辑", "Landscape editor"),
+        click = { s.app.put("useNodeEditorLandscape", !locked) }, scale = s.app.settings.editorScale("editorToolbarScale"))
+}
+
+@Composable
+private fun HeaderActions(s: EditorSession, rotateInHeader: Boolean) {
+    val scale = s.app.settings.editorScale("editorToolbarScale")
+    ActionIcon(Icons.AutoMirrored.Filled.Undo, s.t("撤销", "Undo"), s.canUndo, s::undo, scale)
+    ActionIcon(Icons.AutoMirrored.Filled.Redo, s.t("重做", "Redo"), s.canRedo, s::redo, scale)
+    if (rotateInHeader) RotateEditor(s)
+    ActionIcon(Icons.Default.MoreVert, s.t("更多操作", "More actions"), click = { s.panel = EditorPanel.Options }, scale = scale)
+}
+
+private fun EditorSession.selectionSummary(): String? {
+    val selection = selected
+    val block = this.block
+    val edge = this.edge
+    return when {
+        pending != null -> t("点按另一端，或从列表选择", "Tap the other port or choose from the list")
+        blockType.isNotEmpty() -> t("框选或点选处理节点后确认", "Select processing nodes, then confirm")
+        selecting -> t("已选 ${selection.size} 个节点", "${selection.size} selected")
+        block != null -> blockName(block)
+        edge != null -> endpoint(edge.editorFrom) + " → " + endpoint(edge.editorTo)
+        node != null -> title(requireNotNull(node))
+        selection.isNotEmpty() -> t("已选 ${selection.size} 个节点", "${selection.size} selected")
+        probe -> t("点击节点探测信号和参数", "Tap a node to inspect its signal and parameters")
+        else -> null
+    }
+}
+
+@Composable
+private fun SelectionActions(s: EditorSession) {
     val selection = s.selected
     val pending = s.pending
     val block = s.block
     val edge = s.edge
-    val summary = when {
-        pending != null -> s.t("点按另一端，或从列表选择", "Tap the other port or choose from the list")
-        s.blockType.isNotEmpty() -> s.t("框选或点选处理节点后确认", "Select processing nodes, then confirm")
-        s.selecting -> s.t("已选 ${selection.size} 个节点", "${selection.size} selected")
-        block != null -> s.blockName(block)
-        edge != null -> s.endpoint(edge.editorFrom) + " → " + s.endpoint(edge.editorTo)
-        s.node != null -> s.title(requireNotNull(s.node))
-        selection.isNotEmpty() -> s.t("已选 ${selection.size} 个节点", "${selection.size} selected")
-        s.probe -> s.t("点击节点探测信号和参数", "Tap a node to inspect its signal and parameters")
-        else -> null
-    }
+    if (pending != null) TextButton({ s.panel = EditorPanel.Connect }) { Text(s.t("选端口", "Ports")) }
+    if (s.blockType.isNotEmpty()) TextButton(s::finishBlock, enabled = selection.isNotEmpty()) { Text(s.t("确认", "Confirm")) }
+    if (s.node != null || block != null || edge != null)
+        ActionIcon(Icons.Default.Tune, s.t("属性", "Properties")) { s.panel = EditorPanel.Properties }
+    ActionIcon(Icons.Default.Close, s.t("取消选择", "Deselect")) { s.cancelMode() }
+}
+
+@Composable
+private fun EditorBar(s: EditorSession, rotateInHeader: Boolean) {
+    val summary = s.selectionSummary()
     val glass = LocalStyle.current == Appearance.Glass
     val toolbar = if (glass) Modifier.padding(start = 8.dp, end = 8.dp, bottom = 6.dp) else Modifier
     AppSurface(toolbar, shape = if (glass) MaterialTheme.shapes.medium else RectangleShape, tonalElevation = 2.dp) {
         Column(Modifier.fillMaxWidth()) {
             if (summary != null) Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(summary, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (pending != null) TextButton({ s.panel = EditorPanel.Connect }) { Text(s.t("选端口", "Ports")) }
-                if (s.blockType.isNotEmpty()) TextButton(s::finishBlock, enabled = selection.isNotEmpty()) { Text(s.t("确认", "Confirm")) }
-                if (s.node != null || block != null || edge != null)
-                    ActionIcon(Icons.Default.Tune, s.t("属性", "Properties")) { s.panel = EditorPanel.Properties }
-                ActionIcon(Icons.Default.Close, s.t("取消选择", "Deselect")) { s.cancelMode() }
+                SelectionActions(s)
             }
-            key(s.hasSelection, s.selecting) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = if (glass) 4.dp else 8.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    LiquidIconButton({ s.tools() }, Modifier.size(48.dp), filled = true) { Icon(Icons.Default.Add, s.t("添加节点", "Add node")) }
-                    if (selection.isNotEmpty() || s.selecting) {
-                        ActionIcon(Icons.Default.SelectAll, s.t("全选", "Select all")) { s.selectAll() }
-                        if (!s.selecting) ActionIcon(Icons.Default.Checklist, s.t("多选", "Multi-select")) { s.selecting = true }
-                        ActionIcon(Icons.Default.ContentCopy, s.t("复制", "Copy"), selection.isNotEmpty(), s::copySelected)
-                        if (selection.size >= 2) ActionIcon(Icons.AutoMirrored.Filled.FormatAlignLeft, s.t("对齐", "Align")) { s.panel = EditorPanel.Align }
-                    }
-                    if (s.clipboard != null) ActionIcon(Icons.Default.ContentPaste, s.t("粘贴", "Paste")) { s.paste() }
-                    if (s.hasSelection) ActionIcon(Icons.Default.DeleteOutline, s.t("移除", "Remove")) { s.panel = EditorPanel.Delete }
-                    if (!s.hasSelection && !s.selecting) {
-                        ActionIcon(Icons.Default.Checklist, s.t("框选或多选", "Box or multi-select")) { s.selecting = true }
-                        ActionIcon(Icons.Default.AccountTree, s.t("预览节点图", "Graph preview")) { s.panel = EditorPanel.Preview }
-                    }
-                    ActionIcon(Icons.Default.Remove, s.t("缩小", "Zoom out"), click = { s.view.transform(s.view.center, 1 / 1.25f) }, scale = zoomScale)
-                    TextButton({ s.view.fit(s.graph, s.hideLogic) }) { Text("${(s.view.zoom * 100).toInt()}%") }
-                    ActionIcon(Icons.Default.ZoomIn, s.t("放大", "Zoom in"), click = { s.view.transform(s.view.center, 1.25f) }, scale = zoomScale)
-                    ActionIcon(Icons.Default.FitScreen, s.t("适应屏幕", "Fit screen"), click = { s.view.fit(s.graph, s.hideLogic) }, scale = zoomScale)
-                    ActionIcon(Icons.Default.AutoFixHigh, s.t("自动布局", "Arrange")) { s.arrangeGraph() }
-                }
+            EditorActions(s, Modifier.fillMaxWidth(), rotate = !rotateInHeader)
+        }
+    }
+}
+
+@Composable
+private fun EditorActions(s: EditorSession, modifier: Modifier, includeSelection: Boolean = false, rotate: Boolean = false) {
+    val zoomScale = s.app.settings.editorScale("editorZoomScale")
+    val selection = s.selected
+    key(s.hasSelection, s.selecting, s.pending, s.probe) {
+        Row(modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (includeSelection && s.selectionSummary() != null) SelectionActions(s)
+            LiquidIconButton({ s.tools() }, Modifier.size(48.dp), filled = true) { Icon(Icons.Default.Add, s.t("添加节点", "Add node")) }
+            if (rotate) RotateEditor(s)
+            if (selection.isNotEmpty() || s.selecting) {
+                ActionIcon(Icons.Default.SelectAll, s.t("全选", "Select all")) { s.selectAll() }
+                if (!s.selecting) ActionIcon(Icons.Default.Checklist, s.t("多选", "Multi-select")) { s.selecting = true }
+                ActionIcon(Icons.Default.ContentCopy, s.t("复制", "Copy"), selection.isNotEmpty(), s::copySelected)
+                if (selection.size >= 2) ActionIcon(Icons.AutoMirrored.Filled.FormatAlignLeft, s.t("对齐", "Align")) { s.panel = EditorPanel.Align }
             }
+            if (s.clipboard != null) ActionIcon(Icons.Default.ContentPaste, s.t("粘贴", "Paste")) { s.paste() }
+            if (s.hasSelection) ActionIcon(Icons.Default.DeleteOutline, s.t("移除", "Remove")) { s.panel = EditorPanel.Delete }
+            if (!s.hasSelection && !s.selecting) {
+                ActionIcon(Icons.Default.Checklist, s.t("框选或多选", "Box or multi-select")) { s.selecting = true }
+                ActionIcon(Icons.Default.AccountTree, s.t("预览节点图", "Graph preview")) { s.panel = EditorPanel.Preview }
+            }
+            ActionIcon(Icons.Default.Remove, s.t("缩小", "Zoom out"), click = { s.view.transform(s.view.center, 1 / 1.25f) }, scale = zoomScale)
+            TextButton({ s.view.fit(s.graph, s.hideLogic) }) { Text("${(s.view.zoom * 100).toInt()}%") }
+            ActionIcon(Icons.Default.ZoomIn, s.t("放大", "Zoom in"), click = { s.view.transform(s.view.center, 1.25f) }, scale = zoomScale)
+            ActionIcon(Icons.Default.FitScreen, s.t("适应屏幕", "Fit screen"), click = { s.view.fit(s.graph, s.hideLogic) }, scale = zoomScale)
+            ActionIcon(Icons.Default.AutoFixHigh, s.t("自动布局", "Arrange")) { s.arrangeGraph() }
         }
     }
 }
@@ -224,8 +313,11 @@ internal fun EditorSession.arrangeGraph() {
     panel = null
 }
 
+private val editorSheets = setOf(EditorPanel.Tools, EditorPanel.Options, EditorPanel.Properties,
+    EditorPanel.Preview, EditorPanel.Align, EditorPanel.Connect)
+
 @Composable
-private fun EditorDialog(s: EditorSession, panel: EditorPanel, draft: EditorDraft) {
+private fun EditorSheet(s: EditorSession, panel: EditorPanel, draft: EditorDraft, close: () -> Unit, compact: Boolean) {
     val heading = when (panel) {
         EditorPanel.Tools -> s.t("添加节点", "Add node")
         EditorPanel.Preview -> s.t("节点图预览", "Graph preview")
@@ -234,25 +326,22 @@ private fun EditorDialog(s: EditorSession, panel: EditorPanel, draft: EditorDraf
         EditorPanel.Align -> s.t("对齐和分布", "Align and distribute")
         else -> s.t("编辑器操作", "Editor actions")
     }
-    fun close() {
-        if (panel == EditorPanel.Connect) s.pending = null
-        s.panel = null
-    }
-    Dialog(::close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        AppSurface(Modifier.safeDrawingPadding().imePadding().padding(8.dp).widthIn(max = 620.dp).fillMaxWidth().fillMaxHeight(.94f),
-            shape = MaterialTheme.shapes.large, dialog = true) {
-            Column {
-                PageHeader(heading, null, ::close)
-                Box(Modifier.fillMaxWidth().weight(1f)) {
-                    when (panel) {
-                        EditorPanel.Tools -> EditorToolbox(s)
-                        EditorPanel.Preview -> EditorPreview(s)
-                        EditorPanel.Connect -> ConnectBrowser(s)
-                        EditorPanel.Align -> AlignPanel(s)
-                        EditorPanel.Properties -> EditorProperties(s)
-                        else -> EditorOptions(s, draft)
-                    }
-                }
+    Column(Modifier.semantics { paneTitle = heading }) {
+        if (compact) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(heading, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleMedium)
+                ActionIcon(Icons.Default.Close, s.t("关闭面板", "Close panel"), click = close)
+            }
+        } else PageHeader(heading, null, close)
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            when (panel) {
+                EditorPanel.Tools -> EditorToolbox(s, compact)
+                EditorPanel.Preview -> EditorPreview(s)
+                EditorPanel.Connect -> ConnectBrowser(s)
+                EditorPanel.Align -> AlignPanel(s)
+                EditorPanel.Properties -> EditorProperties(s)
+                else -> EditorOptions(s, draft)
             }
         }
     }
@@ -326,7 +415,7 @@ private fun EditorOptions(s: EditorSession, draft: EditorDraft) {
                 app.put("useNodeEditorLandscape", it)
             }
             ToggleRow(s.t("显示小地图", "Show minimap"), app.settings.optBoolean("nodeMiniMap", true)) { app.put("nodeMiniMap", it) }
-            ToggleRow(s.t("吸附网格", "Snap to grid"), app.settings.optBoolean("nodeSnap", true)) { app.put("nodeSnap", it) }
+            EditorCanvasSettings(app)
             ToggleRow(s.t("自动保存恢复草稿", "Save recovery drafts"), app.settings.optBoolean("autosaveEnabled", true)) { app.put("autosaveEnabled", it) }
             SettingRow(s.t("重置节点图", "Reset graph"), null, { s.panel = EditorPanel.Reset }) { Icon(Icons.Default.RestartAlt, null) }
         }

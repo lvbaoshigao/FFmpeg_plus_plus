@@ -4,14 +4,12 @@ import android.os.Build
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -130,7 +128,7 @@ internal fun AppSwitch(
     }
     val source = remember { MutableInteractionSource() }
     Box(modifier.heightIn(min = 48.dp).graphicsLayer { alpha = if (enabled) 1f else .45f }
-        .toggleable(checked, source, LocalIndication.current, enabled, Role.Switch, onCheckedChange),
+        .rowToggleable(checked, enabled, Role.Switch, source, shape = CircleShape, onChange = onCheckedChange),
         contentAlignment = Alignment.Center) {
         LiquidSwitch(checked, onCheckedChange, source, enabled)
     }

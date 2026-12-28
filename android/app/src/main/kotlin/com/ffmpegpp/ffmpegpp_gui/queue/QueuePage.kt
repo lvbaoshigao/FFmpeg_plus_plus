@@ -5,7 +5,6 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -20,9 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.util.Locale
@@ -126,28 +123,25 @@ fun QueuePage(app: MobileApp) {
             if (active > 0 || waiting > 0) LiquidIconButton(onClick = { confirm = "stop" }) {
                 Icon(Icons.Outlined.Stop, app.t("停止全部", "Stop all"), tint = MaterialTheme.colorScheme.error)
             }
-            Box {
-                LiquidIconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, app.t("队列操作", "Queue actions")) }
-                GlassDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    if (!queue.batchPaused && active > 0 && waiting > 0) DropdownMenuItem(text = { Text(app.t("开始全部等待项", "Start all waiting")) },
-                        onClick = { menu = false; launch(queue::start) })
-                    if (running && paused > 0) DropdownMenuItem(text = { Text(app.t("暂停全部", "Pause all")) },
-                        onClick = { menu = false; queue.pauseAll() })
-                    DropdownMenuItem(text = { Text(if (monitor) app.t("隐藏系统监控", "Hide system monitor")
-                        else app.t("显示系统监控", "Show system monitor")) },
-                        leadingIcon = { Icon(Icons.Outlined.Memory, null) }, onClick = {
-                            menu = false
-                            toggleMonitor()
-                        })
-                    DropdownMenuItem(text = { Text(app.t("清除已结束任务", "Clear finished tasks")) },
-                        leadingIcon = { Icon(Icons.Outlined.CleaningServices, null) }, enabled = finished > 0 && !queue.loading,
-                        onClick = { menu = false; confirm = "finished" })
-                    DropdownMenuItem(text = { Text(app.t("清空队列", "Clear queue")) },
-                        leadingIcon = { Icon(Icons.Outlined.DeleteSweep, null) }, enabled = active == 0 && rows.isNotEmpty() && !queue.loading,
-                        onClick = { menu = false; confirm = "all" })
-                    DropdownMenuItem(text = { Text(app.t("查看日志", "View logs")) },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Article, null) }, onClick = { menu = false; app.go("logs") })
-                }
+            OverflowMenu(app.t("队列操作", "Queue actions"), menu, { menu = true }, { menu = false }) {
+                if (!queue.batchPaused && active > 0 && waiting > 0) OverflowItem(text = { Text(app.t("开始全部等待项", "Start all waiting")) },
+                    onClick = { menu = false; launch(queue::start) })
+                if (running && paused > 0) OverflowItem(text = { Text(app.t("暂停全部", "Pause all")) },
+                    onClick = { menu = false; queue.pauseAll() })
+                OverflowItem(text = { Text(if (monitor) app.t("隐藏系统监控", "Hide system monitor")
+                    else app.t("显示系统监控", "Show system monitor")) },
+                    leadingIcon = { Icon(Icons.Outlined.Memory, null) }, onClick = {
+                        menu = false
+                        toggleMonitor()
+                    })
+                OverflowItem(text = { Text(app.t("清除已结束任务", "Clear finished tasks")) },
+                    leadingIcon = { Icon(Icons.Outlined.CleaningServices, null) }, enabled = finished > 0 && !queue.loading,
+                    onClick = { menu = false; confirm = "finished" })
+                OverflowItem(text = { Text(app.t("清空队列", "Clear queue")) },
+                    leadingIcon = { Icon(Icons.Outlined.DeleteSweep, null) }, enabled = active == 0 && rows.isNotEmpty() && !queue.loading,
+                    onClick = { menu = false; confirm = "all" })
+                OverflowItem(text = { Text(app.t("查看日志", "View logs")) },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Article, null) }, onClick = { menu = false; app.go("logs") })
             }
         }
         if (!monitor) QueueMonitorSummary(app, ::toggleMonitor)
@@ -171,8 +165,8 @@ fun QueuePage(app: MobileApp) {
             }
             items(rows, key = { "task_" + it.id }) { task ->
                 Panel(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(MaterialTheme.shapes.small)
-                        .clickable(role = Role.Button, onClickLabel = app.t("查看任务详情", "View task details")) { detailId = task.id },
+                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                        .rowAction(onClick = { detailId = task.id }, onClickLabel = app.t("查看任务详情", "View task details")),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         ProjectThumbnail(app, task.item, Modifier.size(52.dp))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {

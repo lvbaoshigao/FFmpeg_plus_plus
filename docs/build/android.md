@@ -115,6 +115,17 @@ bash build/android/build_apk.sh debug
 
 脚本检查 dist/，把三个文件同步到 android/app/src/main/jniLibs/arm64-v8a/，再从 android/ 调用 ./gradlew :app:assembleRelease 或 :app:assembleDebug。Gradle 失败由有限重试包装器处理；确定性的编译或配置错误不会伪装成成功。
 
+Release 使用 R8 优化代码并移除未引用的代码和资源。Debug 关闭这两项精简操作，便于调试。最低支持的 Android 8.0 已能使用自适应启动图标，因此移除了五份按屏幕密度区分的旧版启动图标。资源保留规则指定保留 `ic_notification`，供通知服务按名称查找。
+
+两种构建完成后，`build/android/build_apk.sh` 会打开生成的 APK，逐项检查以下内容。检查失败时脚本以非零状态退出。
+
+- DEX 中包含 JNI 桥类的原名 `com.ffmpegpp.ffmpegpp_gui.NativeTransport`，资源表中有 `ic_notification`。
+- 插件 SDK 的 `files.json` 和索引列出的各个文件与打包前的资源逐字节一致。
+- 插件 SDK 许可证及随包分发的第三方声明和许可证非空，内容与打包前一致。
+- `lib/arm64-v8a/` 下的 `libffmpegpp.so`、`libffmpeg.so` 和 `libffprobe.so` 均存在且非空。
+
+检查通过后，脚本输出 APK 总字节数和所有 DEX 文件在包内占用的字节数。比较版本大小时，请使用同一构建类型和相同的原生文件。JNI 调用和实际处理仍需在 arm64 设备上验证。
+
 也可使用 Android 组合入口：
 
 ~~~sh

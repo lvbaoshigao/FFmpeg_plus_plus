@@ -93,9 +93,10 @@ internal fun Modifier.glassPress(
 
 @Composable
 internal fun Modifier.settingAction(onClick: () -> Unit): Modifier {
-    if (LocalStyle.current != Appearance.Glass) return clickable(role = Role.Button, onClick = onClick)
+    if (LocalStyle.current != Appearance.Glass) return rowAction(onClick).padding(horizontal = 6.dp)
     val source = remember { MutableInteractionSource() }
     return glassPress(source, shape = MaterialTheme.shapes.small)
+        .clip(MaterialTheme.shapes.small)
         .clickable(source, androidx.compose.foundation.LocalIndication.current, role = Role.Button, onClick = onClick)
 }
 
@@ -176,8 +177,11 @@ internal fun LiquidPrimaryButton(
     content: @Composable RowScope.() -> Unit,
 ) {
     if (LocalStyle.current == Appearance.Glass) GlassTextButton(onClick, modifier, enabled, ActionTone.Primary, content)
-    else Button(onClick, modifier.wrapContentHeight().heightIn(min = 38.dp), enabled,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp), content = content)
+    else {
+        val source = remember { MutableInteractionSource() }
+        Button(onClick, modifier.wrapContentHeight().heightIn(min = 38.dp).monetPress(source, enabled), enabled,
+            interactionSource = source, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp), content = content)
+    }
 }
 
 @Composable
@@ -189,15 +193,16 @@ internal fun LiquidIconButton(
     tonal: Boolean = false,
     content: @Composable () -> Unit,
 ) {
+    val source = remember { MutableInteractionSource() }
     if (LocalStyle.current != Appearance.Glass) {
+        val face = modifier.monetPress(source, enabled)
         when {
-            filled -> FilledIconButton(onClick, modifier, enabled, content = content)
-            tonal -> FilledTonalIconButton(onClick, modifier, enabled, content = content)
-            else -> IconButton(onClick, modifier, enabled, content = content)
+            filled -> FilledIconButton(onClick, face, enabled, interactionSource = source, content = content)
+            tonal -> FilledTonalIconButton(onClick, face, enabled, interactionSource = source, content = content)
+            else -> IconButton(onClick, face, enabled, interactionSource = source, content = content)
         }
         return
     }
-    val source = remember { MutableInteractionSource() }
     val colors = MaterialTheme.colorScheme
     val tint = when {
         filled -> colors.primary.copy(alpha = .96f)

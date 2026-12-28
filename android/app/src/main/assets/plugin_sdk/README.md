@@ -176,7 +176,7 @@ python3 tools/build_plugin.py --example examples/material-theme --output dist/ma
 
 The [Material Studio example](examples/material-theme/manifest.json) provides Jade and Dusk without a module or permissions. On Android, select a verified theme in **Plugins → Manage plugin → Themes and wallpapers**. Check the colors and type sample, then expand **Review changes** for individual preferences. **Apply** saves the requested settings together. **Cancel** leaves the current appearance intact.
 
-Use `"theme_preset": "material"` on hosts that support this preset. Older schemas reject it. The Android host maps legacy miuix to Monet and frosted to the liquid glass theme with frosted surfaces. On Android, declaring `theme_color` enables custom colors unless `use_theme_color` is false. Explicit `use_dynamic_color: true` takes priority on Android 12 and later. Glass settings stay available when switching back. On Android, `canvas_bg` changes the node editor canvas independently of the selected preset.
+Use `"theme_preset": "material"` on hosts that support this preset. Older schemas reject it. The Android host treats the legacy frosted preset as liquid glass with frosted surfaces. On Android, declaring `theme_color` enables custom colors unless `use_theme_color` is false. Explicit `use_dynamic_color: true` takes priority on Android 12 and later. Glass settings stay available when switching back. On Android, `canvas_bg` changes the node editor canvas independently of the selected preset.
 
 ## Theme and AI data example
 

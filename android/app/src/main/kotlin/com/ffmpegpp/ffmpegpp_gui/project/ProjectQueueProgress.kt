@@ -7,7 +7,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -21,8 +20,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
@@ -77,7 +74,7 @@ internal fun ProjectQueueProgress(app: MobileApp) {
         val compact = maxWidth < 190.dp
         val wide = maxWidth >= 320.dp
         Box(Modifier.widthIn(min = 48.dp, max = if (wide) 156.dp else 90.dp).heightIn(min = 48.dp)
-            .clip(CircleShape).clickable(role = Role.Button) { open = true }
+            .rowAction(onClick = { open = true }, shape = CircleShape)
             .clearAndSetSemantics { contentDescription = label; stateDescription = description },
             contentAlignment = Alignment.Center) {
             // The toolbar already provides a lens and a rim. Only the activity

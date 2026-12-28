@@ -8,15 +8,12 @@ import android.os.Process
 import android.os.SystemClock
 import android.system.Os
 import android.system.OsConstants
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
@@ -194,8 +191,8 @@ private fun rememberSystemReading(app: MobileApp, details: Boolean): State<Syste
 internal fun QueueMonitorSummary(app: MobileApp, expand: () -> Unit) {
     val reading by rememberSystemReading(app, details = false)
     val open = app.t("展开系统监控", "Expand system monitor")
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp).clip(MaterialTheme.shapes.small)
-        .clickable(role = Role.Button, onClickLabel = open, onClick = expand).padding(horizontal = 8.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+        .rowAction(onClick = expand, onClickLabel = open).padding(horizontal = 8.dp)) {
         val stacked = maxWidth < with(LocalDensity.current) { 364.sp.toDp() }
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {

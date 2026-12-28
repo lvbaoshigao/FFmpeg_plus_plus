@@ -6,7 +6,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
@@ -25,7 +24,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -181,54 +179,43 @@ fun LogsPage(app: MobileApp) {
     }
 
     Column(Modifier.fillMaxSize().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        PageHeader(app.t("日志", "Logs"), summary, ::leave) {
-            LiquidIconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
-                Icon(if (searching) Icons.Default.Close else Icons.Default.Search,
-                    if (searching) app.t("关闭搜索", "Close search") else app.t("搜索日志", "Search logs"))
+        SearchablePageHeader(app.t("日志", "Logs"), summary, ::leave,
+            label = app.t("搜索消息、级别或来源", "Search messages, levels or sources"),
+            query = query, update = { query = it }, searching = searching, open = { searching = true },
+            close = { searching = false; query = "" }, focus = remember { FocusRequester() },
+            searchAction = app.t("搜索日志", "Search logs"), fieldWidth = 1080.dp, fieldInset = 16.dp,
+            compactActions = true,
+        ) { compact ->
+            val followLabel = if (follow) app.t("暂停自动滚动", "Pause auto-scroll") else app.t("跳到最新并跟随", "Jump to latest and follow")
+            if (!compact) LiquidIconButton(onClick = { follow = !follow }, enabled = filtered.isNotEmpty()) {
+                Icon(if (follow) Icons.Default.Pause else Icons.Default.VerticalAlignBottom, followLabel)
             }
-            LiquidIconButton(onClick = { follow = !follow }, enabled = filtered.isNotEmpty()) {
-                Icon(if (follow) Icons.Default.Pause else Icons.Default.VerticalAlignBottom,
-                    if (follow) app.t("暂停自动滚动", "Pause auto-scroll") else app.t("跳到最新并跟随", "Jump to latest and follow"))
-            }
-            Box {
-                LiquidIconButton(onClick = { focus.clearFocus(); menu = true }) {
-                    Icon(Icons.Default.MoreVert, app.t("日志操作", "Log actions"))
+            OverflowMenu(app.t("日志操作", "Log actions"), menu, { focus.clearFocus(); menu = true }, { menu = false }) {
+                @Composable fun action(label: String, enabled: Boolean = true, run: () -> Unit) {
+                    OverflowItem({ Text(label) }, { menu = false; run() }, enabled = enabled)
                 }
-                GlassDropdownMenu(menu, { menu = false }) {
-                    @Composable fun action(label: String, enabled: Boolean = true, run: () -> Unit) {
-                        DropdownMenuItem({ Text(label) }, { menu = false; run() }, enabled = enabled)
-                    }
-                    action(if (merge) app.t("显示逐条日志", "Show individual logs") else app.t("合并重复日志", "Merge repeated logs")) { merge = !merge }
-                    action(if (selecting) app.t("退出选择模式", "Exit selection mode") else app.t("选择日志", "Select logs")) {
-                        if (selecting) closeSelection() else { selecting = true; follow = false }
-                    }
-                    if (selecting) {
-                        action(app.t("全选筛选结果", "Select all matches"), filtered.isNotEmpty()) {
-                            selection = filtered.mapTo(mutableSetOf()) { it.id }
-                        }
-                        action(app.t("取消选择", "Clear selection"), selected.isNotEmpty()) { selection = emptySet() }
-                    }
-                    HorizontalDivider()
-                    action(if (selecting) app.t("复制选中", "Copy selected") else app.t("复制当前结果", "Copy results"), target.isNotEmpty()) { copyLogs(app, target) }
-                    action(if (selecting) app.t("导出选中", "Export selected") else app.t("导出当前结果", "Export results"), target.isNotEmpty()) { export(target) }
-                    action(if (selecting) app.t("分享选中", "Share selected") else app.t("分享当前结果", "Share results"), target.isNotEmpty()) {
-                        app.runJob { app.share(logFile(app, target)) }
-                    }
-                    HorizontalDivider()
-                    action(app.t("系统监控", "System monitor")) { monitoring = true }
-                    action(app.t("崩溃报告", "Crash report")) { app.go("crash") }
-                    action(app.t("清空全部日志", "Clear all logs"), source.isNotEmpty()) { clear = true }
+                if (compact) action(followLabel, filtered.isNotEmpty()) { follow = !follow }
+                action(if (merge) app.t("显示逐条日志", "Show individual logs") else app.t("合并重复日志", "Merge repeated logs")) { merge = !merge }
+                action(if (selecting) app.t("退出选择模式", "Exit selection mode") else app.t("选择日志", "Select logs")) {
+                    if (selecting) closeSelection() else { selecting = true; follow = false }
                 }
+                if (selecting) {
+                    action(app.t("全选筛选结果", "Select all matches"), filtered.isNotEmpty()) {
+                        selection = filtered.mapTo(mutableSetOf()) { it.id }
+                    }
+                    action(app.t("取消选择", "Clear selection"), selected.isNotEmpty()) { selection = emptySet() }
+                }
+                HorizontalDivider()
+                action(if (selecting) app.t("复制选中", "Copy selected") else app.t("复制当前结果", "Copy results"), target.isNotEmpty()) { copyLogs(app, target) }
+                action(if (selecting) app.t("导出选中", "Export selected") else app.t("导出当前结果", "Export results"), target.isNotEmpty()) { export(target) }
+                action(if (selecting) app.t("分享选中", "Share selected") else app.t("分享当前结果", "Share results"), target.isNotEmpty()) {
+                    app.runJob { app.share(logFile(app, target)) }
+                }
+                HorizontalDivider()
+                action(app.t("系统监控", "System monitor")) { monitoring = true }
+                action(app.t("崩溃报告", "Crash report")) { app.go("crash") }
+                action(app.t("清空全部日志", "Clear all logs"), source.isNotEmpty()) { clear = true }
             }
-        }
-        if (searching) {
-            val requester = remember { FocusRequester() }
-            AppTextField(query, { query = it },
-                modifier = Modifier.widthIn(max = 1080.dp).fillMaxWidth().padding(horizontal = 16.dp).focusRequester(requester),
-                singleLine = true, label = { Text(app.t("搜索消息、级别或来源", "Search messages, levels or sources")) },
-                trailingIcon = { if (query.isNotEmpty()) LiquidIconButton(onClick = { query = "" }) { Icon(Icons.Default.Clear, app.t("清除搜索", "Clear search")) } },
-            )
-            LaunchedEffect(requester) { requester.requestFocus() }
         }
         Row(Modifier.widthIn(max = 1080.dp).fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -326,9 +313,9 @@ private fun LogRecord(app: MobileApp, group: DiagnosticGroup, selecting: Boolean
     val selectLabel = if (marked == count) app.t("取消选择日志", "Deselect log") else app.t("选择日志", "Select log")
     val copyLabel = app.t("复制原始日志", "Copy original logs")
     fun toggle() { expanded = !expanded; if (expanded) onExpand() }
-    Column(if (marked > 0) Modifier.background(colors.secondaryContainer) else Modifier) {
+    Column(if (marked > 0) Modifier.background(colors.secondaryContainer, MaterialTheme.shapes.medium) else Modifier) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).heightIn(min = 48.dp).combinedClickable(
+            Column(Modifier.weight(1f).heightIn(min = 48.dp).rowAction(
                 onClick = { if (selecting) onSelect() else toggle() },
                 onClickLabel = if (selecting) selectLabel else expandLabel,
                 onLongClick = { copyLogs(app, group.entries) }, onLongClickLabel = copyLabel,

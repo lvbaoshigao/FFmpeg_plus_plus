@@ -1,6 +1,5 @@
 package com.ffmpegpp.ffmpegpp_gui
 
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
@@ -9,7 +8,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -18,21 +16,34 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-internal data class ProjectAction(val title: String, val icon: ImageVector, val enabled: Boolean = true, val run: () -> Unit)
+internal data class ProjectAction(
+    val title: String, val icon: ImageVector, val enabled: Boolean = true,
+    val section: String? = null, val run: () -> Unit,
+)
 
 @Composable
 internal fun ProjectMenu(label: String, actions: List<ProjectAction>) {
     var expanded by remember { mutableStateOf(false) }
-    Box {
-        LiquidIconButton(onClick = { expanded = true }) { Icon(Icons.Outlined.MoreVert, label) }
-        GlassDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            for (action in actions) {
-                DropdownMenuItem(
-                    text = { Text(action.title) },
-                    leadingIcon = { Icon(action.icon, null) },
-                    enabled = action.enabled,
-                    onClick = { expanded = false; action.run() }
-                )
+    OverflowMenu(label, expanded, { expanded = true }, { expanded = false }) {
+        @Composable fun item(action: ProjectAction) {
+            OverflowItem(
+                text = { Text(action.title) },
+                leadingIcon = { Icon(action.icon, null) },
+                enabled = action.enabled,
+                onClick = { expanded = false; action.run() }
+            )
+        }
+        // Adjacent commands in the same section share a disclosure row on glass.
+        for ((index, action) in actions.withIndex()) {
+            val section = action.section
+            if (section == null) item(action)
+            else if (actions.getOrNull(index - 1)?.section != section) {
+                OverflowSection(section, { Icon(action.icon, null) }) {
+                    for (entry in actions.subList(index, actions.size)) {
+                        if (entry.section != section) break
+                        item(entry)
+                    }
+                }
             }
         }
     }
@@ -106,9 +117,10 @@ internal fun ProjectListRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val selectLabel = app.t("选择", "Select") + " " + title
-    Panel(Modifier.clip(MaterialTheme.shapes.medium)
+    Panel(Modifier
         .semantics { if (selecting) selected = checked }
-        .combinedClickable(
+        .rowAction(
+            shape = panelShape(),
             role = Role.Button,
             onClickLabel = if (selecting) selectLabel else app.t("打开", "Open"),
             onLongClickLabel = selectLabel,

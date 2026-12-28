@@ -111,11 +111,28 @@ class ThemeControlsTest {
         assertFalse(JSONObject(navigationPresetValues("liquidGlass")).usesDynamicColor(35))
     }
 
+    @Test fun monetPairDoesNotReplaceGlassOrPluginColors() {
+        val prefs = JSONObject(navigationPresetValues("material")).put("useMonetPair", true)
+            .put("monetPrimaryColor", 0xff112233L).put("monetSecondaryColor", 0xffcc2266L)
+            .put("themeColor", 0xff234567L).put("useDynamicColor", true)
+        for (api in listOf(26, 30, 31, 35)) assertEquals(AccentSource.Dual, prefs.accentSource(api))
+        val glass = prefs.withChanges(navigationPresetValues("liquidGlass"))
+        assertTrue(glass.usesDynamicColor(35))
+        assertEquals(AccentSource.Single, glass.accentSource(30))
+        assertEquals(AccentSource.Dual, glass.withChanges(navigationPresetValues("material")).accentSource(35))
+        val changed = prefs.withChanges(pluginThemeSettings(JSONObject().put("theme_color", "#FF007755")))
+        assertEquals(AccentSource.Single, changed.accentSource(35))
+        assertEquals(0xff007755L, changed.getLong("themeColor"))
+        assertEquals(0xff112233L, changed.getLong("monetPrimaryColor"))
+        assertEquals(0xffcc2266L, changed.getLong("monetSecondaryColor"))
+    }
+
     @Test
     fun materialControlsRetainNeutralTreatmentAndContrastInk() {
         val tokens = controlThemeTokens(Appearance.Material)
 
         assertFalse(tokens.glass)
+        assertEquals(24f, tokens.panelCornerDp, 0f)
         assertEquals(0f, tokens.highlightAlpha, 0f)
         assertEquals(Color.Black, contrastInk(Color.White))
         assertEquals(Color.White, contrastInk(Color.Black))

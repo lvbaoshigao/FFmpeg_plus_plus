@@ -55,14 +55,14 @@ class WorkspaceTest {
         return app
     }
 
-    private fun capture(name: String, dialog: View? = null, bottomPixels: Int? = null) {
+    private fun capture(name: String, dialog: View? = null, bottomPixels: Int? = null, topPixels: Int? = null) {
         val output = File("build/reports/ui", name + ".png")
         checkNotNull(output.parentFile).mkdirs()
         // PixelCopy waits for a system compositor frame that the host JVM never emits.
         val bitmap = compose.runOnIdle {
-            Bitmap.createBitmap(rootView.width, bottomPixels ?: rootView.height, Bitmap.Config.ARGB_8888).also {
+            Bitmap.createBitmap(rootView.width, topPixels ?: bottomPixels ?: rootView.height, Bitmap.Config.ARGB_8888).also {
                 val canvas = Canvas(it)
-                canvas.translate(0f, (it.height - rootView.height).toFloat())
+                if (bottomPixels != null) canvas.translate(0f, (it.height - rootView.height).toFloat())
                 rootView.draw(canvas)
                 // Robolectric renders dialog windows independently of their parent activity.
                 if (dialog != null) {
@@ -248,6 +248,103 @@ class WorkspaceTest {
         compose.onNodeWithText("自动布局").assertIsDisplayed()
     }
 
+    @Test fun monetDockFloatsAboveProjectsAndTracksOnlyVisibleTabs() {
+        val app = launch()
+        compose.runOnIdle {
+            app.putSettings(navigationPresetValues("material"))
+            app.put("disableAnimations", true)
+            app.put("useDynamicColor", false)
+            app.put("themeColor", 0xff006a61L)
+            app.put("useThemeColor", true)
+            app.put("mobileNavLiquidGlassEnabled", false)
+            app.put("mobileNavShowQueue", false)
+            val clip = MediaItem("clip", File(app.context.cacheDir, "lake.mp4").path, "湖畔日出.mp4", "video",
+                JSONObject().put("resolution", "3840×2160").put("duration", 83).put("size_mb", 418))
+            app.media.add(clip)
+            app.media.add(MediaItem("waves", File(app.context.cacheDir, "waves.wav").path, "潮汐环境音.wav", "audio",
+                JSONObject().put("duration", 57).put("size_mb", 11)))
+            app.media.add(MediaItem("cover", File(app.context.cacheDir, "cover.jpg").path, "封面.jpg", "image",
+                JSONObject().put("resolution", "1920×1080").put("size_mb", 2)))
+            (app.queue.tasks as MutableList<QueueTask>).add(QueueTask("job", clip, QueueStatus.RUNNING,
+                progress = .42f, known = true))
+        }
+        val project = compose.onNodeWithContentDescription("项目")
+        val settings = compose.onNodeWithContentDescription("设置")
+        val screen = compose.onRoot()
+        val bounds = screen.fetchSemanticsNode().boundsInRoot
+        val first = project.assertIsSelected().fetchSemanticsNode().boundsInRoot
+        val last = settings.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(first.left - bounds.left >= with(compose.density) { 20.dp.toPx() })
+        assertEquals(first.left - bounds.left, bounds.right - last.right, 1f)
+        assertTrue(bounds.bottom - last.bottom >= with(compose.density) { 12.dp.toPx() })
+        compose.onNodeWithContentDescription("队列 · 42%").assertDoesNotExist()
+        compose.onNodeWithContentDescription("队列").assertDoesNotExist()
+        compose.onNodeWithContentDescription("任务进度").assertIsDisplayed().assert(hasStateDescription("处理中 · 42%"))
+        for (mode in listOf("light", "dark")) {
+            compose.runOnIdle { app.put("colorMode", mode) }
+            capture(if (mode == "light") "monet-project" else "monet-project-dark")
+        }
+        screen.performTouchInput { down(first.center); moveTo(last.center) }
+        project.assertIsSelected()
+        screen.performTouchInput { cancel() }
+        project.assertIsSelected()
+        screen.performTouchInput { swipe(first.center, last.center, 250) }
+        settings.assertIsSelected()
+        compose.runOnIdle { app.put("mobileNavShowConfigLibrary", false) }
+        assertTrue(project.fetchSemanticsNode().boundsInRoot.left > first.left)
+        project.performClick().assertIsSelected()
+    }
+
+    @Test fun monetCardPressKeepsItsHitAreaAndCancelsWithoutOpeningTheItem() {
+        val app = launch()
+        compose.runOnIdle {
+            app.putSettings(navigationPresetValues("material") + mapOf("disableAnimations" to false,
+                "colorMode" to "light", "useDynamicColor" to false, "themeColor" to 0xff006a61L,
+                "useThemeColor" to true))
+            app.media.add(MediaItem("lake", "lake.mp4", "湖畔日出.mp4", "video",
+                JSONObject().put("resolution", "3840×2160").put("duration", 83).put("size_mb", 418)))
+            app.media.add(MediaItem("shore", "shore.wav", "海岸环境音.wav", "audio"))
+        }
+        val card = compose.onNodeWithText("湖畔日出.mp4").assertIsDisplayed()
+        val bounds = card.fetchSemanticsNode().boundsInRoot
+        fun sample(x: Float, y: Float) = compose.runOnIdle {
+            val pixel = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(pixel)
+            canvas.translate(-(bounds.left + x).toInt().toFloat(), -(bounds.top + y).toInt().toFloat())
+            rootView.draw(canvas)
+            pixel.getPixel(0, 0).also { pixel.recycle() }
+        }
+        val corner = sample(2f, 2f)
+        val interior = sample(bounds.width * .8f, bounds.height * .62f)
+        val clock = compose.mainClock
+        val record = System.getenv("FFPP_CAPTURE_MENU_MOTION") == "1"
+        val strip = with(compose.density) { 380.dp.roundToPx() }
+        var frame = 0
+        fun advance(count: Int) {
+            if (!record) return clock.advanceTimeBy(32L * count)
+            repeat(count) {
+                clock.advanceTimeBy(32L)
+                capture("monet-motion/" + (frame++).toString().padStart(3, '0'), topPixels = strip)
+            }
+        }
+        clock.autoAdvance = false
+        try {
+            advance(3)
+            card.performTouchInput { down(androidx.compose.ui.geometry.Offset(width * .38f, height * .28f)) }
+            advance(10)
+            assertEquals(bounds, card.fetchSemanticsNode().boundsInRoot)
+            assertEquals("Ripple must stay inside rounded corners", corner, sample(2f, 2f))
+            assertNotEquals("Press must tint the card", interior, sample(bounds.width * .8f, bounds.height * .62f))
+            card.performTouchInput { cancel() }
+            advance(13)
+            assertEquals("Cancelled press must fade", interior, sample(bounds.width * .8f, bounds.height * .62f))
+        } finally {
+            clock.autoAdvance = true
+        }
+        compose.runOnIdle { assertEquals("project", app.route) }
+        compose.onNodeWithContentDescription("编辑 · 湖畔日出.mp4").assertIsDisplayed()
+    }
+
     @Test fun glassDockDragPreviewsThenCommitsOnlyVisibleItems() {
         val app = launch()
         compose.runOnIdle {
@@ -349,6 +446,115 @@ class WorkspaceTest {
         capture(name, (surface.root as ViewRootForTest).view)
     }
 
+    @Test fun animatedGlassMenuExpandsSectionsAndRetractsOnOutsideTap() {
+        val app = launch()
+        compose.runOnIdle {
+            app.put("disableAnimations", false)
+            app.put("colorMode", "dark")
+            app.media.add(MediaItem("lake", "lake.mp4", "湖畔日出.mp4", "video",
+                JSONObject().put("resolution", "3840×2160").put("duration", 83).put("size_mb", 418)))
+            app.media.add(MediaItem("shore", "shore.wav", "海岸环境音.wav", "audio"))
+        }
+        val button = compose.onNodeWithContentDescription("项目操作")
+        val anchor = button.fetchSemanticsNode().boundsInRoot
+        val section = compose.onNodeWithText("新建容器")
+        val child = compose.onNodeWithText("新建空容器")
+        val clock = compose.mainClock
+        val record = System.getenv("FFPP_CAPTURE_MENU_MOTION") == "1"
+        val strip = with(compose.density) { 480.dp.roundToPx() }
+        var frame = 0
+        fun advance(count: Int) {
+            // AnimatedVisibility needs layout between ticks to measure the newly
+            // inserted section. Capturing a frame also waits for that layout.
+            repeat(count) {
+                clock.advanceTimeBy(32L)
+                if (record) capture("menu-motion/" + (frame++).toString().padStart(3, '0'), topPixels = strip)
+                else compose.waitForIdle()
+            }
+        }
+        clock.autoAdvance = false
+        try {
+            advance(3)
+            button.performTouchInput { click() }
+            advance(16)
+            val row = section.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue(row.right <= anchor.right && row.top >= anchor.bottom)
+            child.assertDoesNotExist()
+            section.performTouchInput { click() }
+            advance(12)
+            child.assertIsDisplayed()
+            capture("glass-menu")
+            section.performTouchInput { click() }
+            advance(10)
+            child.assertDoesNotExist()
+            compose.onRoot().performTouchInput { click(bottomLeft + androidx.compose.ui.geometry.Offset(18f, -18f)) }
+            advance(12)
+        } finally {
+            clock.autoAdvance = true
+        }
+        section.assertDoesNotExist()
+        compose.runOnIdle { assertEquals("project", app.route) }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun reducedMotionMenuSupportsDragSelectionCancelAndEscape() {
+        val app = launch()
+        compose.runOnIdle {
+            app.put("disableAnimations", true)
+            app.media.add(MediaItem("lake", "lake.mp4", "湖畔日出.mp4", "video"))
+        }
+        val button = compose.onNodeWithContentDescription("项目操作")
+        val from = button.fetchSemanticsNode().boundsInRoot.center
+        button.performClick()
+        val all = compose.onNodeWithText("全选")
+        val to = all.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.center
+        compose.onRoot().performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Escape) }
+        all.assertDoesNotExist()
+        val screen = compose.onRoot()
+        screen.performTouchInput { down(from); moveTo(to) }
+        all.assertIsDisplayed()
+        screen.performTouchInput { cancel() }
+        all.assertDoesNotExist()
+        screen.performTouchInput { down(from); moveTo(to) }
+        all.assertIsDisplayed()
+        screen.performTouchInput { up() }
+        compose.onNodeWithText("已选 1 项").assertIsDisplayed()
+        all.assertDoesNotExist()
+    }
+
+    @Test @Config(qualifiers = "w320dp-h340dp-mdpi")
+    fun shortGlassMenuScrollsWithoutTriggeringBackgroundActions() {
+        val app = launch()
+        compose.runOnIdle { app.put("disableAnimations", true); app.put("fontSize", 22) }
+        compose.onNodeWithContentDescription("项目操作").performClick()
+        compose.onNodeWithText("全选").assertIsNotEnabled()
+        compose.onNodeWithText("新建容器").performClick()
+        compose.onNodeWithText("清空项目").performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+        compose.onNodeWithText("新建空容器").performScrollTo().performClick()
+        compose.onNodeWithText("新建空容器").assertDoesNotExist()
+        compose.onNode(hasSetTextAction() and hasText("容器 1")).assertIsDisplayed()
+        compose.onNodeWithText("保存").assertIsEnabled()
+    }
+
+    @Test fun glassSearchYieldsToSelectionAndRestoresTheQuery() {
+        val app = launch()
+        compose.runOnIdle {
+            app.put("disableAnimations", true)
+            app.media.add(MediaItem("lake", "lake.mp4", "湖畔.mp4", "video"))
+            app.media.add(MediaItem("wind", "wind.wav", "海风.wav", "audio"))
+        }
+        compose.onNodeWithContentDescription("搜索文件和容器").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("湖")
+        compose.onNodeWithText("湖畔.mp4").performTouchInput { longClick() }
+        compose.onNodeWithText("已选 1 项").assertIsDisplayed()
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.onNode(hasSetTextAction()).assertTextContains("湖")
+        compose.onNodeWithText("海风.wav").assertDoesNotExist()
+        compose.onNodeWithContentDescription("关闭搜索").performClick()
+        compose.onNodeWithText("海风.wav").assertIsDisplayed()
+    }
+
     @Test fun hiddenQueueShowsReadOnlyProgressOnlyWhileTasksAreActive() {
         val app = launch()
         val item = MediaItem("private-id", "/private/input.mp4", "private-file.mp4", "video")
@@ -432,17 +638,20 @@ class WorkspaceTest {
         compose.onNodeWithContentDescription("设置").performClick().assertIsSelected()
         compose.onNodeWithText("主题与卡片").performClick()
         compose.onNodeWithText("主题样式").performClick()
-        compose.onNodeWithText("Miuix").assertDoesNotExist()
         compose.onNodeWithText("磨砂玻璃").assertDoesNotExist()
         val monet = compose.onNodeWithText("莫奈").assertIsDisplayed()
         capture("theme-choices", (monet.fetchSemanticsNode().root as ViewRootForTest).view)
         monet.performClick()
         compose.runOnIdle { assertEquals("material", app.settings.getString("themeStyle")) }
-        compose.onNodeWithText("系统动态取色").assertIsOn()
-        compose.onNodeWithText("自定义主题色").assertDoesNotExist()
-        compose.onNodeWithText("系统动态取色").performClick().assertIsOff()
-        compose.onNodeWithText("自定义主题色").assertIsDisplayed()
-        compose.onNodeWithText("系统动态取色").performClick().assertIsOn()
+        compose.onNodeWithText("系统动态取色").assertIsDisplayed()
+        compose.onNodeWithText("主题色").assertDoesNotExist()
+        compose.onNodeWithText("莫奈取色").performClick()
+        compose.onNodeWithText("自定义单色").performClick()
+        compose.onNodeWithText("主题色").assertIsDisplayed()
+        compose.onNodeWithText("莫奈取色").performClick()
+        compose.onNodeWithText("系统动态取色").performClick()
+        compose.onNodeWithText("主题色").assertDoesNotExist()
+        compose.runOnIdle { assertTrue(app.settings.usesDynamicColor(35)) }
         compose.onNodeWithContentDescription("返回").performClick()
         compose.onNodeWithContentDescription("设置").assertIsSelected()
         capture("settings-monet")
@@ -637,10 +846,17 @@ class WorkspaceTest {
     }
 
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
-    fun bottomNavigationRespondsToUserScrollAndCanBePinned() {
+    fun bottomNavigationRespondsToUserScrollAndCanBePinned() = checkNavigationScroll(monet = false)
+
+    @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun monetNavigationRespondsToUserScrollAndCanBePinned() = checkNavigationScroll(monet = true)
+
+    private fun checkNavigationScroll(monet: Boolean) {
         val app = launch()
+        val prefix = if (monet) "settings-monet-compact" else "settings-compact"
         compose.runOnIdle {
             app.put("disableAnimations", true)
+            if (monet) app.putSettings(navigationPresetValues("material"))
             app.put("navAutoHide", true)
             app.go("settings")
         }
@@ -667,12 +883,12 @@ class WorkspaceTest {
         compose.runOnIdle { app.put("navAutoHide", false) }
         scroll(true)
         dock.assertIsSelected()
-        capture("settings-compact")
+        capture(prefix)
         list.performScrollToIndex(SettingsGroup.entries.lastIndex)
         val last = compose.onNodeWithText("关于 FFmpeg++").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue("The final setting must scroll fully clear of the dock",
             last.top >= viewport.top && last.bottom <= dock.fetchSemanticsNode().boundsInRoot.top)
-        capture("settings-compact-end")
+        capture("$prefix-end")
     }
 
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
@@ -700,9 +916,15 @@ class WorkspaceTest {
     }
 
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
-    fun fiveGlassTabsKeepFullTouchTargetsAtLargeFontSize() {
+    fun fiveGlassTabsKeepFullTouchTargetsAtLargeFontSize() = checkFiveTabs(monet = false)
+
+    @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun fiveMonetTabsKeepFullTouchTargetsAtLargeFontSize() = checkFiveTabs(monet = true)
+
+    private fun checkFiveTabs(monet: Boolean) {
         val app = launch()
         compose.runOnIdle {
+            if (monet) app.putSettings(navigationPresetValues("material"))
             app.put("disableAnimations", true)
             app.put("pluginsEnabled", true)
             app.put("fontSize", 28)
@@ -712,7 +934,7 @@ class WorkspaceTest {
         val bounds = tabs.map { it.assertIsDisplayed().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
             .fetchSemanticsNode().boundsInRoot }
         assertTrue(bounds.zipWithNext().all { (left, right) -> left.right <= right.left })
-        capture("project-compact-dark")
+        capture(if (monet) "monet-project-compact" else "project-compact-dark")
         tabs.last().performClick().assertIsSelected()
         compose.runOnIdle { app.put("mobileNavHideLabels", true) }
         tabs.last().assertIsSelected().assertHeightIsAtLeast(48.dp)
@@ -759,5 +981,72 @@ class WorkspaceTest {
         capture("queue-wide")
         compose.runOnIdle { app.back() }
         compose.onNodeWithContentDescription("Projects").assertIsSelected()
+    }
+
+    @Test fun animatedGlassSearchExpandsWithinTitleBar() {
+        val app = launch()
+        compose.runOnIdle {
+            app.put("disableAnimations", false)
+            app.put("colorMode", "light")
+            app.media.add(MediaItem("lake", "lake.mp4", "湖畔日出.mp4", "video",
+                JSONObject().put("resolution", "3840×2160").put("duration", 83).put("size_mb", 418)))
+        }
+        val item = compose.onNodeWithText("湖畔日出.mp4")
+        val top = item.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        val button = compose.onNodeWithContentDescription("搜索文件和容器")
+        val position = button.fetchSemanticsNode().boundsInRoot.center
+        val clock = compose.mainClock
+        val record = System.getenv("FFPP_CAPTURE_MENU_MOTION") == "1"
+        val strip = with(compose.density) { 144.dp.roundToPx() }
+        var frame = 0
+        fun advance(count: Int) {
+            if (!record) return clock.advanceTimeBy(32L * count)
+            repeat(count) {
+                clock.advanceTimeBy(32L)
+                capture("search-motion/" + (frame++).toString().padStart(3, '0'), topPixels = strip)
+            }
+        }
+        clock.autoAdvance = false
+        try {
+            advance(3)
+            button.performClick()
+            advance(18)
+            val field = compose.onNode(hasSetTextAction()).assertIsDisplayed().assertIsFocused()
+                .fetchSemanticsNode().boundsInRoot
+            val close = compose.onNodeWithContentDescription("关闭搜索").assertIsDisplayed()
+                .assertTouchWidthIsEqualTo(48.dp).assertTouchHeightIsEqualTo(48.dp)
+            val end = close.fetchSemanticsNode().boundsInRoot
+            assertTrue(field.left < position.x && field.right < end.left)
+            assertEquals(position.y, end.center.y, 1f)
+            assertEquals(top, item.fetchSemanticsNode().boundsInRoot.top, 1f)
+            close.performClick()
+            advance(17)
+        } finally {
+            clock.autoAdvance = true
+        }
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        button.assertIsDisplayed()
+        assertEquals(top, item.fetchSemanticsNode().boundsInRoot.top, 1f)
+    }
+
+    @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun logSearchKeepsExportAccessibleAndMonetKeepsItsTitle() {
+        val app = launch()
+        compose.runOnIdle {
+            app.put("disableAnimations", true)
+            app.put("fontSize", 22)
+            app.go("logs")
+        }
+        for (monet in listOf(false, true)) {
+            if (monet) compose.runOnIdle { app.putSettings(navigationPresetValues("material")) }
+            compose.onNodeWithContentDescription("搜索日志").performClick()
+            compose.onNode(hasSetTextAction()).assertIsFocused().performTextInput("info")
+            compose.onNodeWithContentDescription("日志操作").assertIsDisplayed()
+            if (monet) compose.onNodeWithText("日志").assertIsDisplayed()
+            compose.onNodeWithContentDescription("清除搜索").performClick()
+            compose.onNodeWithText("搜索消息、级别或来源").assertIsDisplayed()
+            compose.onNodeWithContentDescription("关闭搜索").performClick()
+            compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        }
     }
 }

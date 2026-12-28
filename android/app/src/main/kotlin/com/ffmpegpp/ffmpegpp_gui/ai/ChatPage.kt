@@ -89,29 +89,66 @@ private fun HistoryBrowser(c: AiConversation, close: () -> Unit) {
 }
 
 @Composable
-private fun ChatSelection(c: AiConversation, close: () -> Unit) {
+private fun ChatSelection(c: AiConversation, current: Pair<AiProfile, AiModel>?, enabled: Boolean, modifier: Modifier) {
     val app = c.app
-    val profiles = remember(app.settings) { app.settings.aiProfiles().filter { it.enabled } }
-    val current = remember(c.route, app.settings) { c.selected() }
-    var search by remember { mutableStateOf("") }
-    AppAlertDialog(close, title = { Text(c.t("选择对话模型", "Choose chat model")) }, text = {
-        Column {
-            AppTextField(search, { search = it }, label = { Text(c.t("搜索模型", "Search models")) }, singleLine = true)
-            LazyColumn(Modifier.heightIn(max = 380.dp)) {
-                for (p in profiles) {
-                    val matches = p.models.filter { it.chat && (it.id.contains(search, true) || it.label.contains(search, true) || p.name.contains(search, true)) }
-                    if (matches.isEmpty()) continue
-                    item { Box(Modifier.padding(vertical = 8.dp)) { AiLabel(p.name) } }
-                    items(matches, key = { p.id + ":" + it.id }) { model ->
-                        SettingRow(model.label, model.capabilities.joinToString(), { c.route = p.id to model.id; close() }) {
-                            AppRadioButton(current?.first?.id == p.id && current.second.id == model.id, null)
+    val label = current?.let { it.first.name + " / " + it.second.label } ?: c.t("选择模型", "Select model")
+    SelectionField(c.t("模型", "Model"), label, modifier, available = enabled, fieldFraction = .66f) { open, close ->
+        val profiles = remember(app.settings) { app.settings.aiProfiles().filter { it.enabled } }
+        var search by remember { mutableStateOf("") }
+        // A bounded column gives the lazy list a viewport in the scrollable popup
+        // and keeps large provider catalogs out of the menu's intrinsic measurement.
+        Column(Modifier.width(300.dp).padding(horizontal = 8.dp)) {
+            AppTextField(search, { search = it }, label = { Text(c.t("搜索模型", "Search models")) },
+                singleLine = true, modifier = Modifier.fillMaxWidth())
+            val matches = remember(profiles, search) {
+                profiles.mapNotNull { p ->
+                    val models = p.models.filter { it.chat && (it.id.contains(search, true) ||
+                        it.label.contains(search, true) || p.name.contains(search, true)) }
+                    if (models.isEmpty()) null else p to models
+                }
+            }
+            if (matches.isEmpty()) Text(c.t("未找到对话模型", "No chat models found"),
+                Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.bodyMedium)
+            else key(search) {
+                // Keep the current model in view on reopen, and start searches at the first match.
+                val start = remember(matches, current) {
+                    if (current == null || search.isNotBlank()) return@remember 0
+                    var offset = 0
+                    for ((profile, models) in matches) {
+                        if (profile.id == current.first.id) {
+                            val index = models.indexOfFirst { it.id == current.second.id }
+                            // Each group starts with its provider heading.
+                            return@remember offset + if (index > 0) index + 1 else 0
+                        }
+                        offset += models.size + 1
+                    }
+                    0
+                }
+                val state = rememberLazyListState(initialFirstVisibleItemIndex = start)
+                // The menu queries both intrinsic dimensions. A height cap alone
+                // would still ask LazyColumn for its unsupported intrinsic height.
+                LazyColumn(Modifier.fillMaxWidth().height(214.dp), state = state) {
+                    for ((p, models) in matches) {
+                        item { Box(Modifier.padding(vertical = 8.dp)) { AiLabel(p.name) } }
+                        items(models) { model ->
+                            val checked = current?.first?.id == p.id && current.second.id == model.id
+                            AppMenuItem(text = {
+                                Column {
+                                    Text(model.label)
+                                    if (model.capabilities.isNotEmpty()) AiNote(model.capabilities.joinToString())
+                                }
+                            }, selected = checked, trailingIcon = if (checked) {{ Icon(Icons.Rounded.Check, null) }} else null,
+                                onClick = { if (open) { close(); c.route = p.id to model.id } })
                         }
                     }
                 }
             }
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton({ close(); app.go("ai") }, enabled = open) { Text(c.t("管理模型", "Manage models")) }
+                TextButton({ close(); c.route = null }, enabled = open) { Text(c.t("跟随默认", "Use default")) }
+            }
         }
-    }, dismissButton = { TextButton({ close(); app.go("ai") }) { Text(c.t("管理模型", "Manage models")) } },
-        confirmButton = { TextButton({ c.route = null; close() }) { Text(c.t("跟随默认", "Use default")) } })
+    }
 }
 
 @Composable
@@ -307,11 +344,7 @@ fun ChatPage(app: MobileApp) {
             LiquidIconButton({ app.go("ai") }, enabled = canChange) { Icon(Icons.Rounded.Settings, c.t("AI 设置", "AI settings")) }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton({ view = "models" }, Modifier.weight(1f), enabled = canChange) {
-                Text(selected?.let { it.first.name + " / " + it.second.label } ?: c.t("选择模型", "Select model"),
-                    Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Icon(Icons.Rounded.ArrowDropDown, null)
-            }
+            ChatSelection(c, selected, canChange, Modifier.weight(1f))
             TextButton({ view = "tools" }, enabled = canChange) {
                 Icon(Icons.Rounded.Tune, null)
                 Text(if (c.approval == "auto") c.t("自动", "Auto") else c.t("询问", "Ask"))
@@ -352,7 +385,6 @@ fun ChatPage(app: MobileApp) {
         Composer(c, configured)
     }
     when (view) {
-        "models" -> ChatSelection(c) { view = "" }
         "history" -> HistoryBrowser(c) { view = "" }
         "tools" -> ChatTools(c) { view = "" }
     }

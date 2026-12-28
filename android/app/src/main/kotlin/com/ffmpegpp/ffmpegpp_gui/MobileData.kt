@@ -60,11 +60,14 @@ internal fun importPreferences(old: JSONObject): JSONObject {
 internal fun JSONObject.normalizeAppearance(): JSONObject = apply {
     val preset = optString("themePreset")
     val style = optString("themeStyle")
-    if (preset.isBlank() && style.isBlank() && optString("mobileTheme") != "miuix") return@apply
+    remove("mobileTheme")
+    if (preset.isBlank() && style.isBlank()) return@apply
+    // Unknown retired styles use the platform appearance. Explicit glass
+    // preferences and the material preset still take precedence.
     val monet = when (style) {
-        "material", "miuix" -> true
-        "glass" -> false
-        else -> preset == "miuix" || preset == "material" || (preset.isBlank() && optString("mobileTheme") == "miuix")
+        "material" -> true
+        "glass", "frosted" -> false
+        else -> preset !in setOf("liquidGlass", "frosted")
     }
     if (!monet && (preset == "frosted" || style == "frosted")) {
         if (optString("cardMaterial", "follow") == "follow") put("cardMaterial", "frosted")
@@ -74,7 +77,6 @@ internal fun JSONObject.normalizeAppearance(): JSONObject = apply {
     }
     put("themeStyle", if (monet) "material" else "glass")
     put("themePreset", if (monet) "material" else "liquidGlass")
-    if (optString("mobileTheme") == "miuix") put("mobileTheme", "follow")
 }
 
 /** A failed read never permits an empty automatic write over the last good data. */

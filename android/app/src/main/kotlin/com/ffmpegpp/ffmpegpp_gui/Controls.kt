@@ -5,7 +5,6 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -13,27 +12,31 @@ import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,7 +82,7 @@ fun Panel(
     val source = currentGlassSource()
     val effect = source?.let { glassEffect(material, it.capabilities) } ?: GlassEffect.Opaque
     val colors = MaterialTheme.colorScheme
-    val shape = MaterialTheme.shapes.medium
+    val shape = panelShape()
     val edge = when {
         prefs.optBoolean("borderEnabled") -> BorderStroke(prefs.glassValue("borderWidth", 1f, 4f).coerceAtLeast(.5f).dp,
             Color(prefs.optLong("borderColor", 0xFF9E9E9E).toInt()))
@@ -90,11 +93,18 @@ fun Panel(
     val clarity = prefs.glassValue("glassClarity", .45f, 1f)
     val alpha = when (material) {
         "frosted" -> .86f
-        "transparentLiquidGlass" -> .57f - clarity * .21f
-        "liquidGlass" -> .72f - clarity * .22f
+        "transparentLiquidGlass" -> .40f - clarity * .18f
+        "liquidGlass" -> .56f - clarity * .25f
         else -> 1f
     } * opacity
-    val base = if (filled && style == Appearance.Material) colors.surfaceContainerHigh else colors.surface
+    // The background can now be pure white or neutral gray. Keep a slight
+    // contrast on the card itself without tinting the whole page.
+    val base = when {
+        style == Appearance.Glass && material != "solid" ->
+            lerp(colors.surface, colors.onSurface, if (LocalDarkAppearance.current) .19f else .105f)
+        filled && style == Appearance.Material -> colors.surfaceContainerHigh
+        else -> colors.surface
+    }
     val tint = base.copy(alpha = alpha)
     // Refract only floating controls. Cards sample the background once, with no
     // nested lens, even when the user has not selected a photo wallpaper.
@@ -155,8 +165,10 @@ private fun SecondaryAction(
     val target = modifier.wrapContentHeight().heightIn(min = 36.dp)
     val inset = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
     if (style == Appearance.Material) {
-        if (outlined) OutlinedButton(onClick, target, enabled, contentPadding = inset, content = content)
-        else FilledTonalButton(onClick, target, enabled, contentPadding = inset, content = content)
+        val source = remember { MutableInteractionSource() }
+        val face = target.monetPress(source, enabled)
+        if (outlined) OutlinedButton(onClick, face, enabled, interactionSource = source, contentPadding = inset, content = content)
+        else FilledTonalButton(onClick, face, enabled, interactionSource = source, contentPadding = inset, content = content)
         return
     }
     GlassTextButton(onClick, modifier, enabled, if (outlined) ActionTone.Outlined else ActionTone.Tonal, content)
@@ -177,19 +189,46 @@ fun GlassDropdownMenu(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val shape = MaterialTheme.shapes.medium
     val glass = LocalStyle.current == Appearance.Glass
     CompositionLocalProvider(LocalGlassBackdrop provides null, LocalHeaderAction provides false) {
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = onDismissRequest,
-            modifier = if (glass) modifier.glassWindow(shape, animateIn = false) else modifier,
-            shape = shape,
-            containerColor = if (glass) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer,
-            shadowElevation = if (glass) 8.dp else 4.dp,
-            content = content,
-        )
+        if (glass) {
+            val shape = MaterialTheme.shapes.medium
+            DropdownMenu(expanded, onDismissRequest, modifier.glassWindow(shape, animateIn = false),
+                shape = shape, containerColor = Color.Transparent, shadowElevation = 8.dp, content = content)
+        } else DropdownMenu(expanded, onDismissRequest, modifier, shape = RoundedCornerShape(16.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, content = content)
     }
+}
+
+@Composable
+internal fun MenuArrow(expanded: Boolean) {
+    val angle by animateFloatAsState(if (expanded) 180f else 0f,
+        if (LocalMotionDisabled.current) snap() else tween(180), label = "Menu arrow")
+    Icon(Icons.Rounded.ExpandMore, null, Modifier.graphicsLayer { rotationZ = angle })
+}
+
+/** Only choices expose selection. Command menus use the regular Material item. */
+@Composable
+internal fun AppMenuItem(
+    text: @Composable () -> Unit, onClick: () -> Unit, modifier: Modifier = Modifier,
+    leadingIcon: (@Composable () -> Unit)? = null, trailingIcon: (@Composable () -> Unit)? = null,
+    enabled: Boolean = true, selected: Boolean? = null,
+) {
+    val state = if (selected == null) modifier else modifier.semantics { this.selected = selected }
+    val glass = LocalStyle.current == Appearance.Glass
+    val colors = MaterialTheme.colorScheme
+    // Inset the state layer so the check and the selection follow the menu corners.
+    val shape = if (glass) MaterialTheme.shapes.small else RoundedCornerShape(12.dp)
+    val row = state.padding(horizontal = if (glass) 6.dp else 4.dp).clip(shape)
+    val selection = if (glass) colors.primary.copy(alpha = .13f) else colors.secondaryContainer
+    DropdownMenuItem(text, onClick,
+        modifier = if (selected == true) row.background(selection) else row,
+        leadingIcon = leadingIcon, trailingIcon = trailingIcon, enabled = enabled,
+        contentPadding = PaddingValues(horizontal = 12.dp),
+        colors = if (selected == true && glass) MenuDefaults.itemColors(textColor = colors.onSurface,
+            trailingIconColor = colors.primary) else if (selected == true) MenuDefaults.itemColors(textColor = colors.onSecondaryContainer,
+            leadingIconColor = colors.onSecondaryContainer, trailingIconColor = colors.onSecondaryContainer)
+            else MenuDefaults.itemColors())
 }
 
 /** Animated busy indicator normally; reduced motion uses a truthful, non-pulsing static marker. */
@@ -370,12 +409,12 @@ internal fun SelectionMark(checked: Boolean, enabled: Boolean = true) {
 fun ToggleRow(title: String, checked: Boolean, summary: String? = null, onChange: (Boolean) -> Unit) {
     val source = remember { MutableInteractionSource() }
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp)
-        .toggleable(checked, source, LocalIndication.current, role = Role.Switch, onValueChange = onChange),
+        .rowToggleable(checked, true, Role.Switch, source, onChange = onChange).padding(horizontal = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         RowLabels(title, summary)
         when (LocalStyle.current) {
             Appearance.Glass -> LiquidSwitch(checked, onChange, source)
-            Appearance.Material -> Switch(checked, onCheckedChange = null)
+            Appearance.Material -> Switch(checked, onCheckedChange = null, interactionSource = source)
         }
     }
 }

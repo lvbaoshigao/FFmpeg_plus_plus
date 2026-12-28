@@ -5,7 +5,6 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
@@ -20,7 +19,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -204,7 +202,7 @@ private fun ProjectPicture(app: MobileApp, item: MediaItem) {
         LiquidOutlinedButton(onClick = { app.open(File(item.path)) }) { Text(app.t("用其他应用打开", "Open in another app")) }
     } else {
         Image(bitmap.asImageBitmap(), item.name, Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 380.dp)
-            .clip(MaterialTheme.shapes.medium).clickable(onClickLabel = app.t("放大图片", "Enlarge image")) { expanded = true },
+            .rowAction(onClick = { expanded = true }, onClickLabel = app.t("放大图片", "Enlarge image")),
             contentScale = ContentScale.Fit)
         TextButton(onClick = { expanded = true }) { Text(app.t("查看大图", "View full screen")) }
         if (expanded) Dialog(onDismissRequest = { expanded = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {

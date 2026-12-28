@@ -135,7 +135,7 @@ Explain the selected streams, output format and expected tradeoffs before execut
 
 | 字段 | 接受值 |
 | --- | --- |
-| theme_preset | liquidGlass（液态玻璃） / material（莫奈）。兼容旧值 frosted、miuix |
+| theme_preset | liquidGlass（液态玻璃） / material（莫奈）。兼容旧值 frosted |
 | canvas_bg | global / gray / black / white |
 | card_material | liquidGlass / transparentLiquidGlass / frosted / solid |
 | dark_mode、disable_animations、use_dynamic_color、nav_auto_hide、mobile_nav_hide_labels | bool |

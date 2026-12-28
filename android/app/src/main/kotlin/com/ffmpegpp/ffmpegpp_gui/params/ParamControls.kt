@@ -6,8 +6,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ArrowDropDown
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material3.*
@@ -57,23 +55,10 @@ internal fun ParamForm.Choice(
     display: (String) -> String = { optionLabel(it) },
     choose: (String) -> Unit = { set(name, it) },
 ) {
-    val title = t(zh, en)
-    var open by remember(name) { mutableStateOf(false) }
     val selected = value in options
-    Box(Modifier.fillMaxWidth()) {
-        SettingRow(title, if (selected) display(value) else value.ifBlank { t("请选择", "Select") }, { open = true }) {
-            Icon(Icons.Outlined.ArrowDropDown, null)
-        }
-        GlassDropdownMenu(expanded = open, onDismissRequest = { open = false },
-            modifier = Modifier.heightIn(max = 360.dp).widthIn(min = 184.dp, max = 300.dp)) {
-            options.forEach { item ->
-                DropdownMenuItem(
-                    text = { Text(display(item)) },
-                    onClick = { open = false; choose(item) },
-                    trailingIcon = if (item == value) {{ Icon(Icons.Outlined.Check, t("已选中", "Selected")) }} else null,
-                )
-            }
-        }
+    key(name) {
+        ChoiceDropdown(t(zh, en), options, value.takeIf { selected }, display,
+            fallback = value.ifBlank { t("请选择", "Select") }, onSelected = choose)
     }
     if (value.isNotBlank() && !selected) Note("当前值不在选项中，请重新选择。", "Choose a supported value.", true)
 }
@@ -149,7 +134,16 @@ internal fun ParamForm.NumberField(
     }
     fun send(n: Double) { if (integer) change(n.roundToInt()) else change(n) }
     val title = t(zh, en)
-    val invalid = parse(entry) == null && drag == null
+    // An omitted axis in absolute image scaling follows the other axis. Zero
+    // is not a substitute for absence in the shared project format.
+    val otherAxis = if (editor == "imageScale" && text("scale_mode") == "absolute") when (name) {
+        "target_w" -> "target_h"
+        "target_h" -> "target_w"
+        else -> null
+    } else null
+    val autoSize = otherAxis != null && entry.isBlank() && drag == null
+    val invalid = if (autoSize) p.paramNumber(checkNotNull(otherAxis)) !in low..high
+        else parse(entry) == null && drag == null
     val bounds = if (high == Int.MAX_VALUE.toDouble()) "≥ " + paramDecimal(low)
         else paramDecimal(low) + " – " + paramDecimal(high)
     Column(modifier) {
@@ -157,7 +151,8 @@ internal fun ParamForm.NumberField(
             value = drag?.let { format(it) } ?: entry,
             onValueChange = { raw ->
                 entry = raw
-                parse(raw)?.let { if (it != value) send(it) }
+                if (otherAxis != null && raw.isBlank() && !p.isNull(name)) set(name, null)
+                else parse(raw)?.let { if (it != value) send(it) }
             },
             modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
             label = { Text(title) }, singleLine = true, isError = invalid,
@@ -166,7 +161,12 @@ internal fun ParamForm.NumberField(
                 integer -> KeyboardType.Number
                 else -> KeyboardType.Decimal
             }),
-            supportingText = if (invalid) {{ Text(if (time) t("输入秒数或 时:分:秒.毫秒", "Use seconds or hh:mm:ss.SSS") else bounds) }} else null,
+            supportingText = when {
+                autoSize && invalid -> {{ Text(t("至少填写宽度或高度", "Enter a width or height")) }}
+                autoSize -> {{ Text(t("按原图比例计算", "Calculated from aspect ratio")) }}
+                invalid -> {{ Text(if (time) t("输入秒数或 时:分:秒.毫秒", "Use seconds or hh:mm:ss.SSS") else bounds) }}
+                else -> null
+            },
         )
         if (step != null && high > low && high <= 100000) {
             AppSlider(

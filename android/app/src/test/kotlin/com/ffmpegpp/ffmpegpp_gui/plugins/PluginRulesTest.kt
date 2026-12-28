@@ -153,7 +153,7 @@ class PluginRulesTest {
         assertEquals("dark", frosted["colorMode"])
         assertEquals(3, frosted["fontWeightIndex"])
         assertFalse(frosted.containsKey("fontFamily"))
-        val explicit = pluginThemeSettings(legacy.put("theme_preset", "miuix").put("card_material", "transparentLiquidGlass"))
+        val explicit = pluginThemeSettings(legacy.put("theme_preset", "material").put("card_material", "transparentLiquidGlass"))
         assertEquals("material", explicit["themeStyle"])
         assertEquals("material", explicit["themePreset"])
         assertFalse(explicit.containsKey("glassBlur"))

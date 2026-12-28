@@ -5,7 +5,6 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
@@ -13,7 +12,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -45,8 +43,8 @@ internal fun AppSegments(labels: List<String>, selectedIndex: Int, onSelect: (In
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             labels.forEachIndexed { index, label ->
                 val selected = selectedIndex == index
-                Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape)
-                    .selectable(selected, role = Role.Tab, onClick = { onSelect(index) })
+                Box(Modifier.weight(1f).heightIn(min = 48.dp)
+                    .rowSelectable(selected, Role.Tab, CircleShape) { onSelect(index) }
                     .padding(horizontal = 6.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
                     Text(label, textAlign = TextAlign.Center,
                         color = if (selected) colors.primary else colors.onSurfaceVariant,

@@ -545,7 +545,7 @@ values 最多 64 项，无 wallpaper 时至少一项；只允许下表，非法�
 
 | 字段 | 值 |
 | --- | --- |
-| theme_preset | liquidGlass（液态玻璃） / material（莫奈）。兼容旧值 frosted、miuix |
+| theme_preset | liquidGlass（液态玻璃） / material（莫奈）。兼容旧值 frosted |
 | card_material | liquidGlass / transparentLiquidGlass / frosted / solid |
 | use_theme_color、glass_follow_theme、border_enabled、dark_mode、disable_animations、use_dynamic_color、nav_auto_hide、mobile_nav_hide_labels | bool |
 | font_size | 有限数值 12..24 |
@@ -559,12 +559,12 @@ values 最多 64 项，无 wallpaper 时至少一项；只允许下表，非法�
 | dropdown_appearance | theme / liquid / frosted / highlight / gray |
 | selection_indicator_style | theme / liquid / blur / outline |
 | settings_glass_mode | follow / frosted / solid |
-| mobile_theme | follow / miuix |
+| mobile_theme | follow（兼容旧主题包） |
 | canvas_bg | global / gray / black / white |
 | background_opacity、card_opacity、glass_clarity、glass_light_pos | 0..1 |
 | glass_blur、glass_highlight、glass_edge、theme_tone、border_width | 分别 0..30、0..1.6、0..2、0..0.8、0.5..4 |
 
-Android 支持 `theme_preset` 的 `material` 值。旧宿主会拒绝未识别的预设。选用莫奈会关闭卡片描边，保留玻璃参数供切回时使用。`canvas_bg` 单独设置节点编辑器的画布背景，不会切换主题预设。旧值 miuix 使用莫奈，frosted 使用液态玻璃下的磨砂材质。
+Android 支持 `theme_preset` 的 `material` 值。旧宿主会拒绝未识别的预设。选用莫奈会关闭卡片描边，保留玻璃参数供切回时使用。`canvas_bg` 单独设置节点编辑器的画布背景，不会切换主题预设。旧值 frosted 使用液态玻璃下的磨砂材质。
 
 提供 `theme_color` 时，Android 默认启用自定义主题色并关闭动态取色。显式写入 `use_theme_color=false` 可仅保存该颜色。`use_dynamic_color=true` 在 Android 12 及以上优先使用系统动态配色。预览和应用共用颜色对比度调整逻辑，因此过暗或过亮的原色可能与实际显示色不同。点击“查看设置变更”可以看到设置中保存的原色值。用户确认后才应用，不执行 shader 或安装字体。
 

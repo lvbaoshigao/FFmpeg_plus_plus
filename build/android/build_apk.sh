@@ -31,21 +31,37 @@ case "${1:-release}" in
 esac
 ffmpegpp_gradle_retry ./gradlew ":app:assemble$variant" "$@"
 apk="$PWD/app/build/outputs/apk/${variant,,}/app-${variant,,}.apk"
-# A successful Gradle task alone doesn't guarantee that the APK contains the CLI tools.
+# Check the packaged artifacts, including the names used by JNI and notifications.
 python3 - "$apk" <<'PYTHON'
+import json
 import sys
 from pathlib import Path
 from zipfile import ZipFile
 
-with ZipFile(sys.argv[1]) as archive:
+apk = Path(sys.argv[1])
+assets = Path("app/src/main/assets")
+with ZipFile(apk) as archive:
+    dex = [item for item in archive.infolist() if item.filename.startswith("classes") and item.filename.endswith(".dex")]
+    if not any(b"Lcom/ffmpegpp/ffmpegpp_gui/NativeTransport;" in archive.read(item) for item in dex):
+        raise SystemExit("Missing or renamed NativeTransport JNI bridge in APK")
+    table = archive.read("resources.arsc")
+    if not any("ic_notification".encode(codec) in table for codec in ("utf-8", "utf-16-le")):
+        raise SystemExit("Missing notification icon in APK resource table")
+    # The exported SDK also includes its examples and self-tests.
+    sdk_index = assets / "plugin_sdk/files.json"
+    for path in ["files.json", *json.loads(sdk_index.read_text(encoding="utf-8"))]:
+        name = "plugin_sdk/" + path.replace("/", "__")
+        if archive.read("assets/" + name) != (assets / name).read_bytes():
+            raise SystemExit(f"Altered SDK asset in APK: {name}")
     for notice in ("plugin_sdk/LICENSE", "licenses/THIRD_PARTY_NOTICES.md", "licenses/Apache-2.0.txt",
                    "licenses/nanohttpd.txt", "licenses/nlohmann-json.txt", "licenses/miniz.txt", "licenses/LICENSE-WAMR"):
-        asset = Path("app/src/main/assets") / notice
+        asset = assets / notice
         if not asset.stat().st_size or archive.read("assets/" + notice) != asset.read_bytes():
             raise SystemExit(f"Missing or altered license in APK: {notice}")
     for name in ("libffmpegpp.so", "libffmpeg.so", "libffprobe.so"):
         entry = f"lib/arm64-v8a/{name}"
         if entry not in archive.namelist() or not archive.getinfo(entry).file_size:
             raise SystemExit(f"Missing or empty APK payload: {entry}")
+    print(f"APK size: {apk.stat().st_size:,} bytes (packaged DEX: {sum(item.compress_size for item in dex):,} bytes)")
 PYTHON
 echo "APK: $apk"

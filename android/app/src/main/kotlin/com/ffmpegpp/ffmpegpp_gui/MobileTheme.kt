@@ -11,8 +11,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -23,12 +21,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.ColorUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import org.json.JSONObject
 
 internal enum class Appearance { Glass, Material }
+internal val LocalDarkAppearance = staticCompositionLocalOf { false }
 internal val LocalStyle = staticCompositionLocalOf { Appearance.Glass }
 internal val LocalMobile = staticCompositionLocalOf<MobileApp> { error("MobileTheme is missing") }
 internal data class ControlThemeTokens(
@@ -45,10 +45,16 @@ internal fun controlThemeTokens(style: Appearance) = when (style) {
         panelTintAlpha = .86f, highlightAlpha = .24f,
     )
     Appearance.Material -> ControlThemeTokens(
-        glass = false, controlCornerDp = 12f, panelCornerDp = 16f,
+        glass = false, controlCornerDp = 12f, panelCornerDp = 24f,
         panelTintAlpha = 1f, highlightAlpha = 0f,
     )
 }
+
+// Scope the larger radius to cards. Fields, chips and thumbnails keep their
+// own Material shapes, while a card and its clickable outer clip always match.
+@Composable
+internal fun panelShape() = if (LocalStyle.current == Appearance.Material)
+    MaterialTheme.shapes.large else MaterialTheme.shapes.medium
 
 private fun themeColors(style: Appearance, dark: Boolean): ColorScheme {
     if (style == Appearance.Material) return if (dark) darkColorScheme() else lightColorScheme()
@@ -74,12 +80,49 @@ private fun themeColors(style: Appearance, dark: Boolean): ColorScheme {
 
 internal fun contrastInk(color: Color): Color = if (color.luminance() > 0.179f) Color.Black else Color.White
 
-// A fresh Monet selection follows the system palette unless the user already chose an accent.
-internal fun JSONObject.usesDynamicColor(api: Int): Boolean {
-    if (api < 31) return false
-    val custom = optLong("themeColor") != 0L && optBoolean("useThemeColor", true)
-    return optBoolean("useDynamicColor", optString("themeStyle") == "material" && !custom)
+internal const val DEFAULT_MONET_PRIMARY = 0xff1a73e8L
+internal const val DEFAULT_MONET_SECONDARY = 0xff008675L
+
+private class MonetTones(seed: Int, private val dark: Boolean) {
+    private val lab = DoubleArray(3).also { ColorUtils.colorToLAB(seed, it) }
+    private val chroma = kotlin.math.hypot(lab[1], lab[2])
+
+    fun tone(light: Int, night: Int, limit: Double = 5.0): Color {
+        val scale = limit / chroma.coerceAtLeast(limit)
+        return Color(ColorUtils.LABToColor((if (dark) night else light).toDouble(), lab[1] * scale, lab[2] * scale))
+    }
 }
+
+// Keep the surface palette tied to the primary seed. A second seed affects
+// selection and secondary actions without changing surfaces or page colour.
+private fun ColorScheme.monetSurfaces(seed: Int, dark: Boolean, secondarySeed: Int?): ColorScheme {
+    val surfaces = MonetTones(seed, dark)
+    val accent = secondarySeed?.let { MonetTones(it, dark) } ?: surfaces
+    val secondaryColor = if (secondarySeed == null) secondary else accent.tone(38, 80, 44.0)
+    return copy(
+        surfaceTint = primary, surface = surfaces.tone(98, 6),
+        surfaceContainerLowest = surfaces.tone(100, 4), surfaceContainerLow = surfaces.tone(96, 10),
+        surfaceContainer = surfaces.tone(94, 12), surfaceContainerHigh = surfaces.tone(92, 17),
+        surfaceContainerHighest = surfaces.tone(90, 22), surfaceVariant = surfaces.tone(90, 30, 8.0),
+        onSurface = surfaces.tone(10, 90), onBackground = surfaces.tone(10, 90), onSurfaceVariant = surfaces.tone(30, 80, 8.0),
+        secondary = secondaryColor, onSecondary = if (secondarySeed == null) onSecondary else contrastInk(secondaryColor),
+        secondaryContainer = if (secondarySeed == null) accent.tone(90, 30, 19.0) else accent.tone(88, 32, 32.0),
+        onSecondaryContainer = accent.tone(10, 90, 17.0),
+    )
+}
+
+internal enum class AccentSource { System, BuiltIn, Single, Dual }
+
+// A fresh Monet selection follows the system palette unless the user already chose an accent.
+internal fun JSONObject.accentSource(api: Int): AccentSource {
+    val monet = optString("themeStyle") == "material"
+    if (monet && optBoolean("useMonetPair")) return AccentSource.Dual
+    val custom = optLong("themeColor") != 0L && optBoolean("useThemeColor", true)
+    if (api >= 31 && optBoolean("useDynamicColor", monet && !custom)) return AccentSource.System
+    return if (custom) AccentSource.Single else AccentSource.BuiltIn
+}
+
+internal fun JSONObject.usesDynamicColor(api: Int) = accentSource(api) == AccentSource.System
 
 private fun JSONObject.fontZoom() = optDouble("fontSize", 17.0).toFloat().coerceIn(10f, 28f) / 17f
 
@@ -97,14 +140,18 @@ internal fun MobileTheme(app: MobileApp, preview: JSONObject? = null, content: @
     }
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
-    val dynamic = prefs.usesDynamicColor(Build.VERSION.SDK_INT)
-    val seed = prefs.optLong("themeColor", 0).toInt()
-    val custom = prefs.optBoolean("useThemeColor", seed != 0)
-    val colors = remember(context, configuration, style, dark, seed, dynamic, custom) {
+    val source = prefs.accentSource(Build.VERSION.SDK_INT)
+    val seed = when (source) {
+        AccentSource.Single -> prefs.optLong("themeColor").toInt()
+        AccentSource.Dual -> prefs.optLong("monetPrimaryColor", DEFAULT_MONET_PRIMARY).toInt()
+        else -> null
+    }
+    val secondarySeed = if (source == AccentSource.Dual) prefs.optLong("monetSecondaryColor", DEFAULT_MONET_SECONDARY).toInt() else null
+    val colors = remember(context, configuration, style, dark, seed, secondarySeed, source) {
         val base = themeColors(style, dark)
-        if (dynamic && Build.VERSION.SDK_INT >= 31) {
+        if (source == AccentSource.System && Build.VERSION.SDK_INT >= 31) {
             if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        } else if (custom && seed != 0) {
+        } else if (seed != null) {
             var color = Color(seed).copy(alpha = 1f)
             // Accent text also appears directly on the page. Preserve legibility
             // when a user chooses yellow in light mode or navy in dark mode.
@@ -115,21 +162,19 @@ internal fun MobileTheme(app: MobileApp, preview: JSONObject? = null, content: @
             val container = lerp(base.surface, color, if (dark) .26f else .15f)
             val accent = base.copy(primary = color, onPrimary = contrastInk(color), primaryContainer = container,
                 onPrimaryContainer = contrastInk(container))
-            if (style == Appearance.Glass) accent else {
-                // Tint Material surfaces and tonal controls with the chosen accent, including plugin colors.
-                val secondary = lerp(base.surface, color, if (dark) .21f else .10f)
-                accent.copy(surfaceTint = color, secondaryContainer = secondary,
-                    onSecondaryContainer = contrastInk(secondary),
-                    surfaceContainer = lerp(base.surfaceContainer, color, .025f),
-                    surfaceContainerHigh = lerp(base.surfaceContainerHigh, color, .045f),
-                    surfaceContainerHighest = lerp(base.surfaceContainerHighest, color, .065f))
-            }
+            if (style == Appearance.Glass) accent else accent.monetSurfaces(seed, dark, secondarySeed)
         } else base
     }
-    // Keep thumbnail placeholders and tertiary actions in the same palette, including
-    // when the user supplies their own accent instead of using dynamic colours.
-    val palette = remember(style, colors, dark) {
-        if (style != Appearance.Glass) colors else colors.copy(
+    // Only the page becomes black. Menus and cards retain their surface colors.
+    val pureBlack = dark && prefs.optBoolean("pureBlackBackground")
+    val palette = remember(style, colors, dark, pureBlack) {
+        val page = when {
+            pureBlack -> Color.Black
+            dark -> Color(0xFF1C1C1E)
+            else -> Color.White
+        }
+        if (style != Appearance.Glass) colors.copy(background = page) else colors.copy(
+            background = page,
             secondaryContainer = lerp(colors.surface, colors.primary, if (dark) .19f else .12f),
             onSecondaryContainer = colors.onPrimaryContainer,
             surfaceContainerHigh = lerp(colors.surface, colors.primary, if (dark) .12f else .06f),
@@ -173,10 +218,10 @@ internal fun MobileTheme(app: MobileApp, preview: JSONObject? = null, content: @
             medium = RoundedCornerShape((tokens.panelCornerDp * .92f).dp),
             large = RoundedCornerShape((tokens.panelCornerDp * 1.23f).dp),
         )
-        Appearance.Material -> Shapes()
+        Appearance.Material -> Shapes(large = RoundedCornerShape(tokens.panelCornerDp.dp))
     }
     val motionDisabled = prefs.optBoolean("disableAnimations") || rememberSystemAnimationsOff()
-    CompositionLocalProvider(LocalStyle provides style, LocalMobile provides app,
+    CompositionLocalProvider(LocalStyle provides style, LocalMobile provides app, LocalDarkAppearance provides dark,
         LocalMotionDisabled provides motionDisabled,
         LocalGlassLighting provides glassLighting(prefs),
         LocalDensity provides Density(density.density, density.fontScale * zoom)) {
@@ -194,6 +239,11 @@ internal fun wallpaperAlpha(opacity: Float, glass: Boolean): Float {
 @Composable
 internal fun WorkspaceBackdrop(app: MobileApp, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
+    // Hide custom backgrounds in black mode without erasing them.
+    if (colors.background == Color.Black) {
+        Box(modifier.fillMaxSize().background(Color.Black))
+        return
+    }
     val path = app.settings.optString("backgroundImage")
     val wallpaper by produceState<ImageBitmap?>(null, path) {
         value = null
@@ -210,78 +260,18 @@ internal fun WorkspaceBackdrop(app: MobileApp, modifier: Modifier = Modifier) {
     }
     val prefs = app.settings
     val end = prefs.optLong("themeColor2", -1L)
-    val gradient = end != -1L && prefs.optBoolean("useThemeColor", prefs.optLong("themeColor") != 0L) &&
-        !prefs.usesDynamicColor(Build.VERSION.SDK_INT)
+    val gradient = end != -1L && prefs.accentSource(Build.VERSION.SDK_INT) == AccentSource.Single
     val glass = LocalStyle.current == Appearance.Glass
-    val background = if (gradient || glass) {
-        val accent = if (gradient) Color(end.toInt()).copy(alpha = 1f) else colors.secondary
-        Modifier.background(Brush.linearGradient(listOf(lerp(colors.background, colors.primary, if (gradient) .09f else .055f),
-            colors.background, lerp(colors.background, accent, if (gradient) .20f else .12f))))
+    val background = if (gradient) {
+        val accent = Color(end.toInt()).copy(alpha = 1f)
+        Modifier.background(Brush.linearGradient(listOf(lerp(colors.background, colors.primary, .09f),
+            colors.background, lerp(colors.background, accent, .20f))))
     } else Modifier.background(colors.background)
-    val reflections = if (glass && !gradient && path.isBlank()) Modifier.glassWallpaper(colors) else Modifier
-    Box(modifier.fillMaxSize().then(background).then(reflections)) {
+    Box(modifier.fillMaxSize().then(background)) {
         wallpaper?.let {
             val opacity = prefs.optDouble("backgroundOpacity", .28).toFloat()
             Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
                 alpha = wallpaperAlpha(opacity, glass))
         }
-    }
-}
-
-// Broad, softly coloured waves give the dock and controls something to refract
-// even on a fresh install. Cache the paths, not a full-resolution bitmap.
-private fun Modifier.glassWallpaper(colors: ColorScheme) = drawWithCache {
-    val w = size.width.coerceAtLeast(1f)
-    val h = size.height.coerceAtLeast(1f)
-    val dark = colors.background.luminance() < .5f
-    val azure = if (dark) Color(0xFF3885FF) else Color(0xFF5194FF)
-    val violet = lerp(colors.primary, Color(0xFF9071F5), .64f)
-    val cyan = lerp(colors.secondary, Color(0xFF4BEAF4), .82f)
-    fun glow(tint: Color, x: Float, y: Float, alpha: Float) = Brush.radialGradient(
-        listOf(tint.copy(alpha = alpha), tint.copy(alpha = 0f)),
-        center = Offset(w * x, h * y), radius = size.minDimension.coerceAtLeast(1f) * .87f,
-    )
-    val dawn = glow(cyan, .92f, .01f, if (dark) .19f else .28f)
-    val dusk = glow(violet, .04f, .25f, if (dark) .11f else .10f)
-    val reflection = glow(azure, .68f, .98f, if (dark) .34f else .27f)
-    // Short, translucent folds cross the controls at the edges. The centre
-    // stays quiet so filenames, status labels and graphs remain legible.
-    val top = Path().apply {
-        moveTo(.43f*w, -.02f*h)
-        cubicTo(.71f*w, .01f*h, .73f*w, .16f*h, 1.1f*w, .075f*h)
-        lineTo(1.1f*w, -.02f*h); close()
-    }
-    val topFill = Brush.linearGradient(listOf(
-        violet.copy(alpha = .40f), azure.copy(alpha = .45f), cyan.copy(alpha = .08f),
-    ), Offset(.59f*w, -.03f*h), Offset(.84f*w, .095f*h))
-    val glint = Path().apply {
-        moveTo(.63f*w, -.02f*h)
-        cubicTo(.77f*w, .018f*h, .81f*w, .118f*h, 1.1f*w, .072f*h)
-        lineTo(1.1f*w, -.02f*h); close()
-    }
-    val glintFill = Brush.linearGradient(listOf(Color.White.copy(alpha = if (dark) .05f else .46f),
-        cyan.copy(alpha = .11f), azure.copy(alpha = .34f)), Offset(.73f*w, .08f*h), Offset(.92f*w, -.04f*h))
-    val back = Path().apply {
-        moveTo(0f, h * .71f)
-        cubicTo(.38f*w, .73f*h, .52f*w, 1.07f*h, w, .91f*h)
-        lineTo(w, h); lineTo(0f, h); close()
-    }
-    val front = Path().apply {
-        moveTo(0f, .97f*h)
-        cubicTo(.42f*w, 1.03f*h, .59f*w, .73f*h, w, .72f*h)
-        lineTo(w, h); lineTo(0f, h); close()
-    }
-    val backFill = Brush.linearGradient(listOf(violet.copy(alpha = .40f), azure.copy(alpha = .15f),
-        cyan.copy(alpha = .49f)), Offset(0f, .72f*h), Offset(w, h))
-    val frontFill = Brush.linearGradient(listOf(azure.copy(alpha = .64f), violet.copy(alpha = .30f),
-        cyan.copy(alpha = .57f)), Offset(0f, h), Offset(w, .8f*h))
-    val edge = Color.White.copy(alpha = if (dark) .18f else .52f)
-    val stroke = androidx.compose.ui.graphics.drawscope.Stroke(.8.dp.toPx())
-    onDrawBehind {
-        drawRect(dawn); drawRect(dusk); drawRect(reflection)
-        drawPath(top, topFill); drawPath(top, edge, style = stroke)
-        drawPath(glint, glintFill); drawPath(glint, edge, style = stroke)
-        drawPath(back, backFill); drawPath(back, edge, style = stroke)
-        drawPath(front, frontFill); drawPath(front, edge, style = stroke)
     }
 }

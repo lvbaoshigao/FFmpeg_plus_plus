@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.*
@@ -18,9 +16,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import java.io.File
 
@@ -170,8 +165,9 @@ fun ProjectPage(app: MobileApp) {
             importConfig(if (container == null) media else files)
         })
         if (container == null) {
-            add(ProjectAction(app.t("新建空容器", "New empty container"), Icons.Outlined.CreateNewFolder) { create() })
-            add(ProjectAction(app.t("从文件新建容器", "Container from files"), Icons.Outlined.FolderCopy) { create(pickFiles = true) })
+            val createSection = app.t("新建容器", "New container")
+            add(ProjectAction(app.t("新建空容器", "New empty container"), Icons.Outlined.CreateNewFolder, section = createSection) { create() })
+            add(ProjectAction(app.t("从文件新建容器", "Container from files"), Icons.Outlined.FolderCopy, section = createSection) { create(pickFiles = true) })
             add(ProjectAction(app.t("从文件夹导入", "Import folder"), Icons.Outlined.FolderOpen) { app.runJob { folder.launch(null) } })
             add(ProjectAction(app.t("清理未使用的副本", "Clean unused copies"), Icons.Outlined.CleaningServices) {
                 dialogs.confirm = ProjectDialogs.Confirmation(app.t("清理本地副本？", "Clean local copies?"),
@@ -184,9 +180,10 @@ fun ProjectPage(app: MobileApp) {
             })
         } else {
             addAll(groupActions(container))
-            add(ProjectAction(app.t("按名称排序", "Sort by name"), Icons.Outlined.SortByAlpha) { sort(compareBy { it.name.lowercase() }) })
-            add(ProjectAction(app.t("按大小排序", "Sort by size"), Icons.Outlined.DataUsage) { sort(compareBy { it.projectBytes }) })
-            add(ProjectAction(app.t("按时长排序", "Sort by duration"), Icons.Outlined.Schedule) { sort(compareBy { it.projectSeconds }) })
+            val sortSection = app.t("排序", "Sort")
+            add(ProjectAction(app.t("按名称排序", "Sort by name"), Icons.Outlined.SortByAlpha, section = sortSection) { sort(compareBy { it.name.lowercase() }) })
+            add(ProjectAction(app.t("按大小排序", "Sort by size"), Icons.Outlined.DataUsage, section = sortSection) { sort(compareBy { it.projectBytes }) })
+            add(ProjectAction(app.t("按时长排序", "Sort by duration"), Icons.Outlined.Schedule, section = sortSection) { sort(compareBy { it.projectSeconds }) })
         }
     }
     val selectionActions = buildList {
@@ -238,7 +235,11 @@ fun ProjectPage(app: MobileApp) {
     PageShortcuts(app, ShortcutContext.Project) { action ->
         if (dialogs.confirm != null || dialogs.entry != null) return@PageShortcuts
         when (action) {
-            "project_search" -> if (searching) focus.requestFocus() else searching = true
+            "project_search" -> {
+                if (selecting) selected = emptyList()
+                else if (searching) focus.requestFocus()
+                searching = true
+            }
             "project_invert" -> selected = projectSelection(selected, visibleIds, true)
             "project_select_all" -> selected = toggleVisibleProjects(selected, visibleIds)
             "project_add" -> addFiles()
@@ -251,34 +252,24 @@ fun ProjectPage(app: MobileApp) {
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         val count = selected.size
         val total = if (container == null) media.size else files.size
-        PageHeader(
+        SearchablePageHeader(
             if (selecting) app.t("已选 $count 项", "$count selected") else container?.name ?: app.t("项目", "Projects"),
             if (selecting) null else app.t("$total 个文件", "$total files"),
-            if (canGoUp) ::up else null
-        ) {
+            if (selecting || container != null || (searching && LocalStyle.current == Appearance.Material)) ::up else null,
+            label = app.t("搜索文件和容器", "Search files and containers"), query = search, update = { search = it },
+            searching = searching && !selecting, open = { searching = true }, close = ::clearSearch, focus = focus,
+            showSearch = !selecting, compactActions = !selecting && queueHidden && app.queue.activeCount > 0,
+        ) { compact ->
             if (selecting) {
                 LiquidIconButton(onClick = { app.enqueueProject(fileSelection, groupSelection, byId) }, enabled = targets.isNotEmpty()) {
                     Icon(Icons.AutoMirrored.Outlined.PlaylistAdd, app.t("批量加入队列", "Queue selection"))
                 }
                 ProjectMenu(app.t("批量操作", "Selection actions"), selectionActions)
-            } else {
-                LiquidIconButton(onClick = { if (searching) clearSearch() else searching = true }) {
-                    if (searching) Icon(Icons.Outlined.Close, app.t("关闭搜索", "Close search"))
-                    else Icon(Icons.Outlined.Search, app.t("搜索文件和容器", "Search files and containers"))
-                }
+            } else if (!compact) {
                 LiquidIconButton(onClick = { addFiles() }, filled = true) { Icon(Icons.Outlined.Add, app.t("添加文件", "Add files")) }
                 ProjectMenu(app.t("项目操作", "Project actions"), rootActions)
             }
             if (queueHidden) ProjectQueueProgress(app)
-        }
-        if (searching) {
-            val manager = LocalFocusManager.current
-            AppTextField(search, { search = it }, Modifier.widthIn(max = 760.dp).fillMaxWidth()
-                .padding(horizontal = 12.dp).focusRequester(focus), singleLine = true,
-                label = { Text(app.t("搜索文件和容器", "Search files and containers")) },
-                trailingIcon = { LiquidIconButton(onClick = { search = "" }) { Icon(Icons.Outlined.Clear, app.t("清除搜索", "Clear search")) } },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { manager.clearFocus() }))
-            LaunchedEffect(Unit) { focus.requestFocus() }
         }
         ProjectImportProgress(app)
         LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxWidth().weight(1f), state = listState,

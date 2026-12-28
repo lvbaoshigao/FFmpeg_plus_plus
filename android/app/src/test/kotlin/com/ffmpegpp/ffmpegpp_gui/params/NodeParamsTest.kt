@@ -72,6 +72,24 @@ class NodeParamsTest {
         assertEquals("strong", compressed.getString("level"))
     }
 
+    @Test fun absoluteScaleKeepsAnOmittedAxisOnReselectionAndModeChanges() {
+        val initial = editParam("imageScale", JSONObject(), "scale_mode", "absolute")
+        assertEquals(1920, initial.getInt("target_w"))
+        assertEquals(1080, initial.getInt("target_h"))
+        assertEquals("contain", initial.getString("fit"))
+        for (omitted in listOf("target_h", "target_w")) {
+            val single = editParam("imageScale", initial, omitted, null).put("fit", "inside")
+            val other = if (omitted == "target_h") "target_w" else "target_h"
+            for (mode in listOf("absolute", "factor", "random")) {
+                val changed = editParam("imageScale", single, "scale_mode", mode)
+                val restored = editParam("imageScale", changed, "scale_mode", "absolute")
+                assertFalse(restored.has(omitted))
+                assertEquals(initial.getInt(other), restored.getInt(other))
+                assertEquals("inside", restored.getString("fit"))
+            }
+        }
+    }
+
     @Test fun timingAndCropDefaultsUseSourceWithoutOverwritingExistingEdits() {
         val clip = JSONObject().put("start_time", 3.25)
         val updated = formParams("clip", clip, info)

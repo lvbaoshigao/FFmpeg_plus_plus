@@ -101,12 +101,15 @@ internal fun AppFilterChip(
 ) {
     val face = modifier.wrapContentHeight().heightIn(min = 34.dp)
     val colors = MaterialTheme.colorScheme
+    val source = remember { MutableInteractionSource() }
     if (LocalStyle.current == Appearance.Material) {
-        FilterChip(selected, onClick, label, face, leadingIcon = leadingIcon, border = null,
-            colors = FilterChipDefaults.filterChipColors(containerColor = colors.surfaceContainerHighest))
+        val tint by animateColorAsState(if (selected) colors.secondaryContainer else colors.surfaceContainerHighest,
+            if (LocalMotionDisabled.current) snap() else spring(stiffness = 600f), label = "Material filter selection")
+        FilterChip(selected, onClick, label, face.monetPress(source), leadingIcon = leadingIcon, border = null,
+            shape = MaterialTheme.shapes.medium, interactionSource = source,
+            colors = FilterChipDefaults.filterChipColors(containerColor = tint, selectedContainerColor = tint))
         return
     }
-    val source = remember { MutableInteractionSource() }
     val tint by animateColorAsState(if (selected) colors.primaryContainer.copy(alpha = .79f)
         else colors.surface.copy(alpha = .46f), if (LocalMotionDisabled.current) snap() else spring(stiffness = 540f),
         label = "filter selection")

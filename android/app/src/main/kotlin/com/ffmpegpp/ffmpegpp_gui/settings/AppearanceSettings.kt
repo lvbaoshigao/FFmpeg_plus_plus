@@ -5,27 +5,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 import kotlin.math.roundToInt
@@ -35,24 +24,12 @@ internal fun <T : Any> ChoiceSetting(app: MobileApp, name: String, title: String
                                     values: List<Pair<T, String>>, hint: String? = null,
                                     current: String = app.settings.optString(name, fallback.toString()),
                                     onSelected: (T) -> Unit = { app.put(name, it) }) {
-    var open by rememberSaveable(name) { mutableStateOf(false) }
     val selected = values.firstOrNull { it.first.toString() == current }
-    val summary = listOfNotNull(selected?.second ?: current, hint).joinToString("\n")
-    SettingRow(title, summary, { open = true }) { Icon(Icons.Rounded.ExpandMore, null) }
-    if (open) AppAlertDialog(onDismissRequest = { open = false }, title = { Text(title) }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
-            values.forEach { pair ->
-                val checked = selected == pair
-                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).selectable(checked, role = Role.RadioButton, onClick = {
-                    onSelected(pair.first)
-                    open = false
-                }), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    AppRadioButton(checked, onClick = null)
-                    Text(pair.second, Modifier.weight(1f).padding(vertical = 8.dp))
-                }
-            }
+    key(name) {
+        ChoiceDropdown(title, values, selected, label = { it.second }, fallback = current, hint = hint) {
+            onSelected(it.first)
         }
-    }, confirmButton = { TextButton(onClick = { open = false }) { Text(app.t("取消", "Cancel")) } })
+    }
 }
 
 @Composable
@@ -78,46 +55,73 @@ private fun SliderSetting(app: MobileApp, name: String, title: String, default: 
     }
 }
 
-private fun rgbLabel(raw: Long) = "#%06X".format(raw and 0xffffffL)
+@Composable
+private fun AccentSetting(app: MobileApp, key: String, title: String, fallback: Long, hint: String? = null) {
+    val current = app.settings.optLong(key, fallback)
+    var open by rememberSaveable(key) { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    SettingRow(title, hint, { open = true }) {
+        Row(Modifier.widthIn(min = 136.dp).background(colors.surfaceContainerHighest, MaterialTheme.shapes.medium)
+            .padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+            Box(Modifier.size(28.dp).background(Color(current.toInt()).copy(alpha = 1f), CircleShape)
+                .border(1.dp, colors.onSurface.copy(alpha = .16f), CircleShape))
+            Text(rgbLabel(current), style = MaterialTheme.typography.labelLarge)
+        }
+    }
+    if (open) RgbColorDialog(app, title, current, onDismiss = { open = false }) { value ->
+        app.put(key, value)
+        open = false
+    }
+}
+
+private const val DEFAULT_ACCENT = 0xff5e6ad2L
 
 @Composable
-private fun AccentSetting(app: MobileApp, key: String, title: String, fallback: Long) {
-    val current = app.settings.optLong(key, fallback)
-    var open by rememberSaveable { mutableStateOf(false) }
-    SettingRow(title, rgbLabel(current), { open = true }) {
-        Box(Modifier.size(32.dp).background(Color(current.toInt()), CircleShape))
+private fun PaletteSettings(app: MobileApp, glass: Boolean) {
+    val settings = app.settings
+    val source = settings.accentSource(Build.VERSION.SDK_INT)
+    val dynamic = app.t("系统动态取色", "Dynamic color")
+    fun singleAccent() = mapOf("useDynamicColor" to false, "useThemeColor" to true,
+        "themeColor" to (settings.optLong("themeColor").takeIf { it != 0L } ?: DEFAULT_ACCENT))
+    if (glass) {
+        if (Build.VERSION.SDK_INT >= 31) SwitchSetting(app, "useDynamicColor", dynamic,
+            fallback = source == AccentSource.System, hint = app.t("跟随系统壁纸配色。", "Use your system wallpaper colors."))
+        if (source != AccentSource.System) ToggleRow(app.t("自定义主题色", "Custom accent"), source == AccentSource.Single) {
+            if (it) app.putSettings(singleAccent()) else app.put("useThemeColor", false)
+        }
+    } else {
+        val options = buildList {
+            if (Build.VERSION.SDK_INT >= 31) add(AccentSource.System to dynamic)
+            add(AccentSource.BuiltIn to app.t("内置配色", "Built-in"))
+            add(AccentSource.Single to app.t("自定义单色", "Custom color"))
+            add(AccentSource.Dual to app.t("自定义双色", "Custom pair"))
+        }
+        ChoiceDropdown(app.t("莫奈取色", "Monet colors"), options, options.first { it.first == source }, { it.second }) { (next, _) ->
+            // Dual mode leaves the older accent and gradient intact for glass and single-colour mode.
+            val changes = when (next) {
+                AccentSource.System -> mapOf("useDynamicColor" to true)
+                AccentSource.BuiltIn -> mapOf("useDynamicColor" to false, "useThemeColor" to false)
+                AccentSource.Single -> singleAccent()
+                AccentSource.Dual -> emptyMap()
+            }
+            app.putSettings(changes + ("useMonetPair" to (next == AccentSource.Dual)))
+        }
+        if (source == AccentSource.Dual) {
+            AccentSetting(app, "monetPrimaryColor", app.t("主色", "Primary"), DEFAULT_MONET_PRIMARY,
+                app.t("按钮与焦点", "Buttons and focus"))
+            AccentSetting(app, "monetSecondaryColor", app.t("辅色", "Secondary"), DEFAULT_MONET_SECONDARY,
+                app.t("菜单与导航选中项", "Selected items in menus and navigation"))
+        }
     }
-    if (open) {
-        var text by rememberSaveable(current) { mutableStateOf(rgbLabel(current)) }
-        val color = text.trim().removePrefix("#").takeIf { it.length == 6 && it.all { c -> c.isDigit() || c.lowercaseChar() in 'a'..'f' } }
-            ?.toLongOrNull(16)?.or(0xff000000L)
-        AppAlertDialog(onDismissRequest = { open = false }, title = { Text(title) }, text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (value in listOf(0xff5e6ad2L, 0xff2353b6L, 0xff087e8bL, 0xff008259L, 0xff669d22L,
-                        0xffd69200L, 0xffc54322L, 0xffb62f50L, 0xff984598L, 0xff625b71L, 0xff303640L, 0xffeeeeeeL)) {
-                        val swatch = Color(value.toInt())
-                        Box(Modifier.size(48.dp).selectable(value == color, role = Role.RadioButton, onClick = { text = rgbLabel(value) })
-                            .semantics { contentDescription = rgbLabel(value) }.padding(4.dp).background(swatch, CircleShape),
-                            contentAlignment = Alignment.Center) {
-                            if (value == color) Icon(Icons.Rounded.Check, null, tint = if (swatch.luminance() > .179f) Color.Black else Color.White)
-                        }
-                    }
-                }
-                AppTextField(value = text, onValueChange = { text = it.take(8) }, label = { Text("#RRGGBB") },
-                    singleLine = true, isError = color == null, trailingIcon = {
-                        color?.let { Box(Modifier.size(24.dp).background(Color(it.toInt()), CircleShape)) }
-                    }, supportingText = { if (color == null) Text(app.t("输入 6 位十六进制颜色值", "Enter six hex digits")) })
-            }
-        }, confirmButton = { TextButton(enabled = color != null, onClick = {
-            color?.let {
-                if (key == "themeColor") app.putSettings(mapOf(key to it, "useDynamicColor" to false, "useThemeColor" to true))
-                else app.put(key, it)
-            }
-            open = false
-        }) { Text(app.t("应用", "Apply")) } }, dismissButton = {
-            TextButton(onClick = { open = false }) { Text(app.t("取消", "Cancel")) }
-        })
+    if (source == AccentSource.Single) {
+        AccentSetting(app, "themeColor", app.t("主题色", "Accent color"), DEFAULT_ACCENT)
+        val gradient = settings.optLong("themeColor2", -1L) != -1L
+        val defaultEnd = 0xff087e8bL
+        ToggleRow(app.t("渐变主题色", "Gradient accent"), gradient) { enabled ->
+            app.put("themeColor2", if (enabled) defaultEnd else -1L)
+        }
+        if (gradient) AccentSetting(app, "themeColor2", app.t("渐变终点颜色", "Gradient end color"), defaultEnd)
     }
 }
 
@@ -130,7 +134,6 @@ internal fun ThemeSettings(app: MobileApp) {
     val glass = LocalStyle.current == Appearance.Glass
     val liquid = app.settings.optBoolean("mobileNavLiquidGlassEnabled", app.settings.optString("themePreset") != "frosted")
     val preset = if (glass) "liquidGlass" else "material"
-    val dynamic = app.settings.usesDynamicColor(Build.VERSION.SDK_INT)
     if (glass) GlassNavigationPreview(app, liquid)
     Panel {
         ChoiceSetting(app, "themePreset", app.t("主题样式", "Theme style"), "liquidGlass", listOf(
@@ -139,24 +142,12 @@ internal fun ThemeSettings(app: MobileApp) {
         }
         ChoiceSetting(app, "colorMode", app.t("明暗外观", "Appearance"), "system", listOf(
             "system" to app.t("跟随系统", "System"), "light" to app.t("浅色", "Light"), "dark" to app.t("深色", "Dark")))
-        if (Build.VERSION.SDK_INT >= 31) SwitchSetting(app, "useDynamicColor", app.t("系统动态取色", "Dynamic color"),
-            fallback = dynamic, hint = app.t("跟随系统壁纸配色。", "Use your system wallpaper colors."))
-        if (!dynamic) {
-            val custom = app.settings.optBoolean("useThemeColor", app.settings.optLong("themeColor") != 0L)
-            ToggleRow(app.t("自定义主题色", "Custom accent"), custom) {
-                if (it && app.settings.optLong("themeColor") == 0L) app.put("themeColor", 0xff5e6ad2L)
-                app.put("useThemeColor", it)
-            }
-            if (custom) {
-                AccentSetting(app, "themeColor", app.t("主题色", "Accent color"), 0xff5e6ad2L)
-                val gradient = app.settings.optLong("themeColor2", -1L) != -1L
-                val defaultEnd = 0xff087e8bL
-                ToggleRow(app.t("渐变主题色", "Gradient accent"), gradient) { enabled ->
-                    app.put("themeColor2", if (enabled) defaultEnd else -1L)
-                }
-                if (gradient) AccentSetting(app, "themeColor2", app.t("渐变终点颜色", "Gradient end color"), defaultEnd)
-            }
-        }
+        if (LocalDarkAppearance.current) SwitchSetting(app, "pureBlackBackground",
+            app.t("纯黑背景", "Pure black background"),
+            hint = if (app.settings.optString("backgroundImage").isNotBlank() ||
+                (app.settings.accentSource(Build.VERSION.SDK_INT) == AccentSource.Single && app.settings.optLong("themeColor2", -1L) != -1L))
+                app.t("开启后暂时隐藏壁纸和渐变。", "Temporarily hides wallpaper and gradients.") else null)
+        PaletteSettings(app, glass)
     }
     Panel {
         if (glass) ChoiceSetting(app, "cardMaterial", app.t("卡片材质", "Card material"), "follow", listOf(
@@ -228,8 +219,8 @@ internal fun NavigationSettings(app: MobileApp) {
                 val key = mobileNavPreference(tab.route)
                 val checked = mobileNavVisible(app.settings, tab.route)
                 val enabled = key != null && (tab.route != "plugins" || app.settings.optBoolean("pluginsEnabled"))
-                Row(Modifier.fillMaxWidth().heightIn(min = if (glass) 48.dp else 56.dp).clip(RoundedCornerShape(16.dp))
-                    .toggleable(checked, enabled = enabled, role = Role.Checkbox) { value ->
+                Row(Modifier.fillMaxWidth().heightIn(min = if (glass) 48.dp else 56.dp)
+                    .rowToggleable(checked, enabled = enabled, role = Role.Checkbox) { value ->
                         if (key != null) app.put(key, value)
                     }.padding(vertical = 6.dp, horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -282,6 +273,18 @@ internal fun NavigationSettings(app: MobileApp) {
 }
 
 @Composable
+internal fun EditorCanvasSettings(app: MobileApp) {
+    ChoiceSetting(app, "canvasBg", app.t("画布背景", "Canvas background"), "global", listOf(
+        "global" to app.t("透明", "Transparent"), "gray" to app.t("灰色", "Gray"),
+        "white" to app.t("白色", "White"), "black" to app.t("黑色", "Black")))
+    ChoiceSetting(app, "nodeGridStyle", app.t("网格样式", "Grid style"), "dots", listOf(
+        "dots" to app.t("点阵", "Dots"), "lines" to app.t("线条", "Lines"), "none" to app.t("隐藏", "Hidden")),
+        current = app.settings.nodeGridStyle())
+    SwitchSetting(app, "nodeSnap", app.t("拖动对齐网格", "Snap to grid"), fallback = true,
+        hint = app.t("关闭后可自由拖动节点。", "Turn off to drag nodes freely."))
+}
+
+@Composable
 internal fun EditorSettings(app: MobileApp) {
     Panel {
         ChoiceSetting(app, "editMode", app.t("默认编辑方式", "Default editor"), 0,
@@ -294,15 +297,12 @@ internal fun EditorSettings(app: MobileApp) {
             })
     }
     Panel {
-        ChoiceSetting(app, "canvasBg", app.t("画布背景", "Canvas background"), "global", listOf(
-            "global" to app.t("透明", "Transparent"), "gray" to app.t("灰色", "Gray"),
-            "white" to app.t("白色", "White"), "black" to app.t("黑色", "Black")))
+        EditorCanvasSettings(app)
         ChoiceSetting(app, "nodeEditorElementLayout", app.t("元素布局", "Element layout"), "traditional",
             listOf("traditional" to app.t("传统", "Traditional"), "list" to app.t("列表", "List")))
         ChoiceSetting(app, "gateStd", app.t("逻辑门符号标准", "Logic gate symbols"), "ansi",
             listOf("ansi" to "ANSI/IEEE", "iec" to "IEC"))
         SwitchSetting(app, "nodeMiniMap", app.t("画布小地图", "Canvas minimap"), true)
-        SwitchSetting(app, "nodeSnap", app.t("拖动对齐网格", "Snap to grid"), true)
         SliderSetting(app, "editorToolbarScale", app.t("顶部菜单栏大小", "Toolbar size"), 1.0, .5f..1.6f, 22)
         SliderSetting(app, "editorZoomScale", app.t("缩放按钮大小", "Zoom controls"), 1.0, .5f..1.6f, 22)
     }

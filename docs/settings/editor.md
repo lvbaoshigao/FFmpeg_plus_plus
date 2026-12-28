@@ -9,7 +9,7 @@
 | 平台 | 入口 |
 | --- | --- |
 | 桌面 | 设置 → 编辑器 → 编辑模式 / 自动保存 / 快捷键 |
-| 移动端 | 设置 → 外观 → 节点编辑器 → 编辑模式 / 自动保存 |
+| Android | 设置 → 节点编辑器 → 默认编辑方式 / 横屏编辑 / 自动保存草稿 |
 
 当前提供两种编辑模式：
 
@@ -18,7 +18,27 @@
 
 切换模式主要改变编辑入口，不会自动将复杂节点图转换为顺序链。快速模式遇到分支、逻辑结构或不支持串行编辑的节点时，会提示切换到节点编辑器。
 
+## Android 横屏编辑
+
+点编辑器工具栏的旋转图标可在“横屏编辑”和“跟随系统方向”之间切换。窄屏时图标在底部“添加节点”旁，较宽时在顶部“更多操作”旁。也可以在 **更多操作 → 横屏编辑** 或 **设置 → 节点编辑器 → 横屏编辑** 更改同一选项。下次进入编辑器会沿用选择，退出编辑器后恢复原来的屏幕方向。
+
+横屏布局取决于编辑器的可用宽度。
+
+| 可用宽度 | 横屏布局 |
+| --- | --- |
+| 小于 480 dp | 保留上下两排操作，面板以弹窗打开 |
+| 480 dp 至不足 560 dp | 操作集中在顶栏，可横向滑动查看更多工具，面板以弹窗打开 |
+| 至少 560 dp | 添加节点、属性、连线端口、对齐、预览和编辑器操作在画布旁展开 |
+
+侧栏打开时仍可拖动画布或双指缩放。要移动节点或拉线，先轻点画布、点“关闭面板”或按返回收起侧栏。在“添加节点”侧栏点搜索框旁的调节图标，可设置按使用次数排序。选中数据连线后，还能选择将新节点插入这条连线。
+
+旋转屏幕会保留当前编辑内容和撤销记录。点“适应屏幕”查看全图后，旋转屏幕或开合侧栏时会重新调整全图比例。手动平移或缩放后，编辑器会尽量保留视图中心和缩放比例。
+
 ## 开启草稿自动保存
+
+在 Android 的 **设置 → 节点编辑器** 开启“自动保存草稿”后，可将保存间隔设为 10 秒、30 秒、1 分钟、2 分钟或 5 分钟，默认 30 秒。有更改时会按间隔写入草稿，离开编辑器时也会尝试保存。若重新打开时发现另一份草稿，可选“恢复草稿”或“保留当前图”。恢复操作可以撤销。
+
+桌面版可按以下步骤设置。
 
 1. 打开“自动保存”。
 2. 开启“启用节点编辑器自动保存”。
@@ -27,11 +47,9 @@
 
 当前文件、容器和配置库文档编辑器都可保留草稿；配置库文档以稳定的文档标识区分。草稿不会替代主动保存：重新打开对应编辑器时，可自动恢复结构有效的草稿，包括空图和未完成图；主动保存成功或确认放弃更改后才清除草稿。普通关闭或异常退出会保留已写入的草稿。它不会完整备份媒体、任务和外部资源，也不支持编码断点续传。具体交互见[保存与恢复](../nodes/saving.md)。
 
-移动端“节点编辑器横屏”选项也位于此页面。开启后，节点编辑器默认以横屏打开，为画布提供更宽的显示区域。此选项仅影响节点编辑器，不会锁定其他主页面的屏幕方向。
-
 ## 画布显示与操作
 
-外观 → 节点编辑器包含：
+Android 的 **设置 → 节点编辑器** 提供以下画布选项。
 
 | 项目 | 如何使用 |
 | --- | --- |
@@ -55,8 +73,9 @@ Android 外接键盘可在“设置 → 快捷键 → 自定义快捷键”中�
 
 ### 实现依据
 
-- [桌面组与移动端工具入口](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart)
-- [移动端三级入口](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart)
+- [Android 编辑器设置](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/mobile_UI/android/app/src/main/kotlin/com/ffmpegpp/ffmpegpp_gui/settings/AppearanceSettings.kt)
+- [横屏工具栏与侧栏](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/mobile_UI/android/app/src/main/kotlin/com/ffmpegpp/ffmpegpp_gui/editor/EditorPage.kt)
+- [Android 草稿保存与恢复](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/mobile_UI/android/app/src/main/kotlin/com/ffmpegpp/ffmpegpp_gui/editor/EditorDraft.kt)
 - [当前两种编辑模式](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart)
 - [自动保存选项](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/settings_page.dart)：`_buildAutosave`
 - [实际草稿调度与恢复](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/pages/pipeline_editor_page.dart)：`_scheduleAutosave`、`_setupAutosave`、`_tryRestoreDraft`、`_clearDraft`

@@ -54,6 +54,8 @@ internal fun formParams(type: String, input: JSONObject, info: JSONObject?, rese
         if (!reset || key in paramCommonKeys || key == "media_type") p.put(key, source.get(key))
     }
     if (editor == "extractAudio") p.audioExtractionMode()?.let { p.put("extract_mode", it) }
+    // Early Qt templates used "gray" for the single-channel mode.
+    if (editor == "imageChannelExtract" && p.paramString("extract_method") == "gray") p.put("extract_method", "isolate")
     val duration = info?.paramNumber("duration") ?: 0.0
     val end = when (editor) {
         "frame" -> "range_end"
@@ -143,8 +145,10 @@ internal fun editParam(editor: String?, p: JSONObject, key: String, value: Any?)
             out.put("gpu", device)
         }
         "scale_mode" -> if (value == "absolute") {
-            if (out.isNull("target_w")) out.put("target_w", 1920)
-            if (out.isNull("target_h")) out.put("target_h", 1080)
+            // An existing single dimension deliberately scales the other axis proportionally.
+            if (out.isNull("target_w") && out.isNull("target_h")) {
+                out.put("target_w", 1920).put("target_h", 1080)
+            }
             if (out.isNull("fit")) out.put("fit", "contain")
         }
         "resolution" -> if (value == "custom") {

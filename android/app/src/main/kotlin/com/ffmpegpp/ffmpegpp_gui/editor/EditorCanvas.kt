@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -39,6 +40,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -52,7 +54,40 @@ import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.round
+import kotlin.math.floor
+
+// Draw in screen space so strokes stay sharp at any zoom. Grid coordinates
+// remain tied to the graph origin, including after panning across zero.
+private fun DrawScope.editorGrid(style: String, ink: Color, origin: Offset, zoom: Float) {
+    if (style == "none") return
+    val stride = when { zoom < .15f -> 8; zoom < .3f -> 4; zoom < .6f -> 2; else -> 1 }
+    val step = GridStep * zoom * density * stride
+    val lines = style == "lines"
+    val regular = ink.copy(alpha = if (lines) .12f else .26f)
+    val major = ink.copy(alpha = if (lines) .20f else .41f)
+    val thickness = max(1f, .6f * density)
+    val startX = floor(-origin.x / step).toInt()
+    val startY = floor(-origin.y / step).toInt()
+    val left = origin.x % step
+    val top = origin.y % step
+    val x0 = if (left > 0f) left - step else left
+    val y0 = if (top > 0f) top - step else top
+    val rows = 0..((size.height - y0) / step).toInt()
+    if (lines) for (j in rows) {
+        val y = y0 + step * j
+        drawLine(if ((startY + j) % 5 == 0) major else regular, Offset(0f, y), Offset(size.width, y), thickness)
+    }
+    for (i in 0..((size.width - x0) / step).toInt()) {
+        val x = x0 + step * i
+        val strong = (startX + i) % 5 == 0
+        if (lines) drawLine(if (strong) major else regular, Offset(x, 0f), Offset(x, size.height), thickness)
+        else for (j in rows) {
+            val highlight = strong && (startY + j) % 5 == 0
+            drawCircle(if (highlight) major else regular, (if (highlight) 1.35f else 1f) * density,
+                Offset(x, y0 + step * j))
+        }
+    }
+}
 
 private fun JSONObject.portPoint(port: EditorPort): Offset {
     val x = if (port.input) editorX else editorX + CardWidth
@@ -227,14 +262,23 @@ private fun Modifier.canvasGestures(scene: EditorScene, update: (CanvasDrag) -> 
             group != null -> group.childIds.toSet()
             else -> emptySet()
         }
-        val anchor = target ?: draggedIds.firstOrNull()?.let(scene.byId::get)
+        val anchor = (target ?: draggedIds.firstOrNull()?.let(session.graph::node))?.editorFrame()?.topLeft
+        val snap = session.app.settings.optBoolean("nodeSnap", true)
         try {
             while (true) {
                 val event = awaitPointerEvent()
                 val pressed = event.changes.count { it.pressed }
                 val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.first()
                 pressedTime = change.uptimeMillis - down.uptimeMillis
-                if (pressed == 0) break
+                if (pressed == 0) {
+                    // A touch-up may include movement since the last sampled move.
+                    if (preview.ids.isNotEmpty()) {
+                        if (change.isConsumed) return@awaitEachGesture
+                        val raw = (change.position / density - origin) / view.zoom
+                        preview = preview.copy(delta = editorDragDelta(anchor, raw, snap))
+                    }
+                    break
+                }
                 if (pressed >= 2) {
                     transformed = true
                     update(CanvasDrag())
@@ -252,18 +296,13 @@ private fun Modifier.canvasGestures(scene: EditorScene, update: (CanvasDrag) -> 
                     dragged = true
                     preview = when {
                         port != null -> CanvasDrag(end = port, pointer = view.world(current))
-                        session.probe -> { view.pan += current - position; CanvasDrag() }
+                        session.probe -> { view.moveBy(current - position); CanvasDrag() }
                         session.selecting && (target == null || target.editorId !in session.selected) -> {
                             val end = view.world(current)
                             CanvasDrag(box = Rect(min(point.x, end.x), min(point.y, end.y), max(point.x, end.x), max(point.y, end.y)))
                         }
-                        draggedIds.isNotEmpty() -> {
-                            fun snap(base: Float, delta: Float) = round((base + delta) / GridStep) * GridStep - base
-                            val offset = if (session.app.settings.optBoolean("nodeSnap", true) && anchor != null)
-                                Offset(snap(anchor.editorX, raw.x), snap(anchor.editorY, raw.y)) else raw
-                            CanvasDrag(draggedIds, offset)
-                        }
-                        else -> { view.pan += current - position; CanvasDrag() }
+                        draggedIds.isNotEmpty() -> CanvasDrag(draggedIds, editorDragDelta(anchor, raw, snap))
+                        else -> { view.moveBy(current - position); CanvasDrag() }
                     }
                     position = current
                     update(preview)
@@ -293,7 +332,7 @@ private fun Modifier.canvasGestures(scene: EditorScene, update: (CanvasDrag) -> 
 }
 
 @Composable
-internal fun EditorCanvas(s: EditorSession, modifier: Modifier) {
+internal fun EditorCanvas(s: EditorSession, modifier: Modifier, closePane: (() -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val view = s.view
@@ -309,30 +348,31 @@ internal fun EditorCanvas(s: EditorSession, modifier: Modifier) {
         "gray" -> Color(0xFF2B2B2B)
         else -> Color.Transparent
     }
-    val description = s.t("节点画布，点击查看图列表", "Node canvas. Open graph list")
+    val gridStyle = s.app.settings.nodeGridStyle()
+    val gridInk = when {
+        bg == Color.Transparent -> colors.onSurfaceVariant
+        bg.luminance() < .5f -> Color.White
+        else -> Color.Black
+    }
+    val description = if (closePane == null) s.t("节点画布，点击查看图列表", "Node canvas. Open graph list")
+        else s.t("节点画布，点击关闭面板", "Node canvas. Tap to close the panel")
+    // Keep the camera usable beside a form, but never change its target mid-edit.
+    val gestures = if (closePane == null) Modifier.canvasGestures(scene) { drag = it }
+    else Modifier.pointerInput(view) {
+        detectTransformGestures { focus, pan, zoom, _ -> view.transform(focus / density.density, zoom, pan / density.density) }
+    }.pointerInput(s.panel) { detectTapGestures { closePane() } }
     Box(modifier.clipToBounds().background(bg)) {
         Canvas(Modifier.fillMaxSize().onSizeChanged { px ->
-            val first = view.size == Size.Zero
-            val anchor = view.world(view.center)
-            view.size = Size(px.width / density.density, px.height / density.density)
-            if (first) view.fit(s.graph, s.hideLogic) else view.lookAt(anchor)
+            view.resize(Size(px.width / density.density, px.height / density.density), s.graph, s.hideLogic)
         }.semantics {
             contentDescription = description
-            onClick { s.panel = EditorPanel.Preview; true }
-        }.focusRequester(focus).focusable().canvasGestures(scene) { drag = it }) {
+            if (closePane == null) onClick { s.panel = EditorPanel.Preview; true }
+            else onClick(s.t("关闭面板", "Close panel")) { closePane(); true }
+        }.focusRequester(focus).focusable().then(gestures)) {
             val zoom = view.zoom
             val scale = zoom * this.density
             val origin = view.pan * this.density
-            val step = (GridStep * zoom * when { zoom < .3f -> 8f; zoom < .6f -> 3f; else -> 1f }) * this.density
-            var x = origin.x % step
-            while (x < size.width) {
-                var y = origin.y % step
-                while (y < size.height) {
-                    drawCircle(colors.outline.copy(alpha = .34f), this.density, Offset(x, y))
-                    y += step
-                }
-                x += step
-            }
+            editorGrid(gridStyle, gridInk, origin, zoom)
             val active = drag
             fun shift(id: String) = if (id in active.ids) active.delta else Offset.Zero
             val visible = Rect(view.world(Offset.Zero), view.world(Offset(view.size.width, view.size.height))).inflate(40f)

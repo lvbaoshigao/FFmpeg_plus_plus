@@ -527,6 +527,76 @@ class GraphCompilerTest {
         assertEquals("eq=brightness=-0.4000", filter())
     }
 
+    @Test fun imageFiltersFollowTheFormAndReadQtChannelNamesWithoutRewritingTheGraph() {
+        fun filter(op: String, p: JSONObject = JSONObject()): String {
+            val args = imageArguments(op, p, "png", "in.png", "out.png")
+            return args[args.indexOf("-vf") + 1]
+        }
+        assertEquals("transpose=1", filter("imageRotate"))
+        assertEquals("noise=alls=10:allf=u", filter("imageNoise"))
+        assertEquals("nlmeans=s=3.0", filter("imageDenoise"))
+        assertEquals("colorchannelmixer=rr=1:gg=0:bb=0", filter("imageChannelExtract"))
+        val noise = mediaJson("noise_mode" to "random", "random_min" to 20, "random_max" to 20)
+        assertEquals("noise=alls=20:allf=u", filter("imageNoise", noise))
+        for (method in listOf("gray", "isolate")) {
+            val params = mediaJson("extract_method" to method, "channel" to "g")
+            assertEquals("isolate", formParams("imageChannelExtract", params, null).getString("extract_method"))
+            assertEquals("format=rgba,extractplanes=g", filter("imageChannelExtract", params))
+            assertEquals(method, params.getString("extract_method"))
+        }
+        assertNotNull(graphValidationError(chain(node("ch", "imageChannelExtract", mediaJson("extract_method" to "bad"))), "image"))
+    }
+
+    @Test fun noOpImagesAndMissingOverlaysPreserveTheActualProduct() {
+        val neutral = node("c", "mediaColor", mediaJson("media_type" to "image", "gamma" to 1))
+        assertEquals("copy", compile(chain(neutral), "image").single().params.getString("operation"))
+        val jpg = compile(chain(neutral, sink = mediaJson("format" to "jpg")), "image").single()
+        assertEquals("imageAdjust", jpg.params.getString("operation"))
+        assertTrue(jpg.path().endsWith(".jpg"))
+        val frames = compile(chain(node("f", "frame", mediaJson("extract_mode" to "all")), neutral))
+        assertEquals("imageAdjust", frames.last().params.getString("operation"))
+        val empty = node("watermark", "mediaOverlay", mediaJson("media_type" to "video", "overlay_path" to " "))
+        assertEquals("copy", compile(chain(empty)).single().params.getString("operation"))
+        val video = compile(chain(node("v", "videoFilter"), empty)).single()
+        assertTrue(video.terminal && !video.options().has("overlay_input"))
+        val overlay = compile(chain(node("logo", "videoOverlay", mediaJson("overlay_path" to "/in/a b.png",
+            "position" to "top-right", "opacity" to 0.5, "overlay_scale" to 25, "margin" to 12)))).single()
+        assertEquals("/in/a b.png", overlay.options().getString("overlay_input"))
+        assertEquals("[1:v]scale=iw*0.2500:-2,format=rgba,colorchannelmixer=aa=0.500[ovr];[0:v][ovr]overlay=W-w-12:12[v]",
+            overlay.options().getJSONArray("vf_filters").getString(0))
+    }
+
+    @Test fun absoluteImageTargetsUseOneOrBothDimensionsAndRejectInvalidNumbers() {
+        val p = mediaJson("media_type" to "image", "scale_mode" to "absolute", "target_h" to 29)
+        assertEquals("scale=58:29", absoluteImageScale(p, 200, 100))
+        assertEquals(null, graphValidationError(chain(node("s", "mediaScale", p)), "image"))
+        for (invalid in listOf(0, -1, 1.5, 4294967297L, "12")) {
+            p.put("target_w", invalid)
+            assertNotNull(graphValidationError(chain(node("s", "mediaScale", p)), "image"))
+            assertThrows(IllegalArgumentException::class.java) { absoluteImageScale(p, 200, 100) }
+        }
+    }
+
+    @Test fun hostImageChainMeasuresTheRotatedIntermediateAndExtractsRealPixels() = kotlinx.coroutines.runBlocking {
+        org.junit.Assume.assumeTrue(System.getProperty("ffmpegpp.host") == "true")
+        fun binary(name: String) = System.getenv("PATH").orEmpty().split(File.pathSeparator).map { File(it, name) }.first { it.canExecute() }
+        val input = temp.newFile("图 100%.ppm")
+        input.outputStream().use { out ->
+            out.write("P6\n80 40\n255\n".toByteArray())
+            repeat(80 * 40) { out.write(byteArrayOf(35, 93, 11)) }
+        }
+        val graph = chain(node("convert", "imageConvert"), node("r", "mediaRotate", mediaJson("media_type" to "image")),
+            node("s", "mediaScale", mediaJson("media_type" to "image", "scale_mode" to "absolute", "target_w" to 14)),
+            node("ch", "imageChannelExtract", mediaJson("channel" to "g", "extract_method" to "gray")))
+        val calls = compileGraph(item(graph, "image").copy(path = input.path, name = input.name), staged, work)
+        for (call in calls) assertTrue(executeMediaTools(binary("ffmpeg"), binary("ffprobe"), call, input.path) {}.getBoolean("success"))
+        val child = ProcessBuilder("ffmpeg", "-v", "error", "-i", calls.last().path(), "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1").start()
+        val pixels = child.inputStream.readBytes()
+        assertEquals(0, child.waitFor())
+        assertEquals(14 * 28, pixels.size)
+        assertTrue(pixels.all { it.toInt() == 93 })
+    }
+
     @Test fun imageGeometryQualityAndFrameRange() {
         val p = mediaJson("target_w" to 120, "target_h" to 120, "fit" to "cover")
         assertEquals("scale=214:120,crop=120:120:(iw-ow)/2:(ih-oh)/2", absoluteImageScale(p, 1920, 1080))

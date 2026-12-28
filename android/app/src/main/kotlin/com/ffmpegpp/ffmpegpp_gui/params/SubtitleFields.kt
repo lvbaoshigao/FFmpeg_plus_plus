@@ -3,8 +3,6 @@ package com.ffmpegpp.ffmpegpp_gui
 import android.graphics.Typeface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -16,8 +14,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.util.Locale
-import kotlin.math.roundToInt
 
 private fun subtitleColor(hex: String, fallback: Color): Color = if (hex.matches(Regex("#[a-fA-F0-9]{6}")))
     Color(0xFF000000L or hex.drop(1).toLong(16)) else fallback
@@ -72,33 +68,8 @@ private fun ParamForm.SubtitleColorField(name: String, title: String, color: Col
     SettingRow(title, text(name), { show = true }) {
         Box(Modifier.size(32.dp).background(color, MaterialTheme.shapes.small))
     }
-    if (!show) return
-    val hsv = remember(color) { FloatArray(3).also { android.graphics.Color.colorToHSV(color.toArgb(), it) } }
-    var h by remember { mutableFloatStateOf(hsv[0]) }
-    var s by remember { mutableFloatStateOf(hsv[1]) }
-    var v by remember { mutableFloatStateOf(hsv[2]) }
-    fun hex() = String.format(Locale.ROOT, "#%06X", Color.hsv(h, s, v).toArgb() and 0xFFFFFF)
-    var value by remember { mutableStateOf(hex()) }
-    val valid = value.matches(Regex("#[a-fA-F0-9]{6}"))
-    AppAlertDialog(onDismissRequest = { show = false }, title = { Text(title) }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.fillMaxWidth().height(54.dp).background(Color.hsv(h, s, v), MaterialTheme.shapes.medium))
-            AppTextField(value, { raw ->
-                value = raw.uppercase()
-                if (value.matches(Regex("#[a-fA-F0-9]{6}"))) {
-                    val parsed = FloatArray(3)
-                    android.graphics.Color.colorToHSV(subtitleColor(value, color).toArgb(), parsed)
-                    h = parsed[0]; s = parsed[1]; v = parsed[2]
-                }
-            }, singleLine = true, label = { Text("#RRGGBB") }, isError = !valid)
-            Text(t("色相 ", "Hue ") + h.roundToInt() + "°")
-            AppSlider(h, { h = it; value = hex() }, valueRange = 0f..360f)
-            Text(t("饱和度 ", "Saturation ") + (s * 100).roundToInt() + "%")
-            AppSlider(s, { s = it; value = hex() })
-            Text(t("明度 ", "Value ") + (v * 100).roundToInt() + "%")
-            AppSlider(v, { v = it; value = hex() })
-        }
-    }, confirmButton = {
-        TextButton(onClick = { set(name, value); show = false }, enabled = valid) { Text(t("应用", "Apply")) }
-    }, dismissButton = { TextButton(onClick = { show = false }) { Text(t("取消", "Cancel")) } })
+    if (show) RgbColorDialog(app, title, color.toArgb().toLong(), onDismiss = { show = false }) {
+        set(name, rgbLabel(it))
+        show = false
+    }
 }

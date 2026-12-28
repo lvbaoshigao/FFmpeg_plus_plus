@@ -68,7 +68,7 @@ class SchemaTest(unittest.TestCase):
 
     def test_theme_canonical_fields_and_localized_names(self):
         theme = {"kind": "ffmpegpp.theme", "schema_version": 1, "id": "theme", "name": {"ja": "テーマ", "zh-Hant": "主題"},
-                 "values": {"theme_preset": "miuix", "card_material": "transparentLiquidGlass", "dark_mode": True,
+                 "values": {"theme_preset": "liquidGlass", "card_material": "transparentLiquidGlass", "dark_mode": True,
                             "font_size": 18, "font_family": "Example", "font_weight_index": 4,
                             "use_dynamic_color": False, "disable_animations": True, "nav_auto_hide": True,
                             "mobile_nav_placement": "right", "mobile_bottom_action_side": "left", "mobile_nav_hide_labels": False}}
@@ -89,7 +89,7 @@ class SchemaTest(unittest.TestCase):
             with self.subTest(tree=name):
                 validator = validators["theme.schema.json"]
                 validator.validate(theme)
-                for key, value in (("theme_preset", "unsupported"), ("theme_color", "#33006A61"), ("stylesheet", "x")):
+                for key, value in (("theme_preset", "unsupported"), ("mobile_theme", "unsupported"), ("theme_color", "#33006A61"), ("stylesheet", "x")):
                     self.assertFalse(validator.is_valid({**theme, "values": {**theme["values"], key: value}}))
 
     def test_media_analysis_fixture_shapes_and_legacy_io(self):

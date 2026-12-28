@@ -36,7 +36,8 @@ private fun Search(s: EditorSession, query: String, change: (String) -> Unit) {
 }
 
 @Composable
-internal fun EditorToolbox(s: EditorSession) {
+internal fun EditorToolbox(s: EditorSession, compact: Boolean = false) {
+    var filters by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var group by remember { mutableStateOf("all") }
     val settings = s.app.settings
@@ -75,18 +76,25 @@ internal fun EditorToolbox(s: EditorSession) {
     LaunchedEffect(query, group, usage) { list.scrollToItem(0) }
     LazyColumn(state = list, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
-            Panel {
-                Search(s, query) { query = it }
+            Panel(contentPadding = PaddingValues(if (compact) 8.dp else 16.dp)) {
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { Search(s, query) { query = it } }
+                    if (compact) LiquidIconButton({ filters = !filters }, tonal = filters) {
+                        Icon(Icons.Default.Tune, s.t("排序与插入选项", "Sort and insertion options"))
+                    }
+                }
                 if (s.clipboard != null && s.insertAt != null) {
                     TextButton({ s.paste(s.insertAt); s.panel = null }) { Text(s.t("粘贴到此处", "Paste here")) }
                 }
                 EditorChoiceRow(groups, group) { group = it }
-                ToggleRow(s.t("按使用次数排序", "Sort by frequency"), usage) {
-                    usage = it
-                    s.app.put("editorSort", if (it) "usage" else "name")
+                if (!compact || filters) {
+                    ToggleRow(s.t("按使用次数排序", "Sort by frequency"), usage) {
+                        usage = it
+                        s.app.put("editorSort", if (it) "usage" else "name")
+                    }
+                    if (wire != null) ToggleRow(s.t("插入数据连线", "Insert into media wire"), insert,
+                        s.endpoint(wire.editorFrom) + " → " + s.endpoint(wire.editorTo)) { insert = it }
                 }
-                if (wire != null) ToggleRow(s.t("插入数据连线", "Insert into media wire"), insert,
-                    s.endpoint(wire.editorFrom) + " → " + s.endpoint(wire.editorTo)) { insert = it }
             }
         }
         if (entries.isEmpty()) item { Text(s.t("没有匹配的节点，可更换类别或清空搜索", "No matches. Change category or clear the search.")) }

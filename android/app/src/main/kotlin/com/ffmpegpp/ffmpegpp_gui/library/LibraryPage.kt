@@ -3,14 +3,11 @@ package com.ffmpegpp.ffmpegpp_gui
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Edit
@@ -22,11 +19,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -67,7 +61,7 @@ private fun PresetRow(
     fun open(action: LibraryAction) { menu = false; show(action) }
 
     @Composable fun Summary(modifier: Modifier) {
-        Column(modifier.heightIn(min = 48.dp).clickable(onClickLabel = preview) { open(LibraryAction.PREVIEW) }
+        Column(modifier.heightIn(min = 48.dp).rowAction(onClickLabel = preview, onClick = { open(LibraryAction.PREVIEW) })
             .padding(horizontal = 8.dp), verticalArrangement = Arrangement.Center) {
             Text(entry.name.ifBlank { app.t("未命名配置", "Untitled preset") }, style = MaterialTheme.typography.titleMedium,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -93,19 +87,19 @@ private fun PresetRow(
                     Icon(Icons.Rounded.MoreHoriz, app.t("更多操作", "More actions"), Modifier.size(20.dp))
                 }
                 GlassDropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem({ Text(preview) }, { open(LibraryAction.PREVIEW) })
-                    if (entry.editable) DropdownMenuItem({ Text(app.t("名称与介绍", "Name and description")) }, { open(LibraryAction.EDIT) })
-                    DropdownMenuItem({ Text(app.t("创建副本", "Duplicate")) }, {
+                    AppMenuItem({ Text(preview) }, { open(LibraryAction.PREVIEW) })
+                    if (entry.editable) AppMenuItem({ Text(app.t("名称与介绍", "Name and description")) }, { open(LibraryAction.EDIT) })
+                    AppMenuItem({ Text(app.t("创建副本", "Duplicate")) }, {
                         menu = false
                         app.runJob {
                             val copy = app.library.store(entry.changed(entry.name + app.t(" (副本)", " (copy)"), asCopy = true))
                             app.toast(app.t("已复制：", "Duplicated: ") + copy.name)
                         }
                     })
-                    if (!entry.quick && entry.editable) DropdownMenuItem({ Text(app.t("另存为快捷配置", "Save as quick preset")) },
+                    if (!entry.quick && entry.editable) AppMenuItem({ Text(app.t("另存为快捷配置", "Save as quick preset")) },
                         { open(LibraryAction.QUICK_COPY) })
-                    if (!entry.protectedGraph) DropdownMenuItem({ Text(app.t("导出", "Export")) }, { open(LibraryAction.EXPORT) })
-                    DropdownMenuItem({ Text(app.t("删除", "Delete"), color = MaterialTheme.colorScheme.error) }, { open(LibraryAction.DELETE) })
+                    if (!entry.protectedGraph) AppMenuItem({ Text(app.t("导出", "Export")) }, { open(LibraryAction.EXPORT) })
+                    AppMenuItem({ Text(app.t("删除", "Delete"), color = MaterialTheme.colorScheme.error) }, { open(LibraryAction.DELETE) })
                 }
             }
         }
@@ -184,15 +178,12 @@ fun LibraryPage(app: MobileApp) {
         }
     }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        PageHeader(app.t("配置库", "Presets"), app.active?.let {
+        SearchablePageHeader(app.t("配置库", "Presets"), app.active?.let {
             if (app.selected.size > 1) app.t("已选择 ", "Selected: ") + app.selected.size else it.name
-        }) {
-            if (entries.isNotEmpty() || searching) LiquidIconButton(onClick = {
-                if (searching) closeSearch() else emptySearchOpen = true
-            }) {
-                if (searching) Icon(Icons.Rounded.Close, app.t("关闭搜索", "Close search"))
-                else Icon(Icons.Rounded.Search, app.t("搜索名称或介绍", "Search presets"))
-            }
+        }, label = app.t("搜索名称或介绍", "Search presets"), query = library.search, update = ::updateSearch,
+            searching = searching, open = { emptySearchOpen = true }, close = ::closeSearch, focus = focus,
+            autofocus = emptySearchOpen, showSearch = entries.isNotEmpty() || searching,
+        ) {
             LiquidIconButton(onClick = ::openPicker, enabled = !transfer.busy) {
                 Icon(Icons.Outlined.FileOpen, app.t("导入配置", "Import presets"))
             }
@@ -201,18 +192,6 @@ fun LibraryPage(app: MobileApp) {
             }
         }
         if (library.loading || transfer.busy) AppLinearProgressIndicator(Modifier.fillMaxWidth())
-        if (searching) {
-            val manager = LocalFocusManager.current
-            AppTextField(library.search, ::updateSearch, Modifier.widthIn(max = 760.dp).fillMaxWidth()
-                .padding(horizontal = 12.dp).focusRequester(focus), singleLine = true,
-                label = { Text(app.t("搜索名称或介绍", "Search presets")) }, trailingIcon = {
-                    if (library.search.isNotEmpty()) LiquidIconButton({ updateSearch("") }) {
-                        Icon(Icons.Rounded.Clear, app.t("清除搜索", "Clear search"))
-                    }
-                }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { manager.clearFocus() }))
-            LaunchedEffect(Unit) { if (emptySearchOpen) focus.requestFocus() }
-        }
         LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxWidth().weight(1f), state = list,
             contentPadding = workspaceListPadding(horizontal = 12.dp, top = 4.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {

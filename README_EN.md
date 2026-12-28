@@ -58,11 +58,12 @@ Node graphs can be inspected, saved, reused, and shared.
 Add files on the Projects page and open a card to edit its workflow. Applying a preset updates that file. Queue the file and start processing when ready.
 
 - **Settings → Navigation layout → Navigation items** controls which shortcuts appear on phones and on the side rail. Projects and Settings stay visible. Queue, Presets and enabled Plugins are optional.
-- **Settings → Theme and cards** offers **Liquid glass** and **Monet**. Both support system, light and dark modes. Switching preserves custom colors and glass settings.
-- **Monet** defaults to system colors on Android 12 and later unless you have chosen a custom accent or turned off dynamic color. Turn off **Dynamic color** to edit the accent or gradient. Older Android versions use the built-in palette and also support custom colors.
-- **Liquid glass** offers a live preview. Cards can use a separate frosted or solid finish. Press and drag across the glass dock to move the lens, then release to switch pages. Disable animation under **Settings → Motion**.
-- Cards follow the theme until you choose a separate material. The glass theme also styles header actions, fields, dialogs, switches and sliders. Hardware-accelerated Android 13+ supports refraction. Android 12 supports blur. Older devices and software rendering use translucent surfaces and highlights.
-- In the glass theme, the top-right actions share a single capsule. Each icon has its own tap target. A highlight follows your finger when motion is enabled.
+- **Settings → Theme and cards** offers **Liquid glass** and **Monet**. Both support system, light and dark modes. The default background is white in light mode and dark gray in dark mode. The **Pure black background** switch appears only in dark mode. Switching themes preserves custom colors and glass settings.
+- In Monet, choose **Monet colors → Custom pair**. Tap each color to select a swatch, adjust the hue, saturation and value sliders, or enter a six-digit hex code. The primary color highlights buttons and focus. The secondary color highlights selected menu items and navigation tabs. You can also choose the built-in palette or a single custom color with an optional gradient. Android 12 and later default to dynamic color unless you already chose a palette.
+- Tap a label or its value to open a menu next to the field on the right. Monet marks the current value with a rounded highlight and a check mark. A ripple spreads from your touch within each card’s rounded corners. The card springs back on release.
+- Both themes have a floating bottom bar. Drag across it and release to switch pages. A colored highlight follows your finger in Monet. In Liquid glass, a lens stretches as you drag and springs back when you release. Try it in the glass theme preview or disable animations under **Settings → Motion**.
+- **Liquid glass** styles header actions, cards, fields, dialogs, switches and sliders. Cards can also use a frosted or solid finish. Hardware-accelerated Android 13+ supports refraction. Android 12 supports blur. Older devices and software rendering use translucent surfaces and highlights.
+- In Liquid glass, the top-right actions share a single capsule. The More menu expands from its icon. In Projects, Presets and Logs, tap the magnifier to expand the search field across the header. The close button separates from the end of the field.
 - In Presets, switch between Graphs and Quick. Tap Search to filter the list or a preset name to preview it. Edit, Apply and More sit together and move below the name when larger text needs the space.
 - When Queue is hidden, start processing from the Projects menu. Once processing starts, tap the progress ring for a read-only summary. Restore Queue for task controls. [Notification behavior](docs/build/android-notifications.md) depends on the device and vendor permissions, including Xiaomi HyperOS.
 - **Queue** shows CPU use, memory in use and GPU use. Tap the readings for details. If system counters are restricted, **App CPU** indicates app-only usage. A dash means the device did not report a value.
@@ -76,10 +77,9 @@ Tap **Details** on a marketplace card to see its full version, tags and compatib
 
 <img src="make/2.png" alt="FFmpeg++ node editor" width="100%">
 
-The node editor is the main workflow workspace. The top toolbar provides save, undo, redo,
-auto-layout, and debug-view controls. The central canvas connects nodes through ports; context
-menus provide creation and deletion actions. The right panel displays the selected node’s parameters.
-The application validates the graph before executing the generated FFmpeg calls.
+Connect nodes by their ports on the canvas. Select a node and open **Properties** to edit its parameters. The application validates the graph before executing the generated FFmpeg calls.
+
+Tap the rotation icon to switch between **Landscape editor** and **Follow system rotation**. In landscape, wider windows show the node list, properties or preview beside the canvas. You can still pan and zoom while a panel is open. Leaving the editor restores the previous orientation.
 
 ---
 
@@ -265,7 +265,9 @@ bash build/android/build_apk.sh release
 
 For a debug APK use bash build/android/build_apk.sh debug. The convenience entry point bash build/build_all.sh android performs both stages; all is an Android-only alias in this branch and does not build desktop targets.
 
-Packaging verifies all three native files and the bundled notices. The native stage places libffmpegpp.so, libffmpeg.so, and libffprobe.so under FFMPEGPP_CACHE/dist/. The packaging stage copies them into android/app/src/main/jniLibs/arm64-v8a/ and runs :app:assembleRelease or :app:assembleDebug.
+The native stage places libffmpegpp.so, libffmpeg.so, and libffprobe.so under FFMPEGPP_CACHE/dist/. The packaging stage copies them into android/app/src/main/jniLibs/arm64-v8a/ and runs :app:assembleRelease or :app:assembleDebug.
+
+Release builds use R8 to shrink code and resources. For both variants, the packaging script checks the JNI bridge name, notification icon, plugin SDK, license notices and all three native files inside the APK. It reports the APK size and the combined size of the packaged DEX files.
 
 ### Verification commands
 

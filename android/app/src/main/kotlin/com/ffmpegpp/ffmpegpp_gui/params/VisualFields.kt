@@ -27,7 +27,7 @@ internal fun ParamForm.ImageFields() {
             }
         }
         "imageScale" -> {
-            val modes = if (p.has("media_type")) listOf("factor", "random") else listOf("factor", "random", "absolute")
+            val modes = listOf("factor", "random", "absolute")
             Choice("scale_mode", "缩放方式", "Scale mode", modes, display = { when (it) {
                 "factor" -> t("指定倍数", "Factor")
                 "absolute" -> t("目标尺寸", "Target dimensions")
@@ -40,7 +40,7 @@ internal fun ParamForm.ImageFields() {
                     NumberField("target_h", "目标高度 (px)", "Target height (px)", 1, integer = true)
                     val fit = mapOf("contain" to t("保持比例适应", "Contain"), "cover" to t("裁剪填满", "Cover"),
                         "fill" to t("拉伸填满", "Fill"), "inside" to t("仅缩小", "Downscale only"), "outside" to t("仅放大", "Upscale only"))
-                    Choice("fit", "适应方式", "Fit", fit.keys.toList(), text("fit").ifBlank { "contain" }, display = { fit.getValue(it) })
+                    Choice("fit", "适应方式", "Fit", fit.keys.toList(), text("fit").ifBlank { "contain" }, display = { fit[it] ?: it })
                 }
                 else -> NumberField("scale_factor", "倍数 (×)", "Scale (×)", 0.1, 10, step = 0.1, presets = listOf(0.5, 1, 2, 4))
             }

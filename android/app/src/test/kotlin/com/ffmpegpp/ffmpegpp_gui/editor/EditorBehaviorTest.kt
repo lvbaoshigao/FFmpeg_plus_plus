@@ -1,11 +1,43 @@
 package com.ffmpegpp.ffmpegpp_gui
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
 class EditorBehaviorTest {
+    @Test fun gridDefaultsToDotsAndRoundsOnlyWhenRequested() {
+        assertEquals("dots", JSONObject().nodeGridStyle())
+        assertEquals("dots", JSONObject().put("nodeGridStyle", "unknown").nodeGridStyle())
+        val anchor = Offset(10.25f, -9.75f)
+        val raw = Offset(23.5f, -17.75f)
+        assertEquals(raw, editorDragDelta(anchor, raw, false))
+        assertEquals(Offset(40f, -40f), anchor + editorDragDelta(anchor, raw, true))
+        assertEquals(raw, editorDragDelta(null, raw, true))
+    }
+
+    @Test fun resizingRefitsTheGraphUnlessTheCameraWasAdjustedManually() {
+        val view = EditorViewport()
+        val graph = EditorGraph.open(JSONObject(), "video")
+        view.resize(Size(350f, 620f), graph)
+        val initial = view.zoom
+        view.resize(Size(780f, 300f), graph)
+        assertTrue(view.zoom > initial)
+        view.transform(view.center, 1.25f)
+        view.moveBy(Offset(50f, 40f))
+        val scale = view.zoom
+        val anchor = view.world(view.center)
+        view.resize(Size(370f, 300f), graph)
+        assertEquals(scale, view.zoom, .001f)
+        assertTrue((anchor - view.world(view.center)).getDistance() < .01f)
+        view.fit(graph)
+        view.resize(Size.Zero, graph)
+        view.resize(Size(350f, 620f), graph)
+        assertEquals(initial, view.zoom, .001f)
+    }
+
     @Test fun customKeysOverrideDefaultsAndRespectClearedBindings() {
         val config = JSONObject().put("canvas_undo", JSONArray(listOf("Meta", "alt", "F2")))
             .put("canvas_delete_selected", JSONArray()).put("canvas_probe_mode", JSONArray(listOf("Ctrl", "P")))

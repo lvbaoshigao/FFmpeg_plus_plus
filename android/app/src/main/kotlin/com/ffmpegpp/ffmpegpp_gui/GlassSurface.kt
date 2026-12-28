@@ -18,6 +18,7 @@ import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -86,11 +87,37 @@ internal fun glassRim(surface: Color, accent: Color): Brush {
         val alpha = (if (dark) .09f else .34f) + strength * light.highlight * (if (dark) .22f else .58f)
         return Color.White.copy(alpha = (alpha * light.edge).coerceAtMost(1f))
     }
-    return Brush.linearGradient(listOf(
-        edge(1f - light.position),
-        accent.copy(alpha = (if (dark) .09f else .12f) * light.edge),
-        edge(light.position),
-    ))
+    val dim = lerp(surface, accent, .48f).copy(alpha = .12f * light.edge)
+    val shade = if (dark) dim else lerp(accent, Color.Black, .56f).copy(alpha = .19f * light.edge)
+    return Brush.linearGradient(0f to edge(1f - light.position), .26f to shade,
+        .46f to dim, .7f to edge(light.position), 1f to shade)
+}
+
+// A field sits directly on its card, with no intervening text to obscure. Give
+// it one translucent surface. Reusing the popup scrim here hides the card.
+@Composable
+internal fun Modifier.glassChoiceFace(shape: Shape, active: Boolean, enabled: Boolean): Modifier {
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.surface.luminance() < .5f
+    val light = LocalGlassLighting.current
+    val clarity = LocalMobile.current.settings.glassValue("glassClarity", .45f, 1f)
+    val alpha = (if (enabled) .38f - .23f * clarity else .09f)
+    val tint = if (active) colors.primaryContainer else if (dark) Color.White else colors.surface
+    val fill = tint.copy(alpha = alpha * if (dark && !active) .34f else 1f)
+    val edge = if (active) colors.primary.copy(alpha = .78f) else colors.onSurface.copy(alpha = .09f)
+    val rim = glassRim(colors.surface, colors.primary)
+    return background(fill, shape).drawWithCache {
+        val outline = shape.createOutline(size, layoutDirection, this)
+        val amount = light.highlight * (if (dark) .14f else .68f)
+        val reflection = Brush.linearGradient(0f to Color.White.copy(alpha = (amount * (1f - light.position)).coerceAtMost(1f)),
+            .36f to Color.Transparent, .72f to colors.primary.copy(alpha = .04f),
+            1f to Color.White.copy(alpha = (amount * light.position).coerceAtMost(1f)))
+        val stroke = Stroke(1.dp.toPx())
+        onDrawBehind {
+            drawOutline(outline, reflection)
+            drawOutline(outline, rim, style = stroke)
+        }
+    }.border(if (active) 1.5.dp else .5.dp, edge, shape)
 }
 
 // A grazing light forms two bright arcs on opposite sides of the lens. Keep
@@ -141,22 +168,30 @@ internal fun Modifier.glassFallback(colors: ColorScheme, shape: Shape, liquid: B
     val light = LocalGlassLighting.current
     val dark = colors.surface.luminance() < .5f
     val clarity = LocalMobile.current.settings.glassValue("glassClarity", .45f, 1f)
-    val opacity = if (liquid) .98f - clarity * .06f else .99f - clarity * .02f
-    val body = lerp(colors.surface, colors.primary, if (dark) .075f else .035f)
-    val shade = lerp(body, colors.primary, if (dark) .06f else .08f)
-    val fill = Brush.verticalGradient(
-        0f to body.copy(alpha = opacity - .36f),
-        .15f to body.copy(alpha = opacity),
-        .84f to colors.surface.copy(alpha = opacity),
-        1f to shade.copy(alpha = opacity - .34f),
-    )
-    val strength = light.highlight * (if (dark) .11f else .47f) * (if (liquid) 1f else .5f)
+    val opacity = if (liquid) .984f - clarity * .044f else .99f - clarity * .02f
+    val edge = if (liquid) .76f - clarity * .30f else .88f
+    val body = lerp(colors.surface, colors.onSurface, if (dark) .075f else .035f)
+    val shade = lerp(body, colors.primary, if (dark) .07f else .042f)
+    val strength = light.highlight * (if (dark) .09f else .38f) * (if (liquid) 1f else .5f)
     val shine = Brush.linearGradient(
         0f to Color.White.copy(alpha = strength * (1f - light.position)),
         .52f to Color.White.copy(alpha = 0f),
         1f to Color.White.copy(alpha = strength * light.position),
     )
-    return background(fill, shape).background(shine, shape)
+    // Limit transmission to the rim even on tall menus. A percentage of the
+    // full height would let controls from the page bleed into the first row.
+    return drawWithCache {
+        val outline = shape.createOutline(size, layoutDirection, this)
+        val band = (9.dp.toPx() / size.height.coerceAtLeast(1f)).coerceAtMost(.18f)
+        val fill = Brush.verticalGradient(
+            0f to colors.surface.copy(alpha = edge), band to body.copy(alpha = opacity),
+            1f - band to shade.copy(alpha = opacity), 1f to colors.surface.copy(alpha = edge),
+        )
+        onDrawBehind {
+            drawOutline(outline, fill)
+            drawOutline(outline, shine)
+        }
+    }
 }
 
 // A coloured outer contour separates the pill from both white cards and the
@@ -205,7 +240,7 @@ internal fun Modifier.sampleGlass(
 ): Modifier {
     val liquid = effect == GlassEffect.Liquid
     val light = LocalGlassLighting.current
-    val strength = light.highlight * if (tint.luminance() < .5f) .055f else .18f
+    val strength = light.highlight * if (tint.luminance() < .5f) .04f else .09f
     val sheen = Brush.linearGradient(listOf(
         Color.White.copy(alpha = strength * (1f - light.position)),
         Color.White.copy(alpha = strength * light.position),

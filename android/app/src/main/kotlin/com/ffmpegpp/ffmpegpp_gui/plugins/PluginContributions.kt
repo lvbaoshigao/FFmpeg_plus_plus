@@ -16,15 +16,13 @@ internal fun pluginThemeSettings(declaration: JSONObject): Map<String, Any> = bu
             "dropdown_appearance", "selection_indicator_style").firstOrNull(declaration::has)?.let { declaration.getString(it) }
         val preset = when {
             declaration.has("theme_preset") -> declaration.getString("theme_preset")
-            declaration.optString("mobile_theme") == "miuix" -> "material"
             style == "blur" || style == "frosted" -> "frosted"
             style == null || style == "liquid" || style == "highlight" -> "liquidGlass"
             else -> "material"
         }
-        val monet = preset == "material" || preset == "miuix"
+        val monet = preset == "material"
         put("themePreset", if (monet) "material" else "liquidGlass")
         put("themeStyle", if (monet) "material" else "glass")
-        put("mobileTheme", "follow")
         put("borderEnabled", false)
         // A Monet preset must not reset the user's stored glass adjustments.
         if (!monet) {
@@ -70,6 +68,9 @@ internal fun pluginThemeSettings(declaration: JSONObject): Map<String, Any> = bu
         }
     }
     // Supplying an accent should work even after the user previously disabled custom colors.
+    // A plugin can replace the active palette, but never overwrites either user seed.
+    if (declaration.has("theme_color") || declaration.has("use_theme_color") || declaration.has("use_dynamic_color"))
+        put("useMonetPair", false)
     val custom = declaration.optBoolean("use_theme_color", declaration.has("theme_color"))
     if (custom && declaration.has("theme_color")) put("useThemeColor", true)
     if (custom && !declaration.has("use_dynamic_color")) put("useDynamicColor", false)

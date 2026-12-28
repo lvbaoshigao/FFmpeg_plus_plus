@@ -44,9 +44,8 @@ internal fun Modifier.glassWindow(shape: Shape, animateIn: Boolean = true): Modi
         Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value }
     } else Modifier
     return then(entrance)
-        .background(colors.surfaceContainer.copy(alpha = .93f), shape)
         .glassFallback(colors, shape, liquid = LocalMobile.current.settings.optString("themePreset") != "frosted")
-        .border(1.dp, glassRim(colors.surface, colors.primary), shape)
+        .border(.8.dp, glassRim(colors.surface, colors.primary), shape)
 }
 
 @Composable
@@ -59,7 +58,10 @@ internal fun AppAlertDialog(
 ) {
     val colors = MaterialTheme.colorScheme
     if (LocalStyle.current != Appearance.Glass) {
+        // Apply one width constraint before measuring scrollable content such
+        // as the colour picker. Platform wrap-content sizing can relayout it indefinitely.
         AlertDialog(onDismissRequest = onDismissRequest, containerColor = colors.surfaceContainer,
+            modifier = Modifier.dialogGutters().widthIn(max = 440.dp), properties = DialogProperties(usePlatformDefaultWidth = false),
             title = title, text = text, confirmButton = confirmButton, dismissButton = dismissButton)
         return
     }
@@ -100,7 +102,11 @@ internal fun AppSurface(
 ) {
     val glass = LocalStyle.current == Appearance.Glass
     val source = if (onClick != null) remember { MutableInteractionSource() } else null
-    val target = if (source != null) modifier.glassPress(source, shape = shape) else modifier
+    val target = when {
+        source == null -> modifier
+        glass -> modifier.glassPress(source, shape = shape)
+        else -> modifier.monetPress(source)
+    }
     val surface = when {
         !glass -> target
         dialog -> target.glassWindow(shape)

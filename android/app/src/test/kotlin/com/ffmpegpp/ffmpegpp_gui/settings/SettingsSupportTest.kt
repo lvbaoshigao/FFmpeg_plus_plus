@@ -36,10 +36,15 @@ class SettingsSupportTest {
 
     @Test fun settingsCanBeFoundByFullControlLabelsInEitherLanguage() {
         val controls = mapOf(
+            "莫奈取色" to "theme", "自定义双色" to "theme", "辅色" to "theme", "颜色选择器" to "theme",
+            "Monet colors" to "theme", "Custom pair" to "theme", "Secondary" to "theme",
             "渐变终点颜色" to "theme", "Gradient end color" to "theme", "磨砂玻璃" to "theme", "莫奈" to "theme", "Monet" to "theme",
             "导航栏液态玻璃" to "navigationStyle", "Liquid glass navigation" to "navigationStyle",
             "菜单栏显示项" to "navigationStyle", "Hide queue" to "navigationStyle", "Task progress" to "navigationStyle",
             "菜单栏位置" to "navigationStyle", "拖动对齐网格" to "nodeEditorStyle", "Zoom controls" to "nodeEditorStyle",
+            "网格样式" to "nodeEditorStyle", "吸附网格" to "nodeEditorStyle", "自由拖动" to "nodeEditorStyle",
+            "画布 点阵" to "nodeEditorStyle", "线条" to "nodeEditorStyle", "隐藏网格" to "nodeEditorStyle",
+            "Grid style" to "nodeEditorStyle", "Hidden grid" to "nodeEditorStyle", "Drag nodes freely" to "nodeEditorStyle",
             "复制所选元素" to "shortcuts", "canvas_paste" to "shortcuts", "Copy selection" to "shortcuts",
             "最高刷新率" to "display", "解析线程数" to "tasks", "发送测试通知" to "tasks",
             "启动时检查更新" to "updateSource", "日志保存目录" to "debug", "默认输出目录" to "output",
@@ -49,6 +54,18 @@ class SettingsSupportTest {
             for ((label, expected) in controls) {
                 assertTrue(label, filterSettingItems(SettingsQuery(label), items).any { it.id == expected })
             }
+        }
+    }
+
+    @Test fun editorGridDefaultsToDotsForMissingOrUnknownPreferences() {
+        val prefs = JSONObject().put("nodeSnap", false).put("canvasBg", "gray")
+        assertEquals("dots", prefs.nodeGridStyle())
+        assertEquals("dots", prefs.put("nodeGridStyle", "unknown").nodeGridStyle())
+        for (style in listOf("dots", "lines", "none")) {
+            val reloaded = JSONObject(prefs.put("nodeGridStyle", style).toString())
+            assertEquals(style, reloaded.nodeGridStyle())
+            assertFalse(reloaded.getBoolean("nodeSnap"))
+            assertEquals("gray", reloaded.getString("canvasBg"))
         }
     }
 

@@ -52,7 +52,7 @@ data-only 的 --self-test 表示验证声明及引用资源，没有隐藏的 Wa
 
 主题可选择液态玻璃或莫奈预设，以及卡片材质、亮暗模式、字体显示、动态取色、动画与导航选项。字体名选择宿主已有字体，不安装字体。完整 token、数值边界和兼容字段见[主题 API](./api.md#主题预设)。
 
-旧值 miuix 映射到莫奈，frosted 映射到液态玻璃下的磨砂材质。新主题优先使用 `theme_preset` 和 `card_material`。运行下面的命令可以构建内含两种莫奈配色的纯主题包。
+旧值 frosted 映射到液态玻璃下的磨砂材质。新主题优先使用 `theme_preset` 和 `card_material`。运行下面的命令可以构建内含两种莫奈配色的纯主题包。
 
 ~~~sh
 python3 tools/build_plugin.py --example examples/material-theme --output dist/material-theme.fppplugin

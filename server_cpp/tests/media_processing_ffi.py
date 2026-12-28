@@ -23,7 +23,34 @@ class MediaBackend(Backend):
         return value
 
 
+def check_image_graph(backend, root):
+    # Even with one dimension omitted, the generic scaling parameters and
+    # per-operation random ranges must round-trip through existing v2 files.
+    path = str(root / 'image.fppx')
+    fields = [
+        ('start', dict(file_media_type='image')),
+        ('mediaScale', dict(media_type='image', scale_mode='absolute', target_w=14, fit='contain')),
+        ('imageRotate', dict(rotate_mode='random', random_min=0, random_max=90)),
+        ('imageScale', dict(scale_mode='random', random_min=0.5, random_max=2)),
+        ('imageBrightness', dict(brightness_mode='range', range_min=-0.1, range_max=0.1)),
+        ('imageNoise', dict(noise_mode='random', noise_type='u', random_min=5, random_max=10)),
+        ('imageSharpen', dict(sharpen_mode='random', random_min=1, random_max=2)),
+        ('imageDenoise', dict(denoise_mode='random', random_min=1, random_max=5)),
+        ('imageChannelExtract', dict(channel='g', extract_method='isolate')),
+        ('output', {}),
+    ]
+    graph = dict(nodes=[dict(id=str(i), type=op, params=p) for i, (op, p) in enumerate(fields)],
+                 connections=[{'id': f'e{i}', 'from': str(i), 'to': str(i+1)} for i in range(len(fields)-1)])
+    saved = backend.call('image-save', 'fppx2_export', dict(path=path, format_version=2, graph=graph))
+    require(saved['success'], str(saved))
+    loaded = backend.call('image-load', 'fppx2_import', dict(path=path))
+    require(loaded['success'], str(loaded))
+    restored = loaded['data']['graph']['nodes']
+    require([(n['type'], n['params']) for n in restored] == fields, str(loaded))
+
+
 def verify(args, backend, root):
+    check_image_graph(backend, root)
     backend.call("paths", "set_paths", dict(ffmpeg=args.ffmpeg, ffprobe=args.ffprobe, temp_dir=str(root)))
 
     # Reject the whole update before changing the working FFmpeg path. Later

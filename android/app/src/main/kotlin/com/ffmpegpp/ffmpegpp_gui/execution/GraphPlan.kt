@@ -120,10 +120,11 @@ internal class ExecutionNode(val json: JSONObject) {
             }
         }
         if (operation == "imageScale" && params.graphText("scale_mode") == "absolute") {
-            require(listOf("target_w", "target_h").filterNot { params.isNull(it) }.let { keys ->
-                keys.isNotEmpty() && keys.all { params.optInt(it) > 0 }
-            } && params.graphText("fit", "contain") in setOf("contain", "cover", "fill", "inside", "outside")) {
-                "$id 图片缩放尺寸或模式无效 / Invalid target size or fit"
+            imageTargetSize(params)
+        }
+        if (operation == "imageChannelExtract") {
+            require(params.graphText("extract_method", "colorize") in setOf("colorize", "isolate", "gray")) {
+                "$id 未知通道提取方式 / Unknown channel extraction method"
             }
         }
     }

@@ -69,6 +69,12 @@ android {
 
     buildTypes {
         release {
+            // Only ship referenced Compose icons and resources. The optimized
+            // Android rules also preserve NativeTransport's JNI entry points.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+
             // 有正式签名用正式签名；没有（CI / 本地出测试包）回退 debug，
             // 并在构建日志里给一句可检索的提醒，防止误把 debug 签名包当 release 发布。
             if (keystorePropertiesFile.exists()) {

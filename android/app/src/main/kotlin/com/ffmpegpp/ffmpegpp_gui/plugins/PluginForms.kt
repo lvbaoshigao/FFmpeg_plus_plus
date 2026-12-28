@@ -7,7 +7,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -84,15 +83,8 @@ private fun PluginFields(app: MobileApp, fields: List<JSONObject>, values: JSONO
         }
         when (type) {
             "boolean" -> ToggleRow(label, value == true) { update(it) }
-            "select" -> {
-                var picker by remember { mutableStateOf(false) }
-                SettingRow(label, value.toString(), { picker = true }) { Icon(Icons.Rounded.ArrowDropDown, null) }
-                if (picker) PluginDialog(app, label, { picker = false }) {
-                    for (option in field.pluginStrings("options")) SettingRow(option, onClick = { picker = false; update(option) }) {
-                        AppRadioButton(option == value, onClick = null)
-                    }
-                }
-            }
+            "select" -> ChoiceDropdown(label, field.pluginStrings("options"), value.toString(),
+                label = { it }, onSelected = ::update)
             else -> {
                 val numeric = type == "integer" || type == "number"
                 val range = if (field.has("min") || field.has("max"))
@@ -168,7 +160,6 @@ internal fun PluginSettingsDialog(app: MobileApp, p: InstalledPlugin, close: () 
 @Composable
 fun PluginAppearanceRows(app: MobileApp) {
     if (!app.plugins.feature) return
-    var mode by remember { mutableStateOf("") }
     val installed = app.plugins.installed.filter { it.enabled && it.verified }
     val currentLanguage = app.settings.optString("language")
     val currentIcons = app.settings.optString("pluginIconPack")
@@ -201,13 +192,12 @@ fun PluginAppearanceRows(app: MobileApp) {
                 choices[id] = pack.pluginLabel("name", app.plugins.locale) + " · " + manifest.info.pluginLabel("Name", app.plugins.locale)
             }
         }
-        SettingRow(title, choices[selected] ?: app.t("当前包未启用，使用内置内容", "Inactive pack. Using built-in resources."), { mode = group })
-        if (mode == group) PluginDialog(app, title, { mode = "" }) {
-            for ((id, name) in choices) SettingRow(name, onClick = {
+        key(group) {
+            ChoiceDropdown(title, choices.keys.toList(), selected.takeIf { it in choices }, label = { choices.getValue(it) },
+                fallback = app.t("当前包未启用，使用内置内容", "Inactive pack. Using built-in resources.")) { id ->
                 app.put(when (group) { "icon_packs" -> "pluginIconPack"; "pluginLanguage" -> group; else -> "language" }, id)
-                mode = ""
-            }) { AppRadioButton(selected == id, onClick = null) }
-            TextButton({ mode = ""; app.go("plugins") }) { Text(app.t("管理插件", "Manage plugins")) }
+            }
         }
     }
+    TextButton({ app.go("plugins") }) { Text(app.t("管理插件", "Manage plugins")) }
 }

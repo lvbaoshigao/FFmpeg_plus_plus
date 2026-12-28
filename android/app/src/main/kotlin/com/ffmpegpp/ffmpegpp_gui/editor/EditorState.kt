@@ -10,6 +10,20 @@ import androidx.compose.ui.geometry.Size
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.min
+import kotlin.math.round
+
+internal fun JSONObject.nodeGridStyle(): String = when (optString("nodeGridStyle")) {
+    "lines" -> "lines"
+    "none" -> "none"
+    else -> "dots"
+}
+
+/** Use one anchor for the entire selection. Free dragging preserves fractional coordinates. */
+internal fun editorDragDelta(anchor: Offset?, raw: Offset, snap: Boolean): Offset {
+    if (!snap || anchor == null) return raw
+    val end = anchor + raw
+    return Offset(round(end.x / GridStep) * GridStep, round(end.y / GridStep) * GridStep) - anchor
+}
 
 internal enum class EditorPanel { Tools, Options, Properties, Preview, Align, Connect, Save, Reset, Recovery, Delete }
 internal data class WireEnd(val id: String, val port: EditorPort)
@@ -60,27 +74,50 @@ internal fun JSONObject.editorFrame(block: Boolean = false): Rect {
 
 internal class EditorViewport {
     var zoom by mutableFloatStateOf(1f)
+        private set
     var pan by mutableStateOf(Offset.Zero)
+        private set
     var size by mutableStateOf(Size.Zero)
+        private set
+    private var fitted = true
     val center get() = Offset(size.width / 2, size.height / 2)
     fun screen(point: Offset) = point * zoom + pan
     fun world(point: Offset) = (point - pan) / zoom
+    // Refit on rotation or pane changes only if the user was viewing the full graph.
+    // Panning, pinching or locating a node establishes a manual camera instead.
+    fun resize(next: Size, graph: EditorGraph, hideLogic: Boolean = false) {
+        if (next.isEmpty() || next == size) return
+        val anchor = world(center)
+        size = next
+        if (fitted) fit(graph, hideLogic) else lookAt(anchor)
+    }
+    fun moveBy(delta: Offset) {
+        fitted = false
+        pan += delta
+    }
     fun transform(focus: Offset, factor: Float, shift: Offset = Offset.Zero) {
+        fitted = false
         val anchor = world(focus)
         zoom = (zoom * factor).coerceIn(.08f, 3f)
         pan = focus + shift - anchor * zoom
     }
     fun lookAt(point: Offset, scale: Float = zoom) {
+        fitted = false
         zoom = scale.coerceIn(.08f, 3f)
         pan = center - point * zoom
     }
     fun fit(graph: EditorGraph, hideLogic: Boolean = false) {
         val hidden = graph.hiddenIds(hideLogic)
         val frames = graph.nodes.filterNot { it.editorId in hidden }.map { it.editorFrame() } + graph.blocks.map { it.editorFrame(true) }
-        if (frames.isEmpty()) return lookAt(Offset.Zero, 1f)
+        if (frames.isEmpty()) {
+            lookAt(Offset.Zero, 1f)
+            fitted = true
+            return
+        }
         val bounds = Rect(frames.minOf { it.left }, frames.minOf { it.top }, frames.maxOf { it.right }, frames.maxOf { it.bottom })
         val scale = min((size.width - 48) / bounds.width, (size.height - 48) / bounds.height)
         lookAt(bounds.center, scale.coerceAtMost(1.15f))
+        fitted = true
     }
 }
 

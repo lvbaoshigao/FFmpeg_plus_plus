@@ -6,15 +6,29 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
+private fun imageTargetDimension(p: JSONObject, key: String): Long {
+    if (p.isNull(key)) return 0L
+    val value = (p.opt(key) as? Number)?.toDouble()
+    require(value != null && value in 1.0..Int.MAX_VALUE.toDouble() && value % 1.0 == 0.0) {
+        "$key 必须是正整数 / Expected a positive integer"
+    }
+    return value.toLong()
+}
+
+internal fun imageTargetSize(p: JSONObject): Pair<Long, Long> {
+    val width = imageTargetDimension(p, "target_w")
+    val height = imageTargetDimension(p, "target_h")
+    require((width > 0 || height > 0) && p.graphText("fit", "contain") in setOf("contain", "cover", "fill", "inside", "outside")) {
+        "图片缩放尺寸或模式无效 / Invalid target size or fit"
+    }
+    return width to height
+}
+
 /** Match Flutter's integer rounding, particularly for cover where a one-pixel loss breaks crop. */
 internal fun absoluteImageScale(p: JSONObject, width: Int, height: Int): String {
     require(width > 0 && height > 0) { "无法确定图片尺寸 / Missing source dimensions" }
-    val w = p.optLong("target_w")
-    val h = p.optLong("target_h")
+    val (w, h) = imageTargetSize(p)
     val fit = p.graphText("fit", "contain")
-    require(w in 0L..Int.MAX_VALUE && h in 0L..Int.MAX_VALUE && (w > 0 || h > 0)) {
-        "无效目标尺寸 / Invalid scale dimensions"
-    }
     if (fit == "fill" && w > 0 && h > 0) return "scale=$w:$h"
     val cover = fit == "cover" || fit == "outside"
     val byWidth = h == 0L || w > 0 && if (cover) w * height >= h * width else w * height <= h * width
@@ -23,6 +37,7 @@ internal fun absoluteImageScale(p: JSONObject, width: Int, height: Int): String 
     fun scaled(source: Int): Long {
         if (fit == "inside" && numerator > denominator || fit == "outside" && numerator < denominator) return source.toLong()
         val rounded = (source * numerator + if (cover) denominator - 1 else 0) / denominator
+        require(rounded <= Int.MAX_VALUE) { "缩放结果超出范围 / Scaled dimension out of range" }
         return max(1L, rounded)
     }
     val scale = "scale=${scaled(width)}:${scaled(height)}"
@@ -48,7 +63,7 @@ private fun imageFilter(op: String, p: JSONObject, ext: String, width: Int, heig
             "crop=$w:$h:$x:$y"
         }
         "imageRotate" -> {
-            val angle = value("rotate_mode", "angle", 0.0, 0.0, 360.0, -360.0, 360.0)
+            val angle = value("rotate_mode", "angle", 90.0, 0.0, 360.0, -360.0, 360.0)
             when ((angle + 360) % 360) {
                 90.0 -> "transpose=1"
                 180.0 -> "transpose=1,transpose=1"
@@ -68,8 +83,12 @@ private fun imageFilter(op: String, p: JSONObject, ext: String, width: Int, heig
         }
         "imageBrightness" -> "eq=brightness=${value("brightness_mode", "brightness", 0.0, -0.5, 0.5, -1.0, 1.0).fixed(4)}"
         "imageNoise" -> {
-            val strength = value("noise_mode", "noise_strength", 50.0, 10.0, 100.0, 0.0, 100.0).roundToInt()
-            val type = p.graphText("noise_type").takeIf { it.matches(Regex("[aptu]([+][aptu])*")) } ?: "t"
+            val strength = if (p.graphText("noise_mode") == "random") {
+                val lo = p.graphNumber("random_min", 5.0, 0.0, 100.0).toInt()
+                val hi = p.graphNumber("random_max", 50.0, 0.0, 100.0).toInt()
+                Random.nextInt(minOf(lo, hi), maxOf(lo, hi) + 1)
+            } else p.graphNumber("noise_strength", 10.0, 0.0, 100.0).roundToInt()
+            val type = p.graphText("noise_type", "u").takeIf { it.matches(Regex("[aptu]([+][aptu])*")) } ?: "t"
             "noise=alls=$strength:allf=$type"
         }
         "imageSharpen" -> {
@@ -77,14 +96,15 @@ private fun imageFilter(op: String, p: JSONObject, ext: String, width: Int, heig
             "unsharp=5:5:${strength.fixed(3)}:5:5:0"
         }
         "imageDenoise" -> {
-            val strength = value("denoise_mode", "denoise_strength", 4.0, 1.0, 10.0, 0.0, 30.0)
-            if (p.graphText("denoise_method") == "nlmeans") "nlmeans=s=${strength.coerceIn(1.0, 30.0)}"
+            val strength = value("denoise_mode", "denoise_strength", 3.0, 1.0, 10.0, 0.0, 30.0)
+            if (p.graphText("denoise_method", "nlmeans") == "nlmeans") "nlmeans=s=${strength.coerceIn(1.0, 30.0)}"
             else "hqdn3d=$strength:$strength"
         }
         "imageChannelExtract" -> {
             val channel = p.graphText("channel", "r")
             require(channel in setOf("r", "g", "b", "a", "y", "u", "v")) { "未知通道 / Unknown channel" }
-            if (p.graphText("extract_method", "isolate") == "isolate") {
+            val method = p.graphText("extract_method", "colorize")
+            if (method == "isolate" || method == "gray") {
                 val colorspace = if (channel in setOf("y", "u", "v")) "yuv444p" else "rgba"
                 "format=$colorspace,extractplanes=$channel"
             } else {

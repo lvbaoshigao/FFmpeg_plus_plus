@@ -247,15 +247,13 @@
         },
         "mobile_theme": {
           "enum": [
-            "follow",
-            "miuix"
+            "follow"
           ]
         },
         "theme_preset": {
           "enum": [
             "liquidGlass",
             "frosted",
-            "miuix",
             "material"
           ]
         },

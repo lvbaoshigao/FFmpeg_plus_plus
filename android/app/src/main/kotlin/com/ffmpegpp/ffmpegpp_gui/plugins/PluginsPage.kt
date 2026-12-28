@@ -164,7 +164,7 @@ internal fun PluginThemePreview(app: MobileApp, values: JSONObject) {
             Appearance.Material -> app.t("莫奈", "Monet")
             Appearance.Glass -> app.t("液态玻璃", "Liquid glass")
         }
-        Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
+        Surface(Modifier.fillMaxWidth(), shape = panelShape(),
             color = colors.surfaceContainerHigh, contentColor = colors.onSurface) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(style, style = MaterialTheme.typography.titleMedium)
@@ -356,12 +356,9 @@ fun PluginsPage(app: MobileApp) {
         PageHeader(app.t("插件", "Plugins"), app.t("已启用 ", "Enabled ") + list.count { it.enabled && it.verified } + " / " + list.size) {
             LiquidIconButton({ install.launch(arrayOf("*/*")) }, enabled = !busy && !store.loading) { Icon(Icons.Rounded.Add, app.t("从文件安装", "Install from file")) }
             LiquidIconButton({ app.go("market") }, enabled = !busy) { Icon(Icons.Rounded.Storefront, app.t("插件市场", "Plugin marketplace")) }
-            Box {
-                LiquidIconButton({ menu = true }, enabled = !busy) { Icon(Icons.Rounded.MoreVert, app.t("更多操作", "More actions")) }
-                GlassDropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem({ Text(app.t("导出插件 SDK", "Export plugin SDK")) }, { menu = false; export.launch("ffmpegpp-plugin-sdk-v1.zip") })
-                    DropdownMenuItem({ Text(app.t("重新加载", "Reload")) }, { menu = false; run { store.refresh() } })
-                }
+            OverflowMenu(app.t("更多操作", "More actions"), menu, { menu = true }, { menu = false }, enabled = !busy) {
+                OverflowItem({ Text(app.t("导出插件 SDK", "Export plugin SDK")) }, { menu = false; export.launch("ffmpegpp-plugin-sdk-v1.zip") })
+                OverflowItem({ Text(app.t("重新加载", "Reload")) }, { menu = false; run { store.refresh() } })
             }
         }
         if (busy || store.loading) AppLinearProgressIndicator(Modifier.fillMaxWidth())

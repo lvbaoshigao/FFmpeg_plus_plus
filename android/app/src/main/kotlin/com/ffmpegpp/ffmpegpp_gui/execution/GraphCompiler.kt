@@ -186,16 +186,19 @@ private class GraphCompiler(val item: MediaItem, val output: File, val workDir: 
 
     fun compile(path: ExecutionPath) {
         if (!path.output.enabled || !selected(path.output) || path.nodes.lastOrNull()?.enabled == false) return
-        val nodes = path.nodes.filterIndexed { index, node ->
+        val active = path.nodes.filterIndexed { index, node ->
             node.enabled && selected(node) && node.block?.includes(node, item.path, index == path.nodes.lastIndex) != false
         }
+        if (active.isEmpty() && path.nodes.isNotEmpty()) return
+        // An overlay without artwork is a bypass. Resolve this before allocating
+        // intermediate files so the previous operation can write the final output.
+        val nodes = active.filterNot { it.operation == "videoOverlay" && it.params.graphText("overlay_path").isBlank() }
         val sink = path.output.params
         val format = sink.graphText("format", "keep").ifBlank { "keep" }
         val requested = if (format == "keep") null else checkedExtension(format)
         val compress = nodes.any { it.type == "mediaCompress" }
         val visual = nodes.lastOrNull { it.type == "audioWaveform" || it.type == "audioSpectrum" }?.type
         if (nodes.isEmpty()) {
-            if (path.nodes.isNotEmpty()) return
             val ext = requested ?: initial.ext.ifBlank { defaultExtension(item.kind) }
             val file = namedFile(sink, checkedExtension(ext), null, false, null)
             val params = mediaJson("input" to initial.file.path, "output" to file.path)
@@ -245,7 +248,12 @@ private class GraphCompiler(val item: MediaItem, val output: File, val workDir: 
                     val file = if (terminal) namedFile(sink, ext, visual, directory, iteration)
                     else File(workDir, "ffpp_${salt}_${calls.size}" + if (directory) "_frames" else ".$ext")
                     val io = mediaJson("input" to current.file.path, "output" to file.path)
-                    val call = mapMediaCall(compiled, io, item.path, ext, current.kind, nextKind)
+                    // A neutral color node must not re-encode an existing still. Frame folders
+                    // and format changes still need the regular image writer.
+                    val call = if (op == "imageAdjust" && !current.directory && current.ext == ext &&
+                        listOf("saturation", "gamma", "contrast").all { firstNode.params.optDouble(it, 1.0) == 1.0 }) {
+                        localCall(io, "copy", JSONObject(), ext)
+                    } else mapMediaCall(compiled, io, item.path, ext, current.kind, nextKind)
                     append(call.copy(
                         terminal = terminal, retries = block?.retries ?: 0, errorPolicy = block?.errorPolicy ?: "stop",
                         outputDir = if (terminal) sink.graphText("output_dir") else "",

@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -124,9 +123,9 @@ internal fun ApplyPresetDialog(app: MobileApp, entry: LibraryPreset, close: () -
             items(media, key = { it.id }) { item ->
                 val enabled = item.id in compatible
                 val checked = enabled && item.id in chosen
-                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).toggleable(checked, enabled, Role.Checkbox) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).rowToggleable(checked, enabled, Role.Checkbox) {
                     chosen = if (it) chosen + item.id else chosen - item.id
-                }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                }.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SelectionMark(checked, enabled)
                     Column(Modifier.weight(1f)) {
                         Text(item.name, maxLines = 3, overflow = TextOverflow.Ellipsis)

@@ -3,6 +3,7 @@ package com.ffmpegpp.ffmpegpp_gui
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -16,7 +17,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -26,6 +29,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
@@ -87,10 +91,11 @@ internal fun Modifier.dockSelectable(active: Boolean, click: () -> Unit): Modifi
 // to move without changing the finger's coordinate system. Taps, keyboard and
 // accessibility actions still go through each tab's selectable modifier.
 @Composable
-internal fun GlassBottomDock(
+internal fun FloatingBottomDock(
     app: MobileApp, tabs: List<MobileDestination>, source: GlassSource?, labels: Boolean,
     modifier: Modifier, route: String, onSelect: (String) -> Unit, liquid: Boolean,
 ) {
+    val monet = LocalStyle.current == Appearance.Material
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val reduced = LocalMotionDisabled.current
     val select by rememberUpdatedState(onSelect)
@@ -110,7 +115,7 @@ internal fun GlassBottomDock(
     val motion = remember(centre, trailing, press, reduced, liquid) {
         DockMotion(centre, trailing, press, liquid && !reduced)
     }
-    val gesture = if (!liquid) Modifier else Modifier.pointerInput(tabs, route, rtl) {
+    val gesture = if (!monet && !liquid) Modifier else Modifier.pointerInput(tabs, route, rtl) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             val start = glassTabAt(down.position.x, size.width, tabs.size, rtl)
@@ -145,20 +150,34 @@ internal fun GlassBottomDock(
         }
     }
     val visible = selected >= 0 || touch != null
-    val glass = liquid && source?.capabilities?.liquidGlass == true
-    val face = if (glass && !reduced) rememberLayerBackdrop() else null
-    val backdrop = if (face != null && source != null) rememberCombinedBackdrop(source.layer, face) else null
     val pad = if (labels) 12.dp else 8.dp
     Box(modifier.padding(horizontal = if (labels) 16.dp else 8.dp, vertical = pad)) {
-        // Record the shell and the real tab row once. A separate, non-interactive
-        // lens samples both so icons and labels refract at its edges. Capturing
-        // the lens itself would introduce a render-layer dependency cycle.
-        Box(Modifier.matchParentSize().then(if (face != null) Modifier.layerBackdrop(face) else Modifier)) {
-            Spacer(Modifier.matchParentSize().graphicsLayer {
-                translationX = (if (rtl) -1 else 1) * motion.stretch * 4.dp.toPx()
-                scaleX = 1f + motion.pressure * 14.dp.toPx() / size.width.coerceAtLeast(1f)
-                scaleY = 1f + motion.pressure * .045f
-            }.dockShell(source, liquid, motion, tabs.size, rtl))
+        // The solid Monet indicator slides behind the tabs. Only the glass
+        // lens records the shell and glyphs to refract them from above.
+        val face = if (liquid && source?.capabilities?.liquidGlass == true && !reduced)
+            rememberLayerBackdrop() else null
+        val surface = when {
+            monet -> Modifier.monetDockSurface()
+            face != null -> Modifier.layerBackdrop(face)
+            else -> Modifier
+        }
+        Box(Modifier.matchParentSize().then(surface)) {
+            if (monet) {
+                val colors = MaterialTheme.colorScheme
+                // A custom seed can make the container nearly identical to the dock.
+                // Keep its tonal hue, deepening the selection in that case.
+                val selectedColor = if (app.settings.optBoolean("useMonetPair")) colors.secondaryContainer
+                else if (abs(colors.primaryContainer.luminance() -
+                        colors.surfaceContainerHigh.luminance()) < .075f)
+                    lerp(colors.primaryContainer, colors.primary, .20f) else colors.primaryContainer
+                if (visible) SlidingIndicator(tabs.size, motion, Modifier.background(selectedColor, CircleShape))
+            } else {
+                Spacer(Modifier.matchParentSize().graphicsLayer {
+                    translationX = (if (rtl) -1 else 1) * motion.stretch * 4.dp.toPx()
+                    scaleX = 1f + motion.pressure * 14.dp.toPx() / size.width.coerceAtLeast(1f)
+                    scaleY = 1f + motion.pressure * .045f
+                }.dockShell(source, liquid, motion, tabs.size, rtl))
+            }
             Row(Modifier.fillMaxSize().padding(4.dp).then(gesture).selectableGroup(),
                 verticalAlignment = Alignment.CenterVertically) {
                 tabs.forEachIndexed { i, tab ->
@@ -167,15 +186,42 @@ internal fun GlassBottomDock(
                 }
             }
         }
-        if (visible) {
-            BoxWithConstraints(Modifier.fillMaxSize().padding(4.dp)) {
-                val cell = constraints.maxWidth.toFloat() / tabs.size
-                Spacer(Modifier.fillMaxWidth(1f / tabs.size).fillMaxHeight()
-                    .offset { IntOffset((motion.position * cell).roundToInt(), 0) }
-                    .dockLens(backdrop, motion, tabs.lastIndex, rtl))
+        if (visible && !monet) {
+            val backdrop = if (face != null && source != null) rememberCombinedBackdrop(source.layer, face) else null
+            SlidingIndicator(tabs.size, motion, Modifier.dockLens(backdrop, motion, tabs.lastIndex, rtl))
+        }
+    }
+}
+
+@Composable
+private fun SlidingIndicator(count: Int, motion: DockMotion, modifier: Modifier) {
+    BoxWithConstraints(Modifier.fillMaxSize().padding(4.dp)) {
+        val cell = constraints.maxWidth.toFloat() / count
+        Spacer(Modifier.fillMaxWidth(1f / count).fillMaxHeight()
+            .offset { IntOffset((motion.position * cell).roundToInt(), 0) }.then(modifier))
+    }
+}
+
+@Composable
+private fun Modifier.monetDockSurface(): Modifier {
+    val colors = MaterialTheme.colorScheme
+    val shadow = if (LocalView.current.isHardwareAccelerated)
+        Modifier.shadow(6.dp, CircleShape, clip = false)
+    else Modifier.drawWithCache {
+        // A software canvas does not paint elevation. Feather the contact
+        // shadow outside the opaque pill without adding a visible border.
+        val corner = CornerRadius(size.height * .5f)
+        val offset = Offset(0f, 2.dp.toPx())
+        val strength = if (colors.surface.luminance() < .5f) .016f else .008f
+        val strokes = List(7) { Stroke((it + 1).dp.toPx() * 2f) }
+        onDrawBehind {
+            strokes.forEachIndexed { i, stroke ->
+                drawRoundRect(Color.Black, offset, size, corner,
+                    alpha = (strokes.size - i) * strength, style = stroke)
             }
         }
     }
+    return then(shadow).clip(CircleShape).background(colors.surfaceContainerHigh)
 }
 
 @Composable

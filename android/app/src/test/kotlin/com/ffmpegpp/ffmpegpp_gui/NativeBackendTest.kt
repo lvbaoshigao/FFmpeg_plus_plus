@@ -54,7 +54,7 @@ class NativeBackendTest {
         val imported = importPreferences(JSONObject().put("theme_preset", "frosted").put("card_material", "solid"))
         assertEquals("solid", imported.getString("cardMaterial"))
         assertFalse(imported.getBoolean("mobileNavLiquidGlassEnabled"))
-        val monet = JSONObject().put("themeStyle", "miuix").put("themeColor", 42).normalizeAppearance()
+        val monet = JSONObject().put("themeStyle", "retired").put("themeColor", 42).normalizeAppearance()
         assertEquals("material", monet.getString("themeStyle"))
         assertEquals(42, monet.getInt("themeColor"))
         assertEquals(0, JSONObject().normalizeAppearance().length())
@@ -108,7 +108,7 @@ class NativeBackendTest {
     }
 
     @Test fun legacySettingsAndGraphRoundTrip() {
-        val old = JSONObject().put("theme_preset", "miuix").put("max_concurrent_tasks", 3)
+        val old = JSONObject().put("theme_preset", "retired").put("max_concurrent_tasks", 3)
             .put("ai_api_key", "removed").put("ai_profiles", JSONArray().put(JSONObject().put("api_key", "removed")))
         old.put("mcp_allow_fs", false).put("font_weight", 3)
         val prefs = importPreferences(old)
