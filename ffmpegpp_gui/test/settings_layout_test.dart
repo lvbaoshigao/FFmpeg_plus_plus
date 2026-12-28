@@ -8,10 +8,13 @@ import 'package:ffmpegpp_gui/platform/app_platform.dart';
 import 'package:ffmpegpp_gui/providers/app_state.dart';
 import 'package:ffmpegpp_gui/theme/app_strings.dart';
 import 'package:ffmpegpp_gui/theme/app_theme.dart';
+import 'package:ffmpegpp_gui/widgets/app_dropdown.dart';
 import 'package:ffmpegpp_gui/widgets/app_icon.dart';
 import 'package:ffmpegpp_gui/widgets/brand_logo.dart';
 import 'package:ffmpegpp_gui/widgets/option_menu_bar.dart';
+import 'package:ffmpegpp_gui/widgets/plugin_form.dart';
 import 'package:ffmpegpp_gui/widgets/settings_control_row.dart';
+import 'package:ffmpegpp_gui/widgets/step_editors/av_process_step_editor.dart';
 import 'package:ffmpegpp_gui/widgets/tabler_icon.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -516,4 +519,233 @@ void main() {
       },
     );
   }
+
+  group('Dropdown interaction', () {
+    const options = [
+      OptionItem('a', 'Alpha'),
+      OptionItem('b', 'Beta'),
+      OptionItem('c', 'Gamma'),
+    ];
+
+    Widget host(Widget menu) => MaterialApp(
+      home: Scaffold(body: Center(child: menu)),
+    );
+
+    Widget menu(
+      List<String> changes, {
+      String value = 'b',
+      bool searchable = false,
+      List<OptionItem<String>> items = options,
+    }) => host(
+      OptionMenuBar<String>(
+        items: items,
+        value: value,
+        searchable: searchable,
+        onChanged: changes.add,
+      ),
+    );
+
+    final trigger = find.byKey(const ValueKey('app-menu-trigger'));
+    final panel = find.byKey(const ValueKey('app-menu-panel'));
+    Finder choice(String id) => find.byKey(ValueKey('app-menu-choice-$id'));
+
+    Future<void> open(WidgetTester tester, Widget menu) async {
+      await tester.pumpWidget(menu);
+      await tester.tap(trigger);
+      await tester.pumpAndSettle();
+      expect(panel, findsOneWidget);
+    }
+
+    testWidgets('clearing a long search reveals the current choice', (
+      tester,
+    ) async {
+      final changes = <String>[];
+      final items = List.generate(28, (n) => OptionItem('$n', 'Model $n'));
+      await open(
+        tester,
+        menu(changes, searchable: true, items: items, value: '23'),
+      );
+      await tester.enterText(find.byType(TextField), 'Model 1');
+      await tester.pumpAndSettle();
+      expect(choice('23'), findsNothing);
+      await tester.enterText(find.byType(TextField), '');
+      await tester.pumpAndSettle();
+      expect(choice('23').hitTestable(), findsOneWidget);
+      expect(changes, isEmpty);
+    });
+
+    testWidgets('empty options dismiss the dropdown and release the barrier', (
+      tester,
+    ) async {
+      final changes = <String>[];
+      await open(tester, menu(changes));
+      await tester.pumpWidget(menu(changes, items: const []));
+      await tester.pumpAndSettle();
+      expect(panel, findsNothing);
+      await open(tester, menu(changes));
+      await tester.tap(choice('c'));
+      await tester.pumpAndSettle();
+      expect(changes, ['c']);
+    });
+
+    testWidgets('a one-option plugin can repair an obsolete selection', (
+      tester,
+    ) async {
+      final changes = <Map<String, dynamic>>[];
+      final validity = <bool>[];
+      await open(
+        tester,
+        host(
+          PluginForm(
+            fields: const [
+              {
+                'type': 'select',
+                'key': 'mode',
+                'label': 'Mode',
+                'options': ['new'],
+                'default': 'new',
+              },
+            ],
+            values: const {'mode': 'old'},
+            onChanged: changes.add,
+            onValidityChanged: validity.add,
+          ),
+        ),
+      );
+      expect(validity, [false]);
+      await tester.tap(choice('new'));
+      await tester.pumpAndSettle();
+      expect(validity, [false, true]);
+      expect(changes, [
+        {'mode': 'new'},
+      ]);
+    });
+
+    for (final source in ['codec', 'GPU']) {
+      testWidgets('$source change saves the adjusted CRF in the same edit', (
+        tester,
+      ) async {
+        final direct = source == 'codec';
+        final params = <String, dynamic>{
+          'gpu': direct ? 'CPU' : 'NVIDIA',
+          'video_codec': direct ? 'libvpx-vp9' : 'av1_nvenc',
+          'rate_mode': 'crf',
+          'crf': direct ? 60 : 60.0,
+        };
+        final saved = <Map<String, dynamic>>[];
+        await tester.pumpWidget(
+          host(
+            SingleChildScrollView(
+              child: AvProcessStepEditor(
+                params: params,
+                onChanged: () => saved.add(Map.of(params)),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text(direct ? 'VP9' : 'NVIDIA'));
+        await tester.pumpAndSettle();
+        await tester.tap(choice(direct ? 'libx264' : 'CPU'));
+        await tester.pumpAndSettle();
+        expect(saved.single['gpu'], 'CPU');
+        expect(saved.single['video_codec'], 'libx264');
+        expect(saved.single['crf'], 51);
+        expect(find.text('CRF: 51'), findsOneWidget);
+      });
+    }
+
+    for (final clear in ['button', 'backspace', 'separators']) {
+      testWidgets(
+        'submitting a search cleared via $clear keeps the current value',
+        (tester) async {
+          final changes = <String>[];
+          await open(tester, menu(changes, searchable: true));
+          await tester.enterText(find.byType(TextField), 'Gamma');
+          await tester.pumpAndSettle();
+          expect(choice('b'), findsNothing);
+          if (clear == 'button') {
+            await tester.tap(find.byType(IconButton));
+            await tester.pumpAndSettle();
+            await tester.showKeyboard(find.byType(TextField));
+          } else {
+            await tester.enterText(
+              find.byType(TextField),
+              clear == 'backspace' ? '' : ' - ',
+            );
+          }
+          await tester.pumpAndSettle();
+          expect(choice('b'), findsOneWidget);
+          await tester.testTextInput.receiveAction(TextInputAction.done);
+          await tester.pumpAndSettle();
+          expect(panel, findsNothing);
+          expect(changes, isEmpty);
+        },
+      );
+    }
+
+    testWidgets('submitting a matching search still commits the result once', (
+      tester,
+    ) async {
+      final changes = <String>[];
+      await open(tester, menu(changes, searchable: true));
+      await tester.enterText(find.byType(TextField), 'gam');
+      await tester.pumpAndSettle();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(changes, ['c']);
+    });
+
+    for (final refresh in ['remove', 'external value', 'same values']) {
+      testWidgets('selection while closing handles a refresh with $refresh', (
+        tester,
+      ) async {
+        final changes = <String>[];
+        await open(tester, menu(changes));
+        await tester.tap(choice('c'));
+        await tester.pump();
+        expect(changes, isEmpty);
+        expect(panel, findsOneWidget);
+        await tester.pumpWidget(
+          menu(
+            changes,
+            items: refresh == 'remove'
+                ? options.take(2).toList()
+                : options.reversed.toList(),
+            value: refresh == 'external value' ? 'a' : 'b',
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(panel, findsNothing);
+        expect(changes, refresh == 'same values' ? ['c'] : isEmpty);
+      });
+    }
+
+    testWidgets(
+      'a dropdown can commit the displayed fallback for a stale value',
+      (tester) async {
+        final changes = <String>[];
+        await open(
+          tester,
+          host(
+            AppDropdown<String>(
+              value: 'removed',
+              items: const [
+                AppDropdownItem('a', 'Alpha'),
+                AppDropdownItem('b', 'Beta'),
+              ],
+              onChanged: changes.add,
+            ),
+          ),
+        );
+        expect(changes, isEmpty);
+        expect(
+          find.descendant(of: trigger, matching: find.text('Alpha')),
+          findsOneWidget,
+        );
+        await tester.tap(choice('a'));
+        await tester.pumpAndSettle();
+        expect(changes, ['a']);
+      },
+    );
+  });
 }

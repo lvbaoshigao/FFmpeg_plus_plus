@@ -452,6 +452,8 @@ class _MenuOptionListState<T> extends State<_MenuOptionList<T>> {
         final index = widget.highlightedIndex;
         if (index != null) {
           reveal(index);
+        } else if (itemsChanged && widget.selectedIndex >= 0) {
+          reveal(widget.selectedIndex);
         } else if (itemsChanged && _scroll.hasClients) {
           _scroll.jumpTo(0);
         }
@@ -996,11 +998,20 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
   @override
   void didUpdateWidget(covariant OptionMenuBar<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.enabled && oldWidget.enabled) {
+    // A refresh can remove the chosen item or supply a newer value during
+    // the closing animation. A reorder alone should not cancel the choice.
+    final pending = _pendingSelection;
+    final unavailable =
+        !widget.enabled || !widget.expandable || widget.items.isEmpty;
+    if (pending != null &&
+        (unavailable ||
+            widget.value != oldWidget.value ||
+            !widget.items.any((item) => item.value == pending.value))) {
       _afterClose = null;
+      _pendingSelection = null;
       _selectionSerial++;
-      _close();
     }
+    if (_expanded && unavailable) _close();
     // 外部改掉选中值 -> 重置键盘高亮，否则 ↑/↓ 会从旧下标继续走。
     // 旧方案是让调用点把 value 塞进 ValueKey 强制重建 State
     // （ai_settings_mobile 的 _AiDropdown），代价是收起动画中途被卸载。
@@ -1145,6 +1156,15 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
     _searchCtrl.clear();
   }
 
+  void _searchChanged(String value) {
+    setState(() {
+      _query = value;
+      // Clearing a filter restores the selected item on Enter. A query
+      // containing only ignored separators is also an unfiltered search.
+      _highlightIndex = _normalizeForSearch(value).isEmpty ? null : 0;
+    });
+  }
+
   /// PC 键盘导航：↑/↓ 移动高亮、Enter/Space 选中、Esc 关闭。
   ///
   /// Esc 必须返回 handled：否则按键会继续冒泡到 App 级的 DismissIntent，
@@ -1271,7 +1291,10 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
 
   Widget _buildControl(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final current = widget.items.where(_selected).firstOrNull;
+    // Display a fallback after an async refresh without marking it selected.
+    // Picking that first option still needs to replace the stale stored value.
+    final current =
+        widget.items.where(_selected).firstOrNull ?? widget.items.firstOrNull;
     final triggerColor =
         Theme.of(context).inputDecorationTheme.fillColor ??
         AppDesignTokens.input(scheme.brightness);
@@ -1803,10 +1826,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
                   ),
                   onPressed: () {
                     _searchCtrl.clear();
-                    setState(() {
-                      _query = '';
-                      _highlightIndex = 0;
-                    });
+                    _searchChanged('');
                   },
                   icon: AppIcon(Icons.close_rounded, color: scheme.outline),
                 ),
@@ -1825,12 +1845,7 @@ class _OptionMenuBarState<T> extends State<OptionMenuBar<T>>
             borderSide: BorderSide(color: scheme.primary.withAlpha(140)),
           ),
         ),
-        onChanged: (value) {
-          setState(() {
-            _query = value;
-            _highlightIndex = 0;
-          });
-        },
+        onChanged: _searchChanged,
         onSubmitted: (_) {
           // 收起后（Esc / 点遮罩 / 选中项）迟到的 IME 提交不应再改配置：
           // 此时 _query 已被清空，_visibleItems 是全量列表，会误选第一项。

@@ -115,12 +115,6 @@ class AppDropdown<T> extends StatelessWidget {
     ];
     if (menuItems.isEmpty) return const SizedBox.shrink();
 
-    // 防御：调用点可能在异步刷新后传入了已不存在的旧值。回退到首项，
-    // 避免 OptionMenuBar 的“当前值”变成空白而看起来像坏掉。
-    final safeValue = menuItems.any((e) => e.value == value)
-        ? value
-        : menuItems.first.value;
-
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -140,7 +134,7 @@ class AppDropdown<T> extends StatelessWidget {
           const SizedBox(height: 6),
         ],
         OptionMenuBar<T>(
-          value: safeValue,
+          value: value,
           semanticLabel: label,
           items: menuItems,
           onChanged: (v) => onChanged?.call(v),

@@ -138,6 +138,12 @@ class _AvProcessStepEditorState extends State<AvProcessStepEditor> with StepEdit
     return 51; // H.264/H.265
   }
 
+  // update() 可能同步通知保存，编码器和 CRF 必须同时生效。
+  void _clampCrfForCodec(String codec) {
+    final crf = p['crf'];
+    if (crf is num) p['crf'] = crf.clamp(0, _crfMaxForCodec(codec));
+  }
+
   static const _allCodecs = [
     'libx264', 'libx265', 'libvpx-vp9', 'libaom-av1', 'libsvtav1', 'libx264rgb',
     'h264_nvenc', 'hevc_nvenc', 'av1_nvenc',
@@ -153,10 +159,9 @@ class _AvProcessStepEditorState extends State<AvProcessStepEditor> with StepEdit
 
   Widget _dropdown({required String label, required String value, required List<String> items,
       List<String>? itemLabels, required ColorScheme cs, required ValueChanged<String> onChanged}) {
-    final safe = items.contains(value) ? value : items.first;
     return EditorDropdown(
       label: label,
-      value: safe,
+      value: value,
       dense: false,
       items: List.generate(items.length, (i) => (items[i], itemLabels != null ? itemLabels[i] : items[i])),
       onChanged: onChanged,
@@ -167,7 +172,6 @@ class _AvProcessStepEditorState extends State<AvProcessStepEditor> with StepEdit
     final gpu = p['gpu'] as String? ?? 'CPU';
     final accel = _gpuAccelerated;
     final current = p['video_codec'] as String? ?? 'libx264';
-    final safe = _allCodecs.contains(current) ? current : _allCodecs.first;
 
     final items = _allCodecs.map((codec) {
       final label = codec == 'copy' ? _copyLabel(zh) : (_codecLabels[codec] ?? codec);
@@ -198,19 +202,15 @@ class _AvProcessStepEditorState extends State<AvProcessStepEditor> with StepEdit
 
     return AppDropdown<String>(
       label: zh ? '编码器' : 'Codec',
-      value: safe,
+      value: current,
       height: 44,
       searchable: true,
       searchHint: zh ? '搜索编码器' : 'Search codec',
       emptyLabel: zh ? '无匹配编码器' : 'No matching codec',
       items: items,
       onChanged: (v) {
+        _clampCrfForCodec(v);
         update('video_codec', v);
-        // 切换编码器后按新上限夹取已存的 CRF（AV1/VP9 上限 63，H.26x 上限 51），
-        // 否则 Slider 断言崩溃且 ffmpeg 收到超界 CRF
-        final maxCrf = _crfMaxForCodec(v);
-        final cur = (p['crf'] as num?)?.toInt();
-        if (cur != null && cur > maxCrf) p['crf'] = maxCrf;
       },
     );
   }
@@ -240,10 +240,10 @@ class _AvProcessStepEditorState extends State<AvProcessStepEditor> with StepEdit
               // 选 Android（MediaCodec）时其编码器集合与桌面厂商完全不相交，
               // 直接切到该集合第一个硬编编码器；其余厂商维持原行为
               // （CPU 软编保留，由下方提示条说明"将使用 CPU 处理"）。
-              if (v == 'Android' && newSet.isNotEmpty) {
+              if (newSet.isNotEmpty &&
+                  (v == 'Android' || !(_gpuCodecs['CPU'] ?? []).contains(p['video_codec']))) {
                 p['video_codec'] = newSet.first;
-              } else if (!(_gpuCodecs['CPU'] ?? []).contains(p['video_codec']) && newSet.isNotEmpty) {
-                p['video_codec'] = newSet.first;
+                _clampCrfForCodec(newSet.first);
               }
             }
             setState(() {}); widget.onChanged();
@@ -306,7 +306,7 @@ class _AvProcessStepEditorState extends State<AvProcessStepEditor> with StepEdit
         if (p['rate_mode'] == 'crf')
           Padding(padding: const EdgeInsets.only(bottom: 12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('CRF: ${p['crf'] ?? 23}', style: TextStyle(fontSize: 13, color: cs.onSurface)),
-            AppSlider(value: ((p['crf'] as int? ?? 23)).clamp(0, _crfMaxForCodec(p['video_codec'] as String? ?? 'libx264')).toDouble(), min: 0,
+            AppSlider(value: (p['crf'] as num? ?? 23).clamp(0, _crfMaxForCodec(p['video_codec'] as String? ?? 'libx264')).toDouble(), min: 0,
               max: _crfMaxForCodec(p['video_codec'] as String? ?? 'libx264').toDouble(),
               divisions: _crfMaxForCodec(p['video_codec'] as String? ?? 'libx264'),
               label: '${p['crf'] ?? 23}',
