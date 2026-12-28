@@ -1,5 +1,8 @@
 #include "workbench_pages.h"
+#include "combo_row.h"
+#include "material_switch.h"
 
+#include "canvas_style.h"
 #include "canvas_view.h"
 #include "editor_workspace.h"
 #include "icons.h"
@@ -24,6 +27,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDialog>
@@ -44,6 +48,7 @@
 #include <QResizeEvent>
 #include <QScrollBar>
 #include <QAbstractButton>
+#include <QAbstractSpinBox>
 #include <QLocale>
 #include <QMessageBox>
 #include <QMetaObject>
@@ -915,32 +920,34 @@ QComboBox* appearanceField(QVBoxLayout* layout, const QString& name, const QStri
     combo->setObjectName(name);
     combo->setAccessibleName(title);
     combo->setProperty(general_settings::translationItemsProperty, true);
-    auto* form = new QFormLayout;
-    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
-    form->addRow(title, combo);
-    layout->addLayout(form);
+    layout->addLayout(theme::comboRow(combo, title));
     return combo;
 }
 
-QComboBox* appearanceChoice(QVBoxLayout* layout, const QString& name, const QString& title) {
-    auto* combo = appearanceField(layout, name, title);
-    const auto add = [combo](theme::Mode mode, const QString& text, QColor color) {
-        QPixmap swatch(36, 28);
-        swatch.setDevicePixelRatio(2);
-        swatch.fill(Qt::transparent);
-        QPainter painter(&swatch);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.setBrush(color);
-        painter.setPen(QColor(125, 135, 154));
-        painter.drawRoundedRect(QRectF(1, 1, 16, 12), 3, 3);
-        painter.end();
-        combo->addItem(QIcon(swatch), text, theme::modeId(mode));
-    };
-    add(theme::Mode::gray, QStringLiteral("深灰"), QColor(48, 52, 63));
-    add(theme::Mode::black, QStringLiteral("黑色"), Qt::black);
-    add(theme::Mode::light, QStringLiteral("亮色"), Qt::white);
+QComboBox* canvasBackgroundChoice(QVBoxLayout* layout) {
+    auto* combo = appearanceField(layout, QStringLiteral("settings_canvas_background"), QStringLiteral("画布背景"));
+    combo->setIconSize(QSize(24, 18));
+    combo->addItem(QStringLiteral("深灰"), theme::modeId(theme::Mode::gray));
+    combo->addItem(QStringLiteral("黑色"), theme::modeId(theme::Mode::black));
+    combo->addItem(QStringLiteral("亮色"), theme::modeId(theme::Mode::light));
     return combo;
+}
+
+QIcon modeSwatch(const QColor& background, const QColor& detail) {
+    QPixmap sample(48, 36);
+    sample.setDevicePixelRatio(2);
+    sample.fill(Qt::transparent);
+    QPainter painter(&sample);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setBrush(background);
+    painter.setPen(QApplication::palette().color(QPalette::Mid));
+    painter.drawRoundedRect(QRectF(1, 1, 22, 16), 5, 5);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(detail);
+    painter.drawRoundedRect(QRectF(5, 5, 14, 3), 1.5, 1.5);
+    painter.drawRoundedRect(QRectF(5, 10, 8, 3), 1.5, 1.5);
+    painter.end();
+    return QIcon(sample);
 }
 
 QIcon monetSwatch(const theme::MonetPalette& tones) {
@@ -956,6 +963,21 @@ QIcon monetSwatch(const theme::MonetPalette& tones) {
     painter.drawEllipse(QRectF(1, 1, 16, 16));
     painter.end();
     return QIcon(sample);
+}
+
+void updateColorButton(QPushButton* button, const QColor& color) {
+    QPixmap sample(44, 44);
+    sample.setDevicePixelRatio(2);
+    sample.fill(Qt::transparent);
+    QPainter painter(&sample);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setBrush(color);
+    painter.setPen(QApplication::palette().color(QPalette::Mid));
+    painter.drawEllipse(QRectF(1, 1, 20, 20));
+    painter.end();
+    button->setIcon(QIcon(sample));
+    button->setText(color.name().toUpper());
+    button->setAccessibleDescription(button->text());
 }
 
 // The editor window and the embedded page have different amounts of space.
@@ -985,7 +1007,8 @@ public:
         search_ = new QLineEdit(body->parentWidget());
         search_->setObjectName(QStringLiteral("settings_search"));
         search_->setAccessibleName(QStringLiteral("搜索设置"));
-        search_->setPlaceholderText(QStringLiteral("搜索设置名称、关键词或英文名称…"));
+        search_->setPlaceholderText(QStringLiteral("搜索设置…"));
+        search_->setToolTip(QStringLiteral("搜索设置名称、关键词或英文名称…"));
         search_->setClearButtonEnabled(true);
         search_->addAction(theme::icon(theme::Icon::Search), QLineEdit::LeadingPosition);
         body->addWidget(search_);
@@ -1004,7 +1027,21 @@ public:
         });
         auto* appearance = panel(body, QStringLiteral("settings_appearance_panel"), QStringLiteral("界面"),
                                  QStringLiteral("莫奈根据启动时的系统强调色或所选颜色为窗口、菜单和面板配色。画布背景可单独设置。"));
-        interfaceTheme_ = appearanceChoice(appearance, QStringLiteral("settings_interface_theme"), QStringLiteral("明暗模式"));
+        interfaceTheme_ = appearanceField(appearance, QStringLiteral("settings_interface_theme"), QStringLiteral("明暗模式"));
+        interfaceTheme_->setIconSize(QSize(24, 18));
+        interfaceTheme_->addItem(QStringLiteral("深色"), theme::modeId(theme::Mode::gray));
+        interfaceTheme_->addItem(QStringLiteral("浅色"), theme::modeId(theme::Mode::light));
+        auto* blackRow = new QWidget(appearance->parentWidget());
+        auto* blackLayout = new QHBoxLayout(blackRow);
+        blackLayout->setContentsMargins(0, 0, 0, 0);
+        auto* blackLabel = label(QStringLiteral("纯黑背景"), blackRow, QStringLiteral("setting_label"));
+        pureBlack_ = new theme::MaterialSwitch(blackRow);
+        pureBlack_->setObjectName(QStringLiteral("settings_pure_black_background"));
+        pureBlack_->setAccessibleName(blackLabel->text());
+        blackLabel->setBuddy(pureBlack_);
+        blackLayout->addWidget(blackLabel, 1);
+        blackLayout->addWidget(pureBlack_);
+        appearance->addWidget(blackRow);
         monetSource_ = appearanceField(appearance, QStringLiteral("settings_monet_source"), QStringLiteral("莫奈取色"));
         monetSource_->setIconSize(QSize(28, 18));
         monetSource_->addItem(QStringLiteral("系统强调色"), "system");
@@ -1012,6 +1049,30 @@ public:
         monetSource_->addItem(QStringLiteral("青绿"), "jade");
         monetSource_->addItem(QStringLiteral("鸢紫"), "violet");
         monetSource_->addItem(QStringLiteral("琥珀"), "amber");
+        monetSource_->addItem(QStringLiteral("自定义双色"), "duotone");
+        colorRows_ = new QWidget(appearance->parentWidget());
+        auto* rows = new QVBoxLayout(colorRows_);
+        rows->setContentsMargins(0, 0, 0, 0);
+        rows->setSpacing(10);
+        const auto colorButton = [this, rows](const QString& name, const QString& title, const QString& action) {
+            auto* row = new QHBoxLayout;
+            auto* caption = label(title, colorRows_, QStringLiteral("setting_label"));
+            auto* button = new QPushButton(colorRows_);
+            button->setObjectName(name);
+            button->setAccessibleName(action);
+            button->setProperty(general_settings::translationDataProperty, true);
+            button->setIconSize({22, 22});
+            button->setFixedSize(168, 40);
+            caption->setBuddy(button);
+            row->addWidget(caption, 1);
+            row->addWidget(button);
+            rows->addLayout(row);
+            connect(button, &QPushButton::clicked, this, [this, button] { pickColor(button); });
+            return button;
+        };
+        primary_ = colorButton("settings_monet_primary", QStringLiteral("主色 · 按钮与焦点"), QStringLiteral("选择主色"));
+        secondary_ = colorButton("settings_monet_secondary", QStringLiteral("辅色 · 选中行与强调色"), QStringLiteral("选择辅色"));
+        appearance->addWidget(colorRows_);
         auto* paletteRow = new QHBoxLayout;
         pluginThemes_ = new QPushButton(QStringLiteral("插件主题…"), appearance->parentWidget());
         pluginThemes_->setObjectName("settings_plugin_themes");
@@ -1027,16 +1088,24 @@ public:
         });
         connect(monetSource_, &QComboBox::currentIndexChanged, this, [this] {
             const auto source = monetSource_->currentData().toString();
-            if (source == "custom") saveColors({{theme::useColorsKey, true}});
-            else {
+            if (source == "duotone") {
+                const auto pair = theme::duotoneSeeds();
+                saveColors({{theme::duotoneEnabledKey, true}, {theme::duotonePrimaryKey, pair.primary.name()},
+                            {theme::duotoneSecondaryKey, pair.secondary.name()}});
+            } else if (source == "custom") {
+                saveColors({{theme::duotoneEnabledKey, QVariant{}}, {theme::useColorsKey, true}});
+            } else {
                 // Switching sources leaves the last imported palette available.
                 const bool hasCustom = monetSource_->findData("custom") >= 0;
-                saveColors({{theme::sourceKey, source}, {theme::useColorsKey, hasCustom ? QVariant(false) : QVariant{}}});
+                saveColors({{theme::duotoneEnabledKey, QVariant{}}, {theme::sourceKey, source},
+                            {theme::useColorsKey, hasCustom ? QVariant(false) : QVariant{}}});
             }
         });
         connect(resetColors_, &QPushButton::clicked, this, [this] {
             saveColors({{theme::sourceKey, QVariant{}}, {theme::primaryKey, QVariant{}},
-                        {theme::secondaryKey, QVariant{}}, {theme::useColorsKey, QVariant{}}});
+                        {theme::secondaryKey, QVariant{}}, {theme::useColorsKey, QVariant{}},
+                        {theme::duotoneEnabledKey, QVariant{}}, {theme::duotonePrimaryKey, QVariant{}},
+                        {theme::duotoneSecondaryKey, QVariant{}}});
         });
         motion_ = preference(appearance, QStringLiteral("settings_reduced_motion"), QStringLiteral("减少动态效果"), QStringLiteral("使用即时切换，减少导航等界面的过渡动画。"));
         trackSection(appearance->parentWidget(), "general");
@@ -1046,8 +1115,13 @@ public:
         addSection(createEditingModeSettingsPanel(body->parentWidget()), "editor");
         auto* canvas = panel(body, QStringLiteral("settings_canvas_panel"), QStringLiteral("画布显示"),
                              QStringLiteral("仅更改画布背景，节点保持实心颜色。"));
-        canvasBackground_ = appearanceChoice(canvas, QStringLiteral("settings_canvas_background"), QStringLiteral("画布背景"));
-        grid_ = preference(canvas, QStringLiteral("settings_show_grid"), QStringLiteral("显示网格"), QStringLiteral("辅助对齐节点；隐藏网格后仍保留拖动吸附。"));
+        canvasBackground_ = canvasBackgroundChoice(canvas);
+        grid_ = preference(canvas, QStringLiteral("settings_show_grid"), QStringLiteral("显示网格"), QStringLiteral("隐藏网格不会改变吸附设置。"));
+        gridStyle_ = appearanceField(canvas, QStringLiteral("settings_grid_style"), QStringLiteral("网格样式"));
+        gridStyle_->addItem(QStringLiteral("线网格"), QStringLiteral("lines"));
+        gridStyle_->addItem(QStringLiteral("点网格"), QStringLiteral("dots"));
+        snap_ = preference(canvas, QStringLiteral("settings_snap_to_grid"), QStringLiteral("吸附网格"),
+                           QStringLiteral("关闭后可自由拖动节点和逻辑块。多选拖动会保持节点间距。"));
         minimap_ = preference(canvas, QStringLiteral("settings_show_minimap"), QStringLiteral("显示小地图"), QStringLiteral("在画布角落查看整体结构与当前位置。"));
         trackSection(canvas->parentWidget(), "editor");
         addSection(createEditorPreferencesPanel(editor_, body->parentWidget()), "editor");
@@ -1084,9 +1158,11 @@ public:
         body->addStretch();
 
         connect(interfaceTheme_, &QComboBox::currentIndexChanged, this, [this] {
-            persist(theme::settingsKey, interfaceTheme_->currentData());
-            theme::apply(*qApp, theme::modeFromId(interfaceTheme_->currentData().toString()));
-            refreshColors();
+            const auto mode = interfaceTheme_->currentData() == "light" ? theme::Mode::light : theme::preferredDarkMode();
+            saveColors({{theme::settingsKey, theme::modeId(mode)}});
+        });
+        connect(pureBlack_, &QCheckBox::toggled, this, [this](bool checked) {
+            saveColors({{theme::settingsKey, theme::modeId(checked ? theme::Mode::black : theme::Mode::gray)}});
         });
         connect(canvasBackground_, &QComboBox::currentIndexChanged, this, [this] {
             persist("editor/canvasBackground", canvasBackground_->currentData());
@@ -1097,6 +1173,16 @@ public:
             persist(kGridKey, value);
             if (editor_) editor_->canvas()->setGridVisible(value);
             synchronizeAction("view_toggle_grid", value);
+            notifyEditorPreferencesChanged();
+        });
+        connect(gridStyle_, &QComboBox::currentIndexChanged, this, [this] {
+            persist("editor/gridStyle", gridStyle_->currentData());
+            if (editor_) editor_->canvas()->setGridStyle(selectedGridStyle());
+            notifyEditorPreferencesChanged();
+        });
+        connect(snap_, &QCheckBox::toggled, this, [this](bool value) {
+            persist("editor/snapToGrid", value);
+            if (editor_) editor_->canvas()->setSnapToGrid(value);
             notifyEditorPreferencesChanged();
         });
         connect(minimap_, &QCheckBox::toggled, this, [this](bool value) {
@@ -1121,6 +1207,8 @@ public:
             editor_.clear();
             canvasBackground_->setEnabled(false);
             grid_->setEnabled(false);
+            gridStyle_->setEnabled(false);
+            snap_->setEnabled(false);
             minimap_->setEnabled(false);
             backend_->setText(QStringLiteral("当前没有可用的编辑器"));
         });
@@ -1230,9 +1318,46 @@ private:
         });
     }
 
-    void saveColors(const QVariantMap& changes) {
-        if (theme::saveAppearanceSettings(changes)) {
+    void pickColor(QPushButton* button) {
+        auto pair = theme::duotoneSeeds();
+        const bool primary = button == primary_;
+        auto& color = primary ? pair.primary : pair.secondary;
+        QColorDialog picker(color, this);
+        picker.setOption(QColorDialog::DontUseNativeDialog);
+        picker.setWindowTitle(button->accessibleName());
+        if (auto* layout = picker.layout()) layout->setContentsMargins(20, 18, 20, 14);
+        // Keep the six narrow numeric channels legible with our field padding.
+        for (auto* field : picker.findChildren<QAbstractSpinBox*>()) {
+            field->setButtonSymbols(QAbstractSpinBox::NoButtons);
+            field->setAlignment(Qt::AlignCenter);
+        }
+        // Coalesce drag events. Only an accepted color reaches QSettings.
+        QTimer preview;
+        preview.setSingleShot(true);
+        connect(&picker, &QColorDialog::currentColorChanged, &preview, [&] {
+            if (!preview.isActive()) preview.start(60);
+        });
+        connect(&preview, &QTimer::timeout, &picker, [&] {
+            color = picker.currentColor();
+            theme::apply(*qApp, theme::savedMode(), pair);
+            updateColorButton(button, color);
+        });
+        const auto result = picker.exec();
+        preview.stop();
+        if (result == QDialog::Accepted && picker.selectedColor().isValid()) {
+            saveColors({{primary ? theme::duotonePrimaryKey : theme::duotoneSecondaryKey,
+                         picker.selectedColor().name()}});
+        } else {
             theme::apply(*qApp, theme::savedMode());
+            refreshColors();
+        }
+    }
+
+    void saveColors(const QVariantMap& changes) {
+        const bool saved = theme::saveAppearanceSettings(changes);
+        // A failed write rolls back any live preview too.
+        theme::apply(*qApp, theme::savedMode());
+        if (saved) {
             status_->hide();
         } else {
             setLocalizedText(status_, QStringLiteral("无法保存配色，请检查配置目录权限。"));
@@ -1243,23 +1368,53 @@ private:
 
     void refreshColors() {
         const QSignalBlocker block(monetSource_);
+        const QSignalBlocker themeBlock(interfaceTheme_);
+        const QSignalBlocker blackBlock(pureBlack_);
         const auto mode = theme::savedMode();
-        auto seeds = theme::savedSeeds();
-        const bool hasCustom = seeds.primary.isValid() || seeds.secondary.isValid();
+        const auto dark = theme::preferredDarkMode();
+        interfaceTheme_->setCurrentIndex(interfaceTheme_->findData(mode == theme::Mode::light ? "light" : "gray"));
+        pureBlack_->setChecked(dark == theme::Mode::black);
+        pureBlack_->parentWidget()->setVisible(mode != theme::Mode::light);
+        const QSettings settings;
+        const bool picking = settings.value(theme::duotoneEnabledKey, false).toBool();
+        const auto pair = theme::duotoneSeeds();
+        const auto plugin = theme::pluginSeeds();
+        const auto& seeds = picking ? pair : plugin;
+        colorRows_->setVisible(picking);
+        if (picking) {
+            updateColorButton(primary_, pair.primary);
+            updateColorButton(secondary_, pair.secondary);
+        }
+        for (int i = 0; i < interfaceTheme_->count(); ++i) {
+            const auto tones = theme::monetPalette(interfaceTheme_->itemData(i) == "light" ? theme::Mode::light : dark, seeds);
+            interfaceTheme_->setItemIcon(i, modeSwatch(tones.page, tones.focus));
+        }
+        for (int i = 0; i < canvasBackground_->count(); ++i) {
+            const auto& tones = canvas::style::background(theme::modeFromId(canvasBackground_->itemData(i).toString()));
+            canvasBackground_->setItemIcon(i, modeSwatch(tones.page, tones.gridMajor));
+        }
+        const bool hasCustom = plugin.primary.isValid() || plugin.secondary.isValid();
         const int custom = monetSource_->findData("custom");
         if (hasCustom && custom < 0) monetSource_->addItem(localize(QStringLiteral("插件配色")), "custom");
         if (!hasCustom && custom >= 0) monetSource_->removeItem(custom);
-        const auto source = QSettings().value(theme::sourceKey, "system").toString();
-        const int base = monetSource_->findData(source == "custom" ? QStringLiteral("system") : source);
-        monetSource_->setCurrentIndex(hasCustom && seeds.enabled ? monetSource_->findData("custom") : qMax(0, base));
-        resetColors_->setVisible(hasCustom || base > 0 || !seeds.enabled);
+        const auto source = settings.value(theme::sourceKey, "system").toString();
+        const int base = source == "custom" || source == "duotone" ? 0 : monetSource_->findData(source);
+        if (picking) monetSource_->setCurrentIndex(monetSource_->findData("duotone"));
+        else monetSource_->setCurrentIndex(hasCustom && plugin.enabled ? monetSource_->findData("custom") : qMax(0, base));
+        resetColors_->setVisible(hasCustom || base > 0 || !plugin.enabled || picking ||
+                                 settings.contains(theme::duotonePrimaryKey) || settings.contains(theme::duotoneSecondaryKey));
         for (int i = 0; i < monetSource_->count(); ++i) {
             const auto id = monetSource_->itemData(i).toString();
-            auto option = seeds;
-            option.enabled = id == "custom";
+            auto option = id == "duotone" ? pair : plugin;
+            option.enabled = id == "custom" || id == "duotone";
             if (!option.enabled) option.base = theme::monetSeed(id);
             monetSource_->setItemIcon(i, monetSwatch(theme::monetPalette(mode, option)));
         }
+    }
+
+    canvas::CanvasView::GridStyle selectedGridStyle() const {
+        using Style = canvas::CanvasView::GridStyle;
+        return gridStyle_->currentData() == "dots" ? Style::dots : Style::lines;
     }
 
     void refresh() {
@@ -1270,20 +1425,25 @@ private:
         };
         pluginThemes_->setVisible(pluginsEnabled());
         refreshColors();
-        const QSignalBlocker themeBlock(interfaceTheme_);
         const QSignalBlocker backgroundBlock(canvasBackground_);
-        interfaceTheme_->setCurrentIndex(interfaceTheme_->findData(theme::modeId(theme::savedMode())));
-        const auto background = theme::modeFromId(settings.value(QStringLiteral("editor/canvasBackground")).toString());
-        canvasBackground_->setCurrentIndex(canvasBackground_->findData(theme::modeId(background)));
-        canvasBackground_->setEnabled(!editor_.isNull());
-        if (editor_) editor_->canvas()->setBackgroundMode(background);
-        set(grid_, settings.value(QLatin1String(kGridKey), true).toBool());
-        set(minimap_, settings.value(QLatin1String(kMinimapKey), false).toBool());
+        const QSignalBlocker gridStyleBlock(gridStyle_);
+        const auto preferences = readEditorPreferences(settings);
+        canvasBackground_->setCurrentIndex(canvasBackground_->findData(theme::modeId(preferences.canvasBackground)));
+        gridStyle_->setCurrentIndex(gridStyle_->findData(preferences.gridStyle));
+        set(grid_, preferences.showGrid);
+        set(snap_, preferences.snapToGrid);
+        set(minimap_, preferences.showMinimap);
         set(motion_, settings.value(QLatin1String(kReducedMotionKey), false).toBool());
         const bool enabled = !editor_.isNull();
+        canvasBackground_->setEnabled(enabled);
         grid_->setEnabled(enabled);
+        gridStyle_->setEnabled(enabled);
+        snap_->setEnabled(enabled);
         minimap_->setEnabled(enabled);
         if (editor_) {
+            editor_->canvas()->setBackgroundMode(preferences.canvasBackground);
+            editor_->canvas()->setGridStyle(selectedGridStyle());
+            editor_->canvas()->setSnapToGrid(preferences.snapToGrid);
             editor_->canvas()->setGridVisible(grid_->isChecked());
             editor_->canvas()->setMiniMapVisible(minimap_->isChecked());
             const auto path = editor_->backendPath();
@@ -1309,9 +1469,15 @@ private:
     QPushButton* pluginThemes_ = nullptr;
     QPushButton* resetColors_ = nullptr;
     QComboBox* interfaceTheme_ = nullptr;
+    QCheckBox* pureBlack_ = nullptr;
     QComboBox* monetSource_ = nullptr;
+    QWidget* colorRows_ = nullptr;
+    QPushButton* primary_ = nullptr;
+    QPushButton* secondary_ = nullptr;
     QComboBox* canvasBackground_ = nullptr;
     QCheckBox* grid_ = nullptr;
+    QComboBox* gridStyle_ = nullptr;
+    QCheckBox* snap_ = nullptr;
     QCheckBox* minimap_ = nullptr;
     QCheckBox* motion_ = nullptr;
     QLabel* backend_ = nullptr;

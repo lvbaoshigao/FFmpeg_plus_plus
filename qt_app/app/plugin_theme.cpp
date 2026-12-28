@@ -1,4 +1,5 @@
 #include "plugin_theme.h"
+#include "combo_row.h"
 #include "editor_preferences.h"
 #include "extension_settings.h"
 #include "general_settings.h"
@@ -36,12 +37,18 @@ struct Preset {
     bool operator==(const Preset&) const = default;
 };
 
+bool changesPalette(const QJsonObject& values) {
+    return values.contains("theme_color") || values.contains("theme_color2") || values.contains("use_theme_color");
+}
+
 Preset preset(const QJsonObject& values) {
     auto mode = theme::savedMode();
-    if (values.contains("dark_mode")) mode = values.value("dark_mode").toBool() ? theme::Mode::gray : theme::Mode::light;
+    if (values.contains("dark_mode")) mode = values.value("dark_mode").toBool() ? theme::preferredDarkMode() : theme::Mode::light;
     const auto bg = values.value("canvas_bg").toString();
     const auto canvas = bg.isEmpty() ? QString{} : theme::modeId(bg == "global" ? mode : theme::modeFromId(bg));
-    auto seeds = theme::savedSeeds();
+    // A partial plugin palette inherits its own last colors, never either of
+    // the user's hand-picked colors. Mode-only presets retain the active pair.
+    auto seeds = changesPalette(values) ? theme::pluginSeeds() : theme::savedSeeds();
     if (values.contains("theme_color")) seeds.primary = QColor::fromString(values.value("theme_color").toString());
     if (values.contains("theme_color2")) {
         const auto secondary = values.value("theme_color2");
@@ -56,6 +63,7 @@ bool savePreset(const Preset& p, const QJsonObject& values) {
     // Import only normalized local settings. Disabling a plugin later never
     // gives its replacement an opportunity to modify the user's palette.
     if (values.contains("dark_mode")) changes.insert(theme::settingsKey, theme::modeId(p.mode));
+    if (changesPalette(values)) changes.insert(theme::duotoneEnabledKey, QVariant{});
     if (values.contains("theme_color")) changes.insert(theme::primaryKey, p.seeds.primary.name());
     if (values.contains("theme_color2"))
         changes.insert(theme::secondaryKey, p.seeds.secondary.isValid() ? QVariant(p.seeds.secondary.name()) : QVariant{});
@@ -125,7 +133,8 @@ void showPluginThemes(QWidget* parent, const QString& pluginId) {
     apply->setObjectName("pluginThemeApply");
     apply->setProperty("role", "primary");
     buttons->addButton(trTheme("取消", "Cancel"), QDialogButtonBox::RejectRole);
-    layout->addWidget(choices);
+    auto* choiceLabel = new QLabel(trTheme("配色", "Palette"), &dialog);
+    layout->addLayout(theme::comboRow(choices, choiceLabel));
     layout->addWidget(preview);
     layout->addWidget(note);
     layout->addWidget(buttons);
@@ -147,6 +156,7 @@ void showPluginThemes(QWidget* parent, const QString& pluginId) {
         else note->setText(trTheme("应用后，配色会保存到本机。停用插件不会撤销已应用的配色。",
                                   "The palette is copied to this device. Disabling the plugin keeps the applied colors."));
     } catch (const std::exception& e) { error(QString::fromUtf8(e.what())); }
+    choiceLabel->setVisible(!themes.isEmpty());
     choices->setVisible(!themes.isEmpty());
     preview->setVisible(!themes.isEmpty());
     if (!themes.isEmpty()) preview->colors = preset(themes.first().values);

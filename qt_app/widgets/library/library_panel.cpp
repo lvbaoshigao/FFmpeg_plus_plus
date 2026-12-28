@@ -1,4 +1,5 @@
 #include "library_panel.hpp"
+#include "combo_row.h"
 #include "icons.h"
 
 #include <QApplication>
@@ -236,35 +237,26 @@ public:
                const QModelIndex& index) const override {
         QStyleOptionViewItem itemOption(option);
         initStyleOption(&itemOption, index);
-        const auto icon = itemOption.icon;
-        itemOption.text.clear();
-        itemOption.icon = {};
-        const auto* widget = itemOption.widget;
-        if (!widget) return;
         const bool traditional = view_->viewMode() == QListView::IconMode;
         const bool selected = option.state.testFlag(QStyle::State_Selected);
-        const auto group = option.state.testFlag(QStyle::State_Enabled)
-            ? QPalette::Active : QPalette::Disabled;
-        const auto foreground = itemOption.palette.color(group, selected ? QPalette::HighlightedText : QPalette::Text);
-        const auto secondary = itemOption.palette.color(group, selected ? QPalette::HighlightedText : QPalette::PlaceholderText);
+        const bool enabled = option.state.testFlag(QStyle::State_Enabled);
+        const bool hovered = enabled && option.state.testFlag(QStyle::State_MouseOver);
+        const bool focused = option.state.testFlag(QStyle::State_HasFocus);
+        const auto group = enabled ? QPalette::Active : QPalette::Disabled;
+        const auto foreground = itemOption.palette.color(group, QPalette::Text);
+        const auto secondary = itemOption.palette.color(group, QPalette::PlaceholderText);
+        const auto accent = itemOption.palette.color(group, QPalette::Link);
 
         painter->save();
         painter->setClipRect(option.rect, Qt::IntersectClip);
-        if (traditional) {
-            const auto surface = selected ? QPalette::Highlight
-                : option.state.testFlag(QStyle::State_MouseOver) ? QPalette::AlternateBase : QPalette::Base;
-            painter->setRenderHint(QPainter::Antialiasing);
-            painter->setBrush(itemOption.palette.brush(group, surface));
-            painter->setPen(itemOption.palette.color(group, selected ? QPalette::Highlight : QPalette::Mid));
-            painter->drawRoundedRect(option.rect.adjusted(0, 0, -1, -1), 6, 6);
-            if (option.state.testFlag(QStyle::State_HasFocus)) {
-                painter->setBrush(Qt::NoBrush);
-                painter->setPen(QPen(itemOption.palette.color(group, selected ? QPalette::HighlightedText : QPalette::Highlight),
-                                     1, Qt::DashLine));
-                painter->drawRoundedRect(option.rect.adjusted(3, 3, -4, -4), 4, 4);
-            }
-        } else {
-            widget->style()->drawControl(QStyle::CE_ItemViewItem, &itemOption, painter, widget);
+        painter->setRenderHint(QPainter::Antialiasing);
+        const auto bounds = QRectF(option.rect).adjusted(1, 1, -1, -1);
+        if (traditional || selected || hovered || focused) {
+            auto fill = accent;
+            fill.setAlpha((selected ? 32 : traditional ? 10 : 0) + (hovered ? 18 : 0));
+            painter->setBrush(fill);
+            painter->setPen(focused ? QPen(accent, 1.5) : QPen(Qt::NoPen));
+            painter->drawRoundedRect(bounds, 14, 14);
         }
 
         auto content = option.rect.adjusted(10, 8, -10, -8);
@@ -272,8 +264,8 @@ public:
         const QFontMetrics metrics(itemOption.font);
         const int iconSize = qMin(metrics.height() + 4, qMin(content.width(), content.height()));
         const QRect iconRect(content.left(), content.center().y() - iconSize / 2, iconSize, iconSize);
-        icon.paint(painter, QStyle::visualRect(option.direction, option.rect, iconRect), Qt::AlignCenter,
-                   selected ? QIcon::Selected : QIcon::Normal);
+        itemOption.icon.paint(painter, QStyle::visualRect(option.direction, option.rect, iconRect), Qt::AlignCenter,
+                              enabled ? QIcon::Normal : QIcon::Disabled);
         content.setLeft(content.left() + iconSize + 10);
         if (content.isEmpty()) { painter->restore(); return; }
 
@@ -289,13 +281,21 @@ public:
             if (titleRect.width() > badgeWidth * 2 + 8) {
                 const QRect badgeRect(titleRect.right() - badgeWidth + 1, titleRect.top(), badgeWidth, titleRect.height());
                 painter->setFont(itemOption.font);
-                painter->setPen(secondary);
-                painter->drawText(QStyle::visualRect(option.direction, option.rect, badgeRect), Qt::AlignCenter, badge);
+                const auto badgeArea = QStyle::visualRect(option.direction, option.rect, badgeRect);
+                if (!traditional) {
+                    auto fill = accent;
+                    fill.setAlpha(24);
+                    painter->setPen(Qt::NoPen);
+                    painter->setBrush(fill);
+                    painter->drawRoundedRect(badgeArea.adjusted(0, -2, 0, 2), 10, 10);
+                }
+                painter->setPen(accent);
+                painter->drawText(badgeArea, Qt::AlignCenter, badge);
                 titleRect.setRight(badgeRect.left() - 8);
             }
         }
         painter->setFont(titleFont);
-        painter->setPen(foreground);
+        painter->setPen(selected ? accent : foreground);
         painter->drawText(QStyle::visualRect(option.direction, option.rect, titleRect),
                           Qt::AlignLeading | Qt::AlignVCenter,
                           titleMetrics.elidedText(index.data(entryLabelRole).toString(), Qt::ElideRight, titleRect.width()));
@@ -419,7 +419,7 @@ NodeLibraryPanel::NodeLibraryPanel(QWidget* parent, QString settingsScope)
         const auto category = QString::fromLatin1(key);
         categoryCombo_->addItem(categoryIcon(category), categoryLabel(category), category);
     }
-    layout->addWidget(categoryCombo_);
+    layout->addLayout(theme::comboRow(categoryCombo_, categoryCombo_->accessibleName()));
 
     searchEdit_ = new QLineEdit(body);
     searchEdit_->setObjectName(QStringLiteral("library_search"));
@@ -449,6 +449,7 @@ NodeLibraryPanel::NodeLibraryPanel(QWidget* parent, QString settingsScope)
     list_->setObjectName(QStringLiteral("library_entries"));
     setListAccessibility(list_);
     list_->setFrameShape(QFrame::NoFrame);
+    list_->setMouseTracking(true);
     list_->setSelectionMode(QAbstractItemView::SingleSelection);
     list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     list_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
@@ -521,8 +522,10 @@ NodeLibraryPanel::NodeLibraryPanel(QWidget* parent, QString settingsScope)
     mediaTypeCombo_->addItem(QStringLiteral("视频"), QStringLiteral("video"));
     mediaTypeCombo_->addItem(QStringLiteral("图像"), QStringLiteral("image"));
     mediaTypeCombo_->addItem(QStringLiteral("音频"), QStringLiteral("audio"));
-    mediaTypeCombo_->setVisible(false);
-    previewLayout->addWidget(mediaTypeCombo_);
+    mediaTypeLabel_ = new QLabel(QStringLiteral("媒体类型"), preview);
+    mediaTypeLabel_->hide();
+    mediaTypeCombo_->hide();
+    previewLayout->addLayout(theme::comboRow(mediaTypeCombo_, mediaTypeLabel_));
 
     previewHint_ = new QLabel(preview);
     previewHint_->setObjectName(QStringLiteral("library_preview_hint"));
@@ -534,7 +537,7 @@ NodeLibraryPanel::NodeLibraryPanel(QWidget* parent, QString settingsScope)
     favoriteButton_->setObjectName(QStringLiteral("library_favorite"));
     favoriteButton_->setCheckable(true);
     actions->addWidget(favoriteButton_);
-    createButton_ = new QPushButton(theme::icon(theme::Icon::Plus), QStringLiteral("添加到画布"), preview);
+    createButton_ = new QPushButton(theme::primaryIcon(theme::Icon::Plus), QStringLiteral("添加到画布"), preview);
     createButton_->setObjectName(QStringLiteral("library_create"));
     createButton_->setProperty("role", "primary");
     actions->addWidget(createButton_, 1);
@@ -922,6 +925,7 @@ void NodeLibraryPanel::updatePreview(const QString& key) {
     favoriteButton_->setChecked(selected && favorites_.contains(key));
     favoriteButton_->setText(selected && favorites_.contains(key) ? QStringLiteral("已收藏") : QStringLiteral("收藏"));
     favoriteButton_->setAccessibleName(selected && favorites_.contains(key) ? QStringLiteral("取消收藏当前节点") : QStringLiteral("收藏当前节点"));
+    mediaTypeLabel_->setVisible(generic);
     mediaTypeCombo_->setVisible(generic);
     if (generic) {
         const QSignalBlocker blocker(mediaTypeCombo_);

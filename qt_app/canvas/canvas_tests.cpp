@@ -13,6 +13,7 @@
 #include <QPainter>
 #include <QSignalSpy>
 #include <QTest>
+#include <QtMath>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
@@ -269,6 +270,105 @@ private slots:
         view.setViewport({{9999, 9999}, 0.3});
         QTest::mouseDClick(&view, Qt::LeftButton, Qt::NoModifier, {600, 500});
         QVERIFY(view.visibleWorldRect().contains(view.contentBounds()));
+    }
+    void gridDrag_data() {
+        QTest::addColumn<bool>("snap");
+        QTest::addColumn<bool>("multi");
+        QTest::newRow("single-free") << false << false;
+        QTest::newRow("multi-free") << false << true;
+        QTest::newRow("single-snapped") << true << false;
+        QTest::newRow("multi-snapped") << true << true;
+    }
+    void gridDrag() {
+        QFETCH(bool, snap);
+        QFETCH(bool, multi);
+        CanvasView view;
+        view.resize(1200, 700);
+        auto graph = sample();
+        graph.nodes[1].x = 409.5;
+        graph.nodes[1].y = 115.25;
+        graph.logicBlocks.emplace_back("group", model::LogicBlockType::group, "Group",
+            std::vector<std::string>{"process"}, model::Json::object(), 370, 70, 300, 150);
+        const auto original = graph.toJson();
+        view.setGraph(graph);
+        view.setViewport({{35, 17}, 1.25});
+        QVERIFY(view.snapToGrid());
+        view.setSnapToGrid(snap);
+        view.setGridStyle(CanvasView::GridStyle::dots);
+        view.setGridVisible(!multi);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        const auto anchor = view.nodeRect("process").topLeft();
+        const auto other = view.nodeRect("start").topLeft();
+        const auto press = view.worldToViewport(view.nodeRect("process").center()).toPoint();
+        const QPoint offset(33, -26);
+        const QPointF freeDelta(26.4, -20.8);
+        const auto delta = snap ? QPointF(440, 80) - anchor : freeDelta;
+        if (multi) view.setSelection({"start", "process"});
+        QSignalSpy moves(&view, &CanvasView::nodesMoveRequested);
+        QTest::mousePress(&view, Qt::LeftButton, Qt::NoModifier, press);
+        move(view, press + offset);
+        QVERIFY(pointsNear(view.nodeRect("process").topLeft(), anchor + delta));
+        QVERIFY(pointsNear(view.nodeRect("start").topLeft(), multi ? other + delta : other));
+        QVERIFY(moves.isEmpty());
+        QTest::mouseRelease(&view, Qt::LeftButton, Qt::NoModifier, press + offset);
+        QCOMPARE(moves.size(), 1);
+        const auto positions = qvariant_cast<QMap<QString, QPointF>>(moves.first().first());
+        QCOMPARE(positions.size(), multi ? 2 : 1);
+        QVERIFY(pointsNear(positions.value("process"), anchor + delta));
+        if (multi) QVERIFY(pointsNear(positions.value("start"), other + delta));
+        // A block moves its children together using the block origin as anchor.
+        QSignalSpy blocks(&view, &CanvasView::blockMoveRequested);
+        const auto header = view.worldToViewport({400, 82}).toPoint();
+        QTest::mousePress(&view, Qt::LeftButton, Qt::NoModifier, header);
+        move(view, header + offset);
+        const auto blockDelta = snap ? QPointF(30, -30) : freeDelta;
+        QVERIFY(pointsNear(view.nodeRect("process").topLeft(), anchor + blockDelta));
+        QTest::mouseRelease(&view, Qt::LeftButton, Qt::NoModifier, header + offset);
+        QCOMPARE(blocks.size(), 1);
+        QVERIFY(pointsNear(blocks.first().at(1).toPointF(), blockDelta));
+        QCOMPARE(moves.size(), 1);
+        QCOMPARE(graph.toJson(), original);
+    }
+    void gridStyles() {
+        CanvasView view;
+        view.resize(500, 400);
+        model::PipelineGraph graph;
+        graph.nodes.emplace_back("far", model::PipelineStepType::start, model::Json::object(), 4000, 5000);
+        view.setGraph(graph);
+        view.setMiniMapVisible(false);
+        QCOMPARE(view.gridStyle(), CanvasView::GridStyle::lines);
+        view.setGridStyle(CanvasView::GridStyle::dots);
+        for (auto mode : {theme::Mode::gray, theme::Mode::black, theme::Mode::light}) {
+            view.setBackgroundMode(mode);
+            const auto page = canvas::style::background(mode).page;
+            for (double zoom : {0.3, 0.75, 2.0}) {
+                view.setViewport({{-17.25, 35.75}, zoom});
+                const auto sampleAt = [&](const QImage& image, double x) {
+                    const auto pos = view.worldToViewport({x, 160});
+                    return image.pixelColor(qFloor(pos.x()), qFloor(pos.y()));
+                };
+                QImage frame(view.size(), QImage::Format_ARGB32_Premultiplied);
+                view.render(&frame);
+                const auto minor = sampleAt(frame, 120);
+                const auto major = sampleAt(frame, 160);
+                QVERIFY(minor != page);
+                QVERIFY(contrastRatio(major, page) > contrastRatio(minor, page));
+                QCOMPARE(sampleAt(frame, 140), page);
+                view.setGridVisible(false);
+                view.render(&frame);
+                QCOMPARE(sampleAt(frame, 160), page);
+                view.setGridVisible(true);
+                QCOMPARE(view.gridStyle(), CanvasView::GridStyle::dots);
+            }
+        }
+        // World-space iteration would stall at this magnitude.
+        view.setViewport({{1e20, -1e20}, 0.3});
+        QImage frame(view.size(), QImage::Format_ARGB32_Premultiplied);
+        view.render(&frame);
+        view.setGridStyle(CanvasView::GridStyle::lines);
+        QCOMPARE(view.backgroundMode(), theme::Mode::light);
+        QVERIFY(view.snapToGrid());
     }
     void connectionSelection() {
         CanvasView view;
@@ -542,6 +642,17 @@ private slots:
         const auto bounds = view.contentBounds();
         const auto visibleWorld = view.visibleWorldRect();
         const auto miniMap = view.miniMapRect();
+        // Retint the floating controls without changing the independent grid.
+        const auto originalPalette = view.palette();
+        auto tinted = originalPalette;
+        tinted.setColor(QPalette::AlternateBase, QColor("#e2f2ee"));
+        tinted.setColor(QPalette::Link, QColor("#006b5f"));
+        const auto before = render(view);
+        view.setPalette(tinted);
+        const auto after = render(view);
+        QVERIFY(before.copy(miniMap.toRect()) != after.copy(miniMap.toRect()));
+        QCOMPARE(before.copy(10, 10, 150, 150), after.copy(10, 10, 150, 150));
+        view.setPalette(originalPalette);
         const auto node = view.nodeRect("process");
         const auto nodePoint = view.worldToViewport(node.center());
         const auto portPoint = view.worldToViewport(view.portPosition({"start", "data_out", true, false}));

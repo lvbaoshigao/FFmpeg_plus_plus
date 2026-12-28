@@ -17,6 +17,7 @@ struct EditorPreferences {
     int autosaveIntervalSec = automaticInterval;
     theme::Mode canvasBackground = theme::Mode::gray;
     bool showGrid = true;
+    QString gridStyle = QStringLiteral("lines");
     bool showMinimap = false;
     bool snapToGrid = true;
     Qt::MouseButton panButton = Qt::RightButton;

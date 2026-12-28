@@ -71,6 +71,60 @@ private slots:
         QVERIFY(panel.findChild<QWidget*>("panel_empty_state"));
         QVERIFY(status->isHidden());
     }
+    void dropdownPlaceholderDoesNotReplaceAChoice() {
+        PipelineGraph graph({PipelineNode("a", PipelineStepType::mediaConvert),
+                             PipelineNode("b", PipelineStepType::mediaConvert, {{"media_type", "audio"}})});
+        PropertyPanel panel;
+        panel.resize(260, 420);
+        panel.setGraph(&graph);
+        panel.setSelectedNodeIds({"a"});
+        panel.show();
+        auto* combo = panel.findChild<QComboBox*>("field_media_type");
+        QVERIFY(combo);
+        QCOMPARE(combo->currentIndex(), -1);
+        QCOMPARE(combo->placeholderText(), QStringLiteral("请选择"));
+        QCOMPARE(combo->findText(combo->placeholderText()), -1);
+        QLabel* label = nullptr;
+        for (auto* candidate : combo->parentWidget()->findChildren<QLabel*>())
+            if (candidate->buddy() == combo) label = candidate;
+        QVERIFY(label && label->buddy() == combo);
+        QTRY_VERIFY(label->geometry().right() < combo->x());
+        QVERIFY(label->geometry().contains(label->x(), combo->geometry().center().y()));
+        panel.setSelectedNodeIds({"a", "b"});
+        combo = panel.findChild<QComboBox*>("field_media_type");
+        QVERIFY(combo);
+        QCOMPARE(combo->currentIndex(), -1);
+        QCOMPARE(combo->placeholderText(), QStringLiteral("多个值"));
+        QCOMPARE(combo->findText(combo->placeholderText()), -1);
+        const auto first = combo->itemData(0).toString();
+        QVERIFY(!first.isEmpty());
+        combo->setCurrentIndex(0);
+        for (const auto& node : graph.nodes) QCOMPARE(node.params.at("media_type"), Json(first.toStdString()));
+    }
+    void absoluteImageScaleCanClearOneDimension() {
+        PipelineGraph graph({PipelineNode("scale", PipelineStepType::imageScale,
+            {{"scale_mode", "absolute"}, {"target_w", 1280}, {"target_h", 720}, {"fit", "contain"}})});
+        PropertyPanel panel;
+        panel.setGraph(&graph);
+        panel.setSelectedNodeIds({"scale"});
+        auto* height = panel.findChild<QLineEdit*>("field_target_h");
+        auto* fit = panel.findChild<QComboBox*>("field_fit");
+        QVERIFY(height && fit);
+        QCOMPARE(fit->currentText(), QStringLiteral("保持比例适应"));
+        height->clear();
+        QVERIFY(!graph.nodes.front().params.contains("target_h"));
+        QCOMPARE(graph.nodes.front().params.at("target_w"), Json(1280));
+        QVERIFY(!height->property("invalid").toBool());
+        panel.refresh();
+        QVERIFY(panel.findChild<QLineEdit*>("field_target_h")->text().isEmpty());
+        auto* width = panel.findChild<QLineEdit*>("field_target_w");
+        auto* mode = panel.findChild<QComboBox*>("field_scale_mode");
+        QVERIFY(width && mode);
+        width->clear();
+        QVERIFY(mode->property("invalid").toBool());
+        width->setText("640");
+        QVERIFY(!mode->property("invalid").toBool());
+    }
     void conditionalRebuildPreservesFocusAndScroll() {
         PipelineGraph graph({PipelineNode("v", PipelineStepType::avProcess)});
         PropertyPanel panel;

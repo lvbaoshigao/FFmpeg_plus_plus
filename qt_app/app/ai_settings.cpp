@@ -1,4 +1,5 @@
 #include "ai_settings.h"
+#include "combo_row.h"
 #include "ai_provider_store.h"
 #include "general_settings.h"
 #include "settings_search.h"
@@ -236,8 +237,12 @@ void addField(QFormLayout* form, const QString& text, QWidget* field) {
     label->setWordWrap(true);
     label->setMinimumWidth(0);
     label->setBuddy(field);
-    column->addWidget(label);
-    column->addWidget(field);
+    if (auto* combo = qobject_cast<QComboBox*>(field)) {
+        column->addLayout(theme::comboRow(combo, label));
+    } else {
+        column->addWidget(label);
+        column->addWidget(field);
+    }
     auto* error = makeLabel({}, group, "ai_field_error");
     error->setProperty("role", "error");
     error->hide();
@@ -688,9 +693,14 @@ private:
         dialog.setWindowTitle(row < 0 ? QStringLiteral("添加模型") : QStringLiteral("编辑模型"));
         dialog.resize(480, 640);
         auto* layout = new QVBoxLayout(&dialog);
+        layout->setContentsMargins(20, 20, 20, 16);
+        layout->setSpacing(12);
         auto* scroll = new QScrollArea(&dialog); scroll->setWidgetResizable(true); scroll->setFrameShape(QFrame::NoFrame);
-        auto* body = new QWidget(scroll);
+        auto* body = new QFrame(scroll);
+        body->setProperty("role", "surface");
         auto* form = new QFormLayout(body); form->setRowWrapPolicy(QFormLayout::WrapAllRows);
+        form->setContentsMargins(16, 16, 16, 16);
+        form->setVerticalSpacing(10);
         auto* id = makeEdit(body, "ai_model_id", QStringLiteral("模型 ID")); id->setText(original.value(QStringLiteral("id")).toString());
         auto* displayName = makeEdit(body, "ai_model_display_name", QStringLiteral("模型显示名")); displayName->setText(original.value(QStringLiteral("display_name")).toString());
         addField(form, QStringLiteral("模型 ID"), id); addField(form, QStringLiteral("显示名称（空则使用 ID）"), displayName);
@@ -719,8 +729,11 @@ private:
         auto* reset = makeButton(QStringLiteral("清除参数覆盖，恢复继承"), body, "ai_model_reset_overrides"); form->addRow(reset);
         connect(reset, &QPushButton::clicked, &dialog, [overrides] { for (auto* edit : overrides) edit->clear(); });
         auto* error = makeLabel({}, body, "ai_model_editor_error"); form->addRow(error);
+        error->setProperty("role", "error");
         scroll->setWidget(body); layout->addWidget(scroll);
+        body->setAutoFillBackground(false);
         auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+        buttons->button(QDialogButtonBox::Save)->setProperty("role", "primary");
         buttons->button(QDialogButtonBox::Save)->setObjectName(QStringLiteral("ai_model_editor_save")); layout->addWidget(buttons);
         connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
         connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {

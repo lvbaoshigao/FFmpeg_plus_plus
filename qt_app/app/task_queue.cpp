@@ -50,6 +50,7 @@
 #include <algorithm>
 #include <initializer_list>
 #include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 
@@ -173,16 +174,28 @@ QueueTask parseTask(const Json& j) {
         try {
             if (!graph->is_object()) throw std::runtime_error("持久化图无效");
             const auto outputNode = qs(j.at("output_node").get<std::string>());
-            const auto compiled = compileTaskGraph(model::PipelineGraph::fromJson(*graph),t.plan.inputPath,t.plan.runtime);
-            if (!compiled.ok()) throw std::runtime_error("持久化图不能安全编译");
-            const auto selected = std::find_if(compiled.plans.begin(),compiled.plans.end(),[&](const auto& plan){return plan.outputNodeId == outputNode;});
-            if (selected == compiled.plans.end() || !reservedVariant(selected->outputPath,t.plan.outputPath))
-                throw std::runtime_error("持久化输出不属于图的输出计划");
-            auto verified = *selected; setFinalOutput(verified,t.plan.outputPath);
+            const auto source = model::PipelineGraph::fromJson(*graph);
             const auto& recorded = j.at("steps");
-            if (planSteps(verified) != recorded &&
-                (!task_detail::rebuildLegacyVideoFilters(verified) || planSteps(verified) != recorded))
-                throw std::runtime_error("持久化动作或参数与图不匹配");
+            const auto verifiedPlan = [&](bool legacyImages) -> std::optional<TaskPlan> {
+                auto compiled = task_detail::compileGraphPlan(source, t.plan.inputPath, t.plan.runtime, legacyImages);
+                if (!compiled.ok()) return std::nullopt;
+                auto selected = std::find_if(compiled.plans.begin(), compiled.plans.end(), [&](const auto& plan) {
+                    return plan.outputNodeId == outputNode;
+                });
+                if (selected == compiled.plans.end() || !reservedVariant(selected->outputPath, t.plan.outputPath)) return std::nullopt;
+                setFinalOutput(*selected, t.plan.outputPath);
+                if (planSteps(*selected) == recorded ||
+                    (task_detail::rebuildLegacyVideoFilters(*selected) && planSteps(*selected) == recorded)) return std::move(*selected);
+                return std::nullopt;
+            };
+            auto plan = verifiedPlan(false);
+            if (!plan && std::ranges::any_of(source.nodes, [](const auto& node) {
+                using Type = model::PipelineStepType;
+                return node.type == Type::imageCompress || node.type == Type::imageAdjust || node.type == Type::imageConvert ||
+                       node.type == Type::mediaColor || node.type == Type::mediaConvert;
+            })) plan = verifiedPlan(true);
+            if (!plan) throw std::runtime_error("持久化动作或参数与图不匹配");
+            auto& verified = *plan;
             // A history file is not authority to select an arbitrary executable.
             // Use the current saved tool selection after process restart; live/pending
             // tasks in this process retain their original pinned absolute paths.
@@ -301,8 +314,6 @@ public:
         progress_->setAccessibleName(QStringLiteral("处理步骤"));
         progress_->setTextVisible(false);
         progress_->setFixedHeight(6);
-        progress_->setStyleSheet(QStringLiteral("QProgressBar { border: 0; border-radius: 3px; background: palette(mid); }"
-                                               "QProgressBar::chunk { border-radius: 3px; background: palette(highlight); }"));
         content->addWidget(progress_);
         error_ = field(body, "task_detail_error");
         error_->setProperty("role", "error");
@@ -653,6 +664,8 @@ QString taskStatusKey(TaskStatus status) {
 QString taskStageText(const QString& stage) {
     if (stage == QStringLiteral("paused")) return queueUiText(QStringLiteral("已暂停"), QStringLiteral("Paused"));
     if (stage == QStringLiteral("probe_source")) return queueUiText(QStringLiteral("探测源文件"), QStringLiteral("Probing source file"));
+    if (stage == QStringLiteral("probe_image")) return queueUiText(QStringLiteral("读取图片尺寸"), QStringLiteral("Reading image dimensions"));
+    if (stage == QStringLiteral("_image_filter")) return queueUiText(QStringLiteral("处理图片"), QStringLiteral("Filtering image"));
     if (stage == QStringLiteral("probe_duration")) return queueUiText(QStringLiteral("读取媒体时长"), QStringLiteral("Reading media duration"));
     if (stage == QStringLiteral("publish_output")) return queueUiText(QStringLiteral("发布输出文件"), QStringLiteral("Publishing output file"));
     if (stage == QStringLiteral("transcode")) return queueUiText(QStringLiteral("转码媒体"), QStringLiteral("Transcoding media"));
@@ -1287,6 +1300,9 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
                               TaskStatus::completed, TaskStatus::failed, TaskStatus::cancelled, TaskStatus::uncertain})
         statusFilter->addItem(taskStatusText(status), static_cast<int>(status));
     filters->addWidget(search, 1);
+    auto* statusLabel = new QLabel(localize(QStringLiteral("队列状态筛选")), content);
+    statusLabel->setBuddy(statusFilter);
+    filters->addWidget(statusLabel);
     filters->addWidget(statusFilter);
     layout->addLayout(filters);
 

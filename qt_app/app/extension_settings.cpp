@@ -1,4 +1,6 @@
 #include "plugin_theme.h"
+#include "combo_row.h"
+#include "material_switch.h"
 #include "extension_settings.h"
 #include "credential_store.h"
 #include "general_settings.h"
@@ -1116,9 +1118,27 @@ void configureInstalled(QWidget* parent, const QString& root, const InstalledPlu
     const auto details = pluginDetails(root, plugin.id);
     require(details.directory == plugin.directory, QStringLiteral("插件已变化，请重新打开设置。"));
     QDialog dialog(parent); dialog.setObjectName(QStringLiteral("extensionPluginDialog")); dialog.setWindowTitle(localize(QStringLiteral("插件设置与节点")));
-    auto* layout = new QVBoxLayout(&dialog); auto* title = new QLabel(plugin.name, &dialog); title->setTextFormat(Qt::PlainText); title->setWordWrap(true); layout->addWidget(title);
-    auto* scroll = new QScrollArea(&dialog); scroll->setWidgetResizable(true); layout->addWidget(scroll, 1);
-    auto* content = new QWidget(scroll); auto* form = new QFormLayout(content); form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow); form->setRowWrapPolicy(QFormLayout::WrapLongRows); scroll->setWidget(content);
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(20, 20, 20, 16);
+    layout->setSpacing(12);
+    auto* title = new QLabel(plugin.name, &dialog);
+    title->setTextFormat(Qt::PlainText);
+    title->setWordWrap(true);
+    title->setProperty("role", "heading");
+    layout->addWidget(title);
+    auto* scroll = new QScrollArea(&dialog);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    layout->addWidget(scroll, 1);
+    auto* content = new QFrame(scroll);
+    content->setProperty("role", "surface");
+    auto* form = new QFormLayout(content);
+    form->setContentsMargins(16, 16, 16, 16);
+    form->setSpacing(12);
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    scroll->setWidget(content);
+    content->setAutoFillBackground(false);
     QMap<QString, QWidget*> controls;
     const auto fields = details.manifest.value(QStringLiteral("settings")).toObject().value(QStringLiteral("fields")).toArray();
     for (const auto& entry : fields) {
@@ -1128,9 +1148,12 @@ void configureInstalled(QWidget* parent, const QString& root, const InstalledPlu
         else if (type == QStringLiteral("select")) { auto* menu = new QComboBox(content); for (const auto& option : field.value(QStringLiteral("options")).toArray()) menu->addItem(option.toString()); menu->setCurrentText(value.toString()); control = menu; }
         else { auto* text = new QLineEdit(content); text->setMaxLength(16384); text->setText(type == QStringLiteral("string") ? value.toString() : QString::fromStdString(fromQt(details.settings).at(key.toStdString()).dump())); control = text; }
         control->setObjectName(QStringLiteral("extensionPluginSetting_") + key); controls.insert(key, control);
-        auto* label = new QLabel(field.value(QStringLiteral("label")).toString(), content); label->setTextFormat(Qt::PlainText); label->setWordWrap(true); label->setBuddy(control); form->addRow(label, control);
+        auto* label = new QLabel(field.value(QStringLiteral("label")).toString(), content); label->setTextFormat(Qt::PlainText); label->setWordWrap(true); label->setBuddy(control);
+        if (auto* combo = qobject_cast<QComboBox*>(control)) form->addRow(theme::comboRow(combo, label));
+        else form->addRow(label, control);
     }
     auto* error = new QLabel(&dialog); error->setTextFormat(Qt::PlainText); error->setWordWrap(true); layout->addWidget(error);
+    error->setProperty("role", "error");
     const auto nodes = details.manifest.value(QStringLiteral("Node_info")).toArray();
     for (const auto& entry : nodes) {
         const auto node = entry.toObject(); const auto id = node.value(QStringLiteral("id")).toString(); auto* box = new QCheckBox(content);
@@ -1143,6 +1166,7 @@ void configureInstalled(QWidget* parent, const QString& root, const InstalledPlu
     }
     if (fields.isEmpty() && nodes.isEmpty()) { auto* empty = new QLabel(QStringLiteral("此插件未声明可配置字段或节点。"), content); empty->setWordWrap(true); form->addRow(empty); }
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::RestoreDefaults | QDialogButtonBox::Close, &dialog); layout->addWidget(buttons);
+    buttons->button(QDialogButtonBox::Save)->setProperty("role", "primary");
     buttons->button(QDialogButtonBox::Save)->setEnabled(!fields.isEmpty()); buttons->button(QDialogButtonBox::RestoreDefaults)->setEnabled(!fields.isEmpty());
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     QObject::connect(buttons->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, &dialog, [&] {
@@ -1195,7 +1219,7 @@ public:
         sources_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         sources_->setMinimumContentsLength(16);
         sources_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        marketLayout->addWidget(sources_);
+        marketLayout->addLayout(theme::comboRow(sources_, QStringLiteral("软件源")));
         auto* sourceRow = new QHBoxLayout;
         add_ = new QPushButton(QStringLiteral("添加源…"), market); add_->setObjectName(QStringLiteral("extensionAddSource")); sourceRow->addWidget(add_);
         removeSource_ = new QPushButton(QStringLiteral("删除源"), market); removeSource_->setObjectName(QStringLiteral("extensionRemoveSource")); sourceRow->addWidget(removeSource_); marketLayout->addLayout(sourceRow);
@@ -1315,9 +1339,12 @@ public:
             const auto imported = parseSkillImport(readFile(pathFs(path), skillImportLimit), path);
             QString preview; for (const auto& skill : imported) preview += skill.name + QStringLiteral(" · ") + QString::number(skill.content.toUtf8().size()) + QStringLiteral(" B\n") + skill.content + QStringLiteral("\n\n");
             QDialog dialog(this); dialog.setWindowTitle(QStringLiteral("技能导入预览")); auto* box = new QVBoxLayout(&dialog);
+            box->setContentsMargins(20, 20, 20, 16);
+            box->setSpacing(12);
             auto* text = new QLabel(QStringLiteral("已存在 ID 保留原技能；新技能默认禁用。启用后正文发送给 AI 服务。"), &dialog); text->setWordWrap(true); box->addWidget(text);
             auto* body = new QPlainTextEdit(preview, &dialog); body->setReadOnly(true); box->addWidget(body);
             auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog); box->addWidget(buttons); connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept); connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject); dialog.resize(640, 480);
+            buttons->button(QDialogButtonBox::Ok)->setProperty("role", "primary");
             if (dialog.exec() != QDialog::Accepted) return;
             QSettings settings; const auto added = importAgentSkills(settings, imported); refreshSkills(); status_->setText(QStringLiteral("已导入 %1 项技能，新项默认禁用。").arg(added));
         }); });
@@ -1467,10 +1494,14 @@ private:
     void editCredential() {
         const auto source = selectedSource(); require(source.isGithub(), QStringLiteral("仅 GitHub 仓库支持 token。"));
         QDialog dialog(this); dialog.setWindowTitle(QStringLiteral("GitHub 仓库凭据")); auto* form = new QFormLayout(&dialog);
+        form->setContentsMargins(20, 20, 20, 16);
+        form->setSpacing(12);
         auto* label = new QLabel(QStringLiteral("仅使用你自己的 Contents: Read token。只存入系统凭据库，不随设置导出。留空保存会删除此仓库凭据。"), &dialog); label->setTextFormat(Qt::PlainText); label->setWordWrap(true); form->addRow(label);
         auto* token = new QLineEdit(&dialog); token->setObjectName(QStringLiteral("extensionTokenInput")); token->setEchoMode(QLineEdit::Password); token->setMaxLength(4096); form->addRow(QStringLiteral("Token"), token);
         auto* error = new QLabel(&dialog); error->setTextFormat(Qt::PlainText); error->setWordWrap(true); form->addRow(error);
+        error->setProperty("role", "error");
         auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog); form->addRow(buttons);
+        buttons->button(QDialogButtonBox::Save)->setProperty("role", "primary");
         connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
         connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] { try {
             auto value = token->text(); validToken(value); token->clear(); buttons->setEnabled(false); token->setEnabled(false);

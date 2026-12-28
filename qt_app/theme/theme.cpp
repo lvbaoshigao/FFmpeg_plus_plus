@@ -1,23 +1,163 @@
 #include "theme.h"
+#include "combo_row.h"
 
 #include <QAbstractItemView>
 #include <QApplication>
 #include <QColor>
 #include <QComboBox>
 #include <QFont>
+#include <QFrame>
+#include <QHelpEvent>
 #include <QKeyEvent>
 #include <QKeySequence>
+#include <QLabel>
+#include <QMenu>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPalette>
 #include <QProxyStyle>
 #include <QStyleOption>
 #include <QSettings>
 #include <QStyleFactory>
+#include <QStyledItemDelegate>
+#include <QToolTip>
 #include <algorithm>
 #include <cmath>
 
 namespace ffmpegpp::theme {
+QHBoxLayout* comboRow(QComboBox* combo, QLabel* label) {
+    auto* row = new QHBoxLayout;
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(12);
+    label->setTextFormat(Qt::PlainText);
+    label->setWordWrap(true);
+    label->setBuddy(combo);
+    if (combo->accessibleName().isEmpty()) combo->setAccessibleName(label->text());
+    // Long labels and options must not push the selector offscreen. Preserve
+    // QLabel's height-for-width when changing the horizontal policy.
+    auto policy = label->sizePolicy();
+    policy.setHorizontalPolicy(QSizePolicy::Ignored);
+    policy.setHeightForWidth(true);
+    label->setSizePolicy(policy);
+    // Allow the field to shrink with a narrow dock. In a wide panel, leave
+    // the extra space to the description once the longest option fits.
+    combo->setProperty("ffmpegpp.comboRow", true);
+    if (!combo->isEditable()) {
+        combo->setMinimumContentsLength(0);
+        combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    }
+    combo->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+    combo->setMinimumWidth(80);
+    row->addWidget(label, 3);
+    row->addWidget(combo, 5);
+    return row;
+}
+
+QHBoxLayout* comboRow(QComboBox* combo, const QString& title) {
+    return comboRow(combo, new QLabel(title, combo->parentWidget()));
+}
+
 namespace {
+constexpr int fieldInset = 12;
+constexpr int trailingIconWidth = 40;
+constexpr int fieldHeight = 40;
+constexpr int itemHeight = 48;
+constexpr auto pureBlackKey = "ui/pureBlackBackground";
+
+QColor mix(const QColor& a, const QColor& b, double fraction);
+
+// Qt moves the list selection when the pointer moves. Keep a persistent mark
+// on the committed value, independent of the temporary hover state.
+class ComboRow final : public QStyledItemDelegate {
+public:
+    explicit ComboRow(QComboBox* combo) : QStyledItemDelegate(combo), combo_(combo) {}
+
+    QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+        if (separator(index)) return {1, 9};
+        auto size = QStyledItemDelegate::sizeHint(option, index);
+        size.setWidth(size.width() + 24);
+        size.setHeight(qMax(itemHeight, size.height()));
+        return size;
+    }
+
+    bool helpEvent(QHelpEvent* event, QAbstractItemView* view, const QStyleOptionViewItem& option,
+                   const QModelIndex& index) override {
+        if (event->type() == QEvent::ToolTip && !index.data(Qt::ToolTipRole).isValid() &&
+            sizeHint(option, index).width() > option.rect.width()) {
+            const auto text = QStringLiteral("<span>%1</span>").arg(index.data().toString().toHtmlEscaped());
+            QToolTip::showText(event->globalPos(), text, view);
+            return true;
+        }
+        return QStyledItemDelegate::helpEvent(event, view, option, index);
+    }
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+        const auto& p = option.palette;
+        const auto r = option.rect;
+        if (separator(index)) {
+            painter->fillRect(r.left() + 10, r.center().y(), r.width() - 20, 1, p.color(QPalette::Mid));
+            return;
+        }
+        const bool current = index.row() == combo_->currentIndex() && index.parent() == combo_->rootModelIndex();
+        const bool enabled = option.state.testFlag(QStyle::State_Enabled);
+        const bool hovered = enabled && (option.state.testFlag(QStyle::State_MouseOver) ||
+            (!current && option.state.testFlag(QStyle::State_Selected)));
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        if (current || hovered) {
+            // Leave a two-pixel gap between state layers without reducing the hit area.
+            const auto shape = rowShape(QRectF(r).adjusted(0, 1, 0, -1), index, current);
+            if (current) painter->fillPath(shape, p.color(QPalette::Highlight));
+            if (hovered) {
+                auto layer = p.color(QPalette::Text);
+                layer.setAlphaF(.08f);
+                painter->fillPath(shape, layer);
+            }
+        }
+        auto content = option;
+        content.state &= ~(QStyle::State_MouseOver | QStyle::State_Selected | QStyle::State_HasFocus);
+        if (current) {
+            const bool rtl = option.direction == Qt::RightToLeft;
+            content.rect = rtl ? r.adjusted(24, 0, 0, 0) : r.adjusted(0, 0, -24, 0);
+            painter->save();
+            painter->translate(rtl ? r.left() + 20 : r.right() - 19, QRectF(r).center().y());
+            painter->setPen(QPen(p.color(enabled ? QPalette::Link : QPalette::Text), 2,
+                                 Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter->drawPolyline(QPolygonF{{-5, 0}, {-1.5, 3.5}, {5.5, -4}});
+            painter->restore();
+        }
+        // Preserve model-provided fonts, icons, alignment and text elision.
+        QStyledItemDelegate::paint(painter, content, index);
+        painter->restore();
+    }
+private:
+    static bool separator(const QModelIndex& index) {
+        return index.data(Qt::AccessibleDescriptionRole).toString() == u"separator";
+    }
+    static QPainterPath rowShape(const QRectF& rect, const QModelIndex& index, bool current) {
+        // Selected rows keep all four large corners. Hovered rows follow their group.
+        const auto radius = [&](int row) {
+            if (current) return 12.;
+            const auto neighbor = index.siblingAtRow(row);
+            return !neighbor.isValid() || separator(neighbor) ? 12. : 4.;
+        };
+        const auto top = radius(index.row() - 1), bottom = radius(index.row() + 1);
+        const auto left = rect.left(), right = rect.right(), y = rect.top(), end = rect.bottom();
+        QPainterPath path;
+        path.moveTo(left + top, y);
+        path.lineTo(right - top, y);
+        path.quadTo(right, y, right, y + top);
+        path.lineTo(right, end - bottom);
+        path.quadTo(right, end, right - bottom, end);
+        path.lineTo(left + bottom, end);
+        path.quadTo(left, end, left, end - bottom);
+        path.lineTo(left, y + top);
+        path.quadTo(left, y, left + top, y);
+        return path;
+    }
+    QComboBox* combo_;
+};
+
 // Filter the combo and its own popup only. Menus, search suggestions and
 // independent list views keep their normal keyboard navigation.
 class ComboInputFilter final : public QObject {
@@ -74,6 +214,112 @@ public:
 class WorkbenchStyle final : public QProxyStyle {
 public:
     WorkbenchStyle() : QProxyStyle(QStyleFactory::create("Fusion")) {}
+
+    int styleHint(StyleHint hint, const QStyleOption* option = nullptr, const QWidget* widget = nullptr,
+                  QStyleHintReturn* data = nullptr) const override {
+        // Use the list popup on every desktop, including non-editable combos.
+        // The platform menu popup replaces the list delegate and ignores the
+        // maximum row count, keyboard filter and viewport scroll controls.
+        if (hint == SH_ComboBox_Popup) return 0;
+        return QProxyStyle::styleHint(hint, option, widget, data);
+    }
+
+    QSize sizeFromContents(ContentsType type, const QStyleOption* option, const QSize& contents,
+                           const QWidget* widget = nullptr) const override {
+        if (type != CT_ComboBox) return QProxyStyle::sizeFromContents(type, option, contents, widget);
+        const auto* combo = qstyleoption_cast<const QStyleOptionComboBox*>(option);
+        // Qt measures the longest option, including its icon, for AdjustToContents.
+        int width = contents.width() + fieldInset + trailingIconWidth + 4;
+        if (widget && widget->property("ffmpegpp.comboRow").toBool()) {
+            if (combo && combo->editable) width = 248;
+            else width = qBound(168, (width + 7) / 8 * 8, 264);
+        }
+        return {width, qMax(fieldHeight, contents.height() + 16)};
+    }
+
+    QRect subControlRect(ComplexControl control, const QStyleOptionComplex* option,
+                         SubControl part, const QWidget* widget = nullptr) const override {
+        // Qt chooses above/below and constrains the popup to the active screen.
+        // bottomLeft() is inclusive, so add one pixel below for an equal gap.
+        if (control == CC_ComboBox && option) {
+            const auto& r = option->rect;
+            if (part == SC_ComboBoxListBoxPopup) return r.adjusted(0, -4, 0, 5);
+            if (part == SC_ComboBoxArrow)
+                return visualRect(option->direction, r, r.adjusted(r.width() - trailingIconWidth, 0, 0, 0));
+            if (part == SC_ComboBoxEditField)
+                return visualRect(option->direction, r, r.adjusted(fieldInset, 2, -trailingIconWidth, -2));
+        }
+        return QProxyStyle::subControlRect(control, option, part, widget);
+    }
+
+    void drawControl(ControlElement element, const QStyleOption* option, QPainter* painter,
+                     const QWidget* widget = nullptr) const override {
+        const auto* field = qstyleoption_cast<const QStyleOptionComboBox*>(option);
+        if (element == CE_ComboBoxLabel && field && !field->editable) {
+            // Elide the displayed value only. Keep the full model text for the
+            // menu, tooltips, accessibility and subsequent edits.
+            auto label = *field;
+            auto width = subControlRect(CC_ComboBox, field, SC_ComboBoxEditField, widget).width();
+            if (!field->currentIcon.isNull()) width -= field->iconSize.width() + 4;
+            label.currentText = field->fontMetrics.elidedText(field->currentText, Qt::ElideRight, qMax(0, width - 2));
+            QProxyStyle::drawControl(element, &label, painter, widget);
+            return;
+        }
+        QProxyStyle::drawControl(element, option, painter, widget);
+    }
+
+    void drawComplexControl(ComplexControl control, const QStyleOptionComplex* option, QPainter* painter,
+                            const QWidget* widget = nullptr) const override {
+        if (control != CC_ComboBox) {
+            QProxyStyle::drawComplexControl(control, option, painter, widget);
+            return;
+        }
+        const auto& palette = option->palette;
+        const bool enabled = option->state.testFlag(State_Enabled);
+        const bool open = option->state.testFlag(State_On);
+        const bool active = enabled && (open || option->state.testFlag(State_HasFocus));
+        const auto surface = palette.color(QPalette::Base);
+        const auto text = palette.color(QPalette::Active, QPalette::Text);
+        const auto primary = palette.color(QPalette::Link);
+        auto fill = mix(surface, text, enabled ? (surface.lightness() > 128 ? .062 : .082) : .035);
+        auto border = enabled ? mix(surface, text, .105) : fill;
+        if (enabled && option->state.testFlag(State_MouseOver))
+            fill = mix(palette.color(QPalette::AlternateBase), text, .075);
+        if (enabled && open) fill = palette.color(QPalette::Highlight);
+        if (active) border = primary;
+        if (enabled && widget && widget->property("invalid").toBool())
+            border = QColor(surface.lightness() > 128 ? "#b3261e" : "#f2b8b5");
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        painter->setBrush(fill);
+        painter->setPen(QPen(border, 1));
+        painter->drawRoundedRect(QRectF(option->rect).adjusted(.5, .5, -.5, -.5), 12, 12);
+        const auto arrow = subControlRect(control, option, SC_ComboBoxArrow, widget);
+        painter->translate(QRectF(arrow).center());
+        if (open) painter->rotate(180);
+        const auto ink = active ? primary : palette.color(enabled ? QPalette::PlaceholderText : QPalette::Text);
+        painter->setPen(QPen(ink, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter->drawPolyline(QPolygonF{{-4, -2}, {0, 2}, {4, -2}});
+        painter->restore();
+    }
+
+    void polish(QWidget* widget) override {
+        QProxyStyle::polish(widget);
+        if (auto* combo = qobject_cast<QComboBox*>(widget)) {
+            combo->setAttribute(Qt::WA_Hover);
+            // Leave custom views/delegates in control of their model data.
+            auto* delegate = combo->itemDelegate();
+            if (delegate && delegate->inherits("QComboBoxDelegate"))
+                combo->setItemDelegate(new ComboRow(combo));
+        }
+        // Rounded QSS surfaces still expose the rectangular window backing
+        // unless the popup allows transparent corners before its first show.
+        if (widget->windowType() == Qt::Popup && (qobject_cast<QMenu*>(widget) ||
+            (qobject_cast<QFrame*>(widget) && qobject_cast<QComboBox*>(widget->parentWidget())))) {
+            widget->setAttribute(Qt::WA_TranslucentBackground);
+            widget->setAttribute(Qt::WA_StyledBackground);
+        }
+    }
 
     void drawPrimitive(PrimitiveElement element, const QStyleOption* option, QPainter* painter,
                        const QWidget* widget = nullptr) const override {
@@ -180,16 +426,34 @@ QColor monetSeed(QStringView source) {
     return system;
 }
 
-MaterialSeeds savedSeeds() {
+MaterialSeeds pluginSeeds() {
     QSettings settings;
     return {storedColor(settings, primaryKey), storedColor(settings, secondaryKey),
             settings.value(QLatin1String(useColorsKey), true).toBool(),
             monetSeed(settings.value(QLatin1String(sourceKey)).toString())};
 }
 
-bool saveAppearanceSettings(const QVariantMap& changes) {
+MaterialSeeds duotoneSeeds() {
+    QSettings settings;
+    const auto primary = storedColor(settings, duotonePrimaryKey);
+    const auto secondary = storedColor(settings, duotoneSecondaryKey);
+    return {primary.isValid() ? primary : monetSeed(u"blue"),
+            secondary.isValid() ? secondary : monetSeed(u"jade")};
+}
+
+MaterialSeeds savedSeeds() {
+    return QSettings().value(duotoneEnabledKey, false).toBool() ? duotoneSeeds() : pluginSeeds();
+}
+
+bool saveAppearanceSettings(QVariantMap changes) {
     QSettings settings;
     if (settings.status() != QSettings::NoError) return false;
+    // Keep ui/theme readable by earlier builds. A separate preference remembers
+    // the dark background across a switch to light, including legacy black users.
+    if (changes.contains(settingsKey)) {
+        const auto mode = modeFromId(changes.value(settingsKey).toString());
+        changes.insert(pureBlackKey, (mode == Mode::light ? preferredDarkMode() : mode) == Mode::black);
+    }
     const auto write = [&settings](const QVariantMap& values) {
         for (auto it = values.cbegin(); it != values.cend(); ++it) {
             if (it.value().isValid()) settings.setValue(it.key(), it.value());
@@ -212,9 +476,10 @@ MonetPalette monetPalette(Mode mode, const MaterialSeeds& seeds) {
     const auto supportingSeed = seeds.activeSecondary();
     const ToneScale secondary = supportingSeed.isValid() ? ToneScale(supportingSeed) : primary;
     MonetPalette colors;
-    colors.page = black ? QColor(Qt::black) : primary.tone(light ? 96 : 7, 4);
-    colors.surface = primary.tone(light ? 99 : black ? 6 : 12, 3);
-    colors.raised = primary.tone(light ? 93 : black ? 14 : 19, 6);
+    // The workspace stays neutral. Cards and menus retain their seed tint.
+    colors.page = light ? QColor(Qt::white) : black ? QColor(Qt::black) : QColor("#1c1c1e");
+    colors.surface = primary.tone(light ? 96 : black ? 6 : 17, 3);
+    colors.raised = primary.tone(light ? 92 : black ? 14 : 23, 6);
     colors.text = primary.tone(light ? 12 : 91, 3);
     colors.muted = primary.tone(light ? 30 : 79, 6);
     colors.outline = primary.tone(light ? 79 : black ? 28 : 35, 7);
@@ -223,7 +488,7 @@ MonetPalette monetPalette(Mode mode, const MaterialSeeds& seeds) {
     colors.accent = primary.tone(light ? 40 : 46, 60);
     colors.accentHover = primary.tone(light ? 34 : 39, 60);
     colors.focus = primary.tone(light ? 36 : 80, 60);
-    colors.selection = primary.tone(light ? 90 : black ? 21 : 26, 24);
+    colors.selection = secondary.tone(light ? 90 : black ? 21 : 26, 24);
     colors.supporting = secondary.tone(light ? 40 : 76, supportingSeed.isValid() ? 52 : 18);
     return colors;
 }
@@ -232,12 +497,21 @@ Mode savedMode() {
     return modeFromId(QSettings().value(QLatin1String(settingsKey)).toString());
 }
 
+Mode preferredDarkMode() {
+    const auto mode = savedMode();
+    if (mode != Mode::light) return mode;
+    return QSettings().value(QLatin1String(pureBlackKey), false).toBool() ? Mode::black : Mode::gray;
+}
+
 void apply(QApplication& application, Mode mode) {
+    apply(application, mode, savedSeeds());
+}
+
+void apply(QApplication& application, Mode mode, const MaterialSeeds& colors) {
     constexpr auto currentMode = "ffmpegpp.uiTheme";
     const auto previous = application.property(currentMode);
     // Capture the platform accent even when starting with a built-in source.
     if (!previous.isValid()) (void)monetSeed(u"system");
-    const auto colors = savedSeeds();
     const auto secondary = colors.activeSecondary();
     const QStringList seeds{colors.activePrimary().name(), secondary.isValid() ? secondary.name() : QString()};
     if (previous.toString() == modeId(mode) && application.property("ffmpegpp.uiSeeds").toStringList() == seeds) return;
@@ -254,7 +528,7 @@ void apply(QApplication& application, Mode mode) {
         = monetPalette(mode, colors);
     const QColor error(light ? "#b3261e" : "#f2b8b5");
     const QColor hover = mix(raised, text, .075);
-    const QColor disabled(light ? "#767b82" : "#8c929c");
+    const QColor disabled = mix(surface, text, .49);
     QPalette palette;
     palette.setColor(QPalette::Window, page);
     palette.setColor(QPalette::Base, surface);
@@ -281,6 +555,7 @@ void apply(QApplication& application, Mode mode) {
     application.setPalette(palette);
     auto style = QStringLiteral(R"QSS(
 QMainWindow, QDialog { background: @page; }
+QColorDialog { background: @surface; }
 QWidget[role="surface"] { background: @surface; border: none; border-radius: 16px; }
 QLabel { background: transparent; }
 QLabel#status_result_summary { border: 1px solid transparent; }
@@ -319,14 +594,15 @@ QListWidget#main_navigation::item:hover, QListWidget#settings_categories::item:h
 QListWidget#main_navigation::item:selected { background: @selected; color: @focus; border: 1px solid transparent; border-radius: 16px; font-weight: 600; }
 QListWidget#settings_categories::item:selected { background: @selected; color: @focus; border: 1px solid transparent; border-radius: 16px; font-weight: 600; }
 QListWidget#main_navigation::item:focus { border: 1px solid @focus; border-radius: 16px; }
-QListWidget#settings_categories::item:focus { border: 1px solid @focus; border-radius: 10px; }
+QListWidget#settings_categories::item:focus { border: 1px solid @focus; border-radius: 16px; }
 QMenuBar { background: @surface; color: @text; padding: 3px 8px; border: none; }
-QMenuBar::item { padding: 5px 10px; border-radius: 7px; }
-QMenuBar::item:selected { background: @raised; }
+QMenuBar::item { background: transparent; padding: 5px 10px; border: none; border-radius: 14px; }
+QMenuBar::item:selected { background: @menuHover; }
+QMenuBar::item:pressed { background: @selected; color: @focus; }
 QMenuBar#window_bar { padding: 0 0 0 7px; }
-QMenuBar#window_bar::item { padding: 6px 10px; margin: 3px 0; border-radius: 5px; }
-QMenuBar#window_bar::item:selected { background: @buttonHover; }
-QMenuBar#window_bar::item:pressed { background: @selected; }
+QMenuBar#window_bar::item { padding: 6px 10px; margin: 3px 0; border-radius: 14px; }
+QMenuBar#window_bar::item:selected { background: @menuHover; }
+QMenuBar#window_bar::item:pressed { background: @selected; color: @focus; }
 QMenuBar#window_bar QToolButton {
     padding: 0; min-height: 36px; border: 1px solid transparent; border-radius: 0; background: transparent;
 }
@@ -338,16 +614,21 @@ QMenuBar#window_bar QToolButton:focus { border-color: @focus; }
 QMenuBar#window_bar QToolButton#window_close:hover { background: #c42b35; }
 QMenuBar#window_bar QToolButton#window_close:pressed { background: #a81e2b; }
 QFrame#window_controls_divider { background: @outline; border: 0; }
-QMenu { background: @popup; color: @text; border: 1px solid @rim; padding: 8px; }
-QMenu::item { padding: 9px 28px 9px 16px; border-radius: 10px; }
-QMenu::item:selected { background: @selected; color: @text; }
+QMenu { background: @popup; color: @text; border: none; border-radius: 16px; padding: 4px; }
+QMenu::item { background: transparent; padding: 14px 33px 14px 24px; margin: 1px 0; border: none; border-radius: 4px; }
+QMenu::item:selected { background: @menuHover; color: @text; border-radius: 12px; }
+QMenu::item:checked { background: @selected; color: @focus; border-radius: 12px; }
+QMenu::item:checked:selected { background: @menuSelectedHover; color: @text; }
 QMenu::item:disabled { color: @disabled; }
-QMenu::separator { height: 1px; background: @rim; margin: 5px 8px; }
+QMenu::icon { margin-left: 20px; }
+QMenu::indicator { left: 10px; width: 18px; height: 18px; }
+QMenu::right-arrow { right: 9px; width: 18px; height: 18px; }
+QMenu::separator { height: 1px; background: @rim; margin: 5px 12px; }
 QToolBar { background: @surface; border: 0; border-bottom: 1px solid @rim; spacing: 4px; padding: 5px 8px; }
 QToolBar::separator { width: 1px; background: @rim; margin: 6px; }
 QPushButton, QToolButton { background: @raised; color: @text; border: 1px solid transparent; border-radius: 16px; min-height: 22px; padding: 5px 14px; }
 QToolButton { padding: 5px; border-radius: 14px; }
-QToolBar QToolButton { background: transparent; border-color: transparent; border-radius: 9px; }
+QToolBar QToolButton { background: transparent; border-color: transparent; border-radius: 14px; }
 QToolBar QToolButton:hover { background: @buttonHover; }
 QToolBar QToolButton:checked { background: @selected; border-color: transparent; }
 QToolBar QToolButton:focus { border-color: @focus; }
@@ -356,38 +637,57 @@ QPushButton#navigation_collapse_button { background: transparent; border-color: 
 QPushButton#navigation_collapse_button:hover { background: @raised; color: @text; }
 QPushButton#navigation_collapse_button:focus { border-color: @focus; }
 QPushButton:hover, QToolButton:hover { background: @buttonHover; border-color: transparent; }
-QPushButton:pressed, QToolButton:pressed, QToolButton:checked { background: @selected; border-color: transparent; }
+QPushButton:checked, QToolButton:checked { background: @selected; color: @focus; border-color: transparent; }
+QPushButton:checked:hover, QToolButton:checked:hover { background: @installHover; color: @text; }
+QPushButton:pressed, QToolButton:pressed { background: @press; color: @text; border-color: transparent; }
 QPushButton:focus, QToolButton:focus { border-color: @focus; }
+QPushButton[mediaTool="true"] { padding: 4px; }
+QPushButton#project_media_import { background: @selected; padding: 0; border-radius: 24px; }
+QPushButton#project_media_import:hover { background: @installHover; }
+QPushButton#project_media_import:pressed { background: @press; }
+QPushButton#project_media_import:focus { border-color: @focus; }
+QDialogButtonBox QPushButton { background: transparent; color: @focus; }
+QDialogButtonBox QPushButton:hover { background: @menuHover; }
+QDialogButtonBox QPushButton:pressed { background: @selected; }
+QDialogButtonBox QPushButton:disabled { background: transparent; color: @disabled; }
 QPushButton[role="primary"] { background: @accent; border-color: @accent; color: white; }
 QPushButton[role="primary"]:hover { background: @hover; border-color: @hover; }
-QPushButton[role="primary"]:pressed { background: @hover; border-color: @hover; }
+QPushButton[role="primary"]:pressed { background: @primaryPress; border-color: @primaryPress; }
 QPushButton[role="primary"]:focus { border-color: white; }
 QPushButton[role="primary"]:disabled { background: @disabledSurface; border-color: transparent; color: @disabled; }
 QPushButton:disabled, QToolButton:disabled { background: @disabledSurface; border-color: transparent; color: @disabled; }
-QLineEdit, QAbstractSpinBox, QComboBox, QPlainTextEdit, QTextEdit { background: @well; color: @text; border: 1px solid transparent; border-radius: 10px; padding: 6px 12px; selection-background-color: @accent; selection-color: white; }
-QLineEdit, QAbstractSpinBox, QComboBox { min-height: 24px; }
+QLineEdit, QAbstractSpinBox, QPlainTextEdit, QTextEdit { background: @well; color: @text; border: 1px solid transparent; border-radius: 10px; padding: 6px 12px; selection-background-color: @accent; selection-color: white; }
+QLineEdit, QAbstractSpinBox { min-height: 24px; }
 /* QLineEdit positions embedded search and clear buttons using its own icon metrics. */
 QLineEdit QToolButton { min-height: 0; padding: 0; border: none; background: transparent; }
 QLineEdit QToolButton:hover, QLineEdit QToolButton:pressed, QLineEdit QToolButton:focus { background: transparent; border: none; }
-QLineEdit:focus, QAbstractSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus, QTextEdit:focus { border-color: @focus; }
-QLineEdit:disabled, QAbstractSpinBox:disabled, QComboBox:disabled, QPlainTextEdit:disabled, QTextEdit:disabled { background: @disabledSurface; border-color: transparent; color: @disabled; }
+QLineEdit:focus, QAbstractSpinBox:focus, QPlainTextEdit:focus, QTextEdit:focus { border-color: @focus; }
+QLineEdit:disabled, QAbstractSpinBox:disabled, QPlainTextEdit:disabled, QTextEdit:disabled { background: @disabledSurface; border-color: transparent; color: @disabled; }
 QWidget[invalid="true"] { border-color: @error; }
 QLineEdit#home_search { min-height: 0; padding: 1px 10px; border-radius: 14px; font-size: 10pt; }
 QLineEdit#home_search QToolButton { min-height: 0; padding: 0; border: 0; background: transparent; }
-QListWidget#home_search_results { background: @surface; border: 1px solid @outline; border-radius: 9px; padding: 6px; outline: none; }
-QComboBox { padding-right: 9px; }
-QComboBox::drop-down { border: 0; width: 25px; subcontrol-origin: padding; subcontrol-position: top right; }
-QComboBox::down-arrow { image: url(:/ffmpegpp/chevron.png); width: 10px; height: 6px; }
-QComboBox:hover { background: @buttonHover; }
-QComboBox QAbstractItemView { background: @surface; color: @text; border: 1px solid @outline; selection-background-color: @selected; selection-color: @text; padding: 4px; }
+QListWidget#home_search_results { background: @popup; border: none; border-radius: 16px; padding: 4px; outline: none; }
+QAbstractSpinBox:enabled:hover { background: @buttonHover; }
+QComboBox { selection-background-color: @selected; selection-color: @text; }
+QComboBox > QLineEdit, QAbstractSpinBox > QLineEdit { background: transparent; border: none; padding: 0; min-height: 0; }
+QComboBox > QFrame { background: transparent; border: none; padding: 0; }
+QComboBox QAbstractItemView, QComboBox QAbstractItemView:focus { background: @popup; color: @text; border: none; border-radius: 16px; selection-background-color: @selected; selection-color: @text; padding: 4px; outline: 0; }
+QComboBox QAbstractItemView::item { background: transparent; padding: 6px 9px; border: none; border-radius: 4px; }
+QComboBox QAbstractItemView::item:hover { background: @menuHover; }
+QComboBox QAbstractItemView::item:selected { background: @selected; color: @text; border-radius: 12px; }
 QAbstractItemView { background: @surface; alternate-background-color: @stripe; color: @text; border: 1px solid transparent; border-radius: 12px; selection-background-color: @selected; selection-color: @text; }
 QAbstractItemView:focus { border-color: @focus; }
 QAbstractItemView::item { padding: 5px 10px; }
 QAbstractItemView::item:hover { background: @raised; }
-QCheckBox { spacing: 9px; padding: 5px 0; }
+QListView::item { border-radius: 10px; }
+QListView::item:selected { background: @selected; color: @text; }
+QListView::item:selected:hover { background: @installHover; }
+QTableView::item:selected, QTreeView::item:selected { background: @selected; color: @text; }
+QCheckBox, QRadioButton { spacing: 9px; padding: 5px 0; }
 QCheckBox::indicator { width: 18px; height: 18px; }
-QCheckBox:focus { color: @focus; }
-QCheckBox:disabled { color: @disabled; }
+QRadioButton::indicator { width: 18px; height: 18px; }
+QCheckBox:focus, QRadioButton:focus { color: @focus; }
+QCheckBox:disabled, QRadioButton:disabled { color: @disabled; }
 QTabWidget::pane { border: none; border-radius: 12px; background: transparent; }
 QTabBar::tab { background: @surface; color: @muted; padding: 8px 12px; margin-right: 3px; border: 1px solid transparent; border-bottom: 2px solid transparent; border-top-left-radius: 9px; border-top-right-radius: 9px; }
 QTabBar::tab:selected { color: @focus; border-color: transparent; border-bottom-color: @focus; }
@@ -404,43 +704,53 @@ QToolButton[extensionAction="true"]:focus { border-color: @focus; }
 QToolButton#extensionInstallModule:enabled { background: @selected; }
 QToolButton#extensionInstallModule:hover { background: @installHover; }
 QLabel#extensionVersion { background: @raised; color: @muted; font-size: 11px; font-weight: 500; border: none; border-radius: 8px; padding: 2px 7px; }
+QLabel#extensionFallbackIcon { background: @raised; border-radius: 12px; }
 QLabel#extensionOrigin, QLabel#extensionStatus { color: @muted; font-size: 9pt; }
 QLabel#extensionSummary { color: @muted; font-size: 10pt; }
 QLabel#extensionTitle { font-size: 12pt; font-weight: 600; }
 QLabel#extensionHeading { font-size: 15pt; font-weight: 600; }
 QLabel#extensionCount { color: @muted; font-size: 10pt; }
 QScrollArea { border: 0; background: transparent; }
-QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
-QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }
-QScrollBar::handle { background: @outline; border-radius: 4px; min-height: 24px; min-width: 24px; }
+QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; border: none; }
+QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; border: none; }
+QScrollBar::handle:vertical { background: @thumb; border-radius: 3px; min-height: 28px; }
+QScrollBar::handle:horizontal { background: @thumb; border-radius: 3px; min-width: 28px; }
 QScrollBar::handle:hover { background: @muted; }
-QScrollBar::handle:pressed { background: @accent; }
+QScrollBar::handle:pressed { background: @focus; }
 QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QSlider { min-height: 20px; min-width: 20px; border: 1px solid transparent; border-radius: 10px; }
 QSlider:focus { border-color: @focus; }
-QSlider::groove:horizontal { height: 4px; background: @well; border: 1px solid @outline; border-radius: 3px; }
+QSlider::groove:horizontal { height: 6px; background: @track; border: none; border-radius: 3px; }
 QSlider::sub-page:horizontal { background: @accent; border-radius: 3px; }
-QSlider::handle:horizontal { background: @surface; border: 1px solid @outline; width: 14px; height: 14px; margin: -5px 0; border-radius: 8px; }
-QSlider::handle:horizontal:hover { background: @raised; border-color: @focus; }
-QSlider::handle:horizontal:pressed { background: @selected; border-color: transparent; }
-QSlider::groove:vertical { width: 4px; background: @well; border: 1px solid @outline; border-radius: 3px; }
-QSlider::handle:vertical { background: @surface; border: 1px solid @outline; width: 14px; height: 14px; margin: 0 -5px; border-radius: 8px; }
-QSlider::handle:vertical:hover { background: @raised; border-color: @focus; }
-QSlider::handle:vertical:pressed { background: @selected; border-color: transparent; }
+QSlider::handle:horizontal { background: @focus; border: 1px solid @focus; width: 5px; margin: -7px 0; border-radius: 3px; }
+QSlider::groove:vertical { width: 6px; background: @track; border: none; border-radius: 3px; }
+QSlider::add-page:vertical { background: @accent; border-radius: 3px; }
+QSlider::handle:vertical { background: @focus; border: 1px solid @focus; height: 5px; margin: 0 -7px; border-radius: 3px; }
+QSlider::handle:hover, QSlider::handle:pressed { background: @accent; border-color: @accent; }
+QSlider::handle:disabled { background: @disabled; border-color: @disabled; }
+QProgressBar { background: @track; color: @text; border: none; border-radius: 3px; text-align: center; }
+QProgressBar::chunk { background: @accent; border: none; border-radius: 3px; }
 QDockWidget { color: @text; background: @surface; }
 QDockWidget::title { background: @surface; padding: 10px 12px; border-bottom: 1px solid @rim; }
 QMainWindow::separator { background: @rim; width: 4px; height: 4px; }
 QMainWindow::separator:hover { background: @accent; }
 QStatusBar { background: @surface; color: @muted; border-top: 1px solid @rim; padding: 0 4px; }
 QStatusBar::item { border: 0; }
-QToolTip { background: @raised; color: @text; border: 1px solid @rim; padding: 8px 12px; }
+QToolTip { background: @text; color: @surface; border: none; border-radius: 8px; padding: 7px 12px; }
 )QSS");
     const auto rim = mix(surface, text, .105);
     const auto well = mix(surface, text, light ? .062 : .082);
+    // Keep menus distinct from both the page and cards on desktops without
+    // compositor shadows. A tinted layer avoids a hard outline.
+    const auto popup = mix(raised, text, light ? .038 : .035);
     style.replace("@rim", rim.name()).replace("@well", well.name())
+         .replace("@thumb", mix(surface, muted, .50).name()).replace("@track", mix(surface, focus, .18).name())
+         .replace("@menuSelectedHover", mix(selected, text, .08).name())
+         .replace("@menuHover", mix(popup, text, .08).name()).replace("@press", mix(raised, focus, .18).name())
+         .replace("@primaryPress", mix(accentHover, Qt::black, .10).name())
          .replace("@stripe", mix(surface, text, .032).name()).replace("@group", mix(surface, text, .025).name())
-         .replace("@popup", mix(surface, raised, .40).name()).replace("@disabledSurface", mix(surface, text, .035).name())
+         .replace("@popup", popup.name()).replace("@disabledSurface", mix(surface, text, .035).name())
          .replace("@installHover", mix(selected, focus, .14).name());
     style.replace("@page", page.name()).replace("@surface", surface.name()).replace("@raised", raised.name())
          .replace("@text", text.name()).replace("@muted", muted.name()).replace("@outline", outline.name())

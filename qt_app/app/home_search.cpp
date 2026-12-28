@@ -38,15 +38,17 @@ public:
         p->save();
         p->setRenderHint(QPainter::Antialiasing);
         const auto row = opt.rect.adjusted(1, 1, -1, -1);
-        if (opt.state & (QStyle::State_Selected | QStyle::State_MouseOver)) {
+        const bool selected = opt.state.testFlag(QStyle::State_Selected);
+        const bool hovered = opt.state.testFlag(QStyle::State_MouseOver) && opt.state.testFlag(QStyle::State_Enabled);
+        if (selected || hovered) {
             p->setPen(Qt::NoPen);
             auto fill = opt.palette.link().color();
-            fill.setAlpha((opt.state & QStyle::State_MouseOver) ? 50 : 36);
+            fill.setAlpha((selected ? 32 : 0) + (hovered ? 18 : 0));
             p->setBrush(fill);
-            p->drawRoundedRect(row, 6, 6);
+            p->drawRoundedRect(row, 13, 13);
         }
-        index.data(Qt::DecorationRole).value<QIcon>().paint(p, QRect(row.left()+10, row.center().y()-8, 18, 18));
-        auto area = row.adjusted(38, 0, -12, 0);
+        index.data(Qt::DecorationRole).value<QIcon>().paint(p, QRect(row.left()+12, row.center().y()-8, 18, 18));
+        auto area = row.adjusted(42, 0, -14, 0);
         const auto hint = index.data(Hint).toString();
         auto small = opt.font;
         small.setPointSizeF(qMax(9., small.pointSizeF()-1));
@@ -56,7 +58,7 @@ public:
         p->drawText(area, Qt::AlignRight | Qt::AlignVCenter, elided);
         area.setRight(area.right() - p->fontMetrics().horizontalAdvance(elided) - 10);
         p->setFont(opt.font);
-        p->setPen(opt.palette.text().color());
+        p->setPen(selected ? opt.palette.link().color() : opt.palette.text().color());
         p->drawText(area, Qt::AlignLeft | Qt::AlignVCenter,
                     opt.fontMetrics.elidedText(index.data().toString(), Qt::ElideMiddle, area.width()));
         p->restore();
@@ -108,7 +110,7 @@ void HomeSearch::refresh() {
     };
     const bool settings = matches(QStringLiteral("settings"));
     const bool recent = matches(QStringLiteral("recent"));
-    const int height = qMax(36, fontMetrics().height()+14);
+    const int height = qMax(40, fontMetrics().height()+16);
     results_->clear();
     const auto add = [this,height](Kind kind, theme::Icon icon, const QString& label, const QString& hint,
                                    const QString& payload = {}, const QString& filter = {}) {

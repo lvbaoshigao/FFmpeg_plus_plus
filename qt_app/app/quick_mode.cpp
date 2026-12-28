@@ -265,7 +265,8 @@ std::optional<model::PipelineNode> createQuickConfigNode(T type, M media) {
     node.adoptGenericMediaType(media);
     if (!accepts(node, media)) return std::nullopt;
     for (const auto& field : widgets::NodeFormSchema::fields(node))
-        if (!node.params.contains(field.key)) node.params[field.key] = field.defaultValue;
+        if (!node.params.contains(field.key) && field.key != "target_w" && field.key != "target_h")
+            node.params[field.key] = field.defaultValue;
     return node;
 }
 std::vector<T> availableQuickNodeTypes(const QuickSequence& sequence) {

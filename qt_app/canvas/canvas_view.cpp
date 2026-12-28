@@ -353,6 +353,11 @@ void CanvasView::setGridVisible(bool visible) {
     gridVisible_ = visible;
     update();
 }
+void CanvasView::setGridStyle(GridStyle style) {
+    if (gridStyle_ == style) return;
+    gridStyle_ = style;
+    if (gridVisible_) update();
+}
 void CanvasView::setMiniMapVisible(bool visible) {
     if (miniMapVisible_ == visible) return;
     miniMapVisible_ = visible;

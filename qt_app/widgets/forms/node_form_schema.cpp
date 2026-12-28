@@ -5,6 +5,7 @@
 #include <QRegularExpression>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <set>
 
@@ -71,16 +72,26 @@ const std::map<T,Fields>& schemas() {
         s[T::imageCrop]=crop; s[T::videoCrop]=crop;
         s[T::videoCrop].insert(s[T::videoCrop].end(),{choice("crop_mode","裁剪方式","keep",{"keep","remove"}),num("frame_number","参考帧编号",0,0,100000000,true),text("regions","移除区域 (JSON)",J::array(),K::json)});
         s[T::imageRotate]={choice("rotate_mode","旋转模式","preset",{"preset","custom","random"}),num("angle","旋转角度",90,0,360),num("random_min","随机最小角度",0,0,360),num("random_max","随机最大角度",360,0,360)};
-        s[T::imageScale]={choice("scale_mode","缩放模式","factor",{"factor","random"}),num("scale_factor","固定倍率",1,0.1,10),num("random_min","随机最小倍率",0.5,0.1,10),num("random_max","随机最大倍率",2,0.1,10)};
+        s[T::imageScale]={choice("scale_mode","缩放模式","factor",{"factor","random","absolute"}),
+            when(num("scale_factor","固定倍率",1,0.1,10),"scale_mode",{"factor"}),
+            when(num("random_min","随机最小倍率",0.5,0.1,10),"scale_mode",{"random"}),
+            when(num("random_max","随机最大倍率",2,0.1,10),"scale_mode",{"random"})};
+        for (const auto key : {"target_w", "target_h"}) {
+            auto dimension = num(key, std::string_view(key)=="target_w" ? "目标宽度 (px)" : "目标高度 (px)",
+                                 0, 1, std::numeric_limits<int>::max(), true);
+            dimension.defaultValue = ""; // A blank axis preserves the aspect ratio.
+            s[T::imageScale].push_back(when(dimension,"scale_mode",{"absolute"}));
+        }
+        s[T::imageScale].push_back(when(choice("fit","适应方式","contain",{"contain","cover","fill","inside","outside"}),"scale_mode",{"absolute"}));
         s[T::imageBrightness]={choice("brightness_mode","亮度模式","value",{"value","range"}),num("brightness","亮度",0,-1,1),num("range_min","最小亮度",-0.5,-1,1),num("range_max","最大亮度",0.5,-1,1)};
         s[T::imageNoise]={choice("noise_mode","强度模式","value",{"value","random"}),num("noise_strength","噪点强度",10,0,100,true),choice("noise_type","噪点类型","u",{"u","t","p"}),num("random_min","随机最小强度",5,0,100,true),num("random_max","随机最大强度",50,0,100,true)};
         s[T::imageSharpen]={choice("sharpen_mode","锐化模式","value",{"value","random"}),num("sharpen_strength","锐化强度",1,0,5),num("random_min","随机最小强度",0.5,0,5),num("random_max","随机最大强度",3,0,5)};
         s[T::imageDenoise]={choice("denoise_method","降噪算法","nlmeans",{"nlmeans","hqdn3d"}),choice("denoise_mode","强度模式","value",{"value","random"}),num("denoise_strength","降噪强度",3,1,20),num("random_min","随机最小强度",1,1,20),num("random_max","随机最大强度",10,1,20)};
-        s[T::imageChannelExtract]={choice("channel","颜色通道","r",{"r","g","b"}),choice("extract_method","提取方式","colorize",{"colorize","gray"})};
+        s[T::imageChannelExtract]={choice("channel","颜色通道","r",{"r","g","b"}),choice("extract_method","提取方式","colorize",{"colorize","isolate"})};
         s[T::videoFilter]={text("presets","启用滤镜",J::array(),K::checklist),num("eq_brightness","亮度",0,-1,1),num("eq_contrast","对比度",1,0,4),num("eq_saturation","饱和度",1,0,3),num("eq_gamma","伽马",1,0.1,10),num("hue_degrees","色相角度",0,-180,180),num("vignette_angle","暗角强度",0.62831853,0,3.14159),num("denoise_strength","降噪强度",6,0,30),num("unsharp_amount","锐化强度",1,0,5)};
         s[T::videoFilter][0].options={"brightness","contrast","saturation","gamma","hue","vignette","denoise","sharpen","grayscale"};
         s[T::videoGeometry]={choice("scale_mode","缩放模式","none",{"none","width","height","percent"}),when(num("scale_width","目标宽度",1280,1,100000,true),"scale_mode",{"width"}),when(num("scale_height","目标高度",720,1,100000,true),"scale_mode",{"height"}),when(num("scale_percent","缩放百分比",100,1,400),"scale_mode",{"percent"}),choice("flip","翻转","none",{"none","hflip","vflip","both"}),choice("rotate","旋转","none",{"none","90","180","270"})};
-        s[T::videoOverlay]={text("overlay_path","水印图片路径","",K::file),choice("position","水印位置","bottom-right",{"top-left","top-right","bottom-left","bottom-right","center"}),num("opacity","透明度",1,0,1),num("margin","边缘间距 (px)",16,0,100000,true),num("overlay_scale","水印缩放 (%)",100,1,100)};
+        s[T::videoOverlay]={text("overlay_path","水印图片路径","",K::file),choice("position","水印位置","bottom-right",{"top-left","top-right","bottom-left","bottom-right","center"}),num("opacity","透明度",1,0,1),num("margin","边缘间距 (px)",16,0,500,true),num("overlay_scale","水印缩放 (%)",100,1,100)};
         s[T::audioFade]={num("fade_in","淡入时长 (秒)",2,0,60),num("fade_out","淡出时长 (秒)",2,0,60),num("fade_out_start","淡出开始 (秒)",0,0,86400),choice("curve","淡变曲线","tri",{"tri","qsin","exp","log","par","qua","cbr","squ"})};
         s[T::videoFade]={num("fade_in","淡入时长 (秒)",2,0,60),num("fade_out","淡出时长 (秒)",2,0,60),num("fade_out_start","淡出开始（0=自动）",0,0,86400)};
         s[T::imageAdjust]={num("saturation","饱和度",1,0,3),num("gamma","伽马",1,0.1,10),num("contrast","对比度",1,0,4)};
@@ -146,6 +157,9 @@ J NodeFormSchema::value(const model::PipelineNode& node,const FormField& field) 
     }
     const auto it=node.params.find(field.key);
     if (it == node.params.end()) return field.defaultValue;
+    if (node.type == T::imageChannelExtract && field.key == "extract_method" && *it == "gray") return "isolate";
+    if (node.type == T::imageCompress && field.key == "output_format" && *it == "jpeg") return "jpg";
+    if ((field.key == "target_w" || field.key == "target_h") && it->is_null()) return "";
     if (node.type == T::extractAudio && it->is_string()) {
         // Read older Qt documents without changing the graph or the frame node's range mode.
         if (field.key == "extract_mode" && *it == "range") return "clip";
@@ -159,6 +173,7 @@ QString jsonDisplayText(const J& value) {return value.is_string()?QString::fromS
 QString NodeFormSchema::validate(const FormField& f,const J& value) {
     const auto display=jsonDisplayText(value);
     if(f.required && (value.is_null() || display.trimmed().isEmpty()))return QStringLiteral("此项必填");
+    if ((f.key=="target_w" || f.key=="target_h") && value=="") return {};
     if(f.kind==K::number || f.kind==K::integer) {
         if(!value.is_number())return QStringLiteral("请输入有效数字");
         const auto n=value.get<double>();
@@ -181,6 +196,8 @@ QString NodeFormSchema::validateContext(const model::PipelineNode& node, const F
         return i==fields.end()?J():value(node,*i);
     };
     const auto v=value(node,field);
+    if (field.key=="scale_mode" && v=="absolute" && !get("target_w").is_number() && !get("target_h").is_number())
+        return QStringLiteral("请至少填写目标宽度或高度");
     if (field.key=="manual_order" && (node.type==T::concatMedia || node.type==T::imageToVideo) && get("order_mode")=="manual") {
         if (!v.is_string() || jsonDisplayText(v).trimmed().isEmpty()) return QStringLiteral("请输入编号（英文逗号分隔）");
         std::set<qint64> seen;

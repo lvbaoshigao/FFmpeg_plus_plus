@@ -88,6 +88,8 @@ public:
     explicit Delegate(QListWidget* view) : QStyledItemDelegate(view), view_(view) {}
     bool selecting = false;
     QString confirming;
+    Hit pressed = Hit::None;
+    QString pressedId;
     bool hasQueue = false;
     bool hasManualEditor = false;
     Layout layoutFor(const QRect& cell, const QModelIndex& index) const {
@@ -110,21 +112,23 @@ public:
         const bool checked = index.data(Qt::CheckStateRole).toInt() == Qt::Checked;
         const bool ready = index.data(project_media::stateRole).toString() == QStringLiteral("ready");
         const bool configured = index.data(configuredRole).toBool();
-        const bool confirm = !confirming.isEmpty() && index.data(idRole).toString() == confirming;
+        const auto id = index.data(idRole).toString();
+        const bool confirm = !confirming.isEmpty() && id == confirming;
         const auto cursor = view_->viewport()->mapFromGlobal(QCursor::pos());
         const auto hover = option.state.testFlag(QStyle::State_MouseOver);
         const auto active = hover ? layout.hit(cursor) : Hit::None;
         p->save();
         p->setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing | QPainter::SmoothPixmapTransform);
-        p->setPen(checked || focus ? QPen(accent, focus ? 1.5 : 1) : QPen(Qt::NoPen));
-        p->setBrush(hover ? palette.alternateBase() : palette.base());
-        p->drawRoundedRect(QRectF(card).adjusted(.5, .5, -.5, -.5), 12, 12);
-        if (checked) {
-            auto tint = palette.color(QPalette::Highlight);
-            tint.setAlpha(23);
+        const auto surface = QRectF(card).adjusted(1, 1, -1, -1);
+        p->setPen(focus ? QPen(accent, 1.5) : QPen(Qt::NoPen));
+        p->setBrush(palette.base());
+        p->drawRoundedRect(surface, 18, 18);
+        if (checked || hover) {
+            auto tint = accent;
+            tint.setAlpha((checked ? 32 : 0) + (hover ? 14 : 0));
             p->setPen(Qt::NoPen);
             p->setBrush(tint);
-            p->drawRoundedRect(QRectF(card).adjusted(1, 1, -1, -1), 11, 11);
+            p->drawRoundedRect(surface, 18, 18);
         }
         const auto thumbnailKey = index.data(thumbnailRole).toString();
         const auto* frame = frames_.object(thumbnailKey);
@@ -178,30 +182,41 @@ public:
             p->drawText(layout.configure, Qt::AlignLeft | Qt::AlignVCenter,
                         projectMediaText(checked ? QStringLiteral("已选择") : QStringLiteral("选择")));
         } else {
-            const auto glyph = [&](const QRect& bounds, theme::Icon icon, bool over, bool enabled, bool primary = false) {
+            const auto feedback = [&](const QRect& bounds, Hit action, bool primary = false) {
                 p->setPen(Qt::NoPen);
-                if (over || primary) {
-                    p->setBrush(primary ? palette.highlight() : palette.alternateBase());
-                    p->drawRoundedRect(bounds, 8, 8);
+                if (primary) {
+                    p->setBrush(palette.highlight());
+                    p->drawRoundedRect(bounds, 16, 16);
                 }
+                const bool removing = action == Hit::Remove;
+                if (active != action && !(removing && confirm)) return;
+                auto color = primary ? palette.highlightedText().color() : removing ? danger : accent;
+                color.setAlpha(pressed == action && id == pressedId ? 52 : 28);
+                p->setBrush(color);
+                p->drawRoundedRect(bounds, 16, 16);
+            };
+            const auto glyph = [&](const QRect& bounds, theme::Icon icon, Hit action, bool enabled, bool primary = false) {
+                if (enabled) feedback(bounds, action, primary);
                 const auto image = primary ? theme::primaryIcon(icon) : theme::icon(icon);
                 const QRect rect(bounds.center() - QPoint(9, 9), QSize(20, 20));
                 image.paint(p, rect, Qt::AlignCenter, enabled ? QIcon::Normal : QIcon::Disabled);
             };
-            glyph(layout.remove, confirm ? Check : Trash, active == Hit::Remove || confirm, true);
-            glyph(layout.more, More, active == Hit::More, true);
-            glyph(layout.play, Play, active == Hit::Play, ready && hasQueue, ready && configured && hasQueue);
+            glyph(layout.remove, confirm ? Check : Trash, Hit::Remove, true);
+            glyph(layout.more, More, Hit::More, true);
+            glyph(layout.play, Play, Hit::Play, ready && hasQueue, ready && configured && hasQueue);
             if (ready || confirm) {
+                feedback(layout.configure, Hit::Configure);
                 p->setPen(confirm ? danger : active == Hit::Configure ? accent : muted);
-                elide(layout.configure, projectMediaText(confirm ? QStringLiteral("再次点击确认移除") :
+                elide(layout.configure.adjusted(6, 0, -6, 0), projectMediaText(confirm ? QStringLiteral("再次点击确认移除") :
                     configured ? QStringLiteral("编辑节点") : layout.edit.isValid() ? QStringLiteral("节点文件…") :
                     QStringLiteral("应用节点文件…")), Qt::ElideRight);
                 if (layout.edit.isValid()) {
+                    feedback(layout.edit, Hit::Edit);
                     const auto center = layout.edit.topLeft() + QPoint(-6, 16);
                     p->setPen(palette.color(QPalette::Mid));
                     p->drawLine(center - QPoint(0, 6), center + QPoint(0, 6));
                     p->setPen(active == Hit::Edit ? accent : muted);
-                    elide(layout.edit, applicationLanguage() == QStringLiteral("en") ? QStringLiteral("Edit") :
+                    elide(layout.edit.adjusted(6, 0, -6, 0), applicationLanguage() == QStringLiteral("en") ? QStringLiteral("Edit") :
                           QStringLiteral("手动编辑"), Qt::ElideRight);
                 }
             }
@@ -248,15 +263,20 @@ protected:
         QListWidget::resizeEvent(e);
         updateCellSize();
     }
+    void changeEvent(QEvent* e) override {
+        QListWidget::changeEvent(e);
+        if (e->type() == QEvent::StyleChange || e->type() == QEvent::FontChange) updateCellSize();
+    }
     void mousePressEvent(QMouseEvent* event) override {
         const auto point = event->position().toPoint();
         const auto index = indexAt(point);
-        pressed_ = Hit::None;
+        cards->pressed = Hit::None;
         if (event->button() == Qt::LeftButton && index.isValid() && !cards->selecting) {
-            pressed_ = cards->layoutFor(visualRect(index), index).hit(point);
-            if (pressed_ != Hit::None) {
-                pressedId_ = index.data(idRole).toString();
+            cards->pressed = cards->layoutFor(visualRect(index), index).hit(point);
+            if (cards->pressed != Hit::None) {
+                cards->pressedId = index.data(idRole).toString();
                 setCurrentIndex(index);
+                viewport()->update(visualRect(index));
                 return;
             }
         }
@@ -270,13 +290,14 @@ protected:
         else QListWidget::mouseDoubleClickEvent(event);
     }
     void mouseReleaseEvent(QMouseEvent* event) override {
-        const auto hit = std::exchange(pressed_, Hit::None);
+        const auto hit = std::exchange(cards->pressed, Hit::None);
         if (hit == Hit::None) { QListWidget::mouseReleaseEvent(event); return; }
+        viewport()->update(visualRect(currentIndex()));
         const auto point = event->position().toPoint();
         const auto index = indexAt(point);
-        if (event->button() == Qt::LeftButton && index.isValid() && index.data(idRole).toString() == pressedId_ &&
+        if (event->button() == Qt::LeftButton && index.isValid() && index.data(idRole).toString() == cards->pressedId &&
             hit == cards->layoutFor(visualRect(index), index).hit(point) && onAction) {
-            onAction(pressedId_, hit, event->globalPosition().toPoint());
+            onAction(cards->pressedId, hit, event->globalPosition().toPoint());
         }
     }
     void mouseMoveEvent(QMouseEvent* event) override {
@@ -285,7 +306,7 @@ protected:
         if (index.isValid()) viewport()->update(visualRect(index));
         viewport()->setCursor(index.isValid() && (cards->selecting || cards->layoutFor(visualRect(index), index).hit(point) != Hit::None)
                               ? Qt::PointingHandCursor : Qt::ArrowCursor);
-        if (pressed_ == Hit::None) QListWidget::mouseMoveEvent(event);
+        if (cards->pressed == Hit::None) QListWidget::mouseMoveEvent(event);
     }
     void contextMenuEvent(QContextMenuEvent* event) override {
         if (cards->selecting || !onAction) return;
@@ -318,15 +339,17 @@ protected:
     }
 private:
     void updateCellSize() {
-        // IconMode reserves the style's scroll bar extent even if a custom
-        // scrollbar is narrower. It also wraps a cell on the exact right edge.
-        const int extent = style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, this);
+        // IconMode asks for the scrollbar's styled extent, including its margins,
+        // before it knows if the scrollbar will be visible. Match that reservation.
+        const auto* bar = verticalScrollBar();
+        const bool reserve = verticalScrollBarPolicy() == Qt::ScrollBarAsNeeded &&
+            !style()->pixelMetric(QStyle::PM_ScrollView_ScrollBarOverlap, nullptr, bar);
+        const int extent = reserve ? style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, bar) : 0;
+        // A cell exactly on the right edge wraps to the next row.
         const int width = std::max(1, std::min(viewport()->width(), maximumViewportSize().width() - extent) - 1);
         const int columns = std::max(1, width / std::max(286, fontMetrics().height() * 14));
         const QSize size(width / columns, std::max(118, fontMetrics().height() * 2 + 80));
         if (size != gridSize()) setGridSize(size);
     }
-    Hit pressed_ = Hit::None;
-    QString pressedId_;
 };
 } // namespace media_cards

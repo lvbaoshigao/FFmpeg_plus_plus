@@ -38,7 +38,7 @@ enum class TaskStatus { pending, running, cancelling, completed, failed, cancell
 [[nodiscard]] QString taskStatusText(TaskStatus);
 
 struct TaskStep {
-    QString action; // Native action, _file_copy, or _ffmpeg (separate argv, never a shell).
+    QString action; // Native action, _file_copy, _image_filter, or _ffmpeg (separate argv, never a shell).
     model::Json params = model::Json::object();
     QString nodeId;
 };

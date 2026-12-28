@@ -47,6 +47,7 @@ public:
     static constexpr auto nodeMimeType = "application/x-ffmpegpp-node";
     static constexpr double gridStep = 40.0;
     static constexpr double majorGridStep = 160.0;
+    enum class GridStyle { lines, dots };
     enum class GateStandard { ansi, iec };
     explicit CanvasView(QWidget* parent = nullptr);
     void setGraph(const model::PipelineGraph& graph);
@@ -85,6 +86,8 @@ public:
     [[nodiscard]] theme::Mode backgroundMode() const { return backgroundMode_; }
     void setGridVisible(bool visible);
     [[nodiscard]] bool gridVisible() const { return gridVisible_; }
+    void setGridStyle(GridStyle style);
+    [[nodiscard]] GridStyle gridStyle() const { return gridStyle_; }
     void setMiniMapVisible(bool visible);
     [[nodiscard]] bool miniMapVisible() const { return miniMapVisible_; }
     void setLogicVisible(bool visible);
@@ -182,7 +185,7 @@ private:
     void updateWire(QPointF end);
     void finishGesture(bool commit);
     void navigateMiniMap(QPointF point);
-    void paintGrid(QPainter& painter) const;
+    void paintGrid(QPainter& painter, QRectF dirty) const;
     void paintMiniMap(QPainter& painter) const;
     void paintEmptyState(QPainter& painter) const;
     void paintGateSymbol(QPainter& painter, const Node& node, QRectF area) const;
@@ -218,6 +221,7 @@ private:
     QFont titleFont_;
     QFont badgeFont_;
     theme::Mode backgroundMode_ = theme::Mode::gray;
+    GridStyle gridStyle_ = GridStyle::lines;
     bool gridVisible_ = true;
     bool miniMapVisible_ = true;
     bool logicVisible_ = true;

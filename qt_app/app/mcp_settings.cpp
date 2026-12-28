@@ -971,6 +971,7 @@ Json McpService::queueSnapshot(const QString& id) const {
             case TaskStatus::completed: return "completed";
             case TaskStatus::failed: return "failed";
             case TaskStatus::cancelled: return "cancelled";
+            case TaskStatus::uncertain: return "uncertain";
             }
             return "unknown";
         }();

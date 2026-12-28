@@ -37,15 +37,45 @@ void paintMediaGlyph(QPainter& painter, QPointF origin, std::optional<model::Med
 }
 } // namespace
 
-void CanvasView::paintGrid(QPainter& painter) const {
+void CanvasView::paintGrid(QPainter& painter, QRectF dirty) const {
     painter.save();
     painter.resetTransform();
-    painter.setRenderHint(QPainter::Antialiasing, false);
+    const bool dots = gridStyle_ == GridStyle::dots;
+    painter.setRenderHint(QPainter::Antialiasing, dots);
+    const auto& bg = style::background(backgroundMode_);
+    dirty.adjust(-2, -2, 2, 2);
     // Screen-space remainders keep the work bounded by viewport size even after
     // very large pans, where adding gridStep to a world double can stop advancing.
     // Fixed batches avoid per-frame heap allocation and per-line pen changes.
     const auto layer = [&](double worldStep, const QColor& color) {
         const double step = worldStep * zoom();
+        const auto first = [step](double offset, double edge) {
+            const double origin = std::fmod(offset, step);
+            return origin + std::ceil((edge - origin) / step) * step;
+        };
+        const double left = first(viewport_.offset.x(), dirty.left());
+        const double top = first(viewport_.offset.y(), dirty.top());
+        if (dots) {
+            // Dots occupy less area than lines. Use a stronger tint, with a
+            // fixed screen diameter so zoom never turns them into blocks.
+            const bool major = worldStep == majorGridStep;
+            auto tint = bg.secondary;
+            tint.setAlpha(major ? 115 : 70);
+            painter.setPen(QPen(tint, major ? 3.6 : 2.4, Qt::SolidLine, Qt::RoundCap));
+            std::array<QPointF, 256> points;
+            int count = 0;
+            for (double y = top; y <= dirty.bottom(); y += step) {
+                for (double x = left; x <= dirty.right(); x += step) {
+                    points[static_cast<std::size_t>(count++)] = {x, y};
+                    if (count == static_cast<int>(points.size())) {
+                        painter.drawPoints(points.data(), count);
+                        count = 0;
+                    }
+                }
+            }
+            if (count) painter.drawPoints(points.data(), count);
+            return;
+        }
         std::array<QLineF, 256> lines;
         int count = 0;
         const auto append = [&](QLineF line) {
@@ -55,18 +85,13 @@ void CanvasView::paintGrid(QPainter& painter) const {
                 count = 0;
             }
         };
-        const auto first = [step](double offset) {
-            const double remainder = std::fmod(offset, step);
-            return remainder < 0 ? remainder + step : remainder;
-        };
         painter.setPen(QPen(color, 0));
-        for (double x = first(viewport_.offset.x()); x <= width(); x += step)
-            append({QPointF(x, 0), QPointF(x, height())});
-        for (double y = first(viewport_.offset.y()); y <= height(); y += step)
-            append({QPointF(0, y), QPointF(width(), y)});
+        for (double x = left; x <= dirty.right(); x += step)
+            append({QPointF(x, dirty.top()), QPointF(x, dirty.bottom())});
+        for (double y = top; y <= dirty.bottom(); y += step)
+            append({QPointF(dirty.left(), y), QPointF(dirty.right(), y)});
         if (count) painter.drawLines(lines.data(), count);
     };
-    const auto& bg = style::background(backgroundMode_);
     layer(gridStep, bg.gridMinor);
     layer(majorGridStep, bg.gridMajor);
     painter.restore();
@@ -78,8 +103,8 @@ void CanvasView::paintEvent(QPaintEvent* event) {
     painter.translate(viewport_.offset);
     painter.scale(zoom(), zoom());
     painter.setRenderHint(QPainter::Antialiasing);
-    if (gridVisible_) paintGrid(painter);
     const auto dirty = QRectF(event->rect());
+    if (gridVisible_) paintGrid(painter, dirty);
     const auto margin = 12 / zoom();
     auto visible = QRectF(viewportToWorld(dirty.topLeft()), viewportToWorld(dirty.bottomRight()))
                        .adjusted(-margin, -margin, margin, margin);
@@ -308,10 +333,10 @@ void CanvasView::paintEmptyState(QPainter& painter) const {
         return;
     }
     const QRectF icon(center + QPointF(-22, -84), QSizeF(44, 44));
-    painter.setPen(QPen(style::outline, 1));
-    painter.setBrush(style::surface);
-    painter.drawRoundedRect(icon, 12, 12);
-    painter.setPen(QPen(style::muted, 1.5));
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(palette().alternateBase());
+    painter.drawRoundedRect(icon, 15, 15);
+    painter.setPen(QPen(palette().color(QPalette::Link), 1.5, Qt::SolidLine, Qt::RoundCap));
     painter.drawRoundedRect(icon.adjusted(12, 13, -12, -13), 3, 3);
     painter.drawLine(icon.topLeft() + QPointF(8, 22), icon.topLeft() + QPointF(12, 22));
     painter.drawLine(icon.topRight() + QPointF(-12, 22), icon.topRight() + QPointF(-8, 22));
@@ -327,24 +352,32 @@ void CanvasView::paintEmptyState(QPainter& painter) const {
 void CanvasView::paintMiniMap(QPainter& painter) const {
     const auto area = miniMapRect();
     const auto projection = miniMapProjection();
+    // The grid and media ports have independent contrast requirements. The
+    // floating navigator belongs to the workspace and uses its live palette.
+    const auto colors = palette();
+    const auto focus = colors.color(QPalette::Link);
+    const bool light = colors.color(QPalette::AlternateBase).lightnessF() > .5;
     painter.save();
-    painter.setPen(QPen(style::outline, 1));
-    painter.setBrush(style::surface);
-    painter.drawRoundedRect(area, 6, 6);
-    painter.setClipRect(area.adjusted(1, 1, -1, -1));
+    QPainterPath surface;
+    surface.addRoundedRect(area, 16, 16);
+    painter.fillPath(surface, colors.alternateBase());
+    painter.setClipPath(surface, Qt::IntersectClip);
     for (const auto& block : blocks_) {
-        painter.setPen(style::logicAccent(backgroundMode_));
+        painter.setPen(focus);
         painter.setBrush(Qt::NoBrush);
         painter.drawRect(projection.toMini(block.rect.translated(blockDelta(block))));
     }
     painter.setPen(Qt::NoPen);
     for (const auto& node : nodes_) {
         if (!nodeVisible(node)) continue;
-        painter.setBrush(selection_.contains(node.id) ? style::foreground : node.color);
+        painter.setBrush(selection_.contains(node.id) ? colors.color(QPalette::Text)
+                                                      : light ? node.color.darker(155) : node.color);
         painter.drawRect(projection.toMini(node.rect.translated(nodeDelta(node))));
     }
-    painter.setPen(QPen(style::accent(backgroundMode_), 1));
-    painter.setBrush(style::accentWithAlpha(backgroundMode_, 30));
+    painter.setPen(QPen(focus, 1.5));
+    auto tint = focus;
+    tint.setAlpha(28);
+    painter.setBrush(tint);
     painter.drawRect(projection.toMini(visibleWorldRect()));
     painter.restore();
 }

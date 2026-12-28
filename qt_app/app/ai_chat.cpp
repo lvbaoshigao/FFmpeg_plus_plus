@@ -1,4 +1,5 @@
 #include "ai_chat.h"
+#include "combo_row.h"
 #include "ai_provider_store.h"
 #include "editor_workspace.h"
 #include "general_settings.h"
@@ -13,7 +14,6 @@
 #include <QDockWidget>
 #include <QDynamicPropertyChangeEvent>
 #include <QElapsedTimer>
-#include <QFormLayout>
 #include <QFrame>
 #include <QFutureWatcher>
 #include <QGroupBox>
@@ -337,7 +337,7 @@ ChatPanel::ChatPanel(EditorWorkspace* editor, QWidget* parent, QNetworkAccessMan
     question_ = new QWidget(this); question_->setObjectName(QStringLiteral("ai_chat_question")); auto* ql = new QVBoxLayout(question_); ql->setContentsMargins(0, 0, 0, 0);
     questionText_ = label({}, question_, "ai_chat_question_text"); questionText_->setProperty(general_settings::translationDataProperty, true); answers_ = new QComboBox(question_); answers_->setObjectName(QStringLiteral("ai_chat_question_options")); answers_->setProperty(general_settings::translationDataProperty, true);
     answer_ = new QLineEdit(question_); answer_->setObjectName(QStringLiteral("ai_chat_answer")); answer_->setMaxLength(4096); answer_->setPlaceholderText(QStringLiteral("输入回答"));
-    answerButton_ = new QPushButton(QStringLiteral("提交回答"), question_); answerButton_->setObjectName(QStringLiteral("ai_chat_answer_send")); ql->addWidget(questionText_); ql->addWidget(answers_); ql->addWidget(answer_); ql->addWidget(answerButton_); question_->hide(); layout->addWidget(question_);
+    answerButton_ = new QPushButton(QStringLiteral("提交回答"), question_); answerButton_->setObjectName(QStringLiteral("ai_chat_answer_send")); ql->addLayout(theme::comboRow(answers_, questionText_)); ql->addWidget(answer_); ql->addWidget(answerButton_); question_->hide(); layout->addWidget(question_);
     input_ = new Composer(this); input_->setObjectName(QStringLiteral("ai_chat_input")); input_->setAccessibleName(QStringLiteral("发送给 AI 的消息"));
     input_->setPlaceholderText(QStringLiteral("输入消息；Ctrl+Enter 发送，Enter 换行")); input_->setMaximumHeight(150); layout->addWidget(input_);
     auto* actions = new QHBoxLayout; send_ = new QPushButton(QStringLiteral("发送"), this); send_->setObjectName(QStringLiteral("ai_chat_send"));
@@ -1032,9 +1032,10 @@ public:
         check("write_access", QStringLiteral("允许修改图"), b.write, pl);
         check("auto_execute", QStringLiteral("允许自动执行工具"), b.automatic, pl);
         check("allow_ask", QStringLiteral("允许 AI 提问"), b.ask, pl);
-        auto* form = new QFormLayout; form->setRowWrapPolicy(QFormLayout::WrapAllRows); form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-        approval_ = new QComboBox(content); approval_->setObjectName(QStringLiteral("ai_approve_mode")); approval_->setProperty(general_settings::translationItemsProperty, true); approval_->addItem(QStringLiteral("每次询问"), "ask"); approval_->addItem(QStringLiteral("自动批准"), "auto"); approval_->setCurrentIndex(approval_->findData(b.approval)); form->addRow(QStringLiteral("批准模式"), approval_);
-        mode_ = new QComboBox(content); mode_->setObjectName(QStringLiteral("ai_graph_mode")); mode_->setProperty(general_settings::translationItemsProperty, true); mode_->addItem(QStringLiteral("重新生成图"), "redo"); mode_->addItem(QStringLiteral("按 ID 合并图"), "modify"); mode_->setCurrentIndex(mode_->findData(b.mode)); form->addRow(QStringLiteral("图应用方式"), mode_); pl->addLayout(form);
+        approval_ = new QComboBox(content); approval_->setObjectName(QStringLiteral("ai_approve_mode")); approval_->setProperty(general_settings::translationItemsProperty, true); approval_->addItem(QStringLiteral("每次询问"), "ask"); approval_->addItem(QStringLiteral("自动批准"), "auto"); approval_->setCurrentIndex(approval_->findData(b.approval));
+        pl->addLayout(theme::comboRow(approval_, QStringLiteral("批准模式")));
+        mode_ = new QComboBox(content); mode_->setObjectName(QStringLiteral("ai_graph_mode")); mode_->setProperty(general_settings::translationItemsProperty, true); mode_->addItem(QStringLiteral("重新生成图"), "redo"); mode_->addItem(QStringLiteral("按 ID 合并图"), "modify"); mode_->setCurrentIndex(mode_->findData(b.mode));
+        pl->addLayout(theme::comboRow(mode_, QStringLiteral("图应用方式")));
         pl->addWidget(label(QStringLiteral("自动批准需要同时启用自动执行。读取与写入各自需要权限。每次询问模式下，以下已授权操作可以免于重复确认。"), content, "ai_approval_explanation"));
         const QList<QPair<QString, QString>> skip{{"get_graph", QStringLiteral("读取完整图")}, {"list_nodes", QStringLiteral("读取节点")}, {"list_connections", QStringLiteral("读取连线")}, {"get_node_types", QStringLiteral("读取节点类型")}, {"get_graph_stats", QStringLiteral("读取图统计")}, {"save", QStringLiteral("保存")}, {"undo_redo", QStringLiteral("撤销与重做")}, {"error_check", QStringLiteral("错误检查")}, {"clear_all", QStringLiteral("清空图")}, {"tools", QStringLiteral("其余图工具与提问")}};
         for (const auto& [key, text] : skip) {

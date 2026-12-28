@@ -1,4 +1,5 @@
 #include "update_settings.h"
+#include "combo_row.h"
 #include "general_settings.h"
 
 #include <QCheckBox>
@@ -609,7 +610,7 @@ void showRelease(QWidget* parent, const Result& result) {
     choices->setMinimumContentsLength(8);
     for (const auto& download : result.downloads) choices->addItem(download.name, download.url);
     choices->setVisible(!result.downloads.isEmpty());
-    layout->addWidget(choices);
+    if (!result.downloads.isEmpty()) layout->addLayout(theme::comboRow(choices, choices->accessibleName()));
     auto* urlLabel = label({}, dialog, QStringLiteral("update_download_url"), true);
     urlLabel->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     const auto updateUrl = [choices, urlLabel] { urlLabel->setText(choices->currentData().toUrl().toDisplayString()); };
@@ -656,7 +657,6 @@ public:
         layout->addWidget(label(text("查看上游 Flutter 版的发行信息和下载链接。Qt 迁移版使用独立构建；本页不会下载或运行安装程序。"),
             this, QStringLiteral("update_scope"), true));
         auto* sourceLabel = label(text("检查更新来源"), this, QStringLiteral("update_source_label"));
-        layout->addWidget(sourceLabel);
         source_ = new QComboBox(this);
         source_->setObjectName(QStringLiteral("settings_update_source"));
         source_->setProperty(general_settings::translationItemsProperty, true);
@@ -664,8 +664,7 @@ public:
         source_->addItem(text("自动选择"), QStringLiteral("automatic"));
         source_->addItem(QStringLiteral("GitHub"), QStringLiteral("github"));
         source_->addItem(text("蓝奏云"), QStringLiteral("lanzou"));
-        sourceLabel->setBuddy(source_);
-        layout->addWidget(source_);
+        layout->addLayout(theme::comboRow(source_, sourceLabel));
         layout->addWidget(label(text("自动模式按语言优先选择来源，失败时尝试另一来源。指定来源保持不变；蓝奏云仅显示匹配版本的 GitHub 更新日志。"),
             this, QStringLiteral("update_source_help"), true));
         beta_ = new QCheckBox(text("接收 Beta 更新"), this);

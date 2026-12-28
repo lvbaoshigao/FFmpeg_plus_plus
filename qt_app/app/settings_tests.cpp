@@ -25,6 +25,7 @@
 #include <QIcon>
 #include <QInputMethodEvent>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
@@ -41,6 +42,7 @@
 #include <QTcpSocket>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QScreen>
 #include <QTimer>
 #include <QUuid>
 #include <QSettings>
@@ -48,6 +50,7 @@
 #include <QApplication>
 #include <QDataStream>
 #include <QColor>
+#include <QColorDialog>
 #include <QPalette>
 #include <QScopeGuard>
 #include <QStandardPaths>
@@ -242,15 +245,16 @@ extensions::MarketPreferences prepareMarketplace(QSettings& settings, FixtureNet
     return prefs;
 }
 
-void capture(QWidget& window, const QString& name, QMenu* popup = nullptr) {
-    const QString base = qEnvironmentVariable("FFMPEGPP_RESUME_ARTIFACTS");
-    if (base.isEmpty()) return;
-    const auto directory = QDir(base).filePath("settings");
+void capture(QWidget& window, const QString& name, QWidget* popup = nullptr, QString directory = {}) {
+    if (directory.isEmpty()) {
+        const QString base = qEnvironmentVariable("FFMPEGPP_RESUME_ARTIFACTS");
+        if (base.isEmpty()) return;
+        directory = QDir(base).filePath("settings");
+    }
     QVERIFY(QDir().mkpath(directory));
     auto image = window.grab();
     if (popup) {
-        // QMenu has a separate native window. Include that live surface at its
-        // actual position, even with the offscreen Qt platform plugin.
+        // Menus and combo lists have their own native windows, even offscreen.
         QVERIFY(popup->isVisible());
         QPainter painter(&image);
         painter.drawPixmap(window.mapFromGlobal(popup->mapToGlobal(QPoint())), popup->grab());
@@ -497,14 +501,23 @@ private slots:
         QVERIFY(jade != before);
         auto* source = preferences->findChild<QComboBox*>("settings_monet_source");
         QVERIFY(source && source->currentData().toString() == "custom");
+        auto* modes = preferences->findChild<QComboBox*>("settings_interface_theme");
+        QVERIFY(modes);
+        const auto modePreview = [modes] {
+            return modes->itemIcon(modes->currentIndex()).pixmap(modes->iconSize()).toImage();
+        };
+        const auto jadePreview = modePreview();
+        QVERIFY(!jadePreview.isNull());
         QCoreApplication::processEvents();
         capture(*preferences, "settings-jade");
         source->setCurrentIndex(source->findData("violet"));
         QVERIFY(!savedSeeds().enabled && savedSeeds().primary.isValid());
         QCOMPARE(qApp->palette().color(QPalette::Accent), monetPalette(Mode::light, savedSeeds()).accent);
         QVERIFY(qApp->palette().color(QPalette::Accent) != jade);
+        QVERIFY(modePreview() != jadePreview);
         source->setCurrentIndex(source->findData("custom"));
         QCOMPARE(qApp->palette().color(QPalette::Accent), jade);
+        QCOMPARE(modePreview(), jadePreview);
         reset->click();
         QVERIFY(!settings.contains(sourceKey) && !settings.contains(useColorsKey));
         QVERIFY(!settings.contains(primaryKey) && !settings.contains(secondaryKey));
@@ -523,6 +536,9 @@ private slots:
         settings.setValue(primaryKey, "#006a61");
         settings.setValue(secondaryKey, "#a2e8d3");
         settings.setValue(useColorsKey, false);
+        settings.setValue(duotoneEnabledKey, true);
+        settings.setValue(duotonePrimaryKey, "#7647ae");
+        settings.setValue(duotoneSecondaryKey, "#008675");
         QVERIFY(setPluginsEnabledPreference(true));
         MainWindow window;
         window.show();
@@ -550,9 +566,13 @@ private slots:
             });
             themes->click();
             QCOMPARE(savedMode(), Mode::light);
-            QCOMPARE(savedSeeds().primary, QColor(index == 0 ? "#006a61" : "#123456"));
-            QCOMPARE(savedSeeds().secondary, index < 2 ? QColor("#a2e8d3") : QColor{});
-            QCOMPARE(savedSeeds().enabled, index == 1 || index == 2);
+            QCOMPARE(pluginSeeds().primary, QColor(index == 0 ? "#006a61" : "#123456"));
+            QCOMPARE(pluginSeeds().secondary, index < 2 ? QColor("#a2e8d3") : QColor{});
+            QCOMPARE(pluginSeeds().enabled, index == 1 || index == 2);
+            QCOMPARE(duotoneSeeds().primary, QColor("#7647ae"));
+            QCOMPARE(duotoneSeeds().secondary, QColor("#008675"));
+            QVERIFY(savedSeeds() == (index == 0 ? duotoneSeeds() : pluginSeeds()));
+            QCOMPARE(qApp->palette().color(QPalette::Accent), monetPalette(Mode::light, savedSeeds()).accent);
             ++index;
         }
     }
@@ -1369,6 +1389,218 @@ private slots:
         toggle->click();
         QVERIFY(sidebar->isAncestorOf(search));
     }
+    void settingsSelectorRowsStayHorizontal() {
+        MainWindow window;
+        window.show();
+        window.openSettingsWindow(QStringLiteral("general"));
+        auto* settings = window.findChild<QMainWindow*>("settings_window");
+        QVERIFY(settings);
+        auto* section = settings->findChild<QComboBox*>("settings_section");
+        QVERIFY(section);
+        const auto screen = settings->screen()->availableGeometry();
+        settings->move(screen.topLeft());
+        const QList<QPair<QString, QStringList>> groups{
+            {"general", {"settings_monet_source", "settings_interface_theme", "settings_language_menu", "settings_plugin_language_menu"}},
+            {"editor", {"settings_edit_mode", "settings_canvas_background", "settings_grid_style", "settings_canvas_pan_button", "settings_element_layout", "settings_gate_standard", "settings_autosave_interval"}},
+            {"shortcuts", {"shortcut_scope"}}, {"updates", {"settings_update_source"}}, {"extensions", {"extensionSource"}},
+            {"ai", {"ai_provider_preset", "ai_protocol", "ai_model", "ai_approve_mode", "ai_graph_mode"}}
+        };
+        for (const int width : {qMin(760, screen.width()), 800, 1000}) {
+            settings->resize(width, 640);
+            for (const auto& [name, fields] : groups) {
+                section->setCurrentIndex(section->findData(name));
+                QCoreApplication::processEvents();
+                for (const auto& field : fields) {
+                    auto* combo = settings->findChild<QComboBox*>(field);
+                    QVERIFY2(combo && combo->isVisible(), qPrintable(field));
+                    QLabel* label = nullptr;
+                    for (auto* candidate : combo->parentWidget()->findChildren<QLabel*>(QString(), Qt::FindDirectChildrenOnly))
+                        if (candidate->buddy() == combo) label = candidate;
+                    QVERIFY2(label && !label->text().isEmpty(), qPrintable(field));
+                    QVERIFY2(label->geometry().right() < combo->x(), qPrintable(field));
+                    QVERIFY2(label->geometry().contains(label->x(), combo->geometry().center().y()), qPrintable(field));
+                    QVERIFY2(combo->parentWidget()->rect().contains(combo->geometry()), qPrintable(field));
+                    QVERIFY2(combo->width() <= 264, qPrintable(field));
+                    if (name == "general") {
+                        auto* parent = combo->parentWidget();
+                        QTRY_COMPARE(combo->geometry().right(), parent->rect().right() - parent->layout()->contentsMargins().right());
+                        QVERIFY2(combo->width() >= 144 && combo->width() <= 184, qPrintable(field));
+                    }
+                    if (field == "settings_monet_source" && width <= screen.width()) {
+                        QTest::mouseClick(combo, Qt::LeftButton);
+                        auto* popup = combo->view()->window();
+                        QTRY_VERIFY(popup->isVisible());
+                        QCOMPARE(popup->x(), combo->mapToGlobal(QPoint()).x());
+                        QCOMPARE(popup->width(), combo->width());
+                        combo->hidePopup();
+                    }
+                }
+            }
+        }
+    }
+    void customMonetColors() {
+        using namespace ffmpegpp::theme;
+        const auto restore = qScopeGuard([] { QSettings().clear(); applyDark(*qApp); });
+        const auto directory = qEnvironmentVariable("FFPP_THEME_PREVIEWS");
+        QSettings settings;
+        for (const auto& query : {QStringLiteral("自定义双色"), QStringLiteral("颜色选择器"),
+                                  QStringLiteral("primary color"), QStringLiteral("secondary color"), QStringLiteral("hex")}) {
+            const auto hits = searchSettingsPanels(query);
+            QVERIFY(!hits.isEmpty());
+            QCOMPARE(hits.first().panelId, QStringLiteral("settings_appearance_panel"));
+        }
+        const QColor purple("#7946ad"), orange("#cd6700");
+        {
+            MainWindow window;
+            window.show();
+            window.openSettingsWindow(QStringLiteral("general"));
+            auto* page = window.findChild<QMainWindow*>("settings_window");
+            QVERIFY(page);
+            auto* source = page->findChild<QComboBox*>("settings_monet_source");
+            auto* primary = page->findChild<QPushButton*>("settings_monet_primary");
+            auto* secondary = page->findChild<QPushButton*>("settings_monet_secondary");
+            QVERIFY(source && primary && secondary && !primary->isVisible() && !secondary->isVisible());
+            source->setCurrentIndex(source->findData("duotone"));
+            QCOMPARE(source->findData("custom"), -1);
+            QCOMPARE(primary->text(), QStringLiteral("#1A73E8"));
+            QCOMPARE(secondary->text(), QStringLiteral("#008675"));
+            QVERIFY(primary->isVisible() && secondary->isVisible());
+            QVERIFY(!primary->icon().isNull() && !secondary->icon().isNull());
+            const auto pick = [&](QPushButton* button, const QColor& color, bool accept) {
+                const auto prior = savedSeeds();
+                auto preview = prior;
+                (button == primary ? preview.primary : preview.secondary) = color;
+                const auto before = monetPalette(savedMode(), prior);
+                const auto after = monetPalette(savedMode(), preview);
+                QTimer::singleShot(0, page, [&] {
+                    auto* dialog = qobject_cast<QColorDialog*>(QApplication::activeModalWidget());
+                    QVERIFY(dialog);
+                    const auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+                    QCOMPARE(dialog->windowTitle(), button->accessibleName());
+                    QCOMPARE(dialog->currentColor(), button == primary ? prior.primary : prior.secondary);
+                    dialog->setCurrentColor(color);
+                    QTRY_COMPARE(button->text(), color.name().toUpper());
+                    QCOMPARE(qApp->palette().color(QPalette::Link), after.focus);
+                    QCOMPARE(qApp->palette().color(QPalette::LinkVisited), after.supporting);
+                    QCOMPARE(qApp->palette().color(QPalette::Window), before.page);
+                    QVERIFY(savedSeeds() == prior);
+                    if (accept) dialog->accept();
+                    else QTest::keyClick(dialog, Qt::Key_Escape);
+                });
+                button->click();
+                QVERIFY(savedSeeds() == (accept ? preview : prior));
+                const auto result = accept ? after : before;
+                QCOMPARE(qApp->palette().color(QPalette::Accent), result.accent);
+                QCOMPARE(qApp->palette().color(QPalette::LinkVisited), result.supporting);
+                QCOMPARE(primary->text(), savedSeeds().primary.name().toUpper());
+                QCOMPARE(secondary->text(), savedSeeds().secondary.name().toUpper());
+                if (button == primary) QVERIFY(before.focus != after.focus && before.selection == after.selection);
+                else QVERIFY(before.focus == after.focus && before.selection != after.selection);
+            };
+            pick(primary, purple, false);
+            pick(primary, purple, true);
+            pick(secondary, orange, true);
+            pick(secondary, QColor("#0098ab"), false);
+            QVERIFY(applyApplicationLanguage("en"));
+            QCOMPARE(source->currentText(), QStringLiteral("Custom two-tone"));
+            QCOMPARE(primary->accessibleName(), QStringLiteral("Choose primary color"));
+            QCOMPARE(secondary->accessibleName(), QStringLiteral("Choose secondary color"));
+            QTRY_VERIFY(source->width() >= source->fontMetrics().horizontalAdvance(source->currentText()) +
+                        source->iconSize().width() + 56);
+            if (!directory.isEmpty()) capture(*page, "duotone-settings-en", nullptr, directory);
+            QVERIFY(applyApplicationLanguage("zh"));
+            QCOMPARE(source->currentText(), QStringLiteral("自定义双色"));
+            QCOMPARE(primary->accessibleName(), QStringLiteral("选择主色"));
+            source->setCurrentIndex(source->findData("system"));
+            QVERIFY(!primary->isVisible() && !secondary->isVisible());
+            QCOMPARE(savedSeeds().activePrimary(), monetSeed(u"system"));
+            QCOMPARE(source->findData("custom"), -1);
+            QVERIFY(!settings.contains(primaryKey) && !settings.contains(secondaryKey));
+            source->setCurrentIndex(source->findData("duotone"));
+            QCOMPARE(savedSeeds().primary, purple);
+            QCOMPARE(savedSeeds().secondary, orange);
+        }
+        MainWindow reopened;
+        reopened.show();
+        reopened.openSettingsWindow(QStringLiteral("general"));
+        auto* source = reopened.findChild<QComboBox*>("settings_monet_source");
+        auto* reset = reopened.findChild<QPushButton*>("settings_reset_colors");
+        QVERIFY(source && reset && reset->isVisible());
+        QCOMPARE(source->currentData().toString(), QStringLiteral("duotone"));
+        QCOMPARE(savedSeeds().primary, purple);
+        QCOMPARE(savedSeeds().secondary, orange);
+        reset->click();
+        QCOMPARE(source->currentData().toString(), QStringLiteral("system"));
+        QVERIFY(!reset->isVisible());
+        QVERIFY(!settings.contains(duotonePrimaryKey) && !settings.contains(duotoneSecondaryKey));
+        QVERIFY(!settings.contains(duotoneEnabledKey));
+    }
+    void monetPopupPreviews() {
+        using namespace ffmpegpp::theme;
+        const auto directory = qEnvironmentVariable("FFPP_THEME_PREVIEWS");
+        if (directory.isEmpty()) return;
+        const auto restore = qScopeGuard([] {
+            QSettings().clear();
+            applyDark(*qApp);
+        });
+        QSettings().setValue(sourceKey, "jade");
+        for (const auto mode : {Mode::light, Mode::gray, Mode::black}) {
+            QSettings().remove(duotoneEnabledKey);
+            const auto id = modeId(mode);
+            QSettings().setValue(settingsKey, id);
+            apply(*qApp, mode);
+            MainWindow window;
+            window.move(0, 0);
+            window.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&window));
+            auto* bar = window.menuBar();
+            auto* file = bar->findChild<QMenu*>("shell_menu_file");
+            auto* open = bar->findChild<QAction*>("shell_open_project");
+            QVERIFY(file && open && file->menuAction()->isVisible());
+            QTest::mouseClick(bar, Qt::LeftButton, {}, bar->actionGeometry(file->menuAction()).center());
+            QTRY_VERIFY(file->isVisible());
+            file->setActiveAction(open);
+            QCoreApplication::processEvents();
+            capture(window, "home-menu-" + id, file, directory);
+            file->close();
+
+            window.openSettingsWindow(QStringLiteral("general"));
+            auto* settings = window.findChild<QMainWindow*>("settings_window");
+            QVERIFY(settings);
+            const auto screen = settings->screen()->availableGeometry();
+            settings->move(screen.topLeft());
+            settings->resize(QSize(1000, 720).boundedTo(screen.size()));
+            QVERIFY(QTest::qWaitForWindowExposed(settings));
+            auto* source = settings->findChild<QComboBox*>("settings_monet_source");
+            QVERIFY(source && source->isVisible());
+            QCOMPARE(source->currentData().toString(), QStringLiteral("jade"));
+            capture(*settings, "settings-closed-" + id, nullptr, directory);
+            source->setFocus();
+            QTest::mouseClick(source, Qt::LeftButton);
+            QTRY_VERIFY(source->view()->isVisible());
+            QCoreApplication::processEvents();
+            auto* popup = source->view()->window();
+            QCOMPARE(popup->x(), source->mapToGlobal(QPoint()).x());
+            QCOMPARE(popup->width(), source->width());
+            capture(*settings, "settings-combo-" + id, popup, directory);
+            source->hidePopup();
+            source->setCurrentIndex(source->findData("duotone"));
+            QCoreApplication::processEvents();
+            capture(*settings, "duotone-settings-" + id, nullptr, directory);
+            auto* button = settings->findChild<QPushButton*>("settings_monet_primary");
+            QVERIFY(button && button->isVisible());
+            QTimer::singleShot(0, settings, [&] {
+                auto* dialog = qobject_cast<QColorDialog*>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                const auto close = qScopeGuard([&] { dialog->reject(); });
+                dialog->setCurrentColor(QColor("#7946ad"));
+                QTRY_COMPARE(button->text(), QStringLiteral("#7946AD"));
+                capture(*settings, "duotone-preview-" + id, dialog, directory);
+                capture(*dialog, "duotone-picker-" + id, nullptr, directory);
+            });
+            button->click();
+        }
+    }
     void independentAppearanceModes() {
         using namespace ffmpegpp::theme;
         MainWindow window;
@@ -1382,10 +1614,13 @@ private slots:
         auto* page = window.findChild<QScrollArea*>("settings_page");
         auto* section = window.findChild<QComboBox*>("settings_section");
         auto* ui = window.findChild<QComboBox*>("settings_interface_theme");
+        auto* black = window.findChild<QCheckBox*>("settings_pure_black_background");
         auto* bg = window.findChild<QComboBox*>("settings_canvas_background");
         auto* canvas = window.editor()->canvas();
-        QVERIFY(page && section && ui && bg && canvas);
-        QCOMPARE(ui->count(), 3);
+        QVERIFY(page && section && ui && black && bg && canvas);
+        QCOMPARE(ui->count(), 2);
+        QCOMPARE(ui->findData("black"), -1);
+        QVERIFY(!black->isChecked());
         QCOMPARE(bg->count(), 3);
         const auto graph = window.editor()->commands()->graph().toJson();
         const auto viewport = canvas->viewport();
@@ -1396,7 +1631,9 @@ private slots:
             section->setCurrentIndex(section->findData("general"));
             QVERIFY(ui->isVisible() && !bg->isVisible());
             const auto canvasBefore = canvas->backgroundMode();
-            ui->setCurrentIndex(ui->findData(modeId(mode)));
+            ui->setCurrentIndex(ui->findData(mode == Mode::light ? "light" : "gray"));
+            QCOMPARE(black->isVisible(), mode != Mode::light);
+            if (mode == Mode::black) black->click();
             QCOMPARE(savedMode(), mode);
             QCOMPARE(canvas->backgroundMode(), canvasBefore);
             const auto windowColor = qApp->palette().color(QPalette::Window);
@@ -1405,6 +1642,7 @@ private slots:
             QVERIFY(bg->isVisible() && !ui->isVisible());
             for (auto background : {Mode::light, Mode::gray, Mode::black}) {
                 bg->setCurrentIndex(bg->findData(modeId(background)));
+                QVERIFY(!bg->itemIcon(bg->currentIndex()).isNull());
                 QCOMPARE(canvas->backgroundMode(), background);
                 QCOMPARE(readEditorPreferences().canvasBackground, background);
                 QCOMPARE(qApp->palette().color(QPalette::Window), windowColor);
@@ -1424,8 +1662,11 @@ private slots:
             QVERIFY(applyApplicationLanguage("en"));
             QCOMPARE(bg->currentText(), QStringLiteral("Black"));
             QCOMPARE(ui->currentText(), QStringLiteral("Light"));
+            QCOMPARE(black->accessibleName(), QStringLiteral("Pure black background"));
             QVERIFY(applyApplicationLanguage("zh"));
             QCOMPARE(bg->currentText(), QStringLiteral("黑色"));
+            QCOMPARE(ui->currentText(), QStringLiteral("浅色"));
+            QCOMPARE(black->accessibleName(), QStringLiteral("纯黑背景"));
         }
         QCOMPARE(edits.count(), 0);
         EditorWorkspace reopened;
@@ -1437,6 +1678,39 @@ private slots:
         QCOMPARE(readEditorPreferences().canvasBackground, Mode::gray);
         apply(*qApp, savedMode());
         QCOMPARE(qApp->palette().color(QPalette::Window), paletteBefore);
+    }
+    void legacyBlackBackgroundSurvivesLightAndReopening() {
+        using namespace ffmpegpp::theme;
+        const auto restore = qScopeGuard([] { QSettings().clear(); applyDark(*qApp); });
+        QSettings().setValue(settingsKey, "black");
+        for (bool reopening : {false, true}) {
+            apply(*qApp, savedMode());
+            MainWindow window;
+            window.show();
+            window.openSettingsWindow(QStringLiteral("general"));
+            auto* settings = window.findChild<QMainWindow*>("settings_window");
+            QVERIFY(settings);
+            auto* ui = settings->findChild<QComboBox*>("settings_interface_theme");
+            auto* black = settings->findChild<QCheckBox*>("settings_pure_black_background");
+            QVERIFY(ui && black);
+            if (reopening) {
+                QCOMPARE(savedMode(), Mode::light);
+                QVERIFY(!black->isVisible());
+                ui->setCurrentIndex(ui->findData("gray"));
+            }
+            QCOMPARE(ui->currentText(), QStringLiteral("深色"));
+            QVERIFY(black->isVisible() && black->isChecked());
+            QCOMPARE(qApp->palette().color(QPalette::Window), QColor(Qt::black));
+            if (reopening) {
+                black->click();
+                QCOMPARE(savedMode(), Mode::gray);
+                QCOMPARE(qApp->palette().color(QPalette::Window), QColor("#1c1c1e"));
+            }
+            ui->setCurrentIndex(ui->findData("light"));
+            QVERIFY(!black->isVisible());
+            QCOMPARE(qApp->palette().color(QPalette::Window), QColor(Qt::white));
+            QCOMPARE(preferredDarkMode(), reopening ? Mode::gray : Mode::black);
+        }
     }
     void editorPreferencesReachOpenDocuments() {
         MainWindow window;
@@ -1450,21 +1724,33 @@ private slots:
         auto* section = page->findChild<QComboBox*>("settings_section");
         auto* bg = page->findChild<QComboBox*>("settings_canvas_background");
         auto* grid = page->findChild<QCheckBox*>("settings_show_grid");
+        auto* style = page->findChild<QComboBox*>("settings_grid_style");
+        auto* snap = page->findChild<QCheckBox*>("settings_snap_to_grid");
         auto* overview = page->findChild<QCheckBox*>("settings_show_minimap");
         auto* gridAction = window.editorWindow()->findChild<QAction*>("editor_action_toggle_grid");
         auto* overviewAction = window.editorWindow()->findChild<QAction*>("editor_action_toggle_minimap");
-        QVERIFY(section && bg && grid && overview && gridAction && overviewAction);
+        QVERIFY(section && bg && grid && style && snap && overview && gridAction && overviewAction);
         QVERIFY(section->findData("editor") >= 0);
         section->setCurrentIndex(section->findData("editor"));
         QVERIFY(bg->findData("light") >= 0);
         bg->setCurrentIndex(bg->findData("light"));
         QTRY_COMPARE(bg->currentData().toString(), QStringLiteral("light"));
+        QCOMPARE(style->currentData().toString(), QStringLiteral("lines"));
+        QVERIFY(snap->isChecked());
+        style->setCurrentIndex(style->findData("dots"));
         grid->click();
+        QVERIFY(snap->isChecked());
+        snap->click();
         overview->click();
+        const auto persisted = readEditorPreferences();
+        QCOMPARE(persisted.gridStyle, QStringLiteral("dots"));
+        QVERIFY(!persisted.snapToGrid && !persisted.showGrid);
         QTRY_VERIFY(gridAction->isChecked() == grid->isChecked());
         QTRY_VERIFY(overviewAction->isChecked() == overview->isChecked());
         for (auto* workspace : {first, second}) {
             QCOMPARE(workspace->canvas()->backgroundMode(), ffmpegpp::theme::Mode::light);
+            QTRY_COMPARE(workspace->canvas()->gridStyle(), ffmpegpp::canvas::CanvasView::GridStyle::dots);
+            QVERIFY(!workspace->canvas()->snapToGrid());
             QVERIFY(!workspace->canvas()->gridVisible());
             QVERIFY(workspace->canvas()->miniMapVisible());
             QVERIFY(!workspace->dirty());
@@ -1474,6 +1760,14 @@ private slots:
         overviewAction->trigger();
         QVERIFY(grid->isChecked() && !overview->isChecked());
         QVERIFY(first->canvas()->gridVisible() && !first->canvas()->miniMapVisible());
+        QVERIFY(!snap->isChecked());
+        snap->click();
+        style->setCurrentIndex(style->findData("lines"));
+        for (auto* workspace : {first, second}) {
+            QTRY_VERIFY(workspace->canvas()->snapToGrid());
+            QCOMPARE(workspace->canvas()->gridStyle(), ffmpegpp::canvas::CanvasView::GridStyle::lines);
+            QVERIFY(!workspace->dirty());
+        }
         QCOMPARE(window.editor(), second);
     }
     void preferencesPersistAndReopen() {
@@ -2350,18 +2644,6 @@ private slots:
     void themeSurfacesStayOpaqueAndConsistentAcrossModes() {
         using namespace ffmpegpp::theme;
         const auto restore = qScopeGuard([] { applyDark(*qApp); });
-        const QIcon chevron(QStringLiteral(":/ffmpegpp/chevron.png"));
-        for (qreal ratio : {1.0, 1.25, 1.5, 2.0, 3.0, 4.0}) {
-            const auto image = chevron.pixmap(QSize(10, 6), ratio).toImage();
-            QCOMPARE(image.size(), QSize(10, 6) * ratio);
-            bool softEdge = false;
-            for (int y = 0; y < image.height(); ++y)
-                for (int x = 0; x < image.width(); ++x) {
-                    const auto alpha = qAlpha(image.pixel(x, y));
-                    if (alpha > 0 && alpha < 255) softEdge = true;
-                }
-            QVERIFY(softEdge);
-        }
         QSet<QString> styles;
         QSet<QRgb> windows;
         auto rule = [](const QString& style, const QString& selector) {
@@ -2391,6 +2673,9 @@ private slots:
             QCOMPARE(qApp->palette().color(QPalette::Accent), initial.color(QPalette::Accent));
             for (const auto seed : {Qt::white, Qt::yellow, Qt::black, Qt::magenta}) {
                 const auto tones = monetPalette(mode, MaterialSeeds{QColor(seed), QColor(seed)});
+                QCOMPARE(tones.page, mode == Mode::light ? QColor(Qt::white) :
+                                     mode == Mode::black ? QColor(Qt::black) : QColor("#1c1c1e"));
+                QVERIFY(tones.page != tones.surface && tones.surface != tones.raised);
                 QVERIFY(contrast(tones.text, tones.surface) >= 4.5);
                 QVERIFY(contrast(tones.muted, tones.raised) >= 4.5);
                 QVERIFY(contrast(tones.focus, tones.selection) >= 4.5);
@@ -2399,7 +2684,13 @@ private slots:
             }
             QVERIFY(!style.contains(QLatin1Char('@')));
             QVERIFY(!style.contains(QStringLiteral("rgba("), Qt::CaseInsensitive));
-            QVERIFY(rule(style, QStringLiteral("QComboBox::down-arrow")).contains(QStringLiteral(":/ffmpegpp/chevron.png")));
+            for (const auto selector : {"QComboBox QAbstractItemView:focus", "QMenu"}) {
+                const auto popupRule = rule(style, QString::fromLatin1(selector));
+                QVERIFY(popupRule.contains(QStringLiteral("border: none")));
+                QVERIFY(popupRule.contains(QStringLiteral("border-radius: 16px")));
+                QVERIFY(popupRule.contains(QStringLiteral("padding: 4px")));
+            }
+            QVERIFY(rule(style, QStringLiteral("QMenu::item:checked")).contains(QStringLiteral("border-radius: 12px")));
             const auto palette = qApp->palette();
             const auto surface = palette.color(QPalette::Base);
             const auto text = palette.color(QPalette::Text);

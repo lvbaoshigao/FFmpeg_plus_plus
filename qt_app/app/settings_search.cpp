@@ -161,7 +161,8 @@ const QList<IndexedPanel>& panels() {
                 QString::fromUtf8(alternate)}, QString::fromLatin1(parent)});
         };
         add("settings_appearance_panel", "界面", "Interface",
-            "外观 界面主题 插件主题 插件配色 莫奈取色 系统强调色 海蓝 青绿 鸢紫 琥珀 明暗模式 深灰 黑色 亮色 暗色 减少动态效果 动画 "
+            "自定义双色 主色 辅色 颜色选择器 取色器 色盘 HEX custom two-tone primary color secondary color color picker "
+            "外观 界面主题 插件主题 插件配色 莫奈取色 系统强调色 海蓝 青绿 鸢紫 琥珀 明暗模式 深灰 黑色 亮色 暗色 浅色 深色 纯黑背景 pure black background 减少动态效果 动画 "
             "monet material system accent color source ocean blue jade violet amber plugin themes palette color mode appearance interface theme dark gray black light reduced motion animations",
             "通用", "General");
         add("settings_language_panel", "语言", "Language",
@@ -183,9 +184,10 @@ const QList<IndexedPanel>& panels() {
         add("settings_editing_mode_panel", "编辑模式", "Editing mode",
             "默认编辑方式 节点模式 快速模式 快速配置 default editor mode quick mode configuration nodes", "节点编辑器", "Node editor");
         add("settings_canvas_panel", "画布显示", "Canvas display",
-            "节点|node|画布背景 深灰 黑色 亮色 显示网格 显示小地图 grid minimap canvas background gray black light", "节点编辑器", "Node editor");
-        add("settings_interaction_panel", "鼠标与吸附", "Mouse and snapping",
-            "拖动画布按键 平移 框选 拖动对齐网格 左键 右键 滚轮 缩放 canvas mouse pan selection snap grid zoom drag",
+            "节点|node|画布与网格 Canvas and grid 画布背景 深灰 黑色 亮色 显示网格 网格样式 线网格 点网格 点阵 网格线 吸附网格 自由拖动 拖动对齐网格 多选 显示小地图 "
+            "grid style lines dots snap to grid free drag dragging minimap canvas display background gray black light", "节点编辑器", "Node editor");
+        add("settings_interaction_panel", "鼠标操作", "Mouse controls",
+            "拖动画布按键 平移 框选 左键 右键 滚轮 缩放 canvas mouse pan selection zoom drag",
             "节点编辑器", "Node editor", "settings_editor_preferences");
         add("settings_node_style_panel", "节点与逻辑门", "Nodes and logic gates",
             "节点库排列 传统 列表 元素布局 逻辑门符号标准 node library layout list traditional logic gate symbols ansi ieee iec",

@@ -1,4 +1,5 @@
 #include "task_queue_worker.h"
+#include "task_image_filters.h"
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -10,7 +11,9 @@
 #include <QThreadPool>
 #include <QUuid>
 #include <chrono>
+#include <limits>
 #include <stdexcept>
+#include <string_view>
 
 namespace ffmpegpp::app::task_detail {
 namespace {
@@ -40,15 +43,53 @@ bool taskInputMediaTypeMatches(const TaskPlan& plan, const Json& probe) {
 }
 
 namespace {
-void replacePaths(Json& value, const QString& temp, const QString& final, const QString& staging) {
-    if (value.is_string()) {
-        auto text = QString::fromStdString(value.get<std::string>());
-        if (text == final) text = staging;
-        if (text.startsWith(QStringLiteral("{task_temp}/"))) text.replace(0,11,temp);
-        value = text.toStdString();
-    } else if (value.is_array() || value.is_object()) for (auto& child : value) replacePaths(child,temp,final,staging);
-}
 QString string(const Json& j, const char* key) { return QString::fromStdString(j.at(key).get<std::string>()); }
+void replacePaths(TaskStep& step, const QString& temp, const QString& final, const QString& staging) {
+    // Only the primary input and output can contain placeholders. Leave overlay
+    // and subtitle filenames (and all other options) exactly as supplied.
+    for (const auto* key : {"input", "output"}) {
+        auto path = string(step.params, key);
+        if (key == std::string_view("output") && path == final) path = staging;
+        else if (path.startsWith(QStringLiteral("{task_temp}/"))) path.replace(0,11,temp);
+        step.params[key] = path.toStdString();
+    }
+}
+int imageDimension(const Json& data, const char* key) {
+    const auto it = data.find(key);
+    if (it == data.end() || !it->is_number_integer() || *it <= 0 || *it > std::numeric_limits<int>::max())
+        throw std::runtime_error("无法读取缩放前的图片尺寸");
+    return it->get<int>();
+}
+QStringList imageArguments(const TaskStep& step, const Json& metadata) {
+    const auto& p = step.params;
+    const auto input = string(p, "input"), output = string(p, "output");
+    QStringList args;
+    if (step.action == "_image_filter") {
+        const auto type = model::pipelineTypeFromName(p.at("operation").get<std::string>());
+        if (!type) throw std::runtime_error("无法识别图片处理步骤");
+        const auto filter = imageFilter(*type, p.at("options"),
+            metadata.is_null() ? 0 : imageDimension(metadata, "width"),
+            metadata.is_null() ? 0 : imageDimension(metadata, "height"));
+        args = {"-hide_banner", "-nostdin", "-y", "-i", input, "-vf", filter, "-frames:v", "1"};
+    } else {
+        // The stored argv is verified against the graph at load time. Resolve
+        // its two path slots only after the task has private directories.
+        for (const auto& a : p.at("args")) args << QString::fromStdString(a.get<std::string>());
+        if (args.size() < 6 || args.at(3) != "-i") throw std::runtime_error("图片步骤参数无效");
+        args[4] = input;
+        args.removeLast();
+    }
+    const auto still = [](const QString& path) {
+        static const QStringList extensions {"png", "jpg", "jpeg", "bmp", "webp", "tif", "tiff"};
+        return extensions.contains(QFileInfo(path).suffix(), Qt::CaseInsensitive);
+    };
+    // A literal percent in a filename must never select a numbered sequence.
+    if (input.contains('%') && still(input)) args = args.mid(0,3) + QStringList{"-f", "image2", "-pattern_type", "none"} + args.mid(3);
+    args << "-threads:v" << "1";
+    if (still(output)) args << "-f" << "image2" << "-update" << "1";
+    args << output;
+    return args;
+}
 struct Directories {
     QTemporaryDir temp;
     QTemporaryDir output;
@@ -152,15 +193,22 @@ RunResult executeTask(const TaskPlan& plan, const QString& id, const std::shared
         if (!taskInputMediaTypeMatches(plan, probe))
             throw std::runtime_error("源文件媒体类型与已保存方案不匹配，请重新探测并入队");
         for (qsizetype index=0; index<plan.steps.size(); ++index) {
-            check(state); auto step = plan.steps[index]; replacePaths(step.params,directories.temp.path(),plan.outputPath,staged);
+            check(state); auto step = plan.steps[index]; replacePaths(step,directories.temp.path(),plan.outputPath,staged);
             const auto requestId = id+QStringLiteral("-%1-").arg(index)+QUuid::createUuid().toString(QUuid::WithoutBraces);
-            if (step.params.contains("auto_video_fade_out") || step.params.contains("auto_audio_fade_out")) {
-                const auto intermediate = string(step.params,"input");
-                const auto context = state->beginStep(requestId + QStringLiteral("-duration"), QStringLiteral("probe_duration"));
-                const auto durationProbe = requestRuntimeAction(backend,plan.runtime,"probe",{{"filepath",intermediate.toStdString()}},24h,context,(requestId+"-duration").toStdString());
-                if (!durationProbe.value("runtime_terminal",true)) { directories.retain(); return {TaskStatus::failed,errorText(durationProbe),0,false}; }
-                check(state); if (!success(durationProbe)) throw std::runtime_error(errorText(durationProbe).toStdString());
-                const auto data = durationProbe.value("data",Json::object());
+            const bool sizeNeeded = step.action == "_image_filter" && step.params.at("operation") == "imageScale" &&
+                                    step.params.at("options").at("scale_mode") == "absolute";
+            const bool durationNeeded = step.params.contains("auto_video_fade_out") || step.params.contains("auto_audio_fade_out");
+            Json data;
+            if (sizeNeeded && index == 0) data = probe.at("data");
+            else if (sizeNeeded || durationNeeded) {
+                const auto probeId = requestId + (sizeNeeded ? "-size" : "-duration");
+                const auto context = state->beginStep(probeId, sizeNeeded ? "probe_image" : "probe_duration");
+                const auto result = requestRuntimeAction(backend,plan.runtime,"probe",{{"filepath",step.params.at("input")}},24h,context,probeId.toStdString());
+                if (!result.value("runtime_terminal",true)) { directories.retain(); return {TaskStatus::failed,errorText(result),0,false}; }
+                check(state); if (!success(result)) throw std::runtime_error(errorText(result).toStdString());
+                data = result.value("data",Json::object());
+            }
+            if (durationNeeded) {
                 double duration = 0; const auto value = data.find("duration");
                 if (value != data.end()) { if (value->is_number()) duration = value->get<double>();
                     else if (value->is_string()) duration = QString::fromStdString(value->get<std::string>()).toDouble(); }
@@ -176,9 +224,8 @@ RunResult executeTask(const TaskPlan& plan, const QString& id, const std::shared
             }
             const auto context = state->beginStep(requestId, step.action);
             if (step.action == "_file_copy") copyFile(string(step.params,"input"),string(step.params,"output"),state);
-            else if (step.action == "_ffmpeg") {
-                QStringList args; for (const auto& a : step.params.at("args")) args << QString::fromStdString(a.get<std::string>());
-                runLocal(paths.ffmpeg,args,state);
+            else if (step.action == "_ffmpeg" || step.action == "_image_filter") {
+                runLocal(paths.ffmpeg,imageArguments(step,data),state);
             } else {
                 const auto response = requestRuntimeAction(backend,plan.runtime,step.action.toStdString(),step.params,24h,context,requestId.toStdString());
                 if (!response.value("runtime_terminal",true)) { directories.retain(); return {TaskStatus::failed,errorText(response)+QStringLiteral("；后端终态不确定，保留临时文件，恢复后端后才能继续"),0,false}; }

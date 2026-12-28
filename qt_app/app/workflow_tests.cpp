@@ -7,6 +7,7 @@
 #include "quick_mode.h"
 #include "task_queue.h"
 #include "task_queue_worker.h"
+#include "task_image_filters.h"
 #include "theme.h"
 
 #include <QMenu>
@@ -38,6 +39,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <QtTest>
+#include <array>
 #include <memory>
 
 using namespace ffmpegpp;
@@ -536,6 +538,254 @@ private slots:
         QVERIFY(graph.toJson() == before && compiled.plans.first().sourceGraph == before);
         graph.nodes.at(3).params["presets"].push_back("unsupported");
         QVERIFY(!compileTaskGraph(graph, "/data/in.mp4", {}).ok());
+    }
+    void absoluteImageScaleUsesIntegerFitAndValidatesBothAxes() {
+        model::PipelineGraph graph;
+        graph.nodes.emplace_back("src", Type::start, Json{{"file_media_type", "image"}});
+        graph.nodes.emplace_back("size", Type::mediaScale, Json{{"media_type", "image"}, {"scale_mode", "absolute"}});
+        graph.nodes.emplace_back("sink", Type::output);
+        graph.connections = {{"a", "src", "size"}, {"b", "size", "sink"}};
+        auto& p = graph.nodes[1].params;
+        const auto compile = [&] { return compileTaskGraph(graph, "/data/in.png", {}); };
+        QVERIFY(!compile().ok());
+        p["target_h"] = 29;
+        const auto height = compile();
+        QVERIFY2(height.ok(), qPrintable(height.errors.join('\n')));
+        const auto& settings = height.plans.first().steps.first().params.at("options");
+        QVERIFY(!settings.contains("target_w"));
+        QCOMPARE(task_detail::imageFilter(Type::imageScale, settings, 200, 100), "scale=58:29");
+        for (const auto& bad : Json::array({0, -1, 1.5, 4294967297LL, "12", false})) {
+            p["target_w"] = bad;
+            QVERIFY(!compile().ok());
+        }
+        p["target_w"] = 120; p["target_h"] = 120;
+        const auto checkFit = [&](const char* fit, int width, int height, const char* expected) {
+            p["fit"] = fit;
+            const auto compiled = compile();
+            QVERIFY2(compiled.ok(), qPrintable(compiled.errors.join('\n')));
+            const auto& step = compiled.plans.first().steps.first();
+            QVERIFY(step.action == "_image_filter" && step.params.at("operation") == "imageScale");
+            QCOMPARE(task_detail::imageFilter(Type::imageScale, step.params.at("options"), width, height), expected);
+        };
+        checkFit("contain", 1920, 1080, "scale=120:67");
+        checkFit("cover", 1920, 1080, "scale=214:120,crop=120:120:(iw-ow)/2:(ih-oh)/2");
+        checkFit("fill", 1920, 1080, "scale=120:120");
+        checkFit("inside", 32, 16, "scale=32:16");
+        checkFit("outside", 1920, 1080, "scale=1920:1080");
+        checkFit("outside", 32, 16, "scale=240:120");
+        p["fit"] = "stretch";
+        QVERIFY(!compile().ok());
+        p["fit"] = "contain"; p.erase("target_h"); p["target_w"] = 2147483647;
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error, (void)task_detail::imageFilter(Type::imageScale, p, 1, 2));
+    }
+    void imageFormDefaultsAndCompatibility() {
+        model::PipelineGraph graph;
+        graph.nodes.emplace_back("src", Type::start, Json{{"file_media_type", "image"}});
+        graph.nodes.emplace_back("op", Type::imageRotate);
+        graph.nodes.emplace_back("sink", Type::output);
+        graph.connections = {{"a", "src", "op"}, {"b", "op", "sink"}};
+        auto& op = graph.nodes[1];
+        const auto compile = [&] { return compileTaskGraph(graph, "/data/in.bmp", {}); };
+        const auto check = [&](Type type, const QString& expected, const Json& params = Json::object()) {
+            op.type = type; op.params = params;
+            const auto before = graph.toJson();
+            const auto result = compile();
+            QVERIFY2(result.ok(), qPrintable(result.errors.join('\n')));
+            QVERIFY(result.plans.first().sourceGraph == before && graph.toJson() == before);
+            const auto& p = result.plans.first().steps.first().params;
+            const auto effective = model::pipelineTypeFromName(p.at("operation").get<std::string>());
+            QVERIFY(effective);
+            QCOMPARE(task_detail::imageFilter(*effective, p.at("options")), expected);
+        };
+        check(Type::mediaRotate, "transpose=1", {{"media_type", "image"}});
+        check(Type::imageScale, "scale='max(2,trunc(iw*1.000000/2)*2)':'max(2,trunc(ih*1.000000/2)*2)'");
+        check(Type::imageNoise, "noise=alls=10:allf=u");
+        check(Type::imageNoise, "noise=alls=20:allf=u", {{"noise_mode", "random"}, {"random_min", 20}, {"random_max", 20}});
+        check(Type::imageBrightness, "eq=brightness=-0.4000", {{"brightness_mode", "range"}, {"range_min", -.4}, {"range_max", -.4}});
+        check(Type::mediaSharpen, "unsharp=5:5:1.000:5:5:0", {{"media_type", "image"}});
+        check(Type::imageDenoise, "nlmeans=s=3");
+        check(Type::imageDenoise, "hqdn3d=3:3", {{"denoise_method", "hqdn3d"}});
+        check(Type::imageChannelExtract, "colorchannelmixer=rr=1:gg=0:bb=0");
+        for (const auto* method : {"gray", "isolate"})
+            check(Type::imageChannelExtract, "format=rgba,extractplanes=g", {{"channel", "g"}, {"extract_method", method}});
+        op.params["extract_method"] = "unknown";
+        QVERIFY(!compile().ok());
+        op.type = Type::mediaColor; op.params = {{"media_type", "image"}};
+        const auto neutral = compile();
+        QVERIFY(neutral.ok() && neutral.plans.first().steps.first().action == "_file_copy");
+        op.params["contrast"] = 4;
+        const auto contrast = compile();
+        QVERIFY(contrast.ok() && contrast.plans.first().steps.first().params.at("args").at(6) == "eq=saturation=1:gamma=1:contrast=4");
+        op.type = Type::imageCompress;
+        for (const auto* format : {"keep", "jpeg"}) {
+            op.params = {{"output_format", format}};
+            const auto result = compile();
+            QVERIFY(result.ok() && result.plans.first().outputPath.endsWith(".jpg"));
+        }
+        op.type = Type::imageConvert; op.params = {{"output_format", "ico"}};
+        const auto ico = compile();
+        QVERIFY(ico.ok() && ico.plans.first().steps.first().params.at("args").at(6) == "scale=256:256:force_original_aspect_ratio=decrease");
+    }
+    void savedImagePlansRebuildRandomSettingsAndLegacyArgv() {
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        const auto path = files.filePath("queue.json");
+        auto backend = std::make_shared<backend::CAbiBackend>();
+        model::PipelineGraph graph;
+        graph.nodes.emplace_back("src", Type::start, Json{{"file_media_type", "image"}});
+        graph.nodes.emplace_back("fx", Type::imageRotate, Json{{"rotate_mode", "random"}});
+        graph.nodes.emplace_back("out", Type::output);
+        graph.connections = {{"a", "src", "fx"}, {"b", "fx", "out"}};
+        {
+            TaskQueue queue(backend, path);
+            for (const auto& name : {"random.png", "changed.png"})
+                QCOMPARE(queue.enqueueGraph(graph, files.filePath(name)).size(), 1);
+            graph.nodes[1].type = Type::imageAdjust; graph.nodes[1].params = Json::object();
+            for (const auto& name : {"old.png", "invalid.png"})
+                QCOMPARE(queue.enqueueGraph(graph, files.filePath(name)).size(), 1);
+        }
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        auto history = Json::parse(file.readAll().toStdString());
+        file.close();
+        auto& tasks = history["tasks"];
+        tasks[1]["steps"][0]["params"]["options"]["random_max"] = 45;
+        for (int i : {2, 3}) {
+            auto& step = tasks[i]["steps"][0];
+            auto& p = step["params"];
+            step["action"] = "_ffmpeg";
+            p["args"] = Json::array({"-hide_banner", "-nostdin", "-y", "-i", p.at("input"), "-vf",
+                                     "eq=saturation=1:gamma=1:contrast=1", "-frames:v", "1", p.at("output")});
+        }
+        tasks[3]["steps"][0]["params"]["args"][6] = "null";
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        const auto bytes = QByteArray::fromStdString(history.dump());
+        QCOMPARE(file.write(bytes), bytes.size());
+        file.close();
+        TaskQueue restored(backend, path);
+        const auto& saved = restored.tasks();
+        QCOMPARE(saved.size(), 4);
+        QVERIFY(saved[0].executable && saved[0].plan.steps.first().action == "_image_filter");
+        QVERIFY(!saved[1].executable && saved[1].status == TaskStatus::failed);
+        QVERIFY(saved[2].executable && saved[2].plan.steps.first().action == "_ffmpeg");
+        QVERIFY(!saved[3].executable && saved[3].status == TaskStatus::failed);
+    }
+    void nativeImageChainMeasuresEachInputAndExtractsRealPixels() {
+        if (!canRunNative()) QSKIP("Requires FFMPEGPP_LIB and FFmpeg tools");
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        const auto input = files.filePath("图 100%.png");
+        QImage original(80, 40, QImage::Format_RGB32);
+        QPainter painter(&original);
+        painter.fillRect(0, 0, 40, 20, QColor(35, 93, 11));
+        painter.fillRect(40, 0, 40, 20, QColor(16, 195, 165));
+        painter.fillRect(0, 20, 40, 20, QColor(253, 222, 95));
+        painter.fillRect(40, 20, 40, 20, QColor(210, 42, 80));
+        painter.end();
+        QVERIFY(original.save(input));
+        QFile source(input);
+        QVERIFY(source.open(QIODevice::ReadOnly));
+        const auto bytes = source.readAll();
+        source.close();
+        model::PipelineGraph graph;
+        graph.nodes.emplace_back("src", Type::start, Json{{"file_media_type", "image"}});
+        graph.nodes.emplace_back("turn", Type::mediaRotate, Json{{"media_type", "image"}});
+        graph.nodes.emplace_back("size", Type::mediaScale, Json{{"media_type", "image"}, {"scale_mode", "absolute"}, {"target_w", 14}});
+        graph.nodes.emplace_back("green", Type::imageChannelExtract, Json{{"channel", "g"}, {"extract_method", "gray"}});
+        graph.nodes.emplace_back("channel", Type::output);
+        graph.nodes.emplace_back("cover", Type::imageScale, Json{{"scale_mode", "absolute"}, {"target_w", 32}, {"target_h", 32}, {"fit", "cover"}});
+        graph.nodes.emplace_back("noise", Type::imageNoise);
+        graph.nodes.emplace_back("light", Type::imageBrightness, Json{{"brightness", .05}});
+        graph.nodes.emplace_back("denoise", Type::imageDenoise);
+        graph.nodes.emplace_back("sharpen", Type::mediaSharpen, Json{{"media_type", "image"}});
+        graph.nodes.emplace_back("convert", Type::imageConvert, Json{{"output_format", "bmp"}});
+        graph.nodes.emplace_back("square", Type::output);
+        graph.nodes.emplace_back("neutral", Type::mediaColor, Json{{"media_type", "image"}});
+        graph.nodes.emplace_back("copy", Type::output);
+        graph.connections = {{"a", "src", "turn"}, {"b", "turn", "size"}, {"c", "size", "green"}, {"d", "green", "channel"},
+            {"e", "src", "cover"}, {"f", "cover", "noise"}, {"g", "noise", "light"}, {"h", "light", "denoise"},
+            {"i", "denoise", "sharpen"}, {"j", "sharpen", "convert"}, {"k", "convert", "square"},
+            {"l", "src", "neutral"}, {"m", "neutral", "copy"}};
+        TaskQueue queue(std::make_shared<backend::CAbiBackend>(), files.filePath("queue.json"));
+        QString error;
+        QVERIFY2(queue.enqueueGraph(graph, input, &error).size() == 3, qPrintable(error));
+        queue.startAll();
+        QTRY_VERIFY_WITH_TIMEOUT(!queue.isScheduling(), 30000);
+        for (const auto& task : queue.tasks()) {
+            QVERIFY2(task.status == TaskStatus::completed, qPrintable(task.error));
+            QVERIFY(task.plan.outputPath != input);
+            const QImage output(task.plan.outputPath);
+            if (task.plan.outputNodeId == "channel") {
+                QCOMPARE(output.size(), QSize(14, 28));
+                for (const auto& [pos, gray] : std::array<std::pair<QPoint, int>, 4>{{
+                    {{10, 6}, 93}, {{10, 21}, 195}, {{3, 6}, 222}, {{3, 21}, 42}}})
+                    QCOMPARE(output.pixelColor(pos).rgb(), qRgb(gray, gray, gray));
+                const auto root = qEnvironmentVariable("FFMPEGPP_RESUME_ARTIFACTS");
+                if (!root.isEmpty()) {
+                    QDir folder(QDir(root).filePath("image"));
+                    QVERIFY(folder.mkpath("."));
+                    QVERIFY(original.save(folder.filePath("source.png")));
+                    QVERIFY(output.save(folder.filePath("green.png")));
+                }
+            } else if (task.plan.outputNodeId == "square") {
+                QCOMPARE(output.size(), QSize(32, 32));
+                QVERIFY(task.plan.outputPath.endsWith(".bmp"));
+            } else {
+                QCOMPARE(task.plan.outputNodeId, "copy");
+                QFile copy(task.plan.outputPath);
+                QVERIFY(copy.open(QIODevice::ReadOnly));
+                QCOMPARE(copy.readAll(), bytes);
+            }
+        }
+        QVERIFY(source.open(QIODevice::ReadOnly));
+        QCOMPARE(source.readAll(), bytes);
+    }
+    void overlayBypassKeepsTheFinalStepAndNativeWatermarkPosition() {
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        const auto input = files.filePath("sample.mp4"), logo = files.filePath("a b.png");
+        model::PipelineGraph graph;
+        graph.nodes.emplace_back("src", Type::start, Json{{"file_media_type", "video"}});
+        graph.nodes.emplace_back("logo", Type::mediaOverlay, Json{{"media_type", "video"}, {"overlay_path", " "}});
+        graph.nodes.emplace_back("out", Type::output);
+        graph.connections = {{"a", "src", "logo"}, {"b", "logo", "out"}};
+        const auto empty = compileTaskGraph(graph, input, {});
+        QVERIFY(empty.ok() && empty.plans.first().steps.first().action == "_file_copy");
+        graph.nodes.emplace_back("empty", Type::videoOverlay);
+        graph.connections = {{"a", "src", "logo"}, {"b", "logo", "empty"}, {"c", "empty", "out"}};
+        graph.nodes[1].params = {{"media_type", "video"}, {"overlay_path", logo.toStdString()}, {"margin", 12},
+            {"position", "top-right"}, {"overlay_scale", 50}, {"opacity", .5}};
+        const auto result = compileTaskGraph(graph, input, {});
+        QVERIFY2(result.ok(), qPrintable(result.errors.join('\n')));
+        const auto& plan = result.plans.first();
+        QCOMPARE(plan.steps.size(), 1);
+        const auto& params = plan.steps.first().params;
+        QVERIFY(params.at("output") == plan.outputPath.toStdString());
+        QVERIFY(params.at("options").at("overlay_input") == logo.toStdString());
+        QVERIFY(params.at("options").at("vf_filters").at(0) ==
+            "[1:v]scale=iw*0.5000:-2,format=rgba,colorchannelmixer=aa=0.500[ovr];[0:v][ovr]overlay=W-w-12:12[v]");
+        if (!canRunNative()) QSKIP("Requires FFMPEGPP_LIB and FFmpeg tools");
+        QImage artwork(32, 32, QImage::Format_RGB32);
+        artwork.fill(Qt::white);
+        QVERIFY(artwork.save(logo));
+        QCOMPARE(QProcess::execute("ffmpeg", {"-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=black:size=128x96:rate=6:duration=1",
+            "-c:v", "mpeg4", input}), 0);
+        TaskQueue queue(std::make_shared<backend::CAbiBackend>(), files.filePath("queue.json"));
+        QString error;
+        QVERIFY2(queue.enqueueGraph(graph, input, &error).size() == 1, qPrintable(error));
+        queue.startAll();
+        QTRY_VERIFY_WITH_TIMEOUT(!queue.isScheduling(), 30000);
+        const auto& task = queue.tasks().first();
+        QVERIFY2(task.status == TaskStatus::completed, qPrintable(task.error));
+        QProcess decode;
+        decode.start("ffmpeg", {"-nostdin", "-v", "error", "-i", task.plan.outputPath, "-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1"});
+        QVERIFY(decode.waitForFinished(10000));
+        QCOMPARE(decode.exitCode(), 0);
+        const auto frame = decode.readAllStandardOutput();
+        QCOMPARE(frame.size(), 128 * 96);
+        const auto pixel = [&](int x, int y) { return static_cast<unsigned char>(frame.at(y * 128 + x)); };
+        QVERIFY(qAbs(pixel(108, 20) - 128) < 12);
+        QVERIFY(pixel(94, 20) < 10 && pixel(122, 20) < 10 && pixel(108, 32) < 10);
     }
     void nativeVideoTransformAndAudioRange() {
         if (!canRunNative()) QSKIP("Requires FFMPEGPP_LIB and FFmpeg tools");
@@ -1801,6 +2051,19 @@ private slots:
         QTest::qWait(150);
         QTRY_VERIFY(fillsRow());
         save("cards");
+        // A wider themed scrollbar must shrink the cells instead of wrapping
+        // the last card onto a new row. Exercise a live style change too.
+        const auto initialStyle = list->styleSheet();
+        const int initialWidth = list->gridSize().width();
+        int lastColumn = 0;
+        while (lastColumn + 1 < list->count() && rect(lastColumn + 1).top() == rect(0).top()) ++lastColumn;
+        list->setStyleSheet(QStringLiteral("QScrollBar:vertical { width: 18px; margin: 4px; }"));
+        list->doItemsLayout();
+        QTRY_COMPARE(rect(lastColumn).top(), rect(0).top());
+        if (!list->style()->pixelMetric(QStyle::PM_ScrollView_ScrollBarOverlap, nullptr, list->verticalScrollBar()))
+            QVERIFY(list->gridSize().width() < initialWidth);
+        list->setStyleSheet(initialStyle);
+        QTRY_VERIFY(fillsRow());
         mode->click();
         QCoreApplication::processEvents();
         QVERIFY(all->isVisible() && !start->isEnabled());

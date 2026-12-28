@@ -196,18 +196,35 @@ QString colorFilter(const Json& p, bool legacy = false) {
     }
     return filters.isEmpty() ? "null" : filters.join(',');
 }
-QString outputExtension(const Node& n, const QString& inputExt) {
+QString overlayFilter(const Json& p) {
+    const auto margin = QString::number(qRound(num(p,"margin",16,0,500)));
+    const auto position = str(p,"position","bottom-right");
+    const QString x = position.endsWith("left") ? margin : "W-w-" + margin;
+    const QString y = position.startsWith("top") ? margin : "H-h-" + margin;
+    const auto offset = position == "center" ? QStringLiteral("(W-w)/2:(H-h)/2") : x + ':' + y;
+    const auto scale = QString::number(num(p,"overlay_scale",100,1,100) / 100., 'f', 4);
+    const auto opacity = num(p,"opacity",1,0,1);
+    QString filter = "[1:v]scale=iw*" + scale + ":-2";
+    if (opacity < 1) filter += ",format=rgba,colorchannelmixer=aa=" + QString::number(opacity, 'f', 3);
+    return filter + "[ovr];[0:v][ovr]overlay=" + offset + "[v]";
+}
+QString outputExtension(const Node& n, const QString& inputExt, bool legacyImages) {
     const auto type = effectiveType(n); const auto& p = n.params;
     switch (type) {
     case Type::imageConvert: return str(p,"output_format","png");
-    case Type::imageCompress: { const auto fmt = str(p,"output_format","keep"); return fmt == "keep" ? inputExt : fmt; }
+    case Type::imageCompress: {
+        const auto fmt = str(p,"output_format","keep");
+        if (fmt != "keep") return fmt;
+        if (legacyImages || inputExt == "jpg" || inputExt == "jpeg" || inputExt == "webp" || inputExt == "png") return inputExt;
+        return "jpg";
+    }
     case Type::audioConvert: case Type::extractAudio: return str(p,"output_format","m4a");
     case Type::frame: return str(p,"output_format","png");
     case Type::imageToVideo: case Type::audioSpectrum: case Type::audioWaveform: return str(p,"output_format","mp4");
     default: return inputExt;
     }
 }
-TaskStep makeStep(const Node& n, const QString& input, const QString& output) {
+TaskStep makeStep(const Node& n, const QString& input, const QString& output, bool legacyImages) {
     const auto type = effectiveType(n); const auto& p = n.params;
     TaskStep s {"transcode",{{"input",input.toStdString()},{"output",output.toStdString()}},QString::fromStdString(n.id)};
     Json o = videoOptions(output); QStringList vf, af;
@@ -297,6 +314,13 @@ TaskStep makeStep(const Node& n, const QString& input, const QString& output) {
         if (str(p,"crop_mode","keep") != "keep" || num(p,"frame_number",0,0) != 0 || p.value("regions",Json::array()) != Json::array())
             throw std::runtime_error("移除区域裁剪尚未接入当前执行器");
         vf << cropFilter(p); break;
+    case Type::videoOverlay: {
+        const auto path = str(p,"overlay_path").trimmed();
+        if (invalidPath(path) || !QFileInfo(path).isAbsolute()) throw std::runtime_error("水印素材需要有效的本地绝对路径");
+        o["overlay_input"] = path.toStdString();
+        vf << overlayFilter(p);
+        break;
+    }
     case Type::videoFilter: vf << colorFilter(p); break;
     case Type::videoGeometry: vf << geometryFilter(p); break;
     case Type::videoFrameRate: o["framerate"] = num(p,"fps",30,1,240); o["audio_codec"] = "copy"; break;
@@ -312,10 +336,38 @@ TaskStep makeStep(const Node& n, const QString& input, const QString& output) {
     case Type::frame:
         if (str(p,"extract_mode","single") != "single") throw std::runtime_error("当前 Qt 消费者尚不支持范围/全部分帧节点");
         s.action = "extract_frame"; s.params["time"] = num(p,"time",0,0); return s;
+    case Type::imageScale: case Type::imageRotate: case Type::imageBrightness: case Type::imageNoise:
+    case Type::imageSharpen: case Type::imageDenoise: case Type::imageChannelExtract: {
+        // Freeze the validated settings, not a random draw or dimensions from a
+        // previous step. Recompiling queue history must yield the identical plan.
+        Json options = Json::object();
+        for (const auto& field : widgets::NodeFormSchema::fields(n)) {
+            if (field.key == "media_type") continue;
+            const auto value = widgets::NodeFormSchema::value(n, field);
+            if (value != "") options[field.key] = value;
+        }
+        if (type == Type::imageScale && options.at("scale_mode") == "absolute" &&
+            !options.contains("target_w") && !options.contains("target_h"))
+            throw std::runtime_error("请至少填写目标宽度或高度");
+        s.action = "_image_filter";
+        s.params["operation"] = model::pipelineTypeName(type);
+        s.params["options"] = std::move(options);
+        return s;
+    }
     case Type::imageConvert: case Type::imageCompress: case Type::imageCrop: case Type::imageAdjust: {
         QStringList args {"-hide_banner","-nostdin","-y","-i",input}; QString filter;
         if (type == Type::imageCrop) filter = cropFilter(p);
-        if (type == Type::imageAdjust) filter = "eq=saturation="+f(num(p,"saturation",1,0,3))+":gamma="+f(num(p,"gamma",1,.1,10))+":contrast="+f(num(p,"contrast",1,0,3));
+        if (type == Type::imageAdjust) {
+            const auto saturation = num(p,"saturation",1,0,3), gamma = num(p,"gamma",1,.1,10);
+            const auto contrast = num(p,"contrast",1,0,4);
+            if (!legacyImages && saturation == 1 && gamma == 1 && contrast == 1) {
+                s.action = "_file_copy";
+                return s;
+            }
+            filter = "eq=saturation=" + f(saturation) + ":gamma=" + f(gamma) + ":contrast=" + f(contrast);
+        }
+        if (!legacyImages && type == Type::imageConvert && extension(output) == "ico")
+            filter = "scale=256:256:force_original_aspect_ratio=decrease";
         if (!filter.isEmpty()) args << "-vf" << filter;
         if (type == Type::imageConvert || type == Type::imageCompress) {
             const auto quality = num(p,"quality",type == Type::imageCompress ? 75 : 95,1,100);
@@ -393,6 +445,11 @@ bool activeTaskField(const Node& node, const widgets::FormField& field,
 }
 
 TaskCompileResult compileTaskGraph(const model::PipelineGraph& graph, const QString& inputPath, const RuntimeSettings& runtime) {
+    return task_detail::compileGraphPlan(graph, inputPath, runtime, false);
+}
+
+TaskCompileResult task_detail::compileGraphPlan(const model::PipelineGraph& graph, const QString& inputPath,
+                                                const RuntimeSettings& runtime, bool legacyImages) {
     TaskCompileResult result;
     auto fail = [&](const QString& e) { result.errors << e; };
     if (inputPath.isEmpty() || invalidPath(inputPath)) fail(QStringLiteral("请选择有效源文件路径"));
@@ -432,6 +489,9 @@ TaskCompileResult compileTaskGraph(const model::PipelineGraph& graph, const QStr
             if (sourceData && (key == "source_metadata" ? !value.is_object() : !value.is_string()))
                 fail(QStringLiteral("源节点参数类型无效：%1").arg(QString::fromStdString(key)));
             if (field != fields.end()) {
+                if (n.type == Type::imageChannelExtract || n.type == Type::imageCompress ||
+                    n.type == Type::imageScale || n.type == Type::mediaScale)
+                    value = widgets::NodeFormSchema::value(n, *field);
                 if (n.type == Type::extractAudio) {
                     // Use the editor's interpretation of imported time strings and legacy modes.
                     if (!activeTaskField(n, *field, fields, {})) continue;
@@ -513,11 +573,17 @@ TaskCompileResult compileTaskGraph(const model::PipelineGraph& graph, const QStr
                 chain.push_back(n); n = nodes.at(ins.front()->fromNodeId);
             }
             chain.push_back(n); std::reverse(chain.begin(),chain.end());
+            for (const auto* node : chain) consumed.insert(node->id);
+            // Bypass an empty overlay before assigning temp/final paths. An empty
+            // chain still goes through the regular collision-safe file copy.
+            std::erase_if(chain, [](const Node* node) {
+                return effectiveType(*node) == Type::videoOverlay && str(node->params,"overlay_path").trimmed().isEmpty();
+            });
             TaskPlan plan; plan.inputPath = QFileInfo(inputPath).absoluteFilePath(); plan.runtime = runtime;
             plan.sourceGraph = graph.toJson(); plan.outputNodeId = QString::fromStdString(output.id);
             plan.label = QFileInfo(inputPath).fileName();
             auto ext = extension(inputPath); QString finalExt;
-            for (std::size_t i = 1; i+1 < chain.size(); ++i) ext = outputExtension(*chain[i],ext);
+            for (std::size_t i = 1; i+1 < chain.size(); ++i) ext = outputExtension(*chain[i],ext,legacyImages);
             const bool converts = chain.size()>2 && effectiveType(*chain[chain.size()-2]) == Type::avProcess;
             const auto requested = str(output.params,"format","keep");
             if (!converts && requested != "keep" && requested != ext)
@@ -535,12 +601,11 @@ TaskCompileResult compileTaskGraph(const model::PipelineGraph& graph, const QStr
                 throw std::runtime_error("自定义名称的扩展名与输出格式不符");
             QString current = plan.inputPath; ext = extension(current);
             for (std::size_t i = 1; i+1 < chain.size(); ++i) {
-                const auto nextExt = validExtension(outputExtension(*chain[i],ext));
+                const auto nextExt = validExtension(outputExtension(*chain[i],ext,legacyImages));
                 const auto next = i+2 == chain.size() ? plan.outputPath : QStringLiteral("{task_temp}/step_%1.%2").arg(i).arg(nextExt);
-                plan.steps.push_back(makeStep(*chain[i],current,next)); current = next; ext = nextExt;
+                plan.steps.push_back(makeStep(*chain[i],current,next,legacyImages)); current = next; ext = nextExt;
             }
             if (plan.steps.isEmpty()) plan.steps.push_back({"_file_copy",{{"input",plan.inputPath.toStdString()},{"output",plan.outputPath.toStdString()}},QString::fromStdString(output.id)});
-            for (const auto* node : chain) consumed.insert(node->id);
             result.plans.push_back(std::move(plan));
         } catch (const std::exception& e) { fail(QStringLiteral("输出 %1：%2").arg(QString::fromStdString(output.id),QString::fromUtf8(e.what()))); }
     }

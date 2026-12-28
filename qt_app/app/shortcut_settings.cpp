@@ -1,4 +1,5 @@
 #include "shell_shortcuts.h"
+#include "combo_row.h"
 #include "general_settings.h"
 #include "icons.h"
 #include "settings_search.h"
@@ -40,7 +41,6 @@ public:
         header->addWidget(save_);
         layout->addLayout(header);
 
-        auto* controls = new QHBoxLayout;
         scope_ = new QComboBox(this);
         scope_->setObjectName("shortcut_scope");
         scope_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
@@ -52,15 +52,14 @@ public:
                  {4, QStringLiteral("快速配置")}, {5, QStringLiteral("插件")}, {6, QStringLiteral("日志")},
                  {settingsShortcutScope, QStringLiteral("设置")}, {-1, QStringLiteral("工作台导航")}})
             scope_->addItem(name, id);
-        controls->addWidget(scope_);
+        layout->addLayout(theme::comboRow(scope_, scope_->accessibleName()));
         filter_ = new QLineEdit(this);
         filter_->setObjectName("shortcut_filter");
         filter_->addAction(theme::icon(theme::Icon::Search), QLineEdit::LeadingPosition);
         filter_->setAccessibleName(QStringLiteral("搜索操作或按键"));
         filter_->setPlaceholderText(filter_->accessibleName());
         filter_->setClearButtonEnabled(true);
-        controls->addWidget(filter_, 1);
-        layout->addLayout(controls);
+        layout->addWidget(filter_);
         status_ = new QLabel(this);
         status_->setObjectName("shell_shortcuts_status");
         status_->setWordWrap(true);

@@ -1,4 +1,5 @@
 #include "general_settings.h"
+#include "combo_row.h"
 
 #include "editor_workspace.h"
 #include "main_window.h"
@@ -44,15 +45,30 @@ struct Translation { const char* zh; const char* en; };
 // Only known UI labels are translated. User input, paths, and graph data are not.
 constexpr auto dictionary = std::to_array<Translation>({
     {"扩展与技能", "Extensions and skills"},
+    {"软件源", "Repository"}, {"节点分类", "Category"}, {"快捷键作用页面", "Shortcut scope"},
+    {"队列状态筛选", "Queue status"}, {"配置模板", "Template"}, {"可添加的处理步骤", "Available steps"},
     {"默认（1.2 秒）", "Default (1.2 seconds)"},
-    {"明暗模式", "Color mode"}, {"画布背景", "Canvas background"}, {"画布显示", "Canvas display"},
+    {"明暗模式", "Color mode"}, {"画布背景", "Canvas background"}, {"画布与网格", "Canvas and grid"},
+    {"画布显示", "Canvas display"}, {"网格样式", "Grid style"}, {"线网格", "Lines"}, {"点网格", "Dots"},
+    {"网格样式无效，已使用线网格。", "Unknown grid style. Using lines."},
+    {"请选择线网格或点网格。", "Choose lines or dots for the grid."},
     {"深灰", "Dark gray"}, {"黑色", "Black"}, {"亮色", "Light"},
+    {"浅色", "Light"}, {"深色", "Dark"}, {"纯黑背景", "Pure black background"},
     {"莫奈取色", "Monet color source"}, {"系统强调色", "System accent"}, {"插件配色", "Plugin palette"},
+    {"自定义双色", "Custom two-tone"}, {"选择主色", "Choose primary color"}, {"选择辅色", "Choose secondary color"},
+    {"主色 · 按钮与焦点", "Primary color · Buttons and focus"},
+    {"辅色 · 选中行与强调色", "Secondary color · Selected rows and accents"},
+    // The Qt color dialog may be bundled without qtbase translations.
+    {"基本颜色(&B)", "&Basic colors"}, {"自定义颜色(&C)", "&Custom colors"},
+    {"从屏幕取色(&P)", "&Pick Screen Color"}, {"添加到自定义颜色(&A)", "&Add to Custom Colors"},
+    {"色相(&E)", "Hu&e:"}, {"饱和度(&S)", "&Sat:"}, {"明度(&V)", "&Val:"},
+    {"红(&R)", "&Red:"}, {"绿(&G)", "&Green:"}, {"蓝(&U)", "Bl&ue:"}, {"&HEX", "&HTML:"},
+    {"按 Esc 取消", "Press ESC to cancel"},
     {"海蓝", "Ocean blue"}, {"青绿", "Jade"}, {"鸢紫", "Violet"}, {"琥珀", "Amber"},
     {"莫奈根据启动时的系统强调色或所选颜色为窗口、菜单和面板配色。画布背景可单独设置。", "Monet colors windows, menus and panels using the system accent at startup or a color you choose. Set the canvas background separately."},
-    {"仅更改画布背景，节点保持实心颜色。", "Changes only the canvas background. Node cards keep their solid colors."},
+    {"画布背景可单独设置，不影响窗口和节点的颜色。", "The canvas background is independent of window and node colors."},
     {"草稿保存间隔", "Draft save interval"},
-    {"拖动对齐网格", "Snap to grid"},
+    {"吸附网格", "Snap to grid"},
     {"正在验证所选 FFmpeg 和 ffprobe…", "Checking the selected FFmpeg and ffprobe…"},
     {"所选 FFmpeg 和 ffprobe 都必须是可执行文件。", "The selected FFmpeg and ffprobe files must both be executable."},
     {"已验证 FFmpeg / ffprobe %1。", "Verified FFmpeg / ffprobe %1."},
@@ -83,7 +99,7 @@ constexpr auto dictionary = std::to_array<Translation>({
     {"请选择已有的插件安装根目录。", "Select an existing plugin installation root."},
     {"插件已停用，缓存快照不提供编辑或连接资格", "Plugins disabled. Cached nodes cannot be edited or connected."},
     {"提供商配置已变更，请重新发送。", "The provider settings changed. Please send your message again."},
-    {"画布快捷键", "Canvas shortcuts"}, {"鼠标与吸附", "Mouse and snapping"},
+    {"画布快捷键", "Canvas shortcuts"}, {"鼠标操作", "Mouse controls"},
     {"节点与逻辑门", "Nodes and logic gates"}, {"节点偏好保存状态", "Node preferences status"},
     {"10 秒", "10 seconds"}, {"30 秒", "30 seconds"}, {"1 分钟", "1 minute"},
     {"2 分钟", "2 minutes"}, {"5 分钟", "5 minutes"},
@@ -101,7 +117,7 @@ constexpr auto dictionary = std::to_array<Translation>({
     {"左键平移 · 右键选择和连线", "Left-drag to pan · Right to select or connect"},
     {"偏好立即生效；节点位置和图文档内容保持独立。", "Preferences apply immediately without changing the graph or node positions."},
     {"启用自动保存时，在停止编辑达到所选间隔后保存本地恢复草稿；正式文件仍需手动保存。", "Autosave writes a local recovery draft after the selected delay. Save the document manually to keep it."},
-    {"拖动节点和逻辑块时对齐 40 像素网格；关闭后可精确摆放。", "Snap nodes and blocks to a 40 px grid. Turn off for precise placement."},
+    {"关闭后可自由拖动节点和逻辑块。多选拖动会保持节点间距。", "Turn off to drag nodes and blocks freely. Selected nodes keep their spacing when moved together."},
     {"设置已保存并立即生效", "Settings saved and applied"},
     {"尚未添加处理步骤", "No processing steps added"},
     {"此媒体方案无法读取，未使用其他媒体的方案代替", "The media plan could not be read. No other plan was substituted."},
@@ -437,7 +453,7 @@ constexpr auto dictionary = std::to_array<Translation>({
     {"逻辑门符号标准", "Logic gate symbols"}, {"节点交互与快捷键", "Node interaction and shortcuts"},
     {"编辑停止后按设置的间隔写入恢复草稿。正式 JSON 文件仍需手动保存；关闭此项不会删除已有草稿。", "Write a recovery draft after editing stops for the configured interval. Save the JSON document manually; disabling this keeps existing drafts."},
     {"显示偏好立即生效，不改动图文档内容。", "Display preferences apply immediately and preserve graph document content."},
-    {"辅助对齐节点；隐藏网格后仍保留拖动吸附。", "Align nodes with the grid. Drag snapping remains available when the grid is hidden."},
+    {"隐藏网格不会改变吸附设置。", "Hiding the grid leaves snapping unchanged."},
     {"在画布角落查看整体结构与当前位置。", "View the overall structure and current position in the canvas corner."},
     {"减少动态效果", "Reduce motion"},
     {"使用即时切换，减少导航等界面的过渡动画。", "Use instant transitions and reduce navigation animation."},
@@ -934,9 +950,7 @@ QComboBox* languageChoice(QVBoxLayout* section, const QString& name, const QStri
     if (follow) combo->addItem(localize(QStringLiteral("跟随应用语言")), QString());
     combo->addItem(QStringLiteral("简体中文"), QStringLiteral("zh"));
     combo->addItem(QStringLiteral("English"), QStringLiteral("en"));
-    label->setBuddy(combo);
-    section->addWidget(label);
-    section->addWidget(combo);
+    section->addLayout(theme::comboRow(combo, label));
     return combo;
 }
 

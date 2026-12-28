@@ -262,7 +262,7 @@ const std::map<PipelineStepType,std::map<MediaType,std::set<std::string>>>& Pipe
       {T::mediaConvert,{{M::video,{"video_codec","audio_codec","preset","gpu","resolution","resolution_w","resolution_h","rate_mode","crf","video_bitrate","vf_filters","af_filters","overwrite","sample_rate","pix_fmt","fps","fps_value","audio_bitrate","audio_bitrate_mode","audio_channels"}},
         {M::image,{"output_format","quality"}},{M::audio,{"audio_codec","output_format"}}}},
       {T::mediaScale,{{M::video,{"scale_mode","scale_width","scale_height","scale_percent","flip","rotate"}},
-        {M::image,{"scale_mode","scale_factor","random_min","random_max"}}}},
+        {M::image,{"scale_mode","scale_factor","random_min","random_max","target_w","target_h","fit"}}}},
       {T::mediaCrop,{{M::video,{"crop_w","crop_h","crop_x","crop_y"}},{M::image,{"crop_w","crop_h","crop_x","crop_y"}}}},
       {T::mediaRotate,{{M::video,{"scale_mode","scale_width","scale_height","scale_percent","flip","rotate"}},
         {M::image,{"rotate_mode","angle","random_min","random_max"}}}},

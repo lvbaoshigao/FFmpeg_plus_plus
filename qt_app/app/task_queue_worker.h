@@ -33,6 +33,9 @@ struct RunResult {
 [[nodiscard]] RunResult executeTask(const TaskPlan&, const QString& id,
                                   const std::shared_ptr<backend::CAbiBackend>&,
                                   const std::shared_ptr<RunState>&);
+// Only history verification may request the older image naming/encoding rules.
+[[nodiscard]] TaskCompileResult compileGraphPlan(const model::PipelineGraph&, const QString& inputPath,
+                                                  const RuntimeSettings&, bool legacyImages);
 // Rebuild the former Qt filter ordering from a validated graph. The caller
 // must still compare the entire reconstructed plan against the saved steps.
 [[nodiscard]] bool rebuildLegacyVideoFilters(TaskPlan& plan);

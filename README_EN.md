@@ -52,9 +52,13 @@ The small tag in the upper right corner of each marketplace card shows the requi
 
 ## Monet colors
 
-The desktop uses a single Monet color system. Open **Settings → General → Monet color source** to choose System accent, Ocean blue, Jade, Violet or Amber. The default reads the accent Qt supplies at startup and falls back to Ocean blue if unavailable. Restart the app after changing your system accent. Light, Dark gray and Black modes share the selected colors. The node canvas has a separate background setting.
+Open **Settings → General → Interface → Monet color source** and select **Custom two-tone**. Click the primary or secondary color and use the picker or enter a six-digit hex code. Preview the change, then click **OK** to save or press Esc to cancel. The primary color highlights buttons and focus. The secondary color highlights selected rows and accents.
 
-Import and enable the [sample theme pack](plugin_sdk/examples/material-theme/manifest.json), then open **Settings → General → Plugin themes** or the plugin details to preview and apply a palette. You can switch back to **Plugin palette** even after disabling the plugin. **Reset colors** clears the saved plugin colors and restores the system accent, keeping the interface and canvas modes.
+You can also choose System accent, Ocean blue, Jade, Violet or Amber. By default the app reads the accent Qt supplies at startup and falls back to Ocean blue if unavailable. Restart the app after changing your system accent. Light mode uses a white background. Dark mode defaults to dark gray and exposes a **Pure black background** switch. The node canvas has a separate background setting.
+
+Menus, search results, settings, media cards and editor panels update together. In an open drop-down, a check mark stays on the current value while you hover over other options. Click an option to apply it.
+
+Import and enable the [sample theme pack](plugin_sdk/examples/material-theme/manifest.json), then open **Settings → General → Plugin themes** or the plugin details to preview and apply a palette. You can switch back to **Plugin palette** even after disabling the plugin. **Reset colors** clears the custom pair and saved plugin colors and restores the system accent, keeping the interface and canvas modes.
 
 ## Local builds
 

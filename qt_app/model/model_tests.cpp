@@ -70,7 +70,7 @@ int main() {
       {PipelineStepType::metadataStrip,{{MediaType::video,{"keep_chapters"}},{MediaType::image,{}},{MediaType::audio,{"remove_cover"}}}},
       {PipelineStepType::mediaConvert,{{MediaType::video,{"video_codec","audio_codec","preset","gpu","resolution","resolution_w","resolution_h","rate_mode","crf","video_bitrate","vf_filters","af_filters","overwrite","sample_rate","pix_fmt","fps","fps_value","audio_bitrate","audio_bitrate_mode","audio_channels"}},
         {MediaType::image,{"output_format","quality"}},{MediaType::audio,{"audio_codec","output_format"}}}},
-      {PipelineStepType::mediaScale,{{MediaType::video,{"scale_mode","scale_width","scale_height","scale_percent","flip","rotate"}},{MediaType::image,{"scale_mode","scale_factor","random_min","random_max"}}}},
+      {PipelineStepType::mediaScale,{{MediaType::video,{"scale_mode","scale_width","scale_height","scale_percent","flip","rotate"}},{MediaType::image,{"scale_mode","scale_factor","random_min","random_max","target_w","target_h","fit"}}}},
       {PipelineStepType::mediaCrop,{{MediaType::video,{"crop_w","crop_h","crop_x","crop_y"}},{MediaType::image,{"crop_w","crop_h","crop_x","crop_y"}}}},
       {PipelineStepType::mediaRotate,{{MediaType::video,{"scale_mode","scale_width","scale_height","scale_percent","flip","rotate"}},{MediaType::image,{"rotate_mode","angle","random_min","random_max"}}}},
       {PipelineStepType::mediaColor,{{MediaType::video,{"presets","eq_brightness","eq_contrast","eq_saturation","eq_gamma","hue_degrees","vignette_angle","denoise_strength","unsharp_amount"}},{MediaType::image,{"saturation","gamma","contrast"}}}},

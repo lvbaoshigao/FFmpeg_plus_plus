@@ -3,7 +3,7 @@ add_library(ffmpegpp_app STATIC home_page.cpp home_search.cpp main_window.cpp me
     update_settings.cpp ai_settings.cpp ai_provider_store.cpp credential_store.cpp
     mcp_settings.cpp shell_shortcuts.cpp shortcut_settings.cpp settings_search.cpp runtime_install.cpp project_media.cpp
     extension_settings.cpp extension_settings.h plugin_theme.cpp task_queue.cpp task_queue.h
-    task_queue_graph.cpp task_queue_worker.cpp quick_mode.cpp quick_mode_page.cpp ai_chat.cpp)
+    task_queue_graph.cpp task_queue_worker.cpp task_image_filters.cpp quick_mode.cpp quick_mode_page.cpp ai_chat.cpp)
 target_include_directories(ffmpegpp_app PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 find_package(Qt6 REQUIRED COMPONENTS Concurrent Network)
 if(UNIX AND NOT APPLE)

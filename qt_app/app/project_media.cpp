@@ -1,4 +1,5 @@
 #include "project_media.h"
+#include "combo_row.h"
 
 #include "editor_workspace.h"
 #include "general_settings.h"
@@ -50,6 +51,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSet>
 #include <QSettings>
 #include <QSignalBlocker>
@@ -666,6 +668,9 @@ public:
         filter_->addItem(QStringLiteral("视频"), QStringLiteral("video"));
         filter_->addItem(QStringLiteral("音频"), QStringLiteral("audio"));
         filter_->addItem(QStringLiteral("图片"), QStringLiteral("image"));
+        auto* typeLabel = new QLabel(filter_->accessibleName(), this);
+        typeLabel->setBuddy(filter_);
+        tools->addWidget(typeLabel);
         tools->addWidget(filter_);
         tools->addStretch(1);
         auto* addMedia = tool(QStringLiteral("project_media_add"), theme::Icon::Plus, [this] { chooseFiles(); });
@@ -743,8 +748,6 @@ public:
         artwork_->setToolTip(QStringLiteral("添加媒体文件"));
         artwork_->setIconSize({68, 68});
         artwork_->setFixedSize(104, 104);
-        artwork_->setStyleSheet(QStringLiteral("QPushButton { background: transparent; border-radius: 24px; border: 1px solid transparent; padding: 0; }"
-                                               "QPushButton:hover, QPushButton:focus { background: palette(alternate-base); border-color: palette(mid); }"));
         prompt->addWidget(artwork_, 0, Qt::AlignHCenter);
         empty_ = new QLabel(emptyPane_);
         empty_->setObjectName(QStringLiteral("project_media_empty"));
@@ -953,7 +956,7 @@ private:
         result->setIcon(theme::icon(symbol));
         result->setIconSize({19, 19});
         result->setCursor(Qt::PointingHandCursor);
-        result->setStyleSheet(QStringLiteral("QPushButton { padding: 4px; }"));
+        result->setProperty("mediaTool", true);
         return result;
     }
     const MediaRecord* currentRecord(const QString& id) const {
@@ -1119,7 +1122,7 @@ private:
         templateCombo->setProperty(general_settings::translationDataProperty, true);
         if (file) templateCombo->addItem(filename);
         else for (const auto& entry : templates) templateCombo->addItem(entry.second, entry.first);
-        layout->addWidget(templateCombo);
+        layout->addLayout(theme::comboRow(templateCombo, templateCombo->accessibleName()));
         auto* browse = new QPushButton(projectMediaText(QStringLiteral("选择节点文件")), &dialog);
         browse->setVisible(!file);
         layout->addWidget(browse);

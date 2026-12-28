@@ -1,4 +1,5 @@
 #include "editor_preferences.h"
+#include "combo_row.h"
 
 #include "canvas_view.h"
 #include "editor_workspace.h"
@@ -11,7 +12,6 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDynamicPropertyChangeEvent>
-#include <QFormLayout>
 #include <QFrame>
 #include <QLabel>
 #include <QPointer>
@@ -69,49 +69,33 @@ public:
             layout->addWidget(frame);
             return rows;
         };
-        auto* interaction = group("settings_interaction_panel", tr("鼠标与吸附"));
-        snap_ = new QCheckBox(tr("拖动对齐网格"), this);
-        snap_->setObjectName(QStringLiteral("settings_snap_to_grid"));
-        snap_->setAccessibleDescription(tr("拖动节点和逻辑块时对齐 40 像素网格；关闭后可精确摆放。"));
-        interaction->addWidget(snap_);
-        interaction->addWidget(textLabel(snap_->accessibleDescription(), this, "setting_description", true));
-        auto* pointerForm = new QFormLayout;
-        pointerForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-        pointerForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
+        auto* interaction = group("settings_interaction_panel", tr("鼠标操作"));
         pan_ = new QComboBox(this);
         pan_->setObjectName(QStringLiteral("settings_canvas_pan_button"));
         pan_->setAccessibleName(tr("拖动画布按键"));
         pan_->addItem(tr("右键平移 · 左键选择和连线"), QStringLiteral("right"));
         pan_->addItem(tr("左键平移 · 右键选择和连线"), QStringLiteral("left"));
-        pointerForm->addRow(tr("拖动画布按键"), pan_);
-        interaction->addLayout(pointerForm);
+        interaction->addLayout(theme::comboRow(pan_, pan_->accessibleName()));
         interaction->addWidget(textLabel(tr("中键或 Shift 加选择键也可平移。滚轮以光标为中心缩放，右键单击打开菜单。"), this, "setting_description", true));
 
         auto* nodes = group("settings_node_style_panel", tr("节点与逻辑门"));
-        auto* nodeForm = new QFormLayout;
-        nodeForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-        nodeForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
         elementLayout_ = new QComboBox(this);
         elementLayout_->setObjectName(QStringLiteral("settings_element_layout"));
         elementLayout_->setAccessibleName(tr("节点库排列"));
         elementLayout_->addItem(tr("传统排列"), QStringLiteral("traditional"));
         elementLayout_->addItem(tr("列表"), QStringLiteral("list"));
-        nodeForm->addRow(tr("节点库排列"), elementLayout_);
+        nodes->addLayout(theme::comboRow(elementLayout_, elementLayout_->accessibleName()));
         gateStandard_ = new QComboBox(this);
         gateStandard_->setObjectName(QStringLiteral("settings_gate_standard"));
         gateStandard_->setAccessibleName(tr("逻辑门符号标准"));
         gateStandard_->addItem(QStringLiteral("ANSI/IEEE"), QStringLiteral("ansi"));
         gateStandard_->addItem(QStringLiteral("IEC"), QStringLiteral("iec"));
-        nodeForm->addRow(tr("逻辑门符号标准"), gateStandard_);
-        nodes->addLayout(nodeForm);
+        nodes->addLayout(theme::comboRow(gateStandard_, gateStandard_->accessibleName()));
 
         auto* recovery = group("settings_recovery_panel", tr("本地草稿"));
         autosave_ = new QCheckBox(tr("自动保存恢复草稿"), this);
         autosave_->setObjectName(QStringLiteral("settings_autosave_enabled"));
         recovery->addWidget(autosave_);
-        auto* form = new QFormLayout;
-        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-        form->setRowWrapPolicy(QFormLayout::WrapLongRows);
         interval_ = new QComboBox(this);
         interval_->setObjectName(QStringLiteral("settings_autosave_interval"));
         interval_->setAccessibleName(tr("草稿保存间隔"));
@@ -120,8 +104,7 @@ public:
             const auto label = seconds < 60 ? QStringLiteral("%1 秒").arg(seconds) : QStringLiteral("%1 分钟").arg(seconds / 60);
             interval_->addItem(localize(label), seconds);
         }
-        form->addRow(tr("草稿保存间隔"), interval_);
-        recovery->addLayout(form);
+        recovery->addLayout(theme::comboRow(interval_, interval_->accessibleName()));
         recovery->addWidget(textLabel(tr("编辑停止后按设置的间隔写入恢复草稿。正式 JSON 文件仍需手动保存；关闭此项不会删除已有草稿。"), this, "setting_description", true));
         for (auto* combo : {pan_, elementLayout_, interval_})
             combo->setProperty(general_settings::translationItemsProperty, true);
@@ -141,11 +124,6 @@ public:
         connect(interval_, &QComboBox::currentIndexChanged, this, [this] {
             auto preferences = readEditorPreferences();
             preferences.autosaveIntervalSec = interval_->currentData().toInt();
-            commit(preferences);
-        });
-        connect(snap_, &QCheckBox::toggled, this, [this](bool enabled) {
-            auto preferences = readEditorPreferences();
-            preferences.snapToGrid = enabled;
             commit(preferences);
         });
         connect(pan_, &QComboBox::currentIndexChanged, this, [this] {
@@ -208,13 +186,11 @@ private:
         const QSignalBlocker autosaveBlock(autosave_);
         autosave_->setChecked(preferences.autosaveEnabled);
         const QSignalBlocker intervalBlock(interval_);
-        const QSignalBlocker snapBlock(snap_);
         const QSignalBlocker panBlock(pan_);
         const QSignalBlocker gateBlock(gateStandard_);
         const QSignalBlocker layoutBlock(elementLayout_);
         interval_->setCurrentIndex(interval_->findData(preferences.autosaveIntervalSec));
         interval_->setEnabled(workspace_ && preferences.autosaveEnabled);
-        snap_->setChecked(preferences.snapToGrid);
         pan_->setCurrentIndex(preferences.panButton == Qt::LeftButton ? 1 : 0);
         gateStandard_->setCurrentIndex(gateStandard_->findData(preferences.gateStandard));
         elementLayout_->setCurrentIndex(elementLayout_->findData(preferences.elementLayout));
@@ -227,7 +203,6 @@ private:
     QComboBox* pan_ = nullptr;
     QComboBox* gateStandard_ = nullptr;
     QComboBox* elementLayout_ = nullptr;
-    QCheckBox* snap_ = nullptr;
     QLabel* status_ = nullptr;
     bool refreshQueued_ = false;
 };
@@ -245,6 +220,9 @@ EditorPreferences readEditorPreferences(QSettings& settings, QStringList* warnin
     else problems.push_back(QStringLiteral("保存间隔无效，当前使用默认 1.2 秒。"));
     preferences.canvasBackground = theme::modeFromId(settings.value(QStringLiteral("editor/canvasBackground")).toString());
     preferences.showGrid = settings.value(QStringLiteral("editor/showGrid"), true).toBool();
+    const auto gridStyle = settings.value(QStringLiteral("editor/gridStyle"), QStringLiteral("lines")).toString();
+    if (gridStyle == "dots" || gridStyle == "lines") preferences.gridStyle = gridStyle;
+    else problems.push_back(localize(QStringLiteral("网格样式无效，已使用线网格。")));
     preferences.showMinimap = settings.value(QStringLiteral("editor/showMinimap"), false).toBool();
     preferences.snapToGrid = settings.value(QStringLiteral("editor/snapToGrid"), true).toBool();
     const auto button = settings.value(QStringLiteral("editor/panButton"), QStringLiteral("right")).toString();
@@ -269,6 +247,8 @@ QStringList editorPreferenceErrors(const EditorPreferences& preferences) {
     for (auto it = preferences.shortcuts.cbegin(); it != preferences.shortcuts.cend(); ++it)
         all.insert(QStringLiteral("canvas.") + it.key(), it.value());
     errors.append(shellShortcutErrors(all));
+    if (preferences.gridStyle != "dots" && preferences.gridStyle != "lines")
+        errors.push_back(localize(QStringLiteral("请选择线网格或点网格。")));
     if (preferences.gateStandard != QStringLiteral("ansi") && preferences.gateStandard != QStringLiteral("iec"))
         errors.push_back(QStringLiteral("逻辑门符号标准必须为 ANSI/IEEE 或 IEC。"));
     if (preferences.elementLayout != QStringLiteral("traditional") && preferences.elementLayout != QStringLiteral("list"))
@@ -285,6 +265,7 @@ bool writeEditorPreferences(QSettings& settings, const EditorPreferences& prefer
     settings.setValue(QStringLiteral("editor/autosaveIntervalSec"), preferences.autosaveIntervalSec);
     settings.setValue(QStringLiteral("editor/canvasBackground"), theme::modeId(preferences.canvasBackground));
     settings.setValue(QStringLiteral("editor/showGrid"), preferences.showGrid);
+    settings.setValue(QStringLiteral("editor/gridStyle"), preferences.gridStyle);
     settings.setValue(QStringLiteral("editor/showMinimap"), preferences.showMinimap);
     settings.setValue(QStringLiteral("editor/snapToGrid"), preferences.snapToGrid);
     settings.setValue(QStringLiteral("editor/gateStandard"), preferences.gateStandard);
@@ -308,6 +289,7 @@ void applyEditorPreferences(EditorWorkspace* workspace, const EditorPreferences&
     commands->setShortcutBindings(preferences.shortcuts);
     canvas->setBackgroundMode(preferences.canvasBackground);
     canvas->setGridVisible(preferences.showGrid);
+    canvas->setGridStyle(preferences.gridStyle == "dots" ? canvas::CanvasView::GridStyle::dots : canvas::CanvasView::GridStyle::lines);
     canvas->setMiniMapVisible(preferences.showMinimap);
     canvas->setSnapToGrid(preferences.snapToGrid);
     canvas->setPanButton(preferences.panButton);

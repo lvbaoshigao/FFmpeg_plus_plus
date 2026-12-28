@@ -1,4 +1,5 @@
 #include "logic_block_dialog.hpp"
+#include "combo_row.h"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -39,7 +40,7 @@ LogicBlockEditorDialog::LogicBlockEditorDialog(const model::LogicBlock& source, 
         int index = box->findData(QString::fromStdString(current));
         if (index < 0) { box->addItem(QStringLiteral("未知值：") + QString::fromStdString(current), QString::fromStdString(current)); index = box->count() - 1; }
         box->setCurrentIndex(index);
-        form_->addRow(label, box);
+        form_->addRow(theme::comboRow(box, label));
         connect(box, &QComboBox::currentIndexChanged, this, [this, box, key] { draft_.params[key] = box->currentData().toString().toStdString(); });
         return box;
     };

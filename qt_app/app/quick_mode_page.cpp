@@ -1,4 +1,5 @@
 #include "quick_mode.h"
+#include "combo_row.h"
 #include "editor_workspace.h"
 #include "general_settings.h"
 #include "node_form_schema.h"
@@ -114,12 +115,11 @@ public:
         layout->setSpacing(12);
         layout->addWidget(wrapped(ui("编辑模式", "Editing mode"), this, "panel_heading"));
         layout->addWidget(wrapped(ui("节点模式编辑完整图，快速模式按顺序编辑单文件处理步骤。切换保留图和未应用草稿。", "Edit complete graphs in Node mode, or ordered single-file steps in Quick mode. Switching retains the graph and pending draft."), this, "setting_description"));
-        auto* form = new QFormLayout; form->setRowWrapPolicy(QFormLayout::WrapLongRows);
         mode_ = new QComboBox(this); mode_->setObjectName(QStringLiteral("settings_edit_mode"));
         mode_->setAccessibleName(ui("编辑模式", "Editing mode"));
         mode_->setProperty("ffmpegpp.i18nItems", true);
         mode_->addItem(ui("节点编辑器", "Node editor"), 0); mode_->addItem(ui("快速配置", "Quick configuration"), 1);
-        form->addRow(ui("默认编辑方式", "Default editing mode"), mode_); layout->addLayout(form);
+        layout->addLayout(theme::comboRow(mode_, ui("默认编辑方式", "Default editing mode")));
         status_ = wrapped({}, this, "settings_edit_mode_status"); status_->hide(); layout->addWidget(status_);
         connect(mode_, &QComboBox::currentIndexChanged, this, [this] {
             QString error; const bool saved = setQuickModeEnabled(mode_->currentData().toInt() == 1, &error);
@@ -161,7 +161,8 @@ public:
         name_ = new QLineEdit(body); name_->setObjectName(QStringLiteral("quick_mode_name")); name_->setAccessibleName(ui("配置名称", "Configuration name"));
         media_ = new QComboBox(body); media_->setObjectName(QStringLiteral("quick_mode_media_type")); media_->setAccessibleName(ui("输入媒体类型", "Input media type"));
         media_->addItem(ui("视频", "Video"), static_cast<int>(M::video)); media_->addItem(ui("图片", "Image"), static_cast<int>(M::image)); media_->addItem(ui("音频", "Audio"), static_cast<int>(M::audio));
-        heading->addRow(ui("配置名称", "Configuration name"), name_); heading->addRow(ui("输入媒体", "Input media"), media_); layout->addLayout(heading);
+        heading->addRow(ui("配置名称", "Configuration name"), name_); layout->addLayout(heading);
+        layout->addLayout(theme::comboRow(media_, ui("输入媒体", "Input media")));
         split_ = new QSplitter(Qt::Horizontal, body); split_->setObjectName(QStringLiteral("quick_mode_splitter")); split_->setChildrenCollapsible(false); split_->setMinimumHeight(430);
         auto* sequencePane = new QWidget(split_); sequencePane->setMinimumWidth(0);
         auto* sequenceLayout = new QVBoxLayout(sequencePane); sequenceLayout->setContentsMargins(0, 0, 0, 0);
@@ -172,7 +173,8 @@ public:
         auto* stepButtons = new ButtonGrid(sequencePane); up_ = stepButtons->add(ui("上移", "Move up"), "quick_mode_up"); down_ = stepButtons->add(ui("下移", "Move down"), "quick_mode_down"); remove_ = stepButtons->add(ui("删除", "Delete"), "quick_mode_remove"); sequenceLayout->addWidget(stepButtons);
         enabled_ = new QCheckBox(ui("启用选中步骤", "Enable selected step"), sequencePane); enabled_->setObjectName(QStringLiteral("quick_mode_enabled")); sequenceLayout->addWidget(enabled_);
         available_ = new QComboBox(sequencePane); available_->setObjectName(QStringLiteral("quick_mode_available_steps")); available_->setAccessibleName(ui("可添加的处理步骤", "Available processing steps"));
-        available_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon); available_->setMinimumContentsLength(8); sequenceLayout->addWidget(available_);
+        available_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon); available_->setMinimumContentsLength(8);
+        sequenceLayout->addLayout(theme::comboRow(available_, available_->accessibleName()));
         add_ = new QPushButton(ui("添加处理步骤", "Add processing step"), sequencePane); add_->setObjectName(QStringLiteral("quick_mode_add")); sequenceLayout->addWidget(add_);
         auto* parameterPane = new QWidget(split_); parameterPane->setMinimumWidth(0);
         auto* parameterLayout = new QVBoxLayout(parameterPane); parameterLayout->setContentsMargins(0, 0, 0, 0);
@@ -440,10 +442,14 @@ void QuickModePage::editAllParameters() {
     QDialog dialog(this); dialog.setObjectName(QStringLiteral("quick_mode_json_dialog"));
     dialog.setWindowTitle(ui("%1 · 完整节点参数", "%1 · Complete node parameters").arg(label(*node))); dialog.resize(660, 480);
     auto* layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(20, 20, 20, 16);
+    layout->setSpacing(12);
     layout->addWidget(wrapped(ui("完整参数直接用于节点图。JSON 必须是对象；取消不改变草稿。", "Complete parameters are used by the graph. JSON must be an object; Cancel leaves the draft unchanged."), &dialog, "quick_mode_json_description"));
     auto* editor = new QPlainTextEdit(text(node->params.dump(2)), &dialog); editor->setObjectName(QStringLiteral("quick_mode_json_editor")); editor->setAccessibleName(ui("完整节点参数 JSON", "Complete node parameters JSON")); layout->addWidget(editor, 1);
     auto* error = wrapped({}, &dialog, "quick_mode_json_error"); layout->addWidget(error);
+    error->setProperty("role", "error");
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog); layout->addWidget(buttons); J params;
+    buttons->button(QDialogButtonBox::Save)->setProperty("role", "primary");
     connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
         try {
             params = J::parse(editor->toPlainText().toStdString());

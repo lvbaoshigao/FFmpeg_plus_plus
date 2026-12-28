@@ -1,5 +1,6 @@
 #include "gate_engine.hpp"
 #include "logic_block_dialog.hpp"
+#include "theme.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -407,6 +408,32 @@ private slots:
         conditionEdit.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
         QCOMPARE(conditionEdit.draft().params.value("condField", std::string{}), "filename"); QCOMPARE(conditionEdit.draft().params.value("condElse", std::string{}), "stop");
         QCOMPARE(LogicBlockController::evaluateCondition(conditionEdit.draft(), {"C:\\source\\Lesson.MP4", 0}).matches, std::optional<bool>(true));
+    }
+    void blockSelectorRows() {
+        theme::applyDark(*qApp);
+        for (const auto type : {model::LogicBlockType::condition, model::LogicBlockType::selectiveLoop}) {
+            LogicBlockEditorDialog dialog(LogicBlockController::create(type, "editor"));
+            dialog.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+            auto* name = dialog.findChild<QLineEdit*>("blockName");
+            QVERIFY(name);
+            const auto combos = dialog.findChildren<QComboBox*>();
+            QCOMPARE(combos.size(), 3);
+            for (int width : {720, 320}) {
+                dialog.resize(width, 560);
+                QCoreApplication::processEvents();
+                for (auto* box : combos) {
+                    QLabel* label = nullptr;
+                    for (auto* candidate : dialog.findChildren<QLabel*>())
+                        if (candidate->buddy() == box) label = candidate;
+                    QVERIFY(label && !label->text().isEmpty());
+                    QTRY_COMPARE(box->geometry().right(), name->geometry().right());
+                    QVERIFY(label->geometry().right() < box->x());
+                    QVERIFY(label->geometry().contains(label->x(), box->geometry().center().y()));
+                    QVERIFY(box->width() >= 80 && box->width() <= 264);
+                }
+            }
+        }
     }
 };
 QTEST_MAIN(LogicTests)

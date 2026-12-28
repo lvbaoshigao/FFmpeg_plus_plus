@@ -33,6 +33,10 @@ inline constexpr auto sourceKey = "ui/monetSource";
 inline constexpr auto primaryKey = "ui/materialPrimary";
 inline constexpr auto secondaryKey = "ui/materialSecondary";
 inline constexpr auto useColorsKey = "ui/useMaterialColors";
+// User-picked colors and imported plugin colors have independent lifetimes.
+inline constexpr auto duotoneEnabledKey = "ui/duotoneEnabled";
+inline constexpr auto duotonePrimaryKey = "ui/duotonePrimary";
+inline constexpr auto duotoneSecondaryKey = "ui/duotoneSecondary";
 struct MaterialSeeds {
     QColor primary, secondary;
     bool enabled = true;
@@ -48,8 +52,12 @@ struct MonetPalette {
 [[nodiscard]] QColor monetSeed(QStringView source);
 [[nodiscard]] MonetPalette monetPalette(Mode mode, const MaterialSeeds& seeds);
 [[nodiscard]] MaterialSeeds savedSeeds();
-[[nodiscard]] bool saveAppearanceSettings(const QVariantMap& changes);
+[[nodiscard]] MaterialSeeds pluginSeeds();
+[[nodiscard]] MaterialSeeds duotoneSeeds();
+[[nodiscard]] bool saveAppearanceSettings(QVariantMap changes);
 [[nodiscard]] Mode savedMode();
+[[nodiscard]] Mode preferredDarkMode();
 void apply(QApplication& application, Mode mode);
+void apply(QApplication& application, Mode mode, const MaterialSeeds& colors);
 inline void applyDark(QApplication& application) { apply(application, Mode::gray); }
 } // namespace ffmpegpp::theme

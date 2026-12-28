@@ -177,29 +177,6 @@ private:
     QString value_;
 };
 
-class PluginSwitch final : public QCheckBox {
-public:
-    explicit PluginSwitch(QWidget* parent) : QCheckBox(parent) {
-        setFixedSize(46, 32);
-        setCursor(Qt::PointingHandCursor);
-    }
-protected:
-    bool hitButton(const QPoint& point) const override { return rect().contains(point); }
-    void paintEvent(QPaintEvent*) override {
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        const auto group = isEnabled() ? QPalette::Active : QPalette::Disabled;
-        const auto accent = palette().color(group, QPalette::Highlight);
-        painter.setPen(QPen(hasFocus() || underMouse() ? palette().color(QPalette::Link) :
-                           isChecked() ? accent : palette().color(QPalette::Mid), 1.2));
-        painter.setBrush(isChecked() ? accent : palette().color(QPalette::AlternateBase));
-        painter.drawRoundedRect(QRectF(3, 5, 40, 22), 11, 11);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(isChecked() ? Qt::white : palette().color(group, QPalette::PlaceholderText));
-        painter.drawEllipse(QPointF(isChecked() ? 32 : 14, 16), 7.5, 7.5);
-    }
-};
-
 class ExtensionBrowser final : public QWidget {
     using Icon = theme::Icon;
     using Stage = ExtensionService::Stage;
@@ -269,6 +246,7 @@ public:
         grid_->setSpacing(16);
         grid_->setAlignment(Qt::AlignTop);
         scroll_->setWidget(content);
+        content->setAutoFillBackground(false);
         center->addWidget(scroll_, 1);
         empty_ = new QWidget(this);
         auto* blank = new QVBoxLayout(empty_);
@@ -747,7 +725,7 @@ private:
             ink.setCompositionMode(QPainter::CompositionMode_SourceIn);
             ink.fillRect(image.rect(), color);
             ink.end();
-            icon->setStyleSheet(QStringLiteral("background: palette(alternate-base); border-radius: 12px"));
+            icon->setObjectName(QStringLiteral("extensionFallbackIcon"));
         }
         icon->setPixmap(image);
         header->addWidget(icon);
@@ -801,7 +779,7 @@ private:
         } else {
             footer->addWidget(details);
             footer->addStretch();
-            auto* enabled = new PluginSwitch(card);
+            auto* enabled = new theme::MaterialSwitch(card);
             enabled->setObjectName(QStringLiteral("extensionTogglePlugin"));
             enabled->setChecked(plugin->enabled);
             label(enabled, (plugin->enabled ? marketText("禁用", "Disable") : marketText("启用", "Enable")) + QStringLiteral(" · ") + name);
@@ -876,6 +854,8 @@ private:
         QDialog dialog(this);
         dialog.setWindowTitle(marketText("插件详情", "Plugin details"));
         auto* layout = new QVBoxLayout(&dialog);
+        layout->setContentsMargins(20, 20, 20, 16);
+        layout->setSpacing(12);
         auto* text = new QPlainTextEdit(&dialog);
         text->setReadOnly(true);
         text->setPlainText(QStringList{plugin.name + QStringLiteral(" · ") + plugin.version, plugin.id, {}, plugin.summary,

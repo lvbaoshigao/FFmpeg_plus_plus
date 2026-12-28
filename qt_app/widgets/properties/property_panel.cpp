@@ -1,4 +1,5 @@
 #include "property_panel.h"
+#include "combo_row.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -23,7 +24,10 @@ namespace {
 using J=model::Json;
 QString optionLabel(const QString& option) {
     if (option == "clip") return QStringLiteral("截取片段");
-    static const std::map<QString,QString> labels{{"keep","保持原样"},{"suffix","添加后缀"},{"custom","自定义"},{"video","视频"},{"audio","音频"},{"image","图片"},{"external","外挂字幕"},{"embedded","内嵌字幕"},{"index","按编号"},{"manual","手动"},{"copy","流复制"},{"reencode","重新编码"},{"full","完整"},{"range","范围"},{"single","单帧"},{"all","全部"},{"none","不启用"},{"light","轻度"},{"balanced","均衡"},{"strong","强力"},{"brightness","亮度"},{"contrast","对比度"},{"saturation","饱和度"},{"gamma","伽马"},{"hue","色相"},{"vignette","暗角"},{"denoise","降噪"},{"sharpen","锐化"},{"grayscale","黑白"}};
+    static const std::map<QString,QString> labels{{"keep","保持原样"},{"suffix","添加后缀"},{"custom","自定义"},{"video","视频"},{"audio","音频"},{"image","图片"},{"external","外挂字幕"},{"embedded","内嵌字幕"},{"index","按编号"},{"manual","手动"},{"copy","流复制"},{"reencode","重新编码"},{"full","完整"},{"range","范围"},{"single","单帧"},{"all","全部"},{"none","不启用"},{"light","轻度"},{"balanced","均衡"},{"strong","强力"},{"brightness","亮度"},{"contrast","对比度"},{"saturation","饱和度"},{"gamma","伽马"},{"hue","色相"},{"vignette","暗角"},{"denoise","降噪"},{"sharpen","锐化"},{"grayscale","黑白"},
+        {"absolute", "目标尺寸"}, {"contain", "保持比例适应"}, {"cover", "裁剪填满"}, {"fill", "拉伸填满"},
+        {"inside", "仅缩小"}, {"outside", "仅放大"}, {"isolate", "灰度提取"}, {"colorize", "保留颜色"},
+        {"random", "随机"}, {"value", "固定值"}, {"factor", "指定倍数"}, {"preset", "预设"}};
     const auto i=labels.find(option);return i==labels.end()?option:i->second;
 }
 FormField annotation(const char* key,const char* label) {FormField f;f.key=key;f.label=QString::fromUtf8(label);return f;}
@@ -66,6 +70,7 @@ QString fieldHelp(const FormField& field) {
     if (field.key == "node_color") return QStringLiteral("留空使用节点默认颜色");
     if (field.key == "manual_order") return QStringLiteral("按顺序输入容器编号，使用英文逗号分隔，例如 42,2,7");
     if (field.key == "output_dir") return QStringLiteral("留空跟随应用的默认输出目录");
+    if (field.key == "target_w" || field.key == "target_h") return QStringLiteral("可留空一项，按原图比例计算");
     if (field.kind == FieldKind::json) return QStringLiteral("输入 JSON，修改会即时保存并校验");
     if (field.minimum && field.maximum) return QStringLiteral("范围：%1 ～ %2").arg(*field.minimum).arg(*field.maximum);
     if (field.minimum) return QStringLiteral("最小值：%1").arg(*field.minimum);
@@ -174,13 +179,14 @@ void PropertyPanel::rebuild() {
     body_ = new QWidget(scroll_);
     body_->setObjectName("properties_body");
     form_ = new QFormLayout(body_);
-    form_->setContentsMargins(0, 0, 4, 8);
+    form_->setContentsMargins(4, 4, 8, 12);
     form_->setHorizontalSpacing(8);
-    form_->setVerticalSpacing(8);
+    form_->setVerticalSpacing(10);
     form_->setFormAlignment(Qt::AlignTop);
     form_->setRowWrapPolicy(QFormLayout::WrapAllRows);
     form_->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     scroll_->setWidget(body_);
+    body_->setAutoFillBackground(false);
     outputPreview_.clear();const auto nodes=selectedNodes();
     hint_->setText(nodes.size() > 1 ? tr("仅显示共同属性；修改会应用到所有选中节点。") : tr("修改即时保存到当前图"));
     title_->setVisible(!nodes.empty());
@@ -324,12 +330,21 @@ void PropertyPanel::addField(const std::vector<model::PipelineNode*>& nodes,cons
     QWidget* control=nullptr;
     if(field.kind==FieldKind::choice) {
         auto* combo=new QComboBox(row);combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);combo->setMinimumContentsLength(8);
-        combo->addItem(mixed?QStringLiteral("多个值"):QStringLiteral("请选择"),QVariant());
-        for(const auto& o:field.options)combo->addItem(optionLabel(o),o);
-        int index=mixed?0:combo->findData(jsonDisplayText(value));
-        if(index<0){combo->addItem(jsonDisplayText(value),jsonDisplayText(value));index=combo->count()-1;}
-        combo->setCurrentIndex(index);control=combo;
-        connect(combo,&QComboBox::currentIndexChanged,this,[commit,combo](int i){if(i>0)commit(combo->itemData(i).toString().toStdString());});
+        // A placeholder must never be selectable. Selecting it previously left
+        // the displayed text out of sync with the actual node parameter.
+        combo->setPlaceholderText(mixed ? QStringLiteral("多个值") : QStringLiteral("请选择"));
+        for (const auto& o : field.options) combo->addItem(optionLabel(o), o);
+        const auto text = jsonDisplayText(value);
+        int index = mixed ? -1 : combo->findData(text);
+        if (index < 0 && !mixed && !text.isEmpty() && !value.is_null()) {
+            combo->addItem(text, text);
+            index = combo->count() - 1;
+        }
+        combo->setCurrentIndex(index);
+        control = combo;
+        connect(combo, &QComboBox::currentIndexChanged, this, [commit, combo](int i) {
+            if (i >= 0) commit(combo->itemData(i).toString().toStdString());
+        });
     } else if(field.kind==FieldKind::boolean) {
         auto* box=new QCheckBox(mixed?QStringLiteral("多个值"):QStringLiteral("启用"),row);box->setTristate(mixed);box->setCheckState(mixed?Qt::PartiallyChecked:(value.is_boolean()&&value.get<bool>()?Qt::Checked:Qt::Unchecked));control=box;
         connect(box,&QCheckBox::checkStateChanged,this,[commit,box](int state){if(state!=Qt::PartiallyChecked){box->setTristate(false);commit(state==Qt::Checked);}});
@@ -349,7 +364,8 @@ void PropertyPanel::addField(const std::vector<model::PipelineNode*>& nodes,cons
         }
     } else {
         auto* line=new QLineEdit(row);line->setText(mixed?QString():jsonDisplayText(value));line->setPlaceholderText(mixed?QStringLiteral("多个值"):QStringLiteral("请输入"));line->setClearButtonEnabled(true);control=line;
-        if (!mixed && (field.key == "node_name" || field.key == "node_color" || field.key == "output_dir"))
+        if (!mixed && (field.key == "node_name" || field.key == "node_color" || field.key == "output_dir" ||
+                       field.key == "target_w" || field.key == "target_h"))
             line->setPlaceholderText(help);
         line->setMinimumWidth(0);
         connect(line,&QLineEdit::textChanged,this,[commit,field](const QString& input){
@@ -367,7 +383,12 @@ void PropertyPanel::addField(const std::vector<model::PipelineNode*>& nodes,cons
     control->setAccessibleDescription(mixed ? QStringLiteral("选中节点包含多个值。修改将应用到所有选中节点。") : help);
     control->setProperty("fieldHelp", help);
     control->setToolTip(help);
-    if(field.kind==FieldKind::choice||field.kind==FieldKind::boolean||field.kind==FieldKind::checklist)layout->addWidget(control);
+    auto* label = new QLabel(field.label + (field.required ? QStringLiteral(" *") : QString()), field.kind == FieldKind::choice ? row : body_);
+    label->setTextFormat(Qt::PlainText);
+    label->setWordWrap(true);
+    label->setBuddy(control);
+    if (auto* combo = qobject_cast<QComboBox*>(control)) layout->addLayout(theme::comboRow(combo, label));
+    else if (field.kind == FieldKind::boolean || field.kind == FieldKind::checklist) layout->addWidget(control);
     if (field.key == "manual_order" || field.kind == FieldKind::json) {
         auto* helper = new QLabel(help, row);
         helper->setObjectName("help_"+QString::fromStdString(field.key));
@@ -376,11 +397,8 @@ void PropertyPanel::addField(const std::vector<model::PipelineNode*>& nodes,cons
         layout->addWidget(helper);
     }
     layout->addWidget(error);error->setVisible(false);
-    auto* label = new QLabel(field.label + (field.required ? QStringLiteral(" *") : QString()), body_);
-    label->setTextFormat(Qt::PlainText);
-    label->setWordWrap(true);
-    label->setBuddy(control);
-    form_->addRow(label,row);
+    if (field.kind == FieldKind::choice) form_->addRow(row);
+    else form_->addRow(label, row);
 }
 
 void PropertyPanel::writeField(const FormField& field,const J& value) {
@@ -397,7 +415,9 @@ void PropertyPanel::writeField(const FormField& field,const J& value) {
         if(field.key=="media_type")node->setGenericMediaType(*model::mediaTypeFromName(value.get<std::string>()));
         else if(field.key.starts_with("values/")){const auto p=pluginDefinitions_.find(node->id);if(p!=pluginDefinitions_.end()&&p->second.editable){if(!node->params.contains("values")||!node->params["values"].is_object())node->params["values"]=J::object();node->params["values"][field.key.substr(7)]=value;}}
         else {
-            node->params[field.key]=value;
+            if ((field.key == "target_w" || field.key == "target_h") && value == "")
+                node->params.erase(field.key);
+            else node->params[field.key] = value;
             if (node->type == model::PipelineStepType::extractAudio && (field.key == "start_time" || field.key == "end_time")) {
                 node->params[field.key] = NodeFormSchema::value(*node, field);
                 if (node->params.value("extract_mode", J()) == "range") node->params["extract_mode"] = "clip";

@@ -156,6 +156,7 @@ private:
     QLabel* previewTitle_ = nullptr;
     QLabel* previewDescription_ = nullptr;
     QLabel* previewType_ = nullptr;
+    QLabel* mediaTypeLabel_ = nullptr;
     QComboBox* mediaTypeCombo_ = nullptr;
     QPushButton* favoriteButton_ = nullptr;
     QPushButton* createButton_ = nullptr;

@@ -133,10 +133,12 @@ private:
         p.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
         const auto pal = palette();
         const auto muted = QApplication::palette().color(QPalette::PlaceholderText);
-        if (underMouse() || hasFocus()) {
+        if (underMouse() || hasFocus() || isDown()) {
             p.setPen(hasFocus() ? QPen(pal.link(), 1.5) : QPen(Qt::NoPen));
-            p.setBrush(isDown() ? pal.button() : pal.base());
-            p.drawRoundedRect(QRectF(rect()).adjusted(1,1,-1,-1), 9, 9);
+            auto fill = pal.link().color();
+            fill.setAlpha(isDown() ? 39 : 21);
+            p.setBrush(fill);
+            p.drawRoundedRect(QRectF(rect()).adjusted(1,1,-1,-1), 16, 16);
         }
         theme::icon(theme::Icon::Node).paint(&p, QRect(10,17,22,22));
         theme::icon(theme::Icon::ChevronRight).paint(&p, QRect(width()-26,20,16,16));
