@@ -148,6 +148,11 @@ internal fun ThemeSettings(app: MobileApp) {
                 (app.settings.accentSource(Build.VERSION.SDK_INT) == AccentSource.Single && app.settings.optLong("themeColor2", -1L) != -1L))
                 app.t("开启后暂时隐藏壁纸和渐变。", "Temporarily hides wallpaper and gradients.") else null)
         PaletteSettings(app, glass)
+        if ((app.settings.optJSONObject("pluginAppearance")?.length() ?: 0) > 0) {
+            TextButton({ app.put("pluginAppearance", JSONObject()) }) {
+                Text(app.t("恢复默认界面颜色和圆角", "Reset surface colors and corners"))
+            }
+        }
     }
     Panel {
         if (glass) ChoiceSetting(app, "cardMaterial", app.t("卡片材质", "Card material"), "follow", listOf(

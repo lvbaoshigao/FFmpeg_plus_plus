@@ -294,6 +294,15 @@ private fun SettingsDetail(app: MobileApp, id: String) {
             if (app.settings.optBoolean("pluginsEnabled")) {
                 SettingRow(app.t("管理插件", "Manage plugins"), onClick = { app.go("plugins") })
                 SettingRow(app.t("插件市场", "Plugin marketplace"), onClick = { app.go("market") })
+                for (plugin in app.plugins.installed.filter { it.enabled && it.verified && it.manifest.settings.isNotEmpty() }) {
+                    var show by remember(plugin) { mutableStateOf(false) }
+                    val name = plugin.manifest.info.pluginLabel("Name", app.plugins.locale)
+                    SettingRow(plugin.manifest.json.getJSONObject("settings").optString("name", name), plugin.id, { show = true })
+                    if (show) PluginSettingsDialog(app, plugin, { show = false }) { values ->
+                        show = false
+                        app.runJob { app.plugins.save(plugin, values) }
+                    }
+                }
             }
         }
         "about" -> AboutSettings(app)

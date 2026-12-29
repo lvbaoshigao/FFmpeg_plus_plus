@@ -41,6 +41,20 @@ class SchemaTest(unittest.TestCase):
             with self.subTest(example=path.parent.name):
                 validator.validate(json.loads(path.read_text(encoding="utf-8")))
 
+    def test_studio_tools_contract(self):
+        manifest = json.loads((SDK / "examples/studio-tools/manifest.json").read_text(encoding="utf-8"))
+        for prefix, validators in self.schema_trees.values():
+            validator = validators[prefix + "manifest.schema.json"]
+            validator.validate(manifest)
+            for key, value in (("platforms", []), ("platforms", ["linux", "linux"]), ("platforms", ["ios"]),
+                               ("module", "plugin.wasm"), ("required_capabilities", ["language_packs.v1", "settings.v1", "plugin_languages.v1"])):
+                self.assertFalse(validator.is_valid({**manifest, key: value}))
+            for key, value in (("card_radius", 33), ("control_radius", -1), ("page_color", "#00000000"),
+                               ("pure_black_background", 1)):
+                broken = copy.deepcopy(manifest)
+                broken["themes"][0]["values"][key] = value
+                self.assertFalse(validator.is_valid(broken))
+
     def test_new_contribution_capabilities_and_bounds(self):
         validator = self.validators["manifest.schema.json"]
         for name in ("language-ja", "icon-pack", "agent-skills"):

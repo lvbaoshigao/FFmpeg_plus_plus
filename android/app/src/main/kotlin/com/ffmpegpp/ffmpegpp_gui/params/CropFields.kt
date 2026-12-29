@@ -86,7 +86,7 @@ internal fun ParamForm.CropFields() {
 }
 
 @Composable
-private fun ParamForm.CropDialog(bitmap: Bitmap, width: Int, height: Int, video: Boolean, remove: Boolean, close: () -> Unit) {
+internal fun ParamForm.CropDialog(bitmap: Bitmap, width: Int, height: Int, video: Boolean, remove: Boolean, close: () -> Unit) {
     var regions by remember {
         val saved = cropRegions(p)
         val current = ParamRect.read(p).bounded(width, height)

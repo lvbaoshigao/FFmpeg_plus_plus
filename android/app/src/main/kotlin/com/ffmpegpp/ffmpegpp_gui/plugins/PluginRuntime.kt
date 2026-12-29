@@ -62,7 +62,7 @@ internal class PluginRuntime(private val backend: NativeBackend, private val dis
     }
     suspend fun verify(plugin: InstalledPlugin, locale: String, version: String) {
         val manifest = plugin.manifest
-        require(manifest.compatible(version)) { "不兼容的版本或扩展能力 / Unsupported app version or capability" }
+        manifest.checkInstall(version, false)
         require(pluginAnalysis !in manifest.required || analysis != null) { "当前后端不支持媒体分析 / Media analysis unavailable" }
         plugin.build.verify(::checkPluginImage)
         if (manifest.module == null) return
@@ -81,6 +81,7 @@ internal class PluginRuntime(private val backend: NativeBackend, private val dis
         }
     }
     suspend fun editor(plugin: InstalledPlugin, definition: JSONObject, locale: String, source: MediaItem?): List<JSONObject> {
+        if (definition.has("host_action")) return definition.pluginItems("fields")
         val design = JSONObject().put("phase", "design").put("schema_version", 1).put("input", JSONObject.NULL)
             .put("source", source?.let { metadata(File(it.path), "source", it.info) } ?: JSONObject.NULL)
         val request = base(plugin, locale).put("node_id", definition.getString("id")).put("file_context", design)
@@ -137,11 +138,17 @@ internal class PluginRuntime(private val backend: NativeBackend, private val dis
         val request = base(plugin, locale, true).put("node_id", definition.getString("id")).put("schema_version", 1)
             .put("params", params).put("media_type", kind).put("input_media_type", kind).put("output_media_type", outputType)
             .put("file_context", fileContext)
-        val module = plugin.build.checkModule()
+        val action = definition.optString("host_action")
+        val module = if (action.isEmpty()) plugin.build.checkModule() else null
         val host = PluginHost(disk, plugin, analysis?.takeIf { pluginAnalysis in plugin.manifest.required }, input, kind, id, backend, onEvent, ::active)
         var result: JSONObject
         while (true) {
             checkpoint()
+            if (module == null) {
+                plugin.build.verify(::checkPluginImage)
+                result = hostVideoOperation(action, params, current, kind)
+                break
+            }
             result = invoke(plugin, module, "Node_execute", request, host)
             checkpoint()
             if (!result.has("host_request")) break
@@ -181,6 +188,10 @@ internal class PluginRuntime(private val backend: NativeBackend, private val dis
                     } <= caps.getInt("max_total_argument_bytes"))
                     backend.request("plugin_ffmpeg", io.put("arguments", JSONArray(args)).put("input_type", kind)
                         .put("output_type", outputType), id, onEvent)
+                }
+                "video.crop" -> {
+                    require(action == "video.crop")
+                    backend.request("transcode", io.put("options", result.getJSONObject("options")), id, onEvent)
                 }
                 else -> {
                     val options = legacyPluginOperation(result, kind, outputType)
@@ -236,4 +247,20 @@ internal fun legacyPluginOperation(result: JSONObject, kind: String, outputType:
         else -> error("不支持的插件操作 / Unsupported plugin operation")
     }
     return JSONObject().put("overwrite", true).put(if (kind == "audio") "af_filters" else "vf_filters", JSONArray().put(filter))
+}
+
+// Only an enabled, validated manifest may choose a host operation. A guest reply
+// cannot select the editor or pass arbitrary transcode options through this path.
+internal fun hostVideoOperation(action: String, params: JSONObject, input: JSONObject, kind: String): JSONObject {
+    require(kind == "video")
+    val result = JSONObject().put("operation", action)
+    if (action == "video.flip") return result.put("axis", params.getString("axis"))
+    require(action == "video.crop")
+    fun pixel(key: String, min: Long) = params.getLong(key).also { require(it in min..16384L) { "Invalid crop: $key" } }
+    val x = pixel("crop_x", 0)
+    val y = pixel("crop_y", 0)
+    val w = pixel("crop_w", 1)
+    val h = pixel("crop_h", 1)
+    require(x + w <= input.getLong("width") && y + h <= input.getLong("height")) { "选区超出画面 / Crop exceeds input" }
+    return result.put("options", JSONObject().put("overwrite", true).put("vf_filters", JSONArray().put("crop=$w:$h:$x:$y")))
 }

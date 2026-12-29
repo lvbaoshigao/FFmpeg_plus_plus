@@ -292,8 +292,53 @@ def read_manifest(path):
             raise ValueError("adaptive examples require app_version >=6.0.0-beta3 <7.0.0")
     validate_contributions(manifest)
     _validate_package_paths(manifest)
-    if manifest.get("Node_info") and not module:
-        raise ValueError("nodes require a WASM module")
+    if "settings" in manifest:
+        settings = manifest["settings"]
+        if "settings.v1" not in manifest.get("required_capabilities", []):
+            raise ValueError("settings.v1 capability is required")
+        if (not isinstance(settings, dict) or set(settings) - {"name", "schema_version", "fields"} or
+                type(settings.get("schema_version")) is not int or settings["schema_version"] != 1 or
+                not isinstance(settings.get("fields"), list) or len(settings["fields"]) > 64):
+            raise ValueError("invalid settings declaration")
+        if "name" in settings:
+            _text(settings["name"], "settings.name", max_chars=120, controls=True)
+        for field in settings["fields"]:
+            if not isinstance(field, dict):
+                raise ValueError("invalid settings field")
+            validate_localizations(field.get("localizations"), {"label": 256}, "settings field.localizations")
+    platforms = manifest.get("platforms")
+    if "platforms" in manifest and (not isinstance(platforms, list) or not platforms or
+            not all(p in ("windows", "linux", "macos", "android") for p in platforms) or
+            len(set(platforms)) != len(platforms)):
+        raise ValueError("invalid platforms")
+    for node in nodes:
+        action = node.get("host_action")
+        if not module and not action:
+            raise ValueError("nodes require a WASM module or host_action")
+        if "host_action" in node and (module or action not in ("video.crop", "video.flip")):
+            raise ValueError("invalid host_action")
+        if "editor" in node and node["editor"] != "visual_crop":
+            raise ValueError("invalid node editor")
+        if action or "editor" in node:
+            if "host_nodes.v1" not in manifest.get("required_capabilities", []):
+                raise ValueError("host_nodes.v1 capability is required")
+            if node.get("input_types") != ["video"] or node.get("output_type") != "video":
+                raise ValueError("host nodes require video input and output")
+            fields = {f["key"]: f for f in node.get("fields", []) if isinstance(f.get("key"), str)}
+            if len(fields) != len(node.get("fields", [])):
+                raise ValueError("missing or duplicate host node field")
+            if action == "video.flip":
+                axis = fields.get("axis", {})
+                if ("editor" in node or set(fields) != {"axis"} or axis.get("type") != "select" or
+                        axis.get("options") not in (["horizontal", "vertical"], ["vertical", "horizontal"]) or
+                        axis.get("default") not in axis["options"]):
+                    raise ValueError("invalid flip fields")
+            else:
+                keys = {"crop_x", "crop_y", "crop_w", "crop_h"}
+                if (action and set(fields) != keys) or any(
+                        fields.get(k, {}).get("type") != "integer" or type(fields[k].get("default")) is not int or
+                        fields[k]["default"] < (1 if k in ("crop_w", "crop_h") else 0) for k in keys):
+                    raise ValueError("invalid crop fields")
     # Reject NaN/Infinity and enforce the same compact UTF-8 JSON budget as the host.
     if len(compact(manifest).encode("utf-8")) > 256 * 1024:
         raise ValueError("manifest exceeds 256 KiB")

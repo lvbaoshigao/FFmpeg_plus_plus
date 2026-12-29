@@ -158,6 +158,29 @@ must set `app_version` to a release that supports this additive manifest
 extension. ABI `api_version` and `format_version` remain 1; do not change
 node IDs, parameter meanings, or schema versions for display-only changes.
 
+## 声明宿主节点和界面扩展
+
+[Studio Tools 示例](examples/studio-tools/manifest.json)包含两个视频节点、翻转方向设置、日语界面词条和月夜主题。示例没有 WASM 模块。在 SDK 根目录运行以下命令即可打包。
+
+~~~sh
+python3 tools/build_plugin.py --example examples/studio-tools --output dist/studio-tools.fppplugin --self-test
+~~~
+
+在 Qt 或 Android 的插件页导入并启用示例。添加“画面裁切”后绑定有尺寸信息的视频，打开可视化裁切窗口，拖动选区并应用。取消时保留原参数。选择“镜像翻转”之前可以先在插件设置中选择翻转方向，现有节点的参数保持不变。
+
+| 清单字段 | 宿主行为 |
+| --- | --- |
+| `platforms` | 省略时适用所有系统。声明后必须是非空、无重复的列表，取值为 `windows`、`linux`、`macos`、`android`。例如 `["windows"]` 仅支持 Windows。系统不兼容时，明确确认风险后只能保存包，禁止启用。强装不跳过版本、能力或文件校验。 |
+| `settings` | 在 `required_capabilities` 添加 `settings.v1`。使用 `schema_version` 1，`name` 为可选分组名。字段支持布尔、整数、数值、字符串和选择。字段 `localizations` 可翻译 `label`。同名且符合约束的设置可用作新宿主节点的默认值。 |
+| `Node_info[].host_action` | 在 `required_capabilities` 添加 `host_nodes.v1`。该包省略 `module`，每个节点声明一个宿主操作，一个视频输入和一个视频输出。宿主校验参数并生成转码计划。 |
+| `video.crop` | 需要四个整数字段 `crop_x`、`crop_y`、`crop_w`、`crop_h`。左上角坐标从 0 开始，宽高为正数，选区须在源画面内。 |
+| `video.flip` | 需要一个 `select` 字段 `axis`。选项为 `horizontal` 和 `vertical`，存储值不随显示语言变化。 |
+| `Node_info[].editor` | 声明 `visual_crop` 后复用宿主裁切窗口，一次写入四个裁切字段。具有相同字段的 WASM 视频节点也可单独声明此编辑器及 `host_nodes.v1`。WASM 执行仍受各端运行时限制。 |
+
+语言包使用 `language_packs.v1`，插件自身的语言列表使用 `plugin_languages.v1`。Qt 将支持的界面文本映射到 SDK 的字符串键，其他文本按内置语言回退。不同插件可以提供同一语言。主题、语言包和设置在启用后可选，安装不会自动切换主题或语言。
+
+两端的 `themes[].values` 均可指定两个莫奈种子色、`page_color`、`surface_color`、`raised_color`、`text_color`、`muted_color`、`outline_color`、`accent_color`、`selection_color`、`focus_color`。颜色采用不透明的 `#FFRRGGBB`。`card_radius` 和 `control_radius` 为 0 到 32 的整数。`pure_black_background` 控制暗色模式下的纯黑背景。宿主可为可读性调整颜色。安卓还会保留显式的玻璃强度、卡片透明度和边框参数，莫奈预设保留用户之前的玻璃调节值。
+
 ## Import and run
 
 1. In FFmpeg++, enable Settings → Experimental features → Plugins.
@@ -204,7 +227,7 @@ python3 tools/build_plugin.py --example examples/icon-pack --output /tmp/icon-pa
 - **字符串参考：** [key 清单](reference/language-strings.json)来自宿主 AppStrings String getter；另有 aiModelCount/aiSearchResultsCount 使用 {n}，aiSearchingHint/aiNoSearchResultsHint 使用 {q}。插件启用后语言自动进入设置，缺译使用内置 fallback，禁用后恢复内置语言。同一 locale 按 pluginId 排序首个包优先。AppStrings 之外仍有硬编码 UI，不承诺全界面覆盖。
 - **图标：** [图标 Schema](schema/icon-pack.schema.json)和[示例清单](examples/icon-pack/manifest.json)支持 string 或最多 32 项 locale map 名称；每名称 1–120 字符、无控制符。pack id 匹配 ^[a-z][a-z0-9_-]*$、最多 64 字符；icons 1–128 项，key 为不带 .svg 的 TablerGlyph 文件名、最多 64 字符。仅静态 PNG/JPEG/WebP，每图 512 KiB、每边至多 1024 像素、每包按条目累计 4 MiB。未替换 glyph 使用内置图标。先运行[标准库小图生成脚本](examples/icon-pack/make_icons.py)，再构建；builder 自动收集所有引用图片和主题 wallpaper，拒绝缺失、穿越、符号链接、大小写冲突与超预算资源。
 - **技能：** [技能 Schema](schema/agent-skills.schema.json)和[示例](examples/agent-skills/manifest.json)使用 ffmpegpp.agent-skills、schema_version=1、id/name/skills。每包 1–32 条，各项 id/name/instructions 必需、description 可选；id 最多 128 UTF-8 字节且匹配 ^[a-zA-Z0-9][a-zA-Z0-9._:-]*$；name 最多 256 UTF-8 字节，description 最多 4096，instructions 每条 32 KiB、合计 128 KiB，均禁 NUL。包内不允许 enabled，导入为宿主独立副本且默认禁用。启用仅附加 AI 提示词，不执行脚本或扩大工具权限；设置也支持单独 SKILL.md/ZIP 与现有 ffmpegpp.ai-config JSON 导入。
-- **主题：** [主题 Schema](schema/theme.schema.json)支持 theme_preset（液态玻璃 liquidGlass、莫奈 material）、card_material、dark_mode、font_size、font_weight_index/font_weight、font_family、disable_animations、use_dynamic_color、nav_auto_hide 和移动导航选项，values 最多 64 项。旧 glass/border/style 微调会归一到完整预设，预览时可查看生效的设置。字体大小 12–24，字重索引整数 0–4。wallpaper 资源自动打包，但仍受单文件 8 MiB 与宿主实际解码预算限制。
+- **主题：** [主题 Schema](schema/theme.schema.json)支持 theme_preset（液态玻璃 liquidGlass、莫奈 material）、card_material、dark_mode、font_size、font_weight_index/font_weight、font_family、disable_animations、use_dynamic_color、nav_auto_hide 和移动导航选项，values 最多 64 项。安卓会将旧样式名转换为完整预设，并应用显式玻璃和边框参数。字体大小 12–24，字重索引整数 0–4。wallpaper 资源自动打包，但仍受单文件 8 MiB 与宿主实际解码预算限制。
 
 先运行图标生成脚本，再执行标准库回归：
 

@@ -84,6 +84,7 @@ private fun PluginSummary(app: MobileApp, m: PluginManifest) {
     if (m.info.getBoolean("IsPreview")) Text(app.t("预览版，可能不稳定", "Preview build. May be unstable."), color = MaterialTheme.colorScheme.error)
     if (m.module == null) PluginNote(app.t("仅包含数据，无可执行模块", "Data only, no executable module"))
     else PluginNote("WebAssembly · " + m.limits.getInt("memory_mb") + " MiB · " + m.limits.getInt("time_ms") + " ms · " + m.limits.getInt("fuel") + " fuel")
+    if (m.platforms.isNotEmpty()) PluginNote(app.t("支持系统  ", "Supported systems  ") + m.platforms.joinToString())
     if (!m.compatible(BuildConfig.VERSION_NAME)) Text(app.t("与此应用版本不兼容", "Incompatible with this release"), color = MaterialTheme.colorScheme.error)
     PluginNote(app.t("应用版本  ", "App version  ") + m.json.getString("app_version"))
     if (m.required.isNotEmpty()) PluginNote(app.t("所需能力  ", "Requires  ") + m.required.joinToString())
@@ -98,12 +99,21 @@ private fun permissionTitle(app: MobileApp, key: String) = when (key) {
 }
 
 @Composable
-internal fun PluginInstallDialog(app: MobileApp, pkg: PluginPackage, close: () -> Unit, install: () -> Unit) {
+internal fun PluginInstallDialog(app: MobileApp, pkg: PluginPackage, close: () -> Unit, install: (Boolean) -> Unit) {
     val m = pkg.manifest
     val old = app.plugins.installed.firstOrNull { it.id == m.id }
     val newer = old == null || m.semVer > old.manifest.semVer
     val title = if (old == null) app.t("安装插件", "Install plugin") else app.t("更新插件", "Update plugin")
-    PluginDialog(app, title, close, app.t("确认安装", "Install"), newer && m.compatible(BuildConfig.VERSION_NAME), install) {
+    var acknowledged by remember(pkg) { mutableStateOf(false) }
+    PluginDialog(app, title, { app.plugins.installLog(app.t("取消安装", "Install cancelled") + " · " + m.id); close() },
+        if (m.supported) app.t("确认安装", "Install") else app.t("强行安装", "Force install"),
+        newer && m.compatible(BuildConfig.VERSION_NAME) && (m.supported || acknowledged), { install(!m.supported && acknowledged) }) {
+        if (!m.supported) {
+            Text(app.t("此插件仅支持 ", "This plugin only supports ") + m.platforms.joinToString() +
+                app.t("。当前设备为 Android。强行安装后仍然不能启用或使用插件。更新会替换现有版本并停用依赖它的插件。建议取消。",
+                    ". This device runs Android. The plugin cannot be enabled or used. Updating replaces the current version and disables dependents. Cancel to keep your setup."), color = MaterialTheme.colorScheme.error)
+            ToggleRow(app.t("我了解风险，仅保存插件", "I understand. Store the package only"), acknowledged) { acknowledged = it }
+        }
         PluginSummary(app, m)
         HorizontalDivider()
         if (old != null) Text(app.t("当前版本  ", "Current version  ") + old.manifest.version)
@@ -331,6 +341,15 @@ fun PluginsPage(app: MobileApp) {
     var busy by remember { mutableStateOf(false) }
     var candidate by remember { mutableStateOf<PluginPackage?>(null) }
     var menu by remember { mutableStateOf(false) }
+    var showLog by remember { mutableStateOf(false) }
+    if (showLog) PluginDialog(app, app.t("安装日志", "Installation log"), { showLog = false }) {
+        val records = app.logs.filter { it.source == "plugin-install" }.takeLast(150)
+        if (records.isEmpty()) PluginNote(app.t("暂无安装记录", "No installations yet"))
+        androidx.compose.foundation.text.selection.SelectionContainer {
+            val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.MEDIUM)
+            Text(records.joinToString("\n") { time.format(java.util.Date(it.time)) + "  " + it.message }, style = MaterialTheme.typography.bodySmall)
+        }
+    }
     val list = store.installed
     val locale = store.locale
     val filtered = list.filter { plugin ->
@@ -357,6 +376,7 @@ fun PluginsPage(app: MobileApp) {
             LiquidIconButton({ install.launch(arrayOf("*/*")) }, enabled = !busy && !store.loading) { Icon(Icons.Rounded.Add, app.t("从文件安装", "Install from file")) }
             LiquidIconButton({ app.go("market") }, enabled = !busy) { Icon(Icons.Rounded.Storefront, app.t("插件市场", "Plugin marketplace")) }
             OverflowMenu(app.t("更多操作", "More actions"), menu, { menu = true }, { menu = false }, enabled = !busy) {
+                OverflowItem({ Text(app.t("安装日志", "Installation log")) }, { menu = false; showLog = true })
                 OverflowItem({ Text(app.t("导出插件 SDK", "Export plugin SDK")) }, { menu = false; export.launch("ffmpegpp-plugin-sdk-v1.zip") })
                 OverflowItem({ Text(app.t("重新加载", "Reload")) }, { menu = false; run { store.refresh() } })
             }
@@ -386,7 +406,7 @@ fun PluginsPage(app: MobileApp) {
                 val m = p.manifest
                 val open = expanded == p.id
                 val name = m.info.pluginLabel("Name", locale)
-                val state = if (p.enabled && p.verified) app.t("已启用", "Enabled") else app.t("未启用", "Inactive")
+                val state = if (!m.supported) app.t("系统不兼容", "Unsupported OS") else if (p.enabled && p.verified) app.t("已启用", "Enabled") else app.t("未启用", "Inactive")
                 PluginCard(name, m.version, state, icon = {
                     PluginImage(p.build, m.info.optString("Icon"), Modifier.size(24.dp))
                 }) {
@@ -398,16 +418,16 @@ fun PluginsPage(app: MobileApp) {
                             Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
                         }
                         AppSwitch(p.enabled, { if (it) grant = p else run { store.disable(p) } },
-                            Modifier.semantics { contentDescription = name }, enabled = !busy && !store.loading)
+                            Modifier.semantics { contentDescription = name }, enabled = !busy && !store.loading && (p.enabled || m.supported))
                     }
                     if (open) PluginDetails(app, p, ::run)
                 }
             }
         }
     }
-    candidate?.let { pkg -> PluginInstallDialog(app, pkg, { candidate = null }) {
+    candidate?.let { pkg -> PluginInstallDialog(app, pkg, { candidate = null }) { force ->
         candidate = null
-        run { store.install(pkg); expanded = pkg.manifest.id; query = ""; app.toast(app.t("安装完成，请核对权限后启用", "Installed. Review permissions before enabling.")) }
+        run { store.install(pkg, force); expanded = pkg.manifest.id; query = ""; app.toast(if (force) app.t("已强行安装，系统不兼容，无法启用", "Installed. Unsupported OS, activation blocked.") else app.t("安装完成，请核对权限后启用", "Installed. Review permissions before enabling.")) }
     } }
     grant?.let { p -> GrantDialog(app, p, { grant = null }) { grants, accepted ->
         grant = null

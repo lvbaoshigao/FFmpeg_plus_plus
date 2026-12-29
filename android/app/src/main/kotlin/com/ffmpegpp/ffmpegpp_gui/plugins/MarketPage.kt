@@ -314,11 +314,11 @@ internal fun MarketPage(app: MobileApp, loadCatalog: suspend (PluginSource) -> P
     }
     if (manage) SourceDialog(app, sources, { manage = false }) { catalogs.clear(); refresh++ }
     failure?.let { error -> PluginDialog(app, app.t("下载失败", "Download failed"), { failure = null }) { Text(error) } }
-    candidate?.let { pkg -> PluginInstallDialog(app, pkg, { candidate = null }) {
+    candidate?.let { pkg -> PluginInstallDialog(app, pkg, { candidate = null }) { force ->
         candidate = null
         installing = true
         app.runJob {
-            try { store.install(pkg); app.toast(app.t("安装完成，请在插件页启用", "Installed. Enable it in Plugins.")); if (app.route == "market") app.back() }
+            try { store.install(pkg, force); app.toast(if (force) app.t("已强行安装，系统不兼容，无法启用", "Installed. Unsupported OS, activation blocked.") else app.t("安装完成，请在插件页启用", "Installed. Enable it in Plugins.")); if (app.route == "market") app.back() }
             finally { installing = false }
         }
     } }

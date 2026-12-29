@@ -84,7 +84,13 @@ private fun PluginFields(app: MobileApp, fields: List<JSONObject>, values: JSONO
         when (type) {
             "boolean" -> ToggleRow(label, value == true) { update(it) }
             "select" -> ChoiceDropdown(label, field.pluginStrings("options"), value.toString(),
-                label = { it }, onSelected = ::update)
+                label = { option ->
+                    when (option) {
+                        "horizontal" -> app.t("水平", "Horizontal")
+                        "vertical" -> app.t("垂直", "Vertical")
+                        else -> option
+                    }
+                }, onSelected = ::update)
             else -> {
                 val numeric = type == "integer" || type == "number"
                 val range = if (field.has("min") || field.has("max"))
@@ -134,6 +140,33 @@ fun PluginParams(app: MobileApp, params: JSONObject, onChange: (JSONObject) -> U
     if (fields.isEmpty()) Text(app.t("此节点无需参数", "This node takes no parameters."))
     var reset by remember { mutableIntStateOf(0) }
     key(plugin, definition, reset) {
+        if (valid && definition.optString("editor") == "visual_crop") {
+            val item = app.active
+            val width = item?.info?.optInt("width") ?: 0
+            val height = item?.info?.optInt("height") ?: 0
+            if (item?.kind == "video" && width > 0 && height > 0) {
+                var open by remember(item.id) { mutableStateOf(false) }
+                LiquidOutlinedButton({ open = true }, Modifier.fillMaxWidth()) {
+                    Text(app.t("框选区域", "Select area") + " · $width × $height")
+                }
+                if (open) {
+                    val form = ParamForm(app, "videoCrop", values) { selected ->
+                        val next = values.copyJson()
+                        for (key in cropKeys) next.put(key, selected.getInt(key))
+                        if (app.plugins.resolve(params)?.first === plugin && app.activeId == item.id) {
+                            runCatching { pluginForm(fields, next) }.onSuccess {
+                                reset++
+                                onChange(params.copyJson().put("values", it))
+                            }.onFailure { app.toast(app.t("选区超出插件允许的范围", "Outside plugin limits")) }
+                        }
+                    }
+                    with(form) {
+                        PreviewFrame(item, 0.0) { bitmap -> CropDialog(bitmap, width, height, false, false) { open = false } }
+                    }
+                    TextButton({ open = false }) { Text(app.t("取消", "Cancel")) }
+                }
+            } else Text(app.t("绑定视频后可框选区域。", "Bind a video to select an area."))
+        }
         PluginFields(app, fields, values) { onChange(params.copyJson().put("values", it)) }
     }
     if (fields.isNotEmpty() || !valid) TextButton({
@@ -147,7 +180,8 @@ internal fun PluginSettingsDialog(app: MobileApp, p: InstalledPlugin, close: () 
     var values by remember(p) { mutableStateOf(p.settings) }
     var reset by remember { mutableIntStateOf(0) }
     var invalid by remember { mutableStateOf(emptySet<String>()) }
-    PluginDialog(app, app.t("插件设置", "Plugin settings"), close, app.t("保存", "Save"), invalid.isEmpty(), { save(values) }) {
+    PluginDialog(app, p.manifest.json.optJSONObject("settings")?.optString("name")?.takeIf { it.isNotBlank() }
+        ?: p.manifest.info.pluginLabel("Name", app.plugins.locale), close, app.t("保存", "Save"), invalid.isEmpty(), { save(values) }) {
         key(reset) {
             PluginFields(app, p.manifest.settings, values, { key, error -> invalid = if (error) invalid + key else invalid - key }) { values = it }
         }

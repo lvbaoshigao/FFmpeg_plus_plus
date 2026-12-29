@@ -134,16 +134,34 @@ class PluginStore(val app: MobileApp) {
         val language = locale
         withContext(Dispatchers.IO) { runtime.verify(plugin, language, BuildConfig.VERSION_NAME) }
     }
-    internal suspend fun inspect(uri: Uri): PluginPackage = withContext(Dispatchers.IO) {
-        require(uri.scheme == "content")
-        val bytes = requireNotNull(app.context.contentResolver.openInputStream(uri)).use { it.pluginBytes(pluginPackageLimit) }
-        disk.inspect(bytes)
+    // Never log the content URI, private paths, credentials or raw network exceptions.
+    internal fun installLog(message: String, level: String = "info") = app.log(message, level, "plugin-install")
+    private suspend fun <T> installStep(stage: String, block: suspend () -> T): T {
+        installLog(stage)
+        try { return block() }
+        catch (e: CancellationException) { installLog(app.t("操作已取消", "Cancelled")); throw e }
+        catch (e: Exception) {
+            val field = e.message?.substringAfter("Invalid field: ", "")?.takeIf { it.matches(Regex("manifest[.A-Za-z0-9_\\[\\]]{1,180}")) }
+            installLog(app.t("失败", "Failed") + " · $stage · " + e.javaClass.simpleName + (field?.let { " · $it" } ?: ""), "error")
+            throw e
+        }
     }
-    internal suspend fun download(source: PluginSource, module: MarketModule, progress: (Int, Int) -> Unit) = withContext(Dispatchers.IO) {
-        check(feature && module.compatible(BuildConfig.VERSION_NAME))
-        val bytes = market.download(module, vault.read(source), progress)
-        disk.inspect(bytes, module)
+    internal suspend fun inspect(uri: Uri): PluginPackage = installStep(app.t("读取本地安装包", "Reading local package")) {
+        withContext(Dispatchers.IO) {
+            require(uri.scheme == "content")
+            val bytes = requireNotNull(app.context.contentResolver.openInputStream(uri)).use { it.pluginBytes(pluginPackageLimit) }
+            disk.inspect(bytes, text = app::t) { installLog(it) }
+        }
     }
+    internal suspend fun download(source: PluginSource, module: MarketModule, progress: (Int, Int) -> Unit) =
+        installStep(app.t("市场下载", "Market download") + " · " + module.id) {
+            withContext(Dispatchers.IO) {
+                check(feature && module.compatible(BuildConfig.VERSION_NAME))
+                val bytes = market.download(module, vault.read(source), progress)
+                installLog(app.t("下载完成，核对包标识和版本", "Downloaded, verifying identity and version"))
+                disk.inspect(bytes, module, app::t) { installLog(it) }
+            }
+        }
     private suspend fun commit(id: String, replacement: InstalledPlugin?, invalidate: Boolean = false) {
         val next = records.changePlugin(id, replacement, invalidate)
         // Once the atomic write starts, retain ownership through publication even if the screen closes.
@@ -160,22 +178,31 @@ class PluginStore(val app: MobileApp) {
         requireReady()
         check(records[p.id] === p) { "插件已更改，请重试 / Plugin changed. Try again." }
     }
-    internal suspend fun install(pkg: PluginPackage) = lock.withLock {
+    internal suspend fun install(pkg: PluginPackage, forcePlatform: Boolean = false) =
+        installStep(app.t("安装", "Install") + " · "+pkg.manifest.id+" @ "+pkg.manifest.version) { lock.withLock {
         requireReady()
         val manifest = pkg.manifest
+        manifest.checkInstall(BuildConfig.VERSION_NAME, forcePlatform)
+        if (!manifest.supported) installLog(app.t("强行安装，当前系统禁止启用", "Forced installation, activation blocked"), "warning")
         val old = records[manifest.id]
+        installLog("SHA-256 · "+pkg.digest)
+        installLog(if (old == null) app.t("新安装", "New installation") else app.t("升级", "Upgrade") + " · "+old.manifest.version+" → "+manifest.version)
         require(old == null || old.manifest.semVer < manifest.semVer) { "只能更新至更高版本 / A newer version is required" }
         require(old != null || records.size < 256)
         val settings = manifest.preferences(old?.settings ?: JSONObject(), true)
         withContext(NonCancellable) {
+            installLog(app.t("写入暂存目录", "Staging files") + " · "+pkg.files.size)
             val build = withContext(Dispatchers.IO) { disk.stage(pkg) }
+            installLog(app.t("保存插件注册表和设置", "Committing registry and settings"))
             try { commit(manifest.id, InstalledPlugin(build, old?.build, settings = settings), true) }
             catch (e: Exception) { withContext(Dispatchers.IO) { disk.remove(build) }; throw e }
             old?.previous?.let { withContext(Dispatchers.IO) { disk.remove(it) } }
+            installLog(app.t("安装完成 · 默认停用，未授予权限", "Installed disabled, no grants") + " · "+manifest.id)
         }
-    }
+    } }
     internal suspend fun enable(p: InstalledPlugin, grants: Set<String>, previewAccepted: Boolean) = lock.withLock {
         checkCurrent(p)
+        p.manifest.checkInstall(BuildConfig.VERSION_NAME, false)
         require(!p.manifest.info.getBoolean("IsPreview") || previewAccepted)
         require(p.manifest.grants.containsAll(grants))
         records.checkDependencies(p)
@@ -198,6 +225,7 @@ class PluginStore(val app: MobileApp) {
         checkCurrent(p)
         val previous = requireNotNull(p.previous)
         require(previous.manifest.id == p.id)
+        previous.manifest.checkInstall(BuildConfig.VERSION_NAME, false)
         withContext(Dispatchers.IO) { previous.verify(::checkPluginImage) }
         commit(p.id, InstalledPlugin(previous, p.build, settings = previous.manifest.preferences(p.settings, true)), true)
     }
@@ -236,14 +264,14 @@ class PluginStore(val app: MobileApp) {
     fun nodes(): List<NodeSpec> = active.flatMap { plugin ->
         plugin.manifest.nodes.filter { it.getString("id") !in plugin.disabledNodes }.map { definition ->
             val name = definition.pluginLabel("name", locale)
-            NodeSpec("plugin", name, name, plugin.manifest.params(definition))
+            NodeSpec("plugin", name, name, plugin.manifest.params(definition, plugin.settings))
         }
     }
     internal fun resolve(params: JSONObject): Pair<InstalledPlugin, JSONObject>? {
         val ref = params.optJSONObject("_plugin") ?: return null
         val p = records[ref.optString("id")] ?: return null
         val key = ref.optString("node")
-        if (!feature || !p.verified || !p.enabled || key in p.disabledNodes || ref.opt("version") != p.manifest.version ||
+        if (!feature || !p.manifest.supported || !p.verified || !p.enabled || key in p.disabledNodes || ref.opt("version") != p.manifest.version ||
             ref.opt("schema_version") != 1) return null
         return p to (p.manifest.nodes.firstOrNull { it.getString("id") == key } ?: return null)
     }
@@ -262,7 +290,7 @@ class PluginStore(val app: MobileApp) {
         val (p, definition) = checkNotNull(resolve(params)) { "插件节点未启用或版本不匹配 / Plugin node unavailable or outdated" }
         val snapshot = params.getJSONObject("_plugin").getJSONObject("snapshot")
         val saved = normalizedPluginNode(snapshot)
-        require(listOf("id", "IO", "input_types", "output_type", "IsLogic", "connection_rules", "category", "output_policy").all {
+        require(listOf("id", "IO", "input_types", "output_type", "IsLogic", "connection_rules", "category", "output_policy", "host_action", "editor").all {
             pluginEqual(saved.opt(it), definition.opt(it))
         }) { "节点连接规则已改变，请重新添加 / Reinsert the plugin node" }
         val epoch = generation

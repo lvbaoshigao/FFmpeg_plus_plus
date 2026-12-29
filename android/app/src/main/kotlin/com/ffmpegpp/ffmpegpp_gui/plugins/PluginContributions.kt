@@ -4,9 +4,7 @@ import org.json.JSONObject
 
 private val legacySurfaceKeys = setOf(
     "mobile_theme", "glass_effect", "menu_style", "card_style", "nav_style", "pill_style", "dropdown_appearance",
-    "selection_indicator_style", "settings_glass_mode", "glass_follow_theme", "glass_blur", "glass_clarity",
-    "glass_highlight", "glass_light_pos", "glass_edge", "theme_tone", "card_opacity", "border_enabled",
-    "border_color", "border_width",
+    "selection_indicator_style", "settings_glass_mode", "glass_follow_theme", "theme_tone",
 )
 
 /** Project a validated v1 preset once for both preview and application. Card material is independent. */
@@ -56,11 +54,23 @@ internal fun pluginThemeSettings(declaration: JSONObject): Map<String, Any> = bu
             }
         }
     }
+    val roles = setOf("page_color", "surface_color", "raised_color", "text_color", "muted_color", "outline_color",
+        "selection_color", "accent_color", "focus_color", "card_radius", "control_radius")
+    if (roles.any(declaration::has) || declaration.has("theme_preset")) {
+        val overrides = JSONObject()
+        for (name in roles) if (declaration.has(name)) overrides.put(name, declaration.get(name))
+        if (declaration.has("dark_mode")) overrides.put("dark_mode", declaration.getBoolean("dark_mode"))
+        put("pluginAppearance", overrides)
+    }
     for (name in declaration.keys()) {
+        if (name in roles) continue
         if (name in legacySurfaceKeys || name == "theme_preset") continue
         val key = name.replace(Regex("_([a-z])")) { it.groupValues[1].uppercase() }
         when (name) {
-            "theme_color", "theme_color2" -> put(key, if (declaration.isNull(name)) -1L else declaration.getString(name).drop(1).toLong(16))
+            "border_color", "theme_color", "theme_color2" -> put(key, if (declaration.isNull(name)) -1L else declaration.getString(name).drop(1).toLong(16))
+            "card_opacity" -> put(key, declaration.getDouble(name).coerceAtLeast(.45))
+            "glass_blur", "glass_clarity", "glass_highlight", "glass_light_pos", "glass_edge" ->
+                if (declaration.optString("theme_preset") != "material") put(key, declaration.getDouble(name))
             "dark_mode" -> put("colorMode", if (declaration.getBoolean(name)) "dark" else "light")
             "font_weight" -> put("fontWeightIndex", declaration.getInt(name))
             "font_family" -> if (declaration.getString(name) in setOf("sans-serif", "serif", "monospace")) put(key, declaration.getString(name))

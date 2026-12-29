@@ -32,6 +32,7 @@ FILES = [
     "examples/audio-gain/manifest.json", "examples/audio-gain/plugin.c",
     "examples/video-flip/manifest.json", "examples/video-flip/plugin.c",
     "examples/theme-ai/manifest.json", "examples/material-theme/manifest.json",
+    "examples/studio-tools/manifest.json",
     "examples/language-ja/manifest.json", "examples/language-zh-hant/manifest.json",
     "examples/agent-skills/manifest.json", "examples/icon-pack/manifest.json",
     "examples/icon-pack/make_icons.py",

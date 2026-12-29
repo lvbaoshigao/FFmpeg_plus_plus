@@ -30,8 +30,32 @@ def example(name):
 
 
 class DataPackTest(unittest.TestCase):
+    def test_host_declarations_are_checked_before_packaging(self):
+        changes = (
+            lambda m: m.update(platforms=[]),
+            lambda m: m.update(platforms=["windows", "windows"]),
+            lambda m: m.update(platforms=["ios"]),
+            lambda m: m["required_capabilities"].remove("host_nodes.v1"),
+            lambda m: m["required_capabilities"].remove("settings.v1"),
+            lambda m: m["settings"].update(name=""),
+            lambda m: m["Node_info"][0].update(host_action="unknown"),
+            lambda m: m["Node_info"][0].update(editor="unknown"),
+            lambda m: m["Node_info"][0].update(input_types=["audio"]),
+            lambda m: m["Node_info"][0]["fields"].pop(),
+            lambda m: m["Node_info"][1]["fields"][0].update(default="diagonal"),
+            lambda m: m.update(module="module.wasm"),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            file = Path(directory) / "manifest.json"
+            for i, mutate in enumerate(changes):
+                manifest = example("studio-tools")
+                mutate(manifest)
+                file.write_text(json.dumps(manifest), encoding="utf-8")
+                with self.subTest(case=i), self.assertRaises(ValueError):
+                    builder.read_manifest(file)
+
     def test_examples_build_without_a_compiler_or_node(self):
-        for name in ("material-theme", "theme-ai", "language-ja", "language-zh-hant", "agent-skills", "icon-pack"):
+        for name in ("studio-tools", "material-theme", "theme-ai", "language-ja", "language-zh-hant", "agent-skills", "icon-pack"):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
                 output = Path(temporary) / "example.fppplugin"
                 builder.build(SDK / "examples" / name, output, clang="missing-clang", self_test=True)

@@ -151,11 +151,25 @@ internal class PluginDisk(private val filesDir: File, private val schemas: Plugi
         require(bytes.size <= 8 shl 20) { "Plugin registry full" }
         registry.replaceBytes(bytes)
     }
-    fun inspect(bytes: ByteArray, expected: MarketModule? = null): PluginPackage {
+    fun inspect(bytes: ByteArray, expected: MarketModule? = null,
+                text: (String, String) -> String = { _, en -> en }, log: (String) -> Unit = {}): PluginPackage {
+        log(text("检查压缩包结构和大小", "Checking archive") + " · " + bytes.size + " B")
         val files = readPluginZip(bytes)
+        log(text("解压校验通过", "Archive verified") + " · " + files.size + text(" 个文件", " files") + " · " + files.values.sumOf { it.size } + " B")
+        log(text("校验清单、接口与目标系统", "Checking manifest, API and platforms"))
         val manifest = PluginManifest(pluginJson(files.getValue("manifest.json")) as JSONObject, schemas)
         expected?.verify(manifest)
+        log(manifest.id + " @ " + manifest.version + " · API 1 · " + manifest.json.getString("app_version").take(128).replace(Regex("[\\r\\n]"), " ") +
+            " · " + manifest.platforms.ifEmpty { listOf(text("全部系统", "All platforms")) }.joinToString())
+        log(text("校验模块和声明资源", "Checking declared assets") + " · " + manifest.assets.size)
         manifest.checkFiles(files, image)
+        log(listOf(text("节点", "Nodes") + " " + manifest.nodes.size,
+            text("主题", "Themes") + " " + manifest.json.pluginItems("themes").size,
+            text("语言", "Languages") + " " + manifest.json.pluginItems("language_packs").size,
+            text("设置", "Settings") + " " + manifest.settings.size,
+            text("权限", "Permissions") + " " + manifest.grants.size,
+            text("依赖", "Dependencies") + " " + manifest.dependencies.size).joinToString(" · "))
+        log(text("校验通过，等待确认安装", "Validation complete, awaiting confirmation"))
         return PluginPackage(manifest, files, bytes.pluginDigest(), bytes.size)
     }
     fun stage(pkg: PluginPackage): PluginBuild {

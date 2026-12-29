@@ -124,6 +124,36 @@ internal fun JSONObject.accentSource(api: Int): AccentSource {
 
 internal fun JSONObject.usesDynamicColor(api: Int) = accentSource(api) == AccentSource.System
 
+internal fun ColorScheme.pluginPalette(overrides: JSONObject?, dark: Boolean, black: Boolean): ColorScheme {
+    val values = overrides ?: return this
+    if (values.optBoolean("dark_mode", dark) != dark) return this
+    fun role(key: String, fallback: Color): Color {
+        val raw = values.optString(key + "_color")
+        if (raw.length != 9) return fallback
+        return raw.drop(1).toLongOrNull(16)?.let { Color(it.toInt()) } ?: fallback
+    }
+    fun ink(request: Color, surface: Color): Color {
+        val a = request.luminance() + .05f
+        val b = surface.luminance() + .05f
+        return if (maxOf(a, b) >= 4.5f * minOf(a, b)) request else contrastInk(surface)
+    }
+    val paper = if (black) Color.Black else role("page", background)
+    val panel = role("surface", surface)
+    val elevated = role("raised", surfaceContainerHigh)
+    val text = role("text", onSurface)
+    val accent = role("accent", primary)
+    val selection = role("selection", secondaryContainer)
+    return copy(background = paper, onBackground = ink(text, paper), surface = panel,
+        surfaceContainer = role("surface", surfaceContainer), surfaceContainerLow = role("surface", surfaceContainerLow),
+        surfaceContainerHigh = elevated, surfaceContainerHighest = role("raised", surfaceContainerHighest),
+        onSurface = ink(text, panel), onSurfaceVariant = ink(role("muted", onSurfaceVariant), panel),
+        outline = role("outline", outline), outlineVariant = role("outline", outlineVariant),
+        primary = ink(accent, panel), onPrimary = contrastInk(ink(accent, panel)),
+        secondaryContainer = selection, onSecondaryContainer = ink(text, selection),
+        secondary = role("focus", secondary), onSecondary = contrastInk(role("focus", secondary)),
+        surfaceTint = role("focus", surfaceTint))
+}
+
 private fun JSONObject.fontZoom() = optDouble("fontSize", 17.0).toFloat().coerceIn(10f, 28f) / 17f
 
 @Composable
@@ -167,13 +197,14 @@ internal fun MobileTheme(app: MobileApp, preview: JSONObject? = null, content: @
     }
     // Only the page becomes black. Menus and cards retain their surface colors.
     val pureBlack = dark && prefs.optBoolean("pureBlackBackground")
-    val palette = remember(style, colors, dark, pureBlack) {
+    val overrides = prefs.optJSONObject("pluginAppearance")
+    val palette = remember(style, colors, dark, pureBlack, overrides) {
         val page = when {
             pureBlack -> Color.Black
             dark -> Color(0xFF1C1C1E)
             else -> Color.White
         }
-        if (style != Appearance.Glass) colors.copy(background = page) else colors.copy(
+        val base = if (style != Appearance.Glass) colors.copy(background = page) else colors.copy(
             background = page,
             secondaryContainer = lerp(colors.surface, colors.primary, if (dark) .19f else .12f),
             onSecondaryContainer = colors.onPrimaryContainer,
@@ -181,6 +212,7 @@ internal fun MobileTheme(app: MobileApp, preview: JSONObject? = null, content: @
             surfaceContainerHighest = colors.surfaceVariant,
             outline = lerp(colors.surface, colors.onSurface, .58f),
         )
+        base.pluginPalette(overrides, dark, pureBlack)
     }
     val fontName = prefs.optString("fontFamily")
     val family by produceState<FontFamily?>(null, fontName) {
@@ -212,7 +244,7 @@ internal fun MobileTheme(app: MobileApp, preview: JSONObject? = null, content: @
     // A nested preview inherits the host's zoom. Replace that factor, keeping the system font scale.
     val zoom = prefs.fontZoom() / if (preview == null) 1f else app.settings.fontZoom()
     val tokens = controlThemeTokens(style)
-    val shapes = when (style) {
+    val defaults = when (style) {
         Appearance.Glass -> Shapes(
             small = RoundedCornerShape((tokens.controlCornerDp * .67f).dp),
             medium = RoundedCornerShape((tokens.panelCornerDp * .92f).dp),
@@ -220,6 +252,11 @@ internal fun MobileTheme(app: MobileApp, preview: JSONObject? = null, content: @
         )
         Appearance.Material -> Shapes(large = RoundedCornerShape(tokens.panelCornerDp.dp))
     }
+    fun corner(key: String) = overrides?.optInt(key, -1)?.takeIf { it in 0..32 }?.let { RoundedCornerShape(it.dp) }
+    val control = corner("control_radius")
+    val card = corner("card_radius")
+    val shapes = defaults.copy(small = control ?: defaults.small,
+        medium = (if (style == Appearance.Glass) card else control) ?: defaults.medium, large = card ?: defaults.large)
     val motionDisabled = prefs.optBoolean("disableAnimations") || rememberSystemAnimationsOff()
     CompositionLocalProvider(LocalStyle provides style, LocalMobile provides app, LocalDarkAppearance provides dark,
         LocalMotionDisabled provides motionDisabled,

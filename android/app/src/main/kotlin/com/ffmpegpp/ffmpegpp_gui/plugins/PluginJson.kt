@@ -116,8 +116,8 @@ internal class PluginSchemas(load: (String) -> String) {
     }
     private fun validate(value: Any, schema: JSONObject, root: JSONObject, path: String) {
         fun valid(ok: Boolean) = require(ok) { "插件清单字段无效 / Invalid field: $path" }
-        fun matches(rule: JSONObject): Boolean = try {
-            validate(value, rule, root, path)
+        fun matches(rule: JSONObject, candidate: Any = value): Boolean = try {
+            validate(candidate, rule, root, path)
             true
         } catch (_: IllegalArgumentException) { false }
         if (schema.has("\$ref")) {
@@ -160,7 +160,7 @@ internal class PluginSchemas(load: (String) -> String) {
                     for (i in 0 until value.length()) validate(value.get(i), rule, root, "$path[$i]")
                 }
                 if (schema.optBoolean("uniqueItems")) valid(value.pluginValues().toSet().size == value.length())
-                schema.optJSONObject("contains")?.let { rule -> valid(value.pluginValues().any { pluginEqual(it, rule.get("const")) }) }
+                schema.optJSONObject("contains")?.let { rule -> valid(value.pluginValues().any { matches(rule, it) }) }
             }
             is Number -> valid(value.toDouble() in schema.optDouble("minimum", -Double.MAX_VALUE)..schema.optDouble("maximum", Double.MAX_VALUE))
             is String -> {
@@ -172,6 +172,7 @@ internal class PluginSchemas(load: (String) -> String) {
             }
         }
         schema.optJSONObject("not")?.let { valid(!matches(it)) }
+        if (schema.has("anyOf")) valid(schema.pluginItems("anyOf").any { matches(it) })
         if (schema.has("oneOf")) valid(schema.pluginItems("oneOf").count { matches(it) } == 1)
         schema.pluginItems("allOf").forEach { validate(value, it, root, path) }
         schema.optJSONObject("if")?.let { condition ->

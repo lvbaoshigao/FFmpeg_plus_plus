@@ -1,0 +1,213 @@
+{
+  "format_version": 1,
+  "id": "org.ffmpegpp.examples.studio-tools",
+  "api_version": 1,
+  "app_version": ">=6.0.0-beta3 <7.0.0",
+  "Basic_info": {
+    "Name": "Studio Tools",
+    "Version": "1.0.0",
+    "IsPreview": true,
+    "Summary": "Visual crop, flip, studio colors and a partial Japanese translation.",
+    "localizations": {
+      "zh": {
+        "Name": "Studio Tools",
+        "Summary": "视频裁切、翻转、月夜主题和日语语言包。"
+      }
+    }
+  },
+  "platforms": [
+    "windows",
+    "linux",
+    "macos",
+    "android"
+  ],
+  "required_capabilities": [
+    "host_nodes.v1",
+    "settings.v1",
+    "language_packs.v1",
+    "plugin_languages.v1"
+  ],
+  "languages": [
+    "zh",
+    "en",
+    "ja"
+  ],
+  "settings": {
+    "schema_version": 1,
+    "name": "Studio Tools",
+    "fields": [
+      {
+        "key": "axis",
+        "label": "Flip axis",
+        "type": "select",
+        "options": [
+          "horizontal",
+          "vertical"
+        ],
+        "default": "horizontal",
+        "localizations": {
+          "zh": {
+            "label": "翻转方向"
+          }
+        }
+      }
+    ]
+  },
+  "Node_info": [
+    {
+      "IsLogic": true,
+      "IO": {
+        "inputs": 1,
+        "outputs": 1
+      },
+      "input_types": [
+        "video"
+      ],
+      "output_type": "video",
+      "schema_version": 1,
+      "id": "frame",
+      "name": "Frame crop",
+      "fun": "Drag on a preview frame to crop the video.",
+      "localizations": {
+        "zh": {
+          "name": "画面裁切",
+          "fun": "在预览帧上拖动画框，裁切视频。"
+        }
+      },
+      "host_action": "video.crop",
+      "editor": "visual_crop",
+      "fields": [
+        {
+          "key": "crop_x",
+          "label": "X",
+          "type": "integer",
+          "min": 0,
+          "max": 16384,
+          "default": 0
+        },
+        {
+          "key": "crop_y",
+          "label": "Y",
+          "type": "integer",
+          "min": 0,
+          "max": 16384,
+          "default": 0
+        },
+        {
+          "key": "crop_w",
+          "label": "Width",
+          "type": "integer",
+          "min": 1,
+          "max": 16384,
+          "default": 640,
+          "localizations": {
+            "zh": {
+              "label": "宽度"
+            }
+          }
+        },
+        {
+          "key": "crop_h",
+          "label": "Height",
+          "type": "integer",
+          "min": 1,
+          "max": 16384,
+          "default": 360,
+          "localizations": {
+            "zh": {
+              "label": "高度"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "IsLogic": true,
+      "IO": {
+        "inputs": 1,
+        "outputs": 1
+      },
+      "input_types": [
+        "video"
+      ],
+      "output_type": "video",
+      "schema_version": 1,
+      "id": "mirror",
+      "name": "Mirror",
+      "fun": "Flip the video.",
+      "localizations": {
+        "zh": {
+          "name": "镜像翻转",
+          "fun": "沿指定方向翻转画面。"
+        }
+      },
+      "host_action": "video.flip",
+      "fields": [
+        {
+          "key": "axis",
+          "label": "Flip axis",
+          "type": "select",
+          "options": [
+            "horizontal",
+            "vertical"
+          ],
+          "default": "horizontal",
+          "localizations": {
+            "zh": {
+              "label": "翻转方向"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "language_packs": [
+    {
+      "kind": "ffmpegpp.language",
+      "schema_version": 1,
+      "locale": "ja",
+      "name": "日本語",
+      "fallback": "en",
+      "direction": "ltr",
+      "strings": {
+        "navProjects": "プロジェクト",
+        "navQueue": "処理キュー",
+        "navSettings": "設定",
+        "navPlugins": "プラグイン",
+        "settingsTitle": "設定",
+        "addVideo": "ファイルを追加",
+        "aiModelCount": "{n} 個のモデル",
+        "aiSearchResultsCount": "{n} 件の検索結果",
+        "aiSearchingHint": "「{q}」を検索中…",
+        "aiNoSearchResultsHint": "「{q}」の検索結果はありません"
+      }
+    }
+  ],
+  "themes": [
+    {
+      "kind": "ffmpegpp.theme",
+      "schema_version": 1,
+      "id": "night",
+      "name": {
+        "zh": "月夜",
+        "en": "Moonlight"
+      },
+      "values": {
+        "theme_preset": "material",
+        "dark_mode": true,
+        "pure_black_background": false,
+        "theme_color": "#FFB9ABFF",
+        "theme_color2": "#FF74D9CE",
+        "surface_color": "#FF262534",
+        "raised_color": "#FF363449",
+        "text_color": "#FFF3EEFF",
+        "outline_color": "#FF78728B",
+        "selection_color": "#FF463D64",
+        "card_radius": 22,
+        "control_radius": 12,
+        "font_size": 16,
+        "font_weight_index": 1
+      }
+    }
+  ]
+}

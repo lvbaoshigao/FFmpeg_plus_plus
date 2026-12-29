@@ -4,9 +4,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
 
-internal val pluginFeatures = setOf("settings.v1", "default_color.v1", "file_context.v1", "optional_output.v1",
+internal val pluginFeatures = setOf("host_nodes.v1", "settings.v1", "default_color.v1", "file_context.v1", "optional_output.v1",
     "connection_rules.v1", "theme_wallpaper.v1", "plugin_languages.v1", "language_packs.v1", "icon_packs.v1",
     "agent_skills.v1")
+internal val cropKeys = setOf("crop_x", "crop_y", "crop_w", "crop_h")
 internal const val pluginAnalysis = "media_analysis.v1"
 internal val pluginIdPattern = Regex("[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*[.][a-z0-9]+(?:[.-][a-z0-9]+)*")
 internal val pluginGroups = listOf("themes", "language_packs", "icon_packs", "ai_configs", "skill_packs")
@@ -105,6 +106,8 @@ internal class PluginManifest(val json: JSONObject, schemas: PluginSchemas) {
     val semVer = PluginVersion(version)
     val module = json.optString("module").takeIf(String::isNotEmpty)?.let(::pluginPath)
     val required = json.pluginStrings("required_capabilities").toSet()
+    val platforms = json.pluginStrings("platforms")
+    val supported = platforms.isEmpty() || "android" in platforms
     val nodes = json.pluginItems("Node_info").map(::normalizedPluginNode)
     val settings = json.optJSONObject("settings")?.pluginItems("fields").orEmpty()
     val dependencies = json.pluginItems("dependencies").associate { it.pluginText("id") to it.pluginText("version", 1024) }
@@ -148,6 +151,20 @@ internal class PluginManifest(val json: JSONObject, schemas: PluginSchemas) {
         }
         for (node in nodes) {
             node.pluginText("name", 120)
+            require((module != null) != node.has("host_action")) { "Expected either module or host_action" }
+            if (node.has("editor") || node.has("host_action")) {
+                require("host_nodes.v1" in required && node.pluginStrings("input_types") == listOf("video") &&
+                    node.getString("output_type") == "video") { "Host actions require host_nodes.v1 and video input/output" }
+                val fields = node.pluginItems("fields").associateBy { it.getString("key") }
+                if (node.optString("host_action") == "video.flip") {
+                    val axis = fields.getValue("axis")
+                    require(!node.has("editor") && fields.size == 1 && axis.getString("type") == "select" &&
+                        axis.pluginStrings("options").toSet() == setOf("horizontal", "vertical")) { "Invalid flip axis" }
+                } else {
+                    require(!node.has("host_action") || fields.size == 4)
+                    require(cropKeys.all { fields[it]?.optString("type") == "integer" }) { "Expected integer crop_x, crop_y, crop_w and crop_h" }
+                }
+            }
             for (side in listOf("upstream", "downstream")) {
                 val deny = node.optJSONObject("connection_rules")?.optJSONObject(side)?.pluginItems("deny").orEmpty()
                 require(deny.distinctBy { it.pluginNames().sorted().map(it::getString) }.size == deny.size)
@@ -200,12 +217,16 @@ internal class PluginManifest(val json: JSONObject, schemas: PluginSchemas) {
     fun preferences(previous: JSONObject, reconcile: Boolean = false) = pluginForm(settings, previous, reconcile).also {
         require(it.toString().toByteArray().size <= 64 * 1024) { "Plugin settings exceed 64 KiB" }
     }
+    fun checkInstall(host: String, forcePlatform: Boolean) {
+        require(compatible(host)) { "版本或接口不兼容 / Unsupported app version or capability" }
+        require(supported || forcePlatform) { "不支持 Android / Android is not supported" }
+    }
     fun compatible(host: String) = PluginVersion(host).matches(json.getString("app_version")) &&
         required.all { it in pluginFeatures || it == pluginAnalysis }
-    fun params(node: JSONObject): JSONObject = JSONObject().put("_plugin", JSONObject()
+    fun params(node: JSONObject, defaults: JSONObject = JSONObject()): JSONObject = JSONObject().put("_plugin", JSONObject()
         .put("id", id).put("version", version).put("node", node.getString("id"))
         .put("schema_version", 1).put("snapshot", JSONObject(node.toString())))
-        .put("values", pluginForm(node.pluginItems("fields")))
+        .put("values", pluginForm(node.pluginItems("fields"), if (node.has("host_action")) defaults else JSONObject(), true))
 
     fun checkFiles(files: Map<String, ByteArray>, image: (String, ByteArray, Boolean) -> Unit) {
         require(assets.all { files.containsKey(it) }) { "缺少声明的资源 / Missing declared asset" }

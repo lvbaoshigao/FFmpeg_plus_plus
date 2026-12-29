@@ -22,6 +22,31 @@ class PluginRulesTest {
         }
     }.toByteArray()
 
+    @Test fun studioToolsDoNotNeedWasmAndCannotOverridePlatformOnEnable() {
+        val m = parse(demo("studio-tools"))
+        val host = "6.0.0-beta3"
+        m.checkInstall(host, false)
+        val crop = m.nodes.first()
+        val values = m.params(crop).getJSONObject("values")
+        val input = JSONObject().put("width", 640).put("height", 360)
+        assertEquals("crop=640:360:0:0", hostVideoOperation("video.crop", values, input, "video")
+            .getJSONObject("options").getJSONArray("vf_filters").getString(0))
+        assertThrows(IllegalArgumentException::class.java) { hostVideoOperation("video.crop", values.put("crop_x", 1), input, "video") }
+        val defaults = JSONObject().put("axis", "vertical")
+        assertEquals("vertical", m.params(m.nodes.last(), defaults).getJSONObject("values").getString("axis"))
+        val changes = pluginThemeSettings(m.json.pluginItems("themes").first().getJSONObject("values"))
+        assertEquals(22, (changes.getValue("pluginAppearance") as JSONObject).getInt("card_radius"))
+        val windows = PluginManifest(m.json.copyJson().put("platforms", org.json.JSONArray(listOf("windows"))), schemas)
+        assertFalse(windows.supported)
+        assertThrows(IllegalArgumentException::class.java) { windows.checkInstall(host, false) }
+        windows.checkInstall(host, true)
+        assertThrows(IllegalArgumentException::class.java) { windows.checkInstall("5.0.0", true) }
+        for (bad in listOf(emptyList(), listOf("android", "android"), listOf("other"))) {
+            assertThrows(IllegalArgumentException::class.java) { PluginManifest(m.json.copyJson().put("platforms", org.json.JSONArray(bad)), schemas) }
+        }
+        crop.put("editor", "unknown")
+        assertThrows(IllegalArgumentException::class.java) { PluginManifest(m.json.copyJson().put("Node_info", org.json.JSONArray().put(crop)), schemas) }
+    }
     @Test fun allSdkExamplesMatchHostSchemas() {
         val examples = assets.listFiles()!!.filter { it.name.endsWith("__manifest.json") }
         assertTrue(examples.size >= 10)
@@ -159,6 +184,19 @@ class PluginRulesTest {
         assertFalse(explicit.containsKey("glassBlur"))
         assertEquals("transparentLiquidGlass", explicit["cardMaterial"])
         assertTrue(pluginThemeSettings(JSONObject()).isEmpty())
+    }
+
+    @Test fun explicitSurfaceSettingsWinOverPresetDefaults() {
+        val theme = pluginThemeSettings(JSONObject().put("theme_preset", "liquidGlass").put("glass_blur", 25)
+            .put("glass_highlight", 1.35).put("border_enabled", true).put("border_color", "#77ABCDEF")
+            .put("border_width", 1.5).put("card_opacity", .75))
+        assertEquals(25.0, theme["glassBlur"])
+        assertEquals(1.35, theme["glassHighlight"])
+        assertEquals(true, theme["borderEnabled"])
+        assertEquals(0x77ABCDEFu.toLong(), theme["borderColor"])
+        assertEquals(.75, theme["cardOpacity"])
+        val border = pluginThemeSettings(JSONObject().put("border_width", 2))
+        assertFalse(border.containsKey("themePreset"))
     }
 
     @Test fun themeIdsAndLocalizedLabelsAreUnambiguousAcrossHosts() {
