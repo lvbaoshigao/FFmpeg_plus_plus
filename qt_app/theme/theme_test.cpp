@@ -1,10 +1,12 @@
 #include "theme.h"
 #include "combo_row.h"
 #include "icons.h"
+#include "material_switch.h"
 
 #include <QAbstractItemView>
 #include <QComboBox>
 #include <QDir>
+#include <QFile>
 #include <QImage>
 #include <QLabel>
 #include <QMenu>
@@ -37,6 +39,75 @@ private slots:
         QSettings().setValue(sourceKey, "jade");
     }
 
+    void bundledIconsFollowPalette() {
+        for (auto mode : {Mode::light, Mode::gray, Mode::black}) {
+            apply(*qApp, mode);
+            for (auto symbol : {Icon::Menu, Icon::Projects, Icon::Queue, Icon::Library, Icon::Settings,
+                                Icon::Plugin, Icon::Open, Icon::Search, Icon::Sliders, Icon::Keyboard,
+                                Icon::Node, Icon::PanelLeft, Icon::Assistant, Icon::Storage, Icon::Updates,
+                                Icon::Logs, Icon::Exit, Icon::Import, Icon::Export, Icon::Market}) {
+                for (bool primary : {false, true}) for (auto state : {QIcon::Normal, QIcon::Disabled}) {
+                    const auto source = primary ? primaryIcon(symbol) : icon(symbol);
+                    const auto image = source.pixmap({20, 20}, 2., state).toImage();
+                    QCOMPARE(image.size(), QSize(40, 40));
+                    const auto expected = qApp->palette().color(state == QIcon::Disabled ? QPalette::Disabled : QPalette::Active,
+                        primary && state == QIcon::Normal ? QPalette::HighlightedText : QPalette::WindowText);
+                    int ink = 0;
+                    for (int y = 0; y < image.height(); ++y) for (int x = 0; x < image.width(); ++x) {
+                        if (image.pixelColor(x, y) == expected) ++ink;
+                    }
+                    QVERIFY2(ink > 10, qPrintable(QString::number(int(symbol))));
+                }
+            }
+        }
+        QVERIFY(!appIcon().pixmap(32, 32).isNull());
+        QVERIFY(QFile::exists(":/ffmpegpp/tabler/LICENSE"));
+    }
+
+    void switchReversalAndReducedMotion() {
+        apply(*qApp, Mode::light);
+        const auto reset = qScopeGuard([] { qApp->setProperty("ffmpegppReducedMotion", false); });
+        for (auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+            qApp->setProperty("ffmpegppReducedMotion", false);
+            MaterialSwitch toggle(nullptr);
+            toggle.setLayoutDirection(direction);
+            toggle.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&toggle));
+            auto* slide = toggle.findChild<Motion*>("switch_slide");
+            QVERIFY(slide);
+            const auto initial = toggle.grab().toImage();
+            toggle.setChecked(true);
+            QCOMPARE(slide->state(), Motion::Running);
+            slide->setCurrentTime(slide->duration() / 4);
+            const auto frame = toggle.grab().toImage();
+            QVERIFY(frame != initial);
+            toggle.setChecked(false);
+            QCOMPARE(toggle.grab().toImage(), frame);
+            qApp->setProperty("ffmpegppReducedMotion", true);
+            QCOMPARE(slide->state(), Motion::Stopped);
+            QCOMPARE(toggle.grab().toImage(), initial);
+            toggle.setChecked(true);
+            QCOMPARE(slide->state(), Motion::Stopped);
+            QVERIFY(toggle.grab().toImage() != frame);
+        }
+    }
+
+    void checkboxFramesFollowState() {
+        apply(*qApp, Mode::gray);
+        QCheckBox check(QStringLiteral("选项"));
+        check.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&check));
+        const auto off = check.grab().toImage();
+        check.setChecked(true);
+        auto* motion = check.findChild<Motion*>("check_mark");
+        QVERIFY(motion && motion->state() == Motion::Running);
+        motion->setCurrentTime(motion->duration() / 3);
+        const auto frame = check.grab().toImage();
+        QVERIFY(frame != off);
+        QTRY_COMPARE(motion->state(), Motion::Stopped);
+        QVERIFY(frame != check.grab().toImage());
+    }
+
     void menuAndCombo() {
         for (const auto mode : {Mode::light, Mode::gray}) {
             apply(*qApp, mode);
@@ -55,7 +126,10 @@ private slots:
             QTRY_VERIFY(menu.isVisible());
             menu.setActiveAction(open);
             QVERIFY(menu.testAttribute(Qt::WA_TranslucentBackground));
-            QVERIFY(menu.actionGeometry(open).height() >= menu.fontMetrics().height() + 24);
+            const int height = menu.actionGeometry(open).height();
+            QVERIFY(height >= menu.fontMetrics().height() + 8);
+            QVERIFY(height <= menu.fontMetrics().height() + 18);
+            QTRY_VERIFY(!menu.graphicsEffect());
             capture(menu, "menu" + suffix);
             menu.close();
 
@@ -70,7 +144,8 @@ private slots:
             QTRY_VERIFY(list->isVisible());
             QVERIFY(list->window()->testAttribute(Qt::WA_TranslucentBackground));
             auto index = list->model()->index(3, 0);
-            QVERIFY(list->visualRect(index).height() >= 48);
+            QVERIFY(list->visualRect(index).height() >= 34);
+            QVERIFY(list->visualRect(index).height() <= qMax(36, list->fontMetrics().height() + 12));
             list->setCurrentIndex(index);
             QCOMPARE(box.currentIndex(), 2);
             const auto image = list->viewport()->grab().toImage();
@@ -90,6 +165,7 @@ private slots:
             QCOMPARE(color(checked.left() + 1, checked.top() + 2), surface);
             QCOMPARE(color(x, checked.bottom()), surface);
             QCOMPARE(color(x, hovered.top()), surface);
+            QTRY_VERIFY(!list->window()->graphicsEffect());
             capture(*list->window(), "combo" + suffix);
             QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, list->visualRect(index).center());
             QTRY_COMPARE(box.currentIndex(), 3);
@@ -149,6 +225,14 @@ private slots:
             for (bool open : {false, true}) {
                 if (open) box.showPopup();
                 QTRY_COMPARE(box.view()->isVisible(), open);
+                if (open) {
+                    auto* turn = box.findChild<Motion*>("combo_arrow");
+                    QVERIFY(turn && turn->state() == Motion::Running);
+                    turn->setCurrentTime(turn->duration() / 4);
+                    const auto middle = box.grab().toImage();
+                    QTRY_COMPARE(turn->state(), Motion::Stopped);
+                    QVERIFY(box.grab().toImage() != middle);
+                }
                 for (qreal ratio : {1., 1.25, 1.5, 2., 3., 4.}) {
                     QImage image(box.size() * ratio, QImage::Format_RGB32);
                     image.setDevicePixelRatio(ratio);

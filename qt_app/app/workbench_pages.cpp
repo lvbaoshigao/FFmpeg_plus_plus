@@ -1,6 +1,7 @@
 #include "workbench_pages.h"
 #include "combo_row.h"
 #include "material_switch.h"
+#include "motion.h"
 
 #include "canvas_style.h"
 #include "canvas_view.h"
@@ -27,7 +28,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
-#include <QColorDialog>
+#include "monet_picker.h"
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDialog>
@@ -48,7 +49,6 @@
 #include <QResizeEvent>
 #include <QScrollBar>
 #include <QAbstractButton>
-#include <QAbstractSpinBox>
 #include <QLocale>
 #include <QMessageBox>
 #include <QMetaObject>
@@ -168,8 +168,11 @@ QPushButton* button(const QString& text, theme::Icon symbol, QWidget* parent, co
 }
 
 void applyReducedMotion(bool reduced) {
-    for (const auto effect : {Qt::UI_AnimateMenu, Qt::UI_FadeMenu, Qt::UI_AnimateCombo,
-                              Qt::UI_AnimateTooltip, Qt::UI_FadeTooltip}) {
+    // Popups use the same anchored fade on every desktop. Avoid superimposing
+    // the platform slide, which temporarily moves the list away from its field.
+    for (const auto effect : {Qt::UI_AnimateMenu, Qt::UI_FadeMenu, Qt::UI_AnimateCombo})
+        QApplication::setEffectEnabled(effect, false);
+    for (const auto effect : {Qt::UI_AnimateTooltip, Qt::UI_FadeTooltip}) {
         QApplication::setEffectEnabled(effect, !reduced);
     }
     if (qApp) qApp->setProperty(kReducedMotionEvent, reduced);
@@ -985,14 +988,14 @@ void updateColorButton(QPushButton* button, const QColor& color) {
 class SettingsWrapper final : public QWidget {
 public:
     using QWidget::QWidget;
-    std::function<void(bool)> setCollapsed;
+    std::function<void(bool, bool)> setCollapsed;
 protected:
     void resizeEvent(QResizeEvent* event) override {
         QWidget::resizeEvent(event);
         constexpr int compactWidth = 800;
         const bool compact = event->size().width() < compactWidth;
         if (!event->oldSize().isValid() || compact != (event->oldSize().width() < compactWidth)) {
-            if (setCollapsed) setCollapsed(compact || QSettings().value("ui/settingsSidebarCollapsed", false).toBool());
+            if (setCollapsed) setCollapsed(compact || QSettings().value("ui/settingsSidebarCollapsed", false).toBool(), false);
         }
     }
 };
@@ -1024,6 +1027,7 @@ public:
         connect(section_, &QComboBox::currentIndexChanged, this, [this] {
             filterSections();
             verticalScrollBar()->setValue(0);
+            theme::reveal(viewport());
         });
         auto* appearance = panel(body, QStringLiteral("settings_appearance_panel"), QStringLiteral("界面"),
                                  QStringLiteral("莫奈根据启动时的系统强调色或所选颜色为窗口、菜单和面板配色。画布背景可单独设置。"));
@@ -1102,7 +1106,7 @@ public:
             }
         });
         connect(resetColors_, &QPushButton::clicked, this, [this] {
-            saveColors({{theme::sourceKey, QVariant{}}, {theme::primaryKey, QVariant{}},
+            saveColors({{theme::appearanceKey, QVariant{}}, {theme::sourceKey, QVariant{}}, {theme::primaryKey, QVariant{}},
                         {theme::secondaryKey, QVariant{}}, {theme::useColorsKey, QVariant{}},
                         {theme::duotoneEnabledKey, QVariant{}}, {theme::duotonePrimaryKey, QVariant{}},
                         {theme::duotoneSecondaryKey, QVariant{}}});
@@ -1322,19 +1326,12 @@ private:
         auto pair = theme::duotoneSeeds();
         const bool primary = button == primary_;
         auto& color = primary ? pair.primary : pair.secondary;
-        QColorDialog picker(color, this);
-        picker.setOption(QColorDialog::DontUseNativeDialog);
+        MonetPicker picker(color, this);
         picker.setWindowTitle(button->accessibleName());
-        if (auto* layout = picker.layout()) layout->setContentsMargins(20, 18, 20, 14);
-        // Keep the six narrow numeric channels legible with our field padding.
-        for (auto* field : picker.findChildren<QAbstractSpinBox*>()) {
-            field->setButtonSymbols(QAbstractSpinBox::NoButtons);
-            field->setAlignment(Qt::AlignCenter);
-        }
         // Coalesce drag events. Only an accepted color reaches QSettings.
         QTimer preview;
         preview.setSingleShot(true);
-        connect(&picker, &QColorDialog::currentColorChanged, &preview, [&] {
+        connect(&picker, &MonetPicker::currentColorChanged, &preview, [&] {
             if (!preview.isActive()) preview.start(60);
         });
         connect(&preview, &QTimer::timeout, &picker, [&] {
@@ -1344,9 +1341,9 @@ private:
         });
         const auto result = picker.exec();
         preview.stop();
-        if (result == QDialog::Accepted && picker.selectedColor().isValid()) {
+        if (result == QDialog::Accepted && picker.currentColor().isValid()) {
             saveColors({{primary ? theme::duotonePrimaryKey : theme::duotoneSecondaryKey,
-                         picker.selectedColor().name()}});
+                         picker.currentColor().name()}});
         } else {
             theme::apply(*qApp, theme::savedMode());
             refreshColors();
@@ -1401,7 +1398,7 @@ private:
         const int base = source == "custom" || source == "duotone" ? 0 : monetSource_->findData(source);
         if (picking) monetSource_->setCurrentIndex(monetSource_->findData("duotone"));
         else monetSource_->setCurrentIndex(hasCustom && plugin.enabled ? monetSource_->findData("custom") : qMax(0, base));
-        resetColors_->setVisible(hasCustom || base > 0 || !plugin.enabled || picking ||
+        resetColors_->setVisible(settings.contains(theme::appearanceKey) || hasCustom || base > 0 || !plugin.enabled || picking ||
                                  settings.contains(theme::duotonePrimaryKey) || settings.contains(theme::duotoneSecondaryKey));
         for (int i = 0; i < monetSource_->count(); ++i) {
             const auto id = monetSource_->itemData(i).toString();
@@ -1536,13 +1533,14 @@ QWidget* createSettingsPage(EditorWorkspace* editor, QWidget* parent, TaskQueue*
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
 
-    auto* sidebar = new QWidget(wrapper);
+    auto* sidebar = new theme::Sidebar(wrapper);
     sidebar->setObjectName(QStringLiteral("settings_sidebar"));
-    auto* sidebarLayout = new QVBoxLayout(sidebar);
+    auto* contents = sidebar->contents();
+    auto* sidebarLayout = new QVBoxLayout(contents);
     sidebarLayout->setContentsMargins(14, 20, 14, 14);
     sidebarLayout->setSpacing(10);
 
-    auto* categories = new QListWidget(sidebar);
+    auto* categories = new QListWidget(contents);
     categories->setObjectName(QStringLiteral("settings_categories"));
     categories->setAccessibleName(QStringLiteral("设置分区"));
     categories->setIconSize(QSize(20, 20));
@@ -1550,7 +1548,7 @@ QWidget* createSettingsPage(EditorWorkspace* editor, QWidget* parent, TaskQueue*
     categories->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     categories->setUniformItemSizes(true);
     sidebarLayout->addWidget(categories, 1);
-    auto* collapseButton = new QPushButton(theme::icon(theme::Icon::PanelLeft), QStringLiteral("收起侧边栏"), sidebar);
+    auto* collapseButton = new QPushButton(theme::icon(theme::Icon::PanelLeft), QStringLiteral("收起侧边栏"), contents);
     collapseButton->setObjectName(QStringLiteral("settings_sidebar_collapse"));
     collapseButton->setFlat(true);
     collapseButton->setAccessibleName(QStringLiteral("收起侧边栏"));
@@ -1567,8 +1565,8 @@ QWidget* createSettingsPage(EditorWorkspace* editor, QWidget* parent, TaskQueue*
             {QStringLiteral("shortcuts"), theme::Icon::Keyboard},
             {QStringLiteral("all"), theme::Icon::Menu}, {QStringLiteral("general"), theme::Icon::Settings},
             {QStringLiteral("processing"), theme::Icon::Sliders}, {QStringLiteral("editor"), theme::Icon::Node},
-            {QStringLiteral("ai"), theme::Icon::Info}, {QStringLiteral("maintenance"), theme::Icon::Library},
-            {QStringLiteral("updates"), theme::Icon::Clock}, {QStringLiteral("extensions"), theme::Icon::Plugin}};
+            {QStringLiteral("ai"), theme::Icon::Assistant}, {QStringLiteral("maintenance"), theme::Icon::Storage},
+            {QStringLiteral("updates"), theme::Icon::Updates}, {QStringLiteral("extensions"), theme::Icon::Plugin}};
         for (int row = 0; row < section->count(); ++row) {
             const auto id = section->itemData(row).toString();
             const auto source = categoryLabels.value(id, section->itemText(row));
@@ -1592,9 +1590,9 @@ QWidget* createSettingsPage(EditorWorkspace* editor, QWidget* parent, TaskQueue*
 
     constexpr int kSidebarExpandedWidth = 224;
     constexpr int kSidebarCollapsedWidth = 72;
-    wrapper->setCollapsed = [=](bool collapsed) {
+    wrapper->setCollapsed = [=](bool collapsed, bool animate) {
         if (sidebar->property("collapsed").isValid() && sidebar->property("collapsed").toBool() == collapsed) return;
-        sidebar->setFixedWidth(collapsed ? kSidebarCollapsedWidth : kSidebarExpandedWidth);
+        sidebar->setPanelWidth(collapsed ? kSidebarCollapsedWidth : kSidebarExpandedWidth, animate);
         sidebar->setProperty("collapsed", collapsed);
         sidebarLayout->setContentsMargins(collapsed ? 10 : 14, 20, collapsed ? 10 : 14, 14);
         page->placeSearch(collapsed ? nullptr : sidebarLayout);
@@ -1610,11 +1608,11 @@ QWidget* createSettingsPage(EditorWorkspace* editor, QWidget* parent, TaskQueue*
         collapseButton->setToolTip(localize(collapsed ? QStringLiteral("展开侧边栏") : QStringLiteral("收起侧边栏")));
         collapseButton->setAccessibleName(localize(collapsed ? QStringLiteral("展开侧边栏") : QStringLiteral("收起侧边栏")));
     };
-    wrapper->setCollapsed(QSettings().value(QStringLiteral("ui/settingsSidebarCollapsed"), false).toBool());
+    wrapper->setCollapsed(QSettings().value(QStringLiteral("ui/settingsSidebarCollapsed"), false).toBool(), false);
     QObject::connect(collapseButton, &QPushButton::clicked, sidebar, [sidebar, wrapper] {
         const bool next = !sidebar->property("collapsed").toBool();
         QSettings().setValue(QStringLiteral("ui/settingsSidebarCollapsed"), next);
-        wrapper->setCollapsed(next);
+        wrapper->setCollapsed(next, true);
     });
 
     layout->addWidget(sidebar);

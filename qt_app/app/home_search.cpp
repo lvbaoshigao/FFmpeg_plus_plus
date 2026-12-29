@@ -16,7 +16,7 @@
 
 namespace ffmpegpp::app {
 namespace {
-enum Kind { Command, File, Setting, Empty };
+enum Kind { Command, File, Setting, Plugin, Empty };
 enum Role { KindRole = Qt::UserRole, Payload, Hint, Query };
 
 // Match initials and skipped characters while ranking full words above them.
@@ -68,8 +68,8 @@ public:
 
 HomeSearch::HomeSearch(QWidget* bar) : QLineEdit(bar), results_(new QListWidget(bar->window())) {
     setObjectName("home_search");
-    setAccessibleName(QStringLiteral("搜索最近文件和设置"));
-    setPlaceholderText(QStringLiteral("搜索最近文件和设置"));
+    setAccessibleName(QStringLiteral("搜索文件、设置和插件"));
+    setPlaceholderText(QStringLiteral("搜索文件、设置和插件"));
     setToolTip(QStringLiteral("输入 / 查看命令，按 Tab 补全"));
     setMaxLength(256);
     setClearButtonEnabled(true);
@@ -124,11 +124,19 @@ void HomeSearch::refresh() {
         if (kind == File) item->setToolTip(Qt::convertFromPlainText(QDir::toNativeSeparators(payload)));
         if (kind == Empty) item->setFlags(Qt::NoItemFlags);
     };
-    if (completing || raw.trimmed().isEmpty()) {
+    if (command != "plugin" && (completing || raw.trimmed().isEmpty())) {
         if (settings) add(Command, theme::Icon::Settings, "/settings", en ? "Settings   Tab" : QStringLiteral("设置项   Tab"));
         if (recent) add(Command, theme::Icon::Clock, "/recent", en ? "Recent files   Tab" : QStringLiteral("最近文件   Tab"));
     }
-    if (!completing && recent) {
+    if (command == "plugin") {
+        add(Plugin, theme::Icon::Plugin, query.isEmpty() ? "/plugin" : "/plugin " + query,
+            query.isEmpty() ? (en ? "Open plugins" : "打开插件页") : query.compare("update", Qt::CaseInsensitive) == 0 ?
+                (en ? "Check for updates" : "检查插件更新") : (en ? "Find plugin" : "定位插件"), query);
+        if (query.isEmpty()) add(Plugin, theme::Icon::Refresh, "/plugin update", en ? "Check for updates" : "检查插件更新", "update");
+    } else if (raw.trimmed().isEmpty() || (completing && matches("plugin"))) {
+        add(Command, theme::Icon::Plugin, "/plugin", en ? "Plugins   Tab" : "插件   Tab");
+    }
+    if (!completing && recent && command != "plugin") {
         QList<QPair<int, QString>> files;
         for (const auto& path : recentGraphPaths()) {
             const auto name = QFileInfo(path).fileName();
@@ -143,7 +151,7 @@ void HomeSearch::refresh() {
             add(File, theme::Icon::Node, file.fileName(), QDir::toNativeSeparators(file.path()), path);
         }
     }
-    if (!completing && settings && (scoped || !query.isEmpty())) {
+    if (command != "plugin" && !completing && settings && (scoped || !query.isEmpty())) {
         for (const auto& hit : searchSettingsPanels(query))
             add(Setting, theme::Icon::Settings, hit.title, hit.section, hit.panelId, query);
     }
@@ -160,7 +168,7 @@ void HomeSearch::activateResult(QListWidgetItem* item, bool complete) {
     if (kind == Empty) return;
     if (kind == Command || complete) {
         const auto prefix = kind == File ? "/recent " : kind == Setting ? "/settings " : "";
-        const auto value = prefix + item->text() + (kind == Command ? QStringLiteral(" ") : QString());
+        const auto value = prefix + item->text() + (kind == Command || (kind == Plugin && item->text() == "/plugin") ? QStringLiteral(" ") : QString());
         setText(value);
         return;
     }
@@ -168,7 +176,8 @@ void HomeSearch::activateResult(QListWidgetItem* item, bool complete) {
     const auto query = item->data(Query).toString();
     clearFocus();
     clear();
-    if (kind == File) emit fileRequested(payload);
+    if (kind == Plugin) emit pluginRequested(payload);
+    else if (kind == File) emit fileRequested(payload);
     else emit settingRequested(query, payload);
 }
 

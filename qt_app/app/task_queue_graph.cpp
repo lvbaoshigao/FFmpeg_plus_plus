@@ -1,4 +1,9 @@
 #include "task_queue.h"
+#include "extension_settings.h"
+#include "general_settings.h"
+#include "plugins/manifest_validation.h"
+#include <QJsonDocument>
+#include <QSettings>
 #include "task_queue_worker.h"
 #include "editor_workspace.h"
 #include "logic.hpp"
@@ -444,6 +449,60 @@ bool activeTaskField(const Node& node, const widgets::FormField& field,
         widgets::jsonDisplayText(widgets::NodeFormSchema::value(node, *condition)));
 }
 
+// A saved snapshot never authorizes an action. Resolve the live declarations
+// once per plan and validate their own connection rules before lowering them.
+static void resolveHostNodes(model::PipelineGraph& graph) {
+    if (std::none_of(graph.nodes.begin(), graph.nodes.end(), [](const auto& n){ return n.type == Type::plugin; })) return;
+    if (!pluginsEnabled()) throw std::runtime_error("插件系统未启用");
+    logic::PluginCatalog catalog;
+    const auto packages = extensions::enabledContributions(QSettings().value("plugins/root").toString());
+    for (const auto& p : packages) {
+        const auto m = Json::parse(QJsonDocument(p.manifest).toJson(QJsonDocument::Compact).toStdString());
+        if (m.contains("module")) continue;
+        for (const auto& info : m.value("Node_info", Json::array())) {
+            auto definition = plugins::detail::node(info);
+            const auto id = definition.at("id").get<std::string>();
+            if (p.disabledNodes.contains(QString::fromStdString(id))) continue;
+            definition["plugin_version"] = definition["version"] = m.at("Basic_info").at("Version");
+            catalog.push_back({m.at("id").get<std::string>(), id, definition});
+        }
+    }
+    auto policy = graph;
+    policy.connections.clear();
+    for (const auto& e : graph.connections) {
+        const auto check = logic::ConnectionPolicy::validate(policy,{e.fromNodeId,e.toNodeId,e.kind,e.fromPort,e.toPort},catalog);
+        if (!check) throw std::runtime_error(check.reason);
+        policy.connections.push_back(e);
+    }
+    for (auto& n : graph.nodes) {
+        if (n.type != Type::plugin) continue;
+        const auto& ref = n.params.at("_plugin");
+        const auto found = std::find_if(catalog.begin(), catalog.end(), [&](const auto& entry) {
+            return ref.at("id") == entry.pluginId && ref.at("node") == entry.nodeId &&
+                ref.at("version") == entry.definition.at("version") && ref.at("schema_version") == entry.definition.at("schema_version");
+        });
+        if (found == catalog.end()) throw std::runtime_error("插件未启用、版本不匹配或未声明可执行的宿主操作");
+        const auto& definition = found->definition;
+        const auto& snapshot = ref.at("snapshot");
+        const auto& values = n.params.at("values");
+        const auto& action = definition.at("host_action");
+        if (snapshot.at("host_action") != action || !values.is_object() || values.size() != definition.at("fields").size())
+            throw std::runtime_error("插件节点定义已变更，请重新添加");
+        auto checked = definition;
+        checked.erase("version"); checked.erase("plugin_version");
+        for (auto& field : checked["fields"]) field["default"] = values.at(field.at("key").get<std::string>());
+        plugins::detail::node(checked);
+        if (action == "video.crop") {
+            n.type = Type::videoCrop;
+            auto crop = values;
+            n.params = std::move(crop);
+        } else if (action == "video.flip") {
+            n.type = Type::videoGeometry;
+            n.params = Json{{"flip", values.at("axis") == "vertical" ? "vflip" : "hflip"}};
+        } else throw std::runtime_error("不支持的宿主操作");
+    }
+}
+
 TaskCompileResult compileTaskGraph(const model::PipelineGraph& graph, const QString& inputPath, const RuntimeSettings& runtime) {
     return task_detail::compileGraphPlan(graph, inputPath, runtime, false);
 }
@@ -468,6 +527,8 @@ TaskCompileResult task_detail::compileGraphPlan(const model::PipelineGraph& grap
     // Resolve input-dependent defaults only in the working copy. History stores
     // the original graph and verifies the resulting steps by recompiling it.
     model::PipelineGraph checked = graph;
+    try { resolveHostNodes(checked); }
+    catch (const std::exception& e) { fail(QString::fromUtf8(e.what())); return result; }
     checked.connections.clear();
     std::map<std::string, Node*> nodes;
     std::map<std::string,std::vector<const model::Connection*>> incoming, outgoing;

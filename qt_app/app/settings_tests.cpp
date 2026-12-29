@@ -50,7 +50,11 @@
 #include <QApplication>
 #include <QDataStream>
 #include <QColor>
-#include <QColorDialog>
+#include "monet_picker.h"
+#include "visual_crop.h"
+#include "home_search.h"
+#include "plugins/plugin_catalog_service.h"
+#include "quick_mode.h"
 #include <QPalette>
 #include <QScopeGuard>
 #include <QStandardPaths>
@@ -126,11 +130,13 @@ struct FixtureNetwork final : QNetworkAccessManager {
     QNetworkReply* createRequest(Operation operation, const QNetworkRequest& request, QIODevice*) override {
         urls << request.url().toString();
         const bool available = next < responses.size();
+        const int status = statuses.value(next, available ? 200 : 500);
         auto* reply = new FixtureReply(operation, request,
-            available ? responses.at(next++) : QByteArray("{}"), available ? 200 : 500, this);
+            available ? responses.at(next++) : QByteArray("{}"), status, this);
         reply->respond();
         return reply;
     }
+    QMap<qsizetype, int> statuses;
     QList<QByteArray> responses;
     QStringList urls;
     qsizetype next = 0;
@@ -175,6 +181,12 @@ QByteArray fixtureThemePackage(const QJsonObject& manifest) {
     const auto directorySize = quint32(bytes.size()) - directory;
     zip << quint32(0x06054b50) << quint32(0) << quint16(1) << quint16(1) << directorySize << directory << quint16(0);
     return bytes;
+}
+
+QJsonObject studioManifest() {
+    QFile file(QFINDTESTDATA("../../plugin_sdk/examples/studio-tools/manifest.json"));
+    if (!file.open(QFile::ReadOnly)) return {};
+    return QJsonDocument::fromJson(file.readAll()).object();
 }
 
 QJsonObject fixtureModule() {
@@ -328,6 +340,268 @@ private slots:
         QVERIFY(value.isEmpty());
 #endif
     }
+    void pluginSourceCompatibilityAndErrors() {
+        using namespace extensions;
+        FixtureNetwork network;
+        auto valid = fixtureModule();
+        valid["app_version"] = "=6.0.0-beta3+2";
+        valid["version"] = "1.0.0-preview.1";
+        auto source = valid.value("source").toObject();
+        source["commit"] = QString(64, 'a');
+        valid["source"] = source;
+        QCOMPARE(moduleStatus(valid, {}), ModuleStatus::Installable);
+        auto bad = valid;
+        bad["id"] = "org.example.broken";
+        bad["version"] = "bad";
+        auto index = fixtureIndex(valid);
+        index["modules"] = QJsonArray{bad, valid};
+        const auto descriptor = QJsonDocument(fixtureDescriptor()).toJson();
+        network.statuses.insert(0, 404);
+        network.responses = {"{}", descriptor, QJsonDocument(index).toJson()};
+        ExtensionService service(config_.path(), nullptr, &network);
+        QSignalSpy catalog(&service, &ExtensionService::catalogReady);
+        QSignalSpy finished(&service, &ExtensionService::operationFinished);
+        const auto repository = RepositorySource::parse(defaultRepository);
+        service.loadSource(repository);
+        QTRY_COMPARE(finished.size(), 1);
+        QVERIFY2(finished.first().first().toBool(), qPrintable(finished.first().last().toString()));
+        QVERIFY(finished.takeFirst().last().toString().contains("org.example.broken"));
+        QCOMPARE(catalog.size(), 1);
+        QCOMPARE(catalog.takeFirst().last().toJsonArray(), QJsonArray{valid});
+        QCOMPARE(QUrl(network.urls.at(1)), repository.documentUrl("repo.json", true));
+        for (const auto& field : {"schema_version", "repository", "modules"}) {
+            auto broken = index;
+            if (QString(field) == "modules") broken[field] = QJsonArray{valid, valid};
+            else broken[field] = "unsupported";
+            network.responses << descriptor << QJsonDocument(broken).toJson();
+            service.loadSource(repository);
+            QTRY_COMPARE(finished.size(), 1);
+            QVERIFY(!finished.first().first().toBool());
+            const auto reason = finished.takeFirst().last().toString();
+            QVERIFY(reason.contains("modules.json"));
+            QVERIFY(reason.contains(QString(field) == "modules" ? "重复" : field));
+            QVERIFY(catalog.isEmpty());
+        }
+        network.statuses.insert(network.next, 404);
+        network.responses << "{}";
+        service.loadSource(RepositorySource::parse("https://fixture.invalid/repo.json"));
+        QTRY_COMPARE(finished.size(), 1);
+        QVERIFY(finished.first().last().toString().contains("repo.json · HTTP 404"));
+    }
+
+    void pluginHostContributions() {
+        using namespace extensions;
+        using Type = ffmpegpp::model::PipelineStepType;
+        using Json = ffmpegpp::model::Json;
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        QSettings().setValue("plugins/root", root.path());
+        auto manifest = studioManifest();
+        QVERIFY(!manifest.isEmpty());
+        auto foreign = manifest;
+        foreign["platforms"] = QJsonArray{QString(ffmpegpp::plugins::platform) == "windows" ? "linux" : "windows"};
+        const auto restricted = fixtureThemePackage(foreign);
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error, (void)installPluginPackage(root.path(), restricted));
+        const auto id = installPluginPackage(root.path(), restricted, {}, ffmpegpp::plugins::hostVersion, true);
+        const auto installed = installedPlugins(root.path()).first();
+        QVERIFY(!installed.enabled && !installed.supported);
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error, setPluginEnabled(root.path(), id, true));
+        removePlugin(root.path(), id);
+        foreign["app_version"] = ">=99.0.0";
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error, (void)installPluginPackage(root.path(), fixtureThemePackage(foreign), {}, ffmpegpp::plugins::hostVersion, true));
+        QCOMPARE(installPluginPackage(root.path(), fixtureThemePackage(manifest)), id);
+        setPluginEnabled(root.path(), id, true);
+        QVERIFY(setPluginsEnabledPreference(true));
+        QCOMPARE(enabledPluginThemes(root.path(), "zh").first().values["card_radius"].toInt(), 22);
+        QVERIFY(applyApplicationLanguage("plugin:" + id + "/ja"));
+        QCOMPARE(localize("插件"), QStringLiteral("プラグイン"));
+        QCOMPARE(effectivePluginLanguage(), QStringLiteral("ja"));
+        QVERIFY(applyApplicationLanguage("zh"));
+        bool saved = false;
+        QTimer::singleShot(0, this, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            auto* axis = dialog->findChild<QComboBox*>("extensionPluginSetting_axis");
+            if (!axis || axis->currentText() != "水平") { dialog->reject(); return; }
+            axis->setCurrentIndex(1);
+            capture(*dialog, "plugin-options");
+            saved = axis->currentText() == "垂直";
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();
+            if (dialog->isVisible()) dialog->reject();
+        });
+        showPluginPreferences(nullptr, id);
+        QVERIFY(saved);
+        QCOMPARE(pluginDetails(root.path(), id).settings["axis"].toString(), QStringLiteral("vertical"));
+        ffmpegpp::plugins::CatalogService catalog;
+        const auto snapshot = catalog.refresh(nullptr, {true, root.path().toStdString(), ffmpegpp::plugins::hostVersion, "zh"});
+        QVERIFY2(snapshot.diagnostics.empty(), snapshot.diagnostics.empty() ? "" : snapshot.diagnostics.front().message.c_str());
+        QCOMPARE(snapshot.entries.size(), 2u);
+        for (const auto& entry : snapshot.entries) {
+            auto seq = emptyQuickSequence();
+            seq.steps.push_back({createQuickConfigNode(Type::avProcess, seq.mediaType).value()});
+            auto graph = graphFromQuickSequence(seq).graph.value();
+            auto& node = graph.nodes.at(1);
+            node.type = Type::plugin;
+            Json values = Json::object();
+            for (const auto& field : entry.definition.at("fields")) values[field.at("key").get<std::string>()] = field.at("default");
+            node.params = {{"_plugin", {{"id", entry.pluginId}, {"node", entry.nodeId}, {"version", entry.pluginVersion},
+                {"schema_version", 1}, {"snapshot", entry.definition}}}, {"values", values}};
+            const auto compile = [&] { return compileTaskGraph(graph, root.filePath("input.mp4"), {}); };
+            const auto result = compile();
+            QVERIFY2(result.ok(), qPrintable(result.errors.join('\n')));
+            const auto plan = result.plans.first();
+            QVERIFY(plan.sourceGraph.dump().find("_plugin") != std::string::npos);
+            const bool flip = entry.nodeId == "mirror";
+            QVERIFY(entry.definition["name"] == (flip ? "镜像翻转" : "画面裁切"));
+            QVERIFY(plan.steps.front().params.dump().find(flip ? "vflip" : "crop=640:360:0:0") != std::string::npos);
+            setPluginNodeEnabled(root.path(), id, QString::fromStdString(entry.nodeId), false);
+            QVERIFY(!compile().ok());
+            setPluginNodeEnabled(root.path(), id, QString::fromStdString(entry.nodeId), true);
+            node.params["_plugin"]["version"] = "1.1.0";
+            QVERIFY(!compile().ok());
+            node.params["_plugin"]["version"] = entry.pluginVersion;
+            node.params["_plugin"]["snapshot"]["host_action"] = "other";
+            QVERIFY(!compile().ok());
+            node.params["_plugin"]["snapshot"] = entry.definition;
+            node.params["values"][flip ? "axis" : "crop_w"] = "bogus";
+            QVERIFY(!compile().ok());
+        }
+        QVERIFY(applyApplicationLanguage("plugin:" + id + "/ja"));
+        setPluginEnabled(root.path(), id, false);
+        reloadPluginLanguages();
+        QVERIFY(effectivePluginLanguage() != "ja");
+        QVERIFY(localize("插件") != "プラグイン");
+        QVERIFY(!applyApplicationLanguage("plugin:" + id + "/ja"));
+    }
+
+    void pluginHomeCommands() {
+        using namespace extensions;
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        QSettings settings;
+        settings.setValue("plugins/root", root.path());
+        const auto id = installPluginPackage(root.path(), fixtureThemePackage(studioManifest()));
+        setPluginEnabled(root.path(), id, true);
+        MarketPreferences prefs;
+        prefs.names.insert(prefs.sources.first().key(), QStringLiteral("测试软件源"));
+        saveMarketPreferences(settings, prefs);
+        FixtureNetwork network;
+        auto module = fixtureModule();
+        module["id"] = id;
+        module["name"] = "Studio Tools";
+        module["summary"] = QStringLiteral("视频裁切、翻转、主题和语言包。");
+        module["version"] = "1.1.0";
+        auto index = fixtureIndex(module);
+        index["modules"] = QJsonArray{module, fixtureModule()};
+        network.responses = {QJsonDocument(fixtureDescriptor()).toJson(), QJsonDocument(index).toJson()};
+        MainWindow window(nullptr, &network);
+        window.resize(1040, 680);
+        window.show();
+        window.activateWindow();
+        QTRY_VERIFY(window.isActiveWindow());
+        auto* search = window.findChild<HomeSearch*>("home_search");
+        auto* results = window.findChild<QListWidget*>("home_search_results");
+        auto* button = window.findChild<QPushButton*>("home_plugins");
+        QVERIFY(search && results && button && button->isVisible());
+        auto enter = [&](const QString& query) {
+            window.navigateTo(7);
+            search->setFocus();
+            search->setText(query);
+            QTest::keyClick(search, Qt::Key_Return);
+        };
+        QTest::mouseClick(search, Qt::LeftButton);
+        QTRY_VERIFY(search->hasFocus());
+        QTest::keyClicks(search, "/plu");
+        QTest::keyClick(search, Qt::Key_Tab);
+        QCOMPARE(search->text(), QStringLiteral("/plugin "));
+        QCOMPARE(results->currentItem()->text(), QStringLiteral("/plugin"));
+        QTest::qWait(300);
+        capture(window, "plugin-command");
+        QTest::keyClick(search, Qt::Key_Return);
+        auto* enable = window.findChild<QPushButton*>("plugin_intro_enable");
+        QVERIFY(enable && enable->isVisible() && !pluginsEnabled());
+        enable->click();
+        auto* browser = window.findChild<QWidget*>("extension_page");
+        QVERIFY(browser && pluginsEnabled());
+        QTRY_VERIFY(browser->isVisible());
+        auto* field = browser->findChild<QLineEdit*>("extensionSearchField");
+        auto* count = browser->findChild<QLabel*>("extensionCount");
+        QVERIFY(field && count);
+        QTest::qWait(300);
+        QVERIFY(browser->findChild<QToolButton*>("extensionConfigure"));
+        capture(window, "plugin-page");
+        enter("/plugin Studio Tools");
+        QCOMPARE(field->text(), QStringLiteral("Studio Tools"));
+        QCOMPARE(count->text(), QStringLiteral("1"));
+        enter("/plugin " + id);
+        QCOMPARE(field->text(), id);
+        enter("/plugin");
+        QVERIFY(field->text().isEmpty() && !field->isVisible());
+        QVERIFY(network.urls.isEmpty());
+        enter("/plugin update");
+        QTRY_COMPARE(network.urls.size(), 2);
+        QTRY_COMPARE(count->text(), QStringLiteral("1"));
+        QVERIFY(browser->findChild<QToolButton*>("extensionMarket")->isChecked());
+        QCOMPARE(installedPlugins(root.path()).first().version, QStringLiteral("1.0.0"));
+        QTest::qWait(300);
+        auto* versions = browser->findChild<QLabel*>("extensionUpdateVersions");
+        QVERIFY(versions && versions->accessibleName().contains("1.0.0 → 1.1.0"));
+        capture(window, "plugin-updates");
+        window.findChild<QAction*>("shell_version")->trigger();
+        auto* version = window.findChild<QDialog*>("version_window");
+        QVERIFY(version && version->isWindow() && version->isVisible() && !version->isModal());
+        capture(*version, "version-window");
+        version->close();
+    }
+
+    void pluginCropAndPicker() {
+        MonetPicker picker(QColor("#6a58cb"), nullptr);
+        picker.show();
+        auto* hex = picker.findChild<QLineEdit*>("picker_hex");
+        QVERIFY(hex);
+        hex->selectAll();
+        QTest::keyClicks(hex, "ff");
+        QVERIFY(!hex->hasAcceptableInput());
+        QCOMPARE(picker.currentColor(), QColor("#6a58cb"));
+        QTest::keyClicks(hex, "8c36");
+        QCOMPARE(picker.currentColor(), QColor("#ff8c36"));
+        capture(picker, "plugin-picker");
+        picker.reject();
+        QTemporaryDir tmp;
+        QImage image(960, 540, QImage::Format_RGB32);
+        QPainter painter(&image);
+        QLinearGradient sky(0, 0, 0, 540);
+        sky.setColorAt(0, QColor("#4e629d")); sky.setColorAt(.8, QColor("#ffa884"));
+        painter.fillRect(image.rect(), sky);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor("#ffe8b9")); painter.drawEllipse(QPoint(610, 272), 84, 84);
+        for (int layer = 0; layer < 4; ++layer) {
+            painter.setBrush(QColor(90 - 18*layer, 75 - 10*layer, 125 - 16*layer));
+            QPolygonF ridge{{0,540}};
+            for (int x = 0; x <= 960; x += 12) ridge << QPointF(x, 305 + 50*layer + 52*std::sin(x/125.+layer*2) + 18*std::cos(x/47.+layer));
+            ridge << QPointF(960,540);
+            painter.drawPolygon(ridge);
+        }
+        painter.end();
+        const auto file = tmp.filePath("frame.png");
+        QVERIFY(image.save(file));
+        QTimer poll;
+        poll.setInterval(30);
+        connect(&poll, &QTimer::timeout, this, [&]{
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            auto* apply = dialog->findChild<QPushButton*>("crop_apply");
+            if (!apply || !apply->isEnabled()) return;
+            poll.stop();
+            capture(*dialog, "plugin-crop");
+            apply->click();
+        });
+        QTimer::singleShot(10000, &poll, []{ if (auto* w = QApplication::activeModalWidget()) w->close(); });
+        poll.start();
+        const QRect initial(160, 90, 640, 360);
+        QCOMPARE(selectCrop(nullptr, file, image.size(), initial).value_or(QRect()), initial);
+    }
+
     void extensionModuleEligibility() {
         using namespace ffmpegpp::app::extensions;
         auto module = fixtureModule();
@@ -1473,7 +1747,7 @@ private slots:
                 const auto before = monetPalette(savedMode(), prior);
                 const auto after = monetPalette(savedMode(), preview);
                 QTimer::singleShot(0, page, [&] {
-                    auto* dialog = qobject_cast<QColorDialog*>(QApplication::activeModalWidget());
+                    auto* dialog = qobject_cast<MonetPicker*>(QApplication::activeModalWidget());
                     QVERIFY(dialog);
                     const auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
                     QCOMPARE(dialog->windowTitle(), button->accessibleName());
@@ -1560,7 +1834,7 @@ private slots:
             QTest::mouseClick(bar, Qt::LeftButton, {}, bar->actionGeometry(file->menuAction()).center());
             QTRY_VERIFY(file->isVisible());
             file->setActiveAction(open);
-            QCoreApplication::processEvents();
+            QTRY_VERIFY(!file->graphicsEffect());
             capture(window, "home-menu-" + id, file, directory);
             file->close();
 
@@ -1580,6 +1854,7 @@ private slots:
             QTRY_VERIFY(source->view()->isVisible());
             QCoreApplication::processEvents();
             auto* popup = source->view()->window();
+            QTRY_VERIFY(!popup->graphicsEffect());
             QCOMPARE(popup->x(), source->mapToGlobal(QPoint()).x());
             QCOMPARE(popup->width(), source->width());
             capture(*settings, "settings-combo-" + id, popup, directory);
@@ -1590,7 +1865,7 @@ private slots:
             auto* button = settings->findChild<QPushButton*>("settings_monet_primary");
             QVERIFY(button && button->isVisible());
             QTimer::singleShot(0, settings, [&] {
-                auto* dialog = qobject_cast<QColorDialog*>(QApplication::activeModalWidget());
+                auto* dialog = qobject_cast<MonetPicker*>(QApplication::activeModalWidget());
                 QVERIFY(dialog);
                 const auto close = qScopeGuard([&] { dialog->reject(); });
                 dialog->setCurrentColor(QColor("#7946ad"));

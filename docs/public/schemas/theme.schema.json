@@ -90,7 +90,7 @@
     "values": {
       "type": "object",
       "minProperties": 0,
-      "description": "Host-whitelisted appearance keys. Legacy glass/border/style tuning is normalized into a complete preset; previews expose normalizations with before/effective values. Custom fonts are selected from host-available families.",
+      "description": "Host-whitelisted appearance keys. Legacy styles select a preset. Android also applies explicit glass, opacity and border values. Custom fonts are selected from host-available families.",
       "additionalProperties": false,
       "properties": {
         "theme_color": {
@@ -326,6 +326,91 @@
             "left",
             "right"
           ]
+        },
+        "page_color": {
+          "type": "string",
+          "pattern": "^#[Ff]{2}[0-9A-Fa-f]{6}$",
+          "not": {
+            "pattern": "[\u0000-\u001f]",
+            "type": "string"
+          }
+        },
+        "surface_color": {
+          "type": "string",
+          "pattern": "^#[Ff]{2}[0-9A-Fa-f]{6}$",
+          "not": {
+            "pattern": "[\u0000-\u001f]",
+            "type": "string"
+          }
+        },
+        "raised_color": {
+          "type": "string",
+          "pattern": "^#[Ff]{2}[0-9A-Fa-f]{6}$",
+          "not": {
+            "pattern": "[\u0000-\u001f]",
+            "type": "string"
+          }
+        },
+        "text_color": {
+          "type": "string",
+          "pattern": "^#[Ff]{2}[0-9A-Fa-f]{6}$",
+          "not": {
+            "pattern": "[\u0000-\u001f]",
+            "type": "string"
+          }
+        },
+        "muted_color": {
+          "type": "string",
+          "pattern": "^#[Ff]{2}[0-9A-Fa-f]{6}$",
+          "not": {
+            "pattern": "[\u0000-\u001f]",
+            "type": "string"
+          }
+        },
+        "outline_color": {
+          "type": "string",
+          "pattern": "^#[Ff]{2}[0-9A-Fa-f]{6}$",
+          "not": {
+            "pattern": "[\u0000-\u001f]",
+            "type": "string"
+          }
+        },
+        "accent_color": {
+          "type": "string",
+          "pattern": "^#[Ff]{2}[0-9A-Fa-f]{6}$",
+          "not": {
+            "pattern": "[\u0000-\u001f]",
+            "type": "string"
+          }
+        },
+        "selection_color": {
+          "type": "string",
+          "pattern": "^#[Ff]{2}[0-9A-Fa-f]{6}$",
+          "not": {
+            "pattern": "[\u0000-\u001f]",
+            "type": "string"
+          }
+        },
+        "focus_color": {
+          "type": "string",
+          "pattern": "^#[Ff]{2}[0-9A-Fa-f]{6}$",
+          "not": {
+            "pattern": "[\u0000-\u001f]",
+            "type": "string"
+          }
+        },
+        "card_radius": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 32
+        },
+        "control_radius": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 32
+        },
+        "pure_black_background": {
+          "type": "boolean"
         }
       },
       "maxProperties": 64

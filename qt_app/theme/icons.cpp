@@ -2,21 +2,41 @@
 
 #include <QApplication>
 #include <algorithm>
+#include <QCache>
+#include <QFile>
 #include <QIconEngine>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPalette>
 #include <QPixmap>
 #include <QResource>
+#include <QSvgRenderer>
 #include <initializer_list>
 #include <mutex>
 
 static void initializeFfmpegppThemeAppIconResource() {
-    Q_INIT_RESOURCE(ffmpegpp_theme_app_icon);
+    static std::once_flag initialized;
+    std::call_once(initialized, [] { Q_INIT_RESOURCE(ffmpegpp_theme_app_icon); });
 }
 
 namespace ffmpegpp::theme {
 namespace {
+// Keep the parsed vectors so that each display uses its own device scale.
+void paintTabler(QPainter* painter, Icon symbol, const char* name) {
+    const auto color = painter->pen().color();
+    const auto key = (quint64(symbol) << 32) | color.rgba();
+    static thread_local QCache<quint64, QSvgRenderer> renderers(64);
+    auto* renderer = renderers.object(key);
+    if (!renderer) {
+        initializeFfmpegppThemeAppIconResource();
+        QFile file(QStringLiteral(":/ffmpegpp/tabler/outline/%1.svg").arg(QLatin1String(name)));
+        if (!file.open(QIODevice::ReadOnly)) return;
+        renderer = new QSvgRenderer(file.readAll().replace("currentColor", color.name().toLatin1()));
+        renderers.insert(key, renderer);
+    }
+    renderer->render(painter, QRectF(0, 0, 24, 24));
+}
+
 class OutlineIconEngine final : public QIconEngine {
 public:
     explicit OutlineIconEngine(Icon symbol, bool primary = false) : symbol_(symbol), primary_(primary) {}
@@ -40,39 +60,30 @@ public:
         };
         const auto box = [painter](qreal x,qreal y,qreal w,qreal h,qreal r=2) { painter->drawRoundedRect(QRectF(x,y,w,h),r,r); };
         switch (symbol_) {
-        case Icon::Keyboard:
-            box(2,5,20,14,2);
-            for (int y : {9,12}) for (int x : {6,10,14,18}) line(x-0.3,y,x+0.3,y);
-            line(8,15,16,15); break;
-        case Icon::Menu: for (const int y : {6,12,18}) line(4,y,20,y); break;
-        case Icon::Projects: box(3,3,7,7); box(14,3,7,7); box(3,14,7,7); box(14,14,7,7); break;
-        case Icon::Queue: for (const int y : {6,12,18}) { line(8,y,21,y); painter->drawEllipse(QPointF(3,y),0.6,0.6); } break;
-        case Icon::Library: box(5,7,16,14); path({{3,17},{3,3},{17,3}}); line(10,12,16,12); line(10,16,18,16); break;
-        case Icon::Settings: {
-            QPainterPath gear;
-            for (int i = 0; i < 8; ++i) {
-                QTransform rotate;
-                rotate.translate(12, 12).rotate(i * 45);
-                if (!i) gear.moveTo(rotate.map(QPointF(-2.3, -7.6)));
-                gear.lineTo(rotate.map(QPointF(-1.6, -10)));
-                gear.lineTo(rotate.map(QPointF(1.6, -10)));
-                gear.lineTo(rotate.map(QPointF(2.3, -7.6)));
-                gear.lineTo(rotate.map(QPointF(3.75, -7)));
-            }
-            gear.closeSubpath();
-            painter->drawPath(gear);
-            painter->drawEllipse(QPointF(12,12),3.2,3.2);
-            break;
-        }
-        case Icon::Plugin: path({{4,9},{9,9},{9,6}}); painter->drawArc(QRectF(9,2,6,6),180*16,-270*16); path({{15,6},{15,9},{21,9},{21,15},{18,15}}); painter->drawArc(QRectF(15,15,6,6),90*16,270*16); path({{18,21},{4,21},{4,9}}); break;
+        case Icon::Menu: paintTabler(painter, symbol_, "list-details"); break;
+        case Icon::Projects: paintTabler(painter, symbol_, "layout-grid"); break;
+        case Icon::Queue: paintTabler(painter, symbol_, "playlist"); break;
+        case Icon::Library: paintTabler(painter, symbol_, "cards"); break;
+        case Icon::Settings: paintTabler(painter, symbol_, "settings"); break;
+        case Icon::Plugin: paintTabler(painter, symbol_, "puzzle"); break;
+        case Icon::Open: paintTabler(painter, symbol_, "folder-open"); break;
+        case Icon::Search: paintTabler(painter, symbol_, "search"); break;
+        case Icon::Sliders: paintTabler(painter, symbol_, "adjustments-horizontal"); break;
+        case Icon::Keyboard: paintTabler(painter, symbol_, "keyboard"); break;
+        case Icon::Node: paintTabler(painter, symbol_, "sitemap"); break;
+        case Icon::PanelLeft: paintTabler(painter, symbol_, "layout-sidebar"); break;
+        case Icon::Assistant: paintTabler(painter, symbol_, "robot"); break;
+        case Icon::Storage: paintTabler(painter, symbol_, "database"); break;
+        case Icon::Updates: paintTabler(painter, symbol_, "cloud-download"); break;
+        case Icon::Logs: paintTabler(painter, symbol_, "terminal"); break;
+        case Icon::Exit: paintTabler(painter, symbol_, "power"); break;
+        case Icon::Import: paintTabler(painter, symbol_, "file-import"); break;
+        case Icon::Export: paintTabler(painter, symbol_, "file-export"); break;
+        case Icon::Market: paintTabler(painter, symbol_, "building-store"); break;
         case Icon::NewFile: path({{14,3},{5,3},{5,21},{19,21},{19,8},{14,3},{14,8},{19,8}}); line(9,14,15,14); line(12,11,12,17); break;
-        case Icon::Open: path({{3,18},{3,5},{9,5},{11,8},{21,8},{21,11}}); path({{3,20},{6,11},{22,11},{19,20},{3,20}}); break;
         case Icon::Save: path({{4,3},{17,3},{21,7},{21,21},{3,21},{3,3},{4,3}}); box(7,3,9,6,0); box(7,14,10,7,1); break;
         case Icon::Undo: path({{8,4},{3,9},{8,14}}); path({{3,9},{14,9}}); painter->drawArc(QRectF(8,9,12,12),90*16,-200*16); break;
         case Icon::Redo: path({{16,4},{21,9},{16,14}}); line(21,9,10,9); painter->drawArc(QRectF(4,9,12,12),90*16,200*16); break;
-        case Icon::Import: box(3,3,18,18); line(12,5,12,15); path({{8,11},{12,15},{16,11}}); line(7,18,17,18); break;
-        case Icon::Export: box(3,3,18,18); line(12,16,12,6); path({{8,10},{12,6},{16,10}}); line(7,18,17,18); break;
-        case Icon::Search: painter->drawEllipse(QPointF(10.5,10.5),6.5,6.5); line(15,15,21,21); break;
         case Icon::Plus: line(5,12,19,12); line(12,5,12,19); break;
         case Icon::Play: path({{6,4},{20,12},{6,20},{6,4}}); break;
         case Icon::Stop: box(5,5,14,14,2); break;
@@ -85,10 +96,6 @@ public:
         case Icon::Refresh:
             painter->drawArc(QRectF(4,4,16,16), 35*16, 275*16);
             path({{19,3},{19,8},{14,8}}); break;
-        case Icon::Market:
-            path({{4,12},{4,21},{20,21},{20,12}}); path({{3,9},{5,4},{19,4},{21,9}});
-            for (const int x : {3,9,15}) painter->drawArc(QRectF(x,6,6,6),0,-180*16);
-            line(9,9,10,4); line(15,9,14,4); path({{10,21},{10,16},{14,16},{14,21}}); break;
         case Icon::Select: box(3,3,18,18,5); path({{7,12},{10,15},{17,8}}); break;
         case Icon::Minus: line(5,12,19,12); break;
         case Icon::Fit: path({{3,8},{3,3},{8,3}}); path({{16,3},{21,3},{21,8}}); path({{21,16},{21,21},{16,21}}); path({{8,21},{3,21},{3,16}}); box(8,8,8,8,1); break;
@@ -98,7 +105,6 @@ public:
         case Icon::Video: box(3,5,13,14); path({{16,10},{21,7},{21,17},{16,14}}); break;
         case Icon::Audio: path({{9,17},{9,5},{20,3},{20,15}}); line(9,9,20,7); painter->drawEllipse(QRectF(3,15,6,5)); painter->drawEllipse(QRectF(14,13,6,5)); break;
         case Icon::Image: box(3,3,18,18); painter->drawEllipse(QPointF(8,8),1.5,1.5); path({{3,17},{9,11},{14,16},{17,13},{21,17}}); break;
-        case Icon::Node: box(3,4,7,6); box(14,14,7,6); path({{10,7},{17,7},{17,14}}); path({{7,10},{7,17},{14,17}}); break;
         case Icon::Link: painter->save(); painter->translate(12,12); painter->rotate(-40); box(-10,-4,12,8,4); box(-2,-4,12,8,4); painter->restore(); break;
         case Icon::ChevronLeft: path({{15,5},{8,12},{15,19}}); break;
         case Icon::ChevronRight: path({{9,5},{16,12},{9,19}}); break;
@@ -114,8 +120,6 @@ public:
         case Icon::Maximize: box(5,5,14,14,0.8); break;
         case Icon::Restore: box(5,8,11,11,0.8); path({{8,8},{8,5},{19,5},{19,16},{16,16}}); break;
         case Icon::Warning: path({{12,3},{22,21},{2,21},{12,3}}); line(12,9,12,14); painter->drawPoint(QPointF(12,18)); break;
-        case Icon::Sliders: line(3,6,8,6); line(12,6,21,6); box(8,3,4,6,1); line(3,18,14,18); line(18,18,21,18); box(14,15,4,6,1); break;
-        case Icon::PanelLeft: box(3,3,18,18); line(9,3,9,21); break;
         case Icon::PanelRight: box(3,3,18,18); line(15,3,15,21); break;
         }
         painter->restore();
@@ -143,10 +147,7 @@ private:
 };
 }
 QIcon appIcon() {
-    static std::once_flag resourceInitialized;
-    std::call_once(resourceInitialized, [] {
-        initializeFfmpegppThemeAppIconResource();
-    });
+    initializeFfmpegppThemeAppIconResource();
     return QIcon(QStringLiteral(":/ffmpegpp/app-icon.png"));
 }
 

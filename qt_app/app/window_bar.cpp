@@ -11,31 +11,95 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QToolButton>
 #include <QWindow>
 
 namespace ffmpegpp::app {
+namespace {
+constexpr int cornerRadius = 16;
+constexpr int resizeGrip = 5;
+constexpr int controlWidth = 46;
+}
+
 class WindowBar::ResizeHandle final : public QWidget {
 public:
     ResizeHandle(QWidget* parent, Qt::Edges edges) : QWidget(parent), edges_(edges) {
         const bool horizontal = edges & (Qt::LeftEdge | Qt::RightEdge);
         const bool vertical = edges & (Qt::TopEdge | Qt::BottomEdge);
+        corner_ = horizontal && vertical;
         const bool forward = edges.testFlag(Qt::LeftEdge) == edges.testFlag(Qt::TopEdge);
         setCursor(!horizontal ? Qt::SizeVerCursor : !vertical ? Qt::SizeHorCursor
                          : forward ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor);
     }
 
-    void place() {
-        constexpr int grip = 5;
+    void shareCornerWith(QToolButton* close) {
+        // Paint the cutout over Close, but let the button receive every click.
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        close->installEventFilter(this);
+    }
+
+    void place(int captionHeight) {
         const auto area = parentWidget()->rect();
-        const int x = edges_ & Qt::LeftEdge ? 0 : edges_ & Qt::RightEdge ? area.width() - grip : grip;
-        const int y = edges_ & Qt::TopEdge ? 0 : edges_ & Qt::BottomEdge ? area.height() - grip : grip;
-        setGeometry(x, y, edges_ & (Qt::LeftEdge | Qt::RightEdge) ? grip : area.width() - 2 * grip,
-                    edges_ & (Qt::TopEdge | Qt::BottomEdge) ? grip : area.height() - 2 * grip);
+        const int grip = corner_ ? cornerRadius : resizeGrip;
+        // The right resize strip starts below Close. Its entire trailing edge
+        // is clickable, including the last pixel of a maximized window.
+        const int top = edges_ == Qt::RightEdge ? captionHeight : cornerRadius;
+        const int x = edges_ & Qt::LeftEdge ? 0 : edges_ & Qt::RightEdge ? area.width() - grip : cornerRadius;
+        const int y = edges_ & Qt::TopEdge ? 0 : edges_ & Qt::BottomEdge ? area.height() - grip : top;
+        const int right = edges_ == Qt::TopEdge ? controlWidth : cornerRadius;
+        setGeometry(x, y, edges_ & (Qt::LeftEdge | Qt::RightEdge) ? grip : area.width() - cornerRadius - right,
+                    edges_ & (Qt::TopEdge | Qt::BottomEdge) ? grip : area.height() - top - cornerRadius);
         raise();
     }
 
 protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (!isVisible()) return false;
+        auto* button = static_cast<QToolButton*>(watched);
+        if (event->type() == QEvent::MouseButtonPress) {
+            auto* mouse = static_cast<QMouseEvent*>(event);
+            start_ = mouse->globalPosition().toPoint();
+            const auto point = mapFromGlobal(start_);
+            draggingCorner_ = mouse->button() == Qt::LeftButton && rect().contains(point) &&
+                QLineF(QPointF(0, height()), point).length() >= cornerRadius - resizeGrip;
+            resizing_ = false;
+        } else if (event->type() == QEvent::MouseMove && draggingCorner_) {
+            auto* mouse = static_cast<QMouseEvent*>(event);
+            if (!resizing_) {
+                if ((mouse->globalPosition().toPoint() - start_).manhattanLength() < QApplication::startDragDistance())
+                    return false;
+                button->setDown(false);
+                auto* handle = window()->windowHandle();
+                resizing_ = !handle || !handle->startSystemResize(edges_);
+                draggingCorner_ = resizing_;
+                initial_ = window()->geometry();
+            }
+            mouseMoveEvent(mouse);
+            return true;
+        } else if (event->type() == QEvent::MouseButtonRelease) {
+            draggingCorner_ = false;
+        }
+        return false;
+    }
+
+    void paintEvent(QPaintEvent*) override {
+        if (!corner_) return;
+        // Cut only the four small corner tiles out of the backing store, after
+        // the menu bar, dock panels and status bar have painted their backgrounds.
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setCompositionMode(QPainter::CompositionMode_DestinationOut);
+        const QPointF center(edges_ & Qt::LeftEdge ? width() : 0, edges_ & Qt::TopEdge ? height() : 0);
+        QPainterPath outside;
+        // Extend beyond the backing store so a fractional last device pixel
+        // (e.g. 522 logical pixels at 125%) is cleared in full. The widget's
+        // system clip still restricts painting to this corner.
+        outside.addRect(QRectF(rect()).adjusted(-1, -1, 1, 1));
+        outside.addEllipse(center, cornerRadius, cornerRadius);
+        painter.fillPath(outside, Qt::black);
+    }
+
     void mousePressEvent(QMouseEvent* event) override {
         if (event->button() != Qt::LeftButton) return;
         auto* handle = window()->windowHandle();
@@ -60,6 +124,8 @@ private:
     QRect initial_;
     QPoint start_;
     bool resizing_ = false;
+    bool draggingCorner_ = false;
+    bool corner_ = false;
 };
 
 namespace {
@@ -72,7 +138,7 @@ void setLabel(QToolButton* button, const QString& source) {
 QToolButton* control(QWidget* parent, const QString& id, const QString& label, theme::Icon symbol) {
     auto* button = new QToolButton(parent);
     button->setObjectName(id);
-    button->setFixedSize(46, 38);
+    button->setFixedSize(controlWidth, 38);
     button->setIconSize(QSize(18, 18));
     button->setIcon(theme::icon(symbol));
     button->setFocusPolicy(Qt::TabFocus);
@@ -83,6 +149,7 @@ QToolButton* control(QWidget* parent, const QString& id, const QString& label, t
 
 WindowBar::WindowBar(QMainWindow* owner, Mode mode) : QMenuBar(owner) {
     owner->setWindowFlag(Qt::FramelessWindowHint);
+    owner->setAttribute(Qt::WA_TranslucentBackground);
     setNativeMenuBar(false);
     setObjectName(QStringLiteral("window_bar"));
     auto* controls = new QWidget(this);
@@ -122,8 +189,11 @@ WindowBar::WindowBar(QMainWindow* owner, Mode mode) : QMenuBar(owner) {
     owner->setMenuBar(this);
     for (auto edges : {Qt::Edges(Qt::TopEdge), Qt::Edges(Qt::BottomEdge), Qt::Edges(Qt::LeftEdge), Qt::Edges(Qt::RightEdge),
                        Qt::TopEdge | Qt::LeftEdge, Qt::TopEdge | Qt::RightEdge,
-                       Qt::BottomEdge | Qt::LeftEdge, Qt::BottomEdge | Qt::RightEdge})
-        handles_.append(new ResizeHandle(owner, edges));
+                       Qt::BottomEdge | Qt::LeftEdge, Qt::BottomEdge | Qt::RightEdge}) {
+        auto* handle = new ResizeHandle(owner, edges);
+        if (edges == (Qt::TopEdge | Qt::RightEdge)) handle->shareCornerWith(close);
+        handles_.append(handle);
+    }
     qApp->installEventFilter(this);
 }
 
@@ -134,13 +204,23 @@ void WindowBar::toggleMaximized() {
 
 void WindowBar::updateFrame(bool stateChanged) {
     const bool expanded = window()->isMaximized() || window()->isFullScreen();
+    // X11 window managers without compositing display alpha as black. Keep a
+    // native shape there as well, with room for the antialiased edge pixels.
+    if (QGuiApplication::platformName() == QStringLiteral("xcb")) {
+        if (expanded) window()->clearMask();
+        else {
+            QPainterPath frame;
+            frame.addRoundedRect(QRectF(window()->rect()), cornerRadius - 1, cornerRadius - 1);
+            window()->setMask(QRegion(frame.toFillPolygon().toPolygon()));
+        }
+    }
     if (stateChanged) {
         maximize_->setIcon(theme::icon(expanded ? theme::Icon::Restore : theme::Icon::Maximize));
         setLabel(maximize_, expanded ? QStringLiteral("还原") : QStringLiteral("最大化"));
     }
     for (auto* handle : handles_) {
         if (stateChanged) handle->setVisible(!expanded);
-        if (!expanded) handle->place();
+        if (!expanded) handle->place(height());
     }
 }
 
@@ -165,6 +245,13 @@ bool WindowBar::eventFilter(QObject* watched, QEvent* event) {
     }
     if (watched == parentWidget()) {
         switch (event->type()) {
+        case QEvent::Paint: {
+            // A translucent window has no implicit background. Keep all page
+            // pixels opaque except for the four cutouts painted by the grips.
+            QPainter painter(parentWidget());
+            painter.fillRect(parentWidget()->rect(), parentWidget()->palette().window());
+            break;
+        }
         case QEvent::WindowStateChange:
         case QEvent::Show: updateFrame(true); break;
         case QEvent::Resize: updateFrame(false); break;

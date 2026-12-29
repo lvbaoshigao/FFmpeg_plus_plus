@@ -1472,7 +1472,9 @@ private:
         emptyPane_->setVisible(visible == 0);
         artwork_->setVisible(records_.empty());
         instruction_->setVisible(records_.empty());
-        toolbar_->setVisible(!records_.empty() || !query.isEmpty() || !kind.isEmpty() || search_->hasFocus());
+        // The window remembers a pending focus request while a menu is closing
+        // or the desktop is restoring the window. Keep its target visible.
+        toolbar_->setVisible(!records_.empty() || !query.isEmpty() || !kind.isEmpty() || window()->focusWidget() == search_);
         open_->setVisible(visible > 0 && static_cast<bool>(openNodeEditor_));
         openQuick_->setVisible(visible > 0 && static_cast<bool>(openQuickEditor_));
         library_->setVisible(visible > 0 && static_cast<bool>(openLibrary_));

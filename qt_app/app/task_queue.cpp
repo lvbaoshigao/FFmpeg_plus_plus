@@ -1180,6 +1180,19 @@ void TaskQueue::schedule() {
         if (task == impl_->tasks.end()) { impl_->scheduled.clear(); break; }
         impl_->scheduled.erase(task->id);
         const auto id=task->id; const auto plan=task->plan; auto state=std::make_shared<task_detail::RunState>();
+        const auto& source = plan.sourceGraph;
+        if (source.contains("nodes") && std::any_of(source.at("nodes").begin(), source.at("nodes").end(), [](const auto& node) {
+                return node.contains("params") && node.at("params").contains("_plugin");
+            })) {
+            const auto compiled = compileTaskGraph(model::PipelineGraph::fromJson(source), plan.inputPath, plan.runtime);
+            if (!compiled.ok()) {
+                task->status = TaskStatus::failed;
+                task->error = compiled.errors.join('\n');
+                task->finishedAt = QDateTime::currentDateTimeUtc();
+                saveHistory(); emit tasksChanged(); emit taskFinished(id, TaskStatus::failed);
+                continue;
+            }
+        }
         auto* watcher=new QFutureWatcher<task_detail::RunResult>(this);
         impl_->running.emplace(id,Impl::Running{state,watcher,impl_->backend ? impl_->backend->sessionGeneration() : 0,false});
         task->status = TaskStatus::running;

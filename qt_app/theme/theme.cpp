@@ -1,11 +1,14 @@
 #include "theme.h"
 #include "combo_row.h"
+#include "motion.h"
 
 #include <QAbstractItemView>
 #include <QApplication>
+#include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
 #include <QFont>
+#include <QFontDatabase>
 #include <QFrame>
 #include <QHelpEvent>
 #include <QKeyEvent>
@@ -61,7 +64,7 @@ namespace {
 constexpr int fieldInset = 12;
 constexpr int trailingIconWidth = 40;
 constexpr int fieldHeight = 40;
-constexpr int itemHeight = 48;
+constexpr int itemHeight = 34;
 constexpr auto pureBlackKey = "ui/pureBlackBackground";
 
 QColor mix(const QColor& a, const QColor& b, double fraction);
@@ -73,7 +76,7 @@ public:
     explicit ComboRow(QComboBox* combo) : QStyledItemDelegate(combo), combo_(combo) {}
 
     QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override {
-        if (separator(index)) return {1, 9};
+        if (separator(index)) return {1, 7};
         auto size = QStyledItemDelegate::sizeHint(option, index);
         size.setWidth(size.width() + 24);
         size.setHeight(qMax(itemHeight, size.height()));
@@ -158,13 +161,28 @@ private:
     QComboBox* combo_;
 };
 
-// Filter the combo and its own popup only. Menus, search suggestions and
-// independent list views keep their normal keyboard navigation.
-class ComboInputFilter final : public QObject {
+// The popup's own show/hide events cover mouse, keyboard and programmatic
+// changes, including dismissals that leave the current item unchanged.
+class PopupFilter final : public QObject {
 public:
     using QObject::QObject;
     bool eventFilter(QObject* watched, QEvent* event) override {
         const auto type = event->type();
+        if (type == QEvent::Show || type == QEvent::Hide) {
+            auto* popup = qobject_cast<QWidget*>(watched);
+            if (!popup || popup->windowType() != Qt::Popup) return false;
+            const bool open = type == QEvent::Show;
+            if (qobject_cast<QMenu*>(popup)) {
+                if (open) reveal(popup);
+            } else if (auto* combo = qobject_cast<QComboBox*>(popup->parentWidget())) {
+                if (combo->view()->window() != popup) return false;
+                if (open) reveal(popup);
+                auto* turn = combo->findChild<Motion*>("combo_arrow", Qt::FindDirectChildrenOnly);
+                if (!turn) turn = new Motion(combo, "combo_arrow");
+                turn->play(turn->valueOr(open ? 0. : 1.), open ? 1. : 0., 160);
+            }
+            return false;
+        }
         if (type != QEvent::Wheel && type != QEvent::ShortcutOverride &&
             type != QEvent::KeyPress && type != QEvent::InputMethod) return false;
         auto* combo = qobject_cast<QComboBox*>(watched);
@@ -277,6 +295,8 @@ public:
         const auto& palette = option->palette;
         const bool enabled = option->state.testFlag(State_Enabled);
         const bool open = option->state.testFlag(State_On);
+        const auto* turn = widget ? widget->findChild<Motion*>("combo_arrow", Qt::FindDirectChildrenOnly) : nullptr;
+        const qreal expanded = turn ? turn->valueOr(open) : open;
         const bool active = enabled && (open || option->state.testFlag(State_HasFocus));
         const auto surface = palette.color(QPalette::Base);
         const auto text = palette.color(QPalette::Active, QPalette::Text);
@@ -285,7 +305,7 @@ public:
         auto border = enabled ? mix(surface, text, .105) : fill;
         if (enabled && option->state.testFlag(State_MouseOver))
             fill = mix(palette.color(QPalette::AlternateBase), text, .075);
-        if (enabled && open) fill = palette.color(QPalette::Highlight);
+        if (enabled) fill = mix(fill, palette.color(QPalette::Highlight), expanded);
         if (active) border = primary;
         if (enabled && widget && widget->property("invalid").toBool())
             border = QColor(surface.lightness() > 128 ? "#b3261e" : "#f2b8b5");
@@ -296,7 +316,7 @@ public:
         painter->drawRoundedRect(QRectF(option->rect).adjusted(.5, .5, -.5, -.5), 12, 12);
         const auto arrow = subControlRect(control, option, SC_ComboBoxArrow, widget);
         painter->translate(QRectF(arrow).center());
-        if (open) painter->rotate(180);
+        painter->rotate(180. * expanded);
         const auto ink = active ? primary : palette.color(enabled ? QPalette::PlaceholderText : QPalette::Text);
         painter->setPen(QPen(ink, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         painter->drawPolyline(QPolygonF{{-4, -2}, {0, 2}, {4, -2}});
@@ -305,6 +325,14 @@ public:
 
     void polish(QWidget* widget) override {
         QProxyStyle::polish(widget);
+        if (auto* check = qobject_cast<QCheckBox*>(widget);
+            check && !check->findChild<Motion*>(QString(), Qt::FindDirectChildrenOnly)) {
+            // Custom switches already animate their own indicator.
+            auto* mark = new Motion(check, "check_mark");
+            connect(check, &QCheckBox::toggled, mark, [mark](bool on) {
+                mark->play(mark->valueOr(on ? 0. : 1.), on ? 1. : 0., 150);
+            });
+        }
         if (auto* combo = qobject_cast<QComboBox*>(widget)) {
             combo->setAttribute(Qt::WA_Hover);
             // Leave custom views/delegates in control of their model data.
@@ -336,15 +364,18 @@ public:
         painter->translate(center);
         const bool partial = option->state.testFlag(State_NoChange);
         const bool marked = partial || option->state.testFlag(State_On);
+        const auto* mark = widget ? widget->findChild<Motion*>("check_mark", Qt::FindDirectChildrenOnly) : nullptr;
+        const qreal progress = mark && mark->endValue().toBool() == marked ? mark->valueOr(marked) : marked;
         const bool active = enabled && (option->state & (State_MouseOver | State_HasFocus));
         const auto border = active ? palette.color(QPalette::Link) : palette.color(QPalette::Disabled, QPalette::WindowText);
-        const auto fill = palette.color(group, marked ? QPalette::Highlight : QPalette::Base);
+        const auto fill = mix(palette.color(group, QPalette::Base), palette.color(group, QPalette::Highlight), progress);
         const qreal scale = qMin(option->rect.width(), option->rect.height()) / 18.0;
         painter->scale(scale, scale);
-        painter->setPen(QPen(marked && !active ? fill : border, active ? 1.5 : 1.0));
+        painter->setPen(QPen(active ? border : mix(border, fill, progress), active ? 1.5 : 1.0));
         painter->setBrush(fill);
         painter->drawRoundedRect(QRectF(-8, -8, 16, 16), 4, 4);
-        if (marked) {
+        if (progress > 0.) {
+            painter->scale(progress, progress);
             painter->setPen(QPen(palette.color(group, QPalette::HighlightedText), 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             if (partial) painter->drawLine(QPointF(-4, 0), QPointF(4, 0));
             else painter->drawPolyline(QPolygonF{{-4, 0}, {-1, 3}, {4.5, -3}});
@@ -450,7 +481,7 @@ bool saveAppearanceSettings(QVariantMap changes) {
     if (settings.status() != QSettings::NoError) return false;
     // Keep ui/theme readable by earlier builds. A separate preference remembers
     // the dark background across a switch to light, including legacy black users.
-    if (changes.contains(settingsKey)) {
+    if (changes.contains(settingsKey) && !changes.contains(pureBlackKey)) {
         const auto mode = modeFromId(changes.value(settingsKey).toString());
         changes.insert(pureBlackKey, (mode == Mode::light ? preferredDarkMode() : mode) == Mode::black);
     }
@@ -493,6 +524,38 @@ MonetPalette monetPalette(Mode mode, const MaterialSeeds& seeds) {
     return colors;
 }
 
+MonetPalette styledPalette(Mode mode, const MaterialSeeds& seeds, const QVariantMap& values) {
+    auto tones = monetPalette(mode, seeds);
+    if (values.isEmpty() || (values.contains("dark_mode") && values.value("dark_mode").toBool() == (mode == Mode::light))) return tones;
+    const auto color = [&](const char* key, QColor base) {
+        const auto value = QColor::fromString(values.value(key).toString());
+        return value.isValid() && value.alpha() == 255 ? value : base;
+    };
+    const auto luminance = [](QColor c) {
+        const auto linear = [](double v) { return v <= .04045 ? v / 12.92 : std::pow((v+.055)/1.055, 2.4); };
+        return .2126*linear(c.redF()) + .7152*linear(c.greenF()) + .0722*linear(c.blueF()) + .05;
+    };
+    const auto readable = [&](QColor ink, QColor paper) {
+        const double a = luminance(ink), b = luminance(paper);
+        if (qMax(a,b) / qMin(a,b) >= 4.5) return ink;
+        return QColor(b > .229 ? Qt::black : Qt::white);
+    };
+    if (mode != Mode::black) tones.page = color("page_color", tones.page);
+    tones.surface = color("surface_color", tones.surface);
+    tones.raised = color("raised_color", tones.raised);
+    tones.text = readable(color("text_color", tones.text), tones.surface);
+    tones.muted = readable(color("muted_color", tones.muted), tones.surface);
+    tones.focus = readable(color("focus_color", tones.focus), tones.surface);
+    tones.outline = color("outline_color", tones.outline);
+    tones.selection = color("selection_color", tones.selection);
+    if (values.contains("accent_color")) {
+        tones.accent = color("accent_color", tones.accent);
+        while (luminance(tones.accent) > 1.05/4.5) tones.accent = tones.accent.darker(110);
+        tones.accentHover = tones.accent.darker(112);
+    }
+    return tones;
+}
+
 Mode savedMode() {
     return modeFromId(QSettings().value(QLatin1String(settingsKey)).toString());
 }
@@ -514,18 +577,27 @@ void apply(QApplication& application, Mode mode, const MaterialSeeds& colors) {
     if (!previous.isValid()) (void)monetSeed(u"system");
     const auto secondary = colors.activeSecondary();
     const QStringList seeds{colors.activePrimary().name(), secondary.isValid() ? secondary.name() : QString()};
-    if (previous.toString() == modeId(mode) && application.property("ffmpegpp.uiSeeds").toStringList() == seeds) return;
+    const auto overrides = QSettings().value(appearanceKey).toMap();
+    if (previous.toString() == modeId(mode) && application.property("ffmpegpp.uiSeeds").toStringList() == seeds &&
+        application.property("ffmpegpp.uiOverrides").toMap() == overrides) return;
     if (!previous.isValid()) {
-        application.installEventFilter(new ComboInputFilter(&application));
+        application.installEventFilter(new PopupFilter(&application));
         application.setStyle(new WorkbenchStyle);
         auto font = application.font();
         font.setPointSizeF((std::max)(11.0, font.pointSizeF()));
         font.setStyleStrategy(QFont::PreferAntialias);
-        application.setFont(font);
+        application.setProperty("ffmpegpp.baseFont", font);
     }
+    auto font = application.property("ffmpegpp.baseFont").value<QFont>();
+    if (overrides.contains("font_size")) font.setPointSizeF(qBound(12., overrides.value("font_size").toDouble(), 24.) * .75);
+    if (overrides.contains("font_weight_index")) font.setWeight(QFont::Weight(300+100*qBound(0,overrides.value("font_weight_index").toInt(),4)));
+    const auto family = overrides.value("font_family").toString();
+    if (family == "monospace") font.setFamily(QFontDatabase::systemFont(QFontDatabase::FixedFont).family());
+    else if (family == "serif" || family == "sans-serif" || QFontDatabase::families().contains(family)) font.setFamily(family);
+    if (font != application.font()) application.setFont(font);
     const bool light = mode == Mode::light;
     const auto [page, surface, raised, text, muted, outline, accent, accentHover, focus, selected, supporting]
-        = monetPalette(mode, colors);
+        = styledPalette(mode, colors, overrides);
     const QColor error(light ? "#b3261e" : "#f2b8b5");
     const QColor hover = mix(raised, text, .075);
     const QColor disabled = mix(surface, text, .49);
@@ -555,7 +627,7 @@ void apply(QApplication& application, Mode mode, const MaterialSeeds& colors) {
     application.setPalette(palette);
     auto style = QStringLiteral(R"QSS(
 QMainWindow, QDialog { background: @page; }
-QColorDialog { background: @surface; }
+QDialog#monet_picker { background: @surface; }
 QWidget[role="surface"] { background: @surface; border: none; border-radius: 16px; }
 QLabel { background: transparent; }
 QLabel#status_result_summary { border: 1px solid transparent; }
@@ -586,8 +658,7 @@ QHeaderView::section { background: @raised; color: @muted; font-weight: 600; bor
 QTableView { gridline-color: @rim; }
 QListWidget#project_media_list::item { padding: 0; background: transparent; }
 QLabel#editor_graph_summary, QLabel#navigation_footer { color: @muted; font-size: 10pt; }
-QWidget#navigation_pane { background: @surface; border: none; }
-QWidget#settings_sidebar { background: @surface; border: none; }
+QWidget#navigation_pane, QWidget#settings_sidebar { background: @surface; border: none; border-top-right-radius: 20px; border-bottom-right-radius: 20px; margin: 6px 0; }
 QListWidget#main_navigation, QListWidget#settings_categories { background: transparent; border: 0; outline: 0; padding: 0; }
 QListWidget#main_navigation::item, QListWidget#settings_categories::item { padding: 6px 8px; margin: 2px 0; border: 1px solid transparent; border-radius: 16px; }
 QListWidget#main_navigation::item:hover, QListWidget#settings_categories::item:hover { background: @raised; }
@@ -599,7 +670,7 @@ QMenuBar { background: @surface; color: @text; padding: 3px 8px; border: none; }
 QMenuBar::item { background: transparent; padding: 5px 10px; border: none; border-radius: 14px; }
 QMenuBar::item:selected { background: @menuHover; }
 QMenuBar::item:pressed { background: @selected; color: @focus; }
-QMenuBar#window_bar { padding: 0 0 0 7px; }
+QMenuBar#window_bar { padding: 0; }
 QMenuBar#window_bar::item { padding: 6px 10px; margin: 3px 0; border-radius: 14px; }
 QMenuBar#window_bar::item:selected { background: @menuHover; }
 QMenuBar#window_bar::item:pressed { background: @selected; color: @focus; }
@@ -608,22 +679,26 @@ QMenuBar#window_bar QToolButton {
 }
 QMenuBar#window_bar QToolButton:hover { background: @buttonHover; }
 QMenuBar#window_bar QToolButton:pressed { background: @selected; }
-QMenuBar#window_bar QToolButton[routeTab="true"] { padding: 0 12px; border: none; border-bottom: 2px solid transparent; }
-QMenuBar#window_bar QToolButton[routeTab="true"]:checked { color: @focus; border-bottom-color: @focus; font-weight: 600; }
+QMenuBar#window_bar QToolButton[routeTab="true"], QMenuBar#window_bar QToolButton#shell_back,
+QMenuBar#window_bar QToolButton#window_back, QMenuBar#window_bar QToolButton#window_settings {
+    margin: 3px 2px; min-height: 30px; border-radius: 15px;
+}
+QMenuBar#window_bar QToolButton[routeTab="true"] { padding: 0 12px; }
+QMenuBar#window_bar QToolButton[routeTab="true"]:checked { color: @focus; background: @selected; font-weight: 600; }
 QMenuBar#window_bar QToolButton:focus { border-color: @focus; }
 QMenuBar#window_bar QToolButton#window_close:hover { background: #c42b35; }
 QMenuBar#window_bar QToolButton#window_close:pressed { background: #a81e2b; }
 QFrame#window_controls_divider { background: @outline; border: 0; }
 QMenu { background: @popup; color: @text; border: none; border-radius: 16px; padding: 4px; }
-QMenu::item { background: transparent; padding: 14px 33px 14px 24px; margin: 1px 0; border: none; border-radius: 4px; }
+QMenu::item { background: transparent; padding: 7px 26px 7px 18px; margin: 1px 0; border: none; border-radius: 10px; }
 QMenu::item:selected { background: @menuHover; color: @text; border-radius: 12px; }
 QMenu::item:checked { background: @selected; color: @focus; border-radius: 12px; }
 QMenu::item:checked:selected { background: @menuSelectedHover; color: @text; }
 QMenu::item:disabled { color: @disabled; }
-QMenu::icon { margin-left: 20px; }
+QMenu::icon { margin-left: 16px; }
 QMenu::indicator { left: 10px; width: 18px; height: 18px; }
 QMenu::right-arrow { right: 9px; width: 18px; height: 18px; }
-QMenu::separator { height: 1px; background: @rim; margin: 5px 12px; }
+QMenu::separator { height: 1px; background: @rim; margin: 3px 12px; }
 QToolBar { background: @surface; border: 0; border-bottom: 1px solid @rim; spacing: 4px; padding: 5px 8px; }
 QToolBar::separator { width: 1px; background: @rim; margin: 6px; }
 QPushButton, QToolButton { background: @raised; color: @text; border: 1px solid transparent; border-radius: 16px; min-height: 22px; padding: 5px 14px; }
@@ -672,7 +747,7 @@ QComboBox { selection-background-color: @selected; selection-color: @text; }
 QComboBox > QLineEdit, QAbstractSpinBox > QLineEdit { background: transparent; border: none; padding: 0; min-height: 0; }
 QComboBox > QFrame { background: transparent; border: none; padding: 0; }
 QComboBox QAbstractItemView, QComboBox QAbstractItemView:focus { background: @popup; color: @text; border: none; border-radius: 16px; selection-background-color: @selected; selection-color: @text; padding: 4px; outline: 0; }
-QComboBox QAbstractItemView::item { background: transparent; padding: 6px 9px; border: none; border-radius: 4px; }
+QComboBox QAbstractItemView::item { background: transparent; padding: 4px 9px; border: none; border-radius: 10px; }
 QComboBox QAbstractItemView::item:hover { background: @menuHover; }
 QComboBox QAbstractItemView::item:selected { background: @selected; color: @text; border-radius: 12px; }
 QAbstractItemView { background: @surface; alternate-background-color: @stripe; color: @text; border: 1px solid transparent; border-radius: 12px; selection-background-color: @selected; selection-color: @text; }
@@ -689,9 +764,10 @@ QRadioButton::indicator { width: 18px; height: 18px; }
 QCheckBox:focus, QRadioButton:focus { color: @focus; }
 QCheckBox:disabled, QRadioButton:disabled { color: @disabled; }
 QTabWidget::pane { border: none; border-radius: 12px; background: transparent; }
-QTabBar::tab { background: @surface; color: @muted; padding: 8px 12px; margin-right: 3px; border: 1px solid transparent; border-bottom: 2px solid transparent; border-top-left-radius: 9px; border-top-right-radius: 9px; }
-QTabBar::tab:selected { color: @focus; border-color: transparent; border-bottom-color: @focus; }
+QTabBar::tab { background: @surface; color: @muted; padding: 6px 12px; margin: 3px 2px; border: 1px solid transparent; border-radius: 14px; }
 QTabBar::tab:hover { background: @buttonHover; color: @text; }
+QTabBar::tab:selected { color: @focus; background: @selected; }
+QTabBar::tab:selected:focus { border-color: @focus; }
 QTabBar::tab:disabled { color: @disabled; }
 QGroupBox { background: @group; border: none; border-radius: 14px; margin-top: 4px; padding: 32px 12px 12px; }
 QGroupBox::title { subcontrol-origin: padding; subcontrol-position: top left; left: 12px; top: 10px; padding: 0 3px; color: @focus; font-weight: 600; }
@@ -735,7 +811,7 @@ QDockWidget { color: @text; background: @surface; }
 QDockWidget::title { background: @surface; padding: 10px 12px; border-bottom: 1px solid @rim; }
 QMainWindow::separator { background: @rim; width: 4px; height: 4px; }
 QMainWindow::separator:hover { background: @accent; }
-QStatusBar { background: @surface; color: @muted; border-top: 1px solid @rim; padding: 0 4px; }
+QStatusBar { background: @surface; color: @muted; border-top: 1px solid @rim; padding: 0 14px; }
 QStatusBar::item { border: 0; }
 QToolTip { background: @text; color: @surface; border: none; border-radius: 8px; padding: 7px 12px; }
 )QSS");
@@ -758,6 +834,15 @@ QToolTip { background: @text; color: @surface; border: none; border-radius: 8px;
          .replace("@focus", focus.name()).replace("@error", error.name());
     style.replace("@selected", selected.name()).replace("@buttonHover", hover.name())
          .replace("@disabled", disabled.name());
+    if (overrides.contains("card_radius")) {
+        const auto radius = qBound(0, overrides.value("card_radius").toInt(), 32);
+        style += QStringLiteral("QWidget[role=\"surface\"], QFrame#extensionCard, QGroupBox, QFrame#task_queue_empty_state, QWidget#editor_window_landing { border-radius: %1px; }").arg(radius);
+    }
+    if (overrides.contains("control_radius")) {
+        const auto radius = qBound(0, overrides.value("control_radius").toInt(), 32);
+        style += QStringLiteral("QPushButton, QLineEdit, QAbstractSpinBox, QTabBar::tab, QMenu::item, QComboBox QAbstractItemView::item { border-radius: %1px; }").arg(qMin(radius,16));
+    }
+    application.setProperty("ffmpegpp.uiOverrides", overrides);
     application.setStyleSheet(style);
     application.setProperty("ffmpegpp.uiSeeds", seeds);
     application.setProperty(currentMode, modeId(mode));

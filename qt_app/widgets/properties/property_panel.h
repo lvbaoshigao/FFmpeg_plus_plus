@@ -11,6 +11,8 @@ class QScrollArea;
 
 namespace ffmpegpp::widgets {
 
+[[nodiscard]] QString optionLabel(const QString& option);
+
 class PropertyPanel final : public QWidget {
     Q_OBJECT
 public:
@@ -33,6 +35,7 @@ public:
     void refresh();
 
 signals:
+    void cropRequested(const QString& path, QSize source, QRect current);
     void parametersAboutToChange();
     void parametersChanged(const QStringList& nodeIds);
 
@@ -63,11 +66,14 @@ private:
     QLabel* status_ = nullptr;
     bool rebuilding_ = false;
     int generation_ = 0;
-    struct PluginDefinition { model::Json fields; bool editable = false; };
+    struct PluginDefinition { model::Json fields; bool editable = false; bool crop = false; };
     std::map<std::string, PluginDefinition> pluginDefinitions_;
 public:
     // Current host catalog only; snapshots are display data and never grant edit permission.
-    void setPluginFields(const QString& nodeId, const model::Json& fields, bool editable);
+    void setPluginFields(const QString& nodeId, const model::Json& fields, bool editable, bool crop = false);
+    // A modal dialog can outlive a catalog change, a new document or a new selection.
+    int revision() const { return generation_; }
+    bool applyCrop(int revision, const QString& path, QRect area);
 };
 
 } // namespace ffmpegpp::widgets

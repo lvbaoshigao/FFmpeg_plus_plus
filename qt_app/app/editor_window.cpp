@@ -9,6 +9,7 @@
 #include "general_settings.h"
 #include "canvas_view.h"
 #include "icons.h"
+#include "motion.h"
 #include "library_panel.hpp"
 #include "property_panel.h"
 
@@ -92,6 +93,7 @@ EditorWindow::EditorWindow(EditorWorkspace* initial, QWidget* owner)
     connect(bar, &QTabBar::tabMoved, this, [this](int, int) { updatePinnedTabButton(); });
     connect(tabs_, &QTabWidget::currentChanged, this, [this](int index) {
         activateEditor(qobject_cast<EditorWorkspace*>(tabs_->widget(index)));
+        theme::reveal(tabs_->currentWidget());
     });
     connect(tabs_, &QTabWidget::tabCloseRequested, this, [this](int index) {
         (void)closeDocumentTab(index);
@@ -105,6 +107,7 @@ EditorWindow::EditorWindow(EditorWorkspace* initial, QWidget* owner)
     activateEditor(initial);
 
     statusBar()->setObjectName(QStringLiteral("editor_status_bar"));
+    statusBar()->setSizeGripEnabled(false);
 
     // Restore only after all docks (including the initial document's library) exist.
     QSettings settings;
@@ -280,6 +283,7 @@ void EditorWindow::createActions() {
         it->propertiesVisible = visible;
         syncingDocks_ = true;
         propertiesDock_->setVisible(visible);
+        if (visible) theme::reveal(propertiesDock_->widget());
         if (visible) propertiesDock_->raise();
         syncingDocks_ = false;
     });
@@ -294,11 +298,13 @@ void EditorWindow::createActions() {
         it->libraryVisible = visible;
         syncingDocks_ = true;
         it->libraryDock->setVisible(visible);
+        if (visible) theme::reveal(it->libraryDock->widget());
         if (visible) it->libraryDock->raise();
         syncingDocks_ = false;
     });
 
     aiAction_ = addWindowAction(QStringLiteral("显示 AI 助手"), QStringLiteral("editor_action_toggle_ai_chat"));
+    aiAction_->setIcon(theme::icon(theme::Icon::Assistant));
     aiAction_->setCheckable(true);
     connect(aiAction_, &QAction::toggled, this, [this](bool visible) {
         if (!visible) {
@@ -824,6 +830,7 @@ void EditorWindow::syncAiDock() {
     const bool visible = chat && ui != documentUi_.cend() && ui->aiVisible;
     if (chat) aiStack_->setCurrentWidget(chat);
     aiDock_->setVisible(visible);
+    if (visible) theme::reveal(aiDock_->widget());
     if (visible) aiDock_->raise();
     const QSignalBlocker blocker(aiAction_);
     aiAction_->setChecked(visible);

@@ -243,7 +243,7 @@ namespace ffmpegpp::plugins::detail  {
     }
     Json node(Json n) {
         keys(n, {
-            "id","name","fun","IsLogic","IO","input_types","output_type","schema_version","fields","localizations","default_color","output_policy","category","connection_rules"
+            "id","name","fun","IsLogic","IO","input_types","output_type","schema_version","fields","localizations","default_color","output_policy","category","connection_rules","host_action","editor"
         });
         identifier(n.at("id"));
         text(n.at("name"),120);
@@ -269,6 +269,23 @@ namespace ffmpegpp::plugins::detail  {
         integer(n["schema_version"],1,1);
         if(!n.contains("fields"))n["fields"]=Json::array();
         fields(n["fields"]);
+        if (n.contains("editor") || n.contains("host_action")) {
+            require(n["input_types"] == Json::array({"video"}) && n["output_type"] == "video", "Expected video input and output");
+            if (n.contains("editor")) require(n["editor"] == "visual_crop", "Unsupported host editor");
+            const auto action = n.value("host_action", std::string{});
+            if (action == "video.flip") {
+                require(!n.contains("editor") && n["fields"].size() == 1, "Expected one flip axis");
+                const auto& axis = n["fields"][0];
+                require(axis.at("key") == "axis" && axis.at("type") == "select" &&
+                        axis.at("options").get<std::set<std::string>>() == std::set<std::string>{"horizontal", "vertical"}, "Invalid axis options");
+            } else {
+                require(!n.contains("host_action") || (action == "video.crop" && n["fields"].size() == 4), "Invalid host action or fields");
+                for (auto key : {"crop_x", "crop_y", "crop_w", "crop_h"})
+                    require(std::any_of(n["fields"].begin(), n["fields"].end(), [&](const Json& field) {
+                        return field.at("key") == key && field.at("type") == "integer";
+                    }), "Crop editor requires integer crop_x, crop_y, crop_w and crop_h");
+            }
+        }
         for(auto& f:n["fields"])localizations(f, {
             "label"
         }, {
@@ -400,11 +417,23 @@ namespace ffmpegpp::plugins::detail  {
                 const auto& values = theme.at("values");
                 require(values.is_object() && !values.empty() && values.size() <= 64, "Expected 1 to 64 theme values");
                 for (const auto& [key, value] : values.items()) {
-                    if (key == "theme_color" || key == "theme_color2") {
+                    if (key == "theme_color" || key == "theme_color2" || key == "surface_color" || key == "page_color" ||
+                        key == "raised_color" || key == "text_color" || key == "muted_color" || key == "outline_color" ||
+                        key == "selection_color" || key == "focus_color" || key == "accent_color") {
                         if (key == "theme_color2" && value.is_null()) continue;
                         require(value.is_string() && std::regex_match(text(value, 9), colorPattern),
                                 "Expected an opaque #FFRRGGBB theme color");
-                    } else if (key == "use_theme_color" || key == "dark_mode") {
+                    } else if (key == "card_radius" || key == "control_radius") {
+                        integer(value, 0, 32);
+                    } else if (key == "font_size") {
+                        require(value.is_number() && value >= 12 && value <= 24, "Invalid font size");
+                    } else if (key == "font_weight_index" || key == "font_weight") {
+                        integer(value, 0, 4);
+                        require(!values.contains("font_weight_index") || values["font_weight_index"] == value, "Conflicting font weight");
+                    } else if (key == "font_family") {
+                        const auto family = text(value, 120);
+                        require(family.find_first_of("\r\n\t") == std::string::npos, "Invalid font family");
+                    } else if (key == "use_theme_color" || key == "dark_mode" || key == "pure_black_background" || key == "disable_animations") {
                         boolean(value);
                     } else if (key == "canvas_bg") {
                         require(value == "global" || value == "gray" || value == "black" || value == "white",
@@ -419,9 +448,21 @@ namespace ffmpegpp::plugins::detail  {
             }
         }
     }
+    bool supportsPlatform(const Json& m) {
+        if (!m.contains("platforms")) return true;
+        const auto& targets = m.at("platforms");
+        array(targets, 4);
+        std::set<std::string> seen;
+        require(!targets.empty(), "Empty platforms list");
+        for (const auto& os : targets) {
+            require(os == "windows" || os == "macos" || os == "linux" || os == "android", "Unknown target platform");
+            require(seen.insert(os.get<std::string>()).second, "Duplicate platform");
+        }
+        return seen.contains(platform);
+    }
     void manifest(const Json& m,const std::string& app) {
         keys(m, {
-            "format_version","id","api_version","app_version","Basic_info","module","Node_info","permissions","limits","dependencies","settings","required_capabilities","themes","ai_configs","language_packs","icon_packs","skill_packs","languages"
+            "format_version","id","api_version","app_version","Basic_info","module","Node_info","permissions","limits","dependencies","settings","required_capabilities","themes","ai_configs","language_packs","icon_packs","skill_packs","languages","platforms"
         });
         integer(m.at("format_version"),1,1);
         integer(m.at("api_version"),hostApiVersion,hostApiVersion);
@@ -430,7 +471,7 @@ namespace ffmpegpp::plugins::detail  {
         require(versionMatches(app,text(m.at("app_version"),1024)),"Application version incompatible","app_incompatible");
         if (m.contains("themes")) themes(m["themes"]);
         for(auto k: {
-            "ai_configs","language_packs","icon_packs","skill_packs","languages"
+            "ai_configs","icon_packs","skill_packs"
         })if(m.contains(k))  {
             array(m[k],64);
             require(m[k].empty(),std::string("Contribution unavailable in node catalog host: ")+k,"capability_unavailable");
@@ -441,13 +482,48 @@ namespace ffmpegpp::plugins::detail  {
         for(auto& c:caps) {
             auto s=text(c,128);
             require(unique.insert(s).second,"Duplicate capability");
-            require(s=="settings.v1"||s=="default_color.v1"||s=="file_context.v1"||s=="optional_output.v1"||s=="connection_rules.v1","Unsupported required capability: "+s,"capability_unavailable");
+            require(s=="settings.v1"||s=="default_color.v1"||s=="file_context.v1"||s=="optional_output.v1"||s=="connection_rules.v1"||s=="host_nodes.v1"||s=="plugin_languages.v1"||s=="language_packs.v1","Unsupported required capability: "+s,"capability_unavailable");
+        }
+        supportsPlatform(m);
+        const auto locale = [](const Json& value) {
+            auto tag = text(value, 63);
+            static const std::regex pattern(R"(^[a-zA-Z]{2,8}([-_][a-zA-Z0-9]{1,8})*$)");
+            require(std::regex_match(tag, pattern), "Invalid language tag");
+            return QString::fromStdString(tag).toLower().replace('_', '-').toStdString();
+        };
+        for (auto key : {"languages", "language_packs"}) {
+            const bool packs = std::string_view(key) == "language_packs";
+            if (!m.contains(key)) continue;
+            const auto& list = m[key];
+            array(list, packs ? 64 : 32);
+            require(list.empty() || unique.contains(packs ? "language_packs.v1" : "plugin_languages.v1"), "Missing language capability");
+            std::set<std::string> tags;
+            for (const auto& entry : list) {
+                require(tags.insert(locale(packs ? entry.at("locale") : entry)).second, "Duplicate locale");
+                if (!packs) continue;
+                keys(entry, {"kind","schema_version","locale","name","fallback","direction","strings"});
+                require(entry.at("kind") == "ffmpegpp.language", "Invalid language kind");
+                integer(entry.at("schema_version"), 1, 1);
+                text(entry.at("name"), 120);
+                require(!entry.contains("fallback") || entry["fallback"] == "en" || entry["fallback"] == "zh", "Invalid language fallback");
+                require(!entry.contains("direction") || entry["direction"] == "rtl" || entry["direction"] == "ltr", "Invalid language direction");
+                const auto& strings = entry.at("strings");
+                require(strings.is_object() && !strings.empty() && strings.size() <= 4096 && strings.dump().size() <= 192*1024, "Invalid language dictionary");
+                static const std::regex name(R"(^[A-Za-z][A-Za-z0-9_]{0,127}$)");
+                for (const auto& [id, value] : strings.items()) {
+                    require(id.size() <= 128 && std::regex_match(id, name), "Invalid language key");
+                    text(value, 8192, true);
+                }
+            }
         }
         auto nodes=m.value("Node_info",Json::array());
         array(nodes,128);
         unique.clear();
         for(auto& n:nodes) {
             node(n);
+            require(m.contains("module") != n.contains("host_action"), "Expected either module or host_action");
+            if(n.contains("host_action") || n.contains("editor"))
+                require(std::find(caps.begin(), caps.end(), Json("host_nodes.v1")) != caps.end(), "Missing host_nodes.v1 capability");
             require(unique.insert(n.at("id").get<std::string>()).second,"Duplicate node");
             for(auto pair: {
                 std::pair {
@@ -459,7 +535,6 @@ namespace ffmpegpp::plugins::detail  {
                 }
             })if(n.contains(pair.first))require(std::find(caps.begin(),caps.end(),Json(pair.second))!=caps.end(),"Missing required capability declaration");
         }
-        if(!nodes.empty())require(m.contains("module"),"Nodes require module");
         if(m.contains("module")) {
             auto p=text(m["module"],240);
             relativePath(p);
@@ -488,8 +563,9 @@ namespace ffmpegpp::plugins::detail  {
         if(m.contains("settings")) {
             auto& s=m["settings"];
             keys(s, {
-                "schema_version","fields"
+                "schema_version","fields","name"
             });
+            if (s.contains("name")) text(s.at("name"), 120);
             integer(s.at("schema_version"),1,1);
             fields(s.at("fields"));
             require(std::find(caps.begin(),caps.end(),Json("settings.v1"))!=caps.end(),"Settings capability not declared");

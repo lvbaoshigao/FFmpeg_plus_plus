@@ -12,6 +12,8 @@ class QNetworkAccessManager;
 class QStackedWidget;
 class QDockWidget;
 
+namespace ffmpegpp::theme { class Sidebar; }
+
 namespace ffmpegpp::app {
 class HomePage;
 class EditorWorkspace;
@@ -23,6 +25,7 @@ public:
     explicit MainWindow(QWidget* parent = nullptr, QNetworkAccessManager* marketplaceNetwork = nullptr);
     ~MainWindow() override;
     void navigateTo(int index);
+    void openPlugins(const QString& query = {});
     void setPluginsEnabled(bool enabled);
     void openSettingsWindow(const QString& section = {});
     EditorWorkspace* editor() const;
@@ -42,7 +45,7 @@ private:
     void createMenus();
     void showSettingsFor(QWidget* origin, const QString& section);
     void toggleNavigation();
-    void updateNavigationWidth();
+    void updateNavigationWidth(bool animate = false);
     void updateEditorHeader();
     void updateEditorZoom(double scale);
     void showReadyStatus();
@@ -67,7 +70,7 @@ private:
     QWidget* settingsWindow_ = nullptr;
     QWidget* settingsOrigin_ = nullptr;
     HomePage* home_ = nullptr;
-    QWidget* navigationPane_ = nullptr;
+    theme::Sidebar* navigationPane_ = nullptr;
     QListWidget* navigation_ = nullptr;
     QStackedWidget* router_ = nullptr;
     QLabel* zoomLabel_ = nullptr;

@@ -1,4 +1,5 @@
 #include "editor_workspace.h"
+#include "visual_crop.h"
 #include "backend_runtime.h"
 #include "runtime_settings.h"
 #include "editor_preferences.h"
@@ -135,6 +136,13 @@ EditorWorkspace::EditorWorkspace(QWidget* parent, std::shared_ptr<backend::CAbiB
     });
     connect(canvas_, &canvas::CanvasView::connectionRequested, this, [this](const auto& from,const auto& to) { connectPorts(from,to); });
     connect(canvas_, &canvas::CanvasView::contextMenuRequested, this, &EditorWorkspace::contextMenu);
+    connect(properties_, &widgets::PropertyPanel::cropRequested, this, [this](const QString& path, QSize size, QRect current) {
+        const auto revision = properties_->revision();
+        const auto source = path;
+        const auto rect = selectCrop(this, source, size, current);
+        if (rect && !properties_->applyCrop(revision, source, *rect))
+            QMessageBox::warning(this, tr("框选区域"), tr("节点已更改或选区超出范围，未修改参数。"));
+    });
     // The panel edits a detached graph. Commit its completed mutation as one command.
     // Do not rebuild its controls while their textChanged/checkStateChanged is active.
     connect(properties_, &widgets::PropertyPanel::parametersChanged, this, [this] {
@@ -440,7 +448,8 @@ void EditorWorkspace::setPluginCatalog(const logic::PluginCatalog& catalog) {
     for(const auto& node:commands_.graph().nodes) {
         if(node.type!=model::PipelineStepType::plugin)continue;
         const auto* plugin = currentPlugin(plugins_, node.params);
-        properties_->setPluginFields(qs(node.id), plugin ? plugin->definition.value("fields", model::Json::array()) : model::Json::array(), plugin != nullptr);
+        properties_->setPluginFields(qs(node.id), plugin ? plugin->definition.value("fields", model::Json::array()) : model::Json::array(), plugin != nullptr,
+                                     plugin && plugin->definition.value("editor", model::Json{}) == "visual_crop");
     }
 }
 void EditorWorkspace::syncSourceContext() {
@@ -717,7 +726,7 @@ void EditorWorkspace::refreshPlugins(const QString& root,bool enabled) {
     background(this,[backend,provider,options,runtime]{
         const auto configured = configureRuntimeBackend(backend, runtime);
         if (!configured.is_object() || !configured.value("success", false)) {
-            plugins::CatalogSnapshot failed;
+            auto failed = provider->refresh(nullptr, options);
             const auto reason = configured.is_object() ? configured.value("error", std::string("后端环境配置失败")) : std::string("后端环境配置失败");
             failed.diagnostics.push_back({{}, "runtime_configuration_failed", reason});
             return failed;

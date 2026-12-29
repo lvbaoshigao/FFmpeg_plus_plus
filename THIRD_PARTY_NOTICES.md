@@ -6,8 +6,8 @@ The root LICENSE covers the original FFmpeg++ work. It follows the [MITNC v1.1 t
 
 ## Interface and icons
 
-- Qt draws its toolbar and navigation icons with QPainter in `qt_app/theme/icons.cpp`. The application icon is a separate resource. This build does not ship the Flutter Tabler SVG collection. The SDK uses compatible icon keys. A plugin's images retain the terms set by its authors.
-- [Tabler Icons](https://github.com/tabler/tabler-icons/tree/85e870dbe8680c2d6deefd062122d30ef1544a41), Copyright (c) 2020-2026 Paweł Kuna, is MIT-licensed artwork used by the original Flutter UI. The project's license does not replace the upstream MIT terms.
+- The Qt interface combines custom QPainter symbols with a subset of Tabler outline icons. The application icon is a separate resource. The SDK uses compatible icon keys. A plugin's images retain the terms set by its authors.
+- [Tabler Icons](https://github.com/tabler/tabler-icons/tree/85e870dbe8680c2d6deefd062122d30ef1544a41), Copyright (c) 2020-2026 Paweł Kuna, is distributed under the MIT license. The SVGs in `qt_app/theme/tabler/outline/` come from the Flutter UI at the linked upstream revision. The original notice in `qt_app/theme/tabler/LICENSE` is embedded in the Qt resources and installed as `tabler-icons-MIT.txt` in the licenses directory.
 - Qt and its platform plugins retain their own licenses. Check the modules and packaging terms for the particular Qt distribution used.
 - The installer keeps the project license, these notices and the backend notices in `licenses/` on Windows and Linux and in `FFmpeg++.app/Contents/Resources/licenses/` on macOS.
 

@@ -50,10 +50,10 @@ bool setPluginsEnabledPreference(bool enabled);
 bool setNoPreload(bool disabled);
 // Publish after an existing menu or another settings surface writes these keys.
 void notifyGeneralSettingsChanged();
+void reloadPluginLanguages();
 
 // Built-in Chinese/English UI dictionary. Unknown strings pass through.
-// Unknown plugin language packs are rejected by the current Qt plugin catalog;
-// the UI therefore exposes only built-in zh/en, without an inert import action.
+// Verified language packs overlay translated labels with a built-in fallback.
 // Localize templates BEFORE substituting user data. Never translate values.
 [[nodiscard]] QString localize(const QString& text);
 // Render a canonical UI template once and again on LanguageChange. Arguments

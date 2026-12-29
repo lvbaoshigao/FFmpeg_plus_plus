@@ -62,7 +62,7 @@ Import and enable the [sample theme pack](plugin_sdk/examples/material-theme/man
 
 ## Local builds
 
-Install CMake 3.21+, Ninja, a C++20 compiler, Qt 6.8+ with Core, Gui, Widgets, Test, Concurrent, and Network, and the zlib development package. Linux also needs Qt DBus and OpenGL/XKB development libraries. Tests require Python 3, Node.js, Clang with wasm32 support, and `wasm-ld`. Put FFmpeg and ffprobe on `PATH` for media probing and tests.
+Install CMake 3.21+, Ninja, a C++20 compiler, Qt 6.8+ with Core, Gui, Widgets, Svg, Test, Concurrent, and Network, and the zlib development package. Linux also needs Qt DBus and OpenGL/XKB development libraries. Tests require Python 3, Node.js, Clang with wasm32 support, and `wasm-ld`. Put FFmpeg and ffprobe on `PATH` for media probing and tests.
 
 Run the [desktop build script](build/build_desktop.sh) from the repository root on the target operating system. It detects Linux, Windows, or macOS, builds Release with the WASM interpreter enabled by default, runs CTest, installs into the chosen directory, and checks backend connectivity and application startup. On Windows, use Git Bash with MSVC configured. See the [desktop build guide](build/README.md) for platform dependencies and packaging instructions.
 
@@ -112,4 +112,4 @@ The [backend client API](qt_app/backend/API.md) covers requests and lifecycle ma
 
 The original project code and SDK use the source-available [MIT + No Capture 1.1 license](LICENSE) (`LicenseRef-MITNC-1.1`). See Section 2 for exclusions and exceptions.
 
-This branch does not bundle the Flutter Tabler SVG collection. See [third-party notices](THIRD_PARTY_NOTICES.md) for separately licensed components and attribution.
+This branch includes a subset of Tabler outline icons under their original MIT license. See [third-party notices](THIRD_PARTY_NOTICES.md) for separately licensed components and attribution.

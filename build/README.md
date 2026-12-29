@@ -8,7 +8,7 @@ build/build_desktop.sh linux   # 本机 Linux；Windows Git Bash / macOS 可省�
 
 Windows CI 将 setup_msvc.ps1 核验的 x64 编译器传给 CMake，使用 x64-windows-static-md 的 zlib。插件 SDK 通过 CLANG 单独定位 LLVM 工具。
 
-脚本默认 Release、插件 ON、全部 CTest（含共享后端回归）、最多两个编译进程，测试通过后才安装到独立 staging。构建机需要 CMake 3.21+、Ninja、C++20、Qt 6.8.2 的 Widgets/Gui/Test/Concurrent、Python、Node、支持 wasm32 的 Clang 和 wasm-ld。Linux 安装 clang、lld、ffmpeg/ffprobe 和 OpenGL/XKB 开发依赖。Windows 从已配置 MSVC 的 Git Bash 运行；Qt、LLVM 和 FFmpeg 工具目录应在 PATH。macOS 使用 Homebrew LLVM 及 FFmpeg，并通过 macdeployqt 组装、签名和验证 FFmpeg++.app。
+脚本默认 Release、插件 ON、全部 CTest（含共享后端回归）、最多两个编译进程，测试通过后才安装到独立 staging。构建机需要 CMake 3.21+、Ninja、C++20、Qt 6.8.2 的 Widgets/Gui/Svg/Test/Concurrent/Network、Python、Node、支持 wasm32 的 Clang 和 wasm-ld。Linux 安装 clang、lld、ffmpeg/ffprobe 和 OpenGL/XKB 开发依赖。Windows 从已配置 MSVC 的 Git Bash 运行；Qt、LLVM 和 FFmpeg 工具目录应在 PATH。macOS 使用 Homebrew LLVM 及 FFmpeg，并通过 macdeployqt 组装、签名和验证 FFmpeg++.app。
 
 | 环境变量 | 默认值或用途 |
 | --- | --- |

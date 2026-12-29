@@ -64,7 +64,7 @@
 
 ## 本地构建
 
-准备 CMake 3.21+、Ninja、C++20 编译器、Qt 6.8+（Core、Gui、Widgets、Test、Concurrent、Network）和 zlib 开发包。Linux 还需 Qt DBus、OpenGL 和 XKB 开发依赖。运行测试需要 Python 3、Node.js、支持 wasm32 的 Clang 和 `wasm-ld`。请把 FFmpeg 和 ffprobe 加入 `PATH`，供素材探测和媒体测试使用。
+准备 CMake 3.21+、Ninja、C++20 编译器、Qt 6.8+（Core、Gui、Widgets、Svg、Test、Concurrent、Network）和 zlib 开发包。Linux 还需 Qt DBus、OpenGL 和 XKB 开发依赖。运行测试需要 Python 3、Node.js、支持 wasm32 的 Clang 和 `wasm-ld`。请把 FFmpeg 和 ffprobe 加入 `PATH`，供素材探测和媒体测试使用。
 
 在目标操作系统的仓库根目录运行 [桌面构建脚本](build/build_desktop.sh)。脚本自动识别 Linux、Windows 或 macOS，默认按 Release 构建并启用 WASM 解释器，运行全部 CTest，安装到指定目录后检查后端连接和程序启动。Windows 请在已配置 MSVC 的 Git Bash 中运行。平台依赖和打包步骤见 [桌面构建指南](build/README.md)。
 
@@ -114,4 +114,4 @@ CTest 使用离屏渲染。上述命令的回归截图默认位于 `.qt-build/de
 
 项目原创部分及插件 SDK 采用 [MIT + No Capture 1.1](LICENSE)（`LicenseRef-MITNC-1.1`），属于源代码可用许可。第 2 节规定了适用对象、使用限制和例外。
 
-本分支未打包 Flutter 的 Tabler SVG 图标集。独立第三方资源和依赖按各自许可证分发，适用范围及署名见[第三方声明](THIRD_PARTY_NOTICES.md)。
+桌面端复用了 Flutter 版的部分 Tabler 线框图标，保留其原始 MIT 许可。独立第三方资源和依赖按各自许可证分发，适用范围及署名见[第三方声明](THIRD_PARTY_NOTICES.md)。

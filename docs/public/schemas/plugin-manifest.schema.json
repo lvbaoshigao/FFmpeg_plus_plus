@@ -238,24 +238,53 @@
           "type": "string"
         }
       }
+    },
+    "platforms": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "windows",
+          "linux",
+          "macos",
+          "android"
+        ]
+      },
+      "description": "Omit to support every OS. Forced installation on another platform does not permit activation."
     }
   },
   "allOf": [
     {
       "if": {
         "required": [
-          "Node_info"
-        ],
+          "module"
+        ]
+      },
+      "then": {
         "properties": {
           "Node_info": {
-            "minItems": 1
+            "items": {
+              "not": {
+                "required": [
+                  "host_action"
+                ]
+              }
+            }
           }
         }
       },
-      "then": {
-        "required": [
-          "module"
-        ]
+      "else": {
+        "properties": {
+          "Node_info": {
+            "items": {
+              "required": [
+                "host_action"
+              ]
+            }
+          }
+        }
       }
     },
     {
@@ -349,6 +378,62 @@
           "required_capabilities": {
             "contains": {
               "const": "agent_skills.v1"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "settings"
+        ]
+      },
+      "then": {
+        "required": [
+          "required_capabilities"
+        ],
+        "properties": {
+          "required_capabilities": {
+            "contains": {
+              "const": "settings.v1"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "Node_info"
+        ],
+        "properties": {
+          "Node_info": {
+            "contains": {
+              "anyOf": [
+                {
+                  "required": [
+                    "host_action"
+                  ]
+                },
+                {
+                  "required": [
+                    "editor"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "required_capabilities"
+        ],
+        "properties": {
+          "required_capabilities": {
+            "contains": {
+              "const": "host_nodes.v1"
             }
           }
         }
@@ -602,6 +687,12 @@
           "items": {
             "$ref": "#/$defs/field"
           }
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "pattern": "^[^\u0000-\u001f]+$"
         }
       }
     },
@@ -795,8 +886,71 @@
         },
         "connection_rules": {
           "$ref": "#/$defs/connectionRules"
+        },
+        "editor": {
+          "const": "visual_crop"
+        },
+        "host_action": {
+          "enum": [
+            "video.crop",
+            "video.flip"
+          ]
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "host_action"
+                ]
+              },
+              {
+                "required": [
+                  "editor"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "required": [
+              "input_types",
+              "output_type",
+              "fields"
+            ],
+            "properties": {
+              "input_types": {
+                "const": [
+                  "video"
+                ]
+              },
+              "output_type": {
+                "const": "video"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "host_action": {
+                "const": "video.flip"
+              }
+            },
+            "required": [
+              "host_action"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "editor"
+              ]
+            }
+          }
+        }
+      ]
     }
   }
 }

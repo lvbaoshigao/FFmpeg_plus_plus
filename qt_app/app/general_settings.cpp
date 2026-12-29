@@ -1,4 +1,8 @@
 #include "general_settings.h"
+#include "extension_settings.h"
+#include <QJsonObject>
+#include <QJsonArray>
+#include <QTimer>
 #include "combo_row.h"
 
 #include "editor_workspace.h"
@@ -169,6 +173,9 @@ constexpr auto dictionary = std::to_array<Translation>({
     {"日志目录必须是绝对路径且不能经过符号链接。设置未更改。", "Use an absolute directory without symbolic links. Settings are unchanged."},
     {"无法保存诊断偏好，请检查配置目录权限。", "Cannot save diagnostics. Check the settings folder permissions."},
     {"无法写入日志：目录不可用或包含符号链接。内存日志仍可查看。", "The folder is unavailable or contains symbolic links. In-memory logs remain available."},
+    {"版本信息", "Version information"}, {"检查更新", "Check for updates"},
+    {"搜索文件、设置和插件", "Search files, settings and plugins"},
+    {"管理插件、主题和语言包", "Manage plugins, themes and language packs"},
     {"开发构建（未设置发行版本）", "Development build (no release version)"},
     {"FFmpeg++ Qt 桌面版 · %1\nQt %2 · %3 / %4", "FFmpeg++ Qt desktop · %1\nQt %2 · %3 / %4"},
     {"无法打开浏览器，请复制下方链接后重试。", "Cannot open the browser. Copy the link below and try again."},
@@ -774,7 +781,67 @@ const QHash<QString, QString>& sourceStrings() {
     return result;
 }
 
+struct LanguagePacks {
+    QMap<QString, QJsonObject> packs;
+    QMap<QString, QString> pluginLocales;
+    QMap<QString, QString> preferences;
+    QHash<QString, QString> translations;
+    QString selected, locale, fallback;
+    bool rtl = false;
+};
+LanguagePacks languages;
+QString localeTag(QString tag) { return tag.replace('_', '-').toLower(); }
+void readLanguages() {
+    LanguagePacks next;
+    QSettings settings;
+    if (pluginsEnabled()) try {
+        const auto available = extensions::enabledContributions(settings.value("plugins/root").toString());
+        for (const auto& item : available) {
+            const auto& m = item.manifest;
+            const auto owner = m.value("id").toString();
+            const auto name = m.value("Basic_info").toObject().value("Name").toString();
+            const auto options = m.value("settings").toObject();
+            if (!options.value("fields").toArray().isEmpty()) next.preferences.insert(owner, options.value("name").toString(name));
+            for (const auto& entry : m.value("languages").toArray()) next.pluginLocales.insert(localeTag(entry.toString()), entry.toString());
+            for (const auto& entry : m.value("language_packs").toArray()) {
+                const auto pack = entry.toObject();
+                const auto tag = localeTag(pack.value("locale").toString());
+                next.packs.insert("plugin:" + owner + "/" + tag, pack);
+                next.pluginLocales.insert(tag, pack.value("name").toString());
+            }
+        }
+    } catch (const std::exception&) { next = {}; }
+    const auto key = settings.value(languageKey).toString();
+    if (next.packs.contains(key)) {
+        next.selected = key;
+        const auto pack = next.packs.value(key);
+        next.locale = pack.value("locale").toString();
+        next.fallback = pack.value("fallback").toString("en");
+        const auto primary = localeTag(next.locale).section('-', 0, 0);
+        const QStringList rtl{"ar", "fa", "he", "ur", "ps", "dv", "yi"};
+        next.rtl = pack.value("direction").toString(rtl.contains(primary) ? "rtl" : "ltr") == "rtl";
+        auto strings = pack.value("strings").toObject();
+        auto parent = key;
+        while (parent.lastIndexOf('-') > parent.indexOf('/')) {
+            parent.truncate(parent.lastIndexOf('-'));
+            const auto extra = next.packs.value(parent).value("strings").toObject();
+            for (auto it = extra.begin(); it != extra.end(); ++it) if (!strings.contains(it.key())) strings.insert(it.key(), it.value());
+        }
+        static const QHash<QString, QString> keys{
+#include "language_keys.inc"
+        };
+        for (auto it = keys.begin(); it != keys.end(); ++it) {
+            auto value = strings.value(it.value()).toString();
+            if (it.value() == "navSettings" && value.isEmpty()) value = strings.value("settingsTitle").toString();
+            // Pack text must never be interpreted as rich text by auto-format labels.
+            if (!value.trimmed().isEmpty() && !value.contains('<')) next.translations.insert(it.key(), value);
+        }
+    }
+    languages = std::move(next);
+}
 QString normalizedLanguage(const QString& value, bool follow = false) {
+    if (!follow && value.startsWith("plugin:")) return languages.selected == value ? languages.fallback : QStringLiteral("en");
+    if (follow && languages.pluginLocales.contains(localeTag(value))) return localeTag(value);
     const auto locale = value.trimmed().toLower().replace(QLatin1Char('_'), QLatin1Char('-'));
     if (follow && locale.isEmpty()) return {};
     if (locale == QLatin1String("en") || locale.startsWith(QLatin1String("en-"))) return QStringLiteral("en");
@@ -787,6 +854,7 @@ QString translated(const QString& text, const QString& language) {
     const auto routePrefix = QStringLiteral("FFmpeg++ - ");
     if (text.startsWith(routePrefix)) return routePrefix + translated(text.mid(routePrefix.size()), language);
     const auto source = sourceStrings().value(text, text);
+    if (languages.translations.contains(source)) return languages.translations.value(source);
     return language == QLatin1String("en") ? translations().value(source, source) : source;
 }
 
@@ -805,6 +873,7 @@ public:
     const QString& language() const { return language_; }
     void apply(const QString& language) {
         language_ = language;
+        qApp->setLayoutDirection(languages.rtl ? Qt::RightToLeft : Qt::LeftToRight);
         // Reinstalling triggers the standard LanguageChange event for tr() users.
         if (installed_) QCoreApplication::removeTranslator(this);
         installed_ = QCoreApplication::installTranslator(this);
@@ -979,6 +1048,7 @@ public:
         behavior->addWidget(noPreload_);
         behavior->addWidget(makeLabel(QStringLiteral("始终按需创建辅助页面。开启后，仅保留最近访问的 1 个辅助页面，关闭时最多保留 2 个。返回未保留的页面时会重新创建；编辑器始终保留。"), behavior->parentWidget(), QStringLiteral("setting_description"), true));
 
+        extensions_ = makeSection(page, "plugin_preferences", localize("插件设置与节点"));
         auto* about = makeSection(page, QStringLiteral("settings_about_panel"), QStringLiteral("关于与常用链接"));
         about->addWidget(makeLabel(QStringLiteral("FFmpeg++ · Qt 桌面界面"), about->parentWidget(), QStringLiteral("setting_label")));
         about->addWidget(makeLabel(QStringLiteral("在系统浏览器中打开项目与发布信息。"), about->parentWidget(), QStringLiteral("setting_description"), true));
@@ -1033,7 +1103,29 @@ private:
         const QSignalBlocker pluginBlock(pluginLanguage_);
         const QSignalBlocker enabledBlock(plugins_);
         const QSignalBlocker preloadBlock(noPreload_);
-        applicationLanguage_->setCurrentIndex(applicationLanguage_->findData(applicationLanguage()));
+        while (applicationLanguage_->count() > 2) applicationLanguage_->removeItem(2);
+        while (pluginLanguage_->count() > 3) pluginLanguage_->removeItem(3);
+        for (auto it = languages.packs.begin(); it != languages.packs.end(); ++it)
+            applicationLanguage_->addItem(it.value().value("name").toString() + " · " + it.key().mid(7).section('/', 0, 0), it.key());
+        for (auto it = languages.pluginLocales.begin(); it != languages.pluginLocales.end(); ++it)
+            if (pluginLanguage_->findData(it.key()) < 0) pluginLanguage_->addItem(it.value(), it.key());
+        if (preferences_ != languages.preferences) {
+            preferences_ = languages.preferences;
+            while (extensions_->count() > 1) {
+                auto* item = extensions_->takeAt(1);
+                item->widget()->hide(); item->widget()->deleteLater(); delete item;
+            }
+            for (auto it = preferences_.begin(); it != preferences_.end(); ++it) {
+                auto* button = new QPushButton(it.value(), extensions_->parentWidget());
+                button->setObjectName("plugin_preferences_" + it.key());
+                button->setProperty(translationDataProperty, true);
+                button->setToolTip(it.key());
+                connect(button, &QPushButton::clicked, this, [this, id = it.key()] { showPluginPreferences(this, id); });
+                extensions_->addWidget(button);
+            }
+        }
+        extensions_->parentWidget()->setVisible(!preferences_.isEmpty());
+        applicationLanguage_->setCurrentIndex(applicationLanguage_->findData(languages.selected.isEmpty() ? applicationLanguage() : languages.selected));
         pluginLanguage_->setCurrentIndex(pluginLanguage_->findData(pluginLanguage()));
         plugins_->setChecked(pluginsEnabled());
         noPreload_->setChecked(noPreload());
@@ -1066,6 +1158,8 @@ private:
         });
     }
     QPointer<EditorWorkspace> editor_;
+    QMap<QString, QString> preferences_;
+    QVBoxLayout* extensions_ = nullptr;
     QComboBox* applicationLanguage_ = nullptr;
     QComboBox* pluginLanguage_ = nullptr;
     QCheckBox* plugins_ = nullptr;
@@ -1087,7 +1181,7 @@ QString pluginLanguage() {
 
 QString effectivePluginLanguage() {
     const auto language = pluginLanguage();
-    return language.isEmpty() ? applicationLanguage() : language;
+    return language.isEmpty() ? (languages.locale.isEmpty() ? applicationLanguage() : languages.locale) : language;
 }
 
 bool pluginsEnabled() { return QSettings().value(QLatin1String(pluginsEnabledKey), false).toBool(); }
@@ -1095,7 +1189,7 @@ bool noPreload() { return QSettings().value(QLatin1String(noPreloadKey), false).
 
 void notifyGeneralSettingsChanged() {
     if (!qApp) return;
-    qApp->setProperty(languageProperty, applicationLanguage());
+    qApp->setProperty(languageProperty, languages.selected.isEmpty() ? applicationLanguage() : languages.selected);
     qApp->setProperty(pluginLanguageProperty, pluginLanguage());
     qApp->setProperty(effectivePluginLanguageProperty, effectivePluginLanguage());
     qApp->setProperty(pluginsEnabledProperty, pluginsEnabled());
@@ -1104,7 +1198,17 @@ void notifyGeneralSettingsChanged() {
     qApp->setProperty(revisionProperty, QVariant::fromValue(revision + 1));
 }
 
+void reloadPluginLanguages() {
+    const auto old = languages.selected;
+    readLanguages();
+    if (!old.isEmpty() || !languages.selected.isEmpty()) {
+        if (auto* translator = ensureTranslator()) translator->apply(normalizedLanguage(QSettings().value(languageKey).toString()));
+        for (auto* window : QApplication::topLevelWidgets()) translateWidgetTree(window);
+    }
+    notifyGeneralSettingsChanged();
+}
 void initializeGeneralSettings(EditorWorkspace* editor) {
+    readLanguages();
     Q_UNUSED(editor); // MainWindow owns editor/plugin/page lifecycle integration.
     if (auto* translator = ensureTranslator()) {
         translator->apply(normalizedLanguage(QSettings().value(QLatin1String(languageKey), QStringLiteral("zh")).toString()));
@@ -1114,9 +1218,10 @@ void initializeGeneralSettings(EditorWorkspace* editor) {
 
 bool applyApplicationLanguage(const QString& value) {
     const auto requested = value.trimmed().toLower();
-    if (requested != QLatin1String("zh") && requested != QLatin1String("en")) return false;
+    if (requested != QLatin1String("zh") && requested != QLatin1String("en") && !languages.packs.contains(requested)) return false;
     const bool saved = persist(languageKey, requested);
-    if (auto* translator = ensureTranslator()) translator->apply(requested);
+    readLanguages();
+    if (auto* translator = ensureTranslator()) translator->apply(normalizedLanguage(requested));
     // No palette, style sheet, font, icon, QLocale default, or graph changes here.
     notifyGeneralSettingsChanged();
     if (qApp) for (auto* window : QApplication::topLevelWidgets()) translateWidgetTree(window);
@@ -1125,7 +1230,7 @@ bool applyApplicationLanguage(const QString& value) {
 
 bool setPluginLanguage(const QString& value) {
     const auto requested = value.trimmed().toLower();
-    if (!requested.isEmpty() && requested != QLatin1String("zh") && requested != QLatin1String("en")) return false;
+    if (!requested.isEmpty() && requested != QLatin1String("zh") && requested != QLatin1String("en") && !languages.pluginLocales.contains(requested)) return false;
     const bool saved = persist(pluginLanguageKey, requested);
     notifyGeneralSettingsChanged();
     return saved;
@@ -1133,7 +1238,7 @@ bool setPluginLanguage(const QString& value) {
 
 bool setPluginsEnabledPreference(bool enabled) {
     const bool saved = persist(pluginsEnabledKey, enabled);
-    notifyGeneralSettingsChanged();
+    reloadPluginLanguages();
     return saved;
 }
 

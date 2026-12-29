@@ -1,6 +1,7 @@
 #include "home_page.h"
 #include "general_settings.h"
 #include "icons.h"
+#include "motion.h"
 #include "workbench_pages.h"
 
 #include <QApplication>
@@ -14,6 +15,7 @@
 #include <QResizeEvent>
 #include <QTextDocument>
 #include <QVBoxLayout>
+#include <cmath>
 #include <utility>
 
 namespace ffmpegpp::app {
@@ -35,10 +37,20 @@ public:
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         setMinimumHeight(124);
         setMaximumHeight(172);
+        connect(this, &QAbstractButton::pressed, this, [this] { press_.play(press_.valueOr(0.), 1., 90); });
+        connect(this, &QAbstractButton::released, this, [this] { press_.play(press_.valueOr(1.), 0., 170); });
     }
     QSize sizeHint() const override { return {360, 158}; }
     QSize minimumSizeHint() const override { return {285, 124}; }
 private:
+    void enterEvent(QEnterEvent* event) override {
+        QPushButton::enterEvent(event);
+        hover_.play(hover_.valueOr(0.), 1., 280);
+    }
+    void leaveEvent(QEvent* event) override {
+        QPushButton::leaveEvent(event);
+        hover_.play(hover_.valueOr(1.), 0., 190);
+    }
     QString subtitle() const {
         return tasks_ ? QStringLiteral("导入媒体与管理队列") : QStringLiteral("管理节点图与模板");
     }
@@ -47,34 +59,39 @@ private:
         p.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
         const auto pal = palette();
         const QColor accent = tasks_ ? pal.link().color() : pal.linkVisited().color();
-        const auto bounds = QRectF(rect()).adjusted(1.5, 1.5, -1.5, -1.5);
-        const bool hot = underMouse() || hasFocus();
+        const auto hover = hover_.valueOr(underMouse() ? 1. : 0.);
+        const auto press = press_.valueOr(isDown() ? 1. : 0.);
+        const qreal inset = 1.5 + 3. * press;
+        const auto bounds = QRectF(rect()).adjusted(inset, inset, -inset, -inset);
+        const auto intensity = hasFocus() ? 1. : hover;
+        const auto radius = 24. + 5. * hover - 8. * press;
         const auto base = pal.base().color();
         QPainterPath clip;
-        clip.addRoundedRect(bounds, 24, 24);
+        clip.addRoundedRect(bounds, radius, radius);
         p.fillPath(clip, base);
         QLinearGradient wash(bounds.topLeft(), bounds.bottomRight());
-        wash.setColorAt(0, tint(accent, isDown() ? 48 : hot ? 32 : 16));
-        wash.setColorAt(1, tint(accent, isDown() ? 66 : hot ? 46 : 30));
+        wash.setColorAt(0, tint(accent, qRound(16 + 16 * intensity + 16 * press)));
+        wash.setColorAt(1, tint(accent, qRound(30 + 16 * intensity + 20 * press)));
         p.fillPath(clip, wash);
         p.save();
         p.setClipPath(clip);
         const bool compact = width() < 355;
-        const int inset = compact ? 20 : 28;
+        const int textInset = (compact ? 20 : 28) + qRound(4 * hover);
         const int center = height() / 2;
         auto heading = font();
         heading.setWeight(QFont::DemiBold);
         heading.setPointSizeF(compact ? 16 : 18);
         p.setFont(heading);
         p.setPen(pal.windowText().color());
-        p.drawText(QRect(inset, center - 36, width() - 2*inset, 39), Qt::AlignVCenter, text());
+        p.drawText(QRect(textInset, center - 36, width() - 2*textInset, 39), Qt::AlignVCenter, text());
         p.setFont(font());
         p.setPen(QApplication::palette().color(QPalette::PlaceholderText));
         const auto description = localize(subtitle());
-        const bool wrap = p.fontMetrics().horizontalAdvance(description) > width() - inset - 108;
-        p.drawText(QRect(inset, center + 6, width() - inset - (wrap ? 90 : 108), center - 8),
+        const int available = width() - (compact ? 24 : 32);
+        const bool wrap = p.fontMetrics().horizontalAdvance(description) > available - 108;
+        p.drawText(QRect(textInset, center + 6, available - (wrap ? 90 : 108), center - 8),
                    Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, description);
-        const qreal factor = qMin((height() - 20) / 124., compact || wrap ? .62 : .94);
+        const qreal factor = qMin((height() - 20) / 124., compact || wrap ? .62 : .94) * (1. + .08 * hover - .1 * press);
         p.translate(width() - (compact || wrap ? 46 : 76), center);
         p.scale(factor, factor);
         p.setPen(Qt::NoPen);
@@ -86,7 +103,8 @@ private:
             for (int i = 0; i < 17; ++i) {
                 const qreal x = (i-8)*6;
                 p.setPen(QPen(tint(accent, 235 - qAbs(i-7)*13), 3.5, Qt::SolidLine, Qt::RoundCap));
-                p.drawLine(QPointF(x,-peaks[i]), QPointF(x,peaks[i]));
+                const auto amplitude = peaks[i] * (1. + .28 * hover * std::sin(i * .85 - hover * 7.));
+                p.drawLine(QPointF(x,-amplitude), QPointF(x,amplitude));
             }
         } else {
             for (int y : {-26,26}) {
@@ -95,6 +113,10 @@ private:
                 p.setPen(QPen(tint(accent, 190), 2.4));
                 p.setBrush(Qt::NoBrush);
                 p.drawPath(wire);
+                if (hover > 0. && hover < 1.) {
+                    p.setBrush(accent);
+                    p.drawEllipse(wire.pointAtPercent(hover), 2.3, 2.3);
+                }
                 p.setBrush(base);
                 p.drawRoundedRect(QRectF(-48,y-11,29,22),5,5);
                 p.drawLine(QPointF(-40,y), QPointF(-27,y));
@@ -111,6 +133,8 @@ private:
         p.drawPath(clip);
     }
     bool tasks_;
+    theme::Motion hover_{this, "card_hover"};
+    theme::Motion press_{this, "card_press"};
 };
 
 class RecentFile final : public QAbstractButton {
@@ -218,6 +242,12 @@ HomePage::HomePage(QWidget* parent, std::function<void(int)> navigate,
         connect(button, &QPushButton::clicked, this, [navigate,route] { navigate(route); });
         right->addWidget(button, 12);
     }
+    auto* plugins = new QPushButton(theme::icon(theme::Icon::Plugin), localize("插件"), body_);
+    plugins->setObjectName("home_plugins");
+    plugins->setToolTip(localize("管理插件、主题和语言包") + QStringLiteral("   /plugin"));
+    plugins->setCursor(Qt::PointingHandCursor);
+    connect(plugins, &QPushButton::clicked, this, [navigate] { navigate(5); });
+    right->addWidget(plugins);
     right->addStretch(1);
     columns->addLayout(right, 10);
     refreshRecent();

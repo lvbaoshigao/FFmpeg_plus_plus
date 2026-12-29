@@ -79,6 +79,9 @@ struct InstalledPlugin {
     QStringList requestedPermissions;
     QString summary;
     QString icon;
+    bool supported = true;
+    QJsonObject basicInfo;
+    bool configurable = false;
 };
 // Offline eligibility for a marketplace result. A newer release still needs
 // full package, permission and capability validation before it can run.
@@ -105,7 +108,7 @@ struct PluginTheme {
 // catalog-compatible registry. It never invokes plugin code; all installs and
 // upgrades start disabled with no permission grants. No unsigned package is
 // represented as having an authenticated signature.
-[[nodiscard]] QString installPluginPackage(const QString& root, const QByteArray&, const QJsonObject& expectedModule = {}, const QString& appVersion = QString::fromLatin1(plugins::hostVersion));
+[[nodiscard]] QString installPluginPackage(const QString& root, const QByteArray&, const QJsonObject& expectedModule = {}, const QString& appVersion = QString::fromLatin1(plugins::hostVersion), bool forcePlatform = false);
 void setPluginEnabled(const QString& root, const QString& id, bool enabled, const QStringList& explicitGrants = {}, const QString& appVersion = QString::fromLatin1(plugins::hostVersion));
 void removePlugin(const QString& root, const QString& id);
 struct PluginDetails {
@@ -115,6 +118,7 @@ struct PluginDetails {
     QString directory;
     bool hasRollback = false;
 };
+[[nodiscard]] QList<PluginDetails> enabledContributions(const QString& root);
 [[nodiscard]] PluginDetails pluginDetails(const QString& root, const QString& id, const QString& appVersion = QString::fromLatin1(plugins::hostVersion));
 void rollbackPlugin(const QString& root, const QString& id, const QString& appVersion = QString::fromLatin1(plugins::hostVersion));
 void setPluginNodeEnabled(const QString& root, const QString& id, const QString& nodeId, bool enabled, const QString& expectedDirectory = {});
@@ -140,10 +144,13 @@ public:
     [[nodiscard]] QString installedRoot() const;
     void loadSource(const RepositorySource&);
     void installModule(const RepositorySource&, const QJsonObject& module);
+    // UI confirmation is scoped to the inspected package, never remembered.
+    std::function<bool(const QJsonObject&)> confirmUnsupported;
     void cancel();
     enum class Stage { Connecting, Catalog, Compatibility, Download, Installing, Release, Checksum, Manifest, Module, Icon };
     Q_ENUM(Stage)
 signals:
+    void catalogWarning(const QString& warning);
     void catalogReady(const QJsonObject& descriptor, const QJsonArray& modules);
     void operationFinished(bool success, const QString& message);
     void busyChanged(bool busy);
@@ -167,5 +174,7 @@ namespace ffmpegpp::app {
 [[nodiscard]] QWidget* createExtensionPage(QWidget* parent, std::function<void(const QString&)> installedRootChanged,
                                             QNetworkAccessManager* manager = nullptr);
 // Call from QMenu::aboutToShow with the live extension page. No requests are made.
+void openExtensionQuery(QWidget* page, const QString& query);
+void showPluginPreferences(QWidget* parent, const QString& id);
 void populateExtensionSourceMenu(QWidget* page, QMenu* menu);
 } // namespace ffmpegpp::app

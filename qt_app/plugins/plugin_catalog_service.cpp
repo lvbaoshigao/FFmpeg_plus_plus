@@ -256,17 +256,9 @@ namespace ffmpegpp::plugins  {
                 root=fs::canonical(root);
                 auto registryBytes=bounded(checkedPath(root,"registry.json"),8*1024*1024);
                 auto all=records(parse(registryBytes),options);
-                // An installation of declarative themes has no guest metadata to invoke.
-                if (std::any_of(all.begin(), all.end(), [](const auto& item) {
-                        return item.second.enabled && item.second.manifest.contains("module");
-                    })) {
-                    auto caps = call(backend, "plugin_capabilities", Json::object());
-                    require(caps.value("available", false) && caps.value("api_version", 0) == hostApiVersion,
-                            "Backend plugin runtime is unavailable", "runtime_unavailable");
-                    active();
-                    require(call(backend, "plugin_set_root", {{"root", pathUtf8(root)}}).value("configured", false),
-                            "Backend root configuration failed", "runtime_failure");
-                }
+                // Host actions and data packs remain usable when an unrelated
+                // WASM module cannot start. Cache the runtime result per refresh.
+                bool runtimeChecked = false, runtimeReady = false;
                 std::map<std::string,int> state;
                 std::function<bool(const std::string&)> verify;
                 verify=[&](const std::string& id) {
@@ -280,6 +272,7 @@ namespace ffmpegpp::plugins  {
                     try  {
                         active();
                         manifest(r.manifest,options.appVersion);
+                        require(supportsPlatform(r.manifest), "Unsupported operating system", "platform_incompatible");
                         auto granted=requiredGrants(r.manifest.value("permissions",Json::object()));
                         require(r.grants==granted,"Declared permissions must exactly match explicit grants","permission_denied");
                         for(auto& d:r.manifest.value("dependencies",Json::array())) {
@@ -291,6 +284,15 @@ namespace ffmpegpp::plugins  {
                         disk(root,r);
                         auto effective=settings(r);
                         if(r.manifest.contains("module")) {
+                            if (!runtimeChecked) {
+                                runtimeChecked = true;
+                                const auto caps = call(backend, "plugin_capabilities", Json::object());
+                                require(caps.value("available", false) && caps.value("api_version", 0) == hostApiVersion,
+                                        "Backend plugin runtime is unavailable", "runtime_unavailable");
+                                active();
+                                runtimeReady = call(backend, "plugin_set_root", {{"root", pathUtf8(root)}}).value("configured", false);
+                            }
+                            require(runtimeReady, "Backend plugin runtime is unavailable", "runtime_unavailable");
                             Json request =  {
                                 {
                                     "api_version", hostApiVersion
@@ -306,7 +308,7 @@ namespace ffmpegpp::plugins  {
                                             "locale", options.locale
                                         },                                  {
                                             "capabilities",  {
-                                                "settings.v1", "default_color.v1", "file_context.v1",                                                   "optional_output.v1", "connection_rules.v1"
+                                                "settings.v1", "default_color.v1", "file_context.v1",                                                   "optional_output.v1", "connection_rules.v1", "host_nodes.v1", "plugin_languages.v1", "language_packs.v1"
                                             }
                                         }
                                     }
@@ -375,6 +377,34 @@ namespace ffmpegpp::plugins  {
                     for(auto& n:r.manifest.value("Node_info",Json::array()))if(!r.disabled.contains(n["id"].get<std::string>())) {
                         auto definition=node(n);
                         definition["plugin_version"]=version;
+                        const auto localize = [&](Json& object, const std::string& key) {
+                            if (!object.contains("localizations")) return;
+                            Json labels = Json::object();
+                            for (const auto& [tag, values] : object.at("localizations").items())
+                                if (values.contains(key)) labels[tag] = values.at(key);
+                            if (!labels.contains("en")) labels["en"] = object.at(key);
+                            auto tag = QString::fromStdString(options.locale).replace('_', '-').toLower();
+                            while (!tag.isEmpty()) {
+                                for (const auto& [name, value] : labels.items()) if (QString::fromStdString(name).replace('_', '-').toLower() == tag) {
+                                    object[key] = value; return;
+                                }
+                                if (!tag.contains('-')) break;
+                                tag.truncate(tag.lastIndexOf('-'));
+                            }
+                            object[key] = labels["en"];
+                        };
+                        localize(definition, "name");
+                        localize(definition, "fun");
+                        for (auto& field : definition["fields"]) {
+                            localize(field, "label");
+                            const auto key = field.at("key").get<std::string>();
+                            if (!definition.contains("host_action") || !r.settings.contains(key)) continue;
+                            auto candidate = field;
+                            candidate["default"] = r.settings.at(key);
+                            auto check = n;
+                            for (auto& entry : check["fields"]) if (entry["key"] == key) entry = candidate;
+                            try { node(check); field = candidate; } catch (const std::exception&) { /* retain the node default */ }
+                        }
                         next.entries.push_back( {
                             id,n["id"].get<std::string>(),version,std::move(definition)
                         });

@@ -11,6 +11,7 @@ class HomeSearch final : public QLineEdit {
 public:
     explicit HomeSearch(QWidget* bar);
 signals:
+    void pluginRequested(const QString& query);
     void fileRequested(const QString& path);
     void settingRequested(const QString& query, const QString& panel);
 protected:

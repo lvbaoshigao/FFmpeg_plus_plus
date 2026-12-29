@@ -45,3 +45,5 @@ install(FILES
     DESTINATION "${_licenses_dir}"
     COMPONENT Licenses
 )
+install(FILES qt_app/theme/tabler/LICENSE DESTINATION "${_licenses_dir}"
+    RENAME tabler-icons-MIT.txt COMPONENT Licenses)

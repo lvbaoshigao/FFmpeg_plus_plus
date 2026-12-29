@@ -1,4 +1,5 @@
 #include "plugin_theme.h"
+#include "property_panel.h"
 #include "combo_row.h"
 #include "material_switch.h"
 #include "extension_settings.h"
@@ -41,6 +42,7 @@
 #include <QLineEdit>
 #include <QLockFile>
 #include <QMessageBox>
+#include <QScrollBar>
 #include <QNetworkAccessManager>
 #include <QNetworkProxy>
 #include <QNetworkProxyFactory>
@@ -465,6 +467,7 @@ void verifyEnabled(const fs::path& root, const Json& records, const Json& record
     require(visiting.insert(id).second, QStringLiteral("插件依赖循环。"));
     require(record.at("enabled").get<bool>(), QStringLiteral("依赖插件尚未启用。"));
     const auto manifest = diskManifest(root, record.at("version"), appVersion);
+    require(validation::supportsPlatform(manifest), QStringLiteral("此插件不支持当前操作系统，无法启用。 / Unsupported operating system."));
     (void)settingsValues(manifest, record.value("settings", Json::object()));
     auto needed = grants(manifest);
     QStringList saved;
@@ -484,7 +487,9 @@ void verifyEnabled(const fs::path& root, const Json& records, const Json& record
     visiting.erase(id);
     visited.insert(id);
 }
-QString commitPackage(const QString& input, const InspectedPackage& package) {
+QString commitPackage(const QString& input, const InspectedPackage& package, bool forcePlatform = false) {
+    require(validation::supportsPlatform(fromQt(package.manifest)) || forcePlatform,
+            QStringLiteral("此插件不支持当前操作系统，已取消安装。 / Unsupported operating system."));
     const auto root = rootPath(input, true); const auto lock = lockRoot(root);
     auto r = registry(root);
     const auto manifest = fromQt(package.manifest);
@@ -701,9 +706,32 @@ QList<InstalledPlugin> installedPlugins(const QString& input) {
         out << InstalledPlugin{str(m.at("id"), 128), str(info.at("Name"), 120), str(info.at("Version"), 256),
             str(v["directory"], 38), p["enabled"].get<bool>(), grants(m),
             info.contains("Summary") && info["Summary"].is_string() ? str(info["Summary"], 4096, true) : QString{},
-            info.contains("Icon") && info["Icon"].is_string() ? str(info["Icon"], 240) : QString{}};
+            info.contains("Icon") && info["Icon"].is_string() ? str(info["Icon"], 240) : QString{}, validation::supportsPlatform(m),
+            objectQt(info), (m.contains("Node_info") && !m["Node_info"].empty()) || m.contains("settings")};
     }
     return out;
+}
+QList<PluginDetails> enabledContributions(const QString& input) {
+    if (input.isEmpty() || !fs::exists(pathFs(input))) return {};
+    const auto root = rootPath(input, false);
+    const auto snapshot = registry(root);
+    const auto& records = snapshot.at("plugins");
+    QList<PluginDetails> result;
+    std::set<std::string> visited;
+    for (const auto& record : records) {
+        if (!record.at("enabled").get<bool>()) continue;
+        const auto& version = record.at("version");
+        const auto& m = version.at("manifest");
+        std::set<std::string> visiting;
+        try {
+            verifyEnabled(root, records, record, QString::fromLatin1(plugins::hostVersion), visited, visiting);
+            PluginDetails item{objectQt(m), objectQt(settingsValues(m, record.value("settings", Json::object()))), {}, str(version.at("directory"), 38)};
+            for (const auto& node : record.value("disabled_nodes", Json::array())) item.disabledNodes << str(node, 128);
+            result << item;
+        } catch (const std::exception&) { continue; } // Isolate unavailable packages and their dependents.
+    }
+    require(registry(root) == snapshot, QStringLiteral("插件已变化，请刷新后重试。"));
+    return result;
 }
 QList<PluginTheme> enabledPluginThemes(const QString& input, const QString& locale) {
     if (input.isEmpty()) return {};
@@ -730,7 +758,7 @@ QList<PluginTheme> enabledPluginThemes(const QString& input, const QString& loca
     if (!themes.isEmpty()) require(registry(root) == snapshot, QStringLiteral("插件已变化，请刷新后重试。"));
     return themes;
 }
-QString installPluginPackage(const QString& root, const QByteArray& bytes, const QJsonObject& expected, const QString& appVersion) { return commitPackage(root, inspectPluginPackage(bytes, expected, appVersion)); }
+QString installPluginPackage(const QString& root, const QByteArray& bytes, const QJsonObject& expected, const QString& appVersion, bool forcePlatform) { return commitPackage(root, inspectPluginPackage(bytes, expected, appVersion), forcePlatform); }
 void setPluginEnabled(const QString& input, const QString& id, bool enabled, const QStringList& explicitGrants, const QString& appVersion) {
     const auto root = rootPath(input, false); const auto lock = lockRoot(root); auto r = registry(root); auto& list = r["plugins"];
     auto it = std::find_if(list.begin(), list.end(), [&](const Json& p) { return p["version"]["manifest"]["id"] == id.toStdString(); }); require(it != list.end(), QStringLiteral("插件不存在。"));
@@ -777,6 +805,7 @@ void rollbackPlugin(const QString& input, const QString& id, const QString& appV
     auto it = std::find_if(list.begin(), list.end(), [&](const Json& p) { return p["version"]["manifest"]["id"] == id.toStdString(); });
     require(it != list.end() && it->contains("previous") && !(*it)["previous"].is_null(), QStringLiteral("没有可回退的上一版本。"));
     const auto m = diskManifest(root, (*it)["previous"], appVersion); require(m["id"] == id.toStdString(), QStringLiteral("回退插件身份不一致。"));
+    require(validation::supportsPlatform(m), QStringLiteral("上一版本不支持当前系统。 / Incompatible previous version."));
     const auto values = settingsValues(m, it->value("settings", Json::object()), true);
     std::swap((*it)["version"], (*it)["previous"]); (*it)["enabled"] = false; (*it)["granted_permissions"] = Json::array(); (*it)["disabled_nodes"] = Json::array(); (*it)["settings"] = values; (*it)["last_error"] = nullptr;
     disableDependents(list, id); saveRegistry(root, r);
@@ -934,31 +963,78 @@ struct ExtensionService::State {
         emit owner->stageChanged(value);
         return active && gen == generation;
     }
+    void document(const RepositorySource& source, const QString& file, std::function<void(const QByteArray&)> receive, bool api = false) {
+        const bool useApi = api || !token.isEmpty();
+        request(source.documentUrl(file, useApi), limits.jsonBytes, token, "application/vnd.github.raw+json",
+                [this, source, file, useApi, receive = std::move(receive)](Response response) {
+            // Raw GitHub can cache a miss. Retry this exact path and ref through
+            // the contents API. Authenticated requests always start on the API.
+            if (response.status == 404 && source.isGithub() && !useApi) {
+                document(source, file, receive, true);
+                return;
+            }
+            try {
+                require(response.status != 404, source.isGithub()
+                    ? QStringLiteral("HTTP 404，未找到文件。请核对仓库、分支 %1 和私有仓库读取权限。").arg(source.ref)
+                    : QStringLiteral("HTTP 404，未找到文件。请核对软件源地址。"));
+                require(response.status == 200, QStringLiteral("HTTP %1，无法读取软件源。").arg(response.status));
+                receive(response.bytes);
+            } catch (const Json::parse_error&) {
+                finish(false, file + QStringLiteral(" · 响应不是有效的 JSON。"));
+            } catch (const std::exception& e) {
+                finish(false, file + QStringLiteral(" · ") + errorText(e));
+            }
+        });
+    }
     void load(const RepositorySource& source) {
         if (!stage(Stage::Connecting)) return;
         const auto checked = RepositorySource::parse(source.location, source.ref);
         prepareToken(checked, [this, checked] {
-        request(checked.documentUrl(QStringLiteral("repo.json"), !token.isEmpty()), limits.jsonBytes, token, "application/vnd.github.raw+json", [this, checked](Response response) {
-            ok(response); const auto descriptor = descriptorChecked(response.bytes);
-            const auto identity = str(descriptor["id"], 128);
-            require(!repositoryIdentities.contains(checked.key()) || repositoryIdentities[checked.key()] == identity, QStringLiteral("仓库身份发生变化，请删除并重新添加源。"));
-            if (!stage(Stage::Catalog)) return;
-            request(checked.documentUrl(QStringLiteral("modules.json"), !token.isEmpty()), limits.jsonBytes, token, "application/vnd.github.raw+json", [this, descriptor, checked, identity](Response indexResponse) {
-                ok(indexResponse); const auto index = parse(indexResponse.bytes, limits.jsonBytes); fields(index, {"schema_version", "repository", "modules"});
-                require(index["schema_version"].is_number_integer() && index["schema_version"] == 1 && index["repository"] == descriptor["id"], QStringLiteral("插件索引版本或仓库身份不匹配。")); array(index["modules"], 10000);
-                QSet<QString> ids; QJsonArray modules;
-                for (const auto& value : index["modules"]) {
-                    moduleChecked(value, {}); // Keep valid but incompatible entries visible.
-                    const auto id = str(value["id"], 128);
-                    require(!ids.contains(id), QStringLiteral("市场插件 ID 重复。"));
-                    ids.insert(id);
-                    modules.append(objectQt(value));
-                }
-                repositoryIdentities[checked.key()] = identity;
-                const auto gen = generation; emit owner->catalogReady(objectQt(descriptor), modules);
-                if (active && gen == generation) finish(true, QStringLiteral("已读取 %1 个插件；安装仍需明确选择。").arg(modules.size()));
+            document(checked, QStringLiteral("repo.json"), [this, checked](const QByteArray& bytes) {
+                const auto descriptor = descriptorChecked(bytes);
+                const auto identity = str(descriptor["id"], 128);
+                require(!repositoryIdentities.contains(checked.key()) || repositoryIdentities[checked.key()] == identity, QStringLiteral("仓库身份发生变化，请删除并重新添加源。"));
+                if (!stage(Stage::Catalog)) return;
+                document(checked, QStringLiteral("modules.json"), [this, descriptor, checked, identity](const QByteArray& bytes) {
+                    const auto index = parse(bytes, limits.jsonBytes);
+                    fields(index, {"schema_version", "repository", "modules"});
+                    require(index["schema_version"].is_number_integer() && index["schema_version"] == 1,
+                            QStringLiteral("不支持的索引格式，schema_version 必须为 1。"));
+                    require(index["repository"] == descriptor["id"], QStringLiteral("索引的 repository 与 repo.json 中的仓库 ID 不一致。"));
+                    array(index["modules"], 10000);
+                    QSet<QString> ids;
+                    QJsonArray modules;
+                    QString firstIssue;
+                    int skipped = 0;
+                    for (const auto& value : index["modules"]) {
+                        QString id;
+                        if (value.contains("id") && value["id"].is_string()) {
+                            id = QString::fromStdString(value["id"].get<std::string>());
+                            require(!ids.contains(id), QStringLiteral("市场插件 ID 重复。"));
+                            ids.insert(id);
+                        }
+                        try {
+                            moduleChecked(value, {}); // Valid but incompatible entries remain visible.
+                            modules.append(objectQt(value));
+                        } catch (const std::exception& e) {
+                            if (++skipped == 1) firstIssue = QStringLiteral("%1 · %2").arg(
+                                id.isEmpty() ? QStringLiteral("#%1").arg(modules.size() + 1) : id.left(128), errorText(e).left(220));
+                        }
+                    }
+                    const auto gen = generation;
+                    QString warning;
+                    if (skipped) {
+                        warning = QStringLiteral("跳过 %1 个无效条目 · %2").arg(skipped).arg(firstIssue);
+                        require(!modules.isEmpty(), warning);
+                        emit owner->catalogWarning(warning);
+                        if (!active || gen != generation) return;
+                    }
+                    repositoryIdentities[checked.key()] = identity;
+                    emit owner->catalogReady(objectQt(descriptor), modules);
+                    if (active && gen == generation) finish(true, QStringLiteral("已读取 %1 个插件").arg(modules.size()) +
+                        (warning.isEmpty() ? QString{} : QStringLiteral(" · ") + warning));
+                });
             });
-        });
         });
     }
     QUrl releaseUrl(const QString& suffix) const { return QUrl(QStringLiteral("https://api.github.com/repos/") + QUrl(packageSource.location).path().mid(1) + suffix); }
@@ -1029,11 +1105,20 @@ struct ExtensionService::State {
         const bool authenticated = !token.isEmpty() && a.id > 0;
         request(authenticated ? releaseUrl(QStringLiteral("/releases/assets/") + QString::number(a.id)) : a.url, max, authenticated ? token : QString{}, "application/octet-stream", std::move(callback));
     }
+    QString installChecked(const InspectedPackage& package) {
+        const auto epoch = generation;
+        const bool unsupported = !validation::supportsPlatform(fromQt(package.manifest));
+        if (unsupported) {
+            require(owner->confirmUnsupported && owner->confirmUnsupported(package.manifest), QStringLiteral("系统不兼容，已取消安装。"));
+            require(active && generation == epoch, QStringLiteral("安装请求已变更。"));
+        }
+        return commitPackage(root, package, unsupported);
+    }
     void nextChecksum() {
         if (checksums.isEmpty()) {
             if (!stage(Stage::Installing)) return;
-            const auto id = installPluginPackage(root, downloaded, module);
-            const auto gen = generation; emit owner->installedRootChanged(root); if (active && gen == generation) finish(true, QStringLiteral("已安装 %1，默认禁用。请审阅权限后启用。").arg(id)); return;
+            const auto id = installChecked(inspectPluginPackage(downloaded, module));
+            const auto gen = generation; emit owner->installedRootChanged(root); if (active && gen == generation) finish(true, QStringLiteral("已安装 %1，默认禁用。").arg(id)); return;
         }
         if (!stage(Stage::Checksum)) return;
         const auto sidecar = checksums.takeFirst();
@@ -1066,7 +1151,7 @@ struct ExtensionService::State {
         if (pendingPaths.isEmpty()) {
             if (!stage(Stage::Installing)) return;
             checkAssets(fromQt(pinned.manifest), pinned.files);
-            const auto id = commitPackage(root, pinned); const auto gen = generation; emit owner->installedRootChanged(root); if (active && gen == generation) finish(true, QStringLiteral("已从锁定提交安装 %1，默认禁用。").arg(id)); return;
+            const auto id = installChecked(pinned); const auto gen = generation; emit owner->installedRootChanged(root); if (active && gen == generation) finish(true, QStringLiteral("已从锁定提交安装 %1，默认禁用。").arg(id)); return;
         }
         const auto name = pendingPaths.takeFirst(); validation::relativePath(name.toStdString());
         if (!stage(name == pinned.manifest.value(QStringLiteral("module")).toString() ? Stage::Module : Stage::Icon)) return;
@@ -1110,10 +1195,40 @@ QString publishExtensionChange(const QString& root, bool committedStoreChange, c
     // Publication follows the store commit and never depends on preference or
     // list I/O. The window revokes immediately using the current effective root.
     if (qApp) { constexpr auto key = "ffmpegppPluginCatalogRevision"; qApp->setProperty(key, qApp->property(key).toULongLong() + 1); }
+    reloadPluginLanguages();
     if (changed) changed(effectiveRoot);
     return warning;
 }
 
+bool confirmPlatform(QWidget* parent, const QJsonObject& manifest) {
+    if (validation::supportsPlatform(fromQt(manifest))) return true;
+    const bool en = applicationLanguage() == "en";
+    const auto systems = manifest.value("platforms").toVariant().toStringList().join(", ");
+    QMessageBox box(QMessageBox::Warning, en ? "Unsupported operating system" : "操作系统不兼容",
+        (en ? QStringLiteral("%1 supports only %2. This device runs %3.\n\nForce installation stores the package but cannot enable it or run its nodes. An update replaces the current version and disables dependent plugins. Choose Cancel to keep your setup.")
+            : QStringLiteral("%1 仅支持 %2，当前系统为 %3。\n\n强行安装只会保存插件，无法启用插件或使用其功能。更新会替换当前版本，并停用依赖它的插件。建议取消，保留现有配置。"))
+        .arg(manifest.value("id").toString(), systems, QString::fromLatin1(plugins::platform)), QMessageBox::Cancel, parent);
+    box.setTextFormat(Qt::PlainText);
+    auto* force = box.addButton(en ? "Force install" : "强行安装", QMessageBox::DestructiveRole);
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.setEscapeButton(QMessageBox::Cancel);
+    box.exec();
+    return box.clickedButton() == force;
+}
+QString localizedPluginText(const QJsonObject& object, const QString& key) {
+    const auto translations = object.value("localizations").toObject();
+    auto tag = effectivePluginLanguage().toLower().replace('_', '-');
+    while (!tag.isEmpty()) {
+        for (auto it = translations.begin(); it != translations.end(); ++it) {
+            if (it.key().toLower().replace('_', '-') != tag) continue;
+            const auto label = it.value().toObject().value(key).toString();
+            if (!label.isEmpty()) return label;
+        }
+        if (!tag.contains('-')) break;
+        tag.truncate(tag.lastIndexOf('-'));
+    }
+    return object.value(key).toString();
+}
 void configureInstalled(QWidget* parent, const QString& root, const InstalledPlugin& plugin, const std::function<void()>& changed) {
     const auto details = pluginDetails(root, plugin.id);
     require(details.directory == plugin.directory, QStringLiteral("插件已变化，请重新打开设置。"));
@@ -1121,7 +1236,7 @@ void configureInstalled(QWidget* parent, const QString& root, const InstalledPlu
     auto* layout = new QVBoxLayout(&dialog);
     layout->setContentsMargins(20, 20, 20, 16);
     layout->setSpacing(12);
-    auto* title = new QLabel(plugin.name, &dialog);
+    auto* title = new QLabel(details.manifest.value("settings").toObject().value("name").toString(plugin.name), &dialog);
     title->setTextFormat(Qt::PlainText);
     title->setWordWrap(true);
     title->setProperty("role", "heading");
@@ -1145,10 +1260,18 @@ void configureInstalled(QWidget* parent, const QString& root, const InstalledPlu
         const auto field = entry.toObject(); const auto key = field.value(QStringLiteral("key")).toString(); const auto type = field.value(QStringLiteral("type")).toString();
         const auto value = details.settings.value(key); QWidget* control = nullptr;
         if (type == QStringLiteral("boolean")) { auto* box = new QCheckBox(content); box->setChecked(value.toBool()); control = box; }
-        else if (type == QStringLiteral("select")) { auto* menu = new QComboBox(content); for (const auto& option : field.value(QStringLiteral("options")).toArray()) menu->addItem(option.toString()); menu->setCurrentText(value.toString()); control = menu; }
+        else if (type == QStringLiteral("select")) {
+            auto* menu = new QComboBox(content);
+            for (const auto& option : field.value("options").toArray()) {
+                const auto raw = option.toString();
+                menu->addItem(effectivePluginLanguage().startsWith("zh") ? widgets::optionLabel(raw) : raw, raw);
+            }
+            menu->setCurrentIndex(menu->findData(value.toString()));
+            control = menu;
+        }
         else { auto* text = new QLineEdit(content); text->setMaxLength(16384); text->setText(type == QStringLiteral("string") ? value.toString() : QString::fromStdString(fromQt(details.settings).at(key.toStdString()).dump())); control = text; }
         control->setObjectName(QStringLiteral("extensionPluginSetting_") + key); controls.insert(key, control);
-        auto* label = new QLabel(field.value(QStringLiteral("label")).toString(), content); label->setTextFormat(Qt::PlainText); label->setWordWrap(true); label->setBuddy(control);
+        auto* label = new QLabel(localizedPluginText(field, "label"), content); label->setTextFormat(Qt::PlainText); label->setWordWrap(true); label->setBuddy(control);
         if (auto* combo = qobject_cast<QComboBox*>(control)) form->addRow(theme::comboRow(combo, label));
         else form->addRow(label, control);
     }
@@ -1158,7 +1281,7 @@ void configureInstalled(QWidget* parent, const QString& root, const InstalledPlu
     for (const auto& entry : nodes) {
         const auto node = entry.toObject(); const auto id = node.value(QStringLiteral("id")).toString(); auto* box = new QCheckBox(content);
         box->setObjectName(QStringLiteral("extensionPluginNode_") + id); box->setChecked(!details.disabledNodes.contains(id));
-        auto* label = new QLabel(node.value(QStringLiteral("name")).toString() + QStringLiteral(" · ") + id, content); label->setTextFormat(Qt::PlainText); label->setWordWrap(true); form->addRow(label, box);
+        auto* label = new QLabel(localizedPluginText(node, "name") + QStringLiteral(" · ") + id, content); label->setTextFormat(Qt::PlainText); label->setWordWrap(true); form->addRow(label, box);
         QObject::connect(box, &QCheckBox::toggled, &dialog, [&, box, id](bool enabled) {
             try { setPluginNodeEnabled(root, plugin.id, id, enabled, details.directory); changed(); }
             catch (const std::exception& e) { QSignalBlocker blocker(box); box->setChecked(!enabled); error->setText(errorText(e)); }
@@ -1167,6 +1290,7 @@ void configureInstalled(QWidget* parent, const QString& root, const InstalledPlu
     if (fields.isEmpty() && nodes.isEmpty()) { auto* empty = new QLabel(QStringLiteral("此插件未声明可配置字段或节点。"), content); empty->setWordWrap(true); form->addRow(empty); }
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::RestoreDefaults | QDialogButtonBox::Close, &dialog); layout->addWidget(buttons);
     buttons->button(QDialogButtonBox::Save)->setProperty("role", "primary");
+    buttons->button(QDialogButtonBox::RestoreDefaults)->setText(localize("恢复默认"));
     buttons->button(QDialogButtonBox::Save)->setEnabled(!fields.isEmpty()); buttons->button(QDialogButtonBox::RestoreDefaults)->setEnabled(!fields.isEmpty());
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     QObject::connect(buttons->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, &dialog, [&] {
@@ -1181,13 +1305,15 @@ void configureInstalled(QWidget* parent, const QString& root, const InstalledPlu
             for (const auto& entry : fields) {
                 const auto field = entry.toObject(); const auto key = field.value(QStringLiteral("key")).toString(); auto* control = controls.value(key); const auto type = field.value(QStringLiteral("type")).toString();
                 if (auto* box = qobject_cast<QCheckBox*>(control)) patch[key.toStdString()] = box->isChecked();
-                else if (auto* menu = qobject_cast<QComboBox*>(control)) patch[key.toStdString()] = menu->currentText().toStdString();
+                else if (auto* menu = qobject_cast<QComboBox*>(control)) patch[key.toStdString()] = menu->currentData().toString().toStdString();
                 else { const auto value = qobject_cast<QLineEdit*>(control)->text(); patch[key.toStdString()] = type == QStringLiteral("string") ? Json(value.toStdString()) : parse(value.toUtf8(), 256); }
             }
             updatePluginSettings(root, plugin.id, objectQt(patch), details.directory); changed(); dialog.accept();
         } catch (const std::exception& e) { error->setText(errorText(e)); }
     });
-    dialog.resize(640, 600); dialog.exec();
+    const auto height = qBound(250, form->sizeHint().height() + 165, 600);
+    dialog.resize(540, height);
+    dialog.exec();
 }
 
 #include "extension_browser.inc"
@@ -1311,7 +1437,8 @@ public:
             const auto bytes = readFile(pathFs(path), packageLimit); const auto package = inspectPluginPackage(bytes);
             auto permissions = package.requestedPermissions.join('\n'); if (permissions.isEmpty()) permissions = QStringLiteral("无额外权限");
             if (!confirm(QStringLiteral("导入插件"), QStringLiteral("%1\n声明权限：\n%2\n\n此包将默认禁用。继续导入？").arg(package.manifest.value(QStringLiteral("Basic_info")).toObject().value(QStringLiteral("Name")).toString(), permissions))) return;
-            const auto id = installPluginPackage(root_->text(), bytes); status_->setText(QStringLiteral("已安装 %1，默认禁用。").arg(id)); notifyChanged(true); refreshInstalled();
+            if (!confirmPlatform(this, package.manifest)) return;
+            const auto id = commitPackage(root_->text(), package, true); status_->setText(QStringLiteral("已安装 %1，默认禁用。").arg(id)); notifyChanged(true); refreshInstalled();
         }); });
         connect(togglePlugin_, &QPushButton::clicked, this, [this] { guard([&] {
             const auto plugin = selectedPlugin();
@@ -1465,6 +1592,7 @@ private:
     void resetService() {
         if (service_) { service_->cancel(); delete service_; }
         service_ = new ExtensionService(root_->text(), this);
+        service_->confirmUnsupported = [this](const QJsonObject& m) { return confirmPlatform(this, m); };
         connect(service_, &ExtensionService::operationFinished, this, [this](bool, const QString& message) { status_->setText(message + (rootSaveWarning_.isEmpty() ? QString{} : QStringLiteral("\n") + rootSaveWarning_)); });
         connect(service_, &ExtensionService::busyChanged, this, [this](bool busy) {
             setProperty("settingsPendingChanges", busy);
@@ -1553,6 +1681,20 @@ QWidget* createExtensionSettingsPanel(QWidget* parent) { return new ExtensionPan
 QWidget* createExtensionPage(QWidget* parent, std::function<void(const QString&)> installedRootChanged,
                              QNetworkAccessManager* manager) {
     return new ExtensionBrowser(parent, std::move(installedRootChanged), manager);
+}
+void openExtensionQuery(QWidget* page, const QString& query) {
+    if (auto* browser = dynamic_cast<ExtensionBrowser*>(page)) browser->openQuery(query);
+}
+void showPluginPreferences(QWidget* parent, const QString& id) {
+    try {
+        const auto root = QSettings().value("plugins/root").toString();
+        if (pluginsEnabled()) for (const auto& plugin : installedPlugins(root)) {
+            if (plugin.id != id || !plugin.enabled || !plugin.supported) continue;
+            configureInstalled(parent, root, plugin, [&] { publishExtensionChange(root, true, {}); });
+            return;
+        }
+        fail(QStringLiteral("插件未启用 / Plugin inactive"));
+    } catch (const std::exception& e) { QMessageBox::warning(parent, localize("插件"), errorText(e)); }
 }
 void populateExtensionSourceMenu(QWidget* page, QMenu* menu) {
     if (!menu) return;

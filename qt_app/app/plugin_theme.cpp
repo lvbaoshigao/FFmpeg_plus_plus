@@ -4,6 +4,7 @@
 #include "extension_settings.h"
 #include "general_settings.h"
 #include "theme.h"
+#include "workbench_pages.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -34,6 +35,7 @@ struct Preset {
     theme::Mode mode;
     QString canvas;
     theme::MaterialSeeds seeds;
+    QVariantMap appearance;
     bool operator==(const Preset&) const = default;
 };
 
@@ -44,6 +46,8 @@ bool changesPalette(const QJsonObject& values) {
 Preset preset(const QJsonObject& values) {
     auto mode = theme::savedMode();
     if (values.contains("dark_mode")) mode = values.value("dark_mode").toBool() ? theme::preferredDarkMode() : theme::Mode::light;
+    if (mode != theme::Mode::light && values.contains("pure_black_background"))
+        mode = values.value("pure_black_background").toBool() ? theme::Mode::black : theme::Mode::gray;
     const auto bg = values.value("canvas_bg").toString();
     const auto canvas = bg.isEmpty() ? QString{} : theme::modeId(bg == "global" ? mode : theme::modeFromId(bg));
     // A partial plugin palette inherits its own last colors, never either of
@@ -55,14 +59,27 @@ Preset preset(const QJsonObject& values) {
         seeds.secondary = secondary.isNull() ? QColor{} : QColor::fromString(secondary.toString());
     }
     seeds.enabled = values.value("use_theme_color").toBool(values.contains("theme_color") || seeds.enabled);
-    return {mode, canvas, seeds};
+    auto appearance = QSettings().value(theme::appearanceKey).toMap();
+    if (values.contains("theme_preset")) appearance.clear();
+    for (auto it = values.begin(); it != values.end(); ++it) {
+        const auto& key = it.key();
+        if (key == "font_weight") appearance.insert("font_weight_index", it.value().toInt());
+        else if ((key.endsWith("_color") && key != "theme_color" && key != "use_theme_color") || key.endsWith("_radius") || key.startsWith("font_"))
+            appearance.insert(key, it.value().toVariant());
+    }
+    if (values.contains("dark_mode") && (!appearance.isEmpty() && (values.contains("theme_preset") || values.contains("surface_color") || values.contains("page_color"))))
+        appearance.insert("dark_mode", values.value("dark_mode").toBool());
+    return {mode, canvas, seeds, appearance};
 }
 
 bool savePreset(const Preset& p, const QJsonObject& values) {
     QVariantMap changes;
     // Import only normalized local settings. Disabling a plugin later never
     // gives its replacement an opportunity to modify the user's palette.
-    if (values.contains("dark_mode")) changes.insert(theme::settingsKey, theme::modeId(p.mode));
+    if (values.contains("dark_mode") || values.contains("pure_black_background")) changes.insert(theme::settingsKey, theme::modeId(p.mode));
+    if (values.contains("pure_black_background")) changes.insert("ui/pureBlackBackground", values.value("pure_black_background").toBool());
+    if (values.contains("disable_animations")) changes.insert("ui/reducedMotion", values.value("disable_animations").toBool());
+    changes.insert(theme::appearanceKey, p.appearance.isEmpty() ? QVariant{} : QVariant(p.appearance));
     if (changesPalette(values)) changes.insert(theme::duotoneEnabledKey, QVariant{});
     if (values.contains("theme_color")) changes.insert(theme::primaryKey, p.seeds.primary.name());
     if (values.contains("theme_color2"))
@@ -71,6 +88,7 @@ bool savePreset(const Preset& p, const QJsonObject& values) {
     if (!p.canvas.isEmpty()) changes.insert(QStringLiteral("editor/canvasBackground"), p.canvas);
     if (!theme::saveAppearanceSettings(changes)) return false;
     theme::apply(*qApp, p.mode);
+    if (values.contains("disable_animations")) applySavedMotionPreference();
     if (!p.canvas.isEmpty()) notifyEditorPreferencesChanged();
     return true;
 }
@@ -81,14 +99,17 @@ public:
     Preset colors{};
 protected:
     void paintEvent(QPaintEvent*) override {
-        const auto tones = theme::monetPalette(colors.mode, colors.seeds);
+        const auto tones = theme::styledPalette(colors.mode, colors.seeds, colors.appearance);
         const auto& primary = tones.focus;
         const auto& secondary = tones.supporting;
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(Qt::NoPen);
         painter.setBrush(tones.page);
-        painter.drawRoundedRect(rect(), 16, 16);
+        const auto radius = colors.appearance.value("card_radius",16).toInt();
+        painter.drawRoundedRect(rect(), radius, radius);
+        painter.setBrush(tones.surface);
+        painter.drawRoundedRect(rect().adjusted(5,5,-5,-5), radius, radius);
         painter.setBrush(primary);
         painter.drawEllipse(QRect(18, 17, 52, 52));
         painter.setBrush(secondary);

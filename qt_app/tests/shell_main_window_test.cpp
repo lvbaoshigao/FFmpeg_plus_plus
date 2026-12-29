@@ -1,6 +1,7 @@
 #include "main_window.h"
 #include "editor_window.h"
 #include "theme.h"
+#include "motion.h"
 #include "general_settings.h"
 #include "editor_workspace.h"
 #include "canvas_view.h"
@@ -33,7 +34,7 @@
 namespace {
 double nonUniformPixelRatio(const QImage& image) {
     if (image.isNull() || image.width() <= 0 || image.height() <= 0) return 0.0;
-    const QColor reference = image.pixelColor(0, 0); qsizetype changed = 0;
+    const QColor reference = image.pixelColor(0, image.height() / 2); qsizetype changed = 0;
     const qsizetype total = static_cast<qsizetype>(image.width()) * image.height();
     for (int y = 0; y < image.height(); ++y) for (int x = 0; x < image.width(); ++x)
         if (image.pixelColor(x, y) != reference) ++changed;
@@ -125,6 +126,69 @@ private slots:
             }
         }
     }
+    void shell_motion() {
+        using ffmpegpp::theme::Motion;
+        const auto restore = qScopeGuard([] { qApp->setProperty("ffmpegppReducedMotion", false); });
+        QSettings().setValue("ui/showSidebar", true);
+        ffmpegpp::app::MainWindow window;
+        window.resize(1100, 720);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto* card = window.findChild<QPushButton*>("home_tasks");
+        auto* router = window.findChild<QStackedWidget*>("editor_router");
+        auto* pane = window.findChild<QWidget*>("navigation_pane");
+        auto* collapse = window.findChild<QPushButton*>("navigation_collapse_button");
+        QVERIFY(card && router && pane && collapse);
+        QTest::mousePress(card, Qt::LeftButton);
+        auto* press = card->findChild<Motion*>("card_press");
+        QVERIFY(press && press->state() == Motion::Running);
+        const auto before = card->grab().toImage();
+        press->setCurrentTime(press->duration() / 3);
+        QVERIFY(card->grab().toImage() != before);
+        QTest::mouseRelease(card, Qt::LeftButton);
+        QCOMPARE(router->currentIndex(), 0);
+        auto* entrance = router->findChild<Motion*>("entrance", Qt::FindDirectChildrenOnly);
+        QVERIFY(entrance && router->graphicsEffect());
+        entrance->setCurrentTime(entrance->duration() / 4);
+        const auto middle = window.grab().toImage();
+        QCOMPARE(middle.pixelColor(middle.rect().center()).alpha(), 255);
+        QCOMPARE(middle.pixelColor(middle.width() / 2, qRound(44 * middle.devicePixelRatio())).alpha(), 255);
+        QTRY_VERIFY(!router->graphicsEffect());
+        QVERIFY(window.grab().toImage() != middle);
+
+        const auto expanded = pane->width();
+        collapse->click();
+        auto* width = pane->findChild<Motion*>("sidebar_width");
+        QVERIFY(width && width->state() == Motion::Running);
+        width->setCurrentTime(width->duration() / 3);
+        const auto during = pane->width();
+        QVERIFY(during > 72 && during < expanded);
+        collapse->click();
+        QCOMPARE(pane->width(), during);
+        QVERIFY(collapse->parentWidget()->minimumWidth() >= expanded);
+        QTRY_COMPARE(pane->width(), expanded);
+        window.navigateTo(2);
+        window.navigateTo(1);
+        QCOMPARE(router->currentIndex(), 1);
+        QVERIFY(router->graphicsEffect());
+        collapse->click();
+        qApp->setProperty("ffmpegppReducedMotion", true);
+        QVERIFY(!router->graphicsEffect());
+        QCOMPARE(pane->width(), 72);
+        collapse->click();
+        QCOMPARE(pane->width(), expanded);
+        window.navigateTo(7);
+        QVERIFY(!router->graphicsEffect());
+        QCOMPARE(router->currentWidget()->objectName(), QStringLiteral("home_page"));
+        auto* close = window.menuBar()->findChild<QToolButton*>("window_close");
+        QVERIFY(close);
+        const auto point = close->mapTo(&window, QPoint(close->width() - 1, close->height() / 2));
+        QTest::mouseMove(window.windowHandle(), point);
+        QTRY_VERIFY(close->underMouse());
+        const auto hovered = window.grab().toImage();
+        const auto edge = hovered.pixelColor(hovered.width() - 1, qRound(point.y() * hovered.devicePixelRatio()));
+        QVERIFY(edge.red() > edge.green() + 100 && edge.alpha() == 255);
+    }
     void shell_window_controls() {
         ffmpegpp::app::MainWindow window;
         window.resize(760, 500);
@@ -135,6 +199,29 @@ private slots:
         auto* router = window.findChild<QStackedWidget*>("editor_router");
         QVERIFY(router && bar->isVisible() && !bar->isNativeMenuBar());
         QVERIFY(window.windowFlags().testFlag(Qt::FramelessWindowHint));
+        const auto checkFrame = [](QMainWindow* owner, bool rounded) {
+            QCoreApplication::processEvents();
+            auto* close = owner->menuBar()->findChild<QToolButton*>("window_close");
+            QVERIFY(close);
+            const QPoint edge = close->mapTo(owner, QPoint(close->width() - 1, close->height() / 2));
+            QCOMPARE(edge.x(), owner->width() - 1);
+            QCOMPARE(owner->childAt(edge), close);
+            QCOMPARE(owner->childAt(close->mapTo(owner, QPoint{close->width() - 10, 5})), close);
+            QCOMPARE(owner->childAt(close->mapTo(owner, QPoint{close->width() / 2, 1})), close);
+            if (!rounded) QCOMPARE(owner->childAt(owner->rect().topRight()), close);
+            const auto image = owner->grab().toImage();
+            const auto r = image.rect();
+            for (const auto& corner : {r.topLeft(), r.topRight(), r.bottomLeft(), r.bottomRight()}) {
+                QVERIFY2(image.pixelColor(corner).alpha() == (rounded ? 0 : 255),
+                         qPrintable(QStringLiteral("%1 at %2,%3 alpha %4").arg(owner->objectName()).arg(corner.x()).arg(corner.y())
+                                        .arg(image.pixelColor(corner).alpha())));
+            }
+            QCOMPARE(image.pixelColor(r.center()).alpha(), 255);
+            QCOMPARE(image.pixelColor(r.right(), qRound(edge.y() * image.devicePixelRatio())).alpha(), 255);
+        };
+        checkFrame(&window, true);
+        window.resize(762, 502);
+        checkFrame(&window, true); // Includes a half-pixel edge at 125% and 175%.
         int right = 0;
         for (auto* action : bar->actions()) {
             if (!action->isVisible()) continue;
@@ -156,7 +243,7 @@ private slots:
                 QCOMPARE(window.childAt(item->mapTo(&window, item->rect().center())), item);
             }
         }
-        const QPoint corner(2, 2);
+        const QPoint corner(6, 6); // Inside the visible arc, including X11's input mask.
         auto* grip = window.childAt(corner);
         QVERIFY(grip && grip->cursor().shape() == Qt::SizeFDiagCursor);
         if (QGuiApplication::platformName() == QStringLiteral("offscreen")) {
@@ -174,6 +261,11 @@ private slots:
             QCOMPARE(window.geometry(), before.translated(22, 20));
             drag(grip, corner, QPoint(-12, -10));
             QCOMPARE(window.geometry(), before.translated(22, 20).adjusted(-12, -10, 0, 0));
+            auto* close = bar->findChild<QToolButton*>("window_close");
+            const auto resized = window.geometry();
+            drag(close, QPoint(close->width() - 6, 6), QPoint(16, -12));
+            QVERIFY(window.isVisible());
+            QCOMPARE(window.geometry(), resized.adjusted(0, -12, 16, 0));
         }
         auto* file = bar->findChild<QMenu*>("shell_menu_file");
         QVERIFY(file);
@@ -184,10 +276,12 @@ private slots:
         auto* maximize = bar->findChild<QToolButton*>("window_maximize");
         QTest::mouseClick(maximize, Qt::LeftButton);
         QTRY_VERIFY(window.isMaximized());
+        checkFrame(&window, false);
         QVERIFY(!grip->isVisible());
         QCOMPARE(maximize->accessibleName(), ffmpegpp::app::localize(QStringLiteral("还原")));
         QTest::mouseDClick(bar, Qt::LeftButton, Qt::NoModifier, bar->rect().center());
         QTRY_VERIFY(!window.isMaximized() && grip->isVisible());
+        checkFrame(&window, true);
         QCOMPARE(maximize->accessibleName(), ffmpegpp::app::localize(QStringLiteral("最大化")));
         QTest::mouseClick(bar->findChild<QToolButton*>("window_minimize"), Qt::LeftButton);
         QTRY_VERIFY(window.isMinimized());
@@ -212,6 +306,7 @@ private slots:
         QTest::mouseClick(bar->findChild<QToolButton*>("window_settings"), Qt::LeftButton);
         auto* settings = window.findChild<QMainWindow*>("settings_window");
         QVERIFY(settings && settings->isWindow() && settings->isVisible());
+        checkFrame(settings, true);
         auto* page = settings->findChild<QWidget*>("settings_page");
         QVERIFY(page && page->isVisible());
         auto* navigation = window.findChild<QListWidget*>("main_navigation");
@@ -232,6 +327,7 @@ private slots:
         auto* document = window.editor();
         auto* gear = editor->menuBar()->findChild<QToolButton*>("window_settings");
         QVERIFY(gear && gear->isVisible());
+        checkFrame(editor, true);
         auto* minimize = editor->menuBar()->findChild<QToolButton*>("window_minimize");
         QVERIFY(minimize && gear->geometry().right() < minimize->x());
         QTest::mouseClick(gear, Qt::LeftButton);
@@ -244,12 +340,14 @@ private slots:
         QVERIFY(fullScreen);
         fullScreen->trigger();
         QTRY_VERIFY(editor->isFullScreen());
+        checkFrame(editor, false);
         QTest::mouseClick(editor->menuBar()->findChild<QToolButton*>("window_maximize"), Qt::LeftButton);
         QTRY_VERIFY(!editor->isFullScreen() && !fullScreen->isChecked());
         QTest::mouseClick(editor->menuBar()->findChild<QToolButton*>("window_close"), Qt::LeftButton);
         QVERIFY(!editor->isVisible() && window.isVisible());
         QCOMPARE(window.editor(), document);
-        QTest::mouseClick(bar->findChild<QToolButton*>("window_close"), Qt::LeftButton);
+        auto* close = bar->findChild<QToolButton*>("window_close");
+        QTest::mouseClick(close, Qt::LeftButton, {}, QPoint(close->width() - 1, close->height() / 2));
         QVERIFY(!window.isVisible());
     }
     void shell_plugin_default_hidden() {
@@ -435,6 +533,7 @@ private slots:
         }
     }
     void shell_screenshots() {
+        QSettings().setValue("ui/reducedMotion", true); // Capture the settled layout for every route.
         const QString output = qEnvironmentVariable("FFMPEGPP_T3_ARTIFACTS"); QVERIFY2(!output.isEmpty(), "FFMPEGPP_T3_ARTIFACTS must point to this run's evidence directory"); QVERIFY(QDir().mkpath(output));
         ffmpegpp::app::MainWindow window; window.show(); QCoreApplication::processEvents();
         const QList<std::pair<QSize, QString>> captures{
@@ -449,7 +548,7 @@ private slots:
             QCOMPARE(image.size(), capture.first * window.devicePixelRatioF());
             const double ratio = nonUniformPixelRatio(image);
             qInfo().noquote() << capture.second << "size=" << image.size() << "non_uniform_ratio=" << QString::number(ratio * 100.0, 'f', 2) + "%";
-            QVERIFY2(ratio > 0.01, "more than 1% screenshot pixels must differ from top-left pixel");
+            QVERIFY2(ratio > 0.01, "more than 1% of pixels must differ from the page background");
             const QString path = QDir(output).filePath(capture.second);
             QVERIFY2(image.save(path, "PNG"), qPrintable(path));
             QVERIFY(QFileInfo::exists(path));

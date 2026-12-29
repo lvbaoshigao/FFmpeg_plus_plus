@@ -29,6 +29,7 @@ struct SemanticColors {
 
 // The desktop has one Monet palette. Canvas markers keep their independent
 // semantic roles above, including when the canvas and window modes differ.
+inline constexpr auto appearanceKey = "ui/pluginAppearance";
 inline constexpr auto sourceKey = "ui/monetSource";
 inline constexpr auto primaryKey = "ui/materialPrimary";
 inline constexpr auto secondaryKey = "ui/materialSecondary";
@@ -51,6 +52,7 @@ struct MonetPalette {
 };
 [[nodiscard]] QColor monetSeed(QStringView source);
 [[nodiscard]] MonetPalette monetPalette(Mode mode, const MaterialSeeds& seeds);
+[[nodiscard]] MonetPalette styledPalette(Mode mode, const MaterialSeeds& seeds, const QVariantMap& overrides);
 [[nodiscard]] MaterialSeeds savedSeeds();
 [[nodiscard]] MaterialSeeds pluginSeeds();
 [[nodiscard]] MaterialSeeds duotoneSeeds();

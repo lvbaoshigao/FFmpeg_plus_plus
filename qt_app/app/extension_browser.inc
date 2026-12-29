@@ -312,7 +312,12 @@ public:
         connect(refresh_, &QToolButton::clicked, this, [this] { refresh(); });
         connect(import_, &QToolButton::clicked, this, [this] { importPackage(); });
         connect(primary_, &QPushButton::clicked, this, [this] {
-            if (!field_->text().trimmed().isEmpty()) field_->clear();
+            if (!field_->text().trimmed().isEmpty() && !market_->isChecked() && entries_.isEmpty()) {
+                const auto query = field_->text();
+                setMarket(true);
+                field_->setText(query);
+                refresh();
+            } else if (!field_->text().trimmed().isEmpty()) field_->clear();
             else if (market_->isChecked()) refresh();
             else importPackage();
         });
@@ -330,6 +335,24 @@ public:
         qApp->installEventFilter(this);
     }
     ~ExtensionBrowser() override { qApp->removeEventFilter(this); }
+    void openQuery(const QString& query) {
+        if (service_->busy()) { status_->setValue(marketText("已有请求正在进行。", "A request is in progress.")); return; }
+        syncStore();
+        const bool updates = query.compare("update", Qt::CaseInsensitive) == 0;
+        setMarket(updates);
+        search_->setChecked(!updates && !query.isEmpty());
+        if (updates) {
+            updatesOnly_ = true;
+            refresh();
+        } else if (!query.isEmpty()) {
+            field_->setText(query);
+            if (results_.isEmpty() && !entries_.isEmpty()) {
+                setMarket(true);
+                field_->setText(query);
+            }
+            scroll_->verticalScrollBar()->setValue(0);
+        }
+    }
     void populate(QMenu* menu) {
         sourceMenu_ = menu;
         menu->setToolTipsVisible(true);
@@ -440,6 +463,7 @@ private:
         cancelled_ = false;
         loadedSources_ = 0;
         errors_.clear();
+        warnings_.clear();
         if (market_->isChecked()) { updateResults(); showCount(); }
     }
     void syncSources() {
@@ -465,6 +489,7 @@ private:
         if (!service_ || service_->installedRoot() != root) {
             delete service_;
             service_ = new ExtensionService(root, this, manager_);
+            service_->confirmUnsupported = [this](const QJsonObject& m) { return confirmPlatform(this, m); };
             connect(service_, &ExtensionService::stageChanged, this, &ExtensionBrowser::stage);
             connect(service_, &ExtensionService::downloadProgress, this, [this](qint64 bytes, qint64 total) {
                 // Release metadata, redirects and sidecar files do not describe
@@ -486,6 +511,9 @@ private:
                     progress_->setRange(0, 0);
                     status_->setValue(prefix() + text + QStringLiteral(" · %1 KiB").arg((bytes + 1023) / 1024));
                 }
+            });
+            connect(service_, &ExtensionService::catalogWarning, this, [this](const QString& warning) {
+                warnings_ << sourceName(prefs_, current_) + QStringLiteral(" · ") + warning;
             });
             connect(service_, &ExtensionService::catalogReady, this, [this](const QJsonObject&, const QJsonArray& modules) {
                 // Same plugin ID from different indexes is intentional. Never alias
@@ -583,6 +611,7 @@ private:
         showCount();
     }
     void setMarket(bool market) {
+        updatesOnly_ = false;
         (market ? market_ : local_)->setChecked(true);
         field_->clear();
         updateResults();
@@ -603,7 +632,12 @@ private:
             if (!errors_.isEmpty()) status += marketText(" · %1 个失败 · ", " · %1 failed · ").arg(errors_.size()) + errors_.join(QStringLiteral(" / "));
             status_->setValue(status);
         } else if (!loadedSources_) status_->setValue(marketText("已选择 %1 个软件源", "%1 sources selected").arg(count));
-        else status_->setValue(marketText("已完成 · %1 个软件源 · %2 个插件", "Done · %1 sources · %2 plugins").arg(loadedSources_).arg(entries_.size()));
+        else {
+            auto status = updatesOnly_ ? marketText("已检查 %1 个软件源 · %2 项可更新", "Checked %1 sources · %2 updates available").arg(loadedSources_).arg(results_.size())
+                                       : marketText("已完成 · %1 个软件源 · %2 个插件", "Done · %1 sources · %2 plugins").arg(loadedSources_).arg(entries_.size());
+            if (!warnings_.isEmpty()) status += QStringLiteral(" · ") + warnings_.join(QStringLiteral(" / "));
+            status_->setValue(status);
+        }
     }
     void updateResults() {
         const auto search = field_->text().trimmed();
@@ -612,6 +646,7 @@ private:
         if (market_->isChecked()) {
             for (qsizetype i = 0; i < entries_.size(); ++i) {
                 const auto& entry = entries_.at(i);
+                if (updatesOnly_ && moduleStatus(entry.module, installed_) != ModuleStatus::UpdateAvailable) continue;
                 if (search.isEmpty() || matches(entry.module.value("name").toString()) || matches(entry.module.value("id").toString()) ||
                     matches(entry.module.value("summary").toString()) || matches(sourceName(prefs_, entry.source)) ||
                     matches(entry.module.value("author").toObject().value("name").toString()) ||
@@ -620,8 +655,19 @@ private:
         } else {
             for (qsizetype i = 0; i < installed_.size(); ++i) {
                 const auto& plugin = installed_.at(i);
-                if (search.isEmpty() || matches(plugin.name) || matches(plugin.id) || matches(plugin.summary)) results_ << i;
+                if (search.isEmpty() || matches(plugin.name) || matches(plugin.id) || matches(plugin.summary) ||
+                    matches(localizedPluginText(plugin.basicInfo, "Name")) || matches(localizedPluginText(plugin.basicInfo, "Summary"))) results_ << i;
             }
+        }
+        if (!search.isEmpty()) {
+            // A name or ID typed in the command box wins over incidental matches in summaries.
+            std::stable_partition(results_.begin(), results_.end(), [&](qsizetype i) {
+                const auto exact = [&](const QString& value) { return value.compare(search, Qt::CaseInsensitive) == 0; };
+                if (!market_->isChecked()) return exact(installed_.at(i).name) || exact(installed_.at(i).id) ||
+                    exact(localizedPluginText(installed_.at(i).basicInfo, "Name"));
+                const auto& entry = entries_.at(i).module;
+                return exact(entry.value("name").toString()) || exact(entry.value("id").toString());
+            });
         }
         offset_ = 0;
         render();
@@ -637,7 +683,7 @@ private:
     void render() {
         const bool market = market_->isChecked();
         const auto pages = (results_.size() + pageSize - 1) / pageSize;
-        const auto title = market ? marketText("插件市场", "Plugin marketplace") : marketText("本地插件", "Installed plugins");
+        const auto title = updatesOnly_ ? marketText("插件更新", "Plugin updates") : market ? marketText("插件市场", "Plugin marketplace") : marketText("本地插件", "Installed plugins");
         heading_->setValue(title);
         count_->setText(QString::number(results_.size()));
         import_->setVisible(!market);
@@ -659,14 +705,16 @@ private:
             prompt_->setText(filtering ? marketText("未找到匹配的插件", "No matching plugins") :
                 market ? (cancelled_ ? marketText("已取消读取", "Loading cancelled") :
                           !errors_.isEmpty() ? marketText("未能从全部软件源读取列表", "Some sources failed to load") :
+                          updatesOnly_ && loadedSources_ ? marketText("没有可用的插件更新", "No plugin updates available") :
                           loadedSources_ ? marketText("所选软件源暂无插件", "No plugins in these sources") : marketText("浏览插件市场", "Browse plugins"))
                        : marketText("暂无本地插件", "No installed plugins"));
             help_->setText(filtering ? marketText("尝试其他关键词。", "Try another search.") :
                 market ? marketText("可在软件源菜单选择多个来源，点击读取后连接。", "Choose sources from the Sources menu. Connect only when you load them.")
                        : marketText("导入 .fppplugin 文件，或前往插件市场。", "Import a .fppplugin file or open the marketplace."));
-            primary_->setText(filtering ? marketText("清除搜索", "Clear search") :
+            const bool lookup = filtering && !market && entries_.isEmpty();
+            primary_->setText(lookup ? marketText("在插件市场搜索", "Search marketplace") : filtering ? marketText("清除搜索", "Clear search") :
                 market ? marketText("读取插件列表", "Load plugins") : marketText("导入插件包", "Import package"));
-            primary_->setIcon(theme::primaryIcon(filtering ? Icon::Close : market ? Icon::Refresh : Icon::Plus));
+            primary_->setIcon(theme::primaryIcon(lookup ? Icon::Search : filtering ? Icon::Close : market ? Icon::Refresh : Icon::Plus));
             primary_->setEnabled(!service_->busy() && (filtering || !market || (sourcesValid_ && prefs_.unchecked.size() < prefs_.sources.size())));
         } else {
             const auto end = qMin<qsizetype>(results_.size(), (offset_ + 1) * pageSize);
@@ -705,9 +753,9 @@ private:
         card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         const auto* plugin = market ? nullptr : &installed_.at(index);
         const auto module = market ? entries_.at(index).module : QJsonObject{};
-        const auto name = market ? module.value("name").toString() : plugin->name;
+        const auto name = market ? module.value("name").toString() : localizedPluginText(plugin->basicInfo, "Name");
         const auto id = market ? module.value("id").toString() : plugin->id;
-        const auto summary = market ? module.value("summary").toString() : plugin->summary;
+        const auto summary = market ? module.value("summary").toString() : localizedPluginText(plugin->basicInfo, "Summary");
         card->setProperty("pluginId", id);
         auto* layout = new QVBoxLayout(card);
         layout->setContentsMargins(18, 16, 16, 14);
@@ -757,6 +805,15 @@ private:
         description->setObjectName(QStringLiteral("extensionSummary"));
         description->setValue(summary.trimmed().isEmpty() ? marketText("无描述", "No description") : summary);
         layout->addWidget(description);
+        if (status == ModuleStatus::UpdateAvailable) {
+            const auto previous = std::find_if(installed_.cbegin(), installed_.cend(), [&](const auto& p) { return p.id == id; });
+            if (previous != installed_.cend()) {
+                auto* versions = new MarketLabel(card);
+                versions->setObjectName("extensionUpdateVersions");
+                versions->setValue(previous->version + QStringLiteral("  →  ") + badge);
+                layout->addWidget(versions);
+            }
+        }
         auto* footer = new QHBoxLayout;
         footer->setSpacing(6);
         layout->addLayout(footer);
@@ -778,10 +835,18 @@ private:
             connect(install, &QToolButton::clicked, this, [this, entry] { marketDetails(entry, true); });
         } else {
             footer->addWidget(details);
+            if (plugin->configurable && plugin->supported && plugin->enabled) {
+                auto* settings = tool(card, "extensionConfigure", Icon::Sliders);
+                label(settings, marketText("设置与节点", "Settings and nodes") + QStringLiteral(" · ") + name);
+                connect(settings, &QToolButton::clicked, this, [this, id] { showPluginPreferences(this, id); });
+                footer->addWidget(settings);
+            }
             footer->addStretch();
             auto* enabled = new theme::MaterialSwitch(card);
             enabled->setObjectName(QStringLiteral("extensionTogglePlugin"));
             enabled->setChecked(plugin->enabled);
+            enabled->setEnabled(plugin->supported || plugin->enabled);
+            if (!plugin->supported) footer->addWidget(new QLabel(marketText("系统不兼容", "Unsupported OS"), card));
             label(enabled, (plugin->enabled ? marketText("禁用", "Disable") : marketText("启用", "Enable")) + QStringLiteral(" · ") + name);
             footer->addWidget(enabled);
             connect(enabled, &QCheckBox::clicked, this, [this, plugin = *plugin, enabled] {
@@ -813,6 +878,7 @@ private:
         const auto description = QStringList{m.value("summary").toString(),
             m.value("author").toObject().value("name").toString() + QStringLiteral(" · ") + m.value("license").toString(),
             moduleStatusText(moduleStatus(m, installed_)) + QStringLiteral(" · API %1").arg(m.value("api_version").toInteger()),
+            marketText("插件宿主版本 · ", "Plugin host · ") + QString::fromLatin1(plugins::hostVersion) + QStringLiteral(" · API %1").arg(plugins::hostApiVersion),
             marketText("主程序版本要求 · ", "App requirement · ") + m.value("app_version").toString(),
             marketText("软件源 · ", "Source · ") + entry.source.key(), m.value("id").toString(),
             source.value("repo").toString(), source.value("commit").toString()}.join('\n');
@@ -867,6 +933,8 @@ private:
         auto* rollback = buttons->addButton(marketText("回退…", "Roll back…"), QDialogButtonBox::ActionRole);
         try {
             const auto details = pluginDetails(service_->installedRoot(), plugin.id);
+            if (details.manifest.contains("platforms")) text->appendPlainText(marketText("支持系统  ", "Supported systems  ") +
+                details.manifest.value("platforms").toVariant().toStringList().join(", "));
             rollback->setEnabled(details.hasRollback);
             if (!details.manifest.value("themes").toArray().isEmpty()) {
                 if (details.manifest.value("Node_info").toArray().isEmpty() && !details.manifest.contains("settings"))
@@ -916,7 +984,9 @@ private:
             if (!confirm(marketText("导入插件", "Import plugin"), name + QStringLiteral("\n") + package.requestedPermissions.join('\n') +
                     marketText("\n\n安装后默认禁用。继续？", "\n\nThe plugin will be disabled by default. Continue?"))) return;
             require(configuredRoot() == service_->installedRoot(), marketText("安装目录已更改，请刷新后重试。", "Installation folder changed. Refresh and try again."));
-            (void)installPluginPackage(service_->installedRoot(), bytes);
+            if (!confirmPlatform(this, package.manifest)) return;
+            require(configuredRoot() == service_->installedRoot(), marketText("安装目录已更改。", "Installation folder changed."));
+            (void)commitPackage(service_->installedRoot(), package, true);
             committed();
         } catch (const std::exception& e) { status_->setValue(errorText(e)); }
     }
@@ -931,12 +1001,13 @@ private:
     RepositorySource current_;
     qsizetype totalSources_ = 0, loadedSources_ = 0;
     Stage stage_ = Stage::Connecting;
-    QStringList errors_;
+    QStringList errors_, warnings_;
     QList<Entry> entries_;
     QList<InstalledPlugin> installed_;
     QList<qsizetype> results_;
     QList<QWidget*> cards_;
     int columns_ = 0, offset_ = 0;
+    bool updatesOnly_ = false;
     bool sourcesValid_ = false, cancelled_ = false, installing_ = false, storeError_ = false;
     QToolButton *search_, *local_, *market_, *refresh_, *import_, *cancel_, *previous_, *next_;
     QLineEdit* field_;

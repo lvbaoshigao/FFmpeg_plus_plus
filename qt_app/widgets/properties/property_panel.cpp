@@ -20,16 +20,27 @@
 #include <cmath>
 
 namespace ffmpegpp::widgets {
-namespace {
-using J=model::Json;
 QString optionLabel(const QString& option) {
     if (option == "clip") return QStringLiteral("截取片段");
     static const std::map<QString,QString> labels{{"keep","保持原样"},{"suffix","添加后缀"},{"custom","自定义"},{"video","视频"},{"audio","音频"},{"image","图片"},{"external","外挂字幕"},{"embedded","内嵌字幕"},{"index","按编号"},{"manual","手动"},{"copy","流复制"},{"reencode","重新编码"},{"full","完整"},{"range","范围"},{"single","单帧"},{"all","全部"},{"none","不启用"},{"light","轻度"},{"balanced","均衡"},{"strong","强力"},{"brightness","亮度"},{"contrast","对比度"},{"saturation","饱和度"},{"gamma","伽马"},{"hue","色相"},{"vignette","暗角"},{"denoise","降噪"},{"sharpen","锐化"},{"grayscale","黑白"},
         {"absolute", "目标尺寸"}, {"contain", "保持比例适应"}, {"cover", "裁剪填满"}, {"fill", "拉伸填满"},
         {"inside", "仅缩小"}, {"outside", "仅放大"}, {"isolate", "灰度提取"}, {"colorize", "保留颜色"},
-        {"random", "随机"}, {"value", "固定值"}, {"factor", "指定倍数"}, {"preset", "预设"}};
+        {"width", "按宽度"}, {"height", "按高度"}, {"percent", "按百分比"}, {"remove", "移除区域"},
+        {"horizontal", "水平"}, {"vertical", "垂直"}, {"hflip", "水平翻转"}, {"vflip", "垂直翻转"}, {"both", "水平和垂直"},
+        {"top-left", "左上角"}, {"top-right", "右上角"}, {"bottom-left", "左下角"}, {"bottom-right", "右下角"},
+        {"center", "居中"}, {"auto", "自动"}, {"fast", "快速"}, {"slow", "慢速"}, {"medium", "中等"},
+        {"high", "高"}, {"low", "低"}, {"default", "默认"}, {"lossless", "无损"}, {"first", "首个"}, {"last", "末个"},
+        {"random", "随机"}, {"value", "固定值"}, {"factor", "指定倍数"}, {"preset", "预设"},
+        {"bitrate", "指定码率"}, {"original", "原始分辨率"}, {"crf", "恒定质量 (CRF)"}, {"cbr", "恒定码率 (CBR)"},
+        {"ultrafast", "最快"}, {"superfast", "极快"}, {"veryfast", "很快"}, {"faster", "较快"}, {"slower", "较慢"}, {"veryslow", "最慢"},
+        {"start", "开头"}, {"end", "结尾"}, {"u", "均匀噪点"}, {"t", "动态噪点"}, {"p", "图案噪点"},
+        {"r", "红色"}, {"g", "绿色"}, {"b", "蓝色"}, {"tri", "线性"}, {"qsin", "四分之一正弦"},
+        {"exp", "指数"}, {"log", "对数"}, {"qua", "二次曲线"}, {"squ", "平方根"}, {"par", "抛物线"},
+        {"hqdn3d", "三维降噪 (HQDN3D)"}, {"nlmeans", "非局部均值降噪"}};
     const auto i=labels.find(option);return i==labels.end()?option:i->second;
 }
+namespace {
+using J=model::Json;
 FormField annotation(const char* key,const char* label) {FormField f;f.key=key;f.label=QString::fromUtf8(label);return f;}
 
 enum class ParameterSection { appearance, media, video, audio, processing, output, advanced, plugin };
@@ -145,13 +156,45 @@ void PropertyPanel::setContainerNumbers(const QList<qint64>& numbers) {container
 void PropertyPanel::clearContainerContext() {containerNumbers_.reset();updateValidation();}
 void PropertyPanel::setDefaultOutputDirectory(const QString& path) {defaultOutputDirectory_=path;rebuild();}
 void PropertyPanel::refresh() {rebuild();}
-void PropertyPanel::setPluginFields(const QString& id,const J& fields,bool editable) {pluginDefinitions_[id.toStdString()]={fields,editable};rebuild();}
+void PropertyPanel::setPluginFields(const QString& id,const J& fields,bool editable,bool crop) {pluginDefinitions_[id.toStdString()]={fields,editable,crop};rebuild();}
 model::PipelineNode* PropertyPanel::findNode(const QString& id) const {
     if(!graph_)return nullptr;
     const auto i=std::find_if(graph_->nodes.begin(),graph_->nodes.end(),[&](const auto& n){return n.id==id.toStdString();});return i==graph_->nodes.end()?nullptr:&*i;
 }
 std::vector<model::PipelineNode*> PropertyPanel::selectedNodes() const {
     std::vector<model::PipelineNode*> nodes; for(const auto& id:selectedIds_)if(auto* n=findNode(id))nodes.push_back(n);return nodes;
+}
+bool PropertyPanel::applyCrop(int revision, const QString& path, QRect area) {
+    if (revision != generation_ || path != sourcePath_ || selectedIds_.size() != 1 || area.isEmpty() ||
+        area.left() < 0 || area.top() < 0 || area.right() >= sourceMetadata_.width.value_or(100000) ||
+        area.bottom() >= sourceMetadata_.height.value_or(100000)) return false;
+    auto* node = findNode(selectedIds_.first());
+    if (!node) return false;
+    using Type = model::PipelineStepType;
+    const J patch{{"crop_x",area.x()}, {"crop_y",area.y()}, {"crop_w",area.width()}, {"crop_h",area.height()}};
+    auto next = node->params;
+    if (node->type == Type::plugin) {
+        const auto found = pluginDefinitions_.find(node->id);
+        if (found == pluginDefinitions_.end() || !found->second.editable || !found->second.crop ||
+            !next.contains("values") || !next["values"].is_object()) return false;
+        const auto fields = NodeFormSchema::pluginFields(found->second.fields);
+        for (const auto& [key, value] : patch.items()) {
+            const auto field = std::find_if(fields.begin(), fields.end(), [&](const auto& f) { return f.key == "values/" + key; });
+            if (field == fields.end() || !NodeFormSchema::validate(*field,value).isEmpty()) return false;
+        }
+        next["values"].update(patch);
+    } else {
+        if (node->type != Type::videoCrop && node->type != Type::imageCrop && node->type != Type::mediaCrop) return false;
+        next.update(patch);
+        if (node->type == Type::videoCrop) { next["crop_mode"] = "keep"; next["regions"] = J::array(); next["frame_number"] = 0; }
+    }
+    const auto id = selectedIds_.first();
+    emit parametersAboutToChange();
+    if (revision != generation_ || !(node = findNode(id))) return false;
+    node->params = std::move(next);
+    emit parametersChanged({id});
+    QTimer::singleShot(0, this, [this] { rebuild(); });
+    return true;
 }
 void PropertyPanel::addNodeHeader(const std::vector<model::PipelineNode*>& nodes) {
     const auto* descriptor=model::NodeCatalog::find(nodes.front()->type);
@@ -221,6 +264,27 @@ void PropertyPanel::rebuild() {
         status_->setText(QStringLiteral("只读 · 原始数据已保留"));
         for(const auto* n:nodes){auto* raw=new QLabel(QString::fromStdString(n->toJson().dump(2)),body_);raw->setObjectName("unknown_raw_json");raw->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);raw->setTextFormat(Qt::PlainText);raw->setWordWrap(true);raw->setTextInteractionFlags(Qt::TextSelectableByMouse|Qt::TextSelectableByKeyboard);form_->addRow(raw);}
         rebuilding_=false;return;
+    }
+    const auto& first = *nodes.front();
+    const auto plugin = pluginDefinitions_.find(first.id);
+    using Type = model::PipelineStepType;
+    const bool crop = first.type == Type::imageCrop || first.type == Type::videoCrop ||
+        (first.type == Type::mediaCrop && first.mediaKind()) || (first.type == Type::plugin &&
+        plugin != pluginDefinitions_.end() && plugin->second.editable && plugin->second.crop);
+    if (nodes.size() == 1 && crop) {
+        auto* select = new QPushButton(tr("框选区域"), body_);
+        select->setObjectName("crop_select");
+        select->setProperty("role", "primary");
+        form_->addRow(select);
+        connect(select, &QPushButton::clicked, this, [this] {
+            const auto current = selectedNodes();
+            if (current.size() != 1) return;
+            const auto& params = current.front()->params;
+            const auto& values = current.front()->type == Type::plugin && params.contains("values") ? params.at("values") : params;
+            const auto read = [&](const char* key) { return values.contains(key) && values[key].is_number_integer() ? values[key].get<int>() : 0; };
+            emit cropRequested(sourcePath_, QSize(sourceMetadata_.width.value_or(0), sourceMetadata_.height.value_or(0)),
+                               QRect(read("crop_x"), read("crop_y"), read("crop_w"), read("crop_h")));
+        });
     }
     auto fieldsFor=[this](const model::PipelineNode& node) {
         auto fields=NodeFormSchema::fields(node,sourceMetadata_);
