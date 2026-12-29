@@ -1,11 +1,12 @@
+#include "wrapping_checkbox.h"
 #include "plugin_theme.h"
 #include "property_panel.h"
 #include "combo_row.h"
 #include "material_switch.h"
+#include "maintenance_settings.h"
 #include "extension_settings.h"
 #include "credential_store.h"
 #include "general_settings.h"
-#include "settings_search.h"
 #include "icons.h"
 #include "plugins/manifest_validation.h"
 
@@ -14,10 +15,13 @@
 #include <QtConcurrent/QtConcurrentRun>
 #include <QBuffer>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QContextMenuEvent>
 #include <QImageReader>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QKeyEvent>
+#include "motion.h"
 #include <QPainter>
 #include <QProgressBar>
 #include <QScrollBar>
@@ -28,6 +32,7 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDynamicPropertyChangeEvent>
+#include <QDateTime>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -58,6 +63,7 @@
 #include <QElapsedTimer>
 #include <QSaveFile>
 #include <QScrollArea>
+#include <QStackedWidget>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QStandardPaths>
@@ -856,6 +862,33 @@ struct ExtensionService::State {
     QStringList pendingPaths;
     qint64 pinnedTotal = 0;
     QMap<QString, QString> repositoryIdentities;
+    QStringList diagnostics;
+    void logRequest(const QString& message, bool error = false) {
+        const auto safe = sanitizedLogMessage(message);
+        const auto line = QDateTime::currentDateTime().toString(Qt::ISODateWithMs) + QStringLiteral(" · ") + safe;
+        diagnostics << line;
+        while (diagnostics.size() > 200) diagnostics.removeFirst();
+        recordApplicationLog(safe, QStringLiteral("plugins"), error ? QStringLiteral("error") : QStringLiteral("info"));
+        emit owner->requestLogged(line);
+    }
+    static QString connectionError(QNetworkReply::NetworkError error) {
+        switch (error) {
+        case QNetworkReply::HostNotFoundError: return QStringLiteral("DNS lookup failed");
+        case QNetworkReply::ConnectionRefusedError: return QStringLiteral("Connection refused");
+        case QNetworkReply::TimeoutError: return QStringLiteral("Connection timed out");
+        case QNetworkReply::SslHandshakeFailedError: return QStringLiteral("TLS handshake failed");
+        case QNetworkReply::ProxyConnectionRefusedError: return QStringLiteral("Proxy connection refused");
+        case QNetworkReply::ProxyConnectionClosedError: return QStringLiteral("Proxy connection closed");
+        case QNetworkReply::ProxyNotFoundError: return QStringLiteral("Proxy host not found");
+        case QNetworkReply::ProxyTimeoutError: return QStringLiteral("Proxy timed out");
+        case QNetworkReply::ProxyAuthenticationRequiredError: return QStringLiteral("Proxy authentication required");
+        case QNetworkReply::AuthenticationRequiredError: return QStringLiteral("Server authentication required");
+        case QNetworkReply::RemoteHostClosedError: return QStringLiteral("Remote host closed connection");
+        case QNetworkReply::OperationCanceledError: return QStringLiteral("Request cancelled");
+        case QNetworkReply::NoError: return QStringLiteral("None");
+        default: return QStringLiteral("Network error %1").arg(int(error));
+        }
+    }
 
     State(ExtensionService* q, QString path, Limits l, QNetworkAccessManager* network)
         : owner(q), root(std::move(path)), limits(l), manager(network ? network : new QNetworkAccessManager(q)) {
@@ -864,7 +897,7 @@ struct ExtensionService::State {
         if (!network) manager->setProxyFactory(new SystemProxyFactory);
 #endif
         timer.setSingleShot(true);
-        QObject::connect(&timer, &QTimer::timeout, owner, [this] { finish(false, QStringLiteral("插件源请求超时。")); });
+        QObject::connect(&timer, &QTimer::timeout, owner, [this] { logRequest(QStringLiteral("Request timeout after %1 ms").arg(limits.requestTimeoutMs), true); finish(false, QStringLiteral("插件源请求超时，请检查代理、DNS 和防火墙。可在请求日志查看详情。")); });
     }
     ~State() { stopReply(); token.fill(QChar::Null); }
     void stopReply() {
@@ -877,6 +910,7 @@ struct ExtensionService::State {
     }
     void finish(bool ok, const QString& text) {
         if (!active) return;
+        logRequest((ok ? QStringLiteral("Operation completed · ") : QStringLiteral("Operation failed · ")) + text, !ok);
         active = false; ++generation; stopReply(); token.fill(QChar::Null); token.clear();
         downloaded.clear(); pinned = {}; pendingPaths.clear(); checksums.clear(); assets.clear();
         emit owner->busyChanged(false); emit owner->operationFinished(ok, text);
@@ -888,6 +922,19 @@ struct ExtensionService::State {
         require(manager, QStringLiteral("网络服务已关闭。"));
         if (!elapsed) { elapsed = std::make_shared<QElapsedTimer>(); elapsed->start(); }
         const auto left = limits.requestTimeoutMs - elapsed->elapsed(); require(left > 0, QStringLiteral("插件源请求超时。"));
+        QStringList proxyRoutes;
+#ifndef QT_NO_NETWORKPROXY
+        const auto proxies = manager->proxyFactory() ? manager->proxyFactory()->queryProxy(QNetworkProxyQuery(initial)) : QList<QNetworkProxy>{manager->proxy()};
+        for (const auto& proxy : proxies) {
+            const auto type = proxy.type();
+            if (type == QNetworkProxy::NoProxy) proxyRoutes << QStringLiteral("direct");
+            else if (type == QNetworkProxy::DefaultProxy) proxyRoutes << QStringLiteral("application-default");
+            else proxyRoutes << QStringLiteral("%1 %2 port=%3").arg(type == QNetworkProxy::Socks5Proxy ? QStringLiteral("SOCKS5") : QStringLiteral("HTTP"), proxy.hostName()).arg(proxy.port());
+        }
+#endif
+        logRequest(QStringLiteral("GET host=%1 resource=%2 auth=%3 proxy_candidates=%4 timeout_ms=%5 redirect=%6")
+            .arg(initial.host(), initial.path().left(300), credential.isEmpty() ? QStringLiteral("none") : QStringLiteral("present"),
+                proxyRoutes.isEmpty() ? QStringLiteral("system-default") : proxyRoutes.join(QStringLiteral(" / "))).arg(left).arg(redirects));
         QNetworkRequest req(initial);
         req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
         req.setAttribute(QNetworkRequest::CacheSaveControlAttribute, false);
@@ -929,19 +976,37 @@ struct ExtensionService::State {
                 const auto status = current->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
                 const auto target = current->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl();
                 const auto networkError = current->error();
+                auto detail = QStringLiteral("Response host=%1 resource=%2 HTTP=%3 network=%4 elapsed_ms=%5 bytes=%6")
+                    .arg(initial.host(), initial.path().left(300)).arg(status).arg(connectionError(networkError)).arg(elapsed->elapsed()).arg(bytes->size());
+                for (const auto* header : {"X-RateLimit-Remaining", "X-RateLimit-Reset", "Retry-After"}) {
+                    bool numeric = false;
+                    const auto value = current->rawHeader(header).toLongLong(&numeric);
+                    if (numeric) detail += QStringLiteral(" %1=%2").arg(QString::fromLatin1(header)).arg(value);
+                }
+                logRequest(detail, status >= 400 || (networkError != QNetworkReply::NoError && !status));
                 bool declared = false; const auto length = current->header(QNetworkRequest::ContentLengthHeader).toLongLong(&declared);
                 QObject::disconnect(current, nullptr, owner, nullptr); timer.stop(); reply.clear(); current->deleteLater();
                 if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
                     require(credential.isEmpty() && redirects < 3 && !target.isEmpty(), QStringLiteral("拒绝凭据重定向或过多重定向。"));
                     request(initial.resolved(target), maximum, {}, accept, std::move(callback), redirects + 1, elapsed); return;
                 }
-                require(status != 0 && (networkError == QNetworkReply::NoError || status >= 400), QStringLiteral("插件源网络请求失败。"));
+                require(status != 0 && (networkError == QNetworkReply::NoError || status >= 400),
+                    QStringLiteral("插件源网络请求失败：%1（错误码 %2）。请查看请求日志，检查代理、DNS 或 TLS 证书。 / Source connection failed: %1 (%2). See request logs.").arg(connectionError(networkError)).arg(int(networkError)));
                 if (status == 200 && declared) require(length == bytes->size(), QStringLiteral("插件源响应不完整。"));
                 callback(Response{status, *bytes});
             } catch (const std::exception& e) { finish(false, errorText(e)); }
         });
     }
-    void ok(const Response& r) { require(r.status == 200, QStringLiteral("插件源返回 HTTP %1；私有仓库需要用户的 Contents: Read token。").arg(r.status)); }
+    void ok(const Response& r) {
+        if (r.status == 200) return;
+        const auto reason = r.status == 401 ? QStringLiteral("认证失败，请检查软件源凭据。 / Authentication failed.") :
+            r.status == 403 ? QStringLiteral("权限不足或访问受限，请检查仓库权限与 API 限流信息。 / Access denied or rate limited.") :
+            r.status == 404 ? QStringLiteral("文件、分支或仓库不存在，也可能为未授权的私有仓库。 / Resource missing or private repository requires authentication.") :
+            r.status == 407 ? QStringLiteral("代理服务器要求认证。 / Proxy authentication required.") :
+            r.status == 429 ? QStringLiteral("请求过于频繁，请稍后重试。 / Too many requests.") :
+            r.status >= 500 ? QStringLiteral("软件源或代理服务器异常，请稍后重试。 / Source or proxy server error.") : QStringLiteral("请查看请求日志。 / See request logs.");
+        fail(QStringLiteral("插件源返回 HTTP %1。%2").arg(r.status).arg(reason));
+    }
     void prepareToken(const RepositorySource& source, std::function<void()> continuation) {
         if (!source.isGithub()) { token.clear(); continuation(); return; }
         struct Result { QString value; QString error; };
@@ -950,8 +1015,14 @@ struct ExtensionService::State {
         QObject::connect(watcher, &QFutureWatcher<Result>::finished, owner, [this, watcher, gen, continuation = std::move(continuation)]() mutable {
             auto result = watcher->result(); watcher->deleteLater();
             if (!active || gen != generation) { result.value.fill(QChar::Null); return; }
-            try { require(result.error.isEmpty(), result.error); token = std::move(result.value); continuation(); }
-            catch (const std::exception& e) { finish(false, errorText(e)); }
+            try {
+                if (!result.error.isEmpty()) {
+                    result.value.fill(QChar::Null);
+                    logRequest(QStringLiteral("System sign-in storage is unavailable. Trying public GitHub access. Unlock the system keyring for private repositories."));
+                    token.clear();
+                } else token = std::move(result.value);
+                continuation();
+            } catch (const std::exception& e) { finish(false, errorText(e)); }
         });
         watcher->setFuture(QtConcurrent::run([source] {
             try { return Result{tokenFor(source), {}}; }
@@ -970,14 +1041,12 @@ struct ExtensionService::State {
             // Raw GitHub can cache a miss. Retry this exact path and ref through
             // the contents API. Authenticated requests always start on the API.
             if (response.status == 404 && source.isGithub() && !useApi) {
+                logRequest(QStringLiteral("Raw endpoint returned HTTP 404. Retrying the same resource through the GitHub Contents API."));
                 document(source, file, receive, true);
                 return;
             }
             try {
-                require(response.status != 404, source.isGithub()
-                    ? QStringLiteral("HTTP 404，未找到文件。请核对仓库、分支 %1 和私有仓库读取权限。").arg(source.ref)
-                    : QStringLiteral("HTTP 404，未找到文件。请核对软件源地址。"));
-                require(response.status == 200, QStringLiteral("HTTP %1，无法读取软件源。").arg(response.status));
+                ok(response);
                 receive(response.bytes);
             } catch (const Json::parse_error&) {
                 finish(false, file + QStringLiteral(" · 响应不是有效的 JSON。"));
@@ -1167,6 +1236,7 @@ ExtensionService::ExtensionService(QString root, Limits limits, QObject* parent,
 ExtensionService::~ExtensionService() = default;
 bool ExtensionService::busy() const { return state_->active; }
 QString ExtensionService::installedRoot() const { return state_->root; }
+QStringList ExtensionService::requestDiagnostics() const { return state_->diagnostics; }
 void ExtensionService::loadSource(const RepositorySource& source) {
     if (!state_->begin()) return;
     try { state_->load(source); } catch (const std::exception& e) { state_->finish(false, errorText(e)); }
@@ -1259,7 +1329,7 @@ void configureInstalled(QWidget* parent, const QString& root, const InstalledPlu
     for (const auto& entry : fields) {
         const auto field = entry.toObject(); const auto key = field.value(QStringLiteral("key")).toString(); const auto type = field.value(QStringLiteral("type")).toString();
         const auto value = details.settings.value(key); QWidget* control = nullptr;
-        if (type == QStringLiteral("boolean")) { auto* box = new QCheckBox(content); box->setChecked(value.toBool()); control = box; }
+        if (type == QStringLiteral("boolean")) { auto* box = new theme::WrappingCheckBox(content); box->setChecked(value.toBool()); control = box; }
         else if (type == QStringLiteral("select")) {
             auto* menu = new QComboBox(content);
             for (const auto& option : field.value("options").toArray()) {
@@ -1279,7 +1349,7 @@ void configureInstalled(QWidget* parent, const QString& root, const InstalledPlu
     error->setProperty("role", "error");
     const auto nodes = details.manifest.value(QStringLiteral("Node_info")).toArray();
     for (const auto& entry : nodes) {
-        const auto node = entry.toObject(); const auto id = node.value(QStringLiteral("id")).toString(); auto* box = new QCheckBox(content);
+        const auto node = entry.toObject(); const auto id = node.value(QStringLiteral("id")).toString(); auto* box = new theme::WrappingCheckBox(content);
         box->setObjectName(QStringLiteral("extensionPluginNode_") + id); box->setChecked(!details.disabledNodes.contains(id));
         auto* label = new QLabel(localizedPluginText(node, "name") + QStringLiteral(" · ") + id, content); label->setTextFormat(Qt::PlainText); label->setWordWrap(true); form->addRow(label, box);
         QObject::connect(box, &QCheckBox::toggled, &dialog, [&, box, id](bool enabled) {
@@ -1318,372 +1388,44 @@ void configureInstalled(QWidget* parent, const QString& root, const InstalledPlu
 
 #include "extension_browser.inc"
 
-class ExtensionPanel final : public QWidget {
-public:
-    explicit ExtensionPanel(QWidget* parent, std::function<void(const QString&)> changed = {})
-        : QWidget(parent), changed_(std::move(changed)) {
-        setObjectName(QStringLiteral("extensionSettingsPanel"));
-        setProperty(general_settings::searchKeywordsProperty, settingsPanelKeywords(objectName()));
-        auto* outer = new QVBoxLayout(this);
-        outer->setContentsMargins(0, 0, 0, 0);
-        auto* body = new QFrame(this);
-        auto* layout = new QVBoxLayout(body);
-        layout->setSpacing(12);
-        auto* heading = new QLabel(QStringLiteral("插件"), body);
-        layout->addWidget(heading);
-        // Scrolling belongs to the settings page, including keyboard navigation.
-        outer->addWidget(body);
-        body->setProperty("role", QStringLiteral("surface"));
-        heading->setObjectName(QStringLiteral("panel_heading"));
-        layout->setContentsMargins(20, 20, 20, 20);
-        status_ = new QLabel(body); status_->setWordWrap(true); status_->setTextFormat(Qt::PlainText); status_->setObjectName(QStringLiteral("extensionStatus")); layout->addWidget(status_);
-        setLocalizedText(status_, QStringLiteral("选择来源后手动读取索引，或从本地导入插件包。安装和启用均不代表宿主已执行插件。"));
-        auto* market = new QGroupBox(QStringLiteral("插件市场"), body); auto* marketLayout = new QVBoxLayout(market); layout->addWidget(market);
-        status_->setProperty("role", "muted");
-        sources_ = new QComboBox(market);
-        sources_->setObjectName(QStringLiteral("extensionSource"));
-        sources_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        sources_->setMinimumContentsLength(16);
-        sources_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        marketLayout->addLayout(theme::comboRow(sources_, QStringLiteral("软件源")));
-        auto* sourceRow = new QHBoxLayout;
-        add_ = new QPushButton(QStringLiteral("添加源…"), market); add_->setObjectName(QStringLiteral("extensionAddSource")); sourceRow->addWidget(add_);
-        removeSource_ = new QPushButton(QStringLiteral("删除源"), market); removeSource_->setObjectName(QStringLiteral("extensionRemoveSource")); sourceRow->addWidget(removeSource_); marketLayout->addLayout(sourceRow);
-        auto* actions = new QGridLayout;
-        load_ = new QPushButton(QStringLiteral("读取所选源索引"), market); load_->setObjectName(QStringLiteral("extensionLoadSource")); actions->addWidget(load_, 0, 0);
-        credential_ = new QPushButton(QStringLiteral("GitHub token…"), market); credential_->setObjectName(QStringLiteral("extensionRepoToken")); actions->addWidget(credential_, 0, 1);
-        resetWarning_ = new QPushButton(QStringLiteral("恢复添加源警告"), market); resetWarning_->setObjectName(QStringLiteral("extensionResetWarning")); actions->addWidget(resetWarning_, 1, 0);
-        cancel_ = new QPushButton(QStringLiteral("取消请求"), market); cancel_->setObjectName(QStringLiteral("extensionCancelRequest")); cancel_->setEnabled(false); actions->addWidget(cancel_, 1, 1); marketLayout->addLayout(actions);
-        auto* note = new QLabel(QStringLiteral("仅在点击读取或安装时访问网络。默认源不能删除；安装不代表发布者签名可信，新包默认禁用。"), market); note->setTextFormat(Qt::PlainText); note->setWordWrap(true); marketLayout->addWidget(note);
-        modules_ = table(market, QStringLiteral("extensionMarketModules"), {QStringLiteral("插件"), QStringLiteral("版本"), QStringLiteral("说明")}); marketLayout->addWidget(modules_);
-        install_ = new QPushButton(QStringLiteral("安装所选插件…"), market); install_->setObjectName(QStringLiteral("extensionInstallModule")); install_->setEnabled(false); marketLayout->addWidget(install_);
-        install_->setProperty(general_settings::translationDataProperty, true);
-        auto* installedGroup = new QGroupBox(QStringLiteral("已安装插件"), body); auto* installedLayout = new QVBoxLayout(installedGroup); layout->addWidget(installedGroup);
-        auto* rootRow = new QHBoxLayout;
-        root_ = new QLineEdit(installedGroup);
-        root_->setObjectName(QStringLiteral("extensionInstalledRoot"));
-        root_->setAccessibleName(QStringLiteral("插件安装目录"));
-        root_->setReadOnly(true);
-        root_->setText(configuredRoot());
-        rootRow->addWidget(root_, 1);
-        chooseRoot_ = new QPushButton(QStringLiteral("安装目录…"), installedGroup); chooseRoot_->setObjectName(QStringLiteral("extensionChooseRoot")); rootRow->addWidget(chooseRoot_); installedLayout->addLayout(rootRow);
-        installed_ = table(installedGroup, QStringLiteral("extensionInstalledPlugins"), {QStringLiteral("插件"), QStringLiteral("版本"), QStringLiteral("状态")}); installedLayout->addWidget(installed_);
-        auto* installedActions = new QGridLayout;
-        importPlugin_ = new QPushButton(QStringLiteral("导入 .fppplugin…"), installedGroup); importPlugin_->setObjectName(QStringLiteral("extensionImportPlugin")); installedActions->addWidget(importPlugin_, 0, 0);
-        togglePlugin_ = new QPushButton(QStringLiteral("启用 / 禁用…"), installedGroup); togglePlugin_->setObjectName(QStringLiteral("extensionTogglePlugin")); installedActions->addWidget(togglePlugin_, 0, 1);
-        deletePlugin_ = new QPushButton(QStringLiteral("删除插件…"), installedGroup); deletePlugin_->setObjectName(QStringLiteral("extensionDeletePlugin")); installedActions->addWidget(deletePlugin_, 1, 0);
-        auto* refresh = new QPushButton(QStringLiteral("刷新目录"), installedGroup); refresh->setObjectName(QStringLiteral("extensionRefreshInstalled")); installedActions->addWidget(refresh, 1, 1);
-        rollback_ = new QPushButton(QStringLiteral("回退上一版本…"), installedGroup); rollback_->setObjectName(QStringLiteral("extensionRollbackPlugin")); installedActions->addWidget(rollback_, 2, 0);
-        configure_ = new QPushButton(QStringLiteral("插件设置与节点…"), installedGroup); configure_->setObjectName(QStringLiteral("extensionConfigurePlugin")); installedActions->addWidget(configure_, 2, 1); installedLayout->addLayout(installedActions);
-        auto* skillGroup = new QGroupBox(QStringLiteral("AI 技能包"), body); auto* skillLayout = new QVBoxLayout(skillGroup); layout->addWidget(skillGroup);
-        auto* skillNote = new QLabel(QStringLiteral("JSON / Markdown / ZIP 中的技能仅为文本；导入默认禁用。启用后正文会随聊天发送给 AI 服务，不增加工具权限。单项 32 KiB，最多 128 项，总正文 128 KiB。"), skillGroup); skillNote->setWordWrap(true); skillNote->setTextFormat(Qt::PlainText); skillLayout->addWidget(skillNote);
-        skills_ = table(skillGroup, QStringLiteral("extensionAgentSkills"), {QStringLiteral("技能"), QStringLiteral("字节"), QStringLiteral("状态")}); skillLayout->addWidget(skills_);
-        auto* skillActions = new QGridLayout;
-        auto* importSkill = new QPushButton(QStringLiteral("导入技能包…"), skillGroup); importSkill->setObjectName(QStringLiteral("extensionImportSkills")); skillActions->addWidget(importSkill, 0, 0);
-        auto* toggleSkill = new QPushButton(QStringLiteral("启用 / 禁用技能…"), skillGroup); toggleSkill->setObjectName(QStringLiteral("extensionToggleSkill")); skillActions->addWidget(toggleSkill, 0, 1);
-        auto* removeSkill = new QPushButton(QStringLiteral("删除技能…"), skillGroup); removeSkill->setObjectName(QStringLiteral("extensionDeleteSkill")); skillActions->addWidget(removeSkill, 1, 0); skillLayout->addLayout(skillActions);
-        layout->addStretch();
-        resetService();
-        connect(installed_, &QTableWidget::itemSelectionChanged, this, [this] { updateInstalledActions(); });
-        const auto updateSkillActions = [this, toggleSkill, removeSkill] {
-            const bool selected = !skills_->selectedItems().isEmpty();
-            toggleSkill->setEnabled(selected);
-            removeSkill->setEnabled(selected);
-        };
-        connect(skills_, &QTableWidget::itemSelectionChanged, this, updateSkillActions);
-        updateSkillActions();
-        connect(add_, &QPushButton::clicked, this, [this] { guard([&] { addSource(); }); });
-        connect(removeSource_, &QPushButton::clicked, this, [this] { guard([&] {
-            const auto source = selectedSource();
-            require(!source.isDefault(), QStringLiteral("不能删除默认源。"));
-            auto next = prefs_;
-            next.sources.removeOne(source);
-            next.names.remove(source.key());
-            next.unchecked.remove(source.key());
-            QSettings settings;
-            require(loadMarketPreferences(settings) == prefs_, QStringLiteral("软件源已更改，请刷新后重试。"));
-            saveMarketPreferences(settings, next);
-            prefs_ = std::move(next);
-            modules_->setRowCount(0); modulesData_ = {}; refreshSources();
-        }); });
-        connect(sources_, &QComboBox::currentIndexChanged, this, [this] { modules_->setRowCount(0); modulesData_ = {}; catalogSource_.reset(); install_->setEnabled(false); updateSourceActions(); });
-        connect(load_, &QPushButton::clicked, this, [this] { guard([&] {
-            catalogSource_ = selectedSource();
-            modules_->setRowCount(0);
-            modulesData_ = {};
-            setLocalizedText(status_, QStringLiteral("正在读取所选源索引…"));
-            service_->loadSource(*catalogSource_);
-        }); });
-        connect(credential_, &QPushButton::clicked, this, [this] { guard([&] { editCredential(); }); });
-        connect(resetWarning_, &QPushButton::clicked, this, [this] { guard([&] { auto next = prefs_; next.hideSourceWarning = false; QSettings settings; require(loadMarketPreferences(settings) == prefs_, QStringLiteral("软件源已更改，请刷新后重试。")); saveMarketPreferences(settings, next); prefs_ = next; status_->setText(QStringLiteral("下次添加源时将再次显示警告。")); }); });
-        connect(cancel_, &QPushButton::clicked, this, [this] { service_->cancel(); });
-        connect(modules_, &QTableWidget::itemSelectionChanged, this, [this] { updateInstallAction(); });
-        connect(install_, &QPushButton::clicked, this, [this] { guard([&] {
-            const auto row = modules_->currentRow(); require(catalogSource_.has_value() && row >= 0 && row < modulesData_.size(), QStringLiteral("请先读取索引并选择插件。")); const auto module = modulesData_[row].toObject();
-            if (confirm(QStringLiteral("安装插件"), QStringLiteral("将下载并校验 %1 %2。包将默认禁用，启用前需单独确认权限。来源和 SHA-256 不能替代发布者签名。继续？").arg(module.value(QStringLiteral("name")).toString(), module.value(QStringLiteral("version")).toString()))) service_->installModule(*catalogSource_, module);
-        }); });
-        connect(chooseRoot_, &QPushButton::clicked, this, [this] { guard([&] {
-            const auto path = QFileDialog::getExistingDirectory(this, QStringLiteral("选择插件安装根"), root_->text()); if (path.isEmpty()) return;
-            rootPath(path, false); QSettings settings; const bool hadRoot = settings.contains(QStringLiteral("plugins/root")); const auto previousRoot = settings.value(QStringLiteral("plugins/root"));
-            settings.setValue(QStringLiteral("plugins/root"), path); settings.sync();
-            if (settings.status() != QSettings::NoError) {
-                if (hadRoot) settings.setValue(QStringLiteral("plugins/root"), previousRoot); else settings.remove(QStringLiteral("plugins/root"));
-                settings.sync(); notifyChanged(); fail(QStringLiteral("无法保存安装目录。"));
-            }
-            root_->setText(path); resetService(); notifyChanged(); refreshInstalled();
-        }); });
-        connect(importPlugin_, &QPushButton::clicked, this, [this] { guard([&] {
-            const auto path = QFileDialog::getOpenFileName(this, QStringLiteral("导入插件包"), {}, QStringLiteral("插件包 (*.fppplugin)")); if (path.isEmpty()) return;
-            const auto bytes = readFile(pathFs(path), packageLimit); const auto package = inspectPluginPackage(bytes);
-            auto permissions = package.requestedPermissions.join('\n'); if (permissions.isEmpty()) permissions = QStringLiteral("无额外权限");
-            if (!confirm(QStringLiteral("导入插件"), QStringLiteral("%1\n声明权限：\n%2\n\n此包将默认禁用。继续导入？").arg(package.manifest.value(QStringLiteral("Basic_info")).toObject().value(QStringLiteral("Name")).toString(), permissions))) return;
-            if (!confirmPlatform(this, package.manifest)) return;
-            const auto id = commitPackage(root_->text(), package, true); status_->setText(QStringLiteral("已安装 %1，默认禁用。").arg(id)); notifyChanged(true); refreshInstalled();
-        }); });
-        connect(togglePlugin_, &QPushButton::clicked, this, [this] { guard([&] {
-            const auto plugin = selectedPlugin();
-            if (!plugin.enabled && !confirm(QStringLiteral("启用插件"), QStringLiteral("启用 %1 后，主机可以加载其主题或运行包内的 WASM 模块。\n请明确授权以下权限：\n%2").arg(plugin.name, plugin.requestedPermissions.isEmpty() ? QStringLiteral("无额外权限") : plugin.requestedPermissions.join('\n')))) return;
-            setPluginEnabled(root_->text(), plugin.id, !plugin.enabled, plugin.enabled ? QStringList{} : plugin.requestedPermissions); notifyChanged(true); refreshInstalled();
-        }); });
-        connect(deletePlugin_, &QPushButton::clicked, this, [this] { guard([&] {
-            const auto plugin = selectedPlugin(); if (!confirm(QStringLiteral("删除插件"), QStringLiteral("删除 %1 的当前和上一版本？").arg(plugin.name))) return; removePlugin(root_->text(), plugin.id); notifyChanged(true); refreshInstalled();
-        }); });
-        connect(refresh, &QPushButton::clicked, this, [this] { guard([&] {
-            syncDirectory();
-            notifyChanged();
-            refreshInstalled();
-            if (rootSaveWarning_.isEmpty()) setLocalizedText(status_, installedData_.isEmpty()
-                ? QStringLiteral("当前目录没有已安装插件，可从本地导入插件包。")
-                : QStringLiteral("已刷新安装目录。启用状态来自本机注册表，宿主执行能力需另行验证。"));
-        }); });
-        connect(rollback_, &QPushButton::clicked, this, [this] { guard([&] {
-            const auto plugin = selectedPlugin(); if (!confirm(QStringLiteral("回退插件"), QStringLiteral("恢复 %1 的上一版本并禁用它及依赖插件；重新启用前需再次检查权限。继续？").arg(plugin.name))) return;
-            rollbackPlugin(root_->text(), plugin.id); notifyChanged(true); refreshInstalled();
-        }); });
-        connect(configure_, &QPushButton::clicked, this, [this] { guard([&] { configurePlugin(); }); });
-        connect(importSkill, &QPushButton::clicked, this, [this] { guard([&] {
-            const auto path = QFileDialog::getOpenFileName(this, QStringLiteral("导入技能包"), {}, QStringLiteral("技能包 (*.json *.md *.zip)")); if (path.isEmpty()) return;
-            const auto imported = parseSkillImport(readFile(pathFs(path), skillImportLimit), path);
-            QString preview; for (const auto& skill : imported) preview += skill.name + QStringLiteral(" · ") + QString::number(skill.content.toUtf8().size()) + QStringLiteral(" B\n") + skill.content + QStringLiteral("\n\n");
-            QDialog dialog(this); dialog.setWindowTitle(QStringLiteral("技能导入预览")); auto* box = new QVBoxLayout(&dialog);
-            box->setContentsMargins(20, 20, 20, 16);
-            box->setSpacing(12);
-            auto* text = new QLabel(QStringLiteral("已存在 ID 保留原技能；新技能默认禁用。启用后正文发送给 AI 服务。"), &dialog); text->setWordWrap(true); box->addWidget(text);
-            auto* body = new QPlainTextEdit(preview, &dialog); body->setReadOnly(true); box->addWidget(body);
-            auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog); box->addWidget(buttons); connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept); connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject); dialog.resize(640, 480);
-            buttons->button(QDialogButtonBox::Ok)->setProperty("role", "primary");
-            if (dialog.exec() != QDialog::Accepted) return;
-            QSettings settings; const auto added = importAgentSkills(settings, imported); refreshSkills(); status_->setText(QStringLiteral("已导入 %1 项技能，新项默认禁用。").arg(added));
-        }); });
-        connect(toggleSkill, &QPushButton::clicked, this, [this] { guard([&] {
-            const auto skill = selectedSkill(); if (!skill.enabled && !confirm(QStringLiteral("启用 AI 技能"), QStringLiteral("将把 %1 的正文随聊天发送给所选 AI 服务。确认启用？").arg(skill.name))) return;
-            QSettings settings; setAgentSkillEnabled(settings, skill.id, !skill.enabled); refreshSkills();
-        }); });
-        connect(removeSkill, &QPushButton::clicked, this, [this] { guard([&] { const auto skill = selectedSkill(); if (!confirm(QStringLiteral("删除技能"), QStringLiteral("删除 %1？").arg(skill.name))) return; QSettings settings; removeAgentSkill(settings, skill.id); refreshSkills(); }); });
-        guard([&] { QSettings settings; prefs_ = loadMarketPreferences(settings); preferencesLoaded_ = true; refreshSources(); });
-        guard([&] { refreshInstalled(); }); guard([&] { refreshSkills(); });
-        updateSourceActions();
-    }
-protected:
-    void showEvent(QShowEvent* event) override {
-        QWidget::showEvent(event);
-        if (!service_->busy()) {
-            guard([this] {
-                QSettings settings;
-                preferencesLoaded_ = false;
-                const auto latest = loadMarketPreferences(settings);
-                preferencesLoaded_ = true;
-                if (prefs_ != latest || !sources_->count()) { prefs_ = latest; refreshSources(); }
-            });
-            guard([this] { syncDirectory(); refreshInstalled(); refreshSkills(); });
-        }
-    }
-    void changeEvent(QEvent* event) override {
-        QWidget::changeEvent(event);
-        if (event->type() == QEvent::LanguageChange && skills_) refreshTableText();
-    }
-private:
-    static QString configuredRoot() {
-        return QSettings().value(QStringLiteral("plugins/root"),
-            QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/plugins")).toString();
-    }
-    void syncDirectory() {
-        const auto path = configuredRoot();
-        if (root_->text() == path || service_->busy()) return;
-        root_->setText(path);
-        resetService();
-    }
-    void updateInstallAction() {
-        const int row = modules_->currentRow();
-        const bool selected = catalogSource_ && row >= 0 && row < modulesData_.size() && !modules_->selectedItems().isEmpty();
-        const auto status = selected ? moduleStatus(modulesData_.at(row).toObject(), installedData_) : ModuleStatus::Installable;
-        install_->setEnabled(selected && canInstall(status) && !service_->busy());
-        install_->setText(status == ModuleStatus::Installable ? localize(QStringLiteral("安装所选插件…")) : moduleStatusText(status));
-    }
-    void updateInstalledActions() {
-        const auto row = installed_->currentRow();
-        const bool selected = !service_->busy() && row >= 0 && row < installedData_.size()
-                              && !installed_->selectedItems().isEmpty();
-        for (auto* button : {togglePlugin_, deletePlugin_, rollback_, configure_}) button->setEnabled(selected);
-    }
-    void refreshTableText() {
-        updateInstallAction();
-        for (auto* table : {modules_, installed_, skills_}) {
-            const auto titles = table->property("sourceHeadings").toStringList();
-            for (int column = 0; column < titles.size(); ++column)
-                table->horizontalHeaderItem(column)->setText(localize(titles.at(column)));
-        }
-        for (auto* table : {installed_, skills_}) {
-            for (int row = 0; row < table->rowCount(); ++row) {
-                auto* item = table->item(row, 2);
-                if (!item) continue;
-                const bool enabled = table == installed_ ? installedData_.at(row).enabled : skillsData_.at(row).enabled;
-                item->setText(localize(enabled ? QStringLiteral("已启用") : QStringLiteral("已禁用")));
-                item->setToolTip(item->text());
-            }
-        }
-    }
-    template<class F> void guard(F&& action) { try { action(); } catch (const std::exception& e) { status_->setText(errorText(e)); } }
-    QTableWidget* table(QWidget* parent, const QString& name, const QStringList& titles) {
-        auto* result = new QTableWidget(0, titles.size(), parent); result->setObjectName(name); result->setHorizontalHeaderLabels(titles);
-        result->setProperty("sourceHeadings", titles);
-        result->setSelectionBehavior(QAbstractItemView::SelectRows); result->setSelectionMode(QAbstractItemView::SingleSelection); result->setEditTriggers(QAbstractItemView::NoEditTriggers);
-        result->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-        result->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-        result->verticalHeader()->hide(); result->setMinimumHeight(150); return result;
-    }
-    void cell(QTableWidget* table, int row, int column, const QString& text) { auto* item = new QTableWidgetItem(text); item->setToolTip(text); table->setItem(row, column, item); }
-    bool confirm(const QString& title, const QString& text) { QMessageBox dialog(QMessageBox::Question, title, text, QMessageBox::Yes | QMessageBox::Cancel, this); dialog.setTextFormat(Qt::PlainText); dialog.setDefaultButton(QMessageBox::Cancel); return dialog.exec() == QMessageBox::Yes; }
-    RepositorySource selectedSource() const { const auto i = sources_->currentIndex(); require(preferencesLoaded_ && i >= 0 && i < prefs_.sources.size(), QStringLiteral("市场偏好未读取或未选择仓库源。")); return prefs_.sources[i]; }
-    InstalledPlugin selectedPlugin() const { const auto i = installed_->currentRow(); require(i >= 0 && i < installedData_.size(), QStringLiteral("请选择已安装插件。")); return installedData_[i]; }
-    AgentSkill selectedSkill() const { const auto i = skills_->currentRow(); require(i >= 0 && i < skillsData_.size(), QStringLiteral("请选择技能。")); return skillsData_[i]; }
-    void refreshSources() { sources_->clear(); for (const auto& s : prefs_.sources) sources_->addItem(prefs_.names.value(s.key(), s.key()), s.key()); updateSourceActions(); }
-    void updateSourceActions() {
-        const bool enabled = preferencesLoaded_ && !service_->busy(); add_->setEnabled(enabled && prefs_.sources.size() < 32); load_->setEnabled(enabled && sources_->currentIndex() >= 0);
-        const auto index = sources_->currentIndex(); removeSource_->setEnabled(enabled && index >= 0 && !prefs_.sources[index].isDefault()); credential_->setEnabled(enabled && index >= 0 && prefs_.sources[index].isGithub()); resetWarning_->setEnabled(enabled);
-    }
-    void refreshInstalled() {
-        installedData_.clear();
-        installed_->setRowCount(0);
-        updateInstalledActions();
-        installedData_ = installedPlugins(root_->text());
-        installed_->setRowCount(installedData_.size());
-        for (qsizetype i = 0; i < installedData_.size(); ++i) {
-            const auto& plugin = installedData_.at(i);
-            cell(installed_, i, 0, plugin.name + QStringLiteral("\n") + plugin.id);
-            cell(installed_, i, 1, plugin.version);
-            cell(installed_, i, 2, {});
-        }
-        refreshTableText();
-    }
-    void refreshSkills() {
-        QSettings settings;
-        skills_->setRowCount(0);
-        skillsData_ = loadAgentSkills(settings);
-        skills_->setRowCount(skillsData_.size());
-        for (qsizetype i = 0; i < skillsData_.size(); ++i) {
-            const auto& skill = skillsData_.at(i);
-            cell(skills_, i, 0, skill.name + QStringLiteral("\n") + skill.id);
-            cell(skills_, i, 1, QString::number(skill.content.toUtf8().size()));
-            cell(skills_, i, 2, {});
-        }
-        refreshTableText();
-    }
-    void resetService() {
-        if (service_) { service_->cancel(); delete service_; }
-        service_ = new ExtensionService(root_->text(), this);
-        service_->confirmUnsupported = [this](const QJsonObject& m) { return confirmPlatform(this, m); };
-        connect(service_, &ExtensionService::operationFinished, this, [this](bool, const QString& message) { status_->setText(message + (rootSaveWarning_.isEmpty() ? QString{} : QStringLiteral("\n") + rootSaveWarning_)); });
-        connect(service_, &ExtensionService::busyChanged, this, [this](bool busy) {
-            setProperty("settingsPendingChanges", busy);
-            cancel_->setEnabled(busy); chooseRoot_->setEnabled(!busy); importPlugin_->setEnabled(!busy);
-            sources_->setEnabled(!busy);
-            updateInstallAction();
-            updateInstalledActions(); updateSourceActions();
-        });
-        connect(service_, &ExtensionService::catalogReady, this, [this](const QJsonObject&, const QJsonArray& modules) {
-            modulesData_ = modules; modules_->setRowCount(modules.size());
-            for (qsizetype i = 0; i < modules.size(); ++i) { const auto m = modules[i].toObject(); cell(modules_, i, 0, m.value(QStringLiteral("name")).toString() + QStringLiteral("\n") + m.value(QStringLiteral("id")).toString()); cell(modules_, i, 1, m.value(QStringLiteral("version")).toString()); cell(modules_, i, 2, m.value(QStringLiteral("summary")).toString()); }
-        });
-        connect(service_, &ExtensionService::installedRootChanged, this, [this](const QString&) { guard([&] { notifyChanged(true); refreshInstalled(); }); });
-    }
-    void notifyChanged(bool committedStoreChange = false) {
-        rootSaveWarning_ = publishExtensionChange(root_->text(), committedStoreChange, changed_);
-        if (!rootSaveWarning_.isEmpty()) status_->setText(rootSaveWarning_);
-    }
-    void addSource() {
-        require(preferencesLoaded_, QStringLiteral("市场偏好未读取，拒绝覆盖。"));
-        if (editMarketSource(this, prefs_)) refreshSources();
-    }
-    void configurePlugin() {
-        configureInstalled(this, root_->text(), selectedPlugin(), [this] { notifyChanged(true); });
-        refreshInstalled();
-    }
-    void editCredential() {
-        const auto source = selectedSource(); require(source.isGithub(), QStringLiteral("仅 GitHub 仓库支持 token。"));
-        QDialog dialog(this); dialog.setWindowTitle(QStringLiteral("GitHub 仓库凭据")); auto* form = new QFormLayout(&dialog);
-        form->setContentsMargins(20, 20, 20, 16);
-        form->setSpacing(12);
-        auto* label = new QLabel(QStringLiteral("仅使用你自己的 Contents: Read token。只存入系统凭据库，不随设置导出。留空保存会删除此仓库凭据。"), &dialog); label->setTextFormat(Qt::PlainText); label->setWordWrap(true); form->addRow(label);
-        auto* token = new QLineEdit(&dialog); token->setObjectName(QStringLiteral("extensionTokenInput")); token->setEchoMode(QLineEdit::Password); token->setMaxLength(4096); form->addRow(QStringLiteral("Token"), token);
-        auto* error = new QLabel(&dialog); error->setTextFormat(Qt::PlainText); error->setWordWrap(true); form->addRow(error);
-        error->setProperty("role", "error");
-        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog); form->addRow(buttons);
-        buttons->button(QDialogButtonBox::Save)->setProperty("role", "primary");
-        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-        connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] { try {
-            auto value = token->text(); validToken(value); token->clear(); buttons->setEnabled(false); token->setEnabled(false);
-            auto* watcher = new QFutureWatcher<QString>(&dialog);
-            connect(watcher, &QFutureWatcher<QString>::finished, &dialog, [&, watcher] {
-                const auto problem = watcher->result(); watcher->deleteLater();
-                if (problem.isEmpty()) dialog.accept();
-                else { error->setText(problem); buttons->setEnabled(true); token->setEnabled(true); }
-            });
-            watcher->setFuture(QtConcurrent::run([source, value = std::move(value)]() mutable {
-                QString problem;
-                const auto ok = value.isEmpty() ? removeCredential(QString::fromLatin1(credentialService), account(source), &problem) : writeCredential(QString::fromLatin1(credentialService), account(source), value, &problem);
-                value.fill(QChar::Null); return ok ? QString{} : (problem.isEmpty() ? QStringLiteral("无法保存仓库凭据。") : problem);
-            }));
-        } catch (const std::exception& e) { error->setText(errorText(e)); } });
-        dialog.resize(540, dialog.sizeHint().height()); dialog.exec(); token->clear();
-    }
-    std::function<void(const QString&)> changed_;
-    MarketPreferences prefs_;
-    bool preferencesLoaded_ = false;
-    QString rootSaveWarning_;
-    ExtensionService* service_ = nullptr;
-    QLabel* status_ = nullptr;
-    QComboBox* sources_ = nullptr;
-    QLineEdit* root_ = nullptr;
-    QTableWidget* modules_ = nullptr;
-    QTableWidget* installed_ = nullptr;
-    QTableWidget* skills_ = nullptr;
-    QPushButton* add_ = nullptr;
-    QPushButton* removeSource_ = nullptr;
-    QPushButton* load_ = nullptr;
-    QPushButton* credential_ = nullptr;
-    QPushButton* resetWarning_ = nullptr;
-    QPushButton* cancel_ = nullptr;
-    QPushButton* install_ = nullptr;
-    QPushButton* chooseRoot_ = nullptr;
-    QPushButton* importPlugin_ = nullptr;
-    QPushButton* togglePlugin_ = nullptr;
-    QPushButton* deletePlugin_ = nullptr;
-    QPushButton* rollback_ = nullptr;
-    QPushButton* configure_ = nullptr;
-    std::optional<RepositorySource> catalogSource_;
-    QJsonArray modulesData_;
-    QList<InstalledPlugin> installedData_;
-    QList<AgentSkill> skillsData_;
-};
 } // namespace
-QWidget* createExtensionSettingsPanel(QWidget* parent) { return new ExtensionPanel(parent); }
 QWidget* createExtensionPage(QWidget* parent, std::function<void(const QString&)> installedRootChanged,
                              QNetworkAccessManager* manager) {
     return new ExtensionBrowser(parent, std::move(installedRootChanged), manager);
 }
 void openExtensionQuery(QWidget* page, const QString& query) {
     if (auto* browser = dynamic_cast<ExtensionBrowser*>(page)) browser->openQuery(query);
+}
+QLineEdit* extensionSearchField(QWidget* page) {
+    if (auto* browser = dynamic_cast<ExtensionBrowser*>(page)) return browser->searchField();
+    return nullptr;
+}
+QString configuredPluginRoot() {
+    return QSettings().value(QStringLiteral("plugins/root"),
+        QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/plugins")).toString();
+}
+bool setPluginInstallationRoot(const QString& path, QString* error) {
+    if (error) error->clear();
+    try {
+        rootPath(path, false);
+        QSettings settings;
+        const bool hadRoot = settings.contains("plugins/root");
+        const auto previous = settings.value("plugins/root");
+        if (configuredPluginRoot() == path) return true;
+        settings.setValue("plugins/root", path);
+        settings.sync();
+        if (settings.status() != QSettings::NoError) {
+            if (hadRoot) settings.setValue("plugins/root", previous); else settings.remove("plugins/root");
+            settings.sync();
+            fail(localize(QStringLiteral("无法保存安装目录。")));
+        }
+        const auto warning = publishExtensionChange(path, false, {});
+        require(warning.isEmpty(), warning);
+        return true;
+    } catch (const std::exception& e) {
+        if (error) *error = localize(errorText(e));
+        return false;
+    }
 }
 void showPluginPreferences(QWidget* parent, const QString& id) {
     try {

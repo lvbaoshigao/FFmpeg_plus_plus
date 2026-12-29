@@ -55,6 +55,14 @@ using BackendFuture = std::future<BackendResult>;
 using BackendTimeout = std::chrono::milliseconds;
 inline constexpr BackendTimeout kDefaultBackendTimeout{30'000};
 
+enum class DiagnosticLevel { trace, info, warning, error };
+struct BackendDiagnostic {
+    std::uint64_t sequence = 0;
+    std::chrono::system_clock::time_point timestamp;
+    DiagnosticLevel level = DiagnosticLevel::info;
+    std::string message;
+};
+
 class BackendClient {
 public:
     virtual ~BackendClient() = default;
@@ -86,6 +94,9 @@ public:
     // after recovery without changing the native C ABI.
     [[nodiscard]] std::uint64_t sessionGeneration() const noexcept;
     [[nodiscard]] std::string libraryPath() const;
+    // A bounded, thread-safe stream of lifecycle and request metadata. Request
+    // bodies, response bodies, native IDs, credentials and paths are excluded.
+    [[nodiscard]] std::vector<BackendDiagnostic> diagnosticsAfter(std::uint64_t& cursor) const;
 
 private:
     struct Impl;

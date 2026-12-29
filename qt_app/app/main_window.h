@@ -7,6 +7,7 @@
 
 class QAction;
 class QLabel;
+class QLineEdit;
 class QListWidget;
 class QNetworkAccessManager;
 class QStackedWidget;
@@ -67,6 +68,8 @@ private:
     TaskQueue* taskQueue_ = nullptr;
     QStackedWidget* editingModes_ = nullptr;
     QDockWidget* aiDock_ = nullptr;
+    QPointer<QLineEdit> settingsSearch_;
+    QPointer<QLineEdit> extensionSearch_;
     QWidget* settingsWindow_ = nullptr;
     QWidget* settingsOrigin_ = nullptr;
     HomePage* home_ = nullptr;

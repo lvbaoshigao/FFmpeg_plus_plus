@@ -2,6 +2,8 @@
 #include "combo_row.h"
 #include "icons.h"
 #include "material_switch.h"
+#include "wrapping_checkbox.h"
+#include "flow_layout.h"
 
 #include <QAbstractItemView>
 #include <QComboBox>
@@ -10,6 +12,8 @@
 #include <QImage>
 #include <QLabel>
 #include <QMenu>
+#include <QPushButton>
+#include <QToolButton>
 #include <QScreen>
 #include <QSettings>
 #include <QStyledItemDelegate>
@@ -30,6 +34,48 @@ class ThemeTest final : public QObject {
     }
 
 private slots:
+    void longCheckboxLabelsWrapAndRemainInteractive() {
+        apply(*qApp, Mode::gray);
+        QWidget window;
+        auto* layout = new QVBoxLayout(&window);
+        auto* check = new WrappingCheckBox(QStringLiteral("任务完成或失败时发送系统通知，保留完整的设置名称。 Show notifications when tasks finish or fail."), &window);
+        layout->addWidget(check);
+        auto font = check->font();
+        font.setPointSize(18);
+        check->setFont(font);
+        window.resize(300, 400);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QVERIFY(check->hasHeightForWidth());
+        QVERIFY(check->heightForWidth(280) > check->heightForWidth(600));
+        QVERIFY(check->height() >= check->heightForWidth(check->width()));
+        QTest::mouseClick(check, Qt::LeftButton, Qt::NoModifier, check->rect().bottomRight() - QPoint(4, 4));
+        QVERIFY(check->isChecked());
+        check->setFocus();
+        QTest::keyClick(check, Qt::Key_Space);
+        QVERIFY(!check->isChecked());
+        capture(window, "wrapped-checkbox");
+    }
+    void actionRowsWrapWithoutClippingButtons() {
+        QWidget window;
+        auto* outer = new QVBoxLayout(&window);
+        auto* flow = new FlowLayout;
+        outer->addLayout(flow);
+        auto* first = new QPushButton(QStringLiteral("Restore default colors"), &window);
+        auto* second = new QPushButton(QStringLiteral("Manage plugin themes"), &window);
+        flow->addWidget(first);
+        flow->addWidget(second);
+        window.resize(280, 220);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QVERIFY(first->geometry().bottom() < second->y());
+        for (auto* button : {first, second}) {
+            QVERIFY(window.rect().contains(button->geometry()));
+            QVERIFY(button->width() >= button->minimumSizeHint().width());
+        }
+        window.resize(800, 220);
+        QTRY_COMPARE(first->y(), second->y());
+    }
     void initTestCase() {
         QVERIFY(settings_.isValid());
         QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -39,6 +85,40 @@ private slots:
         QSettings().setValue(sourceKey, "jade");
     }
 
+    void textButtonsKeepFunctionalIconsOnly() {
+        apply(*qApp, Mode::gray);
+        QWidget window;
+        auto* layout = new QVBoxLayout(&window);
+        auto* text = new QPushButton(icon(Icon::Save), "保存", &window);
+        auto* tool = new QToolButton(&window);
+        tool->setText("安装");
+        tool->setIcon(icon(Icon::Import));
+        tool->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        auto* upload = new QPushButton(icon(Icon::Import), QString(), &window);
+        auto* navigation = new QPushButton(icon(Icon::PanelLeft), "收起侧边栏", &window);
+        navigation->setProperty("retainIcon", true);
+        auto* swatch = new QPushButton(icon(Icon::Info), "#ffffff", &window);
+        swatch->setProperty("colorSwatch", true);
+        for (auto* button : {text, upload, swatch, navigation}) layout->addWidget(button);
+        layout->addWidget(tool);
+        window.show();
+        QCoreApplication::processEvents();
+        QVERIFY(text->icon().isNull());
+        QVERIFY(tool->icon().isNull());
+        QVERIFY(!upload->icon().isNull());
+        QVERIFY(!swatch->icon().isNull());
+        QVERIFY(!navigation->icon().isNull());
+        navigation->repaint();
+        QVERIFY(!navigation->icon().isNull());
+        text->setText({});
+        tool->setToolButtonStyle(Qt::ToolButtonIconOnly);
+        text->repaint(); tool->repaint();
+        QVERIFY(!text->icon().isNull());
+        QVERIFY(!tool->icon().isNull());
+        text->setText("保存");
+        text->repaint();
+        QVERIFY(text->icon().isNull());
+    }
     void bundledIconsFollowPalette() {
         for (auto mode : {Mode::light, Mode::gray, Mode::black}) {
             apply(*qApp, mode);
@@ -144,7 +224,7 @@ private slots:
             QTRY_VERIFY(list->isVisible());
             QVERIFY(list->window()->testAttribute(Qt::WA_TranslucentBackground));
             auto index = list->model()->index(3, 0);
-            QVERIFY(list->visualRect(index).height() >= 34);
+            QVERIFY(list->visualRect(index).height() >= 32);
             QVERIFY(list->visualRect(index).height() <= qMax(36, list->fontMetrics().height() + 12));
             list->setCurrentIndex(index);
             QCOMPARE(box.currentIndex(), 2);

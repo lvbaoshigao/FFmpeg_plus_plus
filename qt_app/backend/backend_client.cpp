@@ -23,6 +23,10 @@ struct JsonFields {
     std::optional<std::string> id;
     std::optional<std::string> type;
     std::optional<std::string> error;
+    std::optional<std::string> action;
+    bool success = true;
+    int progress = -1;
+    std::size_t warnings = 0;
 };
 
 JsonFields rootJsonFields(const std::string& wire) {
@@ -36,7 +40,14 @@ JsonFields rootJsonFields(const std::string& wire) {
             if (field == root.end() || !field->is_string()) return std::nullopt;
             return field->get<std::string>();
         };
-        return {stringField("id"), stringField("type"), stringField("error")};
+        JsonFields fields{stringField("id"), stringField("type"), stringField("error"), stringField("action")};
+        if (root.contains("success") && root["success"].is_boolean()) fields.success = root["success"].get<bool>();
+        if (root.contains("progress") && root["progress"].is_number()) {
+            const auto progress = root["progress"].get<double>();
+            if (progress >= 0 && progress <= 100) fields.progress = static_cast<int>(progress);
+        }
+        if (root.contains("warnings") && root["warnings"].is_array()) fields.warnings = root["warnings"].size();
+        return fields;
     } catch (const nlohmann::json::exception&) {
         // Includes syntax/Unicode errors and numeric overflow. An invalid wire
         // message must neither terminate the poller nor fulfill a pending ID.
@@ -174,9 +185,52 @@ struct CAbiBackend::Impl {
     bool initialized_ = false;
     std::uint64_t sessionGeneration_ = 0;
     bool stop_ = false;
+    mutable std::mutex diagnosticsMutex_;
+    std::deque<BackendDiagnostic> diagnostics_;
+    std::uint64_t diagnosticSequence_ = 0, requestSequence_ = 0;
+    struct Trace { std::uint64_t number; std::chrono::steady_clock::time_point started; std::string action; };
+    std::unordered_map<std::string, Trace> traces_;
+    std::chrono::steady_clock::time_point lastProgressDiagnostic_{};
+
+    void diagnostic(DiagnosticLevel level, std::string message) noexcept {
+        try {
+            std::lock_guard lock(diagnosticsMutex_);
+            diagnostics_.push_back({++diagnosticSequence_, std::chrono::system_clock::now(), level, std::move(message)});
+            while (diagnostics_.size() > 512) diagnostics_.pop_front();
+        } catch (...) { /* Diagnostics must never disrupt backend requests. */ }
+    }
+    std::vector<BackendDiagnostic> diagnosticsAfter(std::uint64_t& cursor) const {
+        std::lock_guard lock(diagnosticsMutex_);
+        std::vector<BackendDiagnostic> result;
+        for (const auto& entry : diagnostics_) if (entry.sequence > cursor) result.push_back(entry);
+        cursor = diagnosticSequence_;
+        return result;
+    }
+    // Called with mutex_. Only allow known protocol actions into diagnostics.
+    void beginTrace(const std::string& id, const JsonFields& fields, std::size_t bytes, BackendTimeout timeout) {
+        static const std::vector<std::string> known{"cancel", "check_env", "concat", "extract_frame", "fppx2_export", "fppx2_import",
+            "fppx_import", "fppx_legacy_export", "fppx_legacy_import", "image_sequence", "media_compress", "pause", "ping",
+            "plugin_analyze", "plugin_capabilities", "plugin_ffmpeg", "plugin_invoke", "plugin_set_root", "probe",
+            "query_ffmpeg_features", "remove_metadata", "resume", "set_paths", "shutdown", "subtitle", "transcode"};
+        const auto action = fields.action && std::find(known.begin(), known.end(), *fields.action) != known.end() ? *fields.action : "other";
+        const auto number = ++requestSequence_;
+        traces_[id] = {number, std::chrono::steady_clock::now(), action};
+        diagnostic(DiagnosticLevel::trace, "request #" + std::to_string(number) + " action=" + action + " bytes=" + std::to_string(bytes) + " timeout_ms=" + std::to_string(timeout.count()));
+    }
+    void finishTrace(const std::string& id, const char* result, DiagnosticLevel level, std::size_t bytes = 0) {
+        const auto it = traces_.find(id);
+        if (it == traces_.end()) return;
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - it->second.started).count();
+        diagnostic(level, "request #" + std::to_string(it->second.number) + " action=" + it->second.action + " result=" + result +
+            " elapsed_ms=" + std::to_string(elapsed) + " response_bytes=" + std::to_string(bytes));
+        traces_.erase(it);
+    }
 
     void failAllLocked(const BackendError& error) {
-        for (auto& [id, promise] : pending_) promise->set_value(errorResult(error));
+        for (auto& [id, promise] : pending_) {
+            finishTrace(id, backendErrorCodeName(error.code), DiagnosticLevel::warning);
+            promise->set_value(errorResult(error));
+        }
         pending_.clear();
         deadlines_.clear();
     }
@@ -219,7 +273,8 @@ struct CAbiBackend::Impl {
     bool init() {
         std::lock_guard lifecycleLock(lifecycleMutex_);
         stopAndUnloadLocked(makeError(BackendErrorCode::shutdown, "backend re-initialized"));
-        if (!openAndInit()) return false;
+        diagnostic(DiagnosticLevel::info, "Initializing native backend");
+        if (!openAndInit()) { diagnostic(DiagnosticLevel::error, "Native backend initialization failed. Check the library and runtime dependencies."); return false; }
         {
             std::lock_guard lock(mutex_);
             stop_ = false;
@@ -227,28 +282,36 @@ struct CAbiBackend::Impl {
             ++sessionGeneration_;
         }
         poller_ = std::thread([this] { run(); });
+        diagnostic(DiagnosticLevel::info, "Native backend initialized");
         return true;
     }
 
     BackendFuture request(std::string json, BackendTimeout timeout) {
         std::lock_guard lifecycleLock(lifecycleMutex_);
-        const auto id = rootJsonFields(json).id;
-        if (!id || id->empty()) return readyFuture(errorResult(makeError(BackendErrorCode::invalid_response, "request has no id")));
+        const auto fields = rootJsonFields(json);
+        const auto& id = fields.id;
+        if (!id || id->empty()) {
+            diagnostic(DiagnosticLevel::warning, "Rejected invalid request envelope");
+            return readyFuture(errorResult(makeError(BackendErrorCode::invalid_response, "request has no id")));
+        }
         if (timeout.count() <= 0) timeout = defaultTimeout_;
         auto promise = std::make_shared<std::promise<BackendResult>>();
         auto future = promise->get_future();
         {
             std::lock_guard lock(mutex_);
             if (!initialized_ || stop_) {
+                diagnostic(DiagnosticLevel::error, "Request unavailable because the native backend is not initialized");
                 promise->set_value(errorResult(makeError(BackendErrorCode::backend_unavailable, "backend is not initialized")));
                 return future;
             }
             if (pending_.contains(*id)) {
+                diagnostic(DiagnosticLevel::warning, "Rejected a duplicate pending request");
                 promise->set_value(errorResult(makeError(BackendErrorCode::duplicate_id, "request id is already pending: " + *id)));
                 return future;
             }
             pending_.emplace(*id, promise);
             deadlines_[*id] = std::chrono::steady_clock::now() + timeout;
+            beginTrace(*id, fields, json.size(), timeout);
         }
         int status = -1;
         {
@@ -259,6 +322,7 @@ struct CAbiBackend::Impl {
             std::lock_guard lock(mutex_);
             const auto it = pending_.find(*id);
             if (it != pending_.end()) {
+                finishTrace(*id, "request_rejected", DiagnosticLevel::error);
                 it->second->set_value(errorResult(makeError(BackendErrorCode::request_rejected, "native backend rejected request")));
                 pending_.erase(it);
                 deadlines_.erase(*id);
@@ -277,6 +341,7 @@ struct CAbiBackend::Impl {
                 for (auto it = deadlines_.begin(); it != deadlines_.end();) {
                     if (it->second <= now) {
                         if (const auto pending = pending_.find(it->first); pending != pending_.end()) {
+                            finishTrace(it->first, "timeout", DiagnosticLevel::error);
                             pending->second->set_value(errorResult(makeError(BackendErrorCode::timeout, "backend request timed out: " + it->first)));
                             pending_.erase(pending);
                         }
@@ -315,7 +380,16 @@ struct CAbiBackend::Impl {
             handleTransportError(fields.error.value_or("backend transport error"));
             return;
         }
-        if (type && (*type == "ready" || *type == "progress" || *type == "audit")) return;
+        if (type && *type == "ready") { diagnostic(DiagnosticLevel::info, "Native worker ready"); return; }
+        if (type && *type == "audit") { diagnostic(DiagnosticLevel::warning, "Native audit warning_count=" + std::to_string(fields.warnings)); return; }
+        if (type && *type == "progress") {
+            const auto now = std::chrono::steady_clock::now();
+            if (now - lastProgressDiagnostic_ >= std::chrono::seconds(1) || fields.progress == 100) {
+                lastProgressDiagnostic_ = now;
+                diagnostic(DiagnosticLevel::trace, fields.progress < 0 ? "Native task progress received" : "Native task progress=" + std::to_string(fields.progress) + "%");
+            }
+            return;
+        }
         const auto& id = fields.id;
         if (!id) return;
         std::shared_ptr<std::promise<BackendResult>> promise;
@@ -328,6 +402,8 @@ struct CAbiBackend::Impl {
             // (for example when this thread is descheduled). Check at dispatch.
             const auto deadline = deadlines_.find(*id);
             expired = deadline != deadlines_.end() && deadline->second <= std::chrono::steady_clock::now();
+            finishTrace(*id, expired ? "timeout" : fields.success ? "success" : "failure",
+                expired || !fields.success ? DiagnosticLevel::error : DiagnosticLevel::info, line.size());
             promise = std::move(it->second);
             pending_.erase(it);
             deadlines_.erase(*id);
@@ -338,6 +414,7 @@ struct CAbiBackend::Impl {
     }
 
     void handleTransportError(std::string message) {
+        diagnostic(DiagnosticLevel::error, "Native backend transport failed. Pending requests were cancelled.");
         {
             std::lock_guard lock(mutex_);
             if (!initialized_) return;
@@ -361,6 +438,7 @@ struct CAbiBackend::Impl {
         std::thread oldPoller;
         {
             std::lock_guard lock(mutex_);
+            if (initialized_) diagnostic(DiagnosticLevel::info, "Stopping native backend");
             stop_ = true;
             failAllLocked(reason);
             initialized_ = false;
@@ -385,6 +463,7 @@ void CAbiBackend::shutdown() noexcept { impl_->stopAndUnload(makeError(BackendEr
 bool CAbiBackend::isInitialized() const noexcept { std::lock_guard lock(impl_->mutex_); return impl_->initialized_; }
 std::uint64_t CAbiBackend::sessionGeneration() const noexcept { std::lock_guard lock(impl_->mutex_); return impl_->sessionGeneration_; }
 std::string CAbiBackend::libraryPath() const { std::lock_guard lock(impl_->lifecycleMutex_); return impl_->path_; }
+std::vector<BackendDiagnostic> CAbiBackend::diagnosticsAfter(std::uint64_t& cursor) const { return impl_->diagnosticsAfter(cursor); }
 
 FakeBackend::FakeBackend(BackendTimeout defaultTimeout) : defaultTimeout_(defaultTimeout) {}
 FakeBackend::~FakeBackend() { shutdown(); }

@@ -1,4 +1,6 @@
+#include "wrapping_checkbox.h"
 #include "general_settings.h"
+#include "window_bar.h"
 #include "extension_settings.h"
 #include <QJsonObject>
 #include <QJsonArray>
@@ -19,6 +21,8 @@
 #include <QDynamicPropertyChangeEvent>
 #include <QEvent>
 #include <QFrame>
+#include <QFileDialog>
+#include <QDir>
 #include <QHash>
 #include <QLabel>
 #include <QLineEdit>
@@ -34,6 +38,9 @@
 #include <QStringView>
 #include <QTabWidget>
 #include <QTranslator>
+#include <QLibraryInfo>
+#include <QDialogButtonBox>
+#include <QAbstractButton>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -48,6 +55,24 @@ using namespace general_settings;
 struct Translation { const char* zh; const char* en; };
 // Only known UI labels are translated. User input, paths, and graph data are not.
 constexpr auto dictionary = std::to_array<Translation>({
+    {"插件安装位置", "Plugin installation folder"},
+    {"插件设置…", "Plugin settings…"},
+    {"复制完整文本", "Copy full text"},
+    {"更改目录", "Change folder"},
+    {"选择插件安装目录", "Choose plugin folder"},
+    {"无法保存安装目录。", "Cannot save the installation folder."},
+    {"更改目录不会搬移或删除现有插件，仅切换当前使用的安装目录。", "Changing folders switches the active installation folder without moving or deleting existing plugins."},
+    {"收起侧边栏", "Collapse sidebar"},
+    {"展开侧边栏", "Expand sidebar"},
+    {"前往“关于 → 版本信息”检查更新。自动选择会在首选来源失败后尝试另一来源。", "Check for updates in About → Version information. Automatic selection tries another source if the preferred source fails."},
+    {"无法连接更新源，请检查代理、DNS、TLS 证书和防火墙。调试日志包含网络错误码与请求耗时。", "Cannot connect to the update source. Check the proxy, DNS, TLS certificates and firewall. Debug logs include network error codes and request timing."},
+    {"更新源返回 HTTP %1，可能为权限限制、代理拦截或接口限流。请查看调试日志。", "The update source returned HTTP %1. Check permissions, proxy filtering and rate limits in the debug logs."},
+    {"代理服务器要求认证（HTTP 407），请检查系统代理设置。", "The proxy requires authentication (HTTP 407). Check the system proxy settings."},
+    {"更新源返回 HTTP %1，请查看调试日志并核对软件源。", "The update source returned HTTP %1. Check the source and debug logs."},
+    {"确定", "OK"}, {"保存", "Save"}, {"全部保存", "Save All"}, {"取消", "Cancel"}, {"关闭", "Close"},
+    {"是", "Yes"}, {"否", "No"}, {"全部选是", "Yes to All"}, {"全部选否", "No to All"},
+    {"中止", "Abort"}, {"重试", "Retry"}, {"忽略", "Ignore"}, {"放弃", "Discard"}, {"帮助", "Help"},
+    {"恢复默认", "Restore Defaults"}, {"显示详情…", "Show Details..."}, {"隐藏详情…", "Hide Details..."},
     {"扩展与技能", "Extensions and skills"},
     {"软件源", "Repository"}, {"节点分类", "Category"}, {"快捷键作用页面", "Shortcut scope"},
     {"队列状态筛选", "Queue status"}, {"配置模板", "Template"}, {"可添加的处理步骤", "Available steps"},
@@ -240,6 +265,7 @@ constexpr auto dictionary = std::to_array<Translation>({
     {"允许文件系统访问（元数据、日志与资源）", "Allow file access for metadata, logs and resources"},
     {"权限切换立即生效。文件工具仅访问临时目录、配置的输出目录、导入缓存和当前文档/源文件所在目录；不会读取任意文件内容。", "Permissions apply immediately. File tools are limited to temporary and output folders, the import cache, and the current document and source folders. Arbitrary file reads are unavailable."},
     {"此 Qt 版本实际支持", "Supported in this Qt build"},
+    {"可用操作", "Available operations"},
     {"提供 initialize、ping、tools/list、tools/call、当前节点图资源，以及绑定真实队列后的任务查询、取消和 tasks://all 资源。日志为本次编辑器会话捕获的最近 30 条编辑器/队列消息。插件仅可修改当前启用目录声明的参数值。尚未提供任务提交、聊天工具或 SSE。保存新文档请先在编辑器中选择路径。", "Supports initialize, ping, tools/list, tools/call and graph resources. A linked queue adds task queries, cancellation and tasks://all. Logs include up to 30 editor and queue messages. Plugin changes are limited to declared parameters in the enabled catalog. Task submission, chat tools and SSE are unavailable. Choose a path in the editor before saving new documents."},
     {"尚未应用。确认地址和端口后点击“应用连接设置”。", "Check the address and port, then apply connection settings to start listening."},
     {"编辑器已关闭，MCP 服务已停止。", "The editor closed and MCP stopped."},
@@ -414,6 +440,13 @@ constexpr auto dictionary = std::to_array<Translation>({
     {"文件(&F)", "File(&F)"}, {"编辑(&E)", "Edit(&E)"},
     {"视图(&V)", "View(&V)"}, {"帮助(&H)", "Help(&H)"},
     {"最小化", "Minimize"}, {"最大化", "Maximize"}, {"还原", "Restore"}, {"返回", "Back"},
+    {"集中查看前端、后端、插件与队列日志，可按来源和级别筛选并导出。敏感信息会自动隐藏。", "View frontend, backend, plugin and queue logs. Filter by source and level, then export. Sensitive information is hidden."},
+    {"全部来源", "All sources"}, {"前端", "Frontend"}, {"后端", "Backend"}, {"来源", "Source"},
+    {"全部级别", "All levels"}, {"级别", "Level"}, {"信息", "Info"}, {"调试", "Debug"},
+    {"日志来源", "Log source"}, {"日志级别", "Log level"}, {"导出当前日志…", "Export visible logs…"},
+    {"无法导出日志，请检查目标目录权限。", "Cannot export logs. Check the target directory permissions."},
+    {"实验性功能", "Experimental features"},
+    {"关闭后隐藏插件入口和 /plugin 命令，已安装插件会保留。", "Disabling hides plugin entries and /plugin commands. Installed plugins are kept."},
     {"插件(&P)", "Plugins(&P)"}, {"插件", "Plugins"}, {"插件管理", "Plugin manager"},
     {"绑定源文件…", "Bind source file…"}, {"绑定源文件", "Bind source file"},
     {"绑定任务源文件", "Bind task source file"}, {"校验流程", "Validate flow"},
@@ -579,6 +612,7 @@ constexpr auto dictionary = std::to_array<Translation>({
     {"连接与响应等待时间，秒，1 至 300", "Connection and response timeout, 1 to 300 seconds"},
     {"等待超时（秒，1–300；默认 10）", "Timeout (seconds, 1–300; default 10)"},
     {"高级连接与生成参数", "Advanced connection and generation parameters"},
+    {"高级参数", "Advanced parameters"},
     {"请求路径；完整地址时留空", "Request path. Leave empty for a full URL."},
     {"请求路径（完整地址时留空）", "Request path (empty for a full URL)"},
     {"使用 OpenAI Responses API", "Use OpenAI Responses API"},
@@ -862,11 +896,32 @@ class DictionaryTranslator final : public QTranslator {
 public:
     explicit DictionaryTranslator(QObject* parent) : QTranslator(parent) {
         setObjectName(QStringLiteral("general_settings_translator"));
+        const auto executable = QCoreApplication::applicationDirPath();
+        if (!qtBase_.load("qtbase_zh_CN", executable + "/translations") &&
+            !qtBase_.load("qtbase_zh_CN", executable + "/../Resources/translations"))
+            (void)qtBase_.load("qtbase_zh_CN", QLibraryInfo::path(QLibraryInfo::TranslationsPath));
         language_ = normalizedLanguage(QSettings().value(QLatin1String(languageKey), QStringLiteral("zh")).toString());
     }
     bool isEmpty() const override { return false; }
-    QString translate(const char*, const char* source, const char*, int) const override {
+    QString translate(const char* context, const char* source, const char* disambiguation, int count) const override {
         const auto text = QString::fromUtf8(source);
+        // Qt packages may omit their translation catalogs. Always cover every
+        // standard dialog action, including mnemonic variants and lazy dialogs.
+        const auto scope = QByteArray(context);
+        if (language_ != "en" && (scope.startsWith("Q") || scope == "QPlatformTheme")) {
+            static const QHash<QString, QString> standard{
+                {"OK", "确定"}, {"Ok", "确定"}, {"Save", "保存"}, {"Save All", "全部保存"},
+                {"Open", "打开"}, {"Yes", "是"}, {"Yes to All", "全部选是"}, {"No", "否"}, {"No to All", "全部选否"},
+                {"Abort", "中止"}, {"Retry", "重试"}, {"Ignore", "忽略"}, {"Close", "关闭"}, {"Cancel", "取消"},
+                {"Discard", "放弃"}, {"Help", "帮助"}, {"Apply", "应用"}, {"Reset", "重置"},
+                {"Restore Defaults", "恢复默认"}, {"Restore defaults", "恢复默认"},
+                {"Show Details...", "显示详情…"}, {"Hide Details...", "隐藏详情…"}};
+            auto key = text;
+            key.remove('&');
+            if (standard.contains(key)) return translated(standard.value(key), language_);
+            const auto catalog = qtBase_.translate(context, source, disambiguation, count);
+            if (!catalog.isEmpty()) return catalog;
+        }
         const auto localized = translated(text, language_);
         return localized != text || translations().contains(text) || sourceStrings().contains(text) ? localized : QString();
     }
@@ -890,6 +945,7 @@ protected:
         return QTranslator::eventFilter(watched, event);
     }
 private:
+    QTranslator qtBase_;
     QString language_;
     bool installed_ = false;
     bool translating_ = false;
@@ -985,9 +1041,9 @@ QLabel* makeLabel(const QString& source, QWidget* parent, const QString& name, b
     auto* label = new QLabel(localize(source), parent);
     label->setObjectName(name);
     label->setTextFormat(Qt::PlainText);
-    label->setWordWrap(true);
     label->setMinimumWidth(0);
     label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    label->setWordWrap(true);
     if (muted) label->setProperty("role", QStringLiteral("muted"));
     return label;
 }
@@ -1033,25 +1089,16 @@ public:
         page->setSpacing(20);
         auto* language = makeSection(page, QStringLiteral("settings_language_panel"), QStringLiteral("语言"));
         applicationLanguage_ = languageChoice(language, QStringLiteral("settings_language_menu"), QStringLiteral("应用语言"), false);
-        language->addWidget(makeLabel(QStringLiteral("语言切换立即应用于已支持的界面文字。"), language->parentWidget(), QStringLiteral("setting_description"), true));
         pluginLanguage_ = languageChoice(language, QStringLiteral("settings_plugin_language_menu"), QStringLiteral("插件语言"), true);
-        language->addWidget(makeLabel(QStringLiteral("插件语言独立于界面语言；跟随应用时使用当前应用语言。"), language->parentWidget(), QStringLiteral("setting_description"), true));
 
         auto* behavior = makeSection(page, QStringLiteral("settings_behavior_panel"), QStringLiteral("行为"));
-        plugins_ = new QCheckBox(localize(QStringLiteral("启用插件系统")), behavior->parentWidget());
-        plugins_->setObjectName(QStringLiteral("settings_plugins_enabled"));
-        plugins_->setAccessibleDescription(localize(QStringLiteral("实验性插件")));
-        behavior->addWidget(plugins_);
-        behavior->addWidget(makeLabel(QStringLiteral("启用后显示插件入口。停用时移除插件目录与插件节点入口；已有图文档保持不变。"), behavior->parentWidget(), QStringLiteral("setting_description"), true));
-        noPreload_ = new QCheckBox(localize(QStringLiteral("关闭预加载")), behavior->parentWidget());
+        noPreload_ = new theme::WrappingCheckBox(localize(QStringLiteral("关闭预加载")), behavior->parentWidget());
         noPreload_->setObjectName(QStringLiteral("settings_no_preload"));
         behavior->addWidget(noPreload_);
         behavior->addWidget(makeLabel(QStringLiteral("始终按需创建辅助页面。开启后，仅保留最近访问的 1 个辅助页面，关闭时最多保留 2 个。返回未保留的页面时会重新创建；编辑器始终保留。"), behavior->parentWidget(), QStringLiteral("setting_description"), true));
 
-        extensions_ = makeSection(page, "plugin_preferences", localize("插件设置与节点"));
         auto* about = makeSection(page, QStringLiteral("settings_about_panel"), QStringLiteral("关于与常用链接"));
         about->addWidget(makeLabel(QStringLiteral("FFmpeg++ · Qt 桌面界面"), about->parentWidget(), QStringLiteral("setting_label")));
-        about->addWidget(makeLabel(QStringLiteral("在系统浏览器中打开项目与发布信息。"), about->parentWidget(), QStringLiteral("setting_description"), true));
         addLink(about, QStringLiteral("settings_about_github"), QStringLiteral("开源地址"), QUrl(QStringLiteral("https://github.com/lvbaoshigao/FFmpeg_plus_plus")));
         addLink(about, QStringLiteral("settings_about_releases"), QStringLiteral("版本发布"), QUrl(QStringLiteral("https://github.com/lvbaoshigao/FFmpeg_plus_plus/releases")));
         addLink(about, QStringLiteral("settings_about_blog"), QStringLiteral("博客"), QUrl(QStringLiteral("https://blog-clstone.netlify.app/")));
@@ -1069,16 +1116,6 @@ public:
         });
         connect(pluginLanguage_, &QComboBox::currentIndexChanged, this, [this] {
             showSaveStatus(setPluginLanguage(pluginLanguage_->currentData().toString()));
-        });
-        connect(plugins_, &QCheckBox::toggled, this, [this](bool enabled) {
-            // Settings and the editor can both be top-level windows owned by the workspace.
-            MainWindow* mainWindow = nullptr;
-            for (auto* owner = window(); owner && !mainWindow; owner = owner->parentWidget())
-                mainWindow = qobject_cast<MainWindow*>(owner);
-            if (!mainWindow && editor_) mainWindow = qobject_cast<MainWindow*>(editor_->window());
-            if (mainWindow) mainWindow->setPluginsEnabled(enabled);
-            showSaveStatus(setPluginsEnabledPreference(enabled));
-            if (mainWindow) translateWidgetTree(mainWindow);
         });
         connect(noPreload_, &QCheckBox::toggled, this, [this](bool disabled) { showSaveStatus(setNoPreload(disabled)); });
         if (qApp) qApp->installEventFilter(this);
@@ -1101,7 +1138,6 @@ private:
     void refresh() {
         const QSignalBlocker applicationBlock(applicationLanguage_);
         const QSignalBlocker pluginBlock(pluginLanguage_);
-        const QSignalBlocker enabledBlock(plugins_);
         const QSignalBlocker preloadBlock(noPreload_);
         while (applicationLanguage_->count() > 2) applicationLanguage_->removeItem(2);
         while (pluginLanguage_->count() > 3) pluginLanguage_->removeItem(3);
@@ -1109,25 +1145,8 @@ private:
             applicationLanguage_->addItem(it.value().value("name").toString() + " · " + it.key().mid(7).section('/', 0, 0), it.key());
         for (auto it = languages.pluginLocales.begin(); it != languages.pluginLocales.end(); ++it)
             if (pluginLanguage_->findData(it.key()) < 0) pluginLanguage_->addItem(it.value(), it.key());
-        if (preferences_ != languages.preferences) {
-            preferences_ = languages.preferences;
-            while (extensions_->count() > 1) {
-                auto* item = extensions_->takeAt(1);
-                item->widget()->hide(); item->widget()->deleteLater(); delete item;
-            }
-            for (auto it = preferences_.begin(); it != preferences_.end(); ++it) {
-                auto* button = new QPushButton(it.value(), extensions_->parentWidget());
-                button->setObjectName("plugin_preferences_" + it.key());
-                button->setProperty(translationDataProperty, true);
-                button->setToolTip(it.key());
-                connect(button, &QPushButton::clicked, this, [this, id = it.key()] { showPluginPreferences(this, id); });
-                extensions_->addWidget(button);
-            }
-        }
-        extensions_->parentWidget()->setVisible(!preferences_.isEmpty());
         applicationLanguage_->setCurrentIndex(applicationLanguage_->findData(languages.selected.isEmpty() ? applicationLanguage() : languages.selected));
         pluginLanguage_->setCurrentIndex(pluginLanguage_->findData(pluginLanguage()));
-        plugins_->setChecked(pluginsEnabled());
         noPreload_->setChecked(noPreload());
         retranslate();
     }
@@ -1158,15 +1177,101 @@ private:
         });
     }
     QPointer<EditorWorkspace> editor_;
-    QMap<QString, QString> preferences_;
-    QVBoxLayout* extensions_ = nullptr;
     QComboBox* applicationLanguage_ = nullptr;
     QComboBox* pluginLanguage_ = nullptr;
-    QCheckBox* plugins_ = nullptr;
     QCheckBox* noPreload_ = nullptr;
     QLabel* status_ = nullptr;
     QString statusSource_;
     QString statusArgument_;
+};
+class ExperimentalSettingsPanel final : public QWidget {
+public:
+    ExperimentalSettingsPanel(EditorWorkspace* editor, QWidget* parent) : QWidget(parent), editor_(editor) {
+        setObjectName(QStringLiteral("settings_experimental_panel"));
+        setProperty("role", "surface");
+        setProperty(searchKeywordsProperty, settingsPanelKeywords(objectName()));
+        auto* layout = new QVBoxLayout(this);
+        layout->setContentsMargins(20, 20, 20, 20);
+        layout->setSpacing(12);
+        layout->addWidget(makeLabel(QStringLiteral("实验性功能"), this, QStringLiteral("panel_heading")));
+        enabled_ = new theme::WrappingCheckBox(localize(QStringLiteral("启用插件系统")), this);
+        enabled_->setObjectName(QStringLiteral("settings_plugins_enabled"));
+        enabled_->setAccessibleDescription(localize(QStringLiteral("关闭后隐藏插件入口和 /plugin 命令，已安装插件会保留。")));
+        enabled_->setToolTip(enabled_->accessibleDescription());
+        layout->addWidget(enabled_);
+        auto* rootLabel = makeLabel(QStringLiteral("插件安装位置"), this, QStringLiteral("settings_plugins_root_label"));
+        layout->addWidget(rootLabel);
+        auto* rootRow = new QHBoxLayout;
+        root_ = new QLineEdit(this);
+        root_->setObjectName(QStringLiteral("settings_plugins_root"));
+        root_->setReadOnly(true);
+        root_->setProperty(translationDataProperty, true);
+        root_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        rootLabel->setBuddy(root_);
+        rootRow->addWidget(root_, 1);
+        chooseRoot_ = new QPushButton(this);
+        chooseRoot_->setObjectName(QStringLiteral("settings_plugins_choose_root"));
+        rootRow->addWidget(chooseRoot_);
+        layout->addLayout(rootRow);
+        rootNote_ = makeLabel({}, this, QStringLiteral("settings_plugins_root_note"), true);
+        rootNote_->setProperty("role", "muted");
+        layout->addWidget(rootNote_);
+        error_ = makeLabel({}, this, QStringLiteral("settings_experimental_status"), true);
+        error_->hide();
+        layout->addWidget(error_);
+        refresh();
+        connect(enabled_, &QCheckBox::toggled, this, [this](bool enabled) {
+            MainWindow* mainWindow = nullptr;
+            for (auto* owner = window(); owner && !mainWindow; owner = owner->parentWidget())
+                mainWindow = qobject_cast<MainWindow*>(owner);
+            if (!mainWindow && editor_) mainWindow = qobject_cast<MainWindow*>(editor_->window());
+            if (mainWindow) mainWindow->setPluginsEnabled(enabled);
+            const bool saved = setPluginsEnabledPreference(enabled);
+            error_->setText(saved ? QString{} : localize(QStringLiteral("无法保存设置，请检查配置目录权限。当前会话中的更改仍然生效。")));
+            error_->setVisible(!saved);
+        });
+        connect(chooseRoot_, &QPushButton::clicked, this, [this] {
+            const auto path = QFileDialog::getExistingDirectory(this, localize(QStringLiteral("选择插件安装目录")), configuredPluginRoot(),
+                QFileDialog::ShowDirsOnly | QFileDialog::DontUseNativeDialog);
+            if (path.isEmpty()) return;
+            QString error;
+            const auto saved = setPluginInstallationRoot(path, &error);
+            error_->setText(error);
+            error_->setVisible(!saved);
+            if (saved) refresh();
+        });
+        qApp->installEventFilter(this);
+    }
+protected:
+    void showEvent(QShowEvent* event) override { QWidget::showEvent(event); refresh(); }
+    void changeEvent(QEvent* event) override {
+        QWidget::changeEvent(event);
+        if (event->type() == QEvent::LanguageChange && root_) refresh();
+    }
+    bool eventFilter(QObject* object, QEvent* event) override {
+        if (object == qApp && event->type() == QEvent::DynamicPropertyChange) {
+            const auto name = static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName();
+            if (name == revisionProperty || name == pluginsEnabledProperty || name == "ffmpegppPluginCatalogRevision") refresh();
+        }
+        return QWidget::eventFilter(object, event);
+    }
+private:
+    void refresh() {
+        const QSignalBlocker block(enabled_);
+        enabled_->setChecked(pluginsEnabled());
+        root_->setText(QDir::toNativeSeparators(configuredPluginRoot()));
+        root_->setToolTip(root_->text());
+        root_->setAccessibleName(localize(QStringLiteral("插件安装位置")));
+        chooseRoot_->setText(localize(QStringLiteral("更改目录")));
+        chooseRoot_->setAccessibleName(chooseRoot_->text());
+        rootNote_->setText(localize(QStringLiteral("更改目录不会搬移或删除现有插件，仅切换当前使用的安装目录。")));
+    }
+    QPointer<EditorWorkspace> editor_;
+    QCheckBox* enabled_;
+    QLabel* error_;
+    QLineEdit* root_ = nullptr;
+    QPushButton* chooseRoot_ = nullptr;
+    QLabel* rootNote_ = nullptr;
 };
 } // namespace
 
@@ -1208,6 +1313,7 @@ void reloadPluginLanguages() {
     notifyGeneralSettingsChanged();
 }
 void initializeGeneralSettings(EditorWorkspace* editor) {
+    installDialogWindowDecorations();
     readLanguages();
     Q_UNUSED(editor); // MainWindow owns editor/plugin/page lifecycle integration.
     if (auto* translator = ensureTranslator()) {
@@ -1331,6 +1437,10 @@ void translateWidgetTree(QWidget* root) {
 QWidget* createGeneralSettingsPanel(EditorWorkspace* editor, QWidget* parent) {
     if (!existingTranslator()) initializeGeneralSettings(editor);
     return new GeneralSettingsPanel(editor, parent);
+}
+
+QWidget* createExperimentalSettingsPanel(EditorWorkspace* editor, QWidget* parent) {
+    return new ExperimentalSettingsPanel(editor, parent);
 }
 
 void filterGeneralSettingsPanel(QWidget* panel, const QString& query) {

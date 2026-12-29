@@ -1,3 +1,4 @@
+#include "wrapping_checkbox.h"
 #include "task_queue.h"
 #include "task_queue_worker.h"
 #include "runtime_install.h"
@@ -241,8 +242,13 @@ QString writeHistory(const QString& path, const QVector<QueueTask>& tasks, const
     }
 }
 QLabel* label(const QString& text, QWidget* parent, const QString& object = {}) {
-    auto* w = new QLabel(text,parent); w->setObjectName(object); w->setTextFormat(Qt::PlainText); w->setWordWrap(true);
-    w->setMinimumWidth(0); w->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred); return w;
+    auto* w = new QLabel(text, parent);
+    w->setObjectName(object);
+    w->setTextFormat(Qt::PlainText);
+    w->setMinimumWidth(0);
+    w->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    w->setWordWrap(true);
+    return w;
 }
 // Keep related commands together. Wrap the trailing group based on the actual
 // translated button widths and current font metrics.
@@ -1253,7 +1259,7 @@ QWidget* createTaskSettingsPanel(TaskQueue* queue, QWidget* parent) {
     auto* count=new QSpinBox(panel); count->setObjectName(QStringLiteral("settings_max_concurrent_tasks")); count->setAccessibleName(QStringLiteral("最大并行任务数"));
     count->setRange(0,8); count->setSpecialValueText(QStringLiteral("自动（桌面 4）")); countLabel->setBuddy(count); row->addWidget(countLabel,1); row->addWidget(count); layout->addLayout(row);
     layout->addWidget(label(QStringLiteral("0 使用桌面自动值 4；1–8 限制同时消费的任务。原生后端使用单工作线程，原生动作按后端顺序执行；该设置不代表 FFmpeg 原生物理并行数。调低时当前任务会先完成。"),panel));
-    auto* notification=new QCheckBox(QStringLiteral("任务完成或失败时发送系统通知"),panel); notification->setObjectName(QStringLiteral("settings_enable_system_notification")); layout->addWidget(notification);
+    auto* notification=new theme::WrappingCheckBox(QStringLiteral("任务完成或失败时发送系统通知"),panel); notification->setObjectName(QStringLiteral("settings_enable_system_notification")); layout->addWidget(notification);
     layout->addWidget(label(TaskQueue::systemNotificationAvailable() ? QStringLiteral("当前桌面支持托盘通知。是否展示由系统通知设置决定。") : QStringLiteral("当前桌面没有可用的托盘通知服务；开关会保存，在支持的桌面生效。"),panel,QStringLiteral("settings_task_notification_availability")));
     auto* actions=new QHBoxLayout; auto* save=new QPushButton(QStringLiteral("保存设置"),panel); save->setObjectName(QStringLiteral("settings_task_save"));
     auto* reset=new QPushButton(QStringLiteral("恢复默认"),panel); reset->setObjectName(QStringLiteral("settings_task_reset")); actions->addWidget(save); actions->addWidget(reset); actions->addStretch(); layout->addLayout(actions);

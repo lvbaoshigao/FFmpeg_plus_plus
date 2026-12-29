@@ -18,8 +18,8 @@ struct MaintenancePreferences {
     bool operator==(const MaintenancePreferences&) const = default;
 };
 
-// Owned by its EditorWorkspace, with context-bound connections and no process-wide
-// Qt message handler. Construct/use on the GUI thread, as with the workspace.
+// Owned by its EditorWorkspace, with context-bound connections. Backend records
+// are drained from a bounded thread-safe stream. Use on the GUI thread.
 class MaintenanceLogService final : public QObject {
     Q_OBJECT
 public:
@@ -31,6 +31,8 @@ public:
     [[nodiscard]] QString logFilePath() const;
     [[nodiscard]] QString lastError() const;
     void clear(); // Current session only; saved files are deliberately retained.
+    void record(const QString& message, const QString& source = QStringLiteral("frontend"),
+                const QString& level = QStringLiteral("info"));
     static constexpr qsizetype maximumEntries = 1000;
     static constexpr qsizetype maximumMessageCharacters = 2048;
     static constexpr qint64 maximumLogFileBytes = 4 * 1024 * 1024;
@@ -77,5 +79,12 @@ struct MaintenanceCacheResult {
 void initializeMaintenance(EditorWorkspace* workspace);
 [[nodiscard]] MaintenanceLogService* maintenanceLogService(EditorWorkspace* workspace);
 [[nodiscard]] QWidget* createMaintenanceSettingsPanel(EditorWorkspace* workspace, QWidget* parent = nullptr);
+
+// Thread-safe, bounded application diagnostics. Sensitive values are filtered
+// before entering the buffer. Debug entries follow diagnostics preferences.
+void recordApplicationLog(const QString& message, const QString& source = QStringLiteral("frontend"),
+                          const QString& level = QStringLiteral("info"));
+void installApplicationLogCapture();
+[[nodiscard]] QString sanitizedLogMessage(const QString& message);
 
 } // namespace ffmpegpp::app

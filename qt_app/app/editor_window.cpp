@@ -425,7 +425,7 @@ void EditorWindow::createMenus() {
     pluginMenu->setObjectName(QStringLiteral("menu_plugins"));
     navigatePluginsAction_ = addWindowAction(QStringLiteral("插件管理"), QStringLiteral("editor_action_navigate_plugins"));
     connect(navigatePluginsAction_, &QAction::triggered, this, [this] { emit navigateRequested(5); });
-    pluginMenu->addAction(QStringLiteral("启用并校验已有安装目录…"), this, &EditorWindow::enablePluginsRequested)
+    pluginMenu->addAction(QStringLiteral("插件设置…"), this, &EditorWindow::enablePluginsRequested)
         ->setObjectName(QStringLiteral("editor_action_choose_plugin_root"));
     pluginMenu->addAction(navigatePluginsAction_);
     refreshPluginsAction_ = addWindowAction(QStringLiteral("刷新当前启用目录"), QStringLiteral("editor_action_refresh_plugins"));

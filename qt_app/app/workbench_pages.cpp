@@ -1,5 +1,7 @@
+#include "wrapping_checkbox.h"
 #include "workbench_pages.h"
 #include "combo_row.h"
+#include "flow_layout.h"
 #include "material_switch.h"
 #include "motion.h"
 
@@ -37,6 +39,7 @@
 #include <QDynamicPropertyChangeEvent>
 #include <QFile>
 #include <QFileInfo>
+#include <QFileDialog>
 #include <QFrame>
 #include <QFormLayout>
 #include <QPainter>
@@ -57,11 +60,14 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSettings>
+#include <QSaveFile>
 #include <QSet>
 #include <QShowEvent>
 #include <QSignalBlocker>
 #include <QStandardPaths>
 #include <QStyle>
+#include <QStyleOptionButton>
+#include <QStyleOptionViewItem>
 #include <QStringList>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -141,7 +147,7 @@ QVBoxLayout* pageBody(QScrollArea* page, const QString& title, const QString& de
     } else {
         layout->addWidget(heading);
     }
-    layout->addWidget(label(detail, content, QStringLiteral("page_description"), true));
+    if (!detail.isEmpty()) layout->addWidget(label(detail, content, QStringLiteral("page_description"), true));
     page->setWidget(content);
     return layout;
 }
@@ -802,18 +808,34 @@ public:
         layout->setContentsMargins(28, 24, 28, 20);
         layout->setSpacing(12);
         layout->addWidget(label(QStringLiteral("应用日志"), this, QStringLiteral("page_heading")));
-        layout->addWidget(label(QStringLiteral("查看本次运行的操作消息和已启用的诊断记录。文本中的路径与错误原文保持不变。"), this, QStringLiteral("page_description"), true));
+        layout->addWidget(label(QStringLiteral("集中查看前端、后端、插件与队列日志，可按来源和级别筛选并导出。敏感信息会自动隐藏。"), this, QStringLiteral("page_description"), true));
         auto* toolbar = new QGridLayout;
         filter_ = new QLineEdit(this);
         filter_->setObjectName(QStringLiteral("log_search"));
         filter_->setAccessibleName(QStringLiteral("筛选日志"));
         filter_->setPlaceholderText(QStringLiteral("按关键字筛选日志…"));
         filter_->setClearButtonEnabled(true);
-        toolbar->addWidget(filter_, 0, 0, 1, 2);
+        toolbar->addWidget(filter_, 0, 0, 1, 3);
+        source_ = new QComboBox(this);
+        source_->setObjectName(QStringLiteral("log_source"));
+        source_->setAccessibleName(QStringLiteral("日志来源"));
+        source_->setProperty(general_settings::translationItemsProperty, true);
+        for (const auto& item : {qMakePair("all", "全部来源"), qMakePair("frontend", "前端"), qMakePair("backend", "后端"), qMakePair("plugins", "插件"), qMakePair("queue", "任务队列")})
+            source_->addItem(QString::fromUtf8(item.second), QString::fromLatin1(item.first));
+        toolbar->addLayout(theme::comboRow(source_, QStringLiteral("来源")), 1, 0);
+        level_ = new QComboBox(this);
+        level_->setObjectName(QStringLiteral("log_level"));
+        level_->setAccessibleName(QStringLiteral("日志级别"));
+        level_->setProperty(general_settings::translationItemsProperty, true);
+        for (const auto& item : {qMakePair("all", "全部级别"), qMakePair("info", "信息"), qMakePair("warning", "警告"), qMakePair("error", "错误"), qMakePair("debug", "调试")})
+            level_->addItem(QString::fromUtf8(item.second), QString::fromLatin1(item.first));
+        toolbar->addLayout(theme::comboRow(level_, QStringLiteral("级别")), 1, 1);
+        export_ = button(QStringLiteral("导出当前日志…"), theme::Icon::Export, this, QStringLiteral("log_export"));
+        toolbar->addWidget(export_, 1, 2);
         settings_ = button(QStringLiteral("诊断与存储设置"), theme::Icon::Settings, this, QStringLiteral("log_open_settings"));
-        toolbar->addWidget(settings_, 1, 0);
+        toolbar->addWidget(settings_, 2, 0, 1, 2);
         clear_ = button(QStringLiteral("清空当前记录…"), theme::Icon::Trash, this, QStringLiteral("log_clear_current"));
-        toolbar->addWidget(clear_, 1, 1);
+        toolbar->addWidget(clear_, 2, 2);
         layout->addLayout(toolbar);
         summary_ = label({}, this, QStringLiteral("log_summary"), true);
         summary_->setAccessibleName(QStringLiteral("日志显示状态"));
@@ -837,10 +859,24 @@ public:
         path_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
         layout->addWidget(path_);
         connect(filter_, &QLineEdit::textChanged, this, [this] { refresh(); });
+        connect(source_, &QComboBox::currentIndexChanged, this, [this] { refresh(); });
+        connect(level_, &QComboBox::currentIndexChanged, this, [this] { refresh(); });
+        connect(export_, &QPushButton::clicked, this, [this] {
+            const auto path = QFileDialog::getSaveFileName(this, localize(QStringLiteral("导出当前日志…")), QStringLiteral("ffmpegpp-session.log"), QStringLiteral("Log (*.log);;Text (*.txt)"));
+            if (path.isEmpty()) return;
+            QSaveFile file(path);
+            const auto bytes = text_->toPlainText().toUtf8() + '\n';
+            if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
+                showStorageError(localize(QStringLiteral("无法导出日志，请检查目标目录权限。")));
+        });
         connect(settings_, &QPushButton::clicked, this, [this] { if (openSettings_) openSettings_(); });
         connect(clear_, &QPushButton::clicked, this, [this] { clearCurrent(); });
         if (service_) {
-            connect(service_, &MaintenanceLogService::entriesChanged, this, [this] { refresh(); });
+            auto* refreshTimer = new QTimer(this);
+            refreshTimer->setSingleShot(true);
+            refreshTimer->setInterval(80);
+            connect(refreshTimer, &QTimer::timeout, this, [this] { refresh(); });
+            connect(service_, &MaintenanceLogService::entriesChanged, this, [refreshTimer] { if (!refreshTimer->isActive()) refreshTimer->start(); });
             connect(service_, &MaintenanceLogService::errorOccurred, this, [this](const QString& error) { showStorageError(error); });
             connect(service_, &MaintenanceLogService::preferencesChanged, this, [this] { refresh(); });
         }
@@ -860,7 +896,15 @@ private:
         const auto entries = service_->entries();
         QStringList visible;
         const auto query = filter_->text().trimmed();
-        for (const auto& line : entries) if (query.isEmpty() || line.contains(query, Qt::CaseInsensitive)) visible.append(line);
+        const auto source = source_->currentData().toString();
+        const auto level = level_->currentData().toString();
+        for (const auto& line : entries) {
+            const auto category = line.section(QStringLiteral(" · "), 1, 1);
+            const auto entrySource = category.contains('/') ? category.section('/', 0, 0) : QStringLiteral("frontend");
+            const auto entryLevel = category.contains('/') ? category.section('/', 1) : category.contains(QStringLiteral("诊断")) ? QStringLiteral("debug") : QStringLiteral("info");
+            if ((source == "all" || source == entrySource) && (level == "all" || level == entryLevel) &&
+                (query.isEmpty() || line.contains(query, Qt::CaseInsensitive))) visible.append(line);
+        }
         const bool atEnd = text_->verticalScrollBar()->value() >= text_->verticalScrollBar()->maximum();
         const int previous = text_->verticalScrollBar()->value();
         text_->setPlainText(visible.join(QLatin1Char('\n')));
@@ -876,6 +920,7 @@ private:
         setLocalizedText(summary_, QStringLiteral("显示 %1 条 / 保留 %2 条（最多 %3 条）"),
                          {QString::number(visible.size()), QString::number(entries.size()), QString::number(MaintenanceLogService::maximumEntries)});
         clear_->setEnabled(!entries.isEmpty());
+        export_->setEnabled(!visible.isEmpty());
         const auto preferences = service_->preferences();
         if (preferences.saveLogs) {
             setLocalizedText(path_, QStringLiteral("日志文件：%1"), {QDir::toNativeSeparators(service_->logFilePath())});
@@ -899,6 +944,7 @@ private:
     QPointer<MaintenanceLogService> service_;
     std::function<void()> openSettings_;
     QLineEdit* filter_ = nullptr;
+    QComboBox *source_ = nullptr, *level_ = nullptr;
     QLabel* summary_ = nullptr;
     QLabel* lastError_ = nullptr;
     QLabel* empty_ = nullptr;
@@ -906,15 +952,16 @@ private:
     QPlainTextEdit* text_ = nullptr;
     QPushButton* settings_ = nullptr;
     QPushButton* clear_ = nullptr;
+    QPushButton* export_ = nullptr;
 };
 
 
 QCheckBox* preference(QVBoxLayout* layout, const QString& name, const QString& title, const QString& detail) {
-    auto* checkbox = new QCheckBox(title, layout->parentWidget());
+    auto* checkbox = new theme::WrappingCheckBox(title, layout->parentWidget());
     checkbox->setObjectName(name);
     checkbox->setAccessibleDescription(detail);
     layout->addWidget(checkbox);
-    layout->addWidget(label(detail, layout->parentWidget(), QStringLiteral("setting_description"), true));
+    if (!detail.isEmpty()) layout->addWidget(label(detail, layout->parentWidget(), QStringLiteral("setting_description"), true));
     return checkbox;
 }
 
@@ -984,28 +1031,168 @@ void updateColorButton(QPushButton* button, const QColor& color) {
 }
 
 // The editor window and the embedded page have different amounts of space.
-// Re-evaluate only when crossing the breakpoint, preserving a manual toggle.
 class SettingsWrapper final : public QWidget {
 public:
     using QWidget::QWidget;
     std::function<void(bool, bool)> setCollapsed;
+    std::function<void()> contentsChanged;
+    void refreshSidebar() {
+        if (setCollapsed) setCollapsed(width() < 800 || QSettings().value("ui/settingsSidebarCollapsed", false).toBool(), false);
+    }
 protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (event->type() == QEvent::LayoutRequest && !contentsRefreshPending_) {
+            contentsRefreshPending_ = true;
+            QTimer::singleShot(0, this, [this] {
+                contentsRefreshPending_ = false;
+                if (contentsChanged) contentsChanged();
+            });
+        }
+        return QWidget::eventFilter(watched, event);
+    }
+    void changeEvent(QEvent* event) override {
+        QWidget::changeEvent(event);
+        if (event->type() == QEvent::FontChange || event->type() == QEvent::LanguageChange)
+            QTimer::singleShot(0, this, [this] { refreshSidebar(); });
+    }
     void resizeEvent(QResizeEvent* event) override {
         QWidget::resizeEvent(event);
-        constexpr int compactWidth = 800;
-        const bool compact = event->size().width() < compactWidth;
-        if (!event->oldSize().isValid() || compact != (event->oldSize().width() < compactWidth)) {
-            if (setCollapsed) setCollapsed(compact || QSettings().value("ui/settingsSidebarCollapsed", false).toBool(), false);
-        }
+        if (event->size().width() != event->oldSize().width()) refreshSidebar();
     }
+private:
+    bool contentsRefreshPending_ = false;
 };
+
+class SidebarButton final : public QPushButton {
+public:
+    using QPushButton::QPushButton;
+    void alignWith(QListWidget* categories) { categories_ = categories; }
+    QSize sizeHint() const override {
+        auto size = QPushButton::sizeHint();
+        size.setHeight(qMax(40, fontMetrics().height() + 20));
+        return size;
+    }
+    QSize minimumSizeHint() const override { return sizeHint(); }
+protected:
+    void paintEvent(QPaintEvent*) override {
+        if (!categories_ || !categories_->count()) return;
+        QStyleOptionButton button;
+        initStyleOption(&button);
+        button.text.clear();
+        button.icon = {};
+        QPainter painter(this);
+        style()->drawControl(QStyle::CE_PushButton, &button, &painter, this);
+        QStyleOptionViewItem item;
+        item.initFrom(categories_);
+        item.rect = categories_->visualItemRect(categories_->item(0));
+        item.font = font();
+        item.fontMetrics = fontMetrics();
+        item.features = QStyleOptionViewItem::HasDisplay | QStyleOptionViewItem::HasDecoration;
+        item.text = categories_->item(0)->text();
+        item.icon = icon();
+        item.decorationSize = iconSize();
+        item.decorationAlignment = Qt::AlignCenter;
+        item.displayAlignment = Qt::AlignLeft | Qt::AlignVCenter;
+        auto iconRect = categories_->style()->subElementRect(QStyle::SE_ItemViewItemDecoration, &item, categories_);
+        auto textRect = categories_->style()->subElementRect(QStyle::SE_ItemViewItemText, &item, categories_);
+        const int textMargin = categories_->style()->pixelMetric(QStyle::PM_FocusFrameHMargin, &item, categories_) + 1;
+        textRect.adjust(textMargin, 0, -textMargin, 0);
+        const int dx = categories_->viewport()->mapTo(parentWidget(), QPoint()).x() - x();
+        const int dy = rect().center().y() - item.rect.center().y();
+        iconRect.translate(dx, dy);
+        textRect.translate(dx, dy);
+        icon().paint(&painter, iconRect, Qt::AlignCenter, isEnabled() ? QIcon::Normal : QIcon::Disabled);
+        painter.setFont(font());
+        painter.setPen(palette().color(isEnabled() ? QPalette::Active : QPalette::Disabled, QPalette::ButtonText));
+        painter.drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter, fontMetrics().elidedText(text(), Qt::ElideRight, textRect.width()));
+    }
+private:
+    QListWidget* categories_ = nullptr;
+};
+
+bool removeLayoutWidget(QLayout* layout, QWidget* widget) {
+    for (int index = 0; index < layout->count(); ++index) {
+        auto* item = layout->itemAt(index);
+        if (item->widget() == widget) {
+            delete layout->takeAt(index);
+            return true;
+        }
+        if (item->layout() && removeLayoutWidget(item->layout(), widget)) return true;
+    }
+    return false;
+}
+
+void wrapSettingsActions(QLayout* layout) {
+    for (int index = 0; index < layout->count(); ++index) {
+        auto* nested = layout->itemAt(index)->layout();
+        if (!nested) continue;
+        wrapSettingsActions(nested);
+        if (!qobject_cast<QHBoxLayout*>(nested) && !qobject_cast<QGridLayout*>(nested)) continue;
+        int buttons = 0;
+        bool onlyButtons = true;
+        for (int child = 0; child < nested->count(); ++child) {
+            auto* item = nested->itemAt(child);
+            if (qobject_cast<QAbstractButton*>(item->widget())) ++buttons;
+            else if (!item->spacerItem()) onlyButtons = false;
+        }
+        auto* box = qobject_cast<QBoxLayout*>(layout);
+        if (!box || !onlyButtons || buttons < 2) continue;
+        auto* flow = new theme::FlowLayout;
+        flow->setSpacing(qMax(8, nested->spacing()));
+        while (auto* item = nested->takeAt(0)) {
+            if (item->widget()) flow->addItem(item);
+            else delete item;
+        }
+        delete box->takeAt(index);
+        box->insertLayout(index, flow);
+    }
+}
+
+void arrangeSettingsCards(QWidget* root) {
+    // Keep each panel's identity and search metadata on its outer section.
+    // Moving its existing layout preserves controls, drafts and signal bindings.
+    QList<QPointer<QWidget>> sections;
+    for (auto* section : root->findChildren<QWidget*>()) sections.append(section);
+    for (const auto& guarded : sections) {
+        auto* section = guarded.data();
+        if (!section) continue;
+        if (section->property("role") != QStringLiteral("surface") || !section->layout()) continue;
+        QLabel* title = nullptr;
+        for (auto* candidate : section->findChildren<QLabel*>(QString(), Qt::FindDirectChildrenOnly))
+            if (candidate->objectName() == "panel_heading" || candidate->objectName() == "ai_heading") {
+                title = candidate;
+                break;
+            }
+        if (!title || !removeLayoutWidget(section->layout(), title)) continue;
+        if (section->objectName() == "settings_appearance_panel" || section->objectName() == "settings_canvas_panel")
+            for (auto* description : section->findChildren<QLabel*>("panel_description", Qt::FindDirectChildrenOnly)) {
+                title->setToolTip(description->text());
+                delete description;
+            }
+        auto* body = new QFrame(section);
+        body->setObjectName(QStringLiteral("settings_card_body"));
+        body->setProperty("role", QStringLiteral("surface"));
+        body->setLayout(section->layout());
+        section->setProperty("role", QVariant{});
+        section->setProperty("settingsCard", true);
+        auto* outer = new QVBoxLayout(section);
+        outer->setContentsMargins(0, 0, 0, 0);
+        outer->setSpacing(8);
+        title->setProperty("settingsCardTitle", true);
+        title->setContentsMargins(4, 0, 4, 0);
+        outer->addWidget(title);
+        outer->addWidget(body);
+    }
+    for (auto* widget : root->findChildren<QWidget*>())
+        if (widget->layout()) wrapSettingsActions(widget->layout());
+}
 
 class SettingsPage final : public QScrollArea {
 public:
     SettingsPage(EditorWorkspace* editor, QWidget* parent, TaskQueue* queue) : QScrollArea(parent), editor_(editor) {
         setObjectName(QStringLiteral("settings_page"));
         setAccessibleName(QStringLiteral("设置"));
-        auto* body = pageBody(this, QStringLiteral("设置"), QStringLiteral("管理处理环境、编辑器、AI 服务与本机偏好。设置会保存在当前设备。"));
+        auto* body = pageBody(this, QStringLiteral("设置"), {});
         body_ = body;
         search_ = new QLineEdit(body->parentWidget());
         search_->setObjectName(QStringLiteral("settings_search"));
@@ -1014,12 +1201,12 @@ public:
         search_->setToolTip(QStringLiteral("搜索设置名称、关键词或英文名称…"));
         search_->setClearButtonEnabled(true);
         search_->addAction(theme::icon(theme::Icon::Search), QLineEdit::LeadingPosition);
-        body->addWidget(search_);
+        search_->hide();
         section_ = new QComboBox(body->parentWidget());
         section_->setObjectName(QStringLiteral("settings_section"));
         section_->setAccessibleName(QStringLiteral("设置分区"));
         section_->setProperty(general_settings::translationItemsProperty, true);
-        for (const auto& item : {qMakePair("all", "全部设置"), qMakePair("general", "通用"), qMakePair("processing", "处理环境"), qMakePair("editor", "节点编辑器"), qMakePair("shortcuts", "快捷键"), qMakePair("ai", "AI 与 MCP"), qMakePair("maintenance", "存储与诊断"), qMakePair("updates", "版本更新"), qMakePair("extensions", "扩展与技能")})
+        for (const auto& item : {qMakePair("all", "全部设置"), qMakePair("general", "通用"), qMakePair("processing", "处理环境"), qMakePair("editor", "节点编辑器"), qMakePair("shortcuts", "快捷键"), qMakePair("ai", "AI 与 MCP"), qMakePair("maintenance", "存储与诊断"), qMakePair("updates", "版本更新"), qMakePair("experimental", "实验性功能")})
             section_->addItem(localize(QString::fromUtf8(item.second)), QString::fromLatin1(item.first));
         body->addWidget(section_);
         section_->hide();
@@ -1027,6 +1214,7 @@ public:
         connect(section_, &QComboBox::currentIndexChanged, this, [this] {
             filterSections();
             verticalScrollBar()->setValue(0);
+            QTimer::singleShot(0, this, [this] { verticalScrollBar()->setValue(0); });
             theme::reveal(viewport());
         });
         auto* appearance = panel(body, QStringLiteral("settings_appearance_panel"), QStringLiteral("界面"),
@@ -1065,8 +1253,10 @@ public:
             button->setObjectName(name);
             button->setAccessibleName(action);
             button->setProperty(general_settings::translationDataProperty, true);
+            button->setProperty("colorSwatch", true);
             button->setIconSize({22, 22});
-            button->setFixedSize(168, 40);
+            button->setMinimumWidth(168);
+            button->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
             caption->setBuddy(button);
             row->addWidget(caption, 1);
             row->addWidget(button);
@@ -1111,7 +1301,7 @@ public:
                         {theme::duotoneEnabledKey, QVariant{}}, {theme::duotonePrimaryKey, QVariant{}},
                         {theme::duotoneSecondaryKey, QVariant{}}});
         });
-        motion_ = preference(appearance, QStringLiteral("settings_reduced_motion"), QStringLiteral("减少动态效果"), QStringLiteral("使用即时切换，减少导航等界面的过渡动画。"));
+        motion_ = preference(appearance, QStringLiteral("settings_reduced_motion"), QStringLiteral("减少动态效果"), {});
         trackSection(appearance->parentWidget(), "general");
         addSection(createGeneralSettingsPanel(editor_, body->parentWidget()), "general");
         addSection(createRuntimeSettingsPanel(editor_, body->parentWidget()), "processing");
@@ -1126,7 +1316,7 @@ public:
         gridStyle_->addItem(QStringLiteral("点网格"), QStringLiteral("dots"));
         snap_ = preference(canvas, QStringLiteral("settings_snap_to_grid"), QStringLiteral("吸附网格"),
                            QStringLiteral("关闭后可自由拖动节点和逻辑块。多选拖动会保持节点间距。"));
-        minimap_ = preference(canvas, QStringLiteral("settings_show_minimap"), QStringLiteral("显示小地图"), QStringLiteral("在画布角落查看整体结构与当前位置。"));
+        minimap_ = preference(canvas, QStringLiteral("settings_show_minimap"), QStringLiteral("显示小地图"), {});
         trackSection(canvas->parentWidget(), "editor");
         addSection(createEditorPreferencesPanel(editor_, body->parentWidget()), "editor");
         addSection(createShellShortcutSettingsPanel(body->parentWidget()), "shortcuts");
@@ -1135,7 +1325,7 @@ public:
         addSection(createMcpSettingsPanel(editor_, body->parentWidget()), "ai");
         addSection(createMaintenanceSettingsPanel(editor_, body->parentWidget()), "maintenance");
         addSection(createUpdateSettingsPanel(body->parentWidget()), "updates");
-        addSection(createExtensionSettingsPanel(body->parentWidget()), "extensions");
+        addSection(createExperimentalSettingsPanel(editor_, body->parentWidget()), "experimental");
         auto* environment = panel(body, QStringLiteral("settings_environment_panel"), QStringLiteral("环境与存储"), {});
         environment->addWidget(label(QStringLiteral("后端库路径"), environment->parentWidget(), QStringLiteral("setting_label")));
         backend_ = label({}, environment->parentWidget(), QStringLiteral("settings_backend_path"), true);
@@ -1160,6 +1350,7 @@ public:
         body->addWidget(empty_);
         empty_->hide();
         body->addStretch();
+        arrangeSettingsCards(body->parentWidget());
 
         connect(interfaceTheme_, &QComboBox::currentIndexChanged, this, [this] {
             const auto mode = interfaceTheme_->currentData() == "light" ? theme::Mode::light : theme::preferredDarkMode();
@@ -1221,14 +1412,6 @@ public:
         filterSections();
     }
 
-    void placeSearch(QVBoxLayout* sidebar) {
-        // Keep one live search field, including the current query and focus.
-        const bool focused = search_->hasFocus();
-        if (sidebar) sidebar->insertWidget(0, search_);
-        else body_->insertWidget(body_->indexOf(section_), search_);
-        search_->show();
-        if (focused) search_->setFocus();
-    }
 
 protected:
     void showEvent(QShowEvent* event) override {
@@ -1538,21 +1721,28 @@ QWidget* createSettingsPage(EditorWorkspace* editor, QWidget* parent, TaskQueue*
     auto* contents = sidebar->contents();
     auto* sidebarLayout = new QVBoxLayout(contents);
     sidebarLayout->setContentsMargins(14, 20, 14, 14);
-    sidebarLayout->setSpacing(10);
+    sidebarLayout->setSpacing(2);
+    auto* collapseButton = new SidebarButton(QStringLiteral("收起侧边栏"), contents);
+    collapseButton->setObjectName(QStringLiteral("settings_sidebar_collapse"));
+    collapseButton->setFlat(true);
+    collapseButton->setProperty("retainIcon", true);
+    collapseButton->setIcon(theme::icon(theme::Icon::PanelLeft));
+    collapseButton->setIconSize(QSize(20, 20));
+    collapseButton->setFixedHeight(40);
+    collapseButton->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    collapseButton->setAccessibleName(QStringLiteral("收起侧边栏"));
+    sidebarLayout->addWidget(collapseButton);
 
     auto* categories = new QListWidget(contents);
     categories->setObjectName(QStringLiteral("settings_categories"));
     categories->setAccessibleName(QStringLiteral("设置分区"));
+    categories->setProperty("settingsNavigation", true);
     categories->setIconSize(QSize(20, 20));
     categories->setSpacing(2);
     categories->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     categories->setUniformItemSizes(true);
+    collapseButton->alignWith(categories);
     sidebarLayout->addWidget(categories, 1);
-    auto* collapseButton = new QPushButton(theme::icon(theme::Icon::PanelLeft), QStringLiteral("收起侧边栏"), contents);
-    collapseButton->setObjectName(QStringLiteral("settings_sidebar_collapse"));
-    collapseButton->setFlat(true);
-    collapseButton->setAccessibleName(QStringLiteral("收起侧边栏"));
-    sidebarLayout->addWidget(collapseButton);
 
     if (section) {
         static const QHash<QString, QString> categoryLabels{
@@ -1560,13 +1750,13 @@ QWidget* createSettingsPage(EditorWorkspace* editor, QWidget* parent, TaskQueue*
             {QStringLiteral("all"), QStringLiteral("全部设置")}, {QStringLiteral("general"), QStringLiteral("通用")},
             {QStringLiteral("processing"), QStringLiteral("处理环境")}, {QStringLiteral("editor"), QStringLiteral("节点编辑器")},
             {QStringLiteral("ai"), QStringLiteral("AI 与 MCP")}, {QStringLiteral("maintenance"), QStringLiteral("存储与诊断")},
-            {QStringLiteral("updates"), QStringLiteral("版本更新")}, {QStringLiteral("extensions"), QStringLiteral("扩展与技能")}};
+            {QStringLiteral("updates"), QStringLiteral("版本更新")}, {QStringLiteral("experimental"), QStringLiteral("实验性功能")}};
         static const QHash<QString, theme::Icon> categoryIcons{
             {QStringLiteral("shortcuts"), theme::Icon::Keyboard},
             {QStringLiteral("all"), theme::Icon::Menu}, {QStringLiteral("general"), theme::Icon::Settings},
             {QStringLiteral("processing"), theme::Icon::Sliders}, {QStringLiteral("editor"), theme::Icon::Node},
             {QStringLiteral("ai"), theme::Icon::Assistant}, {QStringLiteral("maintenance"), theme::Icon::Storage},
-            {QStringLiteral("updates"), theme::Icon::Updates}, {QStringLiteral("extensions"), theme::Icon::Plugin}};
+            {QStringLiteral("updates"), theme::Icon::Updates}, {QStringLiteral("experimental"), theme::Icon::Plugin}};
         for (int row = 0; row < section->count(); ++row) {
             const auto id = section->itemData(row).toString();
             const auto source = categoryLabels.value(id, section->itemText(row));
@@ -1588,27 +1778,54 @@ QWidget* createSettingsPage(EditorWorkspace* editor, QWidget* parent, TaskQueue*
         if (heading) heading->setText(section->currentText());
     }
 
-    constexpr int kSidebarExpandedWidth = 224;
     constexpr int kSidebarCollapsedWidth = 72;
     wrapper->setCollapsed = [=](bool collapsed, bool animate) {
-        if (sidebar->property("collapsed").isValid() && sidebar->property("collapsed").toBool() == collapsed) return;
-        sidebar->setPanelWidth(collapsed ? kSidebarCollapsedWidth : kSidebarExpandedWidth, animate);
+        auto font = categories->font();
+        font.setWeight(QFont::DemiBold);
+        const QFontMetrics metrics(font);
+        int expandedWidth = qMax(224, metrics.horizontalAdvance(localize(QStringLiteral("收起侧边栏"))) + 80);
+        for (int row = 0; row < categories->count(); ++row)
+            expandedWidth = qMax(expandedWidth, metrics.horizontalAdvance(localize(categories->item(row)->data(Qt::UserRole + 1).toString())) + 80);
+        const int rowHeight = qMax(40, metrics.height() + 20);
+        const int contentMinimum = page->widget()->minimumSizeHint().width() + page->verticalScrollBar()->sizeHint().width();
+        collapsed = collapsed || wrapper->width() - expandedWidth < contentMinimum;
+        collapseButton->setFixedHeight(rowHeight);
+        const int targetWidth = collapsed ? kSidebarCollapsedWidth : expandedWidth;
+        if (sidebar->property("settingsPanelTargetWidth").toInt() != targetWidth) {
+            sidebar->setProperty("settingsPanelTargetWidth", targetWidth);
+            sidebar->setPanelWidth(targetWidth, animate);
+        }
         sidebar->setProperty("collapsed", collapsed);
         sidebarLayout->setContentsMargins(collapsed ? 10 : 14, 20, collapsed ? 10 : 14, 14);
-        page->placeSearch(collapsed ? nullptr : sidebarLayout);
         for (int row = 0; row < categories->count(); ++row) {
             auto* item = categories->item(row);
             const auto text = localize(item->data(Qt::UserRole + 1).toString());
             item->setText(collapsed ? QString() : text);
             item->setData(Qt::AccessibleTextRole, text);
-            item->setSizeHint(QSize(collapsed ? 44 : 172, 40));
+            item->setSizeHint(QSize(collapsed ? 44 : expandedWidth - 52, rowHeight));
             item->setTextAlignment(collapsed ? Qt::AlignCenter : (Qt::AlignLeft | Qt::AlignVCenter));
         }
-        collapseButton->setText(collapsed ? QString() : localize(QStringLiteral("收起侧边栏")));
+        collapseButton->setText(collapsed ? QString{} : localize(QStringLiteral("收起侧边栏")));
+        collapseButton->setIcon(theme::icon(theme::Icon::PanelLeft));
+        collapseButton->setProperty("collapsed", collapsed);
+        collapseButton->style()->unpolish(collapseButton);
+        collapseButton->style()->polish(collapseButton);
+        collapseButton->setFixedHeight(rowHeight);
         collapseButton->setToolTip(localize(collapsed ? QStringLiteral("展开侧边栏") : QStringLiteral("收起侧边栏")));
         collapseButton->setAccessibleName(localize(collapsed ? QStringLiteral("展开侧边栏") : QStringLiteral("收起侧边栏")));
     };
     wrapper->setCollapsed(QSettings().value(QStringLiteral("ui/settingsSidebarCollapsed"), false).toBool(), false);
+    wrapper->contentsChanged = [=] {
+        // Content translation can change the minimum width after Show. Leave
+        // an in-progress sidebar animation alone when the content still fits.
+        if (sidebar->property("collapsed").toBool()) return;
+        const int required = page->widget()->minimumSizeHint().width() + page->verticalScrollBar()->sizeHint().width();
+        if (wrapper->width() - sidebar->contents()->minimumWidth() < required) wrapper->setCollapsed(true, false);
+    };
+    page->widget()->installEventFilter(wrapper);
+    if (section) QObject::connect(section, &QComboBox::currentIndexChanged, wrapper, [wrapper] {
+        QTimer::singleShot(0, wrapper, [wrapper] { wrapper->refreshSidebar(); });
+    });
     QObject::connect(collapseButton, &QPushButton::clicked, sidebar, [sidebar, wrapper] {
         const bool next = !sidebar->property("collapsed").toBool();
         QSettings().setValue(QStringLiteral("ui/settingsSidebarCollapsed"), next);

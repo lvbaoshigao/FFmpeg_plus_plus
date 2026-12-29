@@ -1,4 +1,6 @@
 #include "main_window.h"
+#include "maintenance_settings.h"
+#include "update_settings.h"
 #include "window_bar.h"
 #include "home_page.h"
 #include "home_search.h"
@@ -64,6 +66,7 @@
 #include <QSizePolicy>
 #include <QStackedWidget>
 #include <QStatusBar>
+#include <QClipboard>
 #include <QVBoxLayout>
 #include <QWidget>
 
@@ -74,6 +77,7 @@ class DocumentLabel final : public QLabel {
 public:
     explicit DocumentLabel(QWidget* parent) : QLabel(parent) {
         setTextFormat(Qt::PlainText);
+        setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
         setProperty(general_settings::translationDataProperty, true);
         setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     }
@@ -99,8 +103,13 @@ public:
         setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         setMinimumWidth(0);
         setContextMenuPolicy(Qt::ActionsContextMenu);
+        setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
         setFocusPolicy(Qt::StrongFocus);
         setProperty(general_settings::translationDataProperty, true);
+        auto* copy = new QAction(QStringLiteral("复制完整文本"), this);
+        copy->setObjectName(QStringLiteral("status_copy_text"));
+        addAction(copy);
+        connect(copy, &QAction::triggered, this, [this] { QApplication::clipboard()->setText(fullText_); });
         auto* details = new QAction(QStringLiteral("查看完整结果…"), this);
         addAction(details);
         connect(details, &QAction::triggered, this, [this] { showDetails(); });
@@ -119,6 +128,11 @@ protected:
         updateSummary();
     }
     void keyPressEvent(QKeyEvent* event) override {
+        if (event->matches(QKeySequence::Copy)) {
+            QApplication::clipboard()->setText(hasSelectedText() ? selectedText() : fullText_);
+            event->accept();
+            return;
+        }
         if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter || event->key() == Qt::Key_Space) {
             showDetails();
             event->accept();
@@ -228,13 +242,7 @@ MainWindow::MainWindow(QWidget* parent, QNetworkAccessManager* marketplaceNetwor
     });
     connect(editorWindow_, &EditorWindow::settingsRequested, this, [this] { showSettingsFor(editorWindow_, {}); });
     connect(editorWindow_, &EditorWindow::enablePluginsRequested, this, [this] {
-        QSettings settings;
-        const auto root = QFileDialog::getExistingDirectory(editorWindow_, localize(QStringLiteral("选择已有插件安装根")),
-            settings.value("plugins/root", QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/plugins").toString());
-        if (root.isEmpty()) return;
-        settings.setValue("plugins/root", root);
-        if (pluginsEnabled_) editorWindow_->refreshPlugins(root, true);
-        else setPluginsEnabled(true);
+        showSettingsFor(editorWindow_, QStringLiteral("experimental"));
     });
     connect(editorWindow_, &EditorWindow::disablePluginsRequested, this, [this] { setPluginsEnabled(false); });
     connect(editorWindow_, &EditorWindow::refreshPluginsRequested, this, [this] {
@@ -256,6 +264,7 @@ MainWindow::MainWindow(QWidget* parent, QNetworkAccessManager* marketplaceNetwor
     documentLabel_->setText(localize(QStringLiteral("未命名图文档")));
     zoomLabel_ = new QLabel(QStringLiteral("100%"), this);
     zoomLabel_->setObjectName(QStringLiteral("zoom_status"));
+    zoomLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     statusBar()->setSizeGripEnabled(false); // WindowBar owns the rounded corner grip.
     statusBar()->addWidget(documentLabel_, 1);
     auto* resultLabel = new StatusResultLabel(statusBar());
@@ -275,6 +284,7 @@ MainWindow::MainWindow(QWidget* parent, QNetworkAccessManager* marketplaceNetwor
         statusBar()->showMessage(text, 10000);
     };
     connect(taskQueue_, &TaskQueue::message, this, showOutput);
+    connect(taskQueue_, &TaskQueue::message, this, [](const QString& message) { recordApplicationLog(message, QStringLiteral("queue")); });
     new ShellShortcutRouter(this, [this] { return router_->currentIndex(); }, [this](const QString& id) {
         if (id == "nav_home") { navigateTo(kHome); return true; }
         if (id == "nav_plugins" && pluginsEnabled_) { navigateTo(5); return true; }
@@ -294,11 +304,9 @@ MainWindow::MainWindow(QWidget* parent, QNetworkAccessManager* marketplaceNetwor
         // Page contents may have been evicted and recreated since the last key press.
         auto* scope = router_->currentIndex() == kHome ? static_cast<QWidget*>(menuBar()) : current;
         if (!scope) return false;
-        if (id == "extensionSearchField") {
-            auto* toggle = scope->findChild<QToolButton*>("extensionSearch");
-            if (toggle && toggle->isEnabled()) toggle->setChecked(true);
-        }
-        if (auto* field = scope->findChild<QLineEdit*>(id); field && field->isVisible() && field->isEnabled()) {
+        auto* field = id == "extensionSearchField" ? extensionSearch_.data() :
+                      id == "settings_search" ? settingsSearch_.data() : scope->findChild<QLineEdit*>(id);
+        if (field && field->isVisible() && field->isEnabled()) {
             field->setFocus(Qt::ShortcutFocusReason);
             field->selectAll();
             return true;
@@ -347,6 +355,15 @@ EditorWorkspace* MainWindow::editor() const {
 
 MainWindow::~MainWindow() {
     if (qApp) qApp->removeEventFilter(this);
+    // Return caption fields before QObject destroys the menu bar. Pages can
+    // still receive palette changes while waiting for deferred destruction.
+    for (const auto index : {3, 5}) {
+        auto* route = router_ ? router_->widget(index) : nullptr;
+        auto* page = route && route->layout() && route->layout()->count()
+            ? route->layout()->itemAt(0)->widget() : nullptr;
+        auto* search = index == 3 ? settingsSearch_.data() : extensionSearch_.data();
+        if (page && search) search->setParent(page);
+    }
     // TaskQueue destruction cancels only active workers. Keep pending tasks for restart.
     disconnect(documentConnection_);
     disconnect(viewportConnection_);
@@ -374,7 +391,7 @@ void MainWindow::createActions() {
 void MainWindow::createMenus() {
     auto* bar = menuBar();
     auto* left = new QWidget(bar);
-    left->setFixedHeight(38);
+    left->setFixedHeight(WindowBar::workspaceHeight);
     auto* row = new QHBoxLayout(left);
     row->setContentsMargins(0,0,6,0);
     row->setSpacing(0);
@@ -382,7 +399,7 @@ void MainWindow::createMenus() {
     back->setObjectName("shell_back");
     back->setIcon(theme::icon(theme::Icon::ChevronLeft));
     back->setIconSize({20,20});
-    back->setFixedSize(44,38);
+    back->setFixedSize(40, WindowBar::workspaceHeight);
     back->setToolTip(QStringLiteral("返回首页"));
     back->setAccessibleName(back->toolTip());
     back->setFocusPolicy(Qt::TabFocus);
@@ -397,7 +414,7 @@ void MainWindow::createMenus() {
         button->setText(label);
         button->setAccessibleName(label);
         button->setFocusPolicy(Qt::TabFocus);
-        button->setFixedHeight(38);
+        button->setFixedHeight(WindowBar::workspaceHeight);
         button->setMinimumWidth(66);
         connect(button, &QToolButton::clicked, this, [this, route] { navigateTo(route); });
         row->addWidget(button);
@@ -489,6 +506,7 @@ void MainWindow::createMenus() {
     view->addSeparator();
     auto* plugins = view->addAction(theme::icon(theme::Icon::Plugin), QStringLiteral("插件"), this, [this] { openPlugins(); });
     plugins->setObjectName("shell_plugins");
+    plugins->setVisible(pluginsEnabled_);
     auto* marketplace = view->addAction(theme::icon(theme::Icon::Market), QStringLiteral("插件市场"), this, [this] {
         if (!pluginsEnabled_) return;
         navigateTo(5);
@@ -544,10 +562,11 @@ void MainWindow::createMenus() {
         line(en ? "Plugin API" : "插件接口版本", QString::number(ffmpegpp::plugins::hostApiVersion));
         line("Qt", QString::fromLatin1(qVersion()));
         line(en ? "System" : "操作系统", QSysInfo::prettyProductName() + " · " + QSysInfo::currentCpuArchitecture());
-        auto* updates = new QPushButton(localize("检查更新"), dialog);
-        connect(updates, &QPushButton::clicked, dialog, [this, dialog] { dialog->close(); openSettingsWindow("updates"); });
-        layout->addWidget(updates);
-        dialog->setMinimumWidth(410);
+        layout->addWidget(createUpdateCheckPanel(dialog));
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+        connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+        layout->addWidget(buttons);
+        dialog->setMinimumWidth(500);
         dialog->show();
     });
     version->setObjectName("shell_version");
@@ -575,7 +594,11 @@ void MainWindow::createMenus() {
         edit->menuAction()->setVisible(!market);
         view->menuAction()->setVisible(!market);
         help->menuAction()->setVisible(!market && !workflow);
-        if (auto* caption = qobject_cast<WindowBar*>(menuWidget())) caption->setCenterVisible(home);
+        if (auto* caption = qobject_cast<WindowBar*>(menuWidget())) {
+            caption->setCenterWidget(index == 3 ? settingsSearch_.data() :
+                                     market ? extensionSearch_.data() : caption->findChild<HomeSearch*>());
+            caption->setCenterVisible(home || index == 3 || market);
+        }
         navigationPane_->setVisible(!home && sidebar->isChecked());
         collapseNavigationAction_->setEnabled(!navigationPane_->isHidden());
         statusBar()->setVisible(!home && !workflow && !market);
@@ -816,9 +839,17 @@ void MainWindow::ensureRoute(int index) {
             editorWindow_->activateWindow();
         }
     }, [this] { navigateTo(0); });
-    else if (index == 3) page = createSettingsPage(editor_, container, taskQueue_);
+    else if (index == 3) {
+        page = createSettingsPage(editor_, container, taskQueue_);
+        settingsSearch_ = page->findChild<QLineEdit*>("settings_search");
+        connect(page, &QObject::destroyed, settingsSearch_, &QObject::deleteLater);
+    }
     else if (index == 1) page = createTaskQueuePage(taskQueue_, editor(), container);
-    else if (index == 5) page = createExtensionPage(container, {}, marketplaceNetwork_);
+    else if (index == 5) {
+        page = createExtensionPage(container, {}, marketplaceNetwork_);
+        extensionSearch_ = extensionSearchField(page);
+        connect(page, &QObject::destroyed, extensionSearch_, &QObject::deleteLater);
+    }
     else if (index == 6) page = createLogPage(editor_, container, [this] {
         openSettingsWindow(QStringLiteral("maintenance"));
     });
@@ -851,6 +882,8 @@ void MainWindow::trimRouteCache(int activeIndex) {
         while (auto* item = route->layout()->takeAt(0)) {
             // Keep the editor itself resident; only ancillary pages are rebuilt.
             if (auto* page = item->widget()) {
+                auto* search = index == 3 ? settingsSearch_.data() : index == 5 ? extensionSearch_.data() : nullptr;
+                if (search) search->setParent(page);
                 page->hide();
                 page->setParent(nullptr);
                 page->deleteLater();
@@ -862,45 +895,17 @@ void MainWindow::trimRouteCache(int activeIndex) {
 
 void MainWindow::openPlugins(const QString& query) {
     auto* container = router_->widget(5);
-    if (!pluginsEnabled_) {
-        // The landing page is accessible without granting access to any plugins.
-        auto* intro = container->findChild<QWidget*>("plugin_intro");
-        if (!intro) {
-            intro = new QWidget(container);
-            intro->setObjectName("plugin_intro");
-            auto* layout = new QVBoxLayout(intro);
-            layout->addStretch();
-            auto* title = new QLabel(localize("插件"), intro);
-            title->setObjectName("panel_heading");
-            layout->addWidget(title, 0, Qt::AlignCenter);
-            auto* note = new QLabel(applicationLanguage() == "en" ? "Enable plugins to manage themes, languages and nodes. Only install trusted packages."
-                : "启用后可管理主题、语言包和节点。请只安装可信来源的插件。", intro);
-            note->setWordWrap(true);
-            layout->addWidget(note, 0, Qt::AlignCenter);
-            auto* enable = new QPushButton(localize("启用插件系统"), intro);
-            enable->setObjectName("plugin_intro_enable");
-            enable->setProperty("role", "primary");
-            layout->addWidget(enable, 0, Qt::AlignCenter);
-            connect(enable, &QPushButton::clicked, this, [this, intro] {
-                const auto pending = intro->property("pluginQuery").toString();
-                setPluginsEnabled(true);
-                openPlugins(pending);
-            });
-            layout->addStretch();
-            container->layout()->addWidget(intro);
-        }
-        intro->setProperty("pluginQuery", query);
-        router_->setCurrentIndex(5);
-        setWindowTitle("FFmpeg++ - " + localize("插件"));
-        trimRouteCache(5);
-        return;
-    }
+    if (!pluginsEnabled_) return;
     navigateTo(5);
     openExtensionQuery(container->findChild<QWidget*>("extension_page"), query);
 }
 
 void MainWindow::navigateTo(int index) {
     if (!router_ || index < 0 || index >= router_->count() || (index == 5 && !pluginsEnabled_)) return;
+    if (router_->currentIndex() != index) {
+        static const QStringList routes{"projects", "queue", "presets", "settings", "editor", "plugins", "logs", "home"};
+        recordApplicationLog(QStringLiteral("Navigate to %1").arg(routes.value(index)), QStringLiteral("frontend"), QStringLiteral("debug"));
+    }
     ensureRoute(index);
     router_->setCurrentIndex(index);
     if (index == kHome) {
@@ -1048,6 +1053,10 @@ void MainWindow::showSettingsFor(QWidget* origin, const QString& section) {
         window->setMinimumSize(640, 480);
         window->setCentralWidget(createSettingsPage(editor_, window, taskQueue_));
         auto* caption = new WindowBar(window, WindowBar::Mode::Settings);
+        if (auto* search = window->findChild<QLineEdit*>("settings_search")) {
+            caption->setCenterWidget(search);
+            caption->setCenterVisible(true);
+        }
         new ShellShortcutRouter(window, [] { return settingsShortcutScope; }, [window](const QString& id) {
             if (auto* field = window->findChild<QLineEdit*>(id)) {
                 field->setFocus(Qt::ShortcutFocusReason);
@@ -1161,18 +1170,11 @@ void MainWindow::updateEditorHeader() {
 
 void MainWindow::setPluginsEnabled(bool enabled) {
     const bool changed = pluginsEnabled_ != enabled;
+    if (changed) recordApplicationLog(enabled ? QStringLiteral("Plugin system enabled") : QStringLiteral("Plugin system disabled"), QStringLiteral("plugins"));
     pluginsEnabled_ = enabled;
-    if (enabled) {
-        auto* container = router_->widget(5);
-        if (auto* intro = container->findChild<QWidget*>("plugin_intro")) {
-            container->layout()->removeWidget(intro);
-            intro->hide();
-            intro->setParent(nullptr);
-            intro->deleteLater();
-            if (router_->currentIndex() == 5) ensureRoute(5);
-        }
-    }
     if (auto* action = findChild<QAction*>("shell_marketplace")) action->setVisible(enabled);
+    if (auto* action = findChild<QAction*>("shell_plugins")) action->setVisible(enabled);
+    if (home_) if (auto* button = home_->findChild<QPushButton*>("home_plugins")) button->setVisible(enabled);
     editorWindow_->setPluginMenuAvailable(enabled);
     QSettings().setValue("plugins/enabled", enabled);
     reloadPluginLanguages();
@@ -1194,7 +1196,10 @@ void MainWindow::setPluginsEnabled(bool enabled) {
         auto* route = router_->widget(5);
         if (route && route->layout()) {
             while (auto* child = route->layout()->takeAt(0)) {
-                if (auto* page = child->widget()) { page->hide(); page->setParent(nullptr); page->deleteLater(); }
+                if (auto* page = child->widget()) {
+                    if (extensionSearch_) extensionSearch_->setParent(page);
+                    page->hide(); page->setParent(nullptr); page->deleteLater();
+                }
                 delete child;
             }
         }

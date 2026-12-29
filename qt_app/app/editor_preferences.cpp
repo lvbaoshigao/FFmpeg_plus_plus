@@ -1,3 +1,4 @@
+#include "wrapping_checkbox.h"
 #include "editor_preferences.h"
 #include "combo_row.h"
 
@@ -38,9 +39,9 @@ QLabel* textLabel(const QString& text, QWidget* parent, const char* name, bool m
     auto* label = new QLabel(text, parent);
     label->setObjectName(QLatin1String(name));
     label->setTextFormat(Qt::PlainText);
-    label->setWordWrap(true);
     label->setMinimumWidth(0);
     label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    label->setWordWrap(true);
     if (muted) label->setProperty("role", QStringLiteral("muted"));
     return label;
 }
@@ -93,7 +94,7 @@ public:
         nodes->addLayout(theme::comboRow(gateStandard_, gateStandard_->accessibleName()));
 
         auto* recovery = group("settings_recovery_panel", tr("本地草稿"));
-        autosave_ = new QCheckBox(tr("自动保存恢复草稿"), this);
+        autosave_ = new theme::WrappingCheckBox(tr("自动保存恢复草稿"), this);
         autosave_->setObjectName(QStringLiteral("settings_autosave_enabled"));
         recovery->addWidget(autosave_);
         interval_ = new QComboBox(this);

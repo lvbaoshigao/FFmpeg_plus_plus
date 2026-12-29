@@ -9,6 +9,8 @@
 #include "extension_settings.h"
 #include "general_settings.h"
 #include "main_window.h"
+#include "window_bar.h"
+#include "motion.h"
 #include "maintenance_settings.h"
 #include "mcp_settings.h"
 #include "settings_search.h"
@@ -20,6 +22,9 @@
 #include "workbench_pages.h"
 
 #include <QCheckBox>
+#include <QClipboard>
+#include <QFileDialog>
+#include <QCryptographicHash>
 #include <QDialogButtonBox>
 #include <QComboBox>
 #include <QIcon>
@@ -59,6 +64,7 @@
 #include <QScopeGuard>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QStyleOptionViewItem>
 #include <QTableWidget>
 #include <QTabWidget>
 #include <QToolButton>
@@ -77,17 +83,21 @@ namespace {
 class MemoryCredentials final : public CredentialBackend {
 public:
     bool read(const QString&, const QString& account, QString* value, QString*) override {
+        if (denyReads) return false;
         *value = entries.value(account);
         return true;
     }
     bool write(const QString&, const QString& account, const QString& value, QString* error) override {
         if (denyWrites) { *error = value; return false; } // Even backend errors must be discarded.
+        if (discardWrites) return true;
         entries.insert(account, value);
         return true;
     }
     bool remove(const QString&, const QString& account, QString*) override { entries.remove(account); return true; }
     QHash<QString, QString> entries;
     bool denyWrites = false;
+    bool discardWrites = false;
+    bool denyReads = false;
 };
 
 struct FixtureReply final : QNetworkReply {
@@ -309,6 +319,467 @@ private slots:
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
     }
+    void standardDialogButtonsAreLocalizedAndDecorated() {
+        const QList<QPair<QDialogButtonBox::StandardButton, QString>> expected{
+            {QDialogButtonBox::Ok, "确定"}, {QDialogButtonBox::Save, "保存"}, {QDialogButtonBox::SaveAll, "全部保存"},
+            {QDialogButtonBox::Open, "打开"}, {QDialogButtonBox::Yes, "是"}, {QDialogButtonBox::YesToAll, "全部选是"},
+            {QDialogButtonBox::No, "否"}, {QDialogButtonBox::NoToAll, "全部选否"}, {QDialogButtonBox::Abort, "中止"},
+            {QDialogButtonBox::Retry, "重试"}, {QDialogButtonBox::Ignore, "忽略"}, {QDialogButtonBox::Close, "关闭"},
+            {QDialogButtonBox::Cancel, "取消"}, {QDialogButtonBox::Discard, "放弃"}, {QDialogButtonBox::Help, "帮助"},
+            {QDialogButtonBox::Apply, "应用"}, {QDialogButtonBox::Reset, "重置"}, {QDialogButtonBox::RestoreDefaults, "恢复默认"}};
+        for (const auto& item : expected) {
+            QDialog dialog;
+            auto* layout = new QVBoxLayout(&dialog);
+            auto* box = new QDialogButtonBox(item.first, &dialog);
+            layout->addWidget(box);
+            dialog.show();
+            QCoreApplication::processEvents();
+            auto text = box->button(item.first)->text();
+            text.remove('&');
+            QCOMPARE(text, item.second);
+            QVERIFY(box->button(item.first)->icon().isNull());
+            QVERIFY(dialog.windowFlags().testFlag(Qt::FramelessWindowHint));
+            auto* caption = dialog.findChild<WindowBar*>();
+            QVERIFY(caption);
+            QCOMPARE(caption->height(), WindowBar::dialogHeight);
+            QCOMPARE(dialog.layout()->menuBar(), caption);
+            if (item.first == QDialogButtonBox::Close) capture(dialog, "standard-close-zh");
+        }
+        QVERIFY(applyApplicationLanguage("en"));
+        QDialog dialog;
+        auto* layout = new QVBoxLayout(&dialog);
+        auto* box = new QDialogButtonBox(QDialogButtonBox::Close | QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+        layout->addWidget(box);
+        dialog.show();
+        QCoreApplication::processEvents();
+        QVERIFY(box->button(QDialogButtonBox::Close)->text().contains("Close"));
+        QVERIFY(applyApplicationLanguage("zh"));
+        QCoreApplication::processEvents();
+        QCOMPARE(box->button(QDialogButtonBox::Close)->text().remove('&'), QStringLiteral("关闭"));
+        capture(dialog, "standard-buttons-zh");
+    }
+    void settingsCaptionSearchIsScopedAndStable() {
+        MainWindow window;
+        window.show();
+        window.openSettingsWindow("all");
+        auto* settings = window.findChild<QMainWindow*>("settings_window");
+        QVERIFY(settings);
+        auto* search = settings->findChild<QLineEdit*>("settings_search");
+        auto* sidebar = settings->findChild<QWidget*>("settings_sidebar");
+        auto* collapse = settings->findChild<QPushButton*>("settings_sidebar_collapse");
+        QVERIFY(search && sidebar && collapse);
+        QTRY_VERIFY(search->isVisible());
+        QCOMPARE(search->parentWidget(), settings->menuBar());
+        QVERIFY(!qobject_cast<HomeSearch*>(search));
+        QVERIFY(sidebar->isAncestorOf(collapse));
+        search->setText("/plugin update");
+        QTest::keyClick(search, Qt::Key_Return);
+        QVERIFY(settings->isVisible());
+        QVERIFY(!window.findChild<QWidget*>("extension_page"));
+        search->setText("界面");
+        collapse->click();
+        QCOMPARE(search->text(), QStringLiteral("界面"));
+        QTRY_COMPARE(sidebar->width(), sidebar->property("collapsed").toBool() ? 72 : 224);
+        QTest::qWait(250);
+        capture(*settings, "settings-caption-search-zh");
+        search->clear();
+        collapse->click();
+        settings->resize(640, 480);
+        QTest::qWait(250);
+        QVERIFY(search->isVisible());
+        QVERIFY(settings->menuBar()->rect().contains(search->geometry()));
+        capture(*settings, "settings-caption-search-640");
+    }
+    void settingsSidebarToggleStaysInsideTopRow() {
+        MainWindow window;
+        window.show();
+        window.openSettingsWindow("general");
+        auto* settings = window.findChild<QMainWindow*>("settings_window");
+        auto* sidebar = settings->findChild<QWidget*>("settings_sidebar");
+        auto* toggle = sidebar->findChild<QPushButton*>("settings_sidebar_collapse");
+        auto* categories = sidebar->findChild<QListWidget*>("settings_categories");
+        QVERIFY(toggle && categories);
+        QTRY_COMPARE(sidebar->width(), 224);
+        QVERIFY(toggle->mapTo(sidebar, toggle->rect().bottomLeft()).y() < categories->mapTo(sidebar, QPoint()).y());
+        QVERIFY(sidebar->rect().contains(QRect(toggle->mapTo(sidebar, QPoint()), toggle->size())));
+        QCOMPARE(toggle->text(), QStringLiteral("收起侧边栏"));
+        QVERIFY(!toggle->icon().isNull());
+        QCOMPARE(toggle->iconSize(), categories->iconSize());
+        QCOMPARE(toggle->height(), categories->item(0)->sizeHint().height());
+        QTest::mouseClick(categories->viewport(), Qt::LeftButton, Qt::NoModifier, categories->visualItemRect(categories->currentItem()).center());
+        QVERIFY(!categories->property("keyboardFocus").toBool());
+        QTest::keyClick(categories, Qt::Key_Down);
+        QVERIFY(categories->property("keyboardFocus").toBool());
+        QTest::keyClick(categories, Qt::Key_Up);
+        QTest::mouseClick(categories->viewport(), Qt::LeftButton, Qt::NoModifier, categories->visualItemRect(categories->currentItem()).center());
+        QVERIFY(!categories->property("keyboardFocus").toBool());
+        const int gap = categories->mapTo(sidebar, QPoint()).y() - toggle->mapTo(sidebar, toggle->rect().bottomLeft()).y() - 1;
+        QVERIFY(gap >= 0 && gap <= 6);
+        capture(*settings, "settings-sidebar-expanded");
+        toggle->click();
+        auto* widthAnimation = sidebar->findChild<ffmpegpp::theme::Motion*>("sidebar_width", Qt::FindDirectChildrenOnly);
+        QVERIFY(widthAnimation && widthAnimation->state() == QAbstractAnimation::Running);
+        widthAnimation->setCurrentTime(widthAnimation->duration() / 3);
+        QCoreApplication::processEvents();
+        QCOMPARE(widthAnimation->state(), QAbstractAnimation::Running);
+        QTRY_COMPARE(sidebar->width(), 72);
+        QVERIFY(toggle->isVisible() && toggle->text().isEmpty());
+        QVERIFY(!toggle->icon().isNull());
+        QCOMPARE(toggle->accessibleName(), QStringLiteral("展开侧边栏"));
+        capture(*settings, "settings-sidebar-collapsed");
+        toggle->setFocus();
+        QTest::keyClick(toggle, Qt::Key_Space);
+        QCOMPARE(widthAnimation->state(), QAbstractAnimation::Running);
+        widthAnimation->setCurrentTime(widthAnimation->duration() / 3);
+        QCoreApplication::processEvents();
+        QCOMPARE(widthAnimation->state(), QAbstractAnimation::Running);
+        QTRY_COMPARE(sidebar->width(), 224);
+        QVERIFY(!sidebar->property("collapsed").toBool());
+        settings->resize(640, 480);
+        QTRY_COMPARE(sidebar->width(), 72);
+        QVERIFY(toggle->isVisible());
+        QVERIFY(sidebar->rect().contains(QRect(toggle->mapTo(sidebar, QPoint()), toggle->size())));
+        QVERIFY(applyApplicationLanguage("en"));
+        QTRY_COMPARE(toggle->accessibleName(), QStringLiteral("Expand sidebar"));
+        QVERIFY(applyApplicationLanguage("zh"));
+    }
+    void settingsCardsHaveExternalHeadings() {
+        MainWindow window;
+        window.show();
+        window.openSettingsWindow("all");
+        auto* settings = window.findChild<QMainWindow*>("settings_window");
+        QVERIFY(settings);
+        int count = 0;
+        for (auto* section : settings->findChildren<QWidget*>()) {
+            if (!section->property("settingsCard").toBool()) continue;
+            ++count;
+            auto* body = section->findChild<QFrame*>("settings_card_body", Qt::FindDirectChildrenOnly);
+            QVERIFY2(body, qPrintable(section->objectName()));
+            auto* layout = qobject_cast<QVBoxLayout*>(section->layout());
+            QVERIFY(layout && layout->count() == 2);
+            auto* title = qobject_cast<QLabel*>(layout->itemAt(0)->widget());
+            QVERIFY(title && title->property("settingsCardTitle").toBool());
+            QCOMPARE(title->parentWidget(), section);
+            QCOMPARE(layout->itemAt(1)->widget(), body);
+            QCOMPARE(body->property("role").toString(), QStringLiteral("surface"));
+            QVERIFY(section->property("role").toString().isEmpty());
+            QVERIFY2(title->geometry().bottom() < body->y(), qPrintable(section->objectName()));
+        }
+        QVERIFY(count >= 20);
+        QVERIFY(!settings->findChild<QLabel*>("page_description"));
+        auto* appearance = settings->findChild<QWidget*>("settings_appearance_panel");
+        QVERIFY(!appearance->findChild<QLabel*>("panel_description"));
+        QVERIFY(settings->findChild<QLabel*>("settings_plugins_root_note"));
+        capture(*settings, "settings-card-headings");
+        auto* section = settings->findChild<QComboBox*>("settings_section");
+        section->setCurrentIndex(section->findData("general"));
+        auto* interfaceTheme = settings->findChild<QComboBox*>("settings_interface_theme");
+        auto* pureBlack = settings->findChild<QCheckBox*>("settings_pure_black_background");
+        auto* page = settings->findChild<QScrollArea*>("settings_page");
+        QVERIFY(interfaceTheme && pureBlack && page);
+        QTest::mouseMove(settings->menuBar(), QPoint(160, settings->menuBar()->height() / 2));
+        for (auto mode : {ffmpegpp::theme::Mode::light, ffmpegpp::theme::Mode::gray}) {
+            interfaceTheme->setCurrentIndex(interfaceTheme->findData(ffmpegpp::theme::modeId(mode)));
+            QCoreApplication::processEvents();
+            QCOMPARE(ffmpegpp::theme::savedMode(), mode);
+            QCOMPARE(pureBlack->parentWidget()->isVisible(), mode != ffmpegpp::theme::Mode::light);
+            QTRY_VERIFY(!page->viewport()->graphicsEffect());
+            capture(*settings, "settings-cards-" + ffmpegpp::theme::modeId(mode));
+        }
+    }
+    void visibleTextKeepsItsLayoutHeight_data() {
+        QTest::addColumn<QString>("language");
+        QTest::addColumn<int>("width");
+        QTest::addColumn<int>("pointSize");
+        for (const auto& language : {QStringLiteral("zh"), QStringLiteral("en")})
+            for (int width : {640, 880, 1180})
+                for (int size : {11, 18})
+                    QTest::newRow(qPrintable(language + QStringLiteral("-%1-%2pt").arg(width).arg(size))) << language << width << size;
+    }
+    void visibleTextKeepsItsLayoutHeight() {
+        QFETCH(QString, language);
+        QFETCH(int, width);
+        QFETCH(int, pointSize);
+        const auto originalFont = qApp->font();
+        const auto restore = qScopeGuard([originalFont] { qApp->setFont(originalFont); (void)applyApplicationLanguage("zh"); });
+        auto font = originalFont;
+        font.setPointSize(pointSize);
+        qApp->setFont(font);
+        QVERIFY(applyApplicationLanguage(language));
+        FixtureNetwork network;
+        MainWindow window(nullptr, &network);
+        window.setPluginsEnabled(true);
+        window.resize(qMax(760, width), 760);
+        window.show();
+        window.openSettingsWindow("all");
+        auto* settings = window.findChild<QMainWindow*>("settings_window");
+        settings->resize(width, 680);
+        if (auto* advanced = settings->findChild<QToolButton*>("ai_advanced_toggle"); advanced && !advanced->isChecked()) advanced->click();
+        QTest::qWait(30);
+        auto* page = settings->findChild<QScrollArea*>("settings_page");
+        QVERIFY(page);
+        if (page->widget()->width() > page->viewport()->width()) {
+            for (auto* child : page->findChildren<QWidget*>())
+                if (child->isVisible() && child->minimumSizeHint().width() > page->viewport()->width() - 88)
+                    qWarning().noquote() << child->metaObject()->className() << child->objectName() << child->minimumSizeHint()
+                                         << (qobject_cast<QAbstractButton*>(child) ? qobject_cast<QAbstractButton*>(child)->text() : QString());
+        }
+        QTRY_VERIFY2_WITH_TIMEOUT(page->widget()->width() <= page->viewport()->width(),
+                 qPrintable(QStringLiteral("Settings content %1 exceeds viewport %2").arg(page->widget()->width()).arg(page->viewport()->width())), 1000);
+        auto* sidebar = settings->findChild<QWidget*>("settings_sidebar");
+        auto* categories = sidebar->findChild<QListWidget*>("settings_categories");
+        if (!sidebar->property("collapsed").toBool())
+            for (int row = 0; row < categories->count(); ++row) {
+                const auto* entry = categories->item(row);
+                QStyleOptionViewItem item;
+                item.initFrom(categories);
+                item.rect = categories->visualItemRect(entry);
+                item.text = entry->text();
+                item.icon = entry->icon();
+                item.decorationSize = categories->iconSize();
+                item.features = QStyleOptionViewItem::HasDisplay | QStyleOptionViewItem::HasDecoration;
+                item.font = categories->font();
+                if (entry->isSelected()) item.font.setWeight(QFont::DemiBold);
+                item.fontMetrics = QFontMetrics(item.font);
+                auto area = categories->style()->subElementRect(QStyle::SE_ItemViewItemText, &item, categories);
+                const int margin = categories->style()->pixelMetric(QStyle::PM_FocusFrameHMargin, &item, categories) + 1;
+                area.adjust(margin, 0, -margin, 0);
+                QVERIFY2(area.width() >= item.fontMetrics.horizontalAdvance(item.text), qPrintable(item.text));
+                QVERIFY2(area.height() >= item.fontMetrics.height(), qPrintable(item.text));
+            }
+        const auto verifyLabels = [](QWidget* page) {
+            for (auto* label : page->findChildren<QLabel*>()) {
+                if (!label->isVisible() || !label->wordWrap() || label->text().trimmed().isEmpty()) continue;
+                const auto detail = QStringLiteral("%1 (%2), actual %3x%4, required height %5, text %6")
+                    .arg(label->objectName(), label->parentWidget()->objectName()).arg(label->width()).arg(label->height())
+                    .arg(label->heightForWidth(label->width())).arg(label->text().left(80));
+                QVERIFY2(label->sizePolicy().hasHeightForWidth(), qPrintable(detail));
+                QTRY_VERIFY2_WITH_TIMEOUT(label->height() >= label->heightForWidth(label->width()), qPrintable(detail), 1000);
+            }
+            for (auto* check : page->findChildren<QCheckBox*>()) {
+                if (!check->isVisible() || check->text().isEmpty() || !check->hasHeightForWidth()) continue;
+                QTRY_VERIFY2_WITH_TIMEOUT(check->height() >= check->heightForWidth(check->width()),
+                    qPrintable(QStringLiteral("%1 %2x%3 needs %4").arg(check->objectName()).arg(check->width()).arg(check->height()).arg(check->heightForWidth(check->width()))), 1000);
+            }
+        };
+        verifyLabels(settings);
+        for (int route : {0, 1, 2, 4, 5, 6, 7}) {
+            window.navigateTo(route);
+            QCoreApplication::processEvents();
+            verifyLabels(&window);
+        }
+        if (width == 640 && pointSize == 18) capture(*settings, "settings-narrow-" + language);
+    }
+    void pluginToolsFooterAndTabAnimation() {
+        FixtureNetwork network;
+        MainWindow window(nullptr, &network);
+        window.setPluginsEnabled(true);
+        window.show();
+        window.activateWindow();
+        window.openPlugins();
+        auto* browser = window.findChild<QWidget*>("extension_page");
+        auto* import = browser->findChild<QToolButton*>("extensionImportPlugin");
+        auto* refresh = browser->findChild<QToolButton*>("extensionRefresh");
+        auto* logs = browser->findChild<QToolButton*>("extensionRequestLogs");
+        auto* status = browser->findChild<QLabel*>("extensionStatus");
+        auto* footer = browser->findChild<QWidget*>("extensionFooter");
+        auto* rail = browser->findChild<QFrame*>("extensionRail");
+        auto* selection = rail->findChild<QWidget*>("extensionSelection");
+        auto* slide = rail->findChild<ffmpegpp::theme::Motion*>("extension_tab_slide");
+        auto* local = rail->findChild<QToolButton*>("extensionLocal");
+        auto* market = rail->findChild<QToolButton*>("extensionMarket");
+        auto* skills = rail->findChild<QToolButton*>("extensionSkills");
+        QVERIFY(import && refresh && logs && status && footer && selection && slide && local && market && skills);
+        QTRY_COMPARE(selection->geometry(), local->geometry());
+        for (auto* button : {import, refresh, logs}) {
+            QCOMPARE(button->toolButtonStyle(), Qt::ToolButtonIconOnly);
+            QVERIFY(!button->icon().isNull());
+            QVERIFY(!button->toolTip().isEmpty() && !button->accessibleName().isEmpty());
+        }
+        QCOMPARE(logs->parentWidget(), footer);
+        auto* footerLayout = qobject_cast<QHBoxLayout*>(footer->layout());
+        QVERIFY(footerLayout && footerLayout->itemAt(footerLayout->count() - 1)->widget() == logs);
+        QVERIFY(logs->height() <= 28);
+        QVERIFY(status->textInteractionFlags().testFlag(Qt::TextSelectableByMouse));
+        status->setFocus();
+        QTest::keyClick(status, Qt::Key_C, Qt::ControlModifier);
+        QCOMPARE(QApplication::clipboard()->text(), status->accessibleName());
+        status->clearFocus();
+        market->click();
+        QCOMPARE(slide->state(), QAbstractAnimation::Running);
+        QCOMPARE(selection->geometry(), local->geometry());
+        slide->setCurrentTime(slide->duration() / 2);
+        QVERIFY(selection->x() > local->x() && selection->x() < market->x());
+        capture(window, "plugin-tabs-moving");
+        if (!qEnvironmentVariableIsEmpty("FFMPEGPP_RESUME_ARTIFACTS"))
+            for (int time = 0; time <= slide->duration(); time += 20) {
+                slide->setCurrentTime(time);
+                capture(window, QStringLiteral("plugin-tabs-motion-%1").arg(time, 3, 10, QLatin1Char('0')));
+            }
+        skills->click();
+        QVERIFY(skills->isChecked());
+        QTRY_COMPARE(selection->geometry(), skills->geometry());
+        QTRY_COMPARE(slide->state(), QAbstractAnimation::Stopped);
+        QCOMPARE(browser->findChild<QStackedWidget*>("extensionContent")->currentIndex(), 1);
+        local->click();
+        skills->click();
+        market->click();
+        QTRY_COMPARE(selection->geometry(), market->geometry());
+        qApp->setProperty("ffmpegppReducedMotion", true);
+        local->click();
+        QCOMPARE(selection->geometry(), local->geometry());
+        QCOMPARE(slide->state(), QAbstractAnimation::Stopped);
+        qApp->setProperty("ffmpegppReducedMotion", false);
+        QVERIFY(applyApplicationLanguage("en"));
+        QTRY_COMPARE(selection->geometry(), local->geometry());
+        QVERIFY(applyApplicationLanguage("zh"));
+        QTest::qWait(250);
+        capture(window, "plugin-tools-footer");
+        logs->click();
+        auto* dialog = browser->findChild<QDialog*>("extensionRequestLogDialog");
+        if (!dialog) dialog = browser->findChild<QDialog*>();
+        QVERIFY(dialog && dialog->isVisible());
+        QVERIFY(dialog->findChild<QPlainTextEdit*>("extensionRequestLogText"));
+        dialog->close();
+        QVERIFY(network.urls.isEmpty());
+    }
+    void pluginInstallationFolderIsManagedInSettings() {
+        QTemporaryDir root, other;
+        QVERIFY(root.isValid() && other.isValid());
+        QString problem;
+        QVERIFY(setPluginInstallationRoot(root.path(), &problem));
+        QVERIFY(problem.isEmpty());
+        MainWindow window;
+        window.show();
+        window.openSettingsWindow("experimental");
+        auto* settings = window.findChild<QMainWindow*>("settings_window");
+        auto* path = settings->findChild<QLineEdit*>("settings_plugins_root");
+        auto* choose = settings->findChild<QPushButton*>("settings_plugins_choose_root");
+        QVERIFY(path && choose && path->isReadOnly());
+        QVERIFY(path->isVisible() && choose->isVisible());
+        QCOMPARE(path->text(), QDir::toNativeSeparators(root.path()));
+        bool shown = false;
+        QTimer::singleShot(0, [&] {
+            auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            shown = true;
+            dialog->setDirectory(other.path());
+            QMetaObject::invokeMethod(dialog, "accept", Qt::QueuedConnection);
+        });
+        choose->click();
+        QVERIFY(shown);
+        QCOMPARE(configuredPluginRoot(), other.path());
+        QCOMPARE(path->text(), QDir::toNativeSeparators(other.path()));
+        QVERIFY(!pluginsEnabled());
+        QVERIFY(!setPluginInstallationRoot(other.filePath("missing"), &problem));
+        QVERIFY(!problem.isEmpty());
+        QCOMPARE(configuredPluginRoot(), other.path());
+        QVERIFY(!setPluginInstallationRoot(QStringLiteral("relative/path"), &problem));
+        QCOMPARE(configuredPluginRoot(), other.path());
+        QVERIFY(QDir(root.path()).entryList(QDir::NoDotAndDotDot | QDir::AllEntries).isEmpty());
+        capture(*settings, "plugin-folder-settings");
+        QVERIFY(applyApplicationLanguage("en"));
+        QTRY_COMPARE(choose->text(), QStringLiteral("Change folder"));
+        QCOMPARE(path->text(), QDir::toNativeSeparators(other.path()));
+        QVERIFY(applyApplicationLanguage("zh"));
+        window.setPluginsEnabled(true);
+        settings->hide();
+        window.openPlugins();
+        auto* browser = window.findChild<QWidget*>("extension_page");
+        QVERIFY(!browser->findChild<QWidget*>("extensionInstalledRoot"));
+        QVERIFY(!browser->findChild<QWidget*>("extensionChooseRoot"));
+        QVERIFY(setPluginInstallationRoot(root.path(), &problem));
+        QTRY_COMPARE(browser->findChild<extensions::ExtensionService*>()->installedRoot(), root.path());
+        QCOMPARE(path->text(), QDir::toNativeSeparators(root.path()));
+        settings->hide();
+        window.editorWindow()->findChild<QAction*>("editor_action_choose_plugin_root")->trigger();
+        QVERIFY(settings->isVisible());
+        QCOMPARE(settings->findChild<QComboBox*>("settings_section")->currentData().toString(), QStringLiteral("experimental"));
+        QVERIFY(!QApplication::activeModalWidget());
+    }
+    void disabledPluginsHaveNoCommandOrEntry() {
+        MainWindow window;
+        window.show();
+        auto* search = window.findChild<HomeSearch*>("home_search");
+        auto* results = window.findChild<QListWidget*>("home_search_results");
+        QVERIFY(search && results);
+        search->setFocus();
+        search->setText("/plugin");
+        QCoreApplication::processEvents();
+        for (int row = 0; row < results->count(); ++row) QVERIFY(!results->item(row)->text().contains("/plugin"));
+        window.openPlugins();
+        QVERIFY(!window.findChild<QWidget*>("extension_page"));
+        QVERIFY(!window.findChild<QPushButton*>("home_plugins")->isVisible());
+        QTest::keyClick(search, Qt::Key_Return);
+        QVERIFY(!window.findChild<QWidget*>("extension_page"));
+    }
+    void credentialWriteRequiresReadback() {
+        credentials_->discardWrites = true;
+        QString error;
+        QVERIFY(!writeCredential("test.service", "user", "private-value", &error));
+        QVERIFY(!error.contains("private-value"));
+        QVERIFY(error.contains("回读"));
+        credentials_->discardWrites = false;
+        QVERIFY(writeCredential("test.service", "user", "private-value", &error));
+        QString value;
+        QVERIFY(readCredential("test.service", "user", &value, &error));
+        QCOMPARE(value, QStringLiteral("private-value"));
+    }
+    void publicSourceWorksWithoutSystemKeyring() {
+        using namespace extensions;
+        credentials_->denyReads = true;
+        FixtureNetwork network;
+        network.responses = {QJsonDocument(fixtureDescriptor()).toJson(), QJsonDocument(fixtureIndex(fixtureModule())).toJson()};
+        ExtensionService service(config_.filePath("public-source"), nullptr, &network);
+        QSignalSpy done(&service, &ExtensionService::operationFinished);
+        service.loadSource(RepositorySource::parse("https://github.com/example/market"));
+        QTRY_COMPARE(done.size(), 1);
+        QVERIFY(done.first().first().toBool());
+        QVERIFY(network.urls.first().startsWith("https://raw.githubusercontent.com/"));
+        QVERIFY(service.requestDiagnostics().join('\n').contains("system keyring"));
+    }
+    void sourceRequestDiagnosticsDoNotContainSecrets() {
+        using namespace extensions;
+        FixtureNetwork network;
+        network.statuses.insert(0, 403);
+        network.responses << "{}";
+        const auto source = RepositorySource::parse("https://github.com/example/market");
+        QString error;
+        QVERIFY(writeCredential("ffmpegpp.marketplace", QString::fromLatin1(QCryptographicHash::hash(source.location.toUtf8(), QCryptographicHash::Sha256).toHex()), "private-value", &error));
+        ExtensionService service(config_.filePath("diagnostic-plugins"), nullptr, &network);
+        QSignalSpy done(&service, &ExtensionService::operationFinished);
+        service.loadSource(source);
+        QTRY_COMPARE(done.size(), 1);
+        QVERIFY(!done.first().first().toBool());
+        QVERIFY(done.first().last().toString().contains("HTTP 403"));
+        const auto lines = service.requestDiagnostics().join('\n');
+        QVERIFY(lines.contains("HTTP=403"));
+        QVERIFY(lines.contains("elapsed_ms="));
+        QVERIFY(lines.contains("proxy_candidates="));
+        QVERIFY(!lines.contains("private-value"));
+        QVERIFY(!lines.contains("Authorization"));
+    }
+    void sourceContextSubmenuKeepsParentOpen() {
+        QSettings().setValue("plugins/enabled", true);
+        MainWindow window;
+        window.show();
+        window.openPlugins();
+        auto* sources = window.menuBar()->findChild<QMenu*>("shell_menu_sources");
+        QVERIFY(sources);
+        sources->popup(window.mapToGlobal(QPoint(100, 70)));
+        QTRY_VERIFY(sources->isVisible());
+        auto* action = sources->actions().first();
+        QVERIFY(action->isCheckable());
+        QTest::mouseClick(sources, Qt::RightButton, {}, sources->actionGeometry(action).center());
+        QTRY_VERIFY(action->menu() && action->menu()->isVisible());
+        QVERIFY(sources->isVisible());
+        QVERIFY(action->menu()->findChild<ffmpegpp::theme::Motion*>("entrance"));
+        QTest::qWait(200);
+        capture(window, "source-submenu-zh", sources);
+        action->menu()->hide();
+        QVERIFY(sources->isVisible());
+        sources->hide();
+    }
     void windowsCredentialManagerRoundTrip() {
 #ifdef Q_OS_WIN
         const auto service = QStringLiteral("ffmpegpp.settings.test");
@@ -386,7 +857,7 @@ private slots:
         network.responses << "{}";
         service.loadSource(RepositorySource::parse("https://fixture.invalid/repo.json"));
         QTRY_COMPARE(finished.size(), 1);
-        QVERIFY(finished.first().last().toString().contains("repo.json · HTTP 404"));
+        QVERIFY(finished.first().last().toString().contains("HTTP 404"));
     }
 
     void pluginHostContributions() {
@@ -494,6 +965,7 @@ private slots:
         auto index = fixtureIndex(module);
         index["modules"] = QJsonArray{module, fixtureModule()};
         network.responses = {QJsonDocument(fixtureDescriptor()).toJson(), QJsonDocument(index).toJson()};
+        QVERIFY(setPluginsEnabledPreference(true));
         MainWindow window(nullptr, &network);
         window.resize(1040, 680);
         window.show();
@@ -518,13 +990,10 @@ private slots:
         QTest::qWait(300);
         capture(window, "plugin-command");
         QTest::keyClick(search, Qt::Key_Return);
-        auto* enable = window.findChild<QPushButton*>("plugin_intro_enable");
-        QVERIFY(enable && enable->isVisible() && !pluginsEnabled());
-        enable->click();
         auto* browser = window.findChild<QWidget*>("extension_page");
         QVERIFY(browser && pluginsEnabled());
         QTRY_VERIFY(browser->isVisible());
-        auto* field = browser->findChild<QLineEdit*>("extensionSearchField");
+        auto* field = extensionSearchField(browser);
         auto* count = browser->findChild<QLabel*>("extensionCount");
         QVERIFY(field && count);
         QTest::qWait(300);
@@ -536,7 +1005,7 @@ private slots:
         enter("/plugin " + id);
         QCOMPARE(field->text(), id);
         enter("/plugin");
-        QVERIFY(field->text().isEmpty() && !field->isVisible());
+        QVERIFY(field->text().isEmpty() && field->isVisible());
         QVERIFY(network.urls.isEmpty());
         enter("/plugin update");
         QTRY_COMPARE(network.urls.size(), 2);
@@ -1094,7 +1563,6 @@ private slots:
             QTRY_COMPARE(count(), 6);
             capture(*browser, "zh-marketplace-light");
         }
-        browser->findChild<QToolButton*>("extensionSearch")->click();
         auto* filter = browser->findChild<QLineEdit*>("extensionSearchField");
         filter->setText(QStringLiteral("GAIN"));
         QTRY_COMPARE(count(), 1);
@@ -1305,7 +1773,7 @@ private slots:
         QVERIFY(!extensions::installedPlugins(root.path()).first().enabled);
         QVERIFY(applyApplicationLanguage("en"));
         QCoreApplication::processEvents();
-        QCOMPARE(browser->findChild<QToolButton*>("extensionSearch")->accessibleName(), QStringLiteral("Search plugins"));
+        QVERIFY(browser->findChild<QLineEdit*>("extensionSearchField")->placeholderText().startsWith("Search plugins"));
     }
     void readyStatusAndOutputMessages() {
         QVERIFY(applyApplicationLanguage("en"));
@@ -1507,7 +1975,122 @@ private slots:
         QVERIFY(!writeShellShortcuts(all));
         all["home_search"] = {QKeySequence("Ctrl+1")};
         QVERIFY(!writeShellShortcuts(all));
-        QCOMPARE(readShellShortcuts().value("home_search").first(), QKeySequence("Ctrl+K"));
+        QCOMPARE(readShellShortcuts().value("home_search").first(), QKeySequence("Ctrl+S"));
+    }
+    void searchDefaultsPreserveSavedBindingsAndSaveScopes() {
+        QSettings settings;
+        const auto defaults = readShellShortcuts(settings);
+        for (const auto* id : {"home_search", "extensionSearchField", "settings_search"})
+            QCOMPARE(defaults.value(id).first(), QKeySequence("Ctrl+S"));
+        QVERIFY(defaults.value("home_search").contains(QKeySequence("Ctrl+K")));
+        QVERIFY(defaults.value("extensionSearchField").contains(QKeySequence("Ctrl+F")));
+        QVERIFY(defaults.value("settings_search").contains(QKeySequence("Ctrl+F")));
+        QCOMPARE(defaults.value("editor_action_save").first(), QKeySequence("Ctrl+S"));
+        QCOMPARE(defaults.value("quick_mode_save").first(), QKeySequence("Ctrl+S"));
+        QVERIFY(shellShortcutErrors(defaults).isEmpty());
+        settings.setValue("shortcuts/home_search", QStringList{"Ctrl+J"});
+        settings.setValue("shortcuts/extensionSearchField", QStringList{});
+        settings.setValue("shortcuts/settings_search", QStringList{"Ctrl+F"});
+        const auto saved = readShellShortcuts(settings);
+        QCOMPARE(saved.value("home_search"), QList<QKeySequence>{QKeySequence("Ctrl+J")});
+        QVERIFY(saved.value("extensionSearchField").isEmpty());
+        QCOMPARE(saved.value("settings_search"), QList<QKeySequence>{QKeySequence("Ctrl+F")});
+    }
+    void pluginCaptionSearchTracksPageLifecycle() {
+        FixtureNetwork network;
+        MainWindow window(nullptr, &network);
+        window.resize(1180, 760);
+        window.setPluginsEnabled(true);
+        window.show();
+        window.activateWindow();
+        window.openPlugins();
+        auto* browser = window.findChild<QWidget*>("extension_page");
+        QPointer<QLineEdit> field = extensionSearchField(browser);
+        QVERIFY(field && browser);
+        QTRY_VERIFY(field->isVisible());
+        QCOMPARE(field->parentWidget(), window.menuBar());
+        QVERIFY(!browser->findChild<QLineEdit*>("extensionSearchField"));
+        QVERIFY(window.menuBar()->rect().contains(field->geometry()));
+        QVERIFY(qAbs(field->geometry().center().x() - window.menuBar()->rect().center().x()) <= 2);
+        auto* back = window.findChild<QToolButton*>("shell_back");
+        QVERIFY(back);
+        back->setFocus();
+        QTRY_VERIFY(back->hasFocus());
+        QTest::keyClick(back, Qt::Key_S, Qt::ControlModifier);
+        QTRY_VERIFY(field->hasFocus());
+        field->setText("example");
+        QTest::keyClick(field, Qt::Key_S, Qt::ControlModifier);
+        QCOMPARE(field->selectedText(), QStringLiteral("example"));
+        QTest::qWait(200);
+        capture(window, "plugin-caption-search");
+        window.resize(760, 500);
+        QCoreApplication::processEvents();
+        QVERIFY(field->isVisible());
+        QVERIFY(window.menuBar()->rect().contains(field->geometry()));
+        capture(window, "plugin-caption-search-760");
+        window.navigateTo(3);
+        QVERIFY(field->isHidden());
+        auto* settingsSearch = window.findChild<QLineEdit*>("settings_search");
+        QVERIFY(settingsSearch && settingsSearch->isVisible());
+        back->setFocus();
+        QTest::keyClick(back, Qt::Key_S, Qt::ControlModifier);
+        QTRY_VERIFY(settingsSearch->hasFocus());
+        window.navigateTo(6);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QTRY_VERIFY(field.isNull());
+        window.openPlugins("Studio");
+        auto* replacement = extensionSearchField(window.findChild<QWidget*>("extension_page"));
+        QVERIFY(replacement && replacement->isVisible());
+        QCOMPARE(replacement->parentWidget(), window.menuBar());
+        QCOMPARE(replacement->text(), QStringLiteral("Studio"));
+        window.setPluginsEnabled(false);
+        // A detached page can receive theme events before deleteLater runs.
+        ffmpegpp::theme::apply(*qApp, ffmpegpp::theme::Mode::light);
+        ffmpegpp::theme::applyDark(*qApp);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QTRY_VERIFY(!window.findChild<QLineEdit*>("extensionSearchField"));
+        QVERIFY(network.urls.isEmpty());
+    }
+    void searchShortcutCanBeChangedFromSettings() {
+        MainWindow window;
+        window.show();
+        window.activateWindow();
+        auto* home = window.findChild<QPushButton*>("home_tasks");
+        auto* homeSearch = window.findChild<QLineEdit*>("home_search");
+        QVERIFY(home && homeSearch);
+        home->setFocus();
+        QTRY_VERIFY(home->hasFocus());
+        QTest::keyClick(home, Qt::Key_S, Qt::ControlModifier);
+        QTRY_VERIFY(homeSearch->hasFocus());
+        window.openSettingsWindow("shortcuts");
+        auto* settings = window.findChild<QMainWindow*>("settings_window");
+        auto* scopes = settings->findChild<QComboBox*>("shortcut_scope");
+        auto* save = settings->findChild<QPushButton*>("shell_shortcuts_save");
+        auto* settingsSearch = settings->findChild<QLineEdit*>("settings_search");
+        QVERIFY(scopes && save && settingsSearch);
+        scopes->setCurrentIndex(scopes->findData(settingsShortcutScope));
+        auto* binding = settings->findChild<QKeySequenceEdit*>("shortcut_settings_search");
+        QVERIFY(binding);
+        QCOMPARE(binding->keySequence(), QKeySequence("Ctrl+S"));
+        binding->setFocus();
+        QTest::keyClick(binding, Qt::Key_J, Qt::ControlModifier);
+        QCOMPARE(binding->keySequence(), QKeySequence("Ctrl+J"));
+        QVERIFY(!settingsSearch->hasFocus());
+        QVERIFY(save->isEnabled());
+        save->click();
+        QCOMPARE(readShellShortcuts().value("settings_search").first(), QKeySequence("Ctrl+J"));
+        scopes->setFocus();
+        QTRY_VERIFY(scopes->hasFocus());
+        QTest::keyClick(scopes, Qt::Key_S, Qt::ControlModifier);
+        QVERIFY(!settingsSearch->hasFocus());
+        QTest::keyClick(scopes, Qt::Key_J, Qt::ControlModifier);
+        QTRY_VERIFY(settingsSearch->hasFocus());
+        settingsSearch->setText("快捷键");
+        QTest::keyClick(settingsSearch, Qt::Key_J, Qt::ControlModifier);
+        QCOMPARE(settingsSearch->selectedText(), QStringLiteral("快捷键"));
+        settingsSearch->clear();
+        QTest::qWait(200);
+        capture(*settings, "search-shortcut-settings");
     }
     void scopedShortcutsUpdateOpenWindows() {
         MainWindow window;
@@ -1656,12 +2239,14 @@ private slots:
         QVERIFY(search->isVisible() && !sidebar->isAncestorOf(search));
         search->setText("editor");
         window.resize(1280, 720);
-        QTRY_VERIFY(sidebar->isAncestorOf(search) && search->isVisible());
+        QTRY_VERIFY(!sidebar->isAncestorOf(search) && search->isVisible());
         toggle->click();
         QVERIFY(search->isVisible() && !sidebar->isAncestorOf(search));
         QCOMPARE(search->text(), QStringLiteral("editor"));
         toggle->click();
-        QVERIFY(sidebar->isAncestorOf(search));
+        QVERIFY(!sidebar->isAncestorOf(search));
+        QCOMPARE(search->parentWidget(), window.menuBar());
+        QVERIFY(qAbs(search->geometry().center().x() - window.menuBar()->rect().center().x()) <= 2);
     }
     void settingsSelectorRowsStayHorizontal() {
         MainWindow window;
@@ -1676,7 +2261,7 @@ private slots:
         const QList<QPair<QString, QStringList>> groups{
             {"general", {"settings_monet_source", "settings_interface_theme", "settings_language_menu", "settings_plugin_language_menu"}},
             {"editor", {"settings_edit_mode", "settings_canvas_background", "settings_grid_style", "settings_canvas_pan_button", "settings_element_layout", "settings_gate_standard", "settings_autosave_interval"}},
-            {"shortcuts", {"shortcut_scope"}}, {"updates", {"settings_update_source"}}, {"extensions", {"extensionSource"}},
+            {"shortcuts", {"shortcut_scope"}}, {"updates", {"settings_update_source"}},
             {"ai", {"ai_provider_preset", "ai_protocol", "ai_model", "ai_approve_mode", "ai_graph_mode"}}
         };
         for (const int width : {qMin(760, screen.width()), 800, 1000}) {
@@ -2552,11 +3137,15 @@ private slots:
         std::unique_ptr<QWidget> updates(createUpdateSettingsPanel(nullptr));
         auto* source = updates->findChild<QComboBox*>("settings_update_source");
         source->setCurrentIndex(source->findData("github"));
-        updates->findChild<QCheckBox*>("settings_receive_beta_updates")->setChecked(true);
+        QVERIFY(!updates->findChild<QPushButton*>("update_check_now"));
+        QVERIFY(!updates->findChild<QCheckBox*>("settings_receive_beta_updates"));
+        std::unique_ptr<QWidget> version(createUpdateCheckPanel(nullptr));
+        version->findChild<QCheckBox*>("settings_receive_beta_updates")->setChecked(true);
+        version.reset(createUpdateCheckPanel(nullptr));
         updates.reset(createUpdateSettingsPanel(nullptr));
         QCOMPARE(updates->findChild<QComboBox*>("settings_update_source")->currentData().toString(), QStringLiteral("github"));
-        QVERIFY(updates->findChild<QCheckBox*>("settings_receive_beta_updates")->isChecked());
-        QVERIFY(!updates->findChild<QCheckBox*>("settings_automatic_update_check")->isChecked());
+        QVERIFY(version->findChild<QCheckBox*>("settings_receive_beta_updates")->isChecked());
+        QVERIFY(!version->findChild<QCheckBox*>("settings_automatic_update_check")->isChecked());
         QVERIFY(!update_settings::errorDescription({.error = update_settings::Error::unsupportedPlatform}).isEmpty());
     }
     void logDirectoryKeyboardEditing_data() {
@@ -2736,7 +3325,8 @@ private slots:
             QVERIFY(applyApplicationLanguage(language));
             for (const auto& size : {QSize(640, 480), QSize(880, 680)}) {
                 dialog->resize(size);
-                for (const auto* category : {"ai", "extensions"}) {
+                for (const auto* category : {"ai"}) {
+                    section->setCurrentIndex(section->findData("all"));
                     section->setCurrentIndex(section->findData(category));
                     QCoreApplication::processEvents();
                     QCOMPARE(dialog->size(), size);
@@ -2749,7 +3339,7 @@ private slots:
                         const int left = button->mapTo(page->viewport(), QPoint()).x();
                         QVERIFY2(left >= 0 && left + button->width() <= page->viewport()->width(), qPrintable(button->objectName()));
                     }
-                    const auto* last = section->currentData() == "ai" ? "mcp_revert" : "extensionDeleteSkill";
+                    const auto* last = "mcp_revert";
                     auto* action = page->findChild<QPushButton*>(QLatin1String(last));
                     QVERIFY(action && action->isVisible());
                     page->ensureWidgetVisible(action);
@@ -2773,14 +3363,15 @@ private slots:
         for (int round = 0; round < 2; ++round) {
             QVERIFY(applyApplicationLanguage("en"));
             QCoreApplication::processEvents();
-            QCOMPARE(section->itemText(section->findData("extensions")), QStringLiteral("Extensions and skills"));
+            QCOMPARE(section->findData("extensions"), -1);
+            QCOMPARE(section->itemText(section->findData("experimental")), QStringLiteral("Experimental features"));
             QCOMPARE(settings->findChild<QLabel*>("mcp_status")->text(), QStringLiteral("Stopped · No listening port"));
             QCOMPARE(settings->findChild<QLabel*>("ai_selected_provider")->text(), QStringLiteral("Current provider: none selected"));
             QVERIFY(settings->findChild<QLabel*>("ai_generation_summary")->text().startsWith("Draft model: " + input));
             QVERIFY(settings->findChild<QLabel*>("maintenance_usage_summary")->text().contains("node types"));
-            QVERIFY(settings->findChild<QLabel*>("update_current_version")->text().startsWith("FFmpeg++ Qt desktop"));
+            QVERIFY(!settings->findChild<QLabel*>("update_current_version"));
             QCOMPARE(settings->findChild<QComboBox*>("settings_update_source")->currentText(), QStringLiteral("Automatic"));
-            for (const auto* category : {"general", "ai", "maintenance", "updates", "extensions"}) {
+            for (const auto* category : {"general", "ai", "maintenance", "updates", "experimental"}) {
                 section->setCurrentIndex(section->findData(category));
                 QCoreApplication::processEvents();
                 QCOMPARE(window.size(), QSize(760, 500));
@@ -2803,8 +3394,13 @@ private slots:
         QVERIFY(blocker.open(QIODevice::WriteOnly)); blocker.close();
         QCoreApplication::setOrganizationName("unwritable");
         std::unique_ptr<QWidget> panel(createUpdateSettingsPanel(nullptr));
-        panel->findChild<QCheckBox*>("settings_receive_beta_updates")->setChecked(true);
-        QVERIFY(panel->findChild<QLabel*>("update_check_status")->text().contains(QStringLiteral("无法保存")));
+        auto* source = panel->findChild<QComboBox*>("settings_update_source");
+        QVERIFY(source);
+        source->setCurrentIndex(source->findData("github"));
+        QVERIFY(panel->findChild<QLabel*>("update_source_status")->text().contains(QStringLiteral("无法保存")));
+        std::unique_ptr<QWidget> version(createUpdateCheckPanel(nullptr));
+        version->findChild<QCheckBox*>("settings_receive_beta_updates")->setChecked(true);
+        QVERIFY(version->findChild<QLabel*>("update_check_status")->text().contains(QStringLiteral("无法保存")));
         EditorWorkspace editor;
         std::unique_ptr<QWidget> mcp(createMcpSettingsPanel(&editor));
         mcp->findChild<QLineEdit*>("mcp_port")->setText("12346");
@@ -2817,21 +3413,36 @@ private slots:
         QVERIFY(root.isValid() && other.isValid());
         QSettings settings;
         settings.setValue("plugins/root", root.path()); settings.sync();
-        std::unique_ptr<QWidget> panel(createExtensionSettingsPanel(nullptr));
-        auto* path = panel->findChild<QLineEdit*>("extensionInstalledRoot");
-        QCOMPARE(path->text(), root.path());
-        QVERIFY(!panel->findChild<QPushButton*>("extensionInstallModule")->isEnabled());
-        QVERIFY(!panel->findChild<QPushButton*>("extensionTogglePlugin")->isEnabled());
+        std::unique_ptr<QWidget> page(createExtensionPage(nullptr, {}));
+        QVERIFY(!page->findChild<QLabel*>("extensionInstalledRoot"));
+        auto* service = page->findChild<extensions::ExtensionService*>();
+        QVERIFY(service && service->installedRoot() == root.path());
         settings.setValue("plugins/root", other.path()); settings.sync();
-        panel->findChild<QPushButton*>("extensionRefreshInstalled")->click();
-        QCOMPARE(path->text(), other.path());
-        QCOMPARE(panel->findChild<QTableWidget*>("extensionInstalledPlugins")->rowCount(), 0);
-        QVERIFY(!panel->findChild<QLabel*>("extensionStatus")->text().isEmpty());
+        page->findChild<QToolButton*>("extensionRefresh")->click();
+        QCOMPARE(page->findChild<extensions::ExtensionService*>()->installedRoot(), other.path());
+        QVERIFY(page->findChildren<QFrame*>("extensionCard").isEmpty());
         const extensions::AgentSkill sample{"example", QStringLiteral("日志"), "offline instructions", true};
         QCOMPARE(extensions::importAgentSkills(settings, {sample}), 1);
         QVERIFY(!extensions::loadAgentSkills(settings).first().enabled);
+        page->findChild<QToolButton*>("extensionSkills")->click();
+        auto* skills = page->findChild<QTableWidget*>("extensionAgentSkills");
+        QCOMPARE(skills->rowCount(), 1);
+        QCOMPARE(skills->item(0, 2)->text(), QStringLiteral("已禁用"));
+        skills->selectRow(0);
+        QVERIFY(page->findChild<QPushButton*>("extensionToggleSkill")->isEnabled());
+        page->findChild<QLineEdit*>("extensionSearchField")->setText("missing");
+        QCOMPARE(skills->rowCount(), 0);
+        QVERIFY(!page->findChild<QPushButton*>("extensionDeleteSkill")->isEnabled());
         extensions::setAgentSkillEnabled(settings, sample.id, true);
-        QVERIFY(extensions::loadAgentSkills(settings).first().enabled);
+        page->findChild<QLineEdit*>("extensionSearchField")->clear();
+        page->findChild<QToolButton*>("extensionRefresh")->click();
+        QCOMPARE(skills->item(0, 2)->text(), QStringLiteral("已启用"));
+        std::unique_ptr<QWidget> preferences(createSettingsPage(nullptr, nullptr));
+        QVERIFY(!preferences->findChild<QWidget*>("extensionSettingsPanel"));
+        QVERIFY(!preferences->findChild<QWidget*>("plugin_preferences"));
+        auto* experimental = preferences->findChild<QWidget*>("settings_experimental_panel");
+        QVERIFY(experimental && experimental->findChild<QCheckBox*>("settings_plugins_enabled"));
+        QCOMPARE(experimental->findChildren<QCheckBox*>().size(), 1);
     }
     void comboSelectionRequiresClick() {
         QScrollArea page;

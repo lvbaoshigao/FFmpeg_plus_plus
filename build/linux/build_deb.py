@@ -34,18 +34,22 @@ def build_deb(bundle: Path, *, version: str, arch: str, output: Path, icon: Path
     for relative in ("bin/ffmpegpp_qt",):
         if not (bundle / relative).stat().st_mode & 0o111:
             raise ValueError(f"bundle program is not executable: {relative}")
-    if icon is not None and not icon.is_file():
+    if icon is None:
+        icon = Path(__file__).resolve().parents[2] / "docs/public/images/app-icon.png"
+    if not icon.is_file():
         raise FileNotFoundError(f"icon does not exist: {icon}")
 
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="ffmpegpp-deb-") as temporary:
         root = Path(temporary) / "root"
-        opt = root / "opt" / "ffmpegpp"
+        opt = root / "opt" / "ffmpegplusplus"
         shutil.copytree(bundle, opt, symlinks=True)
         installed_kib = (sum(path.stat().st_size for path in opt.rglob("*") if path.is_file()) + 1023) // 1024
         _write(
             root / "DEBIAN" / "control",
-            f"""Package: ffmpegpp
+            f"""Package: ffmpegplusplus
+Replaces: ffmpegpp
+Breaks: ffmpegpp
 Version: {version}
 Architecture: {ARCHITECTURES[arch]}
 Maintainer: lvbaoshigao <noreply@github.com>
@@ -58,26 +62,37 @@ Installed-Size: {installed_kib}
 """,
         )
         _write(
-            root / "usr" / "bin" / "ffmpegpp",
-            "#!/bin/sh\nexec /opt/ffmpegpp/bin/ffmpegpp_qt \"$@\"\n",
+            root / "usr" / "bin" / "ffmpegplusplus",
+            "#!/bin/sh\nexec /opt/ffmpegplusplus/bin/ffmpegpp_qt \"$@\"\n",
             0o755,
         )
         _write(
-            root / "usr" / "share" / "applications" / "ffmpegpp.desktop",
+            root / "usr" / "share" / "applications" / "ffmpegplusplus.desktop",
             """[Desktop Entry]
 Name=FFmpeg++
 Comment=Advanced video/image/audio processing tool
-Exec=/usr/bin/ffmpegpp
-Icon=ffmpegpp
+Exec=/usr/bin/ffmpegplusplus %F
+TryExec=/usr/bin/ffmpegplusplus
+Icon=ffmpegplusplus
+StartupNotify=true
+StartupWMClass=FFmpeg++
 Terminal=false
 Type=Application
-Categories=AudioVideo;Video;Graphics;
+Categories=AudioVideo;Video;
 """,
         )
         if icon is not None:
-            destination = root / "usr" / "share" / "icons" / "hicolor" / "256x256" / "apps" / "ffmpegpp.png"
+            destination = root / "usr" / "share" / "icons" / "hicolor" / "256x256" / "apps" / "ffmpegplusplus.png"
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(icon, destination)
+        fallback = root / "usr" / "share" / "pixmaps" / "ffmpegplusplus.png"
+        fallback.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(icon, fallback)
+        # Keep existing shell launchers working across the package rename.
+        (root / "usr/bin/ffmpegpp").symlink_to("ffmpegplusplus")
+        refresh = "#!/bin/sh\nset -e\nif command -v gtk-update-icon-cache >/dev/null 2>&1; then gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true; fi\nif command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database -q /usr/share/applications || true; fi\nexit 0\n"
+        _write(root / "DEBIAN/postinst", refresh, 0o755)
+        _write(root / "DEBIAN/postrm", refresh, 0o755)
         subprocess.run(
             ["dpkg-deb", "--root-owner-group", "--build", str(root), str(output)],
             check=True,

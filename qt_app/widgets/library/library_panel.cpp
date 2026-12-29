@@ -491,8 +491,8 @@ NodeLibraryPanel::NodeLibraryPanel(QWidget* parent, QString settingsScope)
     previewTitle_ = new QLabel(QStringLiteral("选择节点查看预览"), preview);
     previewTitle_->setObjectName(QStringLiteral("library_preview_title"));
     previewTitle_->setTextFormat(Qt::PlainText);
-    previewTitle_->setWordWrap(true);
     previewTitle_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    previewTitle_->setWordWrap(true);
     auto titleFont = previewTitle_->font();
     titleFont.setWeight(QFont::DemiBold);
     previewTitle_->setFont(titleFont);
@@ -502,16 +502,16 @@ NodeLibraryPanel::NodeLibraryPanel(QWidget* parent, QString settingsScope)
     previewDescription_->setObjectName(QStringLiteral("library_preview_description"));
     previewDescription_->setProperty("role", "muted");
     previewDescription_->setTextFormat(Qt::PlainText);
-    previewDescription_->setWordWrap(true);
     previewDescription_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    previewDescription_->setWordWrap(true);
     previewLayout->addWidget(previewDescription_);
 
     previewType_ = new QLabel(preview);
     previewType_->setObjectName(QStringLiteral("library_preview_type"));
     previewType_->setProperty("role", "secondary");
     previewType_->setTextFormat(Qt::PlainText);
-    previewType_->setWordWrap(true);
     previewType_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    previewType_->setWordWrap(true);
     previewType_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     previewLayout->addWidget(previewType_);
 

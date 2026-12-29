@@ -1,3 +1,4 @@
+#include "wrapping_checkbox.h"
 #include "quick_mode.h"
 #include "combo_row.h"
 #include "editor_workspace.h"
@@ -46,8 +47,12 @@ QString text(const std::string& value) { return QString::fromStdString(value); }
 QString ui(const char* zh, const char* en) { return applicationLanguage().startsWith("en") ? QString::fromUtf8(en) : QString::fromUtf8(zh); }
 QLabel* wrapped(const QString& value, QWidget* parent, const char* name) {
     auto* widget = new QLabel(value, parent);
-    widget->setObjectName(QLatin1String(name)); widget->setWordWrap(true); widget->setTextFormat(Qt::PlainText);
-    widget->setMinimumWidth(0); widget->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred); return widget;
+    widget->setObjectName(QLatin1String(name));
+    widget->setTextFormat(Qt::PlainText);
+    widget->setMinimumWidth(0);
+    widget->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    widget->setWordWrap(true);
+    return widget;
 }
 QString label(const model::PipelineNode& node) {
     const auto custom = node.params.find("node_name");
@@ -171,7 +176,7 @@ public:
         list_->setSelectionMode(QAbstractItemView::SingleSelection); list_->setWordWrap(true); list_->setMinimumWidth(0); list_->setMinimumHeight(130); list_->installEventFilter(this);
         sequenceLayout->addWidget(list_, 1);
         auto* stepButtons = new ButtonGrid(sequencePane); up_ = stepButtons->add(ui("上移", "Move up"), "quick_mode_up"); down_ = stepButtons->add(ui("下移", "Move down"), "quick_mode_down"); remove_ = stepButtons->add(ui("删除", "Delete"), "quick_mode_remove"); sequenceLayout->addWidget(stepButtons);
-        enabled_ = new QCheckBox(ui("启用选中步骤", "Enable selected step"), sequencePane); enabled_->setObjectName(QStringLiteral("quick_mode_enabled")); sequenceLayout->addWidget(enabled_);
+        enabled_ = new theme::WrappingCheckBox(ui("启用选中步骤", "Enable selected step"), sequencePane); enabled_->setObjectName(QStringLiteral("quick_mode_enabled")); sequenceLayout->addWidget(enabled_);
         available_ = new QComboBox(sequencePane); available_->setObjectName(QStringLiteral("quick_mode_available_steps")); available_->setAccessibleName(ui("可添加的处理步骤", "Available processing steps"));
         available_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon); available_->setMinimumContentsLength(8);
         sequenceLayout->addLayout(theme::comboRow(available_, available_->accessibleName()));

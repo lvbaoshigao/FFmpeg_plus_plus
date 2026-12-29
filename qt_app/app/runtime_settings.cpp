@@ -323,9 +323,9 @@ QLabel* runtimeLabel(const QString& text, QWidget* parent, const QString& name, 
     auto* label = new QLabel(text, parent);
     label->setObjectName(name);
     label->setTextFormat(Qt::PlainText);
-    label->setWordWrap(true);
     label->setMinimumWidth(0);
     label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    label->setWordWrap(true);
     if (muted) label->setProperty("role", QStringLiteral("muted"));
     return label;
 }

@@ -32,7 +32,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(inputs.target == 'windows' && '[{"target":"windows","os":"windows-latest","host":"windows","qtArch":"win64_msvc2022_64","desktop":"windows","baseline":"host"}]' || inputs.target == 'linux-x64' && '[{"target":"linux-x64","os":"ubuntu-22.04","host":"linux","qtArch":"linux_gcc_64","desktop":"linux","baseline":"22.04"}]' || inputs.target == 'linux-arm64' && '[{"target":"linux-arm64","os":"ubuntu-24.04-arm","host":"linux_arm64","qtArch":"linux_gcc_arm64","desktop":"linux","baseline":"24.04"}]' || inputs.target == 'macos' && '[{"target":"macos","os":"macos-latest","host":"mac","qtArch":"clang_64","desktop":"macos","baseline":"host"}]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
         with:
@@ -56,12 +56,60 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./build/windows/setup_msvc.ps1
-      - name: Install Windows media tools
+      - name: Set up cached Windows media toolchain
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          cache: true
+          install: >-
+            base-devel curl tar nasm
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+      - name: Identify Windows media toolchain
+        if: runner.os == 'Windows'
+        id: media-toolchain
+        shell: msys2 {0}
+        run: echo "identity=$(pacman -Q | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Restore compiled Windows media runtime
+        if: runner.os == 'Windows'
+        id: media-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/ffmpeg-windows/runtime
+          key: windows-media-ucrt64-v1-${{ steps.media-toolchain.outputs.identity }}-${{ hashFiles('build/windows/build_ffmpeg.sh', 'build/windows/check_ffmpeg.sh') }}
+      - name: Cache verified Windows media source archives
+        if: runner.os == 'Windows'
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/ffmpeg-windows/sources
+          key: windows-media-sources-v1-${{ hashFiles('build/windows/build_ffmpeg.sh') }}
+      - name: Compile or verify cached Windows FFmpeg
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        env:
+          FFMPEGPP_MEDIA_CACHE: ${{ runner.temp }}/ffmpeg-windows
+        run: bash build/windows/build_ffmpeg.sh
+      - name: Save verified Windows media runtime
+        if: runner.os == 'Windows' && steps.media-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/ffmpeg-windows/runtime
+          key: ${{ steps.media-cache.outputs.cache-primary-key }}
+      - name: Use the bundled Windows media tools
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $media = Join-Path $env:RUNNER_TEMP 'ffmpeg-windows/runtime'
+          "FFMPEGPP_BUNDLED_MEDIA=$media" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          (Join-Path $media 'bin') | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Verify Windows WASM tools
         if: runner.os == 'Windows'
         shell: pwsh
         run: |-
-          choco install ffmpeg -y --no-progress
-          if ($LASTEXITCODE -ne 0) { throw "FFmpeg installation failed: $LASTEXITCODE" }
           $llvm = Join-Path $env:ProgramFiles 'LLVM/bin'
           foreach ($tool in @('clang.exe', 'wasm-ld.exe')) {
             if (-not (Test-Path (Join-Path $llvm $tool))) { throw "LLVM tool is missing: $tool" }
@@ -101,9 +149,9 @@ jobs:
         env:
           PACKAGE_VERSION: ${{ inputs.version }}
         run: |-
-          python3 build/linux/build_deb.py --bundle qt-stage --version "$PACKAGE_VERSION" --arch "${{ matrix.target == 'linux-x64' && 'x64' || 'arm64' }}" --output "ffmpegpp_${PACKAGE_VERSION}_${{ matrix.target }}.deb" --icon make/FFmpeg++.png
-          dpkg-deb --extract "ffmpegpp_${PACKAGE_VERSION}_${{ matrix.target }}.deb" package-check
-          python3 build/linux/check_bundle.py --bundle package-check/opt/ffmpegpp --arch "${{ matrix.target == 'linux-x64' && 'x64' || 'arm64' }}" --baseline "${{ matrix.baseline }}" --smoke
+          python3 build/linux/build_deb.py --bundle qt-stage --version "$PACKAGE_VERSION" --arch "${{ matrix.target == 'linux-x64' && 'x64' || 'arm64' }}" --output "ffmpegplusplus_${PACKAGE_VERSION}_${{ matrix.target }}.deb" --icon make/FFmpeg++.png
+          dpkg-deb --extract "ffmpegplusplus_${PACKAGE_VERSION}_${{ matrix.target }}.deb" package-check
+          python3 build/linux/check_bundle.py --bundle package-check/opt/ffmpegplusplus --arch "${{ matrix.target == 'linux-x64' && 'x64' || 'arm64' }}" --baseline "${{ matrix.baseline }}" --smoke
       - name: Package Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
@@ -128,31 +176,22 @@ jobs:
           mkdir -p dmg-staging
           ditto "qt-stage/FFmpeg++.app" "dmg-staging/FFmpeg++.app"
           ln -s /Applications dmg-staging/Applications
-          hdiutil create -volname "FFmpeg++" -srcfolder dmg-staging -ov -format UDZO "FFmpeg++_${PACKAGE_VERSION}_macOS.dmg"
-      - name: Pack portable Qt installation
-        shell: bash
-        run: |-
-          if [ "${{ matrix.desktop }}" = macos ]; then
-            tar -czf desktop-bundle.tar.gz -C qt-stage FFmpeg++.app
-          else
-            tar -czf desktop-bundle.tar.gz -C qt-stage .
-          fi
-      - name: Verify installer before uploading the portable bundle
+          hdiutil create -volname "FFmpeg++" -srcfolder dmg-staging -ov -format UDZO "ffmpegplusplus_${PACKAGE_VERSION}_macOS.dmg"
+      - name: Verify installer before uploading
         shell: bash
         env:
           PACKAGE_VERSION: ${{ inputs.version }}
         run: |
           case "${{ matrix.desktop }}" in
-            linux) test -s "ffmpegpp_${PACKAGE_VERSION}_${{ matrix.target }}.deb" ;;
-            windows) test -s "dist/FFmpeg++_v${PACKAGE_VERSION}_setup.exe" ;;
-            macos) test -s "FFmpeg++_${PACKAGE_VERSION}_macOS.dmg" ;;
+            linux) test -s "ffmpegplusplus_${PACKAGE_VERSION}_${{ matrix.target }}.deb" ;;
+            windows) test -s "dist/ffmpegplusplus_${PACKAGE_VERSION}_windows_setup.exe" ;;
+            macos) test -s "ffmpegplusplus_${PACKAGE_VERSION}_macOS.dmg" ;;
           esac
       - name: Upload desktop artifacts
         uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.target }}
           path: |-
-            desktop-bundle.tar.gz
             *.deb
             *.dmg
             dist/*.exe

@@ -7,6 +7,10 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QMainWindow>
+#include <QDialog>
+#include <QLayout>
+#include <QPointer>
+#include <QTimer>
 #include <QKeyEvent>
 #include <QMenu>
 #include <QMouseEvent>
@@ -138,7 +142,7 @@ void setLabel(QToolButton* button, const QString& source) {
 QToolButton* control(QWidget* parent, const QString& id, const QString& label, theme::Icon symbol) {
     auto* button = new QToolButton(parent);
     button->setObjectName(id);
-    button->setFixedSize(controlWidth, 38);
+    button->setFixedSize(controlWidth, WindowBar::workspaceHeight);
     button->setIconSize(QSize(18, 18));
     button->setIcon(theme::icon(symbol));
     button->setFocusPolicy(Qt::TabFocus);
@@ -147,13 +151,16 @@ QToolButton* control(QWidget* parent, const QString& id, const QString& label, t
 }
 } // namespace
 
-WindowBar::WindowBar(QMainWindow* owner, Mode mode) : QMenuBar(owner) {
+WindowBar::WindowBar(QWidget* owner, Mode mode) : QMenuBar(owner) {
     owner->setWindowFlag(Qt::FramelessWindowHint);
     owner->setAttribute(Qt::WA_TranslucentBackground);
     setNativeMenuBar(false);
     setObjectName(QStringLiteral("window_bar"));
+    const bool compact = mode == Mode::Dialog;
+    const int captionHeight = compact ? dialogHeight : workspaceHeight;
+    setProperty("compactCaption", compact);
     auto* controls = new QWidget(this);
-    controls->setFixedHeight(38);
+    controls->setFixedHeight(captionHeight);
     auto* row = new QHBoxLayout(controls);
     row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(0);
@@ -166,27 +173,43 @@ WindowBar::WindowBar(QMainWindow* owner, Mode mode) : QMenuBar(owner) {
         divider->setObjectName(QStringLiteral("window_controls_divider"));
         divider->setFixedSize(1, 18);
         row->addWidget(divider);
-    } else {
-        auto* back = control(this, "window_back", QStringLiteral("返回"), theme::Icon::ChevronLeft);
-        back->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    } else if (mode == Mode::Settings) {
+        auto* backGroup = new QWidget(this);
+        backGroup->setFixedSize(94, captionHeight);
+        auto* backRow = new QHBoxLayout(backGroup);
+        backRow->setContentsMargins(0, 0, 0, 0);
+        auto* back = control(backGroup, "window_back", QStringLiteral("返回"), theme::Icon::ChevronLeft);
+        backRow->addWidget(back);
+        back->setToolButtonStyle(Qt::ToolButtonTextOnly);
         back->setText(back->accessibleName());
         back->setFixedWidth(94);
-        setCornerWidget(back, Qt::TopLeftCorner);
+        setCornerWidget(backGroup, Qt::TopLeftCorner);
         connect(back, &QToolButton::clicked, this, &WindowBar::backRequested);
     }
     auto* minimize = control(controls, "window_minimize", QStringLiteral("最小化"), theme::Icon::Minimize);
     maximize_ = control(controls, "window_maximize", QStringLiteral("最大化"), theme::Icon::Maximize);
     auto* close = control(controls, "window_close", QStringLiteral("关闭"), theme::Icon::WindowClose);
     close->setAutoRaise(true);
-    row->addWidget(minimize);
-    row->addWidget(maximize_);
+    if (!compact) {
+        row->addWidget(minimize);
+        row->addWidget(maximize_);
+    } else {
+        minimize->hide();
+        maximize_->hide();
+        close->setFixedSize(32, captionHeight);
+        close->setIconSize({12, 12});
+        auto compactFont = font();
+        compactFont.setPixelSize(11);
+        setFont(compactFont);
+    }
     row->addWidget(close);
     connect(minimize, &QToolButton::clicked, owner, &QWidget::showMinimized);
     connect(maximize_, &QToolButton::clicked, this, &WindowBar::toggleMaximized);
     connect(close, &QToolButton::clicked, owner, &QWidget::close);
     setCornerWidget(controls, Qt::TopRightCorner);
-    setMinimumHeight(39);
-    owner->setMenuBar(this);
+    setFixedHeight(captionHeight);
+    if (auto* main = qobject_cast<QMainWindow*>(owner)) main->setMenuBar(this);
+    else if (owner->layout()) owner->layout()->setMenuBar(this);
     for (auto edges : {Qt::Edges(Qt::TopEdge), Qt::Edges(Qt::BottomEdge), Qt::Edges(Qt::LeftEdge), Qt::Edges(Qt::RightEdge),
                        Qt::TopEdge | Qt::LeftEdge, Qt::TopEdge | Qt::RightEdge,
                        Qt::BottomEdge | Qt::LeftEdge, Qt::BottomEdge | Qt::RightEdge}) {
@@ -275,7 +298,10 @@ void WindowBar::setCaptionVisible(bool visible) {
 }
 
 void WindowBar::setCenterWidget(QWidget* widget) {
+    if (center_ == widget) return;
+    if (center_) center_->hide();
     center_ = widget;
+    if (!widget) return;
     widget->setParent(this);
     updateCenter();
 }
@@ -288,6 +314,8 @@ void WindowBar::setCenterVisible(bool visible) {
 
 bool WindowBar::event(QEvent* event) {
     const bool handled = QMenuBar::event(event);
+    if ((event->type() == QEvent::FontChange || event->type() == QEvent::ApplicationFontChange) &&
+        !property("compactCaption").toBool()) setFixedHeight(qMax(workspaceHeight, fontMetrics().height() + 10));
     if (center_ && (event->type() == QEvent::Resize || event->type() == QEvent::LayoutRequest ||
                     event->type() == QEvent::Show || event->type() == QEvent::ActionChanged ||
                     event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange))
@@ -315,7 +343,8 @@ void WindowBar::updateCenter() {
     // Keep a drag target beside the field even at the minimum window width.
     const int w = qMin(400, area.width() - (area.width() >= 185 ? 28 : 0));
     const int x = qBound(area.left(), (width() - w) / 2, area.right() - w + 1);
-    center_->setGeometry(x, (height() - 28) / 2, w, 28);
+    const int h = qMin(28, height() - 4);
+    center_->setGeometry(x, (height() - h) / 2, w, h);
     center_->show();
 }
 
@@ -375,6 +404,31 @@ void WindowBar::mouseReleaseEvent(QMouseEvent* event) {
 void WindowBar::mouseDoubleClickEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton && !actionAt(event->position().toPoint())) toggleMaximized();
     else QMenuBar::mouseDoubleClickEvent(event);
+}
+
+namespace {
+class DialogDecorations final : public QObject {
+public:
+    using QObject::QObject;
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (event->type() == QEvent::Polish) {
+            auto* dialog = qobject_cast<QDialog*>(watched);
+            if (dialog && dialog->isWindow() && dialog->layout() && !dialog->layout()->menuBar() &&
+                !dialog->property("ffmpegpp.decorated").toBool()) {
+                dialog->setProperty("ffmpegpp.decorated", true);
+                new WindowBar(dialog, WindowBar::Mode::Dialog);
+            }
+        }
+        return false;
+    }
+};
+}
+
+void installDialogWindowDecorations() {
+    if (!qApp || qApp->findChild<QObject*>("dialog_decorations", Qt::FindDirectChildrenOnly)) return;
+    auto* filter = new DialogDecorations(qApp);
+    filter->setObjectName("dialog_decorations");
+    qApp->installEventFilter(filter);
 }
 
 } // namespace ffmpegpp::app

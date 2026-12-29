@@ -14,6 +14,7 @@
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QTextDocument>
+#include <QTextLayout>
 #include <QVBoxLayout>
 #include <cmath>
 #include <utility>
@@ -25,6 +26,34 @@ QColor tint(QColor color, int alpha) {
     return color;
 }
 
+void drawWrappedDescription(QPainter& painter, const QRect& area, const QString& text) {
+    QTextLayout layout(text, painter.font());
+    QTextOption option;
+    option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    layout.setTextOption(option);
+    QList<QTextLine> lines;
+    qreal y = 0;
+    bool truncated = false;
+    layout.beginLayout();
+    while (true) {
+        auto line = layout.createLine();
+        if (!line.isValid()) break;
+        line.setLineWidth(qMax(1, area.width()));
+        if (y + line.height() > area.height()) { truncated = true; break; }
+        line.setPosition(QPointF(0, y));
+        y += line.height();
+        lines.append(line);
+    }
+    layout.endLayout();
+    for (int index = 0; index < lines.size(); ++index) {
+        const auto& line = lines.at(index);
+        if (truncated && index == lines.size() - 1)
+            painter.drawText(QPointF(area.x(), area.y() + line.y() + line.ascent()),
+                painter.fontMetrics().elidedText(text.mid(line.textStart()), Qt::ElideRight, area.width()));
+        else line.draw(&painter, area.topLeft());
+    }
+}
+
 // Draw in logical coordinates. Curves and lettering stay sharp when the
 // window moves between displays, including fractional device pixel ratios.
 class Destination final : public QPushButton {
@@ -33,6 +62,7 @@ public:
         setObjectName(tasks ? "home_tasks" : "home_configurations");
         setLocalizedText(this, tasks ? QStringLiteral("任务") : QStringLiteral("配置"));
         setLocalizedText(this, subtitle(), {}, "accessibleDescription");
+        setLocalizedText(this, subtitle(), {}, "toolTip");
         setCursor(Qt::PointingHandCursor);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         setMinimumHeight(124);
@@ -89,8 +119,7 @@ private:
         const auto description = localize(subtitle());
         const int available = width() - (compact ? 24 : 32);
         const bool wrap = p.fontMetrics().horizontalAdvance(description) > available - 108;
-        p.drawText(QRect(textInset, center + 6, available - (wrap ? 90 : 108), center - 8),
-                   Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, description);
+        drawWrappedDescription(p, QRect(textInset, center + 6, available - (wrap ? 90 : 108), center - 8), description);
         const qreal factor = qMin((height() - 20) / 124., compact || wrap ? .62 : .94) * (1. + .08 * hover - .1 * press);
         p.translate(width() - (compact || wrap ? 46 : 76), center);
         p.scale(factor, factor);
@@ -149,9 +178,19 @@ public:
         setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         setFocusPolicy(Qt::StrongFocus);
         setAttribute(Qt::WA_Hover);
-        setFixedHeight(56);
+        setFixedHeight(rowHeight());
     }
 private:
+    QFont pathFont() const {
+        auto small = font();
+        small.setPointSizeF(qMax(9., small.pointSizeF() - 1.5));
+        return small;
+    }
+    int rowHeight() const { return qMax(56, fontMetrics().height() + QFontMetrics(pathFont()).height() + 14); }
+    void changeEvent(QEvent* event) override {
+        QAbstractButton::changeEvent(event);
+        if (event->type() == QEvent::FontChange) setFixedHeight(rowHeight());
+    }
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         p.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
@@ -164,18 +203,17 @@ private:
             p.setBrush(fill);
             p.drawRoundedRect(QRectF(rect()).adjusted(1,1,-1,-1), 16, 16);
         }
-        theme::icon(theme::Icon::Node).paint(&p, QRect(10,17,22,22));
-        theme::icon(theme::Icon::ChevronRight).paint(&p, QRect(width()-26,20,16,16));
+        theme::icon(theme::Icon::Node).paint(&p, QRect(10, (height() - 22) / 2, 22, 22));
+        theme::icon(theme::Icon::ChevronRight).paint(&p, QRect(width() - 26, (height() - 16) / 2, 16, 16));
         p.setPen(pal.windowText().color());
         const int widthAvailable = width()-80;
-        p.drawText(QRect(44,5,widthAvailable,24), Qt::AlignVCenter,
+        const int titleHeight = fontMetrics().height() + 2;
+        p.drawText(QRect(44, 5, widthAvailable, titleHeight), Qt::AlignVCenter,
                    fontMetrics().elidedText(text(), Qt::ElideMiddle, widthAvailable));
-        auto small = font();
-        small.setPointSizeF(qMax(9., small.pointSizeF()-1.5));
-        p.setFont(small);
+        p.setFont(pathFont());
         p.setPen(muted);
         const auto path = QDir::toNativeSeparators(info_.absolutePath());
-        p.drawText(QRect(44,28,widthAvailable,21), Qt::AlignVCenter,
+        p.drawText(QRect(44, titleHeight + 9, widthAvailable, p.fontMetrics().height() + 2), Qt::AlignVCenter,
                    p.fontMetrics().elidedText(path, Qt::ElideLeft, widthAvailable));
     }
     QFileInfo info_;
@@ -190,7 +228,7 @@ HomePage::HomePage(QWidget* parent, std::function<void(int)> navigate,
     auto* outer = new QHBoxLayout(this);
     outer->setContentsMargins(34, 16, 34, 36);
     body_ = new QWidget(this);
-    body_->setMaximumSize(980, 442);
+    body_->setMaximumWidth(980);
     outer->addWidget(body_);
     auto* columns = new QHBoxLayout(body_);
     columns->setContentsMargins(0,0,0,0);
@@ -216,6 +254,8 @@ HomePage::HomePage(QWidget* parent, std::function<void(int)> navigate,
     left->addSpacing(12);
     auto* subtitle = new QLabel(QStringLiteral("音视频处理与节点编辑"), body_);
     subtitle->setProperty("role", "muted");
+    subtitle->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    subtitle->setWordWrap(true);
     left->addWidget(subtitle);
     left->addSpacing(32);
     auto* header = new QHBoxLayout;
@@ -244,6 +284,7 @@ HomePage::HomePage(QWidget* parent, std::function<void(int)> navigate,
     }
     auto* plugins = new QPushButton(theme::icon(theme::Icon::Plugin), localize("插件"), body_);
     plugins->setObjectName("home_plugins");
+    plugins->setVisible(pluginsEnabled());
     plugins->setToolTip(localize("管理插件、主题和语言包") + QStringLiteral("   /plugin"));
     plugins->setCursor(Qt::PointingHandCursor);
     connect(plugins, &QPushButton::clicked, this, [navigate] { navigate(5); });

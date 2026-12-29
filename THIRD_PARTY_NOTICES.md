@@ -21,3 +21,9 @@ The root LICENSE covers the original FFmpeg++ work. It follows the [MITNC v1.1 t
 | Three.js | Offline QR model preview tool under `make/payment-qr-model/` | MIT, `make/payment-qr-model/THIRD_PARTY_NOTICES.txt` |
 
 FFmpeg, ffprobe, codecs and platform libraries have separate distribution conditions. Check each release's actual build flags, bundled libraries and corresponding source requirements. This component list does not replace the license files of those dependencies.
+
+## Windows media tools
+
+Qt Windows installers build FFmpeg 8.0.2, x264, x265 3.6, LAME 3.100 and Opus 1.5.2 from pinned source archives. FFmpeg and ffprobe are separate command-line processes. The Qt application does not link to their codec libraries. GPL codecs are enabled and nonfree codecs are excluded. These third-party programs retain their own licenses and are outside the original project's license restrictions.
+
+The installer includes the exact corresponding codec source archives and build scripts in sources/media. License texts, compiler identification and configure flags are included in licenses/media. Compiler runtime components retain the notices shipped by the MSYS2 toolchain. Hardware encoder availability depends on the compiled interfaces, operating system, drivers and device. Users can still choose external FFmpeg and ffprobe executables in the runtime settings.

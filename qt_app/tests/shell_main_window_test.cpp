@@ -238,7 +238,7 @@ private slots:
             if (auto* button = qobject_cast<QToolButton*>(item)) {
                 QVERIFY(!button->icon().isNull());
                 QVERIFY(!button->accessibleName().isEmpty());
-                QVERIFY(button->height() >= 36);
+                QVERIFY(button->height() >= 34);
                 QVERIFY(qAbs(button->mapTo(bar, button->rect().center()).y() - bar->rect().center().y()) <= 2);
                 QCOMPARE(window.childAt(item->mapTo(&window, item->rect().center())), item);
             }
@@ -314,7 +314,7 @@ private slots:
         auto* back = settings->menuBar()->findChild<QToolButton*>("window_back");
         auto* input = settings->findChild<QLineEdit*>("settings_search");
         QVERIFY(back && back->isVisible() && input);
-        QVERIFY(back->height() >= 36);
+        QVERIFY(back->height() >= 34);
         QVERIFY(qAbs(back->mapTo(settings->menuBar(), back->rect().center()).y() - settings->menuBar()->rect().center().y()) <= 2);
         QVERIFY(!settings->menuBar()->findChild<QToolButton*>("window_settings"));
         input->setText("FFmpeg");

@@ -16,6 +16,7 @@ namespace ffmpegpp::app {
 
 // Uses the application's palette and global stylesheet. The panel owns its requests.
 QWidget* createUpdateSettingsPanel(QWidget* parent);
+QWidget* createUpdateCheckPanel(QWidget* parent);
 
 // Call once after the main window is shown. Disabled by default; reads the same
 // persisted preferences as the panel. Only checks metadata and offers browser links.

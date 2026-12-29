@@ -68,6 +68,7 @@ void setLocalizedText(QObject* object, const QString& source,
 // Call after creating a lazy route or changing a dynamic label.
 void translateWidgetTree(QWidget* root);
 
+QWidget* createExperimentalSettingsPanel(EditorWorkspace* editor, QWidget* parent);
 QWidget* createGeneralSettingsPanel(EditorWorkspace* editor, QWidget* parent);
 // Sections and root expose bilingual settingsSearchKeywords for the page search.
 // This optional helper filters this panel's three internal sections.

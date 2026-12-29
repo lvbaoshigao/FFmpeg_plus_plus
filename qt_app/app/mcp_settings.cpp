@@ -1,3 +1,4 @@
+#include "wrapping_checkbox.h"
 #include "mcp_settings.h"
 
 #include "canvas_view.h"
@@ -1221,7 +1222,7 @@ public:
         layout->addWidget(makeLabel(QStringLiteral("MCP 服务"), content, "panel_heading"));
         layout->addWidget(makeLabel(QStringLiteral("允许外部 AI 客户端通过 HTTP JSON-RPC 访问当前节点图与已绑定队列。默认仅本机；非回环地址强制使用随机访问令牌，服务随编辑器关闭。"), content, "mcp_description", true));
         layout->addWidget(makeLabel(QStringLiteral("无需启用 MCP，也可在节点编辑器中手动编辑流程并通过队列运行任务。"), content, "mcp_offline_hint", true));
-        enabled_ = new QCheckBox(QStringLiteral("启用 MCP 服务（应用后监听）"), content);
+        enabled_ = new theme::WrappingCheckBox(QStringLiteral("启用 MCP 服务（应用后监听）"), content);
         enabled_->setObjectName(QStringLiteral("mcp_enabled"));
         layout->addWidget(enabled_);
         status_ = makeLabel({}, content, "mcp_status"); layout->addWidget(status_);
@@ -1259,7 +1260,7 @@ public:
         token_->setReadOnly(true); token_->setEchoMode(QLineEdit::Password);
         token_->setAccessibleName(QStringLiteral("MCP 访问令牌"));
         form->addRow(QStringLiteral("访问令牌"), token_);
-        showToken_ = new QCheckBox(QStringLiteral("显示访问令牌"), connection);
+        showToken_ = new theme::WrappingCheckBox(QStringLiteral("显示访问令牌"), connection);
         showToken_->setObjectName(QStringLiteral("mcp_show_token"));
         form->addRow(showToken_);
         connect(showToken_, &QCheckBox::toggled, token_, [this](bool show) { token_->setEchoMode(show ? QLineEdit::Normal : QLineEdit::Password); });
@@ -1267,12 +1268,12 @@ public:
         layout->addWidget(connection);
         auto* permissions = new QGroupBox(QStringLiteral("MCP 独立权限"), content);
         auto* permissionLayout = new QVBoxLayout(permissions);
-        write_ = new QCheckBox(QStringLiteral("允许写入节点图、保存文档和取消队列任务"), permissions); write_->setObjectName(QStringLiteral("mcp_allow_write"));
-        fs_ = new QCheckBox(QStringLiteral("允许文件系统访问（元数据、日志与资源）"), permissions); fs_->setObjectName(QStringLiteral("mcp_allow_fs"));
+        write_ = new theme::WrappingCheckBox(QStringLiteral("允许写入节点图、保存文档和取消队列任务"), permissions); write_->setObjectName(QStringLiteral("mcp_allow_write"));
+        fs_ = new theme::WrappingCheckBox(QStringLiteral("允许文件系统访问（元数据、日志与资源）"), permissions); fs_->setObjectName(QStringLiteral("mcp_allow_fs"));
         permissionLayout->addWidget(write_); permissionLayout->addWidget(fs_);
         permissionLayout->addWidget(makeLabel(QStringLiteral("权限切换立即生效。文件工具仅访问临时目录、配置的输出目录、导入缓存和当前文档/源文件所在目录；不会读取任意文件内容。"), permissions, "mcp_permissions_hint", true));
         layout->addWidget(permissions);
-        auto* supported = new QGroupBox(QStringLiteral("此 Qt 版本实际支持"), content);
+        auto* supported = new QGroupBox(QStringLiteral("可用操作"), content);
         auto* supportedLayout = new QVBoxLayout(supported);
         supported_ = makeLabel({}, supported, "mcp_supported_tools");
         supportedLayout->addWidget(supported_);

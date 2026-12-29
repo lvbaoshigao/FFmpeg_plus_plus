@@ -66,7 +66,8 @@ const QList<ShellShortcutDefinition>& shellShortcutDefinitions() {
                          *shortcut ? QList<QKeySequence>{QKeySequence::fromString(QString::fromLatin1(shortcut))}
                                    : QList<QKeySequence>{}});
         };
-        add(7, "home_search", "搜索最近文件和设置", "Ctrl+K");
+        add(7, "home_search", "搜索最近文件和设置", "Ctrl+S");
+        list.last().defaults.append(QKeySequence(QStringLiteral("Ctrl+K")));
         add(7, "shell_new_task", "新建任务", "Ctrl+T");
         add(7, "shell_new_project", "新建项目", "Ctrl+N");
         add(7, "shell_open_project", "打开项目…", "Ctrl+O");
@@ -107,13 +108,15 @@ const QList<ShellShortcutDefinition>& shellShortcutDefinitions() {
         add(4, "quick_mode_export", "导出…", "Ctrl+Shift+E");
         add(4, "quick_mode_undo", "撤销应用", "Ctrl+Z");
         add(4, "quick_mode_redo", "重做", "Ctrl+Shift+Z");
-        add(5, "extensionSearchField", "搜索插件", "Ctrl+F");
+        add(5, "extensionSearchField", "搜索插件", "Ctrl+S");
+        list.last().defaults.append(QKeySequence(QStringLiteral("Ctrl+F")));
         add(5, "extensionRefresh", "刷新插件", "F5");
         add(5, "extensionLocal", "本地插件", "Ctrl+L");
         add(5, "extensionMarket", "插件市场", "Ctrl+M");
         add(6, "log_search", "搜索日志", "Ctrl+F");
         add(6, "log_open_settings", "诊断与存储设置", "Ctrl+,");
-        add(settingsShortcutScope, "settings_search", "搜索设置", "Ctrl+F");
+        add(settingsShortcutScope, "settings_search", "搜索设置", "Ctrl+S");
+        list.last().defaults.append(QKeySequence(QStringLiteral("Ctrl+F")));
         add(settingsShortcutScope, "settings_sidebar_collapse", "切换设置侧边栏", "Ctrl+B");
         add(editorShortcutScope, "editor_action_new_tab", "新建标签", "Ctrl+N");
         add(editorShortcutScope, "editor_action_open", "打开…", "Ctrl+O");
@@ -245,7 +248,15 @@ bool ShellShortcutRouter::eventFilter(QObject* watched, QEvent* event) {
         (event->type() != QEvent::ShortcutOverride && event->type() != QEvent::KeyPress)) return false;
     auto* target = qobject_cast<QWidget*>(watched);
     if (!target || target->window() != window_->window() || QApplication::activePopupWidget() ||
-        QApplication::activeModalWidget() || isTextInput(target) || isTextInput(QApplication::focusWidget())) return false;
+        QApplication::activeModalWidget()) return false;
+    // Shortcut editors must be able to record the search binding itself.
+    const auto recording = [](QWidget* widget) {
+        for (; widget; widget = widget->parentWidget())
+            if (qobject_cast<QKeySequenceEdit*>(widget)) return true;
+        return false;
+    };
+    if (recording(target) || recording(QApplication::focusWidget())) return false;
+    const bool textInput = isTextInput(target) || isTextInput(QApplication::focusWidget());
     auto* key = static_cast<QKeyEvent*>(event);
     if (key->isAutoRepeat() || key->key() == Qt::Key_unknown || key->key() == Qt::Key_Control ||
         key->key() == Qt::Key_Shift || key->key() == Qt::Key_Alt || key->key() == Qt::Key_Meta) return false;
@@ -253,6 +264,8 @@ bool ShellShortcutRouter::eventFilter(QObject* watched, QEvent* event) {
     const int scope = route_();
     for (const auto& item : shellShortcutDefinitions()) {
         if (!overlap(scope, item.route) || !bindings_.value(item.id).contains(pressed)) continue;
+        const bool search = item.id == "home_search" || item.id == "extensionSearchField" || item.id == "settings_search";
+        if (textInput && !search) continue;
         if (event->type() == QEvent::ShortcutOverride || dispatch_(item.id)) { key->accept(); return true; }
     }
     return false;

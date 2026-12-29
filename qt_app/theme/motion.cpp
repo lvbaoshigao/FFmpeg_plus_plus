@@ -3,6 +3,8 @@
 #include <QApplication>
 #include <QDynamicPropertyChangeEvent>
 #include <QGraphicsEffect>
+#include <QComboBox>
+#include <QCursor>
 #include <QHBoxLayout>
 #include <QPainter>
 #include <QWidget>
@@ -15,25 +17,51 @@ constexpr auto preference = "ffmpegppReducedMotion";
 // pixmap between frames when the content hasn't changed.
 class Entrance final : public QGraphicsEffect {
 public:
-    Entrance(Motion* motion, bool popup) : motion_(motion), popup_(popup) {}
+    Entrance(Motion* motion, QWidget* widget, bool popup) : motion_(motion), widget_(widget), popup_(popup) {}
 private:
     void draw(QPainter* painter) override {
         QPoint offset;
-        const auto source = sourcePixmap(Qt::LogicalCoordinates, &offset, NoPad);
+        QPixmap source;
+        if (popup_) {
+            // Freeze the popup artwork for its short entrance. Animating the
+            // cached pixmap avoids repainting delegates and relaying out rows.
+            if (snapshot_.isNull()) snapshot_ = sourcePixmap(Qt::LogicalCoordinates, &snapshotOffset_, NoPad);
+            source = snapshot_;
+            offset = snapshotOffset_;
+        } else source = sourcePixmap(Qt::LogicalCoordinates, &offset, NoPad);
         const auto remaining = 1. - motion_->valueOr(1.);
         painter->save();
-        if (!popup_) {
+        if (popup_) {
+            const auto scale = 1. - .08 * remaining;
+            const auto bounds = sourceBoundingRect();
+            if (!originCaptured_) {
+                auto trigger = widget_->mapFromGlobal(QCursor::pos());
+                if (auto* combo = qobject_cast<QComboBox*>(widget_->parentWidget()))
+                    trigger = widget_->mapFromGlobal(combo->mapToGlobal(combo->rect().center()));
+                origin_ = QPointF(trigger.x() > bounds.center().x() ? bounds.right() : bounds.left(),
+                                  trigger.y() > bounds.center().y() ? bounds.bottom() : bounds.top());
+                originCaptured_ = true;
+            }
+            painter->translate(origin_);
+            painter->scale(scale, scale);
+            painter->translate(-origin_);
+        } else {
             // The frameless window's backing store has alpha. An opaque child
             // can exclude this region from the parent background paint.
             painter->fillRect(sourceBoundingRect(), QApplication::palette().window());
             offset.ry() += qRound(12 * remaining);
         }
-        painter->setOpacity(painter->opacity() * (1. - remaining * .76));
+        if (!popup_) painter->setOpacity(painter->opacity() * (1. - remaining * .76));
         painter->drawPixmap(offset, source);
         painter->restore();
     }
     Motion* motion_;
+    QWidget* widget_;
     bool popup_;
+    QPixmap snapshot_;
+    QPoint snapshotOffset_;
+    QPointF origin_;
+    bool originCaptured_ = false;
 };
 }
 
@@ -123,10 +151,10 @@ void reveal(QWidget* widget) {
     if (widget->graphicsEffect() && (!motion || motion->state() == Motion::Stopped)) return;
     if (!motion) motion = new Motion(widget, "entrance");
     const bool popup = widget->windowType() == Qt::Popup;
-    auto* effect = new Entrance(motion, popup);
+    auto* effect = new Entrance(motion, widget, popup);
     widget->setGraphicsEffect(effect);
     QObject::connect(motion, &Motion::valueChanged, effect, &QGraphicsEffect::update);
     QObject::connect(motion, &Motion::finished, effect, [widget] { widget->setGraphicsEffect(nullptr); });
-    motion->play(0., 1., popup ? 130 : 210);
+    motion->play(0., 1., popup ? 160 : 210);
 }
 } // namespace ffmpegpp::theme

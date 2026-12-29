@@ -1,10 +1,15 @@
+#include "wrapping_checkbox.h"
 #include "maintenance_settings.h"
+#include "backend_client.h"
 
 #include "editor_workspace.h"
 #include "general_settings.h"
 #include "library_panel.hpp"
 
 #include <QApplication>
+#include <QAbstractButton>
+#include <QMenu>
+#include <QComboBox>
 #include <QCheckBox>
 #include <QDateTime>
 #include <QDialog>
@@ -40,6 +45,10 @@
 #include <cerrno>
 #include <memory>
 #include <utility>
+#include <atomic>
+#include <cstdio>
+#include <deque>
+#include <mutex>
 
 #ifdef Q_OS_UNIX
 #include <dirent.h>
@@ -57,6 +66,44 @@ constexpr auto verboseKey = "maintenance/veryVerboseLogs";
 constexpr auto saveLogsKey = "maintenance/saveLogs";
 constexpr auto logDirectoryKey = "maintenance/logDirectory";
 constexpr qsizetype maximumRetainedCharacters = 256 * 1024; // At most 512 KiB of UTF-16 text.
+struct FrontendDiagnostic { quint64 sequence; QString message, source, level; };
+std::mutex frontendLogMutex;
+std::deque<FrontendDiagnostic> frontendLogs;
+quint64 frontendLogSequence = 0;
+std::atomic<QtMessageHandler> previousMessageHandler{nullptr};
+constexpr auto debugLoggingProperty = "ffmpegpp.debugLogging";
+class UiDiagnostics final : public QObject {
+public:
+    using QObject::QObject;
+    static QString identifier(QObject* object) {
+        static const QRegularExpression safeId(QStringLiteral("^[A-Za-z][A-Za-z0-9_]{0,79}$"));
+        const auto id = object->objectName();
+        return safeId.match(id).hasMatch() ? id : QString::fromLatin1(object->metaObject()->className());
+    }
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (event->type() == QEvent::Polish) {
+            if (auto* button = qobject_cast<QAbstractButton*>(watched))
+                connect(button, &QAbstractButton::clicked, this, [button] {
+                    if (qApp->property(debugLoggingProperty).toBool())
+                        recordApplicationLog(QStringLiteral("UI action control=%1 checked=%2 enabled=%3")
+                            .arg(identifier(button)).arg(button->isChecked()).arg(button->isEnabled()), "frontend", "debug");
+                });
+            if (auto* combo = qobject_cast<QComboBox*>(watched))
+                connect(combo, &QComboBox::activated, this, [combo](int index) {
+                    if (qApp->property(debugLoggingProperty).toBool())
+                        recordApplicationLog(QStringLiteral("UI selection control=%1 index=%2 options=%3")
+                            .arg(identifier(combo)).arg(index).arg(combo->count()), "frontend", "debug");
+                });
+        }
+        if (qApp->property(debugLoggingProperty).toBool() && (event->type() == QEvent::Show || event->type() == QEvent::Hide)) {
+            if (auto* widget = qobject_cast<QWidget*>(watched); widget && widget->isWindow() && widget->windowType() != Qt::ToolTip)
+                recordApplicationLog(QStringLiteral("UI window=%1 state=%2 width=%3 height=%4")
+                    .arg(identifier(widget), event->type() == QEvent::Show ? QStringLiteral("show") : QStringLiteral("hide"))
+                    .arg(widget->width()).arg(widget->height()), "frontend", "debug");
+        }
+        return false;
+    }
+};
 
 QString cleanAbsolute(const QString& path) {
     if (path.isEmpty() || !QFileInfo(path).isAbsolute()) return {};
@@ -119,9 +166,9 @@ QLabel* textLabel(const QString& text, QWidget* parent, const QString& name, boo
     auto* result = new QLabel(text, parent);
     result->setObjectName(name);
     result->setTextFormat(Qt::PlainText);
-    result->setWordWrap(true);
     result->setMinimumWidth(0);
     result->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    result->setWordWrap(true);
     if (muted) result->setProperty("role", QStringLiteral("muted"));
     return result;
 }
@@ -322,16 +369,16 @@ public:
         service_ = maintenanceLogService(workspace);
         auto* logs = card(body, QStringLiteral("maintenance_logs_card"), QStringLiteral("诊断与日志"),
             QStringLiteral("记录本窗口的操作结果。日志会隐藏带有凭据、网络地址或原始载荷的消息；分享前请检查内容。"));
-        diagnostics_ = new QCheckBox(QStringLiteral("开启诊断信息"), logs->parentWidget());
+        diagnostics_ = new theme::WrappingCheckBox(QStringLiteral("开启诊断信息"), logs->parentWidget());
         diagnostics_->setObjectName(QStringLiteral("maintenance_diagnostics"));
         diagnostics_->setToolTip(QStringLiteral("在操作完成时记录结果与节点数量，便于排查问题。"));
         logs->addWidget(diagnostics_);
-        verbose_ = new QCheckBox(QStringLiteral("非常详细的日志"), logs->parentWidget());
+        verbose_ = new theme::WrappingCheckBox(QStringLiteral("非常详细的日志"), logs->parentWidget());
         verbose_->setObjectName(QStringLiteral("maintenance_very_verbose_logs"));
         logs->addWidget(verbose_);
         logs->addWidget(textLabel(QStringLiteral("汇总记录图结构变化和撤销历史数量，可能增加资源开销与日志体积，仅建议调试时开启。不会逐帧记录绘制或进度。"),
                                   logs->parentWidget(), QStringLiteral("maintenance_verbose_hint"), true));
-        save_ = new QCheckBox(QStringLiteral("保存日志到文件"), logs->parentWidget());
+        save_ = new theme::WrappingCheckBox(QStringLiteral("保存日志到文件"), logs->parentWidget());
         save_->setObjectName(QStringLiteral("maintenance_save_logs"));
         logs->addWidget(save_);
         pathContainer_ = new QWidget(logs->parentWidget());
@@ -596,11 +643,61 @@ private:
 };
 } // namespace
 
+void recordApplicationLog(const QString& message, const QString& source, const QString& level) {
+    const auto sanitized = safeMessage(message);
+    if (sanitized.isEmpty()) return;
+    const auto category = source == "backend" || source == "plugins" || source == "queue" ? source : QStringLiteral("frontend");
+    const auto severity = level == "error" || level == "warning" || level == "debug" ? level : QStringLiteral("info");
+    std::lock_guard lock(frontendLogMutex);
+    frontendLogs.push_back({++frontendLogSequence, sanitized, category, severity});
+    while (frontendLogs.size() > 512) frontendLogs.pop_front();
+}
+
+QString sanitizedLogMessage(const QString& message) { return safeMessage(message); }
+
+void installApplicationLogCapture() {
+    static std::once_flag installed;
+    std::call_once(installed, [] {
+        const auto preferences = loadPreferences();
+        qApp->setProperty(debugLoggingProperty, preferences.diagnostics || preferences.veryVerboseLogs);
+        qApp->installEventFilter(new UiDiagnostics(qApp));
+        previousMessageHandler.store(qInstallMessageHandler([](QtMsgType type, const QMessageLogContext& context, const QString& message) {
+            const auto level = type == QtCriticalMsg || type == QtFatalMsg ? QStringLiteral("error") : type == QtWarningMsg ? QStringLiteral("warning") :
+                type == QtDebugMsg ? QStringLiteral("debug") : QStringLiteral("info");
+            recordApplicationLog(message, QStringLiteral("frontend"), level);
+            if (const auto handler = previousMessageHandler.load()) handler(type, context, message);
+            else std::fprintf(stderr, "%s\n", qPrintable(safeMessage(message)));
+        }));
+    });
+}
+
 MaintenanceLogService::MaintenanceLogService(EditorWorkspace* workspace) : QObject(workspace), preferences_(loadPreferences()) {
     setObjectName(QLatin1String(serviceName));
     if (qApp) qApp->installEventFilter(this);
     if (!workspace) return;
-    connect(workspace, &EditorWorkspace::message, this, [this](const QString& message) { append(message, QStringLiteral("操作")); });
+    connect(workspace, &EditorWorkspace::message, this, [this](const QString& message) { record(message); });
+    const auto transport = workspace->runtimeBackend();
+    quint64 frontendCursor;
+    { std::lock_guard lock(frontendLogMutex); frontendCursor = frontendLogSequence; }
+    auto* backendLogs = new QTimer(this);
+    backendLogs->setInterval(250);
+    connect(backendLogs, &QTimer::timeout, this, [this, transport, frontendCursor, cursor = std::uint64_t{0}]() mutable {
+        std::vector<FrontendDiagnostic> frontend;
+        {
+            std::lock_guard lock(frontendLogMutex);
+            for (const auto& entry : frontendLogs) if (entry.sequence > frontendCursor) frontend.push_back(entry);
+            frontendCursor = frontendLogSequence;
+        }
+        for (const auto& entry : frontend) record(entry.message, entry.source, entry.level);
+        if (!transport) return;
+        for (const auto& event : transport->diagnosticsAfter(cursor)) {
+            const auto level = event.level == backend::DiagnosticLevel::error ? QStringLiteral("error") :
+                event.level == backend::DiagnosticLevel::warning ? QStringLiteral("warning") :
+                event.level == backend::DiagnosticLevel::trace ? QStringLiteral("debug") : QStringLiteral("info");
+            record(QString::fromStdString(event.message), QStringLiteral("backend"), level);
+        }
+    });
+    backendLogs->start();
     const QPointer<commands::GraphCommandStack> commands(workspace->commands());
     connect(workspace, &EditorWorkspace::operationFinished, this, [this, commands](bool success) {
         if (!commands || (!preferences_.diagnostics && !preferences_.veryVerboseLogs)) return;
@@ -658,11 +755,13 @@ bool MaintenanceLogService::setPreferences(const MaintenancePreferences& request
         return false;
     }
     const bool diagnosticsBecameEnabled = !preferences_.diagnostics && preferences.diagnostics;
+    const bool verboseBecameEnabled = !preferences_.veryVerboseLogs && preferences.veryVerboseLogs;
     preferences_ = preferences;
+    if (qApp) qApp->setProperty(debugLoggingProperty, preferences.diagnostics || preferences.veryVerboseLogs);
     lastError_.clear();
     emit preferencesChanged();
     if (qApp) qApp->setProperty(preferencesRevision, qApp->property(preferencesRevision).toULongLong() + 1);
-    if (diagnosticsBecameEnabled) append(QStringLiteral("诊断已开启；Qt %1；%2；%3")
+    if (diagnosticsBecameEnabled || verboseBecameEnabled) append(QStringLiteral("诊断已开启；Qt %1；%2；%3")
         .arg(QString::fromLatin1(qVersion()), QSysInfo::prettyProductName(), QSysInfo::currentCpuArchitecture()), QStringLiteral("诊断"));
     return true;
 }
@@ -671,6 +770,7 @@ void MaintenanceLogService::reloadPreferences() {
     const auto preferences = loadPreferences();
     if (preferences_ == preferences) return;
     preferences_ = preferences;
+    if (qApp) qApp->setProperty(debugLoggingProperty, preferences.diagnostics || preferences.veryVerboseLogs);
     emit preferencesChanged();
 }
 
@@ -681,6 +781,13 @@ bool MaintenanceLogService::eventFilter(QObject* watched, QEvent* event) {
 }
 
 void MaintenanceLogService::clear() { entries_.clear(); retainedCharacters_ = 0; emit entriesChanged(); }
+
+void MaintenanceLogService::record(const QString& message, const QString& source, const QString& level) {
+    if (level == QStringLiteral("debug") && !preferences_.diagnostics && !preferences_.veryVerboseLogs) return;
+    const auto category = (source == "backend" || source == "plugins" || source == "queue") ? source : QStringLiteral("frontend");
+    const auto severity = (level == "error" || level == "warning" || level == "debug") ? level : QStringLiteral("info");
+    append(message, category + '/' + severity);
+}
 
 void MaintenanceLogService::append(const QString& message, const QString& category) {
     const auto sanitized = safeMessage(message);

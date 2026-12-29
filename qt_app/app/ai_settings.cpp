@@ -1,3 +1,4 @@
+#include "wrapping_checkbox.h"
 #include "ai_settings.h"
 #include "combo_row.h"
 #include "ai_provider_store.h"
@@ -307,7 +308,7 @@ public:
         preset_->addItem(QStringLiteral("DeepSeek"), QStringLiteral("deepseek"));
         preset_->addItem(QStringLiteral("Ollama"), QStringLiteral("ollama"));
         addField(form, QStringLiteral("端点预设（不预填模型）"), preset_);
-        enabled_ = new QCheckBox(QStringLiteral("启用此提供商"), editor_);
+        enabled_ = new theme::WrappingCheckBox(QStringLiteral("启用此提供商"), editor_);
         enabled_->setObjectName(QStringLiteral("ai_provider_enabled"));
         enabled_->setAccessibleName(QStringLiteral("启用此提供商，保存后生效"));
         form->addRow(enabled_);
@@ -323,7 +324,7 @@ public:
         addField(form, QStringLiteral("API 地址（Base URL 或完整请求地址）"), url_);
         key_ = makeEdit(editor_, "ai_api_key", QStringLiteral("API Key；本机无认证接口可留空"), true);
         addField(form, QStringLiteral("API Key（本机无认证接口可留空）"), key_);
-        multiKey_ = new QCheckBox(QStringLiteral("启用多 Key 轮换"), editor_);
+        multiKey_ = new theme::WrappingCheckBox(QStringLiteral("启用多 Key 轮换"), editor_);
         multiKey_->setObjectName(QStringLiteral("ai_multi_key_enabled"));
         form->addRow(multiKey_);
         keysHost_ = new QWidget(editor_);
@@ -382,7 +383,8 @@ public:
 
         auto* advancedToggle = new QToolButton(editor_);
         advancedToggle_ = advancedToggle;
-        advancedToggle->setText(QStringLiteral("高级连接与生成参数"));
+        advancedToggle->setText(QStringLiteral("高级参数"));
+        advancedToggle->setToolTip(QStringLiteral("高级连接与生成参数"));
         advancedToggle->setObjectName(QStringLiteral("ai_advanced_toggle"));
         advancedToggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         advancedToggle->setArrowType(Qt::RightArrow);
@@ -396,7 +398,7 @@ public:
         advancedForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
         path_ = makeEdit(advanced, "ai_api_path", QStringLiteral("请求路径；完整地址时留空"));
         addField(advancedForm, QStringLiteral("请求路径（完整地址时留空）"), path_);
-        responses_ = new QCheckBox(QStringLiteral("Responses API"), advanced);
+        responses_ = new theme::WrappingCheckBox(QStringLiteral("Responses API"), advanced);
         responses_->setObjectName(QStringLiteral("ai_responses_api"));
         responses_->setAccessibleName(QStringLiteral("使用 OpenAI Responses API"));
         advancedForm->addRow(responses_);
@@ -704,12 +706,12 @@ private:
         auto* id = makeEdit(body, "ai_model_id", QStringLiteral("模型 ID")); id->setText(original.value(QStringLiteral("id")).toString());
         auto* displayName = makeEdit(body, "ai_model_display_name", QStringLiteral("模型显示名")); displayName->setText(original.value(QStringLiteral("display_name")).toString());
         addField(form, QStringLiteral("模型 ID"), id); addField(form, QStringLiteral("显示名称（空则使用 ID）"), displayName);
-        auto* enabled = new QCheckBox(QStringLiteral("启用模型"), body); enabled->setObjectName(QStringLiteral("ai_model_enabled"));
+        auto* enabled = new theme::WrappingCheckBox(QStringLiteral("启用模型"), body); enabled->setObjectName(QStringLiteral("ai_model_enabled"));
         enabled->setChecked(original.value(QStringLiteral("enabled")).toBool(true)); form->addRow(enabled);
         QList<QCheckBox*> caps, inputs, outputs;
         const auto addChoices = [&](const QString& label, const QString& prefix, const QStringList& values, const QJsonArray& selected, QList<QCheckBox*>& boxes) {
             auto* group = new QWidget(body); auto* column = new QVBoxLayout(group); column->setContentsMargins(0, 0, 0, 0);
-            for (const auto& value : values) { auto* box = new QCheckBox(value, group); box->setObjectName(prefix + value); box->setChecked(selected.contains(value)); boxes.append(box); column->addWidget(box); }
+            for (const auto& value : values) { auto* box = new theme::WrappingCheckBox(value, group); box->setObjectName(prefix + value); box->setChecked(selected.contains(value)); boxes.append(box); column->addWidget(box); }
             addField(form, label, group);
         };
         addChoices(QStringLiteral("能力"), QStringLiteral("ai_model_cap_"), {QStringLiteral("chat"), QStringLiteral("vision"), QStringLiteral("tools"), QStringLiteral("embedding"), QStringLiteral("reasoning")}, original.value(QStringLiteral("capabilities")).toArray(), caps);

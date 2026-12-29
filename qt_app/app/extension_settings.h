@@ -15,6 +15,7 @@
 #include <memory>
 
 class QMenu;
+class QLineEdit;
 class QNetworkAccessManager;
 class QSettings;
 class QWidget;
@@ -142,6 +143,7 @@ public:
     ~ExtensionService() override;
     [[nodiscard]] bool busy() const;
     [[nodiscard]] QString installedRoot() const;
+    [[nodiscard]] QStringList requestDiagnostics() const;
     void loadSource(const RepositorySource&);
     void installModule(const RepositorySource&, const QJsonObject& module);
     // UI confirmation is scoped to the inspected package, never remembered.
@@ -157,6 +159,7 @@ signals:
     void stageChanged(Stage stage);
     void downloadProgress(qint64 received, qint64 total);
     void installedRootChanged(const QString& root);
+    void requestLogged(const QString& line);
 private:
     struct State;
     std::unique_ptr<State> state_;
@@ -165,16 +168,20 @@ private:
 } // namespace ffmpegpp::app::extensions
 
 namespace ffmpegpp::app {
-// QWidget parent owns the result. Both factories publish the qApp dynamic
+// QWidget parent owns the result. The page publishes the qApp dynamic
 // property ffmpegppPluginCatalogRevision after committed plugin changes; the
 // MainWindow observes it and revokes/refreshes using plugins/root and enabled.
 // The optional callback is for additional embedding consumers; do not attach a
 // duplicate refresh when the embedding MainWindow observes the property.
-[[nodiscard]] QWidget* createExtensionSettingsPanel(QWidget* parent);
 [[nodiscard]] QWidget* createExtensionPage(QWidget* parent, std::function<void(const QString&)> installedRootChanged,
                                             QNetworkAccessManager* manager = nullptr);
 // Call from QMenu::aboutToShow with the live extension page. No requests are made.
 void openExtensionQuery(QWidget* page, const QString& query);
+// Remains valid when the embedding shell moves the field into its caption.
+[[nodiscard]] QLineEdit* extensionSearchField(QWidget* page);
+[[nodiscard]] QString configuredPluginRoot();
+// Changes the active directory without moving packages or changing the plugin switch.
+[[nodiscard]] bool setPluginInstallationRoot(const QString& path, QString* error = nullptr);
 void showPluginPreferences(QWidget* parent, const QString& id);
 void populateExtensionSourceMenu(QWidget* page, QMenu* menu);
 } // namespace ffmpegpp::app

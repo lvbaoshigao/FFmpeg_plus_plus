@@ -169,8 +169,10 @@ const QList<IndexedPanel>& panels() {
             "应用语言 界面语言 插件语言 跟随 中文 英文 interface application language plugin language locale follow Chinese English zh en",
             "通用", "General", "settings_general_panel");
         add("settings_behavior_panel", "行为", "Behavior",
-            "高级 实验 启用插件系统 关闭预加载 缓存 advanced experimental plugins enable disable preload cache lifecycle",
+            "关闭预加载 缓存 preload cache lifecycle",
             "通用", "General", "settings_general_panel");
+        add("settings_experimental_panel", "实验性功能", "Experimental features",
+            "插件 开关 启用插件系统 插件安装位置 更改目录 路径 plugin plugins installation folder directory path enable disable experimental /plugin", "实验性功能", "Experimental features");
         add("settings_about_panel", "关于与常用链接", "About and useful links",
             "开源地址 博客 版本发布 更新 version source GitHub repository blog links releases updates",
             "通用", "General", "settings_general_panel");
@@ -213,9 +215,6 @@ const QList<IndexedPanel>& panels() {
             "logs directory debug verbose cache cleanup node usage frequency thumbnails", "存储与诊断", "Storage and diagnostics");
         add("update_settings_panel", "版本与更新", "Version and updates",
             "检查更新来源 更新源 Beta 预发布 GitHub 蓝奏云 update source version releases", "版本更新", "Updates");
-        add("extensionSettingsPanel", "插件", "Plugins",
-            "插件市场 软件源 插件安装 启用 禁用 回退 仓库凭据 技能 导入 Token GitHub plugin market source skills extensions install enable disable rollback repository credentials",
-            "扩展与技能", "Extensions and skills");
         add("settings_environment_panel", "环境与存储", "Environment and storage",
             "应用数据目录 后端库路径 backend library path application data directory", "存储与诊断", "Storage and diagnostics");
         return result;

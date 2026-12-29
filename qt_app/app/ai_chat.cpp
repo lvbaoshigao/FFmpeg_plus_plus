@@ -1,3 +1,4 @@
+#include "wrapping_checkbox.h"
 #include "ai_chat.h"
 #include "combo_row.h"
 #include "ai_provider_store.h"
@@ -1024,7 +1025,7 @@ public:
         const auto b = behavior();
         auto* permissions = new QGroupBox(QStringLiteral("权限与批准"), content); auto* pl = new QVBoxLayout(permissions);
         const auto check = [&](const char* key, const QString& text, bool value, QVBoxLayout* target) {
-            auto* box = new QCheckBox(text, content); box->setObjectName(QStringLiteral("ai_") + QString::fromLatin1(key)); box->setChecked(value); box->setMinimumWidth(0); box->setToolTip(text);
+            auto* box = new theme::WrappingCheckBox(text, content); box->setObjectName(QStringLiteral("ai_") + QString::fromLatin1(key)); box->setChecked(value); box->setMinimumWidth(0); box->setToolTip(text);
             boxes_.insert(QString::fromLatin1(key), box); target->addWidget(box); return box;
         };
         check("enabled", QStringLiteral("启用 AI 助手"), b.enabled, pl);
@@ -1039,7 +1040,7 @@ public:
         pl->addWidget(label(QStringLiteral("自动批准需要同时启用自动执行。读取与写入各自需要权限。每次询问模式下，以下已授权操作可以免于重复确认。"), content, "ai_approval_explanation"));
         const QList<QPair<QString, QString>> skip{{"get_graph", QStringLiteral("读取完整图")}, {"list_nodes", QStringLiteral("读取节点")}, {"list_connections", QStringLiteral("读取连线")}, {"get_node_types", QStringLiteral("读取节点类型")}, {"get_graph_stats", QStringLiteral("读取图统计")}, {"save", QStringLiteral("保存")}, {"undo_redo", QStringLiteral("撤销与重做")}, {"error_check", QStringLiteral("错误检查")}, {"clear_all", QStringLiteral("清空图")}, {"tools", QStringLiteral("其余图工具与提问")}};
         for (const auto& [key, text] : skip) {
-            auto* box = new QCheckBox(text, content); box->setObjectName(QStringLiteral("ai_skip_") + key); box->setChecked(b.skip.contains(key) || (key == "undo_redo" && b.skip.contains("undo") && b.skip.contains("redo"))); skips_.insert(key, box); pl->addWidget(box);
+            auto* box = new theme::WrappingCheckBox(text, content); box->setObjectName(QStringLiteral("ai_skip_") + key); box->setChecked(b.skip.contains(key) || (key == "undo_redo" && b.skip.contains("undo") && b.skip.contains("redo"))); skips_.insert(key, box); pl->addWidget(box);
         }
         layout->addWidget(permissions);
         auto* display = new QGroupBox(QStringLiteral("显示与提示词"), content); auto* dl = new QVBoxLayout(display);

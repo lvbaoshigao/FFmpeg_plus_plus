@@ -75,7 +75,7 @@ public:
         case Icon::Assistant: paintTabler(painter, symbol_, "robot"); break;
         case Icon::Storage: paintTabler(painter, symbol_, "database"); break;
         case Icon::Updates: paintTabler(painter, symbol_, "cloud-download"); break;
-        case Icon::Logs: paintTabler(painter, symbol_, "terminal"); break;
+        case Icon::Logs: box(5,3,14,18); line(8,8,16,8); line(8,12,16,12); line(8,16,13,16); break;
         case Icon::Exit: paintTabler(painter, symbol_, "power"); break;
         case Icon::Import: paintTabler(painter, symbol_, "file-import"); break;
         case Icon::Export: paintTabler(painter, symbol_, "file-export"); break;

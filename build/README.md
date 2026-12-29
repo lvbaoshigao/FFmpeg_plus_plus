@@ -24,19 +24,28 @@ Linux 安装布局为 bin/ffmpegpp_qt、bin/qt.conf、lib/ffmpegpp/libffmpegpp.s
 ```sh
 python3 build/linux/check_bundle.py --bundle /绝对路径/staging --arch x64 --baseline host --smoke
 python3 build/linux/build_deb.py --bundle /绝对路径/staging --arch x64 \
-  --version 6.0.0-beta3 --output /绝对路径/ffmpegpp.deb --icon make/FFmpeg++.png
-dpkg-deb --extract /绝对路径/ffmpegpp.deb /绝对路径/extracted
-python3 build/linux/check_bundle.py --bundle /绝对路径/extracted/opt/ffmpegpp --arch x64 --baseline host --smoke
+  --version 6.0.0-beta3 --output /绝对路径/ffmpegplusplus.deb --icon make/FFmpeg++.png
+dpkg-deb --extract /绝对路径/ffmpegplusplus.deb /绝对路径/extracted
+python3 build/linux/check_bundle.py --bundle /绝对路径/extracted/opt/ffmpegplusplus --arch x64 --baseline host --smoke
 ```
 
-.deb 保留完整安装相对路径，启动器调用 /opt/ffmpegpp/bin/ffmpegpp_qt。Windows staging 经 windeployqt 后包含 bin/ffmpegpp_qt.exe、后端 DLL 和 bin/platforms 等插件目录。Inno Setup 用 /DSourceRoot=绝对staging前缀，递归收录全部文件；不能只复制根级 DLL。macOS 的 DMG 包含经 macdeployqt 处理的 FFmpeg++.app。
+.deb 保留完整安装相对路径，启动器调用 /opt/ffmpegplusplus/bin/ffmpegpp_qt。Windows staging 经 windeployqt 后包含 bin/ffmpegpp_qt.exe、后端 DLL 和 bin/platforms 等插件目录。Inno Setup 用 /DSourceRoot=绝对staging前缀，递归收录全部文件；不能只复制根级 DLL。macOS 的 DMG 包含经 macdeployqt 处理的 FFmpeg++.app。
 
 三个活动桌面工作流都仅由 workflow_dispatch 手动触发：
 
 - Quality Gate：Ubuntu 22.04/24.04 × Debug 插件 OFF/ON 矩阵，覆盖旧版 LLVM 14，执行根构建、全部 CTest 和脚本语法检查，只归档 CTest 日志。
 - Desktop Build (Manual)：选择 Windows、Linux x64、Linux ARM64 或 macOS 及源码 ref，默认编译 Release，只生成 artifacts，保留 7 天。
-- Build & Release：先核对标签对应提交，再分开编译与打包，保留 14 天，最后创建绑定本次提交的草稿 Release。Qt 草稿使用独立的 `qt-<版本号>` 标签，例如 `qt-6.0.0-beta3`。安装包版本号保持不变。遇到同名发布、草稿或指向其他提交的标签会停止，避免覆盖已有版本。
+- Build & Release：先核对标签对应提交，在同一作业内编译与打包，保留 14 天，最后创建绑定本次提交的草稿 Release。Qt 草稿使用独立的 `qt-<版本号>` 标签，例如 `qt-6.0.0-beta3`。安装包版本号保持不变。遇到同名发布、草稿或指向其他提交的标签会停止，避免覆盖已有版本。
 
 修改工作流不会触发远程构建。本地 Linux 构建/安装检查不能替代 Windows、macOS 或 Linux ARM64 原生运行。当前本地交付及跨平台验证边界见本轮 integration 报告，正式 Release 由独立评审之后的安装任务生成。
 
 build/android/、build/windows/ 旧后端辅助脚本、build_all.sh 的 all/android 分支和 make/payment-qr-model/ 是 main 的历史工具，继续原样保留。它们可能依赖已移除的 Flutter 目录，应在保留 Flutter 的 main 检出中使用；当前分支通过 build_desktop.sh 和根 CMake 构建 Qt，三个桌面工作流不调用移动 Flutter 工作。
+
+
+## Windows 随包媒体工具
+
+Qt 分支的 Windows 工作流通过 MSYS2 UCRT64 从固定源码归档编译 FFmpeg 8.0.2，包含 H.264、HEVC、MP3、Opus 与 AAC 编码。缓存键包含构建脚本、验收脚本及完整工具链包版本。命中缓存时仍验证文件摘要并运行编码、探测、裁切和缩放测试。源码下载缓存与编译产物缓存分开保存，界面代码变化无需重编媒体工具。
+
+为控制体积，构建使用共享 FFmpeg DLL、体积优化及符号剥离，不包含 ffplay、开发头文件、导入库与中间对象。媒体运行库目录设有 180 MiB 的体积检查，源码归档和许可单独统计。安装包保留对应源码和第三方许可。Windows 工作流还会在去掉构建机工具路径后检查随包程序能否启动。
+
+安装包文件名统一使用 ffmpegplusplus 前缀。Debian 包名、桌面文件和图标名称也使用 ffmpegplusplus，保留 ffmpegpp 命令作为兼容入口。应用显示名称继续使用 FFmpeg++。

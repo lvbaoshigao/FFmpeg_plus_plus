@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMenuBar>
+#include <QPointer>
 
 class QMainWindow;
 class QToolButton;
@@ -11,8 +12,10 @@ namespace ffmpegpp::app {
 class WindowBar final : public QMenuBar {
     Q_OBJECT
 public:
-    enum class Mode { Workspace, Settings };
-    explicit WindowBar(QMainWindow* owner, Mode mode = Mode::Workspace);
+    enum class Mode { Workspace, Settings, Dialog };
+    static constexpr int workspaceHeight = 34;
+    static constexpr int dialogHeight = workspaceHeight / 2;
+    explicit WindowBar(QWidget* owner, Mode mode = Mode::Workspace);
     void setBrandVisible(bool visible);
     void setCaptionVisible(bool visible);
     void setCenterWidget(QWidget* widget);
@@ -37,7 +40,7 @@ private:
     void updateFrame(bool stateChanged);
     QRect captionArea() const;
     void updateCenter();
-    QWidget* center_ = nullptr;
+    QPointer<QWidget> center_;
     bool centerVisible_ = false;
     QToolButton* maximize_ = nullptr;
     QList<ResizeHandle*> handles_;
@@ -47,5 +50,7 @@ private:
     bool brandVisible_ = false;
     bool captionVisible_ = true;
 };
+
+void installDialogWindowDecorations();
 
 } // namespace ffmpegpp::app

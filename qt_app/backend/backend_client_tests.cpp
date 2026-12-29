@@ -261,6 +261,31 @@ void controlledCAbiDeadline() {
     backend.shutdown();
 }
 
+void controlledCAbiDiagnostics() {
+    using ffmpegpp::backend::CAbiBackend;
+    CAbiBackend backend(FFMPEGPP_TEST_ABI_PATH);
+    check(backend.init(), "diagnostic fixture init");
+    auto future = backend.request(R"({"id":"private-request-id","action":"private-action","params":{"token":"private-secret"}})", 1s);
+    testAbiEnqueue(R"({"id":"private-request-id","success":true})");
+    check(wait(future, "diagnostic fixture request").ok(), "diagnostic request completes");
+    std::uint64_t cursor = 0;
+    const auto entries = backend.diagnosticsAfter(cursor);
+    bool metadata = false;
+    for (const auto& entry : entries) {
+        check(entry.message.find("private-") == std::string::npos, "diagnostics exclude request data and unknown action values");
+        metadata |= entry.message.find("action=other") != std::string::npos && entry.message.find("bytes=") != std::string::npos;
+    }
+    check(metadata, "diagnostics include safe request action and byte metadata");
+    for (int i = 0; i < 600; ++i) {
+        auto invalid = backend.request("{}");
+        check(!wait(invalid, "diagnostic bounded stream").ok(), "invalid request rejected");
+    }
+    backend.shutdown();
+    cursor = 0;
+    check(backend.diagnosticsAfter(cursor).size() == 512, "diagnostic stream is bounded");
+    check(backend.diagnosticsAfter(cursor).empty(), "diagnostic cursor prevents duplicate entries");
+}
+
 void controlledCAbiLifecycle() {
     using ffmpegpp::backend::CAbiBackend;
     CAbiBackend backend(FFMPEGPP_TEST_ABI_PATH);
@@ -401,6 +426,7 @@ int main() {
     concurrentLifecycle(backend);
     rootJsonContract(backend, [&](const std::string& wire) { backend.enqueueResponse(wire); }, "Fake");
 #ifdef FFMPEGPP_TEST_ABI_PATH
+    controlledCAbiDiagnostics();
     controlledCAbiIdlePolling();
     controlledCAbiDeadline();
     controlledCAbiLifecycle();

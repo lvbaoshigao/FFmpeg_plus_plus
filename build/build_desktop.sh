@@ -59,9 +59,25 @@ case "$TARGET" in
       DEPLOY_MODE=--debug
       PLATFORM_PLUGIN=qwindowsd.dll
     fi
+    if [ -n "${FFMPEGPP_BUNDLED_MEDIA:-}" ]; then
+      MEDIA="$(cygpath -u "${FFMPEGPP_BUNDLED_MEDIA:-}")"
+      test -s "$MEDIA/bin/ffmpeg.exe" && test -s "$MEDIA/bin/ffprobe.exe"
+      cp -R "$MEDIA/bin/." "$STAGE/bin/"
+      mkdir -p "$STAGE/licenses/media" "$STAGE/sources/media"
+      cp -R "$MEDIA/licenses/media/." "$STAGE/licenses/media/"
+      cp -R "$MEDIA/sources/media/." "$STAGE/sources/media/"
+    elif [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+      echo 'Windows CI must provide the source-built media runtime' >&2
+      exit 1
+    fi
     windeployqt "$DEPLOY_MODE" --no-translations --dir "$STAGE/bin" "$STAGE/bin/ffmpegpp_qt.exe"
     test -s "$STAGE/bin/platforms/$PLATFORM_PLUGIN" || { echo "Missing $PLATFORM_PLUGIN in staged application" >&2; exit 1; }
     WINDOWS_DIR="$(cygpath -u "${SYSTEMROOT:-C:/Windows}")"
+    if [ -s "$STAGE/bin/ffmpeg.exe" ]; then
+      for tool in ffmpeg ffprobe; do
+        env PATH="$STAGE/bin:$WINDOWS_DIR/System32:$WINDOWS_DIR" "$STAGE/bin/$tool.exe" -hide_banner -version
+      done
+    fi
     # An inherited build or Qt SDK path can hide a missing runtime in the installer.
     for option in --backend-check --smoke-exit; do
       env -u FFMPEGPP_LIB -u QT_PLUGIN_PATH -u QT_QPA_PLATFORM_PLUGIN_PATH \
@@ -71,8 +87,9 @@ case "$TARGET" in
     ;;
   macos)
     APP="$STAGE/FFmpeg++.app"
-    mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks"
+    mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resources"
     cp "$STAGE/bin/ffmpegpp_qt" "$APP/Contents/MacOS/ffmpegpp_qt"
+    if [ -d "$STAGE/bin/translations" ]; then cp -R "$STAGE/bin/translations" "$APP/Contents/Resources/"; fi
     cp "$STAGE/lib/ffmpegpp/libffmpegpp.dylib" "$APP/Contents/Frameworks/"
     /usr/libexec/PlistBuddy -c 'Clear dict' -c 'Add :CFBundleExecutable string ffmpegpp_qt'       -c 'Add :CFBundleIdentifier string org.ffmpegpp.desktop' -c 'Add :CFBundleName string FFmpeg++'       -c 'Add :CFBundlePackageType string APPL' "$APP/Contents/Info.plist"
     # CMake strips build RPATHs at install time. macdeployqt cannot resolve

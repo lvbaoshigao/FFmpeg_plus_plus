@@ -15,6 +15,12 @@
 #include <wincred.h>
 #endif
 
+#ifdef Q_OS_MACOS
+#include <CoreFoundation/CoreFoundation.h>
+#include <Security/Security.h>
+#include <QScopeGuard>
+#endif
+
 #ifdef Q_OS_LINUX
 #include <QDBusArgument>
 #include <QDBusConnection>
@@ -59,6 +65,22 @@ bool fail(QString* error, const QString& message) {
 }
 
 class SystemCredentialBackend final : public CredentialBackend {
+#ifdef Q_OS_MACOS
+    static CFMutableDictionaryRef keychainQuery(const QString& service, const QString& account) {
+        auto query = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        const auto serviceBytes = service.toUtf8(), accountBytes = account.toUtf8();
+        auto serviceName = CFStringCreateWithBytes(kCFAllocatorDefault, reinterpret_cast<const UInt8*>(serviceBytes.constData()), serviceBytes.size(), kCFStringEncodingUTF8, false);
+        auto accountName = CFStringCreateWithBytes(kCFAllocatorDefault, reinterpret_cast<const UInt8*>(accountBytes.constData()), accountBytes.size(), kCFStringEncodingUTF8, false);
+        CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword);
+        CFDictionarySetValue(query, kSecAttrService, serviceName);
+        CFDictionarySetValue(query, kSecAttrAccount, accountName);
+        CFRelease(serviceName); CFRelease(accountName);
+        return query;
+    }
+    static bool keychainFailure(QString* error, OSStatus status) {
+        return fail(error, QStringLiteral("系统钥匙串操作失败（错误码 %1），请检查钥匙串是否解锁以及访问权限。").arg(status));
+    }
+#endif
 #ifdef Q_OS_LINUX
     using Attributes = QMap<QString, QString>;
     static constexpr auto serviceName = "org.freedesktop.secrets";
@@ -149,6 +171,21 @@ public:
         if (value) *value = QString::fromUtf8(bytes);
         CredFree(credential);
         return true;
+#elif defined(Q_OS_MACOS)
+        auto query = keychainQuery(service, account);
+        const auto releaseQuery = qScopeGuard([query] { CFRelease(query); });
+        CFDictionarySetValue(query, kSecReturnData, kCFBooleanTrue);
+        CFDictionarySetValue(query, kSecMatchLimit, kSecMatchLimitOne);
+        CFTypeRef result = nullptr;
+        const auto status = SecItemCopyMatching(query, &result);
+        const auto releaseResult = qScopeGuard([&result] { if (result) CFRelease(result); });
+        if (status == errSecItemNotFound) return true;
+        if (status != errSecSuccess) return keychainFailure(error, status);
+        if (!result || CFGetTypeID(result) != CFDataGetTypeID()) return fail(error, QStringLiteral("系统钥匙串返回了无效记录。"));
+        const auto data = static_cast<CFDataRef>(result);
+        if (CFDataGetLength(data) > 1024 * 1024) return fail(error, QStringLiteral("系统凭据记录过大。"));
+        if (value) *value = QString::fromUtf8(reinterpret_cast<const char*>(CFDataGetBytePtr(data)), CFDataGetLength(data));
+        return true;
 #else
         Q_UNUSED(service) Q_UNUSED(account) Q_UNUSED(value)
         return fail(error, QStringLiteral("此平台尚无可用系统凭据后端；未保存任何明文凭据。"));
@@ -199,6 +236,23 @@ public:
         const bool saved = CredWriteW(&credential, 0) != FALSE;
         secret.fill('\0');
         return saved || windowsFailure(error, QStringLiteral("write"));
+#elif defined(Q_OS_MACOS)
+        auto query = keychainQuery(service, account);
+        const auto releaseQuery = qScopeGuard([query] { CFRelease(query); });
+        auto bytes = value.toUtf8();
+        const auto wipe = qScopeGuard([&bytes] { bytes.fill('\0'); });
+        auto data = CFDataCreate(kCFAllocatorDefault, reinterpret_cast<const UInt8*>(bytes.constData()), bytes.size());
+        const auto releaseData = qScopeGuard([data] { CFRelease(data); });
+        const void* keys[] = {kSecValueData};
+        const void* values[] = {data};
+        auto changes = CFDictionaryCreate(kCFAllocatorDefault, keys, values, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        const auto releaseChanges = qScopeGuard([changes] { CFRelease(changes); });
+        auto status = SecItemUpdate(query, changes);
+        if (status == errSecItemNotFound) {
+            CFDictionarySetValue(query, kSecValueData, data);
+            status = SecItemAdd(query, nullptr);
+        }
+        return status == errSecSuccess || keychainFailure(error, status);
 #else
         Q_UNUSED(service) Q_UNUSED(account) Q_UNUSED(value)
         return fail(error, QStringLiteral("此平台尚无可用系统凭据后端；未保存任何明文凭据。"));
@@ -221,6 +275,11 @@ public:
         if (CredDeleteW(target.c_str(), CRED_TYPE_GENERIC, 0)) return true;
         if (GetLastError() == ERROR_NOT_FOUND) return true;
         return windowsFailure(error, QStringLiteral("delete"));
+#elif defined(Q_OS_MACOS)
+        auto query = keychainQuery(service, account);
+        const auto releaseQuery = qScopeGuard([query] { CFRelease(query); });
+        const auto status = SecItemDelete(query);
+        return status == errSecSuccess || status == errSecItemNotFound || keychainFailure(error, status);
 #else
         Q_UNUSED(service) Q_UNUSED(account)
         return fail(error, QStringLiteral("此平台尚无可用系统凭据后端。"));
@@ -247,16 +306,22 @@ bool readCredential(const QString& service, const QString& account, QString* val
     if (!valid(service, account, error)) return false;
     QString restored;
     QString backendError;
-    if (!backend()->read(service, account, &restored, &backendError))
-        return fail(error, QStringLiteral("无法读取系统凭据；请检查凭据库是否可用并已解锁。"));
+    const auto store = backend();
+    if (!store->read(service, account, &restored, &backendError))
+        return fail(error, dynamic_cast<SystemCredentialBackend*>(store.get()) && !backendError.isEmpty() ? backendError : QStringLiteral("无法读取系统凭据；请检查凭据库是否可用并已解锁。"));
     if (value) *value = std::move(restored);
     return true;
 }
 bool writeCredential(const QString& service, const QString& account, const QString& value, QString* error) {
     if (!valid(service, account, error)) return false;
     QString backendError;
-    return backend()->write(service, account, value, &backendError) ||
-        fail(error, QStringLiteral("系统凭据保存失败；请检查凭据库是否可用并已解锁。"));
+    const auto store = backend();
+    if (!store->write(service, account, value, &backendError))
+        return fail(error, dynamic_cast<SystemCredentialBackend*>(store.get()) && !backendError.isEmpty() ? backendError : QStringLiteral("系统凭据保存失败；请检查凭据库是否可用并已解锁。"));
+    QString restored;
+    const bool verified = store->read(service, account, &restored, &backendError) && restored == value;
+    restored.fill(QChar::Null);
+    return verified || fail(error, QStringLiteral("系统凭据写入后回读校验失败，请检查凭据库权限。"));
 }
 bool removeCredential(const QString& service, const QString& account, QString* error) {
     if (!valid(service, account, error)) return false;

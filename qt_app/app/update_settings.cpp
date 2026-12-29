@@ -1,6 +1,8 @@
+#include "wrapping_checkbox.h"
 #include "update_settings.h"
 #include "combo_row.h"
 #include "general_settings.h"
+#include "maintenance_settings.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -17,6 +19,9 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QNetworkProxyFactory>
+#include <QNetworkProxyQuery>
+#include <QElapsedTimer>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
@@ -110,6 +115,13 @@ QString lanzouPassword(const QString& key) {
     return {};
 }
 
+class UpdateProxyFactory final : public QNetworkProxyFactory {
+public:
+    QList<QNetworkProxy> queryProxy(const QNetworkProxyQuery& query) override {
+        return QNetworkProxyFactory::systemProxyForQuery(query);
+    }
+};
+
 struct Response {
     Error error = Error::none;
     int status = 0;
@@ -135,6 +147,12 @@ public:
         QTimer::singleShot(0, this, [this] {
             if (done_) return;
             if (!network_) { complete(Error::network); return; }
+            elapsed_.start();
+            QStringList routes;
+            const auto proxies = network_->proxyFactory() ? network_->proxyFactory()->queryProxy(QNetworkProxyQuery(url_)) : QList<QNetworkProxy>{network_->proxy()};
+            for (const auto& proxy : proxies) routes << QStringLiteral("type=%1 host=%2 port=%3").arg(int(proxy.type())).arg(proxy.hostName()).arg(proxy.port());
+            recordApplicationLog(QStringLiteral("Update GET host=%1 path=%2 timeout_ms=%3 proxy_candidates=%4")
+                .arg(url_.host(), url_.path()).arg(timeoutMs_).arg(routes.join(" / ")), "frontend", "debug");
             QNetworkRequest request(url_);
             request.setRawHeader("Accept", url_.host() == QStringLiteral("api.github.com")
                 ? QByteArray("application/vnd.github+json") : QByteArray("text/html"));
@@ -186,6 +204,11 @@ private:
     void complete(Error error) {
         if (done_) return;
         response_.error = error;
+        const int status = reply_ ? reply_->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() : 0;
+        const int networkCode = reply_ ? int(reply_->error()) : 0;
+        recordApplicationLog(QStringLiteral("Update response host=%1 path=%2 HTTP=%3 network_code=%4 result=%5 elapsed_ms=%6 bytes=%7")
+            .arg(url_.host(), url_.path()).arg(status).arg(networkCode).arg(int(error)).arg(elapsed_.isValid() ? elapsed_.elapsed() : 0).arg(response_.body.size()),
+            "frontend", error == Error::none ? "info" : "error");
         auto callback = std::move(callback_);
         stop();
         deleteLater();
@@ -199,6 +222,7 @@ private:
     Callback callback_;
     QTimer timer_;
     Response response_;
+    QElapsedTimer elapsed_;
     bool done_ = false;
 };
 
@@ -312,8 +336,11 @@ QString errorDescription(const Result& result) {
     case Error::none: return {};
     case Error::cancelled: return text("已取消检查。");
     case Error::timeout: return text("检查超时，请稍后重试或更换更新源。");
-    case Error::network: return text("无法连接更新源，请检查网络后重试。");
-    case Error::http: return text("更新源返回 HTTP %1，请稍后重试。").arg(result.httpStatus);
+    case Error::network: return text("无法连接更新源，请检查代理、DNS、TLS 证书和防火墙。调试日志包含网络错误码与请求耗时。");
+    case Error::http:
+        if (result.httpStatus == 403 || result.httpStatus == 429) return text("更新源返回 HTTP %1，可能为权限限制、代理拦截或接口限流。请查看调试日志。").arg(result.httpStatus);
+        if (result.httpStatus == 407) return text("代理服务器要求认证（HTTP 407），请检查系统代理设置。");
+        return text("更新源返回 HTTP %1，请查看调试日志并核对软件源。").arg(result.httpStatus);
     case Error::tooLarge: return text("发行数据超过大小限制，已停止读取。");
     case Error::invalidMetadata: return text("无法解析发行信息，请稍后重试。");
     case Error::invalidPage: return text("发行列表的分页地址无效，已停止检查。");
@@ -344,6 +371,7 @@ struct MetadataClient::State {
 MetadataClient::MetadataClient(QObject* parent, QNetworkAccessManager* network, RequestLimits limits)
     : QObject(parent), state_(std::make_unique<State>()) {
     state_->network = network ? network : new QNetworkAccessManager(this);
+    if (!network) state_->network->setProxyFactory(new UpdateProxyFactory);
     limits.githubTimeoutMs = qBound(1, limits.githubTimeoutMs, 15000);
     limits.lanzouTimeoutMs = qBound(1, limits.lanzouTimeoutMs, 10000);
     limits.overallTimeoutMs = qBound(1, limits.overallTimeoutMs, 90000);
@@ -545,9 +573,9 @@ QLabel* label(const QString& value, QWidget* parent, const QString& name, bool m
     auto* result = new QLabel(value, parent);
     result->setObjectName(name);
     result->setTextFormat(Qt::PlainText);
-    result->setWordWrap(true);
     result->setMinimumWidth(0);
     result->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    result->setWordWrap(true);
     if (muted) result->setProperty("role", QStringLiteral("muted"));
     return result;
 }
@@ -667,12 +695,12 @@ public:
         layout->addLayout(theme::comboRow(source_, sourceLabel));
         layout->addWidget(label(text("自动模式按语言优先选择来源，失败时尝试另一来源。指定来源保持不变；蓝奏云仅显示匹配版本的 GitHub 更新日志。"),
             this, QStringLiteral("update_source_help"), true));
-        beta_ = new QCheckBox(text("接收 Beta 更新"), this);
+        beta_ = new theme::WrappingCheckBox(text("接收 Beta 更新"), this);
         beta_->setObjectName(QStringLiteral("settings_receive_beta_updates"));
         beta_->setAccessibleDescription(text("同时检查正式版和预发布版，适用于 GitHub 与蓝奏云。"));
         layout->addWidget(beta_);
         layout->addWidget(label(beta_->accessibleDescription(), this, QStringLiteral("update_beta_help"), true));
-        automatic_ = new QCheckBox(text("启动后自动检查"), this);
+        automatic_ = new theme::WrappingCheckBox(text("启动后自动检查"), this);
         automatic_->setObjectName(QStringLiteral("settings_automatic_update_check"));
         automatic_->setAccessibleDescription(text("默认关闭。开启后在主窗口显示后联网检查，发现未提示过的新上游版本时展示下载选择。"));
         layout->addWidget(automatic_);
@@ -793,7 +821,54 @@ void scheduleStartupCheck(QWidget* mainWindow, QNetworkAccessManager* network, R
 
 namespace ffmpegpp::app {
 QWidget* createUpdateSettingsPanel(QWidget* parent) {
-    return update_settings::createPanel(parent, nullptr);
+    auto* frame = new QFrame(parent);
+    frame->setObjectName("update_settings_panel");
+    frame->setProperty("role", "surface");
+    auto* layout = new QVBoxLayout(frame);
+    layout->setContentsMargins(20, 20, 20, 20);
+    layout->setSpacing(12);
+    auto* heading = new QLabel(localize(QStringLiteral("版本更新")), frame);
+    heading->setObjectName(QStringLiteral("panel_heading"));
+    heading->setWordWrap(true);
+    layout->addWidget(heading);
+    auto* source = new QComboBox(frame);
+    source->setObjectName("settings_update_source");
+    source->setProperty(general_settings::translationItemsProperty, true);
+    source->addItem(localize("自动选择"), "automatic");
+    source->addItem("GitHub", "github");
+    source->addItem(localize("蓝奏云"), "lanzou");
+    source->setCurrentIndex(source->findData(update_settings::sourceChoiceName(update_settings::parseSourceChoice(QSettings().value(update_settings::sourceKey).toString()))));
+    layout->addLayout(theme::comboRow(source, localize("检查更新来源")));
+    auto* hint = new QLabel(localize("前往“关于 → 版本信息”检查更新。自动选择会在首选来源失败后尝试另一来源。"), frame);
+    hint->setWordWrap(true);
+    hint->setProperty("role", "muted");
+    layout->addWidget(hint);
+    auto* status = new QLabel(frame);
+    status->setObjectName("update_source_status");
+    status->setWordWrap(true);
+    status->hide();
+    layout->addWidget(status);
+    QObject::connect(source, &QComboBox::currentIndexChanged, frame, [source, status] {
+        QSettings settings;
+        const auto previous = settings.value(update_settings::sourceKey);
+        settings.setValue(update_settings::sourceKey, source->currentData());
+        settings.sync();
+        if (settings.status() != QSettings::NoError) {
+            settings.setValue(update_settings::sourceKey, previous);
+            const QSignalBlocker block(source);
+            source->setCurrentIndex(source->findData(update_settings::sourceChoiceName(update_settings::parseSourceChoice(previous.toString()))));
+            status->setText(localize("无法保存更新设置，请检查配置目录权限。原设置已保留。"));
+            status->show();
+        } else status->hide();
+    });
+    return frame;
+}
+QWidget* createUpdateCheckPanel(QWidget* parent) {
+    auto* panel = update_settings::createPanel(parent, nullptr);
+    for (const auto* id : {"update_source_label", "settings_update_source", "update_source_help", "update_current_version", "update_settings_heading"})
+        if (auto* field = panel->findChild<QWidget*>(id)) field->hide();
+    panel->setObjectName("version_update_panel");
+    return panel;
 }
 void scheduleAutomaticUpdateCheck(QWidget* mainWindow) {
     update_settings::scheduleStartupCheck(mainWindow, nullptr);

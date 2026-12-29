@@ -3,12 +3,15 @@
 #include "motion.h"
 
 #include <QAbstractItemView>
+#include <QPushButton>
+#include <QToolButton>
 #include <QApplication>
 #include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
 #include <QFont>
 #include <QFontDatabase>
+#include <QFocusEvent>
 #include <QFrame>
 #include <QHelpEvent>
 #include <QKeyEvent>
@@ -64,7 +67,7 @@ namespace {
 constexpr int fieldInset = 12;
 constexpr int trailingIconWidth = 40;
 constexpr int fieldHeight = 40;
-constexpr int itemHeight = 34;
+constexpr int itemHeight = 32;
 constexpr auto pureBlackKey = "ui/pureBlackBackground";
 
 QColor mix(const QColor& a, const QColor& b, double fraction);
@@ -168,6 +171,43 @@ public:
     using QObject::QObject;
     bool eventFilter(QObject* watched, QEvent* event) override {
         const auto type = event->type();
+        if (type == QEvent::Polish || type == QEvent::Show || type == QEvent::Paint) {
+            // Restore the icon when a responsive control becomes icon-only.
+            auto* button = qobject_cast<QAbstractButton*>(watched);
+            auto* tool = qobject_cast<QToolButton*>(watched);
+            if (button && (qobject_cast<QPushButton*>(button) || tool) &&
+                !button->property("colorSwatch").toBool() && !button->property("retainIcon").toBool()) {
+                const bool textButton = !button->text().isEmpty() && (!tool ||
+                    tool->toolButtonStyle() == Qt::ToolButtonTextBesideIcon || tool->toolButtonStyle() == Qt::ToolButtonTextUnderIcon ||
+                    tool->toolButtonStyle() == Qt::ToolButtonTextOnly);
+                if (textButton && !button->icon().isNull()) {
+                    button->setProperty("ffmpegpp.textButtonIcon", button->icon());
+                    button->setIcon({});
+                } else if (!textButton && button->icon().isNull()) {
+                    const auto saved = button->property("ffmpegpp.textButtonIcon").value<QIcon>();
+                    if (!saved.isNull()) button->setIcon(saved);
+                }
+            }
+        }
+        auto* navigation = qobject_cast<QAbstractItemView*>(watched);
+        if (!navigation && type == QEvent::MouseButtonPress)
+            navigation = qobject_cast<QAbstractItemView*>(watched->parent());
+        if (navigation && navigation->property("settingsNavigation").toBool()) {
+            const auto setKeyboardFocus = [navigation](bool visible) {
+                if (navigation->property("keyboardFocus").toBool() == visible) return;
+                navigation->setProperty("keyboardFocus", visible);
+                navigation->style()->unpolish(navigation);
+                navigation->style()->polish(navigation);
+                navigation->viewport()->update();
+            };
+            if (type == QEvent::KeyPress) setKeyboardFocus(true);
+            if (type == QEvent::MouseButtonPress) setKeyboardFocus(false);
+            if (type == QEvent::FocusIn) {
+                const auto reason = static_cast<QFocusEvent*>(event)->reason();
+                setKeyboardFocus(reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason ||
+                                 reason == Qt::ShortcutFocusReason);
+            }
+        }
         if (type == QEvent::Show || type == QEvent::Hide) {
             auto* popup = qobject_cast<QWidget*>(watched);
             if (!popup || popup->windowType() != Qt::Popup) return false;
@@ -238,7 +278,7 @@ public:
         // Use the list popup on every desktop, including non-editable combos.
         // The platform menu popup replaces the list delegate and ignores the
         // maximum row count, keyboard filter and viewport scroll controls.
-        if (hint == SH_ComboBox_Popup) return 0;
+        if (hint == SH_ComboBox_Popup || hint == SH_DialogButtonBox_ButtonsHaveIcons) return 0;
         return QProxyStyle::styleHint(hint, option, widget, data);
     }
 
@@ -637,6 +677,7 @@ QLabel[role="error"] { color: @error; }
 QLabel[role="heading"] { font-weight: 600; }
 QLabel[role="secondary"], QLabel#panel_heading { font-weight: 600; }
 QLabel#panel_heading, QLabel#ai_heading { font-size: 13pt; font-weight: 600; }
+QLabel[settingsCardTitle="true"] { color: @muted; font-size: 11pt; font-weight: 600; }
 QLabel#page_heading { font-size: 18pt; font-weight: 600; }
 QLabel#editor_title { font-size: 15pt; font-weight: 600; }
 QLabel#brand_name { font-size: 13pt; font-weight: 600; }
@@ -663,34 +704,42 @@ QListWidget#main_navigation, QListWidget#settings_categories { background: trans
 QListWidget#main_navigation::item, QListWidget#settings_categories::item { padding: 6px 8px; margin: 2px 0; border: 1px solid transparent; border-radius: 16px; }
 QListWidget#main_navigation::item:hover, QListWidget#settings_categories::item:hover { background: @raised; }
 QListWidget#main_navigation::item:selected { background: @selected; color: @focus; border: 1px solid transparent; border-radius: 16px; font-weight: 600; }
-QListWidget#settings_categories::item:selected { background: @selected; color: @focus; border: 1px solid transparent; border-radius: 16px; font-weight: 600; }
+QListWidget#settings_categories::item:selected { background: @settingsSelected; color: @text; border: 1px solid transparent; border-radius: 16px; font-weight: 600; }
 QListWidget#main_navigation::item:focus { border: 1px solid @focus; border-radius: 16px; }
-QListWidget#settings_categories::item:focus { border: 1px solid @focus; border-radius: 16px; }
+QListWidget#settings_categories::item:focus { border: 1px solid transparent; border-radius: 16px; }
+QListWidget#settings_categories[keyboardFocus="true"]::item:focus { border-color: @focus; }
+QPushButton#settings_sidebar_collapse { background: transparent; border: 1px solid transparent; border-radius: 16px; padding: 0 10px; min-height: 0; text-align: left; }
+QPushButton#settings_sidebar_collapse[collapsed="true"] { padding: 0; text-align: center; }
+QPushButton#settings_sidebar_collapse:hover { background: @raised; }
+QPushButton#settings_sidebar_collapse:focus { border-color: @focus; }
 QMenuBar { background: @surface; color: @text; padding: 3px 8px; border: none; }
 QMenuBar::item { background: transparent; padding: 5px 10px; border: none; border-radius: 14px; }
 QMenuBar::item:selected { background: @menuHover; }
 QMenuBar::item:pressed { background: @selected; color: @focus; }
 QMenuBar#window_bar { padding: 0; }
-QMenuBar#window_bar::item { padding: 6px 10px; margin: 3px 0; border-radius: 14px; }
+QMenuBar#window_bar::item { padding: 3px 8px; margin: 2px 0; border-radius: 12px; }
 QMenuBar#window_bar::item:selected { background: @menuHover; }
 QMenuBar#window_bar::item:pressed { background: @selected; color: @focus; }
 QMenuBar#window_bar QToolButton {
-    padding: 0; min-height: 36px; border: 1px solid transparent; border-radius: 0; background: transparent;
+    padding: 0; min-height: 0; border: 1px solid transparent; border-radius: 0; background: transparent;
 }
 QMenuBar#window_bar QToolButton:hover { background: @buttonHover; }
 QMenuBar#window_bar QToolButton:pressed { background: @selected; }
 QMenuBar#window_bar QToolButton[routeTab="true"], QMenuBar#window_bar QToolButton#shell_back,
 QMenuBar#window_bar QToolButton#window_back, QMenuBar#window_bar QToolButton#window_settings {
-    margin: 3px 2px; min-height: 30px; border-radius: 15px;
+    margin: 2px; min-height: 0; border-radius: 12px;
 }
 QMenuBar#window_bar QToolButton[routeTab="true"] { padding: 0 12px; }
 QMenuBar#window_bar QToolButton[routeTab="true"]:checked { color: @focus; background: @selected; font-weight: 600; }
 QMenuBar#window_bar QToolButton:focus { border-color: @focus; }
 QMenuBar#window_bar QToolButton#window_close:hover { background: #c42b35; }
 QMenuBar#window_bar QToolButton#window_close:pressed { background: #a81e2b; }
+QMenuBar#window_bar[compactCaption="true"] { padding: 0; margin: 0; font-size: 11px; }
+QMenuBar#window_bar[compactCaption="true"] QToolButton { margin: 0; padding: 0; min-height: 0; border: none; border-radius: 0; }
+QLineEdit#settings_search, QMenuBar#window_bar QLineEdit#extensionSearchField { min-height: 0; padding: 2px 12px; border-radius: 14px; }
 QFrame#window_controls_divider { background: @outline; border: 0; }
 QMenu { background: @popup; color: @text; border: none; border-radius: 16px; padding: 4px; }
-QMenu::item { background: transparent; padding: 7px 26px 7px 18px; margin: 1px 0; border: none; border-radius: 10px; }
+QMenu::item { background: transparent; padding: 6px 26px 6px 18px; margin: 0; border: none; border-radius: 10px; }
 QMenu::item:selected { background: @menuHover; color: @text; border-radius: 12px; }
 QMenu::item:checked { background: @selected; color: @focus; border-radius: 12px; }
 QMenu::item:checked:selected { background: @menuSelectedHover; color: @text; }
@@ -717,10 +766,7 @@ QPushButton:checked:hover, QToolButton:checked:hover { background: @installHover
 QPushButton:pressed, QToolButton:pressed { background: @press; color: @text; border-color: transparent; }
 QPushButton:focus, QToolButton:focus { border-color: @focus; }
 QPushButton[mediaTool="true"] { padding: 4px; }
-QPushButton#project_media_import { background: @selected; padding: 0; border-radius: 24px; }
-QPushButton#project_media_import:hover { background: @installHover; }
-QPushButton#project_media_import:pressed { background: @press; }
-QPushButton#project_media_import:focus { border-color: @focus; }
+QPushButton#project_media_import, QPushButton#project_media_import:hover, QPushButton#project_media_import:pressed, QPushButton#project_media_import:focus { background: transparent; border: none; padding: 0; }
 QDialogButtonBox QPushButton { background: transparent; color: @focus; }
 QDialogButtonBox QPushButton:hover { background: @menuHover; }
 QDialogButtonBox QPushButton:pressed { background: @selected; }
@@ -747,7 +793,7 @@ QComboBox { selection-background-color: @selected; selection-color: @text; }
 QComboBox > QLineEdit, QAbstractSpinBox > QLineEdit { background: transparent; border: none; padding: 0; min-height: 0; }
 QComboBox > QFrame { background: transparent; border: none; padding: 0; }
 QComboBox QAbstractItemView, QComboBox QAbstractItemView:focus { background: @popup; color: @text; border: none; border-radius: 16px; selection-background-color: @selected; selection-color: @text; padding: 4px; outline: 0; }
-QComboBox QAbstractItemView::item { background: transparent; padding: 4px 9px; border: none; border-radius: 10px; }
+QComboBox QAbstractItemView::item { background: transparent; padding: 3px 9px; border: none; border-radius: 10px; }
 QComboBox QAbstractItemView::item:hover { background: @menuHover; }
 QComboBox QAbstractItemView::item:selected { background: @selected; color: @text; border-radius: 12px; }
 QAbstractItemView { background: @surface; alternate-background-color: @stripe; color: @text; border: 1px solid transparent; border-radius: 12px; selection-background-color: @selected; selection-color: @text; }
@@ -769,14 +815,18 @@ QTabBar::tab:hover { background: @buttonHover; color: @text; }
 QTabBar::tab:selected { color: @focus; background: @selected; }
 QTabBar::tab:selected:focus { border-color: @focus; }
 QTabBar::tab:disabled { color: @disabled; }
-QGroupBox { background: @group; border: none; border-radius: 14px; margin-top: 4px; padding: 32px 12px 12px; }
+QGroupBox { background: @group; border: none; border-radius: 14px; margin-top: 4px; padding: 2em 12px 12px; }
 QGroupBox::title { subcontrol-origin: padding; subcontrol-position: top left; left: 12px; top: 10px; padding: 0 3px; color: @focus; font-weight: 600; }
 QFrame#extensionCard { background: @surface; border: none; border-radius: 16px; }
 QFrame#extensionRail { background: @surface; border: none; border-radius: 22px; }
+QWidget#extensionSelection { background: @selected; border: none; border-radius: 18px; }
+QFrame#extensionRail QToolButton:checked { background: transparent; }
+QFrame#extensionRail QToolButton:checked:hover { background: @menuHover; }
 QToolButton[extensionAction="true"] { background: transparent; border: 1px solid transparent; padding: 0; min-height: 34px; max-height: 34px; border-radius: 18px; }
 QToolButton[extensionAction="true"]:hover { background: @raised; }
 QToolButton[extensionAction="true"]:checked, QToolButton[extensionAction="true"]:pressed { background: @selected; }
 QToolButton[extensionAction="true"]:focus { border-color: @focus; }
+QToolButton#extensionRequestLogs { min-height: 0; max-height: 28px; border-radius: 14px; }
 QToolButton#extensionInstallModule:enabled { background: @selected; }
 QToolButton#extensionInstallModule:hover { background: @installHover; }
 QLabel#extensionVersion { background: @raised; color: @muted; font-size: 11px; font-weight: 500; border: none; border-radius: 8px; padding: 2px 7px; }
@@ -821,6 +871,7 @@ QToolTip { background: @text; color: @surface; border: none; border-radius: 8px;
     // compositor shadows. A tinted layer avoids a hard outline.
     const auto popup = mix(raised, text, light ? .038 : .035);
     style.replace("@rim", rim.name()).replace("@well", well.name())
+         .replace("@settingsSelected", mix(surface, selected, .50).name())
          .replace("@thumb", mix(surface, muted, .50).name()).replace("@track", mix(surface, focus, .18).name())
          .replace("@menuSelectedHover", mix(selected, text, .08).name())
          .replace("@menuHover", mix(popup, text, .08).name()).replace("@press", mix(raised, focus, .18).name())

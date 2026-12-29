@@ -130,9 +130,9 @@ private:
             auto* line = new QHBoxLayout(row);
             line->setContentsMargins(0, 0, 0, 0);
             auto* label = new QLabel(item.label, row);
-            label->setWordWrap(true);
             label->setMinimumWidth(0);
             label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+            label->setWordWrap(true);
             line->addWidget(label, 1);
             auto* capture = new QKeySequenceEdit(row);
             capture->setObjectName(QStringLiteral("shortcut_") + item.id);

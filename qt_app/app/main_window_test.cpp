@@ -20,6 +20,7 @@
 #include <QToolButton>
 #include "task_queue.h"
 #include <QApplication>
+#include <QClipboard>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
@@ -285,6 +286,27 @@ private slots:
         }
     }
 
+    void recentFilesFollowLargeFont() {
+        QSettings().setValue("workspace/recentDocuments", QStringList{"/Studio/Projects/海岸线 · 预告片.json", "/Studio/Projects/Podcast Mix.json"});
+        ffmpegpp::app::MainWindow window;
+        auto font = window.font();
+        font.setPointSize(18);
+        window.setFont(font);
+        window.show();
+        auto* home = window.findChild<QWidget*>("home_page");
+        QVERIFY(home);
+        for (const auto size : {QSize(1180, 760), QSize(760, 500)}) {
+            window.resize(size);
+            QCoreApplication::processEvents();
+            QCOMPARE(window.size(), size);
+            for (auto* button : home->findChildren<QAbstractButton*>("home_recent_file")) {
+                if (!button->isVisible()) continue;
+                QVERIFY(button->height() >= button->fontMetrics().height() * 2 + 6);
+                QVERIFY(home->rect().contains(QRect(button->mapTo(home, QPoint()), button->size())));
+            }
+        }
+    }
+
     void homeSearchCommandsAndResults() {
         using namespace ffmpegpp::app;
         const auto base = QDir(QDir::rootPath()).filePath("Studio/Projects/");
@@ -436,7 +458,7 @@ private slots:
         QVERIFY(!QApplication::activePopupWidget());
         check(&window, "shell_menu_sources", Qt::Key_S);
         auto* search = window.findChild<QLineEdit*>("extensionSearchField");
-        QVERIFY(search && search->isHidden());
+        QVERIFY(search && search->isVisible());
         window.setFocus();
         QTest::keyClick(&window, Qt::Key_F, Qt::ControlModifier);
         QTRY_VERIFY(search->hasFocus());
@@ -550,25 +572,16 @@ private slots:
         QVERIFY(!QApplication::isEffectEnabled(Qt::UI_AnimateMenu));
     }
 
-    void primaryIconUsesLightForeground() {
-        using namespace ffmpegpp::theme;
-        apply(*qApp, Mode::light);
-        const auto restore = qScopeGuard([] { ffmpegpp::theme::applyDark(*qApp); });
+    void textActionsHaveNoDecorativeIcon() {
         ffmpegpp::app::MainWindow window;
+        window.show();
         window.navigateTo(2);
+        QCoreApplication::processEvents();
         auto* open = window.findChild<QPushButton*>("configuration_open");
-        QVERIFY(open);
-        const auto image = open->icon().pixmap(24, 24).toImage();
-        bool hasInk = false;
-        for (int y = 0; y < image.height(); ++y) {
-            for (int x = 0; x < image.width(); ++x) {
-                const auto color = image.pixelColor(x, y);
-                if (color.alpha() < 220) continue;
-                hasInk = true;
-                QVERIFY(color.lightness() > 200);
-            }
-        }
-        QVERIFY(hasInk);
+        QVERIFY(open && open->isVisible());
+        QVERIFY(open->icon().isNull());
+        auto* close = window.menuBar()->findChild<QToolButton*>("window_close");
+        QVERIFY(close && !close->icon().isNull());
     }
 
     void compactNavigationCentersLogo() {
@@ -1574,10 +1587,10 @@ private slots:
         auto* settings = window.findChild<QPushButton*>("log_open_settings");
         QVERIFY(service && empty && entries && search && clear && settings);
         service->clear();
-        QVERIFY(empty->isVisible() && !clear->isEnabled());
+        QTRY_VERIFY(empty->isVisible() && !clear->isEnabled());
         const auto message = QStringLiteral("Probe %1 · /tmp/测试.wav");
         emit window.editor()->message(message);
-        QVERIFY(entries->isVisible() && entries->isReadOnly() && clear->isEnabled());
+        QTRY_VERIFY(entries->isVisible() && entries->isReadOnly() && clear->isEnabled());
         QVERIFY(entries->toPlainText().contains(message));
         search->setFocus();
         QTest::keyClicks(search, "unmatched");
@@ -1586,7 +1599,7 @@ private slots:
         search->setText(QStringLiteral("probe"));
         QVERIFY(entries->isVisible() && entries->toPlainText().contains(message));
         QVERIFY(search->hasFocus());
-        QTest::keyClick(search, Qt::Key_Tab);
+        for (int step = 0; step < 8 && !settings->hasFocus(); ++step) QTest::keyClick(QApplication::focusWidget(), Qt::Key_Tab);
         QVERIFY(settings->hasFocus());
         QTest::keyClick(settings, Qt::Key_Space);
         auto* section = window.findChild<QComboBox*>("settings_section");
@@ -1662,6 +1675,9 @@ private slots:
                 QVERIFY(summary && summary->isVisible());
                 QVERIFY(!summary->geometry().intersects(zoom->geometry()));
                 QVERIFY(summary->fontMetrics().horizontalAdvance(summary->text()) <= summary->width());
+                summary->setFocus();
+                QTest::keyClick(summary, Qt::Key_C, Qt::ControlModifier);
+                QCOMPARE(QApplication::clipboard()->text(), savedMessage);
                 if (longPath && width == 760) {
                     summary->setFocus();
                     QTest::keyClick(summary, Qt::Key_Return);

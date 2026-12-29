@@ -2,10 +2,12 @@
 
 #include "general_settings.h"
 #include "icons.h"
+#include "motion.h"
 #include "settings_search.h"
 #include "workbench_pages.h"
 #include <QApplication>
 #include <QDir>
+#include <QDynamicPropertyChangeEvent>
 #include <QFileInfo>
 #include <QKeyEvent>
 #include <QListWidget>
@@ -128,12 +130,12 @@ void HomeSearch::refresh() {
         if (settings) add(Command, theme::Icon::Settings, "/settings", en ? "Settings   Tab" : QStringLiteral("设置项   Tab"));
         if (recent) add(Command, theme::Icon::Clock, "/recent", en ? "Recent files   Tab" : QStringLiteral("最近文件   Tab"));
     }
-    if (command == "plugin") {
+    if (pluginsEnabled() && command == "plugin") {
         add(Plugin, theme::Icon::Plugin, query.isEmpty() ? "/plugin" : "/plugin " + query,
             query.isEmpty() ? (en ? "Open plugins" : "打开插件页") : query.compare("update", Qt::CaseInsensitive) == 0 ?
                 (en ? "Check for updates" : "检查插件更新") : (en ? "Find plugin" : "定位插件"), query);
         if (query.isEmpty()) add(Plugin, theme::Icon::Refresh, "/plugin update", en ? "Check for updates" : "检查插件更新", "update");
-    } else if (raw.trimmed().isEmpty() || (completing && matches("plugin"))) {
+    } else if (pluginsEnabled() && (raw.trimmed().isEmpty() || (completing && matches("plugin")))) {
         add(Command, theme::Icon::Plugin, "/plugin", en ? "Plugins   Tab" : "插件   Tab");
     }
     if (!completing && recent && command != "plugin") {
@@ -159,13 +161,15 @@ void HomeSearch::refresh() {
     else results_->setCurrentRow(0);
     results_->scrollToTop();
     positionResults();
+    const bool opening = !results_->isVisible();
     results_->show();
+    if (opening) theme::reveal(results_);
 }
 
 void HomeSearch::activateResult(QListWidgetItem* item, bool complete) {
     if (!item) return;
     const auto kind = item->data(KindRole).toInt();
-    if (kind == Empty) return;
+    if (kind == Empty || ((kind == Plugin || item->text() == "/plugin") && !pluginsEnabled())) return;
     if (kind == Command || complete) {
         const auto prefix = kind == File ? "/recent " : kind == Setting ? "/settings " : "";
         const auto value = prefix + item->text() + (kind == Command || (kind == Plugin && item->text() == "/plugin") ? QStringLiteral(" ") : QString());
@@ -182,6 +186,8 @@ void HomeSearch::activateResult(QListWidgetItem* item, bool complete) {
 }
 
 bool HomeSearch::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == qApp && event->type() == QEvent::DynamicPropertyChange &&
+        static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName() == general_settings::pluginsEnabledProperty && results_->isVisible()) refresh();
     if (event->type() == QEvent::MouseButtonPress && isVisible() && results_->isVisible()) {
         auto* widget = qobject_cast<QWidget*>(watched);
         if (widget && widget != this && !isAncestorOf(widget) && widget != results_ && !results_->isAncestorOf(widget))

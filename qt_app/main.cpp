@@ -2,6 +2,7 @@
 #include "theme/theme.h"
 #include "app/editor_workspace.h"
 #include "app/update_settings.h"
+#include "app/maintenance_settings.h"
 #include "canvas_view.h"
 #include "app/editor_window.h"
 #include <QAction>
@@ -20,7 +21,10 @@ QSize parseSize(const QString& value, bool* ok) {
 }
 }
 int main(int argc, char* argv[]) {
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     QApplication application(argc, argv); application.setApplicationName(QStringLiteral("FFmpeg++")); application.setApplicationDisplayName(QStringLiteral("FFmpeg++")); application.setOrganizationName(QStringLiteral("FFmpeg++"));
+    application.setDesktopFileName(QStringLiteral("ffmpegplusplus"));
+    ffmpegpp::app::installApplicationLogCapture();
     ffmpegpp::theme::apply(application, ffmpegpp::theme::savedMode());
     QCommandLineParser parser; parser.setApplicationDescription(QStringLiteral("FFmpeg++ Qt6 desktop editor")); parser.addHelpOption();
     const QCommandLineOption smokeOption(QStringLiteral("smoke-exit"), QStringLiteral("Show the shell and exit successfully"));
