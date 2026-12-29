@@ -99,10 +99,9 @@ internal val settingDestinations = listOf(
     SettingDestination("cache", SettingsGroup.Performance, "清理缓存", "Clear cache",
         "临时文件、导入的字体与壁纸", "Temporary files, imported fonts and wallpapers",
         "缓存|清除|清理|删除|cache|clear|clean|cleanup|purge|reset"),
-    SettingDestination("plugins", SettingsGroup.Tools, "插件", "Plugins",
-        "启用插件并访问插件管理", "Enable plugins and manage extensions",
-        "插件|插件系统|启用插件|实验性功能|plugin|plugins|experimental|webassembly|wasm|sdk|扩展|extension|市场|market|" +
-            "管理插件|插件市场|Manage plugins|Plugin marketplace"),
+    SettingDestination("experimental", SettingsGroup.Tools, "实验性功能", "Experimental features",
+        "插件系统开关", "Plugin system switch",
+        "插件|插件系统|启用插件|实验性功能|plugin|plugins|experimental|webassembly|wasm|扩展|extension"),
     SettingDestination("about", SettingsGroup.About, "关于 FFmpeg++", "About FFmpeg++",
         "版本、检查更新、赞助与鸣谢", "Version, updates, sponsorship and credits",
         "关于|版本|赞助|捐赠|许可|about|version|sponsor|donate|license|github|blog|作者|author|更新|升级|update|upgrade|检查|check|自动|广告|鸣谢|credits|ads|" +

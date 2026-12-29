@@ -2,6 +2,7 @@ package com.ffmpegpp.ffmpegpp_gui
 
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.ProxySelector
 import java.net.URI
 import java.net.URLEncoder
 import java.nio.file.Files
@@ -112,14 +113,19 @@ internal fun pluginRelease(releases: List<JSONObject>, version: String): JSONObj
 }
 
 private const val indexLimit = 8 shl 20
-internal class PluginMarket(private val cache: File, private val schemas: PluginSchemas) {
+internal class PluginMarket(private val cache: File, private val schemas: PluginSchemas,
+                            private val diagnostic: (String, String) -> Unit = { _, _ -> }) {
     private suspend fun get(url: String, limit: Int, token: String?, accept: String = "application/vnd.github.raw+json",
                             nullable: Boolean = false, progress: (Int, Int) -> Unit = { _, _ -> }): ByteArray? {
         val context = currentCoroutineContext()
         val deadline = System.nanoTime() + 30_000_000_000L
         var uri = marketUrl(url)
-        repeat(4) {
+        repeat(4) { redirect ->
             context.ensureActive()
+            val started = System.nanoTime()
+            val routes = runCatching { ProxySelector.getDefault()?.select(uri)?.joinToString { it.type().name } }.getOrNull() ?: "system"
+            diagnostic("Source GET host=" + uri.host + " path=" + uri.path + " auth=" + (token != null) +
+                " proxy_candidates=" + routes + " connect_timeout_ms=12000 read_timeout_ms=15000 redirect=" + redirect, "debug")
             val conn = uri.toURL().openConnection() as HttpsURLConnection
             try {
                 conn.instanceFollowRedirects = false
@@ -134,13 +140,22 @@ internal class PluginMarket(private val cache: File, private val schemas: Plugin
                     conn.setRequestProperty("Authorization", "Bearer $token")
                 }
                 val code = conn.responseCode
+                diagnostic("Source response host=" + uri.host + " HTTP=" + code + " proxy=" + conn.usingProxy() +
+                    " elapsed_ms=" + (System.nanoTime() - started) / 1_000_000, if (code >= 400) "warn" else "info")
                 if (code in listOf(301, 302, 303, 307, 308)) {
                     require(token == null) { "Unexpected authenticated redirect" }
                     uri = marketUrl(uri.resolve(checkNotNull(conn.getHeaderField("Location"))).toString())
                     return@repeat
                 }
                 if (nullable && code == 404) return null
-                check(code == 200) { "HTTP $code · " + uri.host }
+                check(code == 200) { "HTTP $code · " + uri.host + " · " + when (code) {
+                    401 -> "认证失败 / Authentication failed"
+                    403 -> "权限不足或接口限流 / Access denied or rate limited"
+                    404 -> "仓库、分支或文件不存在，私有仓库可能需要授权 / Missing resource or private repository"
+                    407 -> "代理需要认证 / Proxy authentication required"
+                    429 -> "请求过于频繁 / Too many requests"
+                    else -> "请检查请求日志 / See request logs"
+                } }
                 val total = conn.contentLengthLong
                 require(total <= limit) { "Download exceeds size limit" }
                 val bytes = conn.inputStream.use { input -> input.pluginBytes(limit) { received ->
@@ -149,7 +164,16 @@ internal class PluginMarket(private val cache: File, private val schemas: Plugin
                     progress(received, total.toInt())
                 } }
                 require(total < 0 || total == bytes.size.toLong()) { "下载不完整 / Incomplete download" }
+                diagnostic("Source completed host=" + uri.host + " bytes=" + bytes.size +
+                    " elapsed_ms=" + (System.nanoTime() - started) / 1_000_000, "debug")
                 return bytes
+            } catch (e: CancellationException) {
+                diagnostic("Source request cancelled host=" + uri.host, "debug")
+                throw e
+            } catch (e: Exception) {
+                diagnostic("Source failed host=" + uri.host + " type=" + e.javaClass.simpleName +
+                    " elapsed_ms=" + (System.nanoTime() - started) / 1_000_000, "error")
+                throw e
             } finally { conn.disconnect() }
         }
         error("Too many redirects")
@@ -172,9 +196,15 @@ internal class PluginMarket(private val cache: File, private val schemas: Plugin
         fun url(path: String) = source.github?.let { contents(it, source.ref, path, token) }
             ?: URI(source.url).resolve(path).toString()
         try {
-            val repo = pluginJson(get(url("repo.json"), indexLimit, token)!!) as JSONObject
+            suspend fun document(name: String): ByteArray {
+                val raw = get(url(name), indexLimit, token, nullable = source.github != null && token == null)
+                if (raw != null) return raw
+                diagnostic("Raw source returned HTTP 404, retrying the same file and ref through GitHub Contents API", "info")
+                return get(contents(checkNotNull(source.github), source.ref, name, ""), indexLimit, null)!!
+            }
+            val repo = pluginJson(document("repo.json")) as JSONObject
             if (old != null) require(old.getJSONObject("repo").getString("id") == repo.getString("id")) { "Repository identity changed" }
-            val index = pluginJson(get(url("modules.json"), indexLimit, token)!!) as JSONObject
+            val index = pluginJson(document("modules.json")) as JSONObject
             val now = System.currentTimeMillis()
             val result = PluginCatalog(source, repo, index, now)
             currentCoroutineContext().ensureActive()

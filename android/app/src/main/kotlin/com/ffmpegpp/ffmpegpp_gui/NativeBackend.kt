@@ -36,6 +36,7 @@ class NativeBackend internal constructor(
     private val directory: File,
     private val temp: File,
     private val emit: (String) -> Unit,
+    private val diagnostic: (String, String) -> Unit = { _, _ -> },
     private val load: () -> Transport = { NativeTransport },
 ) {
     var ready by mutableStateOf(false)
@@ -52,10 +53,12 @@ class NativeBackend internal constructor(
     )
     private val pending = mutableMapOf<String, Pending>()
     private var poller: Job? = null
+    private var lastProgressLog = 0L
 
     init {
         scope.launch(serial) {
             try {
+                diagnostic("Initializing native backend", "info")
                 val bridge = load()
                 check(bridge.start() == 0) { "FFmpeg++ initialization failed" }
                 transport = bridge
@@ -66,6 +69,7 @@ class NativeBackend internal constructor(
                 exchange("set_paths", paths, uid()) {}
                 ready = true
                 started.complete(Unit)
+                diagnostic("Native backend initialized", "info")
             } catch (e: Throwable) {
                 fail(e)
             }
@@ -78,7 +82,17 @@ class NativeBackend internal constructor(
     ): JSONObject = withContext(serial) {
         started.await()
         val start = System.nanoTime()
-        try { exchange(action, params, id, onEvent) }
+        val name = action.takeIf { it in diagnosticActions } ?: "other"
+        diagnostic("Request started · $name · ${pending.size} pending", "debug")
+        try {
+            exchange(action, params, id, onEvent).also {
+                diagnostic("Request completed · $name · ${(System.nanoTime() - start) / 1_000_000} ms · ${pending.size} pending", "info")
+            }
+        } catch (e: Throwable) {
+            diagnostic("Request ${if (e is CancellationException) "cancelled" else "failed"} · $name · ${e.javaClass.simpleName} · ${(System.nanoTime() - start) / 1_000_000} ms",
+                if (e is CancellationException) "warn" else "error")
+            throw e
+        }
         finally { trace?.invoke(action, (System.nanoTime() - start) / 1_000_000, pending.size) }
     }
 
@@ -149,6 +163,18 @@ class NativeBackend internal constructor(
         repeat(limit) {
             val event = JSONObject(bridge.poll()?.decodeToString() ?: return false)
             check(event.optString("type") != "transport_error") { "Native response queue overflow" }
+            when (event.optString("type")) {
+                "ready" -> diagnostic("Native worker ready", "info")
+                "audit" -> diagnostic("Native audit · ${event.optJSONArray("warnings")?.length() ?: 0} warnings", "audit")
+                "progress" -> {
+                    val now = System.nanoTime()
+                    val progress = event.optDouble("progress", -1.0)
+                    if (now - lastProgressLog >= 1_000_000_000L || progress == 100.0) {
+                        lastProgressLog = now
+                        diagnostic(if (progress in 0.0..100.0) "Native task progress · ${progress.toInt()}%" else "Native task progress received", "debug")
+                    }
+                }
+            }
             val task = pending[event.optString("task_id")]
             if (task != null) {
                 runCatching { task.onEvent(event) }.onFailure { emit(it.message.orEmpty()) }
@@ -170,7 +196,10 @@ class NativeBackend internal constructor(
         val bridge = transport
         transport = null
         bridge?.stop()
-        emit(error)
+        if (e is CancellationException) diagnostic("Native backend closed", "info") else {
+            diagnostic("Native backend failed · ${e.javaClass.simpleName} · ${waiting.size} pending requests cancelled", "error")
+            emit(error)
+        }
     }
 
     internal suspend fun close() = withContext(serial) {
@@ -179,6 +208,10 @@ class NativeBackend internal constructor(
     }
 
     private companion object {
+        val diagnosticActions = setOf("cancel", "check_env", "concat", "extract_frame", "fppx2_export", "fppx2_import", "fppx_import",
+            "fppx_legacy_export", "fppx_legacy_import", "image_sequence", "media_compress", "pause", "ping", "plugin_analyze",
+            "plugin_capabilities", "plugin_ffmpeg", "plugin_invoke", "plugin_set_root", "probe", "query_ffmpeg_features",
+            "remove_metadata", "resume", "set_paths", "shutdown", "subtitle", "transcode")
         val fileOperations = setOf("fppx_import", "fppx2_export", "fppx_legacy_export")
     }
 }

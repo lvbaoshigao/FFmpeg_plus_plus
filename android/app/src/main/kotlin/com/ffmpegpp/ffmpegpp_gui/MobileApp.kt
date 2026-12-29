@@ -84,7 +84,8 @@ class MobileApp internal constructor(val context: Context, loadBackend: () -> Tr
     val logs = mutableStateListOf<AppLog>()
     private val logWrites = Channel<Pair<File, String>>(128)
     val backend = NativeBackend(scope, File(context.applicationInfo.nativeLibraryDir), context.cacheDir,
-        emit = { log(it, "error", "backend") }, load = loadBackend)
+        emit = { log(it, "error", "backend") }, load = loadBackend,
+        diagnostic = { message, level -> log(message, level, "backend") })
     internal val mcp by lazy { McpService(this) }
     val plugins by lazy { PluginStore(this) }
     val library by lazy { ConfigLibrary(this) }
@@ -118,11 +119,6 @@ class MobileApp internal constructor(val context: Context, loadBackend: () -> Tr
             val config = savedSettings ?: JSONObject()
             val encodeSettings = prepareSettingsEncoder(config, projectReadable = files != null)
             settings = config
-            backend.trace = { action, millis, pending ->
-                if (settings.optBoolean("veryVerboseLogs")) {
-                    log("$action · $millis ms · $pending pending", "debug", "backend")
-                }
-            }
             if (files != null) {
                 media.addAll(files)
                 activeId = files.firstOrNull()?.id.orEmpty()
@@ -185,13 +181,14 @@ class MobileApp internal constructor(val context: Context, loadBackend: () -> Tr
             projectOverride = null
         } else backStack.addLast(route)
         route = page
-        if (settings.optBoolean("debugMode")) log(page, "debug", "navigation")
+        log("Navigate to $page", "debug", "frontend")
     }
 
     fun back() {
         lastNavigationWasBack = true
         route = backStack.removeLastOrNull() ?: "project"
         if (route in mainPages) projectOverride = null
+        log("Navigate back to $route", "debug", "frontend")
     }
 
     fun applyGraph(graph: JSONObject, ids: List<String> = listOf(activeId)) {
@@ -211,7 +208,7 @@ class MobileApp internal constructor(val context: Context, loadBackend: () -> Tr
 
     fun log(message: String, level: String = "info", source: String = "app") {
         if (level == "debug" && !settings.optBoolean("debugMode") && !settings.optBoolean("veryVerboseLogs")) return
-        val entry = AppLog(System.currentTimeMillis(), message.take(8192), level, source)
+        val entry = AppLog(System.currentTimeMillis(), sanitizeDiagnosticMessage(message), level, source)
         scope.launch {
             if (logs.size >= 2000) logs.removeRange(0, 100)
             logs.add(entry)

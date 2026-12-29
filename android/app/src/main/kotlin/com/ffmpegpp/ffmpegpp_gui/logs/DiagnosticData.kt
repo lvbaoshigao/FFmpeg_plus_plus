@@ -11,7 +11,17 @@ private val logTime = DateTimeFormatter.ofPattern("HH:mm:ss.SSS", Locale.ROOT)
 private val logDateTime = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS", Locale.ROOT)
 private val logExportTime = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.ROOT)
 
-internal val diagnosticLevels = listOf("all", "error", "warn", "info", "ffmpeg", "progress", "trace", "audit", "general")
+internal val diagnosticLevels = listOf("all", "error", "warn", "info", "debug", "ffmpeg", "progress", "trace", "audit", "general")
+
+private val sensitiveLogText = Regex("""password|passwd|passphrase|\btoken\b|api[ _-]?(key|token)|access[ _-]?token|refresh[ _-]?token|authorization|bearer|cookie|secret|credential|密码|口令|密钥|令牌|凭据|payload|ciphertext|base64""", RegexOption.IGNORE_CASE)
+private val encodedLogText = Regex("[A-Za-z0-9+/_=-]{160,}")
+private val diagnosticUrl = Regex("""(?:https?|wss?)://[^\s]+""", RegexOption.IGNORE_CASE)
+
+internal fun sanitizeDiagnosticMessage(message: String): String {
+    if (message.length > 64 * 1024 || sensitiveLogText.containsMatchIn(message) || encodedLogText.containsMatchIn(message))
+        return "[Sensitive diagnostic content hidden]"
+    return diagnosticUrl.replace(message, "[URL hidden]").replace('\u0000', ' ').take(8192)
+}
 
 internal fun diagnosticLevel(level: String): String = when (val normalized = level.lowercase(Locale.ROOT)) {
     "warning" -> "warn"

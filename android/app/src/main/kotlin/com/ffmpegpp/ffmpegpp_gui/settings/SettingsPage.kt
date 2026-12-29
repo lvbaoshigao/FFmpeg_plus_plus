@@ -157,7 +157,7 @@ private fun DestinationRow(app: MobileApp, entry: SettingDestination, query: Set
         "debug" -> Icons.Rounded.BugReport
         "nodeUsage" -> Icons.Rounded.BarChart
         "cache" -> Icons.Rounded.CleaningServices
-        "plugins" -> Icons.Rounded.Extension
+        "experimental" -> Icons.Rounded.Science
         else -> Icons.Rounded.Info
     }
     val colors = MaterialTheme.colorScheme
@@ -206,7 +206,6 @@ private fun SettingsDetail(app: MobileApp, id: String) {
             if (app.settings.optBoolean("pluginsEnabled")) PluginAppearanceRows(app) else {
                 ChoiceSetting(app, "language", app.t("界面语言", "Interface language"), "zh", listOf(
                     "system" to app.t("跟随系统", "Follow system"), "zh" to "简体中文", "en" to "English"))
-                PluginAccess(app)
             }
         }
         "theme" -> ThemeSettings(app)
@@ -289,22 +288,7 @@ private fun SettingsDetail(app: MobileApp, id: String) {
         }
         "nodeUsage" -> NodeUsageSettings(app)
         "cache" -> StorageCleanup(app)
-        "plugins" -> Panel {
-            PluginAccess(app)
-            if (app.settings.optBoolean("pluginsEnabled")) {
-                SettingRow(app.t("管理插件", "Manage plugins"), onClick = { app.go("plugins") })
-                SettingRow(app.t("插件市场", "Plugin marketplace"), onClick = { app.go("market") })
-                for (plugin in app.plugins.installed.filter { it.enabled && it.verified && it.manifest.settings.isNotEmpty() }) {
-                    var show by remember(plugin) { mutableStateOf(false) }
-                    val name = plugin.manifest.info.pluginLabel("Name", app.plugins.locale)
-                    SettingRow(plugin.manifest.json.getJSONObject("settings").optString("name", name), plugin.id, { show = true })
-                    if (show) PluginSettingsDialog(app, plugin, { show = false }) { values ->
-                        show = false
-                        app.runJob { app.plugins.save(plugin, values) }
-                    }
-                }
-            }
-        }
+        "experimental" -> Panel { PluginAccess(app) }
         "about" -> AboutSettings(app)
     }
 }
@@ -312,8 +296,8 @@ private fun SettingsDetail(app: MobileApp, id: String) {
 @Composable
 private fun PluginAccess(app: MobileApp) {
     SwitchSetting(app, "pluginsEnabled", app.t("启用插件", "Enable plugins"),
-        hint = app.t("启用后可管理扩展、语言和图标包。请只安装可信来源的插件。",
-            "Manage extensions, languages and icon packs. Only install trusted plugins."))
+        hint = app.t("启用后从独立插件页面管理扩展。关闭后隐藏插件入口，已安装插件会保留。",
+            "Manage extensions from the Plugins page. Disabling hides the entry and keeps installed plugins."))
 }
 
 @Composable

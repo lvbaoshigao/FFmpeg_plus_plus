@@ -287,6 +287,7 @@ private fun logLevelLabel(app: MobileApp, level: String) = when (diagnosticLevel
     "error" -> app.t("错误", "Error")
     "warn" -> app.t("警告", "Warning")
     "info" -> app.t("信息", "Info")
+    "debug" -> app.t("调试", "Debug")
     "progress" -> app.t("进度", "Progress")
     "ffmpeg" -> "FFmpeg"
     "audit" -> app.t("审计", "Audit")

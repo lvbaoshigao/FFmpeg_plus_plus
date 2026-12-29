@@ -21,7 +21,7 @@ class PluginStore(val app: MobileApp) {
     } }
     private val disk by lazy { PluginDisk(app.context.filesDir, schemas, ::checkPluginImage) }
     private val runtime by lazy { PluginRuntime(app.backend, disk) }
-    internal val market by lazy { PluginMarket(File(app.context.cacheDir, "plugin-market"), schemas) }
+    internal val market by lazy { PluginMarket(File(app.context.cacheDir, "plugin-market"), schemas) { message, level -> app.log(message, level, "plugins") } }
     internal val vault by lazy { MarketVault(app.context) }
     private val lock = Mutex()
     @Volatile private var generation = 0L
