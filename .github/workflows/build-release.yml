@@ -1,10 +1,7 @@
 name: Build & Release
 
-# 构建流程拆分为「编译」与「打包」两个阶段（job 级别拆分）：
-#   compile-*  只做编译，把原始产物打包成 tar.gz 上传为 artifact
-#   package-*  只做打包（Inno Setup / deb / DMG），失败时可用
-#              GitHub Actions 的 "Re-run failed jobs" 只重跑该打包 job，
-#              编译产物直接从 artifact 复用，无需重新编译。
+# 各平台在同一作业内编译并生成安装包，仅上传安装包 artifact。
+# Release 作业收集安装包，构建缓存供后续运行复用。
 on:
   workflow_dispatch:
 
@@ -81,7 +78,6 @@ jobs:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
-          pub-cache: true
 
       - name: Setup MSVC
         id: msvc
@@ -126,20 +122,37 @@ jobs:
           tar -czf "$env:GITHUB_WORKSPACE/windows-bundle.tar.gz" -C "ffmpegpp_gui/build/windows/x64/runner/Release" .
         shell: pwsh
 
-      - name: Upload Windows bundle
+      - name: Build Inno Setup installer
+        run: |
+          # windows-latest 镜像通常已预装 Inno Setup 6；只在确实缺失时才装，
+          # 省掉每次 30~60s 的 choco 解析 + 下载（choco 本身启动就要几秒）。
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          $langDir = "C:\Program Files (x86)\Inno Setup 6\Languages"
+          Copy-Item "make\ChineseSimplified.isl" "$langDir\ChineseSimplified.isl" -Force
+          Copy-Item "make\ChineseTraditional.isl" "$langDir\ChineseTraditional.isl" -Force
+          # 解压编译产物到 build/ 供 setup.iss 使用
+          New-Item -ItemType Directory -Force -Path build
+          tar -xzf windows-bundle.tar.gz -C build
+          # Run Inno Setup
+          & $iscc "/DMyAppVersion=$env:APP_VERSION" make\setup.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+        shell: pwsh
+
+      - name: Upload Windows installer
         uses: actions/upload-artifact@v6
         with:
           compression-level: 0
           retention-days: 14
           if-no-files-found: error
-          name: windows-bundle
-          path: windows-bundle.tar.gz
+          name: windows-installer
+          path: dist/FFmpeg++_v*_setup.exe
 
   # ══════════════════════════════════════════
-  # 编译阶段 — Linux x86_64
-  # Ubuntu 22.04 establishes the GLIBC_2.35 compatibility baseline.
-  # Do not build on a newer image: the backend .so would require newer glibc
-  # symbols and fail to load while the Flutter UI still starts successfully.
+  # 打包阶段 — Linux x86_64 (.deb)
   # ══════════════════════════════════════════
   compile-linux-x64:
     needs: validate-release
@@ -164,7 +177,6 @@ jobs:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
-          pub-cache: true
 
       # Flutter 的 Linux CMake 工程负责构建并安装 C++ 后端。
       - name: Build Flutter GUI
@@ -183,17 +195,26 @@ jobs:
       - name: Pack bundle
         run: tar -czf linux-x64-bundle.tar.gz -C output .
 
-      - name: Upload Linux x64 bundle
+      - name: Build .deb package
+        run: |
+          mkdir -p deb/opt/ffmpegpp
+          tar -xzf linux-x64-bundle.tar.gz -C deb/opt/ffmpegpp
+          python3 build/linux/build_deb.py --bundle deb/opt/ffmpegpp --version "${APP_VERSION}" --arch x64 --output "ffmpegpp_${APP_VERSION}_amd64.deb" --icon make/FFmpeg++.png
+          dpkg-deb --info "ffmpegpp_${APP_VERSION}_amd64.deb" | grep -E '^( Depends| Recommends):'
+          rm -rf package-check && dpkg-deb --extract "ffmpegpp_${APP_VERSION}_amd64.deb" package-check
+          python3 build/linux/check_bundle.py --bundle package-check/opt/ffmpegpp --arch x64 --smoke
+
+      - name: Upload Linux x64 deb
         uses: actions/upload-artifact@v6
         with:
           compression-level: 0
           retention-days: 14
           if-no-files-found: error
-          name: linux-x64-bundle
-          path: linux-x64-bundle.tar.gz
+          name: linux-x64-deb
+          path: ffmpegpp_*_amd64.deb
 
   # ══════════════════════════════════════════
-  # 编译阶段 — Linux ARM64
+  # 打包阶段 — Linux ARM64 (.deb)
   # ══════════════════════════════════════════
   compile-linux-arm64:
     needs: validate-release
@@ -276,17 +297,26 @@ jobs:
       - name: Pack bundle
         run: tar -czf linux-arm64-bundle.tar.gz -C output .
 
-      - name: Upload Linux ARM64 bundle
+      - name: Build .deb package
+        run: |
+          mkdir -p deb/opt/ffmpegpp
+          tar -xzf linux-arm64-bundle.tar.gz -C deb/opt/ffmpegpp
+          python3 build/linux/build_deb.py --bundle deb/opt/ffmpegpp --version "${APP_VERSION}" --arch arm64 --output "ffmpegpp_${APP_VERSION}_arm64.deb" --icon make/FFmpeg++.png
+          dpkg-deb --info "ffmpegpp_${APP_VERSION}_arm64.deb" | grep -E '^( Depends| Recommends):'
+          rm -rf package-check && dpkg-deb --extract "ffmpegpp_${APP_VERSION}_arm64.deb" package-check
+          python3 build/linux/check_bundle.py --bundle package-check/opt/ffmpegpp --arch arm64 --smoke
+
+      - name: Upload Linux ARM64 deb
         uses: actions/upload-artifact@v6
         with:
           compression-level: 0
           retention-days: 14
           if-no-files-found: error
-          name: linux-arm64-bundle
-          path: linux-arm64-bundle.tar.gz
+          name: linux-arm64-deb
+          path: ffmpegpp_*_arm64.deb
 
   # ══════════════════════════════════════════
-  # 编译阶段 — macOS (Universal: x64 + ARM64)
+  # 打包阶段 — macOS (.dmg)
   # ══════════════════════════════════════════
   compile-macos:
     needs: validate-release
@@ -301,7 +331,6 @@ jobs:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
-          pub-cache: true
 
       # CMake 缓存包含绝对工具链路径，只在 Xcode/SDK/源码根完全一致时恢复。
       - name: Identify macOS toolchain
@@ -378,14 +407,21 @@ jobs:
         # 只打包 .app 本体（旧写法打包整个 Release/ 目录，会把 dSYM 一并带入）
         run: tar -czf macos-app.tar.gz -C ffmpegpp_gui/build/macos/Build/Products/Release ffmpegpp_gui.app
 
-      - name: Upload macOS app bundle
+      - name: Create DMG
+        run: |
+          mkdir -p dmg_staging
+          tar -xzf macos-app.tar.gz -C dmg_staging
+          ln -s /Applications dmg_staging/Applications
+          hdiutil create -volname "FFmpeg++" -srcfolder dmg_staging -ov -format UDZO "FFmpeg++_v${APP_VERSION}_macOS.dmg"
+
+      - name: Upload macOS DMG
         uses: actions/upload-artifact@v6
         with:
           compression-level: 0
           retention-days: 14
           if-no-files-found: error
-          name: macos-app
-          path: macos-app.tar.gz
+          name: macos-dmg
+          path: FFmpeg++_v*_macOS.dmg
 
   # ══════════════════════════════════════════
   # 编译阶段 — Android (APK, arm64-v8a)
@@ -405,7 +441,6 @@ jobs:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
-          pub-cache: true
 
       - name: Setup Java 17
         uses: actions/setup-java@v5
@@ -566,155 +601,10 @@ jobs:
           path: ffmpegpp_gui/build/app/outputs/flutter-apk/app-release.apk
 
   # ══════════════════════════════════════════
-  # 打包阶段 — Windows 安装包（Inno Setup）
-  # ══════════════════════════════════════════
-  package-windows:
-    needs: compile-windows
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Download Windows bundle
-        uses: actions/download-artifact@v7
-        with:
-          name: windows-bundle
-          path: bundle
-
-      - name: Build Inno Setup installer
-        run: |
-          # windows-latest 镜像通常已预装 Inno Setup 6；只在确实缺失时才装，
-          # 省掉每次 30~60s 的 choco 解析 + 下载（choco 本身启动就要几秒）。
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) {
-            choco install innosetup -y --no-progress
-            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          }
-          $langDir = "C:\Program Files (x86)\Inno Setup 6\Languages"
-          Copy-Item "make\ChineseSimplified.isl" "$langDir\ChineseSimplified.isl" -Force
-          Copy-Item "make\ChineseTraditional.isl" "$langDir\ChineseTraditional.isl" -Force
-          # 解压编译产物到 build/ 供 setup.iss 使用
-          New-Item -ItemType Directory -Force -Path build
-          tar -xzf bundle/windows-bundle.tar.gz -C build
-          # Run Inno Setup
-          & $iscc "/DMyAppVersion=$env:APP_VERSION" make\setup.iss
-          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
-        shell: pwsh
-
-      - name: Upload Windows installer
-        uses: actions/upload-artifact@v6
-        with:
-          compression-level: 0
-          retention-days: 14
-          if-no-files-found: error
-          name: windows-installer
-          path: dist/FFmpeg++_v*_setup.exe
-
-  # ══════════════════════════════════════════
-  # 打包阶段 — Linux x86_64 (.deb)
-  # ══════════════════════════════════════════
-  package-linux-x64:
-    needs: compile-linux-x64
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Download Linux x64 bundle
-        uses: actions/download-artifact@v7
-        with:
-          name: linux-x64-bundle
-          path: bundle
-
-      - name: Build .deb package
-        run: |
-          mkdir -p deb/opt/ffmpegpp
-          tar -xzf bundle/linux-x64-bundle.tar.gz -C deb/opt/ffmpegpp
-          python3 build/linux/build_deb.py --bundle deb/opt/ffmpegpp --version "${APP_VERSION}" --arch x64 --output "ffmpegpp_${APP_VERSION}_amd64.deb" --icon make/FFmpeg++.png
-          dpkg-deb --info "ffmpegpp_${APP_VERSION}_amd64.deb" | grep -E '^( Depends| Recommends):'
-          rm -rf package-check && dpkg-deb --extract "ffmpegpp_${APP_VERSION}_amd64.deb" package-check
-          python3 build/linux/check_bundle.py --bundle package-check/opt/ffmpegpp --arch x64 --smoke
-
-      - name: Upload Linux x64 deb
-        uses: actions/upload-artifact@v6
-        with:
-          compression-level: 0
-          retention-days: 14
-          if-no-files-found: error
-          name: linux-x64-deb
-          path: ffmpegpp_*_amd64.deb
-
-  # ══════════════════════════════════════════
-  # 打包阶段 — Linux ARM64 (.deb)
-  # ══════════════════════════════════════════
-  package-linux-arm64:
-    needs: compile-linux-arm64
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Download Linux ARM64 bundle
-        uses: actions/download-artifact@v7
-        with:
-          name: linux-arm64-bundle
-          path: bundle
-
-      - name: Build .deb package
-        run: |
-          mkdir -p deb/opt/ffmpegpp
-          tar -xzf bundle/linux-arm64-bundle.tar.gz -C deb/opt/ffmpegpp
-          python3 build/linux/build_deb.py --bundle deb/opt/ffmpegpp --version "${APP_VERSION}" --arch arm64 --output "ffmpegpp_${APP_VERSION}_arm64.deb" --icon make/FFmpeg++.png
-          dpkg-deb --info "ffmpegpp_${APP_VERSION}_arm64.deb" | grep -E '^( Depends| Recommends):'
-          rm -rf package-check && dpkg-deb --extract "ffmpegpp_${APP_VERSION}_arm64.deb" package-check
-          python3 build/linux/check_bundle.py --bundle package-check/opt/ffmpegpp --arch arm64 --smoke
-
-      - name: Upload Linux ARM64 deb
-        uses: actions/upload-artifact@v6
-        with:
-          compression-level: 0
-          retention-days: 14
-          if-no-files-found: error
-          name: linux-arm64-deb
-          path: ffmpegpp_*_arm64.deb
-
-  # ══════════════════════════════════════════
-  # 打包阶段 — macOS (.dmg)
-  # ══════════════════════════════════════════
-  package-macos:
-    needs: compile-macos
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Download macOS app bundle
-        uses: actions/download-artifact@v7
-        with:
-          name: macos-app
-          path: bundle
-
-      - name: Create DMG
-        run: |
-          mkdir -p dmg_staging
-          tar -xzf bundle/macos-app.tar.gz -C dmg_staging
-          ln -s /Applications dmg_staging/Applications
-          hdiutil create -volname "FFmpeg++" -srcfolder dmg_staging -ov -format UDZO "FFmpeg++_v${APP_VERSION}_macOS.dmg"
-
-      - name: Upload macOS DMG
-        uses: actions/upload-artifact@v6
-        with:
-          compression-level: 0
-          retention-days: 14
-          if-no-files-found: error
-          name: macos-dmg
-          path: FFmpeg++_v*_macOS.dmg
-
-  # ══════════════════════════════════════════
   # 发布阶段 — 创建 Release（tag 取自 env.APP_VERSION）
   # ══════════════════════════════════════════
   release:
-    needs: [package-windows, package-linux-x64, package-linux-arm64, package-macos, compile-android]
+    needs: [compile-windows, compile-linux-x64, compile-linux-arm64, compile-macos, compile-android]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
