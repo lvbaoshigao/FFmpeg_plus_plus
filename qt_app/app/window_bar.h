@@ -14,7 +14,7 @@ class WindowBar final : public QMenuBar {
 public:
     enum class Mode { Workspace, Settings, Dialog };
     static constexpr int workspaceHeight = 34;
-    static constexpr int dialogHeight = workspaceHeight / 2;
+    static constexpr int dialogHeight = (workspaceHeight * 3 + 2) / 4;
     explicit WindowBar(QWidget* owner, Mode mode = Mode::Workspace);
     void setBrandVisible(bool visible);
     void setCaptionVisible(bool visible);

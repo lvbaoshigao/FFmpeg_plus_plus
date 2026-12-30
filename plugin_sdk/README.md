@@ -181,7 +181,15 @@ python3 tools/build_plugin.py --example examples/studio-tools --output dist/stud
 
 两端的 `themes[].values` 均可指定两个莫奈种子色、`page_color`、`surface_color`、`raised_color`、`text_color`、`muted_color`、`outline_color`、`accent_color`、`selection_color`、`focus_color`。颜色采用不透明的 `#FFRRGGBB`。`card_radius` 和 `control_radius` 为 0 到 32 的整数。`pure_black_background` 控制暗色模式下的纯黑背景。宿主可为可读性调整颜色。安卓还会保留显式的玻璃强度、卡片透明度和边框参数，莫奈预设保留用户之前的玻璃调节值。
 
-## Import and run
+## Host execution support
+
+The Qt host currently executes the two declarative `video.crop` and `video.flip` operations from Studio Tools. A user can open the shared crop window through the declared `visual_crop` editor. Qt also provides supported themes, language packs, settings and validated WASM metadata in the node editor. General WASM node execution and host-request continuations still need a Qt queue adapter. WASM nodes remain editable and saveable, with an explicit error when queued.
+
+The native backend includes bounded FFmpeg plans and loudness, silence and crop analysis. These facilities require host integration before a guest can use them through a Qt task. The [Qt host availability table](../qt_app/plugins/API.md#qt-host-tool-availability) lists the current coverage and software tools that have no plugin interface.
+
+### Run a WASM example on a host with an execution adapter
+
+The following flow requires a host that implements `Node_execute`, the declared result operations and any requested continuations. Confirm the target host's advertised capabilities before using this flow.
 
 1. In FFmpeg++, enable Settings → Experimental features → Plugins.
 2. Open Plugins from the desktop sidebar or mobile bottom navigation, and import dist/audio-gain.fppplugin.

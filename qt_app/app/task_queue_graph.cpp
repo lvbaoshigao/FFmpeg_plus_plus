@@ -458,7 +458,6 @@ static void resolveHostNodes(model::PipelineGraph& graph) {
     const auto packages = extensions::enabledContributions(QSettings().value("plugins/root").toString());
     for (const auto& p : packages) {
         const auto m = Json::parse(QJsonDocument(p.manifest).toJson(QJsonDocument::Compact).toStdString());
-        if (m.contains("module")) continue;
         for (const auto& info : m.value("Node_info", Json::array())) {
             auto definition = plugins::detail::node(info);
             const auto id = definition.at("id").get<std::string>();
@@ -483,6 +482,10 @@ static void resolveHostNodes(model::PipelineGraph& graph) {
         });
         if (found == catalog.end()) throw std::runtime_error("插件未启用、版本不匹配或未声明可执行的宿主操作");
         const auto& definition = found->definition;
+        if (!definition.contains("host_action"))
+            throw std::runtime_error(applicationLanguage() == "en"
+                ? "The Qt task queue cannot execute WASM plugin nodes yet. The graph can still be edited and saved."
+                : "当前 Qt 任务队列尚不支持执行 WASM 插件节点，仍可编辑和保存节点图。");
         const auto& snapshot = ref.at("snapshot");
         const auto& values = n.params.at("values");
         const auto& action = definition.at("host_action");

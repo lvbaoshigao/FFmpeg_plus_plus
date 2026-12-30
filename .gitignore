@@ -288,3 +288,5 @@ test_*
 !/build/desktop_payload.py
 !/build/test_desktop_payload.py
 !/build/test_desktop_optimizations.py
+!/build/qt_compiler_cache.py
+!/build/test_qt_compiler_cache.py

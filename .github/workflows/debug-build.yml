@@ -136,6 +136,11 @@ jobs:
           host: ${{ matrix.host }}
           arch: ${{ matrix.qtArch }}
           cache: true
+      - name: Reuse Qt C and C++ compilation results
+        if: hashFiles('.github/actions/qt-compiler-cache/action.yml') != '' && hashFiles('build/qt_compiler_cache.py') != ''
+        uses: ./.github/actions/qt-compiler-cache
+        with:
+          scope: ${{ matrix.os }}-qt6.8.2-${{ matrix.qtArch }}-Release-pluginsON
       - name: Build and install Qt desktop
         shell: bash
         env:

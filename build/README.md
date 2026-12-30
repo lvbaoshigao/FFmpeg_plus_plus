@@ -43,6 +43,17 @@ python3 build/linux/check_bundle.py --bundle /绝对路径/extracted/opt/ffmpegp
 build/android/、build/windows/ 旧后端辅助脚本、build_all.sh 的 all/android 分支和 make/payment-qr-model/ 是 main 的历史工具，继续原样保留。它们可能依赖已移除的 Flutter 目录，应在保留 Flutter 的 main 检出中使用；当前分支通过 build_desktop.sh 和根 CMake 构建 Qt，三个桌面工作流不调用移动 Flutter 工作。
 
 
+## Qt 编译缓存
+
+三个桌面工作流通过共享的 qt-compiler-cache 动作启用 sccache 0.23.0，缓存 C、C++ 和 Qt 自动生成代码的编译结果。Qt SDK 和 Windows FFmpeg 继续使用各自的依赖缓存。
+
+手动安装包构建与发布构建使用同一缓存系列。系统、架构、Runner 镜像、Qt、编译器、Release/Debug 和插件开关不同会分开保存。快照后缀使用实际检出的提交，新提交先恢复同系列的最近快照，再按源码、头文件和编译参数判断每个对象能否复用。手动选择尚未包含缓存动作的旧版本时，自动跳过缓存步骤。
+
+仅保存 runner 临时目录中的编译缓存，对象缓存限额为 512 MiB。不保存 CMake 构建树、安装暂存目录或软件安装包。不同提交可能留下多个快照，由 Actions 的仓库缓存策略管理。缓存下载、工具安装或服务连接失败时继续使用本机编译器。任务结束时在 Actions 日志和摘要中展示 sccache 命中率与耗时统计。
+
+首次构建需要填充缓存。后续命中时，Ninja 仍会列出编译步骤，编译器启动器会返回缓存对象。最终链接、部署和安装包压缩仍会执行。并行编译上限继续保持两个进程，安装包工作流继续跳过测试。Windows CI 的 Debug 配置使用各对象内嵌调试信息，Release 不额外生成调试信息。
+
+
 ## Windows 随包媒体工具
 
 Qt 分支的 Windows 工作流通过 MSYS2 UCRT64 从固定源码归档编译 FFmpeg 8.0.2，包含 H.264、HEVC、MP3、Opus 与 AAC 编码。缓存键包含构建脚本、验收脚本及完整工具链包版本。命中缓存时仍验证文件摘要。FFMPEGPP_DESKTOP_TESTS=ON 时额外运行编码、探测、裁切和缩放测试，安装包构建工作流跳过这些执行测试。源码下载缓存与编译产物缓存分开保存，界面代码变化无需重编媒体工具。

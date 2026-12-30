@@ -20,6 +20,33 @@ The [Studio Tools example](../../plugin_sdk/examples/studio-tools/manifest.json)
 
 An enabled package can declare a named settings group with `settings.v1`. Matching validated values seed newly created host nodes. Language packs use `language_packs.v1`. Qt looks up its supported key subset in [language_keys.inc](../app/language_keys.inc), then falls back to a built-in language. The selection records both the plugin ID and locale.
 
+## Qt host tool availability
+
+The SDK, native backend and Qt integration expose separate capabilities. Installing a package and loading its node metadata establishes editor availability. Queue execution requires a host execution adapter.
+
+This Qt branch exposes exactly two declarative host operations, `video.crop` and `video.flip`, and one declarative editor, `visual_crop`. The property panel opens that editor in response to a user action. WASM code has no general method for opening software windows.
+
+| Software feature | Qt plugin integration | Contract and verification |
+| --- | --- | --- |
+| Video crop and mirror | Executable declarative host nodes | `host_nodes.v1` and the two operations above. Live declarations and parameters are revalidated before compilation. `pluginHostContributions` covers plans, settings defaults, disablement and stale metadata. |
+| Visual crop window | Reuses the built-in modal selector | `editor: visual_crop` exposes the property-panel button. Apply writes four fields as one undoable graph command. Cancel keeps the graph unchanged. `pluginVisualCropUsesHostWindowAndCommitsOneUndoableEdit` exercises this UI path. |
+| New node declarations | Available in the library and property panel | Schema 1 supports boolean, integer, number, string and select fields, one media input and one output, localized labels and declared connection rules. |
+| Theme parameters | Available through explicit selection | Seed and surface colors, foregrounds, radii, fonts and animation preferences follow the accepted field table below. Qt accepts Material. Wallpapers, arbitrary stylesheets and mobile glass parameters remain unavailable. |
+| Additional interface languages | Available for mapped string keys | `language_packs.v1` supports locale, fallback and direction. Unmapped strings retain built-in translations. Disabling a package revokes its language selection. |
+| Independent settings | Available in plugin preferences | `settings.v1` supports five field types. Validated values are provided to metadata requests and matching host-node defaults. |
+| WASM metadata | Available through the native runtime | Qt calls `Basic_info` and `Node_info` under package, permission, memory and execution limits. `plugins_catalog` includes a real SDK WASM fixture. |
+| WASM node execution | Qt queue adapter remains unimplemented | `Node_execute` and `Node_editor_add` are ABI exports. Validated WASM nodes can be retained and edited. Queue execution returns an explicit missing-adapter error. |
+| FFmpeg plans | Native backend available, Qt guest execution integration pending | `plugin_ffmpeg` validates bounded `ffmpeg.execute` plans for allowed scale, crop, rotation, flip, color, audio and visualization filters. The host supplies executables and media paths. |
+| Loudness, silence and automatic crop analysis | Native backend and SDK available, Qt continuation integration pending | `plugin_analyze` and `media.analyze` support three analyzers. The Qt catalog rejects `media_analysis.v1` until an execution adapter exists. Native tests exercise real FFmpeg/FFprobe. |
+| Media information | Host-owned source context | The editor probes the bound source and passes measured dimensions to visual crop. This Qt host has no general guest `probe` method. |
+| File and HTTP continuations | Qt execution handlers remain unimplemented | Permissions require exact grants. A grant does not create handlers for `file.read`, `file.write` or `http.get`. WASM has no WASI or direct platform imports. |
+| Other dialogs, menus and homepage commands | No general plugin registry | The crop editor is the current reusable window declaration. Other windows and search commands have no plugin contribution declaration. |
+| Batch, subtitle, concatenation, queue, log and AI tools | No general plugin tool-call interface | Built-in tools and the external MCP service retain their own interfaces. Their presence does not expose them to WASM plugins. |
+| AI profiles, icon packs and agent-skill package contributions | Unavailable to this Qt plugin catalog | Nonempty `ai_configs`, `icon_packs` and `skill_packs` contributions return `capability_unavailable`. The separate skill-browser UI provides no plugin API. |
+| Platform, version and lifecycle controls | Enforced at install and activation | Incompatible systems require explicit force-install confirmation and remain disabled. Other checks remain mandatory. Updates, rollback, disabled nodes, package changes and dependencies are rechecked. |
+
+Use the target host's advertised capabilities when selecting SDK examples. Unsupported execution preserves the saved graph and reports the missing integration.
+
 ## Marketplace eligibility
 
 The application exposes `ffmpegpp::app::extensions::moduleStatus(module, installed)` through [extension_settings.h](../app/extension_settings.h). Pass one object from `ExtensionService::catalogReady` and a snapshot from `installedPlugins(root)`. This call performs no network or filesystem access. The result distinguishes an available installation, a newer release, an already installed equal or newer version, an API or host version mismatch, unsupported source-only distribution and invalid metadata.

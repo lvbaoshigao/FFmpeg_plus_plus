@@ -29,6 +29,7 @@
 #include <QComboBox>
 #include <QIcon>
 #include <QInputMethodEvent>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
@@ -50,6 +51,7 @@
 #include <QScreen>
 #include <QTimer>
 #include <QUuid>
+#include <QUrlQuery>
 #include <QSettings>
 #include <QStackedWidget>
 #include <QApplication>
@@ -117,6 +119,7 @@ struct FixtureReply final : QNetworkReply {
             emit finished();
         });
     }
+    void setRedirect(const QUrl& target) { setAttribute(QNetworkRequest::RedirectionTargetAttribute, target); }
     void abort() override {
         if (isFinished()) return;
         setError(QNetworkReply::OperationCanceledError, QStringLiteral("canceled"));
@@ -139,15 +142,21 @@ struct FixtureReply final : QNetworkReply {
 struct FixtureNetwork final : QNetworkAccessManager {
     QNetworkReply* createRequest(Operation operation, const QNetworkRequest& request, QIODevice*) override {
         urls << request.url().toString();
+        requests << request;
+        const auto index = next;
         const bool available = next < responses.size();
         const int status = statuses.value(next, available ? 200 : 500);
         auto* reply = new FixtureReply(operation, request,
             available ? responses.at(next++) : QByteArray("{}"), status, this);
-        reply->respond();
+        if (redirects.contains(index)) reply->setRedirect(redirects.value(index));
+        if (!hanging.contains(index)) reply->respond();
         return reply;
     }
     QMap<qsizetype, int> statuses;
+    QMap<qsizetype, QUrl> redirects;
+    QSet<qsizetype> hanging;
     QList<QByteArray> responses;
+    QList<QNetworkRequest> requests;
     QStringList urls;
     qsizetype next = 0;
 };
@@ -291,6 +300,23 @@ void fits(QPushButton* button) {
     for (auto* sibling : button->parentWidget()->findChildren<QPushButton*>(QString(), Qt::FindDirectChildrenOnly))
         if (sibling != button && sibling->isVisible()) QVERIFY(!sibling->geometry().intersects(button->geometry()));
 }
+
+void checkCaptionGeometry(QWidget* window, int expectedHeight) {
+    auto* caption = window->findChild<WindowBar*>(QString(), Qt::FindDirectChildrenOnly);
+    QVERIFY(caption && caption->isVisible());
+    QCOMPARE(caption->height(), expectedHeight);
+    QCOMPARE(caption->width(), window->width());
+    QVERIFY(caption->height() >= caption->fontMetrics().height() + 4);
+    auto* close = caption->findChild<QToolButton*>("window_close");
+    QVERIFY(close && close->isVisible());
+    QCOMPARE(close->height(), caption->height());
+    const auto buttonRect = QRect(close->mapTo(caption, QPoint()), close->size());
+    QCOMPARE(buttonRect.top(), 0);
+    QCOMPARE(buttonRect.bottom(), caption->height() - 1);
+    QCOMPARE(buttonRect.right(), caption->width() - 1);
+    QCOMPARE(buttonRect.center().y(), caption->rect().center().y());
+    QVERIFY(close->height() >= close->iconSize().height() + 8);
+}
 }
 
 class SettingsTests final : public QObject {
@@ -342,6 +368,8 @@ private slots:
             auto* caption = dialog.findChild<WindowBar*>();
             QVERIFY(caption);
             QCOMPARE(caption->height(), WindowBar::dialogHeight);
+            QCOMPARE(WindowBar::dialogHeight, 26);
+            checkCaptionGeometry(&dialog, 26);
             QCOMPARE(dialog.layout()->menuBar(), caption);
             const int original = dialog.property("ffmpegpp.originalWidth").toInt();
             QVERIFY(original > 0);
@@ -363,6 +391,151 @@ private slots:
         QCoreApplication::processEvents();
         QCOMPARE(box->button(QDialogButtonBox::Close)->text().remove('&'), QStringLiteral("关闭"));
         capture(dialog, "standard-buttons-zh");
+    }
+    void auxiliaryWindowsWidenExactlyOnce_data() {
+        QTest::addColumn<QString>("kind");
+        for (const auto& kind : {"message", "input", "file", "fixed-layout", "late-layout", "widget-dialog", "settings"})
+            QTest::newRow(kind) << QString::fromLatin1(kind);
+    }
+    void auxiliaryWindowsWidenExactlyOnce() {
+        QFETCH(QString, kind);
+        std::unique_ptr<QWidget> window;
+        if (kind == "message") {
+            auto* message = new QMessageBox(QMessageBox::Question, QStringLiteral("删除任务？"),
+                QStringLiteral("仅删除队列记录，不会删除源文件。"), QMessageBox::Yes | QMessageBox::Cancel);
+            message->setDetailedText(QStringLiteral("保留原始文件和已完成的输出。"));
+            window.reset(message);
+        } else if (kind == "input") {
+            auto* input = new QInputDialog;
+            input->setWindowTitle(QStringLiteral("新建配置"));
+            input->setLabelText(QStringLiteral("配置名称"));
+            window.reset(input);
+        } else if (kind == "file") {
+            auto* file = new QFileDialog;
+            file->setOption(QFileDialog::DontUseNativeDialog);
+            file->setWindowTitle(QStringLiteral("导入配置"));
+            window.reset(file);
+        } else if (kind == "settings") {
+            auto* settings = new QMainWindow;
+            settings->setWindowTitle(QStringLiteral("设置"));
+            settings->resize(480, 380);
+            settings->setCentralWidget(new QLabel(QStringLiteral("设置内容"), settings));
+            new WindowBar(settings, WindowBar::Mode::Settings);
+            window.reset(settings);
+        } else {
+            window.reset(kind == "widget-dialog" ? new QWidget(nullptr, Qt::Dialog) : new QDialog);
+            window->setWindowTitle(QStringLiteral("节点参数"));
+            if (kind == "late-layout") window->ensurePolished();
+            auto* layout = new QVBoxLayout(window.get());
+            layout->addWidget(new QLabel(QStringLiteral("参数与选项"), window.get()));
+            layout->addWidget(new QDialogButtonBox(QDialogButtonBox::Close, window.get()));
+            if (kind == "fixed-layout") layout->setSizeConstraint(QLayout::SetFixedSize);
+            else window->resize(420, 240);
+        }
+        window->show();
+        QTRY_VERIFY(window->isVisible());
+        QTRY_VERIFY(window->property("ffmpegpp.originalWidth").toInt() > 0);
+        const int original = window->property("ffmpegpp.originalWidth").toInt();
+        const auto area = window->screen()->availableGeometry().adjusted(16, 16, -16, -16);
+        QTRY_COMPARE(window->width(), qMin(qRound(original * 1.5), area.width()));
+        auto* caption = window->findChild<WindowBar*>(QString(), Qt::FindDirectChildrenOnly);
+        QVERIFY(caption);
+        QCOMPARE(caption->width(), window->width());
+        checkCaptionGeometry(window.get(), kind == "settings" ? 34 : 26);
+        const auto widened = window->size();
+        window->hide(); window->show();
+        QTRY_COMPARE(window->size(), widened);
+        checkCaptionGeometry(window.get(), kind == "settings" ? 34 : 26);
+        if (auto* message = qobject_cast<QMessageBox*>(window.get())) {
+            for (auto* button : message->buttons()) {
+                if (message->buttonRole(button) != QMessageBox::ActionRole) continue;
+                button->click();
+                QTRY_VERIFY(message->height() > widened.height());
+                QTRY_COMPARE(message->width(), widened.width());
+                button->click();
+                QTRY_COMPARE(message->size(), widened);
+            }
+        }
+        capture(*window, "auxiliary-" + kind);
+    }
+    void auxiliaryWindowSizingPreservesWorkspaceAndManualResize() {
+        QMainWindow workspace;
+        workspace.resize(480, 320);
+        auto* bar = new WindowBar(&workspace);
+        workspace.show();
+        QTest::qWait(10);
+        QCOMPARE(workspace.size(), QSize(480, 320));
+        QCOMPARE(bar->height(), WindowBar::workspaceHeight);
+        QVERIFY(!workspace.property("ffmpegpp.widened").toBool());
+        QDialog dialog;
+        auto* layout = new QVBoxLayout(&dialog);
+        layout->addWidget(new QLabel(QStringLiteral("可调整窗口大小"), &dialog));
+        dialog.resize(360, 240);
+        dialog.show();
+        QTRY_VERIFY(dialog.property("ffmpegpp.widened").toBool());
+        dialog.resize(dialog.width() - 40, dialog.height() + 25);
+        const auto changed = dialog.size();
+        dialog.hide(); dialog.show();
+        QTest::qWait(10);
+        QCOMPARE(dialog.size(), changed);
+    }
+    void applicationAuxiliaryWindowsUseSharedSizing() {
+        MainWindow window;
+        window.show();
+        window.openSettingsWindow("general");
+        auto* settings = window.findChild<QMainWindow*>("settings_window");
+        QVERIFY(settings);
+        QTRY_VERIFY(settings->property("ffmpegpp.widened").toBool());
+        const auto check = [](QWidget* child) {
+            const int original = child->property("ffmpegpp.originalWidth").toInt();
+            QVERIFY(original > 0);
+            const auto area = child->screen()->availableGeometry().adjusted(16, 16, -16, -16);
+            QTRY_COMPARE(child->width(), qMin(qRound(original * 1.5), area.width()));
+            auto* caption = child->findChild<WindowBar*>(QString(), Qt::FindDirectChildrenOnly);
+            QVERIFY(caption);
+            QCOMPARE(caption->width(), child->width());
+        };
+        check(settings);
+        checkCaptionGeometry(settings, 34);
+        capture(*settings, "application-settings-wide");
+        settings->hide();
+        auto* version = window.findChild<QAction*>("shell_version");
+        QVERIFY(version);
+        version->trigger();
+        auto* dialog = window.findChild<QDialog*>("version_window");
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("ffmpegpp.widened").toBool());
+        check(dialog);
+        checkCaptionGeometry(dialog, 26);
+        capture(*dialog, "application-version-wide");
+    }
+    void auxiliaryWindowImmediateResizeIsPreserved_data() {
+        QTest::addColumn<QString>("kind");
+        for (const auto& kind : {"dialog", "widget-dialog", "settings"})
+            QTest::newRow(kind) << QString::fromLatin1(kind);
+    }
+    void auxiliaryWindowImmediateResizeIsPreserved() {
+        QFETCH(QString, kind);
+        std::unique_ptr<QWidget> window;
+        if (kind == "settings") {
+            auto* settings = new QMainWindow;
+            settings->setCentralWidget(new QLabel(QStringLiteral("设置内容"), settings));
+            new WindowBar(settings, WindowBar::Mode::Settings);
+            window.reset(settings);
+        } else {
+            window.reset(kind == "dialog" ? new QDialog : new QWidget(nullptr, Qt::Dialog));
+            auto* layout = new QVBoxLayout(window.get());
+            layout->addWidget(new QLabel(QStringLiteral("设置内容"), window.get()));
+        }
+        window->resize(420, 280);
+        window->show();
+        // Deliberately do not process events between showing and resizing.
+        window->resize(600, 360);
+        QCoreApplication::processEvents();
+        QCOMPARE(window->size(), QSize(600, 360));
+        QVERIFY(window->property("ffmpegpp.widened").toBool());
+        QTest::qWait(10);
+        QCOMPARE(window->size(), QSize(600, 360));
     }
     void settingsSwitchingKeepsAnimationBounded() {
         MainWindow window;
@@ -428,6 +601,9 @@ private slots:
         window.show();
         window.openSettingsWindow("general");
         auto* settings = window.findChild<QMainWindow*>("settings_window");
+        // This case exercises expanded navigation. The initial window may
+        // correctly collapse it when bounded to a small offscreen display.
+        settings->resize(1180, 760);
         auto* sidebar = settings->findChild<QWidget*>("settings_sidebar");
         auto* toggle = sidebar->findChild<QPushButton*>("settings_sidebar_collapse");
         auto* categories = sidebar->findChild<QListWidget*>("settings_categories");
@@ -791,6 +967,214 @@ private slots:
         QVERIFY(lines.contains("proxy_candidates="));
         QVERIFY(!lines.contains("private-value"));
         QVERIFY(!lines.contains("Authorization"));
+    }
+    void sourceDiagnosticsRedactExactSavedSignIn() {
+        using namespace extensions;
+        FixtureNetwork network;
+        network.statuses.insert(0, 403);
+        network.responses << "{}";
+        const auto source = RepositorySource::parse("https://github.com/example/private-value");
+        credentials_->entries.insert(QString::fromLatin1(QCryptographicHash::hash(source.location.toUtf8(), QCryptographicHash::Sha256).toHex()),
+                                     QStringLiteral("private-value"));
+        ExtensionService service(config_.filePath("exact-sign-in-redaction"), nullptr, &network);
+        QSignalSpy finished(&service, &ExtensionService::operationFinished);
+        service.loadSource(source);
+        QTRY_COMPARE(finished.size(), 1);
+        QVERIFY(!finished.first().first().toBool());
+        const auto lines = service.requestDiagnostics().join('\n');
+        QVERIFY(lines.contains("<redacted>"));
+        QVERIFY(!lines.contains("private-value"));
+        QVERIFY(!finished.first().last().toString().contains("private-value"));
+    }
+    void extensionMissingReleaseUsesPinnedContentsApi() {
+        using namespace extensions;
+        QTemporaryDir root;
+        FixtureNetwork network;
+        const auto manifest = fixtureThemeManifest();
+        auto module = fixtureModule();
+        module["id"] = manifest.value("id");
+        network.statuses = {{0, 404}, {1, 404}};
+        network.responses = {"{}", "{}", "[]", QJsonDocument(manifest).toJson()};
+        const auto source = RepositorySource::parse("https://github.com/example/market");
+        // A source cannot expand its saved sign-in to another indexed repository.
+        credentials_->entries.insert(QString::fromLatin1(QCryptographicHash::hash(source.location.toUtf8(), QCryptographicHash::Sha256).toHex()),
+                                     QStringLiteral("market-test-sign-in"));
+        ExtensionService service(root.path(), nullptr, &network);
+        QSignalSpy finished(&service, &ExtensionService::operationFinished);
+        service.installModule(source, module);
+        QTRY_COMPARE(finished.size(), 1);
+        QVERIFY2(finished.first().first().toBool(), qPrintable(finished.first().last().toString()));
+        QCOMPARE(network.requests.size(), 4);
+        const auto url = network.requests.last().url();
+        QCOMPARE(url.host(), QStringLiteral("api.github.com"));
+        QCOMPARE(url.path(), QStringLiteral("/repos/example/plugin/contents/manifest.json"));
+        QCOMPARE(QUrlQuery(url).queryItemValue("ref"), QString(40, 'a'));
+        for (const auto& request : network.requests) QVERIFY(!request.hasRawHeader("Authorization"));
+        QCOMPARE(installedPlugins(root.path()).size(), 1);
+        const auto lines = service.requestDiagnostics().join('\n');
+        QVERIFY(lines.contains("GitHub-Contents-API"));
+        QVERIFY(lines.contains("ref=aaaaaaaaaaaa"));
+        QVERIFY(lines.contains("resource=/repos/example/plugin/contents/manifest.json"));
+        QVERIFY(!lines.contains("market-test-sign-in"));
+        QVERIFY(!lines.contains(QStringLiteral("已隐藏")));
+    }
+    void extensionMissingPackageExplainsReleaseAndRepositoryAccess() {
+        using namespace extensions;
+        QTemporaryDir root;
+        FixtureNetwork network;
+        network.statuses = {{0, 404}, {1, 404}, {3, 404}};
+        network.responses = {"{}", "{}", "[]", "{}"};
+        ExtensionService service(root.path(), nullptr, &network);
+        QSignalSpy finished(&service, &ExtensionService::operationFinished);
+        service.installModule(RepositorySource::parse("https://github.com/example/market"), fixtureModule());
+        QTRY_COMPARE(finished.size(), 1);
+        QVERIFY(!finished.first().first().toBool());
+        const auto reason = finished.first().last().toString();
+        QVERIFY(reason.contains(QStringLiteral("没有版本 1.0.0")));
+        QVERIFY(reason.contains(QStringLiteral("manifest.json")));
+        QVERIFY(reason.contains(QStringLiteral("单独认证")));
+        QVERIFY(reason.contains("aaaaaaaaaaaa"));
+        QVERIFY(installedPlugins(root.path()).isEmpty());
+    }
+    void extensionPinnedTimeoutNamesTheFailingEndpoint() {
+        using namespace extensions;
+        QTemporaryDir root;
+        FixtureNetwork network;
+        network.statuses = {{0, 404}, {1, 404}};
+        network.responses = {"{}", "{}", "[]", ""};
+        network.hanging.insert(3);
+        ExtensionService service(root.path(), ExtensionService::Limits{100}, nullptr, &network);
+        QSignalSpy finished(&service, &ExtensionService::operationFinished);
+        service.installModule(RepositorySource::parse("https://github.com/example/market"), fixtureModule());
+        QTRY_COMPARE(finished.size(), 1);
+        QVERIFY(!finished.first().first().toBool());
+        const auto reason = finished.first().last().toString();
+        QVERIFY(reason.contains(QStringLiteral("没有版本 1.0.0")));
+        QVERIFY(reason.contains("api.github.com"));
+        QVERIFY(reason.contains("/contents/manifest.json"));
+        QVERIFY(!reason.contains("raw.githubusercontent.com"));
+        const auto lines = service.requestDiagnostics().join('\n');
+        QVERIFY(lines.contains("Request timeout host=api.github.com resource=/repos/example/plugin/contents/manifest.json"));
+        QVERIFY(!lines.contains(QStringLiteral("已隐藏")));
+        QVERIFY(!service.busy());
+    }
+    void extensionAuthenticatedAssetRedirectStripsSignIn_data() {
+        QTest::addColumn<QUrl>("destination");
+        QTest::addColumn<bool>("allowed");
+        QTest::newRow("signed-github-cdn") << QUrl("https://release-assets.githubusercontent.com/github-production-release-asset/123/package.fppplugin?token=fixture-signed-secret") << true;
+        QTest::newRow("untrusted-host") << QUrl("https://attacker.invalid/package.fppplugin") << false;
+        QTest::newRow("insecure-host") << QUrl("http://release-assets.githubusercontent.com/package.fppplugin") << false;
+    }
+    void extensionAuthenticatedAssetRedirectStripsSignIn() {
+        using namespace extensions;
+        QFETCH(QUrl, destination);
+        QFETCH(bool, allowed);
+        QTemporaryDir root;
+        FixtureNetwork network;
+        const auto manifest = fixtureThemeManifest();
+        const auto bytes = fixtureThemePackage(manifest);
+        auto module = fixtureModule();
+        module["id"] = manifest.value("id");
+        const auto repository = RepositorySource::parse("https://github.com/example/plugin");
+        credentials_->entries.insert(QString::fromLatin1(QCryptographicHash::hash(repository.location.toUtf8(), QCryptographicHash::Sha256).toHex()),
+                                     QStringLiteral("plugin-test-sign-in"));
+        const QJsonObject asset{{"id", 42}, {"name", "plugin.fppplugin"}, {"size", bytes.size()},
+            {"browser_download_url", "https://github.com/example/plugin/releases/download/v1.0.0/plugin.fppplugin"}};
+        const QJsonObject release{{"tag_name", "v1.0.0"}, {"assets", QJsonArray{asset}}};
+        network.responses = {QJsonDocument(release).toJson(), "", bytes};
+        network.statuses.insert(1, 302);
+        network.redirects.insert(1, destination);
+        ExtensionService service(root.path(), nullptr, &network);
+        QSignalSpy finished(&service, &ExtensionService::operationFinished);
+        service.installModule(RepositorySource::parse("https://github.com/example/market"), module);
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(finished.first().first().toBool(), allowed);
+        QCOMPARE(network.requests.size(), allowed ? 3 : 2);
+        QVERIFY(network.requests.at(0).hasRawHeader("Authorization"));
+        QVERIFY(network.requests.at(1).hasRawHeader("Authorization"));
+        if (allowed) {
+            QVERIFY(!network.requests.at(2).hasRawHeader("Authorization"));
+            QCOMPARE(installedPlugins(root.path()).size(), 1);
+        } else QVERIFY(installedPlugins(root.path()).isEmpty());
+        const auto lines = service.requestDiagnostics().join('\n');
+        QVERIFY(!lines.contains("plugin-test-sign-in"));
+        QVERIFY(!lines.contains("fixture-signed-secret"));
+    }
+    void extensionCanonicalApiRedirectKeepsPinnedResource_data() {
+        QTest::addColumn<QUrl>("destination");
+        QTest::addColumn<bool>("allowed");
+        QTest::addColumn<bool>("authenticated");
+        const auto base = QStringLiteral("https://api.github.com/repositories/123/contents/manifest.json?ref=");
+        QTest::newRow("canonical-api") << QUrl(base + QString(40, 'a')) << true << true;
+        QTest::newRow("different-commit") << QUrl(base + QString(40, 'b')) << false << true;
+        QTest::newRow("different-resource") << QUrl(QStringLiteral("https://api.github.com/repositories/123/contents/other.json?ref=") + QString(40, 'a')) << false << true;
+        QTest::newRow("anonymous-canonical-api") << QUrl(base + QString(40, 'a')) << true << false;
+        QTest::newRow("anonymous-different-commit") << QUrl(base + QString(40, 'b')) << false << false;
+        QTest::newRow("anonymous-different-resource") << QUrl(QStringLiteral("https://api.github.com/repositories/123/contents/other.json?ref=") + QString(40, 'a')) << false << false;
+        QTest::newRow("anonymous-external-host") << QUrl("https://attacker.invalid/manifest.json") << false << false;
+    }
+    void extensionCanonicalApiRedirectKeepsPinnedResource() {
+        using namespace extensions;
+        QFETCH(QUrl, destination);
+        QFETCH(bool, allowed);
+        QFETCH(bool, authenticated);
+        QTemporaryDir root;
+        FixtureNetwork network;
+        const auto manifest = fixtureThemeManifest();
+        auto module = fixtureModule();
+        module["id"] = manifest.value("id");
+        const auto repository = RepositorySource::parse("https://github.com/example/plugin");
+        if (authenticated)
+            credentials_->entries.insert(QString::fromLatin1(QCryptographicHash::hash(repository.location.toUtf8(), QCryptographicHash::Sha256).toHex()),
+                                         QStringLiteral("plugin-test-sign-in"));
+        network.responses = {R"({"tag_name":"v1.0.0","assets":[]})", "", QJsonDocument(manifest).toJson()};
+        network.statuses.insert(1, 301);
+        network.redirects.insert(1, destination);
+        ExtensionService service(root.path(), nullptr, &network);
+        QSignalSpy finished(&service, &ExtensionService::operationFinished);
+        service.installModule(RepositorySource::parse("https://github.com/example/market"), module);
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(finished.first().first().toBool(), allowed);
+        QCOMPARE(network.requests.size(), allowed ? 3 : 2);
+        if (allowed) {
+            QCOMPARE(network.requests.last().hasRawHeader("Authorization"), authenticated);
+            QCOMPARE(network.requests.last().url(), destination);
+            QCOMPARE(installedPlugins(root.path()).size(), 1);
+        } else QVERIFY(installedPlugins(root.path()).isEmpty());
+        QVERIFY(!service.requestDiagnostics().join('\n').contains("plugin-test-sign-in"));
+    }
+    void extensionRequestLogDialogContainsOnlyTextAndActions() {
+        FixtureNetwork network;
+        network.responses = {QJsonDocument(fixtureDescriptor()).toJson(), QJsonDocument(fixtureIndex(fixtureModule())).toJson()};
+        std::unique_ptr<QWidget> browser(createExtensionPage(nullptr, {}, &network));
+        browser->show();
+        auto* transport = browser->findChild<extensions::ExtensionService*>();
+        QVERIFY(transport);
+        QSignalSpy finished(transport, &extensions::ExtensionService::operationFinished);
+        transport->loadSource(extensions::RepositorySource::parse("https://fixture.invalid/repo.json"));
+        QTRY_COMPARE(finished.size(), 1);
+        QVERIFY(finished.first().first().toBool());
+        auto* button = browser->findChild<QToolButton*>("extensionRequestLogs");
+        QVERIFY(button);
+        button->click();
+        auto* dialog = browser->findChild<QDialog*>("extensionRequestLog");
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->isVisible());
+        QTRY_VERIFY(dialog->property("ffmpegpp.originalWidth").toInt() > 0);
+        QTRY_COMPARE(dialog->width(), qMin(qRound(dialog->property("ffmpegpp.originalWidth").toInt() * 1.5),
+                                         dialog->screen()->availableGeometry().width() - 32));
+        auto* text = dialog->findChild<QPlainTextEdit*>("extensionRequestLogText");
+        checkCaptionGeometry(dialog, 26);
+        auto* buttons = dialog->findChild<QDialogButtonBox*>();
+        QVERIFY(text && text->isReadOnly() && buttons);
+        QCOMPARE(buttons->buttons().size(), 2);
+        QCOMPARE(buttons->button(QDialogButtonBox::Close)->text().remove('&'), QStringLiteral("关闭"));
+        QCOMPARE(dialog->findChildren<QLabel*>(QString(), Qt::FindDirectChildrenOnly).size(), 0);
+        QVERIFY(!text->toPlainText().isEmpty());
+        dialog->findChild<QPushButton*>("extensionCopyRequestLogs")->click();
+        QCOMPARE(QApplication::clipboard()->text(), text->toPlainText());
+        capture(*dialog, "source-request-log-simple");
+        buttons->button(QDialogButtonBox::Close)->click();
     }
     void sourceContextSubmenuKeepsParentOpen() {
         QSettings().setValue("plugins/enabled", true);
@@ -1186,7 +1570,10 @@ private slots:
         const auto result = finished.takeFirst();
         QVERIFY2(result.first().toBool(), qPrintable(result.at(1).toString()));
         QCOMPARE(network.urls.size(), 3);
-        QVERIFY(network.urls.at(1).endsWith(QString(40, 'a') + "/manifest.json"));
+        const auto pinned = QUrl(network.urls.at(1));
+        QCOMPARE(pinned.host(), QStringLiteral("api.github.com"));
+        QVERIFY(pinned.path().endsWith("/contents/manifest.json"));
+        QCOMPARE(QUrlQuery(pinned).queryItemValue("ref"), QString(40, 'a'));
         const auto installed = installedPlugins(root.path());
         QCOMPARE(installed.size(), 1);
         QVERIFY(!installed.first().enabled);

@@ -71,6 +71,7 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QTextCursor>
 #include <QUuid>
 #include <QVBoxLayout>
 #include <QtEndian>
@@ -864,8 +865,23 @@ struct ExtensionService::State {
     qint64 pinnedTotal = 0;
     QMap<QString, QString> repositoryIdentities;
     QStringList diagnostics;
+    QString requestHost;
+    QString requestPath;
+    QString fallbackReason;
+    QString diagnosticPath(const QUrl& url) const {
+        // Long pinned commits can make an otherwise safe resource path look
+        // like a serialized payload to the shared log scrubber.
+        auto path = url.path().left(300);
+        if (!token.isEmpty()) path.replace(token, QStringLiteral("<redacted>"));
+        path.replace(QRegularExpression(QStringLiteral(R"(/([0-9a-f]{40}|[0-9a-f]{64})(?=/|$))")),
+                     QStringLiteral("/<commit>"));
+        const auto safe = sanitizedLogMessage(path);
+        return safe.startsWith('[') ? QStringLiteral("<redacted-path>") : safe;
+    }
     void logRequest(const QString& message, bool error = false) {
-        const auto safe = sanitizedLogMessage(message);
+        auto redacted = message;
+        if (!token.isEmpty()) redacted.replace(token, QStringLiteral("<redacted>"));
+        const auto safe = sanitizedLogMessage(redacted);
         const auto line = QDateTime::currentDateTime().toString(Qt::ISODateWithMs) + QStringLiteral(" · ") + safe;
         diagnostics << line;
         while (diagnostics.size() > 200) diagnostics.removeFirst();
@@ -884,6 +900,7 @@ struct ExtensionService::State {
         case QNetworkReply::ProxyTimeoutError: return QStringLiteral("Proxy timed out");
         case QNetworkReply::ProxyAuthenticationRequiredError: return QStringLiteral("Proxy authentication required");
         case QNetworkReply::AuthenticationRequiredError: return QStringLiteral("Server authentication required");
+        case QNetworkReply::ContentNotFoundError: return QStringLiteral("Resource not found");
         case QNetworkReply::RemoteHostClosedError: return QStringLiteral("Remote host closed connection");
         case QNetworkReply::OperationCanceledError: return QStringLiteral("Request cancelled");
         case QNetworkReply::NoError: return QStringLiteral("None");
@@ -898,7 +915,12 @@ struct ExtensionService::State {
         if (!network) manager->setProxyFactory(new SystemProxyFactory);
 #endif
         timer.setSingleShot(true);
-        QObject::connect(&timer, &QTimer::timeout, owner, [this] { logRequest(QStringLiteral("Request timeout after %1 ms").arg(limits.requestTimeoutMs), true); finish(false, QStringLiteral("插件源请求超时，请检查代理、DNS 和防火墙。可在请求日志查看详情。")); });
+        QObject::connect(&timer, &QTimer::timeout, owner, [this] {
+            logRequest(QStringLiteral("Request timeout host=%1 resource=%2 after_ms=%3")
+                .arg(requestHost, requestPath).arg(limits.requestTimeoutMs), true);
+            finish(false, QStringLiteral("请求 %1 %2 超时（%3 毫秒）。请检查该域名的代理、DNS 和防火墙。 / Request timed out.")
+                .arg(requestHost, requestPath).arg(limits.requestTimeoutMs));
+        });
     }
     ~State() { stopReply(); token.fill(QChar::Null); }
     void stopReply() {
@@ -907,20 +929,23 @@ struct ExtensionService::State {
     }
     bool begin() {
         if (active) { emit owner->operationFinished(false, QStringLiteral("已有扩展操作正在进行，请先取消。")); return false; }
+        fallbackReason.clear(); requestHost.clear(); requestPath.clear();
         active = true; const auto gen = ++generation; emit owner->busyChanged(true); return active && gen == generation;
     }
     void finish(bool ok, const QString& text) {
         if (!active) return;
-        logRequest((ok ? QStringLiteral("Operation completed · ") : QStringLiteral("Operation failed · ")) + text, !ok);
+        const auto details = !ok && !fallbackReason.isEmpty() ? fallbackReason + '\n' + text : text;
+        logRequest((ok ? QStringLiteral("Operation completed · ") : QStringLiteral("Operation failed · ")) + details, !ok);
         active = false; ++generation; stopReply(); token.fill(QChar::Null); token.clear();
         downloaded.clear(); pinned = {}; pendingPaths.clear(); checksums.clear(); assets.clear();
-        emit owner->busyChanged(false); emit owner->operationFinished(ok, text);
+        emit owner->busyChanged(false); emit owner->operationFinished(ok, details);
     }
     void request(const QUrl& initial, qint64 maximum, const QString& credential, const QByteArray& accept, std::function<void(Response)> callback, int redirects = 0, std::shared_ptr<QElapsedTimer> elapsed = {}) {
         require(active, QStringLiteral("扩展请求已取消。"));
         https(initial.toString(QUrl::FullyEncoded)); validToken(credential);
         require(credential.isEmpty() || initial.host() == QStringLiteral("api.github.com"), QStringLiteral("凭据只允许发送给 GitHub API。"));
         require(manager, QStringLiteral("网络服务已关闭。"));
+        requestHost = initial.host(); requestPath = diagnosticPath(initial);
         if (redirects == 0) logRequest(networkRuntimeSummary());
         if (!elapsed) { elapsed = std::make_shared<QElapsedTimer>(); elapsed->start(); }
         const auto left = limits.requestTimeoutMs - elapsed->elapsed(); require(left > 0, QStringLiteral("插件源请求超时。"));
@@ -935,7 +960,7 @@ struct ExtensionService::State {
         }
 #endif
         logRequest(QStringLiteral("GET host=%1 resource=%2 auth=%3 proxy_candidates=%4 timeout_ms=%5 redirect=%6")
-            .arg(initial.host(), initial.path().left(300), credential.isEmpty() ? QStringLiteral("none") : QStringLiteral("present"),
+            .arg(initial.host(), diagnosticPath(initial), credential.isEmpty() ? QStringLiteral("none") : QStringLiteral("present"),
                 proxyRoutes.isEmpty() ? QStringLiteral("system-default") : proxyRoutes.join(QStringLiteral(" / "))).arg(left).arg(redirects));
         QNetworkRequest req(initial);
         req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
@@ -979,7 +1004,7 @@ struct ExtensionService::State {
                 const auto target = current->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl();
                 const auto networkError = current->error();
                 auto detail = QStringLiteral("Response host=%1 resource=%2 HTTP=%3 network=%4 elapsed_ms=%5 bytes=%6")
-                    .arg(initial.host(), initial.path().left(300)).arg(status).arg(connectionError(networkError)).arg(elapsed->elapsed()).arg(bytes->size());
+                    .arg(initial.host(), diagnosticPath(initial)).arg(status).arg(connectionError(networkError)).arg(elapsed->elapsed()).arg(bytes->size());
                 for (const auto* header : {"X-RateLimit-Remaining", "X-RateLimit-Reset", "Retry-After"}) {
                     bool numeric = false;
                     const auto value = current->rawHeader(header).toLongLong(&numeric);
@@ -991,8 +1016,29 @@ struct ExtensionService::State {
                 bool declared = false; const auto length = current->header(QNetworkRequest::ContentLengthHeader).toLongLong(&declared);
                 QObject::disconnect(current, nullptr, owner, nullptr); timer.stop(); reply.clear(); current->deleteLater();
                 if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
-                    require(credential.isEmpty() && redirects < 3 && !target.isEmpty(), QStringLiteral("拒绝凭据重定向或过多重定向。"));
-                    request(initial.resolved(target), maximum, {}, accept, std::move(callback), redirects + 1, elapsed); return;
+                    const auto next = initial.resolved(target);
+                    const auto assetPrefix = QStringLiteral("/repos/") + QUrl(packageSource.location).path().mid(1) + QStringLiteral("/releases/assets/");
+                    const auto originalResource = QRegularExpression(QStringLiteral(R"(^/(?:repos/[^/]+/[^/]+|repositories/[1-9][0-9]*)(/.*)$)")).match(initial.path());
+                    const auto canonicalResource = QRegularExpression(QStringLiteral(R"(^/repositories/[1-9][0-9]*(/.*)$)")).match(next.path());
+                    const bool canonicalApi = initial.host() == QStringLiteral("api.github.com") && next.host() == initial.host() &&
+                        next.scheme() == QStringLiteral("https") && originalResource.hasMatch() && canonicalResource.hasMatch() &&
+                        originalResource.captured(1) == canonicalResource.captured(1) && initial.query() == next.query();
+                    // Contents reads must retain the selected file and fixed
+                    // ref even when the repository is publicly readable.
+                    const bool contentsApi = initial.host() == QStringLiteral("api.github.com") &&
+                        originalResource.hasMatch() && originalResource.captured(1).startsWith(QStringLiteral("/contents/"));
+                    const bool numericAsset = QRegularExpression(QStringLiteral(R"(^/repositories/[1-9][0-9]*/releases/assets/[1-9][0-9]*$)")).match(initial.path()).hasMatch();
+                    const bool signedAsset = initial.host() == QStringLiteral("api.github.com") &&
+                        (initial.path().startsWith(assetPrefix) || numericAsset) && accept == "application/octet-stream" &&
+                        QStringList{QStringLiteral("release-assets.githubusercontent.com"), QStringLiteral("objects.githubusercontent.com"),
+                                    QStringLiteral("github-releases.githubusercontent.com")}.contains(next.host());
+                    require((credential.isEmpty() || signedAsset || canonicalApi) && redirects < 3 && !target.isEmpty(), QStringLiteral("拒绝跨资源认证重定向或过多重定向。"));
+                    require(!contentsApi || canonicalApi, QStringLiteral("拒绝改变固定提交或文件路径的 Contents API 重定向。"));
+                    // GitHub's asset API returns a signed CDN URL. Authorization
+                    // belongs to the API request and must never reach the CDN.
+                    // Renamed repositories may first normalize to their numeric
+                    // API ID. Only the same resource and ref may retain sign-in.
+                    request(next, maximum, canonicalApi ? credential : QString{}, accept, std::move(callback), redirects + 1, elapsed); return;
                 }
                 if (!status && networkError != QNetworkReply::NoError && !QSslSocket::supportsSsl())
                     fail(missingTlsRuntimeMessage());
@@ -1126,15 +1172,19 @@ struct ExtensionService::State {
         module = chosen;
         packageSource = RepositorySource::parse(str(m["source"]["repo"], 2048).chopped(4), str(m["source"]["commit"], 64));
         if (!stage(Stage::Connecting)) return;
-        prepareToken(packageSource, [this] { if (stage(Stage::Release)) release(0); });
+        prepareToken(packageSource, [this] {
+            logRequest(QStringLiteral("Plugin repository=%1 sign-in=%2. Marketplace sign-in is scoped to its own repository.")
+                .arg(QUrl(packageSource.location).path().mid(1), token.isEmpty() ? QStringLiteral("not-configured") : QStringLiteral("configured")));
+            if (stage(Stage::Release)) release(0);
+        });
     }
     void release(int attempt) {
         const auto version = module.value(QStringLiteral("version")).toString();
         if (attempt >= 2) {
             request(releaseUrl(QStringLiteral("/releases?per_page=100")), limits.jsonBytes, token, "application/vnd.github+json", [this, version](Response r) {
-                if (r.status == 404) { pinnedSource(); return; } ok(r); const auto list = parse(r.bytes, limits.jsonBytes); array(list, 100);
+                if (r.status == 404) { pinnedSource(QStringLiteral("插件仓库的版本发布不可访问，可能不存在或需要单独认证。")); return; } ok(r); const auto list = parse(r.bytes, limits.jsonBytes); array(list, 100);
                 for (const auto& tag : {QStringLiteral("v") + version, version}) for (const auto& item : list) if (item.is_object() && item.value("draft", false) == false && item.value("tag_name", std::string{}) == tag.toStdString()) { selectAsset(item); return; }
-                pinnedSource();
+                pinnedSource(QStringLiteral("插件仓库没有版本 %1 的可用发布。").arg(version));
             }); return;
         }
         const auto tag = (attempt == 0 ? QStringLiteral("v") : QString{}) + version;
@@ -1161,7 +1211,7 @@ struct ExtensionService::State {
             packages << a;
             if (QStringList{id + QStringLiteral(".fppplugin"), id + '-' + version + QStringLiteral(".fppplugin"), id + QStringLiteral("-v") + version + QStringLiteral(".fppplugin")}.contains(a.name)) named << a;
         }
-        if (packages.isEmpty()) { pinnedSource(); return; }
+        if (packages.isEmpty()) { pinnedSource(QStringLiteral("版本发布没有 .fppplugin 安装包。")); return; }
         require(packages.size() == 1 || named.size() == 1, QStringLiteral("release 含多个不明确的插件包，请作者使用插件 ID 命名。"));
         packageAsset = packages.size() == 1 ? packages.front() : named.front();
         require(packageAsset.size <= limits.packageBytes, QStringLiteral("插件包超过 16 MiB 限制。"));
@@ -1209,12 +1259,19 @@ struct ExtensionService::State {
     }
     QUrl pinnedUrl(const QString& name) const {
         const auto prefix = module.value(QStringLiteral("source")).toObject().value(QStringLiteral("path")).toString();
-        return packageSource.documentUrl((prefix == QStringLiteral(".") ? QString{} : prefix + '/') + name, !token.isEmpty());
+        // The catalog and release metadata already use the API. Keep using
+        // that reachable endpoint instead of switching to raw.githubusercontent.com.
+        // This also works anonymously and keeps the exact indexed commit.
+        return packageSource.documentUrl((prefix == QStringLiteral(".") ? QString{} : prefix + '/') + name, true);
     }
-    void pinnedSource() {
+    void pinnedSource(const QString& reason) {
+        fallbackReason = reason;
+        logRequest(reason + QStringLiteral(" 尝试通过 GitHub Contents API 读取锁定提交的安装文件。"));
+        logRequest(QStringLiteral("Pinned source ref=%1 transport=GitHub-Contents-API").arg(packageSource.ref.left(12)));
         if (!stage(Stage::Manifest)) return;
         request(pinnedUrl(QStringLiteral("manifest.json")), manifestLimit, token, "application/vnd.github.raw+json", [this](Response r) {
-            require(r.status != 404, QStringLiteral("此项只有源码，缺少可安装的 .fppplugin release 或锁定提交的 manifest。请作者提供安装包。")); ok(r);
+            require(r.status != 404, QStringLiteral("锁定提交 %1 的 manifest.json 不存在或不可访问。请作者提供对应版本的 .fppplugin，或检查插件仓库的单独认证和读取权限。 / No accessible installable package or pinned manifest.")
+                .arg(packageSource.ref.left(12))); ok(r);
             const auto m = parse(r.bytes, manifestLimit); validation::manifest(m, plugins::hostVersion); expectedIdentity(m, module);
             pinned.manifest = objectQt(m); pinned.requestedPermissions = grants(m); pinned.files.insert(QStringLiteral("manifest.json"), r.bytes); pinnedTotal = r.bytes.size();
             if (m.contains("module")) pendingPaths << str(m["module"], 240);

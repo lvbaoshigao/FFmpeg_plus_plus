@@ -442,7 +442,12 @@ void EditorWorkspace::setPluginCatalog(const logic::PluginCatalog& catalog) {
         if (!doc.isObject()) continue;
         const auto name = plugin.definition.find("name");
         const auto label = name != plugin.definition.end() && name->is_string() ? qs(name->get_ref<const std::string&>()) : qs(plugin.nodeId);
-        entries.push_back({key,"plugin",label,qs(plugin.nodeId),QStringLiteral("当前启用插件节点"),"plugin",doc.toVariant().toMap(),{}});
+        const auto availability = plugin.definition.contains("host_action")
+            ? (applicationLanguage() == "en" ? QStringLiteral("Enabled plugin host node") : QStringLiteral("当前启用插件宿主节点"))
+            : (applicationLanguage() == "en"
+                ? QStringLiteral("Editable and saveable. WASM execution is unavailable in the Qt task queue.")
+                : QStringLiteral("可编辑和保存，当前 Qt 任务队列尚不支持执行 WASM 节点。"));
+        entries.push_back({key,"plugin",label,qs(plugin.nodeId),availability,"plugin",doc.toVariant().toMap(),{}});
     }
     library_->setPluginEntries(entries);
     for(const auto& node:commands_.graph().nodes) {

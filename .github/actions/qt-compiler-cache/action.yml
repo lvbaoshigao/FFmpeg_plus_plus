@@ -1,0 +1,39 @@
+name: Qt compiler cache
+description: Reuse bounded C and C++ compilation results across desktop workflows
+inputs:
+  scope:
+    description: Runner image, Qt version and architecture, build configuration and plugin mode
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Identify compiler cache
+      id: identity
+      shell: bash
+      env:
+        CACHE_SCOPE: ${{ inputs.scope }}
+      run: python3 build/qt_compiler_cache.py "$CACHE_SCOPE"
+    - name: Install sccache
+      id: sccache
+      continue-on-error: true
+      uses: Mozilla-Actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      with:
+        version: v0.23.0
+    - name: Restore compilation results
+      if: steps.sccache.outcome == 'success'
+      continue-on-error: true
+      uses: actions/cache@v5
+      with:
+        path: ${{ runner.temp }}/ffpp-sccache
+        key: ${{ steps.identity.outputs.prefix }}${{ steps.identity.outputs.revision }}
+        restore-keys: ${{ steps.identity.outputs.prefix }}
+    - name: Enable CMake compiler launchers
+      if: steps.sccache.outcome == 'success'
+      shell: bash
+      run: |
+        if sccache --zero-stats; then
+          echo 'CMAKE_C_COMPILER_LAUNCHER=sccache' >> "$GITHUB_ENV"
+          echo 'CMAKE_CXX_COMPILER_LAUNCHER=sccache' >> "$GITHUB_ENV"
+        else
+          echo '::warning::Compiler cache unavailable, using the native compiler.'
+        fi

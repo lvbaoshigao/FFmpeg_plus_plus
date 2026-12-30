@@ -28,6 +28,12 @@ if [ "$TARGET" = windows ]; then
     test -f "$compiler" || { echo "Missing MSVC compiler: $compiler" >&2; exit 1; }
     export PATH="$(dirname "$(cygpath -u "$compiler")"):$PATH"
     set -- "$@" "-DCMAKE_C_COMPILER=$compiler" "-DCMAKE_CXX_COMPILER=$compiler"
+    if [ "${CMAKE_CXX_COMPILER_LAUNCHER:-}" = sccache ]; then
+      # Use per-object debug information for cacheable MSVC Debug builds.
+      # Release remains free of debug information. Requires CMake 3.25+ in CI.
+      set -- "$@" -DCMAKE_POLICY_DEFAULT_CMP0141=NEW \
+        '-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>'
+    fi
   fi
 fi
 CONFIG="${FFMPEGPP_BUILD_TYPE:-Release}"

@@ -2,6 +2,7 @@
 #include "manifest_validation.h"
 #include <QCoreApplication>
 #include <QTemporaryDir>
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -245,8 +246,66 @@ void themeContributions() {
         x.manifest()["required_capabilities"] = {"theme_wallpaper.v1"};
     }, "capability_unavailable");
 }
+void hostToolContracts() {
+    const auto crop = Json::parse(R"({"id":"crop","name":"Crop","fun":"Reuse the host crop editor","IsLogic":true,
+        "IO":{"inputs":1,"outputs":1},"input_types":["video"],"output_type":"video","schema_version":1,
+        "host_action":"video.crop","editor":"visual_crop","fields":[
+        {"key":"crop_x","label":"X","type":"integer","min":0,"max":16384,"default":0},
+        {"key":"crop_y","label":"Y","type":"integer","min":0,"max":16384,"default":0},
+        {"key":"crop_w","label":"Width","type":"integer","min":1,"max":16384,"default":640},
+        {"key":"crop_h","label":"Height","type":"integer","min":1,"max":16384,"default":360}]})");
+    const auto flip = Json::parse(R"({"id":"flip","name":"Flip","fun":"Flip video","IsLogic":true,
+        "IO":{"inputs":1,"outputs":1},"input_types":["video"],"output_type":"video","schema_version":1,
+        "host_action":"video.flip","fields":[{"key":"axis","label":"Axis","type":"select",
+        "options":["horizontal","vertical"],"default":"horizontal"}]})");
+    Fixture fixture;
+    fixture.manifest().erase("module");
+    fixture.record()["version"].erase("module_sha256");
+    fixture.manifest()["required_capabilities"] = {"host_nodes.v1", "settings.v1"};
+    fixture.manifest()["Node_info"] = {crop, flip};
+    fixture.manifest()["settings"] = {{"schema_version", 1}, {"fields", flip.at("fields")}};
+    fixture.record()["settings"] = {{"axis", "vertical"}};
+    fixture.save();
+    plugins::CatalogService catalog;
+    const auto result = catalog.refresh(nullptr, fixture.options());
+    check(result.diagnostics.empty() && result.entries.size() == 2,
+          "crop and flip host tools publish without a WASM runtime");
+    const auto mirrored = std::find_if(result.entries.begin(), result.entries.end(), [](const auto& entry) {
+        return entry.nodeId == "flip";
+    });
+    check(mirrored != result.entries.end() && mirrored->definition.at("fields")[0].at("default") == "vertical",
+          "validated plugin settings seed host tool fields");
+    fixture.record()["disabled_nodes"] = {"crop"};
+    fixture.save();
+    const auto disabled = catalog.refresh(nullptr, fixture.options());
+    check(disabled.diagnostics.empty() && disabled.entries.size() == 1 && disabled.entries[0].nodeId == "flip",
+          "disabling a host tool revokes its editor declaration");
+    negative("a WASM module cannot mix declarative host actions", [&](Fixture& value) {
+        value.manifest()["required_capabilities"] = {"host_nodes.v1"};
+        value.manifest()["Node_info"] = {crop};
+    }, "invalid_manifest");
+    negative("unknown host tools cannot silently become crop", [&](Fixture& value) {
+        value.manifest().erase("module");
+        value.record()["version"].erase("module_sha256");
+        auto unknown = crop;
+        unknown["host_action"] = "video.rotate";
+        value.manifest()["required_capabilities"] = {"host_nodes.v1"};
+        value.manifest()["Node_info"] = {unknown};
+    }, "invalid_manifest");
+    negative("unknown host editor is rejected", [&](Fixture& value) {
+        auto unknown = crop;
+        unknown.erase("host_action");
+        unknown["editor"] = "arbitrary_window";
+        value.manifest()["required_capabilities"] = {"host_nodes.v1"};
+        value.manifest()["Node_info"] = {unknown};
+    }, "invalid_manifest");
+    negative("backend analysis support does not claim a Qt execution adapter", [](Fixture& value) {
+        value.manifest()["required_capabilities"] = {"media_analysis.v1"};
+    }, "capability_unavailable");
+}
 void controlled() {
     themeContributions();
+    hostToolContracts();
     Fixture f;
     ScriptBackend b(f.manifest());
     plugins::CatalogService service;

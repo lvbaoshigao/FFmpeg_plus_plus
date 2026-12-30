@@ -811,7 +811,7 @@ QMenuBar#window_bar QToolButton[routeTab="true"]:checked { color: @focus; backgr
 QMenuBar#window_bar QToolButton:focus { border-color: @focus; }
 QMenuBar#window_bar QToolButton#window_close:hover { background: #c42b35; }
 QMenuBar#window_bar QToolButton#window_close:pressed { background: #a81e2b; }
-QMenuBar#window_bar[compactCaption="true"] { padding: 0; margin: 0; font-size: 11px; }
+QMenuBar#window_bar[compactCaption="true"] { padding: 0; margin: 0; font-size: 13px; }
 QMenuBar#window_bar[compactCaption="true"] QToolButton { margin: 0; padding: 0; min-height: 0; border: none; border-radius: 0; }
 QLineEdit#settings_search, QMenuBar#window_bar QLineEdit#extensionSearchField { min-height: 0; padding: 2px 12px; border-radius: 14px; }
 QFrame#window_controls_divider { background: @outline; border: 0; }

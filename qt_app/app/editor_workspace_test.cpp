@@ -6,6 +6,8 @@
 #include "general_settings.h"
 #include "shell_shortcuts.h"
 #include "project_media.h"
+#include "task_queue.h"
+#include "plugins/manifest_validation.h"
 #include <QFileDialog>
 #include <QJsonDocument>
 #include "canvas_view.h"
@@ -49,6 +51,7 @@
 #include <QStandardPaths>
 #include <QMimeData>
 #include <QtTest>
+#include <algorithm>
 #include <cmath>
 #include <memory>
 using namespace ffmpegpp;
@@ -737,6 +740,84 @@ private slots:
         QVERIFY(!panel->previewTitle()->text().isEmpty());QVERIFY(e->commands()->graph().toJson()==before);QCOMPARE(panel->useCount(key),use);
         const auto center=e->canvas()->visibleWorldRect().center();QTest::mouseDClick(panel->entryList()->viewport(),Qt::LeftButton,Qt::NoModifier,pos);
         QCOMPARE(e->commands()->graph().nodes.size(),size_t(3));QCOMPARE(e->commands()->graph().nodes.back().x,center.x());QCOMPARE(e->commands()->graph().nodes.back().y,center.y());QCOMPARE(panel->useCount(key),use+1);
+    }
+    void pluginVisualCropUsesHostWindowAndCommitsOneUndoableEdit() {
+        using Json = model::Json;
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        const auto path = files.filePath("source.png");
+        QImage image(960, 540, QImage::Format_RGB32);
+        image.fill(QColor("#467d9e"));
+        QVERIFY(image.save(path));
+        QFile declaration(QFINDTESTDATA("../../plugin_sdk/examples/studio-tools/manifest.json"));
+        QVERIFY(declaration.open(QIODevice::ReadOnly));
+        const auto manifest = Json::parse(declaration.readAll().toStdString());
+        auto definition = manifest.at("Node_info")[0];
+        definition["version"] = definition["plugin_version"] = "1.0.0";
+        const auto pluginId = manifest.at("id").get<std::string>();
+        const auto values = Json{{"crop_x", 100}, {"crop_y", 50}, {"crop_w", 400}, {"crop_h", 200}};
+        const Json envelope{{"_plugin", {{"id", pluginId}, {"node", "frame"}, {"version", "1.0.0"},
+            {"schema_version", 1}, {"snapshot", definition}}}, {"values", values}};
+        app::EditorWorkspace editor;
+        editor.resize(1180, 760);
+        editor.setPluginCatalog({{pluginId, "frame", definition}});
+        QVERIFY(editor.commands()->edit([&](auto& graph) {
+            graph.nodes.front().params = {{"source_path", path.toStdString()}, {"file_media_type", "video"},
+                {"source_metadata", {{"width", 960}, {"height", 540}}}};
+        }));
+        const auto parameters = QJsonDocument::fromJson(QByteArray::fromStdString(envelope.dump())).toVariant().toMap();
+        QVERIFY(editor.createNode("plugin", parameters, {400, 200}));
+        editor.show();
+        auto* panel = editor.properties();
+        const auto nodeId = editor.commands()->selection().values().first().toStdString();
+        const auto currentValues = [&] {
+            const auto& nodes = editor.commands()->graph().nodes;
+            return std::find_if(nodes.begin(), nodes.end(), [&](const auto& node) { return node.id == nodeId; })->params.at("values");
+        };
+        const auto exercise = [&](bool accept) {
+            bool opened = false;
+            QTimer poll, timeout;
+            poll.setInterval(20);
+            timeout.setSingleShot(true);
+            connect(&poll, &QTimer::timeout, &editor, [&] {
+                auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if (!dialog || dialog->objectName() != "visual_crop") return;
+                auto* apply = dialog->findChild<QPushButton*>("crop_apply");
+                auto* buttons = dialog->findChild<QDialogButtonBox*>();
+                if (!apply || !apply->isEnabled() || !buttons) return;
+                for (auto* button : buttons->buttons()) if (buttons->buttonRole(button) == QDialogButtonBox::ResetRole) button->click();
+                opened = true;
+                poll.stop();
+                const auto artifacts = qEnvironmentVariable("FFMPEGPP_PLUGIN_AUDIT_ARTIFACTS");
+                if (!artifacts.isEmpty()) {
+                    QDir().mkpath(artifacts);
+                    dialog->grab().save(QDir(artifacts).filePath(accept ? "plugin-crop-apply.png" : "plugin-crop-cancel.png"));
+                }
+                if (accept) apply->click();
+                else dialog->reject();
+            });
+            connect(&timeout, &QTimer::timeout, &editor, [] {
+                if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) dialog->reject();
+            });
+            auto* button = panel->findChild<QPushButton*>("crop_select");
+            if (!button) return false;
+            poll.start(); timeout.start(10000);
+            QTest::mouseClick(button, Qt::LeftButton);
+            timeout.stop(); poll.stop();
+            return opened;
+        };
+        const auto before = editor.commands()->graph().toJson();
+        const auto undoCount = editor.commands()->undoCount();
+        QVERIFY(exercise(false));
+        QCOMPARE(editor.commands()->graph().toJson(), before);
+        QCOMPARE(editor.commands()->undoCount(), undoCount);
+        QVERIFY(exercise(true));
+        QCOMPARE(currentValues(), (Json{{"crop_x", 0}, {"crop_y", 0}, {"crop_w", 960}, {"crop_h", 540}}));
+        QCOMPARE(editor.commands()->undoCount(), undoCount + 1);
+        QVERIFY(editor.commands()->undo());
+        QCOMPARE(currentValues(), values);
+        editor.setPluginCatalog({});
+        QVERIFY(!panel->findChild<QPushButton*>("crop_select"));
     }
     void allGatesBlocksAndControlConnections(){
         app::MainWindow w;auto* e=w.editor();auto* stack=e->commands();
@@ -1538,6 +1619,7 @@ private slots:
         editor.setPluginCatalog(catalog);
         editor.library()->setCategory("plugin");
         QCOMPARE(editor.library()->visibleEntryKeys(), QStringList{key});
+        QVERIFY(editor.library()->entryList()->item(0)->toolTip().contains("WASM"));
         QVERIFY(editor.library()->requestCreate(key, {350, 200}));
         const auto& node = stack->graph().nodes.back();
         const auto id = QString::fromStdString(node.id);
@@ -1587,6 +1669,34 @@ private slots:
         done.clear();e->refreshPlugins(root,true);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,30000);QVERIFY(done.takeFirst().at(0).toBool());
         w.setPluginsEnabled(false);QVERIFY(e->library()->visibleEntryKeys().isEmpty());QVERIFY(!e->properties()->findChild<QLineEdit*>("field_values/decibels"));
         QVERIFY(!e->connectPorts({"start","data_out",true,false,0},{id,"data_in",false,false,0}));
+    }
+    void wasmQueueReportsMissingAdapterWithoutChangingGraph() {
+        if (qEnvironmentVariable("PLUGIN_CATALOG_REAL_ON") != "1") QSKIP("Requires the compiled SDK fixture");
+        const auto root = qEnvironmentVariable("FFMPEGPP_PLUGIN_TEST_ROOT");
+        QFile file(QDir(root).filePath("registry.json"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto registry = model::Json::parse(file.readAll().toStdString());
+        const auto manifest = registry.at("plugins")[0].at("version").at("manifest");
+        auto definition = plugins::detail::node(manifest.at("Node_info")[0]);
+        const auto version = manifest.at("Basic_info").at("Version");
+        definition["version"] = definition["plugin_version"] = version;
+        model::Json values = model::Json::object();
+        for (const auto& field : definition.at("fields")) values[field.at("key").get<std::string>()] = field.at("default");
+        const model::Json envelope{{"_plugin", {{"id", manifest.at("id")}, {"node", definition.at("id")},
+            {"version", version}, {"schema_version", 1}, {"snapshot", definition}}}, {"values", values}};
+        model::PipelineGraph graph;
+        graph.nodes.emplace_back("source", model::PipelineStepType::start, model::Json{{"file_media_type", "audio"}});
+        graph.nodes.emplace_back("wasm", model::PipelineStepType::plugin, envelope);
+        graph.nodes.emplace_back("sink", model::PipelineStepType::output);
+        graph.connections = {{"a", "source", "wasm"}, {"b", "wasm", "sink"}};
+        QSettings().setValue("plugins/root", root);
+        QVERIFY(app::setPluginsEnabledPreference(true));
+        const auto before = graph.toJson();
+        const auto result = app::compileTaskGraph(graph, QDir(root).filePath("input.wav"), {});
+        QVERIFY(!result.ok());
+        QVERIFY2(result.errors.join(' ').contains("WASM"), qPrintable(result.errors.join(' ')));
+        QVERIFY(result.errors.join(' ').contains(QStringLiteral("编辑和保存")));
+        QCOMPARE(graph.toJson(), before);
     }
     void taskValidationUsesGraphRulesWithoutEditing() {
         app::MainWindow w;auto* e=w.editor();auto* stack=e->commands();

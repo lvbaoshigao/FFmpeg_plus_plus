@@ -8,11 +8,13 @@
 #include <QHBoxLayout>
 #include <QMainWindow>
 #include <QDialog>
+#include <QDockWidget>
 #include <QLayout>
 #include <QPointer>
 #include <QTimer>
 #include <QKeyEvent>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -153,6 +155,7 @@ QToolButton* control(QWidget* parent, const QString& id, const QString& label, t
 } // namespace
 
 WindowBar::WindowBar(QWidget* owner, Mode mode) : QMenuBar(owner) {
+    owner->setProperty("ffmpegpp.auxiliaryWindow", mode != Mode::Workspace);
     owner->setWindowFlag(Qt::FramelessWindowHint);
     owner->setAttribute(Qt::WA_TranslucentBackground);
     setNativeMenuBar(false);
@@ -198,9 +201,9 @@ WindowBar::WindowBar(QWidget* owner, Mode mode) : QMenuBar(owner) {
         minimize->hide();
         maximize_->hide();
         close->setFixedSize(32, captionHeight);
-        close->setIconSize({12, 12});
+        close->setIconSize({14, 14});
         auto compactFont = font();
-        compactFont.setPixelSize(11);
+        compactFont.setPixelSize(13);
         setFont(compactFont);
     }
     row->addWidget(close);
@@ -429,40 +432,88 @@ class DialogDecorations final : public QObject {
 public:
     using QObject::QObject;
     bool eventFilter(QObject* watched, QEvent* event) override {
-        if (event->type() == QEvent::Polish) {
-            auto* dialog = qobject_cast<QDialog*>(watched);
-            if (dialog && dialog->isWindow() && dialog->layout() && !dialog->layout()->menuBar() &&
-                !dialog->property("ffmpegpp.decorated").toBool()) {
-                dialog->setProperty("ffmpegpp.decorated", true);
-                new WindowBar(dialog, WindowBar::Mode::Dialog);
+        if (event->type() != QEvent::Polish && event->type() != QEvent::Show && event->type() != QEvent::Resize)
+            return false;
+        auto* window = auxiliaryWindow(watched);
+        if (!window || !window->layout()) return false;
+        if (event->type() == QEvent::Resize) {
+            if (!window->property("ffmpegpp.widened").toBool() || !window->property("ffmpegpp.fixedWidth").toBool())
+                return false;
+            const int available = window->screen()->availableGeometry().width() - 32;
+            if (window->width() == qMin(qRound(window->property("ffmpegpp.originalWidth").toInt() * 1.5), qMax(1, available)))
+                return false;
+        }
+        // Some dialogs build their content after ensurePolished(). Retry once
+        // the completed window is shown so those captions are covered too.
+        if (!window->layout()->menuBar() && !window->property("ffmpegpp.decorated").toBool()) {
+            window->setProperty("ffmpegpp.decorated", true);
+            const bool showing = event->type() == QEvent::Show;
+            auto* caption = new WindowBar(window, WindowBar::Mode::Dialog);
+            if (showing) {
+                // Widgets inserted after the parent's show traversal stay
+                // hidden unless explicitly shown, including menu corners.
+                caption->show();
+                if (auto* controls = caption->cornerWidget(Qt::TopRightCorner)) controls->show();
+                if (!window->isVisible()) window->show();
             }
         }
-        if (event->type() == QEvent::Show) {
-            auto* dialog = qobject_cast<QDialog*>(watched);
-            if (dialog && dialog->isWindow() && !dialog->property("ffmpegpp.widened").toBool()) {
-                dialog->setProperty("ffmpegpp.widened", true);
-                const int original = dialog->width();
-                dialog->setProperty("ffmpegpp.originalWidth", original);
-                const auto area = dialog->screen()->availableGeometry().adjusted(16, 16, -16, -16);
-                const int target = qMin(qRound(original * 1.5), area.width());
-                if (dialog->minimumWidth() == dialog->maximumWidth()) dialog->setFixedWidth(target);
-                else {
-                    if (dialog->maximumWidth() < target) dialog->setMaximumWidth(target);
-                    dialog->resize(target, dialog->height());
-                }
-                const int x = qBound(area.left(), dialog->x() - (target - original) / 2,
-                                     qMax(area.left(), area.right() - dialog->width() + 1));
-                dialog->move(x, dialog->y());
-                // Native platforms can apply the initial map geometry after
-                // Show. Repeat the same target after mapping, without scaling twice.
-                QTimer::singleShot(0, dialog, [dialog, target, x] {
-                    if (!dialog->isVisible()) return;
-                    dialog->resize(target, dialog->height());
-                    dialog->move(x, dialog->y());
-                });
+        if (event->type() != QEvent::Polish && !window->property("ffmpegpp.widening").toBool()) {
+            const bool fixedWidth = window->property("ffmpegpp.fixedWidth").toBool() ||
+                window->minimumWidth() == window->maximumWidth() ||
+                window->layout()->sizeConstraint() == QLayout::SetFixedSize || qobject_cast<QMessageBox*>(window);
+            if (!fixedWidth) {
+                // Complete the initial size before show() returns. A caller
+                // can resize immediately afterwards without a queued override.
+                widenWindow(window);
+                return false;
             }
+            window->setProperty("ffmpegpp.widening", true);
+            // QMessageBox and fixed layouts apply their final geometry in
+            // showEvent. Measure and widen only after that geometry settles.
+            QTimer::singleShot(0, window, [window] {
+                window->setProperty("ffmpegpp.widening", false);
+                if (!window->isVisible()) return;
+                widenWindow(window);
+            });
         }
         return false;
+    }
+private:
+    static QWidget* auxiliaryWindow(QObject* object) {
+        auto* window = qobject_cast<QWidget*>(object);
+        if (!window || !window->isWindow() || qobject_cast<QDockWidget*>(window)) return nullptr;
+        const auto type = window->windowType();
+        if (qobject_cast<QDialog*>(window) || window->property("ffmpegpp.auxiliaryWindow").toBool() ||
+            type == Qt::Dialog || type == Qt::Sheet || type == Qt::Tool) return window;
+        return nullptr;
+    }
+    static void widenWindow(QWidget* window) {
+        const auto area = window->screen()->availableGeometry().adjusted(16, 16, -16, -16);
+        const int before = window->width();
+        int original = window->property("ffmpegpp.originalWidth").toInt();
+        if (original <= 0) {
+            original = before;
+            window->setProperty("ffmpegpp.originalWidth", original);
+            window->setProperty("ffmpegpp.fixedWidth", window->minimumWidth() == window->maximumWidth() ||
+                                qobject_cast<QMessageBox*>(window));
+            // SetFixedSize would restore the original width on every show or
+            // layout pass. Retain the original fixed-width behavior below.
+            if (window->layout()->sizeConstraint() == QLayout::SetFixedSize)
+                window->layout()->setSizeConstraint(QLayout::SetDefaultConstraint);
+        } else if (!window->property("ffmpegpp.fixedWidth").toBool()) {
+            // Resizable windows retain user adjustments when reopened.
+            return;
+        }
+        const int target = qMin(qRound(original * 1.5), qMax(1, area.width()));
+        if (window->property("ffmpegpp.fixedWidth").toBool()) window->setFixedWidth(target);
+        else {
+            if (window->maximumWidth() < target) window->setMaximumWidth(target);
+            window->resize(target, window->height());
+        }
+        const int x = qBound(area.left(), window->x() - (target - before) / 2,
+                             qMax(area.left(), area.right() - window->width() + 1));
+        window->move(x, window->y());
+        window->setProperty("ffmpegpp.widened", true);
     }
 };
 }

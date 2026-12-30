@@ -32,6 +32,10 @@ jobs:
           version: 6.8.2
           arch: linux_gcc_64
           cache: true
+      - name: Reuse Qt C and C++ compilation results
+        uses: ./.github/actions/qt-compiler-cache
+        with:
+          scope: ${{ matrix.os }}-qt6.8.2-linux_gcc_64-Debug-plugins${{ matrix.plugins }}
       - name: Configure Qt and original backend
         run: cmake -S . -B .qt-build/continue-quality -G Ninja -DCMAKE_BUILD_TYPE=Debug -DFFMPEGPP_BUILD_BACKEND=ON -DFFMPEGPP_ENABLE_PLUGINS=${{ matrix.plugins }} -DBUILD_TESTING=ON -DFFMPEGPP_RESUME_ARTIFACTS=${{ github.workspace }}/artifacts/qt-ci/${{ matrix.os }}/${{ matrix.plugins }}
       - name: Build
