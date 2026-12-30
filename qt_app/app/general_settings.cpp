@@ -17,6 +17,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCryptographicHash>
 #include <QDesktopServices>
 #include <QDynamicPropertyChangeEvent>
 #include <QEvent>
@@ -27,10 +28,13 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMessageBox>
 #include <QMetaProperty>
 #include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QRecursiveMutex>
+#include <QMutexLocker>
 #include <QSettings>
 #include <QShowEvent>
 #include <QSignalBlocker>
@@ -38,6 +42,8 @@
 #include <QStringView>
 #include <QTabWidget>
 #include <QTranslator>
+#include <QTextDocument>
+#include <QLocale>
 #include <QLibraryInfo>
 #include <QDialogButtonBox>
 #include <QAbstractButton>
@@ -794,6 +800,10 @@ const QHash<QString, QString>& translations() {
         const auto& shell = shellTranslations();
         entries.reserve(static_cast<qsizetype>(dictionary.size()) + shell.size());
         for (const auto& item : dictionary) entries.insert(QString::fromUtf8(item.zh), QString::fromUtf8(item.en));
+        const QHash<QString, QString> extra{
+#include "language_extra.inc"
+        };
+        for (auto it = extra.cbegin(); it != extra.cend(); ++it) entries.insert(it.key(), it.value());
         // Use the same names as the node library. The source card has a more
         // specific title than the library's Start action.
         for (const auto& node : model::NodeCatalog::builtInNodes()) {
@@ -812,7 +822,13 @@ const QHash<QString, QString>& translations() {
 const QHash<QString, QString>& sourceStrings() {
     static const auto result = [] {
         QHash<QString, QString> entries;
-        for (auto it = translations().cbegin(); it != translations().cend(); ++it) entries.insert(it.value(), it.key());
+        // Some labels share an English spelling; avoid randomized QHash choices.
+        auto sources = translations().keys();
+        sources.sort();
+        for (const auto& source : sources) {
+            const auto text = translations().value(source);
+            if (!entries.contains(text)) entries.insert(text, source);
+        }
         return entries;
     }();
     return result;
@@ -823,10 +839,44 @@ struct LanguagePacks {
     QMap<QString, QString> pluginLocales;
     QMap<QString, QString> preferences;
     QHash<QString, QString> translations;
+    QHash<QString, QString> sources;
     QString selected, locale, fallback;
     bool rtl = false;
 };
+QRecursiveMutex languageStateMutex;
 LanguagePacks languages;
+QHash<QString, QString> previousLanguageSources;
+const QHash<QString, QString>& legacyLanguageKeys() {
+    static const QHash<QString, QString> keys{
+#include "language_keys.inc"
+    };
+    return keys;
+}
+QString stableLanguageKey(const QString& source) {
+    return QStringLiteral("qt") + QString::fromLatin1(
+        QCryptographicHash::hash(source.toUtf8(), QCryptographicHash::Sha256).toHex().left(16));
+}
+QString canonicalSource(const QString& value) {
+    const QMutexLocker lock(&languageStateMutex);
+    if (translations().contains(value)) return value;
+    if (const auto found = languages.sources.constFind(value); found != languages.sources.cend()) return found.value();
+    if (const auto found = previousLanguageSources.constFind(value); found != previousLanguageSources.cend()) return found.value();
+    return sourceStrings().value(value, value);
+}
+QHash<QString, QString> languageTranslations(const QJsonObject& strings) {
+    QHash<QString, QString> result;
+    const auto insert = [&](const QString& source, const QString& key) {
+        const auto value = strings.value(key).toString();
+        if (!value.trimmed().isEmpty()) result.insert(source, value);
+    };
+    for (auto it = legacyLanguageKeys().cbegin(); it != legacyLanguageKeys().cend(); ++it) {
+        insert(it.key(), it.value());
+        if (it.value() == QLatin1String("navSettings") && !result.contains(it.key())) insert(it.key(), QStringLiteral("settingsTitle"));
+    }
+    // Exact source keys cover the complete host vocabulary and its templates.
+    for (auto it = translations().cbegin(); it != translations().cend(); ++it) insert(it.key(), stableLanguageKey(it.key()));
+    return result;
+}
 QString localeTag(QString tag) { return tag.replace('_', '-').toLower(); }
 void readLanguages() {
     LanguagePacks next;
@@ -864,19 +914,25 @@ void readLanguages() {
             const auto extra = next.packs.value(parent).value("strings").toObject();
             for (auto it = extra.begin(); it != extra.end(); ++it) if (!strings.contains(it.key())) strings.insert(it.key(), it.value());
         }
-        static const QHash<QString, QString> keys{
-#include "language_keys.inc"
-        };
-        for (auto it = keys.begin(); it != keys.end(); ++it) {
-            auto value = strings.value(it.value()).toString();
-            if (it.value() == "navSettings" && value.isEmpty()) value = strings.value("settingsTitle").toString();
-            // Pack text must never be interpreted as rich text by auto-format labels.
-            if (!value.trimmed().isEmpty() && !value.contains('<')) next.translations.insert(it.key(), value);
+        next.translations = languageTranslations(strings);
+    }
+    // Widgets can already contain pack text before their first tree pass. Only
+    // exact known UI templates enter this reverse map, never formatted values.
+    for (auto pack = next.packs.cbegin(); pack != next.packs.cend(); ++pack) {
+        const auto texts = languageTranslations(pack.value().value("strings").toObject());
+        auto sources = texts.keys();
+        sources.sort();
+        for (const auto& source : sources) {
+            const auto text = texts.value(source);
+            if (!next.sources.contains(text)) next.sources.insert(text, source);
         }
     }
+    const QMutexLocker lock(&languageStateMutex);
+    previousLanguageSources = languages.sources;
     languages = std::move(next);
 }
 QString normalizedLanguage(const QString& value, bool follow = false) {
+    const QMutexLocker lock(&languageStateMutex);
     if (!follow && value.startsWith("plugin:")) return languages.selected == value ? languages.fallback : QStringLiteral("en");
     if (follow && languages.pluginLocales.contains(localeTag(value))) return localeTag(value);
     const auto locale = value.trimmed().toLower().replace(QLatin1Char('_'), QLatin1Char('-'));
@@ -887,10 +943,11 @@ QString normalizedLanguage(const QString& value, bool follow = false) {
 }
 
 QString translated(const QString& text, const QString& language) {
+    const QMutexLocker lock(&languageStateMutex);
     // Window routes prefix a translated page label without embedding user data.
     const auto routePrefix = QStringLiteral("FFmpeg++ - ");
     if (text.startsWith(routePrefix)) return routePrefix + translated(text.mid(routePrefix.size()), language);
-    const auto source = sourceStrings().value(text, text);
+    const auto source = canonicalSource(text);
     if (languages.translations.contains(source)) return languages.translations.value(source);
     return language == QLatin1String("en") ? translations().value(source, source) : source;
 }
@@ -899,19 +956,16 @@ class DictionaryTranslator final : public QTranslator {
 public:
     explicit DictionaryTranslator(QObject* parent) : QTranslator(parent) {
         setObjectName(QStringLiteral("general_settings_translator"));
-        const auto executable = QCoreApplication::applicationDirPath();
-        if (!qtBase_.load("qtbase_zh_CN", executable + "/translations") &&
-            !qtBase_.load("qtbase_zh_CN", executable + "/../Resources/translations"))
-            (void)qtBase_.load("qtbase_zh_CN", QLibraryInfo::path(QLibraryInfo::TranslationsPath));
         language_ = normalizedLanguage(QSettings().value(QLatin1String(languageKey), QStringLiteral("zh")).toString());
     }
     bool isEmpty() const override { return false; }
     QString translate(const char* context, const char* source, const char* disambiguation, int count) const override {
+        const QMutexLocker lock(&languageStateMutex);
         const auto text = QString::fromUtf8(source);
         // Qt packages may omit their translation catalogs. Always cover every
         // standard dialog action, including mnemonic variants and lazy dialogs.
         const auto scope = QByteArray(context);
-        if (language_ != "en" && (scope.startsWith("Q") || scope == "QPlatformTheme")) {
+        if (scope.startsWith("Q") || scope == "QPlatformTheme") {
             static const QHash<QString, QString> standard{
                 {"OK", "确定"}, {"Ok", "确定"}, {"Save", "保存"}, {"Save All", "全部保存"},
                 {"Open", "打开"}, {"Yes", "是"}, {"Yes to All", "全部选是"}, {"No", "否"}, {"No to All", "全部选否"},
@@ -926,12 +980,30 @@ public:
             if (!catalog.isEmpty()) return catalog;
         }
         const auto localized = translated(text, language_);
-        return localized != text || translations().contains(text) || sourceStrings().contains(text) ? localized : QString();
+        return localized != text || translations().contains(text) || sourceStrings().contains(text) || languages.sources.contains(text) ? localized : QString();
     }
-    const QString& language() const { return language_; }
+    QString language() const { const QMutexLocker lock(&languageStateMutex); return language_; }
     void apply(const QString& language) {
-        language_ = language;
-        qApp->setLayoutDirection(languages.rtl ? Qt::RightToLeft : Qt::LeftToRight);
+        bool rtl;
+        {
+            const QMutexLocker lock(&languageStateMutex);
+            language_ = language;
+            const auto locale = languages.selected.isEmpty() ? language : languages.locale;
+            if (locale != catalogLocale_) {
+                catalogLocale_ = locale;
+                (void)qtBase_.load(QString()); // Discard the previous locale's catalog.
+                if (localeTag(locale).section('-', 0, 0) != QLatin1String("en")) {
+                    const auto executable = QCoreApplication::applicationDirPath();
+                    for (const auto& directory : {executable + "/translations", executable + "/../Resources/translations",
+                                                  QLibraryInfo::path(QLibraryInfo::TranslationsPath)}) {
+                        if (qtBase_.load(QLocale(locale), QStringLiteral("qtbase"), QStringLiteral("_"), directory)) break;
+                    }
+                }
+            }
+            rtl = languages.rtl;
+        }
+        // Do not hold our state lock while taking Qt's translator-list write lock.
+        qApp->setLayoutDirection(rtl ? Qt::RightToLeft : Qt::LeftToRight);
         // Reinstalling triggers the standard LanguageChange event for tr() users.
         if (installed_) QCoreApplication::removeTranslator(this);
         installed_ = QCoreApplication::installTranslator(this);
@@ -950,6 +1022,7 @@ protected:
 private:
     QTranslator qtBase_;
     QString language_;
+    QString catalogLocale_;
     bool installed_ = false;
     bool translating_ = false;
 };
@@ -978,8 +1051,6 @@ constexpr auto sourcesProperty = "ffmpegpp.i18nSources";
 constexpr auto renderedProperty = "ffmpegpp.i18nRendered";
 constexpr auto templatesProperty = "ffmpegpp.i18nTemplates";
 
-QString canonicalSource(const QString& value) { return sourceStrings().value(value, value); }
-
 QString renderTemplate(const QString& source, const QStringList& arguments) {
     const auto text = localize(source);
     static const QRegularExpression placeholders(QStringLiteral("%L?([1-9][0-9]?)"));
@@ -996,6 +1067,18 @@ QString renderTemplate(const QString& source, const QStringList& arguments) {
     }
     result += QStringView(text).mid(end);
     return result;
+}
+
+QString displayText(QObject* object, const QString& property, const QString& value) {
+    if (property == QLatin1String("text")) {
+        if (auto* label = qobject_cast<QLabel*>(object)) label->setTextFormat(Qt::PlainText);
+        if (auto* message = qobject_cast<QMessageBox*>(object)) message->setTextFormat(Qt::PlainText);
+    }
+    // Tooltips and What's This always use Qt's automatic rich-text renderer.
+    // Escape markup there while keeping the actual language template literal.
+    if ((property == QLatin1String("toolTip") || property == QLatin1String("whatsThis")) && Qt::mightBeRichText(value))
+        return Qt::convertFromPlainText(value);
+    return value;
 }
 
 void translateProperties(QObject* object) {
@@ -1026,9 +1109,12 @@ void translateProperties(QObject* object) {
         if (specification.isEmpty() && data && dataProperty) continue;
         if (current.isEmpty() && specification.isEmpty()) continue;
         if (!sources.contains(key)) sources.insert(key, canonicalSource(current));
-        const auto value = specification.isEmpty() ? localize(sources.value(key).toString())
+        const auto translatedValue = specification.isEmpty() ? localize(sources.value(key).toString())
             : renderTemplate(specification.value(QStringLiteral("source")).toString(),
                              specification.value(QStringLiteral("arguments")).toStringList());
+        const auto source = sources.value(key).toString();
+        const bool uiText = !specification.isEmpty() || translations().contains(source) || legacyLanguageKeys().contains(source);
+        const auto value = uiText ? displayText(object, key, translatedValue) : translatedValue;
         if (current != value) {
             const QSignalBlocker blocker(object);
             property.write(object, value);
@@ -1357,7 +1443,16 @@ bool setNoPreload(bool disabled) {
     return saved;
 }
 
-QString localize(const QString& text) { return translated(text, applicationLanguage()); }
+QString localize(const QString& text) {
+    const QMutexLocker lock(&languageStateMutex);
+    return translated(text, applicationLanguage());
+}
+QString languagePackKey(const QString& source) { return stableLanguageKey(canonicalSource(source)); }
+QMap<QString, QString> languagePackCatalog() {
+    QMap<QString, QString> catalog;
+    for (auto it = translations().cbegin(); it != translations().cend(); ++it) catalog.insert(it.key(), it.value());
+    return catalog;
+}
 
 QString builtInUiVocabulary(const QString& text) {
     const auto source = canonicalSource(text);
@@ -1371,7 +1466,7 @@ QString localizedText(const QString& source, const QStringList& arguments) { ret
 void setLocalizedText(QObject* object, const QString& source, const QStringList& arguments, const char* property) {
     if (!object || !property) return;
     const auto key = QString::fromLatin1(property);
-    const auto value = renderTemplate(source, arguments);
+    const auto value = displayText(object, key, renderTemplate(source, arguments));
     auto templates = object->property(templatesProperty).toMap();
     templates.insert(key, QVariantMap{{QStringLiteral("source"), canonicalSource(source)},
                                      {QStringLiteral("arguments"), arguments}});

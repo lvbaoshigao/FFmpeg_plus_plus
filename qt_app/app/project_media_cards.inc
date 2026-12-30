@@ -202,7 +202,7 @@ public:
             if (checked) theme::primaryIcon(Check).paint(p, box.adjusted(1, 1, -1, -1));
             p->setPen(checked ? accent : muted);
             p->drawText(layout.configure, Qt::AlignLeft | Qt::AlignVCenter,
-                        projectMediaText(checked ? QStringLiteral("已选择") : QStringLiteral("选择")));
+                        projectMediaText(checked ? QCoreApplication::translate("FppUi", "已选择") : QCoreApplication::translate("FppUi", "选择")));
         } else {
             const auto feedback = [&](const QRect& bounds, Hit action, bool primary = false) {
                 p->setPen(Qt::NoPen);
@@ -238,8 +238,7 @@ public:
                     p->setPen(palette.color(QPalette::Mid));
                     p->drawLine(center - QPoint(0, 6), center + QPoint(0, 6));
                     p->setPen(active == Hit::Edit ? accent : muted);
-                    elide(layout.edit.adjusted(6, 0, -6, 0), applicationLanguage() == QStringLiteral("en") ? QStringLiteral("Edit") :
-                          QStringLiteral("手动编辑"), Qt::ElideRight);
+                    elide(layout.edit.adjusted(6, 0, -6, 0), projectMediaText(QStringLiteral("手动编辑")), Qt::ElideRight);
                 }
             }
         }

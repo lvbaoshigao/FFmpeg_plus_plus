@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "project_media.h"
 #include "combo_row.h"
 
@@ -247,89 +248,7 @@ QString metadataSummary(const MediaRecord& record) {
 }
 
 QString projectMediaText(const QString& source, const QStringList& arguments = {}) {
-    QString translated = localize(source);
-    if (applicationLanguage() == QStringLiteral("en")) {
-        static const QHash<QString, QString> extra = {
-            {QStringLiteral("或点击图标选择文件"), QStringLiteral("Or click the icon to choose files")},
-            {QStringLiteral("共 %1 项"), QStringLiteral("%1 items")},
-            {QStringLiteral("已选 %1 项"), QStringLiteral("%1 selected")},
-            {QStringLiteral("等待探测 %1 项"), QStringLiteral("%1 pending")},
-            {QStringLiteral("失败 %1 项"), QStringLiteral("%1 failed")},
-            {QStringLiteral("已选择"), QStringLiteral("Selected")},
-            {QStringLiteral("选择"), QStringLiteral("Select")},
-            {QStringLiteral("选择模式"), QStringLiteral("Select tasks")},
-            {QStringLiteral("反选"), QStringLiteral("Invert")},
-            {QStringLiteral("反转全部素材的选择状态，包括被筛选隐藏的素材。"), QStringLiteral("Invert selection for all media, including filtered-out items.")},
-            {QStringLiteral("退出选择模式"), QStringLiteral("Exit selection mode")},
-            {QStringLiteral("再次点击确认移除"), QStringLiteral("Click again to remove")},
-            {QStringLiteral("开始任务"), QStringLiteral("Start task")},
-            {QStringLiteral("更多操作"), QStringLiteral("More actions")},
-            {QStringLiteral("编辑节点"), QStringLiteral("Edit nodes")},
-            {QStringLiteral("手动编辑"), QStringLiteral("Edit in node editor")},
-            {QStringLiteral("应用节点文件…"), QStringLiteral("Apply node file…")},
-            {QStringLiteral("节点文件 (*.json)"), QStringLiteral("Node files (*.json)")},
-            {QStringLiteral("节点文件不可用，原方案已保留"), QStringLiteral("Cannot use this node file. The original workflow was retained.")},
-            {QStringLiteral("选择节点文件"), QStringLiteral("Choose a node file")},
-            {QStringLiteral("节点文件…"), QStringLiteral("Node file…")},
-            {QStringLiteral("开始选中"), QStringLiteral("Start selected")},
-            {QStringLiteral("暂停全部"), QStringLiteral("Pause all")},
-            {QStringLiteral("继续任务"), QStringLiteral("Resume tasks")},
-            {QStringLiteral("当前步骤完成后暂停，最后一步完成的任务会正常保存。"), QStringLiteral("Pause after the current step. Tasks on their last step will finish and save.")},
-            {QStringLiteral("应用节点文件"), QStringLiteral("Apply node file")},
-            {QStringLiteral("添加到队列"), QStringLiteral("Add to queue")},
-            {QStringLiteral("应用并保存"), QStringLiteral("Apply and save")},
-            {QStringLiteral("选择模板或节点文件，确认后将替换并保存兼容媒体的方案。"), QStringLiteral("Choose a template or node file. Applying replaces and saves the workflow of each compatible file.")},
-
-            {QStringLiteral("批量应用模板"), QStringLiteral("Apply template to selected media")},
-            {QStringLiteral("配置模板"), QStringLiteral("Configuration template")},
-            {QStringLiteral("兼容性预览"), QStringLiteral("Compatibility preview")},
-            {QStringLiteral("所选媒体"), QStringLiteral("Selected media")},
-            {QStringLiteral("选择一个模板后，将按页面当前选择的媒体逐条重新校验；不兼容或不可用的目标会跳过。"), QStringLiteral("Choose a template to revalidate each currently selected media item. Unavailable or incompatible targets will be skipped.")},
-            {QStringLiteral("与模板兼容"), QStringLiteral("Compatible with this template")},
-            {QStringLiteral("源文件不可用，将跳过"), QStringLiteral("Source file is unavailable; will be skipped")},
-            {QStringLiteral("源文件已更改，将跳过"), QStringLiteral("Source file has changed; will be skipped")},
-            {QStringLiteral("与模板不兼容，将跳过"), QStringLiteral("Incompatible with this template; will be skipped")},
-            {QStringLiteral("记录已变化，将跳过"), QStringLiteral("Media record changed; will be skipped")},
-            {QStringLiteral("媒体类型无法确认"), QStringLiteral("Could not determine media type")},
-            {QStringLiteral("模板包含容器源，不能用于单条媒体记录"), QStringLiteral("Template contains container sources and cannot be applied to one media record")},
-            {QStringLiteral("模板必须包含且仅包含一个媒体源节点"), QStringLiteral("Template must contain exactly one media source node")},
-            {QStringLiteral("目标图必须包含且仅包含一个媒体源节点"), QStringLiteral("Target graph must contain exactly one media source node")},
-            {QStringLiteral("媒体类型不兼容（模板需要 %1，目标为 %2）"), QStringLiteral("Media type mismatch (template requires %1, target is %2)")},
-            {QStringLiteral("模板包含无法绑定到媒体源的处理节点"), QStringLiteral("Template contains a processing node that is not connected to its media source")},
-            {QStringLiteral("模板节点的媒体类型不兼容（%1 不能处理 %2）"), QStringLiteral("Template node %1 cannot process %2 media")},
-            {QStringLiteral("模板包含未知或未启用的插件节点"), QStringLiteral("Template contains an unknown or disabled plugin node")},
-            {QStringLiteral("模板包含无效的数据连接"), QStringLiteral("Template contains an invalid data connection")},
-            {QStringLiteral("模板的数据流存在循环，不能安全应用"), QStringLiteral("Template has cyclic data flow and cannot be applied safely")},
-            {QStringLiteral("当前编辑器忙碌或只读，将跳过"), QStringLiteral("The active editor is busy or read-only; will be skipped")},
-            {QStringLiteral("当前媒体有未保存修改，将跳过以保护编辑内容"), QStringLiteral("The active media has unsaved edits; it will be skipped to protect them")},
-            {QStringLiteral("当前编辑器图与媒体快照不一致，将跳过"), QStringLiteral("The active editor graph differs from the media snapshot; will be skipped")},
-            {QStringLiteral("媒体图无法读取，原方案已保留"), QStringLiteral("Could not read media graph; the original was kept")},
-            {QStringLiteral("媒体图保存失败，原方案已保留"), QStringLiteral("Could not save media graph; the original was kept")},
-            {QStringLiteral("模板已移除或无法读取，请重新选择"), QStringLiteral("Template was removed or could not be read; choose it again")},
-            {QStringLiteral("所选 %1 项媒体 · 兼容 %2 项 · 其余目标会跳过"), QStringLiteral("%1 media selected · %2 compatible · remaining targets will be skipped")},
-            {QStringLiteral("已将模板“%1”应用并保存到 %2 项媒体；跳过 %3 项。"), QStringLiteral("Applied template “%1” to %2 media items; skipped %3.")},
-            {QStringLiteral("模板包含重复的节点标识"), QStringLiteral("Template contains duplicate node IDs")},
-            {QStringLiteral("应用后的图无法通过结构校验：%1"), QStringLiteral("Applied graph failed structural validation: %1")},
-            {QStringLiteral("生成的图未绑定到目标媒体"), QStringLiteral("The generated graph is not bound to the target media")},
-            {QStringLiteral("生成的图与目标媒体不匹配，原方案已保留"), QStringLiteral("Generated graph does not match the target media; original kept")},
-            {QStringLiteral("媒体图超过 16 MiB，原方案已保留"), QStringLiteral("Media graph exceeds 16 MiB; original kept")},
-            {QStringLiteral("请先在项目媒体列表中选择媒体"), QStringLiteral("Select media in the project list first")},
-            {QStringLiteral("快速配置草稿未应用，将跳过"), QStringLiteral("Unapplied quick-configuration draft; will be skipped")},
-            {QStringLiteral("项目媒体记录无法读取，将跳过"), QStringLiteral("Project media record data is invalid; will be skipped")}
-        };
-        const auto found = extra.constFind(source);
-        if (found != extra.cend()) translated = found.value();
-    }
-    QStringList markers;
-    markers.reserve(arguments.size());
-    for (qsizetype index = 1; index <= arguments.size(); ++index) {
-        const auto marker = QStringLiteral("\x1fPM_%1\x1f").arg(index);
-        translated.replace(QStringLiteral("%") + QString::number(index), marker);
-        markers.append(marker);
-    }
-    for (qsizetype index = 0; index < arguments.size(); ++index)
-        translated.replace(markers.at(index), arguments.at(index));
-    return translated;
+    return localizedText(source, arguments);
 }
 
 QString mediaTypeLabel(model::MediaType type) {
@@ -638,7 +557,7 @@ public:
         body->setContentsMargins(14, 14, 14, 6);
         body->setSpacing(8);
         selectAll_ = action(QStringLiteral("project_select_all"), QStringLiteral("全选"), [this] { toggleAll(); });
-        invert_ = action(QStringLiteral("project_invert_selection"), QStringLiteral("反选"), [this] { invertSelection(); });
+        invert_ = action(QStringLiteral("project_invert_selection"), QCoreApplication::translate("FppUi", "反选"), [this] { invertSelection(); });
         searchAction_ = action(QStringLiteral("project_search"), QStringLiteral("搜索"), [this] {
             toolbar_->show();
             search_->setFocus(Qt::ShortcutFocusReason);
@@ -933,7 +852,7 @@ private:
         playOne_->setText(projectMediaText(QStringLiteral("开始任务")));
         more_->setToolTip(projectMediaText(QStringLiteral("更多操作")));
         more_->setAccessibleName(more_->toolTip());
-        invert_->setText(projectMediaText(QStringLiteral("反选")));
+        invert_->setText(projectMediaText(QCoreApplication::translate("FppUi", "反选")));
         invert_->setToolTip(projectMediaText(QStringLiteral("反转全部素材的选择状态，包括被筛选隐藏的素材。")));
         if (batchApply_) {
             batchApply_->setText(projectMediaText(QStringLiteral("批量应用模板")));
@@ -1687,7 +1606,7 @@ private:
         const auto found = std::ranges::find_if(records_, [&](const auto& record) { return record.id == id; });
         if (found == records_.end() || found->state != QStringLiteral("ready") || !editor_ || !route) return;
         if (!requireCurrentFile(*found)) return;
-        if (editor_->busy()) { notice_ = {QStringLiteral("编辑器忙碌，请稍后再试")}; updateStatus(); return; }
+        if (editor_->busy()) { notice_ = {QCoreApplication::translate("FppUi", "编辑器忙碌，请稍后再试")}; updateStatus(); return; }
         const auto record = *found;
         if (editor_->mediaId() != id || editor_->sourcePath() != record.path) {
             QString error;
@@ -1696,7 +1615,7 @@ private:
             auto graph = saved ? std::move(*saved) : newMediaGraph(record);
             refreshMediaSource(graph, record);
             if (!editor_->openMediaGraph(id, graph, true)) {
-                notice_ = {QStringLiteral("未切换媒体，原编辑内容已保留")}; updateStatus(); return;
+                notice_ = {QCoreApplication::translate("FppUi", "未切换媒体，原编辑内容已保留")}; updateStatus(); return;
             }
         } else if (!editor_->dirty() && !editor_->documentReadOnly() && !editor_->property(pendingQuickDraftProperty).isValid() &&
                    !matchesProbe(editor_->commands()->graph(), record.metadata)) {
@@ -1706,7 +1625,7 @@ private:
             editor_->commands()->setGraph(graph, false);
         }
         if (!editor_ || editor_->mediaId() != id || editor_->sourcePath() != record.path) {
-            notice_ = {QStringLiteral("当前图与媒体不匹配，无法打开")}; updateStatus(); return;
+            notice_ = {QCoreApplication::translate("FppUi", "当前图与媒体不匹配，无法打开")}; updateStatus(); return;
         }
         route(); // Routing may delete the page.
     }
@@ -1829,12 +1748,12 @@ QWidget* createProjectWorkflowPage(EditorWorkspace* editor, QWidget* parent, std
 bool saveProjectMediaGraph(EditorWorkspace* editor, QString* error) {
     if (error) error->clear();
     auto reject = [&](const QString& text) { if (error) *error = uiText(text); return false; };
-    if (!editor || editor->busy() || editor->documentReadOnly()) return reject(QStringLiteral("编辑器不可用、忙碌或文档只读"));
+    if (!editor || editor->busy() || editor->documentReadOnly()) return reject(QCoreApplication::translate("FppUi", "编辑器不可用、忙碌或文档只读"));
     const auto id = editor->mediaId();
     if (id.isEmpty()) return true;
     const auto graph = editor->commands()->graph();
     if (!editor->canSaveMediaGraph(id, graph) || !belongsToMedia(graph, id, editor->sourcePath()))
-        return reject(QStringLiteral("方案或源文件与项目媒体不匹配，未覆盖保存"));
+        return reject(QCoreApplication::translate("FppUi", "方案或源文件与项目媒体不匹配，未覆盖保存"));
     QSettings settings;
     const auto root = QJsonDocument::fromJson(settings.value(QLatin1String(project_media::itemsKey)).toByteArray()).object();
     const auto items = root.value(QStringLiteral("items")).toArray();
@@ -1844,7 +1763,7 @@ bool saveProjectMediaGraph(EditorWorkspace* editor, QString* error) {
     });
     if (!found) return reject(QStringLiteral("项目媒体已移除，当前图仍可另存为文档"));
     const auto bytes = QByteArray::fromStdString(graph.toJson().dump());
-    if (bytes.size() > maxGraphBytes) return reject(QStringLiteral("媒体方案超过 16 MiB，未保存"));
+    if (bytes.size() > maxGraphBytes) return reject(QCoreApplication::translate("FppUi", "媒体方案超过 16 MiB，未保存"));
     const auto key = graphKey(id);
     const auto previous = settings.value(key);
     settings.setValue(key, bytes);
@@ -1852,7 +1771,7 @@ bool saveProjectMediaGraph(EditorWorkspace* editor, QString* error) {
     if (settings.status() != QSettings::NoError || !editor->acknowledgeMediaSave(id, graph)) {
         if (previous.isValid()) settings.setValue(key, previous); else settings.remove(key);
         settings.sync();
-        return reject(QStringLiteral("媒体方案保存失败，编辑保留在当前图中"));
+        return reject(QCoreApplication::translate("FppUi", "媒体方案保存失败，编辑保留在当前图中"));
     }
     return true;
 }

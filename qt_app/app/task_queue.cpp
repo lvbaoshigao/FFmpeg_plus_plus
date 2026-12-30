@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "wrapping_checkbox.h"
 #include "task_queue.h"
 #include "task_queue_worker.h"
@@ -102,7 +103,7 @@ void setFinalOutput(TaskPlan& plan, const QString& target) {
         if (step.action == QStringLiteral("_ffmpeg")) {
             auto& args = step.params.at("args");
             if (!args.is_array() || args.empty() || args.back() != plan.outputPath.toStdString())
-                throw std::runtime_error("FFmpeg 输出位置无效");
+                throw std::runtime_error(QCoreApplication::translate("FppUi", "FFmpeg 输出位置无效").toStdString());
             args.back() = target.toStdString();
         }
     }
@@ -111,7 +112,7 @@ void setFinalOutput(TaskPlan& plan, const QString& target) {
 void reserveOutput(TaskPlan& plan, std::set<QString>& reserved) {
     const QFileInfo original(plan.outputPath); auto candidate = original.absoluteFilePath(); int counter = 1;
     while (reserved.contains(pathKey(candidate)) || QFileInfo::exists(candidate) || QFileInfo(candidate).isSymLink()) {
-        if (++counter > 100000) throw std::runtime_error("输出路径冲突过多，请修改输出名称");
+        if (++counter > 100000) throw std::runtime_error(QCoreApplication::translate("FppUi", "输出路径冲突过多，请修改输出名称").toStdString());
         candidate = original.dir().filePath(original.completeBaseName()+QStringLiteral("_%1").arg(counter)+'.'+original.suffix());
     }
     setFinalOutput(plan,candidate); reserved.insert(pathKey(candidate));
@@ -124,7 +125,7 @@ RuntimeSettings parseRuntime(const Json& j) {
     RuntimeSettings value {qs(j.value("ffmpeg",std::string())),qs(j.value("ffprobe",std::string())),qs(j.value("output",std::string())),
         qs(j.value("temp",std::string())),std::clamp(j.value("probe_threads",1),1,8)};
     for (const auto& path : {value.ffmpegPath,value.ffprobePath,value.defaultOutputDir,value.intermediateDir})
-        if (path.contains(QChar::Null) || path.contains('\n') || path.contains('\r')) throw std::runtime_error("运行路径无效");
+        if (path.contains(QChar::Null) || path.contains('\n') || path.contains('\r')) throw std::runtime_error(QCoreApplication::translate("FppUi", "运行路径无效").toStdString());
     return value;
 }
 Json planSteps(const TaskPlan& plan) {
@@ -153,16 +154,16 @@ Json taskJson(const QueueTask& t) {
 }
 QueueTask parseTask(const Json& j) {
     QueueTask t; t.id = qs(j.at("id").get<std::string>());
-    if (t.id.isEmpty() || t.id.size()>128) throw std::runtime_error("任务身份无效");
+    if (t.id.isEmpty() || t.id.size()>128) throw std::runtime_error(QCoreApplication::translate("FppUi", "任务身份无效").toStdString());
     t.plan.inputPath = qs(j.at("input").get<std::string>()); t.plan.outputPath = qs(j.at("output").get<std::string>());
     for (const auto& path : {t.plan.inputPath,t.plan.outputPath})
         if (path.isEmpty() || !QFileInfo(path).isAbsolute() || path.contains(QChar::Null) || path.contains('\n') || path.contains('\r'))
-            throw std::runtime_error("任务路径无效");
-    if (pathKey(t.plan.inputPath) == pathKey(t.plan.outputPath)) throw std::runtime_error("任务输出覆盖源文件");
+            throw std::runtime_error(QCoreApplication::translate("FppUi", "任务路径无效").toStdString());
+    if (pathKey(t.plan.inputPath) == pathKey(t.plan.outputPath)) throw std::runtime_error(QCoreApplication::translate("FppUi", "任务输出覆盖源文件").toStdString());
     t.plan.label = qs(j.at("label").get<std::string>()); t.plan.runtime = parseRuntime(j.at("runtime"));
     const auto& status = j.at("status");
     if (!status.is_number_integer() || status < 0 || status > static_cast<int>(TaskStatus::uncertain))
-        throw std::runtime_error("任务状态无效");
+        throw std::runtime_error(QCoreApplication::translate("FppUi", "任务状态无效").toStdString());
     t.status = static_cast<TaskStatus>(status.get<int>()); t.error = qs(j.value("error",std::string()));
     const auto graph = j.find("graph");
     if (graph == j.end() || graph->is_null()) {
@@ -173,10 +174,10 @@ QueueTask parseTask(const Json& j) {
             t.status = TaskStatus::failed;
             t.finishedAt = QDateTime::currentDateTimeUtc();
         }
-        t.error = QStringLiteral("旧任务缺少可验证的图，请从编辑器重新入队");
+        t.error = QCoreApplication::translate("FppUi", "旧任务缺少可验证的图，请从编辑器重新入队");
     } else {
         try {
-            if (!graph->is_object()) throw std::runtime_error("持久化图无效");
+            if (!graph->is_object()) throw std::runtime_error(QCoreApplication::translate("FppUi", "持久化图无效").toStdString());
             const auto outputNode = qs(j.at("output_node").get<std::string>());
             const auto source = model::PipelineGraph::fromJson(*graph);
             const auto& recorded = j.at("steps");
@@ -198,7 +199,7 @@ QueueTask parseTask(const Json& j) {
                 return node.type == Type::imageCompress || node.type == Type::imageAdjust || node.type == Type::imageConvert ||
                        node.type == Type::mediaColor || node.type == Type::mediaConvert;
             })) plan = verifiedPlan(true);
-            if (!plan) throw std::runtime_error("持久化动作或参数与图不匹配");
+            if (!plan) throw std::runtime_error(QCoreApplication::translate("FppUi", "持久化动作或参数与图不匹配").toStdString());
             auto& verified = *plan;
             // A history file is not authority to select an arbitrary executable.
             // Use the current saved tool selection after process restart; live/pending
@@ -213,7 +214,7 @@ QueueTask parseTask(const Json& j) {
             t.executable = false;
             t.status = TaskStatus::failed;
             t.finishedAt = QDateTime::currentDateTimeUtc();
-            t.error = QStringLiteral("任务方案无法验证，请重新入队：%1").arg(QString::fromUtf8(e.what()));
+            t.error = QCoreApplication::translate("FppUi", "任务方案无法验证，请重新入队：%1").arg(QString::fromUtf8(e.what()));
         }
     }
     t.completedSteps = std::clamp(j.value("completed_steps",0),0,static_cast<int>(t.plan.steps.size()));
@@ -222,26 +223,26 @@ QueueTask parseTask(const Json& j) {
     t.finishedAt = QDateTime::fromString(qs(j.value("finished",std::string())),Qt::ISODateWithMs);
     if (t.status == TaskStatus::failed && !t.finishedAt.isValid())
         t.finishedAt = QDateTime::currentDateTimeUtc();
-    if (live(t.status)) { t.status = TaskStatus::failed; t.error = QStringLiteral("上次运行被中断，请检查输出后重试"); t.finishedAt = QDateTime::currentDateTimeUtc(); }
+    if (live(t.status)) { t.status = TaskStatus::failed; t.error = QCoreApplication::translate("FppUi", "上次运行被中断，请检查输出后重试"); t.finishedAt = QDateTime::currentDateTimeUtc(); }
     return t;
 }
 // Persist the staged additions before publishing them to observers. An I/O
 // failure must leave the visible queue and the previous file unchanged.
 QString writeHistory(const QString& path, const QVector<QueueTask>& tasks, const QVector<QueueTask>& added = {}) {
     try {
-        if (!QDir().mkpath(QFileInfo(path).absolutePath())) throw std::runtime_error("无法创建任务历史目录");
+        if (!QDir().mkpath(QFileInfo(path).absolutePath())) throw std::runtime_error(QCoreApplication::translate("FppUi", "无法创建任务历史目录").toStdString());
         Json entries = Json::array();
         for (const auto& task : tasks) entries.push_back(taskJson(task));
         for (const auto& task : added) entries.push_back(taskJson(task));
         const auto text = Json{{"version", 1}, {"tasks", std::move(entries)}}.dump();
-        if (text.size() > 32 * 1024 * 1024) throw std::runtime_error("任务历史超过 32 MiB，请先清理已结束任务");
+        if (text.size() > 32 * 1024 * 1024) throw std::runtime_error(QCoreApplication::translate("FppUi", "任务历史超过 32 MiB，请先清理已结束任务").toStdString());
         const auto length = static_cast<qint64>(text.size());
         QSaveFile file(path);
         if (!file.open(QIODevice::WriteOnly) || file.write(text.data(), length) != length || !file.commit())
             throw std::runtime_error(file.errorString().toStdString());
         return {};
     } catch (const std::exception& e) {
-        return QStringLiteral("任务历史保存失败：%1").arg(QString::fromUtf8(e.what()));
+        return QCoreApplication::translate("FppUi", "任务历史保存失败：%1").arg(QString::fromUtf8(e.what()));
     }
 }
 QLabel* label(const QString& text, QWidget* parent, const QString& object = {}) {
@@ -408,7 +409,8 @@ public:
                 ? QStringLiteral("scheduled") : task->activeStage);
         // Notifications also cover unrelated tasks. Keep selections and scroll
         // positions intact and avoid walking long plans on every such update.
-        if (language_ == applicationLanguage() && status_->text() == status && progress_->value() == task->completedSteps)
+        const auto selectedLanguage = qApp ? qApp->property(general_settings::languageProperty).toString() : applicationLanguage();
+        if (language_ == selectedLanguage && status_->text() == status && progress_->value() == task->completedSteps)
             return;
         status_->setText(status);
         input_->setText(QDir::toNativeSeparators(plan.inputPath));
@@ -421,8 +423,8 @@ public:
         count_->setText(QStringLiteral("%1 / %2").arg(task->completedSteps).arg(total));
         progress_->setMaximum(std::max(1, total));
         progress_->setValue(task->completedSteps);
-        if (language_ != applicationLanguage()) {
-            language_ = applicationLanguage();
+        if (language_ != selectedLanguage) {
+            language_ = selectedLanguage;
             loadSteps(plan);
         }
         const auto complete = localize(QStringLiteral("已完成"));
@@ -500,8 +502,7 @@ public:
         auto* empty = findChild<QLabel*>("task_queue_empty");
         auto* table = findChild<QTableWidget*>("task_queue_table");
         if (!empty || !table) return;
-        const bool english = applicationLanguage().startsWith("en");
-        const auto ui = [english](const QString& chinese, const QString& englishText) { return english ? englishText : chinese; };
+        const auto ui = [](const QString& chinese, const QString&) { return localize(chinese); };
         if (auto* search = findChild<QLineEdit*>("task_queue_search")) {
             search->setPlaceholderText(ui(QStringLiteral("搜索任务、状态或路径"), QStringLiteral("Search queue")));
             search->setToolTip(ui(QStringLiteral("搜索任务、状态、输入或输出路径"),
@@ -589,7 +590,7 @@ public:
                 button->setText(ui(item.second.first, item.second.second).arg(button->property("eligibleCount").toInt()));
         }
         if (auto* file = findChild<QPushButton*>("task_queue_open_file"))
-            file->setText(ui(QStringLiteral("打开文件"), QStringLiteral("Open file")));
+            file->setText(ui(QCoreApplication::translate("FppUi", "打开文件"), QStringLiteral("Open file")));
         if (auto* open = findChild<QPushButton*>("task_queue_open_output"))
             open->setText(ui(QStringLiteral("打开输出目录"), QStringLiteral("Open output folder")));
         empty->setText(table->rowCount() == 0
@@ -603,7 +604,7 @@ public:
             hint->setText(ui(QStringLiteral("加入后等待手动开始。运行中新增的任务也会等待。"),
                              QStringLiteral("Added tasks wait for Start, including tasks added during a run.")));
         if (auto* more = findChild<QToolButton*>("task_queue_more")) {
-            const auto text = ui(QStringLiteral("更多"), QStringLiteral("More"));
+            const auto text = ui(QCoreApplication::translate("FppUi", "更多"), QStringLiteral("More"));
             more->setText(text); more->setAccessibleName(text);
         }
     }
@@ -649,7 +650,7 @@ bool saveTaskSettings(const TaskSettings& s, QSettings& storage, QString* error)
     storage.setValue(QLatin1String(task_keys::maxConcurrentTasks),std::clamp(s.maxConcurrentTasks,0,8));
     storage.setValue(QLatin1String(task_keys::enableSystemNotification),s.enableSystemNotification); storage.sync();
     if (storage.status() == QSettings::NoError) return true;
-    if (error) *error = QStringLiteral("无法保存任务设置，请检查配置目录权限");
+    if (error) *error = QCoreApplication::translate("FppUi", "无法保存任务设置，请检查配置目录权限");
     return false;
 }
 bool saveTaskSettings(const TaskSettings& s, QString* error) { QSettings storage; return saveTaskSettings(s,storage,error); }
@@ -663,7 +664,8 @@ QString taskStatusText(TaskStatus s) {
     return {};
 }
 QString queueUiText(const QString& chinese, const QString& english) {
-    return applicationLanguage().startsWith(QStringLiteral("en")) ? english : chinese;
+    Q_UNUSED(english);
+    return localize(chinese);
 }
 QString taskStatusKey(TaskStatus status) {
     switch (status) {
@@ -678,7 +680,7 @@ QString taskStatusKey(TaskStatus status) {
     return {};
 }
 QString taskStageText(const QString& stage) {
-    if (stage == QStringLiteral("paused")) return queueUiText(QStringLiteral("已暂停"), QStringLiteral("Paused"));
+    if (stage == QStringLiteral("paused")) return queueUiText(QCoreApplication::translate("FppUi", "已暂停"), QStringLiteral("Paused"));
     if (stage == QStringLiteral("probe_source")) return queueUiText(QStringLiteral("探测源文件"), QStringLiteral("Probing source file"));
     if (stage == QStringLiteral("probe_image")) return queueUiText(QStringLiteral("读取图片尺寸"), QStringLiteral("Reading image dimensions"));
     if (stage == QStringLiteral("_image_filter")) return queueUiText(QStringLiteral("处理图片"), QStringLiteral("Filtering image"));
@@ -787,12 +789,12 @@ TaskQueue::TaskQueue(std::shared_ptr<backend::CAbiBackend> backend, QString hist
     QFile file(impl_->historyPath);
     if (file.exists() || QFileInfo(file).isSymLink()) {
         try {
-            if (!file.open(QIODevice::ReadOnly) || file.size()>32*1024*1024) throw std::runtime_error("任务历史无法读取或超过 32 MiB");
+            if (!file.open(QIODevice::ReadOnly) || file.size()>32*1024*1024) throw std::runtime_error(QCoreApplication::translate("FppUi", "任务历史无法读取或超过 32 MiB").toStdString());
             const auto bytes = file.readAll();
-            if (file.error() != QFile::NoError || bytes.size() != file.size()) throw std::runtime_error("任务历史读取不完整");
+            if (file.error() != QFile::NoError || bytes.size() != file.size()) throw std::runtime_error(QCoreApplication::translate("FppUi", "任务历史读取不完整").toStdString());
             const auto j = Json::parse(bytes.constData(), bytes.constData()+bytes.size());
             if (!j.is_object() || !j.at("version").is_number_integer() || j.at("version") != 1 ||
-                !j.at("tasks").is_array() || j.at("tasks").size() > 1000) throw std::runtime_error("任务历史格式不支持");
+                !j.at("tasks").is_array() || j.at("tasks").size() > 1000) throw std::runtime_error(QCoreApplication::translate("FppUi", "任务历史格式不支持").toStdString());
             std::map<QString, qsizetype> rows;
             int skipped = 0;
             QString firstError;
@@ -809,21 +811,21 @@ TaskQueue::TaskQueue(std::shared_ptr<backend::CAbiBackend> backend, QString hist
                         // Keep the first position, but never let a display-only row hide a verified plan.
                         auto& existing = impl_->tasks[row->second];
                         if (!existing.executable && task.executable) existing = std::move(task);
-                        skip(QStringLiteral("任务历史身份重复"));
+                        skip(QCoreApplication::translate("FppUi", "任务历史身份重复"));
                     }
                 } catch (const std::exception& e) {
                     skip(QString::fromUtf8(e.what()));
                 }
             }
             if (skipped) {
-                impl_->lastError = QStringLiteral("已跳过 %1 条无效任务历史，首个错误：%2").arg(skipped).arg(firstError);
+                impl_->lastError = QCoreApplication::translate("FppUi", "已跳过 %1 条无效任务历史，首个错误：%2").arg(skipped).arg(firstError);
                 if (impl_->tasks.isEmpty()) impl_->historyReadError = impl_->lastError;
             }
         } catch (const std::exception& e) {
-            impl_->historyReadError = QStringLiteral("无法恢复任务历史：%1").arg(QString::fromUtf8(e.what()));
+            impl_->historyReadError = QCoreApplication::translate("FppUi", "无法恢复任务历史：%1").arg(QString::fromUtf8(e.what()));
         }
         if (!impl_->historyReadError.isEmpty()) {
-            impl_->historyReadError += QStringLiteral("。为保护原文件，已暂停保存和入队，请修复任务历史后重启。");
+            impl_->historyReadError += QCoreApplication::translate("FppUi", "。为保护原文件，已暂停保存和入队，请修复任务历史后重启。");
             impl_->lastError = impl_->historyReadError;
         }
     }
@@ -875,7 +877,7 @@ bool TaskQueue::setSettings(const TaskSettings& settings, QString* error) {
 }
 QStringList TaskQueue::enqueueCurrentSource(EditorWorkspace* editor, QString* error) {
     if (error) error->clear();
-    if (!editor || editor->runtimeBackend() != impl_->backend) { const auto text = QStringLiteral("任务队列必须使用当前编辑器共享的原生后端"); if(error)*error=text; emit message(text); return {}; }
+    if (!editor || editor->runtimeBackend() != impl_->backend) { const auto text = QCoreApplication::translate("FppUi", "任务队列必须使用当前编辑器共享的原生后端"); if(error)*error=text; emit message(text); return {}; }
     const auto mediaError = projectMediaQueueError(editor);
     if (!mediaError.isEmpty()) { if (error) *error = mediaError; emit message(mediaError); return {}; }
     const auto errors = editor->taskValidationErrors();
@@ -886,7 +888,7 @@ QStringList TaskQueue::enqueueGraph(const model::PipelineGraph& graph, const QSt
     if (error) error->clear();
     const auto compiled = compileTaskGraph(graph,inputPath,loadRuntimeSettings());
     if (!compiled.ok()) { impl_->lastError=compiled.errors.join('\n'); if(error)*error=impl_->lastError; emit message(impl_->lastError); return {}; }
-    if (impl_->tasks.size()+compiled.plans.size()>1000) { impl_->lastError=QStringLiteral("队列最多保留 1000 项，请先清理已结束任务"); if(error)*error=impl_->lastError; emit message(impl_->lastError); return {}; }
+    if (impl_->tasks.size()+compiled.plans.size()>1000) { impl_->lastError=QCoreApplication::translate("FppUi", "队列最多保留 1000 项，请先清理已结束任务"); if(error)*error=impl_->lastError; emit message(impl_->lastError); return {}; }
     std::set<QString> reserved {pathKey(inputPath)};
     for (const auto& t : impl_->tasks) { reserved.insert(pathKey(t.plan.outputPath)); reserved.insert(pathKey(t.plan.inputPath)); }
     QStringList ids; QVector<QueueTask> added;
@@ -938,7 +940,7 @@ void TaskQueue::startTasks(const QStringList& ids) {
             const auto row = impl_->rowFor(id);
             if (row >= 0 && impl_->tasks[row].status == TaskStatus::uncertain) {
                 impl_->tasks[row].status = TaskStatus::failed;
-                impl_->tasks[row].error = QStringLiteral("后端会话已恢复；上次请求终态未确认，请检查输出后重试");
+                impl_->tasks[row].error = QCoreApplication::translate("FppUi", "后端会话已恢复；上次请求终态未确认，请检查输出后重试");
                 impl_->tasks[row].finishedAt = QDateTime::currentDateTimeUtc();
                 saveHistory();
             }
@@ -1010,8 +1012,8 @@ bool TaskQueue::retryTask(const QString& id) {
     if (row < 0 || impl_->running.contains(id)) return false;
     const auto& task = impl_->tasks.at(row);
     if (task.status != TaskStatus::failed && task.status != TaskStatus::cancelled) return false;
-    if (!task.executable) { emit message(QStringLiteral("该历史任务不可执行，请从编辑器重新入队")); return false; }
-    if (QFileInfo::exists(task.plan.outputPath) || QFileInfo(task.plan.outputPath).isSymLink()) { emit message(QStringLiteral("重试的输出路径已存在，请重新入队")); return false; }
+    if (!task.executable) { emit message(QCoreApplication::translate("FppUi", "该历史任务不可执行，请从编辑器重新入队")); return false; }
+    if (QFileInfo::exists(task.plan.outputPath) || QFileInfo(task.plan.outputPath).isSymLink()) { emit message(QCoreApplication::translate("FppUi", "重试的输出路径已存在，请重新入队")); return false; }
     auto staged = impl_->tasks;
     auto& pending = staged[row];
     pending.status = TaskStatus::pending;
@@ -1104,13 +1106,13 @@ TaskBatchResult TaskQueue::retryTasks(const QStringList& requestedIds) {
         }
         if (!task.executable) {
             result.skippedIds.push_back(id);
-            if (result.error.isEmpty()) result.error = QStringLiteral("该历史任务不可执行，请从编辑器重新入队");
+            if (result.error.isEmpty()) result.error = QCoreApplication::translate("FppUi", "该历史任务不可执行，请从编辑器重新入队");
             continue;
         }
         const QFileInfo output(task.plan.outputPath);
         if (QFileInfo::exists(task.plan.outputPath) || output.isSymLink()) {
             result.skippedIds.push_back(id);
-            if (result.error.isEmpty()) result.error = QStringLiteral("重试的输出路径已存在，请重新入队");
+            if (result.error.isEmpty()) result.error = QCoreApplication::translate("FppUi", "重试的输出路径已存在，请重新入队");
             continue;
         }
         eligibleIds.push_back(id);
@@ -1255,7 +1257,7 @@ bool TaskQueue::systemNotificationAvailable() { return QSystemTrayIcon::isSystem
 void TaskQueue::notifyFinished(const QueueTask& task) {
     if (!impl_->settings.enableSystemNotification || (task.status!=TaskStatus::completed && task.status!=TaskStatus::failed)) return;
     const bool success=task.status==TaskStatus::completed;
-    const auto body=task.plan.label+(success ? QStringLiteral(" 已完成") : QStringLiteral(" 处理失败"));
+    const auto body=task.plan.label+(success ? QCoreApplication::translate("FppUi", " 已完成") : QCoreApplication::translate("FppUi", " 处理失败"));
     emit notificationRequested(QStringLiteral("FFmpeg++"),body,success);
     if (!impl_->presentation) { emit notificationDelivery(task.id,false,QStringLiteral("通知展示已由宿主禁用")); return; }
     if (!systemNotificationAvailable()) { emit notificationDelivery(task.id,false,QStringLiteral("当前桌面不支持托盘系统通知")); return; }
@@ -1271,7 +1273,7 @@ QWidget* createTaskSettingsPanel(TaskQueue* queue, QWidget* parent) {
     auto* row=new QHBoxLayout; auto* countLabel=label(QStringLiteral("最大并行任务数"),panel);
     auto* count=new QSpinBox(panel); count->setObjectName(QStringLiteral("settings_max_concurrent_tasks")); count->setAccessibleName(QStringLiteral("最大并行任务数"));
     count->setRange(0,8); count->setSpecialValueText(QStringLiteral("自动（桌面 4）")); countLabel->setBuddy(count); row->addWidget(countLabel,1); row->addWidget(count); layout->addLayout(row);
-    layout->addWidget(label(QStringLiteral("0 使用桌面自动值 4；1–8 限制同时消费的任务。原生后端使用单工作线程，原生动作按后端顺序执行；该设置不代表 FFmpeg 原生物理并行数。调低时当前任务会先完成。"),panel));
+    layout->addWidget(label(QCoreApplication::translate("FppUi", "0 使用桌面自动值 4；1–8 限制同时消费的任务。原生后端使用单工作线程，原生动作按后端顺序执行；该设置不代表 FFmpeg 原生物理并行数。调低时当前任务会先完成。"),panel));
     auto* notification=new theme::WrappingCheckBox(QStringLiteral("任务完成或失败时发送系统通知"),panel); notification->setObjectName(QStringLiteral("settings_enable_system_notification")); layout->addWidget(notification);
     layout->addWidget(label(TaskQueue::systemNotificationAvailable() ? QStringLiteral("当前桌面支持托盘通知。是否展示由系统通知设置决定。") : QStringLiteral("当前桌面没有可用的托盘通知服务；开关会保存，在支持的桌面生效。"),panel,QStringLiteral("settings_task_notification_availability")));
     auto* actions=new QHBoxLayout; auto* save=new QPushButton(QStringLiteral("保存设置"),panel); save->setObjectName(QStringLiteral("settings_task_save"));
@@ -1421,7 +1423,7 @@ QWidget* createTaskQueuePage(TaskQueue* queue, EditorWorkspace* editor, QWidget*
     auto* remove = button(QStringLiteral("移除所选"), QStringLiteral("task_queue_remove"));
     auto* open = button(QStringLiteral("打开输出目录"), QStringLiteral("task_queue_open_output"));
     open->setIcon(theme::icon(theme::Icon::Open));
-    auto* openFile = button(QStringLiteral("打开文件"), QStringLiteral("task_queue_open_file"));
+    auto* openFile = button(QCoreApplication::translate("FppUi", "打开文件"), QStringLiteral("task_queue_open_file"));
     openFile->setIcon(theme::icon(theme::Icon::External));
     auto* selectedActions = new QWidget(content);
     selectedActions->setObjectName(QStringLiteral("task_queue_selected_actions"));

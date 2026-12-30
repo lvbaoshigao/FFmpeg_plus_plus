@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "task_queue_worker.h"
 #include "task_image_filters.h"
 #include <QDir>
@@ -22,7 +23,7 @@ using namespace std::chrono_literals;
 struct Cancelled {};
 void check(const std::shared_ptr<RunState>& state) { if (state->cancelled.load()) throw Cancelled{}; }
 bool success(const Json& j) { return j.is_object() && j.contains("success") && j["success"].is_boolean() && j["success"].get<bool>(); }
-QString errorText(const Json& j) { const auto i = j.find("error"); return i != j.end() && i->is_string() ? QString::fromStdString(i->get<std::string>()) : QStringLiteral("后端没有返回有效结果"); }
+QString errorText(const Json& j) { const auto i = j.find("error"); return i != j.end() && i->is_string() ? QString::fromStdString(i->get<std::string>()) : QCoreApplication::translate("FppUi", "后端没有返回有效结果"); }
 } // namespace
 
 bool taskInputMediaTypeMatches(const TaskPlan& plan, const Json& probe) {
@@ -57,7 +58,7 @@ void replacePaths(TaskStep& step, const QString& temp, const QString& final, con
 int imageDimension(const Json& data, const char* key) {
     const auto it = data.find(key);
     if (it == data.end() || !it->is_number_integer() || *it <= 0 || *it > std::numeric_limits<int>::max())
-        throw std::runtime_error("无法读取缩放前的图片尺寸");
+        throw std::runtime_error(QCoreApplication::translate("FppUi", "无法读取缩放前的图片尺寸").toStdString());
     return it->get<int>();
 }
 QStringList imageArguments(const TaskStep& step, const Json& metadata) {
@@ -66,7 +67,7 @@ QStringList imageArguments(const TaskStep& step, const Json& metadata) {
     QStringList args;
     if (step.action == "_image_filter") {
         const auto type = model::pipelineTypeFromName(p.at("operation").get<std::string>());
-        if (!type) throw std::runtime_error("无法识别图片处理步骤");
+        if (!type) throw std::runtime_error(QCoreApplication::translate("FppUi", "无法识别图片处理步骤").toStdString());
         const auto filter = imageFilter(*type, p.at("options"),
             metadata.is_null() ? 0 : imageDimension(metadata, "width"),
             metadata.is_null() ? 0 : imageDimension(metadata, "height"));
@@ -75,7 +76,7 @@ QStringList imageArguments(const TaskStep& step, const Json& metadata) {
         // The stored argv is verified against the graph at load time. Resolve
         // its two path slots only after the task has private directories.
         for (const auto& a : p.at("args")) args << QString::fromStdString(a.get<std::string>());
-        if (args.size() < 6 || args.at(3) != "-i") throw std::runtime_error("图片步骤参数无效");
+        if (args.size() < 6 || args.at(3) != "-i") throw std::runtime_error(QCoreApplication::translate("FppUi", "图片步骤参数无效").toStdString());
         args[4] = input;
         args.removeLast();
     }
@@ -112,17 +113,17 @@ void copyFile(const QString& input, const QString& output, const std::shared_ptr
 void runLocal(const QString& program, const QStringList& args, const std::shared_ptr<RunState>& state) {
     check(state); QProcess process; process.setProgram(program); process.setArguments(args);
     process.setProcessChannelMode(QProcess::MergedChannels); process.start();
-    if (!process.waitForStarted(5000)) throw std::runtime_error((QStringLiteral("无法启动 FFmpeg：")+process.errorString()).toStdString());
+    if (!process.waitForStarted(5000)) throw std::runtime_error((QCoreApplication::translate("FppUi", "无法启动 FFmpeg：")+process.errorString()).toStdString());
     QByteArray diagnostics; QElapsedTimer elapsed; elapsed.start(); bool terminating = false; qint64 stoppedAt = 0;
     while (process.state() != QProcess::NotRunning) {
         process.waitForFinished(40); diagnostics += process.readAll(); diagnostics = diagnostics.right(32768);
         if (state->cancelled.load() && !terminating) { process.terminate(); terminating = true; stoppedAt = elapsed.elapsed(); }
         if (terminating && elapsed.elapsed()-stoppedAt >= 1000) process.kill();
-        if (elapsed.elapsed() >= 24*60*60*1000LL) { process.kill(); process.waitForFinished(3000); throw std::runtime_error("FFmpeg 超过 24 小时任务时限"); }
+        if (elapsed.elapsed() >= 24*60*60*1000LL) { process.kill(); process.waitForFinished(3000); throw std::runtime_error(QCoreApplication::translate("FppUi", "FFmpeg 超过 24 小时任务时限").toStdString()); }
     }
     diagnostics += process.readAll(); check(state);
     if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
-        throw std::runtime_error((QStringLiteral("FFmpeg 失败（%1）：%2").arg(process.exitCode()).arg(QString::fromUtf8(diagnostics.right(12000)))).toStdString());
+        throw std::runtime_error((QCoreApplication::translate("FppUi", "FFmpeg 失败（%1）：%2").arg(process.exitCode()).arg(QString::fromUtf8(diagnostics.right(12000)))).toStdString());
 }
 } // namespace
 
@@ -175,23 +176,23 @@ RunResult executeTask(const TaskPlan& plan, const QString& id, const std::shared
                       const std::shared_ptr<RunState>& state) {
     try {
         check(state);
-        if (!backend) throw std::runtime_error("当前没有可用的共享原生后端");
+        if (!backend) throw std::runtime_error(QCoreApplication::translate("FppUi", "当前没有可用的共享原生后端").toStdString());
         const QFileInfo input(plan.inputPath), output(plan.outputPath);
-        if (!input.exists() || !input.isFile()) throw std::runtime_error("源文件不存在或不是文件");
-        if (QFileInfo::exists(plan.outputPath) || output.isSymLink()) throw std::runtime_error("输出路径已被占用，请重新入队以选择新路径");
-        if (!QDir().mkpath(output.absolutePath())) throw std::runtime_error("无法创建输出目录");
+        if (!input.exists() || !input.isFile()) throw std::runtime_error(QCoreApplication::translate("FppUi", "源文件不存在或不是文件").toStdString());
+        if (QFileInfo::exists(plan.outputPath) || output.isSymLink()) throw std::runtime_error(QCoreApplication::translate("FppUi", "输出路径已被占用，请重新入队以选择新路径").toStdString());
+        if (!QDir().mkpath(output.absolutePath())) throw std::runtime_error(QCoreApplication::translate("FppUi", "无法创建输出目录").toStdString());
         const auto paths = resolvedRuntimePaths(plan.runtime);
-        if (!QDir().mkpath(paths.tempDirectory)) throw std::runtime_error("无法创建中间文件目录");
+        if (!QDir().mkpath(paths.tempDirectory)) throw std::runtime_error(QCoreApplication::translate("FppUi", "无法创建中间文件目录").toStdString());
         Directories directories(paths.tempDirectory,output.absolutePath());
-        if (!directories.temp.isValid() || !directories.output.isValid()) throw std::runtime_error("无法创建任务独占临时目录");
+        if (!directories.temp.isValid() || !directories.output.isValid()) throw std::runtime_error(QCoreApplication::translate("FppUi", "无法创建任务独占临时目录").toStdString());
         const auto staged = QDir(directories.output.path()).filePath(QStringLiteral("result.")+output.suffix());
         // Each request gets a fresh deadline after any pause between steps.
         const auto probeContext = state->beginStep(id + QStringLiteral("-probe"), QStringLiteral("probe_source"));
         auto probe = requestRuntimeAction(backend,plan.runtime,"probe",{{"filepath",plan.inputPath.toStdString()}},24h,probeContext,(id+"-probe").toStdString());
-        if (!probe.value("runtime_terminal",true)) { directories.retain(); return {TaskStatus::failed,errorText(probe)+QStringLiteral("；后端终态不确定，保留临时文件，恢复后端后才能继续"),0,false}; }
+        if (!probe.value("runtime_terminal",true)) { directories.retain(); return {TaskStatus::failed,errorText(probe)+QCoreApplication::translate("FppUi", "；后端终态不确定，保留临时文件，恢复后端后才能继续"),0,false}; }
         check(state); if (!success(probe)) throw std::runtime_error(errorText(probe).toStdString());
         if (!taskInputMediaTypeMatches(plan, probe))
-            throw std::runtime_error("源文件媒体类型与已保存方案不匹配，请重新探测并入队");
+            throw std::runtime_error(QCoreApplication::translate("FppUi", "源文件媒体类型与已保存方案不匹配，请重新探测并入队").toStdString());
         for (qsizetype index=0; index<plan.steps.size(); ++index) {
             check(state); auto step = plan.steps[index]; replacePaths(step,directories.temp.path(),plan.outputPath,staged);
             const auto requestId = id+QStringLiteral("-%1-").arg(index)+QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -215,7 +216,7 @@ RunResult executeTask(const TaskPlan& plan, const QString& id, const std::shared
                 for (const auto* key : {"auto_video_fade_out","auto_audio_fade_out"}) {
                     const auto fade = step.params.find(key); if (fade == step.params.end()) continue;
                     const auto amount = fade->at("duration").get<double>(); auto start = fade->at("start").get<double>();
-                    if (start <= 0) { if (!(duration>0)) throw std::runtime_error("媒体时长不可用，无法定位淡出"); start = std::max(0.,duration-amount); }
+                    if (start <= 0) { if (!(duration>0)) throw std::runtime_error(QCoreApplication::translate("FppUi", "媒体时长不可用，无法定位淡出").toStdString()); start = std::max(0.,duration-amount); }
                     auto& filters = step.params["options"][std::string(key)=="auto_audio_fade_out" ? "af_filters" : "vf_filters"];
                     if (!filters.is_array()) filters = Json::array();
                     filters.push_back((QString(std::string(key)=="auto_audio_fade_out" ? "afade=t=out:st=" : "fade=t=out:st=")+QString::number(start,'g',12)+":d="+QString::number(amount,'g',12)).toStdString());
@@ -228,20 +229,20 @@ RunResult executeTask(const TaskPlan& plan, const QString& id, const std::shared
                 runLocal(paths.ffmpeg,imageArguments(step,data),state);
             } else {
                 const auto response = requestRuntimeAction(backend,plan.runtime,step.action.toStdString(),step.params,24h,context,requestId.toStdString());
-                if (!response.value("runtime_terminal",true)) { directories.retain(); return {TaskStatus::failed,errorText(response)+QStringLiteral("；后端终态不确定，保留临时文件，恢复后端后才能继续"),0,false}; }
+                if (!response.value("runtime_terminal",true)) { directories.retain(); return {TaskStatus::failed,errorText(response)+QCoreApplication::translate("FppUi", "；后端终态不确定，保留临时文件，恢复后端后才能继续"),0,false}; }
                 check(state); if (!success(response)) throw std::runtime_error(errorText(response).toStdString());
             }
             check(state);
             const QFileInfo produced(string(step.params,"output"));
-            if (!produced.isFile() || produced.size() <= 0) throw std::runtime_error("处理步骤没有生成非空输出文件");
+            if (!produced.isFile() || produced.size() <= 0) throw std::runtime_error(QCoreApplication::translate("FppUi", "处理步骤没有生成非空输出文件").toStdString());
             state->completed.store(static_cast<int>(index+1));
         }
         check(state);
         { const std::scoped_lock lock(state->mutex); state->stage = QStringLiteral("publish_output"); }
-        const QFileInfo produced(staged); if (!produced.isFile() || produced.size()<=0) throw std::runtime_error("任务没有生成非空输出文件");
+        const QFileInfo produced(staged); if (!produced.isFile() || produced.size()<=0) throw std::runtime_error(QCoreApplication::translate("FppUi", "任务没有生成非空输出文件").toStdString());
         // Qt rename refuses an occupied destination. Never silently replace the
         // source or another application's output created since enqueue.
-        if (!QFile::rename(staged,plan.outputPath)) throw std::runtime_error("无法发布输出（目标已存在或目录不可写）");
+        if (!QFile::rename(staged,plan.outputPath)) throw std::runtime_error(QCoreApplication::translate("FppUi", "无法发布输出（目标已存在或目录不可写）").toStdString());
         return {TaskStatus::completed,{},QFileInfo(plan.outputPath).size(),true};
     } catch (const Cancelled&) { return {TaskStatus::cancelled,QStringLiteral("任务已取消"),0,true}; }
       catch (const std::exception& e) { return {state->cancelled.load() ? TaskStatus::cancelled : TaskStatus::failed,QString::fromUtf8(e.what()),0,true}; }

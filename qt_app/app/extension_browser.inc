@@ -1,7 +1,8 @@
 // Included in extension_settings.cpp. All plugin management uses this page and
 // the validated repository, credential and installation APIs.
 QString marketText(const char* zh, const char* en) {
-    return QString::fromUtf8(applicationLanguage() == QStringLiteral("en") ? en : zh);
+    Q_UNUSED(en);
+    return localize(QString::fromUtf8(zh));
 }
 
 QString moduleStatusText(ModuleStatus status) {
@@ -162,7 +163,7 @@ bool editMarketSource(QWidget* parent, MarketPreferences& prefs, std::optional<R
                     const auto ok = value.isEmpty() ? removeCredential(QString::fromLatin1(credentialService), account(source), &problem)
                         : writeCredential(QString::fromLatin1(credentialService), account(source), value, &problem);
                     value.fill(QChar::Null);
-                    return ok ? QString{} : problem.isEmpty() ? QStringLiteral("无法保存仓库凭据。") : problem;
+                    return ok ? QString{} : problem.isEmpty() ? QCoreApplication::translate("FppUi", "无法保存仓库凭据。") : problem;
                 }));
                 return;
             }

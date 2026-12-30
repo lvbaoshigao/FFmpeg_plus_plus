@@ -2,6 +2,7 @@
 
 #include <QString>
 #include <QStringList>
+#include <QMap>
 
 class QObject;
 
@@ -56,6 +57,11 @@ void reloadPluginLanguages();
 // Verified language packs overlay translated labels with a built-in fallback.
 // Localize templates BEFORE substituting user data. Never translate values.
 [[nodiscard]] QString localize(const QString& text);
+// Complete Qt vocabulary key: qt + first 16 lowercase SHA-256 hex characters
+// of the canonical Chinese source's UTF-8 bytes. Named v1 keys remain supported.
+[[nodiscard]] QString languagePackKey(const QString& source);
+// Canonical Chinese -> built-in English, for auditing full Qt language packs.
+[[nodiscard]] QMap<QString, QString> languagePackCatalog();
 // Returns built-in bilingual UI vocabulary only. Unknown or user-owned text is rejected.
 [[nodiscard]] QString builtInUiVocabulary(const QString& text);
 // Render a canonical UI template once and again on LanguageChange. Arguments

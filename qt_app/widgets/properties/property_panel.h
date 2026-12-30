@@ -39,6 +39,9 @@ signals:
     void parametersAboutToChange();
     void parametersChanged(const QStringList& nodeIds);
 
+protected:
+    void changeEvent(QEvent* event) override;
+
 private:
     void rebuild();
     void addNodeHeader(const std::vector<model::PipelineNode*>& nodes);

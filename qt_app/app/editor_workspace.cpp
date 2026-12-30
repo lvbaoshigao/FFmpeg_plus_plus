@@ -250,9 +250,9 @@ bool EditorWorkspace::createNode(const QString& type,const QVariantMap& params,Q
         node=logic::LogicGateEngine::createNode(id,*gate,p.x(),p.y(),json);
     } else {
         const auto kind=model::pipelineTypeFromName(type.toStdString());
-        if(!kind || *kind==model::PipelineStepType::unknown) { emit message(QStringLiteral("无法创建未知类型")); return false; }
+        if(!kind || *kind==model::PipelineStepType::unknown) { emit message(QCoreApplication::translate("FppUi", "无法创建未知类型")); return false; }
         if (*kind == model::PipelineStepType::plugin && !currentPlugin(plugins_, json)) {
-            emit message(QStringLiteral("插件节点不在当前启用目录中或版本不匹配，未添加节点"));
+            emit message(QCoreApplication::translate("FppUi", "插件节点不在当前启用目录中或版本不匹配，未添加节点"));
             return false;
         }
         node=model::PipelineNode(id,*kind,json,p.x(),p.y());
@@ -268,7 +268,7 @@ bool EditorWorkspace::connectPorts(const canvas::PortHit& from,const canvas::Por
         return false;
     };
     if (documentReadOnly()) return reject(tr("只读文档不能编辑"));
-    if(!from.output || to.output || from.control!=to.control) return reject(QStringLiteral("端口方向或信号类型不兼容"));
+    if(!from.output || to.output || from.control!=to.control) return reject(QCoreApplication::translate("FppUi", "端口方向或信号类型不兼容"));
     const auto findNode = [this](const QString& id) -> const model::PipelineNode* {
         const auto& nodes = commands_.graph().nodes;
         const auto it = std::find_if(nodes.cbegin(), nodes.cend(), [&](const auto& node) { return qs(node.id) == id; });
@@ -276,13 +276,13 @@ bool EditorWorkspace::connectPorts(const canvas::PortHit& from,const canvas::Por
     };
     const auto* source = findNode(from.nodeId);
     const auto* target = findNode(to.nodeId);
-    if (!source || !target) return reject(QStringLiteral("连线端点不存在"));
-    if (from.index != 0) return reject(QStringLiteral("源端口编号无效"));
+    if (!source || !target) return reject(QCoreApplication::translate("FppUi", "连线端点不存在"));
+    if (from.index != 0) return reject(QCoreApplication::translate("FppUi", "源端口编号无效"));
     std::optional<int> gateInputOrder;
     if (to.control && target->isGate()) {
         const auto gate = target->gateType ? model::logicGateFromName(*target->gateType) : std::nullopt;
         const int capacity = gate ? model::logicGateInputCount(*gate) : 0;
-        if (!gate || to.index < 0 || to.index >= capacity) return reject(QStringLiteral("逻辑门输入端口编号无效"));
+        if (!gate || to.index < 0 || to.index >= capacity) return reject(QCoreApplication::translate("FppUi", "逻辑门输入端口编号无效"));
         std::set<int> occupied;
         int nextImplicit = 0;
         for (const auto& edge : commands_.graph().connections) {
@@ -295,10 +295,10 @@ bool EditorWorkspace::connectPorts(const canvas::PortHit& from,const canvas::Por
             }
             if (index >= 0 && index < capacity) occupied.insert(index);
         }
-        if (occupied.contains(to.index)) return reject(QStringLiteral("该逻辑门输入端口已连接"));
+        if (occupied.contains(to.index)) return reject(QCoreApplication::translate("FppUi", "该逻辑门输入端口已连接"));
         gateInputOrder = to.index;
     } else if (to.index != 0) {
-        return reject(QStringLiteral("目标端口编号无效"));
+        return reject(QCoreApplication::translate("FppUi", "目标端口编号无效"));
     }
     // Persist the selected gate socket as connection order. Named ports remain
     // unsupported by the shared policy and cannot be smuggled through the canvas.
@@ -372,17 +372,17 @@ QString EditorWorkspace::designProbe() const {
         if(node==graph.nodes.end())continue;
         const auto value=logic::LogicGateEngine::evaluate(graph,*node);
         const QString symbol=value==logic::LogicValue::unknown?"?":value==logic::LogicValue::trueValue?"1":"0";
-        values<<id+(node->isGate()?QStringLiteral(" 输出："):QStringLiteral(" 状态输出："))+symbol+QStringLiteral("（设计值）");
+        values<<id+(node->isGate()?QCoreApplication::translate("FppUi", " 输出："):QCoreApplication::translate("FppUi", " 状态输出："))+symbol+QCoreApplication::translate("FppUi", "（设计值）");
         if(!node->isGate()&&node->hasControlInput()){
             std::vector<std::optional<bool>> inputs;
             for(const auto& edge:graph.connections)if(edge.kind=="control"&&edge.toNodeId==node->id){
                 const auto input=logic::LogicGateEngine::evaluate(graph,edge.fromNodeId);
                 inputs.push_back(input==logic::LogicValue::unknown?std::nullopt:std::optional<bool>(input==logic::LogicValue::trueValue));
             }
-            values<<QStringLiteral("使能：")+(inputs.empty()?QStringLiteral("默认启用"):logic::effectiveControlEnable(inputs)?QStringLiteral("启用"):QStringLiteral("禁用"))+QStringLiteral("（设计值，多输入按或组合）");
+            values<<QCoreApplication::translate("FppUi", "使能：")+(inputs.empty()?QCoreApplication::translate("FppUi", "默认启用"):logic::effectiveControlEnable(inputs)?QStringLiteral("启用"):QCoreApplication::translate("FppUi", "禁用"))+QCoreApplication::translate("FppUi", "（设计值，多输入按或组合）");
         }
     }
-    return QStringLiteral("静态设计探测（非执行状态）：")+values.join(QStringLiteral("；"));
+    return QCoreApplication::translate("FppUi", "静态设计探测（非执行状态）：")+values.join(QStringLiteral("；"));
 }
 void EditorWorkspace::contextMenu(QPointF world,QPoint global) {
     QMenu menu(this);
@@ -442,11 +442,9 @@ void EditorWorkspace::setPluginCatalog(const logic::PluginCatalog& catalog) {
         if (!doc.isObject()) continue;
         const auto name = plugin.definition.find("name");
         const auto label = name != plugin.definition.end() && name->is_string() ? qs(name->get_ref<const std::string&>()) : qs(plugin.nodeId);
-        const auto availability = plugin.definition.contains("host_action")
-            ? (applicationLanguage() == "en" ? QStringLiteral("Enabled plugin host node") : QStringLiteral("当前启用插件宿主节点"))
-            : (applicationLanguage() == "en"
-                ? QStringLiteral("Editable and saveable. WASM execution is unavailable in the Qt task queue.")
-                : QStringLiteral("可编辑和保存，当前 Qt 任务队列尚不支持执行 WASM 节点。"));
+        const auto availability = localize(plugin.definition.contains("host_action")
+            ? QStringLiteral("当前启用插件宿主节点")
+            : QStringLiteral("可编辑和保存，当前 Qt 任务队列尚不支持执行 WASM 节点。"));
         entries.push_back({key,"plugin",label,qs(plugin.nodeId),availability,"plugin",doc.toVariant().toMap(),{}});
     }
     library_->setPluginEntries(entries);
@@ -497,7 +495,7 @@ void EditorWorkspace::setSource(const QString& path,bool container) {
         emit message(tr("容器源文件固定，请新建图文档或另存为独立文档后再更改"));
         return;
     }
-    if (!mediaId_.isEmpty() && path != sourcePath_) { emit message(QStringLiteral("项目素材源路径固定；请在项目媒体页更改素材")); return; }
+    if (!mediaId_.isEmpty() && path != sourcePath_) { emit message(QCoreApplication::translate("FppUi", "项目素材源路径固定；请在项目媒体页更改素材")); return; }
     cancelSourceProbe();
     (void)commands_.edit([&](auto& g){
         if(!container)g.extraFields.erase("container_sources");
@@ -513,11 +511,11 @@ void EditorWorkspace::setSource(const QString& path,bool container) {
     const auto context=sourceProbe_=std::make_shared<RuntimeRequestContext>();
     background(this,[backend,path,settings,context]{return probeRuntimePath(backend,path,settings,context);},[this,path,token](const model::Json& reply){
         if(token!=sourceGeneration_||sourcePath_!=path)return;
-        if(!reply.is_object()||!reply.value("success",false)||!reply.contains("data")||!reply["data"].is_object()){emit message(QStringLiteral("源文件探测失败，范围保持未知：")+qs(reply.is_object()?reply.value("error",std::string{}):std::string{}));return;}
+        if(!reply.is_object()||!reply.value("success",false)||!reply.contains("data")||!reply["data"].is_object()){emit message(QCoreApplication::translate("FppUi", "源文件探测失败，范围保持未知：")+qs(reply.is_object()?reply.value("error",std::string{}):std::string{}));return;}
         const auto& data=reply["data"];
         const auto media=model::mediaTypeFromName(data.value("media_type",std::string{}));
         (void)commands_.edit([&](auto& graph){for(auto& n:graph.nodes)if(n.type==model::PipelineStepType::start&&!n.isGate()){n.params["source_metadata"]=data;if(media)n.params["file_media_type"]=model::mediaTypeName(*media);}});
-        emit message(QStringLiteral("源文件信息已由真实后端读取（参数预览，未执行流程）"));
+        emit message(QCoreApplication::translate("FppUi", "源文件信息已由真实后端读取（参数预览，未执行流程）"));
     });
 }
 void EditorWorkspace::setContainerSources(const QStringList& paths) {
@@ -536,8 +534,8 @@ void EditorWorkspace::setContainerSources(const QStringList& paths) {
     if (sameContainer && !confirmDiscard()) return;
     bool restore = false;
     if (candidate.hasAutosave()) {
-        const auto answer = QMessageBox::question(this, QStringLiteral("恢复草稿"),
-            QStringLiteral("这组容器文件有自动草稿，是否恢复？选择 No 从空白容器开始，下次编辑时将更新草稿。"),
+        const auto answer = QMessageBox::question(this, QCoreApplication::translate("FppUi", "恢复草稿"),
+            QCoreApplication::translate("FppUi", "这组容器文件有自动草稿，是否恢复？选择 No 从空白容器开始，下次编辑时将更新草稿。"),
             QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel, QMessageBox::Yes);
         if (answer == QMessageBox::Cancel) return;
         restore = answer == QMessageBox::Yes;
@@ -561,9 +559,9 @@ void EditorWorkspace::setContainerSources(const QStringList& paths) {
         (void)commands_.edit([&](auto& graph) { graph = candidate.currentGraph().deepCopy(); }, candidate.description());
         persistence_.cancelAutosave();
         canvas_->fitToContent();
-        emit message(QStringLiteral("已恢复容器自动草稿，尚未正式保存"));
+        emit message(QCoreApplication::translate("FppUi", "已恢复容器自动草稿，尚未正式保存"));
     } else {
-        emit message(QStringLiteral("容器编辑：组合节点走专门任务路径，保存图不代表整图已执行"));
+        emit message(QCoreApplication::translate("FppUi", "容器编辑：组合节点走专门任务路径，保存图不代表整图已执行"));
     }
     const auto token = sourceGeneration_;
     const auto backend=backend_;
@@ -581,7 +579,7 @@ void EditorWorkspace::setContainerSources(const QStringList& paths) {
     }, [this, token](const auto& result) {
         if (token != sourceGeneration_) return;
         library_->setSourceMediaTypes(result.first ? result.second : std::set<model::MediaType>{});
-        if (!result.first) emit message(QStringLiteral("部分容器源探测失败，显示可用过滤保持未知"));
+        if (!result.first) emit message(QCoreApplication::translate("FppUi", "部分容器源探测失败，显示可用过滤保持未知"));
     });
 }
 
@@ -593,12 +591,12 @@ QStringList EditorWorkspace::taskValidationErrors() const {
         errors << QStringLiteral("%1 [%2]：%3").arg(subject, rule, reason);
     };
     for (const auto& error : persistence::PersistenceService::validateDocument(graph))
-        add(QStringLiteral("文档"), QStringLiteral("完整性"), qs(error));
+        add(QCoreApplication::translate("FppUi", "文档"), QCoreApplication::translate("FppUi", "完整性"), qs(error));
     if (!errors.isEmpty()) return errors;
     if (document_.readOnly || document_.formatVersion > 3 ||
         (graph.extraFields.contains("_fppx3_read_only") && graph.extraFields["_fppx3_read_only"] != false))
-        add(QStringLiteral("文档"), QStringLiteral("只读能力"), QStringLiteral("包含不支持的能力或扩展，不能用于执行计划"));
-    if (graph.nodes.empty()) add(QStringLiteral("整图"), QStringLiteral("节点"), QStringLiteral("画布为空，请添加节点"));
+        add(QCoreApplication::translate("FppUi", "文档"), QCoreApplication::translate("FppUi", "只读能力"), QCoreApplication::translate("FppUi", "包含不支持的能力或扩展，不能用于执行计划"));
+    if (graph.nodes.empty()) add(QCoreApplication::translate("FppUi", "整图"), QCoreApplication::translate("FppUi", "节点"), QCoreApplication::translate("FppUi", "画布为空，请添加节点"));
 
     std::map<std::string, const model::PipelineNode*> nodes;
     std::map<std::string, std::vector<const model::Connection*>> incoming, outgoing;
@@ -610,7 +608,7 @@ QStringList EditorWorkspace::taskValidationErrors() const {
         const auto name = node.params.find("node_name");
         const auto title = name != node.params.end() && name->is_string() ? qs(name->get<std::string>())
             : descriptor ? qs(descriptor->label) : qs(model::pipelineTypeName(node.type));
-        return QStringLiteral("节点 %1 (%2)").arg(title, qs(node.id));
+        return QCoreApplication::translate("FppUi", "节点 %1 (%2)").arg(title, qs(node.id));
     };
     for (const auto& node : graph.nodes) {
         nodes[node.id] = &node;
@@ -618,8 +616,8 @@ QStringList EditorWorkspace::taskValidationErrors() const {
         if (!node.isGate() && node.type == model::PipelineStepType::start) starts.push_back(node.id);
         if (!node.isGate() && node.type == model::PipelineStepType::output) hasOutput = true;
     }
-    if (starts.empty()) add(QStringLiteral("整图"), QStringLiteral("源节点"), QStringLiteral("缺少源文件节点"));
-    if (!hasOutput) add(QStringLiteral("整图"), QStringLiteral("输出节点"), QStringLiteral("缺少输出节点"));
+    if (starts.empty()) add(QCoreApplication::translate("FppUi", "整图"), QCoreApplication::translate("FppUi", "源节点"), QCoreApplication::translate("FppUi", "缺少源文件节点"));
+    if (!hasOutput) add(QCoreApplication::translate("FppUi", "整图"), QCoreApplication::translate("FppUi", "输出节点"), QCoreApplication::translate("FppUi", "缺少输出节点"));
     // Recheck each persisted edge with itself removed: otherwise the insertion
     // policy would report every saved edge as a duplicate of itself.
     auto withoutEdge = graph.deepCopy();
@@ -629,8 +627,8 @@ QStringList EditorWorkspace::taskValidationErrors() const {
         const auto result = logic::ConnectionPolicy::validate(withoutEdge,
             {edge.fromNodeId, edge.toNodeId, edge.kind, edge.fromPort, edge.toPort}, plugins_);
         withoutEdge.connections.insert(withoutEdge.connections.begin() + static_cast<std::ptrdiff_t>(i), edge);
-        if (!result) add(QStringLiteral("连线 %1 (%2 → %3)").arg(qs(edge.id), qs(edge.fromNodeId), qs(edge.toNodeId)),
-                         QStringLiteral("连线策略"), qs(result.reason));
+        if (!result) add(QCoreApplication::translate("FppUi", "连线 %1 (%2 → %3)").arg(qs(edge.id), qs(edge.fromNodeId), qs(edge.toNodeId)),
+                         QCoreApplication::translate("FppUi", "连线策略"), qs(result.reason));
         ++degree[edge.toNodeId];
         if (edge.kind == "data") {
             incoming[edge.toNodeId].push_back(&edge);
@@ -643,7 +641,7 @@ QStringList EditorWorkspace::taskValidationErrors() const {
     for (const auto& [id, count] : degree) if (count == 0) ordered.push_back(id);
     for (std::size_t i = 0; i < ordered.size(); ++i)
         for (const auto& next : allOutgoing[ordered[i]]) if (--degree[next] == 0) ordered.push_back(next);
-    if (ordered.size() != nodes.size()) add(QStringLiteral("整图"), QStringLiteral("拓扑"), QStringLiteral("存在循环连线"));
+    if (ordered.size() != nodes.size()) add(QCoreApplication::translate("FppUi", "整图"), QCoreApplication::translate("FppUi", "拓扑"), QCoreApplication::translate("FppUi", "存在循环连线"));
     std::optional<QList<qint64>> containerNumbers;
     const auto container = graph.extraFields.find("container_sources");
     if (container != graph.extraFields.end() && container->is_array()) {
@@ -661,30 +659,30 @@ QStringList EditorWorkspace::taskValidationErrors() const {
         const auto& node = *nodes.at(id);
         const auto subject = label(node);
         if (node.type == model::PipelineStepType::unknown)
-            add(subject, QStringLiteral("支持类型"), QStringLiteral("未知节点类型可保存，但不能执行"));
+            add(subject, QCoreApplication::translate("FppUi", "支持类型"), QCoreApplication::translate("FppUi", "未知节点类型可保存，但不能执行"));
         if (node.isGate() && (!node.gateType || !model::logicGateFromName(*node.gateType)))
-            add(subject, QStringLiteral("逻辑门类型"), QStringLiteral("逻辑门类型缺失或未知，不能执行"));
+            add(subject, QCoreApplication::translate("FppUi", "逻辑门类型"), QCoreApplication::translate("FppUi", "逻辑门类型缺失或未知，不能执行"));
         if (!node.isGate()) {
             if (node.type != model::PipelineStepType::start && incoming[id].empty())
-                add(subject, QStringLiteral("数据输入"), QStringLiteral("没有输入连线"));
+                add(subject, QCoreApplication::translate("FppUi", "数据输入"), QCoreApplication::translate("FppUi", "没有输入连线"));
             if (incoming[id].size() > 1)
-                add(subject, QStringLiteral("数据输入"), QStringLiteral("仅支持单输入串联，多路合并请用容器组合节点"));
+                add(subject, QCoreApplication::translate("FppUi", "数据输入"), QCoreApplication::translate("FppUi", "仅支持单输入串联，多路合并请用容器组合节点"));
             if (node.type != model::PipelineStepType::output && outgoing[id].empty())
-                add(subject, QStringLiteral("数据输出"), QStringLiteral("没有输出连线"));
+                add(subject, QCoreApplication::translate("FppUi", "数据输出"), QCoreApplication::translate("FppUi", "没有输出连线"));
         }
         widgets::SourceMediaMetadata metadata;
         if (incoming[id].size() == 1 && degree[id] == 0)
             metadata = outputMetadata[incoming[id].front()->fromNodeId];
         if (node.isGate()) {
             if (node.type == model::PipelineStepType::plugin)
-                add(subject, QStringLiteral("插件身份"), QStringLiteral("插件媒体节点不能冒充逻辑门"));
+                add(subject, QCoreApplication::translate("FppUi", "插件身份"), QCoreApplication::translate("FppUi", "插件媒体节点不能冒充逻辑门"));
             continue;
         }
         auto fields = widgets::NodeFormSchema::fields(node, metadata);
         if (node.type == model::PipelineStepType::plugin) {
             const auto* entry = currentPlugin(plugins_, node.params);
             if (!entry)
-                add(subject, QStringLiteral("插件目录"), qs(logic::ConnectionPolicy::chineseReason(logic::ConnectionErrorCode::pluginUnavailable)));
+                add(subject, QCoreApplication::translate("FppUi", "插件目录"), qs(logic::ConnectionPolicy::chineseReason(logic::ConnectionErrorCode::pluginUnavailable)));
             else fields = widgets::NodeFormSchema::pluginFields(entry->definition.value("fields", model::Json::array()));
         }
         for (const auto& field : fields) {
@@ -699,7 +697,7 @@ QStringList EditorWorkspace::taskValidationErrors() const {
     }
     for (const auto& block : graph.logicBlocks) {
         const auto result = logic::LogicBlockController::validateMembers(graph, block);
-        if (!result) add(QStringLiteral("逻辑块 %1 (%2)").arg(qs(block.name), qs(block.id)), QStringLiteral("参数与归属"), qs(result.reason));
+        if (!result) add(QCoreApplication::translate("FppUi", "逻辑块 %1 (%2)").arg(qs(block.name), qs(block.id)), QCoreApplication::translate("FppUi", "参数与归属"), qs(result.reason));
     }
     if (ordered.size() == nodes.size()) {
         constexpr std::size_t maxReferences = 100000;
@@ -714,9 +712,9 @@ QStringList EditorWorkspace::taskValidationErrors() const {
             if (node.type != model::PipelineStepType::start && node.type != model::PipelineStepType::output)
                 references = std::min(maxReferences + 1, references + count);
         }
-        if (references > maxReferences) add(QStringLiteral("整图"), QStringLiteral("计划预算"), QStringLiteral("执行计划过大，请减少输出分支或拆分节点图"));
+        if (references > maxReferences) add(QCoreApplication::translate("FppUi", "整图"), QCoreApplication::translate("FppUi", "计划预算"), QCoreApplication::translate("FppUi", "执行计划过大，请减少输出分支或拆分节点图"));
         for (const auto& id : starts)
-            if (outputs[id] == 0) add(label(*nodes.at(id)), QStringLiteral("输出可达性"), QStringLiteral("源文件节点未连接到输出节点"));
+            if (outputs[id] == 0) add(label(*nodes.at(id)), QCoreApplication::translate("FppUi", "输出可达性"), QCoreApplication::translate("FppUi", "源文件节点未连接到输出节点"));
     }
     return errors;
 }

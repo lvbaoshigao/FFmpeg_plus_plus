@@ -42,7 +42,7 @@ const QList<SearchCommand>& commands() {
         {"queue", "查找队列任务与状态", "Find queued tasks and their status", "/queue [名称或状态]", theme::Icon::Queue},
         {"log", "搜索本次运行的日志内容", "Search this session's log entries", "/log [关键词]", theme::Icon::Logs},
         {"plugin", "打开插件页或定位插件", "Open plugins or find an installed plugin", "/plugin [名称]", theme::Icon::Plugin, true},
-        {"plugin search", "按名称搜索插件市场", "Search marketplace by plugin name", "/plugin search <名称>", theme::Icon::Search, true},
+        {"plugin search", "按名称搜索插件市场", "Search marketplace by plugin name", "/plugin search 名称", theme::Icon::Search, true},
         {"plugin update", "检查插件更新", "Check for plugin updates", "/plugin update", theme::Icon::Refresh, true},
         {"home", "返回首页", "Open home", "/home", theme::Icon::Projects},
         {"editor", "打开节点编辑器", "Open node editor", "/editor", theme::Icon::Node},
@@ -50,15 +50,11 @@ const QList<SearchCommand>& commands() {
     };
     return values;
 }
-QString commandDescription(const SearchCommand& command, bool english) {
-    return QString::fromUtf8(english ? command.en : command.zh);
+QString commandDescription(const SearchCommand& command) {
+    return localize(QString::fromUtf8(command.zh));
 }
-QString commandUsage(const SearchCommand& command, bool english) {
-    if (!english) return QString::fromUtf8(command.usage);
-    const auto name = QString::fromLatin1(command.name);
-    if (name == "plugin search") return "/plugin search <name>";
-    if (name == "help" || name == "home" || name == "editor" || name == "about" || name == "plugin update") return "/" + name;
-    return "/" + name + " [query]";
+QString commandUsage(const SearchCommand& command) {
+    return localize(QString::fromUtf8(command.usage));
 }
 enum Role { KindRole = Qt::UserRole, Payload, Hint, Query, Scope, Completion };
 
@@ -75,15 +71,19 @@ bool orderedMatch(QStringView name, QStringView query) {
 }
 
 QString commandHelpHtml() {
-    const bool en = applicationLanguage() == "en";
-    QString html = en ? QStringLiteral("<h2>Find what you need</h2><p>Type / in the home search field to see commands. Use ↑ and ↓ to select, Tab to complete, Enter to open, and Esc to dismiss.</p><p>Words without / search files, templates, tasks, settings and session logs. Search results open their page without starting a task or applying a configuration.</p>") :
-        QStringLiteral("<h2>从搜索开始</h2><p>在首页搜索框输入 / 展开命令列表。↑ 和 ↓ 选择，Tab 补全，回车打开，Esc 收起。</p><p>直接输入关键词可搜索文件、节点模板、任务、设置及本次运行的日志。打开结果会定位对应页面，不会启动任务或应用配置。</p>");
+    // The package supplies plain text only; this function owns all markup.
+    const auto plain = [](const QString& source) { return localize(source).toHtmlEscaped(); };
+    QString html = QStringLiteral("<h2>%1</h2><p>%2</p><p>%3</p>").arg(
+        plain(QStringLiteral("从搜索开始")),
+        plain(QStringLiteral("在首页搜索框输入 / 展开命令列表。↑ 和 ↓ 选择，Tab 补全，回车打开，Esc 收起。")),
+        plain(QStringLiteral("直接输入关键词可搜索文件、节点模板、任务、设置及本次运行的日志。打开结果会定位对应页面，不会启动任务或应用配置。")));
     for (const auto& entry : commands()) {
         if (entry.plugin && !pluginsEnabled()) continue;
-        html += QStringLiteral("<p><b><code>%1</code></b><br>%2</p>").arg(commandUsage(entry,en).toHtmlEscaped(), commandDescription(entry,en).toHtmlEscaped());
+        html += QStringLiteral("<p><b><code>%1</code></b><br>%2</p>").arg(commandUsage(entry).toHtmlEscaped(), commandDescription(entry).toHtmlEscaped());
     }
-    html += en ? QStringLiteral("<p>Examples<br><code>/settings grid</code><br><code>/log TLS</code><br><code>/config H.264</code><br><code>/queue interview</code></p><p>Brackets indicate optional text. Plugin commands are available when experimental plugins are enabled. Marketplace names can be completed after a catalog is loaded. No name match is shown as an empty result.</p>") :
-        QStringLiteral("<p>可以试试<br><code>/settings 网格</code><br><code>/log TLS</code><br><code>/config H.264</code><br><code>/queue 访谈</code></p><p>方括号表示可选关键词。启用实验性插件功能后可使用插件命令。读取插件市场列表后可补全市场内的名称，没有匹配名称时显示无结果。</p>");
+    html += QStringLiteral("<p>%1<br><code>/settings %2</code><br><code>/log TLS</code><br><code>/config H.264</code><br><code>/queue %3</code></p><p>%4</p>").arg(
+        plain(QStringLiteral("可以试试")), plain(QStringLiteral("网格")), plain(QStringLiteral("访谈")),
+        plain(QStringLiteral("方括号表示可选关键词。启用实验性插件功能后可使用插件命令。读取插件市场列表后可补全市场内的名称，没有匹配名称时显示无结果。")));
     return html;
 }
 
@@ -179,7 +179,6 @@ void HomeSearch::positionResults() {
 
 void HomeSearch::refresh() {
     if (!isVisible()) return;
-    const bool en = applicationLanguage() == "en";
     const auto raw = text().normalized(QString::NormalizationForm_KC);
     const auto input = raw.simplified();
     results_->clear();
@@ -222,7 +221,7 @@ void HomeSearch::refresh() {
         for (const auto& entry : commands()) {
             const auto name = QString::fromLatin1(entry.name);
             if ((entry.plugin && !pluginsEnabled()) || !matches(name, command)) continue;
-            add(Command, entry.icon, "/" + name, commandDescription(entry,en), name, {}, name, "/" + name + " ");
+            add(Command, entry.icon, "/" + name, commandDescription(entry), name, {}, name, "/" + name + " ");
         }
     } else if (scoped && command == "plugin") {
         if (pluginsEnabled()) {
@@ -231,29 +230,29 @@ void HomeSearch::refresh() {
             if (search) {
                 const auto name = query.section(' ', 1).trimmed();
                 if (!name.isEmpty()) add(Plugin, theme::Icon::Search,
-                    en ? QStringLiteral("Search plugins for “%1”").arg(name) : QStringLiteral("搜索插件“%1”").arg(name),
-                    en ? "Search names in the marketplace" : "在插件市场按名称查询", "search " + name, name, "plugin", "/plugin search " + name);
-                else add(Empty, theme::Icon::Search, en ? "Enter a plugin name" : "请输入插件名称", {});
+                    localizedText(QStringLiteral("搜索插件“%1”"), {name}),
+                    localize(QStringLiteral("在插件市场按名称查询")), "search " + name, name, "plugin", "/plugin search " + name);
+                else add(Empty, theme::Icon::Search, localize(QStringLiteral("请输入插件名称")), {});
                 if (contentSearch_ && !name.isEmpty()) for (const auto& hit : contentSearch_("plugin search", name))
                     add(Plugin, theme::Icon::Plugin, hit.title, hit.hint, hit.id, name, "plugin", "/plugin search " + hit.title);
             } else {
                 if (query.isEmpty() || verb == "update")
                     add(Plugin, theme::Icon::Plugin, query.isEmpty() ? "/plugin" : "/plugin update",
-                        query.isEmpty() ? (en ? "Open plugins" : "打开插件页") : (en ? "Check for updates" : "检查插件更新"), query);
+                        localize(query.isEmpty() ? QStringLiteral("打开插件页") : QStringLiteral("检查插件更新")), query);
                 for (const auto& entry : commands()) {
                     const auto name = QString::fromLatin1(entry.name);
                     if (!name.startsWith("plugin ") || (!query.isEmpty() && !matches(name.mid(7), query)) || (name == "plugin update" && query == "update")) continue;
-                    add(Command, entry.icon, "/" + name, commandDescription(entry,en), name, {}, name, "/" + name + " ");
+                    add(Command, entry.icon, "/" + name, commandDescription(entry), name, {}, name, "/" + name + " ");
                 }
                 if (!query.isEmpty() && verb != "update" && verb != "search") {
-                    add(Plugin, theme::Icon::Plugin, "/plugin " + query, en ? "Find installed plugin" : "定位本地插件", query, query, "plugin", "/plugin " + query);
+                    add(Plugin, theme::Icon::Plugin, "/plugin " + query, localize(QStringLiteral("定位本地插件")), query, query, "plugin", "/plugin " + query);
                 }
             }
         }
     } else {
         if (scoped && query.isEmpty()) for (const auto& entry : commands()) {
             if (command != entry.name || (entry.plugin && !pluginsEnabled())) continue;
-            add(Command, entry.icon, "/" + command, commandDescription(entry,en), command, {}, command, "/" + command + " ");
+            add(Command, entry.icon, "/" + command, commandDescription(entry), command, {}, command, "/" + command + " ");
             break;
         }
         if (!scoped || command == "recent" || command == "config") {
@@ -281,7 +280,7 @@ void HomeSearch::refresh() {
             add(Resource, icon, hit.title, hit.hint, hit.id, query, hit.command, "/" + hit.command + " " + hit.title);
         }
     }
-    if (!results_->count()) add(Empty, theme::Icon::Search, en ? "No matching results" : QStringLiteral("没有匹配的结果"), {});
+    if (!results_->count()) add(Empty, theme::Icon::Search, localize(QStringLiteral("没有匹配的结果")), {});
     else results_->setCurrentRow(0);
     results_->scrollToTop();
     positionResults();
@@ -328,12 +327,11 @@ void HomeSearch::activateResult(QListWidgetItem* item, bool complete) {
 
 void HomeSearch::showHelp() {
     if (help_) { help_->show(); help_->raise(); help_->activateWindow(); return; }
-    const bool en = applicationLanguage() == "en";
     auto* dialog = new QDialog(window());
     help_ = dialog;
     dialog->setObjectName("command_help_window");
     dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setWindowTitle(en ? "Search commands" : "搜索命令帮助");
+    setLocalizedText(dialog, QStringLiteral("搜索命令帮助"), {}, "windowTitle");
     auto* layout = new QVBoxLayout(dialog);
     auto* body = new QTextBrowser(dialog);
     body->setObjectName("command_help_contents");
@@ -348,15 +346,17 @@ void HomeSearch::showHelp() {
 }
 
 bool HomeSearch::eventFilter(QObject* watched, QEvent* event) {
-    if (watched == qApp && event->type() == QEvent::DynamicPropertyChange && help_) {
+    if (watched == qApp && event->type() == QEvent::DynamicPropertyChange) {
         const auto property = static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName();
-        if (property == general_settings::pluginsEnabledProperty || property == general_settings::languageProperty) {
-            help_->setWindowTitle(applicationLanguage()=="en" ? "Search commands" : "搜索命令帮助");
-            if (auto* body = help_->findChild<QTextBrowser*>("command_help_contents")) body->setHtml(commandHelpHtml());
+        if (property == general_settings::pluginsEnabledProperty || property == general_settings::languageProperty ||
+            property == general_settings::revisionProperty) {
+            if (help_) {
+                setLocalizedText(help_, QStringLiteral("搜索命令帮助"), {}, "windowTitle");
+                if (auto* body = help_->findChild<QTextBrowser*>("command_help_contents")) body->setHtml(commandHelpHtml());
+            }
+            if (results_->isVisible()) refresh();
         }
     }
-    if (watched == qApp && event->type() == QEvent::DynamicPropertyChange &&
-        static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName() == general_settings::pluginsEnabledProperty && results_->isVisible()) refresh();
     if (event->type() == QEvent::MouseButtonPress && isVisible() && results_->isVisible()) {
         auto* widget = qobject_cast<QWidget*>(watched);
         if (widget && widget != this && !isAncestorOf(widget) && widget != results_ && !results_->isAncestorOf(widget))

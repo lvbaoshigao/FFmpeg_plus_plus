@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "editor_workspace.h"
 #include "editor_window.h"
 #include "general_settings.h"
@@ -23,7 +24,7 @@ namespace ffmpegpp::app {
 namespace {
 QString text(const std::string& s){return QString::fromStdString(s);}
 QString objectResult(const QString& action,const QString& path,const model::PipelineGraph& graph){
-    return QStringLiteral("%1：%2（%3 个节点）").arg(action,QFileInfo(path).absoluteFilePath()).arg(graph.nodes.size());
+    return QCoreApplication::translate("FppUi", "%1：%2（%3 个节点）").arg(action,QFileInfo(path).absoluteFilePath()).arg(graph.nodes.size());
 }
 QString documentPathKey(const QString& path) {
     if (path.isEmpty()) return {};
@@ -67,15 +68,15 @@ void EditorWorkspace::setBusy(bool busy){busy_=busy;emit documentChanged();}
 bool EditorWorkspace::openMediaGraph(const QString& id, const model::PipelineGraph& graph, bool restoreDraft) {
     if (busy_ || id.isEmpty()) return false;
     const auto errors = persistence::PersistenceService::validateDocument(graph);
-    if (!errors.empty()) { emit message(QStringLiteral("素材方案无效，未替换：") + text(errors.front())); return false; }
+    if (!errors.empty()) { emit message(QCoreApplication::translate("FppUi", "素材方案无效，未替换：") + text(errors.front())); return false; }
     if (mediaSource(graph).isEmpty() || (graph.documentId && *graph.documentId != id.toStdString())) {
-        emit message(QStringLiteral("素材方案必须匹配当前素材且仅包含一个有效源文件，未替换当前图"));
+        emit message(QCoreApplication::translate("FppUi", "素材方案必须匹配当前素材且仅包含一个有效源文件，未替换当前图"));
         return false;
     }
     if (!confirmDiscard()) return false;
     const auto identity = persistence::PersistenceService::fileIdentity(QStringLiteral(""), id);
     if (!persistence_.setAutosaveIdentity("media", identity)) {
-        emit message(QStringLiteral("素材草稿身份切换失败，当前编辑已保留：") + text(persistence_.lastError().message));
+        emit message(QCoreApplication::translate("FppUi", "素材草稿身份切换失败，当前编辑已保留：") + text(persistence_.lastError().message));
         return false;
     }
     persistence::Document document;
@@ -95,11 +96,11 @@ bool EditorWorkspace::acknowledgeMediaSave(const QString& id, const model::Pipel
     const auto snapshot = saved.toJson().dump();
     const bool unchanged = commands_.graph().toJson().dump() == snapshot;
     if (unchanged && !persistence_.clearAutosave()) {
-        emit message(QStringLiteral("清除素材草稿失败：") + text(persistence_.lastError().message));
+        emit message(QCoreApplication::translate("FppUi", "清除素材草稿失败：") + text(persistence_.lastError().message));
         return false;
     }
     if (!unchanged && QSettings().value("editor/autosaveEnabled", true).toBool() && !persistence_.saveAutosaveNow()) {
-        emit message(QStringLiteral("较新的编辑仍在当前图，草稿写入失败：") + text(persistence_.lastError().message));
+        emit message(QCoreApplication::translate("FppUi", "较新的编辑仍在当前图，草稿写入失败：") + text(persistence_.lastError().message));
         return false;
     }
     document_.graph = saved.deepCopy();
@@ -167,22 +168,22 @@ void EditorWorkspace::replaceDocument(persistence::Document document, const QStr
     persistence_.cancelAutosave();
     if (restoreDraft && persistence_.hasAutosave()) {
         if (documentReadOnly()) {
-            emit message(QStringLiteral("只读文档不应用草稿，已保留正式图"));
+            emit message(QCoreApplication::translate("FppUi", "只读文档不应用草稿，已保留正式图"));
         } else if (!persistence_.restoreAutosave()) {
-            emit message(QStringLiteral("草稿损坏，保留正式图：") + text(persistence_.lastError().message));
+            emit message(QCoreApplication::translate("FppUi", "草稿损坏，保留正式图：") + text(persistence_.lastError().message));
         } else if (!mediaId_.isEmpty() && !sameMedia(persistence_.currentGraph(), document_.graph)) {
             persistence_.setCurrentGraph(document_.graph.deepCopy());
             persistence_.setDescription(document_.description);
             persistence_.cancelAutosave();
-            emit message(QStringLiteral("草稿与素材源文件不匹配，已保留正式图"));
+            emit message(QCoreApplication::translate("FppUi", "草稿与素材源文件不匹配，已保留正式图"));
         } else {
             const auto draft = persistence_.currentGraph().deepCopy();
             if (commands_.edit([&](auto& current) { current = draft; }, persistence_.description())) {
                 persistence_.cancelAutosave();
-                emit message(objectResult(QStringLiteral("已恢复自动草稿"), persistence_.autosavePath(), commands_.graph())
-                             + QStringLiteral("，尚未正式保存"));
+                emit message(objectResult(QCoreApplication::translate("FppUi", "已恢复自动草稿"), persistence_.autosavePath(), commands_.graph())
+                             + QCoreApplication::translate("FppUi", "，尚未正式保存"));
             } else {
-                emit message(QStringLiteral("自动草稿与正式图相同，无需恢复"));
+                emit message(QCoreApplication::translate("FppUi", "自动草稿与正式图相同，无需恢复"));
             }
         }
     }
@@ -202,7 +203,7 @@ bool EditorWorkspace::rejectOccupiedPath(const QString& path, QString* error) {
             key != documentPathKey(other->persistence_.autosavePath())) continue;
         const auto reason = (applicationLanguage() == "en"
             ? QStringLiteral("The file is in use by tab “%1”: %2")
-            : QStringLiteral("文件正由标签“%1”使用：%2")).arg(other->accessibleName(), path);
+            : QCoreApplication::translate("FppUi", "文件正由标签“%1”使用：%2")).arg(other->accessibleName(), path);
         if (error) *error = reason;
         emit message(reason);
         return true;
@@ -239,16 +240,16 @@ void EditorWorkspace::saveDocument(const QString& path){
                 // A standalone copy is not a commit to the project's media store.
                 // Keep its draft key, clean point and source binding unchanged.
                 recordRecentDocument(path);
-                status = objectResult(QStringLiteral("已另存文档副本"), path, frozen.graph);
-                if (dirty()) status += QStringLiteral("。当前素材方案仍有未保存的更改");
+                status = objectResult(QCoreApplication::translate("FppUi", "已另存文档副本"), path, frozen.graph);
+                if (dirty()) status += QCoreApplication::translate("FppUi", "。当前素材方案仍有未保存的更改");
             } else if (result.first) {
                 document_ = frozen;
                 savedJson_ = frozen.graph.toJson().dump();
                 path_ = path;
                 const bool newer = stamp != generation_ && dirty();
-                status = newer ? objectResult(QStringLiteral("已写入文档快照"), path, frozen.graph)
-                                   + QStringLiteral("；当前图含未保存的新编辑")
-                               : objectResult(QStringLiteral("已保存文档"), path, frozen.graph);
+                status = newer ? objectResult(QCoreApplication::translate("FppUi", "已写入文档快照"), path, frozen.graph)
+                                   + QCoreApplication::translate("FppUi", "；当前图含未保存的新编辑")
+                               : objectResult(QCoreApplication::translate("FppUi", "已保存文档"), path, frozen.graph);
                 // On Save As, a pending draft belongs to the new file now.
                 // Do not let setAutosaveIdentity flush newer edits to the old key.
                 persistence_.cancelAutosave();
@@ -259,15 +260,15 @@ void EditorWorkspace::saveDocument(const QString& path){
                     if (!persistence_.clearAutosave()) status += QStringLiteral("；") + text(persistence_.lastError().message);
                 } else {
                     if (persistence_.saveAutosaveNow()) {
-                        status += QStringLiteral("，草稿已保留");
-                    } else status += QStringLiteral("，草稿写入失败：") + text(persistence_.lastError().message);
+                        status += QCoreApplication::translate("FppUi", "，草稿已保留");
+                    } else status += QCoreApplication::translate("FppUi", "，草稿写入失败：") + text(persistence_.lastError().message);
                 }
                 QSettings().setValue("editor/lastFile", path);
                 recordRecentDocument(path);
             } else {
-                status = QStringLiteral("保存失败，当前编辑已保留：") + text(result.second);
+                status = QCoreApplication::translate("FppUi", "保存失败，当前编辑已保留：") + text(result.second);
                 if (canSaveDraft() && !persistence_.saveAutosaveNow())
-                    status += QStringLiteral("；草稿写入失败：") + text(persistence_.lastError().message);
+                    status += QCoreApplication::translate("FppUi", "；草稿写入失败：") + text(persistence_.lastError().message);
             }
             pendingSavePath_.clear();
             setBusy(false);
@@ -277,16 +278,16 @@ void EditorWorkspace::saveDocument(const QString& path){
 }
 void EditorWorkspace::exportFppx(const QString& path,persistence::ExportOptions options){
     if(busy_||path.isEmpty())return;
-    if(document_.readOnly||document_.formatVersion>3){emit message(QStringLiteral("只读文档不能导出覆盖"));emit operationFinished(false);return;}
+    if(document_.readOnly||document_.formatVersion>3){emit message(QCoreApplication::translate("FppUi", "只读文档不能导出覆盖"));emit operationFinished(false);return;}
     const auto graph=commands_.graph().deepCopy();const auto backend=backend_;const auto stamp=generation_;setBusy(true);
     run(this,[backend,path,graph,options]{
-        if(!ensureBackend(backend))return persistence::ExportReport{.error="无法加载真实后端"};
+        if(!ensureBackend(backend))return persistence::ExportReport{.error=QCoreApplication::translate("FppUi", "无法加载真实后端").toStdString()};
         persistence::PersistenceService service(backend.get());service.setCurrentGraph(graph);service.cancelAutosave();return service.exportFppx(path,options);
     },[this,path,graph,stamp](const auto& result){
         setBusy(false);
-        emit message(!result.success?QStringLiteral("导出失败：")+text(result.error)
-            :stamp==generation_?objectResult(QStringLiteral("FPPX 导出成功"),path,graph)
-            :objectResult(QStringLiteral("已写入 FPPX 快照"),path,graph)+QStringLiteral("；当前图已有新编辑，未包含在此文件中"));
+        emit message(!result.success?QCoreApplication::translate("FppUi", "导出失败：")+text(result.error)
+            :stamp==generation_?objectResult(QCoreApplication::translate("FppUi", "FPPX 导出成功"),path,graph)
+            :objectResult(QCoreApplication::translate("FppUi", "已写入 FPPX 快照"),path,graph)+QCoreApplication::translate("FppUi", "；当前图已有新编辑，未包含在此文件中"));
         emit operationFinished(result.success);
     });
 }
@@ -298,7 +299,7 @@ void EditorWorkspace::beginImport(const QString& path,persistence::ImportOptions
     if(busy_)return;
     const auto backend=backend_;setBusy(true);
     run(this,[backend,path,options]{
-        if(!ensureBackend(backend))return persistence::ImportReport{.error="无法加载真实后端"};
+        if(!ensureBackend(backend))return persistence::ImportReport{.error=QCoreApplication::translate("FppUi", "无法加载真实后端").toStdString()};
         persistence::PersistenceService service(backend.get());return service.importFppx(path,options);
     },[this,path,options,stamp](const auto& report){setBusy(false);finishImport(path,options,report,stamp);});
 }
@@ -307,7 +308,7 @@ bool EditorWorkspace::applyImport(const persistence::ImportReport& report){
     const auto errors = persistence::PersistenceService::validateDocument(*report.graph);
     if (!errors.empty()) { emit message(text(errors.front())); return false; }
     if (commands_.description() == report.description && commands_.graph().toJson() == report.graph->toJson()) return false;
-    if (!mediaId_.isEmpty()) { emit message(QStringLiteral("素材方案请通过项目保存入口更新，导入未替换当前图")); return false; }
+    if (!mediaId_.isEmpty()) { emit message(QCoreApplication::translate("FppUi", "素材方案请通过项目保存入口更新，导入未替换当前图")); return false; }
     if (!matchesDraftBinding(*report.graph)) {
         emit message(tr("容器源文件固定，请新建图文档或另存为独立文档后再更改"));
         return false;
@@ -321,35 +322,35 @@ bool EditorWorkspace::applyImport(const persistence::ImportReport& report){
     return applied;
 }
 void EditorWorkspace::finishImport(const QString& path,persistence::ImportOptions options,persistence::ImportReport report,quint64 stamp){
-    if(stamp!=generation_){if(passwordDialog_){passwordDialog_->deleteLater();passwordDialog_=nullptr;}emit message(QStringLiteral("导入期间图已修改；结果未应用，当前编辑已保留"));emit operationFinished(false);return;}
+    if(stamp!=generation_){if(passwordDialog_){passwordDialog_->deleteLater();passwordDialog_=nullptr;}emit message(QCoreApplication::translate("FppUi", "导入期间图已修改；结果未应用，当前编辑已保留"));emit operationFinished(false);return;}
     if(report.needPassword||report.retryPassword){
         if(!passwordDialog_){
-            passwordDialog_=new QInputDialog(this);passwordDialog_->setObjectName("fppx_password_dialog");passwordDialog_->setWindowTitle(QStringLiteral("FPPX 口令"));passwordDialog_->setTextEchoMode(QLineEdit::Password);
+            passwordDialog_=new QInputDialog(this);passwordDialog_->setObjectName("fppx_password_dialog");passwordDialog_->setWindowTitle(QCoreApplication::translate("FppUi", "FPPX 口令"));passwordDialog_->setTextEchoMode(QLineEdit::Password);
             connect(passwordDialog_,&QInputDialog::textValueSelected,this,[this,path,options,stamp](const QString& password)mutable{if(password.isEmpty()){passwordDialog_->deleteLater();passwordDialog_=nullptr;emit operationFinished(false);return;}options.password=password.toStdString();beginImport(path,options,stamp);});
             connect(passwordDialog_,&QDialog::rejected,this,[this]{passwordDialog_->deleteLater();passwordDialog_=nullptr;emit operationFinished(false);});
         }
-        passwordDialog_->setLabelText(QStringLiteral("输入口令；错误后可继续重试。")+text(report.error));passwordDialog_->open();return;
+        passwordDialog_->setLabelText(QCoreApplication::translate("FppUi", "输入口令；错误后可继续重试。")+text(report.error));passwordDialog_->open();return;
     }
     if(passwordDialog_){passwordDialog_->deleteLater();passwordDialog_=nullptr;}
     if(!report.unknownTypeIds.empty()&&!report.forced){
         QStringList ids;for(const auto& id:report.unknownTypeIds)ids<<text(id);
-        if(QMessageBox::question(this,QStringLiteral("未知节点"),QStringLiteral("以下类型不可执行，仍保留原始参数并导入？\n")+ids.join("\n"))==QMessageBox::Yes){options.force=true;beginImport(path,options,stamp);return;}
+        if(QMessageBox::question(this,QStringLiteral("未知节点"),QCoreApplication::translate("FppUi", "以下类型不可执行，仍保留原始参数并导入？\n")+ids.join("\n"))==QMessageBox::Yes){options.force=true;beginImport(path,options,stamp);return;}
         emit operationFinished(false);return;
     }
     if(report.legacyConversionRequired&&!report.legacyConfirmed){
-        QMessageBox preview(this);preview.setWindowTitle(QStringLiteral("旧格式转换预览"));preview.setText(QStringLiteral("旧格式节点数：%1。确认转换为当前图？源文件不会改写。").arg(report.graph?report.graph->nodes.size():0));
+        QMessageBox preview(this);preview.setWindowTitle(QCoreApplication::translate("FppUi", "旧格式转换预览"));preview.setText(QCoreApplication::translate("FppUi", "旧格式节点数：%1。确认转换为当前图？源文件不会改写。").arg(report.graph?report.graph->nodes.size():0));
         if(report.graph)preview.setDetailedText(text(report.graph->toJson().dump(2)));preview.setStandardButtons(QMessageBox::Yes|QMessageBox::Cancel);
         if(preview.exec()!=QMessageBox::Yes){emit operationFinished(false);return;}report.legacyConfirmed=true;
     }
     // A conversion preview runs a nested event loop; recheck before applying its result.
-    if(stamp!=generation_){emit message(QStringLiteral("导入期间图已修改；结果未应用，当前编辑已保留"));emit operationFinished(false);return;}
+    if(stamp!=generation_){emit message(QCoreApplication::translate("FppUi", "导入期间图已修改；结果未应用，当前编辑已保留"));emit operationFinished(false);return;}
     const bool ok=applyImport(report);
-    emit message(ok?objectResult(QStringLiteral("已导入（可撤销）"),path,commands_.graph()):report.mode==2?QStringLiteral("快捷模式文件请从配置库导入"):report.readOnly?QStringLiteral("不支持的扩展：只读预览，当前图未替换"):QStringLiteral("导入失败：")+text(report.error));
-    if(report.readOnly&&report.graph){QMessageBox box(this);box.setText(QStringLiteral("只读文档预览"));box.setDetailedText(text(report.graph->toJson().dump(2)));box.exec();}
+    emit message(ok?objectResult(QCoreApplication::translate("FppUi", "已导入（可撤销）"),path,commands_.graph()):report.mode==2?QCoreApplication::translate("FppUi", "快捷模式文件请从配置库导入"):report.readOnly?QCoreApplication::translate("FppUi", "不支持的扩展：只读预览，当前图未替换"):QCoreApplication::translate("FppUi", "导入失败：")+text(report.error));
+    if(report.readOnly&&report.graph){QMessageBox box(this);box.setText(QCoreApplication::translate("FppUi", "只读文档预览"));box.setDetailedText(text(report.graph->toJson().dump(2)));box.exec();}
     emit operationFinished(ok);
 }
 bool EditorWorkspace::confirmDiscard(){
-    if(busy_){emit message(QStringLiteral("文件操作进行中，请稍候"));return false;}
+    if(busy_){emit message(QCoreApplication::translate("FppUi", "文件操作进行中，请稍候"));return false;}
     if(!dirty())return true;
     const bool english = applicationLanguage() == "en";
     QStringList details;
@@ -388,14 +389,14 @@ void EditorWorkspace::restoreLastDraft() {
     const auto draft = settings.value("editor/lastDraftPath").toString();
     const auto formal = settings.value("editor/lastDraftFile").toString();
     if (rejectOccupiedPath(formal) || rejectOccupiedPath(draft)) return;
-    if (draft.isEmpty() || !QFileInfo::exists(draft)) { emit message(QStringLiteral("没有可恢复的草稿")); return; }
+    if (draft.isEmpty() || !QFileInfo::exists(draft)) { emit message(QCoreApplication::translate("FppUi", "没有可恢复的草稿")); return; }
     const auto recovered = persistence_.loadJson(draft);
     if (!recovered) { emit message(text(persistence_.lastError().message)); return; }
     const auto raw = recovered->extraFields.value("autosave_identity", model::Json{});
     const auto identity = raw.is_string() ? model::Json::parse(raw.get_ref<const std::string&>(), nullptr, false) : model::Json{};
     if (!identity.is_array() || identity.size() != 2 || !identity[0].is_string() || !identity[1].is_string() ||
         recovered->extraFields.value("autosave", model::Json{}) != true || recovered->readOnly) {
-        emit message(QStringLiteral("草稿只读或缺少有效对象身份，当前图未改动"));
+        emit message(QCoreApplication::translate("FppUi", "草稿只读或缺少有效对象身份，当前图未改动"));
         return;
     }
     // Preflight the draft path and its formal document before prompting or
@@ -407,19 +408,19 @@ void EditorWorkspace::restoreLastDraft() {
     if (!candidate.setAutosaveIdentity(kind, key, directory) || candidate.autosavePath() != QFileInfo(draft).absoluteFilePath() ||
         (kind != "file" && kind != "document" && kind != "container" && kind != "media") ||
         (kind == "file" ? formal.isEmpty() || key != persistence::PersistenceService::fileIdentity(formal) : !formal.isEmpty())) {
-        emit message(QStringLiteral("草稿身份与文件不匹配，当前图未改动"));
+        emit message(QCoreApplication::translate("FppUi", "草稿身份与文件不匹配，当前图未改动"));
         return;
     }
     if (kind == "media" && (mediaId_.isEmpty() || key != persistence::PersistenceService::fileIdentity({}, mediaId_) ||
                              !sameMedia(recovered->graph, document_.graph))) {
-        emit message(QStringLiteral("该草稿属于其他项目素材；请打开对应素材以恢复，当前图未改动"));
+        emit message(QCoreApplication::translate("FppUi", "该草稿属于其他项目素材；请打开对应素材以恢复，当前图未改动"));
         return;
     }
     persistence::Document baseline;
     if (kind == "file") {
         const auto loaded = candidate.loadJson(formal);
         if (!loaded) { emit message(text(candidate.lastError().message)); return; }
-        if (loaded->readOnly) { emit message(QStringLiteral("只读文档不应用草稿，当前图未改动")); return; }
+        if (loaded->readOnly) { emit message(QCoreApplication::translate("FppUi", "只读文档不应用草稿，当前图未改动")); return; }
         baseline = *loaded;
     } else if (kind == "container") {
         const auto sources = recovered->graph.extraFields.find("container_sources");
@@ -444,12 +445,12 @@ void EditorWorkspace::restoreLastDraft() {
         recordRecentDocument(formal);
     }
     if (!commands_.edit([&](auto& graph) { graph = recovered->graph.deepCopy(); }, recovered->description)) {
-        emit message(QStringLiteral("自动草稿与正式图相同，无需恢复"));
+        emit message(QCoreApplication::translate("FppUi", "自动草稿与正式图相同，无需恢复"));
         return;
     }
     persistence_.cancelAutosave();
     canvas_->fitToContent();
-    emit message(objectResult(QStringLiteral("已恢复自动草稿"), draft, commands_.graph()) + QStringLiteral("，尚未正式保存"));
+    emit message(objectResult(QCoreApplication::translate("FppUi", "已恢复自动草稿"), draft, commands_.graph()) + QCoreApplication::translate("FppUi", "，尚未正式保存"));
 }
 bool EditorWorkspace::openDocumentWithPrompt(const QString& path, QString* error) {
     if (error) error->clear();
@@ -465,8 +466,8 @@ bool EditorWorkspace::openDocumentWithPrompt(const QString& path, QString* error
     }
     bool restore = false;
     if (candidate.hasAutosave()) {
-        const auto answer = QMessageBox::question(this, QStringLiteral("恢复草稿"),
-            QStringLiteral("此文档存在自动草稿，是否恢复？不恢复将打开正式图并保留草稿。"),
+        const auto answer = QMessageBox::question(this, QCoreApplication::translate("FppUi", "恢复草稿"),
+            QCoreApplication::translate("FppUi", "此文档存在自动草稿，是否恢复？不恢复将打开正式图并保留草稿。"),
             QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel, QMessageBox::Cancel);
         if (answer == QMessageBox::Cancel) return false;
         restore = answer == QMessageBox::Yes;
@@ -476,7 +477,7 @@ bool EditorWorkspace::openDocumentWithPrompt(const QString& path, QString* error
     return false;
 }
 void EditorWorkspace::chooseOpen() {
-    const auto path = QFileDialog::getOpenFileName(this, QStringLiteral("打开图文档"), {}, QStringLiteral("节点图 (*.json)"));
+    const auto path = QFileDialog::getOpenFileName(this, QStringLiteral("打开图文档"), {}, QCoreApplication::translate("FppUi", "节点图 (*.json)"));
     openDocumentWithPrompt(path);
 }
 void EditorWorkspace::chooseSave(bool saveAs) {
@@ -490,27 +491,27 @@ void EditorWorkspace::chooseSave(bool saveAs) {
         QString error;
         const bool ok = saveProjectMediaGraph(this, &error);
         if (ok) {
-            emit message(objectResult(QStringLiteral("已保存素材方案"), sourcePath_, commands_.graph()));
+            emit message(objectResult(QCoreApplication::translate("FppUi", "已保存素材方案"), sourcePath_, commands_.graph()));
         } else {
-            emit message(QStringLiteral("素材方案保存失败，当前编辑已保留：") + error);
+            emit message(QCoreApplication::translate("FppUi", "素材方案保存失败，当前编辑已保留：") + error);
         }
         emit operationFinished(ok);
         return;
     }
     auto path = path_;
     if (saveAs || path.isEmpty()) {
-        const auto title = mediaId_.isEmpty() ? QStringLiteral("保存图文档") : QStringLiteral("另存为独立文档副本");
-        path = QFileDialog::getSaveFileName(this, title, path, QStringLiteral("节点图 (*.json)"));
+        const auto title = mediaId_.isEmpty() ? QCoreApplication::translate("FppUi", "保存图文档") : QCoreApplication::translate("FppUi", "另存为独立文档副本");
+        path = QFileDialog::getSaveFileName(this, title, path, QCoreApplication::translate("FppUi", "节点图 (*.json)"));
     }
     saveDocument(path);
 }
 void EditorWorkspace::chooseImport(){const auto path=QFileDialog::getOpenFileName(this,QStringLiteral("导入 FPPX"),{},QStringLiteral("FPPX (*.fppx)"));importFppx(path);}
 void EditorWorkspace::chooseExport(){
     const auto path=QFileDialog::getSaveFileName(this,QStringLiteral("导出 FPPX"),{},QStringLiteral("FPPX (*.fppx)"));if(path.isEmpty())return;
-    bool ok=false;persistence::ExportOptions options;options.description=QInputDialog::getMultiLineText(this,QStringLiteral("导出说明"),QStringLiteral("说明"),text(persistence_.description()),&ok).toStdString();if(!ok)return;
-    const QString method=QInputDialog::getItem(this,QStringLiteral("加密方式"),QStringLiteral("格式"),{QStringLiteral("不加密"),QStringLiteral("AES-128"),QStringLiteral("AES-256")},0,false,&ok);if(!ok)return;
+    bool ok=false;persistence::ExportOptions options;options.description=QInputDialog::getMultiLineText(this,QCoreApplication::translate("FppUi", "导出说明"),QStringLiteral("说明"),text(persistence_.description()),&ok).toStdString();if(!ok)return;
+    const QString method=QInputDialog::getItem(this,QCoreApplication::translate("FppUi", "加密方式"),QCoreApplication::translate("FppUi", "格式"),{QStringLiteral("不加密"),QStringLiteral("AES-128"),QStringLiteral("AES-256")},0,false,&ok);if(!ok)return;
     options.encrypted=method!=QStringLiteral("不加密");options.encryptAlgo=method=="AES-128"?1:2;
-    if(options.encrypted){options.password=QInputDialog::getText(this,QStringLiteral("加密口令"),QStringLiteral("口令"),QLineEdit::Password,{},&ok).toStdString();if(!ok||options.password.empty())return;}
+    if(options.encrypted){options.password=QInputDialog::getText(this,QCoreApplication::translate("FppUi", "加密口令"),QCoreApplication::translate("FppUi", "口令"),QLineEdit::Password,{},&ok).toStdString();if(!ok||options.password.empty())return;}
     exportFppx(path,options);
 }
 }

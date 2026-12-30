@@ -308,7 +308,7 @@ namespace ffmpegpp::plugins  {
                                             "locale", options.locale
                                         },                                  {
                                             "capabilities",  {
-                                                "settings.v1", "default_color.v1", "file_context.v1",                                                   "optional_output.v1", "connection_rules.v1", "host_nodes.v1", "plugin_languages.v1", "language_packs.v1"
+                                                "settings.v1", "default_color.v1", "file_context.v1",                                                   "optional_output.v1", "connection_rules.v1", "host_nodes.v1", "plugin_languages.v1", "language_packs.v1", qtUiStringsCapability
                                             }
                                         }
                                     }

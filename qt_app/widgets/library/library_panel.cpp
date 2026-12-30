@@ -42,6 +42,21 @@ using model::MediaType;
 using model::PipelineNode;
 using model::PipelineStepType;
 
+QString uiText(const QString& source) {
+    const auto bytes = source.toUtf8();
+    const auto translated = QCoreApplication::translate("NodeLibrary", bytes.constData());
+    // The standalone library target can run without the application's translator.
+    if (translated == source && qApp->property("ffmpegpp.applicationLanguage").toString() == QLatin1String("en")) {
+        static const QHash<QString, QString> fallback{
+            {QStringLiteral("节点列表"), QStringLiteral("Node list")},
+            {QStringLiteral("方向键选择节点，Enter 添加到画布。"), QStringLiteral("Select a node with the arrow keys and press Enter to add it to the canvas.")},
+            {QStringLiteral("收藏"), QStringLiteral("Favorite")}
+        };
+        return fallback.value(source, source);
+    }
+    return translated;
+}
+
 QString categoryLabel(const QString& key) {
     if (key == "video") return QStringLiteral("视频");
     if (key == "audio") return QStringLiteral("音频");
@@ -182,16 +197,20 @@ struct EntryText {
 };
 
 EntryText entryText(const NodeLibraryEntry& entry) {
+    if (entry.category != "plugin") {
+        const auto label = uiText(entry.label);
+        const auto description = uiText(entry.description);
+        if (label != entry.label || description != entry.description || !englishUi())
+            return {label, description};
+    }
     if (entry.category != "plugin" && englishUi())
         return {entry.englishLabel, descriptionFor(entry.key, true)};
     return {entry.label, entry.description};
 }
 
 void setListAccessibility(QListWidget* list) {
-    const bool english = englishUi();
-    list->setAccessibleName(english ? QStringLiteral("Node list") : QStringLiteral("节点列表"));
-    list->setAccessibleDescription(english ? QStringLiteral("Select a node with the arrow keys and press Enter to add it to the canvas.")
-                                           : QStringLiteral("方向键选择节点，Enter 添加到画布。"));
+    list->setAccessibleName(uiText(QStringLiteral("节点列表")));
+    list->setAccessibleDescription(uiText(QStringLiteral("方向键选择节点，Enter 添加到画布。")));
 }
 
 void setEntryText(QListWidgetItem* item, const NodeLibraryEntry& entry) {
@@ -200,7 +219,8 @@ void setEntryText(QListWidgetItem* item, const NodeLibraryEntry& entry) {
     item->setData(entryLabelRole, label);
     item->setData(entryDescriptionRole, description);
     item->setData(Qt::AccessibleTextRole, label);
-    const bool showAlias = label != entry.englishLabel;
+    const bool pluginLanguage = qApp->property("ffmpegpp.applicationLanguage").toString().startsWith("plugin:");
+    const bool showAlias = !pluginLanguage && label != entry.englishLabel;
     item->setData(Qt::AccessibleDescriptionRole, showAlias ? description + QLatin1Char(' ') + entry.englishLabel : description);
     const auto title = showAlias ? label + QStringLiteral(" · ") + entry.englishLabel : label;
     item->setToolTip(QStringLiteral("%1 (%2)\n%3").arg(title, entry.type, description));
@@ -223,7 +243,7 @@ public:
         if (view_->viewMode() == QListView::ListMode) {
             int width = qMax(1, view_->viewport()->width() - view_->spacing() * 2 - iconSize - 30);
             if (index.data(entryFavoriteRole).toBool()) {
-                const int badge = metrics.horizontalAdvance(englishUi() ? QStringLiteral("Favorite") : QStringLiteral("收藏")) + 12;
+                const int badge = metrics.horizontalAdvance(uiText(QStringLiteral("收藏"))) + 12;
                 if (width > badge * 2 + 8) width -= badge + 8;
             }
             const auto title = titleMetrics.boundingRect(QRect(0, 0, width, 100000),
@@ -290,7 +310,7 @@ public:
                         content.width(), titleMetrics.height());
         if (index.data(entryFavoriteRole).toBool()) {
             const auto badge = traditional ? QStringLiteral("★")
-                : englishUi() ? QStringLiteral("Favorite") : QStringLiteral("收藏");
+                : uiText(QStringLiteral("收藏"));
             const int badgeWidth = metrics.horizontalAdvance(badge) + (traditional ? 0 : 12);
             if (titleRect.width() > badgeWidth * 2 + 8) {
                 const QRect badgeRect(titleRect.right() - badgeWidth + 1, titleRect.top(), badgeWidth, titleRect.height());
@@ -430,12 +450,13 @@ NodeLibraryPanel::NodeLibraryPanel(QWidget* parent, QString settingsScope)
 
     categoryCombo_ = new QComboBox(body);
     categoryCombo_->setObjectName(QStringLiteral("library_category"));
+    categoryCombo_->setProperty("ffmpegpp.i18nItems", true);
     categoryCombo_->setAccessibleName(QStringLiteral("节点分类"));
     categoryCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     categoryCombo_->setMinimumContentsLength(6);
     for (const auto* key : {"video", "audio", "image", "generic", "control", "container", "plugin"}) {
         const auto category = QString::fromLatin1(key);
-        categoryCombo_->addItem(categoryIcon(category), categoryLabel(category), category);
+        categoryCombo_->addItem(categoryIcon(category), uiText(categoryLabel(category)), category);
     }
     layout->addLayout(theme::comboRow(categoryCombo_, categoryCombo_->accessibleName()));
 
@@ -465,6 +486,9 @@ NodeLibraryPanel::NodeLibraryPanel(QWidget* parent, QString settingsScope)
     auto* entriesList = new MimeListWidget(resultsStack_);
     list_ = entriesList;
     list_->setObjectName(QStringLiteral("library_entries"));
+    // Entries carry canonical node IDs and may contain plugin-owned names.
+    // This panel renders its built-in labels explicitly on language changes.
+    list_->setProperty("ffmpegpp.i18nData", true);
     setListAccessibility(list_);
     list_->setFrameShape(QFrame::NoFrame);
     list_->setMouseTracking(true);
@@ -508,6 +532,7 @@ NodeLibraryPanel::NodeLibraryPanel(QWidget* parent, QString settingsScope)
     previewLayout->setSpacing(6);
     previewTitle_ = new QLabel(QStringLiteral("选择节点查看预览"), preview);
     previewTitle_->setObjectName(QStringLiteral("library_preview_title"));
+    previewTitle_->setProperty("ffmpegpp.i18nData", true);
     previewTitle_->setTextFormat(Qt::PlainText);
     previewTitle_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     previewTitle_->setWordWrap(true);
@@ -518,6 +543,7 @@ NodeLibraryPanel::NodeLibraryPanel(QWidget* parent, QString settingsScope)
 
     previewDescription_ = new QLabel(preview);
     previewDescription_->setObjectName(QStringLiteral("library_preview_description"));
+    previewDescription_->setProperty("ffmpegpp.i18nData", true);
     previewDescription_->setProperty("role", "muted");
     previewDescription_->setTextFormat(Qt::PlainText);
     previewDescription_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -526,6 +552,7 @@ NodeLibraryPanel::NodeLibraryPanel(QWidget* parent, QString settingsScope)
 
     previewType_ = new QLabel(preview);
     previewType_->setObjectName(QStringLiteral("library_preview_type"));
+    previewType_->setProperty("ffmpegpp.i18nData", true);
     previewType_->setProperty("role", "secondary");
     previewType_->setTextFormat(Qt::PlainText);
     previewType_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -535,6 +562,7 @@ NodeLibraryPanel::NodeLibraryPanel(QWidget* parent, QString settingsScope)
 
     mediaTypeCombo_ = new QComboBox(preview);
     mediaTypeCombo_->setObjectName(QStringLiteral("library_media_type"));
+    mediaTypeCombo_->setProperty("ffmpegpp.i18nItems", true);
     mediaTypeCombo_->setAccessibleName(QStringLiteral("通用节点媒体类型"));
     mediaTypeCombo_->addItem(QStringLiteral("先选择媒体类型"), QVariant());
     mediaTypeCombo_->addItem(QStringLiteral("视频"), QStringLiteral("video"));
@@ -860,13 +888,17 @@ void NodeLibraryPanel::changeEvent(QEvent* event) {
     QDockWidget::changeEvent(event);
     if (event->type() != QEvent::LanguageChange || !list_) return;
     setListAccessibility(list_);
-    if (currentCategory_ == "plugin") return;
-    const QSignalBlocker blocker(list_);
-    for (int row = 0; row < list_->count(); ++row) {
-        auto* item = list_->item(row);
-        if (const auto* entry = findEntry(item->data(Qt::UserRole).toString())) setEntryText(item, *entry);
+    {
+        const QSignalBlocker blocker(categoryCombo_);
+        for (int row = 0; row < categoryCombo_->count(); ++row)
+            categoryCombo_->setItemText(row, uiText(categoryLabel(categoryCombo_->itemData(row).toString())));
     }
-    updatePreview(selectedKey_);
+    {
+        const QSignalBlocker blocker(mediaTypeCombo_);
+        const QStringList sources{QStringLiteral("先选择媒体类型"), QStringLiteral("视频"), QStringLiteral("图像"), QStringLiteral("音频")};
+        for (int row = 0; row < sources.size(); ++row) mediaTypeCombo_->setItemText(row, uiText(sources.at(row)));
+    }
+    rebuildList();
     list_->doItemsLayout();
 }
 
@@ -875,7 +907,7 @@ void NodeLibraryPanel::rebuildList() {
     QVector<const NodeLibraryEntry*> visible;
     for (const auto& entry : entries_) {
         if (entry.category != currentCategory_ || !allowedInContext(entry)) continue;
-        const auto searchable = (entry.label + QLatin1Char(' ') + entry.englishLabel + QLatin1Char(' ') + entry.type).toLower();
+        const auto searchable = (entryText(entry).label + QLatin1Char(' ') + entry.label + QLatin1Char(' ') + entry.englishLabel + QLatin1Char(' ') + entry.type).toLower();
         if (query.isEmpty() || searchable.contains(query)) visible.push_back(&entry);
     }
     std::sort(visible.begin(), visible.end(), [this](const auto* a, const auto* b) {
@@ -907,17 +939,17 @@ void NodeLibraryPanel::rebuildList() {
     }
     list_->verticalScrollBar()->setValue(previousScroll);
     list_->setUpdatesEnabled(true);
-    resultCount_->setText(QStringLiteral("%1 个节点").arg(visible.size()));
+    resultCount_->setText(uiText(QStringLiteral("%1 个节点")).arg(visible.size()));
     resultsStack_->setCurrentIndex(visible.isEmpty() ? 1 : 0);
     clearSearchButton_->setVisible(!query.isEmpty());
     if (currentCategory_ == "container" && !containerContext_)
-        emptyDescription_->setText(QStringLiteral("合并媒体与图片合成视频仅在容器工作流中可用。"));
+        emptyDescription_->setText(uiText(QStringLiteral("合并媒体与图片合成视频仅在容器工作流中可用。")));
     else if (!query.isEmpty())
-        emptyDescription_->setText(QStringLiteral("当前分类中没有匹配项。试试其他名称，或清除搜索。"));
+        emptyDescription_->setText(uiText(QStringLiteral("当前分类中没有匹配项。试试其他名称，或清除搜索。")));
     else if (currentCategory_ == "plugin")
-        emptyDescription_->setText(QStringLiteral("当前没有已启用的插件节点。可在插件管理中启用插件。"));
+        emptyDescription_->setText(uiText(QStringLiteral("当前没有已启用的插件节点。可在插件管理中启用插件。")));
     else
-        emptyDescription_->setText(QStringLiteral("当前分类没有可用节点。试试其他分类，或调整可用筛选。"));
+        emptyDescription_->setText(uiText(QStringLiteral("当前分类没有可用节点。试试其他分类，或调整可用筛选。")));
     if (!selectionRestored) selectedKey_.clear();
     updatePreview(selectionRestored ? previousKey : QString());
 }
@@ -933,16 +965,19 @@ void NodeLibraryPanel::updatePreview(const QString& key) {
     const auto* entry = findEntry(key);
     const bool selected = entry != nullptr;
     const bool generic = selected && isGeneric(*entry);
-    const auto text = selected ? entryText(*entry) : EntryText{QStringLiteral("选择节点查看预览"), {}};
+    const auto text = selected ? entryText(*entry) : EntryText{uiText(QStringLiteral("选择节点查看预览")), {}};
     previewTitle_->setText(text.label);
     previewDescription_->setText(text.description);
     previewDescription_->setVisible(selected);
-    previewType_->setText(selected ? QStringLiteral("%1 · %2\n%3").arg(categoryLabel(entry->category)).arg(entry->englishLabel).arg(entry->type) : QString());
+    const bool pluginLanguage = qApp && qApp->property("ffmpegpp.applicationLanguage").toString().startsWith(QLatin1String("plugin:"));
+    previewType_->setText(!selected ? QString() : pluginLanguage
+        ? QStringLiteral("%1\n%2").arg(uiText(categoryLabel(entry->category)), entry->type)
+        : QStringLiteral("%1 · %2\n%3").arg(uiText(categoryLabel(entry->category)), entry->englishLabel, entry->type));
     previewType_->setVisible(selected);
     favoriteButton_->setEnabled(selected);
     favoriteButton_->setChecked(selected && favorites_.contains(key));
-    favoriteButton_->setText(selected && favorites_.contains(key) ? QStringLiteral("已收藏") : QStringLiteral("收藏"));
-    favoriteButton_->setAccessibleName(selected && favorites_.contains(key) ? QStringLiteral("取消收藏当前节点") : QStringLiteral("收藏当前节点"));
+    favoriteButton_->setText(uiText(selected && favorites_.contains(key) ? QStringLiteral("已收藏") : QStringLiteral("收藏")));
+    favoriteButton_->setAccessibleName(uiText(selected && favorites_.contains(key) ? QStringLiteral("取消收藏当前节点") : QStringLiteral("收藏当前节点")));
     mediaTypeLabel_->setVisible(generic);
     mediaTypeCombo_->setVisible(generic);
     if (generic) {
@@ -961,10 +996,10 @@ void NodeLibraryPanel::updatePreview(const QString& key) {
         ready = ready && media && supportsMedia(*entry, *media);
     }
     createButton_->setEnabled(ready);
-    previewHint_->setText(!selected ? QStringLiteral("选择上方节点后，可查看说明并添加到画布。")
+    previewHint_->setText(uiText(!selected ? QStringLiteral("选择上方节点后，可查看说明并添加到画布。")
         : !ready ? QStringLiteral("先选择此节点支持的媒体类型。")
-        : QStringLiteral("双击、按 Enter 或拖动到画布添加。"));
-    createButton_->setToolTip(ready ? QStringLiteral("添加到当前画布中心") : previewHint_->text());
+        : QStringLiteral("双击、按 Enter 或拖动到画布添加。")));
+    createButton_->setToolTip(ready ? uiText(QStringLiteral("添加到当前画布中心")) : previewHint_->text());
 }
 
 void NodeLibraryPanel::currentEntryChanged(QListWidgetItem* current, QListWidgetItem*) {

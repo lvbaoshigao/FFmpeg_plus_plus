@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "wrapping_checkbox.h"
 #include "plugin_theme.h"
 #include "property_panel.h"
@@ -111,20 +112,20 @@ void require(bool ok, const QString& message) { if (!ok) fail(message); }
 QString errorText(const std::exception& e) { return QString::fromUtf8(e.what()); }
 QString hash(const QByteArray& b) { return QString::fromLatin1(QCryptographicHash::hash(b, QCryptographicHash::Sha256).toHex()); }
 QString str(const Json& value, int maximum, bool empty = false) {
-    require(value.is_string(), QStringLiteral("字段必须为文本。"));
+    require(value.is_string(), QCoreApplication::translate("FppUi", "字段必须为文本。"));
     const auto bytes = value.get<std::string>();
     const auto text = QString::fromUtf8(bytes);
-    require(text.toUtf8().toStdString() == bytes && text.size() <= maximum && !text.contains(QChar::Null) && (empty || !text.trimmed().isEmpty()), QStringLiteral("文本为空、无效或超过限制。"));
+    require(text.toUtf8().toStdString() == bytes && text.size() <= maximum && !text.contains(QChar::Null) && (empty || !text.trimmed().isEmpty()), QCoreApplication::translate("FppUi", "文本为空、无效或超过限制。"));
     return text;
 }
 Json parse(const QByteArray& bytes, qint64 maximum) {
-    require(bytes.size() <= maximum, QStringLiteral("JSON 超过大小限制。"));
+    require(bytes.size() <= maximum, QCoreApplication::translate("FppUi", "JSON 超过大小限制。"));
     std::vector<std::set<std::string>> keys;
     qsizetype nodes = 0;
     return Json::parse(bytes.constData(), bytes.constData() + bytes.size(), [&](int depth, Json::parse_event_t event, Json& value) {
-        require(depth <= 48 && ++nodes <= 1000000, QStringLiteral("JSON 嵌套或复杂度超过限制。"));
+        require(depth <= 48 && ++nodes <= 1000000, QCoreApplication::translate("FppUi", "JSON 嵌套或复杂度超过限制。"));
         if (event == Json::parse_event_t::object_start) keys.emplace_back();
-        if (event == Json::parse_event_t::key) require(keys.back().insert(value.get<std::string>()).second, QStringLiteral("JSON 字段重复。"));
+        if (event == Json::parse_event_t::key) require(keys.back().insert(value.get<std::string>()).second, QCoreApplication::translate("FppUi", "JSON 字段重复。"));
         if (event == Json::parse_event_t::object_end) keys.pop_back();
         return true;
     });
@@ -133,21 +134,21 @@ QByteArray encoded(const Json& j) { return QByteArray::fromStdString(j.dump()); 
 Json fromQt(const QJsonObject& j) { return parse(QJsonDocument(j).toJson(QJsonDocument::Compact), 8 * 1024 * 1024); }
 QJsonObject objectQt(const Json& j) { return QJsonDocument::fromJson(encoded(j)).object(); }
 void fields(const Json& j, std::initializer_list<const char*> required, std::initializer_list<const char*> optional = {}) {
-    require(j.is_object(), QStringLiteral("必须为 JSON 对象。"));
-    for (const auto* key : required) require(j.contains(key), QStringLiteral("缺少字段：%1").arg(QString::fromLatin1(key)));
+    require(j.is_object(), QCoreApplication::translate("FppUi", "必须为 JSON 对象。"));
+    for (const auto* key : required) require(j.contains(key), QCoreApplication::translate("FppUi", "缺少字段：%1").arg(QString::fromLatin1(key)));
     for (auto& [key, value] : j.items()) {
         (void)value;
         const auto has = [&](auto list) { return std::any_of(list.begin(), list.end(), [&](const char* k) { return key == k; }); };
-        require(has(required) || has(optional), QStringLiteral("未知字段：%1").arg(QString::fromStdString(key)));
+        require(has(required) || has(optional), QCoreApplication::translate("FppUi", "未知字段：%1").arg(QString::fromStdString(key)));
     }
 }
 bool matches(const QString& value, const char* pattern) { return QRegularExpression(QString::fromLatin1(pattern)).match(value).hasMatch(); }
-void array(const Json& j, std::size_t max) { require(j.is_array() && j.size() <= max, QStringLiteral("数组无效或条目过多。")); }
+void array(const Json& j, std::size_t max) { require(j.is_array() && j.size() <= max, QCoreApplication::translate("FppUi", "数组无效或条目过多。")); }
 QUrl https(const QString& s, bool git = false) {
-    require(s.size() <= 2048 && !matches(s, R"([\s\x00-\x20\x7f\\])"), QStringLiteral("HTTPS 地址无效。"));
+    require(s.size() <= 2048 && !matches(s, R"([\s\x00-\x20\x7f\\])"), QCoreApplication::translate("FppUi", "HTTPS 地址无效。"));
     const QUrl url(s, QUrl::StrictMode);
-    require(url.isValid() && url.scheme() == QStringLiteral("https") && !url.host().isEmpty() && url.userInfo().isEmpty() && !url.hasFragment() && url.port(443) == 443, QStringLiteral("地址必须使用 HTTPS，且不能含凭据、片段或自定义端口。"));
-    if (git) require(!url.hasQuery() && !s.contains('%') && matches(url.path(), R"(^/[A-Za-z0-9._~/-]+\.git$)") && !matches(url.path(), R"(/(?:\.|\.\.)(?:/|$))"), QStringLiteral("source.repo 必须为规范的 HTTPS .git 地址。"));
+    require(url.isValid() && url.scheme() == QStringLiteral("https") && !url.host().isEmpty() && url.userInfo().isEmpty() && !url.hasFragment() && url.port(443) == 443, QCoreApplication::translate("FppUi", "地址必须使用 HTTPS，且不能含凭据、片段或自定义端口。"));
+    if (git) require(!url.hasQuery() && !s.contains('%') && matches(url.path(), R"(^/[A-Za-z0-9._~/-]+\.git$)") && !matches(url.path(), R"(/(?:\.|\.\.)(?:/|$))"), QCoreApplication::translate("FppUi", "source.repo 必须为规范的 HTTPS .git 地址。"));
     return url;
 }
 void reverseId(const Json& j) { validation::identifier(j, true); }
@@ -159,7 +160,7 @@ QStringList grants(const Json& manifest) {
 }
 QString account(const RepositorySource& source) { return hash(source.location.toUtf8()); }
 void validToken(const QString& token) {
-    require(token.isEmpty() || (token.size() <= 4096 && matches(token, R"(^[\x21-\x7e]+$)")), QStringLiteral("仓库 token 必须为最多 4096 个可见 ASCII 字符。"));
+    require(token.isEmpty() || (token.size() <= 4096 && matches(token, R"(^[\x21-\x7e]+$)")), QCoreApplication::translate("FppUi", "仓库 token 必须为最多 4096 个可见 ASCII 字符。"));
 }
 QString tokenFor(const RepositorySource& source) {
     if (!source.isGithub()) return {};
@@ -172,26 +173,26 @@ void persist(QSettings& settings, const char* key, const QByteArray& value) {
     settings.setAtomicSyncRequired(true);
     settings.setValue(QString::fromLatin1(key), value);
     settings.sync();
-    require(settings.status() == QSettings::NoError, QStringLiteral("设置保存失败。"));
+    require(settings.status() == QSettings::NoError, QCoreApplication::translate("FppUi", "设置保存失败。"));
 }
 
 void validSkill(const AgentSkill& skill) {
-    require(matches(skill.id, R"(^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$)"), QStringLiteral("技能 ID 无效。"));
-    require(!skill.name.trimmed().isEmpty() && skill.name.toUtf8().size() <= 256 && !skill.name.contains(QChar::Null), QStringLiteral("技能名称无效或超过 256 字节。"));
-    require(!skill.content.trimmed().isEmpty() && skill.content.toUtf8().size() <= maxSkillBytes && !skill.content.contains(QChar::Null), QStringLiteral("技能正文为空或超过 32 KiB。"));
+    require(matches(skill.id, R"(^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$)"), QCoreApplication::translate("FppUi", "技能 ID 无效。"));
+    require(!skill.name.trimmed().isEmpty() && skill.name.toUtf8().size() <= 256 && !skill.name.contains(QChar::Null), QCoreApplication::translate("FppUi", "技能名称无效或超过 256 字节。"));
+    require(!skill.content.trimmed().isEmpty() && skill.content.toUtf8().size() <= maxSkillBytes && !skill.content.contains(QChar::Null), QCoreApplication::translate("FppUi", "技能正文为空或超过 32 KiB。"));
 }
 Json skillJson(const AgentSkill& s) { return Json{{"id", s.id.toStdString()}, {"name", s.name.toStdString()}, {"content", s.content.toStdString()}, {"enabled", s.enabled}}; }
 void saveSkills(QSettings& settings, const QList<AgentSkill>& skills) {
-    require(skills.size() <= maxSkillCount, QStringLiteral("最多安装 128 条技能。"));
+    require(skills.size() <= maxSkillCount, QCoreApplication::translate("FppUi", "最多安装 128 条技能。"));
     qsizetype total = 0;
     QSet<QString> ids;
     Json out = Json::array();
     for (const auto& skill : skills) {
         validSkill(skill);
-        require(!ids.contains(skill.id), QStringLiteral("技能 ID 重复。"));
+        require(!ids.contains(skill.id), QCoreApplication::translate("FppUi", "技能 ID 重复。"));
         ids.insert(skill.id);
         total += skill.content.toUtf8().size();
-        require(total <= maxTotalSkillBytes, QStringLiteral("技能正文总量超过 128 KiB。"));
+        require(total <= maxTotalSkillBytes, QCoreApplication::translate("FppUi", "技能正文总量超过 128 KiB。"));
         out.push_back(skillJson(skill));
     }
     persist(settings, agentSkillsKey, encoded(out));
@@ -657,8 +658,8 @@ QList<AgentSkill> loadAgentSkills(QSettings& settings) {
     for (const auto& entry : json) {
         fields(entry, {"id", "name", "content", "enabled"}); require(entry["enabled"].is_boolean(), QStringLiteral("技能 enabled 必须为布尔值。"));
         AgentSkill s{str(entry["id"], 128), str(entry["name"], 256), str(entry["content"], maxSkillBytes), entry["enabled"].get<bool>()}; validSkill(s);
-        require(!seen.contains(s.id), QStringLiteral("技能 ID 重复。")); seen.insert(s.id); total += s.content.toUtf8().size();
-        require(total <= maxTotalSkillBytes, QStringLiteral("技能正文总量超过 128 KiB。")); result << s;
+        require(!seen.contains(s.id), QCoreApplication::translate("FppUi", "技能 ID 重复。")); seen.insert(s.id); total += s.content.toUtf8().size();
+        require(total <= maxTotalSkillBytes, QCoreApplication::translate("FppUi", "技能正文总量超过 128 KiB。")); result << s;
     }
     return result;
 }
@@ -1335,14 +1336,12 @@ QString publishExtensionChange(const QString& root, bool committedStoreChange, c
 
 bool confirmPlatform(QWidget* parent, const QJsonObject& manifest) {
     if (validation::supportsPlatform(fromQt(manifest))) return true;
-    const bool en = applicationLanguage() == "en";
     const auto systems = manifest.value("platforms").toVariant().toStringList().join(", ");
-    QMessageBox box(QMessageBox::Warning, en ? "Unsupported operating system" : "操作系统不兼容",
-        (en ? QStringLiteral("%1 supports only %2. This device runs %3.\n\nForce installation stores the package but cannot enable it or run its nodes. An update replaces the current version and disables dependent plugins. Choose Cancel to keep your setup.")
-            : QStringLiteral("%1 仅支持 %2，当前系统为 %3。\n\n强行安装只会保存插件，无法启用插件或使用其功能。更新会替换当前版本，并停用依赖它的插件。建议取消，保留现有配置。"))
-        .arg(manifest.value("id").toString(), systems, QString::fromLatin1(plugins::platform)), QMessageBox::Cancel, parent);
+    QMessageBox box(QMessageBox::Warning, localize(QStringLiteral("操作系统不兼容")), {}, QMessageBox::Cancel, parent);
+    setLocalizedText(&box, QStringLiteral("%1 仅支持 %2，当前系统为 %3。\n\n强行安装只会保存插件，无法启用插件或使用其功能。更新会替换当前版本，并停用依赖它的插件。建议取消，保留现有配置。"),
+        {manifest.value("id").toString(), systems, QString::fromLatin1(plugins::platform)});
     box.setTextFormat(Qt::PlainText);
-    auto* force = box.addButton(en ? "Force install" : "强行安装", QMessageBox::DestructiveRole);
+    auto* force = box.addButton(localize(QStringLiteral("强行安装")), QMessageBox::DestructiveRole);
     box.setDefaultButton(QMessageBox::Cancel);
     box.setEscapeButton(QMessageBox::Cancel);
     box.exec();

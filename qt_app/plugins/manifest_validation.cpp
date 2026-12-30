@@ -482,7 +482,7 @@ namespace ffmpegpp::plugins::detail  {
         for(auto& c:caps) {
             auto s=text(c,128);
             require(unique.insert(s).second,"Duplicate capability");
-            require(s=="settings.v1"||s=="default_color.v1"||s=="file_context.v1"||s=="optional_output.v1"||s=="connection_rules.v1"||s=="host_nodes.v1"||s=="plugin_languages.v1"||s=="language_packs.v1","Unsupported required capability: "+s,"capability_unavailable");
+            require(s=="settings.v1"||s=="default_color.v1"||s=="file_context.v1"||s=="optional_output.v1"||s=="connection_rules.v1"||s=="host_nodes.v1"||s=="plugin_languages.v1"||s=="language_packs.v1"||s==qtUiStringsCapability,"Unsupported required capability: "+s,"capability_unavailable");
         }
         supportsPlatform(m);
         const auto locale = [](const Json& value) {

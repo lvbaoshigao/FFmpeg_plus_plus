@@ -15,4 +15,5 @@ inline constexpr char platform[] = "linux";
 inline constexpr char platform[] = "unknown";
 #endif
 inline constexpr int hostApiVersion = 1;
+inline constexpr char qtUiStringsCapability[] = "qt_ui_strings.v1";
 } // namespace ffmpegpp::plugins

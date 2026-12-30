@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #pragma once
 
 #include <QSslSocket>
@@ -12,7 +13,6 @@ inline QString networkRuntimeSummary() {
              QSslSocket::sslLibraryBuildVersionString(), QSslSocket::sslLibraryVersionString());
 }
 inline QString missingTlsRuntimeMessage() {
-    return QStringLiteral("TLS 后端不可用。安装包可能缺少 Qt TLS 插件或依赖库，请重新安装完整软件包。 / "
-                          "No functional TLS backend is available. Check Qt TLS plugins and runtime dependencies.");
+    return QCoreApplication::translate("FppUi", "TLS 后端不可用。安装包可能缺少 Qt TLS 插件或依赖库，请重新安装完整软件包。");
 }
 } // namespace ffmpegpp::app

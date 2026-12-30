@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "ai_provider_store.h"
 #include "credential_store.h"
 
@@ -176,23 +177,23 @@ QJsonObject scrub(QJsonObject profile, bool present) {
 bool validateCredentialQueries(const QJsonObject& profile, QString* error) {
     for (const auto* field : {"api_url", "api_path", "proxy_url"}) {
         if (hasAiCredentialQuery(profile.value(QLatin1String(field)).toString()))
-            return fail(error, QStringLiteral("地址或请求路径不能包含凭据查询参数；请使用 API Key 或自定义请求头。"));
+            return fail(error, QCoreApplication::translate("FppUi", "地址或请求路径不能包含凭据查询参数；请使用 API Key 或自定义请求头。"));
     }
     return true;
 }
 bool validate(const QJsonObject& profile, QString* error) {
     if (!validateCredentialQueries(profile, error)) return false;
     if (profile.value(QStringLiteral("id")).toString().trimmed().isEmpty() || profile.value(QStringLiteral("name")).toString().trimmed().isEmpty())
-        return fail(error, QStringLiteral("提供商 ID 和名称不能为空。"));
+        return fail(error, QCoreApplication::translate("FppUi", "提供商 ID 和名称不能为空。"));
     const auto protocol = profile.value(QStringLiteral("provider")).toString();
-    if (protocol != QStringLiteral("openai") && protocol != QStringLiteral("anthropic")) return fail(error, QStringLiteral("提供商协议无效。"));
+    if (protocol != QStringLiteral("openai") && protocol != QStringLiteral("anthropic")) return fail(error, QCoreApplication::translate("FppUi", "提供商协议无效。"));
     if (!httpUrl(profile.value(QStringLiteral("api_url")).toString()) || !httpUrl(profile.value(QStringLiteral("proxy_url")).toString(), true))
-        return fail(error, QStringLiteral("API 或代理地址无效。"));
+        return fail(error, QCoreApplication::translate("FppUi", "API 或代理地址无效。"));
     const auto path = profile.value(QStringLiteral("api_path")).toString();
     const QUrl parsed(path, QUrl::StrictMode);
     if (!path.isEmpty() && (!parsed.isValid() || !parsed.isRelative() || !parsed.authority().isEmpty() ||
         path.startsWith(QStringLiteral("//")) || whitespace(path) || controls(path) || parsed.hasFragment() ||
-        QUrl(profile.value(QStringLiteral("api_url")).toString()).hasQuery())) return fail(error, QStringLiteral("请求路径无效。"));
+        QUrl(profile.value(QStringLiteral("api_url")).toString()).hasQuery())) return fail(error, QCoreApplication::translate("FppUi", "请求路径无效。"));
     const auto bounded = [](QJsonValue value, double low, double high, bool integer) {
         const auto n = value.toDouble(-1);
         return value.isDouble() && std::isfinite(n) && n >= low && n <= high && (!integer || std::floor(n) == n);
@@ -201,7 +202,7 @@ bool validate(const QJsonObject& profile, QString* error) {
         !bounded(profile.value(QStringLiteral("max_tokens")), 1, 2147483647, true) ||
         profile.value(QStringLiteral("max_tokens")).toDouble() >= profile.value(QStringLiteral("context_window")).toDouble() ||
         !bounded(profile.value(QStringLiteral("temperature")), 0, 2, false) ||
-        !bounded(profile.value(QStringLiteral("timeout_seconds")), 1, 300, true)) return fail(error, QStringLiteral("生成预算、温度或超时无效。"));
+        !bounded(profile.value(QStringLiteral("timeout_seconds")), 1, 300, true)) return fail(error, QCoreApplication::translate("FppUi", "生成预算、温度或超时无效。"));
     for (const auto& key : strings(profile.value(QStringLiteral("api_keys"))))
         if (controls(key.toString())) return fail(error, QStringLiteral("API Key 不能包含控制字符。"));
     if (controls(profile.value(QStringLiteral("api_key")).toString())) return fail(error, QStringLiteral("API Key 不能包含控制字符。"));
@@ -211,7 +212,7 @@ bool validate(const QJsonObject& profile, QString* error) {
         const auto h = value.toObject();
         const auto name = h.value(QStringLiteral("name")).toString();
         if (!headerPattern.match(name).hasMatch() || controls(h.value(QStringLiteral("value")).toString()) || headerNames.contains(name.toLower()))
-            return fail(error, QStringLiteral("请求头名称、值无效或重复。"));
+            return fail(error, QCoreApplication::translate("FppUi", "请求头名称、值无效或重复。"));
         headerNames.insert(name.toLower());
     }
     const QStringList capabilities{QStringLiteral("chat"), QStringLiteral("vision"), QStringLiteral("tools"), QStringLiteral("embedding"), QStringLiteral("reasoning")};
@@ -219,18 +220,18 @@ bool validate(const QJsonObject& profile, QString* error) {
     for (const auto& value : profile.value(QStringLiteral("model_settings")).toArray()) {
         const auto model = value.toObject();
         const auto id = model.value(QStringLiteral("id")).toString();
-        if (id.isEmpty() || whitespace(id) || controls(id)) return fail(error, QStringLiteral("模型 ID 无效。"));
-        for (const auto& cap : model.value(QStringLiteral("capabilities")).toArray()) if (!cap.isString() || !capabilities.contains(cap.toString())) return fail(error, QStringLiteral("模型能力无效。"));
+        if (id.isEmpty() || whitespace(id) || controls(id)) return fail(error, QCoreApplication::translate("FppUi", "模型 ID 无效。"));
+        for (const auto& cap : model.value(QStringLiteral("capabilities")).toArray()) if (!cap.isString() || !capabilities.contains(cap.toString())) return fail(error, QCoreApplication::translate("FppUi", "模型能力无效。"));
         for (const auto* field : {"input_modalities", "output_modalities"}) {
             const auto values = model.value(QLatin1String(field)).toArray();
-            if (values.isEmpty()) return fail(error, QStringLiteral("模型输入和输出至少选择一种模态。"));
-            for (const auto& modality : values) if (!modality.isString() || !modalities.contains(modality.toString())) return fail(error, QStringLiteral("模型模态无效。"));
+            if (values.isEmpty()) return fail(error, QCoreApplication::translate("FppUi", "模型输入和输出至少选择一种模态。"));
+            for (const auto& modality : values) if (!modality.isString() || !modalities.contains(modality.toString())) return fail(error, QCoreApplication::translate("FppUi", "模型模态无效。"));
         }
         const auto inherited = [&](const char* field) { const auto n = model.value(QLatin1String(field)); return n.isNull() || n.isUndefined() ? profile.value(QLatin1String(field)) : n; };
         if (!bounded(inherited("context_window"), 1, 2147483647, true) || !bounded(inherited("max_tokens"), 1, 2147483647, true) ||
             inherited("max_tokens").toDouble() >= inherited("context_window").toDouble() || !bounded(inherited("temperature"), 0, 2, false) ||
             (!model.value(QStringLiteral("top_p")).isNull() && !model.value(QStringLiteral("top_p")).isUndefined() && !bounded(model.value(QStringLiteral("top_p")), 0, 1, false)))
-            return fail(error, QStringLiteral("模型覆盖参数无效；最大输出须小于上下文。"));
+            return fail(error, QCoreApplication::translate("FppUi", "模型覆盖参数无效；最大输出须小于上下文。"));
     }
     return true;
 }
@@ -241,7 +242,7 @@ QJsonArray loadUnlocked(bool refreshCredentials = false) {
     QJsonParseError error;
     const auto document = QJsonDocument::fromJson(bytes, &error);
     if (!bytes.isEmpty() && (error.error != QJsonParseError::NoError || !document.isArray())) {
-        lastError = QStringLiteral("部分本机 AI 设置无法读取；请检查现有条目。");
+        lastError = QCoreApplication::translate("FppUi", "部分本机 AI 设置无法读取；请检查现有条目。");
         return {};
     }
     QJsonArray output;
@@ -249,11 +250,11 @@ QJsonArray loadUnlocked(bool refreshCredentials = false) {
     bool migrated = false;
     QSet<QString> ids;
     for (const auto& value : document.array()) {
-        if (!value.isObject()) { lastError = QStringLiteral("AI 设置含无效条目。"); persisted.append(value); continue; }
+        if (!value.isObject()) { lastError = QCoreApplication::translate("FppUi", "AI 设置含无效条目。"); persisted.append(value); continue; }
         const auto raw = value.toObject();
         auto profile = normalize(raw);
         const auto id = profile.value(QStringLiteral("id")).toString();
-        if (id.isEmpty() || ids.contains(id)) { lastError = QStringLiteral("AI 设置含缺失或重复 ID。"); persisted.append(value); continue; }
+        if (id.isEmpty() || ids.contains(id)) { lastError = QCoreApplication::translate("FppUi", "AI 设置含缺失或重复 ID。"); persisted.append(value); continue; }
         ids.insert(id);
         const auto legacy = secretsOf(raw);
         const bool legacyPresent = hasSecrets(legacy);
@@ -271,7 +272,7 @@ QJsonArray loadUnlocked(bool refreshCredentials = false) {
         else state = {secretValue, restored, !restored && expected, account};
         QJsonObject secret;
         bool usable = restored && decodeSecret(secretValue, &secret);
-        if (restored && !usable) credentialError = QStringLiteral("系统 AI 凭据记录格式无效；未覆盖该记录。");
+        if (restored && !usable) credentialError = QCoreApplication::translate("FppUi", "系统 AI 凭据记录格式无效；未覆盖该记录。");
         if (usable && legacyPresent) {
             // A migration cannot replace an unrelated secure record.
             const auto legacyValue = encodeSecret(legacy);
@@ -284,11 +285,11 @@ QJsonArray loadUnlocked(bool refreshCredentials = false) {
         }
         if (usable && expected && secretValue.isEmpty()) {
             usable = false;
-            credentialError = QStringLiteral("该提供商的系统凭据缺失，请重新输入并保存。");
+            credentialError = QCoreApplication::translate("FppUi", "该提供商的系统凭据缺失，请重新输入并保存。");
             state.missing = true;
         }
         if (!usable && expected) {
-            if (credentialError.isEmpty()) credentialError = QStringLiteral("系统 AI 凭据无法恢复；请检查系统凭据库。");
+            if (credentialError.isEmpty()) credentialError = QCoreApplication::translate("FppUi", "系统 AI 凭据无法恢复；请检查系统凭据库。");
             profile.insert(QStringLiteral("_credential_error"), credentialError);
             lastError = credentialError;
             state.failed = true;
@@ -304,7 +305,7 @@ QJsonArray loadUnlocked(bool refreshCredentials = false) {
     if (migrated) {
         settings.setValue(QLatin1String(profilesKey), QJsonDocument(persisted).toJson(QJsonDocument::Compact));
         settings.sync();
-        if (settings.status() != QSettings::NoError) lastError = QStringLiteral("系统凭据已保存，但旧设置清理失败；请检查配置目录权限。");
+        if (settings.status() != QSettings::NoError) lastError = QCoreApplication::translate("FppUi", "系统凭据已保存，但旧设置清理失败；请检查配置目录权限。");
     }
     return output;
 }
@@ -356,15 +357,15 @@ bool storeAiProviders(const QJsonArray& providers, const QString& selectedId, QS
     QJsonArray normalized;
     QSet<QString> ids;
     for (const auto& value : providers) {
-        if (!value.isObject()) return fail(error, QStringLiteral("提供商配置必须为对象。"));
+        if (!value.isObject()) return fail(error, QCoreApplication::translate("FppUi", "提供商配置必须为对象。"));
         auto profile = normalize(value.toObject());
         const auto id = profile.value(QStringLiteral("id")).toString();
-        if (ids.contains(id)) return fail(error, QStringLiteral("提供商 ID 重复。"));
+        if (ids.contains(id)) return fail(error, QCoreApplication::translate("FppUi", "提供商 ID 重复。"));
         if (!validate(profile, error)) return false;
         ids.insert(id);
         normalized.append(profile);
     }
-    if (!selectedId.isEmpty() && !ids.contains(selectedId)) return fail(error, QStringLiteral("选中的提供商不存在。"));
+    if (!selectedId.isEmpty() && !ids.contains(selectedId)) return fail(error, QCoreApplication::translate("FppUi", "选中的提供商不存在。"));
     QSettings settings;
     settings.setFallbacksEnabled(false);
     const bool hadProviders = settings.contains(QLatin1String(profilesKey));
@@ -374,14 +375,14 @@ bool storeAiProviders(const QJsonArray& providers, const QString& selectedId, QS
     QJsonParseError previousParseError;
     const auto previousDocument = QJsonDocument::fromJson(previousBytes.toByteArray(), &previousParseError);
     if (!previousBytes.toByteArray().isEmpty() && (previousParseError.error != QJsonParseError::NoError || !previousDocument.isArray()))
-        return fail(error, QStringLiteral("现有 AI 设置损坏；请先修复配置文件，未覆盖任何条目。"));
+        return fail(error, QCoreApplication::translate("FppUi", "现有 AI 设置损坏；请先修复配置文件，未覆盖任何条目。"));
     const auto old = previousDocument.array();
     QHash<QString, QJsonObject> oldProfiles;
     for (const auto& value : old) {
         const auto profile = value.toObject();
         const auto id = profile.value(QStringLiteral("id")).toString();
         if (!value.isObject() || id.isEmpty() || oldProfiles.contains(id))
-            return fail(error, QStringLiteral("现有 AI 设置含无效或重复条目；未覆盖任何条目。"));
+            return fail(error, QCoreApplication::translate("FppUi", "现有 AI 设置含无效或重复条目；未覆盖任何条目。"));
         oldProfiles.insert(id, profile);
     }
     struct Record { QString account; QString value; };
@@ -405,14 +406,14 @@ bool storeAiProviders(const QJsonArray& providers, const QString& selectedId, QS
             *state = {current, true, false, account};
             state->missing = expected && current.isEmpty();
             if (oldProfile.isEmpty() && !current.isEmpty())
-                return fail(error, QStringLiteral("该 ID 已有未恢复的系统凭据；请使用新提供商 ID。"));
+                return fail(error, QCoreApplication::translate("FppUi", "该 ID 已有未恢复的系统凭据；请使用新提供商 ID。"));
         }
         if (oldProfile.isEmpty() && !state->value.isEmpty())
-            return fail(error, QStringLiteral("该 ID 已有未恢复的系统凭据；请使用新提供商 ID。"));
+            return fail(error, QCoreApplication::translate("FppUi", "该 ID 已有未恢复的系统凭据；请使用新提供商 ID。"));
         if (state->failed && !(allowMissing && state->missing))
-            return fail(error, QStringLiteral("该提供商凭据未能恢复；请修复系统凭据库后重新打开设置。"));
+            return fail(error, QCoreApplication::translate("FppUi", "该提供商凭据未能恢复；请修复系统凭据库后重新打开设置。"));
         QJsonObject decoded;
-        if (!decodeSecret(state->value, &decoded)) return fail(error, QStringLiteral("系统 AI 凭据记录格式无效；未覆盖该记录。"));
+        if (!decodeSecret(state->value, &decoded)) return fail(error, QCoreApplication::translate("FppUi", "系统 AI 凭据记录格式无效；未覆盖该记录。"));
         return true;
     };
     for (const auto& value : normalized) {
@@ -429,9 +430,9 @@ bool storeAiProviders(const QJsonArray& providers, const QString& selectedId, QS
         const bool matchingResolvedCredential = expected && !oldProfile.isEmpty() && state.restored && !state.failed &&
             state.account == accountOf(oldProfile) && state.value == next;
         if (profile.contains(QStringLiteral("_credential_error")) && !knownMissing && !matchingResolvedCredential)
-            return fail(error, QStringLiteral("该提供商凭据未能恢复；请修复系统凭据库后重新打开设置。"));
+            return fail(error, QCoreApplication::translate("FppUi", "该提供商凭据未能恢复；请修复系统凭据库后重新打开设置。"));
         if (expected && state.value.isEmpty() && !hasSecrets(secretsOf(oldProfile)) && !state.missing)
-            return fail(error, QStringLiteral("该提供商的系统凭据缺失；请修复后重新打开设置。"));
+            return fail(error, QCoreApplication::translate("FppUi", "该提供商的系统凭据缺失；请修复后重新打开设置。"));
         const bool retainedMissing = knownMissing && next.isEmpty();
         auto stored = scrub(profile, !next.isEmpty() || retainedMissing);
         // References are controlled by this store, never by an incoming draft.
@@ -486,7 +487,7 @@ bool storeAiProviders(const QJsonArray& providers, const QString& selectedId, QS
         else settings.remove(QLatin1String(selectedKey));
         settings.sync();
         discardStaged();
-        return fail(error, QStringLiteral("无法写入本机设置；旧系统凭据保留，设置已尝试还原。"));
+        return fail(error, QCoreApplication::translate("FppUi", "无法写入本机设置；旧系统凭据保留，设置已尝试还原。"));
     }
     for (auto it = oldProfiles.cbegin(); it != oldProfiles.cend(); ++it) {
         if (!ids.contains(it.key())) { credentialStates.remove(stateKey(it.key())); rotations.remove(stateKey(it.key())); }
@@ -498,7 +499,7 @@ bool storeAiProviders(const QJsonArray& providers, const QString& selectedId, QS
         QString ignored;
         if (!removeCredential(credentialService, record.account, &ignored)) cleanupFailed = true;
     }
-    if (cleanupFailed) lastError = QStringLiteral("配置已保存；旧系统凭据清理未完成，请在系统凭据管理器中删除不再使用的 FFmpeg++ 记录。");
+    if (cleanupFailed) lastError = QCoreApplication::translate("FppUi", "配置已保存；旧系统凭据清理未完成，请在系统凭据管理器中删除不再使用的 FFmpeg++ 记录。");
     return true;
 }
 
@@ -514,7 +515,7 @@ QJsonObject activeAiProvider() {
     for (const auto& value : providers) {
         auto profile = value.toObject();
         if (profile.value(QStringLiteral("id")).toString() != selected) continue;
-        if (!profile.value(QStringLiteral("enabled")).toBool(true)) { lastError = QStringLiteral("当前提供商已停用。"); return {}; }
+        if (!profile.value(QStringLiteral("enabled")).toBool(true)) { lastError = QCoreApplication::translate("FppUi", "当前提供商已停用。"); return {}; }
         if (profile.contains(QStringLiteral("_credential_error"))) { lastError = profile.value(QStringLiteral("_credential_error")).toString(); return {}; }
         lastError.clear();
         if (!validate(profile, nullptr)) return {};
@@ -526,12 +527,12 @@ QJsonObject activeAiProvider() {
             if (current.isEmpty()) current = model.value(QStringLiteral("id")).toString();
             if (model.value(QStringLiteral("id")).toString() == requested) { current = requested; break; }
         }
-        if (current.isEmpty()) { lastError = QStringLiteral("当前提供商没有已启用模型。"); return {}; }
+        if (current.isEmpty()) { lastError = QCoreApplication::translate("FppUi", "当前提供商没有已启用模型。"); return {}; }
         profile.insert(QStringLiteral("model"), current);
         profile.remove(QStringLiteral("_credential_error"));
         return profile;
     }
-    lastError = QStringLiteral("当前提供商不存在；请重新选择。");
+    lastError = QCoreApplication::translate("FppUi", "当前提供商不存在；请重新选择。");
     return {};
 }
 QString aiCredential(const QString& profileId) {
@@ -543,7 +544,7 @@ QString aiCredential(const QString& profileId) {
         if (profile.value(QStringLiteral("id")).toString() != profileId) continue;
         lastError.clear();
         if (!profile.value(QStringLiteral("enabled")).toBool(true) || profile.contains(QStringLiteral("_credential_error"))) {
-            lastError = QStringLiteral("提供商已停用或凭据不可用。"); return {};
+            lastError = QCoreApplication::translate("FppUi", "提供商已停用或凭据不可用。"); return {};
         }
         if (!validateCredentialQueries(profile, nullptr)) return {};
         const auto keys = effectiveKeys(profile);
@@ -553,7 +554,7 @@ QString aiCredential(const QString& profileId) {
         ++rotation;
         return key;
     }
-    lastError = QStringLiteral("提供商不存在。");
+    lastError = QCoreApplication::translate("FppUi", "提供商不存在。");
     return {};
 }
 } // namespace ffmpegpp::app

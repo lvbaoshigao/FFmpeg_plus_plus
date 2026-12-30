@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "task_image_filters.h"
 
 #include <QRandomGenerator>
@@ -12,7 +13,7 @@ using Json = model::Json;
 using Type = model::PipelineStepType;
 
 QString absoluteScale(const Json& p, int width, int height) {
-    if (width <= 0 || height <= 0) throw std::runtime_error("无法读取缩放前的图片尺寸");
+    if (width <= 0 || height <= 0) throw std::runtime_error(QCoreApplication::translate("FppUi", "无法读取缩放前的图片尺寸").toStdString());
     const auto w = p.value("target_w", 0LL), h = p.value("target_h", 0LL);
     if (!w && !h) throw std::runtime_error("请至少填写目标宽度或高度");
     const auto& fit = p.at("fit");
@@ -27,7 +28,7 @@ QString absoluteScale(const Json& p, int width, int height) {
     const auto scaled = [&](int side) -> qint64 {
         if ((fit == "inside" && numerator > denominator) || (fit == "outside" && numerator < denominator)) return side;
         const auto result = (side * numerator + (cover ? denominator - 1 : 0)) / denominator;
-        if (result > std::numeric_limits<int>::max()) throw std::runtime_error("缩放结果超出范围");
+        if (result > std::numeric_limits<int>::max()) throw std::runtime_error(QCoreApplication::translate("FppUi", "缩放结果超出范围").toStdString());
         return std::max(1LL, result);
     };
     auto filter = QStringLiteral("scale=%1:%2").arg(scaled(width)).arg(scaled(height));
@@ -80,7 +81,7 @@ QString imageFilter(Type type, const Json& p, int width, int height) {
         if (p.at("extract_method") == "isolate") return "format=rgba,extractplanes=" + channel;
         return QStringLiteral("colorchannelmixer=rr=%1:gg=%2:bb=%3").arg(int(channel == "r")).arg(int(channel == "g")).arg(int(channel == "b"));
     }
-    default: throw std::runtime_error("不支持的图片滤镜");
+    default: throw std::runtime_error(QCoreApplication::translate("FppUi", "不支持的图片滤镜").toStdString());
     }
 }
 } // namespace ffmpegpp::app::task_detail

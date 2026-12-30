@@ -113,7 +113,9 @@ if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     endforeach()
 endif()
 
-# Ship the one non-English built-in Qt widget catalog with relocatable bundles.
+# Ship Qt widget catalogs for built-in and supported plugin languages.
 get_target_property(_qt_qmake_for_i18n Qt6::qmake IMPORTED_LOCATION)
 execute_process(COMMAND "${_qt_qmake_for_i18n}" -query QT_INSTALL_TRANSLATIONS OUTPUT_VARIABLE _qt_translations OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
-install(FILES "${_qt_translations}/qtbase_zh_CN.qm" DESTINATION bin/translations OPTIONAL)
+foreach(_locale IN ITEMS zh_CN zh_TW ja de fr ko)
+    install(FILES "${_qt_translations}/qtbase_${_locale}.qm" DESTINATION bin/translations OPTIONAL)
+endforeach()

@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "wrapping_checkbox.h"
 #include "workbench_pages.h"
 #include "combo_row.h"
@@ -1317,7 +1318,7 @@ public:
         if (queue) addSection(createTaskSettingsPanel(queue, body->parentWidget()), "processing");
         addSection(createEditingModeSettingsPanel(body->parentWidget()), "editor");
         auto* canvas = panel(body, QStringLiteral("settings_canvas_panel"), QStringLiteral("画布显示"),
-                             QStringLiteral("仅更改画布背景，节点保持实心颜色。"));
+                             QCoreApplication::translate("FppUi", "仅更改画布背景，节点保持实心颜色。"));
         canvasBackground_ = canvasBackgroundChoice(canvas);
         grid_ = preference(canvas, QStringLiteral("settings_show_grid"), QStringLiteral("显示网格"), QStringLiteral("隐藏网格不会改变吸附设置。"));
         gridStyle_ = appearanceField(canvas, QStringLiteral("settings_grid_style"), QStringLiteral("网格样式"));
@@ -1733,13 +1734,13 @@ bool readReusableGraphTemplate(const QString& id, QString* name,
                                model::PipelineGraph* graph, QString* error) {
     if (error) error->clear();
     if (!graph || id.isEmpty()) {
-        if (error) *error = localize(QStringLiteral("请选择有效的配置模板。"));
+        if (error) *error = localize(QCoreApplication::translate("FppUi", "请选择有效的配置模板。"));
         return false;
     }
     const auto entries = storedTemplates();
     const auto entry = std::ranges::find_if(entries, [&](const auto& value) { return value.id == id; });
     if (entry == entries.end() || !entry->valid) {
-        if (error) *error = localize(QStringLiteral("模板已不存在或无法读取，请重新选择。"));
+        if (error) *error = localize(QCoreApplication::translate("FppUi", "模板已不存在或无法读取，请重新选择。"));
         return false;
     }
     *graph = entry->graph.deepCopy();

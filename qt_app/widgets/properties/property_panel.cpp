@@ -2,6 +2,7 @@
 #include "combo_row.h"
 
 #include <QApplication>
+#include <QEvent>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFileDialog>
@@ -21,7 +22,7 @@
 
 namespace ffmpegpp::widgets {
 QString optionLabel(const QString& option) {
-    if (option == "clip") return QStringLiteral("截取片段");
+    if (option == "clip") return QCoreApplication::translate("PropertyPanel", "截取片段");
     static const std::map<QString,QString> labels{{"keep","保持原样"},{"suffix","添加后缀"},{"custom","自定义"},{"video","视频"},{"audio","音频"},{"image","图片"},{"external","外挂字幕"},{"embedded","内嵌字幕"},{"index","按编号"},{"manual","手动"},{"copy","流复制"},{"reencode","重新编码"},{"full","完整"},{"range","范围"},{"single","单帧"},{"all","全部"},{"none","不启用"},{"light","轻度"},{"balanced","均衡"},{"strong","强力"},{"brightness","亮度"},{"contrast","对比度"},{"saturation","饱和度"},{"gamma","伽马"},{"hue","色相"},{"vignette","暗角"},{"denoise","降噪"},{"sharpen","锐化"},{"grayscale","黑白"},
         {"absolute", "目标尺寸"}, {"contain", "保持比例适应"}, {"cover", "裁剪填满"}, {"fill", "拉伸填满"},
         {"inside", "仅缩小"}, {"outside", "仅放大"}, {"isolate", "灰度提取"}, {"colorize", "保留颜色"},
@@ -37,7 +38,7 @@ QString optionLabel(const QString& option) {
         {"r", "红色"}, {"g", "绿色"}, {"b", "蓝色"}, {"tri", "线性"}, {"qsin", "四分之一正弦"},
         {"exp", "指数"}, {"log", "对数"}, {"qua", "二次曲线"}, {"squ", "平方根"}, {"par", "抛物线"},
         {"hqdn3d", "三维降噪 (HQDN3D)"}, {"nlmeans", "非局部均值降噪"}};
-    const auto i=labels.find(option);return i==labels.end()?option:i->second;
+    const auto i=labels.find(option);return i==labels.end()?option:QCoreApplication::translate("PropertyPanel",i->second.toUtf8().constData());
 }
 namespace {
 using J=model::Json;
@@ -62,29 +63,29 @@ ParameterSection sectionFor(const FormField& field, const model::PipelineNode& n
 
 QString sectionLabel(ParameterSection section) {
     switch (section) {
-    case ParameterSection::appearance: return QStringLiteral("节点外观");
-    case ParameterSection::media: return QStringLiteral("媒体类型");
-    case ParameterSection::video: return QStringLiteral("视频参数");
-    case ParameterSection::audio: return QStringLiteral("音频参数");
-    case ParameterSection::processing: return QStringLiteral("处理参数");
-    case ParameterSection::output: return QStringLiteral("输出设置");
-    case ParameterSection::advanced: return QStringLiteral("高级参数");
-    case ParameterSection::plugin: return QStringLiteral("插件参数");
+    case ParameterSection::appearance: return QCoreApplication::translate("PropertyPanel", "节点外观");
+    case ParameterSection::media: return QCoreApplication::translate("PropertyPanel", "媒体类型");
+    case ParameterSection::video: return QCoreApplication::translate("PropertyPanel", "视频参数");
+    case ParameterSection::audio: return QCoreApplication::translate("PropertyPanel", "音频参数");
+    case ParameterSection::processing: return QCoreApplication::translate("PropertyPanel", "处理参数");
+    case ParameterSection::output: return QCoreApplication::translate("PropertyPanel", "输出设置");
+    case ParameterSection::advanced: return QCoreApplication::translate("PropertyPanel", "高级参数");
+    case ParameterSection::plugin: return QCoreApplication::translate("PropertyPanel", "插件参数");
     }
     return {};
 }
 
 QString fieldHelp(const FormField& field) {
     if (field.conditionKey == "extract_mode" && field.conditionValues.contains("clip"))
-        return QStringLiteral("输入秒数或时:分:秒.毫秒");
-    if (field.key == "node_name") return QStringLiteral("留空使用默认节点名称");
-    if (field.key == "node_color") return QStringLiteral("留空使用节点默认颜色");
-    if (field.key == "manual_order") return QStringLiteral("按顺序输入容器编号，使用英文逗号分隔，例如 42,2,7");
-    if (field.key == "output_dir") return QStringLiteral("留空跟随应用的默认输出目录");
-    if (field.key == "target_w" || field.key == "target_h") return QStringLiteral("可留空一项，按原图比例计算");
-    if (field.kind == FieldKind::json) return QStringLiteral("输入 JSON，修改会即时保存并校验");
-    if (field.minimum && field.maximum) return QStringLiteral("范围：%1 ～ %2").arg(*field.minimum).arg(*field.maximum);
-    if (field.minimum) return QStringLiteral("最小值：%1").arg(*field.minimum);
+        return QCoreApplication::translate("PropertyPanel", "输入秒数或时:分:秒.毫秒");
+    if (field.key == "node_name") return QCoreApplication::translate("PropertyPanel", "留空使用默认节点名称");
+    if (field.key == "node_color") return QCoreApplication::translate("PropertyPanel", "留空使用节点默认颜色");
+    if (field.key == "manual_order") return QCoreApplication::translate("PropertyPanel", "按顺序输入容器编号，使用英文逗号分隔，例如 42,2,7");
+    if (field.key == "output_dir") return QCoreApplication::translate("PropertyPanel", "留空跟随应用的默认输出目录");
+    if (field.key == "target_w" || field.key == "target_h") return QCoreApplication::translate("PropertyPanel", "可留空一项，按原图比例计算");
+    if (field.kind == FieldKind::json) return QCoreApplication::translate("PropertyPanel", "输入 JSON，修改会即时保存并校验");
+    if (field.minimum && field.maximum) return QCoreApplication::translate("PropertyPanel", "范围：%1 ～ %2").arg(*field.minimum).arg(*field.maximum);
+    if (field.minimum) return QCoreApplication::translate("PropertyPanel", "最小值：%1").arg(*field.minimum);
     return {};
 }
 }
@@ -132,6 +133,10 @@ PropertyPanel::PropertyPanel(QWidget* parent) : QWidget(parent) {
     layout->addWidget(status_);
     rebuild();
 }
+void PropertyPanel::changeEvent(QEvent* event) {
+    QWidget::changeEvent(event);
+    if (event->type() == QEvent::LanguageChange && body_) rebuild();
+}
 void PropertyPanel::setGraph(model::PipelineGraph* graph) {
     if (graph_!=graph) { sourcePath_.clear(); sourceMetadata_={}; containerNumbers_.reset(); }
     graph_=graph;pluginDefinitions_.clear();selectedIds_.clear();rebuild();
@@ -140,7 +145,7 @@ void PropertyPanel::setSelectedNodeIds(const QStringList& ids) {selectedIds_=ids
 void PropertyPanel::setSourcePath(const QString& path) {
     if (sourcePath_!=path) sourceMetadata_={};
     sourcePath_=path;
-    if (auto* label=body_->findChild<QLabel*>("source_path")) label->setText(path.isEmpty()?QStringLiteral("尚未绑定源文件"):path);
+    if (auto* label=body_->findChild<QLabel*>("source_path")) label->setText(path.isEmpty()?QCoreApplication::translate("PropertyPanel", "尚未绑定源文件"):path);
     updateOutputPreview(selectedNodes()); updateValidation();
 }
 void PropertyPanel::setSourceMediaMetadata(const SourceMediaMetadata& metadata) {
@@ -198,13 +203,13 @@ bool PropertyPanel::applyCrop(int revision, const QString& path, QRect area) {
 }
 void PropertyPanel::addNodeHeader(const std::vector<model::PipelineNode*>& nodes) {
     const auto* descriptor=model::NodeCatalog::find(nodes.front()->type);
-    title_->setText(nodes.size()==1?(descriptor?tr(descriptor->label.c_str()):tr("未知类型")):QStringLiteral("已选 %1 个节点 · 共同属性").arg(nodes.size()));
+    title_->setText(nodes.size()==1?(descriptor?tr(descriptor->label.c_str()):tr("未知类型")):QCoreApplication::translate("PropertyPanel", "已选 %1 个节点 · 共同属性").arg(nodes.size()));
     QStringList types;
     for (const auto* node : nodes) {
         const auto type = QString::fromStdString(model::pipelineTypeName(node->type));
         if (!types.contains(type)) types << type;
     }
-    typeTag_->setText(types.size() == 1 ? types.front() : QStringLiteral("%1 种节点 · 批量编辑").arg(types.size()));
+    typeTag_->setText(types.size() == 1 ? types.front() : QCoreApplication::translate("PropertyPanel", "%1 种节点 · 批量编辑").arg(types.size()));
     typeTag_->setVisible(true);
 }
 void PropertyPanel::rebuild() {
@@ -260,8 +265,8 @@ void PropertyPanel::rebuild() {
     }
     addNodeHeader(nodes);
     if(std::any_of(nodes.begin(),nodes.end(),[](const auto* n){return n->type==model::PipelineStepType::unknown;})) {
-        hint_->setText(QStringLiteral("未知类型 · 只读保留原始数据"));
-        status_->setText(QStringLiteral("只读 · 原始数据已保留"));
+        hint_->setText(QCoreApplication::translate("PropertyPanel", "未知类型 · 只读保留原始数据"));
+        status_->setText(QCoreApplication::translate("PropertyPanel", "只读 · 原始数据已保留"));
         for(const auto* n:nodes){auto* raw=new QLabel(QString::fromStdString(n->toJson().dump(2)),body_);raw->setObjectName("unknown_raw_json");raw->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);raw->setTextFormat(Qt::PlainText);raw->setWordWrap(true);raw->setTextInteractionFlags(Qt::TextSelectableByMouse|Qt::TextSelectableByKeyboard);form_->addRow(raw);}
         rebuilding_=false;return;
     }
@@ -336,21 +341,21 @@ void PropertyPanel::rebuild() {
         addField(nodes,f);
     }
     if(nodes.size()==1&&nodes.front()->type==model::PipelineStepType::start) {
-        addSection(QStringLiteral("源媒体"));
-        auto* source=new QLabel(sourcePath_.isEmpty()?QStringLiteral("尚未绑定源文件"):sourcePath_,body_);source->setObjectName("source_path");source->setWordWrap(true);source->setTextFormat(Qt::PlainText);form_->addRow(QStringLiteral("源文件"),source);
-        auto* metadata=new QLabel(QString::fromStdString(nodes.front()->params.dump(2)),body_);metadata->setTextFormat(Qt::PlainText);metadata->setWordWrap(true);form_->addRow(QStringLiteral("源媒体信息"),metadata);
+        addSection(QCoreApplication::translate("PropertyPanel", "源媒体"));
+        auto* source=new QLabel(sourcePath_.isEmpty()?QCoreApplication::translate("PropertyPanel", "尚未绑定源文件"):sourcePath_,body_);source->setObjectName("source_path");source->setWordWrap(true);source->setTextFormat(Qt::PlainText);form_->addRow(QCoreApplication::translate("PropertyPanel", "源文件"),source);
+        auto* metadata=new QLabel(QString::fromStdString(nodes.front()->params.dump(2)),body_);metadata->setTextFormat(Qt::PlainText);metadata->setWordWrap(true);form_->addRow(QCoreApplication::translate("PropertyPanel", "源媒体信息"),metadata);
     }
     if(nodes.size()==1&&nodes.front()->type==model::PipelineStepType::plugin) {
         const auto p=pluginDefinitions_.find(nodes.front()->id);
         if(p==pluginDefinitions_.end()||!p->second.editable) {
-            addSection(QStringLiteral("插件参数 · 只读"));
-            auto* raw=new QLabel(QString::fromStdString(nodes.front()->params.dump(2)),body_);raw->setTextFormat(Qt::PlainText);raw->setWordWrap(true);form_->addRow(QStringLiteral("插件不可用 · 参数只读"),raw);
+            addSection(QCoreApplication::translate("PropertyPanel", "插件参数 · 只读"));
+            auto* raw=new QLabel(QString::fromStdString(nodes.front()->params.dump(2)),body_);raw->setTextFormat(Qt::PlainText);raw->setWordWrap(true);form_->addRow(QCoreApplication::translate("PropertyPanel", "插件不可用 · 参数只读"),raw);
         }
     }
     if(std::all_of(nodes.begin(),nodes.end(),[](const auto* n){return n->type==model::PipelineStepType::output;})) {
-        auto* preview=new QLabel(body_);preview->setObjectName("output_path_preview");preview->setWordWrap(true);preview->setTextFormat(Qt::PlainText);preview->setTextInteractionFlags(Qt::TextSelectableByMouse);form_->addRow(QStringLiteral("预计路径（尚未生成文件）"),preview);updateOutputPreview(nodes);
+        auto* preview=new QLabel(body_);preview->setObjectName("output_path_preview");preview->setWordWrap(true);preview->setTextFormat(Qt::PlainText);preview->setTextInteractionFlags(Qt::TextSelectableByMouse);form_->addRow(QCoreApplication::translate("PropertyPanel", "预计路径（尚未生成文件）"),preview);updateOutputPreview(nodes);
     }
-    if(nodes.size()==1&&(nodes.front()->type==model::PipelineStepType::audioReverse||nodes.front()->type==model::PipelineStepType::videoReverse))form_->addRow(new QLabel(QStringLiteral("倒放整个媒体，无额外参数"),body_));
+    if(nodes.size()==1&&(nodes.front()->type==model::PipelineStepType::audioReverse||nodes.front()->type==model::PipelineStepType::videoReverse))form_->addRow(new QLabel(QCoreApplication::translate("PropertyPanel", "倒放整个媒体，无额外参数"),body_));
     auto* contextHint=new QLabel(body_);contextHint->setObjectName("context_validation_hint");
     contextHint->setProperty("role", "muted");
     contextHint->setWordWrap(true);contextHint->setTextFormat(Qt::PlainText);form_->addRow(contextHint);
@@ -400,7 +405,7 @@ void PropertyPanel::addField(const std::vector<model::PipelineNode*>& nodes,cons
         auto* combo=new QComboBox(row);combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);combo->setMinimumContentsLength(8);
         // A placeholder must never be selectable. Selecting it previously left
         // the displayed text out of sync with the actual node parameter.
-        combo->setPlaceholderText(mixed ? QStringLiteral("多个值") : QStringLiteral("请选择"));
+        combo->setPlaceholderText(mixed ? QCoreApplication::translate("PropertyPanel", "多个值") : QCoreApplication::translate("PropertyPanel", "请选择"));
         for (const auto& o : field.options) combo->addItem(optionLabel(o), o);
         const auto text = jsonDisplayText(value);
         int index = mixed ? -1 : combo->findData(text);
@@ -414,7 +419,7 @@ void PropertyPanel::addField(const std::vector<model::PipelineNode*>& nodes,cons
             if (i >= 0) commit(combo->itemData(i).toString().toStdString());
         });
     } else if(field.kind==FieldKind::boolean) {
-        auto* box=new QCheckBox(mixed?QStringLiteral("多个值"):QStringLiteral("启用"),row);box->setTristate(mixed);box->setCheckState(mixed?Qt::PartiallyChecked:(value.is_boolean()&&value.get<bool>()?Qt::Checked:Qt::Unchecked));control=box;
+        auto* box=new QCheckBox(mixed?QCoreApplication::translate("PropertyPanel", "多个值"):QCoreApplication::translate("PropertyPanel", "启用"),row);box->setTristate(mixed);box->setCheckState(mixed?Qt::PartiallyChecked:(value.is_boolean()&&value.get<bool>()?Qt::Checked:Qt::Unchecked));control=box;
         connect(box,&QCheckBox::checkStateChanged,this,[commit,box](int state){if(state!=Qt::PartiallyChecked){box->setTristate(false);commit(state==Qt::Checked);}});
     } else if(field.kind==FieldKind::checklist) {
         auto* group=new QWidget(row);auto* list=new QVBoxLayout(group);list->setContentsMargins(0,0,0,0);control=group;
@@ -431,7 +436,7 @@ void PropertyPanel::addField(const std::vector<model::PipelineNode*>& nodes,cons
             });
         }
     } else {
-        auto* line=new QLineEdit(row);line->setText(mixed?QString():jsonDisplayText(value));line->setPlaceholderText(mixed?QStringLiteral("多个值"):QStringLiteral("请输入"));line->setClearButtonEnabled(true);control=line;
+        auto* line=new QLineEdit(row);line->setText(mixed?QString():jsonDisplayText(value));line->setPlaceholderText(mixed?QCoreApplication::translate("PropertyPanel", "多个值"):QCoreApplication::translate("PropertyPanel", "请输入"));line->setClearButtonEnabled(true);control=line;
         if (!mixed && (field.key == "node_name" || field.key == "node_color" || field.key == "output_dir" ||
                        field.key == "target_w" || field.key == "target_h"))
             line->setPlaceholderText(help);
@@ -443,15 +448,15 @@ void PropertyPanel::addField(const std::vector<model::PipelineNode*>& nodes,cons
             commit(next);
         });
         if(field.kind==FieldKind::file||field.kind==FieldKind::directory){
-            auto* pathRow=new QWidget(row);auto* pathLayout=new QHBoxLayout(pathRow);pathLayout->setContentsMargins(0,0,0,0);pathLayout->addWidget(line,1);auto* browse=new QPushButton(QStringLiteral("浏览…"),pathRow);browse->setObjectName("browse_"+QString::fromStdString(field.key));pathLayout->addWidget(browse);layout->addWidget(pathRow);
-            connect(browse,&QPushButton::clicked,this,[this,line,field,generation]{const auto chosen=field.kind==FieldKind::directory?QFileDialog::getExistingDirectory(this,QStringLiteral("选择目录"),line->text()):QFileDialog::getOpenFileName(this,QStringLiteral("选择文件"),line->text());if(generation==generation_&&!chosen.isEmpty())line->setText(chosen);});
+            auto* pathRow=new QWidget(row);auto* pathLayout=new QHBoxLayout(pathRow);pathLayout->setContentsMargins(0,0,0,0);pathLayout->addWidget(line,1);auto* browse=new QPushButton(QCoreApplication::translate("PropertyPanel", "浏览…"),pathRow);browse->setObjectName("browse_"+QString::fromStdString(field.key));pathLayout->addWidget(browse);layout->addWidget(pathRow);
+            connect(browse,&QPushButton::clicked,this,[this,line,field,generation]{const auto chosen=field.kind==FieldKind::directory?QFileDialog::getExistingDirectory(this,QCoreApplication::translate("PropertyPanel", "选择目录"),line->text()):QFileDialog::getOpenFileName(this,QCoreApplication::translate("PropertyPanel", "选择文件"),line->text());if(generation==generation_&&!chosen.isEmpty())line->setText(chosen);});
         }else layout->addWidget(line);
     }
-    control->setObjectName("field_"+QString::fromStdString(field.key));control->setAccessibleName(field.label);control->setProperty("fieldKey",QString::fromStdString(field.key));control->setProperty("mixedValue",mixed);
-    control->setAccessibleDescription(mixed ? QStringLiteral("选中节点包含多个值。修改将应用到所有选中节点。") : help);
+    control->setObjectName("field_"+QString::fromStdString(field.key));control->setAccessibleName(field.key.starts_with("values/") ? field.label : QCoreApplication::translate("PropertyPanel",field.label.toUtf8().constData()));control->setProperty("fieldKey",QString::fromStdString(field.key));control->setProperty("mixedValue",mixed);
+    control->setAccessibleDescription(mixed ? QCoreApplication::translate("PropertyPanel", "选中节点包含多个值。修改将应用到所有选中节点。") : help);
     control->setProperty("fieldHelp", help);
     control->setToolTip(help);
-    auto* label = new QLabel(field.label + (field.required ? QStringLiteral(" *") : QString()), row);
+    auto* label = new QLabel((field.key.starts_with("values/") ? field.label : QCoreApplication::translate("PropertyPanel",field.label.toUtf8().constData())) + (field.required ? QStringLiteral(" *") : QString()), row);
     label->setObjectName("label_" + QString::fromStdString(field.key));
     label->setTextFormat(Qt::PlainText);
     label->setWordWrap(true);
@@ -504,7 +509,7 @@ void PropertyPanel::writeField(const FormField& field,const J& value) {
 void PropertyPanel::updateOutputPreview(const std::vector<model::PipelineNode*>& nodes) {
     auto* preview=body_->findChild<QLabel*>("output_path_preview");if(!preview||nodes.empty())return;
     outputPreview_=outputPathPreview(nodes.front()->params,sourcePath_,defaultOutputDirectory_);
-    for(const auto* node:nodes)if(outputPathPreview(node->params,sourcePath_,defaultOutputDirectory_)!=outputPreview_){outputPreview_=QStringLiteral("多个预计路径");break;}
+    for(const auto* node:nodes)if(outputPathPreview(node->params,sourcePath_,defaultOutputDirectory_)!=outputPreview_){outputPreview_=QCoreApplication::translate("PropertyPanel", "多个预计路径");break;}
     preview->setText(outputPreview_);
 }
 void PropertyPanel::updateValidation() {
@@ -534,19 +539,19 @@ void PropertyPanel::updateValidation() {
                 }
             }
             auto message=NodeFormSchema::validate(f,value);
-            if(f.kind==FieldKind::json&&value.is_string())message=QStringLiteral("请输入有效 JSON");
+            if(f.kind==FieldKind::json&&value.is_string())message=QCoreApplication::translate("PropertyPanel", "请输入有效 JSON");
             if(message.isEmpty())message=NodeFormSchema::validateContext(*node,f,sourceMetadata_,containerNumbers_);
             if(!message.isEmpty()) {
                 if(nodes.size()>1)message=QString::fromStdString(node->id)+QStringLiteral("：")+message;
                 messages[key]<<message;
             }
             const bool timeField=f.key=="start_time" || f.key=="end_time" || f.key=="range_start" || f.key=="range_end" || f.key=="time";
-            if(timeField && !sourceMetadata_.durationSeconds)note(QStringLiteral("源时长未知：仅校验数值和起止关系，无法校验源时间边界"));
+            if(timeField && !sourceMetadata_.durationSeconds)note(QCoreApplication::translate("PropertyPanel", "源时长未知：仅校验数值和起止关系，无法校验源时间边界"));
             if(f.key.starts_with("crop_") || f.key=="regions") {
-                if(!sourceMetadata_.width || !sourceMetadata_.height)note(QStringLiteral("源尺寸未知或不完整：仅校验已知轴与矩形数值，无法确认完整源边界"));
+                if(!sourceMetadata_.width || !sourceMetadata_.height)note(QCoreApplication::translate("PropertyPanel", "源尺寸未知或不完整：仅校验已知轴与矩形数值，无法确认完整源边界"));
             }
-            if(f.key=="frame_number" && !sourceMetadata_.frameCount)note(QStringLiteral("源帧数未知：仅校验参考帧编号为非负整数"));
-            if(f.key=="manual_order" && !containerNumbers_)note(QStringLiteral("容器完整编号未知：仅校验语法和重复，无法确认缺失或无效编号"));
+            if(f.key=="frame_number" && !sourceMetadata_.frameCount)note(QCoreApplication::translate("PropertyPanel", "源帧数未知：仅校验参考帧编号为非负整数"));
+            if(f.key=="manual_order" && !containerNumbers_)note(QCoreApplication::translate("PropertyPanel", "容器完整编号未知：仅校验语法和重复，无法确认缺失或无效编号"));
         }
     }
     // Aggregate all selected nodes; a later valid value must not hide an earlier error.
@@ -567,13 +572,13 @@ void PropertyPanel::updateValidation() {
             }
             control->setToolTip(invalid ? message : control->property("fieldHelp").toString());
             control->setAccessibleDescription(invalid ? message : control->property("mixedValue").toBool()
-                ? QStringLiteral("选中节点包含多个值。修改将应用到所有选中节点。") : control->property("fieldHelp").toString());
+                ? QCoreApplication::translate("PropertyPanel", "选中节点包含多个值。修改将应用到所有选中节点。") : control->property("fieldHelp").toString());
         }
     }
     if(auto* label=body_->findChild<QLabel*>("context_validation_hint")) {
         label->setText(limitations.join(QLatin1Char('\n')));label->setVisible(!limitations.isEmpty());
     }
-    status_->setText(errorCount > 0 ? QStringLiteral("%1 项需要检查 · 请查看字段提示").arg(errorCount)
+    status_->setText(errorCount > 0 ? QCoreApplication::translate("PropertyPanel", "%1 项需要检查 · 请查看字段提示").arg(errorCount)
         : tr("更改即时保存"));
 }
 } // namespace ffmpegpp::widgets

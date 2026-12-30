@@ -102,7 +102,7 @@ public:
         interval_->setAccessibleName(tr("草稿保存间隔"));
         interval_->addItem(tr("默认（1.2 秒）"), EditorPreferences::automaticInterval);
         for (const int seconds : autosaveIntervals) {
-            const auto label = seconds < 60 ? QStringLiteral("%1 秒").arg(seconds) : QStringLiteral("%1 分钟").arg(seconds / 60);
+            const auto label = seconds < 60 ? QStringLiteral("%1 秒").arg(seconds) : localize(QStringLiteral("%1 分钟")).arg(seconds / 60);
             interval_->addItem(localize(label), seconds);
         }
         recovery->addLayout(theme::comboRow(interval_, interval_->accessibleName()));
@@ -218,7 +218,7 @@ EditorPreferences readEditorPreferences(QSettings& settings, QStringList* warnin
     bool parsed = false;
     const auto interval = settings.value(QStringLiteral("editor/autosaveIntervalSec"), EditorPreferences::automaticInterval).toInt(&parsed);
     if (parsed && supportedInterval(interval)) preferences.autosaveIntervalSec = interval;
-    else problems.push_back(QStringLiteral("保存间隔无效，当前使用默认 1.2 秒。"));
+    else problems.push_back(localize(QStringLiteral("保存间隔无效，当前使用默认 1.2 秒。")));
     preferences.canvasBackground = theme::modeFromId(settings.value(QStringLiteral("editor/canvasBackground")).toString());
     preferences.showGrid = settings.value(QStringLiteral("editor/showGrid"), true).toBool();
     const auto gridStyle = settings.value(QStringLiteral("editor/gridStyle"), QStringLiteral("lines")).toString();
@@ -228,13 +228,13 @@ EditorPreferences readEditorPreferences(QSettings& settings, QStringList* warnin
     preferences.snapToGrid = settings.value(QStringLiteral("editor/snapToGrid"), true).toBool();
     const auto button = settings.value(QStringLiteral("editor/panButton"), QStringLiteral("right")).toString();
     if (button == QStringLiteral("left")) preferences.panButton = Qt::LeftButton;
-    else if (button != QStringLiteral("right")) problems.push_back(QStringLiteral("平移按键无效，当前使用默认右键。"));
+    else if (button != QStringLiteral("right")) problems.push_back(localize(QStringLiteral("平移按键无效，当前使用默认右键。")));
     const auto standard = settings.value(QStringLiteral("editor/gateStandard"), QStringLiteral("ansi")).toString();
     if (standard == QStringLiteral("ansi") || standard == QStringLiteral("iec")) preferences.gateStandard = standard;
-    else problems.push_back(QStringLiteral("逻辑门符号标准无效，当前使用 ANSI/IEEE。"));
+    else problems.push_back(localize(QStringLiteral("逻辑门符号标准无效，当前使用 ANSI/IEEE。")));
     const auto layout = settings.value(QStringLiteral("editor/elementLayout"), QStringLiteral("traditional")).toString();
     if (layout == QStringLiteral("traditional") || layout == QStringLiteral("list")) preferences.elementLayout = layout;
-    else problems.push_back(QStringLiteral("节点库排列无效，当前使用传统排列。"));
+    else problems.push_back(localize(QStringLiteral("节点库排列无效，当前使用传统排列。")));
     const auto all = readShellShortcuts(settings);
     for (auto it = preferences.shortcuts.begin(); it != preferences.shortcuts.end(); ++it)
         it.value() = all.value(QStringLiteral("canvas.") + it.key());
@@ -251,12 +251,12 @@ QStringList editorPreferenceErrors(const EditorPreferences& preferences) {
     if (preferences.gridStyle != "dots" && preferences.gridStyle != "lines")
         errors.push_back(localize(QStringLiteral("请选择线网格或点网格。")));
     if (preferences.gateStandard != QStringLiteral("ansi") && preferences.gateStandard != QStringLiteral("iec"))
-        errors.push_back(QStringLiteral("逻辑门符号标准必须为 ANSI/IEEE 或 IEC。"));
+        errors.push_back(localize(QStringLiteral("逻辑门符号标准必须为 ANSI/IEEE 或 IEC。")));
     if (preferences.elementLayout != QStringLiteral("traditional") && preferences.elementLayout != QStringLiteral("list"))
-        errors.push_back(QStringLiteral("节点库排列必须为传统排列或列表。"));
-    if (!supportedInterval(preferences.autosaveIntervalSec)) errors.push_back(QStringLiteral("保存间隔可选默认（1.2 秒）或 10、30、60、120、300 秒。"));
+        errors.push_back(localize(QStringLiteral("节点库排列必须为传统排列或列表。")));
+    if (!supportedInterval(preferences.autosaveIntervalSec)) errors.push_back(localize(QStringLiteral("保存间隔可选默认（1.2 秒）或 10、30、60、120、300 秒。")));
     if (preferences.panButton != Qt::LeftButton && preferences.panButton != Qt::RightButton)
-        errors.push_back(QStringLiteral("平移按键必须为左键或右键。"));
+        errors.push_back(localize(QStringLiteral("平移按键必须为左键或右键。")));
     return errors;
 }
 bool writeEditorPreferences(QSettings& settings, const EditorPreferences& preferences, QStringList* errors) {

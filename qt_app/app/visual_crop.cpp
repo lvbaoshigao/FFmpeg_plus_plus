@@ -95,28 +95,31 @@ private:
 };
 }
 std::optional<QRect> selectCrop(QWidget* parent, const QString& path, QSize source, QRect initial) {
-    const bool en = applicationLanguage() == "en";
     QDialog dialog(parent);
     dialog.setObjectName("visual_crop");
-    dialog.setWindowTitle(en ? "Select area" : "框选区域");
+    setLocalizedText(&dialog, QStringLiteral("框选区域"), {}, "windowTitle");
     auto* layout = new QVBoxLayout(&dialog);
     layout->setContentsMargins(20,20,20,20); layout->setSpacing(14);
-    auto* heading = new QLabel(en ? "Drag on the source frame to select a rectangle" : "在源画面上拖动，框选要保留的区域", &dialog);
+    auto* heading = new QLabel(&dialog);
+    setLocalizedText(heading, QStringLiteral("在源画面上拖动，框选要保留的区域"));
     heading->setObjectName("panel_heading");
     layout->addWidget(heading);
     auto* view = new CropView(&dialog);
     view->setObjectName("crop_canvas");
     view->setCursor(Qt::CrossCursor);
     layout->addWidget(view, 1);
-    view->status = new QLabel(en ? "Loading preview…" : "正在读取画面…", &dialog);
+    view->status = new QLabel(&dialog);
+    setLocalizedText(view->status, QStringLiteral("正在读取画面…"));
     view->status->setWordWrap(true);
     layout->addWidget(view->status);
     auto* buttons = new QDialogButtonBox(&dialog);
-    auto* reset = buttons->addButton(en ? "Full frame" : "完整画面", QDialogButtonBox::ResetRole);
-    auto* apply = buttons->addButton(en ? "Apply" : "应用", QDialogButtonBox::AcceptRole);
+    auto* reset = buttons->addButton(QString{}, QDialogButtonBox::ResetRole);
+    setLocalizedText(reset, QStringLiteral("完整画面"));
+    auto* apply = buttons->addButton(QString{}, QDialogButtonBox::AcceptRole);
+    setLocalizedText(apply, QStringLiteral("应用"));
     apply->setProperty("role", "primary"); apply->setObjectName("crop_apply");
     apply->setEnabled(false); reset->setEnabled(false);
-    buttons->addButton(en ? "Cancel" : "取消", QDialogButtonBox::RejectRole);
+    setLocalizedText(buttons->addButton(QString{}, QDialogButtonBox::RejectRole), QStringLiteral("取消"));
     layout->addWidget(buttons);
     QObject::connect(reset, &QPushButton::clicked, &dialog, [view] { view->select({}); });
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
@@ -125,8 +128,7 @@ std::optional<QRect> selectCrop(QWidget* parent, const QString& path, QSize sour
     QObject::connect(&watcher, &QFutureWatcher<Preview>::finished, &dialog, [&] {
         view->preview = watcher.result();
         if (view->preview.image.isNull()) {
-            view->status->setText(en ? "Preview unavailable. Bind a local source and check FFmpeg and source dimensions. You can also enter coordinates manually."
-                : "无法读取画面，请确认已绑定本地素材、画面尺寸有效且 FFmpeg 可用。也可直接填写坐标。");
+            setLocalizedText(view->status, QStringLiteral("无法读取画面，请确认已绑定本地素材、画面尺寸有效且 FFmpeg 可用。也可直接填写坐标。"));
             return;
         }
         view->select(initial);

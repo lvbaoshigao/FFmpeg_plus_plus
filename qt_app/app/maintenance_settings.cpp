@@ -149,9 +149,9 @@ QString safeMessage(const QString& message) {
     if (message.size() > 64 * 1024 || message.contains(sensitive) || message.contains(encoded) ||
         message.contains(QLatin1Char('{')) || message.contains(QLatin1Char('}')) ||
         message.contains(QLatin1Char('[')) || message.contains(QLatin1Char(']')))
-        return QStringLiteral("[已隐藏可能包含凭据或原始载荷的消息]");
+        return localize(QStringLiteral("[已隐藏可能包含凭据或原始载荷的消息]"));
     auto result = message;
-    result.replace(networkUrl, QStringLiteral("[网络地址已隐藏]"));
+    result.replace(networkUrl, localize(QStringLiteral("[网络地址已隐藏]")));
     result = result.simplified();
     for (auto& character : result) if (!character.isPrint()) character = QLatin1Char(' ');
     if (result.size() > MaintenanceLogService::maximumMessageCharacters) {
@@ -701,8 +701,8 @@ MaintenanceLogService::MaintenanceLogService(EditorWorkspace* workspace) : QObje
     const QPointer<commands::GraphCommandStack> commands(workspace->commands());
     connect(workspace, &EditorWorkspace::operationFinished, this, [this, commands](bool success) {
         if (!commands || (!preferences_.diagnostics && !preferences_.veryVerboseLogs)) return;
-        append(QStringLiteral("操作%1；节点 %2，连线 %3").arg(success ? QStringLiteral("成功") : QStringLiteral("未完成"))
-                   .arg(commands->graph().nodes.size()).arg(commands->graph().connections.size()), QStringLiteral("诊断"));
+        append(localize(QStringLiteral("操作%1；节点 %2，连线 %3")).arg(success ? localize(QStringLiteral("成功")) : QStringLiteral("未完成"))
+                   .arg(commands->graph().nodes.size()).arg(commands->graph().connections.size()), localize(QStringLiteral("诊断")));
     });
     auto* graphSummary = new QTimer(this);
     graphSummary->setSingleShot(true);
@@ -713,9 +713,9 @@ MaintenanceLogService::MaintenanceLogService(EditorWorkspace* workspace) : QObje
     });
     connect(graphSummary, &QTimer::timeout, this, [this, commands] {
         if (!commands || !preferences_.veryVerboseLogs) return;
-        append(QStringLiteral("图变更汇总；节点 %1，连线 %2，撤销记录 %3")
+        append(localize(QStringLiteral("图变更汇总；节点 %1，连线 %2，撤销记录 %3"))
                    .arg(commands->graph().nodes.size()).arg(commands->graph().connections.size())
-                   .arg(commands->undoCount()), QStringLiteral("详细诊断"));
+                   .arg(commands->undoCount()), localize(QStringLiteral("详细诊断")));
     });
 }
 
@@ -761,8 +761,8 @@ bool MaintenanceLogService::setPreferences(const MaintenancePreferences& request
     lastError_.clear();
     emit preferencesChanged();
     if (qApp) qApp->setProperty(preferencesRevision, qApp->property(preferencesRevision).toULongLong() + 1);
-    if (diagnosticsBecameEnabled || verboseBecameEnabled) append(QStringLiteral("诊断已开启；Qt %1；%2；%3")
-        .arg(QString::fromLatin1(qVersion()), QSysInfo::prettyProductName(), QSysInfo::currentCpuArchitecture()), QStringLiteral("诊断"));
+    if (diagnosticsBecameEnabled || verboseBecameEnabled) append(localize(QStringLiteral("诊断已开启；Qt %1；%2；%3"))
+        .arg(QString::fromLatin1(qVersion()), QSysInfo::prettyProductName(), QSysInfo::currentCpuArchitecture()), localize(QStringLiteral("诊断")));
     return true;
 }
 
@@ -817,24 +817,24 @@ void MaintenanceLogService::writeLine(const QString& line) {
     const auto bytes = line.toUtf8();
     QFile file(filePath);
     if (QFileInfo::exists(filePath) && (!QFileInfo(filePath).isFile() || QFileInfo(filePath).isSymbolicLink())) {
-        reportError(QStringLiteral("无法写入日志：目标不是普通文件。内存日志仍可查看。"));
+        reportError(localize(QStringLiteral("无法写入日志：目标不是普通文件。内存日志仍可查看。")));
         return;
     }
     if (file.size() + bytes.size() > maximumLogFileBytes) {
         if (hasLinkedComponent(backup) || (QFileInfo::exists(backup) && (!QFileInfo(backup).isFile() || !QFile::remove(backup))) || !file.rename(backup)) {
-            reportError(QStringLiteral("日志轮转未完成，已暂停本次文件写入。内存日志仍可查看。"));
+            reportError(localize(QStringLiteral("日志轮转未完成，已暂停本次文件写入。内存日志仍可查看。")));
             return;
         }
         file.setFileName(filePath);
     }
     const bool existed = QFileInfo::exists(filePath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Append)) {
-        reportError(QStringLiteral("无法打开日志文件，请检查目录权限。内存日志仍可查看。"));
+        reportError(localize(QStringLiteral("无法打开日志文件，请检查目录权限。内存日志仍可查看。")));
         return;
     }
     if (!existed) file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     if (file.write(bytes) != bytes.size() || !file.flush()) {
-        reportError(QStringLiteral("日志文件写入失败，请检查可用空间和目录权限。内存日志仍可查看。"));
+        reportError(localize(QStringLiteral("日志文件写入失败，请检查可用空间和目录权限。内存日志仍可查看。")));
         return;
     }
     lastError_.clear();
@@ -849,26 +849,26 @@ MaintenanceCacheResult clearRegenerableCache(const QString& candidateRoot, const
     const auto requested = candidateRoot.isEmpty() ? expected : cleanAbsolute(candidateRoot);
     if (expected.isEmpty() || requested.isEmpty() || requested != expected || hasParentTraversal(candidateRoot) || expected == QDir::rootPath()) {
         result.failedOperations = 1;
-        result.error = QStringLiteral("拒绝清理：目标必须是本应用的缓存目录。未删除任何文件。");
+        result.error = localize(QStringLiteral("拒绝清理：目标必须是本应用的缓存目录。未删除任何文件。"));
         return result;
     }
     if (hasLinkedComponent(requested)) {
         result.failedOperations = 1; result.rejectedLinks = 1;
-        result.error = QStringLiteral("拒绝清理：缓存路径包含符号链接。未删除任何文件。");
+        result.error = localize(QStringLiteral("拒绝清理：缓存路径包含符号链接。未删除任何文件。"));
         return result;
     }
     const QFileInfo root(requested);
     if (!root.exists()) return result;
     if (!root.isDir() || root.canonicalFilePath() != requested) {
         result.failedOperations = 1;
-        result.error = QStringLiteral("拒绝清理：无法确认缓存目录边界。未删除任何文件。");
+        result.error = localize(QStringLiteral("拒绝清理：无法确认缓存目录边界。未删除任何文件。"));
         return result;
     }
 #ifdef Q_OS_UNIX
     const auto directory = openCacheRoot(requested);
     if (directory.get() < 0) {
         result.failedOperations = 1;
-        result.error = QStringLiteral("无法安全打开缓存目录，请检查权限后重试。");
+        result.error = localize(QStringLiteral("无法安全打开缓存目录，请检查权限后重试。"));
         return result;
     }
     scanCache(directory.get(), requested, false, 0, normalizedProtectedPaths(protectedPaths), result);
@@ -876,7 +876,7 @@ MaintenanceCacheResult clearRegenerableCache(const QString& candidateRoot, const
     // Without descriptor-relative no-follow deletion, fail closed rather than
     // permit a directory replacement to redirect deletion outside App Cache.
     result.failedOperations = 1;
-    result.error = QStringLiteral("当前平台尚不支持安全缓存清理，已保留全部文件。");
+    result.error = localize(QStringLiteral("当前平台尚不支持安全缓存清理，已保留全部文件。"));
 #endif
     return result;
 }

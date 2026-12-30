@@ -1,6 +1,7 @@
 #include "node_form_schema.h"
 
 #include <QDir>
+#include <QCoreApplication>
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <algorithm>
@@ -172,18 +173,18 @@ J NodeFormSchema::value(const model::PipelineNode& node,const FormField& field) 
 QString jsonDisplayText(const J& value) {return value.is_string()?QString::fromStdString(value.get<std::string>()):QString::fromStdString(value.dump());}
 QString NodeFormSchema::validate(const FormField& f,const J& value) {
     const auto display=jsonDisplayText(value);
-    if(f.required && (value.is_null() || display.trimmed().isEmpty()))return QStringLiteral("此项必填");
+    if(f.required && (value.is_null() || display.trimmed().isEmpty()))return QCoreApplication::translate("NodeFormSchema", "此项必填");
     if ((f.key=="target_w" || f.key=="target_h") && value=="") return {};
     if(f.kind==K::number || f.kind==K::integer) {
-        if(!value.is_number())return QStringLiteral("请输入有效数字");
+        if(!value.is_number())return QCoreApplication::translate("NodeFormSchema", "请输入有效数字");
         const auto n=value.get<double>();
-        if(!std::isfinite(n) || (f.kind==K::integer && std::floor(n)!=n)) return QStringLiteral("请输入有效整数");
-        if((f.minimum&&n<*f.minimum)||(f.maximum&&n>*f.maximum)) return QStringLiteral("范围：%1 ～ %2").arg(f.minimum.value_or(-INFINITY)).arg(f.maximum.value_or(INFINITY));
+        if(!std::isfinite(n) || (f.kind==K::integer && std::floor(n)!=n)) return QCoreApplication::translate("NodeFormSchema", "请输入有效整数");
+        if((f.minimum&&n<*f.minimum)||(f.maximum&&n>*f.maximum)) return QCoreApplication::translate("NodeFormSchema", "范围：%1 ～ %2").arg(f.minimum.value_or(-INFINITY)).arg(f.maximum.value_or(INFINITY));
     }
-    if(f.kind==K::choice && !f.options.contains(display))return f.required?QStringLiteral("请选择有效选项"):QStringLiteral("当前值不在可选范围内");
-    if(f.kind==K::boolean && !value.is_boolean())return QStringLiteral("需要布尔值");
-    if(f.kind==K::checklist && !value.is_array())return QStringLiteral("需要选项数组");
-    if((f.key=="font_color" || f.key=="outline_color") && !QRegularExpression(QStringLiteral("^#[0-9A-Fa-f]{6}$")).match(display).hasMatch()) return QStringLiteral("颜色格式：#RRGGBB");
+    if(f.kind==K::choice && !f.options.contains(display))return f.required?QCoreApplication::translate("NodeFormSchema", "请选择有效选项"):QCoreApplication::translate("NodeFormSchema", "当前值不在可选范围内");
+    if(f.kind==K::boolean && !value.is_boolean())return QCoreApplication::translate("NodeFormSchema", "需要布尔值");
+    if(f.kind==K::checklist && !value.is_array())return QCoreApplication::translate("NodeFormSchema", "需要选项数组");
+    if((f.key=="font_color" || f.key=="outline_color") && !QRegularExpression(QStringLiteral("^#[0-9A-Fa-f]{6}$")).match(display).hasMatch()) return QCoreApplication::translate("NodeFormSchema", "颜色格式：#RRGGBB");
     return {};
 }
 
@@ -197,25 +198,25 @@ QString NodeFormSchema::validateContext(const model::PipelineNode& node, const F
     };
     const auto v=value(node,field);
     if (field.key=="scale_mode" && v=="absolute" && !get("target_w").is_number() && !get("target_h").is_number())
-        return QStringLiteral("请至少填写目标宽度或高度");
+        return QCoreApplication::translate("NodeFormSchema", "请至少填写目标宽度或高度");
     if (field.key=="manual_order" && (node.type==T::concatMedia || node.type==T::imageToVideo) && get("order_mode")=="manual") {
-        if (!v.is_string() || jsonDisplayText(v).trimmed().isEmpty()) return QStringLiteral("请输入编号（英文逗号分隔）");
+        if (!v.is_string() || jsonDisplayText(v).trimmed().isEmpty()) return QCoreApplication::translate("NodeFormSchema", "请输入编号（英文逗号分隔）");
         std::set<qint64> seen;
         QStringList errors;
         for (const auto& part : jsonDisplayText(v).split(',')) {
             bool ok=false; const auto number=part.trimmed().toLongLong(&ok);
-            if (!ok) return QStringLiteral("包含无效数字：请用英文逗号分隔整数编号");
-            if (!seen.insert(number).second) errors<<QStringLiteral("编号重复：%1").arg(number);
+            if (!ok) return QCoreApplication::translate("NodeFormSchema", "包含无效数字：请用英文逗号分隔整数编号");
+            if (!seen.insert(number).second) errors<<QCoreApplication::translate("NodeFormSchema", "编号重复：%1").arg(number);
         }
         if (containerNumbers) {
             std::set<qint64> actual;
             for (auto number : *containerNumbers) if (!actual.insert(number).second)
-                return QStringLiteral("容器编号上下文含重复编号：%1，无法校验完整顺序").arg(number);
+                return QCoreApplication::translate("NodeFormSchema", "容器编号上下文含重复编号：%1，无法校验完整顺序").arg(number);
             QStringList invalid,missing;
             for (auto n : seen) if (!actual.contains(n)) invalid<<QString::number(n);
             for (auto n : actual) if (!seen.contains(n)) missing<<QString::number(n);
-            if (!invalid.isEmpty()) errors<<QStringLiteral("无效编号：%1").arg(invalid.join(','));
-            if (!missing.isEmpty()) errors<<QStringLiteral("缺失编号：%1").arg(missing.join(','));
+            if (!invalid.isEmpty()) errors<<QCoreApplication::translate("NodeFormSchema", "无效编号：%1").arg(invalid.join(','));
+            if (!missing.isEmpty()) errors<<QCoreApplication::translate("NodeFormSchema", "缺失编号：%1").arg(missing.join(','));
         }
         return errors.join(QStringLiteral("；"));
     }
@@ -227,44 +228,44 @@ QString NodeFormSchema::validateContext(const model::PipelineNode& node, const F
         constexpr double durationToleranceSeconds = 1e-9;
         if ((timeField || frameTime) && source.durationSeconds && std::isfinite(*source.durationSeconds) &&
             *source.durationSeconds>=0 && n - *source.durationSeconds > durationToleranceSeconds)
-            return QStringLiteral("不得超过已知源时长 %1 秒").arg(*source.durationSeconds);
+            return QCoreApplication::translate("NodeFormSchema", "不得超过已知源时长 %1 秒").arg(*source.durationSeconds);
         if (field.key=="end_time" || field.key=="range_end") {
             const auto start=get(field.key=="end_time"?"start_time":"range_start");
-            if (start.is_number() && n<=start.get<double>()) return QStringLiteral("结束时间必须大于开始时间");
+            if (start.is_number() && n<=start.get<double>()) return QCoreApplication::translate("NodeFormSchema", "结束时间必须大于开始时间");
         }
         if (field.key=="frame_number" && source.frameCount && *source.frameCount>=0 && static_cast<long double>(n)>=*source.frameCount)
-            return QStringLiteral("参考帧编号从 0 开始，必须小于已知源帧数 %1").arg(*source.frameCount);
+            return QCoreApplication::translate("NodeFormSchema", "参考帧编号从 0 开始，必须小于已知源帧数 %1").arg(*source.frameCount);
     }
     auto rectangleError=[&](const J& x,const J& y,const J& w,const J& h) -> QString {
         for (const auto* part : {&x,&y,&w,&h})
-            if (!part->is_number() || !std::isfinite(part->get<double>())) return QStringLiteral("裁剪矩形需要有效数字 x/y/w/h");
+            if (!part->is_number() || !std::isfinite(part->get<double>())) return QCoreApplication::translate("NodeFormSchema", "裁剪矩形需要有效数字 x/y/w/h");
         const auto left=x.get<double>(),top=y.get<double>(),width=w.get<double>(),height=h.get<double>();
-        if (left<0 || top<0 || width<=0 || height<=0) return QStringLiteral("裁剪坐标须非负，宽高必须大于 0");
+        if (left<0 || top<0 || width<=0 || height<=0) return QCoreApplication::translate("NodeFormSchema", "裁剪坐标须非负，宽高必须大于 0");
         if (source.width && *source.width>0 && (left>*source.width || width>*source.width-left))
-            return QStringLiteral("裁剪矩形超出已知源宽度 %1 px").arg(*source.width);
+            return QCoreApplication::translate("NodeFormSchema", "裁剪矩形超出已知源宽度 %1 px").arg(*source.width);
         if (source.height && *source.height>0 && (top>*source.height || height>*source.height-top))
-            return QStringLiteral("裁剪矩形超出已知源高度 %1 px").arg(*source.height);
+            return QCoreApplication::translate("NodeFormSchema", "裁剪矩形超出已知源高度 %1 px").arg(*source.height);
         return {};
     };
     if (field.key=="crop_w" || field.key=="crop_x") {
         const auto x=get("crop_x"),w=get("crop_w");
         if (x.is_number() && w.is_number() && source.width && *source.width>0 &&
             x.get<double>()>=0 && w.get<double>()>0 && w.get<double>()>*source.width-x.get<double>())
-            return QStringLiteral("裁剪矩形超出已知源宽度 %1 px").arg(*source.width);
+            return QCoreApplication::translate("NodeFormSchema", "裁剪矩形超出已知源宽度 %1 px").arg(*source.width);
     }
     if (field.key=="crop_h" || field.key=="crop_y") {
         const auto y=get("crop_y"),h=get("crop_h");
         if (y.is_number() && h.is_number() && source.height && *source.height>0 &&
             y.get<double>()>=0 && h.get<double>()>0 && h.get<double>()>*source.height-y.get<double>())
-            return QStringLiteral("裁剪矩形超出已知源高度 %1 px").arg(*source.height);
+            return QCoreApplication::translate("NodeFormSchema", "裁剪矩形超出已知源高度 %1 px").arg(*source.height);
     }
     if (field.key=="regions") {
-        if (!v.is_array()) return QStringLiteral("移除区域需要 JSON 数组，每项含 x/y/w/h");
+        if (!v.is_array()) return QCoreApplication::translate("NodeFormSchema", "移除区域需要 JSON 数组，每项含 x/y/w/h");
         for (std::size_t i=0;i<v.size();++i) {
             const auto& r=v[i];
-            if (!r.is_object()) return QStringLiteral("区域 %1 必须是 x/y/w/h 对象").arg(i+1);
+            if (!r.is_object()) return QCoreApplication::translate("NodeFormSchema", "区域 %1 必须是 x/y/w/h 对象").arg(i+1);
             const auto message=rectangleError(r.value("x",J()),r.value("y",J()),r.value("w",J()),r.value("h",J()));
-            if (!message.isEmpty()) return QStringLiteral("区域 %1：%2").arg(i+1).arg(message);
+            if (!message.isEmpty()) return QCoreApplication::translate("NodeFormSchema", "区域 %1：%2").arg(i+1).arg(message);
         }
     }
     return {};
@@ -303,7 +304,7 @@ std::vector<FormField> NodeFormSchema::pluginFields(const J& definitions) {
 QString outputPathPreview(const J& p,const QString& sourcePath,const QString& defaultDirectory) {
     auto get=[&](const char* key,const QString& fallback){const auto i=p.find(key);return i!=p.end()&&i->is_string()?jsonDisplayText(*i):fallback;};
     const QFileInfo source(sourcePath);
-    auto name=source.completeBaseName(); if(name.isEmpty())name=QStringLiteral("源文件");
+    auto name=source.completeBaseName(); if(name.isEmpty())name=QCoreApplication::translate("NodeFormSchema", "源文件");
     auto extension=get("format","keep"); if(extension=="keep")extension=source.suffix();
     const auto mode=get("naming_mode","keep"); const auto value=get("naming_value","_processed");
     if(mode=="suffix")name+=value;
@@ -313,7 +314,7 @@ QString outputPathPreview(const J& p,const QString& sourcePath,const QString& de
     }
     if(!extension.isEmpty())name+='.'+extension;
     auto dir=get("output_dir",{}); if(dir.isEmpty())dir=defaultDirectory;
-    if(dir.isEmpty())dir=sourcePath.isEmpty()?QStringLiteral("（源文件目录）"):source.path();
+    if(dir.isEmpty())dir=sourcePath.isEmpty()?QCoreApplication::translate("NodeFormSchema", "（源文件目录）"):source.path();
     return QDir::cleanPath(QDir(dir).filePath(name));
 }
 } // namespace ffmpegpp::widgets

@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "shell_shortcuts.h"
 #include "editor_preferences.h"
 #include "general_settings.h"
@@ -196,7 +197,7 @@ QStringList shellShortcutErrors(const ShellShortcutBindings& bindings) {
     }
     for (auto it = bindings.cbegin(); it != bindings.cend(); ++it) {
         if (std::none_of(definitions.cbegin(), definitions.cend(), [&](const auto& item) { return item.id == it.key(); }))
-            errors.append(QStringLiteral("未知快捷键操作：%1").arg(it.key()));
+            errors.append(QCoreApplication::translate("FppUi", "未知快捷键操作：%1").arg(it.key()));
     }
     return errors;
 }

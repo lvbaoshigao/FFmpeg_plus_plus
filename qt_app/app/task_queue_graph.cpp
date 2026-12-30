@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "task_queue.h"
 #include "extension_settings.h"
 #include "general_settings.h"
@@ -33,7 +34,7 @@ QString str(const Json& p, const char* k, const QString& fallback = {}) {
     if (i == p.end() || i->is_null()) return fallback;
     if (i->is_string()) return QString::fromStdString(i->get<std::string>());
     if (i->is_number()) return QString::fromStdString(i->dump());
-    throw std::runtime_error(std::string(k) + " 必须为字符串或数字");
+    throw std::runtime_error(std::string(k) + QCoreApplication::translate("FppUi", " 必须为字符串或数字").toStdString());
 }
 double num(const Json& p, const char* k, double fallback, double low = -1e9, double high = 1e9) {
     const auto i = p.find(k);
@@ -41,21 +42,21 @@ double num(const Json& p, const char* k, double fallback, double low = -1e9, dou
     bool valid = true;
     const double n = i->is_number() ? i->get<double>() : str(p, k).toDouble(&valid);
     if (!valid || !std::isfinite(n) || n < low || n > high)
-        throw std::runtime_error(std::string(k) + " 超出有效范围");
+        throw std::runtime_error(std::string(k) + QCoreApplication::translate("FppUi", " 超出有效范围").toStdString());
     return n;
 }
 QString f(double n) { return QString::number(n, 'g', 12); }
 bool flag(const Json& p, const char* k, bool fallback = false) {
     const auto i = p.find(k);
     if (i == p.end()) return fallback;
-    if (!i->is_boolean()) throw std::runtime_error(std::string(k) + " 必须为布尔值");
+    if (!i->is_boolean()) throw std::runtime_error(std::string(k) + QCoreApplication::translate("FppUi", " 必须为布尔值").toStdString());
     return i->get<bool>();
 }
 bool invalidPath(const QString& p) { return p.contains(QChar::Null) || p.contains('\n') || p.contains('\r'); }
 QString extension(const QString& p) { return QFileInfo(p).suffix().toLower(); }
 QString validExtension(const QString& ext) {
     if (!QRegularExpression(QStringLiteral("\\A[a-zA-Z0-9]{1,16}\\z")).match(ext).hasMatch())
-        throw std::runtime_error("输出格式无效");
+        throw std::runtime_error(QCoreApplication::translate("FppUi", "输出格式无效").toStdString());
     return ext;
 }
 std::string audioCodec(const QString& ext) {
@@ -75,9 +76,9 @@ Json filters(const Json& p, const char* key) {
     const auto i=p.find(key); Json result=Json::array();
     if (i==p.end() || i->is_null()) return result;
     const auto add=[&](const Json& filter) {
-        if (!filter.is_string()) throw std::runtime_error(std::string(key)+" 必须为文本或文本数组");
+        if (!filter.is_string()) throw std::runtime_error(std::string(key)+QCoreApplication::translate("FppUi", " 必须为文本或文本数组").toStdString());
         const auto text=QString::fromStdString(filter.get<std::string>()).trimmed();
-        if (invalidPath(text)) throw std::runtime_error(std::string(key)+" 不能包含换行或空字符");
+        if (invalidPath(text)) throw std::runtime_error(std::string(key)+QCoreApplication::translate("FppUi", " 不能包含换行或空字符").toStdString());
         if (!text.isEmpty()) result.push_back(text.toStdString());
     };
     if (i->is_array()) for (const auto& item : *i) add(item);
@@ -87,24 +88,24 @@ Json filters(const Json& p, const char* key) {
 Json avOptions(const Json& p) {
     Json o {{"video_codec",str(p,"video_codec","h264").toStdString()},{"audio_codec",str(p,"audio_codec","aac").toStdString()},
             {"gpu",str(p,"gpu","CPU").toStdString()},{"preset",str(p,"preset","medium").toStdString()},{"overwrite",true}};
-    if (p.contains("overwrite") && !flag(p,"overwrite",true)) throw std::runtime_error("任务输出使用唯一文件名；不支持覆盖模式");
+    if (p.contains("overwrite") && !flag(p,"overwrite",true)) throw std::runtime_error(QCoreApplication::translate("FppUi", "任务输出使用唯一文件名；不支持覆盖模式").toStdString());
     const auto rate = str(p,"rate_mode","keep");
     if (rate == "crf") o["crf"] = num(p,"crf",23,0,63);
     else if (rate == "bitrate") o["video_bitrate"] = num(p,"video_bitrate",4000,1);
-    else if (rate != "keep") throw std::runtime_error("rate_mode 不支持");
+    else if (rate != "keep") throw std::runtime_error(QCoreApplication::translate("FppUi", "rate_mode 不支持").toStdString());
     const auto res = str(p,"resolution","original");
     static const std::map<QString,Json> sizes {{"2160p",{3840,2160}},{"1080p",{1920,1080}},
         {"720p",{1280,720}},{"480p",{854,480}},{"360p",{640,360}}};
     if (res == "custom") o["resolution"] = {num(p,"resolution_w",0,1,16384),num(p,"resolution_h",0,1,16384)};
     else if (sizes.contains(res)) o["resolution"] = sizes.at(res);
-    else if (res != "original") throw std::runtime_error("resolution 不支持");
+    else if (res != "original") throw std::runtime_error(QCoreApplication::translate("FppUi", "resolution 不支持").toStdString());
     const auto fps = str(p,"fps","keep");
     if (fps != "keep") { bool ok = true; const auto n = fps == "custom" ? num(p,"fps_value",30,0.01,1000) : fps.toDouble(&ok);
-        if (!ok || n <= 0 || n > 1000) throw std::runtime_error("fps 无效");
+        if (!ok || n <= 0 || n > 1000) throw std::runtime_error(QCoreApplication::translate("FppUi", "fps 无效").toStdString());
         o["framerate"] = n; }
     const auto audioRateMode = str(p,"audio_bitrate_mode",supplied(p,"audio_bitrate") ? "custom" : "keep");
     if (audioRateMode == "custom") o["audio_bitrate"] = num(p,"audio_bitrate",192,1,10000);
-    else if (audioRateMode != "keep") throw std::runtime_error("audio_bitrate_mode 不支持");
+    else if (audioRateMode != "keep") throw std::runtime_error(QCoreApplication::translate("FppUi", "audio_bitrate_mode 不支持").toStdString());
     const auto sample = str(p,"sample_rate","keep").trimmed();
     if (!sample.isEmpty() && sample != "keep") o["sample_rate"] = num(p,"sample_rate",44100,1,768000);
     const auto channels = str(p,"audio_channels","keep");
@@ -122,7 +123,7 @@ QString tempo(double speed) {
 Type effectiveType(const Node& n) {
     if (!n.isGenericMedia()) return n.type;
     const auto media = n.mediaKind();
-    if (!media) throw std::runtime_error("通用媒体节点未选择媒体类型");
+    if (!media) throw std::runtime_error(QCoreApplication::translate("FppUi", "通用媒体节点未选择媒体类型").toStdString());
     switch (n.type) {
     case Type::mediaConvert: return *media == model::MediaType::video ? Type::avProcess : *media == model::MediaType::audio ? Type::audioConvert : Type::imageConvert;
     case Type::mediaCrop: return *media == model::MediaType::image ? Type::imageCrop : Type::videoCrop;
@@ -145,26 +146,26 @@ QString geometryFilter(const Json& p) {
     if (mode == "width") filters << "scale=" + f(num(p,"scale_width",1280,16,7680)) + ":-2";
     else if (mode == "height") filters << "scale=-2:" + f(num(p,"scale_height",720,16,4320));
     else if (mode == "percent") filters << "scale=trunc(iw*" + f(num(p,"scale_percent",100,1,400)/100) + "/2)*2:-2";
-    else if (mode != "none") throw std::runtime_error("画面缩放模式不支持");
+    else if (mode != "none") throw std::runtime_error(QCoreApplication::translate("FppUi", "画面缩放模式不支持").toStdString());
     const auto flip = str(p,"flip","none");
     if (flip == "hflip" || flip == "both") filters << "hflip";
     if (flip == "vflip" || flip == "both") filters << "vflip";
-    if (flip != "none" && flip != "hflip" && flip != "vflip" && flip != "both") throw std::runtime_error("翻转模式不支持");
+    if (flip != "none" && flip != "hflip" && flip != "vflip" && flip != "both") throw std::runtime_error(QCoreApplication::translate("FppUi", "翻转模式不支持").toStdString());
     const auto rotate = str(p,"rotate","none");
     if (rotate == "90") filters << "transpose=1";
     else if (rotate == "180") filters << "transpose=1" << "transpose=1";
     else if (rotate == "270") filters << "transpose=2";
-    else if (rotate != "none") throw std::runtime_error("旋转模式不支持");
+    else if (rotate != "none") throw std::runtime_error(QCoreApplication::translate("FppUi", "旋转模式不支持").toStdString());
     return filters.isEmpty() ? "null" : filters.join(',');
 }
 QString colorFilter(const Json& p, bool legacy = false) {
     const auto presets = p.value("presets",Json::array());
-    if (!presets.is_array()) throw std::runtime_error("presets 必须为数组");
+    if (!presets.is_array()) throw std::runtime_error(QCoreApplication::translate("FppUi", "presets 必须为数组").toStdString());
     // The document stores a selection, not a sequence of filters. Apply each
     // preset once in the same order as the mobile and Flutter executors.
     std::set<std::string> enabled;
     for (const auto& item : presets) {
-        if (!item.is_string()) throw std::runtime_error("滤镜预设无效");
+        if (!item.is_string()) throw std::runtime_error(QCoreApplication::translate("FppUi", "滤镜预设无效").toStdString());
         enabled.insert(item.get<std::string>());
     }
     QStringList filters;
@@ -193,7 +194,7 @@ QString colorFilter(const Json& p, bool legacy = false) {
     }
     adjustment("sharpen", "unsharp_amount", 1, 0, 5, 0, 3, "unsharp=luma_msize_x=5:luma_msize_y=5:luma_amount=");
     if (enabled.erase("grayscale")) emitFilter("grayscale", "hue=s=0");
-    if (!enabled.empty()) throw std::runtime_error("未知视频滤镜预设: " + *enabled.begin());
+    if (!enabled.empty()) throw std::runtime_error(QCoreApplication::translate("FppUi", "未知视频滤镜预设: ").toStdString() + *enabled.begin());
     if (legacy) {
         // Older pending tasks kept duplicate entries, neutral values and the
         // original selection order. Only reconstruct them when loading history.
@@ -262,11 +263,11 @@ TaskStep makeStep(const Node& n, const QString& input, const QString& output, bo
             const auto mode = str(p,"extract_mode","full");
             if (mode == "clip") {
                 const auto start = num(p,"start_time",0,0);
-                if (!p.contains("end_time")) throw std::runtime_error("提取范围需要结束时间");
+                if (!p.contains("end_time")) throw std::runtime_error(QCoreApplication::translate("FppUi", "提取范围需要结束时间").toStdString());
                 const auto end = num(p,"end_time",0,0);
                 if (end <= start) throw std::runtime_error("结束时间必须大于开始时间");
                 o["start_time"] = start; o["end_time"] = end;
-            } else if (mode != "full") throw std::runtime_error("音频提取范围不支持");
+            } else if (mode != "full") throw std::runtime_error(QCoreApplication::translate("FppUi", "音频提取范围不支持").toStdString());
         }
         break;
     case Type::audioQuality:
@@ -295,7 +296,7 @@ TaskStep makeStep(const Node& n, const QString& input, const QString& output, bo
     case Type::audioSilenceTrim: { audio = true; const auto mode = str(p,"mode","both");
         const bool leading = mode == "start" || mode == "leading" || mode == "both";
         const bool trailing = mode == "end" || mode == "trailing" || mode == "both";
-        if (!leading && !trailing) throw std::runtime_error("静音裁剪模式不支持");
+        if (!leading && !trailing) throw std::runtime_error(QCoreApplication::translate("FppUi", "静音裁剪模式不支持").toStdString());
         const auto trim = QStringLiteral("silenceremove=start_periods=1:start_threshold=%1dB:start_silence=%2")
             .arg(f(num(p,"threshold_db",-40,-60,-20)), f(num(p,"min_duration",.1,0,10)));
         if (leading) af << trim;
@@ -307,7 +308,7 @@ TaskStep makeStep(const Node& n, const QString& input, const QString& output, bo
         audio = true; const auto in = num(p,"fade_in",0,0,600), out = num(p,"fade_out",0,0,600), start = num(p,"fade_out_start",0,0,86400);
         const auto curve = str(p,"curve","tri");
         const std::set<QString> curves {"tri","qsin","exp","log","par","qua","cbr","squ"};
-        if (!curves.contains(curve)) throw std::runtime_error("音频淡化曲线不支持");
+        if (!curves.contains(curve)) throw std::runtime_error(QCoreApplication::translate("FppUi", "音频淡化曲线不支持").toStdString());
         if (in > 0) af << "afade=t=in:st=0:d="+f(in)+":curve="+curve;
         if (out > 0) af << "afade=t=out:st="+f(start)+":d="+f(out)+":curve="+curve;
         break; }
@@ -317,11 +318,11 @@ TaskStep makeStep(const Node& n, const QString& input, const QString& output, bo
         break;
     case Type::videoCrop:
         if (str(p,"crop_mode","keep") != "keep" || num(p,"frame_number",0,0) != 0 || p.value("regions",Json::array()) != Json::array())
-            throw std::runtime_error("移除区域裁剪尚未接入当前执行器");
+            throw std::runtime_error(QCoreApplication::translate("FppUi", "移除区域裁剪尚未接入当前执行器").toStdString());
         vf << cropFilter(p); break;
     case Type::videoOverlay: {
         const auto path = str(p,"overlay_path").trimmed();
-        if (invalidPath(path) || !QFileInfo(path).isAbsolute()) throw std::runtime_error("水印素材需要有效的本地绝对路径");
+        if (invalidPath(path) || !QFileInfo(path).isAbsolute()) throw std::runtime_error(QCoreApplication::translate("FppUi", "水印素材需要有效的本地绝对路径").toStdString());
         o["overlay_input"] = path.toStdString();
         vf << overlayFilter(p);
         break;
@@ -333,13 +334,13 @@ TaskStep makeStep(const Node& n, const QString& input, const QString& output, bo
         vf << "yadif=mode="+f(num(p,"mode",0,0,1))+":parity="+f(num(p,"parity",-1,-1,1))+":deint=0"; break;
     case Type::mediaCompress:
         s.action = "media_compress"; s.params["level"] = str(p,"level","balanced").toStdString();
-        if (s.params["level"] != "light" && s.params["level"] != "balanced" && s.params["level"] != "strong") throw std::runtime_error("压缩程度无效");
-        if (!n.mediaKind()) throw std::runtime_error("体积压缩缺少媒体类型");
+        if (s.params["level"] != "light" && s.params["level"] != "balanced" && s.params["level"] != "strong") throw std::runtime_error(QCoreApplication::translate("FppUi", "压缩程度无效").toStdString());
+        if (!n.mediaKind()) throw std::runtime_error(QCoreApplication::translate("FppUi", "体积压缩缺少媒体类型").toStdString());
         s.params["media_type"] = model::mediaTypeName(*n.mediaKind()); return s;
     case Type::metadataStrip:
         s.action = "remove_metadata"; s.params["keep_chapters"] = flag(p,"keep_chapters"); s.params["remove_cover"] = flag(p,"remove_cover"); return s;
     case Type::frame:
-        if (str(p,"extract_mode","single") != "single") throw std::runtime_error("当前 Qt 消费者尚不支持范围/全部分帧节点");
+        if (str(p,"extract_mode","single") != "single") throw std::runtime_error(QCoreApplication::translate("FppUi", "当前 Qt 消费者尚不支持范围/全部分帧节点").toStdString());
         s.action = "extract_frame"; s.params["time"] = num(p,"time",0,0); return s;
     case Type::imageScale: case Type::imageRotate: case Type::imageBrightness: case Type::imageNoise:
     case Type::imageSharpen: case Type::imageDenoise: case Type::imageChannelExtract: {
@@ -381,7 +382,7 @@ TaskStep makeStep(const Node& n, const QString& input, const QString& output, bo
         }
         args << "-frames:v" << "1" << output;
         s.action = "_ffmpeg"; s.params["args"] = Json::array(); for (const auto& a : args) s.params["args"].push_back(a.toStdString()); return s; }
-    default: throw std::runtime_error("当前 Qt 任务消费者不支持节点 " + model::pipelineTypeName(n.type) + " (" + n.id + ")");
+    default: throw std::runtime_error(QCoreApplication::translate("FppUi", "当前 Qt 任务消费者不支持节点 ").toStdString() + model::pipelineTypeName(n.type) + " (" + n.id + ")");
     }
     if (audio) { o["video_codec"] = "none";
         if (type != Type::audioConvert && type != Type::extractAudio && (!o.contains("audio_codec") || o["audio_codec"] == "aac")) o["audio_codec"] = audioCodec(extension(output)); }
@@ -453,7 +454,7 @@ bool activeTaskField(const Node& node, const widgets::FormField& field,
 // once per plan and validate their own connection rules before lowering them.
 static void resolveHostNodes(model::PipelineGraph& graph) {
     if (std::none_of(graph.nodes.begin(), graph.nodes.end(), [](const auto& n){ return n.type == Type::plugin; })) return;
-    if (!pluginsEnabled()) throw std::runtime_error("插件系统未启用");
+    if (!pluginsEnabled()) throw std::runtime_error(QCoreApplication::translate("FppUi", "插件系统未启用").toStdString());
     logic::PluginCatalog catalog;
     const auto packages = extensions::enabledContributions(QSettings().value("plugins/root").toString());
     for (const auto& p : packages) {
@@ -480,17 +481,17 @@ static void resolveHostNodes(model::PipelineGraph& graph) {
             return ref.at("id") == entry.pluginId && ref.at("node") == entry.nodeId &&
                 ref.at("version") == entry.definition.at("version") && ref.at("schema_version") == entry.definition.at("schema_version");
         });
-        if (found == catalog.end()) throw std::runtime_error("插件未启用、版本不匹配或未声明可执行的宿主操作");
+        if (found == catalog.end()) throw std::runtime_error(QCoreApplication::translate("FppUi", "插件未启用、版本不匹配或未声明可执行的宿主操作").toStdString());
         const auto& definition = found->definition;
         if (!definition.contains("host_action"))
             throw std::runtime_error(applicationLanguage() == "en"
                 ? "The Qt task queue cannot execute WASM plugin nodes yet. The graph can still be edited and saved."
-                : "当前 Qt 任务队列尚不支持执行 WASM 插件节点，仍可编辑和保存节点图。");
+                : QCoreApplication::translate("FppUi", "当前 Qt 任务队列尚不支持执行 WASM 插件节点，仍可编辑和保存节点图。").toStdString());
         const auto& snapshot = ref.at("snapshot");
         const auto& values = n.params.at("values");
         const auto& action = definition.at("host_action");
         if (snapshot.at("host_action") != action || !values.is_object() || values.size() != definition.at("fields").size())
-            throw std::runtime_error("插件节点定义已变更，请重新添加");
+            throw std::runtime_error(QCoreApplication::translate("FppUi", "插件节点定义已变更，请重新添加").toStdString());
         auto checked = definition;
         checked.erase("version"); checked.erase("plugin_version");
         for (auto& field : checked["fields"]) field["default"] = values.at(field.at("key").get<std::string>());
@@ -502,7 +503,7 @@ static void resolveHostNodes(model::PipelineGraph& graph) {
         } else if (action == "video.flip") {
             n.type = Type::videoGeometry;
             n.params = Json{{"flip", values.at("axis") == "vertical" ? "vflip" : "hflip"}};
-        } else throw std::runtime_error("不支持的宿主操作");
+        } else throw std::runtime_error(QCoreApplication::translate("FppUi", "不支持的宿主操作").toStdString());
     }
 }
 
@@ -514,19 +515,19 @@ TaskCompileResult task_detail::compileGraphPlan(const model::PipelineGraph& grap
                                                 const RuntimeSettings& runtime, bool legacyImages) {
     TaskCompileResult result;
     auto fail = [&](const QString& e) { result.errors << e; };
-    if (inputPath.isEmpty() || invalidPath(inputPath)) fail(QStringLiteral("请选择有效源文件路径"));
-    if (graph.nodes.size() > 5000 || graph.connections.size() > 20000) fail(QStringLiteral("图超出任务编译大小限制"));
+    if (inputPath.isEmpty() || invalidPath(inputPath)) fail(QCoreApplication::translate("FppUi", "请选择有效源文件路径"));
+    if (graph.nodes.size() > 5000 || graph.connections.size() > 20000) fail(QCoreApplication::translate("FppUi", "图超出任务编译大小限制"));
     for (const auto& e : persistence::PersistenceService::validateDocument(graph)) fail(QString::fromStdString(e));
     if (!result.errors.isEmpty()) return result;
-    if (!graph.extraFields.is_object()) { fail(QStringLiteral("图扩展必须是对象")); return result; }
+    if (!graph.extraFields.is_object()) { fail(QCoreApplication::translate("FppUi", "图扩展必须是对象")); return result; }
     for (const auto& [key, value] : graph.extraFields.items()) {
         Q_UNUSED(value);
         if (key != "_fppx3_read_only" && key != "_ffmpegpp_quick_sequence_v1" && key != "container_sources")
-            fail(QStringLiteral("不支持的图扩展：%1").arg(QString::fromStdString(key)));
+            fail(QCoreApplication::translate("FppUi", "不支持的图扩展：%1").arg(QString::fromStdString(key)));
     }
-    if (graph.extraFields.value("_fppx3_read_only",Json(false)) != false) fail(QStringLiteral("只读文档含当前版本不支持的执行能力"));
-    if (graph.extraFields.contains("container_sources")) fail(QStringLiteral("多文件容器尚未接入 Qt 单媒体任务消费者"));
-    if (!graph.logicBlocks.empty()) fail(QStringLiteral("当前 Qt 任务消费者尚不支持逻辑块；不会忽略循环、条件或错误策略"));
+    if (graph.extraFields.value("_fppx3_read_only",Json(false)) != false) fail(QCoreApplication::translate("FppUi", "只读文档含当前版本不支持的执行能力"));
+    if (graph.extraFields.contains("container_sources")) fail(QCoreApplication::translate("FppUi", "多文件容器尚未接入 Qt 单媒体任务消费者"));
+    if (!graph.logicBlocks.empty()) fail(QCoreApplication::translate("FppUi", "当前 Qt 任务消费者尚不支持逻辑块；不会忽略循环、条件或错误策略"));
     // Resolve input-dependent defaults only in the working copy. History stores
     // the original graph and verifies the resulting steps by recompiling it.
     model::PipelineGraph checked = graph;
@@ -539,9 +540,9 @@ TaskCompileResult task_detail::compileGraphPlan(const model::PipelineGraph& grap
     for (auto& n : checked.nodes) {
         nodes.emplace(n.id,&n);
         if (n.type == Type::start) pending.emplace_back(&n, widgets::SourceMediaMetadata{});
-        if (n.isGate() || n.gateType) fail(QStringLiteral("当前 Qt 消费者尚不支持逻辑门：%1").arg(QString::fromStdString(n.id)));
-        if (n.type == Type::unknown || n.type == Type::plugin) fail(QStringLiteral("当前 Qt 消费者不支持节点：%1 (%2)").arg(QString::fromStdString(model::pipelineTypeName(n.type)),QString::fromStdString(n.id)));
-        if (!n.extraFields.empty()) fail(QStringLiteral("节点 %1 含未知扩展字段，不能安全执行").arg(QString::fromStdString(n.id)));
+        if (n.isGate() || n.gateType) fail(QCoreApplication::translate("FppUi", "当前 Qt 消费者尚不支持逻辑门：%1").arg(QString::fromStdString(n.id)));
+        if (n.type == Type::unknown || n.type == Type::plugin) fail(QCoreApplication::translate("FppUi", "当前 Qt 消费者不支持节点：%1 (%2)").arg(QString::fromStdString(model::pipelineTypeName(n.type)),QString::fromStdString(n.id)));
+        if (!n.extraFields.empty()) fail(QCoreApplication::translate("FppUi", "节点 %1 含未知扩展字段，不能安全执行").arg(QString::fromStdString(n.id)));
         const auto fields = widgets::NodeFormSchema::fields(n);
         for (auto&& [key, value] : n.params.items()) {
             const bool appearance = key == "node_name" || key == "node_color";
@@ -549,9 +550,9 @@ TaskCompileResult task_detail::compileGraphPlan(const model::PipelineGraph& grap
                 (key == "source_path" || key == "filepath" || key == "filename" || key == "file_media_type" || key == "source_metadata");
             const auto field = std::ranges::find_if(fields, [&](const auto& entry) { return entry.key == key; });
             if (!appearance && !sourceData && field == fields.end())
-                fail(QStringLiteral("节点 %1 含当前执行器不能识别的参数：%2").arg(QString::fromStdString(n.id), QString::fromStdString(key)));
+                fail(QCoreApplication::translate("FppUi", "节点 %1 含当前执行器不能识别的参数：%2").arg(QString::fromStdString(n.id), QString::fromStdString(key)));
             if (sourceData && (key == "source_metadata" ? !value.is_object() : !value.is_string()))
-                fail(QStringLiteral("源节点参数类型无效：%1").arg(QString::fromStdString(key)));
+                fail(QCoreApplication::translate("FppUi", "源节点参数类型无效：%1").arg(QString::fromStdString(key)));
             if (field != fields.end()) {
                 if (n.type == Type::imageChannelExtract || n.type == Type::imageCompress ||
                     n.type == Type::imageScale || n.type == Type::mediaScale)
@@ -564,9 +565,9 @@ TaskCompileResult task_detail::compileGraphPlan(const model::PipelineGraph& grap
                 const bool legacyTrim = n.type == Type::audioSilenceTrim && key == "mode" && (value == "leading" || value == "trailing");
                 if (legacyTrim) continue;
                 const auto error = widgets::NodeFormSchema::validate(*field, value);
-                if (!error.isEmpty()) fail(QStringLiteral("节点 %1 · %2：%3").arg(QString::fromStdString(n.id), field->label, error));
+                if (!error.isEmpty()) fail(QCoreApplication::translate("FppUi", "节点 %1 · %2：%3").arg(QString::fromStdString(n.id), field->label, error));
                 if (n.type == Type::output && !value.is_string())
-                    fail(QStringLiteral("输出节点参数必须是文本：%1").arg(field->label));
+                    fail(QCoreApplication::translate("FppUi", "输出节点参数必须是文本：%1").arg(field->label));
             }
         }
         if (n.type == Type::start) {
@@ -582,17 +583,17 @@ TaskCompileResult task_detail::compileGraphPlan(const model::PipelineGraph& grap
                 return sourcePath == inputFile;
             };
             if (!matchesInput("source_path") || !matchesInput("filepath"))
-                fail(QStringLiteral("源图绑定了其他文件，拒绝用当前输入路径替换"));
+                fail(QCoreApplication::translate("FppUi", "源图绑定了其他文件，拒绝用当前输入路径替换"));
             const auto filename = n.params.find("filename");
             if (filename != n.params.end() && filename->is_string() && !filename->get_ref<const std::string&>().empty() &&
                 QString::fromStdString(filename->get<std::string>()) != QFileInfo(inputPath).fileName())
-                fail(QStringLiteral("源图中的文件名与当前输入不匹配"));
+                fail(QCoreApplication::translate("FppUi", "源图中的文件名与当前输入不匹配"));
         }
     }
-    if (pending.size() != 1) fail(QStringLiteral("当前消费者要求恰好一个源节点（实际 %1）").arg(pending.size()));
+    if (pending.size() != 1) fail(QCoreApplication::translate("FppUi", "当前消费者要求恰好一个源节点（实际 %1）").arg(pending.size()));
     for (const auto& e : graph.connections) {
-        if (e.kind != "data") { fail(QStringLiteral("当前 Qt 消费者尚不支持控制连线")); continue; }
-        if (!e.extraFields.empty()) { fail(QStringLiteral("连线 %1 含未知扩展，不能安全执行").arg(QString::fromStdString(e.id))); continue; }
+        if (e.kind != "data") { fail(QCoreApplication::translate("FppUi", "当前 Qt 消费者尚不支持控制连线")); continue; }
+        if (!e.extraFields.empty()) { fail(QCoreApplication::translate("FppUi", "连线 %1 含未知扩展，不能安全执行").arg(QString::fromStdString(e.id))); continue; }
         const auto validation = logic::ConnectionPolicy::validate(checked,{e.fromNodeId,e.toNodeId,e.kind,e.fromPort,e.toPort});
         if (!validation) fail(QString::fromStdString(validation.reason));
         checked.connections.push_back(e); incoming[e.toNodeId].push_back(&e); outgoing[e.fromNodeId].push_back(&e);
@@ -618,7 +619,7 @@ TaskCompileResult task_detail::compileGraphPlan(const model::PipelineGraph& grap
                     if (error.isEmpty()) node->params[field.key] = field.defaultValue;
                 }
                 if (error.isEmpty()) error = widgets::NodeFormSchema::validateContext(*node, field, input, std::nullopt);
-                if (!error.isEmpty()) fail(QStringLiteral("节点 %1 · %2：%3").arg(QString::fromStdString(node->id), field.label, error));
+                if (!error.isEmpty()) fail(QCoreApplication::translate("FppUi", "节点 %1 · %2：%3").arg(QString::fromStdString(node->id), field.label, error));
             }
         }
         const auto output = taskOutputMetadata(*node, input);
@@ -631,9 +632,9 @@ TaskCompileResult task_detail::compileGraphPlan(const model::PipelineGraph& grap
         try {
             std::vector<const Node*> chain; std::set<std::string> visiting; const Node* n = &output;
             while (n->type != Type::start) {
-                if (!visiting.insert(n->id).second) throw std::runtime_error("图包含环路");
+                if (!visiting.insert(n->id).second) throw std::runtime_error(QCoreApplication::translate("FppUi", "图包含环路").toStdString());
                 const auto& ins = incoming[n->id];
-                if (ins.size() != 1) throw std::runtime_error("当前消费者仅支持串行媒体链和多输出分支，不能合并多输入或执行未连接节点");
+                if (ins.size() != 1) throw std::runtime_error(QCoreApplication::translate("FppUi", "当前消费者仅支持串行媒体链和多输出分支，不能合并多输入或执行未连接节点").toStdString());
                 chain.push_back(n); n = nodes.at(ins.front()->fromNodeId);
             }
             chain.push_back(n); std::reverse(chain.begin(),chain.end());
@@ -651,18 +652,18 @@ TaskCompileResult task_detail::compileGraphPlan(const model::PipelineGraph& grap
             const bool converts = chain.size()>2 && effectiveType(*chain[chain.size()-2]) == Type::avProcess;
             const auto requested = str(output.params,"format","keep");
             if (!converts && requested != "keep" && requested != ext)
-                throw std::runtime_error("当前末步不支持切换输出容器，请使用转换节点设置格式");
+                throw std::runtime_error(QCoreApplication::translate("FppUi", "当前末步不支持切换输出容器，请使用转换节点设置格式").toStdString());
             finalExt = requested == "keep" ? ext : requested;
             finalExt = validExtension(finalExt);
             auto outputParams = output.params; outputParams["format"] = finalExt.toStdString();
             if (str(output.params,"naming_mode","keep") == "suffix") {
                 const auto suffix=str(output.params,"naming_value","_processed");
-                if (suffix.contains('/') || suffix.contains('\\') || invalidPath(suffix)) throw std::runtime_error("文件后缀不能包含路径分隔符");
+                if (suffix.contains('/') || suffix.contains('\\') || invalidPath(suffix)) throw std::runtime_error(QCoreApplication::translate("FppUi", "文件后缀不能包含路径分隔符").toStdString());
             }
             plan.outputPath = QFileInfo(runtimeOutputPath(plan.inputPath,outputParams,runtime)).absoluteFilePath();
-            if (plan.outputPath.isEmpty() || invalidPath(plan.outputPath)) throw std::runtime_error("输出路径无效");
+            if (plan.outputPath.isEmpty() || invalidPath(plan.outputPath)) throw std::runtime_error(QCoreApplication::translate("FppUi", "输出路径无效").toStdString());
             if (extension(plan.outputPath) != finalExt.toLower())
-                throw std::runtime_error("自定义名称的扩展名与输出格式不符");
+                throw std::runtime_error(QCoreApplication::translate("FppUi", "自定义名称的扩展名与输出格式不符").toStdString());
             QString current = plan.inputPath; ext = extension(current);
             for (std::size_t i = 1; i+1 < chain.size(); ++i) {
                 const auto nextExt = validExtension(outputExtension(*chain[i],ext,legacyImages));
@@ -671,10 +672,10 @@ TaskCompileResult task_detail::compileGraphPlan(const model::PipelineGraph& grap
             }
             if (plan.steps.isEmpty()) plan.steps.push_back({"_file_copy",{{"input",plan.inputPath.toStdString()},{"output",plan.outputPath.toStdString()}},QString::fromStdString(output.id)});
             result.plans.push_back(std::move(plan));
-        } catch (const std::exception& e) { fail(QStringLiteral("输出 %1：%2").arg(QString::fromStdString(output.id),QString::fromUtf8(e.what()))); }
+        } catch (const std::exception& e) { fail(QCoreApplication::translate("FppUi", "输出 %1：%2").arg(QString::fromStdString(output.id),QString::fromUtf8(e.what()))); }
     }
-    if (result.plans.isEmpty() && result.errors.isEmpty()) fail(QStringLiteral("未找到完整的源文件 → 输出任务"));
-    for (const auto& n : graph.nodes) if (!consumed.contains(n.id)) fail(QStringLiteral("节点 %1 未进入完整输出链，已阻止整图入队").arg(QString::fromStdString(n.id)));
+    if (result.plans.isEmpty() && result.errors.isEmpty()) fail(QCoreApplication::translate("FppUi", "未找到完整的源文件 → 输出任务"));
+    for (const auto& n : graph.nodes) if (!consumed.contains(n.id)) fail(QCoreApplication::translate("FppUi", "节点 %1 未进入完整输出链，已阻止整图入队").arg(QString::fromStdString(n.id)));
     if (!result.errors.isEmpty()) result.plans.clear();
     if (!result.plans.isEmpty()) {
         // Resolve once for the entire enqueue operation. Managed resolution pins

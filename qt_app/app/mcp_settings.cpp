@@ -870,7 +870,7 @@ bool McpService::apply(Config value, bool persist) {
         auto candidate = std::make_unique<QTcpServer>();
         candidate->setMaxPendingConnections(maxConnections);
         if (!candidate->listen(bind, static_cast<quint16>(value.port))) {
-            publish(QStringLiteral("无法监听 %1:%2：%3%4").arg(value.host).arg(value.port).arg(candidate->errorString(), active() ? QStringLiteral("。原地址仍在监听，未保存新连接配置。") : QStringLiteral("。服务未启动。")));
+            publish(localize(QStringLiteral("无法监听 %1:%2：%3%4")).arg(value.host).arg(value.port).arg(candidate->errorString(), active() ? localize(QStringLiteral("。原地址仍在监听，未保存新连接配置。")) : localize(QStringLiteral("。服务未启动。"))));
             return false;
         }
         stop();

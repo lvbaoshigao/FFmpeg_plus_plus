@@ -25,6 +25,8 @@
 #include <QShowEvent>
 #include <QSpinBox>
 #include <QStandardPaths>
+#include <QStyleOptionButton>
+#include <QStylePainter>
 #include <QUrl>
 #include <QUuid>
 #include <QVBoxLayout>
@@ -35,6 +37,8 @@
 #include <cstdint>
 #include <deque>
 #include <exception>
+#include <functional>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -44,7 +48,61 @@ namespace ffmpegpp::app {
 namespace {
 using Json = model::Json;
 using NativeBackend = std::shared_ptr<backend::CAbiBackend>;
+using StatusRenderer = std::function<QString()>;
 using namespace std::chrono_literals;
+
+// Preserve native button behavior while allowing long translated actions to
+// grow vertically inside narrow settings pages.
+class WrappingActionButton final : public QPushButton {
+public:
+    explicit WrappingActionButton(const QString& text, QWidget* parent = nullptr) : QPushButton(text, parent) {
+        QSizePolicy policy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+        policy.setHeightForWidth(true);
+        setSizePolicy(policy);
+    }
+    bool hasHeightForWidth() const override { return true; }
+    QSize sizeHint() const override {
+        auto natural = QPushButton::sizeHint();
+        natural.setHeight(heightForWidth(natural.width()));
+        return natural;
+    }
+    QSize minimumSizeHint() const override {
+        const auto natural = sizeHint();
+        return {qMin(160, natural.width()), natural.height()};
+    }
+    int heightForWidth(int width) const override {
+        QStyleOptionButton option;
+        initStyleOption(&option);
+        option.rect = QRect(0, 0, qMax(1, width), QPushButton::sizeHint().height());
+        const auto area = style()->subElementRect(QStyle::SE_PushButtonContents, &option, this);
+        const auto bounds = fontMetrics().boundingRect(
+            QRect(0, 0, qMax(1, area.width()), std::numeric_limits<int>::max()), textFlags(), text());
+        return qMax(QPushButton::sizeHint().height(), bounds.height() + qMax(0, option.rect.height() - area.height()));
+    }
+protected:
+    void changeEvent(QEvent* event) override {
+        QPushButton::changeEvent(event);
+        if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange ||
+            event->type() == QEvent::LanguageChange) updateGeometry();
+    }
+    void paintEvent(QPaintEvent*) override {
+        QStyleOptionButton option;
+        initStyleOption(&option);
+        auto area = style()->subElementRect(QStyle::SE_PushButtonContents, &option, this);
+        auto chrome = option;
+        chrome.text.clear();
+        QStylePainter painter(this);
+        painter.drawControl(QStyle::CE_PushButton, chrome);
+        if (option.state & (QStyle::State_Sunken | QStyle::State_On))
+            area.translate(style()->pixelMetric(QStyle::PM_ButtonShiftHorizontal, &option, this),
+                           style()->pixelMetric(QStyle::PM_ButtonShiftVertical, &option, this));
+        style()->drawItemText(&painter, area, textFlags(), option.palette, isEnabled(), text(), QPalette::ButtonText);
+    }
+private:
+    int textFlags() const {
+        return Qt::AlignCenter | Qt::TextWordWrap | Qt::TextShowMnemonic;
+    }
+};
 
 QString normalizedPath(const QString& path) {
     auto value = path.trimmed();
@@ -140,8 +198,8 @@ bool stopped(const RuntimeRequestContext& context) {
 }
 
 Json stoppedResponse(const RuntimeRequestContext& context) {
-    return context.cancelled() ? failure(QStringLiteral("源文件探测已取消"), "cancelled")
-                               : failure(QStringLiteral("源文件探测超时"), "timeout");
+    return context.cancelled() ? failure(localize(QStringLiteral("源文件探测已取消")), "cancelled")
+                               : failure(localize(QStringLiteral("源文件探测超时")), "timeout");
 }
 
 bool waitForResponse(backend::BackendFuture& future, const RuntimeRequestContext& context) {
@@ -164,7 +222,7 @@ RuntimeResponse consumeResponse(backend::BackendFuture& future) {
         const auto result = future.get();
         if (!result.ok()) {
             const auto* error = result.failure();
-            return {failure(error ? QString::fromStdString(error->message) : QStringLiteral("后端没有返回结果"),
+            return {failure(error ? QString::fromStdString(error->message) : localize(QStringLiteral("后端没有返回结果")),
                             error ? backend::backendErrorCodeName(error->code) : "invalid_response"),
                     error && (error->code == backend::BackendErrorCode::request_rejected ||
                               error->code == backend::BackendErrorCode::duplicate_id ||
@@ -172,7 +230,7 @@ RuntimeResponse consumeResponse(backend::BackendFuture& future) {
         }
         auto parsed = Json::parse(result.value()->json, nullptr, false);
         if (!parsed.is_object() || !parsed.contains("success") || !parsed["success"].is_boolean())
-            return {failure(QStringLiteral("后端返回了无效的结果"), "invalid_response"), false};
+            return {failure(localize(QStringLiteral("后端返回了无效的结果")), "invalid_response"), false};
         return {std::move(parsed), true};
     } catch (const std::exception& error) {
         return {failure(QString::fromUtf8(error.what()), "backend_error"), false};
@@ -269,18 +327,18 @@ struct LeaseResult {
 };
 LeaseResult configuredLease(const NativeBackend& backend, const RuntimeSettings& settings,
                             const RuntimeRequestContext& context) {
-    if (!backend) return {std::nullopt, failure(QStringLiteral("当前没有可用的后端"), "backend_unavailable")};
+    if (!backend) return {std::nullopt, failure(localize(QStringLiteral("当前没有可用的后端")), "backend_unavailable")};
     if (stopped(context)) return {std::nullopt, stoppedResponse(context)};
     const auto parameters = runtimePathParameters(settings);
     for (const auto& key : {"ffmpeg", "ffprobe", "temp_dir"})
         if (invalidPath(QString::fromStdString(parameters.at(key).get<std::string>())))
-            return {std::nullopt, failure(QStringLiteral("路径不能包含换行符或空字符"), "invalid_path")};
+            return {std::nullopt, failure(localize(QStringLiteral("路径不能包含换行符或空字符")), "invalid_path")};
     const auto state = stateFor(backend);
     std::unique_lock lock(state->mutex);
     for (;;) {
         if (stopped(context)) return {std::nullopt, stoppedResponse(context)};
         if (!ensureBackend(backend))
-            return {std::nullopt, failure(QStringLiteral("无法加载真实后端，请检查后端库路径"), "backend_unavailable")};
+            return {std::nullopt, failure(localize(QStringLiteral("无法加载真实后端，请检查后端库路径")), "backend_unavailable")};
         const auto session = backend->sessionGeneration();
         reapDeferred(*state, session);
         if (!state->configuring && state->deferred.empty() && state->uncertainSession != session &&
@@ -295,7 +353,7 @@ LeaseResult configuredLease(const NativeBackend& backend, const RuntimeSettings&
     if (stopped(context)) return {std::nullopt, stoppedResponse(context)};
     const auto tempDirectory = QString::fromStdString(parameters.at("temp_dir").get<std::string>());
     if (!QDir().mkpath(tempDirectory))
-        return {std::nullopt, failure(QStringLiteral("无法创建中间文件目录：%1").arg(tempDirectory), "invalid_directory")};
+        return {std::nullopt, failure(localize(QStringLiteral("无法创建中间文件目录：%1")).arg(tempDirectory), "invalid_directory")};
     const auto session = backend->sessionGeneration();
     state->configuring = true;
     lock.unlock(); // Other cancelled callers must not wait behind set_paths.
@@ -312,7 +370,7 @@ LeaseResult configuredLease(const NativeBackend& backend, const RuntimeSettings&
     state->changed.notify_all();
     if (!successful(configured.value)) return {std::nullopt, std::move(configured.value)};
     if (!backend->isInitialized() || backend->sessionGeneration() != session)
-        return {std::nullopt, failure(QStringLiteral("后端已重启，请重试当前操作"), "backend_restarted")};
+        return {std::nullopt, failure(localize(QStringLiteral("后端已重启，请重试当前操作")), "backend_restarted")};
     state->parameters = parameters;
     state->session = session;
     ++state->active;
@@ -320,7 +378,8 @@ LeaseResult configuredLease(const NativeBackend& backend, const RuntimeSettings&
 }
 
 QLabel* runtimeLabel(const QString& text, QWidget* parent, const QString& name, bool muted = false) {
-    auto* label = new QLabel(text, parent);
+    auto* label = new QLabel(parent);
+    if (!text.isEmpty()) setLocalizedText(label, text);
     label->setObjectName(name);
     label->setTextFormat(Qt::PlainText);
     label->setMinimumWidth(0);
@@ -331,18 +390,18 @@ QLabel* runtimeLabel(const QString& text, QWidget* parent, const QString& name, 
 }
 
 QString environmentDescription(const Json& result) {
-    if (!successful(result)) return QStringLiteral("检测失败：%1").arg(jsonString(result, "error"));
+    if (!successful(result)) return localize(QStringLiteral("检测失败：%1")).arg(jsonString(result, "error"));
     const auto data = result.find("data");
-    if (data == result.end() || !data->is_object()) return QStringLiteral("检测失败：后端没有返回工具信息");
+    if (data == result.end() || !data->is_object()) return localize(QStringLiteral("检测失败：后端没有返回工具信息"));
     QStringList lines;
     for (const auto& key : {"ffmpeg", "ffprobe"}) {
         const auto tool = data->find(key);
         if (tool == data->end() || !tool->is_object()) {
-            lines << QStringLiteral("%1：缺少检测信息").arg(QString::fromLatin1(key));
+            lines << localize(QStringLiteral("%1：缺少检测信息")).arg(QString::fromLatin1(key));
             continue;
         }
         const bool found = tool->contains("found") && (*tool)["found"].is_boolean() && (*tool)["found"].get<bool>();
-        lines << QStringLiteral("%1：%2").arg(QString::fromLatin1(key), found ? QStringLiteral("可执行") : QStringLiteral("未就绪"));
+        lines << QStringLiteral("%1：%2").arg(QString::fromLatin1(key), found ? localize(QStringLiteral("可执行")) : localize(QStringLiteral("未就绪")));
         const auto path = jsonString(*tool, "path");
         if (!path.isEmpty()) lines << QDir::toNativeSeparators(path);
         const auto version = jsonString(*tool, "version");
@@ -360,15 +419,15 @@ QString environmentDescription(const Json& result) {
 }
 
 QString featuresDescription(const Json& result) {
-    if (!successful(result)) return QStringLiteral("查询失败：%1").arg(jsonString(result, "error"));
+    if (!successful(result)) return localize(QStringLiteral("查询失败：%1")).arg(jsonString(result, "error"));
     const auto data = result.find("data");
-    if (data == result.end() || !data->is_object()) return QStringLiteral("查询失败：后端没有返回能力信息");
+    if (data == result.end() || !data->is_object()) return localize(QStringLiteral("查询失败：后端没有返回能力信息"));
     QStringList accelerators;
     const auto list = data->find("hwaccels");
     if (list != data->end() && list->is_array())
         for (const auto& entry : *list) if (entry.is_string()) accelerators << QString::fromStdString(entry.get<std::string>());
-    return QStringLiteral("FFmpeg 构建支持的硬件加速接口：%1\n此列表不保证本机驱动或设备可用。")
-        .arg(accelerators.isEmpty() ? QStringLiteral("没有返回可用列表，请先检测工具环境") : accelerators.join(QStringLiteral("、")));
+    return localize(QStringLiteral("FFmpeg 构建支持的硬件加速接口：%1\n此列表不保证本机驱动或设备可用。"))
+        .arg(accelerators.isEmpty() ? localize(QStringLiteral("没有返回可用列表，请先检测工具环境")) : accelerators.join(QStringLiteral("、")));
 }
 
 // A tool change never commits, validates or normalizes unrelated form fields.
@@ -399,6 +458,18 @@ QString toolSaveError() {
     return localize(QStringLiteral("无法保存运行环境设置，请检查配置目录权限。"));
 }
 
+StatusRenderer runtimeSettingsValidationError(const RuntimeSettings& value) {
+    for (const auto& path : {value.ffmpegPath, value.ffprobePath, value.defaultOutputDir, value.intermediateDir}) {
+        if (invalidPath(path)) return [] { return localize(QStringLiteral("路径不能包含换行符或空字符。")); };
+    }
+    for (const auto& path : {value.defaultOutputDir, value.intermediateDir}) {
+        const QFileInfo file(normalizedPath(path));
+        if (!path.trimmed().isEmpty() && file.exists() && !file.isDir())
+            return [path] { return localizedText(QStringLiteral("所选目录是文件，请选择文件夹：%1"), {path}); };
+    }
+    return {};
+}
+
 RuntimeInstallResult uninstallConfiguredRuntime(const QString& saveError) {
     const auto saved = loadRuntimeSettings();
     const auto ffmpeg = isManagedRuntimePath(saved.ffmpegPath) ? QString{} : saved.ffmpegPath;
@@ -424,8 +495,8 @@ public:
         auto* layout = new QVBoxLayout(this);
         layout->setContentsMargins(20, 20, 20, 20);
         layout->setSpacing(12);
-        layout->addWidget(runtimeLabel(QStringLiteral("FFmpeg 与文件路径"), this, QStringLiteral("panel_heading")));
-        layout->addWidget(runtimeLabel(QStringLiteral("工具路径留空时自动查找；ffprobe 留空时优先使用所选 FFmpeg 同目录的工具。"), this, QStringLiteral("panel_description"), true));
+        layout->addWidget(runtimeLabel(localize(QStringLiteral("FFmpeg 与文件路径")), this, QStringLiteral("panel_heading")));
+        layout->addWidget(runtimeLabel(localize(QStringLiteral("工具路径留空时自动查找；ffprobe 留空时优先使用所选 FFmpeg 同目录的工具。")), this, QStringLiteral("panel_description"), true));
         form_ = new QWidget(this);
         auto* formLayout = new QVBoxLayout(form_);
         formLayout->setContentsMargins(0, 0, 0, 0);
@@ -433,21 +504,21 @@ public:
         ffmpeg_ = pathField(formLayout, QStringLiteral("FFmpeg 路径"), QStringLiteral("settings_ffmpeg_path"), false);
         ffprobe_ = pathField(formLayout, QStringLiteral("ffprobe 路径"), QStringLiteral("settings_ffprobe_path"), false);
         output_ = pathField(formLayout, QStringLiteral("默认输出目录"), QStringLiteral("settings_default_output_dir"), true);
-        output_->setPlaceholderText(QStringLiteral("留空使用源文件目录"));
+        output_->setPlaceholderText(localize(QStringLiteral("留空使用源文件目录")));
         intermediate_ = pathField(formLayout, QStringLiteral("中间文件目录"), QStringLiteral("settings_intermediate_dir"), true);
-        intermediate_->setPlaceholderText(QStringLiteral("留空使用系统临时目录"));
-        formLayout->addWidget(runtimeLabel(QStringLiteral("输出目录立即用于输出节点的预计路径；中间目录传给后端的 concat 与图片序列列表文件。"), form_, QStringLiteral("settings_runtime_paths_hint"), true));
+        intermediate_->setPlaceholderText(localize(QStringLiteral("留空使用系统临时目录")));
+        formLayout->addWidget(runtimeLabel(localize(QStringLiteral("输出目录立即用于输出节点的预计路径；中间目录传给后端的 concat 与图片序列列表文件。")), form_, QStringLiteral("settings_runtime_paths_hint"), true));
         auto* probeRow = new QHBoxLayout;
-        auto* probeLabel = runtimeLabel(QStringLiteral("批量源探测并行数"), form_, QStringLiteral("setting_label"));
+        auto* probeLabel = runtimeLabel(localize(QStringLiteral("批量源探测并行数")), form_, QStringLiteral("setting_label"));
         probeThreads_ = new QSpinBox(form_);
         probeThreads_->setObjectName(QStringLiteral("settings_probe_threads"));
-        probeThreads_->setAccessibleName(QStringLiteral("批量源探测并行数"));
+        probeThreads_->setAccessibleName(localize(QStringLiteral("批量源探测并行数")));
         probeThreads_->setRange(1, 8);
         probeLabel->setBuddy(probeThreads_);
         probeRow->addWidget(probeLabel, 1);
         probeRow->addWidget(probeThreads_);
         formLayout->addLayout(probeRow);
-        formLayout->addWidget(runtimeLabel(QStringLiteral("控制容器导入时同时探测的文件数，最多 8 个。"), form_, QStringLiteral("settings_probe_threads_hint"), true));
+        formLayout->addWidget(runtimeLabel(localize(QStringLiteral("控制容器导入时同时探测的文件数，最多 8 个。")), form_, QStringLiteral("settings_probe_threads_hint"), true));
         layout->addWidget(form_);
         auto* actions = new QHBoxLayout;
         save_ = action(actions, QStringLiteral("保存设置"), QStringLiteral("settings_runtime_save"));
@@ -455,30 +526,38 @@ public:
         actions->addStretch();
         layout->addLayout(actions);
         auto* checks = new QHBoxLayout;
-        check_ = action(checks, QStringLiteral("检测 FFmpeg / ffprobe"), QStringLiteral("settings_runtime_check"));
+        check_ = action(checks, localize(QStringLiteral("检测 FFmpeg / ffprobe")), QStringLiteral("settings_runtime_check"));
         checks->addStretch();
         layout->addLayout(checks);
         auto* capabilities = new QHBoxLayout;
-        features_ = action(capabilities, QStringLiteral("查询硬件加速接口"), QStringLiteral("settings_runtime_features"));
+        features_ = action(capabilities, localize(QStringLiteral("查询硬件加速接口")), QStringLiteral("settings_runtime_features"));
         capabilities->addStretch();
         layout->addLayout(capabilities);
         auto* installation = new QHBoxLayout;
-        install_ = action(installation, QStringLiteral("安装应用自带 FFmpeg…"), QStringLiteral("settings_runtime_install"));
-        uninstall_ = action(installation, QStringLiteral("仅卸载应用自带 FFmpeg…"), QStringLiteral("settings_runtime_uninstall"));
+        install_ = action(installation, localize(QStringLiteral("安装应用自带 FFmpeg…")), QStringLiteral("settings_runtime_install"));
         installation->addStretch();
         layout->addLayout(installation);
-        cancel_ = new QPushButton(QStringLiteral("取消安装 / 验证"), this);
+        auto* uninstallation = new QHBoxLayout;
+        uninstall_ = action(uninstallation, localize(QStringLiteral("仅卸载应用自带 FFmpeg…")), QStringLiteral("settings_runtime_uninstall"));
+        uninstallation->addStretch();
+        layout->addLayout(uninstallation);
+        cancel_ = new WrappingActionButton(localize(QStringLiteral("取消安装 / 验证")), this);
         cancel_->setObjectName(QStringLiteral("settings_runtime_cancel"));
         cancel_->setVisible(false);
         layout->addWidget(cancel_, 0, Qt::AlignLeft);
-        layout->addWidget(runtimeLabel(QStringLiteral("自带版本存储于 %1。仅在点击安装并确认后联网下载，不使用系统包管理器。升级或卸载后，使用中的旧文件会在应用进程全部退出后的下次启动清理。").arg(managedRuntimeDirectory()),
-            this, QStringLiteral("settings_runtime_install_hint"), true));
+        auto* installHint = runtimeLabel({}, this, QStringLiteral("settings_runtime_install_hint"), true);
+        setLocalizedText(installHint, QStringLiteral("自带版本存储于 %1。仅在点击安装并确认后联网下载，不使用系统包管理器。升级或卸载后，使用中的旧文件会在应用进程全部退出后的下次启动清理。"), {managedRuntimeDirectory()});
+        layout->addWidget(installHint);
         install_->setEnabled(!defaultRuntimeInstallSource().archiveUrl.isEmpty());
-        auto* download = new QPushButton(QStringLiteral("打开 FFmpeg 下载页面"), this);
+        auto* download = new WrappingActionButton(localize(QStringLiteral("打开 FFmpeg 下载页面")), this);
         download->setObjectName(QStringLiteral("settings_runtime_download"));
         layout->addWidget(download, 0, Qt::AlignLeft);
-        status_ = runtimeLabel(QStringLiteral("环境检测会运行所选工具的版本查询。"), this, QStringLiteral("settings_runtime_status"), true);
-        status_->setAccessibleName(QStringLiteral("运行环境设置状态"));
+        status_ = runtimeLabel({}, this, QStringLiteral("settings_runtime_status"), true);
+        // Render templates ourselves; paths, versions and backend diagnostics
+        // must never be reverse-matched against the UI vocabulary.
+        status_->setProperty(general_settings::translationDataProperty, true);
+        setLocalizedText(status_, QStringLiteral("运行环境设置状态"), {}, "accessibleName");
+        setStatus(QStringLiteral("环境检测会运行所选工具的版本查询。"));
         status_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
         layout->addWidget(status_);
         connect(save_, &QPushButton::clicked, this, [this] { apply(Operation::configure); });
@@ -491,12 +570,13 @@ public:
             if (installContext_) installContext_->cancel();
             if (requestContext_) requestContext_->cancel();
             cancel_->setEnabled(false);
-            status_->setText(QStringLiteral("正在取消；等待当前下载或工具进程结束…"));
+            setStatus(QStringLiteral("正在取消；等待当前下载或工具进程结束…"));
         });
         connect(download, &QPushButton::clicked, this, [this] {
             const auto url = runtimeDownloadPage();
-            status_->setText(QDesktopServices::openUrl(url) ? QStringLiteral("已请求浏览器打开 FFmpeg Linux 下载页面。")
-                : QStringLiteral("无法打开浏览器，请访问 %1").arg(url.toString()));
+            if (QDesktopServices::openUrl(url))
+                setStatus(QStringLiteral("已请求浏览器打开 FFmpeg Linux 下载页面。"));
+            else setStatus(QStringLiteral("无法打开浏览器，请访问 %1"), {url.toString()});
         });
         for (auto* field : {ffmpeg_, ffprobe_, output_, intermediate_})
             connect(field, &QLineEdit::textChanged, this, [this] { updatePendingChanges(); });
@@ -510,6 +590,15 @@ public:
     }
 
 protected:
+    void changeEvent(QEvent* event) override {
+        QFrame::changeEvent(event);
+        if (event->type() != QEvent::LanguageChange) return;
+        for (auto* button : findChildren<QPushButton*>()) {
+            const auto source = button->property("runtimePathTitle").toString();
+            if (!source.isEmpty()) setLocalizedText(button, QStringLiteral("选择%1"), {localize(source)}, "accessibleName");
+        }
+        refreshStatus();
+    }
     void showEvent(QShowEvent* event) override {
         QFrame::showEvent(event);
         if (!running_ && !modified()) populate(loadRuntimeSettings());
@@ -518,25 +607,43 @@ protected:
 private:
     enum class Operation { configure, check, features };
 
+    void refreshStatus() {
+        if (status_ && statusRenderer_) status_->setText(statusRenderer_());
+    }
+
+    void setStatus(StatusRenderer renderer) {
+        statusRenderer_ = std::move(renderer);
+        refreshStatus();
+    }
+
+    void setStatus(const QString& source, const QStringList& arguments = {}) {
+        setStatus([source, arguments] { return localizedText(source, arguments); });
+    }
+
+    void setOpaqueStatus(const QString& text) {
+        setStatus([text] { return text; });
+    }
+
     QLineEdit* pathField(QVBoxLayout* layout, const QString& title, const QString& name, bool directory) {
         auto* label = runtimeLabel(title, form_, QStringLiteral("setting_label"));
         layout->addWidget(label);
         auto* row = new QHBoxLayout;
         auto* field = new QLineEdit(form_);
         field->setObjectName(name);
-        field->setAccessibleName(title);
+        setLocalizedText(field, title, {}, "accessibleName");
         field->setMinimumWidth(0);
-        field->setPlaceholderText(QStringLiteral("留空自动查找"));
+        field->setPlaceholderText(localize(QStringLiteral("留空自动查找")));
         label->setBuddy(field);
         row->addWidget(field, 1);
-        auto* browse = new QPushButton(QStringLiteral("选择…"), form_);
+        auto* browse = new WrappingActionButton(localize(QStringLiteral("选择…")), form_);
         browse->setObjectName(name + QStringLiteral("_browse"));
-        browse->setAccessibleName(QStringLiteral("选择%1").arg(title));
+        browse->setProperty("runtimePathTitle", title);
+        setLocalizedText(browse, QStringLiteral("选择%1"), {localize(title)}, "accessibleName");
         row->addWidget(browse);
         layout->addLayout(row);
         connect(browse, &QPushButton::clicked, this, [this, field, title, directory] {
-            const auto selected = directory ? QFileDialog::getExistingDirectory(this, title, field->text())
-                                            : QFileDialog::getOpenFileName(this, title, field->text());
+            const auto selected = directory ? QFileDialog::getExistingDirectory(this, localize(title), field->text())
+                                            : QFileDialog::getOpenFileName(this, localize(title), field->text());
             if (selected.isEmpty()) return;
             if (field == ffmpeg_) validateSelection(selected);
             else field->setText(QDir::toNativeSeparators(selected));
@@ -545,7 +652,7 @@ private:
     }
 
     QPushButton* action(QHBoxLayout* layout, const QString& title, const QString& name) {
-        auto* button = new QPushButton(title, this);
+        auto* button = new WrappingActionButton(title, this);
         button->setObjectName(name);
         button->setAccessibleName(title);
         layout->addWidget(button);
@@ -589,7 +696,7 @@ private:
         const auto context = installContext_;
         setBusy(true, true);
         const auto probe = normalizedToolPath(ffprobe_->text());
-        status_->setText(localize(QStringLiteral("正在验证所选 FFmpeg 和 ffprobe…")));
+        setStatus(QStringLiteral("正在验证所选 FFmpeg 和 ffprobe…"));
         auto* watcher = new QFutureWatcher<RuntimeToolPair>(this);
         connect(watcher, &QFutureWatcher<RuntimeToolPair>::finished, this, [this, watcher, probe] {
             const auto tools = watcher->result();
@@ -597,11 +704,14 @@ private:
             installContext_.reset();
             setBusy(false);
             if (!tools.valid()) {
-                status_->setText(!probe.isEmpty() && tools.errorCode == QStringLiteral("invalid_pair")
-                    ? localize(QStringLiteral("所选 FFmpeg 和 ffprobe 都必须是可执行文件。")) : tools.error);
+                if (!probe.isEmpty() && tools.errorCode == QStringLiteral("invalid_pair"))
+                    setStatus(QStringLiteral("所选 FFmpeg 和 ffprobe 都必须是可执行文件。"));
+                else setOpaqueStatus(tools.error);
                 return;
             }
-            selectTools(tools, localize(QStringLiteral("已验证 FFmpeg / ffprobe %1。")).arg(tools.version));
+            selectTools(tools, [version = tools.version] {
+                return localizedText(QStringLiteral("已验证 FFmpeg / ffprobe %1。"), {version});
+            });
         });
         watcher->setFuture(QtConcurrent::run([path, probe, context] {
             const auto explicitProbe = probe.isEmpty() ? QString{} : configuredTool(probe, QStringLiteral("ffprobe"));
@@ -613,12 +723,13 @@ private:
         if (running_) return;
         const auto source = defaultRuntimeInstallSource();
         if (source.archiveUrl.isEmpty()) {
-            status_->setText(QStringLiteral("当前架构没有预设静态包，请打开下载页面后手动选择工具。"));
+            setStatus(QStringLiteral("当前架构没有预设静态包，请打开下载页面后手动选择工具。"));
             return;
         }
-        auto* dialog = new QMessageBox(QMessageBox::Question, QStringLiteral("安装应用自带 FFmpeg"),
-            QStringLiteral("下载并运行来自 %1 的 Linux 静态工具包（FFmpeg Static Builds by John Van Sickle）。\n安装到：%2\n将验证 FFmpeg / ffprobe 成对可运行后切换版本，保留现有请求使用的旧文件。是否开始下载？")
-                .arg(source.archiveUrl.toString(), managedRuntimeDirectory()), QMessageBox::Yes | QMessageBox::Cancel, this);
+        auto* dialog = new QMessageBox(QMessageBox::Question, localize(QStringLiteral("安装应用自带 FFmpeg")),
+            {}, QMessageBox::Yes | QMessageBox::Cancel, this);
+        setLocalizedText(dialog, QStringLiteral("下载并运行来自 %1 的 Linux 静态工具包（FFmpeg Static Builds by John Van Sickle）。\n安装到：%2\n将验证 FFmpeg / ffprobe 成对可运行后切换版本，保留现有请求使用的旧文件。是否开始下载？"),
+            {source.archiveUrl.toString(), managedRuntimeDirectory()});
         dialog->setObjectName(QStringLiteral("settings_runtime_install_confirm"));
         dialog->setDefaultButton(QMessageBox::Cancel);
         dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -633,26 +744,41 @@ private:
         const auto context = installContext_;
         const QPointer<RuntimeSettingsPanel> guard(this);
         setBusy(true, true);
-        status_->setText(QStringLiteral("正在准备应用自带 FFmpeg 安装…"));
+        setStatus(QStringLiteral("正在准备应用自带 FFmpeg 安装…"));
         auto* watcher = new QFutureWatcher<RuntimeInstallResult>(this);
         connect(watcher, &QFutureWatcher<RuntimeInstallResult>::finished, this, [this, watcher] {
             const auto result = watcher->result();
             watcher->deleteLater();
             installContext_.reset();
             setBusy(false);
-            if (!result.ok()) { status_->setText(result.error); return; }
-            auto message = QStringLiteral("应用自带 FFmpeg / ffprobe %1 安装完成。").arg(result.tools.version);
-            if (result.retainedForRunningRequests)
-                message += QStringLiteral(" 使用中的旧文件会在全部应用进程退出后的下次启动清理。");
-            selectTools(result.tools, message);
+            if (!result.ok()) { setOpaqueStatus(result.error); return; }
+            selectTools(result.tools, [version = result.tools.version, retained = result.retainedForRunningRequests] {
+                auto message = localizedText(QStringLiteral("应用自带 FFmpeg / ffprobe %1 安装完成。"), {version});
+                if (retained) message += localize(QStringLiteral(" 使用中的旧文件会在全部应用进程退出后的下次启动清理。"));
+                return message;
+            });
         });
         watcher->setFuture(QtConcurrent::run([source, context, guard] {
-            return installManagedRuntime(source, context, [guard](const QString& phase, qint64 received, qint64 total) {
-                const auto text = total > 1 ? QStringLiteral("%1 %2 / %3 MiB").arg(phase)
-                    .arg(static_cast<double>(received) / (1024 * 1024), 0, 'f', 1)
-                    .arg(static_cast<double>(total) / (1024 * 1024), 0, 'f', 1) : phase;
-                QMetaObject::invokeMethod(QCoreApplication::instance(), [guard, text] {
-                    if (guard && guard->installContext_ && !guard->installContext_->cancelled()) guard->status_->setText(text);
+            return installManagedRuntime(source, context, [guard, context](const QString& phase, qint64 received, qint64 total) {
+                // The installer exposes fixed UI phases, never tool output.
+                // Capture their canonical source before the selected pack changes.
+                auto phaseSource = phase;
+                const auto phaseKey = languagePackKey(phase);
+                for (const auto& candidate : {QStringLiteral("正在下载 FFmpeg 静态工具包…"),
+                         QStringLiteral("正在安全读取压缩包中的工具…"),
+                         QStringLiteral("正在验证 FFmpeg / ffprobe 版本配对…"),
+                         QStringLiteral("应用自带 FFmpeg 安装完成。")}) {
+                    if (languagePackKey(candidate) == phaseKey) { phaseSource = candidate; break; }
+                }
+                QMetaObject::invokeMethod(QCoreApplication::instance(), [guard, context, phaseSource, received, total] {
+                    if (!guard || guard->installContext_ != context || context->cancelled()) return;
+                    guard->setStatus([phaseSource, received, total] {
+                        const auto phaseText = localize(phaseSource);
+                        if (total <= 1) return phaseText;
+                        return localizedText(QStringLiteral("%1 %2 / %3 MiB"), {phaseText,
+                            QString::number(static_cast<double>(received) / (1024 * 1024), 'f', 1),
+                            QString::number(static_cast<double>(total) / (1024 * 1024), 'f', 1)});
+                    });
                 }, Qt::QueuedConnection);
             });
         }));
@@ -660,8 +786,8 @@ private:
 
     void confirmUninstall() {
         if (running_) return;
-        auto* dialog = new QMessageBox(QMessageBox::Question, QStringLiteral("仅卸载应用自带 FFmpeg"),
-            QStringLiteral("撤销本应用托管的 FFmpeg / ffprobe，并清理不再使用的自带文件。\n系统安装和手动选择的工具不会被卸载。正在使用的旧文件会在应用进程退出后的下次启动清理。"),
+        auto* dialog = new QMessageBox(QMessageBox::Question, localize(QStringLiteral("仅卸载应用自带 FFmpeg")),
+            localize(QStringLiteral("撤销本应用托管的 FFmpeg / ffprobe，并清理不再使用的自带文件。\n系统安装和手动选择的工具不会被卸载。正在使用的旧文件会在应用进程退出后的下次启动清理。")),
             QMessageBox::Yes | QMessageBox::Cancel, this);
         dialog->setObjectName(QStringLiteral("settings_runtime_uninstall_confirm"));
         dialog->setDefaultButton(QMessageBox::Cancel);
@@ -669,7 +795,7 @@ private:
         connect(dialog, &QMessageBox::finished, this, [this](int answer) {
             if (answer != QMessageBox::Yes || running_) return;
             setBusy(true);
-            status_->setText(QStringLiteral("正在卸载应用自带版本…"));
+            setStatus(QStringLiteral("正在卸载应用自带版本…"));
             const bool resetFfmpeg = isManagedRuntimePath(normalizedToolPath(ffmpeg_->text()));
             const bool resetFfprobe = isManagedRuntimePath(normalizedToolPath(ffprobe_->text()));
             auto* watcher = new QFutureWatcher<RuntimeInstallResult>(this);
@@ -677,56 +803,63 @@ private:
                 const auto result = watcher->result();
                 watcher->deleteLater();
                 setBusy(false);
-                if (!result.ok()) { status_->setText(result.error); return; }
+                if (!result.ok()) { setOpaqueStatus(result.error); return; }
                 if (resetFfmpeg) ffmpeg_->clear();
                 if (resetFfprobe) ffprobe_->clear();
-                auto message = QStringLiteral("已卸载应用自带版本；系统和手选工具未改动。");
-                if (result.retainedForRunningRequests)
-                    message += QStringLiteral(" 使用中的旧文件会在全部应用进程退出后的下次启动清理。");
-                applySavedTools(message);
+                applySavedTools([retained = result.retainedForRunningRequests] {
+                    auto message = localize(QStringLiteral("已卸载应用自带版本；系统和手选工具未改动。"));
+                    if (retained) message += localize(QStringLiteral(" 使用中的旧文件会在全部应用进程退出后的下次启动清理。"));
+                    return message;
+                });
             });
             watcher->setFuture(QtConcurrent::run(uninstallConfiguredRuntime, toolSaveError()));
         });
         dialog->open();
     }
 
-    void selectTools(const RuntimeToolPair& tools, const QString& message) {
+    void selectTools(const RuntimeToolPair& tools, StatusRenderer message) {
         if (!saveToolPaths(tools.ffmpeg, tools.ffprobe)) {
-            status_->setText(message + QLatin1Char('\n') + toolSaveError());
+            setStatus([message] { return message() + QLatin1Char('\n') + toolSaveError(); });
             return;
         }
         ffmpeg_->setText(QDir::toNativeSeparators(tools.ffmpeg));
         ffprobe_->setText(QDir::toNativeSeparators(tools.ffprobe));
-        applySavedTools(message);
+        applySavedTools(std::move(message));
     }
 
-    void applySavedTools(const QString& message) {
+    void applySavedTools(StatusRenderer message) {
         const auto saved = loadRuntimeSettings();
         loaded_.ffmpegPath = saved.ffmpegPath;
         loaded_.ffprobePath = saved.ffprobePath;
         updatePendingChanges();
-        if (!editor_) { status_->setText(message); return; }
-        runBackend(Operation::configure, saved, message);
+        if (!editor_) { setStatus(std::move(message)); return; }
+        runBackend(Operation::configure, saved, std::move(message));
     }
 
     void apply(Operation operation) {
         if (running_) return;
         auto settings = draft();
         if (operation == Operation::configure) {
+            if (auto validation = runtimeSettingsValidationError(settings)) {
+                setStatus(std::move(validation));
+                return;
+            }
             QString error;
             if (!saveRuntimeSettings(settings, &error)) {
-                status_->setText(error);
+                if (error == toolSaveError())
+                    setStatus([] { return toolSaveError(); });
+                else setOpaqueStatus(error);
                 return;
             }
             populate(settings);
             if (!editor_) {
-                status_->setText(QStringLiteral("设置已保存；当前没有编辑器可应用后端路径。"));
+                setStatus(QStringLiteral("设置已保存；当前没有编辑器可应用后端路径。"));
                 return;
             }
             editor_->properties()->setDefaultOutputDirectory(settings.defaultOutputDir);
         } else {
             if (!editor_) {
-                status_->setText(QStringLiteral("当前没有可用的后端。"));
+                setStatus(QStringLiteral("当前没有可用的后端。"));
                 return;
             }
             // Diagnostics lease the draft tools only. Never create an unsaved scratch directory.
@@ -735,28 +868,30 @@ private:
         runBackend(operation, settings);
     }
 
-    void runBackend(Operation operation, const RuntimeSettings& settings, const QString& toolMessage = {}) {
+    void runBackend(Operation operation, const RuntimeSettings& settings, StatusRenderer toolMessage = {}) {
         const auto backend = editor_->runtimeBackend();
         requestContext_ = std::make_shared<RuntimeRequestContext>();
         const auto context = requestContext_;
         setBusy(true, true);
-        status_->setText(operation == Operation::check ? QStringLiteral("正在运行真实工具并读取版本…")
-                           : operation == Operation::features ? QStringLiteral("正在查询所选 FFmpeg 的编译能力…")
-                           : !toolMessage.isEmpty() ? localize(QStringLiteral("工具路径已保存，正在应用…"))
-                                                    : QStringLiteral("设置已保存，正在应用后端路径…"));
+        setStatus(operation == Operation::check ? QStringLiteral("正在运行真实工具并读取版本…")
+            : operation == Operation::features ? QStringLiteral("正在查询所选 FFmpeg 的编译能力…")
+            : toolMessage ? QStringLiteral("工具路径已保存，正在应用…")
+                          : QStringLiteral("设置已保存，正在应用后端路径…"));
         auto* watcher = new QFutureWatcher<Json>(this);
         connect(watcher, &QFutureWatcher<Json>::finished, this, [this, watcher, operation, toolMessage] {
             const auto result = watcher->result();
             watcher->deleteLater();
             setBusy(false);
             requestContext_.reset();
-            if (operation == Operation::check) status_->setText(environmentDescription(result));
-            else if (operation == Operation::features) status_->setText(featuresDescription(result));
-            else if (!toolMessage.isEmpty()) status_->setText(toolMessage + QLatin1Char('\n') + (successful(result)
-                ? localize(QStringLiteral("工具路径已保存并应用。"))
-                : localize(QStringLiteral("工具路径已保存；后端路径暂未应用：%1")).arg(jsonString(result, "error"))));
-            else status_->setText(successful(result) ? QStringLiteral("设置已保存并应用；输出节点的预计路径已更新。")
-                : QStringLiteral("设置已保存；后端路径暂未应用：%1").arg(jsonString(result, "error")));
+            setStatus([operation, result, toolMessage] {
+                if (operation == Operation::check) return environmentDescription(result);
+                if (operation == Operation::features) return featuresDescription(result);
+                if (toolMessage) return toolMessage() + QLatin1Char('\n') + (successful(result)
+                    ? localize(QStringLiteral("工具路径已保存并应用。"))
+                    : localizedText(QStringLiteral("工具路径已保存；后端路径暂未应用：%1"), {jsonString(result, "error")}));
+                return successful(result) ? localize(QStringLiteral("设置已保存并应用；输出节点的预计路径已更新。"))
+                    : localizedText(QStringLiteral("设置已保存；后端路径暂未应用：%1"), {jsonString(result, "error")});
+            });
         });
         watcher->setFuture(QtConcurrent::run([backend, settings, operation, context] {
             if (operation == Operation::check) return checkRuntimeEnvironment(backend, settings, context);
@@ -778,6 +913,7 @@ private:
     QPushButton* check_ = nullptr;
     QPushButton* features_ = nullptr;
     QLabel* status_ = nullptr;
+    StatusRenderer statusRenderer_;
     QPushButton* install_ = nullptr;
     QPushButton* uninstall_ = nullptr;
     QPushButton* cancel_ = nullptr;
@@ -804,18 +940,9 @@ RuntimeSettings loadRuntimeSettings() {
 
 bool saveRuntimeSettings(const RuntimeSettings& value, QSettings& settings, QString* error) {
     if (error) error->clear();
-    for (const auto& path : {value.ffmpegPath, value.ffprobePath, value.defaultOutputDir, value.intermediateDir}) {
-        if (invalidPath(path)) {
-            if (error) *error = QStringLiteral("路径不能包含换行符或空字符。");
-            return false;
-        }
-    }
-    for (const auto& path : {value.defaultOutputDir, value.intermediateDir}) {
-        const QFileInfo file(normalizedPath(path));
-        if (!path.trimmed().isEmpty() && file.exists() && !file.isDir()) {
-            if (error) *error = QStringLiteral("所选目录是文件，请选择文件夹：%1").arg(path);
-            return false;
-        }
+    if (const auto validation = runtimeSettingsValidationError(value)) {
+        if (error) *error = validation();
+        return false;
     }
     settings.setValue(QLatin1String(runtime_keys::ffmpegPath), normalizedToolPath(value.ffmpegPath));
     settings.setValue(QLatin1String(runtime_keys::ffprobePath), normalizedToolPath(value.ffprobePath));
@@ -885,7 +1012,7 @@ model::Json requestRuntimeAction(const NativeBackend& backend, const RuntimeSett
     const auto terminal = [](Json value, bool complete) { value["runtime_terminal"] = complete; return value; };
     if (action.empty() || action == "set_paths" || action == "cancel" || action == "shutdown" ||
         action == "pause" || action == "resume")
-        return terminal(failure(QStringLiteral("该控制动作不能作为运行任务提交"), "invalid_action"), true);
+        return terminal(failure(localize(QStringLiteral("该控制动作不能作为运行任务提交")), "invalid_action"), true);
     auto configured = configuredLease(backend, settings, *context);
     if (!configured.lease) return terminal(std::move(configured.result), true);
     if (stopped(*context)) return terminal(stoppedResponse(*context), true);
@@ -909,8 +1036,8 @@ model::Json requestRuntimeAction(const NativeBackend& backend, const RuntimeSett
         // as a barrier, but release this pool worker and its backend capture so
         // closing the application cannot wait for a day-long transport deadline.
         configured.lease->defer(std::move(future), session);
-        return terminal(failure(context->cancelled() ? QStringLiteral("任务已请求取消，原生终态尚未确认")
-                                                    : QStringLiteral("任务已超时，原生终态尚未确认"),
+        return terminal(failure(context->cancelled() ? localize(QStringLiteral("任务已请求取消，原生终态尚未确认"))
+                                                    : localize(QStringLiteral("任务已超时，原生终态尚未确认")),
                                 context->cancelled() ? "cancelled" : "timeout"), false);
     }
     try {
@@ -921,17 +1048,17 @@ model::Json requestRuntimeAction(const NativeBackend& backend, const RuntimeSett
         if (!raw.ok()) {
             if (!quiescent) configured.lease->markUncertain(session);
             const auto* error = raw.failure();
-            auto result = failure(error ? QString::fromStdString(error->message) : QStringLiteral("后端没有返回终态"),
+            auto result = failure(error ? QString::fromStdString(error->message) : localize(QStringLiteral("后端没有返回终态")),
                                   error ? backend::backendErrorCodeName(error->code) : "backend_error");
             return terminal(std::move(result), quiescent);
         }
         auto result = Json::parse(raw.value()->json, nullptr, false);
         if (!result.is_object() || !result.contains("success") || !result["success"].is_boolean()) {
             if (!quiescent) configured.lease->markUncertain(session);
-            return terminal(failure(QStringLiteral("后端没有返回有效终态"), "invalid_response"), quiescent);
+            return terminal(failure(localize(QStringLiteral("后端没有返回有效终态")), "invalid_response"), quiescent);
         }
         if (stopped(*context)) {
-            auto cancelled = failure(context->cancelled() ? QStringLiteral("任务已取消") : QStringLiteral("任务已超时"),
+            auto cancelled = failure(context->cancelled() ? localize(QStringLiteral("任务已取消")) : localize(QStringLiteral("任务已超时")),
                                      context->cancelled() ? "cancelled" : "timeout");
             cancelled["native_result"] = std::move(result);
             return terminal(std::move(cancelled), true);

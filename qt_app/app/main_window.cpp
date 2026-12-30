@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "main_window.h"
 #include "maintenance_settings.h"
 #include "update_settings.h"
@@ -224,12 +225,11 @@ MainWindow::MainWindow(QWidget* parent, QNetworkAccessManager* marketplaceNetwor
         QList<HomeSearchResult> hits;
         // Search value snapshots only. Optional pages remain unloaded until a result is opened.
         const bool global = command.isEmpty();
-        const bool en = applicationLanguage() == "en";
         const auto matches = [&query](const QString& text) { return query.isEmpty() || settingsSearchMatches(text, query); };
         if (global || command == "config") {
             if (!templateNames->has_value()) *templateNames = reusableGraphTemplateNames();
             for (const auto& [id, name] : templateNames->value()) {
-                if (matches(name)) hits.append({"config", name, en ? "Node template" : "节点模板", id});
+                if (matches(name)) hits.append({"config", name, localize(QStringLiteral("节点模板")), id});
                 if (hits.size() >= 12) break;
             }
         }
@@ -240,7 +240,7 @@ MainWindow::MainWindow(QWidget* parent, QNetworkAccessManager* marketplaceNetwor
             for (const auto& item : items) {
                 const auto path = item.toObject().value("path").toString();
                 if (matches(QFileInfo(path).fileName())) {
-                    hits.append({"task", QFileInfo(path).fileName(), en ? "Media task" : "媒体任务", path});
+                    hits.append({"task", QFileInfo(path).fileName(), localize(QStringLiteral("媒体任务")), path});
                     if (++count >= 12) break;
                 }
             }
@@ -251,7 +251,7 @@ MainWindow::MainWindow(QWidget* parent, QNetworkAccessManager* marketplaceNetwor
                 const auto status = taskStatusText(task.status);
                 const auto name = task.plan.label.isEmpty() ? QFileInfo(task.plan.inputPath).fileName() : task.plan.label;
                 if (matches(QStringList{name, status, task.id, task.plan.inputPath, task.plan.outputPath, task.error}.join(' '))) {
-                    hits.append({"queue", name, (en ? "Queue · " : "任务队列 · ") + status, task.id});
+                    hits.append({"queue", name, localizedText(QStringLiteral("任务队列 · %1"), {status}), task.id});
                     if (++count >= 12) break;
                 }
             }
@@ -271,7 +271,7 @@ MainWindow::MainWindow(QWidget* parent, QNetworkAccessManager* marketplaceNetwor
         if (command == "plugin search") {
             const auto* route = router_->widget(5);
             for (const auto& name : extensionCompletionNames(route->findChild<QWidget*>("extension_page")))
-                if (matches(name)) hits.append({"plugin", name, en ? "Marketplace plugin" : "插件市场", "search " + name});
+                if (matches(name)) hits.append({"plugin", name, localize(QStringLiteral("插件市场")), "search " + name});
         }
         return hits;
     });
@@ -645,7 +645,6 @@ void MainWindow::createMenus() {
         if (auto* current = findChild<QDialog*>("version_window")) {
             current->showNormal(); current->raise(); current->activateWindow(); return;
         }
-        const bool en = applicationLanguage() == "en";
         auto* dialog = new QDialog(this);
         dialog->setObjectName("version_window");
         dialog->setWindowTitle(localize("版本信息"));
@@ -658,20 +657,22 @@ void MainWindow::createMenus() {
         layout->addWidget(title);
         const auto line = [&](const QString& key, const QString& value) {
             auto* row = new QHBoxLayout;
-            auto* label = new QLabel(key, dialog);
+            auto* label = new QLabel(dialog);
+            setLocalizedText(label, key);
             label->setProperty("role", "muted");
             row->addWidget(label); row->addSpacing(28); row->addStretch();
             auto* text = new QLabel(value, dialog);
+            text->setProperty(general_settings::translationDataProperty, true);
             text->setTextFormat(Qt::PlainText);
             text->setTextInteractionFlags(Qt::TextSelectableByMouse);
             row->addWidget(text); layout->addLayout(row);
         };
         const auto build = qApp->applicationVersion();
-        line(en ? "Desktop build" : "桌面版本", build.isEmpty() ? localize("开发构建（未设置发行版本）") : build);
-        line(en ? "Plugin host" : "插件宿主版本", QString::fromLatin1(ffmpegpp::plugins::hostVersion));
-        line(en ? "Plugin API" : "插件接口版本", QString::number(ffmpegpp::plugins::hostApiVersion));
+        line(QStringLiteral("桌面版本"), build.isEmpty() ? localize("开发构建（未设置发行版本）") : build);
+        line(QStringLiteral("插件宿主版本"), QString::fromLatin1(ffmpegpp::plugins::hostVersion));
+        line(QStringLiteral("插件接口版本"), QString::number(ffmpegpp::plugins::hostApiVersion));
         line("Qt", QString::fromLatin1(qVersion()));
-        line(en ? "System" : "操作系统", QSysInfo::prettyProductName() + " · " + QSysInfo::currentCpuArchitecture());
+        line(QStringLiteral("操作系统"), QSysInfo::prettyProductName() + " · " + QSysInfo::currentCpuArchitecture());
         layout->addWidget(createUpdateCheckPanel(dialog));
         auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
         connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
@@ -731,7 +732,7 @@ void MainWindow::showNodeEditor(EditorWorkspace* target) {
 
 void MainWindow::openRecentProject(QString path) {
     if (path.isEmpty()) path = QFileDialog::getOpenFileName(this, localize(QStringLiteral("打开图文档")), {},
-                                                            localize(QStringLiteral("节点图 (*.json)")));
+                                                            localize(QCoreApplication::translate("FppUi", "节点图 (*.json)")));
     if (path.isEmpty()) return;
     QString error;
     if (auto* target = editorWindow_->openProjectTab(path, &error)) showNodeEditor(target);

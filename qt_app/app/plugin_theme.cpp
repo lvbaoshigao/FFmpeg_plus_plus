@@ -28,7 +28,8 @@ QString rootPath() {
 }
 
 QString trTheme(const char* zh, const char* en) {
-    return QString::fromUtf8(applicationLanguage() == "en" ? en : zh);
+    Q_UNUSED(en);
+    return localize(QString::fromUtf8(zh));
 }
 
 struct Preset {

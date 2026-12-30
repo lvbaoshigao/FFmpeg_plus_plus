@@ -1020,29 +1020,29 @@ private:
             return std::nullopt;
         };
         if (profile.protocol != QStringLiteral("openai") && profile.protocol != QStringLiteral("anthropic"))
-            return fail(QStringLiteral("请选择 OpenAI 或 Anthropic API 格式。"), protocol_);
+            return fail(localize(QStringLiteral("请选择 OpenAI 或 Anthropic API 格式。")), protocol_);
         if (!validHttpUrl(profile.apiUrl))
             return fail(QStringLiteral("请输入有效的 HTTP(S) API 地址，不能包含用户名、密码、空白或片段；端口须为 1–65535。"), url_);
         if (hasAiCredentialQuery(profile.apiUrl))
             return fail(QStringLiteral("API 地址不能包含凭据查询参数；请使用 API Key 或自定义请求头。"), url_);
         if (!validApiPath(profile.apiPath))
-            return fail(QStringLiteral("请求路径须为相对路径，例如 /chat/completions；完整地址请填写在 API 地址中。"), path_);
+            return fail(localize(QStringLiteral("请求路径须为相对路径，例如 /chat/completions；完整地址请填写在 API 地址中。")), path_);
         if (hasAiCredentialQuery(profile.apiPath))
-            return fail(QStringLiteral("请求路径不能包含凭据查询参数；请使用 API Key 或自定义请求头。"), path_);
+            return fail(localize(QStringLiteral("请求路径不能包含凭据查询参数；请使用 API Key 或自定义请求头。")), path_);
         if (!profile.apiPath.isEmpty() && QUrl(profile.apiUrl).hasQuery())
-            return fail(QStringLiteral("带查询参数的完整 API 地址请将请求路径留空。"), path_);
+            return fail(localize(QStringLiteral("带查询参数的完整 API 地址请将请求路径留空。")), path_);
         if (!validHttpUrl(profile.proxyUrl, true))
-            return fail(QStringLiteral("代理须为有效的 HTTP(S) 地址，或留空使用直连。"), proxy_);
+            return fail(localize(QStringLiteral("代理须为有效的 HTTP(S) 地址，或留空使用直连。")), proxy_);
         if (hasAiCredentialQuery(profile.proxyUrl))
-            return fail(QStringLiteral("代理地址不能包含凭据查询参数；请使用 API Key 或自定义请求头。"), proxy_);
+            return fail(localize(QStringLiteral("代理地址不能包含凭据查询参数；请使用 API Key 或自定义请求头。")), proxy_);
         bool validTimeout = false;
         profile.timeoutSeconds = timeout_->text().trimmed().toInt(&validTimeout);
         if (!validTimeout || profile.timeoutSeconds < 1 || profile.timeoutSeconds > 300)
             return fail(QStringLiteral("等待超时须为 1–300 秒的整数。"), timeout_);
         for (const auto& key : profile.apiKeys) if (hasHeaderControl(key))
-            return fail(QStringLiteral("API Key 不能包含控制字符。"), keysHost_);
+            return fail(localize(QStringLiteral("API Key 不能包含控制字符。")), keysHost_);
         if (hasHeaderControl(profile.apiKey))
-            return fail(QStringLiteral("API Key 不能包含控制字符。"), key_);
+            return fail(localize(QStringLiteral("API Key 不能包含控制字符。")), key_);
         QSet<QString> names;
         const QRegularExpression headerName(QStringLiteral("^[!#$%&'*+.^_`|~0-9a-zA-Z-]+$"));
         for (const auto& row : std::as_const(headerRows_)) {
@@ -1050,7 +1050,7 @@ private:
             if (header.name.isEmpty() && header.value.isEmpty()) continue;
             if (!headerName.match(header.name).hasMatch() || hasHeaderControl(header.value) ||
                 names.contains(header.name.toLower())) {
-                return fail(QStringLiteral("自定义请求头名称无效或重复，值不能包含控制字符。"), row.name);
+                return fail(localize(QStringLiteral("自定义请求头名称无效或重复，值不能包含控制字符。")), row.name);
             }
             names.insert(header.name.toLower());
             profile.headers.append(std::move(header));
@@ -1146,7 +1146,7 @@ private:
         const int index = indexOf(draftId_);
         if (index < 0) return;
         const auto choice = QMessageBox::warning(this, QStringLiteral("删除提供商"),
-            QStringLiteral("删除此提供商及保存在本机的凭据和模型？此操作不能撤销。"),
+            localize(QStringLiteral("删除此提供商及保存在本机的凭据和模型？此操作不能撤销。")),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
         if (choice != QMessageBox::Yes) return;
         auto candidate = profiles_;
@@ -1217,7 +1217,7 @@ private:
         connect(reply_, &QNetworkReply::metaDataChanged, this, [this] {
             if (reply_ && reply_->header(QNetworkRequest::ContentLengthHeader).toLongLong() > kMaxResponseBytes) {
                 requestFailure_ = requestBalance_ ? QStringLiteral("余额查询失败，接口响应超过 2 MiB。")
-                                                  : QStringLiteral("接口响应超过 2 MiB，已停止读取；原有模型列表未改变。");
+                                                  : localize(QStringLiteral("接口响应超过 2 MiB，已停止读取；原有模型列表未改变。"));
                 reply_->abort();
             }
         });
@@ -1225,8 +1225,8 @@ private:
         connect(reply_, &QNetworkReply::finished, this, [this, manager] { finishRequest(manager); });
         timeoutTimer_->start(requestTimeoutMs_);
         updateActions();
-        setStatus(balance ? QStringLiteral("正在查询账户余额… 可取消。") :
-            QStringLiteral("正在请求模型接口… 等待超时 %1 秒；可取消。").arg(QLocale().toString(profile.timeoutSeconds)), "busy");
+        setStatus(balance ? localize(QStringLiteral("正在查询账户余额… 可取消。")) :
+            localize(QStringLiteral("正在请求模型接口… 等待超时 %1 秒；可取消。")).arg(QLocale().toString(profile.timeoutSeconds)), "busy");
     }
 
     void finishBalance(int status, QNetworkReply::NetworkError networkError) {
@@ -1241,8 +1241,8 @@ private:
             } else if (balanceEndpoint_ == 1) {
                 const auto data = json.value(QStringLiteral("data")).toObject();
                 if (money(data.value(QStringLiteral("quota")))) {
-                    parts.append(QStringLiteral("可用 $") + QString::number(data.value(QStringLiteral("quota")).toDouble() / 500000.0, 'f', 2));
-                    if (money(data.value(QStringLiteral("used_quota")))) parts.append(QStringLiteral("已用 $") + QString::number(data.value(QStringLiteral("used_quota")).toDouble() / 500000.0, 'f', 2));
+                    parts.append(localize(QStringLiteral("可用 $")) + QString::number(data.value(QStringLiteral("quota")).toDouble() / 500000.0, 'f', 2));
+                    if (money(data.value(QStringLiteral("used_quota")))) parts.append(localize(QStringLiteral("已用 $")) + QString::number(data.value(QStringLiteral("used_quota")).toDouble() / 500000.0, 'f', 2));
                 }
             }
             result = parts.join(QStringLiteral(" · "));
@@ -1260,7 +1260,7 @@ private:
         }
         requestBalance_ = false;
         balanceProfile_.reset();
-        if (cancelled_) setStatus(QStringLiteral("余额查询已取消。"), "idle");
+        if (cancelled_) setStatus(localize(QStringLiteral("余额查询已取消。")), "idle");
         else if (!requestFailure_.isEmpty()) setStatus(requestFailure_, "error");
         else if (unsupported) setStatus(QStringLiteral("该供应商未提供余额查询接口，请在其控制台查看。"), "idle");
         else if (status > 0 && status != 200)
@@ -1288,7 +1288,7 @@ private:
         const auto part = reply_->read(remaining + 1);
         if (part.size() > remaining) {
             requestFailure_ = requestBalance_ ? QStringLiteral("余额查询失败，接口响应超过 2 MiB。")
-                                              : QStringLiteral("模型接口响应超过 2 MiB，已停止读取；原有模型列表未改变。");
+                                              : localize(QStringLiteral("模型接口响应超过 2 MiB，已停止读取；原有模型列表未改变。"));
             if (!reply_->isFinished()) reply_->abort();
             return;
         }
@@ -1312,7 +1312,7 @@ private:
         if (!requestFailure_.isEmpty()) { setStatus(requestFailure_, "error"); return; }
         if ((requestModels_ && status != 200) || (!requestModels_ && (status < 200 || status >= 300))) {
             if (status >= 300 && status < 400) {
-                setStatus(QStringLiteral("模型接口发生重定向，未向其他来源转发凭据；请核对最终 API 地址。"), "error");
+                setStatus(localize(QStringLiteral("模型接口发生重定向，未向其他来源转发凭据；请核对最终 API 地址。")), "error");
             } else if (status > 0) {
                 setStatus(QStringLiteral("模型接口返回 HTTP %1；请检查地址、凭据或服务状态。可手动输入模型 ID，原有列表未改变。"),
                           "error", {QString::number(status)});
@@ -1359,7 +1359,7 @@ private:
         }
         updateModelCombo(model_->currentText());
         markDirty();
-        setStatus(QStringLiteral("已获取 %1 个模型并合并到草稿。请选择或输入当前模型，然后保存配置。")
+        setStatus(localize(QStringLiteral("已获取 %1 个模型并合并到草稿。请选择或输入当前模型，然后保存配置。"))
                   .arg(QLocale().toString(listed.size())), "success");
     }
 

@@ -107,18 +107,18 @@ private:
 };
 }
 MonetPicker::MonetPicker(QColor color, QWidget* parent) : QDialog(parent) {
-    const bool en = applicationLanguage() == "en";
     setObjectName("monet_picker");
-    setWindowTitle(en ? "Choose color" : "选择颜色");
+    setLocalizedText(this, QStringLiteral("选择颜色"), {}, "windowTitle");
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(22,18,22,18); layout->setSpacing(10);
-    auto* title = new QLabel(en ? "Choose color" : "选择颜色", this);
+    auto* title = new QLabel(this);
+    setLocalizedText(title, QStringLiteral("选择颜色"));
     title->setObjectName("panel_heading");
     layout->addWidget(title);
     const auto field = [&](bool hue) {
         auto* widget = new ColorField(hue_,saturation_,value_,hue,this);
         widget->setObjectName(hue ? "picker_hue" : "picker_sv");
-        widget->setAccessibleName(hue ? (en ? "Hue" : "色相") : (en ? "Saturation and brightness" : "饱和度与明度"));
+        setLocalizedText(widget, hue ? QStringLiteral("色相") : QStringLiteral("饱和度与明度"), {}, "accessibleName");
         widget->changed = [this] { color_ = QColor::fromHsv(hue_,saturation_,value_).toRgb(); sync(); };
         layout->addWidget(widget);
         return widget;
@@ -138,7 +138,8 @@ MonetPicker::MonetPicker(QColor color, QWidget* parent) : QDialog(parent) {
     row->setContentsMargins(10,8,10,0);
     auto* old = new ColorChip(color, this);
     old->setFixedSize(46,32);
-    old->setToolTip(en ? "Restore original color" : "恢复原色"); old->setAccessibleName(old->toolTip());
+    setLocalizedText(old, QStringLiteral("恢复原色"), {}, "toolTip");
+    setLocalizedText(old, QStringLiteral("恢复原色"), {}, "accessibleName");
     connect(old, &QPushButton::clicked, this, [this,color]{ setCurrentColor(color); });
     row->addWidget(old);
     row->addWidget(new QLabel(QStringLiteral("→"), this));
@@ -152,9 +153,10 @@ MonetPicker::MonetPicker(QColor color, QWidget* parent) : QDialog(parent) {
     row->addWidget(hex_);
     layout->addLayout(row);
     auto* buttons = new QDialogButtonBox(this);
-    apply_ = buttons->addButton(en ? "Apply" : "应用", QDialogButtonBox::AcceptRole);
+    apply_ = buttons->addButton(QString{}, QDialogButtonBox::AcceptRole);
+    setLocalizedText(apply_, QStringLiteral("应用"));
     apply_->setDefault(true); apply_->setProperty("role","primary");
-    buttons->addButton(en ? "Cancel" : "取消", QDialogButtonBox::RejectRole);
+    setLocalizedText(buttons->addButton(QString{}, QDialogButtonBox::RejectRole), QStringLiteral("取消"));
     layout->addWidget(buttons);
     connect(buttons,&QDialogButtonBox::accepted,this,&QDialog::accept);
     connect(buttons,&QDialogButtonBox::rejected,this,&QDialog::reject);

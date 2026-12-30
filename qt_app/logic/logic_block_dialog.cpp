@@ -33,7 +33,7 @@ LogicBlockEditorDialog::LogicBlockEditorDialog(const model::LogicBlock& source, 
         auto* label = new QLabel(text, contents); label->setWordWrap(true); form_->addRow(label);
     };
     auto combo = [this, contents](const char* key, const QString& label, const std::vector<std::pair<QString, QString>>& items, const std::string& fallback) {
-        auto* box = new QComboBox(contents); box->setObjectName(QString::fromLatin1(key));
+        auto* box = new QComboBox(contents); box->setProperty("ffmpegpp.i18nItems", true); box->setObjectName(QString::fromLatin1(key));
         for (const auto& [text, value] : items) box->addItem(text, value);
         auto current = draft_.params.value(key, fallback);
         if (std::string_view(key) == "countMode" && current == "fixed") current = "count";
@@ -74,7 +74,7 @@ LogicBlockEditorDialog::LogicBlockEditorDialog(const model::LogicBlock& source, 
             for (const auto& id : draft_.childNodeIds) {
                 const auto node = std::find_if(childNodes.begin(), childNodes.end(), [&](const auto& n) { return n.id == id; });
                 const auto label = node == childNodes.end() ? id : node->params.value("node_name", model::pipelineTypeName(node->type)) + " (" + id + ")";
-                auto* choice = new QCheckBox(QString::fromStdString(label), selections); choice->setObjectName(QString::fromStdString("member:" + id));
+                auto* choice = new QCheckBox(QString::fromStdString(label), selections); choice->setProperty("ffmpegpp.i18nData", true); choice->setObjectName(QString::fromStdString("member:" + id));
                 const auto selected = draft_.params.value("selections", model::Json::array());
                 choice->setChecked(std::any_of(selected.begin(), selected.end(), [&](const auto& item) { return item.is_object() && item.value("nodeId", std::string{}) == id; }));
                 choices->addWidget(choice);

@@ -45,7 +45,7 @@ using J = model::Json;
 using T = model::PipelineStepType;
 using M = model::MediaType;
 QString text(const std::string& value) { return QString::fromStdString(value); }
-QString ui(const char* zh, const char* en) { return applicationLanguage().startsWith("en") ? QString::fromUtf8(en) : QString::fromUtf8(zh); }
+QString ui(const char* zh, const char*) { return localize(QString::fromUtf8(zh)); }
 QLabel* wrapped(const QString& value, QWidget* parent, const char* name) {
     auto* widget = new QLabel(value, parent);
     widget->setObjectName(QLatin1String(name));
@@ -58,9 +58,8 @@ QLabel* wrapped(const QString& value, QWidget* parent, const char* name) {
 QString label(const model::PipelineNode& node) {
     const auto custom = node.params.find("node_name");
     if (custom != node.params.end() && custom->is_string() && !custom->get_ref<const std::string&>().empty()) return text(custom->get<std::string>());
-    if (applicationLanguage().startsWith("en")) return text(model::pipelineTypeName(node.type));
     const auto* descriptor = model::NodeCatalog::find(node.type);
-    return descriptor ? text(descriptor->label) : text(model::pipelineTypeName(node.type));
+    return descriptor ? localize(text(descriptor->label)) : text(model::pipelineTypeName(node.type));
 }
 std::optional<M> finalMedia(const QuickSequence& sequence) {
     M media = sequence.mediaType;
@@ -115,7 +114,7 @@ public:
         layout->setSpacing(12);
         layout->addWidget(wrapped(ui("编辑模式", "Editing mode"), this, "panel_heading"));
         layout->addWidget(wrapped(ui("节点模式编辑完整图，快速模式按顺序编辑单文件处理步骤。切换保留图和未应用草稿。", "Edit complete graphs in Node mode, or ordered single-file steps in Quick mode. Switching retains the graph and pending draft."), this, "setting_description"));
-        mode_ = new QComboBox(this); mode_->setObjectName(QStringLiteral("settings_edit_mode"));
+        mode_ = new QComboBox(this); mode_->setObjectName(QStringLiteral("settings_edit_mode")); mode_->setProperty(general_settings::translationItemsProperty, true);
         mode_->setAccessibleName(ui("编辑模式", "Editing mode"));
         mode_->setProperty("ffmpegpp.i18nItems", true);
         mode_->addItem(ui("节点编辑器", "Node editor"), 0); mode_->addItem(ui("快速配置", "Quick configuration"), 1);
@@ -159,14 +158,14 @@ public:
         source_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard); layout->addWidget(source_);
         auto* heading = new QFormLayout; heading->setRowWrapPolicy(QFormLayout::WrapLongRows); heading->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
         name_ = new QLineEdit(body); name_->setObjectName(QStringLiteral("quick_mode_name")); name_->setAccessibleName(ui("配置名称", "Configuration name"));
-        media_ = new QComboBox(body); media_->setObjectName(QStringLiteral("quick_mode_media_type")); media_->setAccessibleName(ui("输入媒体类型", "Input media type"));
+        media_ = new QComboBox(body); media_->setObjectName(QStringLiteral("quick_mode_media_type")); media_->setProperty(general_settings::translationItemsProperty, true); media_->setAccessibleName(ui("输入媒体类型", "Input media type"));
         media_->addItem(ui("视频", "Video"), static_cast<int>(M::video)); media_->addItem(ui("图片", "Image"), static_cast<int>(M::image)); media_->addItem(ui("音频", "Audio"), static_cast<int>(M::audio));
         heading->addRow(ui("配置名称", "Configuration name"), name_); layout->addLayout(heading);
         layout->addLayout(theme::comboRow(media_, ui("输入媒体", "Input media")));
         split_ = new QSplitter(Qt::Horizontal, body); split_->setObjectName(QStringLiteral("quick_mode_splitter")); split_->setChildrenCollapsible(false); split_->setMinimumHeight(430);
         auto* sequencePane = new QWidget(split_); sequencePane->setMinimumWidth(0);
         auto* sequenceLayout = new QVBoxLayout(sequencePane); sequenceLayout->setContentsMargins(0, 0, 0, 0);
-        list_ = new QListWidget(sequencePane); list_->setObjectName(QStringLiteral("quick_mode_steps"));
+        list_ = new QListWidget(sequencePane); list_->setObjectName(QStringLiteral("quick_mode_steps")); list_->setProperty(general_settings::translationDataProperty, true);
         list_->setAccessibleName(ui("有序步骤；空格启用禁用，Alt 上下排序，Delete 删除", "Ordered steps; Space toggles, Alt arrows reorder, Delete removes"));
         list_->setSelectionMode(QAbstractItemView::SingleSelection); list_->setWordWrap(true); list_->setMinimumWidth(0); list_->setMinimumHeight(130); list_->installEventFilter(this);
         sequenceLayout->addWidget(list_, 1);
@@ -201,6 +200,13 @@ public:
     }
     ~QuickModePage() override { if (dirty_ && workspace_) workspace_->setProperty(pendingQuickDraftProperty, {}); }
 protected:
+    void changeEvent(QEvent* event) override {
+        QScrollArea::changeEvent(event);
+        if (event->type() == QEvent::LanguageChange && list_ && properties_) {
+            const auto selection = selectedId();
+            refreshList(selection);
+        }
+    }
     bool eventFilter(QObject* watched, QEvent* event) override {
         if (watched == list_ && event->type() == QEvent::KeyPress) {
             auto* key = static_cast<QKeyEvent*>(event);
@@ -327,7 +333,9 @@ private:
     void updateButtons() {
         const bool hasDraft = draft_.has_value(); const bool usable = workspace_ && !workspace_->busy() && !workspace_->documentReadOnly(); const auto errors = draft_ ? graphFromQuickSequence(*draft_).errors : QStringList{};
         const auto* selected = selectedStep(selectedId());
-        source_->setText(workspace_ && !workspace_->sourcePath().isEmpty() ? ui("当前源文件：%1", "Current source: %1").arg(workspace_->sourcePath()) : ui("当前未绑定源文件；应用到图后再选择源文件。", "No source is bound; choose a source after applying to the graph."));
+        if (workspace_ && !workspace_->sourcePath().isEmpty())
+            setLocalizedText(source_, QStringLiteral("当前源文件：%1"), {workspace_->sourcePath()});
+        else setLocalizedText(source_, QStringLiteral("当前未绑定源文件；应用到图后再选择源文件。"));
         setProperty("quickModeStage", stage_);
         stageOne_->setProperty("activeStage", stage_ == 1); stageTwo_->setProperty("activeStage", stage_ == 2);
         auto stageOneFont = stageOne_->font(); stageOneFont.setBold(stage_ == 1); stageOne_->setFont(stageOneFont);

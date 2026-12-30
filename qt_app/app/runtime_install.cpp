@@ -50,8 +50,8 @@ struct Error {
 };
 
 Error interrupted(const RuntimeInstallContext& context) {
-    if (context.cancelled()) return {QStringLiteral("操作已取消；原有工具保持可用。"), QStringLiteral("cancelled")};
-    if (Clock::now() >= context.deadline()) return {QStringLiteral("操作超时；原有工具保持可用。"), QStringLiteral("timeout")};
+    if (context.cancelled()) return {QCoreApplication::translate("FppUi", "操作已取消；原有工具保持可用。"), QStringLiteral("cancelled")};
+    if (Clock::now() >= context.deadline()) return {QCoreApplication::translate("FppUi", "操作超时；原有工具保持可用。"), QStringLiteral("timeout")};
     return {};
 }
 
@@ -102,20 +102,20 @@ bool atomicWrite(const QString& path, const QByteArray& bytes) {
 Error prepareRoot(bool create) {
     const auto root = rootPath();
     if (!safeDirectoryChain(root))
-        return {QStringLiteral("托管目录含符号链接或不安全路径，已拒绝操作。"), QStringLiteral("unsafe_path")};
+        return {QCoreApplication::translate("FppUi", "托管目录含符号链接或不安全路径，已拒绝操作。"), QStringLiteral("unsafe_path")};
     QDir dir(root);
     if (!dir.exists()) {
-        if (!create) return {QStringLiteral("尚未安装应用自带 FFmpeg。"), QStringLiteral("not_installed")};
-        if (!QDir().mkpath(root)) return {QStringLiteral("无法创建应用托管目录。"), QStringLiteral("invalid_directory")};
+        if (!create) return {QCoreApplication::translate("FppUi", "尚未安装应用自带 FFmpeg。"), QStringLiteral("not_installed")};
+        if (!QDir().mkpath(root)) return {QCoreApplication::translate("FppUi", "无法创建应用托管目录。"), QStringLiteral("invalid_directory")};
     }
     const auto marker = dir.filePath(QLatin1String(rootMarker));
     if (smallFile(marker) == ownership) return {};
     if (!create || QFileInfo(marker).isSymLink() || QFileInfo::exists(marker) ||
         !dir.entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot).isEmpty())
-        return {QStringLiteral("目录不属于本应用；不会覆盖或删除其中的文件。"), QStringLiteral("unsafe_path")};
+        return {QCoreApplication::translate("FppUi", "目录不属于本应用；不会覆盖或删除其中的文件。"), QStringLiteral("unsafe_path")};
     if (!QFile::setPermissions(root, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner) ||
         !atomicWrite(marker, ownership))
-        return {QStringLiteral("无法初始化应用托管目录。"), QStringLiteral("invalid_directory")};
+        return {QCoreApplication::translate("FppUi", "无法初始化应用托管目录。"), QStringLiteral("invalid_directory")};
     return {};
 }
 
@@ -143,11 +143,11 @@ Manifest readManifest() {
     const auto document = QJsonDocument::fromJson(smallFile(path));
     if (!document.isObject() || document.object().value(QStringLiteral("schema")).toInt() != 1 ||
         !document.object().value(QStringLiteral("generation")).isString())
-        return {{}, {}, {QStringLiteral("托管清单无效，未改动任何版本。"), QStringLiteral("unsafe_manifest")}};
+        return {{}, {}, {QCoreApplication::translate("FppUi", "托管清单无效，未改动任何版本。"), QStringLiteral("unsafe_manifest")}};
     const auto object = document.object();
     const auto generation = object.value(QStringLiteral("generation")).toString();
     if (!generation.isEmpty() && !ownedRelease(generation))
-        return {{}, {}, {QStringLiteral("托管清单指向不安全或非本应用的目录。"), QStringLiteral("unsafe_manifest")}};
+        return {{}, {}, {QCoreApplication::translate("FppUi", "托管清单指向不安全或非本应用的目录。"), QStringLiteral("unsafe_manifest")}};
     return {generation, object.value(QStringLiteral("version")).toString(), {}};
 }
 
@@ -157,7 +157,7 @@ RuntimeToolPair releaseTools(const Manifest& manifest) {
     const auto ffmpeg = dir.filePath(QStringLiteral("ffmpeg"));
     const auto ffprobe = dir.filePath(QStringLiteral("ffprobe"));
     if (!plainFile(ffmpeg) || !plainFile(ffprobe) || !QFileInfo(ffmpeg).isExecutable() || !QFileInfo(ffprobe).isExecutable())
-        return invalid({QStringLiteral("托管工具缺失或不是普通可执行文件。"), QStringLiteral("unsafe_path")});
+        return invalid({QCoreApplication::translate("FppUi", "托管工具缺失或不是普通可执行文件。"), QStringLiteral("unsafe_path")});
     return {ffmpeg, ffprobe, manifest.version, {}, {}};
 }
 
@@ -219,7 +219,7 @@ Error validUrl(const QUrl& url, bool allowLoopbackHttp) {
     const auto loopback = url.scheme() == QStringLiteral("http") && allowLoopbackHttp && QHostAddress(url.host()).isLoopback();
     if (!url.isValid() || url.host().isEmpty() || (!secure && !loopback) ||
         !url.userInfo().isEmpty() || url.hasFragment() || unsafeText(url.toString()))
-        return {QStringLiteral("下载地址必须是无凭据的 HTTPS；HTTP 仅允许显式启用的本机测试地址。"), QStringLiteral("invalid_url")};
+        return {QCoreApplication::translate("FppUi", "下载地址必须是无凭据的 HTTPS；HTTP 仅允许显式启用的本机测试地址。"), QStringLiteral("invalid_url")};
     return {};
 }
 
@@ -229,7 +229,7 @@ Error download(const RuntimeInstallSource& source, const QString& target, const 
     if (!source.expectedSha256.isEmpty()) {
         static const QRegularExpression digest(QStringLiteral(R"(\A[0-9a-fA-F]{64}\z)"));
         if (!digest.match(QString::fromLatin1(source.expectedSha256)).hasMatch())
-            return {QStringLiteral("SHA-256 校验值必须为 64 位十六进制。"), QStringLiteral("invalid_checksum")};
+            return {QCoreApplication::translate("FppUi", "SHA-256 校验值必须为 64 位十六进制。"), QStringLiteral("invalid_checksum")};
     }
     QNetworkAccessManager manager;
     QUrl url = source.archiveUrl;
@@ -237,7 +237,7 @@ Error download(const RuntimeInstallSource& source, const QString& target, const 
         if (auto error = interrupted(context); error.present()) return error;
         QFile file(target);
         if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
-            return {QStringLiteral("无法写入下载临时文件。"), QStringLiteral("write_failed")};
+            return {QCoreApplication::translate("FppUi", "无法写入下载临时文件。"), QStringLiteral("write_failed")};
         QNetworkRequest request(url);
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
         request.setTransferTimeout(15000);
@@ -253,8 +253,8 @@ Error download(const RuntimeInstallSource& source, const QString& target, const 
             const auto chunk = reply->read(64 * 1024);
             if (chunk.isEmpty()) return;
             bytes += chunk.size();
-            if (bytes > maxArchiveBytes) error = {QStringLiteral("下载超过 180 MiB 安全上限。"), QStringLiteral("download_too_large")};
-            else if (file.write(chunk) != chunk.size()) error = {QStringLiteral("写入下载文件失败。"), QStringLiteral("write_failed")};
+            if (bytes > maxArchiveBytes) error = {QCoreApplication::translate("FppUi", "下载超过 180 MiB 安全上限。"), QStringLiteral("download_too_large")};
+            else if (file.write(chunk) != chunk.size()) error = {QCoreApplication::translate("FppUi", "写入下载文件失败。"), QStringLiteral("write_failed")};
             else hash.addData(chunk);
             if (error.present()) reply->abort();
         };
@@ -264,12 +264,12 @@ Error download(const RuntimeInstallSource& source, const QString& target, const 
         QObject::connect(reply, &QNetworkReply::metaDataChanged, &loop, [&] {
             const auto size = reply->header(QNetworkRequest::ContentLengthHeader).toLongLong();
             if (size > maxArchiveBytes) {
-                error = {QStringLiteral("下载超过 180 MiB 安全上限。"), QStringLiteral("download_too_large")};
+                error = {QCoreApplication::translate("FppUi", "下载超过 180 MiB 安全上限。"), QStringLiteral("download_too_large")};
                 reply->abort();
             }
         });
         QObject::connect(reply, &QNetworkReply::downloadProgress, &loop, [&](qint64 received, qint64 total) {
-            if (progress) progress(QStringLiteral("正在下载 FFmpeg 静态工具包…"), received, total);
+            if (progress) progress(QCoreApplication::translate("FppUi", "正在下载 FFmpeg 静态工具包…"), received, total);
         });
         QObject::connect(&timer, &QTimer::timeout, &loop, [&] {
             if (auto stop = interrupted(context); stop.present()) { error = stop; reply->abort(); }
@@ -293,13 +293,13 @@ Error download(const RuntimeInstallSource& source, const QString& target, const 
             continue;
         }
         if (networkError != QNetworkReply::NoError || status != 200)
-            return {QStringLiteral("下载失败（HTTP %1）：%2").arg(status).arg(networkMessage), QStringLiteral("network_error")};
-        if (bytes == 0) return {QStringLiteral("下载文件为空。"), QStringLiteral("invalid_archive")};
+            return {QCoreApplication::translate("FppUi", "下载失败（HTTP %1）：%2").arg(status).arg(networkMessage), QStringLiteral("network_error")};
+        if (bytes == 0) return {QCoreApplication::translate("FppUi", "下载文件为空。"), QStringLiteral("invalid_archive")};
         if (!source.expectedSha256.isEmpty() && hash.result().toHex() != source.expectedSha256.toLower())
-            return {QStringLiteral("SHA-256 校验失败；未执行或安装下载内容。"), QStringLiteral("checksum_mismatch")};
+            return {QCoreApplication::translate("FppUi", "SHA-256 校验失败；未执行或安装下载内容。"), QStringLiteral("checksum_mismatch")};
         return {};
     }
-    return {QStringLiteral("下载重定向次数过多。"), QStringLiteral("redirect_limit")};
+    return {QCoreApplication::translate("FppUi", "下载重定向次数过多。"), QStringLiteral("redirect_limit")};
 }
 
 struct ProcessResult { QByteArray output; Error error; };
@@ -324,15 +324,15 @@ ProcessResult runProcess(const QString& executable, const QStringList& args, con
     while (process.state() != QProcess::NotRunning) {
         if (auto error = interrupted(context); error.present()) { result.error = error; break; }
         if (Clock::now() >= deadline) {
-            result.error = {QStringLiteral("工具验证或解包超时。"), QStringLiteral("timeout")};
+            result.error = {QCoreApplication::translate("FppUi", "工具验证或解包超时。"), QStringLiteral("timeout")};
             break;
         }
         process.waitForReadyRead(25);
         const auto bytes = process.readAllStandardOutput();
         size += bytes.size();
-        if (size > limit) { result.error = {QStringLiteral("工具输出或解包大小超过安全上限。"), QStringLiteral("output_too_large")}; break; }
+        if (size > limit) { result.error = {QCoreApplication::translate("FppUi", "工具输出或解包大小超过安全上限。"), QStringLiteral("output_too_large")}; break; }
         if (sink) {
-            if (sink->write(bytes) != bytes.size()) { result.error = {QStringLiteral("写入工具文件失败。"), QStringLiteral("write_failed")}; break; }
+            if (sink->write(bytes) != bytes.size()) { result.error = {QCoreApplication::translate("FppUi", "写入工具文件失败。"), QStringLiteral("write_failed")}; break; }
         } else result.output += bytes;
         const auto errors = process.readAllStandardError();
         if (diagnostics.size() < 4096) diagnostics += errors.left(4096 - diagnostics.size());
@@ -346,12 +346,12 @@ ProcessResult runProcess(const QString& executable, const QStringList& args, con
         return result;
     }
     const auto remaining = process.readAllStandardOutput();
-    if (size + remaining.size() > limit) return {{}, {QStringLiteral("工具输出超过安全上限。"), QStringLiteral("output_too_large")}};
+    if (size + remaining.size() > limit) return {{}, {QCoreApplication::translate("FppUi", "工具输出超过安全上限。"), QStringLiteral("output_too_large")}};
     if (sink) {
-        if (sink->write(remaining) != remaining.size()) return {{}, {QStringLiteral("写入工具文件失败。"), QStringLiteral("write_failed")}};
+        if (sink->write(remaining) != remaining.size()) return {{}, {QCoreApplication::translate("FppUi", "写入工具文件失败。"), QStringLiteral("write_failed")}};
     } else result.output += remaining;
     if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0 || process.error() == QProcess::FailedToStart)
-        result.error = {QStringLiteral("运行失败：%1 %2").arg(process.errorString(), QString::fromUtf8(diagnostics).trimmed()), QStringLiteral("process_failed")};
+        result.error = {QCoreApplication::translate("FppUi", "运行失败：%1 %2").arg(process.errorString(), QString::fromUtf8(diagnostics).trimmed()), QStringLiteral("process_failed")};
     return result;
 }
 
@@ -363,7 +363,7 @@ QString archiveTool() {
 
 Error extractPair(const QString& archive, const QString& destination, const RuntimeInstallContext& context) {
     const auto tar = archiveTool();
-    if (tar.isEmpty()) return {QStringLiteral("未找到系统 tar，请使用下载页面手动安装并选择工具。"), QStringLiteral("extractor_unavailable")};
+    if (tar.isEmpty()) return {QCoreApplication::translate("FppUi", "未找到系统 tar，请使用下载页面手动安装并选择工具。"), QStringLiteral("extractor_unavailable")};
     auto listing = runProcess(tar, {QStringLiteral("-tf"), archive, QStringLiteral("--quoting-style=literal")}, context, 60s, 1024 * 1024);
     if (listing.error.present()) return listing.error;
     QString ffmpegMember;
@@ -373,30 +373,30 @@ Error extractPair(const QString& archive, const QString& destination, const Runt
         static const QRegularExpression allowed(QStringLiteral(R"(\A[A-Za-z0-9_./+@-]+\z)"));
         auto parts = member.split(QLatin1Char('/'));
         if (member.startsWith(QLatin1Char('/')) || !allowed.match(member).hasMatch() || parts.contains(QStringLiteral("..")))
-            return {QStringLiteral("压缩包包含绝对路径、上级路径或不安全文件名。"), QStringLiteral("unsafe_archive")};
+            return {QCoreApplication::translate("FppUi", "压缩包包含绝对路径、上级路径或不安全文件名。"), QStringLiteral("unsafe_archive")};
         if (member.endsWith(QLatin1Char('/'))) continue;
         const auto name = parts.back();
         auto* target = name == QStringLiteral("ffmpeg") ? &ffmpegMember : name == QStringLiteral("ffprobe") ? &ffprobeMember : nullptr;
         if (target) {
-            if (!target->isEmpty()) return {QStringLiteral("压缩包包含重复的 FFmpeg/ffprobe，无法确定有效配对。"), QStringLiteral("unsafe_archive")};
+            if (!target->isEmpty()) return {QCoreApplication::translate("FppUi", "压缩包包含重复的 FFmpeg/ffprobe，无法确定有效配对。"), QStringLiteral("unsafe_archive")};
             *target = member;
         }
     }
     if (ffmpegMember.isEmpty() || ffprobeMember.isEmpty() || QFileInfo(ffmpegMember).path() != QFileInfo(ffprobeMember).path())
-        return {QStringLiteral("压缩包必须在同一目录中提供唯一的 FFmpeg 与 ffprobe。"), QStringLiteral("invalid_pair")};
+        return {QCoreApplication::translate("FppUi", "压缩包必须在同一目录中提供唯一的 FFmpeg 与 ffprobe。"), QStringLiteral("invalid_pair")};
     for (const auto& member : {ffmpegMember, ffprobeMember}) {
         const auto metadata = runProcess(tar, {QStringLiteral("-tvf"), archive, QStringLiteral("--"), member}, context, 60s, 8192);
         if (metadata.error.present()) return metadata.error;
         if (!metadata.output.startsWith('-'))
-            return {QStringLiteral("FFmpeg/ffprobe 必须是普通文件，不接受链接或设备。"), QStringLiteral("unsafe_archive")};
+            return {QCoreApplication::translate("FppUi", "FFmpeg/ffprobe 必须是普通文件，不接受链接或设备。"), QStringLiteral("unsafe_archive")};
         QFile output(QDir(destination).filePath(QFileInfo(member).fileName()));
         if (!output.open(QIODevice::WriteOnly | QIODevice::NewOnly))
-            return {QStringLiteral("无法创建暂存工具。"), QStringLiteral("write_failed")};
+            return {QCoreApplication::translate("FppUi", "无法创建暂存工具。"), QStringLiteral("write_failed")};
         const auto extracted = runProcess(tar, {QStringLiteral("-xOf"), archive, QStringLiteral("--"), member}, context, 120s, maxToolBytes, &output);
         output.close();
         if (extracted.error.present()) return extracted.error;
         if (!output.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner))
-            return {QStringLiteral("无法设置工具执行权限。"), QStringLiteral("write_failed")};
+            return {QCoreApplication::translate("FppUi", "无法设置工具执行权限。"), QStringLiteral("write_failed")};
     }
     return {};
 }
@@ -420,11 +420,11 @@ RuntimeToolPair validateRuntimeToolPair(const QString& ffmpegPath, const QString
     if (!context) context = std::make_shared<RuntimeInstallContext>();
     if (auto stop = interrupted(*context); stop.present()) return invalid(stop);
     if (ffmpegPath.trimmed().isEmpty() || unsafeText(ffmpegPath) || unsafeText(ffprobePath))
-        return invalid({QStringLiteral("请选择有效的 FFmpeg 可执行文件。"), QStringLiteral("invalid_path")});
+        return invalid({QCoreApplication::translate("FppUi", "请选择有效的 FFmpeg 可执行文件。"), QStringLiteral("invalid_path")});
     const QFileInfo ffmpeg(ffmpegPath);
     const QFileInfo ffprobe(ffprobePath.trimmed().isEmpty() ? ffmpeg.dir().filePath(QStringLiteral("ffprobe")) : ffprobePath);
     if (!ffmpeg.isFile() || !ffmpeg.isExecutable() || !ffprobe.isFile() || !ffprobe.isExecutable())
-        return invalid({QStringLiteral("FFmpeg 和同目录 ffprobe 都必须是可执行文件。"), QStringLiteral("invalid_pair")});
+        return invalid({QCoreApplication::translate("FppUi", "FFmpeg 和同目录 ffprobe 都必须是可执行文件。"), QStringLiteral("invalid_pair")});
     QString version;
     for (const auto& tool : {std::pair {QStringLiteral("ffmpeg"), ffmpeg.absoluteFilePath()},
                              std::pair {QStringLiteral("ffprobe"), ffprobe.absoluteFilePath()}}) {
@@ -433,9 +433,9 @@ RuntimeToolPair validateRuntimeToolPair(const QString& ffmpegPath, const QString
         const auto line = QString::fromUtf8(process.output).section(QLatin1Char('\n'), 0, 0).trimmed();
         const QRegularExpression expression(QStringLiteral(R"(\A%1 version ([^\s]+)(?:\s|$))").arg(tool.first));
         const auto match = expression.match(line);
-        if (!match.hasMatch()) return invalid({QStringLiteral("所选文件没有返回有效的 %1 版本。" ).arg(tool.first), QStringLiteral("invalid_executable")});
+        if (!match.hasMatch()) return invalid({QCoreApplication::translate("FppUi", "所选文件没有返回有效的 %1 版本。").arg(tool.first), QStringLiteral("invalid_executable")});
         if (!version.isEmpty() && version != match.captured(1))
-            return invalid({QStringLiteral("FFmpeg 与 ffprobe 版本不匹配，请选择同一发行包中的工具。"), QStringLiteral("version_mismatch")});
+            return invalid({QCoreApplication::translate("FppUi", "FFmpeg 与 ffprobe 版本不匹配，请选择同一发行包中的工具。"), QStringLiteral("version_mismatch")});
         version = match.captured(1);
     }
     if (auto stop = interrupted(*context); stop.present()) return invalid(stop);
@@ -477,31 +477,31 @@ RuntimeInstallResult installManagedRuntime(const RuntimeInstallSource& source, s
     if (auto error = prepareRoot(true); error.present()) return failed(error);
     QLockFile operation(QDir(rootPath()).filePath(QStringLiteral(".install.lock")));
     operation.setStaleLockTime(0);
-    if (!operation.tryLock(0)) return failed({QStringLiteral("另一个安装或卸载操作正在进行。"), QStringLiteral("install_busy")});
+    if (!operation.tryLock(0)) return failed({QCoreApplication::translate("FppUi", "另一个安装或卸载操作正在进行。"), QStringLiteral("install_busy")});
     QTemporaryDir staging(QDir(rootPath()).filePath(QStringLiteral(".stage-XXXXXX")));
-    if (!staging.isValid()) return failed({QStringLiteral("无法创建安装暂存目录。"), QStringLiteral("invalid_directory")});
+    if (!staging.isValid()) return failed({QCoreApplication::translate("FppUi", "无法创建安装暂存目录。"), QStringLiteral("invalid_directory")});
     const auto archive = staging.filePath(QStringLiteral("package.tar"));
     if (auto error = download(source, archive, *context, progress); error.present()) return failed(error);
     const auto binaries = staging.filePath(QStringLiteral("tools"));
-    if (!QDir().mkdir(binaries)) return failed({QStringLiteral("无法创建工具暂存目录。"), QStringLiteral("invalid_directory")});
-    if (progress) progress(QStringLiteral("正在安全读取压缩包中的工具…"), 0, 0);
+    if (!QDir().mkdir(binaries)) return failed({QCoreApplication::translate("FppUi", "无法创建工具暂存目录。"), QStringLiteral("invalid_directory")});
+    if (progress) progress(QCoreApplication::translate("FppUi", "正在安全读取压缩包中的工具…"), 0, 0);
     if (auto error = extractPair(archive, binaries, *context); error.present()) return failed(error);
-    if (progress) progress(QStringLiteral("正在验证 FFmpeg / ffprobe 版本配对…"), 0, 0);
+    if (progress) progress(QCoreApplication::translate("FppUi", "正在验证 FFmpeg / ffprobe 版本配对…"), 0, 0);
     const auto validated = validateRuntimeToolPair(QDir(binaries).filePath(QStringLiteral("ffmpeg")), {}, context);
     if (!validated.valid()) return failed({validated.error, validated.errorCode});
     const auto generation = QStringLiteral("release-%1").arg(QUuid::createUuid().toString(QUuid::Id128));
     if (!atomicWrite(QDir(binaries).filePath(QLatin1String(releaseMarker)), ownership + generation.toUtf8()) ||
         !QDir().mkdir(QDir(binaries).filePath(QStringLiteral(".pins"))))
-        return failed({QStringLiteral("无法创建版本所有权标记。"), QStringLiteral("write_failed")});
+        return failed({QCoreApplication::translate("FppUi", "无法创建版本所有权标记。"), QStringLiteral("write_failed")});
     QLockFile state(QDir(rootPath()).filePath(QStringLiteral(".state.lock")));
     state.setStaleLockTime(0);
-    if (!state.tryLock(1000)) return failed({QStringLiteral("运行环境正在被另一进程修改，请重试。"), QStringLiteral("install_busy")});
+    if (!state.tryLock(1000)) return failed({QCoreApplication::translate("FppUi", "运行环境正在被另一进程修改，请重试。"), QStringLiteral("install_busy")});
     if (auto stop = interrupted(*context); stop.present()) return failed(stop);
     if (auto error = prepareRoot(false); error.present()) return failed(error);
     const auto previous = readManifest();
     if (previous.error.present()) return failed(previous.error);
     const auto finalPath = QDir(rootPath()).filePath(generation);
-    if (!QDir().rename(binaries, finalPath)) return failed({QStringLiteral("无法原子发布新的工具目录。"), QStringLiteral("write_failed")});
+    if (!QDir().rename(binaries, finalPath)) return failed({QCoreApplication::translate("FppUi", "无法原子发布新的工具目录。"), QStringLiteral("write_failed")});
     // No existing executable is overwritten. Only the small pointer file changes.
     const auto manifest = QJsonDocument(QJsonObject {{QStringLiteral("schema"), 1}, {QStringLiteral("generation"), generation},
         {QStringLiteral("version"), validated.version}}).toJson(QJsonDocument::Compact);
@@ -511,15 +511,15 @@ RuntimeInstallResult installManagedRuntime(const RuntimeInstallSource& source, s
     }
     if (!pinRelease(generation)) {
         (void)removeUnusedRelease(generation);
-        return failed({QStringLiteral("无法锁定工具生命周期，未切换现有版本。"), QStringLiteral("pin_failed")});
+        return failed({QCoreApplication::translate("FppUi", "无法锁定工具生命周期，未切换现有版本。"), QStringLiteral("pin_failed")});
     }
     if (!atomicWrite(QDir(rootPath()).filePath(QStringLiteral("current.json")), manifest)) {
         (void)removeUnusedRelease(generation);
-        return failed({QStringLiteral("无法原子更新托管清单，原有版本保持不变。"), QStringLiteral("write_failed")});
+        return failed({QCoreApplication::translate("FppUi", "无法原子更新托管清单，原有版本保持不变。"), QStringLiteral("write_failed")});
     }
     auto tools = releaseTools({generation, validated.version, {}});
     const auto retained = cleanRetired(generation);
-    if (progress) progress(QStringLiteral("应用自带 FFmpeg 安装完成。"), 1, 1);
+    if (progress) progress(QCoreApplication::translate("FppUi", "应用自带 FFmpeg 安装完成。"), 1, 1);
     return {std::move(tools), {}, {}, retained};
 }
 
@@ -530,15 +530,15 @@ RuntimeInstallResult uninstallManagedRuntime() {
     }
     QLockFile operation(QDir(rootPath()).filePath(QStringLiteral(".install.lock")));
     operation.setStaleLockTime(0);
-    if (!operation.tryLock(0)) return failed({QStringLiteral("安装正在进行，请先取消并等待结束。"), QStringLiteral("install_busy")});
+    if (!operation.tryLock(0)) return failed({QCoreApplication::translate("FppUi", "安装正在进行，请先取消并等待结束。"), QStringLiteral("install_busy")});
     QLockFile state(QDir(rootPath()).filePath(QStringLiteral(".state.lock")));
     state.setStaleLockTime(0);
-    if (!state.tryLock(1000)) return failed({QStringLiteral("运行环境正在被另一进程修改，请重试。"), QStringLiteral("install_busy")});
+    if (!state.tryLock(1000)) return failed({QCoreApplication::translate("FppUi", "运行环境正在被另一进程修改，请重试。"), QStringLiteral("install_busy")});
     const auto previous = readManifest();
     if (previous.error.present()) return failed(previous.error);
     if (!atomicWrite(QDir(rootPath()).filePath(QStringLiteral("current.json")),
         QJsonDocument(QJsonObject {{QStringLiteral("schema"), 1}, {QStringLiteral("generation"), QString()}}).toJson(QJsonDocument::Compact)))
-        return failed({QStringLiteral("无法撤销应用托管清单。"), QStringLiteral("write_failed")});
+        return failed({QCoreApplication::translate("FppUi", "无法撤销应用托管清单。"), QStringLiteral("write_failed")});
     return {{}, {}, {}, cleanRetired({})};
 }
 
