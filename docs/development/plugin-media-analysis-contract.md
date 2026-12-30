@@ -4,7 +4,7 @@
 
 第 1–8 节是 **reference**：字段、错误、限制与兼容性必须一致实现。第 9 节是 **explanation**：解释流程与理由。第 10–11 节冻结示例与验收分工。能力名、字段、默认值、错误和上限均已确定，没有待用户选择的产品分支。
 
-依据：[架构](../plugins/architecture.md)、[API](../plugins/api.md)、[安全边界](../plugins/security.md)、[ABI 头](../../plugin_sdk/include/ffmpegpp_plugin.h)、[请求 Schema](../../plugin_sdk/schema/request.schema.json)、[响应 Schema](../../plugin_sdk/schema/node-execute-response.schema.json)。实现定位：[PluginManager.invoke](../../ffmpegpp_gui/lib/plugins/plugin_manager.dart#L600)、[PluginInvocationBudget](../../ffmpegpp_gui/lib/plugins/plugin_permissions.dart#L12)、[媒体能力](../../ffmpegpp_gui/lib/plugins/plugin_execution.dart#L34)、[BackendClient](../../ffmpegpp_gui/lib/services/backend_client.dart#L260)、[AppState](../../ffmpegpp_gui/lib/providers/app_state.dart#L4860)、[任务 worker](../../server_cpp/src/dll_main.cpp#L330)、[原生媒体校验](../../server_cpp/src/plugin_ffmpeg.cpp#L569)。
+依据：[架构](../plugins/architecture.md)、[API](../plugins/api.md)、[安全边界](../plugins/security.md)、[ABI 头](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/qt-ui-port/plugin_sdk/include/ffmpegpp_plugin.h)、[请求 Schema](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/qt-ui-port/plugin_sdk/schema/request.schema.json)、[响应 Schema](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/qt-ui-port/plugin_sdk/schema/node-execute-response.schema.json)。实现定位：[PluginManager.invoke](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_manager.dart#L600)、[PluginInvocationBudget](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_permissions.dart#L12)、[媒体能力](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/plugins/plugin_execution.dart#L34)、[BackendClient](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/services/backend_client.dart#L260)、[AppState](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/providers/app_state.dart#L4860)、[任务 worker](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/qt-ui-port/server_cpp/src/dll_main.cpp#L330)、[原生媒体校验](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/qt-ui-port/server_cpp/src/plugin_ffmpeg.cpp#L569)。
 
 ## 1. 能力、版本与兼容性（reference）
 
@@ -282,7 +282,7 @@ AppState 取得 live 节点与当前输入，构造无路径 guest 请求，把�
 
 ### 10.1 SDK 交付面
 
-新增 include/ffmpegpp_media_analysis.h，依赖有界 JSON，不加 libc/WASI、动态分配、异常、RTTI 或 ABI。既有 [JSON](../../plugin_sdk/include/ffmpegpp_json.h) 与 [计划 helper](../../plugin_sdk/include/ffmpegpp_ffmpeg.h) 旧调用保持源兼容。
+新增 include/ffmpegpp_media_analysis.h，依赖有界 JSON，不加 libc/WASI、动态分配、异常、RTTI 或 ABI。既有 [JSON](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/qt-ui-port/plugin_sdk/include/ffmpegpp_json.h) 与 [计划 helper](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/qt-ui-port/plugin_sdk/include/ffmpegpp_ffmpeg.h) 旧调用保持源兼容。
 
 以下固定 API 至少交付（返回既有 FPP_JSON_OK 或负错误码；supports 返回 1/0；长度为 UTF-8 字节、不含便利 NUL）：
 
@@ -327,9 +327,9 @@ int fpp_media_analysis_response_init(const fpp_json_value *root,
 
 writer 生成完整两键续调信封，continuation 为仅 stage 的对象。stage 为 1..64 字节非空无控制符字符串，dual_mono 仅 int 0/1；先校验参数/容量，失败不 response_write。capabilities 结构保存 analyzer view 与 8 个整数上限；response 保存 ok、status、reason/error view、已验证 data view。view 借用调用方请求缓冲区，不得超过其生命周期。response_init 验 ID/analyzer/stream/状态/有限数值；ok=false 不读 result，不能误当零测量。
 
-新增 schema/media-analysis.schema.json，用 $defs 给 capability、request、hostResponse、各 analyzer 结果；[请求 Schema](../../plugin_sdk/schema/request.schema.json) 引用 capability/hostResponse；[响应 Schema](../../plugin_sdk/schema/node-execute-response.schema.json) 增加严格 continuation 分支，保留旧分支；[清单 Schema](../../plugin_sdk/schema/manifest.schema.json) 接受新能力。三个示例 builder 强制声明该必需能力。
+新增 schema/media-analysis.schema.json，用 $defs 给 capability、request、hostResponse、各 analyzer 结果；[请求 Schema](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/qt-ui-port/plugin_sdk/schema/request.schema.json) 引用 capability/hostResponse；[响应 Schema](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/qt-ui-port/plugin_sdk/schema/node-execute-response.schema.json) 增加严格 continuation 分支，保留旧分支；[清单 Schema](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/qt-ui-port/plugin_sdk/schema/manifest.schema.json) 接受新能力。三个示例 builder 强制声明该必需能力。
 
-SDK 源、Flutter 扁平资产索引/镜像、公开 Schema 按[同步工具](../../plugin_sdk/tools/sync_assets.py) 更新。新增公开名 plugin-media-analysis.schema.json；公开相对 $ref 按公开文件名重写，不能直接复制失效相对引用。实际应用导出 ZIP 恢复目录后必须可构建/自测三包，源目录构建不代替导出验收。
+SDK 源、Flutter 扁平资产索引/镜像、公开 Schema 按[同步工具](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/qt-ui-port/plugin_sdk/tools/sync_assets.py) 更新。新增公开名 plugin-media-analysis.schema.json；公开相对 $ref 按公开文件名重写，不能直接复制失效相对引用。实际应用导出 ZIP 恢复目录后必须可构建/自测三包，源目录构建不代替导出验收。
 
 ### 10.2 包、节点、参数、最终行为
 

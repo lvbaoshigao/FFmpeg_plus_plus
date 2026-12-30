@@ -1,99 +1,91 @@
-# 从源码构建：先准备什么
+# 从源码构建
 
-本章面向希望在本机运行或修改 FFmpeg++ 的开发者。完成准备后，选择与你的操作系统相符的平台教程，依次得到可运行的应用、检查原生后端，再准备实际处理媒体所需的 FFmpeg。
+本章的桌面命令适用于 `qt-ui-port` 分支。Qt 6 Widgets 界面使用 C++20，通过 C ABI 调用 C++17 后端，由仓库根 CMake 一起构建。
 
-本文以当前工作区的 **6.0.0-beta3+2** 为准。最低 SDK 约束是 **Dart `^3.13.0`、Flutter `>=3.47.0`**；发布工作流固定 **Flutter 3.50.0**，复现发布环境时优先使用这个版本及其随附的 Dart。最低版本约束与 CI 固定版本承担不同作用，不要只升级系统中单独安装的 Dart。
+| 分支 | 界面与构建范围 |
+| --- | --- |
+| `qt-ui-port` | Qt 桌面端，使用本章 Windows、Linux 和 macOS 教程 |
+| `main` | 维护中的 Flutter 版本，旧 Flutter 与 Android 脚本需在此分支核对 |
+| `mobile_UI` | 原生 Android 版本，按该分支的说明构建 |
 
-## 先理解要构建的三部分
+保留的 [Android 构建](./android.md)与[通知附录](./android-notifications.md)描述 main 的 Flutter 实现。Qt 分支没有 Flutter 应用目录，三个桌面工作流也不构建 Android。
 
-| 部分 | 如何得到 | 负责什么 |
-| --- | --- | --- |
-| Flutter 应用 | Flutter 按目标平台构建 | 界面、项目、配置、任务调度与平台集成 |
-| C++17 原生后端 | CMake 编译为 `ffmpegpp.dll`、`libffmpegpp.so` 或 `libffmpegpp.dylib` | 经 Dart FFI 提供媒体处理与插件宿主接口 |
-| FFmpeg 与 ffprobe | 桌面另外安装或随应用准备；Android 用交叉编译脚本生成 | 执行转码、分析媒体与生成预览 |
-
-原生后端主要通过子进程调用 FFmpeg 工具，普通桌面后端构建不要求先安装 FFmpeg 的 C/C++ 开发头文件。只有 FFmpeg 可执行文件而没有 FFmpeg++ 后端库，界面也不能完整工作。
-
-Linux 的 Flutter CMake 工程会一起构建和打包后端。Windows、macOS 先单独编译后端，再放入应用运行目录。Android 的 Gradle 工程打包预先生成的 arm64 原生文件；直接执行 Flutter APK 构建不会替你交叉编译这些文件。
-
-本章提供 Windows x64、Linux x64 / ARM64、macOS、Android arm64 的实际构建入口。仓库中存在其他 Flutter 平台目录，并不代表 Web 或 iOS 已有可交付的原生后端与发布流程；请按本章列出的平台选择目标。
-
-## 1. 获取完整仓库
-
-在准备存放源码的目录打开终端：
+## 获取源码与工具链
 
 ```sh
-git clone https://github.com/lvbaoshigao/FFmpeg_plus_plus.git
+git clone --branch qt-ui-port https://github.com/lvbaoshigao/FFmpeg_plus_plus.git
 cd FFmpeg_plus_plus
 git status --short
-```
-
-正常新克隆的工作区应没有修改。后文除非明确写出 `cd ffmpegpp_gui`，都从这个仓库根目录开始。Windows 教程使用 PowerShell，其他教程使用 Bash。
-
-当前仓库没有默认的 Git 子模块初始化要求。Flutter 的若干包已随仓库放在 GUI 的 `third_party` 目录，并通过本地 path 依赖引用；要保留完整仓库结构，不能仅下载界面的 `lib` 目录。首次解析的其他 pub 包、WAMR 源码和 Android 工具源码仍可能需要联网或事先准备缓存。
-
-## 2. 检查基础工具
-
-安装 Git 和 Flutter SDK，将 Flutter 的 `bin` 目录加入 PATH，然后检查：
-
-```sh
-flutter --version
-flutter doctor -v
 cmake --version
+ninja --version
+qmake -query QT_VERSION
+python3 --version
 ```
 
-确认 Flutter 输出包含满足约束的 Dart，CMake 至少为 **3.20**。后端同时编译 C 和 C++，需要 C 编译器及支持 **C++17** 的 C++ 编译器。各平台还需要以下工具：
+以下命令默认从仓库根目录执行。每种桌面目标都在对应操作系统和架构上构建。
 
-| 构建目标 | 宿主与工具要求 |
-| --- | --- |
-| Windows x64 | Windows、Visual Studio 的“使用 C++ 的桌面开发”组件、MSVC x64、Windows SDK、CMake；本文使用 PowerShell 7，默认后端生成器为 NMake |
-| Linux x64 / ARM64 | 对应架构的 Linux、Clang / GCC、CMake、Ninja、pkg-config、GTK3 与桌面插件依赖、Python 3；可选 deb 打包需要 dpkg-deb |
-| macOS | macOS、完整 Xcode 及命令行工具、CMake；插件由当前工程的 Swift Package Manager 集成 |
-| Android arm64 | Linux x86_64、Flutter、Android SDK 与命令行工具、两个指定版本的 NDK、JDK、Python 3、Make、CMake、pkg-config 及解包下载工具 |
+准备 CMake 3.21+、Ninja、支持 C++20 的编译器、Qt 6.8+ 和 zlib 开发包。当前工作流固定 Qt 6.8.2，依赖 Core、Gui、Widgets、Svg、Concurrent 和 Network，本地测试还需 Test。Linux 另需 Qt DBus、OpenSSL、OpenGL 和 XKB 开发依赖。
 
-Ninja 是 Linux Flutter 构建工具链的一部分；Windows 后端默认使用 NMake，Android 原生依赖脚本使用 Make。它们不是可以随意互换的同一个工具。各平台需要安装的具体包见对应教程。
+Python 3 用于部署与打包辅助脚本。完整测试还需要 Node.js、支持 wasm32 的 Clang、wasm-ld，以及 FFmpeg 和 ffprobe。Windows 使用 MSVC x64 和 Windows SDK，macOS 使用 Xcode 命令行工具及 Homebrew LLVM。自定义 Qt 安装可通过 CMAKE_PREFIX_PATH 指定，部署工具应来自同一套 SDK。
 
-先修复 `flutter doctor -v` 中与你的目标平台相关的问题；例如只做 Linux 桌面开发时，不必为了 Android 警告先配置 NDK。
+## 构建与本地验收
 
-## 3. 解析 Flutter 依赖
+桌面脚本默认构建 Release，启用后端与 WASM 解释器，以最多两个进程编译，执行全部 CTest，再安装和检查产物。
 
 ```sh
-cd ffmpegpp_gui
-flutter pub get
-cd ..
+FFMPEGPP_DESKTOP_STAGE="$PWD/artifacts/qt-stage" bash build/build_desktop.sh
 ```
 
-命令成功后会生成包配置，供 Flutter 与 Android 补丁脚本使用。后续手动构建命令使用 `--no-pub`，表示复用这次成功解析的依赖；修改依赖约束后要重新运行 `flutter pub get`。平台一键脚本自身也会先解析依赖，无需每次重复执行上述步骤。
+| 环境变量 | 用途 |
+| --- | --- |
+| FFMPEGPP_BUILD_TYPE | 默认 Release，可显式设为 Debug |
+| FFMPEGPP_DESKTOP_PLUGINS | 默认 ON，可设 OFF 验证关闭解释器的构建 |
+| FFMPEGPP_DESKTOP_TESTS | 本地默认 ON，OFF 时不构建测试程序或运行执行测试 |
+| FFMPEGPP_DESKTOP_BUILD_DIR | 独立的 CMake 构建目录，默认位于 .qt-build |
+| FFMPEGPP_DESKTOP_STAGE | 安装前缀，示例使用 artifacts/qt-stage |
+| FFMPEGPP_DESKTOP_EVIDENCE | 测试截图、图文档及体积报告目录 |
+| FFMPEGPP_LINUX_ABI_BASELINE | 本地默认 host，CI x64 使用 22.04，ARM64 使用 24.04 |
+
+根 CMake 的 FFMPEGPP_BUILD_BACKEND 和 FFMPEGPP_ENABLE_PLUGINS 默认关闭。完整开发环境应显式开启，或使用桌面脚本。
+
+```sh
+cmake -S . -B .qt-build/debug -G Ninja \
+  -DCMAKE_BUILD_TYPE=Debug -DFFMPEGPP_BUILD_BACKEND=ON \
+  -DFFMPEGPP_ENABLE_PLUGINS=ON -DBUILD_TESTING=ON
+cmake --build .qt-build/debug --parallel 2
+ctest --test-dir .qt-build/debug --output-on-failure --no-tests=error
+```
+
+保持完整 staging 相对路径。后端、Qt 平台插件和 TLS 后端都属于运行环境。具体依赖、启动和打包命令见 [Windows](./windows.md)、[Linux](./linux.md)、[macOS](./macos.md)。
 
 ## WASM 插件宿主是否需要额外安装
 
-标准后端默认开启 `FFMPEGPP_ENABLE_PLUGINS=ON`，把 **WAMR 2.4.6** 的解释器静态编入 FFmpeg++ 后端库。第一次 CMake 配置会下载固定提交的源码并校验 SHA-256，随后在私有构建目录应用仓库要求的补丁。运行应用不需要另装 `iwasm`，也没有需要另外打包的 WAMR 动态库。
+开启 FFMPEGPP_ENABLE_PLUGINS 后，CMake 将固定版本 WAMR 2.4.6 解释器静态编入后端。首次配置会下载固定提交并校验 SHA-256，补丁应用在私有构建目录。运行应用无需另装 iwasm。
 
-构建插件宿主本身使用 C/C++ 工具链，不要求先安装 WASI SDK。只有要把自己的插件编译为 WASM 时，才需要按[插件 SDK 教程](../plugins/sdk.md)准备相应工具。
+离线源码可通过 `-DFFMPEGPP_WAMR_SOURCE_DIR=/absolute/path/to/wasm-micro-runtime` 指定，内容须符合固定提交和补丁要求。普通宿主不要求 WASI SDK，插件开发工具见[插件 SDK](../plugins/sdk.md)。
 
-直接配置 CMake 后端时可用：
+Qt 提供部分声明式操作与可视化裁切编辑器。通用 WASM 节点可编辑和保存，尚未接通 Qt 队列执行。后端编入解释器不会改变此范围，详见[插件能力](../plugins/api.md)。
 
-| CMake 参数 | 用途与限制 |
+## Actions 与缓存
+
+三个桌面工作流都由 workflow_dispatch 手动触发，请选择 qt-ui-port 分支。
+
+| 工作流 | 构建与产物 |
 | --- | --- |
-| `-DFFMPEGPP_ENABLE_PLUGINS=ON` | 标准构建，保留 WASM 节点执行能力，默认开启 |
-| `-DFFMPEGPP_WAMR_SOURCE_DIR=/absolute/path/to/wasm-micro-runtime` | 使用预先准备的离线源码；必须与运行时配置固定的提交及补丁片段匹配，不能随意换版本 |
-| `-DFFMPEGPP_ENABLE_PLUGINS=OFF` | 仅适合明确不需要 WASM 的专项后端构建；不能执行 WASM 节点，当前 APK 脚本会拒绝这种后端 |
+| Desktop Build (Manual) | 选择源码 ref 和桌面目标，构建 Release，上传 EXE、DEB 或 DMG，保留 7 天 |
+| Build & Release | 校验 qt-版本号标签与提交，构建四种目标的 Release 安装包，保留 14 天，并创建草稿发布 |
+| Quality Gate | 在 Ubuntu 22.04、24.04 上分别启用和关闭插件进行 Debug 构建与完整回归，仅上传测试日志 |
 
-这些是传给**实际后端 CMake 配置命令**的参数，不是任意 Flutter 命令都支持的选项。Android 原生脚本显式开启插件宿主；界面的实验功能开关也不能替后端补装运行时。
+两个安装包工作流设置 FFMPEGPP_DESKTOP_TESTS=OFF，不编译测试程序，不执行 CTest、媒体测试或应用启动检查。仅上传安装器。结构、依赖与必要运行文件检查仍会执行，跨平台运行验收需单独完成。
 
-## 选择平台并验证结果
+三个工作流共享 sccache 0.23.0。系统、架构、Runner 镜像、Qt、编译器、构建配置和插件开关组成兼容系列。快照使用实际检出的 HEAD，手动源码 ref 也据此识别。新提交先恢复同系列的最近快照，再按源码和编译参数决定对象能否复用。
 
-| 目标 | 接下来执行 | 成功后的主要产物 |
-| --- | --- | --- |
-| Windows | [Windows 构建](./windows.md) | 包含 EXE、DLL 和 data 的完整 Release 目录 |
-| Linux | [Linux 构建](./linux.md) | 带 lib、data、启动器和图标的完整 bundle |
-| macOS | [macOS 构建](./macos.md) | 内含后端库的完整 .app |
-| Android | [Android 构建](./android.md) | 内置三个 arm64 原生文件的 APK |
+runner 临时目录中的对象缓存上限为 512 MiB，整个构建树与安装包不进入该缓存。工具安装、缓存恢复或服务连接失败时回退到正常编译。手动构建旧版本缺少缓存动作时跳过该步骤。最终链接、部署和压缩仍会执行，日志与摘要提供命中率统计。
 
-仓库的 `bash build/build_all.sh desktop|android|all` 只是组合入口：`desktop` 构建当前宿主桌面端，`android` 仅运行 APK 打包脚本，`all` 依次做这两件事。**它不会在首次构建时自动生成 Android FFmpeg，也不会在一台机器上交叉编译所有桌面平台。** 初次 Android 构建先按教程运行原生编译。
+Windows FFmpeg 使用独立的源码和运行库缓存，Qt SDK 也单独缓存。更改界面无需重编未变化的媒体工具。
 
-应用能够启动后，还要确认后端连接、FFmpeg / ffprobe 可用，再用短素材完成一次探测和处理。[产物与构建排障](./troubleshooting.md)说明这些检查各自能证明什么。桌面常规开发命令在各平台页，其他代码检查入口见[开发指南](../development/index.md)。
+## 清理与问题记录
 
-## 源码依据
+仓库 build 目录包含构建脚本。清理前确认具体的 .qt-build 子目录或 staging 目录。更换生成器、架构或工具链时使用新的独立构建目录。
 
-版本和依赖见 [GUI pubspec](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/pubspec.yaml)；后端要求见 [后端 CMake](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/server_cpp/CMakeLists.txt)和 [WAMR 配置](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/server_cpp/runtime/CMakeLists.txt)。组合行为见[统一入口](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/build/build_all.sh)与[桌面脚本](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/build/build_desktop.sh)，发布工具链见[发布工作流](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/.github/workflows/build-release.yml)。
+报告问题时附上系统、架构、源码提交、Qt 和编译器版本、执行命令与首个具体错误，隐藏令牌与代理凭据。继续参阅[构建排障](./troubleshooting.md)。

@@ -1,6 +1,8 @@
 # 构建 Android APK
 
-Android 使用与桌面不同的构建链：先在 **Linux x86_64 宿主**交叉编译 FFmpeg、ffprobe 与 C++ 后端，再让 Flutter / Gradle 将它们装入 APK。本教程从[完整仓库和 Flutter 准备](./index.md)之后开始，所有命令从仓库根目录执行。
+> 本页保留 main 分支的 Flutter Android 构建流程。请在 main 检出中核对并执行，文中的版本与路径不适用于当前 Qt 分支。原生 Android 版本位于 mobile_UI，按该分支的说明构建。
+
+Android 使用与桌面不同的构建链：先在 **Linux x86_64 宿主**交叉编译 FFmpeg、ffprobe 与 C++ 后端，再让 Flutter / Gradle 将它们装入 APK。本教程需使用 main 分支的完整 Flutter 工程和对应 SDK，所有命令从该分支的仓库根目录执行。
 
 当前配置只支持 **arm64-v8a**，最低系统为 **Android API 26（Android 8.0）**。当前原生脚本硬编码 NDK 的 `prebuilt/linux-x86_64` 路径，不能直接当成 macOS 或 Windows 原生命令使用。只安装 x86_64 模拟器不能验证这份 arm64 包。
 

@@ -72,6 +72,7 @@
 #include <QToolButton>
 #include <QTemporaryDir>
 #include <QThreadPool>
+#include <QTextDocument>
 #include <QtTest>
 #include <QtTest/qtestwheel.h>
 #include <algorithm>
@@ -536,6 +537,130 @@ private slots:
         QVERIFY(window->property("ffmpegpp.widened").toBool());
         QTest::qWait(10);
         QCOMPARE(window->size(), QSize(600, 360));
+    }
+    void auxiliaryWindowsHaveStableLifecycle_data() {
+        QTest::addColumn<QString>("kind");
+        for (const auto& kind : {"dialog", "late-layout", "fixed-layout", "fixed-width", "message", "message-long", "message-url", "input", "file"})
+            QTest::newRow(kind) << QString::fromLatin1(kind);
+    }
+    void auxiliaryWindowsHaveStableLifecycle() {
+        QFETCH(QString, kind);
+        std::unique_ptr<QDialog> window;
+        if (kind.startsWith("message")) {
+            const auto text = kind == "message-long"
+                ? QStringLiteral("保留源文件与处理结果，只移除选中的队列记录。").repeated(16)
+                : kind == "message-url"
+                ? QStringLiteral("https://example.invalid/") + QString(900, QLatin1Char('x'))
+                : QStringLiteral("保留源文件与处理结果。");
+            auto* message = new QMessageBox(QMessageBox::Question, QStringLiteral("删除任务？"), text,
+                                           QMessageBox::Yes | QMessageBox::Cancel);
+            message->setDetailedText(QStringLiteral("仅移除队列记录。"));
+            window.reset(message);
+        } else if (kind == "input") {
+            auto* input = new QInputDialog;
+            input->setLabelText(QStringLiteral("配置名称"));
+            window.reset(input);
+        } else if (kind == "file") {
+            auto* file = new QFileDialog;
+            file->setOption(QFileDialog::DontUseNativeDialog);
+            window.reset(file);
+        } else {
+            window = std::make_unique<QDialog>();
+            if (kind == "late-layout") window->ensurePolished();
+            auto* layout = new QVBoxLayout(window.get());
+            layout->addWidget(new QLabel(QStringLiteral("窗口内容"), window.get()));
+            layout->addWidget(new QDialogButtonBox(QDialogButtonBox::Close, window.get()));
+            if (kind == "fixed-layout") layout->setSizeConstraint(QLayout::SetFixedSize);
+            else window->resize(420, 240);
+            if (kind == "fixed-width") window->setFixedWidth(420);
+        }
+        struct Lifecycle final : QObject {
+            QWidget* target = nullptr;
+            int shows = 0, hides = 0, resizes = 0, paints = 0, layoutRequests = 0, resizesAfterPaint = 0;
+            QSize firstPaintSize;
+            bool eventFilter(QObject* watched, QEvent* event) override {
+                if (watched != target) return false;
+                switch (event->type()) {
+                case QEvent::Show: ++shows; break;
+                case QEvent::Hide: ++hides; break;
+                case QEvent::Resize:
+                    ++resizes;
+                    if (!firstPaintSize.isEmpty()) ++resizesAfterPaint;
+                    break;
+                case QEvent::Paint:
+                    ++paints;
+                    if (firstPaintSize.isEmpty()) firstPaintSize = target->size();
+                    break;
+                case QEvent::LayoutRequest: ++layoutRequests; break;
+                default: break;
+                }
+                return false;
+            }
+        } lifecycle;
+        lifecycle.target = window.get();
+        qApp->installEventFilter(&lifecycle);
+        window->show();
+        QTest::qWait(250);
+        qInfo() << kind << "shows" << lifecycle.shows << "hides" << lifecycle.hides
+                << "resizes" << lifecycle.resizes << "paints" << lifecycle.paints
+                << "layouts" << lifecycle.layoutRequests;
+        QCOMPARE(lifecycle.shows, 1);
+        QCOMPARE(lifecycle.hides, 0);
+        const auto stableSize = window->size();
+        if (kind == "message-url") {
+            auto* body = window->findChild<QLabel*>(QStringLiteral("qt_msgbox_label"));
+            QVERIFY(body);
+            const auto documents = body->findChildren<QTextDocument*>();
+            QVERIFY(!documents.isEmpty());
+            for (auto* document : documents) {
+                QVERIFY(document->size().width() <= body->width() + 1);
+                QVERIFY(document->size().height() <= body->height() + 1);
+            }
+        }
+        const int original = window->property("ffmpegpp.originalWidth").toInt();
+        QVERIFY(original > 0);
+        const int requested = qMin(qRound(original * 1.5), window->screen()->availableGeometry().width() - 32);
+        if (qobject_cast<QMessageBox*>(window.get())) {
+            // Long text can meet QMessageBox's own screen-dependent cap.
+            QVERIFY(stableSize.width() >= qMin(original, requested));
+            QVERIFY(stableSize.width() <= qMax(requested, qMin(original, window->screen()->availableGeometry().width())));
+            QVERIFY(window->screen()->availableGeometry().contains(window->geometry()));
+        } else QCOMPARE(stableSize.width(), requested);
+        QCOMPARE(lifecycle.firstPaintSize, stableSize);
+        QCOMPARE(lifecycle.resizesAfterPaint, 0);
+        lifecycle.resizes = lifecycle.paints = lifecycle.layoutRequests = 0;
+        QTest::qWait(250);
+        QCOMPARE(window->size(), stableSize);
+        QCOMPARE(lifecycle.resizes, 0);
+        QCOMPARE(lifecycle.layoutRequests, 0);
+        QVERIFY(lifecycle.paints <= 1);
+        if (auto* message = qobject_cast<QMessageBox*>(window.get())) {
+            QAbstractButton* details = nullptr;
+            for (auto* button : message->buttons())
+                if (message->buttonRole(button) == QMessageBox::ActionRole) { details = button; break; }
+            QVERIFY(details);
+            for (int cycle = 0; cycle < 4; ++cycle) {
+                details->click();
+                QTest::qWait(50);
+                QCOMPARE(window->width(), stableSize.width());
+                QCOMPARE(window->height() > stableSize.height(), cycle % 2 == 0);
+                lifecycle.resizes = lifecycle.layoutRequests = lifecycle.paints = 0;
+                QTest::qWait(100);
+                QCOMPARE(lifecycle.resizes, 0);
+                QCOMPARE(lifecycle.layoutRequests, 0);
+                QCOMPARE(lifecycle.paints, 0);
+            }
+        }
+        window->hide();
+        lifecycle.shows = lifecycle.hides = 0;
+        window->show();
+        QTest::qWait(100);
+        QCOMPARE(lifecycle.shows, 1);
+        QCOMPARE(lifecycle.hides, 0);
+        QCOMPARE(window->size(), stableSize);
+        if (qobject_cast<QMessageBox*>(window.get()))
+            QCOMPARE(window->findChildren<QWidget*>(QStringLiteral("dialog_width_constraint"), Qt::FindDirectChildrenOnly).size(), 1);
+        capture(*window, "stable-" + kind);
     }
     void settingsSwitchingKeepsAnimationBounded() {
         MainWindow window;

@@ -1,5 +1,7 @@
 # 插件宿主 API v1 参考
 
+> 本页保留 Flutter `main` 宿主与共享 SDK 的历史参考。Qt `qt-ui-port` 的安装入口、声明式宿主节点与执行边界以 [Qt 插件系统](./index.md) 和 [Qt 能力与开发](./qt-capabilities.md) 为准。Qt 通用 WASM 队列执行、宿主 I/O 与媒体分析续调尚未接通，不能按下文 Flutter 执行步骤推断可用。
+
 本页按当前工作区 **6.0.0-beta3+2** 的 Flutter 宿主、原生 Wasm 执行器及 SDK 实现整理。插件系统在 6.0.0 beta 开发阶段引入；此页不把开发中的 beta3 当作已发布版本。操作教程见[第一个节点](./getting-started.md)，数据包步骤见[贡献教程](./contributions.md)。
 
 ## 插件接口与软件其他接口的分层
@@ -430,7 +432,7 @@ api.example.org 是文档占位地址，不承诺存在服务。http.get 不能�
 
 ## 受限媒体分析续调
 
-本节是 media_analysis.v1 / media.analyze 的 reference。完整闭合结构见 [SDK Schema](../../plugin_sdk/schema/media-analysis.schema.json)与[公开 Schema](/schemas/plugin-media-analysis.schema.json)；开发步骤见[分析后生成计划](./development.md#先分析当前输入再生成计划)。format_version、api_version 继续为 1，不增加 Wasm import/export，也不增加第六个 operation。使用包声明 required_capabilities=["media_analysis.v1"]，app_version 使用 >=6.0.0-beta3 <7.0.0；旧包无需修改。
+本节是 media_analysis.v1 / media.analyze 的 reference。完整闭合结构见 [SDK Schema](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/qt-ui-port/plugin_sdk/schema/media-analysis.schema.json)与[公开 Schema](/schemas/plugin-media-analysis.schema.json)；开发步骤见[分析后生成计划](./development.md#先分析当前输入再生成计划)。format_version、api_version 继续为 1，不增加 Wasm import/export，也不增加第六个 operation。使用包声明 required_capabilities=["media_analysis.v1"]，app_version 使用 >=6.0.0-beta3 <7.0.0；旧包无需修改。
 
 ### 动态分析能力
 
@@ -519,7 +521,7 @@ crop 的 N 个取样时刻为 D*(i+0.5)/N。每点 seek 后取第一帧，最多
 
 宿主取单次限制与剩余累计限制的最小值，不足 1 ms 不派发。分析区段独立于旧 time_ms，guest、一般续调和三个 I/O 仍累计原预算；新实例、ID、暂停/恢复或分析内重试不重置账本。最终媒体任务仍受600秒/512 MiB输出/256 MiB已知缓冲准入限制。细节见[安全 reference](./security.md#媒体分析绑定与累计预算)。
 
-[ffmpegpp_media_analysis.h](../../plugin_sdk/include/ffmpegpp_media_analysis.h)提供以下 freestanding C/C++ API，不使用 libc/WASI、动态分配或新 ABI：
+[ffmpegpp_media_analysis.h](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/qt-ui-port/plugin_sdk/include/ffmpegpp_media_analysis.h)提供以下 freestanding C/C++ API，不使用 libc/WASI、动态分配或新 ABI：
 
 | API | 成功结果与使用 |
 | --- | --- |
@@ -539,11 +541,13 @@ crop 的 N 个取样时刻为 D*(i+0.5)/N。每点 seek 后取第一帧，最多
 
 ### 主题预设
 
-Qt 桌面端统一使用[莫奈配色](./contributions.md#qt-莫奈配色)，跨端预设 ID 沿用 `material`。它支持下表中的 `theme_preset`（仅 `material`）、`theme_color`、`theme_color2`、`use_theme_color`、`dark_mode` 和 `canvas_bg`。若使用其他主题字段、壁纸或 Qt 未实现的数据贡献，桌面端会拒绝整个包。普通配色无需声明额外能力。
+Qt 桌面端统一使用[莫奈配色](./contributions.md#qt-莫奈配色)，跨端预设 ID 沿用 `material`。Qt 接受双种子色、明暗与纯黑模式、语义颜色、圆角、字体、动画开关和画布背景，完整字段见 [Qt 主题与语言](./qt-capabilities.md#主题与语言)。壁纸、任意样式表、移动材质参数及未接入的数据贡献会被拒绝。普通配色无需声明额外能力。
 
 Qt 只更新声明的设置。只改明暗或画布时，已保存的颜色和开关保持不变。`theme_color` 会自动启用自定义配色，除非同时声明 `use_theme_color: false`。关闭开关会保留颜色，以便之后重新启用。`theme_color2` 控制首页配置卡片的强调色，在 Android 上用作渐变终点。设为 `null` 只会清除次色。预览与应用使用同一套明度计算，窗口、面板、按钮和焦点会从种子色生成不同色阶。桌面端使用 CIELAB 计算色阶，与 Android 系统色板可能略有不同。
 
 在 Qt 中，`canvas_bg: global` 会在应用时将画布背景设为本次选择的界面模式。之后更改界面模式不会联动画布。「恢复默认配色」会清除保存的种子色，恢复启动时读取的系统强调色，保留明暗模式和画布背景。
+
+以下结构、扩展字段表和壁纸说明保留 Flutter `main` 与共享 SDK 的协议范围。Qt 应先按上方链接核对所接受的字段。
 
 manifest.themes 的每个对象只接受 kind、schema_version、id、name、values、wallpaper：kind=ffmpegpp.theme，schema_version=1。id 为至多 128 字符稳定标识，匹配 ^[A-Za-z0-9][A-Za-z0-9._:-]*$；name 为至多 128 字符非空字符串或 1–32 项 locale 名称映射，禁止控制符。名称按完整 locale、父标签、en、首项回退。
 

@@ -1,134 +1,74 @@
 # 在 Windows 上构建
 
-本教程在 **Windows x64** 上生成可运行的桌面目录，再说明开发调试与安装器的区别。先完成[获取仓库和 SDK 准备](./index.md)，以下命令从仓库根目录、在 PowerShell 7 中执行。
+本页适用于 qt-ui-port，在 Windows x64 原生宿主上构建。Qt 界面与 C++ 后端由根 CMake 一起配置，先完成[通用工具链准备](./index.md)。
 
-## 1. 准备 Windows 工具链
+## 准备工具链
 
-安装 Flutter，推荐与 CI 相同的 **3.50.0**。安装 Visual Studio，并选中“使用 C++ 的桌面开发”、MSVC x64 编译工具和 Windows SDK。CMake 至少为 3.20；仓库后端默认生成器是 **NMake Makefiles**，由 MSVC 环境提供 NMake。VS Code 编辑器本身不能替代这些组件。
+安装 Visual Studio 的“使用 C++ 的桌面开发”、MSVC x64 和 Windows SDK，以及 CMake 3.21+、Ninja、Python 3、Node.js、Git Bash 和 Qt 6.8+。当前工作流固定 Qt 6.8.2 的 win64_msvc2022_64。不要混用 MinGW 版 Qt 与 MSVC 后端。
+
+完整本地测试需要 LLVM 的 clang.exe 与 wasm-ld.exe，以及 FFmpeg、ffprobe。工作流使用 vcpkg 的 zlib:x64-windows-static-md，应用保持 MSVC 动态运行库。以下示例假设 vcpkg 位于 C:/vcpkg，请按实际安装修改。
+
+在 PowerShell 中运行 MSVC 初始化脚本，保持同一终端继续构建。脚本校验 x64 编译器与 Windows SDK，并只导出构建需要的环境。
 
 ```powershell
-flutter --version
-flutter doctor -v
+& ./build/windows/setup_msvc.ps1
+& C:/vcpkg/vcpkg.exe install zlib:x64-windows-static-md
+if ($LASTEXITCODE -ne 0) { throw 'zlib 安装失败' }
+qmake -query QT_VERSION
 cmake --version
-pwsh --version
 ```
 
-后端脚本会通过 Visual Studio Installer 的 `vswhere` 选择 C++ 工具链、加载 `vcvars64.bat`，不要求你手工猜测编译器安装路径。首次开启 WASM 插件宿主的 CMake 配置还会获取固定版本的 WAMR 源码；离线准备见[构建前准备](./index.md#wasm-插件宿主是否需要额外安装)。
+将 Qt、LLVM、Python 和 Ninja 放入 PATH。插件测试通过 CLANG 指定 WASM 工具，普通 C++ 编译由 MSVC 完成。
 
-## 2. 编译 C++ 后端
+## 构建与启动
 
-```powershell
-pwsh -NoProfile -File ./build/windows/build_backend.ps1
-if ($LASTEXITCODE -ne 0) { throw "后端构建失败" }
-Test-Path ./server_cpp/build_win/ffmpegpp.dll
-```
-
-最后一条应输出 `True`。默认配置是 Release，输出为 `server_cpp/build_win/ffmpegpp.dll`。脚本会核对编译器、SDK、生成器、源码位置的缓存指纹；工具链发生变化时，只清理它识别出的后端构建目录。配置失败会立即停止，不要继续拿旧 DLL 打包。
-
-需要传递 CMake 参数时，在当前 PowerShell 中调用脚本，例如预先准备了对应版本的 WAMR 源码：
+以下在同一个 PowerShell 终端调用 Git Bash，明确设置安装目录。
 
 ```powershell
-& ./build/windows/build_backend.ps1 -CMakeArguments @(
-    '-DFFMPEGPP_WAMR_SOURCE_DIR=C:/deps/wasm-micro-runtime'
+$GitBash = 'C:/Program Files/Git/bin/bash.exe'
+$env:FFMPEGPP_DESKTOP_STAGE = Join-Path $PWD 'artifacts/qt-stage'
+$CMakeArguments = @(
+    '-DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake'
+    '-DVCPKG_TARGET_TRIPLET=x64-windows-static-md'
 )
+& $GitBash build/build_desktop.sh windows @CMakeArguments
+if ($LASTEXITCODE -ne 0) { throw 'Qt 桌面构建失败' }
+& ./artifacts/qt-stage/bin/ffmpegpp_qt.exe
 ```
 
-这里的路径需要替换为真实离线源码目录。常用脚本参数如下：
+脚本默认 Release、插件开启并运行完整 CTest，随后执行 windeployqt。最终目录包含 bin/ffmpegpp_qt.exe、后端 DLL、Qt DLL、platforms 与 TLS 插件。Schannel TLS 后端使用 Windows 系统证书库。
 
-| 参数 | 默认值与用途 |
-| --- | --- |
-| `-BuildDir` | `server_cpp/build_win`；自定义时应是后端源码下的独立构建目录 |
-| `-Configuration` | `Release` |
-| `-Generator` | `NMake Makefiles`；改变生成器会影响缓存与产物位置 |
-| `-Parallel` | `0` 表示不另传 CMake 的并行选项 |
-| `-CMakeArguments` | 传给配置阶段的字符串数组；标准插件宿主默认已开启 |
+保持完整 staging 相对路径，单独复制 EXE 无法保留全部依赖。
 
-后文所有复制命令均按默认目录和生成器编写；调整参数后要对应修改路径。
+## Windows 随包 FFmpeg
 
-## 3. 构建界面并组装运行目录
+Qt 安装包工作流通过 MSYS2 UCRT64 从固定源码归档编译 FFmpeg 8.0.2，包含 H.264、HEVC、MP3、Opus 与 AAC 编码。源码下载和运行库分别缓存，运行库缓存键包含构建脚本、验收脚本与完整工具链包版本。命中后仍校验文件摘要。
+
+体积控制采用共享 FFmpeg DLL、体积优化与符号剥离，不打包 ffplay、开发头文件、导入库或中间对象。媒体运行库有 180 MiB 体积门限，源码与许可单独统计并随安装包保留。
+
+本地需要相同随包媒体工具时，在已安装工作流所列编译依赖的 MSYS2 UCRT64 终端，从仓库根执行。
+
+```sh
+export FFMPEGPP_MEDIA_CACHE="$PWD/artifacts/windows-media-cache"
+bash build/windows/build_ffmpeg.sh
+```
+
+回到构建应用的 PowerShell 终端，设置 FFMPEGPP_BUNDLED_MEDIA 指向该缓存的 runtime 子目录，再运行桌面脚本。脚本会复制工具、DLL、源码和许可。普通本地构建也可以通过 PATH 或应用设置使用已有 FFmpeg，需同时提供 ffmpeg 与 ffprobe。
+
+## 制作安装器
+
+先完成部署和本地验收，再安装 Inno Setup 6。安装器递归收集 SourceRoot 指定的 staging，保留 Qt 与媒体工具的子目录。
 
 ```powershell
-Push-Location ./ffmpegpp_gui
-try {
-    flutter pub get
-    if ($LASTEXITCODE -ne 0) { throw "依赖解析失败" }
-    flutter build windows --release --no-pub
-    if ($LASTEXITCODE -ne 0) { throw "Windows GUI 构建失败" }
-} finally {
-    Pop-Location
-}
-
-$Release = './ffmpegpp_gui/build/windows/x64/runner/Release'
-Copy-Item ./server_cpp/build_win/ffmpegpp.dll "$Release/ffmpegpp.dll" -Force
-Get-Item "$Release/ffmpegpp_gui.exe", "$Release/ffmpegpp.dll"
-& "$Release/ffmpegpp_gui.exe"
-```
-
-最后的文件信息应显示刚构建的文件，应用应能连接后端。完整运行目录为：
-
-```text
-ffmpegpp_gui/build/windows/x64/runner/Release/
-  ffmpegpp_gui.exe
-  ffmpegpp.dll
-  flutter_windows.dll
-  其他原生插件 DLL
-  data/
-```
-
-分发时保留目录中的全部文件和子目录。界面程序会在自身附近查找后端；不能只复制 EXE，也不能只把 DLL 留在源码的后端构建目录。
-
-## 4. 准备 FFmpeg 与 ffprobe
-
-桌面构建脚本不编译或下载这两个工具。可用应用的安装助手准备，或先在系统 PATH 上提供适合 Windows x64 的版本：
-
-```powershell
-ffmpeg -version
-ffprobe -version
-```
-
-若分发可移植目录，也可把 `ffmpeg.exe`、`ffprobe.exe` 放在主程序旁，应用会在没有有效自定义路径时检测它们。使用依赖其他 DLL 的 FFmpeg 发行包时，也要携带其依赖。用随包路径直接执行 `-version`，能避免误测到 PATH 上另一份工具。
-
-**当前 Inno Setup 文件清单不会收录额外的 ffmpeg.exe / ffprobe.exe。** 把工具放进 Release 目录可用于可移植运行，但不表示现有安装器会将它们装入用户机器。按仓库当前安装器打包时，仍需由安装后的应用助手、系统 PATH 或用户配置提供工具。
-
-## 开发运行与后端更新
-
-首次调试也要先创建 Debug 目录并复制后端。从仓库根目录执行：
-
-```powershell
-Push-Location ./ffmpegpp_gui
-try {
-    flutter pub get
-    if ($LASTEXITCODE -ne 0) { throw "依赖解析失败" }
-    flutter build windows --debug --no-pub
-    if ($LASTEXITCODE -ne 0) { throw "Debug 构建失败" }
-    Copy-Item ../server_cpp/build_win/ffmpegpp.dll ./build/windows/x64/runner/Debug/ffmpegpp.dll -Force
-    flutter run -d windows --no-pub
-} finally {
-    Pop-Location
-}
-```
-
-上述方式可复用 Release 后端调试 Dart 界面。修改 C++ 后停止应用、重新运行后端构建、再复制新 DLL；Flutter 热重载不会更新已加载的原生库，运行中 DLL 也可能被系统锁定。
-
-## 可选：制作 Inno Setup 安装器
-
-先确认 Release 目录运行正常，安装 Inno Setup 6，并将仓库提供的简体和繁体语言文件放入该安装的 Languages 目录。下面沿用 CI 的暂存布局：把运行目录内容放进仓库根 `build`，再运行安装器编译器。
-
-```powershell
-$Release = './ffmpegpp_gui/build/windows/x64/runner/Release'
-Copy-Item "$Release/*" ./build -Recurse -Force
-$Iscc = "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe"
-$Languages = "${env:ProgramFiles(x86)}/Inno Setup 6/Languages"
+$Iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
+$Languages = Join-Path (Split-Path $Iscc) 'Languages'
 Copy-Item ./make/ChineseSimplified.isl "$Languages/ChineseSimplified.isl" -Force
 Copy-Item ./make/ChineseTraditional.isl "$Languages/ChineseTraditional.isl" -Force
-& $Iscc '/DMyAppVersion=6.0.0-beta3' ./make/setup.iss
-if ($LASTEXITCODE -ne 0) { throw "Inno Setup 打包失败" }
+$Stage = (Resolve-Path ./artifacts/qt-stage).Path
+& $Iscc '/DMyAppVersion=6.0.0-beta3' "/DSourceRoot=$Stage" ./make/setup.iss
+if ($LASTEXITCODE -ne 0) { throw '安装器构建失败' }
 ```
 
-`build` 目录本身包含项目脚本，**不要为了暂存而清空或删除整个目录**。若 Inno Setup 装在其他路径，修改以上路径；复制到其安装目录可能需要相应写入权限。
+输出为 dist/ffmpegplusplus_6.0.0-beta3_windows_setup.exe。安装包 Actions 默认 Release，跳过执行测试，仅上传安装器。编译缓存和独立 Quality Gate 见[构建入口](./index.md#actions-与缓存)。
 
-输出为 `dist/FFmpeg++_v6.0.0-beta3_setup.exe`。安装器收集主程序、暂存目录顶层的全部 DLL 与 data 资源；它不自动安装目录中缺失的 VC++ 运行时，也不代做代码签名。请在干净的 Windows x64 目标机上检查安装、启动、后端连接和短素材处理。
-
-## 源码依据
-
-[MSVC 初始化](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/build/windows/setup_msvc.ps1)、[后端构建脚本](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/build/windows/build_backend.ps1)、[Windows CMake](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/windows/CMakeLists.txt)、[原生库查找](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/ffmpegpp_gui/lib/main.dart)、[Inno Setup 清单](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/make/setup.iss)与[发布工作流](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/main/.github/workflows/build-release.yml)。遇到错误时继续看[构建排障](./troubleshooting.md)。
+旧文档中的 Flutter Release 目录和单独复制后端步骤属于 main。mobile_UI 是独立原生 Android 分支。Windows 实际安装、启动与短素材处理需在目标机验证，继续参阅[构建排障](./troubleshooting.md)。

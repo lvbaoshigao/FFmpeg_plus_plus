@@ -4,12 +4,15 @@
 #include "shell_shortcuts.h"
 #include "icons.h"
 #include <QApplication>
+#include <QAbstractTextDocumentLayout>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QGridLayout>
 #include <QMainWindow>
 #include <QDialog>
 #include <QDockWidget>
 #include <QLayout>
+#include <QLabel>
 #include <QPointer>
 #include <QTimer>
 #include <QKeyEvent>
@@ -19,6 +22,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QToolButton>
+#include <QTextDocument>
 #include <QWindow>
 #include <QScreen>
 
@@ -428,21 +432,43 @@ void WindowBar::mouseDoubleClickEvent(QMouseEvent* event) {
 }
 
 namespace {
+void preserveMessageWordWrapping(QMessageBox* message) {
+    // QLabel can reset its document to word-boundary-only wrapping during
+    // size calculations. Preserve long paths and URLs without changing text.
+    for (auto* label : message->findChildren<QLabel*>()) {
+        for (auto* document : label->findChildren<QTextDocument*>()) {
+            auto* layout = document->documentLayout();
+            if (layout->property("ffmpegpp.messageWrapping").toBool()) continue;
+            layout->setProperty("ffmpegpp.messageWrapping", true);
+            auto preserve = [document, busy = false](const QSizeF&) mutable {
+                if (busy || document->defaultTextOption().wrapMode() != QTextOption::WordWrap) return;
+                busy = true;
+                auto option = document->defaultTextOption();
+                option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+                document->setDefaultTextOption(option);
+                busy = false;
+            };
+            QObject::connect(layout, &QAbstractTextDocumentLayout::documentSizeChanged, document, preserve);
+            preserve({});
+        }
+    }
+}
+
 class DialogDecorations final : public QObject {
 public:
     using QObject::QObject;
     bool eventFilter(QObject* watched, QEvent* event) override {
-        if (event->type() != QEvent::Polish && event->type() != QEvent::Show && event->type() != QEvent::Resize)
+        if (event->type() != QEvent::Polish && event->type() != QEvent::Show)
             return false;
         auto* window = auxiliaryWindow(watched);
-        if (!window || !window->layout()) return false;
-        if (event->type() == QEvent::Resize) {
-            if (!window->property("ffmpegpp.widened").toBool() || !window->property("ffmpegpp.fixedWidth").toBool())
-                return false;
-            const int available = window->screen()->availableGeometry().width() - 32;
-            if (window->width() == qMin(qRound(window->property("ffmpegpp.originalWidth").toInt() * 1.5), qMax(1, available)))
-                return false;
+        if (!window) return false;
+        if (event->type() == QEvent::Polish) {
+            // Layouts can be added after ensurePolished(). Prepare native
+            // flags now so attaching the caption during Show never remaps it.
+            window->setWindowFlag(Qt::FramelessWindowHint);
+            window->setAttribute(Qt::WA_TranslucentBackground);
         }
+        if (!window->layout()) return false;
         // Some dialogs build their content after ensurePolished(). Retry once
         // the completed window is shown so those captions are covered too.
         if (!window->layout()->menuBar() && !window->property("ffmpegpp.decorated").toBool()) {
@@ -454,7 +480,6 @@ public:
                 // hidden unless explicitly shown, including menu corners.
                 caption->show();
                 if (auto* controls = caption->cornerWidget(Qt::TopRightCorner)) controls->show();
-                if (!window->isVisible()) window->show();
             }
         }
         if (event->type() != QEvent::Polish && !window->property("ffmpegpp.widening").toBool()) {
@@ -504,15 +529,50 @@ private:
             // Resizable windows retain user adjustments when reopened.
             return;
         }
-        const int target = qMin(qRound(original * 1.5), qMax(1, area.width()));
+        int target = qMin(qRound(original * 1.5), qMax(1, area.width()));
+        if (auto* message = qobject_cast<QMessageBox*>(window)) {
+            preserveMessageWordWrapping(message);
+            // QMessageBox derives its fixed size from the internal grid,
+            // ignoring the menu bar's minimum. Include our width in that
+            // calculation so details changes settle without resize feedback.
+            auto* grid = qobject_cast<QGridLayout*>(window->layout());
+            if (grid) {
+                auto* constraint = window->findChild<QWidget*>(QStringLiteral("dialog_width_constraint"), Qt::FindDirectChildrenOnly);
+                if (!constraint) {
+                    constraint = new QWidget(window);
+                    constraint->setObjectName(QStringLiteral("dialog_width_constraint"));
+                    constraint->setFixedHeight(0);
+                }
+                const auto margins = grid->contentsMargins();
+                constraint->setMinimumWidth(qMax(0, target - margins.left() - margins.right()));
+                if (grid->indexOf(constraint) < 0)
+                    grid->addWidget(constraint, 0, 0, 1, qMax(1, grid->columnCount()));
+                constraint->show();
+                // Recalculate wrapped text height before the first paint.
+                QEvent layoutRequest(QEvent::LayoutRequest);
+                QCoreApplication::sendEvent(window, &layoutRequest);
+                // Qt also constrains long message bodies for the current
+                // screen. Keep its result, including a full-width body that
+                // needs the space reserved by our usual outer margins.
+                if (window->width() != target) {
+                    target = window->width();
+                    constraint->setMinimumWidth(qMax(0, target - margins.left() - margins.right()));
+                    QCoreApplication::sendEvent(window, &layoutRequest);
+                }
+            }
+        }
         if (window->property("ffmpegpp.fixedWidth").toBool()) window->setFixedWidth(target);
         else {
             if (window->maximumWidth() < target) window->setMaximumWidth(target);
             window->resize(target, window->height());
         }
-        const int x = qBound(area.left(), window->x() - (target - before) / 2,
-                             qMax(area.left(), area.right() - window->width() + 1));
-        window->move(x, window->y());
+        const auto positionArea = target > area.width() ? window->screen()->availableGeometry() : area;
+        const int x = qBound(positionArea.left(), window->x() - (target - before) / 2,
+                             qMax(positionArea.left(), positionArea.right() - window->width() + 1));
+        // Some platform plugins retain a synthetic frame offset even with
+        // FramelessWindowHint. Keep the content itself inside the screen.
+        const int frameOffset = window->geometry().x() - window->x();
+        window->move(x - frameOffset, window->y());
         window->setProperty("ffmpegpp.widened", true);
     }
 };

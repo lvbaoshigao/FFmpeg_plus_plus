@@ -4,12 +4,12 @@
 
 从首页进入「任务」，导入视频、音频或图片。每份素材都可以用节点图或快速配置单独保存处理方案，再通过队列批量运行，生成一个或多个输出文件。
 
-`qt-ui-port` 使用 Qt 6 Widgets 和 C++20，通过 C ABI 调用 C++17 后端。Flutter 版本位于 `main`，原生 Android 版本位于 `mobile_UI`。各页面的移植进度和执行限制见 [Qt 功能矩阵](qt_app/docs/parity-matrix.md)。
+`qt-ui-port` 使用 Qt 6 Widgets 和 C++20，通过 C ABI 调用 C++17 后端。维护中的 Flutter 版本位于 `main`，原生 Android 版本位于 `mobile_UI`。各页面的移植进度和执行限制见 [Qt 功能矩阵](qt_app/docs/parity-matrix.md)。
 
 ## 工作台与导航
 
 - **首页**　「任务」用于导入和处理媒体，「配置」打开配置库。「最近文件」列出最近使用的节点项目。点击「打开…」可选择其他 JSON 图文档。「关于」提供版本信息与致谢。
-- **首页搜索**　点击标题栏中间的搜索框或按 `Ctrl+K`，可按文件名和关键词模糊搜索。输入 `/settings 节点` 查看相关设置，点击结果直接定位到对应面板。输入 `/recent 片头` 只查最近项目。输入 `/` 查看命令，按 `Tab` 补全，方向键选择，回车打开，`Esc` 退出搜索。
+- **首页搜索**　点击标题栏中间的搜索框或按 `Ctrl+S`、`Ctrl+K`，可按文件名和关键词模糊搜索。输入 `/settings 节点` 查看相关设置，点击结果直接定位到对应面板。输入 `/recent 片头` 只查最近项目。输入 `/` 查看命令，按 `Tab` 补全，方向键选择，回车打开，`Esc` 退出搜索。
 - **菜单字母键**　没有在输入文字或操作弹窗时，按菜单旁的字母即可展开，如 `F` 打开文件、`E` 打开编辑、`V` 打开视图。节点编辑器的「适应画布」默认使用 `Ctrl+0`。下拉框通过鼠标点击选项，滚动页面时不会改变选中值。
 - **新建与打开**　「文件 → 新建 → 任务…」打开媒体选择器，导入后等待你启动。「文件 → 新建 → 项目」在独立节点编辑器中新建标签页。通过「文件 → 打开项目…」或「最近打开」打开已有项目时，会优先切换到已打开的标签页。
 - **切换页面**　顶部的「任务」和「队列」可互相切换。点击左上角返回箭头或「视图 → 返回首页」回到首页。侧边栏默认隐藏，在「视图 → 显示侧边栏」中开启后可收起为图标。程序会记住选择，首页始终隐藏侧边栏。
@@ -34,7 +34,7 @@
 
 暂停仅在本次会话生效。重启后需手动启动保留的等待项。上次被中断的任务请先检查输出再重试。
 
-当前执行器会拒绝多文件容器、逻辑门、逻辑块、控制连线、插件节点和未支持的节点或参数。编辑图、保存文档、校验、端口探测和路径预览都不会启动媒体处理。
+当前执行器会拒绝多文件容器、逻辑门、逻辑块、控制连线、一般 WASM 插件节点和未支持的节点或参数。已启用且通过实时校验的声明式 `video.crop`、`video.flip` 插件节点可进入执行计划。编辑图、保存文档、校验、端口探测和路径预览都不会启动媒体处理。
 
 ## 编辑与恢复
 
@@ -46,7 +46,7 @@
 
 ## 插件与软件源
 
-在设置中勾选「启用插件系统」，再从工作台打开「视图 → 插件」。在「本地插件」中可搜索已安装项或导入 `.fppplugin` 文件。新安装的插件默认禁用，启用前请核对权限。启用后可在节点编辑器中使用通过校验的插件节点，队列暂不支持执行这些节点。
+在设置中勾选「启用插件系统」，再从工作台打开「视图 → 插件」。在「本地插件」中可搜索已安装项或导入 `.fppplugin` 文件。新安装的插件默认禁用，启用前请核对权限。启用后可在节点编辑器中使用通过校验的插件节点。声明式 `video.crop`、`video.flip` 可进入队列执行，通用 WASM 节点目前只支持编辑与保存。
 
 打开「视图 → 插件市场」，点击标题栏左上角的「软件源(S)」或按 S，勾选一个或多个来源。点击「读取插件列表」联网获取索引。可添加 GitHub 仓库或通过 HTTPS 提供的 `repo.json`。右键可编辑或删除自定义源，默认源无法删除。市场支持按插件名、作者和标签搜索。下载前会检查已安装版本及宿主和 API 兼容性，详情见[插件接口](qt_app/plugins/API.md)。
 
@@ -64,42 +64,48 @@
 
 ## 本地构建
 
-准备 CMake 3.21+、Ninja、C++20 编译器、Qt 6.8+（Core、Gui、Widgets、Svg、Test、Concurrent、Network）和 zlib 开发包。Linux 还需 Qt DBus、OpenGL 和 XKB 开发依赖。运行测试需要 Python 3、Node.js、支持 wasm32 的 Clang 和 `wasm-ld`。请把 FFmpeg 和 ffprobe 加入 `PATH`，供素材探测和媒体测试使用。
+Qt 桌面端使用仓库根 CMake。准备 CMake 3.21+、Ninja、C++20 编译器、Qt 6.8+ 和 zlib 开发包。当前 CI 固定 Qt 6.8.2，使用 Core、Gui、Widgets、Svg、Concurrent、Network，测试还需 Test。Linux 另需 Qt DBus、OpenSSL、OpenGL 和 XKB 开发依赖。Python 3 用于部署与打包，完整测试还需 Node.js、支持 wasm32 的 Clang、wasm-ld、FFmpeg 和 ffprobe。
 
-在目标操作系统的仓库根目录运行 [桌面构建脚本](build/build_desktop.sh)。脚本自动识别 Linux、Windows 或 macOS，默认按 Release 构建并启用 WASM 解释器，运行全部 CTest，安装到指定目录后检查后端连接和程序启动。Windows 请在已配置 MSVC 的 Git Bash 中运行。平台依赖和打包步骤见 [桌面构建指南](build/README.md)。
+从目标操作系统的仓库根目录运行[桌面脚本](build/build_desktop.sh)。默认 Release、后端与 WASM 解释器开启，最多两个编译进程，执行全部 CTest，再安装并检查产物。Windows 使用配置好 MSVC x64 的 Git Bash，macOS 使用 Xcode 命令行工具和 Homebrew LLVM。平台步骤见[构建帮助](docs/build/index.md)与[脚本参考](build/README.md)。
 
 ```sh
 FFMPEGPP_DESKTOP_STAGE="$PWD/artifacts/qt-stage" bash build/build_desktop.sh
 ```
 
-安装完成后，Linux 运行 `artifacts/qt-stage/bin/ffmpegpp_qt`，Windows 运行同目录下的 `ffmpegpp_qt.exe`，macOS 打开 `artifacts/qt-stage/FFmpeg++.app`。请保留整个安装目录或应用包，程序按相对路径加载后端与 Qt 插件。开发调试时可通过 `FFMPEGPP_LIB` 指定后端库。
+Linux 运行 artifacts/qt-stage/bin/ffmpegpp_qt，Windows 运行同目录下的 ffmpegpp_qt.exe，macOS 打开 artifacts/qt-stage/FFmpeg++.app。保持完整安装前缀或应用包，程序按相对路径加载后端与 Qt 插件。开发时可通过 FFMPEGPP_LIB 指定后端。
+
+Windows Actions 从固定源码编译 FFmpeg 8.0.2 随安装包提供，运行库与源码分别缓存，命中后校验摘要。媒体运行库有 180 MiB 体积门限，源码和许可另计并保留。Linux 使用系统 FFmpeg，DEB 声明 ffmpeg 依赖。macOS 需自行提供可用的 FFmpeg 和 ffprobe，CI 通过 Homebrew 安装。
 
 ### Linux 调试与测试
 
-以下示例使用根 CMake 构建 Debug 版本，启用后端并关闭 WASM 解释器。启用解释器时请在新的构建目录中设置 `-DFFMPEGPP_ENABLE_PLUGINS=ON`。插件仍需在界面中启用并校验安装目录。
+根 CMake 的后端与解释器默认关闭，完整 Debug 开发环境需显式开启。
 
 ```sh
 cmake -S . -B .qt-build/debug -G Ninja \
-  -DCMAKE_BUILD_TYPE=Debug \
-  -DFFMPEGPP_BUILD_BACKEND=ON -DFFMPEGPP_ENABLE_PLUGINS=OFF
+  -DCMAKE_BUILD_TYPE=Debug -DFFMPEGPP_BUILD_BACKEND=ON \
+  -DFFMPEGPP_ENABLE_PLUGINS=ON -DBUILD_TESTING=ON
 cmake --build .qt-build/debug --parallel 2
 ctest --test-dir .qt-build/debug --output-on-failure --no-tests=error
 .qt-build/debug/qt_app/ffmpegpp_qt
 ```
 
-CTest 使用离屏渲染。上述命令的回归截图默认位于 `.qt-build/debug/artifacts/qt/`。配置时可用 `FFMPEGPP_RESUME_ARTIFACTS` 和 `FFMPEGPP_T3_ARTIFACTS` 分别指定集成测试和窗口测试的输出目录。独立窗口测试入口见 [qt_app/tests](qt_app/tests/CMakeLists.txt)。
+CTest 默认离屏渲染，截图位于 .qt-build/debug/artifacts/qt。配置时可通过 FFMPEGPP_RESUME_ARTIFACTS 和 FFMPEGPP_T3_ARTIFACTS 指定输出目录。关闭解释器的专项构建使用新的目录并设置 FFMPEGPP_ENABLE_PLUGINS=OFF。Qt 通用 WASM 节点的队列执行限制仍然适用。
 
 ## GitHub Actions 与安装包
 
-以下三个工作流均需手动触发。请在 Actions 中选择 `qt-ui-port` 分支。
+以下三个工作流均手动触发，请选择 qt-ui-port 分支。
 
 | 工作流 | 用途 |
 | --- | --- |
-| [Quality Gate](.github/workflows/quality.yml) | 在 Ubuntu 22.04 和 24.04 上分别启用、关闭插件进行 Debug 构建和测试。 |
-| [Desktop Build (Manual)](.github/workflows/debug-build.yml) | 选择 Windows x64、Linux x64、Linux ARM64 或 macOS。默认构建 Release，生成便携包和对应的 EXE、DEB 或 DMG 安装包，保留 7 天。 |
-| [Build & Release](.github/workflows/build-release.yml) | 检查 `qt-<版本号>` 标签，构建四种目标的安装包并创建发布草稿。已有同名发布或草稿时停止。 |
+| [Quality Gate](.github/workflows/quality.yml) | Ubuntu 22.04、24.04 上分别开启、关闭插件，执行 Debug 构建与完整回归，仅归档测试日志 |
+| [Desktop Build (Manual)](.github/workflows/debug-build.yml) | 选择源码 ref 和 Windows x64、Linux x64、Linux ARM64 或 macOS 目标，构建 Release，仅上传 EXE、DEB 或 DMG 安装器，保留 7 天 |
+| [Build & Release](.github/workflows/build-release.yml) | 校验 qt-版本号标签与提交，构建四种目标的 Release 安装包，保留 14 天，并创建发布草稿，已有同名发布或草稿时停止 |
 
-各平台需要在对应系统上验证。Linux 会解包检查 DEB，Windows 和 macOS 分别使用随包部署的 Windows 和 Cocoa 平台插件检查启动。macOS 应用使用临时签名，发布前需另行处理正式签名与公证。
+安装包工作流设置 FFMPEGPP_DESKTOP_TESTS=OFF，不编译测试程序，不执行 CTest、媒体测试或应用启动检查。结构、依赖和必要运行文件检查仍会执行。运行验收通过本地测试、独立 Quality Gate 和目标机测试完成。macOS 使用临时签名，正式分发还需自身发布身份的签名与公证。
+
+三个工作流使用 sccache 0.23.0。兼容系列按系统、架构、Runner 镜像、Qt、编译器、构建配置和插件开关区分，快照使用实际检出的 HEAD。新提交可恢复同系列的最近快照，缓存上限为 512 MiB。仅缓存编译对象，工具安装、缓存恢复或服务连接失败时回退到正常编译。链接、部署和压缩仍会执行，命中统计见 Actions 日志与摘要。Qt SDK 和 Windows 媒体工具分别缓存。
+
+安装包文件统一使用 ffmpegplusplus 前缀。Debian 包、桌面项和图标名称也为 ffmpegplusplus，安装位置为 /opt/ffmpegplusplus，保留 ffmpegpp 兼容命令。应用显示名称仍为 FFmpeg++。
 
 ## 源码与文档
 

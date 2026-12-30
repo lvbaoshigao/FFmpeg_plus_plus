@@ -68,6 +68,10 @@ export default defineConfig({
           {
             "text": "完成第一个任务",
             "link": "/guide/first-task"
+          },
+          {
+            "text": "搜索、命令与补全",
+            "link": "/guide/search"
           }
         ]
       },
@@ -188,6 +192,10 @@ export default defineConfig({
           {
             "text": "插件功能与版本",
             "link": "/plugins/"
+          },
+          {
+            "text": "Qt 插件能力与开发",
+            "link": "/plugins/qt-capabilities"
           },
           {
             "text": "本地安装、授权与使用",
@@ -370,7 +378,7 @@ export default defineConfig({
     returnToTopLabel: '回到顶部',
     notFound: { title: '页面未找到', quote: '请返回首页或使用搜索查找相关内容。', linkText: '返回首页', linkLabel: '返回首页' },
     socialLinks: [{ icon: 'github', link: 'https://github.com/lvbaoshigao/FFmpeg_plus_plus' }],
-    editLink: { pattern: 'https://github.com/lvbaoshigao/FFmpeg_plus_plus/edit/main/docs/:path', text: '在 GitHub 上编辑本页' },
+    editLink: { pattern: 'https://github.com/lvbaoshigao/FFmpeg_plus_plus/edit/qt-ui-port/docs/:path', text: '在 GitHub 上编辑本页' },
     search: {
       provider: 'local',
       options: {
@@ -389,6 +397,6 @@ export default defineConfig({
         } } }
       }
     },
-    footer: { message: '按 6.0.0-beta3+2 工作区编写 · 文件格式与插件能力请查阅“版本与迁移”' }
+    footer: { message: 'Qt 桌面指南按 2026-12-30 工作区核对 · Flutter 历史内容以各页范围提示为准' }
   }
 })

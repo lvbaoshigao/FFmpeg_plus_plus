@@ -4,12 +4,12 @@ English | [简体中文](README.md)
 
 Open **Tasks** from the home screen to import video, audio, or images. Use a node graph or Quick configuration to save a workflow for each source. Run the batch in the queue to produce one or more output files per source.
 
-The `qt-ui-port` branch uses Qt 6 Widgets and C++20 with the C++17 backend through a C ABI. The Flutter application lives on `main` and the native Android application on `mobile_UI`. See the [Qt feature matrix](qt_app/docs/parity-matrix.md) for current capabilities and execution limits.
+The `qt-ui-port` branch uses Qt 6 Widgets and C++20 with the C++17 backend through a C ABI. The maintained Flutter application lives on `main` and the native Android application on `mobile_UI`. See the [Qt feature matrix](qt_app/docs/parity-matrix.md) for current capabilities and execution limits.
 
 ## Workspace and navigation
 
 - **Home** — Choose **Tasks** to import and process media or **Presets** to open Configurations. Select a project under **Recent files** or choose **Open…** to browse for a JSON graph. The About menu includes version information and acknowledgments.
-- **Home search** — Click the search field in the title bar or press `Ctrl+K`. Type a partial name or keyword, use `/settings node` to find settings, or use `/recent intro` to search recent files. Type `/` to list commands. Press `Tab` to complete, use the arrow keys to navigate, and press Enter to open the file or settings panel. Press `Esc` to dismiss.
+- **Home search** — Click the search field in the title bar or press `Ctrl+S` or `Ctrl+K`. Type a partial name or keyword, use `/settings node` to find settings, or use `/recent intro` to search recent files. Type `/` to list commands. Press `Tab` to complete, use the arrow keys to navigate, and press Enter to open the file or settings panel. Press `Esc` to dismiss.
 - **Menu keys** — Press the letter in parentheses to open any visible menu, such as `F` for File, `E` for Edit, or `V` for View. Text inputs and popups keep keyboard focus. Fit canvas defaults to `Ctrl+0`. Click a drop-down option to change it. Scrolling the page keeps the current value.
 - **Create and open** — **File → New → Task…** opens the media picker. Processing waits until you start it. **File → New → Project** creates a tab in the separate node editor. **File → Open project…** and **Recently opened** switch to the existing tab if the project is already open.
 - **Navigation** — Use the **Tasks** and **Queue** tabs to switch between the two pages. Click the back arrow at the top left or choose **View → Back to home**. The sidebar is hidden by default. Enable **View → Show sidebar** to use it, then collapse it to icons if needed. The app remembers your choice and always hides the sidebar on the home screen.
@@ -34,7 +34,7 @@ Generic video nodes support scaling, flipping, rotation, color correction, sharp
 
 Pause lasts for the current session. After restarting the app, start any remaining waiting jobs manually. Check the output of interrupted jobs before retrying them.
 
-The executor rejects multi-source containers, logic gates and blocks, control connections, plugin nodes, and unsupported nodes or parameters. Editing, saving, validating, probing ports, and previewing paths do not start media processing.
+The executor rejects multi-source containers, logic gates and blocks, control connections, general WASM plugin nodes, and unsupported nodes or parameters. Enabled declarative `video.crop` and `video.flip` nodes can enter execution plans after live catalog validation. Editing, saving, validating, probing ports, and previewing paths do not start media processing.
 
 ## Editing and recovery
 
@@ -44,7 +44,7 @@ Save standalone graphs as JSON or exchange FPPX files with optional AES-128/256 
 
 ## Plugins and sources
 
-Turn on **Enable plugins** in Settings and open **View → Plugins** in the workspace. Use **Installed plugins** to search your local collection or import a `.fppplugin` file. New installations are disabled by default. Review permissions before enabling a plugin. Validated plugin nodes are available in the editor once enabled. The queue cannot execute them yet.
+Turn on **Enable plugins** in Settings and open **View → Plugins** in the workspace. Use **Installed plugins** to search your local collection or import a `.fppplugin` file. New installations are disabled by default. Review permissions before enabling a plugin. Validated plugin nodes are available in the editor once enabled. Declarative `video.crop` and `video.flip` nodes can run in the queue. General WASM nodes currently support editing and saving only.
 
 Open **View → Plugin marketplace**. Click **Sources (S)** in the title bar or press S to select one or more sources, then choose **Load plugins** to fetch their indexes. You can add a GitHub repository or a `repo.json` file served over HTTPS. Right-click a custom source to edit or remove it. The default source cannot be removed. Search the marketplace by plugin, author, or tag. The marketplace checks the installed version and host and API compatibility before downloading. See the [plugin API](qt_app/plugins/API.md).
 
@@ -62,42 +62,48 @@ Import and enable the [sample theme pack](plugin_sdk/examples/material-theme/man
 
 ## Local builds
 
-Install CMake 3.21+, Ninja, a C++20 compiler, Qt 6.8+ with Core, Gui, Widgets, Svg, Test, Concurrent, and Network, and the zlib development package. Linux also needs Qt DBus and OpenGL/XKB development libraries. Tests require Python 3, Node.js, Clang with wasm32 support, and `wasm-ld`. Put FFmpeg and ffprobe on `PATH` for media probing and tests.
+Build the Qt desktop app through the repository-root CMake project. Install CMake 3.21+, Ninja, a C++20 compiler, Qt 6.8+, and zlib development files. CI pins Qt 6.8.2 with Core, Gui, Widgets, Svg, Concurrent, and Network. Tests also need Test. Linux requires Qt DBus, OpenSSL, OpenGL, and XKB development libraries. Deployment and packaging use Python 3. Full tests also need Node.js, Clang with wasm32 support, wasm-ld, FFmpeg, and ffprobe.
 
-Run the [desktop build script](build/build_desktop.sh) from the repository root on the target operating system. It detects Linux, Windows, or macOS, builds Release with the WASM interpreter enabled by default, runs CTest, installs into the chosen directory, and checks backend connectivity and application startup. On Windows, use Git Bash with MSVC configured. See the [desktop build guide](build/README.md) for platform dependencies and packaging instructions.
+Run the [desktop script](build/build_desktop.sh) on the target OS from the repository root. It defaults to Release with the backend and WASM interpreter enabled, compiles with at most two processes, runs CTest, then installs and checks the result. Windows needs Git Bash with MSVC x64 configured. macOS needs Xcode command-line tools and Homebrew LLVM. See the [build help in Chinese](docs/build/index.md) and [script reference](build/README.md).
 
 ```sh
 FFMPEGPP_DESKTOP_STAGE="$PWD/artifacts/qt-stage" bash build/build_desktop.sh
 ```
 
-On Linux, run `artifacts/qt-stage/bin/ffmpegpp_qt`. On Windows, run `ffmpegpp_qt.exe` in the same directory. On macOS, open `artifacts/qt-stage/FFmpeg++.app`. Keep the full installation directory or application bundle together. The application locates its backend and Qt plugins relative to the installation. Use `FFMPEGPP_LIB` to override the backend library for development.
+Run artifacts/qt-stage/bin/ffmpegpp_qt on Linux or ffmpegpp_qt.exe in the same directory on Windows. Open artifacts/qt-stage/FFmpeg++.app on macOS. Keep the complete installation prefix or application bundle together. Backend and Qt plugins use relative installation paths. FFMPEGPP_LIB can override the backend for development.
+
+Windows Actions builds bundled FFmpeg 8.0.2 from pinned sources. Source archives and media runtime use separate caches, and cache hits verify file digests. The media runtime has a 180 MiB size limit, with source and license files retained and counted separately. Linux uses system FFmpeg, and the DEB declares an ffmpeg dependency. macOS needs accessible FFmpeg and ffprobe executables, installed through Homebrew in CI.
 
 ### Debugging and testing on Linux
 
-This Debug build enables the backend and disables the WASM interpreter. To enable the interpreter, use a new build directory with `-DFFMPEGPP_ENABLE_PLUGINS=ON`. Plugin use still requires enabling plugins in the UI and validating the installation directory.
+The root CMake options for the backend and interpreter default to OFF. Enable both explicitly for a full Debug development build.
 
 ```sh
 cmake -S . -B .qt-build/debug -G Ninja \
-  -DCMAKE_BUILD_TYPE=Debug \
-  -DFFMPEGPP_BUILD_BACKEND=ON -DFFMPEGPP_ENABLE_PLUGINS=OFF
+  -DCMAKE_BUILD_TYPE=Debug -DFFMPEGPP_BUILD_BACKEND=ON \
+  -DFFMPEGPP_ENABLE_PLUGINS=ON -DBUILD_TESTING=ON
 cmake --build .qt-build/debug --parallel 2
 ctest --test-dir .qt-build/debug --output-on-failure --no-tests=error
 .qt-build/debug/qt_app/ffmpegpp_qt
 ```
 
-CTest uses offscreen rendering. With the commands above, regression screenshots default to `.qt-build/debug/artifacts/qt/`. Set `FFMPEGPP_RESUME_ARTIFACTS` and `FFMPEGPP_T3_ARTIFACTS` at configuration time to override the integration and window test output directories. See [qt_app/tests](qt_app/tests/CMakeLists.txt) for standalone window tests.
+CTest uses offscreen rendering by default. Screenshots go to .qt-build/debug/artifacts/qt. Set FFMPEGPP_RESUME_ARTIFACTS and FFMPEGPP_T3_ARTIFACTS at configuration time to change the output directories. To test without the interpreter, use a separate build directory and FFMPEGPP_ENABLE_PLUGINS=OFF. Qt queue execution limits for general WASM nodes still apply.
 
 ## GitHub Actions and packages
 
-Run these workflows manually from Actions. Select the `qt-ui-port` branch.
+Trigger these workflows manually and select qt-ui-port.
 
 | Workflow | Purpose |
 | --- | --- |
-| [Quality Gate](.github/workflows/quality.yml) | Build and test Debug on Ubuntu 22.04 and 24.04 with plugins both enabled and disabled. |
-| [Desktop Build (Manual)](.github/workflows/debug-build.yml) | Select Windows x64, Linux x64, Linux ARM64, or macOS. Builds Release by default and keeps the portable bundle plus an EXE, DEB, or DMG installer for seven days. |
-| [Build & Release](.github/workflows/build-release.yml) | Check the `qt-<version>` tag, build installers for all four targets, and create a draft release. An existing release or draft with the same tag stops the workflow. |
+| [Quality Gate](.github/workflows/quality.yml) | Debug builds and full regressions on Ubuntu 22.04 and 24.04 with plugins enabled and disabled, uploading test logs only |
+| [Desktop Build (Manual)](.github/workflows/debug-build.yml) | Select a source ref and Windows x64, Linux x64, Linux ARM64, or macOS target, build Release, and retain only the EXE, DEB, or DMG installer for seven days |
+| [Build & Release](.github/workflows/build-release.yml) | Validate the qt-version tag and commit, build Release installers for all four targets, retain artifacts for 14 days, and create a draft release, stopping if the release or draft already exists |
 
-Validate each package on its target OS. Linux checks the extracted DEB. Windows and macOS run startup checks with the bundled Windows and Cocoa platform plugins respectively. The macOS app uses ad hoc signing. Distribution signing and notarization are separate steps.
+Installer workflows set FFMPEGPP_DESKTOP_TESTS=OFF. They skip test executable compilation, CTest, media execution tests, and application startup checks. Structural, dependency, and required-runtime-file checks still run. Complete runtime acceptance through local tests, the independent Quality Gate, and target-machine checks. macOS uses ad hoc signing. Distribution signing and notarization remain separate requirements.
+
+All three workflows use sccache 0.23.0. Compatible cache families distinguish OS, architecture, runner image, Qt, compiler, build configuration, and plugin mode. Snapshots use the actual checked-out HEAD. New commits can restore the latest compatible snapshot. The object cache is capped at 512 MiB and excludes entire build trees and installers. Cache setup, restore, or service failures fall back to ordinary compilation. Linking, deployment, and compression still run. Actions logs and summaries show hit statistics. Qt SDK and Windows media tools have separate caches.
+
+Installer filenames use the ffmpegplusplus prefix. Debian package, desktop entry, and icon names also use ffmpegplusplus. The DEB installs into /opt/ffmpegplusplus and keeps ffmpegpp as a compatibility command. The displayed application name remains FFmpeg++.
 
 ## Source and documentation
 

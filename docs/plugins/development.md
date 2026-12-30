@@ -1,5 +1,7 @@
 # 从最小节点到可分发插件
 
+> 本页保留 Flutter `main` 宿主与共享 SDK 的历史参考。Qt `qt-ui-port` 的安装入口、声明式宿主节点与执行边界以 [Qt 插件系统](./index.md) 和 [Qt 能力与开发](./qt-capabilities.md) 为准。Qt 通用 WASM 队列执行、宿主 I/O 与媒体分析续调尚未接通，不能按下文 Flutter 执行步骤推断可用。
+
 本教程面向已完成[Audio Gain 入门](./getting-started.md)的作者，按当前 **6.0.0-beta3+2** 实现逐步拆开清单、布局、参数、节点贡献、编译和调试。精确限制统一查[完整 API](./api.md)，纯数据扩展另有[贡献教程](./contributions.md)。
 
 ## 1. 确定你需要的扩展类型
@@ -167,7 +169,7 @@ selftest.json 会自动发现，Node.js 是这一步的依赖。成功后导入 
 
 ## 先分析当前输入，再生成计划
 
-本节供已有节点需要真实测量的作者使用。完整实现见 SDK 的[响度](../../plugin_sdk/examples/loudness-normalize/plugin.c)、[静音](../../plugin_sdk/examples/silence-trim/plugin.c)、[裁切](../../plugin_sdk/examples/auto-crop/plugin.c)与[共享业务](../../plugin_sdk/examples/common/adaptive_media.h)。这三个独立单节点包使用同一个有界 helper；它们的 output_policy 都是 required，不能以 output.none 掩盖全静音或错误。
+本节供已有节点需要真实测量的作者使用。完整实现见 SDK 的[响度](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/qt-ui-port/plugin_sdk/examples/loudness-normalize/plugin.c)、[静音](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/qt-ui-port/plugin_sdk/examples/silence-trim/plugin.c)、[裁切](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/qt-ui-port/plugin_sdk/examples/auto-crop/plugin.c)与[共享业务](https://github.com/lvbaoshigao/FFmpeg_plus_plus/blob/qt-ui-port/plugin_sdk/examples/common/adaptive_media.h)。这三个独立单节点包使用同一个有界 helper；它们的 output_policy 都是 required，不能以 output.none 掩盖全静音或错误。
 
 1. 在清单声明 media_analysis.v1，app_version 使用 >=6.0.0-beta3 <7.0.0；不申请媒体文件读写权限。只需要元信息决策的节点仍可使用 file_context，不必运行分析。
 2. 读取并校验本轮 params 和媒体类型。用 fpp_host_capabilities_init 检查 ffmpeg.execute、最终必需 options/filters；再用 fpp_media_analysis_capabilities_init / supports 检查当前 analyzer 及更小 limits。缺能力直接返回 guest error。

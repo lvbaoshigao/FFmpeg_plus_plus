@@ -1,5 +1,7 @@
 # SDK 工具、测试与发布
 
+> 本页保留 Flutter `main` 宿主与共享 SDK 的历史参考。Qt `qt-ui-port` 的安装入口、声明式宿主节点与执行边界以 [Qt 插件系统](./index.md) 和 [Qt 能力与开发](./qt-capabilities.md) 为准。Qt 通用 WASM 队列执行、宿主 I/O 与媒体分析续调尚未接通，不能按下文 Flutter 执行步骤推断可用。
+
 应用导出的源码 SDK 与仓库 plugin_sdk 同源，供当前 **6.0.0-beta3+2** 工作区插件开发。站点已有 .fppplugin/Wasm 下载是独立维护的历史产物，不会因同步源码自动更新。本页说明工具参数与验证边界；编写流程见[开发教程](./development.md)，ABI 见[API](./api.md)。
 
 ## 工作目录和工具依赖

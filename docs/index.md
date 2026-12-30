@@ -3,7 +3,7 @@ layout: home
 hero:
   name: FFmpeg++
   text: 从一次处理，到可复用的媒体工作流
-  tagline: 视频、音频和图片的中文介绍与教程。先用快速模式完成任务，再学习节点、流程文件和插件开发。
+  tagline: Qt 桌面版的安装、搜索命令、快速模式和任务队列指南，并保留 Flutter 历史教程供迁移时查阅。
   actions:
     - theme: brand
       text: 开始之前
@@ -22,7 +22,7 @@ features:
     details: 逐类认识媒体处理节点、端口与连线，学习逻辑门、计时器和循环块。
     link: /nodes/
   - title: 文件与扩展开发
-    details: 编写 FPPX V3 流程文件，制作插件，查阅宿主提供的完整插件接口。
+    details: 了解流程文件、插件声明与宿主接口，按分支核对可执行能力。
     link: /node-files/
 ---
 
@@ -30,7 +30,7 @@ features:
 
 FFmpeg++ 将视频、音频和图片的处理步骤组织为可视化流程。你可以先用列表式的快速模式压缩或转码一个文件，再用节点编辑器组合复杂步骤、保存模板并批量复用。插件还能补充处理节点和外观、语言等扩展。
 
-本手册按从使用到开发的顺序编排：
+本手册按从使用到开发的顺序编排。Qt 桌面版请优先阅读入门、搜索、快速模式、队列、设置和构建章节。节点格式与部分插件开发教程保留了 Flutter 实现说明，使用前请核对页面的分支范围。
 
 | 章节 | 阅读后可以完成什么 |
 | --- | --- |
@@ -45,16 +45,16 @@ FFmpeg++ 将视频、音频和图片的处理步骤组织为可视化流程。�
 
 ## 按眼前的任务直接查阅
 
-- 想尽快压缩一个视频：看[快速模式的两个练习](./features/quick-config.md)。
-- 不知道某个积木有什么用：看[视频](./nodes/video.md)、[音频](./nodes/audio.md)、[图片与通用](./nodes/image-common.md)节点。
-- 想让某一步有条件地执行，或重复一段流程：看[逻辑节点](./nodes/logic.md)。
-- 收到旧配置或希望手写流程：看[节点文件](./node-files/index.md)与[版本迁移](./reference/versions.md)。
-- 想加一个处理功能：从[第一个插件](./plugins/getting-started.md)开始，再查[宿主接口](./plugins/api.md)。
-- 任务失败或找不到结果：看[队列](./features/queue.md)、[日志](./features/logs.md)与[常见问题](./reference/faq.md)。
+- 想用命令打开页面、定位插件或搜索设置，可查看[搜索、命令与补全](./guide/search.md)。
+- 想尽快压缩一个视频，可查看[快速模式](./features/quick-config.md)。
+- 想了解节点用途，可查看[视频](./nodes/video.md)、[音频](./nodes/audio.md)、[图片与通用](./nodes/image-common.md)节点，并核对当前分支的执行支持。
+- 收到旧配置或希望手写流程，可查看[节点文件](./node-files/index.md)与[版本迁移](./reference/versions.md)。
+- 想扩展软件，可先查看[插件](./plugins/index.md)的能力范围，再查[宿主接口](./plugins/api.md)。
+- 任务失败或找不到结果，可查看[队列](./features/queue.md)、[日志](./features/logs.md)与[常见问题](./reference/faq.md)。
 
 ## 手册适用版本
 
-本次按 **2026-12-09 当前工作区**核对，应用版本为 **`6.0.0-beta3+2`**。最新节点交换格式是 **FPPX V3**，同时保留 legacy / V2 的兼容读取。插件在 **6.0.0 beta 开发阶段**引入，较早 beta 标签与当前开发构建的功能有差异。完整边界见[版本与迁移](./reference/versions.md)。
+Qt 桌面指南按 **2026-12-30 的 `qt-ui-port` 工作区**核对。`main` 保留 Flutter 历史实现，Android 后续迁移位于 `mobile_UI`。本分支的构建版本、节点存储与插件执行能力分别以对应页面为准，不能用上游 Flutter 发行版本推断 Qt 功能。完整边界见[版本与迁移](./reference/versions.md)。
 
 操作步骤采用中文界面名称。桌面端与 Android 的入口不同之处在相关页面分别说明。下载、保存、图校验和真实任务执行是不同阶段，教程会说明每一步应检查的结果。
 
